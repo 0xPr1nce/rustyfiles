@@ -29,6 +29,7 @@ pub const PRIVATE_KEYS: &[&str] = &[
     "ferry_name",
     "ferry_inbox",
     "recent_cleared_ms",
+    "recent_hidden",
     "window",
 ];
 
@@ -134,6 +135,7 @@ pub fn apply_import(text: String, dialogs: Option<bool>, take_programs: bool, cx
             s.ferry_name = old.ferry_name.clone();
             s.ferry_inbox = old.ferry_inbox.clone();
             s.recent_cleared_ms = old.recent_cleared_ms;
+            s.recent_hidden = old.recent_hidden.clone();
             if !take_programs {
                 s.git_path = old.git_path.clone();
                 s.ide_path = old.ide_path.clone();
@@ -162,11 +164,12 @@ mod tests {
         assert_eq!(changed_programs(&imported, &current), ["git_path"]);
         let mut s = toml::Table::new();
         s.insert("search_history".into(), toml::Value::Array(vec!["secret".into()]));
+        s.insert("recent_hidden".into(), toml::Value::Array(vec!["secret-path".into()]));
         s.insert("show_hidden".into(), true.into());
         let text = export_text(&s, false, r"C:\Users\Me").unwrap();
-        assert!(!text.contains("secret") && text.contains("show_hidden"));
-        let (back, _) = import_text("search_history = [\"theirs\"]\nshow_hidden = true\n", r"C:\Users\Me").unwrap();
-        assert!(!back.contains("theirs"));
+        assert!(!text.contains("secret") && !text.contains("secret-path") && text.contains("show_hidden"));
+        let (back, _) = import_text("search_history = [\"theirs\"]\nrecent_hidden = [\"theirs-path\"]\nshow_hidden = true\n", r"C:\Users\Me").unwrap();
+        assert!(!back.contains("theirs") && !back.contains("theirs-path"));
         assert_eq!(from_portable("%USERPROFILE%x", r"C:\Users\Me"), "%USERPROFILE%x", "only as a whole path part");
         assert_eq!(from_portable(r"%USERPROFILE%\Docs", r"C:\Users\Me"), r"C:\Users\Me\Docs");
     }
