@@ -33,7 +33,8 @@ pub mod mft;
 /// 4: shortcut changes are confirmed, the file table holds back what the caller may not list.
 /// 5: who may list a folder is read from the folder itself (its descriptor through its file id), not from the volume's $Secure.
 /// 6: the `deleteshared` request (items of the Public Desktop, after the helper's own question).
-pub const HELPER_VERSION: u32 = 6;
+/// 7: the `mft` answer says each file's size on disk (wire version 2, #1155).
+pub const HELPER_VERSION: u32 = 7;
 
 /// The helper's file name, beside `rustyfiles.exe` in the app's folder and in Program Files.
 pub const EXE_NAME: &str = "rustyfiles-elevated.exe";
@@ -414,7 +415,8 @@ pub fn send_table<W: std::io::Write>(t: &mft::Table, letter: char, shown: &[bool
         if !e.used() || l.record < FIRST_USER_RECORD || e.attrs & REPARSE != 0 || !shown.get(l.parent as usize).copied().unwrap_or(false) {
             continue;
         }
-        w.link(&wire::WireLink { record: l.record, parent: l.parent, dir: e.dir(), size: if e.dir() { 0 } else { e.size }, name: t.name(l) })?;
+        let (size, alloc) = if e.dir() { (0, 0) } else { (e.size, e.alloc) };
+        w.link(&wire::WireLink { record: l.record, parent: l.parent, dir: e.dir(), size, alloc, name: t.name(l) })?;
     }
     w.end()
 }
