@@ -1148,6 +1148,12 @@ impl Render for DesktopView {
         crate::shell::timing::mark("desktop: first render");
         if !std::mem::replace(&mut self.focused_once, true) {
             window.focus(&self.focus, cx);
+            cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_window_active() {
+                    this.cancel_pointer(cx);
+                }
+            })
+            .detach();
         }
         // the item being renamed is gone (deleted, or renamed by another program): its box is not in the frame any more, so GPUI has
         // taken the keyboard away from it, and nothing would work until a click
