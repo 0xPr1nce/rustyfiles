@@ -372,19 +372,10 @@ impl FolderView {
         if shell {
             crate::shell_view::read_only_notice(cx);
         }
-        let sftp = self.location().path().is_some_and(rf_win::sftp::is_sftp);
-        if sftp {
-            crate::shell_view::sftp_read_only_notice(cx);
-        }
-        shell || sftp
+        shell
     }
 
     pub fn copy_to_clipboard(&mut self, kind: Transfer, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.location().path().is_some_and(rf_win::sftp::is_sftp) {
-            // (an SFTP item on the clipboard would be pasted as a local path: transfers come later, issue 1379)
-            crate::shell_view::sftp_read_only_notice(cx);
-            return;
-        }
         if matches!(self.location(), rf_core::Location::Shell { .. }) {
             // items of a phone: copied out with the shell's engine; a cut deletes them from the device once they were pasted
             crate::shell_view::copy_items(cx, self.selection_shell(), kind == rf_win::fileops::Transfer::Move);
@@ -396,7 +387,7 @@ impl FolderView {
         }
         // items of an FTP server: as a phone's, fetched by Windows' engine into a temp folder and those copies put on the clipboard
         // (issue 223: the clipboard got the `ftp://` addresses, which no paste can use)
-        if paths.first().is_some_and(|p| rf_win::ftp::is_ftp(p)) {
+        if paths.first().is_some_and(|p| rf_win::ftp::is_remote(p)) {
             crate::shell_view::copy_ftp(cx, self.ftp_items(&paths), kind == Transfer::Move);
             return;
         }
@@ -547,7 +538,7 @@ impl FolderView {
                         title,
                         move |_| {
                             for (url, is_dir) in &items {
-                                rf_win::ftp::delete(url, *is_dir)?;
+                                rf_win::remote::delete(url, *is_dir)?;
                             }
                             Ok(true)
                         },
@@ -648,7 +639,7 @@ impl FolderView {
             return;
         }
         let Some(dir) = self.current_dir() else { return };
-        if rf_win::ftp::is_ftp(&dir) {
+        if rf_win::ftp::is_remote(&dir) {
             return;
         }
         let (tx, rx) = oneshot::channel();
@@ -685,15 +676,33 @@ impl FolderView {
         rf_win::sta::run_clipboard(move |owner| {
             let _ = tx.send(rf_win::clipboard::get_files(owner).map_err(|e| log::warn!("paste: {e:#}")).ok().flatten());
         });
-        if rf_win::ftp::is_ftp(&dir) {
+        if rf_win::ftp::is_remote(&dir) {
             // FTP: upload the clipboard files (folders are skipped), then refresh
             let url = dir.to_string_lossy().into_owned();
             cx.spawn(async move |this, cx| {
                 if let Ok(Some((paths, _))) = rx.await {
+                    // items cut on this same SFTP server: moved there by a rename on the server, nothing goes down and back up
+                    if let Some(urls) = crate::shell_view::take_server_cut(&paths, &url) {
+                        let (tx, done) = oneshot::channel();
+                        let _ = cx.update(|cx| {
+                            crate::status_center::start(cx, t!("Moving on the SFTP server").to_string(), move |_| {
+                                let r = rf_win::sftp::move_into(&urls, &url);
+                                // (the copies on the clipboard have done their part: the items are where they were moved, or stayed)
+                                for p in &paths {
+                                    let _ = if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) };
+                                }
+                                let _ = tx.send(());
+                                r.map(|()| true).map_err(Into::into)
+                            });
+                        });
+                        let _ = done.await;
+                        let _ = this.update(cx, |v, cx| v.refresh(cx));
+                        return;
+                    }
                     let work = cx.background_spawn(async move {
                         // (folders with all they hold)
                         for p in &paths {
-                            if let Err(e) = rf_win::ftp::upload_tree(p, &url) {
+                            if let Err(e) = rf_win::remote::upload_tree(p, &url) {
                                 log::warn!("ftp upload {p:?}: {e}");
                             }
                         }
@@ -780,7 +789,7 @@ impl FolderView {
             return;
         }
         let Some(dir) = self.current_dir() else { return };
-        if rf_win::ftp::is_ftp(&dir) || crate::archive_view::split(&dir).is_some() {
+        if rf_win::ftp::is_remote(&dir) || crate::archive_view::split(&dir).is_some() {
             return;
         }
         let paths = self.selection_paths();
@@ -838,12 +847,8 @@ impl FolderView {
         if paths.is_empty() {
             return;
         }
-        if rf_win::ftp::is_ftp(&paths[0]) {
+        if rf_win::ftp::is_remote(&paths[0]) {
             self.delete_on_ftp(paths, window, cx);
-            return;
-        }
-        if rf_win::sftp::is_sftp(&paths[0]) {
-            crate::shell_view::sftp_read_only_notice(cx);
             return;
         }
         // inside an archive: remove the entries from it (always asks: there is no recycle bin).
@@ -989,7 +994,7 @@ impl FolderView {
         }
         let name = if folder { t!("Yeni klasör") } else { t!("Yeni metin belgesi") }.to_string();
         // on an FTP server: the server makes the folder, an empty file is uploaded (issue 223); then the rename box, as anywhere
-        if rf_win::ftp::is_ftp(&dir) {
+        if rf_win::ftp::is_remote(&dir) {
             let taken: Vec<String> = self.entries.iter().map(|e| e.name.to_lowercase()).collect();
             let ext = if folder { "" } else { ".txt" };
             let mut pick = format!("{name}{ext}");
@@ -1002,13 +1007,13 @@ impl FolderView {
             let made = pick.clone();
             let task = cx.background_spawn(async move {
                 if folder {
-                    return rf_win::ftp::make_dir(&url, &made);
+                    return rf_win::remote::make_dir(&url, &made);
                 }
                 let tmp = std::env::temp_dir().join(format!("rustyfiles-new-{}", std::process::id()));
                 std::fs::create_dir_all(&tmp)?;
                 let file = tmp.join(&made);
                 std::fs::write(&file, b"")?;
-                let r = rf_win::ftp::upload(&file, &url);
+                let r = rf_win::remote::upload(&file, &url);
                 let _ = std::fs::remove_file(&file);
                 r
             });
@@ -1276,13 +1281,13 @@ impl FolderView {
                     }
                     // a folder that is renamed: nothing of ours may hold one under it (issue 1236; see `workspace::release_paths`)
                     let _ = cx.update(|cx| crate::workspace::release_paths(std::slice::from_ref(&f2), cx));
-                    let ftp = rf_win::ftp::is_ftp(&f2);
+                    let ftp = rf_win::ftp::is_remote(&f2);
                     let result = loop {
                         let (tx, rx) = oneshot::channel::<anyhow::Result<bool>>();
                         let (f3, n3) = (f2.clone(), n2.clone());
                         bg("rename", move || {
                             // (an FTP server's item: the server renames it, issue 223)
-                            let r = if ftp { rf_win::ftp::rename(&f3.to_string_lossy(), &n3).map(|()| true).map_err(Into::into) } else { fileops::rename(&f3, &n3) };
+                            let r = if ftp { rf_win::remote::rename(&f3.to_string_lossy(), &n3).map(|()| true).map_err(Into::into) } else { fileops::rename(&f3, &n3) };
                             let _ = tx.send(r);
                             Ok(true)
                         });
@@ -1585,7 +1590,7 @@ impl FolderView {
         }
         // An FTP server's items: Windows' FTP folder hands them over as virtual files too (and our own windows take none), so up to
         // the same size they are downloaded first and dragged as real files that may only be copied (issue 223).
-        if items.first().is_some_and(|p| rf_win::ftp::is_ftp(p)) {
+        if items.first().is_some_and(|p| rf_win::ftp::is_remote(p)) {
             let bytes: u64 = self.selected.iter().filter_map(|&i| self.entries.get(i as usize)).map(|e| e.size).sum();
             if bytes <= DRAG_EXTRACT_MAX {
                 drag_ftp_items_out(self.ftp_items(&items));
@@ -1611,7 +1616,7 @@ fn drag_ftp_items_out(items: Vec<(String, bool)>) {
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         let dest = crate::archive_view::temp_root().join(format!("ftp-{stamp:x}"));
         let real: std::io::Result<Vec<PathBuf>> =
-            std::fs::create_dir_all(&dest).and_then(|()| items.iter().map(|(url, is_dir)| rf_win::ftp::download_into(url, *is_dir, &dest)).collect());
+            std::fs::create_dir_all(&dest).and_then(|()| items.iter().map(|(url, is_dir)| rf_win::remote::download_into(url, *is_dir, &dest)).collect());
         let real = match real {
             Ok(r) => r,
             Err(e) => {

@@ -1,7 +1,9 @@
 //! Shell folders without a file-system path (an MTP phone, Phone Link's mobile devices):
 //! copying items out and the notice for what a first, read-only version leaves out.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use rf_win::shellfolder::ShellChild;
 
@@ -11,13 +13,6 @@ use crate::t;
 pub fn read_only_notice(cx: &mut gpui_kit::App) {
     crate::status_center::start(cx, t!("Bu klasör salt okunur").to_string(), |_| {
         Err(anyhow::anyhow!(t!("Telefon gibi cihazlardaki öğeler burada değiştirilemez; kopyalayıp başka bir klasöre yapıştırabilirsiniz.")))
-    });
-}
-
-/// The same for an SFTP server, whose first version only browses (issue 1379): opening, copying and changing come with transfers.
-pub fn sftp_read_only_notice(cx: &mut gpui_kit::App) {
-    crate::status_center::start(cx, t!("This SFTP folder can only be browsed").to_string(), |_| {
-        Err(anyhow::anyhow!(t!("Opening, copying and changing files on an SFTP server come in a later version.")))
     });
 }
 
@@ -165,7 +160,7 @@ pub fn copy_ftp(cx: &mut gpui_kit::App, items: Vec<(String, bool)>, cut: bool) {
         std::fs::create_dir_all(&dest)?;
         let mut real = Vec::new();
         for (url, is_dir) in &items {
-            real.push(rf_win::ftp::download_into(url, *is_dir, &dest)?);
+            real.push(rf_win::remote::download_into(url, *is_dir, &dest)?);
         }
         if rf_win::clipboard::sequence() != seq {
             return Ok(true);
@@ -178,17 +173,57 @@ pub fn copy_ftp(cx: &mut gpui_kit::App, items: Vec<(String, bool)>, cut: bool) {
         });
         let ours = rx.recv().map_err(|_| anyhow::anyhow!("clipboard"))??;
         if cut {
+            // (an SFTP cut pasted on the same server is moved there instead, `take_server_cut`: then nothing is deleted here)
+            let moved = Arc::new(AtomicBool::new(false));
+            if items.iter().all(|(u, _)| rf_win::sftp::is_sftp(Path::new(u))) {
+                let urls = items.iter().map(|(u, _)| u.clone()).collect();
+                server_cuts().lock().unwrap().push(ServerCut { copies: real.clone(), urls, moved: moved.clone() });
+            }
             std::thread::spawn(move || {
+                let copies = real.clone();
+                let flag = moved.clone();
                 delete_once_moved(real, ours, move || {
+                    if flag.load(Ordering::SeqCst) {
+                        return Ok(());
+                    }
                     for (url, is_dir) in &items {
-                        rf_win::ftp::delete(url, *is_dir)?;
+                        rf_win::remote::delete(url, *is_dir)?;
                     }
                     Ok(())
-                })
+                });
+                server_cuts().lock().unwrap().retain(|c| c.copies != copies);
             });
         }
         Ok(true)
     });
+}
+
+/// An SFTP cut waiting for its paste: the temp `copies` on the clipboard, the items' addresses, and whether a paste on the same
+/// server moved the items there itself (then the originals are not deleted).
+struct ServerCut {
+    copies: Vec<PathBuf>,
+    urls: Vec<String>,
+    moved: Arc<AtomicBool>,
+}
+
+fn server_cuts() -> &'static Mutex<Vec<ServerCut>> {
+    static CUTS: OnceLock<Mutex<Vec<ServerCut>>> = OnceLock::new();
+    CUTS.get_or_init(Default::default)
+}
+
+/// A paste of `pasted` (the clipboard's files) into the SFTP folder `dir_url`: when they are the copies of a cut made on that same
+/// server, the items' addresses, and the cut is taken: from now on its originals are not deleted by the copies going away. The
+/// paste then moves the items on the server (`rf_win::sftp::move_into`) and removes the copies.
+pub fn take_server_cut(pasted: &[PathBuf], dir_url: &str) -> Option<Vec<String>> {
+    let cuts = server_cuts().lock().unwrap();
+    let cut = cuts.iter().find(|c| {
+        c.copies.len() == pasted.len()
+            && c.copies.iter().all(|p| pasted.contains(p))
+            && c.urls.iter().all(|u| rf_win::sftp::same_server(u, dir_url))
+            && !c.moved.load(Ordering::SeqCst)
+    })?;
+    cut.moved.store(true, Ordering::SeqCst);
+    Some(cut.urls.clone())
 }
 
 /// Waits (up to an hour) for a paste to move the temp `copies` of a cut away, then deletes the originals (`delete_originals`). Gives up

@@ -1137,7 +1137,7 @@ fn transfer_now(
     }
     // onto an FTP server: the server's own upload, folders with all they hold (Windows' FTP folder cannot be reached through its
     // engine, issue 223); a move deletes the local items once they are all up
-    if rf_win::ftp::is_ftp(&dest) {
+    if rf_win::ftp::is_remote(&dest) {
         let url = dest.to_string_lossy().replace('\\', "/");
         let title = format!("{}: {} → {}", t!("Kopyalanıyor"), named(&sources), short(&dest));
         let (reread, noted) = reread_after();
@@ -1153,7 +1153,7 @@ fn transfer_now(
             move |_| {
                 noted.note(kind, &sources, &dest);
                 for s in &sources {
-                    rf_win::ftp::upload_tree(s, &url)?;
+                    rf_win::remote::upload_tree(s, &url)?;
                 }
                 if kind == Transfer::Move {
                     fileops::delete(&sources, false)?;
@@ -1900,7 +1900,7 @@ pub fn convert_tables(cx: &mut App, sources: Vec<std::path::PathBuf>, format: rf
 
 /// A place only Windows' own engine reaches: an item of a shell folder (a phone's, `::{...}`) or of an FTP server.
 fn is_shell_name(p: &std::path::Path) -> bool {
-    p.to_string_lossy().starts_with("::") || rf_win::ftp::is_ftp(p)
+    p.to_string_lossy().starts_with("::") || rf_win::ftp::is_remote(p)
 }
 
 /// Items of a shell folder (a phone's) deleted for good by Windows' engine (the device has no recycle bin), then `after`.

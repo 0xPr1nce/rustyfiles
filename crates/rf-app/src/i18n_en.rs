@@ -3320,9 +3320,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Sonraki fark (↓)", "Next difference (↓)"),
     // SFTP (issue 1379): English in both places, the Turkish is for the maintainer
     ("SFTP server is waiting for an answer", "SFTP server is waiting for an answer"),
-    ("This SFTP folder can only be browsed", "This SFTP folder can only be browsed"),
     ("Properties are not shown for items on an SFTP server yet.", "Properties are not shown for items on an SFTP server yet."),
-    ("Opening, copying and changing files on an SFTP server come in a later version.", "Opening, copying and changing files on an SFTP server come in a later version."),
+    ("Moving on the SFTP server", "Moving on the SFTP server"),
     ("rustyfiles has not connected to {server} before and cannot tell that it is the server it claims to be. Its key:", "rustyfiles has not connected to {server} before and cannot tell that it is the server it claims to be. Its key:"),
     ("Trust it only if this is the server's fingerprint. Trusted, it is added to known_hosts, as ssh does.", "Trust it only if this is the server's fingerprint. Trusted, it is added to known_hosts, as ssh does."),
     ("Trust this server?", "Trust this server?"),

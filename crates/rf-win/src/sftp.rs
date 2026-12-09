@@ -418,6 +418,21 @@ fn safe_name(name: &str) -> bool {
 }
 
 /// An entry as the folder view shows it; names starting with a dot are hidden, as Unix keeps them.
+/// Whether a server's name can be a file's name on this PC as it is. Windows takes `CON`, `NUL`, `COM1`… (with any extension) for
+/// devices, and drops a name's trailing dots and spaces, so `a.` would be written over `a`; such items are left out of a download.
+pub fn local_name_ok(name: &str) -> bool {
+    const DEVICES: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
+    let stem = name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    let numbered = (stem.starts_with("COM") || stem.starts_with("LPT"))
+        && stem.len() == 4
+        && stem[3..].chars().all(|c| c.is_ascii_digit() || "¹²³".contains(c));
+    safe_name(name)
+        && !name.ends_with(['.', ' '])
+        && !name.chars().any(|c| matches!(c, '<' | '>' | '"' | '|' | '?' | '*'))
+        && !DEVICES.contains(&stem.as_str())
+        && !numbered
+}
+
 fn entry(name: &str, dir: bool, size: u64, mtime: Option<u32>) -> Entry {
     const HIDDEN: u32 = 0x2;
     const DIRECTORY: u32 = 0x10;
@@ -451,9 +466,263 @@ pub fn list(url: &str) -> std::io::Result<Vec<Entry>> {
     })
 }
 
+/// Runs `work` on `url`'s server with the server's path of `url` (`/~` resolved). A connection the server already closed is opened
+/// again first; nothing that changes the server is tried twice, since a connection lost halfway may have done its part.
+fn on_server<T>(url: &str, work: impl AsyncFn(&SftpSession, String) -> std::io::Result<T>) -> std::io::Result<T> {
+    let u = SftpUrl::parse(url).ok_or_else(|| fail(crate::tr::tr("invalid SFTP address")))?;
+    runtime().block_on(async {
+        let mut c = conn(&u).await?;
+        if c._handle.is_closed() {
+            pool().lock().unwrap().remove(&u.target());
+            c = conn(&u).await?;
+        }
+        let path = real_path(&c.sftp, &u.path).await?;
+        work(&c.sftp, path).await
+    })
+}
+
+fn sftp_error(what: &'static str, path: &str, e: impl std::fmt::Display) -> std::io::Error {
+    // (a server's refusal named twice, "Permission denied: Permission denied", is said once, as in `says`)
+    let e = e.to_string();
+    let e = match e.split_once(": ") {
+        Some((name, msg)) if name.eq_ignore_ascii_case(msg.trim()) => name.to_string(),
+        _ => e,
+    };
+    fail(format!("{}: {path}: {e}", crate::tr::tr(what)))
+}
+
+/// Deletes `url`: a file, or a folder with all it holds. A link is deleted itself, never what it points to, and only what the
+/// listing said is a folder is emptied.
+pub fn delete(url: &str, is_dir: bool) -> std::io::Result<()> {
+    on_server(url, async |sftp, path| delete_on(sftp, path, is_dir, 0).await)
+}
+
+async fn delete_on(sftp: &SftpSession, path: String, is_dir: bool, depth: u32) -> std::io::Result<()> {
+    // The listing shows a link to a folder as the folder (it opens like one), so what the server says of the path itself decides:
+    // a link is removed as a link, and only a real folder is emptied; emptying through a link would delete what it points to.
+    let own = sftp.symlink_metadata(path.as_str()).await.map_err(|e| sftp_error("SFTP delete", &path, e))?;
+    if !is_dir || own.is_symlink() || !own.is_dir() {
+        return sftp.remove_file(path.as_str()).await.map_err(|e| sftp_error("SFTP delete", &path, e));
+    }
+    if depth > 64 {
+        return Err(sftp_error("SFTP delete", &path, "folders too deep"));
+    }
+    let read = sftp.read_dir(path.as_str()).await.map_err(|e| sftp_error("SFTP delete", &path, e))?;
+    for e in read {
+        let name = e.file_name();
+        // (a name that would not stay inside this folder is not followed; each item is asked about again before it goes, above)
+        if !safe_name(&name) {
+            continue;
+        }
+        let dir = e.file_type().is_dir();
+        Box::pin(delete_on(sftp, join(&path, &name), dir, depth + 1)).await?;
+    }
+    sftp.remove_dir(path.as_str()).await.map_err(|e| sftp_error("SFTP delete", &path, e))
+}
+
+/// Renames `url` to `new_name` in the same folder.
+pub fn rename(url: &str, new_name: &str) -> std::io::Result<()> {
+    if !safe_name(new_name) {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, crate::tr::tr("invalid name")));
+    }
+    on_server(url, async |sftp, path| {
+        let parent = path.rsplit_once('/').map_or("/", |(p, _)| if p.is_empty() { "/" } else { p }).to_string();
+        sftp.rename(path.as_str(), join(&parent, new_name)).await.map_err(|e| sftp_error("SFTP rename", &path, e))
+    })
+}
+
+/// Whether `a` and `b` are on the same server, as the same user: a move between them can be done on the server.
+pub fn same_server(a: &str, b: &str) -> bool {
+    matches!((SftpUrl::parse(a), SftpUrl::parse(b)), (Some(a), Some(b)) if a.target() == b.target())
+}
+
+/// Moves the items `urls` into the folder `dir_url` on the same server, each by a rename on the server: nothing goes down to the
+/// PC and back up (a move cut and pasted within a server was downloaded, uploaded and deleted, PR 1490 / issue 1379). Uses
+/// `posix-rename@openssh.com` when the server lists it, the plain rename otherwise. A name already in the folder is never
+/// replaced (posix-rename would replace it): that item is left where it was and reported, the others still move. A folder is
+/// not moved into itself.
+pub fn move_into(urls: &[String], dir_url: &str) -> std::io::Result<()> {
+    let target = SftpUrl::parse(dir_url).ok_or_else(|| fail(crate::tr::tr("invalid SFTP address")))?.target();
+    let mut from = Vec::new();
+    for url in urls {
+        let u = SftpUrl::parse(url).filter(|u| u.target() == target).ok_or_else(|| fail(crate::tr::tr("invalid SFTP address")))?;
+        from.push(u.path);
+    }
+    on_server(dir_url, async |sftp, dir| {
+        let mut first_error = None;
+        for path in &from {
+            let path = real_path(sftp, path).await?;
+            let name = path.rsplit('/').next().unwrap_or_default();
+            if !safe_name(name) {
+                continue;
+            }
+            let to = join(&dir, name);
+            if to == path {
+                continue;
+            }
+            let moved = async {
+                if dir == path || dir.starts_with(&format!("{path}/")) {
+                    return Err(sftp_error("SFTP move", &path, crate::tr::tr("a folder cannot go into itself")));
+                }
+                if sftp.symlink_metadata(to.as_str()).await.is_ok() {
+                    return Err(sftp_error("SFTP move", &to, crate::tr::tr("already exists")));
+                }
+                if !sftp.posix_rename(path.as_str(), to.as_str()).await.map_err(|e| sftp_error("SFTP move", &path, e))? {
+                    sftp.rename(path.as_str(), to.as_str()).await.map_err(|e| sftp_error("SFTP move", &path, e))?;
+                }
+                Ok(())
+            };
+            if let Err(e) = moved.await {
+                first_error.get_or_insert(e);
+            }
+        }
+        first_error.map_or(Ok(()), Err)
+    })
+}
+
+/// Makes the folder `name` inside `dir_url`.
+pub fn make_dir(dir_url: &str, name: &str) -> std::io::Result<()> {
+    if !safe_name(name) {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, crate::tr::tr("invalid name")));
+    }
+    on_server(dir_url, async |sftp, path| {
+        let made = join(&path, name);
+        sftp.create_dir(made.as_str()).await.map_err(|e| sftp_error("SFTP new folder", &made, e))
+    })
+}
+
+/// Downloads the file `url` to `dest`.
+pub fn download(url: &str, dest: &Path) -> std::io::Result<()> {
+    on_server(url, async |sftp, path| fetch(sftp, path, false, dest, 0).await)
+}
+
+/// Downloads `url` into the local folder `dest_dir` under its own name: a file, or a folder with all it holds. Returns what was made.
+pub fn download_into(url: &str, is_dir: bool, dest_dir: &Path) -> std::io::Result<PathBuf> {
+    let name = SftpUrl::parse(url).and_then(|u| u.path.rsplit('/').next().map(str::to_string)).filter(|n| local_name_ok(n)).unwrap_or_else(|| "sftp".into());
+    let local = dest_dir.join(name);
+    on_server(url, async |sftp, path| fetch(sftp, path, is_dir, &local, 0).await)?;
+    Ok(local)
+}
+
+async fn fetch(sftp: &SftpSession, path: String, is_dir: bool, local: &Path, depth: u32) -> std::io::Result<()> {
+    use tokio::io::AsyncReadExt;
+    if !is_dir {
+        let mut from = sftp.open(path.as_str()).await.map_err(|e| sftp_error("SFTP download", &path, e))?;
+        let mut to = std::fs::File::create(local)?;
+        let mut buf = vec![0u8; 256 * 1024];
+        loop {
+            let n = from.read(&mut buf).await.map_err(|e| sftp_error("SFTP download", &path, e))?;
+            if n == 0 {
+                return Ok(());
+            }
+            std::io::Write::write_all(&mut to, &buf[..n])?;
+        }
+    }
+    if depth > 64 {
+        return Err(sftp_error("SFTP download", &path, "folders too deep"));
+    }
+    std::fs::create_dir_all(local)?;
+    let read = sftp.read_dir(path.as_str()).await.map_err(|e| sftp_error("SFTP download", &path, e))?;
+    for e in read {
+        let name = e.file_name();
+        // (only names that stay inside `local` and mean the same file on this PC)
+        if !local_name_ok(&name) {
+            continue;
+        }
+        let inner = join(&path, &name);
+        let dir = if e.file_type().is_symlink() {
+            // Inside a folder a link to a file is fetched as the file, and a link to a folder is not followed: links that point at
+            // each other would make the copy grow without end, whatever the depth limit. The folder the user chose is fetched even
+            // when it is a link.
+            match sftp.metadata(inner.as_str()).await {
+                Ok(m) if m.is_dir() => continue,
+                Ok(_) => false,
+                Err(_) => continue,
+            }
+        } else {
+            e.file_type().is_dir()
+        };
+        Box::pin(fetch(sftp, inner, dir, &local.join(&name), depth + 1)).await?;
+    }
+    Ok(())
+}
+
+/// Uploads the local file `local` into the remote folder `dir_url`, over a file of that name already there.
+pub fn upload(local: &Path, dir_url: &str) -> std::io::Result<()> {
+    let name = local_name(local)?;
+    on_server(dir_url, async |sftp, path| put(sftp, local, join(&path, &name)).await)
+}
+
+/// Uploads the local file or folder `local` into the remote folder `dir_url` (a folder with all it holds; one that is already
+/// there is written into).
+pub fn upload_tree(local: &Path, dir_url: &str) -> std::io::Result<()> {
+    let name = local_name(local)?;
+    on_server(dir_url, async |sftp, path| put_tree(sftp, local, join(&path, &name), 0).await)
+}
+
+fn local_name(local: &Path) -> std::io::Result<String> {
+    local
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, crate::tr::tr("dosya adı yok")))
+}
+
+async fn put_tree(sftp: &SftpSession, local: &Path, remote: String, depth: u32) -> std::io::Result<()> {
+    if !local.is_dir() {
+        return put(sftp, local, remote).await;
+    }
+    if depth > 64 {
+        return Err(sftp_error("SFTP upload", &remote, "folders too deep"));
+    }
+    if let Err(e) = sftp.create_dir(remote.as_str()).await {
+        // (already there: written into; anything else shows when its files fail)
+        log::debug!("sftp mkdir {remote}: {e}");
+    }
+    for e in std::fs::read_dir(local)? {
+        let p = e?.path();
+        let name = local_name(&p)?;
+        Box::pin(put_tree(sftp, &p, join(&remote, &name), depth + 1)).await?;
+    }
+    Ok(())
+}
+
+async fn put(sftp: &SftpSession, local: &Path, remote: String) -> std::io::Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let mut from = std::fs::File::open(local)?;
+    let mut to = sftp.create(remote.as_str()).await.map_err(|e| sftp_error("SFTP upload", &remote, e))?;
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        let n = std::io::Read::read(&mut from, &mut buf)?;
+        if n == 0 {
+            break;
+        }
+        to.write_all(&buf[..n]).await.map_err(|e| sftp_error("SFTP upload", &remote, e))?;
+    }
+    to.shutdown().await.map_err(|e| sftp_error("SFTP upload", &remote, e))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_windows_would_read_otherwise_is_not_downloaded_as_it_is() {
+        for ok in ["readme.txt", ".profile", "console.log", "COM10", "nul-ish.txt", "a b"] {
+            assert!(local_name_ok(ok), "{ok}");
+        }
+        for bad in ["CON", "con.txt", "NUL", "aux.tar.gz", "COM1", "lpt9.log", "a.", "a ", "a?b", "a*", "x|y", "..."] {
+            assert!(!local_name_ok(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_move_stays_on_its_server_and_user() {
+        assert!(same_server("sftp://me@h:22/a/x", "sftp://me@h/b"));
+        assert!(!same_server("sftp://me@h/a", "sftp://you@h/a"));
+        assert!(!same_server("sftp://me@h/a", "sftp://me@h:2222/a"));
+        assert!(!same_server("sftp://me@h/a", "ftp://me@h/a"));
+        assert!(move_into(&["sftp://me@other/x".into()], "sftp://me@h/b").is_err(), "not moved across servers");
+    }
 
     #[test]
     fn a_name_that_would_leave_the_folder_is_left_out() {
@@ -582,5 +851,66 @@ mod tests {
         russh::keys::known_hosts::learn_known_hosts_path("127.0.0.1", 2224, &other, &path).unwrap();
         let e = list("sftp://tester@127.0.0.1:2224/").expect_err("refused").to_string();
         assert!(Question::decode(&e).is_none() && e.contains("known_hosts"), "{e}");
+    }
+
+    /// Against the test server where the home's key signs in, `RF_SFTP_RW` set: a folder made, files and a folder sent up and back, renamed, deleted.
+    #[test]
+    fn live_changes() {
+        if std::env::var("RF_SFTP_RW").is_err() {
+            return;
+        }
+        let base = "sftp://tester@127.0.0.1:2222/";
+        let names = |url: &str| -> Vec<String> { list(url).expect("list").iter().map(|e| e.name.to_string()).collect() };
+        // (the server's key trusted first if no other test did)
+        if let Err(e) = list(base)
+            && let Some(Question::UnknownKey { target, fingerprint, .. }) = Question::decode(&e.to_string())
+        {
+            trust(&target, &fingerprint).expect("trust");
+        }
+        let _ = delete(&format!("{base}rw"), true);
+        make_dir(base, "rw").expect("new folder");
+        let rw = format!("{base}rw");
+        let local = std::env::temp_dir().join(format!("rf-sftp-rw-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&local);
+        std::fs::create_dir_all(local.join("tree/inner")).unwrap();
+        let body: Vec<u8> = (0..700_000u32).map(|i| (i * 7) as u8).collect();
+        std::fs::write(local.join("big.bin"), &body).unwrap();
+        std::fs::write(local.join("tree/inner/x.txt"), b"x").unwrap();
+        upload(&local.join("big.bin"), &rw).expect("upload");
+        upload_tree(&local.join("tree"), &rw).expect("upload a folder");
+        assert_eq!(names(&rw).len(), 2);
+        let back = local.join("back.bin");
+        download(&format!("{rw}/big.bin"), &back).expect("download");
+        assert_eq!(std::fs::read(&back).unwrap(), body, "the file comes back as it went");
+        let got = download_into(&format!("{rw}/tree"), true, &local.join("got")).expect("download a folder");
+        assert_eq!(std::fs::read(got.join("inner/x.txt")).unwrap(), b"x");
+        rename(&format!("{rw}/big.bin"), "renamed.bin").expect("rename");
+        assert!(names(&rw).contains(&"renamed.bin".to_string()));
+        assert!(rename(&format!("{rw}/renamed.bin"), r"..\out").is_err(), "a name that leaves the folder is refused");
+        // a move on the server: into a folder, never over a name already there, never a folder into itself
+        move_into(&[format!("{rw}/renamed.bin")], &format!("{rw}/tree")).expect("move on the server");
+        assert!(names(&format!("{rw}/tree")).contains(&"renamed.bin".to_string()) && !names(&rw).contains(&"renamed.bin".to_string()));
+        upload(&local.join("big.bin"), &format!("{rw}/tree/inner")).expect("a second file");
+        std::fs::write(local.join("renamed.bin"), b"other").unwrap();
+        upload(&local.join("renamed.bin"), &rw).expect("same name above");
+        assert!(move_into(&[format!("{rw}/renamed.bin")], &format!("{rw}/tree")).is_err(), "a name already there is not replaced");
+        assert_eq!(download(&format!("{rw}/tree/renamed.bin"), &local.join("kept.bin")).map(|()| std::fs::read(local.join("kept.bin")).unwrap()).unwrap(), body);
+        assert!(move_into(&[format!("{rw}/tree")], &format!("{rw}/tree/inner")).is_err(), "a folder does not go into itself");
+        // a link to a folder, listed as a folder, is deleted itself: what it points to stays (where the server can make links;
+        // servers differ on the order of symlink's two paths, so whichever made a link to the folder counts)
+        let link = |a: &'static str, b: &'static str| {
+            on_server(&rw, async |sftp, path| sftp.symlink(join(&path, a), join(&path, b)).await.map_err(|e| fail(e.to_string())))
+        };
+        if link("link", "tree").is_ok() || link("tree", "link").is_ok() {
+            let listed = list(&rw).expect("list");
+            if listed.iter().any(|e| &*e.name == "link" && e.is_dir()) {
+                delete(&format!("{rw}/link"), true).expect("delete a link");
+                let tree = list(&format!("{rw}/tree")).expect("the folder is still there");
+                assert!(tree.iter().any(|e| &*e.name == "inner"), "the folder a link pointed to keeps what it holds");
+            }
+        }
+        delete(&rw, true).expect("delete a folder with all it holds");
+        assert!(!names(base).contains(&"rw".to_string()));
+        let _ = std::fs::remove_dir_all(&local);
     }
 }
