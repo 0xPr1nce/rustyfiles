@@ -1004,25 +1004,29 @@ impl FolderView {
                 n += 1;
             }
             let url = dir.to_string_lossy().replace('\\', "/");
-            let made = pick.clone();
             let task = cx.background_spawn(async move {
                 if folder {
-                    return rf_win::remote::make_dir(&url, &made);
+                    return rf_win::remote::make_dir(&url, &pick).map(|()| pick);
                 }
-                let tmp = std::env::temp_dir().join(format!("rustyfiles-new-{}", std::process::id()));
-                std::fs::create_dir_all(&tmp)?;
-                let file = tmp.join(&made);
-                std::fs::write(&file, b"")?;
-                let r = rf_win::remote::upload(&file, &url);
-                let _ = std::fs::remove_file(&file);
-                r
+                // (the listing may be older than the server: a name taken since is passed over, not written over, #1716)
+                let mut pick = pick;
+                loop {
+                    match rf_win::remote::new_file(&url, &pick) {
+                        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 100 => {
+                            pick = format!("{name} ({n}){ext}");
+                            n += 1;
+                        }
+                        r => return r.map(|()| pick),
+                    }
+                }
             });
             cx.spawn(async move |this, cx| {
-                if let Err(e) = task.await {
-                    log::warn!("ftp: new item: {e}");
-                    return;
+                match task.await {
+                    Ok(pick) => {
+                        let _ = this.update(cx, |v, cx| v.expect_new_item(Some(pick), cx));
+                    }
+                    Err(e) => log::warn!("ftp: new item: {e}"),
                 }
-                let _ = this.update(cx, |v, cx| v.expect_new_item(Some(pick), cx));
             })
             .detach();
             return;
@@ -1615,8 +1619,19 @@ fn drag_ftp_items_out(items: Vec<(String, bool)>) {
     std::thread::spawn(move || {
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         let dest = crate::archive_view::temp_root().join(format!("ftp-{stamp:x}"));
-        let real: std::io::Result<Vec<PathBuf>> =
-            std::fs::create_dir_all(&dest).and_then(|()| items.iter().map(|(url, is_dir)| rf_win::remote::download_into(url, *is_dir, &dest)).collect());
+        // (an item whose name Windows cannot use, or that differs from another only in case, is left out of the drag, #1716)
+        let real: std::io::Result<Vec<PathBuf>> = std::fs::create_dir_all(&dest).and_then(|()| {
+            items
+                .iter()
+                .filter_map(|(url, is_dir)| match rf_win::remote::download_into(url, *is_dir, &dest) {
+                    Err(e) if matches!(e.kind(), std::io::ErrorKind::InvalidInput | std::io::ErrorKind::AlreadyExists) => {
+                        log::info!("drag: left out: {e}");
+                        None
+                    }
+                    r => Some(r),
+                })
+                .collect()
+        });
         let real = match real {
             Ok(r) => r,
             Err(e) => {

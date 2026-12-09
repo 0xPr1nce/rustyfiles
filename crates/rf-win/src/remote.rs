@@ -23,6 +23,21 @@ pub fn make_dir(dir_url: &str, name: &str) -> std::io::Result<()> {
     if is_sftp(dir_url) { sftp::make_dir(dir_url, name) } else { ftp::make_dir(dir_url, name) }
 }
 
+/// Makes an empty file `name` in `dir_url`. On SFTP only if the name is free (`AlreadyExists` otherwise); on FTP, which has no such
+/// create, an empty file is uploaded over whatever is there, as before.
+pub fn new_file(dir_url: &str, name: &str) -> std::io::Result<()> {
+    if is_sftp(dir_url) {
+        return sftp::new_file(dir_url, name);
+    }
+    let tmp = std::env::temp_dir().join(format!("rustyfiles-new-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp)?;
+    let file = tmp.join(name);
+    std::fs::write(&file, b"")?;
+    let r = ftp::upload(&file, dir_url);
+    let _ = std::fs::remove_file(&file);
+    r
+}
+
 /// Downloads the file `url` to `dest`.
 pub fn download(url: &str, dest: &Path) -> std::io::Result<()> {
     if is_sftp(url) { sftp::download(url, dest) } else { ftp::download(url, dest) }
@@ -31,6 +46,15 @@ pub fn download(url: &str, dest: &Path) -> std::io::Result<()> {
 /// Downloads `url` into `dest_dir` under its own name: a file, or a folder with all it holds. Returns what was made.
 pub fn download_into(url: &str, is_dir: bool, dest_dir: &Path) -> std::io::Result<PathBuf> {
     if is_sftp(url) { sftp::download_into(url, is_dir, dest_dir) } else { ftp::download_into(url, is_dir, dest_dir) }
+}
+
+/// [`download_into`], saying which server paths inside the item did not come down. Only SFTP knows: on FTP the list is empty.
+pub fn download_checked(url: &str, is_dir: bool, dest_dir: &Path) -> std::io::Result<sftp::Fetched> {
+    if is_sftp(url) {
+        sftp::download_checked(url, is_dir, dest_dir)
+    } else {
+        ftp::download_into(url, is_dir, dest_dir).map(|path| sftp::Fetched { path, left_out: Vec::new() })
+    }
 }
 
 /// Uploads a local file into the remote folder `dir_url`.

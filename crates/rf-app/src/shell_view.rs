@@ -158,9 +158,32 @@ pub fn copy_ftp(cx: &mut gpui_kit::App, items: Vec<(String, bool)>, cut: bool) {
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         let dest = crate::archive_view::temp_root().join(format!("ftp-{stamp:x}"));
         std::fs::create_dir_all(&dest)?;
+        // What did not come down stays where it is: a cut deletes on the server only the items that arrived whole (#1716: a folder
+        // holding `File.txt` and `file.txt`, or a name Windows cannot use, was deleted though part of it never arrived).
         let mut real = Vec::new();
+        let mut fetched = Vec::new();
+        let mut whole = Vec::new();
+        let mut not_here: Vec<String> = Vec::new();
         for (url, is_dir) in &items {
-            real.push(rf_win::remote::download_into(url, *is_dir, &dest)?);
+            match rf_win::remote::download_checked(url, *is_dir, &dest) {
+                Ok(f) => {
+                    if f.left_out.is_empty() {
+                        whole.push((url.clone(), *is_dir));
+                    }
+                    not_here.extend(f.left_out);
+                    fetched.push(url.clone());
+                    real.push(f.path);
+                }
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::InvalidInput | std::io::ErrorKind::AlreadyExists) => not_here.push(e.to_string()),
+                Err(e) => return Err(e.into()),
+            }
+        }
+        let left = (!not_here.is_empty()).then(|| {
+            let what = if cut { t!("Not copied, left on the server:") } else { t!("Not copied:") };
+            anyhow::anyhow!("{what} {}", not_here.join(", "))
+        });
+        if real.is_empty() {
+            return Err(left.unwrap_or_else(|| anyhow::anyhow!("clipboard")));
         }
         if rf_win::clipboard::sequence() != seq {
             return Ok(true);
@@ -175,9 +198,9 @@ pub fn copy_ftp(cx: &mut gpui_kit::App, items: Vec<(String, bool)>, cut: bool) {
         if cut {
             // (an SFTP cut pasted on the same server is moved there instead, `take_server_cut`: then nothing is deleted here)
             let moved = Arc::new(AtomicBool::new(false));
-            if items.iter().all(|(u, _)| rf_win::sftp::is_sftp(Path::new(u))) {
-                let urls = items.iter().map(|(u, _)| u.clone()).collect();
-                server_cuts().lock().unwrap().push(ServerCut { copies: real.clone(), urls, moved: moved.clone() });
+            // (a move on the server takes each item whole, so all that was fetched may go; the copies on this PC may lack a part)
+            if fetched.iter().all(|u| rf_win::sftp::is_sftp(Path::new(u))) {
+                server_cuts().lock().unwrap().push(ServerCut { copies: real.clone(), urls: fetched, moved: moved.clone() });
             }
             std::thread::spawn(move || {
                 let copies = real.clone();
@@ -186,7 +209,7 @@ pub fn copy_ftp(cx: &mut gpui_kit::App, items: Vec<(String, bool)>, cut: bool) {
                     if flag.load(Ordering::SeqCst) {
                         return Ok(());
                     }
-                    for (url, is_dir) in &items {
+                    for (url, is_dir) in &whole {
                         rf_win::remote::delete(url, *is_dir)?;
                     }
                     Ok(())
@@ -194,7 +217,8 @@ pub fn copy_ftp(cx: &mut gpui_kit::App, items: Vec<(String, bool)>, cut: bool) {
                 server_cuts().lock().unwrap().retain(|c| c.copies != copies);
             });
         }
-        Ok(true)
+        // (the rest is on the clipboard; the status line names what is not)
+        left.map_or(Ok(true), Err)
     });
 }
 
