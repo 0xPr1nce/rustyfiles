@@ -2320,7 +2320,13 @@ fn render_op(ops: &Entity<Ops>, op: &OpState, p: &Palette, cx: &App) -> AnyEleme
                         .gap_2()
                         .text_xs()
                         .text_color(p.text_secondary)
-                        .child(div().flex_shrink_0().text_color(color).child(status))
+                        // a failure's reason wraps instead of running out of the card: an SFTP cut's "Not copied"
+                        // names every item it left on the server, and cut short it hid which ones (#1716)
+                        .child(if matches!(op.phase, OpPhase::Failed(_)) {
+                            div().flex_1().min_w_0().text_color(color).child(status)
+                        } else {
+                            div().flex_shrink_0().text_color(color).child(status)
+                        })
                         .children(op.current.clone().filter(|_| running).map(|c| {
                             div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(c)
                         }))
