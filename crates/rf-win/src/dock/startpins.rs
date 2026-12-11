@@ -290,24 +290,71 @@ pub fn save(path: &Path, file: &PinFile) -> std::io::Result<()> {
 /// its own). `None`: the app is not in "All apps" (a program started from a folder of its own), so it cannot be pinned in Start.
 /// Asks the shell for the known folders' places (quick): any thread.
 pub fn app_for_dock(dock: &super::model::DockApp, apps: &[App]) -> Option<usize> {
-    dock_app_in(&dock.key, dock.launch.as_ref(), apps, known_folder_id).or_else(|| {
+    // (the name match is the weakest: it is wanted only for an app that carries its own identity — a pin of the dock's own
+    // list, or a launch — never for a bare running process, whose name may be only its window's title)
+    let (_, exe) = super::model::jump_identity(dock);
+    let name = if dock.pinned || dock.launch.is_some() || exe.is_some() { dock.name.as_str() } else { "" };
+    dock_app_in(&dock.key, name, dock.launch.as_ref(), apps, known_folder_id).or_else(|| {
         // (a shortcut's app: the program its icon comes from)
-        let (_, exe) = super::model::jump_identity(dock);
-        dock_app_in(&exe?.to_string_lossy(), None, apps, known_folder_id)
+        dock_app_in(&exe?.to_string_lossy(), name, None, apps, known_folder_id)
     })
 }
 
-fn dock_app_in(key: &str, launch: Option<&super::model::Launch>, apps: &[App], expand: impl Fn(&str) -> Option<String>) -> Option<usize> {
+/// The "All apps" entry of a program file found by its name, by position in `apps`: the same ladder as [`app_for_dock`]
+/// (its id, its program under a known folder, the last two parts of its path ending the id), and — for a program only,
+/// when `by_name` — its file name without the extension against the app's name. `None`: no installed app is that program,
+/// so there is nothing to pin in Start (a Start tile is an app: it launches one program, it does not open a document).
+pub fn app_for_path(path: &Path, by_name: bool, apps: &[App]) -> Option<usize> {
+    let p = path.to_string_lossy().into_owned();
+    let launch = super::model::Launch::Exe { path: path.to_path_buf(), args: String::new() };
+    let name = if by_name {
+        path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    dock_app_in(&p, &name, Some(&launch), apps, known_folder_id)
+}
+
+fn dock_app_in(key: &str, name: &str, launch: Option<&super::model::Launch>, apps: &[App], expand: impl Fn(&str) -> Option<String>) -> Option<usize> {
     use super::model::Launch;
     let mut names: Vec<String> = vec![key.to_string()];
+    let mut exes: Vec<String> = Vec::new();
     match launch {
         Some(Launch::Packaged(aumid)) => names.push(aumid.clone()),
-        Some(Launch::Exe { path, .. }) => names.push(path.to_string_lossy().into_owned()),
+        Some(Launch::Exe { path, .. }) => {
+            let p = path.to_string_lossy().into_owned();
+            names.push(p.clone());
+            exes.push(p);
+        }
         Some(Launch::Link(_)) | None => {}
+    }
+    if key.contains('\\') || key.contains('/') {
+        exes.push(key.to_string());
     }
     names.retain(|n| !n.is_empty());
     let named = |id: &str| names.iter().any(|n| same_id(id, n));
-    apps.iter().position(|a| named(&a.id)).or_else(|| apps.iter().position(|a| expand(&a.id).is_some_and(|p| named(&p))))
+    if let Some(i) = apps.iter().position(|a| named(&a.id)) {
+        return Some(i);
+    }
+    if let Some(i) = apps.iter().position(|a| expand(&a.id).is_some_and(|p| named(&p))) {
+        return Some(i);
+    }
+    // (per-user installs — many dock pins live under %LOCALAPPDATA% — are named in "All apps" by a bare id or by their
+    // name alone, so neither the id nor the known-folder expansion above can reach them: the program's last two path
+    // parts ending the id, as seeding has always done, then the name, as seeding also does, last)
+    for exe in &exes {
+        let tail = last_two_parts(exe);
+        if !tail.is_empty()
+            && let Some(i) = apps.iter().position(|a| a.id.to_lowercase().replace('/', "\\").ends_with(&tail))
+        {
+            return Some(i);
+        }
+    }
+    let wanted = fold(name);
+    if wanted.is_empty() {
+        return None;
+    }
+    apps.iter().position(|a| fold(&a.name) == wanted)
 }
 
 /// `{GUID}\rest` of an "All apps" id as a path: the known folder's place joined with the rest. `None` for any other id.
@@ -555,11 +602,50 @@ mod tests {
         let apps = [app("Paint", "Microsoft.Paint_8wekyb3d8bbwe!App"), app("Notepad++", r"{PF}\Notepad++\notepad++.exe"), app("Chrome", "Chrome")];
         let expand = |id: &str| id.strip_prefix(r"{PF}\").map(|r| format!(r"C:\Program Files\{r}"));
         let exe = Launch::Exe { path: PathBuf::from(r"C:\Program Files\Notepad++\notepad++.exe"), args: String::new() };
-        assert_eq!(dock_app_in("microsoft.paint_8wekyb3d8bbwe!app", None, &apps, expand), Some(0), "the AppUserModelID, in any case");
-        assert_eq!(dock_app_in(r"c:\program files\notepad++\notepad++.exe", Some(&exe), &apps, expand), Some(1), "the program under a known folder");
-        assert_eq!(dock_app_in("chrome", Some(&Launch::Link(PathBuf::from(r"C:\x\Chrome.lnk"))), &apps, expand), Some(2));
+        assert_eq!(dock_app_in("microsoft.paint_8wekyb3d8bbwe!app", "", None, &apps, expand), Some(0), "the AppUserModelID, in any case");
+        assert_eq!(dock_app_in(r"c:\program files\notepad++\notepad++.exe", "", Some(&exe), &apps, expand), Some(1), "the program under a known folder");
+        assert_eq!(dock_app_in("chrome", "", Some(&Launch::Link(PathBuf::from(r"C:\x\Chrome.lnk"))), &apps, expand), Some(2));
         let portable = Launch::Exe { path: PathBuf::from(r"D:\tools\x.exe"), args: String::new() };
-        assert_eq!(dock_app_in(r"d:\tools\x.exe", Some(&portable), &apps, expand), None, "a program not in All apps");
+        assert_eq!(dock_app_in(r"d:\tools\x.exe", "", Some(&portable), &apps, expand), None, "a program not in All apps");
+        assert_eq!(dock_app_in(r"d:\tools\x.exe", "Chrome", Some(&portable), &apps, expand), Some(2), "its name: the dock pin's own name");
+        assert_eq!(dock_app_in(r"d:\tools\x.exe", "GitHub - Chrome - some window title", Some(&portable), &apps, expand), None, "a window title is not a name to match by");
+    }
+
+    #[test]
+    fn a_per_user_install_is_found_by_its_program_tail_or_its_name() {
+        // (a per-user install has no known-folder id: "All apps" names it by a bare id, or by its name alone)
+        let apps = [
+            app("Brave", "Brave"),
+            app("NVIDIA Broadcast", "NVIDIA Broadcast "),
+            app("Notepad++", r"C:\Vendor\Notepad++\notepad++.exe"),
+        ];
+        let expand = |_: &str| None;
+        let brave = Launch::Exe { path: PathBuf::from(r"C:\Users\x\AppData\Local\Programs\Brave\brave.exe"), args: String::new() };
+        assert_eq!(
+            dock_app_in(r"c:\users\x\appdata\local\programs\brave\brave.exe", "Brave", Some(&brave), &apps, expand),
+            Some(0),
+            "the name alone: the id is the name, not the program"
+        );
+        assert_eq!(
+            dock_app_in(r"c:\users\x\appdata\local\programs\brave\brave.exe", "", Some(&brave), &apps, expand),
+            None,
+            "without its name, a bare id cannot be reached by the program"
+        );
+        let nvidia = Launch::Exe {
+            path: PathBuf::from(r"C:\Program Files\NVIDIA Corporation\NVIDIA Broadcast\NVIDIA Broadcast.exe"),
+            args: String::new(),
+        };
+        assert_eq!(
+            dock_app_in(r"c:\program files\nvidia corporation\nvidia broadcast\nvidia broadcast.exe", "NVIDIA Broadcast", Some(&nvidia), &apps, expand),
+            Some(1),
+            "the app's id carries a trailing space the name does not"
+        );
+        let np = Launch::Exe { path: PathBuf::from(r"D:\tools\Notepad++\notepad++.exe"), args: String::new() };
+        assert_eq!(
+            dock_app_in(r"d:\tools\notepad++\notepad++.exe", "NP++", Some(&np), &apps, expand),
+            Some(2),
+            "the program's last two parts end the app's id, under another folder"
+        );
     }
 
     /// This PC's taskbar pins against its "All apps": which of them the dock's menu could pin in Start. A look, not a check.
