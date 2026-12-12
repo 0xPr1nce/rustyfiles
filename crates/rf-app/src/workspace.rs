@@ -6008,9 +6008,8 @@ impl Workspace {
                         .when(!after, |d| d.top(px(-2.))),
                 )
             })
-            // files dropped on the Recycle Bin go into it, as on macOS' Trash and Explorer's own bin (issue 232). Through the
-            // active tab's delete as the sidebar's folder menu does: the same question first and the same Status Center work.
-            // Straight to the Status Center from here the drop was taken and nothing happened (issue 1936).
+            // files dropped on the Recycle Bin go into it, as on macOS' Trash and Explorer's own bin (issue 232). The log line
+            // is for issue 1936: the drop was taken and nothing happened, with no trace of whether this handler ran.
             .when(matches!(target3, Location::RecycleBin), |d| {
                 d.drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(drop_bg).border_1().border_color(drop_border))
                     .on_drag_move::<ExternalPaths>(|ev, _, _| {
@@ -6018,13 +6017,13 @@ impl Workspace {
                             gpui_windows::dnd_hint::set(gpui_windows::dnd_hint::MOVE);
                         }
                     })
-                    .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                    .on_drop(|paths: &ExternalPaths, _, cx| {
                         let items = recycle_drop_items(paths.paths());
                         log::info!("sidebar: {} item(s) dropped on the Recycle Bin", items.len());
                         if !items.is_empty() {
-                            this.active_tab().clone().update(cx, |v, cx| v.delete_paths(items, false, window, cx));
+                            crate::status_center::delete(cx, items, false);
                         }
-                    }))
+                    })
             })
     }
 
