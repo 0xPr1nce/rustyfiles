@@ -87,6 +87,7 @@ mod select_box;
 mod seasonal;
 mod settings_nav;
 mod settings_related;
+mod settings_reset;
 mod spring_load;
 mod suggest;
 mod notices;

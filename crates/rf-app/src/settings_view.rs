@@ -1196,6 +1196,9 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
                 let title = if experimental_sub(sub) { format!("{name} ({})", t!("deneysel")) } else { name.to_string() };
                 let mut body = build_sub(sub, p, &s, cx);
                 body.extend(related_rows(p, sub));
+                // every sub-page carries its own reset (issue 2143); a page with nothing of its own (tags, organizer,
+                // speed) still gets it, and the confirmation says there is nothing to do
+                body.push(reset_card(p, sub));
                 (title, body)
             }
         }
@@ -1353,6 +1356,108 @@ fn related_rows(p: &Palette, sub: Sub) -> Vec<AnyElement> {
         );
     }
     out
+}
+
+/// "Reset this page to default" (issue 2143): one card at the end of a sub-page, and the "reset all" on the backup page.
+/// The confirmation names what resets and what stays; the reset itself goes through `settings::update`, so the file, the
+/// dock process, DirectLook and the icon caches follow the usual path and everything the option allows applies at once.
+fn reset_card(p: &Palette, sub: Sub) -> AnyElement {
+    card(
+        p,
+        L::RotateCcw,
+        t!("Bu sayfayı varsayılanlara döndür"),
+        Some(t!("Bu sayfadaki ayarlar ilk kurulduğundaki değerlerine döner; diğer sayfaların ayarları ve dil aynen kalır. Etiketleriniz, sık kullanılanlarınız ve açık sekmeleriniz de kalır.")),
+        button("reset-page", p, t!("Sıfırla…"), move |window, cx| confirm_reset(sub, window, cx)),
+    )
+}
+
+/// The reset-all card (issue 2143), on the backup page next to export and import.
+fn reset_all_card(p: &Palette) -> AnyElement {
+    card(
+        p,
+        L::RotateCcw,
+        t!("Tüm ayarları varsayılanlara döndür"),
+        Some(t!("Bütün ayarlar ilk kurulduğundaki değerlerine döner. Diliniz, etiketleriniz, sık kullanılanlarınız ve açık sekmeleriniz kalır; tekrar açılışta aynı sekmelerle açılır.")),
+        button("reset-all", p, t!("Tümünü sıfırla…"), move |window, cx| confirm_reset_all(window, cx)),
+    )
+}
+
+fn confirm_reset(sub: Sub, window: &mut Window, cx: &mut App) {
+    use crate::prompt::{Button, Kind};
+    let s = cx.global::<Settings>().clone();
+    let changed = crate::settings_reset::changed_on(&s, sub);
+    let count = changed.len();
+    let name = crate::i18n::t(nav::info(sub).shown_name()).to_string();
+    let message = if count == 0 {
+        format!(
+            "{}\n\n{}",
+            t!("Bu sayfada varsayılanından farklı bir ayar yok; yapılacak bir şey yok."),
+            t!("Dönüş dilinize, etiketlerinize, sık kullanılanlarınıza ve sekmelerinize dokunmaz.")
+        )
+    } else {
+        format!(
+            "{}\n\n{}",
+            format!(
+                "{} {name} {}.",
+                t!("Şunlar varsayılanlarına dönecek:"),
+                count
+            ),
+            t!("Diğer sayfaların ayarları, diliniz, etiketleriniz, sık kullanılanlarınız ve sekmeleriniz aynen kalır. Birkaç ayar ancak yeniden başlatılınca etkili olur; rustyfiles bunu sorar.")
+        )
+    };
+    crate::prompt::show(
+        t!("Bu sayfayı sıfırla"),
+        Some(message),
+        None,
+        vec![
+            Button::new(t!("Sıfırla"), if count == 0 { Kind::Normal } else { Kind::Danger }, move |_, window, cx| {
+                if count > 0 {
+                    crate::settings::update(cx, |s| crate::settings_reset::reset_fields(s, sub));
+                }
+                window.refresh();
+                Ok(())
+            }),
+            Button::cancel(),
+        ],
+        window,
+        cx,
+    );
+}
+
+fn confirm_reset_all(window: &mut Window, cx: &mut App) {
+    use crate::prompt::{Button, Kind};
+    let s = cx.global::<Settings>().clone();
+    let count = crate::settings_reset::changed_all(&s).len();
+    let message = if count == 0 {
+        format!(
+            "{}\n\n{}",
+            t!("Varsayılanından farklı bir ayar yok; yapılacak bir şey yok."),
+            t!("Dönüş dilinize, etiketlerinize, sık kullanılanlarınıza ve sekmelerinize dokunmaz.")
+        )
+    } else {
+        format!(
+            "{}\n\n{}",
+            format!("{} {}.", t!("Bütün ayarlar varsayılanlarına dönecek:"), count),
+            t!("Diliniz, etiketleriniz, sık kullanılanlarınız ve sekmeleriniz kalır. Birkaç ayar ancak yeniden başlatılınca etkili olur; rustyfiles bunu sorar.")
+        )
+    };
+    crate::prompt::show(
+        t!("Tüm ayarları sıfırla"),
+        Some(message),
+        None,
+        vec![
+            Button::new(t!("Tümünü sıfırla"), if count == 0 { Kind::Normal } else { Kind::Danger }, move |_, window, cx| {
+                if count > 0 {
+                    crate::settings::update(cx, |s| crate::settings_reset::reset_all_fields(s));
+                }
+                window.refresh();
+                Ok(())
+            }),
+            Button::cancel(),
+        ],
+        window,
+        cx,
+    );
 }
 
 /// "Dosyalar › Arşivler": where a sub-page is, for a search result.
@@ -5107,6 +5212,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             }
         }),
     ]);
+    out.push(reset_all_card(p));
     part_at(out.len(), Sub::GeneralStartup);
     out.extend(vec![
         card(
