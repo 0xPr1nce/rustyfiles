@@ -28,6 +28,7 @@ mod addons_page;
 mod hyperdownload;
 mod hd_history;
 mod downloads_view;
+mod archive_dialog;
 mod archive_view;
 mod bookmarks;
 mod bulk_rename;
