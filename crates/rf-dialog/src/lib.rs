@@ -466,25 +466,33 @@ mod com {
                 crate::log(&format!("show: no answer from rustyfiles ({:?}), Windows' dialog", req.mode));
                 return unsafe { self.real.Show(Some(owner)) };
             };
-            if resp.windows {
-                // "Use Windows' dialog for this app": this time already (later ones are not wrapped at all, see the factory)
-                crate::log("show: the user chose Windows' dialog for this app");
-                return unsafe { self.real.Show(Some(owner)) };
-            }
-            if !resp.ok || resp.paths.is_empty() {
-                crate::log("show: cancelled");
-                return Err(ERROR_CANCELLED.to_hresult().into());
+            // A cancel is only the user's dismissal, and a success with no path is no answer at all (see `proto::pick_end`):
+            // neither may drop a selection as ERROR_CANCELLED (issue 2251).
+            match crate::proto::pick_end(Some(&resp), false) {
+                crate::proto::PickEnd::Windows => {
+                    if resp.windows {
+                        // "Use Windows' dialog for this app": this time already (later ones are not wrapped at all, see the factory)
+                        crate::log("show: the user chose Windows' dialog for this app");
+                    } else {
+                        crate::log("show: the answer named no file, Windows' dialog");
+                    }
+                    return unsafe { self.real.Show(Some(owner)) };
+                }
+                crate::proto::PickEnd::Cancelled => {
+                    crate::log("show: cancelled");
+                    return Err(ERROR_CANCELLED.to_hresult().into());
+                }
+                _ => {}
             }
             crate::log(&format!("show: {:?} picked {} item(s), {} event sink(s)", req.mode, resp.paths.len(), self.st.borrow().sinks.len()));
             {
                 let mut st = self.st.borrow_mut();
                 st.type_index = resp.filter_index.max(1);
                 st.file_name = std::path::Path::new(&resp.paths[0]).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                st.result = Some(resp.paths);
+                st.result = Some(resp.paths.clone());
             }
-            // The app may still refuse the choice: only S_FALSE from OnFileOk does that (it ends
-            // our dialog as cancelled). Anything else accepts, as in Windows' dialog: Chrome's
-            // sinks answer E_NOTIMPL, which windows-rs would report as an error.
+            // The app may still refuse the choice: only S_FALSE from OnFileOk does that. Anything else accepts, as in Windows'
+            // dialog: Chrome's sinks answer E_NOTIMPL, which windows-rs would report as an error.
             let me: IFileDialog = self.to_interface::<IFileOpenDialog>().cast()?;
             let sinks: Vec<IFileDialogEvents> = self.st.borrow().sinks.iter().map(|(_, s)| s.clone()).collect();
             // The folder the pick was made in is told first, as Windows' dialog tells every folder it goes to (OnFolderChanging).
@@ -504,6 +512,7 @@ mod com {
                     let _ = unsafe { (Interface::vtable(s).OnFolderChanging)(Interface::as_raw(s), Interface::as_raw(&me), Interface::as_raw(&item)) };
                 }
             }
+            let mut refused = false;
             for s in sinks {
                 let ok = || unsafe { (Interface::vtable(&s).OnFileOk)(Interface::as_raw(&s), Interface::as_raw(&me)) };
                 let mut hr = ok();
@@ -516,12 +525,18 @@ mod com {
                 }
                 if hr == S_FALSE {
                     crate::log("show: the app refused the choice in OnFileOk (S_FALSE)");
-                    self.st.borrow_mut().result = None;
-                    return Err(ERROR_CANCELLED.to_hresult().into());
+                    refused = true;
+                    break;
                 }
                 if hr != S_OK {
                     crate::log(&format!("show: OnFileOk answered {hr:?}, taken as accepted"));
                 }
+            }
+            if crate::proto::pick_end(Some(&resp), refused) == crate::proto::PickEnd::Refused {
+                // Windows' dialog stays open on a refusal: the pick is not ended as the user's cancel
+                self.st.borrow_mut().result = None;
+                crate::log("show: the app refused the pick, Windows' dialog");
+                return unsafe { self.real.Show(Some(owner)) };
             }
             Ok(())
         }

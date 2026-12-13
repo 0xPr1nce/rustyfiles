@@ -165,6 +165,39 @@ pub fn first_ext(spec: &str) -> Option<String> {
     spec.split(';').map(str::trim).find_map(|p| p.strip_prefix("*.").filter(|e| !e.is_empty() && !e.contains(['*', '?'])).map(str::to_string))
 }
 
+/// How one pick ends, as the dialog's `Show` sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickEnd {
+    /// The app took the pick: the dialog returns it.
+    Taken,
+    /// The app's OnFileOk refused it (S_FALSE): Windows' dialog stays open, so it is asked again.
+    Refused,
+    /// The user dismissed the dialog.
+    Cancelled,
+    /// rustyfiles cannot answer: Windows' own dialog.
+    Windows,
+}
+
+/// The end of one pick: what the picker answered (`None`: it could not be reached or broke off),
+/// and whether a sink refused the choice in OnFileOk.
+///
+/// WHY (issue 2251, Claude desktop: the Open dialog closed and the app got no file): a refused
+/// pick, and a success that named no path, both ended as the user's own Cancel. `Show` returned
+/// ERROR_CANCELLED, the caller could not tell that from a dismissal, and the selection was
+/// dropped without a word. A cancel is only a cancel when the picker says so: a refused pick is
+/// asked again (Windows' dialog stays open on S_FALSE) and a success with no path falls back to
+/// Windows' dialog.
+pub fn pick_end(answer: Option<&Response>, refused: bool) -> PickEnd {
+    match answer {
+        None => PickEnd::Windows,
+        Some(r) if r.windows => PickEnd::Windows,
+        Some(r) if !r.ok => PickEnd::Cancelled,
+        Some(r) if r.paths.is_empty() => PickEnd::Windows,
+        Some(_) if refused => PickEnd::Refused,
+        Some(_) => PickEnd::Taken,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// Issue 371: the per-app list, as the DLL reads it.
@@ -237,6 +270,22 @@ mod tests {
         let mut buf = Vec::new();
         write_msg(&mut buf, &r).unwrap();
         assert_eq!(read_msg::<Request>(&mut buf.as_slice()).unwrap(), r);
+    }
+
+    /// Issue 2251: "cancelled" is only the user's dismissal. A pick the app refused in OnFileOk is
+    /// asked again (Windows' dialog stays open), and a success that names no path is no answer at
+    /// all, never a cancel that drops the selection.
+    #[test]
+    fn a_cancel_is_only_the_users_dismissal() {
+        let picked = Response { ok: true, paths: vec![r"C:\Users\me\a.txt".into()], filter_index: 1, windows: false };
+        assert_eq!(pick_end(Some(&picked), false), PickEnd::Taken);
+        assert_eq!(pick_end(Some(&picked), true), PickEnd::Refused, "OnFileOk refused it: asked again, not cancelled");
+        let empty = Response { paths: Vec::new(), ..picked.clone() };
+        assert_eq!(pick_end(Some(&empty), false), PickEnd::Windows, "a success with no path is no answer, not a cancel");
+        let cancelled = Response { ok: false, paths: Vec::new(), filter_index: 1, windows: false };
+        assert_eq!(pick_end(Some(&cancelled), false), PickEnd::Cancelled);
+        assert_eq!(pick_end(None, false), PickEnd::Windows, "no answer: Windows' dialog");
+        assert_eq!(pick_end(Some(&Response { windows: true, ..Default::default() }), false), PickEnd::Windows, "the user chose Windows' dialog");
     }
 
     #[test]
