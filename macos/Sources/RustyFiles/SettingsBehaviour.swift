@@ -267,6 +267,13 @@ extension AppSettings {
         set { store(newValue, "autoFolderSizes") }
     }
 
+    /// A search from the Home folder looks through the external disks too (those under /Volumes).
+    /// Off: only what lies under the folder searched.
+    static var searchOtherDisks: Bool {
+        get { flag("searchOtherDisks", false) }
+        set { store(newValue, "searchOtherDisks") }
+    }
+
     /// Folder sizes count what they take on the disk instead of their bytes.
     static var folderSizeOnDisk: Bool {
         get { flag("folderSizeOnDisk", false) }

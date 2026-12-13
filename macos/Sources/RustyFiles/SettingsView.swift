@@ -379,6 +379,9 @@ extension SettingsContent {
                 title: String(localized: "Double-click empty space to go up"), detail: nil, icon: "arrow-up",
                 control: .toggle(get: { AppSettings.doubleClickEmptyGoesUp }, set: { AppSettings.doubleClickEmptyGoesUp = $0 })),
             .card(
+                title: String(localized: "Search external disks too"), detail: String(localized: "A search from the Home folder also looks through the disks connected to this Mac (not network shares)."), icon: "hard-drive",
+                control: .toggle(get: { AppSettings.searchOtherDisks }, set: { AppSettings.searchOtherDisks = $0 })),
+            .card(
                 title: String(localized: "Rename with a slow second click"), detail: String(localized: "A click on the name of the item already selected starts renaming it, as in Finder."), icon: "text-cursor-input",
                 control: .toggle(get: { AppSettings.slowClickRename }, set: { AppSettings.slowClickRename = $0 })),
             .card(

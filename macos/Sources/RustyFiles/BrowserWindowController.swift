@@ -1199,7 +1199,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             }
             return
         }
-        let job = SearchJob.start(root: spec.root.path, query: spec.query, includeHidden: pl.showHidden)
+        let job = SearchJob.start(root: spec.root.path, query: spec.query, includeHidden: pl.showHidden, extraRoots: Self.otherDisks(for: spec.root))
         t.search = job
         if t.folder == nil || t.searchHits.isEmpty {
             t.cancelLoadingDelay()
@@ -1254,6 +1254,23 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         }
         guard !done else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.pollSearch(t, id: id, shown: shownNext) }
+    }
+
+    /// Settings › Files › Search external disks too: a search from the Home folder also walks the
+    /// disks connected to this Mac (under /Volumes; not the startup disk, not network shares).
+    private static func otherDisks(for root: URL) -> [String] {
+        guard AppSettings.searchOtherDisks,
+            root.standardizedFileURL.path == FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
+        else { return [] }
+        let keys: [URLResourceKey] = [.volumeIsLocalKey, .volumeIsBrowsableKey, .volumeIsRootFileSystemKey]
+        let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: [.skipHiddenVolumes]) ?? []
+        return urls.compactMap { u in
+            guard let v = try? u.resourceValues(forKeys: Set(keys)),
+                v.volumeIsLocal == true, v.volumeIsBrowsable == true, v.volumeIsRootFileSystem != true,
+                u.path.hasPrefix("/Volumes/")
+            else { return nil }
+            return u.path
+        }
     }
 
     /// The archive is listed (or not): show the folder in it, or ask for its password.
