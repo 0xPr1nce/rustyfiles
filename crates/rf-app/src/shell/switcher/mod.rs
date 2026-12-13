@@ -191,8 +191,11 @@ pub fn close(how: Closing, cx: &mut App) {
     // from here on the switcher counts as closed: a second close, a key or a click does nothing
     cx.remove_global::<Active>();
     cx.spawn(async move |cx| {
+        // The activation can wait for a minimised window to restore and for a cloaked window to show itself. That wait
+        // runs off the interface thread. The switcher window is removed only after it ends so the switcher still holds
+        // the foreground while the chosen window is brought forward.
         let outcome = match how {
-            Closing::Chosen(hwnd) => Some(activate::activate(&mut Win32Ops, hwnd)),
+            Closing::Chosen(hwnd) => Some(cx.background_spawn(async move { activate::activate(&mut Win32Ops, hwnd) }).await),
             _ => None,
         };
         let gone = cx.update(|cx| {
