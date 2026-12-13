@@ -198,7 +198,7 @@ const FIELD_NAMES: &[&str] = &[
     "show_overlays", "show_checkboxes", "state_api", "single_click", "open_folders_in_new_tab", 
     "confirm_delete", "delete_to_bin", "warn_extension_change", "fix_name_characters", 
     "rename_several_in_place", "select_on_hover", "tabs_fit_names", "list_columns_first", 
-    "list_item_width", "ctrl_wheel_layouts", "recent_arrivals", "tab_shows_path", 
+    "list_item_width", "ctrl_wheel_layouts", "ctrl_wheel_scrolls", "recent_arrivals", "tab_shows_path", 
     "catch_explorer_windows", "theme_folder", "tab_terminal_button", "type_to_filter", 
     "filter_arrow_navigation", "type_to_search", "double_click_up", "row_selection_box", 
     "select_previous_on_up", "decimal_sizes", "binary_prefixes", "calculate_folder_sizes", 
