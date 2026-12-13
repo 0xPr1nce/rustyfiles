@@ -153,6 +153,22 @@ impl MsgSender for Win32Sender {
         }
     }
 
+    fn send_without_waiting(&self, target: isize, raw: Raw) -> Outcome {
+        let h = hwnd_of(target);
+        unsafe {
+            if !IsWindow(Some(h)).as_bool() {
+                return Outcome::TargetGone;
+            }
+            // A time limit of 0: the message is queued with its data copied and nothing is waited for; no answer is read.
+            let _ = SendMessageTimeoutW(h, raw.msg, WPARAM(raw.wparam), LPARAM(raw.lparam), SMTO_ABORTIFHUNG, 0, None);
+            if IsWindow(Some(h)).as_bool() {
+                Outcome::Posted
+            } else {
+                Outcome::TargetGone
+            }
+        }
+    }
+
     fn post(&self, target: isize, raw: Raw) -> bool {
         unsafe { PostMessageW(Some(hwnd_of(target)), raw.msg, WPARAM(raw.wparam), LPARAM(raw.lparam)) }.is_ok()
     }
