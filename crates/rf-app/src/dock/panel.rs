@@ -560,9 +560,17 @@ fn placed(kind: Kind, glass: Rect, size: (f32, f32), scale: f32, side: Side, wor
     geo::clear_of_islands(rect, &others, scale, work, edge)
 }
 
+pub(super) fn grown_content(id: PanelId, window: Rect, panel: Rect, side: Side) -> Rect {
+    if side == Side::Right && id != OVERFLOW {
+        grow_panels::content_rect_full_width(window, panel)
+    } else {
+        grow_panels::content_rect_in(window, panel, Corner::from(side), id != OVERFLOW)
+    }
+}
+
 /// Where a panel's own content stands: inside the grown glass when it grows, else it is the window.
 fn content_of(id: PanelId, grown: Option<Rect>, panel_rect: Rect, side: Side) -> Rect {
-    grown.map_or(panel_rect, |g| grow_panels::content_rect_in(g, panel_rect, Corner::from(side), id != OVERFLOW))
+    grown.map_or(panel_rect, |g| grown_content(id, g, panel_rect, side))
 }
 
 /// Whether the open panel is dark: the tone of the island it sits above at this moment decides (the island follows what is behind its
@@ -1082,6 +1090,28 @@ pub fn shutdown(cx: &mut App) {
     let p = cx.remove_global::<PanelHost>();
     for s in &p.slots {
         s.hooks.remove(cx);
+    }
+}
+
+#[cfg(test)]
+mod expanded_panel_tests {
+    use super::{CALENDAR, EJECT, NOTIFICATIONS, OVERFLOW, PanelId, Rect, Side, grown_content};
+
+    #[test]
+    fn expanded_right_panels_fill_each_monitor_and_tray_overflow_keeps_its_grid() {
+        for (left, glass_width, scale) in [(0, 1116, 2.0_f32), (-700, 680, 1.25_f32)] {
+            let glass = Rect::from_xywh(left, 120, glass_width, 540);
+            for (panel_id, preferred_width) in [(CALENDAR, 340.0), (NOTIFICATIONS, 380.0), (PanelId::CONTROL_CENTRE, 360.0), (EJECT, 300.0)] {
+                let width = (preferred_width * scale).round() as i32;
+                let panel = Rect::from_xywh(glass.right - width, 130, width, 410);
+                assert_eq!(grown_content(panel_id, glass, panel, Side::Right), Rect::from_xywh(left, 130, glass_width, 410));
+            }
+            let overflow_width = (232.0 * scale).round() as i32;
+            let overflow = Rect::from_xywh(glass.right - overflow_width, 130, overflow_width, 180);
+            assert_eq!(grown_content(OVERFLOW, glass, overflow, Side::Right), overflow);
+            let left_panel = Rect::from_xywh(left, 130, overflow_width, 180);
+            assert_eq!(grown_content(PanelId::START, glass, left_panel, Side::Left), left_panel);
+        }
     }
 }
 
