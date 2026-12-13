@@ -165,6 +165,14 @@ pub fn first_ext(spec: &str) -> Option<String> {
     spec.split(';').map(str::trim).find_map(|p| p.strip_prefix("*.").filter(|e| !e.is_empty() && !e.contains(['*', '?'])).map(str::to_string))
 }
 
+/// The nearest folder at or above `folder` that exists, `None` when none of them does: what a dialog starts in when the app asks
+/// for a folder that has gone (a drive that is not connected, a folder deleted since the app remembered it) instead of failing to
+/// open. Windows' own dialog does the same (issue 589). `is_dir` is the disk's answer, given as an argument so that a test needs no
+/// real folders.
+pub fn nearest_existing_folder(folder: &std::path::Path, is_dir: &dyn Fn(&std::path::Path) -> bool) -> Option<std::path::PathBuf> {
+    folder.ancestors().find(|a| !a.as_os_str().is_empty() && is_dir(a)).map(std::path::Path::to_path_buf)
+}
+
 #[cfg(test)]
 mod tests {
     /// Issue 371: the per-app list, as the DLL reads it.
@@ -248,5 +256,17 @@ mod tests {
         assert!(!matches("rapor-??.pdf", "rapor-1.pdf"));
         assert_eq!(first_ext("*.jpg;*.jpeg"), Some("jpg".into()));
         assert_eq!(first_ext("*.*"), None);
+    }
+
+    /// Issue 589: the app asks for a folder on a drive that is not connected, and the picker failed to open instead of starting
+    /// somewhere that exists, as Windows' own dialog does.
+    #[test]
+    fn a_folder_that_is_gone_starts_in_the_nearest_one_that_exists() {
+        use std::path::{Path, PathBuf};
+        let existing = |p: &Path| matches!(p.to_str(), Some("a") | Some("a/b"));
+        assert_eq!(nearest_existing_folder(Path::new("a/b/c/d"), &existing), Some(PathBuf::from("a/b")));
+        assert_eq!(nearest_existing_folder(Path::new("a/b"), &existing), Some(PathBuf::from("a/b")));
+        assert_eq!(nearest_existing_folder(Path::new("x/y"), &existing), None, "nothing above it exists");
+        assert_eq!(nearest_existing_folder(Path::new(""), &existing), None);
     }
 }
