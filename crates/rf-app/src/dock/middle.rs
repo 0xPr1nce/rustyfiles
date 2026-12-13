@@ -1543,7 +1543,7 @@ impl Render for MiddleIsland {
         };
         let physical_glass = physical(glass_px);
         // the New Year's snow on the glass as it is drawn in this frame (seasonal.rs); none while the merged bar has taken the glass
-        let snow = (crate::seasonal::on(cx) && !self.glass.borrow().merged())
+        let snow = (crate::seasonal::on(cx) && !self.glass.borrow().merged() && !super::snow_strip::covers(mon, cx))
             .then(|| crate::seasonal::snow_cap(Some(physical_glass.map(|v| v / env.scale)), rf_win::dock::layout::px(radius(), scale) as f32 / env.scale, pal.mix < 0.5));
         let parts = hit::parts(physical_glass, rf_win::dock::layout::px(radius(), scale) as f32, &boxes, (physical_w * scale).round() as i32, (physical_h * scale).round() as i32);
         host::set_middle_frame(mon, &self.glass, physical_glass, parts, cx);
