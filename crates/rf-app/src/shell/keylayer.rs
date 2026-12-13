@@ -105,6 +105,8 @@ pub trait Actions {
     fn open_run_dialog(&mut self) -> bool;
     /// Fallback when Windows' native Run dialog cannot open without Explorer (issue 1075).
     fn open_quick_search(&mut self);
+    /// Win+I: Windows Settings, which only Explorer opens for that key (issue 2279).
+    fn open_windows_settings(&mut self);
     /// Win+Shift+S: our screen snip.
     fn start_snip(&mut self);
     /// Win+. or Win+V: ask Windows to show the appropriate input panel view.
@@ -188,6 +190,14 @@ pub fn handle(p: Posted, log_only: bool, shared: &Shared, a: &mut dyn Actions) {
             } else {
                 a.open_quick_search();
                 a.log("win+r: Windows' Run dialog could not be opened; quick search was opened");
+            }
+        }
+        Posted::WinCombo(Combo::Settings) => {
+            if log_only {
+                a.log("win+i: would open Windows Settings (log only)");
+            } else {
+                a.open_windows_settings();
+                a.log("win+i: opened Windows Settings");
             }
         }
         Posted::WinCombo(Combo::App(n)) => {
@@ -315,6 +325,11 @@ impl Actions for GpuiActions<'_> {
 
     fn open_quick_search(&mut self) {
         crate::dock::actions::run_rustyfiles(vec![crate::quick_search::LAUNCH_ARG.to_string()]);
+    }
+
+    fn open_windows_settings(&mut self) {
+        // (as the Start menu's Settings: lets Settings come to the front, opens on a thread of its own)
+        crate::dock::panel_parts::open_uri("ms-settings:");
     }
 
     fn start_snip(&mut self) {
@@ -631,6 +646,7 @@ mod tests {
         files: u32,
         desktops: u32,
         runs: u32,
+        settings: u32,
         run_works: bool,
         quick_searches: u32,
         snips: u32,
@@ -664,6 +680,9 @@ mod tests {
         }
         fn open_quick_search(&mut self) {
             self.quick_searches += 1;
+        }
+        fn open_windows_settings(&mut self) {
+            self.settings += 1;
         }
         fn dock_app(&mut self, n: u8) {
             self.apps.push(n);
@@ -943,6 +962,17 @@ mod tests {
         handle(Posted::WinCombo(rf_win::winkey::Combo::Run), false, &shared(), &mut fb);
         assert_eq!((fb.runs, fb.quick_searches), (1, 1));
         assert_eq!(fb.lines, vec!["win+r: Windows' Run dialog could not be opened; quick search was opened"]);
+    }
+
+    #[test]
+    fn win_i_opens_windows_settings_and_nothing_in_log_only_mode() {
+        let mut f = Fake::default();
+        handle(Posted::WinCombo(rf_win::winkey::Combo::Settings), true, &shared(), &mut f);
+        assert_eq!(f.settings, 0);
+        assert!(f.lines.last().unwrap().contains("would"));
+        handle(Posted::WinCombo(rf_win::winkey::Combo::Settings), false, &shared(), &mut f);
+        assert_eq!(f.settings, 1);
+        assert_eq!(f.lines.last().unwrap(), "win+i: opened Windows Settings");
     }
 
     #[test]

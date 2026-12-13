@@ -32,7 +32,8 @@ pub mod mft;
 /// 3: the `shortcut` request (#384).
 /// 4: shortcut changes are confirmed, the file table holds back what the caller may not list.
 /// 5: who may list a folder is read from the folder itself (its descriptor through its file id), not from the volume's $Secure.
-pub const HELPER_VERSION: u32 = 5;
+/// 6: the `deleteshared` request (items of the Public Desktop, after the helper's own question).
+pub const HELPER_VERSION: u32 = 6;
 
 /// The helper's file name, beside `rustyfiles.exe` in the app's folder and in Program Files.
 pub const EXE_NAME: &str = "rustyfiles-elevated.exe";
@@ -175,6 +176,26 @@ pub enum Request {
     Mft(char),
     /// Save an existing `.lnk` under the common Start Menu or Desktop folders.
     Shortcut(ShortcutSave),
+    /// Delete items that lie directly in the Public Desktop (the desktop every account shares, where installers put their shortcuts),
+    /// after the helper's own question: any program of the user can reach the helper, so the user's yes is asked for by the helper
+    /// itself, never taken from the caller. At most [`DELETE_SHARED_MAX`] paths.
+    DeleteShared(Vec<String>),
+}
+
+/// The most items one `deleteshared` request may name.
+pub const DELETE_SHARED_MAX: usize = 256;
+
+/// Whether `path` is an item directly inside `dir`: one name below it, not `dir` itself, no `..` or `.` anywhere. Pure (the helper
+/// passes the canonical Public Desktop and checks the item's folder on the disk too).
+pub fn is_direct_child_of(path: &std::path::Path, dir: &std::path::Path) -> bool {
+    if path.components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::CurDir)) {
+        return false;
+    }
+    let (p, d) = (norm_win_path(path), norm_win_path(dir));
+    if d.is_empty() || p.len() <= d.len() + 1 || !p.starts_with(&d) || p.as_bytes()[d.len()] != b'\\' {
+        return false;
+    }
+    !p[d.len() + 1..].contains('\\')
 }
 
 fn hex_encode(s: &str) -> String {
@@ -202,7 +223,7 @@ fn hex_decode(h: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-fn norm_win_path(p: &std::path::Path) -> String {
+pub(crate) fn norm_win_path(p: &std::path::Path) -> String {
     let s = p.to_string_lossy().replace('/', "\\");
     let stripped = s.strip_prefix(r"\\?\").unwrap_or(&s);
     stripped.trim_end_matches('\\').to_ascii_lowercase()
@@ -230,6 +251,14 @@ impl Request {
         let line = line.trim_end_matches(['\r', '\n']);
         if line == "version" {
             return Some(Request::Version);
+        }
+        if let Some(rest) = line.strip_prefix("deleteshared\t") {
+            let paths: Option<Vec<String>> = rest.split('\t').map(hex_decode).collect();
+            let paths = paths?;
+            if paths.is_empty() || paths.len() > DELETE_SHARED_MAX || paths.iter().any(|p| p.is_empty()) {
+                return None;
+            }
+            return Some(Request::DeleteShared(paths));
         }
         if let Some(rest) = line.strip_prefix("shortcut\t") {
             let parts: Vec<&str> = rest.split('\t').collect();
@@ -270,6 +299,7 @@ impl Request {
         match self {
             Request::Version => "version".to_string(),
             Request::Mft(l) => format!("mft {l}"),
+            Request::DeleteShared(paths) => format!("deleteshared\t{}", paths.iter().map(|p| hex_encode(p)).collect::<Vec<_>>().join("\t")),
             Request::Shortcut(s) => format!(
                 "shortcut\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                 hex_encode(&s.path),
@@ -584,6 +614,29 @@ mod tests {
         for bad in [&["install"][..], &["install", "--user", "S-1-5-21-x"], &["serve", "x"], &["run", "--user", SID], &[]] {
             assert_eq!(parse_args(&s(bad)), None, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn delete_shared_request_roundtrips_and_rejects_bad_inputs() {
+        let req = Request::DeleteShared(vec![r"C:\Users\Public\Desktop\Steam.lnk".into(), r"C:\Users\Public\Desktop\Tools".into()]);
+        assert_eq!(Request::parse(&req.line()), Some(req));
+        for bad in ["deleteshared", "deleteshared\t", "deleteshared\t00", "deleteshared\tzz", "deleteshared\t41\t"] {
+            assert_eq!(Request::parse(bad), None, "{bad:?}");
+        }
+        let many = Request::DeleteShared(vec!["a".into(); DELETE_SHARED_MAX + 1]);
+        assert_eq!(Request::parse(&many.line()), None, "not more than the limit");
+    }
+
+    #[test]
+    fn only_items_directly_in_the_folder_may_be_deleted() {
+        let d = std::path::Path::new(r"C:\Users\Public\Desktop");
+        assert!(is_direct_child_of(std::path::Path::new(r"C:\Users\Public\Desktop\Steam.lnk"), d));
+        assert!(is_direct_child_of(std::path::Path::new(r"\\?\c:\users\public\desktop\Tools"), d));
+        assert!(!is_direct_child_of(d, d));
+        assert!(!is_direct_child_of(std::path::Path::new(r"C:\Users\Public\Desktop\Tools\a.lnk"), d));
+        assert!(!is_direct_child_of(std::path::Path::new(r"C:\Users\Public\Desktop2\a.lnk"), d));
+        assert!(!is_direct_child_of(std::path::Path::new(r"C:\Users\Public\Desktop\..\Documents"), d));
+        assert!(!is_direct_child_of(std::path::Path::new(r"C:\Windows\a.dll"), d));
     }
 
     #[test]

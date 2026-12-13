@@ -221,6 +221,41 @@ pub fn save_shortcut(path: &std::path::Path, d: &rf_win::shortcut::Details) -> R
     }
 }
 
+/// How a delete of Public Desktop items through the helper ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SharedDelete {
+    Done,
+    /// The user said no in the helper's own question.
+    Declined,
+    /// The helper refused the items or left some.
+    Failed,
+    /// No helper to ask (the switch is off, the helper is older than version 6, or it did not answer): the caller asks Windows instead.
+    Unavailable,
+}
+
+/// Deletes items of the Public Desktop through the helper when the switch is on: the helper asks the user itself (any program of the
+/// user can reach it, so the yes is never the caller's to give) and Windows asks nothing. Blocking: not on the interface's thread.
+pub fn delete_shared(paths: &[std::path::PathBuf]) -> SharedDelete {
+    if !ON.load(Ordering::Relaxed) {
+        return SharedDelete::Unavailable;
+    }
+    let req = rf_elevate::Request::DeleteShared(paths.iter().map(|p| p.to_string_lossy().into_owned()).collect());
+    match rf_elevate::win::call(&req) {
+        Ok(ans) if ans == "ok" => SharedDelete::Done,
+        Ok(ans) if ans == "declined" => SharedDelete::Declined,
+        // (a helper older than version 6 does not know the request)
+        Ok(ans) if ans == "refused" => SharedDelete::Unavailable,
+        Ok(ans) => {
+            log::warn!("admin helper: shared delete answered {ans}");
+            SharedDelete::Failed
+        }
+        Err(e) => {
+            log::info!("admin helper: no answer to a shared delete ({e:?})");
+            SharedDelete::Unavailable
+        }
+    }
+}
+
 /// Turns the switch: `on` is what the user asked for.
 pub fn toggle(on: bool, cx: &mut App) {
     if BUSY.swap(true, Ordering::Relaxed) {

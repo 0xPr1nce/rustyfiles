@@ -232,6 +232,12 @@ impl RightIsland {
             .detach();
         }
         if now != self.lang {
+            // HyperIsland says the new keyboard language (Win+Space, the language bar): a change of the language itself, not of an
+            // IME's mode, and not the first reading
+            if !now.code.is_empty() && !self.lang.code.is_empty() && now.code != self.lang.code {
+                let code = now.code.clone();
+                cx.defer(move |cx| super::hyperisland::sources::push(rf_win::dock::hyperisland::Activity::Language { code }, cx));
+            }
             self.lang = now;
             // (the button comes and goes with the second layout: the island's width follows, as with the drives)
             self.drives_changed(cx);
@@ -939,6 +945,8 @@ impl RightIsland {
             return;
         }
         let after = volume_after_notches(now.volume, notches);
+        // (the user's own change: HyperIsland shows it, as it does for the volume keys)
+        super::hyperisland::sources::note_user_change();
         rf_win::sysstatus::audio::set_volume(after);
         cx.stop_propagation();
         // the tip above the symbol says the new level at once (the snapshot may not have it yet)

@@ -644,7 +644,10 @@ impl Places {
         // the registry and cost nothing. The pinned folders and the drives need none of that.
         // The lists are not complete until the second piece is in, so the jump list waits for it again after a refresh.
         self.extras_loaded = false;
+        // (issue 2027: each piece says when it is done and how long it took, so a place that never answers shows in the log)
+        log::debug!("places: reading");
         let work = cx.background_spawn(async move {
+            let t = std::time::Instant::now();
             let known = rf_win::known_folders();
             // (SHGetKnownFolderPath: a folder moved to another drive or into a sync folder is found where it is now)
             let user_folders: Vec<(KnownFolder, Pinned)> =
@@ -670,6 +673,7 @@ impl Places {
             let drives = rf_win::drives::visible_drives();
             let libraries = rf_win::libraries::list();
             let network = rf_win::network::network_shortcuts();
+            log::debug!("places: pins, drives, libraries and network read in {} ms", t.elapsed().as_millis());
             (pinned, user_folders, drives, libraries, network)
         });
         let began = std::time::Instant::now();
@@ -678,7 +682,9 @@ impl Places {
             // the localized names the jump list and the Home view show for these folders are read here, on this thread: the
             // drawing only looks in the cache (see rf_win::localized::label_if_known)
             rf_win::localized::warm(recent.iter().filter(|r| r.is_dir).flat_map(|r| crate::nav_touch::label_paths(&r.target)));
-            (recent, rf_win::dock::startrecent::recent_tracking_on(), load_cloud_and_wsl())
+            let r = (recent, rf_win::dock::startrecent::recent_tracking_on(), load_cloud_and_wsl());
+            log::debug!("places: recent, cloud and WSL read in {} ms", began.elapsed().as_millis());
+            r
         });
         self._task = Some(cx.spawn(async move |this, cx| {
             let (pinned, user_folders, drives, libraries, network) = work.await;

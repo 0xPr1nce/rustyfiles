@@ -705,6 +705,12 @@ pub(crate) fn start_mark(step: &str) {
 }
 
 pub fn main() {
+    // `--delete-shared-desktop <path>...`: the elevated copy that deletes items of the Public Desktop after Windows' administrator
+    // prompt, and nothing else: before the wait for an older copy and every other start-up step (see rf_win::desktop::shared_delete)
+    if std::env::args().nth(1).as_deref() == Some(rf_win::desktop::shared_delete::ARG) {
+        let rest: Vec<String> = std::env::args().skip(2).collect();
+        std::process::exit(rf_win::desktop::shared_delete::helper_main(&rest));
+    }
     start_mark("main");
     shell::timing::mark("main");
     wait_for_the_old_one();
@@ -932,6 +938,15 @@ pub fn main() {
                 // Explorer opens folders through the verb we took over: what we just handed it may
                 // come straight back. Never ping-pong; a path is then shown here (with its error).
                 rf_win::handover::trace("main: not a folder for us (or a namespace we do not list): to Explorer unless it just came from there");
+                // A place of the shell (Control Panel, Fonts) goes through Explorer's own verb, which never comes back here
+                // (issue 2273: handed over as `explorer.exe ::{CLSID}`, it came back through our verb and the guard dropped it)
+                if rf_win::default_fm::is_shell_place(&arg) {
+                    rf_win::explorer_catch::quiet_for(std::time::Duration::from_secs(5));
+                    if rf_win::default_fm::open_place_in_explorer(&arg) {
+                        rf_win::handover::trace("main: a place of the shell, opened by Explorer's own verb; this process ends");
+                        return;
+                    }
+                }
                 if !rf_win::default_fm::forwarded_recently(&arg) {
                     rf_win::default_fm::note_forward(&arg);
                     rf_win::handover::trace("main: handed to Explorer, this process ends");

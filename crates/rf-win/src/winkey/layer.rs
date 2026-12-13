@@ -19,14 +19,14 @@
 //!    sends no mask key.
 //! 7. Stood down (or switched off) in the middle of a chord: the chord is closed and the interface is told (`Lost`) so that it closes
 //!    the switcher; the releases of what was swallowed are still swallowed.
-//! 8. Win+E, Win+D, Win+., Win+V and Win+Shift+S (`Shared::combos_on`, only while no Explorer is the shell): the press of E, D, . or V, with a Windows key
+//! 8. Win+E, Win+D, Win+R, Win+I, Win+., Win+V and Win+Shift+S (`Shared::combos_on`, only while no Explorer is the shell): the press of E, D, . or V, with a Windows key
 //!    alone down before it (or of S, with Shift also down and nothing else), is swallowed and posted; its auto-repeats are swallowed; its release is swallowed because its press was (also after the
 //!    layer stood down); ONE mask key is sent for the hold, so that Windows' own Start does not open when the Windows key comes up
 //!    (the system never saw a key between the press and the release). The Windows key itself is still never swallowed.
 
 use std::sync::Arc;
 
-use super::machine::{VK_D, VK_E, VK_LWIN, VK_OEM_PERIOD, VK_R, VK_RWIN, VK_S, VK_SPACE, VK_V, WinMachine, WinOutcome};
+use super::machine::{VK_D, VK_E, VK_I, VK_LWIN, VK_OEM_PERIOD, VK_R, VK_RWIN, VK_S, VK_SPACE, VK_V, WinMachine, WinOutcome};
 use super::mask::MaskSender;
 use super::queue::Posted;
 use super::service::KeyProbe;
@@ -60,7 +60,7 @@ pub struct KeyLayer {
     given_up: bool,
     held: Held,
     /// The keys whose press was swallowed and whose release is still to come, indexed by `combo_slot`.
-    combo_down: [bool; 16],
+    combo_down: [bool; 17],
     /// The mask key was sent for the current Windows-key hold because a chord of ours took a key.
     combo_masked: bool,
     /// The keyboard's own state, asked once at the press of E or D (see `on_event`); `None` in the layer's unit tests that do not need it.
@@ -78,7 +78,7 @@ impl KeyLayer {
             seq: 0,
             given_up: false,
             held: Held { lwin: win_left, rwin: win_right, ..Held::default() },
-            combo_down: [false; 16],
+            combo_down: [false; 17],
             combo_masked: false,
             probe: None,
         }
@@ -269,6 +269,8 @@ fn combo_slot(vk: u32) -> Option<usize> {
         VK_R => Some(14),
         // (Win+Space: the next keyboard layout)
         VK_SPACE => Some(15),
+        // (Win+I: Windows Settings, issue 2279)
+        VK_I => Some(16),
         _ => None,
     }
 }
@@ -1229,6 +1231,32 @@ mod tests {
         assert!(!r.feed.push_raw(KEY_S, SCAN_S, LLKHF_INJECTED, false));
         assert_eq!(r.posted(), vec![]);
         assert_eq!(r.mask.sent(), 0);
+    }
+
+    #[test]
+    fn win_i_opens_windows_settings_only_with_no_explorer_as_the_shell() {
+        // (issue 2279: Explorer is the one that answers Win+I, so with no Explorer Settings never opened from the keyboard)
+        use crate::winkey::machine::{Combo, VK_I};
+        const SCAN_I: u32 = 0x17;
+        let mut r = combo_rig(false);
+        r.win_down(VK_LWIN);
+        assert!(r.feed.push_raw(VK_I, SCAN_I, 0, true), "I press is swallowed");
+        assert!(r.feed.push_raw(VK_I, SCAN_I, 0, true), "I auto-repeat is swallowed");
+        assert!(r.feed.push_raw(VK_I, SCAN_I, 0, false), "I release follows its press");
+        assert!(!r.win_up(VK_LWIN), "the Windows key itself always passes");
+        assert_eq!(r.posted(), vec![Posted::WinCombo(Combo::Settings)]);
+        assert_eq!(r.mask.sent(), 1);
+
+        // Beside Explorer: Win+I stays Explorer's
+        let mut beside = rig_with(true, false, false);
+        beside.shared.set_win_e(true);
+        beside.shared.set_digits(true);
+        beside.win_down(VK_LWIN);
+        assert!(!beside.feed.push_raw(VK_I, SCAN_I, 0, true));
+        assert!(!beside.feed.push_raw(VK_I, SCAN_I, 0, false));
+        beside.win_up(VK_LWIN);
+        assert_eq!(beside.posted(), vec![]);
+        assert_eq!(beside.mask.sent(), 0);
     }
 
     #[test]

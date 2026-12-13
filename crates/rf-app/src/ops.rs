@@ -1625,6 +1625,8 @@ impl FolderView {
     }
 
     pub fn pin(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+        // (issue 2027: a pin left every listing on Loading for good; these lines say how far it got)
+        log::debug!("pin: {}", dir.display());
         let current: Vec<PathBuf> = self.places_pinned_paths(cx);
         crate::settings::update(cx, |s| {
             let mut v = s.pinned.clone().unwrap_or(current);
@@ -1633,6 +1635,7 @@ impl FolderView {
             }
             s.pinned = Some(v);
         });
+        log::debug!("pin: saved, the sidebar is read again");
         self.refresh_places(cx);
     }
 

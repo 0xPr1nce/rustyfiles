@@ -606,6 +606,91 @@ fn confirm_shortcut_change(path: &Path, old_target: &str, old_args: &str, target
     answer == IDYES
 }
 
+/// The Public Desktop as Windows reports it, canonical.
+fn public_desktop() -> Option<PathBuf> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{FOLDERID_PublicDesktop, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+    let p = unsafe { SHGetKnownFolderPath(&FOLDERID_PublicDesktop, KF_FLAG_DEFAULT, None) }.ok()?;
+    let s = unsafe { p.to_string() }.ok();
+    unsafe { CoTaskMemFree(Some(p.0 as *const _)) };
+    let raw = PathBuf::from(s?);
+    Some(std::fs::canonicalize(&raw).unwrap_or(raw))
+}
+
+/// Asks, in the helper's own window, whether these items of the desktop every account shares may be deleted for good. Turkish when
+/// Windows' display language is Turkish, else English (the helper carries no translations).
+fn confirm_shared_delete(names: &[String]) -> bool {
+    use windows::Win32::Globalization::GetUserDefaultUILanguage;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_SETFOREGROUND, MB_SYSTEMMODAL, MB_TOPMOST, MB_YESNO, MessageBoxW,
+    };
+    let turkish = unsafe { GetUserDefaultUILanguage() } & 0x3FF == 0x1F;
+    let mut list: String = names.iter().take(12).map(|n| format!("\n  {n}")).collect();
+    if names.len() > 12 {
+        list.push_str(&format!("\n  … (+{})", names.len() - 12));
+    }
+    let (title, text) = if turkish {
+        (
+            "rustyfiles yönetici yardımcısı",
+            format!("Bütün hesapların masaüstündeki şu öğeler herkes için kalıcı olarak silinecek:\n{list}\n\nBunu siz mi istediniz? Emin değilseniz Hayır'a basın."),
+        )
+    } else {
+        (
+            "rustyfiles administrator helper",
+            format!("These items of the desktop every account shares will be deleted for everyone, for good:\n{list}\n\nDid you ask for this? If you are not sure, choose No."),
+        )
+    };
+    let answer = unsafe {
+        MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(title), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_TOPMOST | MB_SETFOREGROUND | MB_SYSTEMMODAL)
+    };
+    answer == IDYES
+}
+
+/// `deleteshared`: every path must lie directly in the Public Desktop (by its text and by its folder on the disk), or nothing is done;
+/// then the helper asks, and deletes what was named: a link as a link (what it points at stays), a folder with what is in it.
+/// Answers `ok`, `declined`, `err refused` or `err <n> left`.
+fn serve_delete_shared(pipe: HANDLE, paths: &[String]) {
+    let Some(public) = public_desktop() else {
+        write_line(pipe, "err refused");
+        return;
+    };
+    let mut items = Vec::with_capacity(paths.len());
+    for raw in paths {
+        let p = PathBuf::from(raw);
+        let parent_ok = p.parent().and_then(|d| std::fs::canonicalize(d).ok()).is_some_and(|d| crate::norm_win_path(&d) == crate::norm_win_path(&public));
+        if !crate::is_direct_child_of(&p, &public) || !parent_ok || std::fs::symlink_metadata(&p).is_err() {
+            write_line(pipe, "err refused");
+            return;
+        }
+        items.push(p);
+    }
+    let names: Vec<String> = items.iter().map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).collect();
+    if !confirm_shared_delete(&names) {
+        write_line(pipe, "declined");
+        return;
+    }
+    let left = items.iter().filter(|p| delete_item(p).is_err()).count();
+    write_line(pipe, &if left == 0 { "ok".to_string() } else { format!("err {left} left") });
+}
+
+/// One item, never following a link: a link is removed as itself, a folder with what is in it, a file with its read-only mark taken off.
+fn delete_item(p: &Path) -> std::io::Result<()> {
+    let meta = std::fs::symlink_metadata(p)?;
+    if meta.file_type().is_symlink() {
+        return std::fs::remove_dir(p).or_else(|_| std::fs::remove_file(p));
+    }
+    if meta.is_dir() {
+        return std::fs::remove_dir_all(p);
+    }
+    let mut perms = meta.permissions();
+    if perms.readonly() {
+        #[allow(clippy::permissions_set_readonly_false)]
+        perms.set_readonly(false);
+        let _ = std::fs::set_permissions(p, perms);
+    }
+    std::fs::remove_file(p)
+}
+
 fn serve_shortcut(pipe: HANDLE, req: &crate::ShortcutSave) {
     let raw = Path::new(&req.path);
     let ok_meta = std::fs::symlink_metadata(raw).is_ok_and(|m| m.is_file() && !m.file_type().is_symlink());
@@ -692,6 +777,11 @@ pub fn serve() -> u32 {
             Some(Request::Shortcut(ref req)) => {
                 busy.store(true, Ordering::Relaxed);
                 serve_shortcut(pipe, req);
+                busy.store(false, Ordering::Relaxed);
+            }
+            Some(Request::DeleteShared(ref paths)) => {
+                busy.store(true, Ordering::Relaxed);
+                serve_delete_shared(pipe, paths);
                 busy.store(false, Ordering::Relaxed);
             }
             None => {

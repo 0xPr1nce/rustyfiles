@@ -744,6 +744,10 @@ impl FolderView {
                     .side(L::ShieldCheck, t!("Terminalde yönetici olarak aç"), true, move |_, _| open_terminal_admin(da.clone())),
             );
         }
+        if single_dir && can_open_terminal(&target_dir) && crate::addons::installed(INALTERM).is_some() {
+            let d = target_dir.clone();
+            v.push(Item::action(t!("inalterm'de aç"), icon(L::SquareTerminal), move |_, _| open_in_inalterm(d.clone())));
+        }
         v.push(Item::Separator);
         v.push(Item::Sub { hint: (!full).then(|| "Shift".into()),
             mnemonic: None,
@@ -846,6 +850,10 @@ impl FolderView {
                     .hint(crate::keymap_editor::menu_keys("Ctrl+Shift+`", cx))
                     .side(L::ShieldCheck, t!("Terminalde yönetici olarak aç"), true, move |_, _| open_terminal_admin(da.clone())),
             );
+            if crate::addons::installed(INALTERM).is_some() {
+                let d = dir.to_path_buf();
+                v.push(Item::action(t!("inalterm'de aç"), icon(L::SquareTerminal), move |_, _| open_in_inalterm(d.clone())));
+            }
         }
         // the folder organizer: only where the folder has rules
         if !self.is_search() && crate::organizer::has_rules_for(dir, cx) {
@@ -2031,6 +2039,29 @@ pub(crate) fn open_terminal(d: PathBuf) {
     });
 }
 
+/// The terminal add-on's id in `addons.json` (inalterm, `gelenmedya/inalterm`).
+pub(crate) const INALTERM: &str = "inalterm";
+
+/// What inalterm is started with: the folder, and rustyfiles' theme and language, so its window matches from its first frame (as
+/// HyperTask is started, `dock::actions::addon_launch`). The folder is an argument of its own, so a space in it needs no quoting.
+fn inalterm_args(dir: &std::path::Path, lang: &str, theme: crate::settings::ThemePref) -> Vec<std::ffi::OsString> {
+    vec!["--cwd".into(), dir.as_os_str().to_owned(), "--theme".into(), theme.code().into(), "--lang".into(), lang.into()]
+}
+
+/// "Open in inalterm": the terminal add-on, started in `d`. Off the UI thread, as [`open_terminal`]; only where a terminal can start.
+pub(crate) fn open_in_inalterm(d: PathBuf) {
+    let args = inalterm_args(&d, crate::i18n::active().code(), crate::settings::theme_override());
+    std::thread::spawn(move || {
+        if !can_open_terminal(&d) {
+            return;
+        }
+        let Some(exe) = crate::addons::program(INALTERM) else { return };
+        if let Err(e) = std::process::Command::new(&exe).args(&args).spawn() {
+            log::warn!("inalterm: could not start {}: {e}", exe.display());
+        }
+    });
+}
+
 /// "Open in Terminal as administrator" (Windows asks for permission). Off the UI thread, as [`open_terminal`].
 pub(crate) fn open_terminal_admin(d: PathBuf) {
     std::thread::spawn(move || {
@@ -2438,6 +2469,14 @@ mod terminal_tests {
         assert!(!can_open_terminal(Path::new("ftp://example.com/pub")));
         assert!(!can_open_terminal(Path::new(r"\\server")), "a server's list of shares");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn inalterm_gets_the_folder_theme_and_language() {
+        let dir = Path::new(r"C:\Users\x\a folder");
+        let args = super::inalterm_args(dir, "ru-RU", crate::settings::ThemePref::Black);
+        let want: Vec<std::ffi::OsString> = ["--cwd", r"C:\Users\x\a folder", "--theme", "black", "--lang", "ru-RU"].iter().map(Into::into).collect();
+        assert_eq!(args, want, "the folder stays one argument, spaces and all");
     }
 }
 

@@ -72,6 +72,8 @@ pub struct LookWindow {
     _hide: Option<Task<()>>,
     /// The file being opened off the UI thread (a slow place, see `load_in_background`).
     _loading: Option<Task<()>>,
+    /// Stops the reads of the file opened off the UI thread when it goes: another file, or the window closed (issue 2301).
+    _load_abort: Option<LoadAbort>,
     _subs: Vec<Subscription>,
     viewer: Box<dyn Viewer>,
     /// Pencerenin bizim verdiğimiz son boyutu (pencerenin bildirdiği haliyle).
@@ -86,6 +88,40 @@ pub struct LookWindow {
 /// (Bilgi kartına "dosya yok" ile geçilir); içerik değişikliği yalnız otomatik yeniden yükleme açıksa.
 fn should_reload(auto_reload: bool, existed: bool, exists: bool, changed: bool) -> bool {
     existed != exists || (auto_reload && exists && changed)
+}
+
+/// The switches that stop the reads of files being opened off the UI thread, by path (a viewer's loader is only given the
+/// file, see `crate::look::viewer::Viewer::loader`).
+static LOAD_ABORTS: std::sync::Mutex<Vec<(PathBuf, std::sync::Arc<std::sync::atomic::AtomicBool>)>> = std::sync::Mutex::new(Vec::new());
+
+/// The switch that stops the reads of `path` once its window lets it go; a fresh one that nothing sets when no window opens it.
+pub(crate) fn load_abort(path: &std::path::Path) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    let list = LOAD_ABORTS.lock().unwrap_or_else(|e| e.into_inner());
+    list.iter().find(|(p, _)| p == path).map(|(_, a)| a.clone()).unwrap_or_default()
+}
+
+/// Held by the window while the file it opened off the UI thread is its own: let go (another file, the window closed), the
+/// file's reads stop (issue 2301: a 75 GB video on a NAS was read for minutes after its preview was closed).
+pub(crate) struct LoadAbort {
+    path: PathBuf,
+    flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl LoadAbort {
+    fn new(path: PathBuf) -> LoadAbort {
+        let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut list = LOAD_ABORTS.lock().unwrap_or_else(|e| e.into_inner());
+        list.retain(|(p, _)| *p != path);
+        list.push((path.clone(), flag.clone()));
+        LoadAbort { path, flag }
+    }
+}
+
+impl Drop for LoadAbort {
+    fn drop(&mut self) {
+        self.flag.store(true, std::sync::atomic::Ordering::Relaxed);
+        LOAD_ABORTS.lock().unwrap_or_else(|e| e.into_inner()).retain(|(p, f)| !(*p == self.path && std::sync::Arc::ptr_eq(f, &self.flag)));
+    }
 }
 
 /// The same off the UI thread, for a file on a network drive or another slow place: the file is
@@ -246,6 +282,7 @@ impl LookWindow {
             focus,
             _hide: None,
             _loading: None,
+            _load_abort: None,
             _subs: subs,
             viewer,
             programmatic: (0.0, 0.0),
@@ -262,6 +299,7 @@ impl LookWindow {
     fn reload_viewer(&mut self, resize: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.viewer.cleanup();
         self._loading = None;
+        self._load_abort = None;
         self.busy = false;
         // two files: the comparison reads them off the UI thread itself, wherever they are
         if let Some(other) = &self.other {
@@ -290,6 +328,8 @@ impl LookWindow {
         window.set_window_title(&self.title);
         cx.notify();
         let path = self.path.clone();
+        // (the one before, if any, is let go: its reads stop)
+        self._load_abort = Some(LoadAbort::new(path.clone()));
         self._loading = Some(cx.spawn_in(window, async move |this, cx| {
             let (mut viewer, probe) = load_viewer(path, cx).await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -705,6 +745,9 @@ impl Render for LookWindow {
                 if m.control || m.alt || m.shift || m.platform {
                     if v.viewer.on_key(k, m, window, cx) {
                         cx.notify();
+                    } else if k == "w" && m.control && !m.alt && !m.shift && !m.platform {
+                        // Ctrl+W closes what is being looked at, as in a browser or an image viewer (issue 2292)
+                        window.remove_window();
                     } else if k == "c" && m.control && !m.alt && !m.shift && !m.platform {
                         // Ctrl+C copies what is selected in the text the toolkit draws (Markdown, an e-mail); the toolkit's own Ctrl+C
                         // works only while that text has the keyboard focus, which this window's own focus can take back (when it comes to the

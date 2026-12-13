@@ -676,6 +676,8 @@ pub fn attach_with(hwnd: isize, opts: GlassOptions) -> bool {
         }
     }
     let affinity = capture_mode() == CaptureMode::Affinity && !is_revealing();
+    // (issue 2125: which window takes glass, and so leaves screen capture, could only be guessed from the outside)
+    log::debug!("glass: window {hwnd:#x} attached (hidden from capture: {affinity})");
     if affinity && let Err(e) = set_affinity(hwnd, true) {
         return fail_now(format!("the window cannot be excluded from screen capture: {e}"));
     }
@@ -862,6 +864,7 @@ pub fn exclude_from_capture(hwnd: isize, on: bool) {
         return;
     }
     if on {
+        log::debug!("glass: window {hwnd:#x} kept out of capture while glass runs (a popup of ours)");
         {
             // menus come and go all day without glass ever being on: do not let their handles pile up
             let mut e = extras();
