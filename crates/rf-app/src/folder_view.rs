@@ -487,43 +487,57 @@ fn list_line(p: &Palette, alternating: bool, striped: bool) -> (bool, Hsla) {
     }
 }
 
-/// The "Recent changes heatmap" scale, One Commander's "Color File Age" legend read off its settings (1h 10', 2d, 20d, 6m, 1y, 5y):
-/// an item's age in minutes and the hue it gets there, in degrees. Between two marks the hue moves evenly on a logarithmic scale of
-/// the age; past the last one it stays violet.
-const HEAT_SCALE: [(f32, f32); 8] = [
-    (0., 0.),
-    (70., 21.),
-    (2. * 1440., 74.),
-    (20. * 1440., 92.),
-    (182. * 1440., 165.),
-    (365. * 1440., 200.),
-    (5. * 365. * 1440., 243.),
-    (10. * 365. * 1440., 268.),
+/// The "Recent changes heatmap" scale: an item's age in minutes and its colour there, as hue in degrees, saturation and lightness.
+/// Measured off One Commander 3.108's own "Color File Age" badges (its default saturation 200 and lightness 190 of 240): red
+/// now, yellow at a day, green by three weeks, turquoise at a month, blue at six months, lilac at a year, and from about eight
+/// months on paler and greyer the older it is. Between two marks the colour moves evenly on a logarithmic scale of the age; past
+/// the last one it stays. (The first version of this scale put twenty days at 92°, so everything from two days to three weeks
+/// was the same yellow-green.)
+const HEAT_SCALE: [(f32, f32, f32, f32); 15] = [
+    (0., 0., 0.83, 0.79),
+    (70., 20., 0.83, 0.79),
+    (1440., 52., 0.83, 0.79),
+    (3. * 1440., 70., 0.83, 0.79),
+    (20. * 1440., 162., 0.83, 0.79),
+    (31. * 1440., 181., 0.83, 0.79),
+    (60. * 1440., 190., 0.83, 0.79),
+    (90. * 1440., 198., 0.83, 0.79),
+    (180. * 1440., 225., 0.83, 0.79),
+    (245. * 1440., 236., 0.81, 0.84),
+    (300. * 1440., 244., 0.78, 0.87),
+    (365. * 1440., 254., 0.80, 0.91),
+    (2. * 365. * 1440., 264., 0.64, 0.91),
+    (3. * 365. * 1440., 269., 0.45, 0.92),
+    (10. * 365. * 1440., 275., 0.25, 0.92),
 ];
 
-/// The tint of an item's box with the "Recent changes heatmap" on, for an item last modified or created at `changed_ms` (`now_ms`
-/// is the time of the frame): One Commander's rainbow, red for what changed just now, through orange, yellow and green (days and
-/// weeks), turquoise and blue (months, a year), to violet for five years and more ([`HEAT_SCALE`]). Every age gets the same light
-/// strength, so the hue alone tells the age and the names and the selection read as before.
-pub(crate) fn heat_fill(changed_ms: i64, now_ms: i64, dark: bool) -> Option<Hsla> {
-    if changed_ms <= 0 {
-        return None;
-    }
-    let hue = heat_hue((now_ms - changed_ms).max(0) as f32 / 60_000.);
-    Some(hsla(hue / 360., 0.8, if dark { 0.6 } else { 0.55 }, if dark { 0.22 } else { 0.2 }))
-}
-
-/// The hue in degrees for an age in minutes (see [`HEAT_SCALE`]).
-fn heat_hue(minutes: f32) -> f32 {
+/// Hue (degrees), saturation and lightness for an age in minutes (see [`HEAT_SCALE`]).
+fn heat_color(minutes: f32) -> (f32, f32, f32) {
     let at = |m: f32| (1. + m).ln();
-    let x = at(minutes);
+    let x = at(minutes.max(0.));
     for w in HEAT_SCALE.windows(2) {
-        let ((m0, h0), (m1, h1)) = (w[0], w[1]);
+        let ((m0, h0, s0, l0), (m1, h1, s1, l1)) = (w[0], w[1]);
         if minutes <= m1 {
-            return h0 + (h1 - h0) * ((x - at(m0)) / (at(m1) - at(m0))).clamp(0., 1.);
+            let t = ((x - at(m0)) / (at(m1) - at(m0))).clamp(0., 1.);
+            return (h0 + (h1 - h0) * t, s0 + (s1 - s0) * t, l0 + (l1 - l0) * t);
         }
     }
-    HEAT_SCALE[HEAT_SCALE.len() - 1].1
+    let (_, h, s, l) = HEAT_SCALE[HEAT_SCALE.len() - 1];
+    (h, s, l)
+}
+
+/// The age in minutes of an item that changed at `changed_ms`, None for an unknown date; a date in the future (a clock that was
+/// ahead) counts as just now.
+fn heat_minutes(changed_ms: i64, now_ms: i64) -> Option<f32> {
+    (changed_ms > 0).then(|| (now_ms - changed_ms).max(0) as f32 / 60_000.)
+}
+
+/// The tint of an item's box with the "Recent changes heatmap" on, for an item last modified or created at `changed_ms` (`now_ms`
+/// is the time of the frame): the hue of [`HEAT_SCALE`], at one light strength for every age so that the names and the
+/// selection read as before; what is years old is greyer, as its badge is.
+pub(crate) fn heat_fill(changed_ms: i64, now_ms: i64, dark: bool) -> Option<Hsla> {
+    let (h, s, _) = heat_color(heat_minutes(changed_ms, now_ms)?);
+    Some(hsla(h / 360., s, if dark { 0.6 } else { 0.55 }, if dark { 0.22 } else { 0.2 }))
 }
 
 fn now_ms() -> i64 {
@@ -13509,25 +13523,29 @@ mod a11y_description_tests {
 
 #[cfg(test)]
 mod heatmap_tests {
-    use super::{heat_fill, heat_hue};
+    use super::{heat_color, heat_fill};
 
-    /// The heatmap follows One Commander's legend: red now, yellow-green at two days, green at twenty, turquoise at six months,
-    /// blue at a year, violet from five years; the same strength for every age, none for an unknown date.
+    /// The heatmap follows One Commander's badges as measured: red now, yellow at a day, green by three weeks, turquoise at a
+    /// month, blue at six months, lilac at a year and paler after; the same strength of tint for every age, none for an unknown
+    /// date.
     #[test]
-    fn the_hue_follows_one_commanders_legend() {
+    fn the_colours_follow_one_commanders_badges() {
         let day = 1440.;
+        let hue = |m: f32| heat_color(m).0;
         let near = |a: f32, b: f32| (a - b).abs() < 0.5;
-        assert!(near(heat_hue(0.), 0.));
-        assert!(near(heat_hue(70.), 21.));
-        assert!(near(heat_hue(2. * day), 74.));
-        assert!(near(heat_hue(20. * day), 92.));
-        assert!(near(heat_hue(182. * day), 165.));
-        assert!(near(heat_hue(365. * day), 200.));
-        assert!(near(heat_hue(5. * 365. * day), 243.));
-        assert!(near(heat_hue(50. * 365. * day), 268.));
-        // older is always further along
-        let ages = [1., 30., 300., day, 5. * day, 60. * day, 300. * day, 3. * 365. * day, 8. * 365. * day];
-        assert!(ages.windows(2).all(|w| heat_hue(w[0]) < heat_hue(w[1])));
+        assert!(near(hue(0.), 0.));
+        assert!(near(hue(day), 52.));
+        assert!(near(hue(3. * day), 70.));
+        assert!(near(hue(20. * day), 162.));
+        assert!(near(hue(180. * day), 225.));
+        assert!(near(hue(365. * day), 254.));
+        assert!(near(hue(50. * 365. * day), 275.));
+        // two days and three weeks are told apart (the first scale had them 18° apart)
+        assert!(hue(20. * day) - hue(2. * day) > 80.);
+        // older is always further along, and from a year on paler
+        let ages = [1., 5., 30., 100., 300., 600., day, 1.5 * day, 5. * day, 60. * day, 300. * day, 3. * 365. * day, 8. * 365. * day];
+        assert!(ages.windows(2).all(|w| hue(w[0]) < hue(w[1])));
+        assert!(heat_color(3. * 365. * day).1 < heat_color(180. * day).1);
         let now = 1_800_000_000_000;
         let (fresh, old) = (heat_fill(now - 60_000, now, false).unwrap(), heat_fill(now - 400 * 24 * 3_600_000, now, false).unwrap());
         assert_eq!(fresh.a, old.a);
