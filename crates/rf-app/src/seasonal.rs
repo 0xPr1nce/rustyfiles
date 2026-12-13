@@ -4,7 +4,7 @@
 //! sit on, so no frame is asked for and no timer runs. A view that grows (the middle island under the pointer) redraws its snow with
 //! the same pattern, anchored at the island's centre, so the snow does not crawl while the island widens.
 //!
-//! WHEN. Settings > General > Seasonal > "New Year's decorations" (`seasonal_decor`, on), and only while [`SEASON`] holds today. The season
+//! WHEN. Settings > General > Seasonal > "New Year's decorations" (`seasonal_decor`, off by default and offered by a notice strip), and only while [`SEASON`] holds today. The season
 //! is a flag in the code: an update sets it for the next season, and its
 //! last day ends it by itself in a copy that is never updated.
 

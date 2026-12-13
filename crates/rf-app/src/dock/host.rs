@@ -2478,6 +2478,10 @@ fn open_island<V: Render + 'static>(
         is_resizable: false,
         is_minimizable: false,
         window_background: WindowBackgroundAppearance::Transparent,
+        // An island is never the active window, and GPUI draws such a window at 30 frames a second unless the pointer moves over
+        // it: the island shrinking back from a panel closed by a click elsewhere ("Panels grow out of the islands") ran in steps
+        // (issue 2119). The islands draw only when something on them changes, so this costs nothing while they rest.
+        inactive_frame_interval: None,
         ..Default::default()
     };
     // the view the caller asked for; for a framed island it is the frame's child, not the window's root

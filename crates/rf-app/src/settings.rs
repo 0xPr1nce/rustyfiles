@@ -599,6 +599,9 @@ pub struct MenuPrefs {
     /// "Klasöre taşı": the selection into one of this folder's own folders, or into a new one (pull request 1103). Off by default,
     /// as a new row of the item menu is.
     pub move_to: bool,
+    /// The "Git" submenu of a folder's background menu (initialize a repository, clone one). On by default, as it always was;
+    /// issue 2114 asked for a way to hide it.
+    pub git_menu: bool,
     /// Shell extensions under "Show more options" (off = listed at the bottom of the menu).
     pub shell_submenu: bool,
     /// A program that puts the same command into Windows 11's new menu and into the classic one (NanaZip does) is listed once: with
@@ -650,6 +653,7 @@ impl Default for MenuPrefs {
             send_to: true,
             print: false,
             move_to: false,
+            git_menu: true,
             shell_submenu: true,
             prefer_classic_commands: false,
             program_commands: ProgramCommands::Both,
@@ -1157,8 +1161,8 @@ pub struct Settings {
     #[serde(skip_serializing_if = "is_hundred")]
     pub text_percent: u16,
     /// The season's decorations (the New Year's: snow on the Dock's islands, ice on the search fields), drawn only while the season an
-    /// update turned on holds (`seasonal::SEASON`). On: outside a season it changes nothing, and a seasonal touch nobody turns on is a
-    /// touch nobody sees. Settings > General > Seasonal.
+    /// update turned on holds (`seasonal::SEASON`). Off by default (2026-12-13: a look that changes by itself should be asked for):
+    /// while a season holds, a notice strip offers it once (`notices`). Settings > General > Seasonal.
     pub seasonal_decor: bool,
     /// No longer read: the first day of the season whose Windows notification was sent ("2026-12-10"). Kept so that files that carry it
     /// load as they are.
@@ -1234,6 +1238,9 @@ pub struct Settings {
     /// Ctrl+wheel steps through the layouts (Details, List, Cards, Grid, Columns) and Ctrl+Shift+wheel through the sizes of the one
     /// shown (issue 333). Off: Ctrl+wheel zooms as in Explorer, from the details list into the grid and through its sizes.
     pub ctrl_wheel_layouts: bool,
+    /// Ctrl+wheel does nothing of its own: the list scrolls as without Ctrl (issue 2174: Ctrl held for Ctrl+click on a touchpad
+    /// zoomed the list while scrolling). Off: Ctrl+wheel zooms or steps the layouts, as `ctrl_wheel_layouts` says.
+    pub ctrl_wheel_scrolls: bool,
     /// Home's recent list also shows the files that arrived lately: new in Downloads, or copied onto this PC (issue 421); off, only
     /// what was opened (issue 563).
     pub recent_arrivals: bool,
@@ -1885,7 +1892,7 @@ impl Default for Settings {
             hg_freeze_behind: false,
             font: None,
             text_percent: 100,
-            seasonal_decor: true,
+            seasonal_decor: false,
             seasonal_notice: String::new(),
             seasonal_strip_seen: String::new(),
             show_toolbar: true,
@@ -1922,6 +1929,7 @@ impl Default for Settings {
             list_columns_first: false,
             list_item_width: 1,
             ctrl_wheel_layouts: false,
+            ctrl_wheel_scrolls: false,
             recent_arrivals: true,
             tab_shows_path: false,
             catch_explorer_windows: false,

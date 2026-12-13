@@ -759,6 +759,8 @@ impl Render for LookWindow {
                 }
             })
             .when_some(more, |d, m| d.child(m))
+            // (a question asked over this window, such as whether a document's link to a program should open)
+            .children(crate::prompt::current(window, cx))
     }
 }
 
