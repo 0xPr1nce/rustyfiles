@@ -3669,6 +3669,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     let hidden = s.sidebar_hidden.clone();
     let libs = s.show_libraries;
     let user_folders = s.sidebar_user_folders;
+    let groups_on = s.sidebar_groups_on;
     let space = s.sidebar_drive_space;
     let bars = s.sidebar_drive_bars;
     let free = s.sidebar_drive_free;
@@ -3688,6 +3689,9 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             vec![
                 sub(&pp, t!("Kullanıcı klasörleri"), Some(t!("Masaüstü, İndirilenler, Belgeler, Resimler, Müzik ve Videolar sabitlenenlerden ayrı, kendi bölümlerinde")), switch("sb-user-folders", &pp, user_folders, move |_, cx| {
                     settings::update(cx, |s| s.sidebar_user_folders = !user_folders)
+                })),
+                sub(&pp, t!("Klasör grupları"), Some(t!("Sabitlenenlerin altında kendi adlarınızla klasör grupları ve bir Yeni grup düğmesi")), switch("sb-groups", &pp, groups_on, move |_, cx| {
+                    settings::update(cx, |s| s.sidebar_groups_on = !groups_on)
                 })),
                 sub(&pp, t!("Sürücüler"), None, switch("sb-drives", &pp, shown("drives"), {
                     let on = shown("drives");

@@ -80,6 +80,7 @@ mod ui_stall;
 mod places;
 mod settings;
 mod settings_merge;
+mod sidebar_groups;
 mod shellless;
 pub mod shell;
 mod snip;
