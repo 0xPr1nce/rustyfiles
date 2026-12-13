@@ -33,8 +33,11 @@ pub const LAUNCH_ARG: &str = "--quick-search";
 const WIDTH: f32 = 680.;
 const ROW_H: f32 = 46.;
 /// How tall the list grows at most before it scrolls, in rows: what the default numbers of results need (4 apps, 7 files,
-/// 3 bookmarks and the web row: 15 rows, and about two more for the section titles), so only a raised number of files scrolls.
+/// 3 bookmarks and the web row: 15 rows), so only a raised number of files scrolls. The section titles have their own room
+/// ([`TITLE_H`]): counting them as result rows would hide entries when the number of files is raised (issue 2287).
 const LIST_ROWS: f32 = 17.;
+/// The height of a section title over its rows (`render`: text_xs, 8 above and 4 below).
+const TITLE_H: f32 = 28.;
 /// What a match on an app's program file name is worth less than the same match on its display name.
 const FILE_NAME_MATCH: i32 = 60;
 /// A run command's rank: under an app whose own name is exactly the query (1000), above every other app.
@@ -1524,6 +1527,13 @@ fn img_el(i: Arc<RenderImage>) -> impl IntoElement {
     gpui_kit::img(i).size(px(28.)).object_fit(ObjectFit::Contain)
 }
 
+/// How tall the result list may grow: the screen sets one limit and [`LIST_ROWS`] the other, and the
+/// section titles get room on top of the rows, so a raised entry count still shows [`LIST_ROWS`]
+/// results instead of fewer (issue 2287).
+fn list_height(max_h: f32, notes: f32, titles: usize) -> f32 {
+    (max_h - 61. - 31. - notes).min(ROW_H * LIST_ROWS + TITLE_H * titles as f32).max(ROW_H * 2.)
+}
+
 impl Render for QuickSearch {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::for_window(window);
@@ -1654,6 +1664,8 @@ impl Render for QuickSearch {
                     })),
             );
         }
+        // the section titles are list children too: the height they take is not a result row's
+        let titles = child - n;
         let on_answer = matches!(self.items.get(self.selected), Some(Item { target: Target::Calc { .. }, .. }));
         let width = WIDTH;
         let vh = window.viewport_size().height;
@@ -1662,7 +1674,7 @@ impl Render for QuickSearch {
         let notes = if self.index_building || self.index_off { 26. } else { 0. };
         // (at most LIST_ROWS rows tall, then it scrolls: with the number of files raised to 60 the window grew to most of the
         // screen's height, issue 2287)
-        let list_max = (max_h - 61. - 31. - notes).min(ROW_H * LIST_ROWS).max(ROW_H * 2.);
+        let list_max = list_height(max_h, notes, titles);
         if std::mem::take(&mut self.reveal) {
             self.scroll.scroll_to_item(selected_child);
         }
@@ -1676,7 +1688,7 @@ impl Render for QuickSearch {
             .size_full()
             .bg(fill)
             .text_color(p.text)
-            .capture_key_down(cx.listener(move |this, ev: &KeyDownEvent, _, cx| {
+            .capture_key_down(cx.listener(move |this, ev: &KeyDownEvent, window, cx| {
                 if this.dragging {
                     cx.stop_propagation();
                     return;
@@ -1686,12 +1698,15 @@ impl Render for QuickSearch {
                     "down" if n > 0 => {
                         this.selected = (this.selected + 1) % n;
                         this.reveal = true;
+                        // the keyboard stays in the search box while it walks the list, so typing keeps working (issue 2287)
+                        this.input.update(cx, |s, cx| s.focus(window, cx));
                         cx.stop_propagation();
                         cx.notify();
                     }
                     "up" if n > 0 => {
                         this.selected = (this.selected + n - 1) % n;
                         this.reveal = true;
+                        this.input.update(cx, |s, cx| s.focus(window, cx));
                         cx.stop_propagation();
                         cx.notify();
                     }
@@ -1734,7 +1749,9 @@ impl Render for QuickSearch {
                         .when(self.index_off && n > 0, |d| {
                             d.child(div().px_4().pt_2().text_xs().text_color(p.text_tertiary).child(t!("Dosya araması kapalı: Ayarlar'da ad dizinini açın")))
                         })
-                        .child(div().id("qs-list").max_h(px(list_max)).overflow_y_scroll().track_scroll(&self.scroll).child(list))
+                        // (the list itself is the scrolled element: the scroll handle indexes its children, the section
+                        // titles and the rows, so bringing the selected row into view works past the first one, issue 2287)
+                        .child(list.id("qs-list").max_h(px(list_max)).overflow_y_scroll().track_scroll(&self.scroll))
                         .when(n > 0, |d| {
                             d.child(
                                 h_flex()
@@ -1792,6 +1809,18 @@ impl Render for QuickSearch {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_section_titles_do_not_take_result_rows_away() {
+        use super::{LIST_ROWS, ROW_H, TITLE_H, list_height};
+        // a full list: best match, apps, settings, files, bookmarks, web
+        let titles = 6;
+        let entries = |h: f32| ((h - TITLE_H * titles as f32) / ROW_H).floor();
+        assert_eq!(entries(list_height(1600., 0., titles)), LIST_ROWS, "a raised entry count shows every visible row");
+        // a short screen still sets the height, and two rows stay
+        assert!(list_height(400., 0., titles) <= 400. - 61. - 31.);
+        assert_eq!(list_height(150., 26., titles), ROW_H * 2.);
+    }
+
     #[test]
     fn the_search_uses_the_file_managers_backdrop() {
         use super::{BackdropPref, search_background};
