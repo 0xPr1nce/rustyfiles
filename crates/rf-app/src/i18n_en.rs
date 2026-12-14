@@ -1945,6 +1945,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Mikrofon ve kamera kullanımı", "Microphone and camera use"),
     ("Mikrofon", "Microphone"),
     ("IP adresi", "IP address"),
+    ("Ağları yeniden ara", "Scan for networks again"),
     ("Wi-Fi kapalı", "Wi-Fi is off"),
     ("Bluetooth kapalı", "Bluetooth is off"),
     ("Ağlar aranıyor…", "Looking for networks…"),
