@@ -6050,7 +6050,7 @@ impl Workspace {
             .items_center()
             .when(explorer_look, |d| d.rounded(theme::RADIUS))
             .when(!explorer_look, |d| d.rounded_full())
-            .bg(p.content_bg)
+            .bg(if cx.global::<crate::settings::Settings>().accent_address_bar { theme::wash(p.content_bg, p.accent, theme::accent_wash_amount(p)) } else { p.content_bg })
             .border_1()
             .border_color(if focused { p.accent } else { p.border })
             .relative()
@@ -6482,9 +6482,12 @@ impl Workspace {
         // under the bookmarks bar its line is the bar's top edge (two lines made the top a pixel thicker)
         let bookmarks_above = self.picker.is_none() && cx.global::<crate::settings::Settings>().bookmarks_bar;
 
+        let accent_bar = cx.global::<crate::settings::Settings>().accent_commandbar;
         h_flex()
             .h(px(theme::command_bar_h(windows_theme)))
             .when(windows_theme, |d| d.bg(p.toolbar_bg))
+            // the accent wash (Settings › Appearance › Theme), over the Explorer look's bar colour or over nothing
+            .when(accent_bar, |d| d.bg(theme::wash(if windows_theme { p.toolbar_bg } else { gpui_kit::transparent_black() }, p.accent, theme::accent_wash_amount(p))))
             .when(windows_theme, |d| d.px_1())
             .when(!windows_theme, |d| d.px_2())
             .gap_0p5()
@@ -6703,9 +6706,12 @@ impl Workspace {
         // under the bookmarks bar its line is the bar's top edge (two lines made the top a pixel thicker)
         let bookmarks_above = self.picker.is_none() && cx.global::<crate::settings::Settings>().bookmarks_bar;
 
+        let accent_bar = cx.global::<crate::settings::Settings>().accent_commandbar;
         h_flex()
             .h(px(theme::command_bar_h(windows_theme)))
             .when(windows_theme, |d| d.bg(p.toolbar_bg))
+            // the accent wash (Settings › Appearance › Theme), over the Explorer look's bar colour or over nothing
+            .when(accent_bar, |d| d.bg(theme::wash(if windows_theme { p.toolbar_bg } else { gpui_kit::transparent_black() }, p.accent, theme::accent_wash_amount(p))))
             .when(windows_theme, |d| d.px_1())
             .when(!windows_theme, |d| d.px_2())
             .gap_0p5()
@@ -9652,7 +9658,15 @@ impl Render for Workspace {
             self.tab_scrolled_to = None;
             self.tab_scroll = ScrollHandle::new();
         }
-        let titlebar = self.render_titlebar(&p, window, cx);
+        // the accent wash of the selected tab (Settings › Appearance › Theme): only that colour changes, so the rest of the title bar is
+        // drawn as before
+        let titlebar = {
+            let mut hp = p;
+            if cx.global::<crate::settings::Settings>().accent_active_tab {
+                hp.tab_active = theme::wash(p.tab_active, p.accent, theme::accent_wash_amount(&p) * 2.);
+            }
+            self.render_titlebar(&hp, window, cx)
+        };
         self.tab_lens = false;
         let strip_frame = crate::glass::StripFrame {
             on_screen: true,

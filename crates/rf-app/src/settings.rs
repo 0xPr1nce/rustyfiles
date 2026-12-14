@@ -1005,6 +1005,12 @@ pub struct Settings {
     pub hidden_places: Vec<String>,
     /// The accent colour of rustyfiles as "#RRGGBB"; empty: Windows' own accent (Settings > Appearance).
     pub accent_color: String,
+    /// A light wash of the accent colour over parts of the window's top, each on its own switch (Settings › Appearance › Theme): the
+    /// selected tab, the address bar and the command bar. All off. A user asked on 2026-12-14 for "accent colour in the header or a
+    /// few other elements of the UI", with a switch for each; the whole tab row in the accent was tried and found too much.
+    pub accent_active_tab: bool,
+    pub accent_address_bar: bool,
+    pub accent_commandbar: bool,
     /// The user's own programs for kinds of files (Settings > File types; `rf_core::openrules`): the first program of a list opens
     /// such a file on a double click, all of them stand first under "Open with". Only rustyfiles follows them.
     pub open_rules: Vec<rf_core::openrules::OpenRule>,
@@ -1965,6 +1971,9 @@ impl Default for Settings {
             hidden_drives: Vec::new(),
             hidden_places: Vec::new(),
             accent_color: String::new(),
+            accent_active_tab: false,
+            accent_address_bar: false,
+            accent_commandbar: false,
             open_rules: Vec::new(),
             open_packaged_alone: false,
             run_in_background: true,
