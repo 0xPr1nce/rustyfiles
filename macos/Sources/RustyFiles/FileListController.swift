@@ -246,8 +246,8 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
 
         header.table = table
         header.onSort = { [weak self] col in if col.sortable { self?.sort(by: col) } }
-        header.onResize = { [weak self] col, w in
-            ColumnWidths.set(col, w)
+        header.onResize = { [weak self] updates in
+            for (col, w) in updates { ColumnWidths.set(col, w) }
             self?.applyColumnWidths()
         }
         header.onResetWidth = { [weak self] col in
