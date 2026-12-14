@@ -161,6 +161,9 @@ enum SettingsContent {
                     title: String(localized: "Show thumbnails"), detail: String(localized: "Pictures of the files themselves in the Tiles layout."), icon: "image",
                     control: .toggle(get: { AppSettings.showThumbnails }, set: { AppSettings.showThumbnails = $0 })),
                 .card(
+                    title: String(localized: "Thumbnails in the Details list"), detail: String(localized: "A picture or video shows itself in the name column of the Details list too (needs Show thumbnails)."), icon: "image",
+                    control: .toggle(get: { AppSettings.detailsThumbnails }, set: { AppSettings.detailsThumbnails = $0 })),
+                .card(
                     title: String(localized: "Mark videos"), detail: String(localized: "A small play mark on a video's picture in the grid, so it is told from a photo."), icon: "circle-play",
                     control: .toggle(get: { AppSettings.videoBadge }, set: { AppSettings.videoBadge = $0 })),
                 .card(

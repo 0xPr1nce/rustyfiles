@@ -832,7 +832,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         case "packageExtensions":
             if folder != nil { reloadItems() }
             for column in millerLeft + [millerNext] { column.documentView?.needsDisplay = true }
-        case "hoverDetails", "alternatingRows", "autoFolderSizes", "folderSizesAtDriveTop", "folderSizesOnNetwork":
+        case "hoverDetails", "detailsThumbnails", "alternatingRows", "autoFolderSizes", "folderSizesAtDriveTop", "folderSizesOnNetwork":
             if folder != nil { reloadItems() }
             placeListLens(animated: false)
         case "tileNameLines", "videoBadge":
@@ -2349,7 +2349,22 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
             cell.textField?.stringValue = display.name(item)
             cell.textField?.textColor = Palette.of(tableView).text
             if renaming?.row != row, let f = cell.textField { Self.plainLabel(f) }
-            cell.imageView?.image = display.icon(item, path: folder.childPath(row: UInt32(row)) ?? "")
+            let path = folder.childPath(row: UInt32(row)) ?? ""
+            let thumbKey = ThumbnailCache.key(path, size: item.size, modifiedMs: item.modifiedMs)
+            cell.thumbPath = thumbKey
+            cell.imageView?.image = display.icon(item, path: path)
+            // Settings › Show thumbnails: a picture or video shows itself in the row, as in the tiles
+            if AppSettings.showThumbnails, AppSettings.detailsThumbnails, !item.isDir, archive == nil, !path.isEmpty {
+                if let thumb = ThumbnailCache.shared.cached(thumbKey) {
+                    cell.imageView?.image = thumb
+                } else {
+                    let scale = tableView.window?.backingScaleFactor ?? 2
+                    ThumbnailCache.shared.request(path, key: thumbKey, scale: scale) { [weak cell] image in
+                        guard let cell, cell.thumbPath == thumbKey else { return }
+                        cell.imageView?.image = image
+                    }
+                }
+            }
             cell.alphaValue = faded(item, row: row) ? 0.5 : 1
             return cell
         }

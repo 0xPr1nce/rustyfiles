@@ -425,6 +425,8 @@ final class NameCellView: NSTableCellView {
     private(set) var boxRect = NSRect.zero
     /// Room above for a group header.
     var topInset: CGFloat = 0 { didSet { needsLayout = true } }
+    /// The file this cell shows now: a thumbnail that arrives late is for it or it is dropped.
+    var thumbPath = ""
 
     override init(frame: NSRect) {
         super.init(frame: frame)
