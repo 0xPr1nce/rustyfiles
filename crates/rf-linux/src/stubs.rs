@@ -1365,12 +1365,6 @@ pub mod package {
     pub fn is_packaged() -> bool { false }
 }
 
-pub mod collate {
-    use std::cmp::Ordering;
-    pub fn compare_chars(a: char, b: char) -> Ordering { a.to_lowercase().cmp(b.to_lowercase()) }
-    pub fn compare_strs(a: &str, b: &str) -> Ordering { a.to_lowercase().cmp(&b.to_lowercase()) }
-}
-
 pub mod folder_procs {
     use std::path::{Path, PathBuf};
     use std::time::Duration;
