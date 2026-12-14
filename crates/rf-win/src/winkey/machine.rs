@@ -86,6 +86,8 @@ const fn combo_of(vk: u32, input_panels: bool) -> Option<Combo> {
         // (Win+Shift+S is the snip: a held Shift keeps it out of here)
         VK_S | VK_Q => Some(Combo::Search),
         0x31..=0x39 => Some(Combo::App((vk - 0x31) as u8)),
+        // (Win+0: the tenth app, as on Windows' taskbar; issue 2701)
+        0x30 => Some(Combo::App(9)),
         _ => None,
     }
 }
