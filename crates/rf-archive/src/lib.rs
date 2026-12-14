@@ -51,6 +51,7 @@ mod edit;
 mod iso;
 mod own;
 pub mod tr;
+mod pardeflate;
 mod parwrite;
 mod rar;
 mod volume;
@@ -1911,7 +1912,7 @@ fn write_tar(items: &[Item], part: &mut Part, ctx: &mut CompressCtx) -> Result<(
 }
 
 fn write_tar_gz(items: &[Item], part: &mut Part, level: u32, ctx: &mut CompressCtx) -> Result<()> {
-    let enc = flate2::write::GzEncoder::new(BufWriter::with_capacity(CHUNK, part), flate2::Compression::new(level.min(9)));
+    let enc = pardeflate::ParGz::new(BufWriter::with_capacity(CHUNK, part), level.min(9))?;
     let mut tb = tar::Builder::new(enc);
     for item in items {
         tar_put(&mut tb, item, ctx)?;

@@ -336,6 +336,17 @@ pub fn right_width_secondary(clock_width: f32, bell: bool) -> f32 {
     SIDE_PAD + clock_width + if bell { RIGHT_GAP + BUTTON } else { 0.0 } + SIDE_PAD
 }
 
+/// The lengths along the edge of a secondary monitor's left and right island, with the search as `search` and with the bell or
+/// without (dock units). On the right edge the islands stand: the search is a button under the Start button and the clock is a
+/// block [`CLOCK_H`] high, whatever the words of the horizontal row take (issue 2192).
+pub fn secondary_lengths(vertical: bool, search: rf_win::dock::monitors::Search, clock_width: f32, bell: bool) -> (f32, f32) {
+    if !vertical {
+        return (left_width_secondary(search), right_width_secondary(clock_width, bell));
+    }
+    let button = if shown_search(search).is_some() { LOGO_GAP + SEARCH_BUTTON } else { 0.0 };
+    (2.0 * SIDE_PAD + LOGO + button, right_width_secondary(CLOCK_H, bell))
+}
+
 // ---- the middle island
 
 /// The middle island's width at rest for this many icons and separators (`rf_win` has the formula; icons at rest are 44 px).
@@ -349,6 +360,35 @@ pub fn middle_width_at_rest(icons: usize, separators: usize) -> f32 {
 pub fn rest_layout(slots: &[Slot], width: f32) -> Vec<(f32, f32)> {
     let icons = slots.iter().filter(|s| **s == Slot::Icon).count();
     magnify::fit(slots, &vec![ICON_REST; icons], width)
+}
+
+/// The task buttons of the One bar with window titles (dock units).
+pub const TASK_BTN_H: f32 = 38.0;
+pub const TASK_PIN_W: f32 = 40.0;
+pub const TASK_RUN_W: f32 = 168.0;
+/// Minimum button width to show icon + title; narrower buttons collapse to icon-only.
+pub const TASK_TITLE_MIN_W: f32 = 88.0;
+pub const TASK_ICON: f32 = 20.0;
+pub const TASK_PIN_ICON: f32 = 24.0;
+
+/// Each icon slot's task button width: a running app gets a `[icon | title]` button, a pin or a place a compact one.
+pub fn task_widths(slots: &[Slot], running_per_slot: &[bool]) -> Vec<f32> {
+    slots
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| **s == Slot::Icon)
+        .map(|(ix, _)| if running_per_slot.get(ix).copied().unwrap_or(false) { TASK_RUN_W } else { TASK_PIN_W })
+        .collect()
+}
+
+/// The island's width at rest with task buttons: the same padding, gaps and separators as the icons'.
+pub fn task_width_at_rest(slots: &[Slot], running_per_slot: &[bool]) -> f32 {
+    rf_win::dock::layout::middle_width(&task_widths(slots, running_per_slot), slots.iter().filter(|s| **s == Slot::Separator).count())
+}
+
+/// Where each task button lies at rest in an island `width` wide; `magnify::fit` shrinks them in proportion when the room is short.
+pub fn task_rest_layout(slots: &[Slot], running_per_slot: &[bool], width: f32) -> Vec<(f32, f32)> {
+    magnify::fit(slots, &task_widths(slots, running_per_slot), width)
 }
 
 /// One picture of the middle island, in LOGICAL px in the window's own coordinates (the window is bigger than the glass: `margins`
@@ -532,6 +572,24 @@ mod tests {
         assert_eq!(remembered_width(276.0, 88.0, true), 88.0);
         // once taken, the same width is not asked for again
         assert_eq!(remembered_width(88.0, 88.0, true), 88.0);
+    }
+
+    #[test]
+    fn task_buttons_are_compact_for_pins_and_wide_for_running_apps() {
+        let slots = [Slot::Icon, Slot::Icon, Slot::Separator, Slot::Icon];
+        let running = [false, true, false, false];
+        let width = task_width_at_rest(&slots, &running);
+        assert!((width - rf_win::dock::layout::middle_width(&[TASK_PIN_W, TASK_RUN_W, TASK_PIN_W], 1)).abs() < 0.01);
+        let spans = task_rest_layout(&slots, &running, width);
+        assert_eq!(spans.len(), 4);
+        assert!((spans[0].1 - TASK_PIN_W).abs() < 0.01);
+        assert!((spans[1].1 - TASK_RUN_W).abs() < 0.01);
+        assert!((spans[2].1 - SEPARATOR_WIDTH).abs() < 0.01);
+        assert!((spans[3].1 - TASK_PIN_W).abs() < 0.01);
+        // Crowded bar shrinks proportionally without overflowing
+        let tight = task_rest_layout(&slots, &running, 160.0);
+        let last = tight.last().unwrap();
+        assert!(last.0 + last.1 <= 160.0 + 0.01);
     }
 
     #[test]
@@ -759,6 +817,20 @@ mod tests {
         let empty = ClockLines { time: String::new(), date: String::new() };
         assert_eq!(vertical_scale(&empty, 48.0), 1.0);
         assert_eq!(vertical_room(30.0), CLOCK_PAD, "a thinner-than-padding island still leaves the padding");
+    }
+
+    /// On the right edge the side islands stand: a secondary monitor's are as long as Start over the search button, and the clock
+    /// block with the bell, whatever the horizontal row's widths are (issue 2192).
+    #[test]
+    fn a_vertical_secondary_dock_is_measured_along_its_edge() {
+        use rf_win::dock::monitors::Search;
+        let clock = clock_width(&ClockLines { time: "8:52 am".into(), date: "13/12/2026".into() });
+        // padding, Start, gap, search button, padding; padding, clock block, gap, bell, padding: a field has no room on this edge
+        assert_eq!(secondary_lengths(true, Search::Field, clock, true), (88.0, 88.0));
+        assert_eq!(secondary_lengths(true, Search::Button, clock, true), (88.0, 88.0));
+        assert_eq!(secondary_lengths(true, Search::Button, clock, false).1, 52.0);
+        // the horizontal dock is measured as before
+        assert_eq!(secondary_lengths(false, Search::Field, clock, true).1, right_width_secondary(clock, true));
     }
 
     #[test]

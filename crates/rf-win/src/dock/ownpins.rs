@@ -217,6 +217,28 @@ impl PinFile {
         }
     }
 
+    /// Pins a custom launcher entry (such as This PC, a folder, or a desktop shortcut) at the end of the list.
+    /// Returns `false` if an equivalent pin is already present.
+    pub fn pin_custom(&mut self, pin: OwnPin) -> bool {
+        let same = self.pins.iter().any(|p| {
+            (pin.aumid.is_some() && p.aumid == pin.aumid)
+                || (pin.exe.is_some() && p.exe == pin.exe)
+                || match (&p.launch, &pin.launch) {
+                    (LaunchRec::Link { path: a }, LaunchRec::Link { path: b }) => a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy()),
+                    (LaunchRec::Exe { path: pa, args: aa }, LaunchRec::Exe { path: pb, args: ab }) => {
+                        pa.to_string_lossy().eq_ignore_ascii_case(&pb.to_string_lossy()) && aa == ab
+                    }
+                    (LaunchRec::Packaged { id: a }, LaunchRec::Packaged { id: b }) => a.eq_ignore_ascii_case(b),
+                    _ => false,
+                }
+        });
+        if same {
+            return false;
+        }
+        self.pins.push(pin);
+        true
+    }
+
     /// Takes an app off the list. False when it was not on it.
     pub fn unpin(&mut self, app: &DockApp) -> bool {
         match self.find(app) {
@@ -875,5 +897,25 @@ mod relocate_tests {
         assert_eq!(f.pins[0].icon, IconRec::File { path: want });
         assert_eq!(heal(&file_path), 0, "nothing more to move");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_custom_virtual_pin_is_deduplicated_and_kept_alive() {
+        use super::{IconRec, LaunchRec, OwnPin, PinFile};
+        use std::path::{Path, PathBuf};
+
+        let mut f = PinFile { version: 1, seeded: true, pins: Vec::new() };
+        let this_pc = OwnPin {
+            name: "This PC".into(),
+            aumid: Some("rustyfiles:virtual:::{20d04fe0-3aea-1069-a2d8-08002b30309d}".into()),
+            exe: None,
+            launch: LaunchRec::Exe { path: PathBuf::from(r"C:\app\rustyfiles.exe"), args: "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}".into() },
+            icon: IconRec::Shell { name: "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}".into() },
+        };
+        assert!(f.pin_custom(this_pc.clone()));
+        assert!(!f.pin_custom(this_pc));
+        let alive = f.alive(|p| p == Path::new(r"C:\app\rustyfiles.exe"));
+        assert_eq!(alive.len(), 1);
+        assert_eq!(alive[0].name, "This PC");
     }
 }

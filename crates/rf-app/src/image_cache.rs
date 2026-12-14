@@ -184,6 +184,10 @@ static NAMES_ICON_BUSY: OnceLock<Mutex<HashSet<(PathBuf, u32)>>> = OnceLock::new
 /// Cached per-generation check for whether a pinned/sidebar folder has a user-chosen `desktop.ini` icon.
 static CUSTOM_ICON_DONE: OnceLock<Mutex<HashMap<(PathBuf, u32), bool>>> = OnceLock::new();
 static CUSTOM_ICON_BUSY: OnceLock<Mutex<HashSet<(PathBuf, u32)>>> = OnceLock::new();
+/// Cached check for whether a `.ts` file is an MPEG transport stream (issue 2237).
+type TsCheckKey = (PathBuf, i64, u64);
+static TS_CHECK_DONE: OnceLock<Mutex<HashMap<TsCheckKey, bool>>> = OnceLock::new();
+static TS_CHECK_BUSY: OnceLock<Mutex<HashSet<TsCheckKey>>> = OnceLock::new();
 
 fn remember_folder_check(key: FolderCheckKey, found: bool) {
     let map = FOLDER_CHECK_DONE.get_or_init(|| Mutex::new(HashMap::new()));
@@ -588,6 +592,49 @@ impl ImageCache {
         false
     }
 
+    /// Category of `e`, sniffing `.ts` files off-thread so TypeScript stays `Code` and real MPEG transport streams stay `Video`
+    /// (issue 2237). Returns `Code` for `.ts` until the background check finishes.
+    pub fn entry_category(&mut self, dir: &Path, e: &Entry, cx: &mut Context<Self>) -> crate::icons::Category {
+        let cat = crate::icons::category(e);
+        if e.is_dir() || e.is_cloud_placeholder() || !e.ext.eq_ignore_ascii_case("ts") {
+            return cat;
+        }
+        let path = dir.join(&*e.name);
+        let key: TsCheckKey = (path.clone(), e.modified_ms, e.size);
+        let done = TS_CHECK_DONE.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Some(&is_video) = done.lock().unwrap().get(&key) {
+            return if is_video { crate::icons::Category::Video } else { crate::icons::Category::Code };
+        }
+        let busy = TS_CHECK_BUSY.get_or_init(|| Mutex::new(HashSet::new()));
+        let insert = {
+            let mut b = busy.lock().unwrap();
+            if b.len() >= FOLDER_CHECK_LIMIT {
+                b.clear();
+            }
+            b.insert(key.clone())
+        };
+        if insert {
+            let check_path = path;
+            let task = cx.background_spawn(async move { crate::video_thumb::is_video_file(&check_path) });
+            let busy_key = key.clone();
+            cx.spawn(async move |this, cx| {
+                let is_video = task.await;
+                let _ = this.update(cx, |_, cx| {
+                    let done = TS_CHECK_DONE.get_or_init(|| Mutex::new(HashMap::new()));
+                    let mut map = done.lock().unwrap();
+                    if map.len() >= FOLDER_CHECK_LIMIT {
+                        map.clear();
+                    }
+                    map.insert(key, is_video);
+                    TS_CHECK_BUSY.get_or_init(|| Mutex::new(HashSet::new())).lock().unwrap().remove(&busy_key);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        cat
+    }
+
     /// Whether the folder `path`'s `desktop.ini` names an icon (`IconResource` / `IconFile`: Downloads, Documents, a folder given a
     /// picture under Properties > Customize). Read on a worker: `false` until it is known, and the cache notifies when it lands.
     /// The folder tree draws Windows' picture only for such a folder (issue 225: `Program Files` is read-only, the mark of a
@@ -862,9 +909,11 @@ impl ImageCache {
                 return own;
             }
         }
+        let sure_thumb = crate::icons::has_sure_thumbnail(e)
+            || (!e.is_dir() && !e.is_cloud_placeholder() && self.entry_category(dir, e, cx) == crate::icons::Category::Video);
         // The theme folder's picture for what has no content picture (a folder too: the theme's folder wins over its preview).
         let ext = crate::icons::icon_ext(e);
-        if !crate::icons::has_sure_thumbnail(e)
+        if !sure_thumb
             && let Some(f) = crate::themes::icon_file(e.is_dir(), ext, shell_own_picture(e))
         {
             return self.theme_icon(f, size, cx);
@@ -886,7 +935,7 @@ impl ImageCache {
             && !own
             && !rf_win::ftp::is_remote(dir)
             && !crate::nav_touch::may_hold_archive(dir);
-        let wants_thumb = (crate::icons::has_sure_thumbnail(e) && !sftp) || folder_preview;
+        let wants_thumb = (sure_thumb && !sftp) || folder_preview;
         let per_file = wants_thumb || own;
         let key = if per_file && e.is_dir() && !wants_thumb {
             let generation = FOLDER_ICON_GEN.load(std::sync::atomic::Ordering::Relaxed);

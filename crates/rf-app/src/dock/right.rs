@@ -699,7 +699,8 @@ fn run_status(which: Status, cx: &mut App) {
         Status::Security => super::panel_parts::open_uri("windowsdefender:"),
         // (the island's own: `RightIsland::open_methods_menu`, `RightIsland::toggle_ime`)
         Status::Language | Status::ImeMode => {}
-        Status::Network | Status::Volume | Status::Battery => open_controls(cx),
+        Status::Volume => open_volume(cx),
+        Status::Network | Status::Battery => open_controls(cx),
     }
 }
 
@@ -1023,6 +1024,23 @@ fn open_controls(cx: &mut App) {
         super::panel::toggle_control_centre_on(MonId::HOME, cx);
     } else {
         rf_win::dock::triggers::quick_settings();
+    }
+}
+
+/// Whether a click on the volume symbol opens our control centre with its mixer open (the setting "Ses simgesi uygulama seslerini
+/// açsın"; off by default).
+fn volume_opens_mixer(cx: &App) -> bool {
+    cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_volume_mixer)
+}
+
+/// What a click on the volume symbol does: as the network symbol's, or, with the setting above, the control centre with its mixer
+/// open: a user who had EarTrumpet for that wanted it in the one button he already clicks. The wheel over the symbol is the
+/// system's volume either way (`RightIsland::volume_scrolled`).
+fn open_volume(cx: &mut App) {
+    if own_control_centre(cx) && volume_opens_mixer(cx) {
+        super::panel::toggle_mixer_on(MonId::HOME, cx);
+    } else {
+        open_controls(cx);
     }
 }
 

@@ -348,6 +348,8 @@ pub(super) fn refresh(cx: &mut App) {
     if !cx.has_global::<BackdropHost>() {
         return;
     }
+    // (the islands go opaque while the switch is on and a window is maximized: the bar's own glass would still look translucent)
+    super::host::sync_plain(cx);
     let inputs = host::backdrop_inputs(cx);
     let animations_on = crate::settings::animations();
     let now = Instant::now();

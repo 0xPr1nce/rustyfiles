@@ -132,6 +132,16 @@ fn is_run_dialog_path(path: &Path) -> bool {
 /// which other programs rewrite: 360 Total Security points it at its own program and renames its `DelegateExecute`, after which the
 /// chooser never appeared from rustyfiles while it still did from Explorer (issue 1147, found by the reporter).
 pub fn open(path: &Path) -> anyhow::Result<()> {
+    // A file straight under `\\server` can only be a shared printer (disk shares are folders): connect it as File Explorer's double
+    // click does (issue 2488).
+    if path.parent().is_some_and(|p| crate::network::server_root(p).is_some()) && path.to_str().is_some_and(|s| s.starts_with(r"\\")) {
+        std::process::Command::new("rundll32.exe")
+            .arg("printui.dll,PrintUIEntry")
+            .arg("/in")
+            .arg(format!("/n{}", path.display()))
+            .spawn()?;
+        return Ok(());
+    }
     // Windows Settings is kept suspended until the shell resumes it, which no Explorer does (issue 2279)
     if let Some(family) = path.to_str().and_then(crate::plm::family_of_link) {
         crate::plm::after_launch(family);
@@ -296,6 +306,8 @@ fn terminal_dir_args(program: &str, dir: &str, wt_ps: bool) -> Vec<String> {
         "wt.exe" | "windowsterminal.exe" => wt_start_args(dir, wt_ps),
         "wezterm.exe" | "wezterm-gui.exe" => vec!["start".into(), "--cwd".into(), dir.into()],
         "alacritty.exe" => vec!["--working-directory".into(), dir.into()],
+        // Rex ignores the folder it is started in and takes it as its argument (issue 2056)
+        "rexapp.exe" => vec![dir.into()],
         "powershell.exe" => ps_start_args(dir),
         "pwsh.exe" => vec!["-NoExit".into()],
         _ => Vec::new(),
@@ -900,6 +912,7 @@ mod terminal_tests {
         assert_eq!(terminal_dir_args("cmder.exe", r"C:\work", false), ["/START", r"C:\work"]);
         assert_eq!(terminal_dir_args("conemu64.exe", r"C:\work", false), ["-Dir", r"C:\work"]);
         assert_eq!(terminal_dir_args("wt.exe", r"C:\work", false), ["-d", r"C:\work"]);
+        assert_eq!(terminal_dir_args("rexapp.exe", r"C:\work", false), [r"C:\work"]);
         assert!(terminal_dir_args("cmd.exe", r"C:\work", false).is_empty());
     }
 

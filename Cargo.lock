@@ -3658,7 +3658,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-windows"
 version = "0.3.11"
-source = "git+https://github.com/gelenmedya/gpui-pre-windows?rev=ab57f3e815f5b4b13c41d7faeaf43e1881ab0805#ab57f3e815f5b4b13c41d7faeaf43e1881ab0805"
+source = "git+https://github.com/gelenmedya/gpui-pre-windows?rev=6b0249034d0258d2485fef610ac188eb83737ffd#6b0249034d0258d2485fef610ac188eb83737ffd"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -7528,7 +7528,10 @@ dependencies = [
  "image",
  "libc",
  "log",
+ "md-5",
  "parking_lot",
+ "png 0.18.1",
+ "rf-convert",
  "rf-core",
  "serde",
  "serde_json",

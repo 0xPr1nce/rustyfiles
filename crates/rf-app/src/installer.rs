@@ -281,11 +281,19 @@ fn manager() -> Option<UpdateManager> {
 }
 
 /// This build's version (Velopack's when installed, else the crate's). Read once.
-/// "0.1.0 · b241ace · 08.11.2026 02:40": the version, the commit and when it was built.
+/// "0.1.0 · b241ace · 2026.11.08 02:40": the version, the commit and when it was built. The year stands first so the day and the
+/// month cannot be swapped when the stamp is read (issue 1943).
 pub fn version_full() -> String {
     let built = env!("RUSTYFILES_BUILT").parse::<i64>().ok().and_then(|s| chrono::DateTime::from_timestamp(s, 0));
-    let when = built.map(|t| t.with_timezone(&chrono::Local).format("%d.%m.%Y %H:%M").to_string()).unwrap_or_default();
+    let when = built.map(|t| build_stamp(&t.with_timezone(&chrono::Local))).unwrap_or_default();
     format!("{} · {} · {when}", version(), env!("RUSTYFILES_COMMIT"))
+}
+
+fn build_stamp<Tz: chrono::TimeZone>(when: &chrono::DateTime<Tz>) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    when.format("%Y.%m.%d %H:%M").to_string()
 }
 
 pub fn version() -> String {
@@ -660,7 +668,13 @@ fn first_start_defaults(cx: &mut gpui_kit::App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{DAY_MS, donate_answered, donate_due, is_beta, star_due, takes_betas, takes_over_at_first_start, within};
+    use super::{DAY_MS, build_stamp, donate_answered, donate_due, is_beta, star_due, takes_betas, takes_over_at_first_start, within};
+
+    #[test]
+    fn the_build_stamp_reads_year_first() {
+        let when = chrono::DateTime::from_timestamp(1_793_000_000, 0).unwrap();
+        assert_eq!(build_stamp(&when), "2026.10.26 07:33");
+    }
 
     /// A new install takes over folders, unless it is a portable copy or another file manager opens them already.
     #[test]

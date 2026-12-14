@@ -236,6 +236,19 @@ pub fn expand_vars(s: &str, lookup: &dyn Fn(&str) -> Option<String>) -> String {
     out
 }
 
+/// A rooted path with no drive put on the home drive (issue 2446). Windows defines HOMEPATH without a drive so
+/// expanding it alone gives a path that names no folder. Explorer puts it on the current drive. A server path
+/// and a path that already has a drive stay as they are. Nothing happens when no home drive is known.
+pub fn root_on_home_drive(s: &str, home_drive: &str) -> String {
+    let rooted = s.starts_with('\\') && !s.starts_with(r"\\");
+    let drive = home_drive.as_bytes();
+    if rooted && drive.len() == 2 && drive[0].is_ascii_alphabetic() && drive[1] == b':' {
+        format!("{home_drive}{s}")
+    } else {
+        s.to_string()
+    }
+}
+
 /// A typed Windows path the way Explorer writes it: `e:/work//notes` becomes `E:\work\notes`, `//nas/media` becomes `\\nas\media`
 /// (Discord, 2026-12-01: "normalising typed paths, e:/ becomes E:\"). Only a path with a drive letter or a `\\server` start is touched;
 /// anything else (a relative name, `ftp://…`, `shell:…`, an alias) comes back as it was. Nothing is read from the disk.
@@ -430,6 +443,16 @@ mod tests {
         assert_eq!(expand_vars("100% sure", &lookup), "100% sure");
         assert_eq!(expand_vars("%%", &lookup), "%%");
         assert_eq!(expand_vars("a%WINDIR", &lookup), "a%WINDIR");
+    }
+
+    #[test]
+    fn a_rooted_path_without_a_drive_goes_on_the_home_drive() {
+        assert_eq!(root_on_home_drive(r"\Users\ada", "C:"), r"C:\Users\ada");
+        assert_eq!(root_on_home_drive(r"\\nas\media", "C:"), r"\\nas\media");
+        assert_eq!(root_on_home_drive(r"D:\Work", "C:"), r"D:\Work");
+        assert_eq!(root_on_home_drive(r"work\notes", "C:"), r"work\notes");
+        assert_eq!(root_on_home_drive(r"\Users\ada", ""), r"\Users\ada");
+        assert_eq!(root_on_home_drive(r"\Users\ada", "CC"), r"\Users\ada");
     }
 
     #[test]

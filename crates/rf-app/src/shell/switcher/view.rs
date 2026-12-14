@@ -99,6 +99,9 @@ pub struct SwitcherView {
     been_active: bool,
     /// Settings › Dock › "Alt+Tab: the mouse chooses a card" (`dock_switcher_hover_selects`), read when the switcher opens.
     hover_selects: bool,
+    /// Settings › Dock › "Alt+Tab: glass background" (`dock_switcher_glass`), read when the switcher opens (issue 1874). Off, no
+    /// glass is started at all and the panel paints its own solid fill, fully opaque.
+    glass: bool,
     /// Where the pointer rested (screen px) when the switcher opened or when a key last moved the selection, and whether it has
     /// gone away from there since. With `hover_selects` a card is chosen by hovering only once the pointer has really gone
     /// somewhere: Windows tells a window that appears under a still pointer that the mouse moved over it (issue 431), and a hand
@@ -199,6 +202,7 @@ impl SwitcherView {
             been_active: false,
             closing: false,
             hover_selects: cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_switcher_hover_selects),
+            glass: cx.try_global::<crate::settings::Settings>().is_none_or(|s| s.dock_switcher_glass),
             pointer_rest: rf_win::dock::panel::cursor(),
             pointer_free: false,
             _subs: vec![sub],
@@ -222,16 +226,19 @@ impl SwitcherView {
         (self.session.items().len(), self.pictures.iter().filter(|p| matches!(p, Some(Picture::Live(_)))).count())
     }
 
-    /// The window is on the screen: the glass goes on, then the live pictures (after the glass, so that nothing of the engine can be
-    /// above them), and the keyboard goes to the view. The icons are asked for.
+    /// The window is on the screen: the glass goes on (unless Settings › Dock › "Alt+Tab: glass background" is off, issue 1874),
+    /// then the live pictures (after the glass, so that nothing of the engine can be above them), and the keyboard goes to the
+    /// view. The icons are asked for.
     pub fn on_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.closing {
             return;
         }
         // (the Dock panels' way: with the Dock's "Solid background" there is no glass, so no capture exclusion either; with glass on
         // Windows 10 every capture leaves the switcher out, and NVIDIA's desktop recording stopped at each Alt+Tab, issue 2249)
-        self.popup = Some(PopupGlass::start_dock_panel(self.hwnd, self.dark));
-        self._watch = Some(glass_watch::watch(cx, |this: &mut Self| this.popup.as_mut()));
+        if self.glass {
+            self.popup = Some(PopupGlass::start_dock_panel(self.hwnd, self.dark));
+            self._watch = Some(glass_watch::watch(cx, |this: &mut Self| this.popup.as_mut()));
+        }
         self.show_pictures();
         window.focus(&self.focus, cx);
         self.load_icons(cx);
@@ -531,7 +538,12 @@ fn with_alpha(mut c: Hsla, a: f32) -> Hsla {
 impl Render for SwitcherView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = if self.dark { ThemePalette::dark() } else { ThemePalette::light() };
-        let fill = glass_watch::panel_fill(self.dark, self.popup.as_ref().is_none_or(|g| g.fallback()));
+        // with the glass off (issue 1874) the plain fill is the whole panel, so it is opaque, not the see-through fallback
+        let fill = if self.glass {
+            glass_watch::panel_fill(self.dark, self.popup.as_ref().is_none_or(|g| g.fallback()))
+        } else {
+            with_alpha(glass_watch::panel_fill(self.dark, true), 1.0)
+        };
         let scale = self.layout.scale;
         let lg = move |v: i32| px(v as f32 / scale);
         let wash = if self.dark { with_alpha(rgb(0xFFFFFF).into(), 0.07) } else { with_alpha(rgb(0x000000).into(), 0.06) };

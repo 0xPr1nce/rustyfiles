@@ -45,16 +45,23 @@ pub enum Combo {
     /// Win+I: Windows Settings. Explorer is the one that answers it, so with no Explorer it did nothing (issue 2279); taken only while
     /// no Explorer is the shell.
     Settings,
+    /// Win+X: the Start button's menu of system tools. Explorer is the one that answers it, so with no Explorer it did nothing; taken
+    /// only while no Explorer is the shell, like Win+I.
+    SystemMenu,
+    /// Win+S or Win+Q: the dock's search (taken only when Settings asks for it: `Shared::search_on`).
+    Search,
 }
 
 pub const VK_E: u32 = 0x45;
 pub const VK_D: u32 = 0x44;
 pub const VK_R: u32 = 0x52;
 pub const VK_I: u32 = 0x49;
+pub const VK_X: u32 = 0x58;
 pub const VK_S: u32 = 0x53;
 pub const VK_V: u32 = 0x56;
 pub const VK_OEM_PERIOD: u32 = 0xBE;
 pub const VK_SPACE: u32 = 0x20;
+pub const VK_Q: u32 = 0x51;
 pub const VK_SHIFT: u32 = 0x10;
 pub const VK_LSHIFT: u32 = 0xA0;
 pub const VK_RSHIFT: u32 = 0xA1;
@@ -72,9 +79,12 @@ const fn combo_of(vk: u32, input_panels: bool) -> Option<Combo> {
         VK_D => Some(Combo::Desktop),
         VK_R => Some(Combo::Run),
         VK_I => Some(Combo::Settings),
+        VK_X => Some(Combo::SystemMenu),
         VK_OEM_PERIOD if input_panels => Some(Combo::InputPanel(View::Emoji)),
         VK_V if input_panels => Some(Combo::InputPanel(View::Clipboard)),
         VK_SPACE if input_panels => Some(Combo::NextLayout),
+        // (Win+Shift+S is the snip: a held Shift keeps it out of here)
+        VK_S | VK_Q => Some(Combo::Search),
         0x31..=0x39 => Some(Combo::App((vk - 0x31) as u8)),
         _ => None,
     }
@@ -520,10 +530,13 @@ mod tests {
     }
 
     #[test]
-    fn win_and_s_without_shift_is_windows_search_and_not_ours() {
-        let mut m = WinMachine::new();
-        let r = feed_snip(&mut m, &[(VK_LWIN, true), (KEY_S, true), (KEY_S, false), (VK_LWIN, false)]);
-        assert!(r.iter().all(|o| *o == WinOutcome::Nothing), "{r:?}");
+    fn win_and_s_or_q_without_shift_is_the_search_not_the_snip() {
+        // (whether the search is taken or left to Windows is the layer's decision: `Shared::search_on`)
+        for key in [KEY_S, VK_Q] {
+            let mut m = WinMachine::new();
+            let r = feed_snip(&mut m, &[(VK_LWIN, true), (key, true), (key, false), (VK_LWIN, false)]);
+            assert_eq!(r, vec![WinOutcome::Nothing, WinOutcome::Combo(Combo::Search), WinOutcome::Nothing, WinOutcome::Nothing], "{key:#x}");
+        }
     }
 
     #[test]

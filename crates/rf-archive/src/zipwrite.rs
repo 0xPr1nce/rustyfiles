@@ -404,7 +404,7 @@ fn stream_big<W: Write + Seek>(out: &mut Out<W>, w: &mut Written, item: &Item, l
     if level == 0 {
         feed(&mut out.w)?;
     } else {
-        let mut enc = DeflateEncoder::new(&mut out.w, Compression::new(level.min(9)));
+        let mut enc = crate::pardeflate::ParDeflate::new(&mut out.w, level);
         feed(&mut enc)?;
         enc.finish()?;
     }

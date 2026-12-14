@@ -445,10 +445,20 @@ pub fn toggle_control_centre_on(mon: MonId, cx: &mut App) {
 /// A right click on the right island's volume symbol: the control centre with its list of output devices open. One that is open
 /// opens the list where it is (it is not closed, as the left click on the symbol would); a closed one is opened.
 pub fn show_output_devices_on(mon: MonId, cx: &mut App) {
-    super::control_centre::ask_devices(cx);
+    super::control_centre::ask_detail(super::cc_model::Detail::Outputs, cx);
     if !panel(cx).is_some_and(|p| p.open == Some(PanelId::CONTROL_CENTRE)) {
         more::toggle_made(PanelId::CONTROL_CENTRE, mon, cx);
     }
+}
+
+/// The volume symbol's click with the setting "Ses simgesi uygulama seslerini açsın" on: as `toggle_control_centre_on`, and the
+/// panel that opens comes with its mixer open. An open one is closed, as by the symbol's ordinary click (the wish is not made then,
+/// so that it does not wait for the next opening).
+pub fn toggle_mixer_on(mon: MonId, cx: &mut App) {
+    if !panel(cx).is_some_and(|p| p.open == Some(PanelId::CONTROL_CENTRE)) {
+        super::control_centre::ask_detail(super::cc_model::Detail::Mixer, cx);
+    }
+    more::toggle_made(PanelId::CONTROL_CENTRE, mon, cx);
 }
 
 /// A button of the island of this monitor's dock asked for panel `id`. One panel at a time over all monitors
@@ -797,6 +807,10 @@ fn watch_once(serial: u64, cx: &mut App) -> bool {
     let Some(p) = cx.try_global::<PanelHost>() else { return false };
     let Some(open) = p.open.filter(|_| p.serial == serial) else { return false };
     let Some(slot) = p.slot(open) else { return false };
+    if crate::snip::active(cx) {
+        cx.global_mut::<PanelHost>().mouse_was_down = geo::any_button_down();
+        return true;
+    }
     let (hwnd, kind, slot_window) = (slot.hwnd, slot.kind, slot.window);
     let (rect, opened_at, been_front, was_down) = (p.rect, p.opened_at, p.been_front, p.mouse_was_down);
     // (a panel that grows is "on" where its glass is now, not where it will be: a click on the desktop above the half-grown glass is outside)
@@ -835,6 +849,11 @@ fn watch_once(serial: u64, cx: &mut App) -> bool {
         let p = cx.global_mut::<PanelHost>();
         p.been_front |= front;
         p.mouse_was_down = down;
+    }
+    // A screenshot is being taken (Snipping Tool's overlay is in front, and the user drags over it): the panel stays, to be in the
+    // picture, as Windows' own flyouts do. Once the overlay is gone the rules below apply again.
+    if fg != 0 && fg != hwnd && rf_win::dock::fullscreen::is_capture_window(fg) {
+        return true;
     }
     if outside {
         close(CloseCause::ClickOutside, cx);
@@ -1032,6 +1051,7 @@ pub fn only_panels_left(cx: &App) -> bool {
     mine.extend(super::sys_menu::window_ids(cx));
     mine.extend(super::hover_preview::window_ids(cx));
     mine.extend(super::tray_tip::window_ids(cx));
+    mine.extend(super::lang_hint::window_ids(cx));
     let open: Vec<WindowId> = cx.windows().iter().map(|w| w.window_id()).collect();
     crate::shell::cover::only_these_left(&open, &mine, &crate::shell::cover::window_ids(cx))
 }

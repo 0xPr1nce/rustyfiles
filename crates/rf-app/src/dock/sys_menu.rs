@@ -100,6 +100,10 @@ pub fn height(rows: &[Row], row_h: f32) -> f32 {
     rows.len() as f32 * row_h + groups as f32 * SEPARATOR_H + 2.0 * PAD
 }
 
+/// Room added to the window over its rows: the glass panel's 1 px border on each side and a pixel lost to rounding at a display scale
+/// such as 125%. Sized exactly to the rows, the list was a few pixels short and showed a scroll bar although every row fit (2026-12-14).
+const FIT_SLACK: f32 = 3.0;
+
 /// A hairline between two groups and the room around it.
 pub const SEPARATOR_H: f32 = 9.0;
 
@@ -491,14 +495,14 @@ impl MenuView {
             PowerMenu::Closed => {
                 let labels: Vec<&str> = self.rows.iter().map(|r| r.label).collect();
                 let w = Self::fit_w(&labels, MIN_WIDTH, max_w, window);
-                let h = height(&self.rows, ROW_H).min(room.max(ROW_H * 3.0));
+                let h = (height(&self.rows, ROW_H) + FIT_SLACK).min(room.max(ROW_H * 3.0));
                 (w, h)
             }
             PowerMenu::Open => {
                 let mut labels = vec![t!("Geri")];
                 labels.extend(self.power_items.iter().map(|&a| power_label(a)));
                 let w = Self::fit_w(&labels, MIN_WIDTH, max_w, window);
-                let h = ((1 + self.power_items.len()) as f32 * ROW_H + SEPARATOR_H + 2.0 * PAD).min(room.max(ROW_H * 3.0));
+                let h = ((1 + self.power_items.len()) as f32 * ROW_H + SEPARATOR_H + 2.0 * PAD + FIT_SLACK).min(room.max(ROW_H * 3.0));
                 (w, h)
             }
             PowerMenu::Confirming(action) => {

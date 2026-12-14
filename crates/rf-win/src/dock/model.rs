@@ -209,7 +209,12 @@ pub fn pin_matches(pin: &PinnedApp, group: &str, tasks: &[Task]) -> bool {
     // A browser's installed site (a Chrome, Edge or Brave web app) is an app of its own, run by the browser's program: its windows are
     // not the browser's, and the browser's windows are not its. Only its own id matches it (issue 150: a web app's window went to the
     // browser's pin, and a closed web app's pin took the browser's windows).
-    if is_web_app(group) || pin.aumid.as_deref().is_some_and(is_web_app) {
+    // A packaged app is the same (issue 2391: a Store app hosted by Edge took the Edge pin through the shared program). Its own id
+    // above is the only match. The host program alone never matches it and its pin never takes the host windows by program.
+    if is_web_app(group)
+        || looks_packaged(group)
+        || pin.aumid.as_deref().is_some_and(|id| is_web_app(id) || looks_packaged(id))
+    {
         return false;
     }
     if let Some(exe) = &pin.exe {
@@ -851,6 +856,31 @@ mod tests {
         let items = merge(&[web, browser], vec![group(vec![tab])], 0);
         assert!(matches!(&items[0], DockItem::App(a) if a.windows.is_empty()));
         assert!(matches!(&items[1], DockItem::App(a) if a.windows == vec![2]));
+    }
+
+    #[test]
+    fn a_store_app_hosted_by_edge_keeps_its_own_place() {
+        const EDGE: &str = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe";
+        const PRIME: &str = "AmazonVideo.PrimeVideo_pwbj9vvecjh7j!App";
+        let edge = pin("Microsoft Edge", Some(EDGE), Some("msedge"));
+        let prime = pin("Prime Video", Some(EDGE), Some(PRIME));
+        let prime_window = task(1, EDGE, Some(PRIME));
+        let edge_window = task(2, EDGE, Some("msedge"));
+        let items = merge(&[edge.clone(), prime.clone()], vec![group(vec![prime_window.clone()]), group(vec![edge_window.clone()])], 0);
+        let a = apps(&items);
+        assert_eq!(a.len(), 2);
+        assert_eq!(a[0].windows, vec![2], "Edge keeps its own window");
+        assert_eq!(a[1].windows, vec![1], "the Store app has its window");
+        let items = merge(&[edge], vec![group(vec![prime_window])], 0);
+        let a = apps(&items);
+        assert_eq!(a.len(), 2, "the Store app stands on its own when only Edge is pinned");
+        assert!(a[0].windows.is_empty(), "the Edge pin stays empty");
+        assert_eq!(a[1].windows, vec![1]);
+        let items = merge(&[prime], vec![group(vec![edge_window])], 0);
+        let a = apps(&items);
+        assert_eq!(a.len(), 2, "Edge stands on its own when only the Store app is pinned");
+        assert!(a[0].windows.is_empty(), "the Store app pin stays empty");
+        assert_eq!(a[1].windows, vec![2]);
     }
 
     #[test]

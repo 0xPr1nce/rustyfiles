@@ -42,6 +42,7 @@ pub(crate) fn settle(cx: &mut App, switcher_preview: bool) {
     }
     match what {
         Next::StayInBackground => {
+            crate::activate_main_services(cx);
             let s = cx.global::<crate::settings::Settings>().clone();
             std::thread::spawn(move || s.save());
         }

@@ -500,3 +500,58 @@ pub fn rect_of(hwnd: isize) -> Option<[i32; 4]> {
     unsafe { GetWindowRect(HWND(hwnd as *mut _), &mut r).ok()? };
     Some([r.left, r.top, r.right, r.bottom])
 }
+
+/// Scale factor (e.g. `1.0`, `1.25`, `1.5`, `2.0`) of the monitor nearest screen point `(x, y)` (device px).
+pub fn scale_at_screen(x: i32, y: i32) -> f32 {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    unsafe {
+        let mon = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
+        let (mut dx, mut dy) = (96u32, 96u32);
+        if GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy).is_ok() && dx > 0 {
+            dx as f32 / 96.0
+        } else {
+            1.0
+        }
+    }
+}
+
+/// Raises `hwnd` to the top of the Z-order without activating it or stealing keyboard/mouse capture.
+pub fn raise_no_activate(hwnd: isize) {
+    use windows::Win32::UI::WindowsAndMessaging::{HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos};
+    unsafe {
+        let _ = SetWindowPos(HWND(hwnd as *mut _), Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
+/// Topmost visible, non-cloaked root window containing screen point `(x, y)` (device px), skipping `skip` (`0` when none).
+/// Walks Z-order without sending `WM_NCHITTEST` so it is safe while another window is dragging.
+pub fn root_window_at_screen_excluding(x: i32, y: i32, skip: isize) -> isize {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GW_HWNDNEXT, GetTopWindow, GetWindow, GetWindowRect, IsIconic, IsWindowVisible, WS_EX_TRANSPARENT,
+    };
+    unsafe {
+        let mut h = GetTopWindow(None).unwrap_or_default();
+        while !h.0.is_null() {
+            let raw = h.0 as isize;
+            if raw != skip && IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() {
+                let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+                if ex & WS_EX_TRANSPARENT.0 == 0 {
+                    let mut cloaked: u32 = 0;
+                    let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, (&mut cloaked as *mut u32).cast(), std::mem::size_of::<u32>() as u32);
+                    if cloaked == 0 {
+                        let mut r = RECT::default();
+                        if GetWindowRect(h, &mut r).is_ok() && x >= r.left && x < r.right && y >= r.top && y < r.bottom {
+                            return raw;
+                        }
+                    }
+                }
+            }
+            h = GetWindow(h, GW_HWNDNEXT).unwrap_or_default();
+        }
+    }
+    0
+}

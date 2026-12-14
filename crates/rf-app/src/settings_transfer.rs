@@ -30,6 +30,7 @@ pub const PRIVATE_KEYS: &[&str] = &[
     "ferry_inbox",
     "recent_cleared_ms",
     "recent_hidden",
+    "recent_removed",
     "window",
 ];
 
@@ -136,6 +137,7 @@ pub fn apply_import(text: String, dialogs: Option<bool>, take_programs: bool, cx
             s.ferry_inbox = old.ferry_inbox.clone();
             s.recent_cleared_ms = old.recent_cleared_ms;
             s.recent_hidden = old.recent_hidden.clone();
+            s.recent_removed = old.recent_removed.clone();
             if !take_programs {
                 s.git_path = old.git_path.clone();
                 s.ide_path = old.ide_path.clone();
