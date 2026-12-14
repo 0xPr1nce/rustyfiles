@@ -7,6 +7,7 @@
 #![cfg(target_os = "linux")]
 
 mod ops;
+pub mod collate;
 mod devices;
 mod inotify;
 pub mod lockers;
