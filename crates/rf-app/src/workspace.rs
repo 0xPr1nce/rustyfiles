@@ -9009,7 +9009,9 @@ fn drop_with_keys(sources: Vec<PathBuf>, dest: PathBuf, ctrl: bool, shift: bool,
     if rf_win::dnd::is_invalid_drop_as(&sources, &dest, crate::ops::drop_transfer(&sources, &dest, ctrl, shift)) {
         return;
     }
+    let staged = staged_drop_dir(&sources, &std::env::temp_dir());
     let (sources, held) = hold_archiver_drop(sources, &std::env::temp_dir());
+    let held = held.or(staged);
     let kind = crate::ops::drop_transfer(&sources, &dest, ctrl, shift);
     let count = sources.len();
     crate::status_center::transfer_then(cx, kind, sources, dest, move |arrived, cx| {
@@ -9018,12 +9020,36 @@ fn drop_with_keys(sources: Vec<PathBuf>, dest: PathBuf, ctrl: bool, shift: bool,
         // for a day (`sweep_old_drops`): the archiver's own copy is gone by then.
         if let Some(here) = held.filter(|_| arrived.len() >= count) {
             std::thread::spawn(move || match std::fs::remove_dir_all(&here) {
-                Ok(()) => log::info!("drop from an archiver: {} cleaned up", here.display()),
-                Err(e) => log::warn!("drop from an archiver: could not clean up {}: {e}", here.display()),
+                Ok(()) => log::info!("drop staging: {} cleaned up", here.display()),
+                Err(e) => log::warn!("drop staging: could not clean up {}: {e}", here.display()),
             });
         }
         after(cx)
     });
+}
+
+/// The one staging folder under TEMP\rustyfiles-drop that every source sits in. Virtual files are written there at the drop
+/// (issue 2705) and only swept a day later. The transfer is their last use once every item has arrived. Anything mixed or
+/// elsewhere returns None so a folder the user owns is never removed.
+fn staged_drop_dir(sources: &[PathBuf], temp: &Path) -> Option<PathBuf> {
+    let root = temp.join("rustyfiles-drop");
+    let mut dir: Option<PathBuf> = None;
+    for source in sources {
+        let rest = source.strip_prefix(&root).ok()?;
+        let mut parts = rest.components();
+        let first = match parts.next()? {
+            std::path::Component::Normal(name) => name,
+            _ => return None,
+        };
+        parts.next()?;
+        let here = root.join(first);
+        match &dir {
+            None => dir = Some(here),
+            Some(known) if *known == here => {}
+            Some(_) => return None,
+        }
+    }
+    dir
 }
 
 /// The folder under TEMP where drops from archivers are kept (see [`hold_archiver_drop`]).
@@ -9213,6 +9239,18 @@ mod archiver_drop_tests {
         // and so does a drop that mixes the two
         assert_eq!(hold_archiver_drop(vec![own.clone(), temp.join("7zEother").join("a")], &temp).0.len(), 2);
         let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    /// Issue 2705: virtual files staged for one drop are recognised for cleanup after the transfer. Mixed sources are not.
+    #[test]
+    fn one_staging_folder_is_recognised_and_mixed_sources_are_left_alone() {
+        let temp = std::env::temp_dir().join(format!("rfstaged{}", std::process::id()));
+        let here = temp.join("rustyfiles-drop").join("123-456-0");
+        let sources = vec![here.join("a.txt"), here.join("folder").join("b.txt")];
+        assert_eq!(super::staged_drop_dir(&sources, &temp), Some(here.clone()));
+        assert_eq!(super::staged_drop_dir(&[here.join("a.txt"), temp.join("mine.txt")], &temp), None);
+        assert_eq!(super::staged_drop_dir(&[here.clone()], &temp), None);
+        assert_eq!(super::staged_drop_dir(&[temp.join("rustyfiles-drop").join("..").join("mine.txt")], &temp), None);
     }
 
     /// A drop kept more than a day ago goes at the next sweep (every start); today's stays.
