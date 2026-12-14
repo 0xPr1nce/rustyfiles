@@ -1545,6 +1545,13 @@ pub fn route_ipc_shown(msg: String, cx: &mut App) -> bool {
     if crate::search_pipe::handle_private(&msg, cx.global::<crate::settings::Settings>().name_index) {
         return true;
     }
+    // a setting changed from the dock's right-click menu: the open Settings window shows it (issue 2717)
+    if let Some(m) = crate::dock::control::MenuSettings::decode(&msg) {
+        if crate::dock::control::MenuSettings::of(cx.global::<crate::settings::Settings>()) != m {
+            crate::settings::update(cx, move |s| m.apply(s));
+        }
+        return true;
+    }
     if let Some(pipe) = msg.strip_prefix(crate::picker::PICK_PREFIX) {
         crate::picker::begin(pipe.to_string(), cx);
         return true;
