@@ -677,6 +677,33 @@ pub fn list(path: &Path) -> Result<Vec<ArchiveEntry>> {
 /// [`list`] with options (password). Zip names are never encrypted, so a zip lists without a
 /// password; a 7z with encrypted headers fails with [`PasswordError`] when none / a wrong one is given.
 pub fn list_with(path: &Path, opts: &Options) -> Result<Vec<ArchiveEntry>> {
+    list_stored(path, opts).map(without_dot_root)
+}
+
+/// Drops the leading "./" of member names, and the bare "./" root entry. Windows' `tar -a -cf x.zip .` writes a zip whose every
+/// name begins with "./", as tar does: the tar listing dropped it, the zip and 7z listings did not, so such a zip opened as a
+/// lone folder named "." (extraction and editing already skip "." in a name).
+fn without_dot_root(entries: Vec<ArchiveEntry>) -> Vec<ArchiveEntry> {
+    entries
+        .into_iter()
+        .filter_map(|mut e| {
+            let mut name = e.path.as_str();
+            while let Some(rest) = name.strip_prefix("./").or_else(|| name.strip_prefix(".\\")) {
+                name = rest;
+            }
+            if name.is_empty() || name == "." {
+                return None;
+            }
+            if name.len() != e.path.len() {
+                e.path = name.to_string();
+            }
+            Some(e)
+        })
+        .collect()
+}
+
+/// [`list_with`] with the names as the archive stores them.
+fn list_stored(path: &Path, opts: &Options) -> Result<Vec<ArchiveEntry>> {
     let kind = kind_of(path).with_context(|| crate::tr::tr("Desteklenmeyen arşiv türü: {path}").replace("{path}", &path.display().to_string()))?;
     match kind {
         Kind::Zip if rarchive::Archive::open(path).is_ok() => {
@@ -2402,6 +2429,33 @@ mod tests {
         assert!(err.to_string().contains("Güvensiz"), "{err}");
         assert!(!out.join("evil.txt").exists());
         assert!(!dest.join("iyi.txt").exists(), "doğrulama yazmadan önce yapılmalı");
+        let _ = fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn a_zip_whose_names_begin_with_dot_slash_lists_its_items_not_a_dot_folder() {
+        // what Windows' `tar -a -c -f x.zip .` writes
+        let out = tmp("dotroot");
+        let arch = out.join("nokta.zip");
+        {
+            let mut zw = zip::ZipWriter::new(File::create(&arch).unwrap());
+            let o = zip::write::SimpleFileOptions::default();
+            zw.add_directory("./", o).unwrap();
+            zw.start_file("./a.txt", o).unwrap();
+            zw.write_all(b"a").unwrap();
+            zw.add_directory("./sub/", o).unwrap();
+            zw.start_file("./sub/b.txt", o).unwrap();
+            zw.write_all(b"b").unwrap();
+            zw.finish().unwrap();
+        }
+        let names: Vec<String> = list(&arch).unwrap().into_iter().map(|e| e.path.trim_end_matches('/').to_string()).collect();
+        assert_eq!(names, ["a.txt", "sub", "sub/b.txt"]);
+        // a listed name is what extraction takes
+        let dest = out.join("hedef");
+        let o = Options { only: vec!["sub/b.txt".into()], ..Default::default() };
+        extract_with(&arch, &dest, &o, &mut |_| {}, &|| false).unwrap();
+        assert_eq!(fs::read(dest.join("sub").join("b.txt")).unwrap(), b"b");
+        assert!(!dest.join("a.txt").exists());
         let _ = fs::remove_dir_all(&out);
     }
 
