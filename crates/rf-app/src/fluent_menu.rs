@@ -252,9 +252,17 @@ pub enum Pending {
 fn menu_w() -> f32 {
     sized(if crate::settings::compact_menus() { 280. } else { 300. })
 }
-/// The quick bar's height: lower with compact menus.
-fn quick_h() -> f32 {
-    sized(if crate::settings::compact_menus() { 37. } else { 45. })
+/// The quick bar's button row height: lower with compact menus.
+fn quick_row_h() -> f32 {
+    sized(if crate::settings::compact_menus() { 36. } else { 44. })
+}
+/// Space below the quick bar's divider, matching an ordinary `Item::Separator`'s bottom half (issue 2664).
+fn quick_sep_bottom(m: &Metrics) -> f32 {
+    ((m.sep_h - 1.) / 2.).max(0.)
+}
+/// The quick bar's full height: button row, 1 px divider, and the separator's bottom space.
+fn quick_h(m: &Metrics) -> f32 {
+    quick_row_h() + 1. + quick_sep_bottom(m)
 }
 /// A measure given at the usual text size, at the one chosen in Settings › Appearance › "Text size", in whole pixels.
 fn sized(v: f32) -> f32 {
@@ -1078,7 +1086,7 @@ pub(crate) fn without_stray_separators(items: Vec<Item>) -> Vec<Item> {
 }
 
 fn level_height(items: &[Item], quick: bool, m: &Metrics) -> f32 {
-    m.pad_y * 2. + if quick { quick_h() } else { 0. } + items.iter().map(|i| i.height(m)).sum::<f32>()
+    m.pad_y * 2. + if quick { quick_h(m) } else { 0. } + items.iter().map(|i| i.height(m)).sum::<f32>()
 }
 
 /// The height a level's own window is opened at: `level_height` counts the content only, but the opaque panel's `border_1`
@@ -1378,8 +1386,9 @@ impl MenuView {
     }
 
     fn render_quick(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let m = liquid::metrics(self.liquid);
         let explorer_toolbar = self.explorer_context && self.quick.len() >= 4;
-        let mut row = h_flex().h(px(quick_h() - 1.)).px_1().items_center();
+        let mut row = h_flex().h(px(quick_row_h())).px_1().items_center();
         if explorer_toolbar {
             row = row.w_full();
         } else {
@@ -1419,7 +1428,11 @@ impl MenuView {
                 row = row.child(div().w(px(1.)).h(px(sized(30.))).bg(p.divider));
             }
         }
-        v_flex().child(row).child(div().h(px(1.)).mx(px(-liquid::metrics(self.liquid).pad_x)).bg(p.divider)).into_any_element()
+        v_flex()
+            .child(row)
+            .child(div().h(px(1.)).mx(px(-m.pad_x)).bg(p.divider))
+            .child(div().h(px(quick_sep_bottom(&m))))
+            .into_any_element()
     }
 
     fn capsule_row(&self, lv: usize, items: &[Item]) -> Capsule {
@@ -1840,7 +1853,7 @@ impl MenuView {
                     let parent_quick = lv == 1 && !self.quick.is_empty();
                     // (a parent that scrolls: where the row is now; the offset is 0 or below)
                     let scrolled = f32::from(self.scroll_of(lv - 1).offset().y);
-                    let row_y = py0 + m.pad_y + if parent_quick { quick_h() } else { 0. } + parent[..ix].iter().map(|i| i.height(&m)).sum::<f32>() + scrolled;
+                    let row_y = py0 + m.pad_y + if parent_quick { quick_h(&m) } else { 0. } + parent[..ix].iter().map(|i| i.height(&m)).sum::<f32>() + scrolled;
                     let mut x = px0 + self.width() - 2.;
                     if x + self.width() > right - EDGE {
                         x = px0 - self.width() + 2.;
@@ -1880,7 +1893,7 @@ impl MenuView {
         let bordered = self.bordered() && self.popup.is_some() && std::env::var_os("RF_INWINDOW_MENU").is_none();
         let cap = max_h.map(|mh| mh - if bordered { 2. } else { 0. });
         let scroll = cap.is_some_and(|mh| full > mh + 0.5);
-        let list_max = cap.unwrap_or(full) - 2. * m.pad_y - if quick { quick_h() } else { 0. };
+        let list_max = cap.unwrap_or(full) - 2. * m.pad_y - if quick { quick_h(&m) } else { 0. };
         let handle = self.scroll_of(lv);
         let mut list =
             v_flex().id(("menu-list", lv)).relative().when(scroll, |d| d.max_h(px(list_max)).overflow_y_scroll().track_scroll(&handle));
@@ -2101,8 +2114,8 @@ mod tests {
         let m = metrics(false);
         // 4 px above and below, 32 px rows, 9 px separators: what the menu always was
         assert_eq!(level_height(&rows(5, 2), false, &m), 8.0 + 5.0 * 32.0 + 2.0 * 9.0);
-        // the quick row of icon buttons sits on top
-        assert_eq!(level_height(&rows(1, 0), true, &m), 8.0 + 45.0 + 32.0);
+        // the quick row of icon buttons sits on top (44 px row + 1 px divider + 4 px bottom separator gap)
+        assert_eq!(level_height(&rows(1, 0), true, &m), 8.0 + 49.0 + 32.0);
     }
 
     #[test]
@@ -2247,5 +2260,12 @@ mod tests {
         assert_eq!(menu_y(ay, bottom, 1200., 300.), 772., "the pointer below the area: the bottom edge, above it");
         // a menu at a display that does not start at the screen's top (a monitor above the main one)
         assert_eq!(menu_y(-1200., -120., -1190., 600.), -1190., "the pointer's own display is the area");
+    }
+
+    #[test]
+    fn quick_bar_height_includes_separator_bottom_gap() {
+        let m = super::liquid::metrics(false);
+        assert_eq!(super::quick_sep_bottom(&m), (m.sep_h - 1.) / 2.);
+        assert_eq!(super::quick_h(&m), super::quick_row_h() + 1. + (m.sep_h - 1.) / 2.);
     }
 }
