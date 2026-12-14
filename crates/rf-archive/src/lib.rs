@@ -47,6 +47,7 @@
 
 mod names;
 mod timeconv;
+mod convert;
 mod edit;
 mod iso;
 mod own;
@@ -1489,6 +1490,15 @@ fn zstd_level(level: u32) -> i32 {
     [1, 3, 5, 7, 9, 11, 13, 15, 17, 19][level.min(9) as usize]
 }
 
+/// The zstd encoder a tar.zst is written through, for `level` 0 to 9.
+fn zstd_encoder<W: Write>(out: W, level: u32) -> io::Result<zstd::Encoder<'static, W>> {
+    let mut enc = zstd::Encoder::new(out, zstd_level(level))?;
+    let _ = enc.long_distance_matching(level >= 7);
+    // zstd's own worker threads (it compresses jobs of ~a few MB in parallel)
+    let _ = enc.multithread(std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 16) as u32);
+    Ok(enc)
+}
+
 /// Creates `dest_archive` from files / folders. `level` is 0 (store / fastest) to 9 (smallest);
 /// 5 is a good default. Folders are added recursively under their own name; symlinks and
 /// junctions are skipped. If `dest_archive` already exists a free name (`x (2).zip`) is used —
@@ -1506,10 +1516,8 @@ pub fn compress(
 }
 
 /// Turns `archive` into a new archive of `format` beside it (the converter's step 1e: zip, 7z, tar.zst into one another), named after
-/// it (`photos.zip` -> `photos.7z`, `photos (2).7z` when that is taken: no file is ever replaced). Through a hidden folder next to it,
-/// on the same drive: everything is unpacked there, packed again, and the folder is removed however it ends (a failure, a
-/// cancel). `progress` runs from 0 to the archive's size twice over: the unpacking is its first half, the packing the second.
-/// An archive with a password fails as its extraction does ([`PasswordError`]): it is not converted.
+/// it (`photos.zip` -> `photos.7z`, `photos (2).7z` when that is taken: no file is ever replaced). Written to `<name>.part`, renamed
+/// at the end. An archive with a password fails as its extraction does ([`PasswordError`]): it is not converted.
 pub fn convert(
     archive: &Path,
     format: Format,
@@ -1517,27 +1525,7 @@ pub fn convert(
     progress: &mut dyn FnMut(Progress),
     cancelled: &dyn Fn() -> bool,
 ) -> Result<PathBuf> {
-    struct Gone(PathBuf);
-    impl Drop for Gone {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-    let dir = archive.parent().unwrap_or(Path::new("."));
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let work = Gone(dir.join(format!(".rf-convert-{}-{stamp}", std::process::id())));
-    let mut half = |p: Progress, second: bool| {
-        let total = p.total_bytes.max(1);
-        progress(Progress { done_bytes: if second { total + p.done_bytes } else { p.done_bytes }, total_bytes: total * 2, current: p.current });
-    };
-    extract(archive, &work.0, &mut |p| half(p, false), cancelled)?;
-    let sources: Vec<PathBuf> = fs::read_dir(&work.0)?.flatten().map(|e| e.path()).collect();
-    let name = archive.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let (stem, _) = split_name(&name);
-    let stem = if stem.is_empty() { "Arşiv" } else { stem };
-    let dest = unique_path(&dir.join(format!("{stem}.{}", format.extension())), true);
-    compress_with(&sources, &dest, format, level, &CompressOptions::default(), &mut |p| half(p, true), cancelled)?;
-    Ok(dest)
+    convert::convert(archive, format, level, progress, cancelled)
 }
 
 /// [`compress`] with options. With a password zip uses AES-256 and 7z uses AES-256 plus
@@ -1924,11 +1912,7 @@ fn tar_put<W: Write>(tb: &mut tar::Builder<W>, item: &Item, ctx: &mut CompressCt
 }
 
 fn write_tar_zst(items: &[Item], part: &mut Part, level: u32, ctx: &mut CompressCtx) -> Result<()> {
-    let mut enc = zstd::Encoder::new(BufWriter::with_capacity(CHUNK, part), zstd_level(level))?;
-    let _ = enc.long_distance_matching(level >= 7);
-    // zstd's own worker threads (it compresses jobs of ~a few MB in parallel)
-    let _ = enc.multithread(std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 16) as u32);
-    let mut tb = tar::Builder::new(enc);
+    let mut tb = tar::Builder::new(zstd_encoder(BufWriter::with_capacity(CHUNK, part), level)?);
     for item in items {
         tar_put(&mut tb, item, ctx)?;
     }
