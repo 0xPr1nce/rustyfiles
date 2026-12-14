@@ -327,6 +327,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return wc
     }
 
+    /// Combines all open browser windows' tabs into the active window (Finder's Window › Merge All Windows).
+    @objc func mergeAllBrowserWindows(_ sender: Any?) {
+        guard controllers.count > 1,
+            let target = controllers.first(where: { $0.window?.isKeyWindow == true }) ?? controllers.first
+        else { return }
+        let others = controllers.filter { $0 !== target }
+        for other in others {
+            for url in other.tabURLs { target.openTab(url, activate: false) }
+            other.window?.close()
+        }
+        target.window?.makeKeyAndOrderFront(nil)
+    }
+
     @objc func newWindow(_ sender: Any?) {
         let key = NSApp.keyWindow?.windowController as? BrowserWindowController
         openWindow(at: key?.current ?? home)

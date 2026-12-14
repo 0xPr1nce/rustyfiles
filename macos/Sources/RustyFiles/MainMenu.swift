@@ -162,6 +162,7 @@ enum MainMenu {
         let m = NSMenu(title: String(localized: "Window"))
         m.addItem(item(String(localized: "Minimize"), #selector(NSWindow.performMiniaturize(_:)), "m"))
         m.addItem(item(String(localized: "Zoom"), #selector(NSWindow.performZoom(_:))))
+        m.addItem(item(String(localized: "Merge All Windows"), #selector(AppDelegate.mergeAllBrowserWindows(_:))))
         m.addItem(.separator())
         m.addItem(item(String(localized: "Next Tab"), #selector(W.selectNextTab(_:)), "\t", .control))
         m.addItem(item(String(localized: "Previous Tab"), #selector(W.selectPreviousTab(_:)), "\t", [.control, .shift]))
