@@ -475,6 +475,24 @@ pub(crate) fn temp_root() -> PathBuf {
     std::env::temp_dir().join("rustyfiles-arsiv")
 }
 
+/// The copies the last drag out of an archive was made of, each with the member it was extracted from. A drop only sees the
+/// copies in TEMP; let go in the archive's folder they came from they were added to it again as "x (2)".
+static DRAGGED: Mutex<Vec<(PathBuf, PathBuf)>> = Mutex::new(Vec::new());
+
+/// Remembers that `copies` were extracted from `members` (in order) for a drag out of an archive.
+pub(crate) fn note_dragged(members: &[PathBuf], copies: &[PathBuf]) {
+    if let Ok(mut d) = DRAGGED.lock() {
+        *d = copies.iter().cloned().zip(members.iter().cloned()).collect();
+    }
+}
+
+/// The archive members a drop's `sources` were extracted from, when every one of them is a copy made for the last drag out of an
+/// archive; None for anything else.
+pub(crate) fn dragged_members(sources: &[PathBuf]) -> Option<Vec<PathBuf>> {
+    let d = DRAGGED.lock().ok()?;
+    sources.iter().map(|s| d.iter().find(|(copy, _)| copy == s).map(|(_, m)| m.clone())).collect()
+}
+
 /// Extracts the given items (paths inside archives) into a new temp folder per archive and
 /// returns where each one landed, in order. Only the selected members are decoded; paths that
 /// exist on disk pass through unchanged.
@@ -879,6 +897,22 @@ mod tests {
         assert_eq!(split_inside(&zip), None);
         assert_eq!(split_inside(&zip.join("a.txt")), Some((zip.clone(), PathBuf::from("a.txt"))));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_drag_out_of_an_archive_dropped_back_where_it_came_from_is_known_by_its_members() {
+        let zip = PathBuf::from(r"C:\a\paket.zip");
+        let members = vec![zip.join("doc.txt"), zip.join("sub").join("pic.png")];
+        let copies = vec![PathBuf::from(r"C:\t\paket-1\doc.txt"), PathBuf::from(r"C:\t\paket-1\sub\pic.png")];
+        note_dragged(&members, &copies);
+        assert_eq!(dragged_members(&copies), Some(members.clone()));
+        assert_eq!(dragged_members(&copies[..1]), Some(members[..1].to_vec()));
+        // the copy dropped back into the archive's folder it came from is a drop into its own folder; into another folder it is not
+        let doc = dragged_members(&copies[..1]).unwrap();
+        assert!(rf_win::dnd::is_invalid_drop(&doc, &zip));
+        assert!(!rf_win::dnd::is_invalid_drop(&doc, &zip.join("sub")));
+        // a drop that has anything else in it is a plain drop
+        assert_eq!(dragged_members(&[copies[0].clone(), PathBuf::from(r"C:\other.txt")]), None);
     }
 
     #[test]
