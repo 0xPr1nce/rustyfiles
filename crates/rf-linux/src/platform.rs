@@ -304,8 +304,106 @@ pub mod clipboard {
 pub mod complete {
     use std::path::PathBuf;
 
-    pub fn complete_dirs(_input: &str, _limit: usize, _include_hidden: bool) -> Vec<PathBuf> { Vec::new() }
+    /// Folder completions for `input`: the folders whose name starts with what was typed after
+    /// the last separator, in any case, sorted the way the file list sorts names and at most
+    /// `limit` of them. `~` at the start is the user's folder; hidden folders are left out unless
+    /// `include_hidden`. Only folders, and only for an absolute place (what `completable` takes).
+    pub fn complete_dirs(input: &str, limit: usize, include_hidden: bool) -> Vec<PathBuf> {
+        if limit == 0 {
+            return Vec::new();
+        }
+        let input = input.trim().trim_matches('"');
+        let home = std::env::var("HOME").unwrap_or_default();
+        let input = expand_home(input, &home);
+        let Some(cut) = input.rfind('/') else { return Vec::new() };
+        let (dir, prefix) = (&input[..=cut], input[cut + 1..].to_lowercase());
+        if !dir.starts_with('/') {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let Ok(entries) = std::fs::read_dir(dir) else { return out };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if !include_hidden && name.starts_with('.') {
+                continue;
+            }
+            if !name.to_lowercase().starts_with(&prefix) {
+                continue;
+            }
+            // (a link to a folder counts, as it does in the file list)
+            let path = PathBuf::from(dir).join(entry.file_name());
+            if !path.is_dir() {
+                continue;
+            }
+            out.push(path);
+        }
+        out.sort_by(|a, b| {
+            rf_core::sort::natural_cmp(&a.file_name().unwrap_or_default().to_string_lossy(), &b.file_name().unwrap_or_default().to_string_lossy())
+        });
+        out.truncate(limit);
+        out
+    }
+
+    /// `~` and `~/...` with the user's folder, as a shell and the address bar read them; any other
+    /// text (another user's `~name`, a path) is kept as it is.
+    fn expand_home(input: &str, home: &str) -> String {
+        let home = home.trim_end_matches('/');
+        if home.is_empty() {
+            return input.to_string();
+        }
+        match input.strip_prefix('~') {
+            Some("") => home.to_string(),
+            Some(rest) if rest.starts_with('/') => format!("{home}{rest}"),
+            _ => input.to_string(),
+        }
+    }
     pub fn completable(p: &str) -> bool { p.starts_with('/') || p.starts_with('~') }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn scratch(name: &str) -> PathBuf {
+            let d = std::env::temp_dir().join(format!("rf-complete-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            d
+        }
+
+        #[test]
+        fn typed_paths_complete_to_their_folders() {
+            let base = scratch("dirs");
+            for dir in ["Alpha", "alphabet", "Beta", ".hidden"] {
+                std::fs::create_dir_all(base.join(dir)).unwrap();
+            }
+            std::fs::write(base.join("Alpha.txt"), b"x").unwrap();
+
+            let names = |input: &str, limit: usize, hidden: bool| -> Vec<String> {
+                complete_dirs(input, limit, hidden).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect()
+            };
+            assert_eq!(names(&format!("{}/Al", base.display()), 10, false), ["Alpha", "alphabet"], "prefix in any case, files left out");
+            assert_eq!(names(&format!("{}/", base.display()), 10, false), ["Alpha", "alphabet", "Beta"], "hidden folders only when asked");
+            assert!(names(&format!("{}/", base.display()), 10, true).contains(&".hidden".to_string()));
+            assert_eq!(names(&format!("{}/", base.display()), 2, true).len(), 2, "the limit is kept");
+            std::os::unix::fs::symlink(base.join("Alpha"), base.join("link")).unwrap();
+            assert!(names(&format!("{}/li", base.display()), 10, false).contains(&"link".to_string()), "a link to a folder completes too");
+            assert!(complete_dirs("relative/Al", 5, false).is_empty());
+            assert!(complete_dirs(&format!("{}/missing/", base.display()), 5, false).is_empty());
+            assert!(complete_dirs(&format!("{}/Al", base.display()), 0, false).is_empty(), "no limit, nothing");
+            std::fs::remove_dir_all(&base).unwrap();
+        }
+
+        #[test]
+        fn a_tilde_is_the_home_folder() {
+            assert_eq!(expand_home("~/Pictures", "/home/ada"), "/home/ada/Pictures");
+            assert_eq!(expand_home("~", "/home/ada"), "/home/ada");
+            assert_eq!(expand_home("~", "/home/ada/"), "/home/ada");
+            assert_eq!(expand_home("/tmp/x", "/home/ada"), "/tmp/x");
+            assert_eq!(expand_home("~other/x", "/home/ada"), "~other/x");
+            assert_eq!(expand_home("~/x", ""), "~/x", "no home known: as typed");
+        }
+    }
 }
 
 pub mod datefmt {
