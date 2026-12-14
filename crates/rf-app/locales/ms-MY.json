@@ -3156,5 +3156,11 @@
  "31e2a9df": "Folder dan Win+E dalam rustyfiles",
  "2211df2d": "Serta Dock, Mula dan desktop",
  "e68f011d": "Explorer tidak dimulakan",
- "fc0601e9": "Suis tidak sepadan dengan mana-mana mod"
+ "fc0601e9": "Suis tidak sepadan dengan mana-mana mod",
+ "caba98b1": "Pintasan ini tidak menunjuk ke folder: hanya folder boleh disemat ke bar sisi.",
+ "9308e44f": "Folder dibuka dari tempat lain",
+ "6391aa62": "Win+E, desktop, serta folder yang dibuka menggantikan Explorer dan program lain: ia dibuka dalam tab baharu tetingkap yang sedang terbuka, atau dalam tetingkap sendiri.",
+ "1208ad41": "Satu bar semasa tetingkap dimaksimumkan",
+ "3b7db618": "Sentiasa satu bar",
+ "73e85597": "Dengan satu bar, tiga pulau bergabung menjadi satu bar merentasi seluruh skrin: hanya semasa tetingkap dimaksimumkan, atau sentiasa. Rupa bar datang daripada \"Latar Dock apabila dimaksimumkan\". Ia berfungsi semasa \"Halang tetingkap daripada masuk ke bawah Dock\" dihidupkan, dan masih tersembunyi dalam skrin penuh serta apabila Dock disembunyikan secara automatik."
 }

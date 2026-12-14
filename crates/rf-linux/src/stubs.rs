@@ -11,6 +11,7 @@ pub mod app_icon {
     use std::path::PathBuf;
     pub fn candidates() -> Vec<PathBuf> { Vec::new() }
     pub fn apply(_wanted: Option<&str>) -> usize { 0 }
+    pub fn apply_to_windows(_wanted: Option<&str>) -> usize { 0 }
 }
 
 pub mod apps_direct {}
@@ -77,6 +78,8 @@ pub mod bench {
         pub timed_out: bool,
         pub changes: Vec<f64>,
         pub process: String,
+        #[serde(default, skip_serializing)]
+        pub pid: u32,
     }
 
     #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -123,6 +126,8 @@ pub mod bench {
         anyhow::bail!("not supported")
     }
     pub fn close_test_windows() -> usize { 0 }
+    pub fn end_process(_pid: u32, _exe: &Path) -> bool { false }
+    pub fn exe_version(_exe: &Path) -> Option<String> { None }
     pub fn measure_in_process<T>(f: impl FnOnce() -> T) -> (T, InProcess) {
         let t0 = std::time::Instant::now();
         let v = f();
@@ -211,6 +216,7 @@ pub mod ctxmenu {
         Rename,
         Invoked(String),
         Custom(u32),
+        OpenLocation(PathBuf),
     }
 
     #[derive(Clone)]
@@ -266,22 +272,101 @@ pub mod default_fm {
         pub program_exists: bool,
     }
 
-    pub fn is_enabled(_classes: &str) -> bool { false }
-    pub fn enable(_exe: &str, _classes: &str) -> anyhow::Result<()> {
-        anyhow::bail!("default file manager registration is not implemented on Linux yet")
+    // The default file manager on Linux is the program of `inode/directory` in mimeapps.list, set with `xdg-mime` (issue 2).
+    pub const DESKTOP_ID: &str = "com.rustyfiles.linux.desktop";
+
+    fn query() -> Option<String> {
+        let out = std::process::Command::new("xdg-mime").args(["query", "default", "inode/directory"]).output().ok()?;
+        Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
     }
-    pub fn disable(_classes: &str) -> anyhow::Result<()> { Ok(()) }
+    pub fn is_enabled(_classes: &str) -> bool { query().is_some_and(|d| d == DESKTOP_ID) }
+
+    fn installed_entry() -> bool {
+        let mut roots = vec![dirs::data_dir().unwrap_or_default()];
+        let sys = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
+        roots.extend(sys.split(':').map(PathBuf::from));
+        roots.iter().any(|d| d.join("applications").join(DESKTOP_ID).is_file())
+    }
+
+    /// The desktop entry, written for this user when no package installed one (a build run from its folder).
+    pub fn entry_text(exe: &str) -> String {
+        format!(
+            "[Desktop Entry]\nType=Application\nName=RustyFiles\nGenericName=File Manager\nExec=\"{exe}\" %U\nIcon=rustyfiles\nTerminal=false\nCategories=System;FileTools;FileManager;Utility;Core;\nMimeType=inode/directory;\nStartupWMClass=com.rustyfiles.linux\n"
+        )
+    }
+
+    pub fn enable(exe: &str, _classes: &str) -> anyhow::Result<()> {
+        if !installed_entry() {
+            let dir = dirs::data_dir().ok_or_else(|| anyhow::anyhow!("no data folder"))?.join("applications");
+            std::fs::create_dir_all(&dir)?;
+            std::fs::write(dir.join(DESKTOP_ID), entry_text(exe))?;
+        }
+        let ok = std::process::Command::new("xdg-mime")
+            .args(["default", DESKTOP_ID, "inode/directory"])
+            .status()
+            .map_err(|e| anyhow::anyhow!("xdg-mime (xdg-utils) could not be started: {e}"))?
+            .success();
+        anyhow::ensure!(ok, "xdg-mime could not set the default file manager");
+        Ok(())
+    }
+
+    /// mimeapps.list without us as the program of `inode/directory`: our name leaves the line, another program's stays, and a
+    /// line left empty goes.
+    pub fn without_us(text: &str) -> String {
+        let mut out = String::new();
+        for line in text.lines() {
+            if let Some(list) = line.trim().strip_prefix("inode/directory=").filter(|l| l.split(';').any(|d| d == DESKTOP_ID)) {
+                let rest: Vec<&str> = list.split(';').filter(|d| !d.is_empty() && *d != DESKTOP_ID).collect();
+                if rest.is_empty() {
+                    continue;
+                }
+                out.push_str(&format!("inode/directory={};\n", rest.join(";")));
+                continue;
+            }
+            out.push_str(line);
+            out.push('\n');
+        }
+        out
+    }
+
+    pub fn disable(_classes: &str) -> anyhow::Result<()> {
+        let Some(path) = dirs::config_dir().map(|d| d.join("mimeapps.list")) else { return Ok(()) };
+        let Ok(text) = std::fs::read_to_string(&path) else { return Ok(()) };
+        let new = without_us(&text);
+        if new != text {
+            std::fs::write(&path, new)?;
+        }
+        Ok(())
+    }
     pub fn heal(_exe: &str, _classes: &str) -> bool { false }
     pub fn add_archives(_exe: &str, _classes: &str) -> bool { false }
     pub fn forwarded_recently(_arg: &str) -> bool { false }
     pub fn note_forward(_arg: &str) {}
     pub fn other_folder_handler(_classes: &str) -> Option<OtherHandler> { None }
-    pub fn take_over_folders(_exe: &str, _classes: &str) -> anyhow::Result<()> {
-        anyhow::bail!("default file manager registration is not implemented on Linux yet")
+    pub fn take_over_folders(exe: &str, classes: &str) -> anyhow::Result<()> { enable(exe, classes) }
+}
+
+pub mod desktop {
+    pub mod cover {
+        pub fn is_cover(_hwnd: isize) -> bool { false }
+    }
+    pub mod regnotify {
+        use std::sync::Arc;
+        pub struct RegWatch;
+        pub fn watch_keys_with(_keys: &[&'static str], _subtree: bool, _on_change: Arc<dyn Fn(&'static str) + Send + Sync>) -> RegWatch {
+            RegWatch
+        }
+    }
+    pub mod shared_delete {
+        pub const ARG: &str = "--delete-shared-desktop";
+        pub fn helper_main(_args: &[String]) -> i32 { 0 }
     }
 }
 
-pub mod desktop {}
+pub mod desktop_colour {
+    use std::path::Path;
+    pub fn give_back(_dir: &Path) -> bool { false }
+}
 
 pub mod dialog_reg {
     pub const CLASSES: &str = "";
@@ -310,8 +395,12 @@ pub mod dnd {
             .is_some_and(|(a, b)| a.dev() == b.dev());
         if same_dev { Transfer::Move } else { Transfer::Copy }
     }
-    pub fn drag_out(_owner: isize, _ui_thread: u32, _paths: &[PathBuf]) -> anyhow::Result<()> { Ok(()) }
-    pub fn drag_out_copy_only(_owner: isize, _ui_thread: u32, _paths: &[PathBuf]) -> anyhow::Result<()> { Ok(()) }
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    pub struct DropEffect(pub u32);
+    pub fn drag_asked() {}
+    pub fn our_drag_running() -> bool { false }
+    pub fn drag_out(_owner: isize, _ui_thread: u32, _paths: &[PathBuf]) -> anyhow::Result<DropEffect> { Ok(DropEffect(0)) }
+    pub fn drag_out_copy_only(_owner: isize, _ui_thread: u32, _paths: &[PathBuf]) -> anyhow::Result<DropEffect> { Ok(DropEffect(0)) }
     pub fn is_invalid_drop(sources: &[PathBuf], dest: &Path) -> bool {
         if sources.is_empty() {
             return true;
@@ -332,6 +421,26 @@ pub mod dnd {
 }
 
 pub mod dock {
+    pub fn foreground_root() -> isize { 0 }
+
+    pub mod island {
+        use super::layout::Rect;
+        pub fn make_island(_hwnd: isize) -> anyhow::Result<()> { Ok(()) }
+        pub fn make_popup(_hwnd: isize) -> anyhow::Result<()> { Ok(()) }
+        pub fn place(_hwnd: isize, _r: Rect) -> bool { false }
+        pub fn raise(_hwnd: isize) {}
+        pub fn is_above(_above: isize, _below: isize) -> bool { false }
+        pub fn set_visible(_hwnd: isize, _visible: bool) {}
+        pub fn rect(_hwnd: isize) -> Option<Rect> { None }
+    }
+
+    pub mod startlist {
+        use std::cmp::Ordering;
+        pub fn compare(a: &str, b: &str, _turkish: bool) -> Ordering {
+            a.to_lowercase().cmp(&b.to_lowercase())
+        }
+    }
+
     pub mod layout {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
         #[serde(rename_all = "lowercase")]
@@ -357,9 +466,12 @@ pub mod dock {
         pub fn monitor_of_window(_hwnd: isize) -> Option<isize> { None }
     }
     pub mod panel {
+        use super::layout::Rect;
         pub fn any_button_down() -> bool { false }
         pub fn cursor() -> Option<(i32, i32)> { None }
         pub fn menu_orphaned(_outside: bool, _front_is_ours: bool, _ms: u64) -> bool { false }
+        pub fn show_at(_hwnd: isize, _r: Rect) -> bool { false }
+        pub fn hide(_hwnd: isize) {}
     }
     pub mod preview {
         pub fn set_size(_scale: f32) {}
@@ -436,6 +548,9 @@ pub mod ftp {
         let s = p.to_string_lossy().to_ascii_lowercase();
         s.starts_with("ftp://") || s.starts_with("ftps://")
     }
+    pub fn is_remote(p: &Path) -> bool {
+        is_ftp(p) || crate::sftp::is_sftp(p)
+    }
     pub fn list(_url: &str) -> anyhow::Result<Vec<rf_core::Entry>> { anyhow::bail!("FTP not enabled yet") }
     pub fn download(_url: &str, _dest: &Path) -> anyhow::Result<()> { anyhow::bail!("FTP not enabled yet") }
     pub fn download_into(_url: &str, _is_dir: bool, _dest_dir: &Path) -> std::io::Result<std::path::PathBuf> {
@@ -504,9 +619,13 @@ pub mod indexer {
     pub fn running() -> bool { false }
     pub fn search(_query: &str, _under: &Path, _include_hidden: bool, _max: usize) -> Option<Vec<PathBuf>> { None }
     pub fn search_ranked(_query: &str, _under: &Path, _include_hidden: bool, _max: usize, _rank: &(dyn Fn(&str) -> Option<i32> + Sync)) -> Option<Vec<(i32, PathBuf)>> { None }
+    pub fn release_drive(_letter: char) -> usize { 0 }
 }
 
-pub mod inputlang {}
+pub mod inputlang {
+    pub const SETTINGS_ARG: &str = "--ime-settings";
+    pub fn settings_helper_main(_args: &[String]) -> i32 { 0 }
+}
 
 pub mod internet_shortcut {
     use std::path::Path;
@@ -544,6 +663,7 @@ pub mod keys {
     pub fn shift_down() -> bool { false }
     pub fn ctrl_down() -> bool { false }
     pub fn alt_down() -> bool { false }
+    pub fn left_button_down() -> bool { false }
     pub fn shifted_char(_vk: u16) -> Option<String> { None }
 }
 
@@ -651,10 +771,44 @@ pub mod network {
     pub struct Share {
         pub name: String,
         pub remark: String,
+        pub printer: bool,
     }
     pub fn server_root(_p: &Path) -> Option<String> { None }
     pub fn shares(_server: &str) -> std::io::Result<Vec<Share>> { Ok(Vec::new()) }
-    pub fn lan_link() -> Option<(LinkType, u32)> { None }
+    /// The link toward the outside and its rate in Mbit/s, as on Windows: the interface of the default route
+    /// (/proc/net/route), Wi-Fi when it has a `wireless` folder in sysfs (its transmit rate from `iw`), else Ethernet's
+    /// `speed`. Issue 2: Ferry's speed estimate had no link to start from on Linux.
+    pub fn lan_link() -> Option<(LinkType, u32)> {
+        let routes = std::fs::read_to_string("/proc/net/route").ok()?;
+        let iface = default_route(&routes)?;
+        let sys = Path::new("/sys/class/net").join(&iface);
+        if sys.join("wireless").exists() {
+            let out = std::process::Command::new("iw").args(["dev", &iface, "link"]).output().ok()?;
+            return wifi_rate(&String::from_utf8_lossy(&out.stdout)).map(|m| (LinkType::Wifi, m));
+        }
+        let mbps = std::fs::read_to_string(sys.join("speed")).ok()?.trim().parse::<i64>().ok().filter(|m| *m > 0)?;
+        let kind = if sys.join("device").exists() { LinkType::Ethernet } else { LinkType::Other };
+        Some((kind, mbps.min(i64::from(u32::MAX)) as u32))
+    }
+    /// The interface of the first default route (destination 0.0.0.0) in /proc/net/route's text.
+    fn default_route(table: &str) -> Option<String> {
+        table.lines().skip(1).map(|l| l.split_whitespace().collect::<Vec<_>>()).find(|f| f.len() > 2 && f[1] == "00000000").map(|f| f[0].to_string())
+    }
+    /// "tx bitrate: 135.0 MBit/s ..." in `iw dev <if> link`'s text, in whole Mbit/s.
+    fn wifi_rate(text: &str) -> Option<u32> {
+        let rest = text.lines().find_map(|l| l.trim().strip_prefix("tx bitrate:"))?;
+        let m = rest.split_whitespace().next()?.parse::<f32>().ok()?;
+        (m >= 1.).then_some(m as u32)
+    }
+    #[cfg(test)]
+    #[test]
+    fn the_link_is_read_from_the_route_table_and_iw() {
+        let table = "Iface\tDestination\tGateway\tFlags\nwlp3s0\t0044A8C0\t00000000\t0001\nwlp3s0\t00000000\t0144A8C0\t0003\n";
+        assert_eq!(default_route(table).as_deref(), Some("wlp3s0"));
+        assert_eq!(default_route("Iface\tDestination\n"), None);
+        assert_eq!(wifi_rate("Connected to x\n\trx bitrate: 150.0 MBit/s\n\ttx bitrate: 135.0 MBit/s MCS 6\n"), Some(135));
+        assert_eq!(wifi_rate("Not connected.\n"), None);
+    }
     pub fn network_shortcuts() -> Vec<(String, PathBuf)> { Vec::new() }
     pub fn map_drive_dialog(_owner: isize) {}
     pub fn disconnect_drive_dialog(_owner: isize) {}
@@ -705,13 +859,22 @@ pub mod preview_host {
     }
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum MediaEvent { Playing(bool), DoubleClick }
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum HandlerLookup {
+        Found(u32),
+        None,
+        EmptyKey { ext: String },
+        Unregistered { ext: String, clsid: String },
+    }
     pub fn handler_for(_path: &Path) -> Option<u32> { None }
+    pub fn lookup_handler(_path: &Path) -> HandlerLookup { HandlerLookup::None }
     pub fn is_playable(_path: &Path) -> bool { false }
     pub fn mf_decodes(_codec: &str) -> bool { false }
     pub fn begin_show(_hwnd: isize) -> u64 { 0 }
     pub fn show_gen(_epoch: u64, _hwnd: isize, _path: &Path, _rect: [i32; 4], _colors: &Colors) -> bool { false }
     pub fn reposition(_rect: [i32; 4]) {}
     pub fn hide() {}
+    pub fn release_paths(_paths: &[std::path::PathBuf], _limit: std::time::Duration) -> bool { true }
     pub fn detach_for_hide() {}
     pub fn detach_from(_hwnd: isize) {}
     pub fn set_media_events(_cb: impl Fn(MediaEvent) + Send + 'static) {}
@@ -1008,6 +1171,7 @@ pub mod shellfolder {
         pub fs_path: Option<PathBuf>,
         pub size: Option<u64>,
         pub modified_ms: Option<i64>,
+        pub created_ms: Option<i64>,
     }
     pub fn is_namespace_name(_s: &str) -> bool { false }
     pub fn browsable(_s: &str) -> Option<Place> { None }
@@ -1022,7 +1186,20 @@ pub mod shellfolder {
     pub fn last_segment(parsing: &str) -> &str { parsing.rsplit('/').next().unwrap_or(parsing) }
 }
 
-pub mod shellhost {}
+pub mod shellhost {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum ShellMode {
+        Explorer,
+        Shell,
+    }
+    pub mod mode {
+        use super::ShellMode;
+        pub fn detect() -> ShellMode { ShellMode::Explorer }
+    }
+    pub mod ready {
+        pub const VAR: &str = "RUSTYFILES_SHELL_READY_EVENT";
+    }
+}
 
 pub mod shortcut {
     use std::path::{Path, PathBuf};
@@ -1057,6 +1234,7 @@ pub mod shortcut {
     pub fn details(_path: &Path) -> anyhow::Result<Details> { Ok(Details::default()) }
     pub fn save(_path: &Path, _d: &Details) -> anyhow::Result<()> { Ok(()) }
     pub fn hotkey_text(_hotkey: u16) -> String { String::new() }
+    pub fn is_access_denied(_err: &anyhow::Error) -> bool { false }
 }
 
 pub mod signature {
@@ -1083,6 +1261,7 @@ pub mod snip {}
 
 pub mod sound {
     pub fn notify() {}
+    pub fn error() {}
 }
 
 pub mod startup {}
@@ -1104,6 +1283,10 @@ pub mod switcher {
         pub struct Win32Ops;
         impl ActivateOps for Win32Ops {}
         pub fn activate(_ops: &mut dyn ActivateOps, _hwnd: isize) -> Outcome { Outcome::Gone }
+    }
+    pub mod source {
+        use std::path::PathBuf;
+        pub fn exe_of(_pid: u32) -> Option<PathBuf> { None }
     }
 }
 
@@ -1221,5 +1404,301 @@ pub mod wsearch {
         _on_batch: &mut dyn FnMut(Vec<Hit>),
     ) -> anyhow::Result<u64> {
         Ok(0)
+    }
+}
+
+pub mod package {
+    use std::path::{Path, PathBuf};
+    pub fn full_name() -> Option<String> { None }
+    pub fn store_update_available() -> anyhow::Result<bool> { Ok(false) }
+    pub fn launch_path(exe: &Path) -> PathBuf { exe.to_path_buf() }
+    pub fn is_packaged() -> bool { false }
+}
+
+pub mod collate {
+    use std::cmp::Ordering;
+    pub fn compare_chars(a: char, b: char) -> Ordering { a.to_lowercase().cmp(b.to_lowercase()) }
+    pub fn compare_strs(a: &str, b: &str) -> Ordering { a.to_lowercase().cmp(&b.to_lowercase()) }
+}
+
+pub mod folder_procs {
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
+    pub fn lies_in(exe: &Path, dir: &Path) -> bool { exe.starts_with(dir) }
+    pub fn running_in(_dir: &Path) -> Vec<(u32, PathBuf)> { Vec::new() }
+    pub fn end_in(_dir: &Path, _wait: Duration) -> usize { 0 }
+}
+
+pub mod holders {
+    pub fn own_handles_on(_letter: char) -> Vec<String> { Vec::new() }
+    pub fn all_handles_on(_letter: char) -> (Vec<String>, Vec<String>) { (Vec::new(), Vec::new()) }
+}
+
+pub mod duplicates {
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+    use crate::diskusage::DiskTree;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[repr(u8)]
+    pub enum Phase {
+        Sizes = 0,
+        Starts = 1,
+        Whole = 2,
+        Done = 3,
+    }
+
+    #[derive(Default)]
+    pub struct Progress {
+        phase: AtomicU8,
+        pub files_done: AtomicU64,
+        pub files_total: AtomicU64,
+        pub bytes_done: AtomicU64,
+        pub bytes_total: AtomicU64,
+    }
+    impl Progress {
+        pub fn phase(&self) -> Phase {
+            match self.phase.load(Ordering::Relaxed) {
+                0 => Phase::Sizes,
+                1 => Phase::Starts,
+                2 => Phase::Whole,
+                _ => Phase::Done,
+            }
+        }
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct Dup {
+        pub path: PathBuf,
+        pub modified: u64,
+        pub links: Vec<PathBuf>,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct Group {
+        pub size: u64,
+        pub files: Vec<Dup>,
+    }
+    impl Group {
+        pub fn wasted(&self) -> u64 {
+            let plain = self.files.iter().filter(|d| d.links.is_empty()).count() as u64;
+            let keep = if plain as usize == self.files.len() { 1 } else { 0 };
+            self.size * plain.saturating_sub(keep)
+        }
+    }
+
+    #[derive(Debug, Default, Clone)]
+    pub struct Outcome {
+        pub groups: Vec<Group>,
+        pub skipped: u32,
+        pub cancelled: bool,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct Candidate {
+        pub path: PathBuf,
+        pub size: u64,
+    }
+
+    pub struct DupScan {
+        progress: Arc<Progress>,
+        outcome: Option<Outcome>,
+    }
+    impl DupScan {
+        pub fn start(_tree: Arc<DiskTree>, _under: u32, _min: u64) -> DupScan {
+            let progress = Arc::new(Progress::default());
+            progress.phase.store(Phase::Done as u8, Ordering::Relaxed);
+            DupScan { progress, outcome: Some(Outcome::default()) }
+        }
+        pub fn progress(&self) -> &Progress { &self.progress }
+        pub fn take(&self) -> Option<Outcome> { self.outcome.clone() }
+        pub fn cancel(&self) {}
+    }
+
+    pub fn unchanged(_path: &Path, _size: u64, _modified: u64) -> bool { false }
+    pub fn readers_for(_root: &Path) -> usize { 1 }
+}
+
+pub mod convert {
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::AtomicBool;
+    use rf_convert::{PictureFormat, PictureOptions};
+
+    pub struct Outcome {
+        pub source: PathBuf,
+        pub result: anyhow::Result<PathBuf>,
+    }
+
+    pub fn picture(_source: &Path, _format: PictureFormat, _options: &PictureOptions) -> anyhow::Result<PathBuf> {
+        anyhow::bail!("picture conversion is not implemented on Linux yet")
+    }
+    pub fn pictures(
+        sources: &[PathBuf],
+        _format: PictureFormat,
+        _options: &PictureOptions,
+        _cancel: &AtomicBool,
+        _progress: &(dyn Fn(u32, u32, &str) + Sync),
+    ) -> Vec<Outcome> {
+        sources.iter().map(|s| Outcome {
+            source: s.clone(),
+            result: Err(anyhow::anyhow!("picture conversion is not implemented on Linux yet")),
+        }).collect()
+    }
+}
+
+pub mod convert_audio {
+    use std::path::{Path, PathBuf};
+    use rf_convert::{AudioFormat, AudioOptions};
+
+    pub fn convert_file(
+        _source: &Path,
+        _format: AudioFormat,
+        _options: &AudioOptions,
+        _on_dest: &dyn Fn(&Path),
+        _progress: &mut dyn FnMut(f32),
+        _cancel: &dyn Fn() -> bool,
+    ) -> anyhow::Result<Option<PathBuf>> {
+        anyhow::bail!("audio conversion is not implemented on Linux yet")
+    }
+}
+
+pub mod convert_documents {
+    use std::path::PathBuf;
+    use std::sync::atomic::AtomicBool;
+    use rf_convert::{PictureFormat, PictureOptions};
+    use crate::convert::Outcome;
+
+    pub struct PdfMade {
+        pub path: PathBuf,
+        pub skipped: Vec<(PathBuf, String)>,
+        pub pages: usize,
+    }
+
+    pub struct PagesOutcome {
+        pub source: PathBuf,
+        pub result: anyhow::Result<Vec<PathBuf>>,
+    }
+
+    pub fn pictures_to_pdf(
+        _sources: &[PathBuf],
+        _options: &PictureOptions,
+        _cancel: &AtomicBool,
+        _progress: &(dyn Fn(u32, u32, &str) + Sync),
+    ) -> anyhow::Result<Option<PdfMade>> {
+        anyhow::bail!("document conversion is not implemented on Linux yet")
+    }
+
+    pub fn pictures_to_pdfs(
+        sources: &[PathBuf],
+        _options: &PictureOptions,
+        _cancel: &AtomicBool,
+        _progress: &(dyn Fn(u32, u32, &str) + Sync),
+    ) -> Vec<Outcome> {
+        sources.iter().map(|s| Outcome {
+            source: s.clone(),
+            result: Err(anyhow::anyhow!("document conversion is not implemented on Linux yet")),
+        }).collect()
+    }
+
+    pub fn pdf_pages(
+        sources: &[PathBuf],
+        _format: PictureFormat,
+        _options: &PictureOptions,
+        _dpi: u32,
+        _cancel: &AtomicBool,
+        _progress: &(dyn Fn(u32, u32, &str) + Sync),
+    ) -> Vec<PagesOutcome> {
+        sources.iter().map(|s| PagesOutcome {
+            source: s.clone(),
+            result: Err(anyhow::anyhow!("PDF conversion is not implemented on Linux yet")),
+        }).collect()
+    }
+}
+
+pub mod convert_video {
+    pub fn encoders() -> rf_convert::Encoders { rf_convert::Encoders::default() }
+    pub fn encoders_cached() -> rf_convert::Encoders { rf_convert::Encoders::default() }
+    pub fn default_options() -> rf_convert::VideoOptions { rf_convert::VideoOptions::default() }
+}
+
+pub mod thumb_disk {
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use crate::thumbs::Bgra;
+
+    #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+    pub struct Key;
+    pub struct Store;
+
+    pub fn configure(_dir: Option<PathBuf>, _enabled: bool, _limit_mb: u64) {}
+    pub fn store() -> Option<Arc<Store>> { None }
+    pub fn usage() -> Option<(u64, u64)> { None }
+    pub fn clear_async(_dir: Option<PathBuf>) {}
+    pub fn key_for(_path: &Path, _px: u32, _fit: u32, _kind: u8) -> Option<(Arc<Store>, Key)> { None }
+    pub fn get_safe(_store: &Store, _key: &Key) -> Option<Bgra> { None }
+    pub fn put_safe(_store: &Store, _key: &Key, _b: &Bgra) {}
+}
+
+pub mod embedded_thumb {
+    use std::path::Path;
+    use crate::thumbs::Bgra;
+    pub fn set_enabled(_on: bool) {}
+    pub fn handles(_path: &Path) -> bool { false }
+    pub fn thumbnail(_path: &Path, _size: u32) -> Option<Bgra> { None }
+}
+
+pub mod tr {
+    pub fn set_translator(_f: fn(&'static str) -> &'static str) {}
+    pub fn tr(text: &'static str) -> &'static str { text }
+}
+
+pub mod wt_profiles {
+    use crate::thumbs::Bgra;
+    #[derive(Clone)]
+    pub struct Profile {
+        pub name: String,
+        pub id: String,
+        pub icon: Option<Bgra>,
+    }
+    pub fn profiles(_px: u32) -> Vec<Profile> { Vec::new() }
+}
+
+pub mod sftp {
+    use std::path::Path;
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct SftpUrl {
+        pub host: String,
+        pub port: u16,
+        pub user: Option<String>,
+        pub path: String,
+    }
+
+    pub fn is_sftp(p: &Path) -> bool {
+        p.to_str().is_some_and(|s| s.len() > 7 && s.as_bytes()[..7].eq_ignore_ascii_case(b"sftp://"))
+    }
+
+    impl SftpUrl {
+        pub fn parse(_s: &str) -> Option<SftpUrl> { None }
+        pub fn user_name(&self) -> String { self.user.clone().unwrap_or_default() }
+        pub fn target(&self) -> String { format!("{}@{}:{}", self.user_name(), self.host, self.port) }
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum Question {
+        UnknownKey { target: String, algorithm: String, fingerprint: String },
+        Password { target: String, wrong: bool, keys: bool },
+    }
+
+    impl Question {
+        pub fn encode(&self) -> String { String::new() }
+        pub fn decode(_error: &str) -> Option<Question> { None }
+    }
+
+    pub fn set_password(_target: &str, _password: String) {}
+    pub fn trust(_target: &str, _fingerprint: &str) -> std::io::Result<()> { Ok(()) }
+    pub fn list(_url: &str) -> std::io::Result<Vec<rf_core::Entry>> {
+        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "SFTP is not implemented on Linux yet"))
     }
 }

@@ -3156,5 +3156,11 @@
  "31e2a9df": "Priečinky a Win+E v rustyfiles",
  "2211df2d": "Plus Dock, Štart a pracovná plocha",
  "e68f011d": "Prieskumník sa nespúšťa",
- "fc0601e9": "Prepínače nezodpovedajú žiadnemu režimu"
+ "fc0601e9": "Prepínače nezodpovedajú žiadnemu režimu",
+ "caba98b1": "Táto skratka neukazuje na priečinok: na bočný panel možno pripnúť iba priečinky.",
+ "9308e44f": "Priečinky otvorené inde",
+ "6391aa62": "Win+E, plocha, priečinky otvorené namiesto Prieskumníka a iných programov: otvoria sa na novej karte otvoreného okna alebo vo vlastnom okne.",
+ "1208ad41": "Jedna lišta, keď je okno maximalizované",
+ "3b7db618": "Vždy jedna lišta",
+ "73e85597": "S jednou lištou sa tri ostrovy spoja do jednej lišty cez celú šírku obrazovky: iba keď je okno maximalizované, alebo vždy. Vzhľad lišty určuje „Pozadie docku pri maximalizácii“. Funguje, keď je zapnuté „Nepustiť okná pod Dock“, a stále sa skrýva na celú obrazovku a pri automatickom skrytí."
 }

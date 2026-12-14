@@ -3156,5 +3156,11 @@
  "31e2a9df": "Mapper og Win+E i rustyfiles",
  "2211df2d": "Pluss Dock, Start og skrivebord",
  "e68f011d": "Utforsker starter ikke",
- "fc0601e9": "Bryterne passer ingen modus"
+ "fc0601e9": "Bryterne passer ingen modus",
+ "caba98b1": "Denne snarveien peker ikke på en mappe: bare mapper kan festes til sidepanelet.",
+ "9308e44f": "Mapper åpnet andre steder",
+ "6391aa62": "Win+E, skrivebordet, mapper som åpnes i stedet for Explorer, og andre programmer: de åpnes i en ny fane i det åpne vinduet, eller i et eget vindu.",
+ "1208ad41": "Ett felt når et vindu er maksimert",
+ "3b7db618": "Alltid ett felt",
+ "73e85597": "Med ett felt blir de tre øyene til ett felt over hele skjermen: bare når et vindu er maksimert, eller alltid. Utseendet styres av «Bakgrunn for docken når vinduet er maksimert». Det virker når «Hindre at vinduer havner under Dock» er på, og skjules fortsatt i fullskjerm og når Dock skjules automatisk."
 }

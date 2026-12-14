@@ -3156,5 +3156,11 @@
  "31e2a9df": "Ordner und Win+E in rustyfiles",
  "2211df2d": "Dazu Dock, Start und Desktop",
  "e68f011d": "Der Explorer startet nicht",
- "fc0601e9": "Die Schalter passen zu keinem Modus"
+ "fc0601e9": "Die Schalter passen zu keinem Modus",
+ "caba98b1": "Diese Verknüpfung zeigt nicht auf einen Ordner: An die Seitenleiste lassen sich nur Ordner anheften.",
+ "9308e44f": "Woanders geöffnete Ordner",
+ "6391aa62": "Win+E, der Desktop, Ordner, die anstelle des Explorers und anderer Programme geöffnet werden: Sie öffnen sich in einem neuen Tab des geöffneten Fensters oder in einem eigenen Fenster.",
+ "1208ad41": "Eine Leiste, solange ein Fenster maximiert ist",
+ "3b7db618": "Immer eine Leiste",
+ "73e85597": "Mit einer Leiste verschmelzen die drei Inseln zu einer Leiste über den gesamten Bildschirm: nur solange ein Fenster maximiert ist oder immer. Wie die Leiste aussieht, legt „Dock-Hintergrund bei maximiertem Fenster“ fest. Sie funktioniert, wenn „Fenster nicht unter das Dock schieben“ eingeschaltet ist, und sie verbirgt sich weiterhin im Vollbildmodus und bei automatisch ausgeblendetem Dock."
 }

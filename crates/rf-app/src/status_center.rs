@@ -1599,7 +1599,8 @@ pub fn convert_pictures(cx: &mut App, sources: Vec<std::path::PathBuf>, format: 
     start_with(cx, title, move |t| {
         noted.note_made(&sources.iter().filter_map(|p| p.parent().map(|d| d.to_path_buf())).collect::<Vec<_>>());
         let progress = |done: u32, total: u32, name: &str| (t.on_progress)(total, done, Some(name.to_string()));
-        let outcomes = rf_win::convert::pictures(&sources, format, &options, &t.cancel, &progress);
+        let convert = |source: &std::path::Path| crate::convert_cli::menu_picture(source, format, &options);
+        let outcomes = rf_win::convert::pictures_with(&sources, &t.cancel, &progress, &convert);
         let failed: Vec<(String, String)> = outcomes
             .iter()
             .filter_map(|o| o.result.as_ref().err().map(|e| (rf_core::history::display_name(&o.source), format!("{e:#}"))))
@@ -2625,7 +2626,7 @@ pub fn sync_popup(ops: &Entity<Ops>, cx: &mut App) {
             let Some(owner) = owner else { return };
             // the app window keeps its active look (Mica, caption) while the flyout has focus
             gpui_windows::KEEP_ACTIVE_LOOK.store(true, std::sync::atomic::Ordering::Relaxed);
-            let opened = if std::env::var_os("RF_INWINDOW_MENU").is_some() { None } else { open_popup(ops, owner, cx) };
+            let opened = if crate::fluent_menu::in_window_menus() { None } else { open_popup(ops, owner, cx) };
             match opened {
                 Some(h) => cx.set_global(ScPopup(Some(h))),
                 None => ops.update(cx, |o, cx| {
@@ -2708,11 +2709,9 @@ impl ScView {
     fn new(ops: Entity<Ops>, explorer_style: bool, liquid: bool, dark: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let subs = vec![
             cx.observe(&ops, |_, _, cx| cx.notify()),
-            // clicking anywhere else closes it, like a Windows 11 flyout
-            cx.observe_window_activation(window, |this: &mut Self, window, cx| {
-                if window.is_window_active() {
-                    return;
-                }
+            // clicking anywhere else closes it, like a Windows 11 flyout (not while a screenshot is being taken: see
+            // `fluent_menu::observe_lost`)
+            crate::fluent_menu::observe_lost(window, cx, |this: &mut Self, _, cx| {
                 let ops = this.ops.clone();
                 cx.defer(move |cx| {
                     ops.update(cx, |o, cx| {
@@ -2900,10 +2899,10 @@ static TOAST_CLOSED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(No
 
 /// A small card at the bottom of the window once an update is downloaded: the version, Restart
 /// and Later. Slides in once; "Later" (or restarting) hides it for that version.
-pub fn update_toast(p: &Palette, picker: bool) -> Option<AnyElement> {
+pub fn update_toast(p: &Palette, picker: bool, dismissed: Option<&str>) -> Option<AnyElement> {
     let crate::installer::State::Ready(v) = crate::installer::state() else { return None };
-    // file dialogs of other apps don't get it
-    if picker || TOAST_CLOSED.lock().unwrap().as_deref() == Some(v.as_str()) {
+    // file dialogs of other apps don't get it; a version put off with Later stays put off across starts (issue 2076)
+    if picker || dismissed == Some(v.as_str()) || TOAST_CLOSED.lock().unwrap().as_deref() == Some(v.as_str()) {
         return None;
     }
     let ver = v.clone();
@@ -2975,8 +2974,10 @@ pub fn update_toast(p: &Palette, picker: bool) -> Option<AnyElement> {
                             .cursor_pointer()
                             .hover(|s| s.bg(p.hover))
                             .child(t!("Sonra"))
-                            .on_click(move |_, window, _| {
+                            .on_click(move |_, window, cx| {
                                 *TOAST_CLOSED.lock().unwrap() = Some(ver.clone());
+                                // remembered, so the next start does not apply this version by itself (issue 2076)
+                                crate::settings::update(cx, |s| s.dismissed_update = Some(ver.clone()));
                                 window.refresh();
                             }),
                     )

@@ -19,6 +19,7 @@ use windows::Win32::UI::Shell::{
 use windows::core::PCWSTR;
 
 use crate::shell::ensure_com;
+use crate::thumb_limit;
 use crate::wide::wide;
 
 /// Straight-alpha BGRA, top-down rows.
@@ -226,6 +227,25 @@ pub fn get_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
         }
     }
     keep_gdiplus_alive();
+    // A provider that never answers must not hold a worker for good (issue 2193): the shell call is made on a thread of its own,
+    // with a time limit, and a root that gave two calls that never came back is left alone (see `thumb_limit`).
+    match kind {
+        Kind::Icon => shell_image(path, size, kind),
+        Kind::Thumbnail | Kind::ThumbnailOnly => {
+            let p = path.to_path_buf();
+            match thumb_limit::run(path, move || shell_image(&p, size, kind)) {
+                Ok(answer) => answer,
+                Err(why) => {
+                    log::warn!("thumbnail: the shell gave no answer for {} ({why:?})", path.display());
+                    Err(anyhow::anyhow!("the shell thumbnail did not answer: {why:?}"))
+                }
+            }
+        }
+    }
+}
+
+/// The shell's picture for `path`: blocking, so only from a worker thread (see [`get_image`]).
+fn shell_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
     ensure_com();
     let w = wide(path);
     let factory: IShellItemImageFactory = unsafe { SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None)? };
@@ -347,6 +367,12 @@ fn fit_to(b: Bgra, size: u32) -> Bgra {
 /// The file's own picture only (a song's cover art, a video's frame), never its type's icon: `None` when it has none. Blocking.
 pub fn picture_only(path: &Path, size: u32) -> Option<Bgra> {
     keep_gdiplus_alive();
+    // (a provider that never answers must not hold the preview's lane for good either: as in `get_image`)
+    let p = path.to_path_buf();
+    thumb_limit::run(path, move || picture_only_shell(&p, size)).ok().flatten()
+}
+
+fn picture_only_shell(path: &Path, size: u32) -> Option<Bgra> {
     ensure_com();
     let w = wide(path);
     let factory: IShellItemImageFactory = unsafe { SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None) }.ok()?;
@@ -489,7 +515,8 @@ fn urgent_image(path: &Path, size: u32, kind: Kind) -> Option<Bgra> {
 
 /// The picture of a worker's request: from our own thumbnail files when they have it (`thumb_disk`), else made as always and,
 /// when that cost something, written there for next time. Only thumbnails (not plain icons) and only what the disk cache
-/// accepts (a file, not too big); anything wrong with the cache ends in making the picture the old way.
+/// accepts (a file or a folder, not too big); anything wrong with the cache ends in making the picture the old way. A folder's
+/// own picture is kept too (issue 1342).
 ///
 /// A per-file icon (`keep_icon`) is kept too. WHY (the user's PC, 2026-12-11, rustyfiles as the shell): at every sign-in the desktop
 /// asked the shell for all of its 124 shortcuts' icons again, while everything else was starting, and 109 of them still had none
@@ -505,6 +532,9 @@ fn make_or_read(req: &Request) -> Option<Bgra> {
         Kind::Icon if req.keep_icon => 4,
         Kind::Icon => return make(),
     };
+    // a folder is not a file: the shell keeps no picture of it, so a tile of a folder of albums was drawn again on every
+    // visit, 43 ms a tile against 1.7 ms read back (issue 1342)
+    let kind = if req.path.is_dir() { 3 } else { kind };
     let Some((store, key)) = crate::thumb_disk::key_for(&req.path, req.size, req.fit.unwrap_or(0), kind) else { return make() };
     if let Some(b) = crate::thumb_disk::get_safe(&store, &key) {
         if kind == 4 {
@@ -594,13 +624,64 @@ impl Lane {
     }
 }
 
+/// Requests made within this long of the newest one belong to the same frame of the same view.
+const ONE_FRAME: std::time::Duration = std::time::Duration::from_millis(12);
+
+/// The request to serve next: the newest frame's first. Newest first across frames keeps what was
+/// scrolled to ahead of what was scrolled past, but a frame asks for its tiles top to bottom, and
+/// taken newest first they filled a freshly opened folder from the bottom row up (#2396).
+fn take_next(stack: &mut Vec<Request>, quick_only: bool) -> Option<Request> {
+    let i = next_index(stack, |r| r.queued, |r| !quick_only || is_quick(r))?;
+    Some(stack.remove(i))
+}
+
+/// Whether a request is made here or by a picture type Windows reads quickly, rather than by a
+/// thumbnail handler a program registered for its type. A handler can answer slowly for seconds
+/// (a Rhino or SketchUp file, issue 2397), so these requests get a worker of their own below and
+/// are never left waiting behind as many slow handlers as there are workers.
+fn is_quick(req: &Request) -> bool {
+    matches!(req.kind, Kind::Icon)
+        || is_common_picture(&req.path)
+        || crate::embedded_thumb::handles(&req.path)
+        || crate::psd_thumb::handles(&req.path)
+        || req.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg"))
+}
+
+/// The index `take_next` serves: the first request the caller may take in the newest frame that
+/// holds one, so a worker that takes only quick requests keeps the frame order of the rest.
+fn next_index<T>(stack: &[T], at: impl Fn(&T) -> std::time::Instant, may_take: impl Fn(&T) -> bool) -> Option<usize> {
+    let mut end = stack.len();
+    while end > 0 {
+        let start = frame_start(&stack[..end], &at)?;
+        if let Some(i) = (start..end).find(|&i| may_take(&stack[i])) {
+            return Some(i);
+        }
+        end = start;
+    }
+    None
+}
+
+fn frame_start<T>(stack: &[T], at: impl Fn(&T) -> std::time::Instant) -> Option<usize> {
+    let newest = at(stack.last()?);
+    let mut i = stack.len() - 1;
+    while i > 0 && newest.saturating_duration_since(at(&stack[i - 1])) <= ONE_FRAME {
+        i -= 1;
+    }
+    Some(i)
+}
+
 /// Worker pool for icon/thumbnail extraction. Newest requests are served first (they belong to what the user is
 /// looking at right now). The workers run in background mode (lowest CPU and I/O priority), all alike, so one slow
-/// file (a video, a big PDF) can hold a worker for seconds. A request marked `urgent` goes to a lane of its own
-/// instead: a couple of normal-priority threads that are started by the first such request, only a couple of requests deep.
+/// file (a video, a big PDF) can hold a worker for seconds. One worker more than asked for takes only the quick
+/// requests (`is_quick`): with every worker held by a slow thumbnail handler, the pictures of the same folder
+/// still fill in (issue 2397), and the slow files keep all the workers they had. A request marked `urgent` goes
+/// to a lane of its own instead: a couple of normal-priority threads that are started by the first such request,
+/// only a couple of requests deep.
 pub struct ThumbPool {
     stack: Arc<Mutex<Vec<Request>>>,
     wake: Sender<()>,
+    /// Wakes the quick worker alone, so it cannot take the wake a slow request sent the others.
+    wake_quick: Sender<()>,
     on_done: Arc<dyn Fn(Response) + Send + Sync>,
     lane: std::sync::OnceLock<Lane>,
 }
@@ -616,14 +697,16 @@ impl ThumbPool {
     pub fn with_priority(workers: usize, foreground: bool, on_done: impl Fn(Response) + Send + Sync + 'static) -> Self {
         let stack: Arc<Mutex<Vec<Request>>> = Arc::new(Mutex::new(Vec::new()));
         let (wake, rx): (Sender<()>, Receiver<()>) = crossbeam_channel::unbounded();
+        let (wake_quick, rx_quick): (Sender<()>, Receiver<()>) = crossbeam_channel::unbounded();
         let on_done: Arc<dyn Fn(Response) + Send + Sync> = Arc::new(on_done);
         keep_gdiplus_alive();
-        for i in 0..workers {
+        for i in 0..=workers {
+            let quick_only = i == workers;
             let stack = stack.clone();
-            let rx = rx.clone();
+            let rx = if quick_only { rx_quick.clone() } else { rx.clone() };
             let on_done = on_done.clone();
             std::thread::Builder::new()
-                .name(format!("rf-thumb-{i}"))
+                .name(if quick_only { "rf-thumb-quick".to_string() } else { format!("rf-thumb-{i}") })
                 .spawn(move || {
                     if !foreground {
                         unsafe {
@@ -635,24 +718,28 @@ impl ThumbPool {
                     ensure_com();
                     while rx.recv().is_ok() {
                         loop {
-                            let req = stack.lock().pop();
+                            let req = take_next(&mut stack.lock(), quick_only);
                             let Some(req) = req else { break };
                             let started = std::time::Instant::now();
                             let image = make_or_read(&req).map(Arc::new);
                             on_done(Response { key: req.key, image, dropped: false, waited: started - req.queued, took: started.elapsed(), urgent: false });
                         }
-                        refresh_kept_icons(&stack, foreground);
+                        // (not the quick worker: refreshing a kept icon can hold it as a slow handler would)
+                        if !quick_only {
+                            refresh_kept_icons(&stack, foreground);
+                        }
                     }
                 })
                 .ok();
         }
-        Self { stack, wake, on_done, lane: std::sync::OnceLock::new() }
+        Self { stack, wake, wake_quick, on_done, lane: std::sync::OnceLock::new() }
     }
 
     pub fn request(&self, req: Request) {
         if req.urgent {
             return self.request_urgent(req);
         }
+        let quick = is_quick(&req);
         let mut s = self.stack.lock();
         // Bound the backlog: drop the oldest (scrolled-away) requests.
         let dropped: Vec<Request> = if s.len() > 512 { s.drain(0..256).collect() } else { Vec::new() };
@@ -663,6 +750,9 @@ impl ThumbPool {
             (self.on_done)(Response { key: d.key, image: None, dropped: true, waited: d.queued.elapsed(), took: std::time::Duration::ZERO, urgent: d.urgent });
         }
         let _ = self.wake.send(());
+        if quick {
+            let _ = self.wake_quick.send(());
+        }
     }
 
     fn request_urgent(&self, req: Request) {
@@ -690,6 +780,24 @@ impl ThumbPool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_newest_frame_is_served_first_and_in_the_order_it_asked() {
+        use std::time::{Duration, Instant};
+        let t = Instant::now();
+        let ms = |n: u64| t + Duration::from_millis(n);
+        // an older frame (0..2 ms), then a newer one (100..103 ms) asked top to bottom
+        let stack = [ms(0), ms(1), ms(2), ms(100), ms(101), ms(103)];
+        assert_eq!(super::frame_start(&stack, |x| *x), Some(3));
+        assert_eq!(super::frame_start(&stack[..3], |x| *x), Some(0));
+        assert_eq!(super::frame_start(&[ms(5)], |x| *x), Some(0));
+        assert_eq!(super::frame_start::<Instant>(&[], |x| *x), None);
+        // the quick worker takes the first quick request of the newest frame that holds one
+        let timed = [(ms(0), true), (ms(100), false), (ms(101), true), (ms(102), true)];
+        assert_eq!(super::next_index(&timed, |x| x.0, |x| x.1), Some(2));
+        assert_eq!(super::next_index(&timed[..2], |x| x.0, |x| x.1), Some(0), "an older frame still serves");
+        assert_eq!(super::next_index(&timed[1..2], |x| x.0, |x| x.1), None, "nothing quick is waiting");
+    }
+
     #[test]
     fn a_stand_in_has_the_type_and_nothing_a_windows_name_cannot_hold() {
         use super::stand_in;
@@ -881,7 +989,11 @@ mod tests {
         }
 
         fn ask(&self, key: u64, urgent: bool) {
-            let mut r = Request::new(key, std::env::temp_dir().join("rf-thumb-no-such-file.jpg"), 64, Kind::Thumbnail);
+            self.ask_named(key, urgent, "rf-thumb-no-such-file.jpg");
+        }
+
+        fn ask_named(&self, key: u64, urgent: bool, name: &str) {
+            let mut r = Request::new(key, std::env::temp_dir().join(name), 64, Kind::Thumbnail);
             r.urgent = urgent;
             self.pool.request(r);
         }
@@ -944,6 +1056,26 @@ mod tests {
             workers.push(t.seen.recv_timeout(WAIT).unwrap());
         }
         assert!(workers.iter().all(|w| !w.urgent && w.priority < 0), "the workers run below normal priority");
+    }
+
+    /// Issue 2397: as many slow thumbnail handlers as there are workers held every worker, and the
+    /// pictures of the same folder waited behind them. With both workers stopped on such a file, a
+    /// picture is still answered by the worker that takes only quick requests.
+    #[test]
+    fn a_picture_does_not_wait_for_slow_thumbnail_handlers() {
+        let t = GatedPool::new(2);
+        t.ask_named(1, false, "rf-thumb-no-such-file.skp");
+        t.ask_named(2, false, "rf-thumb-no-such-file.3dm");
+        let mut stopped = [t.entered.recv_timeout(WAIT).unwrap(), t.entered.recv_timeout(WAIT).unwrap()];
+        stopped.sort_unstable();
+        assert_eq!(stopped, [1, 2], "both workers are stopped on a slow handler file");
+        t.ask_named(150, false, "rf-thumb-no-such-file.jpg");
+        let s = t.seen.recv_timeout(WAIT).expect("the picture is answered while the workers are busy");
+        assert_eq!((s.key, s.dropped, s.urgent), (150, false, false));
+        t.open();
+        for _ in 0..2 {
+            assert!(t.seen.recv_timeout(WAIT).unwrap().key < 100, "the slow files are answered after the gate opens");
+        }
     }
 
     #[test]

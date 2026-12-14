@@ -3156,5 +3156,11 @@
  "31e2a9df": "Carpetes i Win+E a rustyfiles",
  "2211df2d": "Més el Dock, Inici i l'escriptori",
  "e68f011d": "L'Explorador no s'inicia",
- "fc0601e9": "Els interruptors no coincideixen amb cap mode"
+ "fc0601e9": "Els interruptors no coincideixen amb cap mode",
+ "caba98b1": "Aquesta drecera no apunta a cap carpeta: només es poden fixar carpetes a la barra lateral.",
+ "9308e44f": "Carpetes obertes des d’altres llocs",
+ "6391aa62": "Win+E, l’escriptori, les carpetes que s’obrin en lloc de l’Explorador de fitxers i d’altres programes: s’obriran en una pestanya nova de la finestra oberta o en una finestra pròpia.",
+ "1208ad41": "Una sola barra mentre una finestra està maximitzada",
+ "3b7db618": "Sempre una sola barra",
+ "73e85597": "Amb una sola barra, les tres illes s’uneixen en una barra que ocupa tota l’amplada de la pantalla: només mentre una finestra està maximitzada, o sempre. L’aspecte de la barra depèn de «Fons del Dock amb una finestra maximitzada». Funciona mentre «Evita que les finestres quedin sota el Dock» està activat, i continua amagant-se en pantalla completa i quan el Dock s’amaga automàticament."
 }

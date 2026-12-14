@@ -353,7 +353,6 @@ impl FolderView {
             .w(px(width))
             .flex_shrink_0()
             .overflow_hidden()
-            .rounded(theme::RADIUS_SM)
             .cursor_pointer()
             .hover(|s| s.bg(p.hover))
             .text_color(if active { p.text } else { p.text_secondary })

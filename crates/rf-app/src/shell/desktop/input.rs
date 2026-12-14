@@ -63,6 +63,9 @@ impl DesktopView {
                 }
                 if this.renaming.is_some() {
                     this.cancel_rename(window, cx);
+                } else if crate::cut_marks::cancel() {
+                    // Esc cancels a pending cut before it clears the selection (issue 1927), as in the file list
+                    cx.notify();
                 } else {
                     this.sel.clear();
                     this.notice = None;

@@ -3156,5 +3156,11 @@
  "31e2a9df": "Mapper og Win+E i rustyfiles",
  "2211df2d": "Plus Dock'en, Start og skrivebordet",
  "e68f011d": "Stifinder starter ikke",
- "fc0601e9": "Kontakterne passer ikke til nogen tilstand"
+ "fc0601e9": "Kontakterne passer ikke til nogen tilstand",
+ "caba98b1": "Denne genvej peger ikke på en mappe: kun mapper kan fastgøres i sidepanelet.",
+ "9308e44f": "Mapper åbnet andetsteds fra",
+ "6391aa62": "Win+E, skrivebordet, mapper åbnet i stedet for Stifinder og andre programmer: de åbnes i en ny fane i det åbne vindue eller i et vindue for sig selv.",
+ "1208ad41": "Én bjælke, når et vindue er maksimeret",
+ "3b7db618": "Altid én bjælke",
+ "73e85597": "Med én bjælke går de tre øer sammen til én bjælke over hele skærmen: kun mens et vindue er maksimeret, eller altid. Bjælkens udseende kommer fra \"Dock-baggrund ved maksimering\". Det virker, når \"Hold vinduer fra at gå ind under dock\" er slået til, og den skjules stadig i fuld skærm og når den er skjult automatisk."
 }

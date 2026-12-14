@@ -225,24 +225,21 @@ fn rgb_of(c: Rgb) -> Hsla {
     gpui_kit::rgb((u32::from(c.0) << 16) | (u32::from(c.1) << 8) | u32::from(c.2)).into()
 }
 
-/// The offsets (in units of one scaled pixel) and strengths of the dark copies under a label's text: see `label_line`. A soft
-/// shadow, not an outline: the weights fall off like a blur around a point one pixel below the text, so the dark is deepest right
-/// under the letters and gone three pixels out. (Eight strong copies one pixel away in every direction, tried first, read as a hard
-/// black stroke around every letter: the user's verdict was "çok kötü".)
-const LABEL_HALO: [(f32, f32, f32); 13] = [
-    (0.0, 1.0, 0.26),
-    (-1.0, 1.0, 0.17),
-    (1.0, 1.0, 0.17),
-    (0.0, 0.0, 0.17),
-    (0.0, 2.0, 0.17),
-    (-1.0, 0.0, 0.11),
-    (1.0, 0.0, 0.11),
-    (-1.0, 2.0, 0.11),
-    (1.0, 2.0, 0.11),
-    (-2.0, 1.0, 0.06),
-    (2.0, 1.0, 0.06),
-    (0.0, 3.0, 0.06),
-    (0.0, -1.0, 0.06),
+/// The offsets (in units of one scaled pixel) and strengths of the dark copies under a label's text: see `label_line`. Explorer's
+/// shadow is one copy shifted right and down with a blur pass — a soft blob hugging the glyphs on every side, deepest at the
+/// bottom right. GPUI has no blur, so the blob is nine unshifted-and-slightly-shifted copies at under a pixel: together they
+/// darken the glyph footprint (and a hair past its top and left edges), which a few sharp copies pushed a full pixel or two
+/// away cannot do — those left a pale top edge that melted into a light wallpaper and a displaced ghost at the bottom right.
+const LABEL_HALO: [(f32, f32, f32); 9] = [
+    (0.0, 0.0, 0.50),
+    (0.5, 0.5, 0.42),
+    (-0.5, 0.5, 0.22),
+    (0.5, -0.5, 0.16),
+    (-0.5, -0.5, 0.10),
+    (0.8, 0.8, 0.14),
+    (0.0, 0.8, 0.20),
+    (0.8, 0.0, 0.10),
+    (-0.8, 0.0, 0.06),
 ];
 
 fn white(a: f32) -> Hsla {
@@ -859,10 +856,10 @@ impl DesktopView {
 
     // ---------- drawing ----------
 
-    /// One line of a label with the soft shadow that keeps it readable on any wallpaper: the text, and under it thirteen faint copies
-    /// of it in translucent black, spread like a blur (`LABEL_HALO`; GPUI has no text shadow of its own). Four copies below the text
-    /// alone were not enough: white names on a pale sky or on clouds could not be read. The desktop
-    /// is drawn again only when something changes, so the copies cost nothing at rest.
+    /// One line of a label with the soft shadow that keeps it readable on any wallpaper: the text, and under it a few faint copies
+    /// of it in translucent black at sub-pixel shifts (`LABEL_HALO`; GPUI has no text shadow of its own), stacking to a soft dark
+    /// blob under the glyphs, deepest to the bottom right like Explorer's blurred drop shadow. The desktop is drawn again only
+    /// when something changes, so the copies cost nothing at rest.
     fn label_line(text: &str, w: f32, h: f32, font: f32, shadow: bool, scale: f32) -> Div {
         let one = |text: String| div().w(px(w)).h(px(h)).flex().justify_center().whitespace_nowrap().text_size(px(font)).line_height(px(h)).child(text);
         let mut line = div().relative().w(px(w)).h(px(h));
@@ -875,7 +872,7 @@ impl DesktopView {
         line.child(one(text.to_string()).absolute().left(px(0.)).top(px(0.)).text_color(white(label_shadow::TEXT_ALPHA)))
     }
 
-    fn icon_for(&mut self, it: &DesktopItem, frame: &Frame, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+    fn icon_for(&mut self, it: &DesktopItem, frame: &Frame, box_px: u32, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
         let b = self.backend.clone()?;
         match it.origin {
             Origin::Virtual(k) => {
@@ -898,11 +895,16 @@ impl DesktopView {
                 // an online-only file is shown by its icon, never read for a thumbnail (that would download it)
                 self.images.update(cx, |c, cx| {
                     if thumbs && !placeholder {
-                        c.thumbnail(&dir, &e, px, cx)
+                        // The picture is drawn one to one on the screen, so it is made the icon's own pixels here, not merely asked
+                        // for at the size the shell likes: a shortcut's icon (or a program's) can come back bigger than asked
+                        // (`SIIGBF_BIGGERSIZEOK`; the cache leaves it up to three times the ask), and drawn as it came it ran under
+                        // the label and out of the tile on a scaled display (the desktop's LibreWolf icon, 2026-12-13). The grid's
+                        // tiles ask this way (see `ImageCache::thumbnail_fit`).
+                        c.thumbnail_fit(&dir, &e, px, box_px, cx)
                     } else if crate::settings::icon_theme() == crate::settings::IconThemePref::Freedesktop {
                         c.icon_sized(&dir, &e, px, cx)
                     } else {
-                        c.icon(&dir, &e, cx)
+                        c.icon_sized(&dir, &e, crate::image_cache::ICON_PX, cx)
                     }
                 })
             }
@@ -944,7 +946,7 @@ impl DesktopView {
         let (icon_x, icon_y) = tl.icon_at();
         let icon_l = self.map.len(tl.icon as f32);
 
-        let image = self.icon_for(it, frame, cx);
+        let image = self.icon_for(it, frame, (icon_l * window.scale_factor()).ceil().max(1.0) as u32, cx);
         let visual: AnyElement = match image {
             Some(im) => img(im).size(px(icon_l)).object_fit(ObjectFit::Contain).into_any_element(),
             None => {

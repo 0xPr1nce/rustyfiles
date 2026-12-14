@@ -3156,5 +3156,11 @@
  "31e2a9df": "Foldery i Win+E w rustyfiles",
  "2211df2d": "Plus Dock, Start i pulpit",
  "e68f011d": "Eksplorator plików się nie uruchamia",
- "fc0601e9": "Przełączniki nie odpowiadają żadnemu trybowi"
+ "fc0601e9": "Przełączniki nie odpowiadają żadnemu trybowi",
+ "caba98b1": "Ten skrót nie wskazuje folderu: do paska bocznego można przypiąć tylko foldery.",
+ "9308e44f": "Foldery otwarte z innych miejsc",
+ "6391aa62": "Win+E, pulpit, foldery otwierane zamiast Eksploratora i inne programy: otwierają się w nowej karcie otwartego okna albo we własnym oknie.",
+ "1208ad41": "Jeden pasek, gdy okno jest zmaksymalizowane",
+ "3b7db618": "Zawsze jeden pasek",
+ "73e85597": "Przy jednym pasku trzy wyspy łączą się w jeden pasek na całej szerokości ekranu: tylko gdy okno jest zmaksymalizowane albo zawsze. Wygląd paska zależy od ustawienia „Tło Docka po zmaksymalizowaniu”. Działa, gdy opcja „Nie pozwalaj oknom wchodzić pod Dock” jest włączona, a pasek nadal chowa się w trybie pełnoekranowym i gdy dock jest automatycznie ukrywany."
 }

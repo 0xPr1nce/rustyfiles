@@ -45,6 +45,26 @@ pub fn may_be_archive_name(p: &Path) -> bool {
     is_browsable_by_name(p) || lower_name(p).ends_with(".001")
 }
 
+/// For a part of a split archive (`x.zip.004`, `x.tar.gz.002`), the archive's extension ("zip", "tar.gz") and the part's number.
+/// By the name alone.
+pub fn split_part(name: &str) -> Option<(&'static str, u32)> {
+    let (base, digits) = name.rsplit_once('.')?;
+    if digits.len() < 3 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let base = base.to_lowercase();
+    let ext: &'static str = ARCHIVE_SUFFIXES.iter().copied().find(|s| base.len() > s.len() && base.ends_with(s))?;
+    Some((&ext[1..], digits.parse().ok()?))
+}
+
+/// The first part of the split archive that `p` is a later part of (`x.zip.004`: `x.zip.001`). By the name alone.
+pub fn first_part(p: &Path) -> Option<PathBuf> {
+    let name = p.file_name()?.to_str()?;
+    let (_, n) = split_part(name)?;
+    let (base, digits) = name.rsplit_once('.')?;
+    (n > 1).then(|| p.with_file_name(format!("{base}.{:0w$}", 1, w = digits.len())))
+}
+
 /// Whether a change to `name` (a file in the archive's own folder) can have changed the contents of `archive`: the archive file
 /// itself, or any volume of a split set (`backup.7z.001`, `backup.7z.002`, …: the first one names the set, the others carry its
 /// parts). Pure: the folder view's watcher asks it for every changed name.
@@ -460,6 +480,7 @@ const AUTO_COPY_MAX: u64 = PREVIEW_EXTRACT_RESTED_MAX + (64 << 20);
 
 /// [`extract_items`] with a limit on the bytes written (see `rf_archive::Options::max_bytes`).
 pub fn extract_items_max(paths: &[PathBuf], max_bytes: Option<u64>, cancelled: &dyn Fn() -> bool, progress: &mut dyn FnMut(rf_archive::Progress)) -> anyhow::Result<Vec<PathBuf>> {
+    clean_temp();
     let mut out: Vec<PathBuf> = paths.to_vec();
     // archive → (indexes into `paths`, inner paths)
     let mut groups: Vec<(PathBuf, Vec<usize>, Vec<PathBuf>)> = Vec::new();
@@ -501,15 +522,62 @@ pub fn extract_items_max(paths: &[PathBuf], max_bytes: Option<u64>, cancelled: &
     Ok(out)
 }
 
-/// Deletes extraction folders older than two days (an app may still have a newer one open).
+/// The most room extraction folders may keep between extractions (issue 2352). Age alone let repeated opens fill a small drive
+/// inside two days. The newest extraction may take the total past this until the next extraction cleans again.
+const TEMP_MAX_BYTES: u64 = 2 << 30;
+
+fn folder_bytes(path: &Path) -> u64 {
+    let Ok(rd) = std::fs::read_dir(path) else { return 0 };
+    let mut total = 0u64;
+    for e in rd.flatten() {
+        let Ok(kind) = e.file_type() else { continue };
+        if kind.is_dir() {
+            total = total.saturating_add(folder_bytes(&e.path()));
+        } else if kind.is_file() {
+            if let Ok(m) = e.metadata() {
+                total = total.saturating_add(m.len());
+            }
+        }
+    }
+    total
+}
+
+/// Deletes extraction folders older than two days and then the oldest folders until the rest fit the size limit. A folder an app
+/// still holds open may refuse removal on Windows and is left for a later clean.
 pub fn clean_temp() {
-    let Ok(rd) = std::fs::read_dir(temp_root()) else { return };
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let last = LAST.load(std::sync::atomic::Ordering::Relaxed);
+    if now.saturating_sub(last) < 60_000 || LAST.compare_exchange(last, now, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed).is_err() {
+        return;
+    }
+    clean_temp_in(&temp_root(), TEMP_MAX_BYTES);
+}
+
+fn clean_temp_in(root: &Path, max_bytes: u64) {
+    let Ok(rd) = std::fs::read_dir(root) else { return };
     let old = std::time::Duration::from_secs(2 * 24 * 3600);
+    let mut folders: Vec<(std::time::SystemTime, PathBuf, u64)> = Vec::new();
     for e in rd.flatten() {
         let Ok(m) = e.metadata() else { continue };
-        let age = m.created().or_else(|_| m.modified()).ok().and_then(|t| t.elapsed().ok());
-        if m.is_dir() && age.is_some_and(|a| a > old) {
+        if !m.is_dir() {
+            continue;
+        }
+        let made = m.created().or_else(|_| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+        if made.elapsed().is_ok_and(|a| a > old) {
             let _ = std::fs::remove_dir_all(e.path());
+        } else {
+            folders.push((made, e.path(), folder_bytes(&e.path())));
+        }
+    }
+    folders.sort_by_key(|f| f.0);
+    let mut total: u64 = folders.iter().map(|f| f.2).fold(0, u64::saturating_add);
+    for (_, path, bytes) in folders {
+        if total <= max_bytes {
+            break;
+        }
+        if std::fs::remove_dir_all(&path).is_ok() {
+            total = total.saturating_sub(bytes);
         }
     }
 }
@@ -679,6 +747,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_split_archives_parts_are_known_by_name() {
+        assert_eq!(split_part("AmazingGame.zip.004"), Some(("zip", 4)));
+        assert_eq!(split_part("Holiday photos.TAR.GZ.002"), Some(("tar.gz", 2)));
+        assert_eq!(split_part("backup.7z.0012"), Some(("7z", 12)));
+        assert_eq!(split_part("backup.001"), None);
+        assert_eq!(split_part("notes.txt.003"), None);
+        assert_eq!(split_part("backup.zip.04"), None);
+        assert_eq!(first_part(Path::new(r"C:\d\AmazingGame.zip.004")), Some(PathBuf::from(r"C:\d\AmazingGame.zip.001")));
+        assert_eq!(first_part(Path::new("backup.7z.0012")), Some(PathBuf::from("backup.7z.0001")));
+        assert_eq!(first_part(Path::new("backup.7z.001")), None);
+    }
+
+    #[test]
     fn numbered_tar_downloads_can_be_browsed_by_name() {
         assert!(is_browsable_by_name(Path::new("Project.TAR (1).GZ")));
         assert!(is_browsable_by_name(Path::new("project.tar (12).xz.001")));
@@ -814,6 +895,23 @@ mod tests {
         for p in [root.to_path_buf(), again[0].parent().unwrap().parent().unwrap().parent().unwrap().to_path_buf()] {
             let _ = std::fs::remove_dir_all(p);
         }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn temp_clean_keeps_only_the_newest_folders_that_fit() {
+        let base = std::env::temp_dir().join(format!("rf-av-clean-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for name in ["oldest", "middle", "newest"] {
+            let dir = base.join(name);
+            std::fs::create_dir_all(dir.join("inner")).unwrap();
+            std::fs::write(dir.join("inner").join("copy.bin"), vec![7u8; 40]).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        clean_temp_in(&base, 80);
+        assert!(!base.join("oldest").exists());
+        assert!(base.join("middle").join("inner").join("copy.bin").exists());
+        assert!(base.join("newest").join("inner").join("copy.bin").exists());
         let _ = std::fs::remove_dir_all(&base);
     }
 }

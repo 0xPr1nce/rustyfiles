@@ -140,10 +140,8 @@ impl FlyoutView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let subs = vec![cx.observe_window_activation(window, |this: &mut Self, window, cx| {
-            if window.is_window_active() {
-                return;
-            }
+        // (not while a screenshot is being taken: see `fluent_menu::observe_lost`)
+        let subs = vec![crate::fluent_menu::observe_lost(window, cx, |this: &mut Self, _, cx| {
             let key = this.key;
             cx.defer(move |cx| {
                 let h = host(cx);
@@ -179,7 +177,8 @@ impl Render for FlyoutView {
             .text_color(p.text)
             .on_key_down(|ev: &KeyDownEvent, _, cx| {
                 if ev.keystroke.key == "escape" {
-                    close(cx);
+                    // Deferred: a window can't be removed while it is being updated.
+                    cx.defer(close);
                 }
             })
             .child(

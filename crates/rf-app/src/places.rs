@@ -109,6 +109,8 @@ pub struct Pinned {
     pub title: String,
     pub path: PathBuf,
     pub icon: L,
+    /// A shell item ("::{CLSID}") whose picture the Windows look shows instead of the folder's, as Explorer does for cloud folders.
+    pub shell_icon: Option<String>,
 }
 
 #[derive(Clone)]
@@ -161,6 +163,26 @@ fn merge_recent(mut all: Vec<Recent>, limit: usize) -> Vec<Recent> {
         }
     }
     out
+}
+
+/// The places taken off Home's recent items (issue 2360): "Remove from recent items" on a recent item leaves the item off this
+/// list until it is used again, as "Clear" does for everything. Windows' own list of recent items is left alone, so the removal
+/// is kept here as (place, the moment it was taken off in ms) and applied where the list is read. Pure.
+fn recent_without(items: Vec<Recent>, removed: &[(std::path::PathBuf, i64)]) -> Vec<Recent> {
+    if removed.is_empty() {
+        return items;
+    }
+    items.into_iter().filter(|r| !removed.iter().any(|(p, at)| p == &r.target && r.used_ms <= *at)).collect()
+}
+
+/// [`recent_without`], for the Home view, which filters the places' list where it reads it.
+pub(crate) fn recent_without_pub(items: Vec<Recent>, removed: &[(std::path::PathBuf, i64)]) -> Vec<Recent> {
+    recent_without(items, removed)
+}
+
+/// The moment now in ms, as the recent items' times are kept (`ms_of`).
+pub(crate) fn now_ms_pub() -> i64 {
+    ms_of(std::time::SystemTime::now())
 }
 
 /// How far back a download or an arrival still counts as recent.
@@ -348,27 +370,33 @@ fn same_folder(a: &std::path::Path, b: &std::path::Path) -> bool {
 /// Cloud folders (OneDrive, Dropbox, iCloud, Google Drive) and WSL distributions.
 fn load_cloud_and_wsl() -> Vec<Pinned> {
     let mut out = Vec::new();
-    let mut add = |title: String, path: PathBuf, icon: L| {
+    let mut add = |title: String, path: PathBuf, icon: L, shell_icon: Option<String>| {
         // (one folder written two ways is one row: issue 987, Nextcloud registers each account twice, once with a trailing
         // separator; both rows were listed and both lit up when one was open)
         if !path.is_dir() {
             return;
         }
         match out.iter_mut().find(|p: &&mut Pinned| same_folder(&p.path, &path)) {
-            // (the longer name says more: "Nextcloud - cloud.example.com - User" over a bare "Nextcloud")
-            Some(known) if title.chars().count() > known.title.chars().count() => known.title = title,
-            Some(_) => {}
-            None => out.push(Pinned { title, path, icon }),
+            Some(known) => {
+                // (the longer name says more: "Nextcloud - cloud.example.com - User" over a bare "Nextcloud")
+                if title.chars().count() > known.title.chars().count() {
+                    known.title = title;
+                }
+                if known.shell_icon.is_none() {
+                    known.shell_icon = shell_icon;
+                }
+            }
+            None => out.push(Pinned { title, path, icon, shell_icon }),
         }
     };
     for (var, title) in [("OneDriveConsumer", "OneDrive"), ("OneDriveCommercial", "OneDrive (İş)"), ("OneDrive", "OneDrive")] {
         if let Some(v) = std::env::var_os(var) {
-            add(title.into(), PathBuf::from(v), L::Cloud);
+            add(title.into(), PathBuf::from(v), L::Cloud, None);
         }
     }
     if let Some(home) = dirs::home_dir() {
-        add("iCloud Drive".into(), home.join("iCloudDrive"), L::Cloud);
-        add("Dropbox".into(), home.join("Dropbox"), L::Cloud);
+        add("iCloud Drive".into(), home.join("iCloudDrive"), L::Cloud, None);
+        add("Dropbox".into(), home.join("Dropbox"), L::Cloud, None);
     }
     if let Some(local) = dirs::data_local_dir() {
         // Dropbox records its real location in info.json
@@ -376,22 +404,25 @@ fn load_cloud_and_wsl() -> Vec<Pinned> {
             if let Some(i) = t.find("\"path\": \"") {
                 let rest = &t[i + 9..];
                 if let Some(j) = rest.find('"') {
-                    add("Dropbox".into(), PathBuf::from(rest[..j].replace("\\\\", "\\")), L::Cloud);
+                    add("Dropbox".into(), PathBuf::from(rest[..j].replace("\\\\", "\\")), L::Cloud, None);
                 }
             }
         }
     }
     for letter in ['G', 'H'] {
-        add("Google Drive".into(), PathBuf::from(format!("{letter}:\\My Drive")), L::Cloud);
+        add("Google Drive".into(), PathBuf::from(format!("{letter}:\\My Drive")), L::Cloud, None);
     }
     // every other sync root Windows knows (issue 141: Proton Drive, pCloud, Nextcloud, Box, MEGA ...), as Explorer lists them; one
-    // that is already in the list above (OneDrive) stays as it is
-    for r in rf_win::syncroots::list() {
-        add(r.name, r.path, L::Cloud);
+    // that is already in the list above (OneDrive) stays as it is. Each with its navigation-pane item's picture, as in Explorer.
+    let roots = rf_win::syncroots::list();
+    for r in &roots {
+        add(r.name.clone(), r.path.clone(), L::Cloud, r.shell_item());
     }
-    // and the folders a client pins to Explorer's navigation pane itself (MEGA's sync folders)
-    for r in rf_win::syncroots::pinned_folders() {
-        add(r.name, r.path, L::Cloud);
+    // and the folders a client pins to Explorer's navigation pane itself (MEGA's sync folders), but not a root's own item (Proton
+    // Drive pins its account folder, which holds its root "My files")
+    for r in rf_win::syncroots::without_root_items(rf_win::syncroots::pinned_folders(), &roots) {
+        let shell_icon = r.shell_item();
+        add(r.name, r.path, L::Cloud, shell_icon);
     }
     // WSL distributions registered for this user
     if let Ok(lxss) = windows_registry::CURRENT_USER.open(r"Software\Microsoft\Windows\CurrentVersion\Lxss") {
@@ -400,7 +431,7 @@ fn load_cloud_and_wsl() -> Vec<Pinned> {
                 if let Ok(d) = lxss.open(&k) {
                     if let Ok(name) = d.get_string("DistributionName") {
                         let path = PathBuf::from(format!(r"\\wsl.localhost\{name}"));
-                        out.push(Pinned { title: format!("WSL: {name}"), path, icon: L::SquareTerminal });
+                        out.push(Pinned { title: format!("WSL: {name}"), path, icon: L::SquareTerminal, shell_icon: None });
                     }
                 }
             }
@@ -537,6 +568,46 @@ impl Places {
             cx.background_executor().timer(std::time::Duration::from_secs(5)).await;
         })
         .detach();
+        // The drives' free space moves without a drive coming or going (an install, a delete, a download), and nothing else reads
+        // it again: the bars kept the numbers of the window's first reading (issue 2331). Read it when a rustyfiles window comes in
+        // front (the change was most likely made in another app) and every 10 s while one stays there, off the UI thread. Not on
+        // network drives: a share that is gone can hold the call for seconds.
+        cx.spawn(async move |this, cx| {
+            let (mut was_front, mut read_at) = (false, None::<std::time::Instant>);
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+                let front = rf_win::window::app_in_front();
+                let due = space_due(front, was_front, read_at.map(|t| t.elapsed()));
+                was_front = front;
+                if !due {
+                    if this.upgrade().is_none() {
+                        break;
+                    }
+                    continue;
+                }
+                read_at = Some(std::time::Instant::now());
+                let Ok(roots) = this.update(cx, |p, _| {
+                    p.drives.iter().filter(|d| d.kind != DriveKind::Network && !d.no_media).map(|d| (d.letter, d.root.clone())).collect::<Vec<_>>()
+                }) else {
+                    break;
+                };
+                let read: Vec<(char, u64, u64)> = cx
+                    .background_spawn(async move { roots.into_iter().filter_map(|(l, root)| rf_win::drives::space_of(&root).map(|(free, total)| (l, free, total))).collect() })
+                    .await;
+                let alive = this
+                    .update(cx, |p, cx| {
+                        if put_space(&mut p.drives, &read) {
+                            p.remember_read();
+                            cx.notify();
+                        }
+                    })
+                    .is_ok();
+                if !alive {
+                    break;
+                }
+            }
+        })
+        .detach();
         this
     }
 
@@ -547,12 +618,12 @@ impl Places {
         }
     }
 
-    /// Asks the shell once whether the Recycle Bin holds any items and updates [`Self::recycle_full`].
+    /// Looks into the Recycle Bin's own folders once for whether it holds any items and updates [`Self::recycle_full`] (issue 2113). Not the
+    /// shell's `SHQueryRecycleBin`: that walked every item, and a bin of 130,000 items took a core for half an hour.
     pub fn refresh_recycle_icon(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            if let Ok((item_count, _)) = cx.background_spawn(async { rf_win::recycle::info() }).await {
-                let _ = this.update(cx, |places, cx| places.set_recycle_full(item_count > 0, cx));
-            }
+            let full = cx.background_spawn(async { rf_win::recycle::is_full() }).await;
+            let _ = this.update(cx, |places, cx| if let Some(full) = full { places.set_recycle_full(full, cx) });
         })
         .detach();
     }
@@ -568,25 +639,10 @@ impl Places {
         }
 
         self._recycle_task = Some(cx.spawn(async move |this, cx| {
-            let mut error_logged = false;
             loop {
-                match cx.background_spawn(async { rf_win::recycle::info() }).await {
-                    Ok((item_count, _)) => {
-                        error_logged = false;
-                        if this
-                            .update(cx, |places, cx| {
-                                places.set_recycle_full(item_count > 0, cx);
-                            })
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                    Err(error) if !error_logged => {
-                        log::warn!("could not read Recycle Bin state for its icon: {error:#}");
-                        error_logged = true;
-                    }
-                    Err(_) => {}
+                let full = cx.background_spawn(async { rf_win::recycle::is_full() }).await;
+                if this.update(cx, |places, cx| if let Some(full) = full { places.set_recycle_full(full, cx) }).is_err() {
+                    break;
                 }
                 cx.background_executor().timer(std::time::Duration::from_secs(3)).await;
             }
@@ -613,8 +669,10 @@ impl Places {
             use futures::StreamExt;
             while rx.next().await.is_some() {
                 let began = std::time::Instant::now();
+                // "Remove from recent items" (issue 2360): read the removals here, on the UI thread, before the background read
+                let removed: Vec<(std::path::PathBuf, i64)> = cx.try_read_global::<crate::settings::Settings, _>(|s, _| s.recent_removed.clone()).unwrap_or_default();
                 let read = cx.background_spawn(async move {
-                    let recent = load_recent(RECENT_SHOWN);
+                    let recent = recent_without(load_recent(RECENT_SHOWN), &removed);
                     rf_win::localized::warm(recent.iter().filter(|r| r.is_dir).flat_map(|r| crate::nav_touch::label_paths(&r.target)));
                     (recent, rf_win::dock::startrecent::recent_tracking_on())
                 });
@@ -651,20 +709,21 @@ impl Places {
             let known = rf_win::known_folders();
             // (SHGetKnownFolderPath: a folder moved to another drive or into a sync folder is found where it is now)
             let user_folders: Vec<(KnownFolder, Pinned)> =
-                known.iter().map(|(k, path)| (*k, Pinned { title: k.title().to_string(), path: path.clone(), icon: known_icon(*k) })).collect();
+                known.iter().map(|(k, path)| (*k, Pinned { title: k.title().to_string(), path: path.clone(), icon: known_icon(*k), shell_icon: None })).collect();
             let pinned = match user_pins {
                 None => known
                     .into_iter()
-                    .map(|(k, path)| Pinned { title: k.title().to_string(), path, icon: known_icon(k) })
+                    .map(|(k, path)| Pinned { title: k.title().to_string(), path, icon: known_icon(k), shell_icon: None })
                     .collect::<Vec<_>>(),
                 Some(paths) => paths
                     .into_iter()
                     .map(|path| match known.iter().find(|(_, p)| *p == path) {
-                        Some((k, _)) => Pinned { title: k.title().to_string(), path, icon: known_icon(*k) },
+                        Some((k, _)) => Pinned { title: k.title().to_string(), path, icon: known_icon(*k), shell_icon: None },
                         None => Pinned {
                             title: rf_core::history::pin_name(&path),
                             path,
                             icon: L::Folder,
+                            shell_icon: None,
                         },
                     })
                     .collect(),
@@ -677,8 +736,10 @@ impl Places {
             (pinned, user_folders, drives, libraries, network)
         });
         let began = std::time::Instant::now();
+        // "Remove from recent items" (issue 2360): read the removals here, on the UI thread, before the background read
+        let removed: Vec<(std::path::PathBuf, i64)> = cx.try_global::<crate::settings::Settings>().map(|s| s.recent_removed.clone()).unwrap_or_default();
         let extras = cx.background_spawn(async move {
-            let recent = load_recent(RECENT_SHOWN);
+            let recent = recent_without(load_recent(RECENT_SHOWN), &removed);
             // the localized names the jump list and the Home view show for these folders are read here, on this thread: the
             // drawing only looks in the cache (see rf_win::localized::label_if_known)
             rf_win::localized::warm(recent.iter().filter(|r| r.is_dir).flat_map(|r| crate::nav_touch::label_paths(&r.target)));
@@ -799,6 +860,63 @@ pub fn pins_follow(cx: &mut App, from: &std::path::Path, to: Option<&std::path::
     }
 }
 
+/// Whether the drives' space is read now: when a rustyfiles window has just come in front, or 10 s after the last reading while
+/// one stays there (`since` is the time since that reading, None before the first). Pure.
+fn space_due(front: bool, was_front: bool, since: Option<std::time::Duration>) -> bool {
+    front && (!was_front || since.is_none_or(|d| d >= std::time::Duration::from_secs(10)))
+}
+
+/// Puts the sizes just read (letter, free, total) on their drives; true when one of them changed. Pure.
+fn put_space(drives: &mut [Drive], read: &[(char, u64, u64)]) -> bool {
+    let mut changed = false;
+    for &(letter, free, total) in read {
+        if let Some(d) = drives.iter_mut().find(|d| d.letter == letter)
+            && (d.free, d.total) != (free, total)
+        {
+            (d.free, d.total) = (free, total);
+            changed = true;
+        }
+    }
+    changed
+}
+
+#[cfg(test)]
+mod space_tests {
+    use super::put_space;
+    use rf_win::{Drive, DriveKind};
+    use std::path::PathBuf;
+
+    fn drive(letter: char, free: u64, total: u64) -> Drive {
+        Drive { root: PathBuf::from(format!("{letter}:\\")), letter, label: String::new(), kind: DriveKind::Fixed, total, free, fs: String::new(), external: false, no_media: false }
+    }
+
+    /// Issue 2331: a drive whose free space moved shows the new number; the same numbers again change nothing (no redraw).
+    #[test]
+    fn a_drive_takes_its_new_free_space() {
+        let mut drives = vec![drive('C', 100, 500), drive('D', 7, 9)];
+        assert!(put_space(&mut drives, &[('C', 80, 500), ('D', 7, 9)]));
+        assert_eq!((drives[0].free, drives[1].free), (80, 7));
+        assert!(!put_space(&mut drives, &[('C', 80, 500), ('D', 7, 9)]));
+        // (a drive that left the list meanwhile is skipped)
+        assert!(!put_space(&mut drives, &[('E', 1, 2)]));
+    }
+
+    /// Issue 2331: the space is read when a window comes in front (it was most likely changed in another app), then every 10 s;
+    /// never while no rustyfiles window is in front.
+    #[test]
+    fn the_space_is_read_on_coming_in_front_and_then_every_ten_seconds() {
+        use super::space_due;
+        use std::time::Duration;
+        let s = Duration::from_secs;
+        assert!(space_due(true, false, Some(s(2))), "just came in front");
+        assert!(!space_due(true, true, Some(s(2))), "in front, read 2 s ago");
+        assert!(space_due(true, true, Some(s(10))), "in front, read 10 s ago");
+        assert!(space_due(true, true, None), "in front, never read");
+        assert!(!space_due(false, true, Some(s(60))), "not in front");
+        assert!(!space_due(false, false, None), "not in front");
+    }
+}
+
 #[cfg(test)]
 mod cloud_row_tests {
     use super::same_folder;
@@ -829,6 +947,21 @@ mod recent_merge_tests {
         let names: Vec<&str> = m.iter().map(|x| x.target.to_str().unwrap()).collect();
         assert_eq!(names, [r"C:\a.txt", r"C:\dl\b.zip"]);
         assert_eq!(m[0].used_ms, 50, "a place's newest time");
+    }
+
+    /// Issue 2360: an item taken off Home's recent items stays off until it is used again; the others stay.
+    #[test]
+    fn a_removed_item_stays_off_until_it_is_used_again() {
+        let items = vec![r(r"C:\a.txt", 10), r(r"C:\b.txt", 20), r(r"C:\c.txt", 30)];
+        let removed = vec![(PathBuf::from(r"C:\b.txt"), 25)];
+        let kept: Vec<String> = super::recent_without(items.clone(), &removed).into_iter().map(|x| x.target.to_string_lossy().into_owned()).collect();
+        assert_eq!(kept, [r"C:\a.txt", r"C:\c.txt"]);
+        // used again after the removal: it is back
+        let reused = vec![r(r"C:\a.txt", 10), r(r"C:\b.txt", 26), r(r"C:\c.txt", 30)];
+        let kept: Vec<String> = super::recent_without(reused, &removed).into_iter().map(|x| x.target.to_string_lossy().into_owned()).collect();
+        assert_eq!(kept, [r"C:\a.txt", r"C:\b.txt", r"C:\c.txt"]);
+        // nothing removed: the list is as it was
+        assert_eq!(super::recent_without(items, &[]).len(), 3);
     }
 }
 

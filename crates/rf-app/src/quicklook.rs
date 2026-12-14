@@ -4,7 +4,7 @@
 //! QuickLook listens on the pipe `\\.\pipe\QuickLook.App.Pipe.<the user's SID>` for one line per connection:
 //! `Message|path|options`. `Toggle` opens a preview of the file, or closes the preview when it already shows that file; `Switch`
 //! moves an open preview to another file and does nothing while none is open (so it can be sent whenever the selection moves).
-//! When the pipe is not there, QuickLook is started (the Microsoft Store package or a desktop install) and the message waits for it.
+//! When the pipe is not there, QuickLook is started (a chosen executable, an installed desktop copy, or the Microsoft Store package).
 //!
 //! Everything here blocks (pipe, process start): the callers run it on a worker thread.
 
@@ -60,10 +60,22 @@ fn desktop_exe() -> Option<PathBuf> {
     places.into_iter().find(|p| p.is_file()).or_else(|| rf_win::editors::registered_program("QuickLook", "QuickLook.exe"))
 }
 
+/// A chosen executable must be an absolute path to classic QuickLook, since the preview uses its pipe.
+pub fn valid_override(exe: &Path) -> bool {
+    exe.is_absolute()
+        && exe.to_str().is_some_and(|text| !text.contains(['|', '\0', '\r', '\n']))
+        && exe.file_name().is_some_and(|name| name.eq_ignore_ascii_case("QuickLook.exe"))
+}
+
 /// Starts QuickLook; false when it is not installed (or would not start). The Store package is started the way the Start menu
 /// does it, through Explorer: started by the activation manager (`rf_win::activate`) it ran but never opened its pipe (tried
 /// 2026-11-19 with 4.5.0; through Explorer the pipe was there within a second).
-fn start() -> bool {
+fn start(exe: &Path) -> bool {
+    if !exe.as_os_str().is_empty() {
+        let Some(dir) = exe.parent().filter(|_| valid_override(exe)) else { return false };
+        // A portable copy can keep its plug-ins and other files next to the executable.
+        return std::process::Command::new(exe).current_dir(dir).spawn().is_ok();
+    }
     if let Some(exe) = desktop_exe() {
         return std::process::Command::new(exe).spawn().is_ok();
     }
@@ -84,11 +96,11 @@ fn store_installed() -> bool {
 
 /// Space: QuickLook opens `path`, or closes the preview of it. Starts QuickLook when it is not running; false when it could not be
 /// reached at all (not installed).
-pub fn toggle(path: &Path) -> bool {
+fn toggle(path: &Path, exe: &Path) -> bool {
     if send(TOGGLE, path) {
         return true;
     }
-    if !start() {
+    if !start(exe) {
         log::warn!("quicklook: not running and could not be started");
         return false;
     }
@@ -112,10 +124,10 @@ static USED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(
 static FOLLOWED: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
 
 /// Space in the list with QuickLook chosen: on a worker, as everything here blocks.
-pub fn space(path: PathBuf) {
+pub fn space(path: PathBuf, exe: PathBuf) {
     *FOLLOWED.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.clone());
     std::thread::spawn(move || {
-        let ok = toggle(&path);
+        let ok = toggle(&path, &exe);
         log::info!("quicklook: Space on {} -> {}", path.display(), if ok { "sent" } else { "not reached" });
         if ok {
             USED.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -150,6 +162,14 @@ mod tests {
     #[test]
     fn the_line_is_message_path_and_empty_options() {
         assert_eq!(line(TOGGLE, Path::new(r"C:\A folder\photo.jpg")), "QuickLook.App.PipeMessages.Toggle|C:\\A folder\\photo.jpg|\r\n");
+    }
+
+    #[test]
+    fn an_override_names_classic_quicklook_at_an_absolute_path() {
+        assert!(valid_override(Path::new(r"C:\Portable Apps\QUICKLOOK.EXE")));
+        for path in ["", "QuickLook.exe", r"C:QuickLook.exe", r"C:\Portable\QuickLook.Next.App.exe", r"C:\Portable|Other\QuickLook.exe"] {
+            assert!(!valid_override(Path::new(path)), "{path:?}");
+        }
     }
 
     /// Manual: `RF_QL_PATH=<file> cargo test -p rf-app --lib quicklook::tests::manual_toggle -- --ignored --nocapture`

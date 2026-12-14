@@ -423,6 +423,8 @@ pub(crate) fn is_revealing() -> bool {
 pub(crate) fn set_revealing(on: bool) {
     REVEALING.store(on, Ordering::Release);
 }
+/// Per-process tint opacity override (`0.0..=1.0`, used by the Dock process so Dock opacity works independently of global `hg_tint`).
+static TINT_OPACITY_OVERRIDE: Mutex<Option<f32>> = Mutex::new(None);
 /// The setting "freeze the glass while not in front" (see [`set_freeze_when_behind`]).
 static FREEZE_BEHIND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Other windows of ours (menus, flyouts, the Properties window, the preview pane's host) that asked to stay out of the screen capture.
@@ -525,6 +527,16 @@ pub(crate) fn clear_affinity(hwnd: isize) {
     let mut a = 0u32;
     if unsafe { GetWindowDisplayAffinity(hwnd_of(hwnd), &mut a) }.is_ok() && a != WDA_NONE.0 {
         let _ = set_affinity(hwnd, false);
+    }
+}
+
+/// Lifts a leftover capture exclusion from a window that has no glass now: a popup opened without glass (the Dock's solid look) kept the
+/// flag its earlier glass gave it when the engine no longer held it, and was missing from screen sharing (issue 2125, measured by
+/// svqeh: 0x11 on Start with no glass attached). A window still registered with [`exclude_from_capture`] gets it again with the next
+/// glass, as before.
+pub fn lift_leftover_exclusion(hwnd: isize) {
+    if hwnd != 0 && !matches!(state(hwnd), GlassState::Starting | GlassState::Running) {
+        clear_affinity(hwnd);
     }
 }
 
@@ -791,6 +803,23 @@ pub fn set_look(params: LookParams) {
 /// The look set by [`set_look`] (the default until then).
 pub fn look() -> LookParams {
     *look_guard()
+}
+
+/// Overrides the glass tint density (`0.0..=1.0`) for this process (used by the Dock process so Dock opacity works independently of global `hg_tint`).
+pub fn set_tint_opacity_override(opacity: Option<f32>) {
+    let next = opacity.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 1.0));
+    {
+        let mut cur = TINT_OPACITY_OVERRIDE.lock().unwrap_or_else(|p| p.into_inner());
+        if *cur == next {
+            return;
+        }
+        *cur = next;
+    }
+    send_if_running(Cmd::LookChanged);
+}
+
+pub(crate) fn tint_opacity_override() -> Option<f32> {
+    *TINT_OPACITY_OVERRIDE.lock().unwrap_or_else(|p| p.into_inner())
 }
 
 /// The setting "freeze the glass while the window is not in front" (off by default, for the whole process). It only touches windows

@@ -284,7 +284,7 @@ fn central_entry(w: &Written, force64: bool) -> Vec<u8> {
 }
 
 /// Writes `items` as a ZIP to `part`. `force64` (tests) writes every ZIP64 record.
-pub(crate) fn write(items: &[Item], part: &Path, level: u32, ctx: &mut CompressCtx, force64: bool) -> Result<()> {
+pub(crate) fn write(items: &[Item], part: &mut crate::Part, level: u32, ctx: &mut CompressCtx, force64: bool) -> Result<()> {
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 32);
     let pool = Pool {
         items,
@@ -295,8 +295,8 @@ pub(crate) fn write(items: &[Item], part: &Path, level: u32, ctx: &mut CompressC
         ready: Condvar::new(),
         stop: AtomicBool::new(false),
     };
-    let file = crate::create_part(part).with_context(|| crate::tr::tr("Oluşturulamadı: {path}").replace("{path}", &part.display().to_string()))?;
-    let mut out = Out { w: BufWriter::with_capacity(1 << 20, file), pos: 0 };
+    let shown = part.path().display().to_string();
+    let mut out = Out { w: BufWriter::with_capacity(1 << 20, part), pos: 0 };
     let mut written: Vec<Written> = Vec::with_capacity(items.len());
     let res = std::thread::scope(|s| -> Result<()> {
         for _ in 0..threads {
@@ -332,7 +332,7 @@ pub(crate) fn write(items: &[Item], part: &Path, level: u32, ctx: &mut CompressC
                     (w.method, w.crc, w.size, w.packed) = (p.method, p.crc, p.size, p.data.len() as u64);
                     let zip64 = force64 || w.size >= U32_MAX || w.packed >= U32_MAX;
                     out.put(&local_header(&w, zip64))?;
-                    out.put(&p.data).with_context(|| crate::tr::tr("Yazılamadı: {path}").replace("{path}", &part.display().to_string()))?;
+                    out.put(&p.data).with_context(|| crate::tr::tr("Yazılamadı: {path}").replace("{path}", &shown))?;
                     drop(p);
                     pool.release(i);
                     ctx.done += w.size;
@@ -404,7 +404,7 @@ fn stream_big<W: Write + Seek>(out: &mut Out<W>, w: &mut Written, item: &Item, l
     if level == 0 {
         feed(&mut out.w)?;
     } else {
-        let mut enc = DeflateEncoder::new(&mut out.w, Compression::new(level.min(9)));
+        let mut enc = crate::pardeflate::ParDeflate::new(&mut out.w, level);
         feed(&mut enc)?;
         enc.finish()?;
     }
@@ -447,6 +447,11 @@ mod tests {
 
     fn ctx<'a>(p: &'a mut dyn FnMut(super::super::Progress), c: &'a dyn Fn() -> bool) -> CompressCtx<'a> {
         CompressCtx { progress: p, cancelled: c, done: 0, total: 0, last_emit: 0, was_cancelled: false, current: String::new() }
+    }
+
+    /// [`write`] into `arch` itself.
+    fn write_at(items: &[Item], arch: &Path, level: u32, cx: &mut CompressCtx, force64: bool) -> Result<()> {
+        write(items, &mut crate::Part::One(crate::create_part(arch).unwrap(), arch.to_path_buf()), level, cx, force64)
     }
 
     /// Reads the archive back with the zip crate (an independent reader) and compares.
@@ -494,7 +499,7 @@ mod tests {
         for level in [0, 1, 6, 9] {
             let arch = b.join(format!("a{level}.zip"));
             let (mut p, c) = (|_| {}, || false);
-            write(&items(&root), &arch, level, &mut ctx(&mut p, &c), false).unwrap();
+            write_at(&items(&root), &arch, level, &mut ctx(&mut p, &c), false).unwrap();
             check(&arch, &root);
         }
         let _ = fs::remove_dir_all(&b);
@@ -507,7 +512,7 @@ mod tests {
         tree(&root);
         let arch = b.join("z64.zip");
         let (mut p, c) = (|_| {}, || false);
-        write(&items(&root), &arch, 6, &mut ctx(&mut p, &c), true).unwrap();
+        write_at(&items(&root), &arch, 6, &mut ctx(&mut p, &c), true).unwrap();
         check(&arch, &root);
         let _ = fs::remove_dir_all(&b);
     }
@@ -524,7 +529,7 @@ mod tests {
             n.get() > 20
         });
         let mut cx = ctx(&mut p, &c);
-        assert!(write(&items(&root), &arch, 6, &mut cx, false).is_err());
+        assert!(write_at(&items(&root), &arch, 6, &mut cx, false).is_err());
         assert!(cx.was_cancelled);
         let _ = fs::remove_dir_all(&b);
     }

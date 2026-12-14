@@ -3156,5 +3156,11 @@
  "31e2a9df": "Mapes un Win+E rustyfiles",
  "2211df2d": "Plus Dock, Sākums un darbvirsma",
  "e68f011d": "Explorer nesākas",
- "fc0601e9": "Slēdži neatbilst nevienam režīmam"
+ "fc0601e9": "Slēdži neatbilst nevienam režīmam",
+ "caba98b1": "Šī saīsne neatsaucas uz mapi: pie sānjoslas var piespraust tikai mapes.",
+ "9308e44f": "Citur atvērtās mapes",
+ "6391aa62": "Win+E, darbvirsma, mapes, kas atvērtas Explorer vietā, un citas programmas: tās atveras jaunā cilnē esošajā atvērtajā logā vai savā logā.",
+ "1208ad41": "Viena josla, kad logs ir maksimizēts",
+ "3b7db618": "Vienmēr viena josla",
+ "73e85597": "Ar vienu joslu trīs salas saplūst vienā joslā visā ekrāna platumā: tikai tad, kad logs ir maksimizēts, vai vienmēr. Joslas izskatu nosaka „Doka fons, kad logs ir maksimizēts”. Tas darbojas, kad ir ieslēgts „Neļaut logiem nokļūt zem Dock”, un joprojām paslēpjas pilnekrāna režīmā un tad, kad Dock ir automātiski paslēpts."
 }

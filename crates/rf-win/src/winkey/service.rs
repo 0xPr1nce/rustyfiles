@@ -65,6 +65,12 @@ pub type Deliver = Arc<dyn Fn(Posted) + Send + Sync>;
 pub trait KeyProbe: Send + Sync {
     /// Whether the key is down right now.
     fn down(&self, vk: u32) -> bool;
+    /// Whether the window in front belongs to a program the hook gets no keys from: one that runs elevated while this process does
+    /// not, or whose token this process may not read. Its keys reach the keyboard's state and never the hook, so a held key there
+    /// is no sign of a lost hook.
+    fn front_out_of_reach(&self) -> bool {
+        false
+    }
 }
 
 /// `GetAsyncKeyState`.
@@ -75,6 +81,10 @@ impl KeyProbe for SystemProbe {
         use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
         // SAFETY: a plain query of the keyboard state.
         (unsafe { GetAsyncKeyState(vk as i32) } as u16 & 0x8000) != 0
+    }
+
+    fn front_out_of_reach(&self) -> bool {
+        crate::single_instance::front_out_of_reach()
     }
 }
 
@@ -171,6 +181,8 @@ pub struct KeyService<F: KeyFeed> {
     win_e: bool,
     /// Win+1 .. Win+9 are wanted (see `set_digits`).
     digits: bool,
+    /// Win+S and Win+Q are wanted (see `set_search`).
+    search: bool,
     mask_failures_logged: u32,
     /// Consecutive beats at which the chord was held and the keyboard said Alt was up.
     chord_strikes: u8,
@@ -209,6 +221,7 @@ impl<F: KeyFeed> KeyService<F> {
             combos: false,
             win_e: false,
             digits: false,
+            search: false,
             mask_failures_logged: 0,
             chord_strikes: 0,
             unanswered_strikes: 0,
@@ -263,6 +276,7 @@ impl<F: KeyFeed> KeyService<F> {
             shared.set_combos(self.combos);
             shared.set_win_e(self.win_e);
             shared.set_digits(self.digits);
+            shared.set_search(self.search);
             let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let dispatcher = spawn_dispatcher(shared.clone(), stop.clone(), self.deliver.clone());
             // (the first beat, so that the hook does not start out failing open for a quarter of a second)
@@ -293,6 +307,14 @@ impl<F: KeyFeed> KeyService<F> {
         self.digits = on;
         if let Some(r) = &self.running {
             r.shared.set_digits(on);
+        }
+    }
+
+    /// Win+S and Win+Q open the dock's search (true) instead of Windows'. Works with the Windows key's layer, like the digits.
+    pub fn set_search(&mut self, on: bool) {
+        self.search = on;
+        if let Some(r) = &self.running {
+            r.shared.set_search(on);
         }
     }
 
@@ -351,6 +373,13 @@ impl<F: KeyFeed> KeyService<F> {
             Some(Why::ThreadEnded)
         } else if stalled {
             Some(Why::Stall)
+        } else if self.probe.front_out_of_reach() {
+            // A program of a higher integrity level is in front (an elevated game, an installer): Windows gives the hook none of its
+            // keys, so Alt or the Windows key held there disagrees with the layer while the hook is fine. Counted as a lost hook, a game
+            // where Alt is held now and then installed it again five times within a minute and the layer was off for five minutes,
+            // Alt+Tab with it (FiveM, Discord 2026-12-14).
+            self.watchdog.clear();
+            None
         } else if self.watchdog.step(shared.believed(), actual) {
             Some(Why::Disagreement)
         } else if self.unanswered_strikes >= 2 {
@@ -524,6 +553,10 @@ mod tests {
         fn down(&self, vk: u32) -> bool {
             self.0.down(vk)
         }
+
+        fn front_out_of_reach(&self) -> bool {
+            self.0.front_out_of_reach()
+        }
     }
 
     struct SharedCanary(Arc<Mutex<FakeCanary>>);
@@ -695,6 +728,20 @@ mod tests {
         assert_eq!(r.svc.heartbeat(false), Beat::Reinstalled(Why::ThreadEnded));
         assert!(r.svc.installed());
         assert_eq!(wait_for(&r.got, 1), vec![Posted::Lost]);
+    }
+
+    #[test]
+    fn a_key_held_in_a_window_the_hook_cannot_reach_is_no_lost_hook() {
+        let mut r = rig();
+        r.svc.set_wanted(true, true).unwrap();
+        r.clock.set(1_300);
+        assert_eq!(r.svc.heartbeat(false), Beat::Fine);
+        r.probe.set_out_of_reach(true);
+        r.probe.set(VK_LMENU, true); // Alt held in an elevated game: the keyboard shows it, the hook never saw it
+        for t in [3_500u64, 3_750, 4_000, 4_250] {
+            r.clock.set(t);
+            assert_eq!(r.svc.heartbeat(false), Beat::Fine, "at {t}");
+        }
     }
 
     #[test]

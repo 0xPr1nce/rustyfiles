@@ -3156,5 +3156,11 @@
  "31e2a9df": "Mape i Win+E u rustyfilesu",
  "2211df2d": "Plus Dock, Start i radna površina",
  "e68f011d": "Explorer se ne pokreće",
- "fc0601e9": "Postavke ne odgovaraju nijednom načinu rada"
+ "fc0601e9": "Postavke ne odgovaraju nijednom načinu rada",
+ "caba98b1": "Ova prečica ne pokazuje na mapu: na bočnu traku mogu se prikvačiti samo mape.",
+ "9308e44f": "Mape otvorene drugdje",
+ "6391aa62": "Win+E, radna površina, mape otvorene umjesto Explorera i drugih programa: otvaraju se na novoj kartici otvorenoga prozora ili u vlastitom prozoru.",
+ "1208ad41": "Jedna traka dok je prozor maksimiziran",
+ "3b7db618": "Uvijek jedna traka",
+ "73e85597": "S jednom trakom tri otočića spajaju se u jednu traku preko cijeloga zaslona: samo dok je prozor maksimiziran ili uvijek. Izgled trake određuje postavka „Pozadina Docka pri maksimiziranju”. Radi dok je uključena postavka „Spriječi da prozori idu ispod Docka”, a i dalje se sakriva u cijelom zaslonu i kad je automatski sakriven."
 }

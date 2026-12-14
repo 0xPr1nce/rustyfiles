@@ -360,6 +360,16 @@ pub fn is_open(cx: &App) -> bool {
     panel(cx).is_some_and(|p| p.open.is_some() || p.after.is_some())
 }
 
+/// Whether `hwnd` is one of the dock's panel windows.
+pub(super) fn is_panel_window(hwnd: isize, cx: &App) -> bool {
+    hwnd != 0 && panel(cx).is_some_and(|p| p.slots.iter().any(|s| s.hwnd == hwnd))
+}
+
+/// The window that had foreground before the currently open panel took it, if any.
+pub(super) fn previous_window(cx: &App) -> Option<isize> {
+    panel(cx).filter(|p| p.open.is_some()).map(|p| p.previous).filter(|&h| h != 0)
+}
+
 /// The Start panel's view (the file answers from the main app are handed to it).
 pub fn view(cx: &App) -> Option<Entity<StartView>> {
     panel(cx).and_then(|p| p.start.clone())
@@ -402,21 +412,6 @@ pub fn start_field_context_menu(screen_pos: Point<Pixels>, cx: &mut App) {
     hooks.field_context_menu(screen_pos, cx);
 }
 
-/// A right click on the island's Start button: the Start panel with the button's own menu (`sys_menu.rs`) open in it. The panel is
-/// opened on this monitor's dock when it is not the open one there; a panel that is open gets the menu at once.
-pub fn start_system_menu_on(mon: MonId, cx: &mut App) {
-    let open_here = panel(cx).is_some_and(|p| p.open == Some(PanelId::START)) && host::active(cx) == mon;
-    if open_here {
-        if let Some(v) = view(cx) {
-            // (after the current effects: the click may come from a view that is being updated)
-            cx.defer(move |cx| v.update(cx, |me, cx| me.open_sys_menu(cx)));
-        }
-        return;
-    }
-    super::sys_menu::want();
-    toggle_start_on(mon, cx);
-}
-
 /// The island button's click on this monitor's dock: opens the Start panel there, closes it when it is the open one there (open on
 /// another monitor's dock, it moves).
 pub fn toggle_start_on(mon: MonId, cx: &mut App) {
@@ -450,10 +445,20 @@ pub fn toggle_control_centre_on(mon: MonId, cx: &mut App) {
 /// A right click on the right island's volume symbol: the control centre with its list of output devices open. One that is open
 /// opens the list where it is (it is not closed, as the left click on the symbol would); a closed one is opened.
 pub fn show_output_devices_on(mon: MonId, cx: &mut App) {
-    super::control_centre::ask_devices(cx);
+    super::control_centre::ask_detail(super::cc_model::Detail::Outputs, cx);
     if !panel(cx).is_some_and(|p| p.open == Some(PanelId::CONTROL_CENTRE)) {
         more::toggle_made(PanelId::CONTROL_CENTRE, mon, cx);
     }
+}
+
+/// The volume symbol's click with the setting "Ses simgesi uygulama seslerini açsın" on: as `toggle_control_centre_on`, and the
+/// panel that opens comes with its mixer open. An open one is closed, as by the symbol's ordinary click (the wish is not made then,
+/// so that it does not wait for the next opening).
+pub fn toggle_mixer_on(mon: MonId, cx: &mut App) {
+    if !panel(cx).is_some_and(|p| p.open == Some(PanelId::CONTROL_CENTRE)) {
+        super::control_centre::ask_detail(super::cc_model::Detail::Mixer, cx);
+    }
+    more::toggle_made(PanelId::CONTROL_CENTRE, mon, cx);
 }
 
 /// A button of the island of this monitor's dock asked for panel `id`. One panel at a time over all monitors
@@ -527,6 +532,7 @@ fn dark_now(island: &RefCell<IslandGlass>) -> bool {
 }
 
 fn open_panel(id: PanelId, cx: &mut App) {
+    super::sys_menu::close(CloseCause::ForegroundLost, cx);
     // the dock whose island asked is the one the panel sits above: everything below asks about THAT monitor
     let want = panel(cx).map_or(MonId::HOME, |p| p.want_mon);
     host::force_active(want, cx);
@@ -801,6 +807,10 @@ fn watch_once(serial: u64, cx: &mut App) -> bool {
     let Some(p) = cx.try_global::<PanelHost>() else { return false };
     let Some(open) = p.open.filter(|_| p.serial == serial) else { return false };
     let Some(slot) = p.slot(open) else { return false };
+    if crate::snip::active(cx) {
+        cx.global_mut::<PanelHost>().mouse_was_down = geo::any_button_down();
+        return true;
+    }
     let (hwnd, kind, slot_window) = (slot.hwnd, slot.kind, slot.window);
     let (rect, opened_at, been_front, was_down) = (p.rect, p.opened_at, p.been_front, p.mouse_was_down);
     // (a panel that grows is "on" where its glass is now, not where it will be: a click on the desktop above the half-grown glass is outside)
@@ -839,6 +849,11 @@ fn watch_once(serial: u64, cx: &mut App) -> bool {
         let p = cx.global_mut::<PanelHost>();
         p.been_front |= front;
         p.mouse_was_down = down;
+    }
+    // A screenshot is being taken (Snipping Tool's overlay is in front, and the user drags over it): the panel stays, to be in the
+    // picture, as Windows' own flyouts do. Once the overlay is gone the rules below apply again.
+    if fg != 0 && fg != hwnd && rf_win::dock::fullscreen::is_capture_window(fg) {
+        return true;
     }
     if outside {
         close(CloseCause::ClickOutside, cx);
@@ -1014,6 +1029,7 @@ pub fn shutdown(cx: &mut App) {
     // the pop-ups above the icons (made when first needed) go with the dock
     super::app_menu::shutdown(cx);
     super::island_menu::shutdown(cx);
+    super::sys_menu::shutdown(cx);
     super::hover_preview::shutdown(cx);
     super::tray_tip::shutdown(cx);
     super::tray_strip::shutdown(cx);
@@ -1032,8 +1048,10 @@ pub fn only_panels_left(cx: &App) -> bool {
     let mut mine: Vec<WindowId> = panel(cx).map(|p| p.slots.iter().map(|s| s.window).collect()).unwrap_or_default();
     mine.extend(super::app_menu::window_ids(cx));
     mine.extend(super::island_menu::window_ids(cx));
+    mine.extend(super::sys_menu::window_ids(cx));
     mine.extend(super::hover_preview::window_ids(cx));
     mine.extend(super::tray_tip::window_ids(cx));
+    mine.extend(super::lang_hint::window_ids(cx));
     let open: Vec<WindowId> = cx.windows().iter().map(|w| w.window_id()).collect();
     crate::shell::cover::only_these_left(&open, &mine, &crate::shell::cover::window_ids(cx))
 }

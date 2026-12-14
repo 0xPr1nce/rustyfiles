@@ -40,6 +40,33 @@ pub struct AddonInfo {
     /// by hand in the browser until it is in the stores; Settings puts the folder ready ([`install_extension`]).
     #[serde(default)]
     pub extension: Option<FileRef>,
+    /// New and still settling (inalterm): the Add-ons page puts the "Experimental" pill next to its name.
+    #[serde(default)]
+    pub experimental: bool,
+    /// Who makes it: "rustyfiles" or "community". A list without the field means rustyfiles (the first three add-ons are ours).
+    #[serde(default)]
+    pub by: Option<String>,
+    /// The maker's name, shown beside the "Community" badge.
+    #[serde(default)]
+    pub author: Option<String>,
+}
+
+/// Who made an add-on or a theme, for the badge on its card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Maker {
+    Rustyfiles,
+    Community,
+}
+
+impl Maker {
+    /// The list's `by` field. Anything but "community" (a missing field, a word from a later list) is rustyfiles', so that a list
+    /// that does not say is never shown as someone else's work.
+    pub fn parse(by: Option<&str>) -> Maker {
+        match by {
+            Some(b) if b.trim().eq_ignore_ascii_case("community") => Maker::Community,
+            _ => Maker::Rustyfiles,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -64,6 +91,10 @@ pub fn arch() -> &'static str {
 }
 
 impl AddonInfo {
+    pub fn maker(&self) -> Maker {
+        Maker::parse(self.by.as_deref())
+    }
+
     /// The zip for this machine, if the add-on has one.
     pub fn file(&self) -> Option<&FileRef> {
         self.files.get(arch())
@@ -245,18 +276,22 @@ fn proxy_url(server: &str) -> Option<String> {
 /// Reads the list (blocking: call it off the UI thread).
 pub fn fetch_manifest() -> Result<Manifest, String> {
     let from = std::env::var("RUSTYFILES_ADDONS_MANIFEST").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| MANIFEST_URL.to_string());
-    let bytes = if from.starts_with("http://") || from.starts_with("https://") {
-        let resp = agent().get(&from).call().map_err(|e| e.to_string())?;
+    serde_json::from_slice(&read_source(&from)?).map_err(|e| e.to_string())
+}
+
+/// The bytes of a list (a URL, or for testing a file path), at most 1 MB. Blocking. Shared with the themes list.
+pub(crate) fn read_source(from: &str) -> Result<Vec<u8>, String> {
+    if from.starts_with("http://") || from.starts_with("https://") {
+        let resp = agent().get(from).call().map_err(|e| e.to_string())?;
         if resp.status().as_u16() != 200 {
             return Err(format!("HTTP {}", resp.status().as_u16()));
         }
         let mut v = Vec::new();
         resp.into_body().into_reader().take(1 << 20).read_to_end(&mut v).map_err(|e| e.to_string())?;
-        v
+        Ok(v)
     } else {
-        std::fs::read(&from).map_err(|e| format!("{from}: {e}"))?
-    };
-    serde_json::from_slice(&bytes).map_err(|e| e.to_string())
+        std::fs::read(from).map_err(|e| format!("{from}: {e}"))
+    }
 }
 
 /// Where a download is written: the file, the hash of what is in it and how much that is.
@@ -336,7 +371,7 @@ const DRY_TRIES: u32 = 3;
 /// from nothing. Now the next request asks for the rest (`Range`), the file and its hash go on from where they stood, and the
 /// download is given up only when [`DRY_TRIES`] requests in a row bring nothing. The SHA-256 check afterwards is unchanged, so a
 /// file put together wrongly is still refused.
-fn download(url: &str, to: &Path, total: u64, progress: &dyn Fn(u64), cancelled: &dyn Fn() -> bool) -> Result<String, String> {
+pub(crate) fn download(url: &str, to: &Path, total: u64, progress: &dyn Fn(u64), cancelled: &dyn Fn() -> bool) -> Result<String, String> {
     download_within(BODY_LIMIT, url, to, total, progress, cancelled)
 }
 
@@ -471,6 +506,36 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn experimental_is_read_and_off_by_default() {
+        let m: Manifest = serde_json::from_str(
+            r#"{"addons":[{"id":"a","name":"A","version":"1.0.0","license":"MIT","source":"s"},
+                          {"id":"b","name":"B","version":"0.1.0","license":"MIT","source":"s","experimental":true}]}"#,
+        )
+        .unwrap();
+        assert!(!m.addons[0].experimental, "an add-on that does not say so is not experimental");
+        assert!(m.addons[1].experimental);
+    }
+
+    /// The badge: a list that does not say who made an add-on means rustyfiles; "community" is read in any case; the author is kept.
+    #[test]
+    fn who_made_an_addon_defaults_to_rustyfiles() {
+        let m: Manifest = serde_json::from_str(
+            r#"{"addons":[{"id":"a","name":"A","version":"1.0.0","license":"MIT","source":"s"},
+                          {"id":"b","name":"B","version":"1.0.0","license":"MIT","source":"s","by":"rustyfiles"},
+                          {"id":"c","name":"C","version":"1.0.0","license":"MIT","source":"s","by":"Community","author":"chip"},
+                          {"id":"d","name":"D","version":"1.0.0","license":"MIT","source":"s","by":"somebody new"}]}"#,
+        )
+        .unwrap();
+        let made: Vec<Maker> = m.addons.iter().map(AddonInfo::maker).collect();
+        assert_eq!(made, [Maker::Rustyfiles, Maker::Rustyfiles, Maker::Community, Maker::Rustyfiles]);
+        assert_eq!(m.addons[2].author.as_deref(), Some("chip"));
+        assert!(m.addons[0].author.is_none());
+        // the real list says so for each of ours
+        let real: Manifest = serde_json::from_slice(&std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../addons.json")).unwrap()).unwrap();
+        assert!(real.addons.iter().all(|a| a.by.as_deref() == Some("rustyfiles")));
+    }
 
     #[test]
     fn versions_compare_as_numbers() {
@@ -666,7 +731,7 @@ mod tests {
         let zip = tmp.join("demo.zip");
         rf_archive::compress(&[src.join("demo.exe")], &zip, rf_archive::Format::Zip, 5, &mut |_| {}, &|| false).unwrap();
         let sha: String = Sha256::digest(std::fs::read(&zip).unwrap()).iter().map(|b| format!("{b:02x}")).collect();
-        let mut info = AddonInfo { id: "demo".into(), name: "Demo".into(), version: "0.1.0".into(), license: "MIT".into(), source: String::new(), extension: None, files: Default::default() };
+        let mut info = AddonInfo { id: "demo".into(), name: "Demo".into(), version: "0.1.0".into(), license: "MIT".into(), source: String::new(), extension: None, files: Default::default(), experimental: false, by: None, author: None };
         info.files.insert(arch().into(), FileRef { url: zip.display().to_string(), sha256: "00".into(), size: 0 });
         let err = install(&info, &|_, _| {}, &|| false).unwrap_err();
         assert!(err.contains("SHA-256"), "{err}");

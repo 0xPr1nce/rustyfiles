@@ -3156,5 +3156,11 @@
  "31e2a9df": "Folder dan Win+E di rustyfiles",
  "2211df2d": "Ditambah Dock, Start, dan desktop",
  "e68f011d": "Explorer tidak dimulai",
- "fc0601e9": "Sakelar tidak cocok dengan mode mana pun"
+ "fc0601e9": "Sakelar tidak cocok dengan mode mana pun",
+ "caba98b1": "Pintasan ini tidak mengarah ke folder: hanya folder yang dapat disematkan ke bilah sisi.",
+ "9308e44f": "Folder yang dibuka dari tempat lain",
+ "6391aa62": "Win+E, desktop, folder yang dibuka menggantikan Explorer, dan program lain: folder dibuka di tab baru pada jendela yang sedang terbuka, atau di jendelanya sendiri.",
+ "1208ad41": "Satu bilah saat jendela dimaksimalkan",
+ "3b7db618": "Selalu satu bilah",
+ "73e85597": "Dengan satu bilah, ketiga pulau menyatu menjadi satu bilah di seluruh layar: hanya saat jendela dimaksimalkan, atau selalu. Tampilannya mengikuti \"Latar Dock saat dimaksimalkan\". Ini bekerja saat \"Cegah jendela masuk ke bawah Dock\" aktif, dan tetap tersembunyi dalam layar penuh serta saat dok disembunyikan otomatis."
 }

@@ -194,6 +194,8 @@ impl FolderView {
         if k.dir {
             types.push(icons::type_label_of(true, ""));
         }
+        let parts: std::collections::BTreeSet<&str> = self.entries.iter().take(SCAN).filter_map(|e| icons::part_of_archive(e)).collect();
+        types.extend(parts.into_iter().map(icons::part_label));
         let type_w = widest(&types, sm);
         // tags: the dots (8 px and a gap each) and the first tag's name
         let tag_w = tagged

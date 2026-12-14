@@ -3156,5 +3156,11 @@
  "31e2a9df": "Složky a Win+E v rustyfiles",
  "2211df2d": "Plus Dock, Start a plocha",
  "e68f011d": "Průzkumník se nespustí",
- "fc0601e9": "Přepínače neodpovídají žádnému režimu"
+ "fc0601e9": "Přepínače neodpovídají žádnému režimu",
+ "caba98b1": "Tato zkratka neukazuje na složku: na postranní panel lze připnout pouze složky.",
+ "9308e44f": "Složky otevřené odjinud",
+ "6391aa62": "Win+E, plocha, složky otevřené místo Průzkumníka a jiné programy: otevírají se na nové kartě otevřeného okna nebo v jeho vlastním okně.",
+ "1208ad41": "Jeden pruh, když je okno maximalizované",
+ "3b7db618": "Vždy jeden pruh",
+ "73e85597": "S jedním pruhem se tři ostrovy spojí do jednoho pruhu přes celou obrazovku: jen když je okno maximalizované, nebo vždy. Vzhled pruhu se řídí nastavením „Pozadí Docku při maximalizaci“. Funguje, když je zapnuto „Nenechat okna zajet pod Dock“, a stále se skrývá na celou obrazovku a při automatickém skrývání."
 }

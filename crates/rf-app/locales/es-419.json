@@ -3156,5 +3156,11 @@
  "31e2a9df": "Carpetas y Win+E en rustyfiles",
  "2211df2d": "Más el Dock, Inicio y el escritorio",
  "e68f011d": "El Explorador de archivos no se inicia",
- "fc0601e9": "Los interruptores no coinciden con ningún modo"
+ "fc0601e9": "Los interruptores no coinciden con ningún modo",
+ "caba98b1": "Este acceso directo no apunta a una carpeta: solo se pueden anclar carpetas a la barra lateral.",
+ "9308e44f": "Carpetas abiertas desde otros lugares",
+ "6391aa62": "Win+E, el escritorio, las carpetas abiertas en lugar del Explorador y otros programas: se abren en una pestaña nueva de la ventana abierta o en una ventana propia.",
+ "1208ad41": "Una barra mientras una ventana está maximizada",
+ "3b7db618": "Siempre una barra",
+ "73e85597": "Con una barra, las tres islas se unen en una sola barra a lo ancho de la pantalla: solo mientras una ventana está maximizada, o siempre. El aspecto de la barra depende de \"Fondo del Dock al maximizar\". Funciona mientras \"Evitar que las ventanas queden debajo del Dock\" está activado, y sigue ocultándose en pantalla completa y cuando se oculta automáticamente."
 }

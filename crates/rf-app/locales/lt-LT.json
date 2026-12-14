@@ -3156,5 +3156,11 @@
  "31e2a9df": "Aplankai ir Win+E rustyfiles",
  "2211df2d": "Be to, Dock, Pradžia ir darbalaukis",
  "e68f011d": "Failų naršyklė nepaleidžiama",
- "fc0601e9": "Jungikliai neatitinka jokio režimo"
+ "fc0601e9": "Jungikliai neatitinka jokio režimo",
+ "caba98b1": "Ši nuoroda nerodo į aplanką: prie šoninės juostos galima prisegti tik aplankus.",
+ "9308e44f": "Aplankai, atidaryti iš kitur",
+ "6391aa62": "Win+E, darbalaukis, aplankai, atidaromi vietoj Explorer, ir kitos programos: jie atidaromi naujame atidaryto lango skirtuke arba atskirame lange.",
+ "1208ad41": "Viena juosta, kai langas išdidintas",
+ "3b7db618": "Visada viena juosta",
+ "73e85597": "Su viena juosta trys salelės susijungia į vieną juostą per visą ekraną: tik tada, kai langas išdidintas, arba visada. Kaip juosta atrodo, nustatoma pagal „Dock fonas išdidinus langą“. Tai veikia, kai įjungta „Neleisti langams slysti po Dock“, ir vis tiek slepiasi visame ekrane bei automatiškai paslėpta."
 }

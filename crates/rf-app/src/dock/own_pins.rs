@@ -120,6 +120,111 @@ pub fn pin_start_app(app: rf_win::apps::App, cx: &mut App) {
     .detach();
 }
 
+/// Pins a desktop virtual icon (e.g. This PC, Recycle Bin, User Files, Control Panel, Network) to the dock's pin list.
+pub fn pin_desktop_virtual(kind: rf_core::desktop::virtuals::VirtualKind, name: String, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let done = cx.background_executor().spawn(async move { apply_desktop_virtual(kind, name) }).await;
+        match done {
+            Ok(Changed::Written) => {
+                log::info!("dock: pinned {kind:?} to the dock's own pin list");
+                cx.update(reload_islands);
+            }
+            Ok(Changed::Same) => log::info!("dock: {kind:?} is already pinned on the dock"),
+            Err(e) => log::warn!("dock: cannot pin {kind:?} to the dock: {e:?}"),
+        }
+    })
+    .detach();
+}
+
+/// Pins a desktop shortcut (`.lnk`), executable (`.exe`), or folder to the dock's pin list.
+pub fn pin_desktop_path(path: PathBuf, is_dir: bool, name: String, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let done = cx.background_executor().spawn(async move { apply_desktop_path(&path, is_dir, name) }).await;
+        match done {
+            Ok(Changed::Written) => {
+                log::info!("dock: pinned desktop item to the dock's own pin list");
+                cx.update(reload_islands);
+            }
+            Ok(Changed::Same) => log::info!("dock: desktop item is already pinned on the dock or cannot be pinned"),
+            Err(e) => log::warn!("dock: cannot pin desktop item to the dock: {e:?}"),
+        }
+    })
+    .detach();
+}
+
+fn windows_root() -> PathBuf {
+    PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()))
+}
+
+fn apply_desktop_virtual(kind: rf_core::desktop::virtuals::VirtualKind, name: String) -> Result<Changed, ownpins::ChangeError> {
+    use ownpins::{IconRec, LaunchRec, OwnPin};
+    use rf_core::desktop::virtuals::VirtualKind;
+    let parsing = kind.parsing_name();
+    let launch = match kind {
+        VirtualKind::ControlPanel => LaunchRec::Exe { path: windows_root().join("System32").join("control.exe"), args: String::new() },
+        VirtualKind::UserFiles => {
+            let exe = std::env::current_exe().map_err(|e| ownpins::ChangeError::Disk(e.to_string()))?;
+            let args = rf_win::desktop::items::profile_dir()
+                .map(|p| format!("\"{}\"", p.display()))
+                .unwrap_or_else(|| parsing.clone());
+            LaunchRec::Exe { path: exe, args }
+        }
+        VirtualKind::Network => LaunchRec::Exe { path: windows_root().join("explorer.exe"), args: parsing.clone() },
+        VirtualKind::ThisPc | VirtualKind::RecycleBin => {
+            let exe = std::env::current_exe().map_err(|e| ownpins::ChangeError::Disk(e.to_string()))?;
+            LaunchRec::Exe { path: exe, args: parsing.clone() }
+        }
+    };
+    let pin = OwnPin {
+        name,
+        aumid: Some(format!("rustyfiles:virtual:{}", parsing.to_lowercase())),
+        exe: None,
+        launch,
+        icon: IconRec::Shell { name: parsing },
+    };
+    apply_with(|f| f.pin_custom(pin))
+}
+
+fn apply_desktop_path(path: &std::path::Path, is_dir: bool, name: String) -> Result<Changed, ownpins::ChangeError> {
+    use ownpins::{IconRec, LaunchRec, OwnPin};
+    if is_dir {
+        let exe = std::env::current_exe().map_err(|e| ownpins::ChangeError::Disk(e.to_string()))?;
+        let pin = OwnPin {
+            name,
+            aumid: Some(format!("rustyfiles:folder:{}", path.to_string_lossy().to_lowercase())),
+            exe: None,
+            launch: LaunchRec::Exe { path: exe, args: format!("\"{}\"", path.display()) },
+            icon: IconRec::File { path: path.to_path_buf() },
+        };
+        return apply_with(|f| f.pin_custom(pin));
+    }
+    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if ext == "lnk" {
+        let Some(cfg_path) = self::path() else { return Err(ownpins::ChangeError::Disk("no config folder".into())) };
+        let copies = cfg_path.parent().map(|d| d.join(COPIES));
+        let target = copies.as_deref().and_then(|dir| copy_shortcut(path, dir)).unwrap_or_else(|| path.to_path_buf());
+        let pin = OwnPin {
+            name,
+            aumid: None,
+            exe: None,
+            launch: LaunchRec::Link { path: target.clone() },
+            icon: IconRec::File { path: target },
+        };
+        return apply_with(|f| f.pin_custom(pin));
+    }
+    if ext == "exe" {
+        let pin = OwnPin {
+            name,
+            aumid: None,
+            exe: Some(path.to_string_lossy().to_lowercase()),
+            launch: LaunchRec::Exe { path: path.to_path_buf(), args: String::new() },
+            icon: IconRec::File { path: path.to_path_buf() },
+        };
+        return apply_with(|f| f.pin_custom(pin));
+    }
+    Ok(Changed::Same)
+}
+
 fn apply_start_app(app: &rf_win::apps::App) -> Result<Changed, ownpins::ChangeError> {
     use rf_win::dock::startdrag;
     let Some(path) = path() else { return Err(ownpins::ChangeError::Disk("no config folder".into())) };

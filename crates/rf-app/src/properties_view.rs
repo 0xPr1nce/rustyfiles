@@ -591,7 +591,13 @@ impl PropsView {
                     }
                     if let Some(d) = &v.drive {
                         v.label_loaded = d.label.clone();
-                        v.label_input = Some(mk_input(&d.label, window, cx));
+                        // A placeholder, as an empty box is all but invisible on the card.
+                        let label = d.label.clone();
+                        v.label_input = Some(cx.new(|cx| {
+                            let mut i = InputState::new(window, cx).placeholder(t!("Etiket yok"));
+                            i.set_value(label, window, cx);
+                            i
+                        }));
                     }
                     if let Some(result) = l.web_shortcut {
                         if let Ok(shortcut) = &result {
@@ -1171,7 +1177,9 @@ impl PropsView {
                 Some(Ok(i)) => {
                     if let Some(e) = self.entry() {
                         let ext = ext_of(path);
-                        let label = crate::icons::type_label(&e).to_string();
+                        // The name Windows gives the type wins. It is the name Explorer shows for an archive.
+                        // Our own label stays for a type Windows has no name for and for a folder.
+                        let label = i.type_name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| crate::icons::type_label(&e).to_string());
                         let label = if i.is_dir || ext.is_empty() { label } else { format!("{label} (.{ext})") };
                         card1.push(row(p, t!("Tür"), label));
                     }
@@ -1364,10 +1372,11 @@ impl PropsView {
                         .items_center()
                         .py(px(4.))
                         .text_sm()
-                        .child(div().w(px(150.)).flex_shrink_0().text_color(p.text_secondary).child(t!("Etiket")))
+                        // "Etiket" alone is a file's tag; a drive has a volume label.
+                        .child(div().w(px(130.)).flex_shrink_0().text_color(p.text_secondary).child(t!("Birim etiketi")))
                         .child(text_field(p, input))
                         .into_any_element(),
-                    None => row(p, t!("Etiket"), if d.label.is_empty() { "—".into() } else { d.label.clone() }),
+                    None => row(p, t!("Birim etiketi"), if d.label.is_empty() { "—".into() } else { d.label.clone() }),
                 },
             ],
         )];
@@ -1375,22 +1384,25 @@ impl PropsView {
             p,
             vec![
                 h_flex().gap_3().py(px(7.)).text_sm().items_center().child(swatch(used_color)).child(div().w(px(120.)).text_color(p.text_secondary).child(t!("Kullanılan alan"))).child(bytes(used)).into_any_element(),
-                h_flex().gap_3().py(px(7.)).text_sm().items_center().child(swatch(p.hover)).child(div().w(px(120.)).text_color(p.text_secondary).child(t!("Boş alan"))).child(bytes(d.free)).into_any_element(),
-                div().h(px(1.)).my_1().bg(p.divider).into_any_element(),
+                // edged like the bar's empty part, or it is all but invisible on the dark card
+                h_flex().gap_3().py(px(7.)).text_sm().items_center().child(swatch(p.hover).border_1().border_color(p.border)).child(div().w(px(120.)).text_color(p.text_secondary).child(t!("Boş alan"))).child(bytes(d.free)).into_any_element(),
                 h_flex().gap_3().py(px(7.)).text_sm().items_center().child(div().size(px(12.))).child(div().w(px(120.)).text_color(p.text_secondary).child(t!("Kapasite"))).child(bytes(d.total)).into_any_element(),
-                // how full: a bar like the sidebar's, larger
-                div()
-                    .mt_2()
-                    .mb_1()
-                    .h(px(14.))
-                    .w_full()
-                    .rounded(px(7.))
-                    .bg(p.hover)
-                    .border_1()
-                    .border_color(p.border)
-                    .child(div().h_full().rounded(px(7.)).bg(used_color).w(relative(frac)))
+                // how full: a bar like the sidebar's, larger, with its figure under it in the same card row
+                v_flex()
+                    .child(
+                        div()
+                            .mt_2()
+                            .mb_1()
+                            .h(px(14.))
+                            .w_full()
+                            .rounded(px(7.))
+                            .bg(p.hover)
+                            .border_1()
+                            .border_color(p.border)
+                            .child(div().h_full().rounded(px(7.)).bg(used_color).w(relative(frac))),
+                    )
+                    .child(div().pb_1().text_xs().text_color(p.text_secondary).child(format!("{} {}", t!("Dolu:"), crate::i18n::pct(frac * 100.0))))
                     .into_any_element(),
-                div().text_xs().text_color(p.text_secondary).child(format!("{} {}", t!("Dolu:"), crate::i18n::pct(frac * 100.0))).into_any_element(),
             ],
         ));
         if d.kind != DriveKind::Network && d.kind != DriveKind::Optical {
@@ -2017,6 +2029,7 @@ fn archive_item_info(archive: &Path, inner: &Path) -> Result<Info, String> {
         accessed_ms: 0,
         attrs: 0,
         opens_with: None,
+        type_name: None,
     })
 }
 
@@ -2371,10 +2384,11 @@ impl Render for PropsView {
                 .justify_center()
                 .rounded(theme::RADIUS_SM)
                 .text_sm()
-                .when(primary, |d| d.bg(p.accent).text_color(p.accent_text))
+                .cursor_pointer()
+                .when(primary, |d| d.bg(p.accent).text_color(p.accent_text).border_2().border_color(transparent_black()))
                 .when(!primary, |d| d.bg(p.hover).border_1().border_color(p.border))
-                .hover(|s| s.opacity(0.9))
-                .active(|s| s.opacity(0.8))
+                .when(primary, |d| d.hover(|s| p.dialog_primary_hover(s)).active(|s| s.bg(p.dialog_colored_button(p.accent, true))))
+                .when(!primary, |d| d.hover(|s| s.bg(p.dialog_button_hover())).active(|s| s.bg(p.dialog_button_pressed())))
                 .child(label)
         };
         let dirty = self.dirty(cx);

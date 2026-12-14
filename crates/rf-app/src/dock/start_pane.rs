@@ -138,6 +138,7 @@ fn web_engine_name(engine: crate::settings::WebSearch) -> &'static str {
         WebSearch::Google => "Google",
         WebSearch::Bing => "Bing",
         WebSearch::DuckDuckGo => "DuckDuckGo",
+        WebSearch::Brave => "Brave Search",
         WebSearch::Yandex => "Yandex",
     }
 }

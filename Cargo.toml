@@ -5,7 +5,7 @@ members = ["crates/rf-core", "crates/rf-win", "crates/rf-glass", "crates/rf-linu
 exclude = ["crates/rf-mac", "macos", "vendor/velopack"]
 
 [workspace.package]
-version = "1.2.1"
+version = "1.2.2"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -118,6 +118,7 @@ windows = { version = "0.62", features = [
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_StationsAndDesktops",
     "Win32_Storage_EnhancedStorage",
+    # the pointer motion blur helper: Raw Input wakes it when the mouse moves (rf-win cursor_blur.rs)
     "Win32_UI_Input",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Input_Ime",
@@ -219,4 +220,4 @@ incremental = true
 # Velopack with one change: its downloads trust the Windows certificate store (issue 121), see vendor/velopack/VENDORED.md
 velopack = { path = "vendor/velopack" }
 # our fork of GPUI's Windows layer (GPU/CPU hot-swap renderer), see its FORK.md
-gpui-pre-windows = { git = "https://github.com/gelenmedya/gpui-pre-windows", rev = "e377495a0dcb285ee6e13bd3c77616805e3df6c0" }
+gpui-pre-windows = { git = "https://github.com/gelenmedya/gpui-pre-windows", rev = "6b0249034d0258d2485fef610ac188eb83737ffd" }

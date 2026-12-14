@@ -769,6 +769,29 @@ final class StatusBarView: FlippedView {
     var progress = "" { didSet { needsDisplay = true } }
     var progressFraction: Double? { didSet { needsDisplay = true } }
     var performance = "" { didSet { needsDisplay = true } }
+    /// A search is still walking the folders: a small arc turns before the text at the right.
+    var searching = false {
+        didSet {
+            guard searching != oldValue else { return }
+            spin = 0
+            spinTimer?.invalidate()
+            spinTimer = nil
+            if searching {
+                let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        self.spin = (self.spin + 12).truncatingRemainder(dividingBy: 360)
+                        self.needsDisplay = true
+                    }
+                }
+                RunLoop.main.add(t, forMode: .common)
+                spinTimer = t
+            }
+            needsDisplay = true
+        }
+    }
+    private var spin: Double = 0
+    private var spinTimer: Timer?
     /// A downloaded update: "Restart to update" at the right, as on Windows.
     var update: String? { didSet { if update != oldValue { needsDisplay = true } } }
     var onUpdate: (() -> Void)?
@@ -819,6 +842,18 @@ final class StatusBarView: FlippedView {
         if !right.isEmpty {
             let rw = min(Draw.textWidth(right, font: Metrics.textXs), r.width * 0.6)
             var x = r.maxX - rw
+            if searching {
+                let d: CGFloat = 12
+                let box = NSRect(x: x - 8 - d, y: r.midY - d / 2, width: d, height: d).insetBy(dx: 1, dy: 1)
+                let arc = NSBezierPath()
+                arc.appendArc(withCenter: NSPoint(x: box.midX, y: box.midY), radius: box.width / 2,
+                              startAngle: CGFloat(spin), endAngle: CGFloat(spin + 270), clockwise: false)
+                arc.lineWidth = 1.5
+                arc.lineCapStyle = .round
+                p.accent.setStroke()
+                arc.stroke()
+                x = box.minX - 1
+            }
             if let f = progressFraction {
                 // a thin bar before the text
                 let bar = NSRect(x: x - 8 - 80, y: r.midY - 2, width: 80, height: 4)

@@ -3156,5 +3156,11 @@
  "31e2a9df": "Mappar och Win+E i rustyfiles",
  "2211df2d": "Plus Dock, Start och skrivbord",
  "e68f011d": "Utforskaren startar inte",
- "fc0601e9": "Inställningarna stämmer inte med något läge"
+ "fc0601e9": "Inställningarna stämmer inte med något läge",
+ "caba98b1": "Den här genvägen pekar inte på en mapp: endast mappar kan fästas i sidofältet.",
+ "9308e44f": "Mappar som öppnats på annat håll",
+ "6391aa62": "Win+E, skrivbordet, mappar som öppnas i stället för Utforskaren och andra program: de öppnas i en ny flik i det öppna fönstret, eller i ett eget fönster.",
+ "1208ad41": "En rad när ett fönster är maximerat",
+ "3b7db618": "Alltid en rad",
+ "73e85597": "Med en rad förenas de tre öarna till en rad över hela skärmen: endast när ett fönster är maximerat, eller alltid. Hur raden ser ut styrs av \"Dockans bakgrund när fönstret är maximerat\". Det fungerar när \"Hindra fönster från att hamna under Dock\" är på, och den döljs fortfarande i helskärm och när den är automatiskt dold."
 }

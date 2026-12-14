@@ -3156,5 +3156,11 @@
  "31e2a9df": "Kansiot ja Win+E rustyfilesissa",
  "2211df2d": "Lisäksi Dock, Käynnistä-valikko ja työpöytä",
  "e68f011d": "Resurssienhallinta ei käynnisty",
- "fc0601e9": "Kytkimet eivät vastaa mitään tilaa"
+ "fc0601e9": "Kytkimet eivät vastaa mitään tilaa",
+ "caba98b1": "Tämä pikakuvake ei osoita kansioon: sivupalkkiin voi kiinnittää vain kansioita.",
+ "9308e44f": "Muualta avatut kansiot",
+ "6391aa62": "Win+E, työpöytä, Resurssienhallinnan sijaan avatut kansiot ja muut ohjelmat: ne avautuvat avoimen ikkunan uuteen välilehteen tai omaan ikkunaansa.",
+ "1208ad41": "Yksi palkki, kun ikkuna on suurennettu",
+ "3b7db618": "Aina yksi palkki",
+ "73e85597": "Yhdellä palkilla kolme saarekettä yhdistyvät yhdeksi palkiksi koko näytön leveydelle: vain kun ikkuna on suurennettu tai aina. Palkin ulkoasu tulee kohdasta \"Dockin tausta suurennettuna\". Toimii, kun \"Estä ikkunoita menemästä Dockin alle\" on päällä, ja palkki piiloutuu yhä koko näytön tilassa ja kun automaattinen piilotus on päällä."
 }

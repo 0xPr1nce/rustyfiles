@@ -3156,5 +3156,11 @@
  "31e2a9df": "Thư mục và Win+E trong rustyfiles",
  "2211df2d": "Cùng với Dock, Start và màn hình nền",
  "e68f011d": "Trình khám phá tệp không khởi động",
- "fc0601e9": "Các công tắc không khớp chế độ nào"
+ "fc0601e9": "Các công tắc không khớp chế độ nào",
+ "caba98b1": "Đường dẫn này không trỏ tới thư mục: chỉ thư mục mới có thể ghim vào thanh bên.",
+ "9308e44f": "Thư mục mở từ nơi khác",
+ "6391aa62": "Win+E, màn hình nền, các thư mục mở thay cho File Explorer và các chương trình khác: chúng mở trong thẻ mới của cửa sổ đang mở, hoặc trong một cửa sổ riêng.",
+ "1208ad41": "Một thanh khi cửa sổ được phóng to",
+ "3b7db618": "Luôn luôn một thanh",
+ "73e85597": "Với một thanh, ba đảo sẽ nối thành một thanh chạy suốt chiều rộng màn hình: chỉ khi cửa sổ được phóng to, hoặc luôn luôn. Thanh trông như thế nào do \"Nền Dock khi phóng to\" quyết định. Tính năng này hoạt động khi \"Không cho cửa sổ chui xuống dưới Dock\" đang bật, và vẫn ẩn khi toàn màn hình hoặc khi Dock tự ẩn."
 }

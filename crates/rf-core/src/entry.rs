@@ -207,6 +207,22 @@ pub fn fold_case(s: &str) -> String {
         .collect()
 }
 
+/// The row type-ahead ("find as you type") lands on: the next name, from `from`, whose folded
+/// form starts with the folded `typed` text, wrapping at the end — the Windows list's rule
+/// (`folder_view.rs` `on_typeahead`, issue 2347). `from` is where the search starts (the row
+/// after the cursor for a fresh text, the cursor itself while one is being extended); the caller
+/// knows its own buffer and decides. A name's leading dot is part of the name, on both sides,
+/// so "o" finds `OrbStack` and ".o" finds `.orbstack`. `None` for an empty text or no match.
+pub fn typeahead_row(names: &[impl AsRef<str>], typed: &str, from: usize) -> Option<usize> {
+    let needle = fold_case(typed);
+    let n = names.len();
+    if needle.is_empty() || n == 0 {
+        return None;
+    }
+    let start = from % n;
+    (0..n).map(|k| (start + k) % n).find(|&i| fold_case(names[i].as_ref()).starts_with(&needle))
+}
+
 #[cfg(test)]
 mod fold_tests {
     use super::*;
@@ -230,6 +246,33 @@ mod fold_tests {
         assert!(contains_ignore_case("بِسْمِ_اللَّهِ.pdf", "بسم الله".split_whitespace().next().unwrap()));
         assert!(contains_ignore_case("مُشْرُوعـنا.docx", "مشروعنا"));
         assert!(contains_ignore_case("ٱلْكِتَاب.pdf", "الكتاب"));
+    }
+
+    #[test]
+    fn typeahead_finds_the_next_match() {
+        // the reporter's folder (issue 2347): "o" from the top lands on OrbStack, not on the
+        // lowercase dotfolder, whose leading dot is part of its name
+        let names = [".orbstack", "OrbStack", "ote.txt", "Pictures"];
+        assert_eq!(typeahead_row(&names, "o", 0), Some(1));
+        assert_eq!(typeahead_row(&names, "O", 0), Some(1));
+        // a fresh text starts after the cursor; an extending one at the cursor (the caller picks)
+        assert_eq!(typeahead_row(&names, "o", 2), Some(2));
+        assert_eq!(typeahead_row(&names, "o", 3), Some(1)); // wraps
+        assert_eq!(typeahead_row(&names, "orb", 1), Some(1)); // stays on the match being extended
+        assert_eq!(typeahead_row(&names, "orbsta", 1), Some(1)); // still a prefix of OrbStack
+        assert_eq!(typeahead_row(&names, "orbsz", 1), None); // no name starts with this
+        assert_eq!(typeahead_row(&names, ".o", 0), Some(0));
+        assert_eq!(typeahead_row(&names, "z", 0), None);
+        assert_eq!(typeahead_row(&names, "", 0), None);
+        assert_eq!(typeahead_row(&[] as &[&str], "o", 0), None);
+    }
+
+    #[test]
+    fn typeahead_folds_case_and_script() {
+        let names = ["İşlem.txt", "ilik.txt", "cafe\u{0301}.pdf"];
+        assert_eq!(typeahead_row(&names, "iş", 0), Some(0)); // Turkish dotted capital
+        assert_eq!(typeahead_row(&names, "ıl", 0), Some(1)); // dotless ı matches the i of ilik
+        assert_eq!(typeahead_row(&names, "café", 0), Some(2)); // composed needle, decomposed name
     }
 }
 

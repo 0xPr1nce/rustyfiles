@@ -65,6 +65,10 @@ pub struct LookWindow {
     pub(crate) hwnd: isize,
     /// Her yüklemede artar: içerik geçiş animasyonu yeniden başlar.
     load_gen: u64,
+    /// The fade's own count: it moves only for a file shown after a pause, not while the arrows step through a folder (issue 1949:
+    /// each picture started from invisible again, and stepping fast blinked).
+    fade_gen: u64,
+    last_load: Option<std::time::Instant>,
     /// Otomatik yeniden yükleme: dosyanın klasörü izlenir.
     _watch: Option<rf_win::watch::DirWatch>,
     _watch_task: Option<Task<()>>,
@@ -277,6 +281,8 @@ impl LookWindow {
             drag_from: None,
             hwnd,
             load_gen: 0,
+            fade_gen: 0,
+            last_load: None,
             _watch: None,
             _watch_task: None,
             focus,
@@ -387,6 +393,11 @@ impl LookWindow {
         window.set_window_title(&self.title);
         self.more_open = false;
         self.load_gen += 1;
+        let now = std::time::Instant::now();
+        if !self.last_load.is_some_and(|t| now.duration_since(t) < STEPPING) {
+            self.fade_gen += 1;
+        }
+        self.last_load = Some(now);
         self.watch(window, cx);
         cx.notify();
     }
@@ -538,15 +549,16 @@ impl LookWindow {
             .items_center()
             .justify_center()
             .rounded(theme::RADIUS_SM)
-            .when(active, |d| d.bg(p.selection))
-            .hover(|s| s.bg(p.hover))
-            .active(|s| s.bg(p.pressed))
+            // a switch that is on is filled with the accent colour and its symbol drawn in the colour made for it: the faint selection
+            // tone alone could not be told from off over a dark picture (#2382)
+            .when(active, |d| d.bg(p.accent))
+            .when(!active, |d| d.hover(|s| s.bg(p.hover)).active(|s| s.bg(p.pressed)))
             // The button lies on the bar's drag area, which is a caption to Windows. A press there that nobody stops goes to Windows'
             // own caption handling, which waits to see whether the window is being dragged and swallows the release: the click never
             // came (the always-on-top button could not be switched off). Stopped here, the press is the button's alone and the release
             // arrives; the rest of the bar still drags the window.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(Icon::new(icon).size(px(16.)))
+            .child(Icon::new(icon).size(px(16.)).when(active, |i| i.text_color(p.accent_text)))
             .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
     }
 
@@ -558,11 +570,19 @@ impl LookWindow {
         let buttons = h_flex()
             .gap_0p5()
             .items_center()
-            .child(self.button("look-pin", if self.pinned { L::PinOff } else { L::Pin }, t!("Sabitle").into(), self.pinned, p).on_click(
-                cx.listener(|_, _, _, cx| {
-                    cx.defer(super::LookManager::pin_current);
-                }),
-            ))
+            .child(
+                self.button(
+                    "look-pin",
+                    if self.pinned { L::PinOff } else { L::Pin },
+                    if self.pinned { t!("Sabitlemeyi kaldır") } else { t!("Sabitle") }.into(),
+                    self.pinned,
+                    p,
+                )
+                .on_click(cx.listener(|_, _, window, cx| {
+                    let handle = window.window_handle();
+                    cx.defer(move |cx| super::LookManager::toggle_pin(handle, cx));
+                })),
+            )
             .child(self.button("look-top", L::Layers, t!("Üstte tut").into(), self.topmost, p).on_click(cx.listener(|v, _, _, cx| {
                 let on = !v.topmost;
                 v.set_topmost(on, cx);
@@ -700,6 +720,9 @@ impl LookWindow {
     }
 }
 
+/// Files shown closer together than this are a walk through the folder: the fade is not started again for each (see `fade_gen`).
+const STEPPING: Duration = Duration::from_millis(600);
+
 fn file_title(p: &std::path::Path) -> SharedString {
     let title = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.to_string_lossy().into_owned());
     crate::rtl::display_text(&title).into()
@@ -717,7 +740,7 @@ impl Render for LookWindow {
             div()
                 .size_full()
                 .child(content)
-                .with_animation(("look-fade", self.load_gen), Animation::new(Duration::from_millis(140)), |d, t| d.opacity(t))
+                .with_animation(("look-fade", self.fade_gen), Animation::new(Duration::from_millis(140)), |d, t| d.opacity(t))
                 .into_any_element()
         } else {
             content

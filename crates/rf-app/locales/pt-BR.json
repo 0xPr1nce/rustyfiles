@@ -3156,5 +3156,11 @@
  "31e2a9df": "Pastas e Win+E no rustyfiles",
  "2211df2d": "Mais a Dock, o Iniciar e a área de trabalho",
  "e68f011d": "O Explorador não inicia",
- "fc0601e9": "As opções não correspondem a nenhum modo"
+ "fc0601e9": "As opções não correspondem a nenhum modo",
+ "caba98b1": "Este atalho não aponta para uma pasta: só pastas podem ser fixadas na barra lateral.",
+ "9308e44f": "Pastas abertas de outro lugar",
+ "6391aa62": "Win+E, a área de trabalho, pastas abertas no lugar do Explorador e de outros programas: elas abrem em uma nova guia da janela aberta ou em uma janela própria.",
+ "1208ad41": "Uma barra com a janela maximizada",
+ "3b7db618": "Sempre uma barra",
+ "73e85597": "Com uma barra, as três ilhas se unem em uma única barra em toda a largura da tela: apenas quando uma janela está maximizada, ou sempre. A aparência da barra vem de \"Plano de fundo do Dock quando maximizado\". Funciona enquanto \"Impedir que janelas fiquem sob o Dock\" está ativado, e ainda se oculta em tela cheia e quando o Dock está oculto automaticamente."
 }

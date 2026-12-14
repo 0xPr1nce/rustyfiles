@@ -51,6 +51,7 @@ mod edit;
 mod iso;
 mod own;
 pub mod tr;
+mod pardeflate;
 mod parwrite;
 mod rar;
 mod volume;
@@ -177,8 +178,8 @@ pub struct CompressOptions {
     /// 7z only: the LZMA2 dictionary in bytes instead of the level's own (a bigger one finds
     /// repeats further apart and needs about 11 times its size in memory per thread).
     pub dict_size: Option<u64>,
-    /// Splits the finished archive into parts of this many bytes (`name.zip.001`, `.002`, ...,
-    /// as 7-Zip does); an archive that fits in one part stays one file.
+    /// Writes the archive in parts of this many bytes (`name.zip.001`, `.002`, ..., as 7-Zip
+    /// does); an archive that fits in one part stays one file.
     pub volume_size: Option<u64>,
 }
 
@@ -1532,7 +1533,7 @@ pub fn compress_with(
         Some(_) => unique_split_path(dest_archive),
         None => unique_path(dest_archive, true),
     };
-    let part = {
+    let part_path = {
         let mut s = final_path.clone().into_os_string();
         s.push(".part");
         PathBuf::from(s)
@@ -1540,31 +1541,36 @@ pub fn compress_with(
     if let Some(parent) = final_path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)?;
     }
-    let items = collect(sources, &[final_path.clone(), part.clone()])?;
+    if volume.is_some() {
+        volume::remove_leftover_parts(&final_path);
+    }
+    let items = collect(sources, &[final_path.clone(), part_path.clone()])?;
     let total: u64 = items.iter().map(|i| i.size).sum();
     let mut ctx = CompressCtx { progress, cancelled, done: 0, total, last_emit: 0, was_cancelled: false, current: String::new() };
 
+    let mut part = match volume {
+        Some(v) => Part::Split(volume::VolumeWriter::new(&final_path, v)?),
+        None => Part::One(create_part(&part_path).with_context(|| crate::tr::tr("Oluşturulamadı: {path}").replace("{path}", &part_path.display().to_string()))?, part_path.clone()),
+    };
     let res = match format {
-        Format::Zip => write_zip(&items, &part, level, password, &mut ctx),
-        Format::SevenZ => write_7z(&items, &part, level, password, opts.dict_size, &mut ctx),
-        Format::TarZst => write_tar_zst(&items, &part, level, &mut ctx),
-        Format::Tar => write_tar(&items, &part, &mut ctx),
-        Format::TarGz => write_tar_gz(&items, &part, level, &mut ctx),
+        Format::Zip => write_zip(&items, &mut part, level, password, &mut ctx),
+        Format::SevenZ => write_7z(&items, &mut part, level, password, opts.dict_size, &mut ctx),
+        Format::TarZst => write_tar_zst(&items, &mut part, level, &mut ctx),
+        Format::Tar => write_tar(&items, &mut part, &mut ctx),
+        Format::TarGz => write_tar_gz(&items, &mut part, level, &mut ctx),
     };
     match res {
         Ok(()) => {
-            let archive_bytes = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-            let path = match volume {
-                Some(v) if archive_bytes > v => match split_into_volumes(&part, &final_path, v, ctx.cancelled) {
-                    Ok(first) => first,
-                    Err(e) => {
-                        let _ = fs::remove_file(&part);
-                        return if (ctx.cancelled)() { Err(Cancelled.into()) } else { Err(e) };
-                    }
-                },
-                _ => {
-                    fs::rename(&part, &final_path).with_context(|| crate::tr::tr("Arşiv kaydedilemedi: {path}").replace("{path}", &final_path.display().to_string()))?;
-                    final_path.clone()
+            let (path, archive_bytes) = match part {
+                Part::One(file, _) => {
+                    drop(file);
+                    let archive_bytes = fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
+                    fs::rename(&part_path, &final_path).with_context(|| crate::tr::tr("Arşiv kaydedilemedi: {path}").replace("{path}", &final_path.display().to_string()))?;
+                    (final_path.clone(), archive_bytes)
+                }
+                Part::Split(parts) => {
+                    let archive_bytes = parts.len();
+                    (parts.finish()?, archive_bytes)
                 }
             };
             ctx.emit(true);
@@ -1577,7 +1583,13 @@ pub fn compress_with(
             })
         }
         Err(e) => {
-            let _ = fs::remove_file(&part);
+            match part {
+                Part::One(file, _) => {
+                    drop(file);
+                    let _ = fs::remove_file(&part_path);
+                }
+                Part::Split(parts) => parts.discard(),
+            }
             if ctx.was_cancelled || (ctx.cancelled)() { Err(Cancelled.into()) } else { Err(e) }
         }
     }
@@ -1599,57 +1611,6 @@ fn unique_split_path(p: &Path) -> PathBuf {
     let (stem, ext) = split_name(&name);
     let dir = p.parent().unwrap_or(Path::new(""));
     (2..100_000u32).map(|n| dir.join(format!("{stem} ({n}){ext}"))).find(|c| free(c)).unwrap_or_else(|| p.to_path_buf())
-}
-
-/// Cuts the finished archive `part` into `final.001`, `final.002`, ... of `size` bytes (the
-/// last one shorter) and removes `part`. Returns the first part. On failure the parts written
-/// so far are removed.
-fn split_into_volumes(part: &Path, final_path: &Path, size: u64, cancelled: &dyn Fn() -> bool) -> Result<PathBuf> {
-    let name = |n: u32| {
-        let mut s = final_path.as_os_str().to_os_string();
-        s.push(format!(".{n:03}"));
-        PathBuf::from(s)
-    };
-    let mut written: Vec<PathBuf> = Vec::new();
-    let mut run = || -> Result<()> {
-        let mut src = File::open(part)?;
-        let total = src.metadata()?.len();
-        let mut buf = vec![0u8; CHUNK.min(1 << 20)];
-        let mut done = 0u64;
-        let mut n = 1u32;
-        while done < total {
-            let path = name(n);
-            // (a name picked as free a moment ago: made new, never opened through something put there since, as `create_part`)
-            let mut out = fs::OpenOptions::new().write(true).create_new(true).open(&path).with_context(|| crate::tr::tr("Arşiv kaydedilemedi: {path}").replace("{path}", &path.display().to_string()))?;
-            written.push(path);
-            let mut left = size.min(total - done);
-            while left > 0 {
-                if cancelled() {
-                    bail!("iptal");
-                }
-                let want = (buf.len() as u64).min(left) as usize;
-                src.read_exact(&mut buf[..want])?;
-                out.write_all(&buf[..want])?;
-                left -= want as u64;
-                done += want as u64;
-            }
-            out.flush()?;
-            n += 1;
-        }
-        Ok(())
-    };
-    match run() {
-        Ok(()) => {
-            let _ = fs::remove_file(part);
-            Ok(name(1))
-        }
-        Err(e) => {
-            for p in &written {
-                let _ = fs::remove_file(p);
-            }
-            Err(e)
-        }
-    }
 }
 
 fn feed<'a, 'b>(item: &Item, ctx: &'a mut CompressCtx<'b>) -> Result<Feed<'a, 'b>> {
@@ -1698,12 +1659,12 @@ fn zip_put<W: Write + Seek>(
     Ok(())
 }
 
-fn write_zip(items: &[Item], part: &Path, level: u32, password: Option<&str>, ctx: &mut CompressCtx) -> Result<()> {
+fn write_zip(items: &[Item], part: &mut Part, level: u32, password: Option<&str>, ctx: &mut CompressCtx) -> Result<()> {
     // our parallel writer; a password needs WinZip AES from the zip crate
     if password.is_none() {
         return zipwrite::write(items, part, level, ctx, false);
     }
-    let mut zw = zip::ZipWriter::new(BufWriter::with_capacity(CHUNK, create_part(part)?));
+    let mut zw = zip::ZipWriter::new(BufWriter::with_capacity(CHUNK, part));
     for item in items {
         zip_put(&mut zw, item, level, password, ctx)?;
     }
@@ -1825,10 +1786,50 @@ pub(crate) fn create_part(part: &Path) -> std::io::Result<File> {
     fs::OpenOptions::new().write(true).create_new(true).open(part)
 }
 
-fn write_7z(items: &[Item], part: &Path, level: u32, password: Option<&str>, dict: Option<u64>, ctx: &mut CompressCtx) -> Result<()> {
+/// What [`compress_with`] writes an archive into before it gets its name: its `.part` file, or the parts it is split into.
+pub(crate) enum Part {
+    One(File, PathBuf),
+    Split(volume::VolumeWriter),
+}
+
+impl Part {
+    /// The file's name for messages: the `.part` file's, or the archive's for its parts.
+    pub(crate) fn path(&self) -> &Path {
+        match self {
+            Part::One(_, path) => path,
+            Part::Split(v) => v.path(),
+        }
+    }
+}
+
+impl Write for Part {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            Part::One(f, _) => f.write(buf),
+            Part::Split(v) => v.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Part::One(f, _) => f.flush(),
+            Part::Split(v) => v.flush(),
+        }
+    }
+}
+
+impl Seek for Part {
+    fn seek(&mut self, from: SeekFrom) -> io::Result<u64> {
+        match self {
+            Part::One(f, _) => f.seek(from),
+            Part::Split(v) => v.seek(from),
+        }
+    }
+}
+
+fn write_7z(items: &[Item], part: &mut Part, level: u32, password: Option<&str>, dict: Option<u64>, ctx: &mut CompressCtx) -> Result<()> {
     use sevenz_rust2::{ArchiveEntry, SourceReader};
-    let file = create_part(part).with_context(|| crate::tr::tr("7z oluşturulamadı"))?;
-    let mut sw = sevenz_rust2::ArchiveWriter::new(file).map_err(|e| anyhow::Error::new(e).context(crate::tr::tr("7z oluşturulamadı")))?;
+    let mut sw = sevenz_rust2::ArchiveWriter::new(part).map_err(|e| anyhow::Error::new(e).context(crate::tr::tr("7z oluşturulamadı")))?;
     sw.set_content_methods(sz_content_methods_mt(level, password, true, dict));
     // folders and empty files carry no data
     for item in items.iter().filter(|i| i.is_dir || i.size == 0) {
@@ -1887,8 +1888,8 @@ fn tar_put<W: Write>(tb: &mut tar::Builder<W>, item: &Item, ctx: &mut CompressCt
     Ok(())
 }
 
-fn write_tar_zst(items: &[Item], part: &Path, level: u32, ctx: &mut CompressCtx) -> Result<()> {
-    let mut enc = zstd::Encoder::new(BufWriter::with_capacity(CHUNK, create_part(part)?), zstd_level(level))?;
+fn write_tar_zst(items: &[Item], part: &mut Part, level: u32, ctx: &mut CompressCtx) -> Result<()> {
+    let mut enc = zstd::Encoder::new(BufWriter::with_capacity(CHUNK, part), zstd_level(level))?;
     let _ = enc.long_distance_matching(level >= 7);
     // zstd's own worker threads (it compresses jobs of ~a few MB in parallel)
     let _ = enc.multithread(std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 16) as u32);
@@ -1901,8 +1902,8 @@ fn write_tar_zst(items: &[Item], part: &Path, level: u32, ctx: &mut CompressCtx)
     Ok(())
 }
 
-fn write_tar(items: &[Item], part: &Path, ctx: &mut CompressCtx) -> Result<()> {
-    let mut tb = tar::Builder::new(BufWriter::with_capacity(CHUNK, create_part(part)?));
+fn write_tar(items: &[Item], part: &mut Part, ctx: &mut CompressCtx) -> Result<()> {
+    let mut tb = tar::Builder::new(BufWriter::with_capacity(CHUNK, part));
     for item in items {
         tar_put(&mut tb, item, ctx)?;
     }
@@ -1910,8 +1911,8 @@ fn write_tar(items: &[Item], part: &Path, ctx: &mut CompressCtx) -> Result<()> {
     Ok(())
 }
 
-fn write_tar_gz(items: &[Item], part: &Path, level: u32, ctx: &mut CompressCtx) -> Result<()> {
-    let enc = flate2::write::GzEncoder::new(BufWriter::with_capacity(CHUNK, create_part(part)?), flate2::Compression::new(level.min(9)));
+fn write_tar_gz(items: &[Item], part: &mut Part, level: u32, ctx: &mut CompressCtx) -> Result<()> {
+    let enc = pardeflate::ParGz::new(BufWriter::with_capacity(CHUNK, part), level.min(9))?;
     let mut tb = tar::Builder::new(enc);
     for item in items {
         tar_put(&mut tb, item, ctx)?;
@@ -2198,6 +2199,79 @@ mod tests {
             let _ = fs::remove_dir_all(&out);
             let _ = fs::remove_dir_all(&root);
         }
+    }
+
+    /// Every format, straight into its parts. Parts of 10 KB make the 700 KB file span more parts than stay open, so the headers
+    /// zip and 7z fill in at the end go into reopened parts.
+    #[test]
+    fn every_format_is_written_into_its_parts() {
+        let root = make_tree();
+        let pw = "gizli-şifre";
+        let cases = [
+            (Format::Zip, "a.zip", None),
+            (Format::Zip, "p.zip", Some(pw)),
+            (Format::SevenZ, "a.7z", None),
+            (Format::SevenZ, "p.7z", Some(pw)),
+            (Format::Tar, "a.tar", None),
+            (Format::TarGz, "a.tar.gz", None),
+            (Format::TarZst, "a.tar.zst", None),
+        ];
+        for (format, name, password) in cases {
+            let out = tmp("parts");
+            let opts = CompressOptions { password: password.map(str::to_string), volume_size: Some(10_000), ..Default::default() };
+            let st = compress_with(&[root.clone()], &out.join(name), format, 0, &opts, &mut |_| {}, &|| false).unwrap();
+            let parts: Vec<PathBuf> = fs::read_dir(&out).unwrap().flatten().map(|e| e.path()).collect();
+            assert!(parts.iter().all(|p| p.extension().is_none_or(|e| e != "part")), "{name}: {parts:?}");
+            assert!(parts.iter().all(|p| fs::metadata(p).unwrap().len() <= 10_000), "{name}");
+            assert_eq!(parts.iter().map(|p| fs::metadata(p).unwrap().len()).sum::<u64>(), st.archive_bytes, "{name}");
+            if st.archive_bytes > 10_000 {
+                assert_eq!(st.path, out.join(format!("{name}.001")), "{name}");
+                assert_eq!(parts.len() as u64, st.archive_bytes.div_ceil(10_000), "{name}");
+            } else {
+                assert_eq!(st.path, out.join(name), "{name}");
+            }
+            if format == Format::Zip && password.is_none() {
+                let whole = out.join("whole").join(name);
+                compress_with(&[root.clone()], &whole, format, 0, &CompressOptions::default(), &mut |_| {}, &|| false).unwrap();
+                let mut joined = Vec::new();
+                volume::VolumeReader::open(&volume_set(&st.path)).unwrap().read_to_end(&mut joined).unwrap();
+                assert!(joined == fs::read(&whole).unwrap(), "{name}: the parts differ from the archive written whole");
+            }
+            let o = Options { password: password.map(str::to_string), ..Default::default() };
+            let dest = out.join("back");
+            let es = extract_with(&st.path, &dest, &o, &mut |_| {}, &|| false).unwrap();
+            assert_eq!(es.files, 4, "{name}");
+            assert_same(&root, &dest.join("proje"));
+            let _ = fs::remove_dir_all(&out);
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Cancelled halfway, an archive being split leaves none of its parts behind.
+    #[test]
+    fn a_cancelled_split_archive_leaves_no_part() {
+        let root = make_tree();
+        let out = tmp("parts-cancel");
+        let opts = CompressOptions { volume_size: Some(10_000), ..Default::default() };
+        let parts_made = || fs::read_dir(&out).map_or(0, |d| d.count());
+        let e = compress_with(&[root.clone()], &out.join("c.zip"), Format::Zip, 0, &opts, &mut |_| {}, &|| parts_made() >= 3).unwrap_err();
+        assert!(e.downcast_ref::<Cancelled>().is_some(), "{e:#}");
+        assert_eq!(fs::read_dir(&out).unwrap().count(), 0);
+        let _ = fs::remove_dir_all(&out);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A part that a run which stopped halfway left in the folder being packed is not packed into the new archive.
+    #[test]
+    fn a_leftover_part_is_not_packed() {
+        let root = make_tree();
+        fs::write(root.join("proje.zip.001.part"), b"left behind").unwrap();
+        let opts = CompressOptions { volume_size: Some(10_000), ..Default::default() };
+        let st = compress_with(&[root.clone()], &root.join("proje.zip"), Format::Zip, 0, &opts, &mut |_| {}, &|| false).unwrap();
+        let entries = list(&st.path).unwrap();
+        assert!(!entries.iter().any(|e| e.path.contains("proje.zip")), "{:?}", entries.iter().map(|e| &e.path).collect::<Vec<_>>());
+        assert_eq!(entries.iter().filter(|e| !e.is_dir).count(), 4);
+        let _ = fs::remove_dir_all(&root);
     }
 
     /// A tar's small files go through the writer pool; `Options::max_bytes` must count those too, or a crafted `.tar.gz`

@@ -3156,5 +3156,11 @@
  "31e2a9df": "Mga folder at Win+E sa rustyfiles",
  "2211df2d": "Kasama ang Dock, Start at desktop",
  "e68f011d": "Hindi nagsisimula ang Explorer",
- "fc0601e9": "Walang tugma sa mga switch ang mode"
+ "fc0601e9": "Walang tugma sa mga switch ang mode",
+ "caba98b1": "Hindi folder ang itinuturo ng shortcut na ito: mga folder lamang ang maaaring i-pin sa sidebar.",
+ "9308e44f": "Mga folder na binuksan mula sa ibang lugar",
+ "6391aa62": "Win+E, ang desktop, at mga folder na binubuksan sa halip na Explorer at ng iba pang programa: magbubukas ang mga ito sa bagong tab ng bukas na bintana, o sa sarili nilang bintana.",
+ "1208ad41": "Isang bar habang naka-maximize ang bintana",
+ "3b7db618": "Palaging isang bar",
+ "73e85597": "Sa isang bar, magkakadikit ang tatlong isla bilang isang bar sa buong screen: kapag naka-maximize lamang ang isang bintana, o palagi. Ang itsura ng bar ay nakadepende sa \"Backdrop ng Dock kapag naka-maximize\". Gumagana ito habang naka-on ang \"Huwag hayaang pumailalim ang mga window sa Dock\", at nagtatago pa rin sa full screen at kapag awtomatikong nakatago."
 }

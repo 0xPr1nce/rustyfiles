@@ -3156,5 +3156,11 @@
  "31e2a9df": "Dossiers et Win+E dans rustyfiles",
  "2211df2d": "Plus le Dock, le menu Démarrer et le bureau",
  "e68f011d": "L'Explorateur ne démarre pas",
- "fc0601e9": "Les interrupteurs ne correspondent à aucun mode"
+ "fc0601e9": "Les interrupteurs ne correspondent à aucun mode",
+ "caba98b1": "Ce raccourci ne pointe pas vers un dossier : seuls les dossiers peuvent être épinglés à la barre latérale.",
+ "9308e44f": "Dossiers ouverts depuis ailleurs",
+ "6391aa62": "Win+E, le Bureau, les dossiers ouverts à la place de l'Explorateur et d'autres programmes : ils s'ouvrent dans un nouvel onglet de la fenêtre ouverte, ou dans une fenêtre à part.",
+ "1208ad41": "Une seule barre quand une fenêtre est agrandie",
+ "3b7db618": "Toujours une seule barre",
+ "73e85597": "Avec une seule barre, les trois îlots se réunissent en une barre sur tout l'écran : seulement lorsqu'une fenêtre est agrandie, ou toujours. L'aspect de la barre vient de « Fond du Dock en mode agrandi ». Cela fonctionne lorsque « Empêcher les fenêtres de passer sous le Dock » est activé, et la barre reste masquée en plein écran et quand le Dock se masque automatiquement."
 }

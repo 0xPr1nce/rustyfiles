@@ -3156,5 +3156,11 @@
  "31e2a9df": "Foldere și Win+E în rustyfiles",
  "2211df2d": "Plus Dock, Start și desktop",
  "e68f011d": "Exploratorul de fișiere nu pornește",
- "fc0601e9": "Comutatoarele nu corespund niciunui mod"
+ "fc0601e9": "Comutatoarele nu corespund niciunui mod",
+ "caba98b1": "Această scurtătură nu indică un dosar: în bara laterală pot fi fixate doar dosare.",
+ "9308e44f": "Dosare deschise din alte locuri",
+ "6391aa62": "Win+E, desktopul, dosarele deschise în locul Exploratorului și în alte programe: se deschid într-o filă nouă a ferestrei deschise sau într-o fereastră proprie.",
+ "1208ad41": "O singură bară cât timp o fereastră este maximizată",
+ "3b7db618": "Întotdeauna o singură bară",
+ "73e85597": "Cu o singură bară, cele trei insule se unesc într-o singură bară pe toată lățimea ecranului: doar cât timp o fereastră este maximizată sau mereu. Aspectul barei depinde de „Fundal Dock la maximizare”. Funcționează cât timp „Împiedică ferestrele să intre sub Dock” este activată și tot se ascunde în ecranul complet și când Dock-ul este ascuns automat."
 }

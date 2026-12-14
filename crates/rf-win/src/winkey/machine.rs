@@ -45,16 +45,23 @@ pub enum Combo {
     /// Win+I: Windows Settings. Explorer is the one that answers it, so with no Explorer it did nothing (issue 2279); taken only while
     /// no Explorer is the shell.
     Settings,
+    /// Win+X: the Start button's menu of system tools. Explorer is the one that answers it, so with no Explorer it did nothing; taken
+    /// only while no Explorer is the shell, like Win+I.
+    SystemMenu,
+    /// Win+S or Win+Q: the dock's search (taken only when Settings asks for it: `Shared::search_on`).
+    Search,
 }
 
 pub const VK_E: u32 = 0x45;
 pub const VK_D: u32 = 0x44;
 pub const VK_R: u32 = 0x52;
 pub const VK_I: u32 = 0x49;
+pub const VK_X: u32 = 0x58;
 pub const VK_S: u32 = 0x53;
 pub const VK_V: u32 = 0x56;
 pub const VK_OEM_PERIOD: u32 = 0xBE;
 pub const VK_SPACE: u32 = 0x20;
+pub const VK_Q: u32 = 0x51;
 pub const VK_SHIFT: u32 = 0x10;
 pub const VK_LSHIFT: u32 = 0xA0;
 pub const VK_RSHIFT: u32 = 0xA1;
@@ -72,9 +79,12 @@ const fn combo_of(vk: u32, input_panels: bool) -> Option<Combo> {
         VK_D => Some(Combo::Desktop),
         VK_R => Some(Combo::Run),
         VK_I => Some(Combo::Settings),
+        VK_X => Some(Combo::SystemMenu),
         VK_OEM_PERIOD if input_panels => Some(Combo::InputPanel(View::Emoji)),
         VK_V if input_panels => Some(Combo::InputPanel(View::Clipboard)),
         VK_SPACE if input_panels => Some(Combo::NextLayout),
+        // (Win+Shift+S is the snip: a held Shift keeps it out of here)
+        VK_S | VK_Q => Some(Combo::Search),
         0x31..=0x39 => Some(Combo::App((vk - 0x31) as u8)),
         _ => None,
     }
@@ -162,6 +172,13 @@ impl WinMachine {
     /// Beside Explorer, its panel keys count as other keys during the hold (issue 1097).
     pub fn feed_ex(&mut self, vk: u32, down: bool, injected: bool, modifier_held: bool, shift_only: bool, input_panels: bool) -> WinOutcome {
         if injected {
+            // A key another program sends while a Windows key is held still makes the hold a chord: a hotkey daemon such as whkd
+            // swallows the chord's own key and sends a dummy key (0xE8) in its place, the way it tells Windows' Start not to open,
+            // so without this the hold looked like a clean tap and our Start opened too (issue 2308). Otherwise ignored: our own
+            // mask key comes after the release, and the Dock's Start button sends the Windows key itself.
+            if down && !is_win(vk) && self.any_down() {
+                self.clean = false;
+            }
             return WinOutcome::Nothing;
         }
         if !is_win(vk) {
@@ -333,11 +350,13 @@ mod tests {
         assert_eq!(m.feed(VK_LWIN, true, true, false), WinOutcome::Nothing);
         assert_eq!(m.feed(VK_LWIN, false, true, false), WinOutcome::Nothing);
         assert!(!m.any_down());
-        // and the mask key in the middle of a real tap does not spoil it
+        // our mask key comes back after the release it was sent for: it changes nothing, and the next tap is one
         let mut t = WinMachine::new();
         t.feed(VK_LWIN, true, false, false);
+        assert_eq!(t.feed(VK_LWIN, false, false, false), WinOutcome::Tap);
         assert_eq!(t.feed(E8, true, true, false), WinOutcome::Nothing);
         assert_eq!(t.feed(E8, false, true, false), WinOutcome::Nothing);
+        t.feed(VK_LWIN, true, false, false);
         assert_eq!(t.feed(VK_LWIN, false, false, false), WinOutcome::Tap);
     }
 
@@ -369,6 +388,19 @@ mod tests {
         assert!(!u.any_down());
         u.observe_unseen(VK_RWIN, true, true);
         assert!(!u.any_down());
+    }
+
+    #[test]
+    fn a_key_another_program_sends_during_the_hold_makes_it_a_chord() {
+        // whkd on Win+Return: Return is swallowed, 0xE8 is sent in its place, then the Windows key comes up (issue 2308)
+        let mut m = WinMachine::new();
+        assert_eq!(m.feed(VK_LWIN, true, false, false), WinOutcome::Nothing);
+        assert_eq!(m.feed(0xE8, true, true, false), WinOutcome::Nothing);
+        assert_eq!(m.feed(0xE8, false, true, false), WinOutcome::Nothing);
+        assert_eq!(m.feed(VK_LWIN, false, false, false), WinOutcome::Nothing);
+        // a key sent with no Windows key held changes nothing: the next tap is one
+        assert_eq!(m.feed(0xE8, true, true, false), WinOutcome::Nothing);
+        assert_eq!(run(&mut m, &[(VK_LWIN, true), (VK_LWIN, false)])[1], WinOutcome::Tap);
     }
 
     #[test]
@@ -498,10 +530,13 @@ mod tests {
     }
 
     #[test]
-    fn win_and_s_without_shift_is_windows_search_and_not_ours() {
-        let mut m = WinMachine::new();
-        let r = feed_snip(&mut m, &[(VK_LWIN, true), (KEY_S, true), (KEY_S, false), (VK_LWIN, false)]);
-        assert!(r.iter().all(|o| *o == WinOutcome::Nothing), "{r:?}");
+    fn win_and_s_or_q_without_shift_is_the_search_not_the_snip() {
+        // (whether the search is taken or left to Windows is the layer's decision: `Shared::search_on`)
+        for key in [KEY_S, VK_Q] {
+            let mut m = WinMachine::new();
+            let r = feed_snip(&mut m, &[(VK_LWIN, true), (key, true), (key, false), (VK_LWIN, false)]);
+            assert_eq!(r, vec![WinOutcome::Nothing, WinOutcome::Combo(Combo::Search), WinOutcome::Nothing, WinOutcome::Nothing], "{key:#x}");
+        }
     }
 
     #[test]

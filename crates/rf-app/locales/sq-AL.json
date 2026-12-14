@@ -3156,5 +3156,11 @@
  "31e2a9df": "Dosjet dhe Win+E në rustyfiles",
  "2211df2d": "Plus Dock-un, Start-in dhe desktopin",
  "e68f011d": "Explorer nuk nisët",
- "fc0601e9": "Ndërrimet nuk përputhen me asnjë mënyrë"
+ "fc0601e9": "Ndërrimet nuk përputhen me asnjë mënyrë",
+ "caba98b1": "Kjo shkurtore nuk tregon te një dosje: në panelin anësor mund të fiksohen vetëm dosjet.",
+ "9308e44f": "Dosjet e hapura nga diku tjetër",
+ "6391aa62": "Win+E, desktopi, dosjet e hapura në vend të Explorer dhe të programeve të tjera: hapen në një skedë të re të dritares së hapur, ose në një dritare të veten.",
+ "1208ad41": "Një shirit kur dritarja është maksimizuar",
+ "3b7db618": "Gjithmonë një shirit",
+ "73e85597": "Me një shirit, tre ishujt bashkohen në një shirit të vetëm në gjithë ekranin: vetëm kur një dritare është maksimizuar, ose gjithmonë. Pamja e shiritit vjen nga \"Sfondi i Dock kur është maksimizuar\". Funksionon kur \"Mos lejo që dritaret të futen nën Dock\" është e ndezur, dhe fshihet edhe në ekran të plotë dhe kur Dock-u fshihet automatikisht."
 }

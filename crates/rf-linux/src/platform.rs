@@ -13,7 +13,7 @@ pub mod accent {
     pub const DEFAULT_ACCENT: u32 = 0x0078D4;
     static OVERRIDE: AtomicU32 = AtomicU32::new(u32::MAX);
 
-    #[derive(Debug, Clone, Copy)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct AccentPalette {
         pub shades: [u32; 7],
     }
@@ -33,7 +33,124 @@ pub mod accent {
         Some(AccentPalette { shades })
     }
 
-    pub fn system_palette() -> Option<AccentPalette> { Some(from_color(DEFAULT_ACCENT)) }
+    // The desktop's accent colour (issue 2): KDE's AccentColor, a pywal palette (the colour a riced Hyprland or Sway desktop is
+    // drawn in), GNOME's accent-color. Files are read at once; GNOME's setting needs `gsettings`, asked on a thread of its own so the
+    // first paint never waits for it (the next paint has it).
+    static GNOME: std::sync::OnceLock<(Option<u32>, Option<bool>)> = std::sync::OnceLock::new();
+    static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    fn home() -> std::path::PathBuf { std::env::var_os("HOME").map(Into::into).unwrap_or_default() }
+
+    fn rgb_of(text: &str) -> Option<u32> {
+        let p: Vec<u32> = text.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+        (p.len() >= 3).then(|| (p[0].min(255) << 16) | (p[1].min(255) << 8) | p[2].min(255))
+    }
+
+    fn kde_value(section: &str, key: &str) -> Option<String> {
+        kde_value_in(&std::fs::read_to_string(dirs::config_dir()?.join("kdeglobals")).ok()?, section, key)
+    }
+
+    /// A value of KDE's `kdeglobals` (an ini file).
+    fn kde_value_in(text: &str, section: &str, key: &str) -> Option<String> {
+        let mut inside = false;
+        for line in text.lines() {
+            let line = line.trim();
+            if line.starts_with('[') {
+                inside = line == format!("[{section}]");
+            } else if inside {
+                if let Some(v) = line.strip_prefix(key).and_then(|r| r.strip_prefix('=')) {
+                    return Some(v.to_string());
+                }
+            }
+        }
+        None
+    }
+
+    fn pywal() -> Option<(u32, bool)> {
+        pywal_in(&std::fs::read_to_string(home().join(".cache/wal/colors.json")).ok()?)
+    }
+
+    /// pywal's `colors.json`: its `color4` is the colour a pywal theme draws its accents in (bars, borders), and its background
+    /// says dark or light.
+    fn pywal_in(text: &str) -> Option<(u32, bool)> {
+        let v: serde_json::Value = serde_json::from_str(text).ok()?;
+        let accent = parse_hex(v["colors"]["color4"].as_str()?)?;
+        let bg = parse_hex(v["special"]["background"].as_str()?)?;
+        Some((accent, luminance(bg) < 0.5))
+    }
+
+    pub fn gnome_named(name: &str) -> Option<u32> {
+        Some(match name.trim().trim_matches('\'') {
+            "blue" => 0x3584E4,
+            "teal" => 0x2190A4,
+            "green" => 0x3A944A,
+            "yellow" => 0xC88800,
+            "orange" => 0xED5B00,
+            "red" => 0xE62D42,
+            "pink" => 0xD56199,
+            "purple" => 0x9141AC,
+            "slate" => 0x6F8396,
+            _ => return None,
+        })
+    }
+
+    fn gnome() -> (Option<u32>, Option<bool>) {
+        if let Some(v) = GNOME.get() {
+            return *v;
+        }
+        if !ASKED.swap(true, Ordering::Relaxed) {
+            std::thread::spawn(|| {
+                let ask = |key: &str| {
+                    std::process::Command::new("gsettings").args(["get", "org.gnome.desktop.interface", key]).stderr(std::process::Stdio::null()).output().ok()
+                        .filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                };
+                let accent = ask("accent-color").and_then(|n| gnome_named(&n));
+                let dark = ask("color-scheme").map(|s| s.contains("dark"));
+                let _ = GNOME.set((accent, dark));
+            });
+        }
+        (None, None)
+    }
+
+    fn luminance(c: u32) -> f32 {
+        let (r, g, b) = ((c >> 16) & 255, (c >> 8) & 255, c & 255);
+        (0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32) / 255.0
+    }
+
+    /// (accent, dark), read again at most every few seconds: the palette asks on every paint, and a changed wallpaper (pywal) or
+    /// desktop setting is followed soon enough
+    /// The desktop's colour as last read: (when, accent, dark, whether GNOME had answered).
+    static LAST: parking_lot::Mutex<Option<(std::time::Instant, Option<u32>, bool, bool)>> = parking_lot::Mutex::new(None);
+
+    /// Forgets the colour read last: the next look reads the desktop again (a new pywal palette was just written; without this
+    /// it showed only once the 3 s were over).
+    pub fn forget() { *LAST.lock() = None; }
+
+    fn desktop() -> (Option<u32>, bool) {
+        let mut last = LAST.lock();
+        let gnome_now = GNOME.get().is_some();
+        if let Some((at, a, d, had_gnome)) = *last {
+            if at.elapsed() < std::time::Duration::from_secs(3) && had_gnome == gnome_now {
+                return (a, d);
+            }
+        }
+        let accent = kde_value("General", "AccentColor").and_then(|v| rgb_of(&v)).or_else(|| pywal().map(|p| p.0)).or_else(|| gnome().0);
+        let dark = read_dark();
+        *last = Some((std::time::Instant::now(), accent, dark, GNOME.get().is_some()));
+        (accent, dark)
+    }
+
+    pub fn desktop_accent() -> Option<u32> { desktop().0 }
+
+    fn mix(c: u32, with: u32, t: f32) -> u32 {
+        let ch = |s: u32| -> u32 {
+            let (a, b) = (((c >> s) & 255) as f32, ((with >> s) & 255) as f32);
+            ((a + (b - a) * t).round() as u32).min(255) << s
+        };
+        ch(16) | ch(8) | ch(0)
+    }
+
+    pub fn system_palette() -> Option<AccentPalette> { Some(from_color(desktop_accent().unwrap_or(DEFAULT_ACCENT))) }
 
     pub fn set_override(color: Option<u32>) {
         OVERRIDE.store(color.unwrap_or(u32::MAX), Ordering::Relaxed);
@@ -45,11 +162,13 @@ pub mod accent {
     }
 
     pub fn palette() -> Option<AccentPalette> {
-        Some(from_color(override_color().unwrap_or(DEFAULT_ACCENT)))
+        Some(from_color(color()))
     }
 
+    /// Windows' seven accent shades (light 3, 2, 1, the colour, dark 1, 2, 3), made from one colour.
     pub fn from_color(base: u32) -> AccentPalette {
-        AccentPalette { shades: [base; 7] }
+        let w = 0xFFFFFF;
+        AccentPalette { shades: [mix(base, w, 0.60), mix(base, w, 0.40), mix(base, w, 0.20), base, mix(base, 0, 0.20), mix(base, 0, 0.40), mix(base, 0, 0.60)] }
     }
 
     pub fn parse_hex(text: &str) -> Option<u32> {
@@ -59,10 +178,54 @@ pub mod accent {
     }
 
     pub fn to_hex(color: u32) -> String { format!("#{:06X}", color & 0x00FF_FFFF) }
-    pub fn color() -> u32 { override_color().unwrap_or(DEFAULT_ACCENT) }
+    pub fn color() -> u32 { override_color().or_else(desktop_accent).unwrap_or(DEFAULT_ACCENT) }
     pub fn dark_from_value(light_theme: Option<u32>) -> bool { light_theme == Some(0) }
-    pub fn system_is_dark() -> bool { true }
-    pub fn apps_use_dark() -> bool { true }
+    /// KDE's window colour, a pywal background, GNOME's colour scheme, a GTK theme named dark; dark when nothing says.
+    pub fn system_is_dark() -> bool { desktop().1 }
+    fn read_dark() -> bool {
+        if let Some(bg) = kde_value("Colors:Window", "BackgroundNormal").and_then(|v| rgb_of(&v)) {
+            return luminance(bg) < 0.5;
+        }
+        if let Some((_, dark)) = pywal() {
+            return dark;
+        }
+        if let Some(dark) = gnome().1 {
+            return dark;
+        }
+        std::env::var("GTK_THEME").map_or(true, |t| t.to_ascii_lowercase().contains("dark"))
+    }
+    pub fn apps_use_dark() -> bool { system_is_dark() }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn kde_accent_and_window_colour_are_read() {
+            let text = "[General]\nAccentColor=61,174,233\n\n[Colors:Window]\nBackgroundNormal=32,35,38\n";
+            assert_eq!(kde_value_in(text, "General", "AccentColor").and_then(|v| rgb_of(&v)), Some(0x3DAEE9));
+            let bg = kde_value_in(text, "Colors:Window", "BackgroundNormal").and_then(|v| rgb_of(&v)).unwrap();
+            assert!(luminance(bg) < 0.5);
+            assert_eq!(kde_value_in(text, "Colors:View", "BackgroundNormal"), None);
+        }
+
+        #[test]
+        fn a_pywal_palette_gives_the_accent_and_dark() {
+            let text = r##"{"special": {"background": "#0b0d10", "foreground": "#c2c2c3"}, "colors": {"color0": "#0b0d10", "color4": "#3D5E85"}}"##;
+            assert_eq!(pywal_in(text), Some((0x3D5E85, true)));
+            assert_eq!(pywal_in("{}"), None);
+        }
+
+        #[test]
+        fn gnome_names_and_shades() {
+            assert_eq!(gnome_named("'purple'"), Some(0x9141AC));
+            assert_eq!(gnome_named("'nope'"), None);
+            let p = from_color(0x3D5E85);
+            assert_eq!(p.base(), 0x3D5E85);
+            // lighter shades before the colour, darker after it
+            assert!(luminance(p.light2()) > luminance(p.base()) && luminance(p.dark1()) < luminance(p.base()));
+        }
+    }
 }
 
 pub mod apppkg {
@@ -122,12 +285,19 @@ pub mod clipboard {
     use std::path::PathBuf;
     use crate::fileops::Transfer;
 
+    pub enum Content {
+        Png(Vec<u8>),
+        Rgba { w: u32, h: u32, rgba: Vec<u8> },
+        Text(String),
+    }
+
     pub fn clear(_owner: isize) -> anyhow::Result<()> { Ok(()) }
     pub fn sequence() -> u32 { 0 }
     pub fn set_files(_owner: isize, _paths: &[PathBuf], _kind: Transfer) -> anyhow::Result<()> { Ok(()) }
     pub fn has_files() -> bool { false }
     pub fn can_paste() -> bool { false }
     pub fn get_files(_owner: isize) -> anyhow::Result<Option<(Vec<PathBuf>, Transfer)>> { Ok(None) }
+    pub fn get_content(_owner: isize) -> anyhow::Result<Option<Content>> { Ok(None) }
     pub fn set_image(_owner: isize, _w: u32, _h: u32, _rgba: &[u8], _png: &[u8]) -> anyhow::Result<()> { Ok(()) }
 }
 
@@ -171,7 +341,49 @@ pub mod dialogs {
         Save { filters: &'a [(&'a str, &'a str)], default_name: &'a str },
     }
 
-    pub fn pick(_owner: isize, _title: &str, _kind: Pick<'_>) -> Option<PathBuf> { None }
+    /// The desktop's own chooser: zenity (GTK) or, on KDE, kdialog. Issue 2: as a stub every "Choose a folder" (Ferry's folder
+    /// for received files among them) did nothing on Linux. None when cancelled or when neither program is there.
+    pub fn pick(_owner: isize, title: &str, kind: Pick<'_>) -> Option<PathBuf> {
+        let out = if crate::on_path("zenity") {
+            let mut c = std::process::Command::new("zenity");
+            c.args(["--file-selection", &format!("--title={title}")]);
+            match &kind {
+                Pick::Folder => {
+                    c.arg("--directory");
+                }
+                Pick::File { filters } => {
+                    c.args(zenity_filters(filters));
+                }
+                Pick::Save { filters, default_name } => {
+                    c.args(["--save", "--confirm-overwrite", &format!("--filename={default_name}")]).args(zenity_filters(filters));
+                }
+            }
+            c.output().ok()?
+        } else if crate::on_path("kdialog") {
+            let mut c = std::process::Command::new("kdialog");
+            c.args(["--title", title]);
+            match &kind {
+                Pick::Folder => c.args(["--getexistingdirectory", "."]),
+                Pick::File { .. } => c.args(["--getopenfilename", "."]),
+                Pick::Save { default_name, .. } => c.args(["--getsavefilename", default_name]),
+            };
+            c.output().ok()?
+        } else {
+            log::warn!("pick: neither zenity nor kdialog is installed");
+            return None;
+        };
+        let path = String::from_utf8_lossy(&out.stdout).trim_end_matches(['\r', '\n']).to_string();
+        (out.status.success() && !path.is_empty()).then(|| PathBuf::from(path))
+    }
+    /// Windows' filters ("Pictures", "*.png;*.jpg") as zenity's ("--file-filter=Pictures | *.png *.jpg").
+    fn zenity_filters(filters: &[(&str, &str)]) -> Vec<String> {
+        filters.iter().map(|(name, pattern)| format!("--file-filter={name} | {}", pattern.replace(';', " "))).collect()
+    }
+    #[cfg(test)]
+    #[test]
+    fn filters_are_written_the_zenity_way() {
+        assert_eq!(zenity_filters(&[("Pictures", "*.png;*.jpg")]), vec!["--file-filter=Pictures | *.png *.jpg".to_string()]);
+    }
     pub fn starts_with_windows() -> bool { false }
     pub fn starts_with_windows_as(_name: &str) -> bool { false }
     pub fn set_start_with_windows(_exe: &Path, _on: bool) -> anyhow::Result<()> { Ok(()) }
@@ -228,6 +440,9 @@ pub mod diskusage {
         pub fn start(root: PathBuf) -> DiskScan {
             DiskScan { root, done: std::sync::atomic::AtomicBool::new(false) }
         }
+        pub fn start_with(root: PathBuf, _fast: impl FnOnce(&Path, &std::sync::atomic::AtomicBool, &Progress) -> Option<DiskTree> + Send + 'static) -> DiskScan {
+            Self::start(root)
+        }
         pub fn progress(&self) -> (u64, u64) { (0, 0) }
         pub fn take(&self) -> Option<DiskTree> {
             if !self.done.swap(true, std::sync::atomic::Ordering::Relaxed) {
@@ -280,6 +495,8 @@ pub mod drives {
         pub free: u64,
         pub fs: String,
         pub external: bool,
+        /// Listed but not mounted (an unmounted partition, a card reader with no card), as on Windows.
+        pub no_media: bool,
     }
 
     impl Drive {
@@ -309,34 +526,30 @@ pub mod drives {
     pub fn set_hidden(mask: u32) { HIDDEN_MASK.store(mask, Ordering::Relaxed); }
     pub fn hidden() -> u32 { HIDDEN_MASK.load(Ordering::Relaxed) }
     pub fn policy_hidden() -> u32 { 0 }
-    pub fn visible_drives() -> Vec<Drive> { list_drives() }
-    pub fn letter_present(_letter: char) -> bool { false }
-
-    /// Minimal root volume entry for scaffolding; UDisks2 / mount enumeration lands in a follow-up PR.
-    pub fn list_drives() -> Vec<Drive> {
-        vec![Drive {
-            root: PathBuf::from("/"),
-            letter: '/',
-            label: "File System".into(),
-            kind: DriveKind::Fixed,
-            total: 0,
-            free: 0,
-            fs: String::new(),
-            external: false,
-        }]
+    pub fn visible_drives() -> Vec<Drive> {
+        let hidden = hidden();
+        list_drives().into_iter().filter(|d| letter_bit(d.letter).is_none_or(|b| hidden & b == 0)).collect()
     }
+    pub fn letter_present(letter: char) -> bool { list_drives().iter().any(|d| d.letter.eq_ignore_ascii_case(&letter)) }
+
+    /// The mounted and mountable volumes (crate::devices: sysfs, udev and mountinfo).
+    pub fn list_drives() -> Vec<Drive> { crate::devices::drives().into_iter().map(|(d, _)| d).collect() }
 
     pub fn share_label(_share: &str) -> Option<String> { None }
     pub fn mapped_label(_share: &str) -> Option<String> { None }
     pub fn set_mapped_label(_share: &str, _label: &str) -> std::io::Result<()> { Ok(()) }
     pub fn share_of(_letter: char) -> Option<String> { None }
     pub fn mapped_drives() -> Vec<(char, String)> { Vec::new() }
-    pub fn is_network_path(_p: &Path) -> bool { false }
-    pub fn external_bus(_letter: char) -> bool { false }
-    pub fn is_removable(_path: &Path) -> bool { false }
-    pub fn slow_to_read(_path: &Path) -> bool { false }
-    pub fn drive_mask() -> u32 { 0 }
-    pub fn seek_penalty(_path: &Path) -> Option<bool> { None }
+    fn volume_of(p: &Path) -> Option<crate::devices::Volume> {
+        // the volume whose mount point is the longest prefix of the path
+        crate::devices::scan().into_iter().filter(|v| v.mount.as_ref().is_some_and(|m| p.starts_with(m))).max_by_key(|v| v.mount.as_ref().map_or(0, |m| m.as_os_str().len()))
+    }
+    pub fn is_network_path(p: &Path) -> bool { volume_of(p).is_some_and(|v| v.network) }
+    pub fn external_bus(letter: char) -> bool { list_drives().iter().any(|d| d.letter.eq_ignore_ascii_case(&letter) && d.external) }
+    pub fn is_removable(path: &Path) -> bool { volume_of(path).is_some_and(|v| v.removable) }
+    pub fn slow_to_read(path: &Path) -> bool { volume_of(path).is_some_and(|v| v.network || v.rotational) }
+    pub fn drive_mask() -> u32 { crate::devices::mask() }
+    pub fn seek_penalty(path: &Path) -> Option<bool> { volume_of(path).filter(|v| !v.network).map(|v| v.rotational) }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum Bus { Nvme, Sata, Usb, Sd, Raid, Spaces, Scsi, Virtual, Other(u32) }
@@ -363,9 +576,24 @@ pub mod drives {
         ];
     }
 
-    pub fn disk_info(_path: &Path) -> DiskInfo { DiskInfo::default() }
-    pub fn disk_kind(_path: &Path) -> DiskKind { DiskKind::Unknown }
-    pub fn kind_from(_i: &DiskInfo) -> DiskKind { DiskKind::Unknown }
+    pub fn disk_info(path: &Path) -> DiskInfo {
+        let Some(v) = volume_of(path) else { return DiskInfo::default() };
+        let bus = if v.network { None } else if v.usb { Some(Bus::Usb) } else if v.disk.starts_with("nvme") { Some(Bus::Nvme) } else if v.disk.starts_with("mmcblk") { Some(Bus::Sd) } else if v.disk.starts_with("sd") { Some(Bus::Sata) } else { Some(Bus::Other(0)) };
+        DiskInfo { bus, model: (!v.model.is_empty()).then(|| v.model.clone()), seek_penalty: (!v.network).then_some(v.rotational), removable: v.removable, host_memory_buffer_kib: None }
+    }
+    pub fn disk_kind(path: &Path) -> DiskKind {
+        if volume_of(path).is_some_and(|v| v.network) { return DiskKind::Network; }
+        kind_from(&disk_info(path))
+    }
+    pub fn kind_from(i: &DiskInfo) -> DiskKind {
+        match (i.bus, i.seek_penalty) {
+            (Some(Bus::Usb | Bus::Sd), Some(false)) if i.removable => DiskKind::UsbStick,
+            (_, Some(true)) => DiskKind::Hdd,
+            (Some(Bus::Nvme), _) => DiskKind::NvmeSsd,
+            (Some(_), Some(false)) => DiskKind::SataSsd,
+            _ => DiskKind::Unknown,
+        }
+    }
 }
 
 pub mod editors {
@@ -383,6 +611,7 @@ pub mod editors {
     pub fn name_of(list: &[Editor], exe: &Path) -> Option<&'static str> {
         list.iter().find(|e| e.exe == exe).map(|e| e.name)
     }
+    pub fn registered_program(_name: &str, _exe: &str) -> Option<PathBuf> { None }
 }
 
 pub mod elf {
@@ -451,8 +680,9 @@ pub mod fastcopy {
         pub fn mismatched(&self) -> bool { self.src_dir != self.dst_dir }
     }
 
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub enum Resolve { Replace, Skip, KeepBoth }
+    /// As on Windows: `As` is "keep both" under a name the user typed.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum Resolve { Replace, Skip, KeepBoth, As(String) }
 
     #[derive(Debug, Clone, Default)]
     pub struct Outcome {
@@ -480,11 +710,15 @@ pub mod fastcopy {
     pub fn set_disk_overrides(_list: Vec<(String, DiskKind)>) {}
     pub fn kind_for(_p: &Path) -> DiskKind { DiskKind::Unknown }
     pub fn threads_for_kind(_kind: DiskKind, _cores: usize) -> usize { 1 }
-    pub fn copy(_sources: &[PathBuf], _dest_dir: &Path, _tracker: &Tracker, _threads: usize) -> Outcome {
-        Outcome::default()
+    pub fn copy(sources: &[PathBuf], dest_dir: &Path, tracker: &Tracker, _threads: usize) -> Outcome {
+        let before = tracker.results.lock().unwrap().len();
+        let ok = crate::ops::transfer(Transfer::Copy, sources, dest_dir, tracker).is_ok();
+        let undo = tracker.results.lock().unwrap()[before..].to_vec();
+        let failed = if ok { Vec::new() } else { tracker.failures.lock().unwrap().iter().filter_map(|(_, p)| p.clone().map(|p| (p, dest_dir.to_path_buf()))).collect() };
+        Outcome { undo, failed, whole: Vec::new() }
     }
-    pub fn transfer(_kind: Transfer, _sources: &[PathBuf], _dest_dir: &Path, _tracker: Arc<Tracker>) -> anyhow::Result<bool> {
-        anyhow::bail!("file transfer not implemented on Linux yet")
+    pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
+        crate::ops::transfer(kind, sources, dest_dir, &tracker)
     }
 }
 
@@ -493,11 +727,11 @@ pub mod fastdelete {
     use std::sync::Arc;
     use crate::fileops::Tracker;
 
-    pub fn delete_permanent(_paths: &[PathBuf], _tracker: Arc<Tracker>, _threads: usize) -> anyhow::Result<bool> {
-        anyhow::bail!("delete not implemented on Linux yet")
+    pub fn delete_permanent(paths: &[PathBuf], tracker: Arc<Tracker>, _threads: usize) -> anyhow::Result<bool> {
+        crate::ops::delete_permanent(paths, &tracker)
     }
-    pub fn delete_without_shell(_paths: &[PathBuf], _tracker: Arc<Tracker>, _threads: usize) -> anyhow::Result<bool> {
-        anyhow::bail!("delete not implemented on Linux yet")
+    pub fn delete_without_shell(paths: &[PathBuf], tracker: Arc<Tracker>, _threads: usize) -> anyhow::Result<bool> {
+        crate::ops::delete_permanent(paths, &tracker)
     }
     pub fn remove_verified(_files: &[PathBuf], _dirs: &[PathBuf]) -> bool { false }
     pub fn threads_for(_paths: &[PathBuf]) -> usize { 1 }
@@ -511,6 +745,7 @@ pub mod fastrecycle {
     pub fn info_bytes(_size: u64, _deleted: u64, _original: &str) -> Vec<u8> { Vec::new() }
     pub fn bin_names(_item: &Path, _six: &str) -> (String, String) { (String::new(), String::new()) }
     pub fn recycle(paths: &[PathBuf], _tracker: &Arc<Tracker>) -> Vec<PathBuf> { paths.to_vec() }
+    pub fn bin_refuses_any(_paths: &[PathBuf]) -> bool { false }
 }
 
 pub mod fileactions {
@@ -555,6 +790,7 @@ pub mod fileinfo {
         pub accessed_ms: i64,
         pub attrs: u32,
         pub opens_with: Option<String>,
+        pub type_name: Option<String>,
     }
 
     pub fn info(path: &Path) -> std::io::Result<Info> {
@@ -567,6 +803,7 @@ pub mod fileinfo {
     }
     pub fn size_on_disk(_path: &Path) -> Option<u64> { None }
     pub fn opens_with(_path: &Path) -> Option<String> { None }
+    pub fn type_name(_path: &Path) -> Option<String> { None }
     pub fn zone_blocked(_path: &Path) -> bool { false }
     pub fn streams(_path: &Path) -> Vec<(String, u64)> { Vec::new() }
     pub fn mark_downloaded(_path: &Path, _from: &str) -> std::io::Result<()> { Ok(()) }
@@ -627,6 +864,7 @@ pub mod fileops {
         pub ask: Option<Box<dyn Fn(&[crate::fastcopy::Conflict]) -> Option<Vec<crate::fastcopy::Resolve>> + Send + Sync>>,
         pub failures: Mutex<Vec<(i32, Option<PathBuf>)>>,
         pub in_use: Option<Box<dyn Fn(&[PathBuf], Held) -> bool + Send + Sync>>,
+        pub retitle: Option<Box<dyn Fn(String) + Send + Sync>>,
     }
 
     impl Tracker {
@@ -657,6 +895,7 @@ pub mod fileops {
                 ask: None,
                 failures: Mutex::new(Vec::new()),
                 in_use: None,
+                retitle: None,
             }
         }
     }
@@ -665,17 +904,18 @@ pub mod fileops {
     pub fn shell_copy(_sources: &[PathBuf], _dest_dir: &Path, _flags: u32) -> anyhow::Result<()> {
         anyhow::bail!("not implemented on Linux yet")
     }
-    pub fn transfer(_kind: Transfer, _sources: &[PathBuf], _dest_dir: &Path) -> anyhow::Result<bool> {
-        anyhow::bail!("not implemented on Linux yet")
+    fn quiet() -> Tracker { Tracker::new(Box::new(|_, _, _| {}), Arc::new(AtomicBool::new(false))) }
+    pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path) -> anyhow::Result<bool> {
+        crate::ops::transfer(kind, sources, dest_dir, &quiet())
     }
-    pub fn transfer_tracked(_kind: Transfer, _sources: &[PathBuf], _dest_dir: &Path, _tracker: Arc<Tracker>) -> anyhow::Result<bool> {
-        anyhow::bail!("not implemented on Linux yet")
+    pub fn transfer_tracked(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
+        crate::ops::transfer(kind, sources, dest_dir, &tracker)
     }
-    pub fn delete(_paths: &[PathBuf], _permanent: bool) -> anyhow::Result<bool> {
-        anyhow::bail!("not implemented on Linux yet")
+    pub fn delete(paths: &[PathBuf], permanent: bool) -> anyhow::Result<bool> {
+        crate::ops::delete_tracked(paths, permanent, &quiet())
     }
-    pub fn delete_tracked(_paths: &[PathBuf], _permanent: bool, _tracker: Arc<Tracker>) -> anyhow::Result<bool> {
-        anyhow::bail!("not implemented on Linux yet")
+    pub fn delete_tracked(paths: &[PathBuf], permanent: bool, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
+        crate::ops::delete_tracked(paths, permanent, &tracker)
     }
     pub fn rename(_path: &Path, _new_name: &str) -> anyhow::Result<bool> {
         anyhow::bail!("not implemented on Linux yet")
@@ -718,6 +958,9 @@ pub mod fileops {
         let p = unique_name(dir, name, "");
         std::fs::create_dir(&p)?;
         Ok(p)
+    }
+    pub fn new_folder_in_shell(_parsing: &str, _name: &str) -> anyhow::Result<bool> {
+        anyhow::bail!("shell folders are not implemented on Linux yet")
     }
     pub fn new_text_file(dir: &Path, name: &str) -> anyhow::Result<PathBuf> {
         let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
@@ -928,21 +1171,176 @@ pub mod handover {
     }
 
     pub static GATE: Gate = Gate::new();
+    /// For the sockets of programs that never leave half-way (DirectLook, the dock's search): always admits.
+    pub static OPEN: Gate = Gate::new();
 
-    pub fn tracing() -> bool { false }
-    pub fn trace(_step: &str) {}
-
-    pub struct Ack;
-    impl Ack {
-        pub fn done(self) -> bool { false }
-        pub fn refuse(self) -> bool { false }
+    /// Whether `RUSTYFILES_TRACE_HANDOVER` is on, as on Windows; the steps then go to the log.
+    pub fn tracing() -> bool { std::env::var_os("RUSTYFILES_TRACE_HANDOVER").is_some() }
+    pub fn trace(step: &str) {
+        if tracing() {
+            log::info!("handover: {step}");
+        }
     }
 
-    pub fn serve(_on_message: impl Fn(String, Ack) + Send + Sync + 'static) {}
-    pub fn serve_with(_app: &str, _gate: &'static Gate, _on_message: impl Fn(String, Ack) + Send + Sync + 'static) {}
-    pub fn acquire(_message: &str) -> Role { Role::Primary(InstanceGuard) }
-    pub fn send_followup(_message: &str) -> bool { false }
-    pub fn acquire_in(_app: &str, _message: &str, _lim: &Limits) -> Role { Role::Primary(InstanceGuard) }
+    // One running rustyfiles per user: a second launch hands its folder to the first through a Unix socket in
+    // $XDG_RUNTIME_DIR and ends (the Windows side does this with a named pipe). A line goes over, a line ("ok" or
+    // "no") comes back. Issue 2: without it every folder opened from another program was a new process.
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::path::PathBuf;
+
+    /// The socket each first instance listens on, by app name, from `acquire_in` until `serve_with` takes it.
+    static LISTENERS: parking_lot::Mutex<Vec<(String, UnixListener)>> = parking_lot::Mutex::new(Vec::new());
+
+    fn take_listener(app: &str) -> Option<UnixListener> {
+        let mut l = LISTENERS.lock();
+        let i = l.iter().position(|(a, _)| a == app)?;
+        Some(l.remove(i).1)
+    }
+
+    /// Binds `app`'s socket for `serve_with` to take, taking over one a crash left behind.
+    pub(crate) fn bind(app: &str) {
+        if let Some(l) = listen(app) {
+            LISTENERS.lock().push((app.to_string(), l));
+        }
+    }
+    fn listen(app: &str) -> Option<UnixListener> {
+        let path = socket_path(app);
+        let _ = std::fs::remove_file(&path);
+        let l = UnixListener::bind(&path).map_err(|e| log::warn!("single instance socket {}: {e}", path.display())).ok()?;
+        // only this user may hand folders over (the socket falls back to the shared temp folder without $XDG_RUNTIME_DIR)
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        Some(l)
+    }
+    #[cfg(test)]
+    pub(crate) fn unbind(app: &str) { let _ = std::fs::remove_file(socket_path(app)); }
+    /// Sends one line to `app`: None when nobody listens, else whether it answered "ok".
+    pub(crate) fn send_line(app: &str, message: &str, limit: Duration) -> Option<bool> {
+        send(app, message, &Limits { connect: limit, stall: limit, exit_wait: limit })
+    }
+
+    fn socket_path(app: &str) -> PathBuf {
+        let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+        dir.join(format!("{app}-{}.sock", unsafe { libc::getuid() }))
+    }
+
+    pub struct Ack(Option<UnixStream>);
+    impl Ack {
+        fn answer(&mut self, word: &str) -> bool {
+            self.0.take().is_some_and(|mut s| s.write_all(word.as_bytes()).is_ok())
+        }
+        /// (the return is whether a quit was held back for this request: never here, `Gate::try_leave` holds none back)
+        pub fn done(mut self) -> bool { self.answer("ok\n"); false }
+        pub fn refuse(mut self) -> bool { trace("first: request refused, the second launch shows it itself"); self.answer("no\n"); false }
+    }
+    impl Drop for Ack {
+        fn drop(&mut self) { let _ = self.answer("ok\n"); }
+    }
+
+    pub fn serve(on_message: impl Fn(String, Ack) + Send + Sync + 'static) { serve_with("rustyfiles", &GATE, on_message) }
+    pub fn serve_with(app: &str, gate: &'static Gate, on_message: impl Fn(String, Ack) + Send + Sync + 'static) {
+        // (a program that took no socket in `acquire_in`, such as the dock's search, makes it here)
+        let Some(listener) = take_listener(app).or_else(|| listen(app)) else { return };
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let _ = stream.set_read_timeout(Some(LIMITS.connect));
+                let mut line = String::new();
+                if BufReader::new(&stream).read_line(&mut line).is_err() {
+                    continue;
+                }
+                let msg = line.trim_end_matches(['\r', '\n']).to_string();
+                let mut ack = Ack(Some(stream));
+                if !gate.admit() {
+                    ack.answer("no\n");
+                    continue;
+                }
+                on_message(msg, ack);
+            }
+        });
+    }
+
+    fn send(app: &str, message: &str, lim: &Limits) -> Option<bool> {
+        let mut s = UnixStream::connect(socket_path(app)).ok()?;
+        let _ = s.set_write_timeout(Some(lim.connect));
+        let _ = s.set_read_timeout(Some(lim.stall));
+        s.write_all(format!("{}\n", message.replace('\n', " ")).as_bytes()).ok()?;
+        let mut reply = String::new();
+        BufReader::new(&s).read_line(&mut reply).ok()?;
+        Some(reply.trim() == "ok")
+    }
+
+    /// Brings the running window forward: Wayland gives no program that right, Hyprland's own command does.
+    fn raise_running() {
+        if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+            let _ = std::process::Command::new("hyprctl").args(["dispatch", "focuswindow", "class:com.rustyfiles.linux"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+        }
+    }
+
+    pub fn acquire(message: &str) -> Role { acquire_in("rustyfiles", message, &LIMITS) }
+    pub fn send_followup(message: &str) -> bool { send("rustyfiles", message, &LIMITS).unwrap_or(false) }
+    pub fn acquire_in(app: &str, message: &str, lim: &Limits) -> Role {
+        // A "no" is asked again for a moment: the running one may be between two states (a window closing, one being made). Going on
+        // at once made a second rustyfiles with a window of its own, which then lived on in the background (issue 2).
+        let mut answer = send(app, message, lim);
+        let mut tries = 0;
+        while answer == Some(false) && tries < 6 {
+            std::thread::sleep(Duration::from_millis(250));
+            tries += 1;
+            answer = send(app, message, lim);
+        }
+        match answer {
+            Some(true) => {
+                trace(&format!("second: handed over (after {tries} retries)"));
+                std::thread::sleep(Duration::from_millis(150));
+                raise_running();
+                return Role::Forwarded;
+            }
+            // the running one is leaving: this one shows the folder itself (without the socket)
+            Some(false) => {
+                trace("second: refused, showing it here");
+                return Role::Primary(InstanceGuard);
+            }
+            None => trace("second: nobody answered, this one is the first"),
+        }
+        // nobody answered: a socket left by a crash is taken over
+        bind(app);
+        Role::Primary(InstanceGuard)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        static TEST_GATE: Gate = Gate::new();
+
+        #[test]
+        fn a_second_launch_is_handed_to_the_first() {
+            let app = format!("rf-test-{}", std::process::id());
+            let lim = Limits { connect: Duration::from_secs(1), stall: Duration::from_secs(2), exit_wait: Duration::from_secs(1) };
+            // nobody there: this one is the first, and holds the socket
+            assert!(matches!(acquire_in(&app, "", &lim), Role::Primary(_)));
+            let (tx, rx) = std::sync::mpsc::channel();
+            serve_with(&app, &TEST_GATE, move |m, ack| {
+                let _ = tx.send(m);
+                ack.done();
+            });
+            assert!(matches!(send(&app, "/tmp/some folder", &lim), Some(true)));
+            assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), "/tmp/some folder");
+            let _ = std::fs::remove_file(socket_path(&app));
+        }
+
+        #[test]
+        fn a_socket_left_by_a_crash_is_taken_over() {
+            let app = format!("rf-test-stale-{}", std::process::id());
+            let lim = Limits { connect: Duration::from_secs(1), stall: Duration::from_secs(1), exit_wait: Duration::from_secs(1) };
+            // a socket file nobody listens on
+            drop(UnixListener::bind(socket_path(&app)).unwrap());
+            assert!(matches!(acquire_in(&app, "", &lim), Role::Primary(_)));
+            assert!(take_listener(&app).is_some());
+            let _ = std::fs::remove_file(socket_path(&app));
+        }
+    }
 }
 
 pub mod hash {
@@ -1014,6 +1412,10 @@ pub mod known {
                 Self::Videos => "Videos",
                 Self::Profile => "Home",
             }
+        }
+
+        pub fn this_pc_name(self) -> &'static str {
+            self.title()
         }
 
         pub fn path(self) -> Option<PathBuf> {
@@ -1119,6 +1521,18 @@ pub mod listing {
         cancel: &dyn Fn() -> bool,
         on_batch: &mut dyn FnMut(Vec<Entry>),
     ) -> Result<usize, ListError> {
+        // a drive in the list that is not mounted yet: opening it mounts it (udisks2)
+        if !dir.exists() {
+            match crate::devices::mount_for(dir) {
+                Ok(Some(at)) if at != dir => return list_dir(&at, batch_size, cancel, on_batch),
+                Ok(Some(_)) => {}
+                Ok(None) => return Err(ListError::NotFound),
+                Err(e) => {
+                    log::warn!("mount {}: {e:#}", dir.display());
+                    return Err(ListError::NotReady);
+                }
+            }
+        }
         let rd = std::fs::read_dir(dir).map_err(map_err)?;
         let cap = batch_size.max(1).min(4096);
         let mut batch = Vec::with_capacity(cap);
@@ -1242,6 +1656,7 @@ pub mod look {
         pub fn process_running(_exe: &str) -> bool { false }
         pub fn in_top_strip(_p: (i32, i32), _width: i32, _strip: i32) -> bool { false }
         pub fn pointer_in_top_strip(_hwnd: isize, _strip: i32) -> bool { false }
+        pub fn raise_without_focus(_hwnd: isize) {}
     }
 
     pub mod decode {
@@ -1331,8 +1746,14 @@ pub mod openrules {
     }
 
     pub fn set(rules: Vec<OpenRule>) { *store().write() = Arc::new(rules); }
+    pub fn set_open_alone(_on: bool) {}
     pub fn rules() -> Arc<Vec<OpenRule>> { store().read().clone() }
     pub fn programs_for(_path: &Path) -> Vec<String> { Vec::new() }
+    pub fn open_many(files: Vec<std::path::PathBuf>) {
+        for f in files {
+            let _ = open(&f);
+        }
+    }
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub enum Opened { Default, With(String) }
@@ -1544,6 +1965,10 @@ pub mod recycle {
     pub fn delete_by_keys(_keys: &[String]) -> anyhow::Result<()> { Ok(()) }
     pub fn empty(_confirm: bool) -> anyhow::Result<()> { Ok(()) }
     pub fn info() -> anyhow::Result<(u64, u64)> { Ok((0, 0)) }
+    pub fn drag_out(_owner: isize, _ui_thread: u32, _keys: &[String]) -> anyhow::Result<crate::dnd::DropEffect> {
+        Ok(crate::dnd::DropEffect(0))
+    }
+    pub fn drop_into(_owner: isize, _dir: &Path, _bin_paths: &[PathBuf]) -> anyhow::Result<()> { Ok(()) }
 }
 
 pub mod rotate {
@@ -1637,7 +2062,8 @@ pub mod shell {
     pub fn notify_updated(_dir: &Path) {}
     pub fn note_recent(_path: &Path) {}
     pub fn records_recent(_path: &Path) -> bool { false }
-    pub fn set_terminal(_program: &str) {}
+    pub fn set_terminal(_program: &str, _profile: &str) {}
+    pub fn is_windows_terminal(_program: &str) -> bool { false }
     pub fn open(_path: &Path) -> anyhow::Result<()> { anyhow::bail!("open not implemented on Linux yet") }
     pub fn open_with(_path: &Path) -> anyhow::Result<()> { anyhow::bail!("open_with not implemented on Linux yet") }
     pub fn open_with_dialog(_owner: isize, _path: &Path) -> anyhow::Result<()> {
@@ -1655,6 +2081,8 @@ pub mod shell {
 }
 
 pub mod single_instance {
+    use std::time::Duration;
+
     pub enum Role {
         Primary(InstanceGuard),
         Forwarded,
@@ -1669,10 +2097,54 @@ pub mod single_instance {
     pub fn is_announced(_what: &str) -> bool { false }
     pub fn wait_until_gone(_what: &str) -> bool { true }
     pub fn acquire(_message: &str) -> Role { Role::Primary(InstanceGuard) }
-    pub fn acquire_app(_app: &str, _message: &str) -> Role { Role::Primary(InstanceGuard) }
-    pub fn send_to(_app: &str, _message: &str) -> bool { false }
-    pub fn serve(_on_message: impl Fn(String) + Send + Sync + 'static) {}
-    pub fn serve_app(_app: &str, _on_message: impl Fn(String) + Send + Sync + 'static) {}
+    // The other programs (DirectLook, the dock's search) talk over the same kind of socket as the file manager's own launches
+    // (`handover`): one per program and user in $XDG_RUNTIME_DIR, a line over and "ok" back. Issue 2: as stubs, Space in rustyfiles
+    // never reached DirectLook, and a second DirectLook started for every file.
+
+    /// The first copy of `app` takes its socket; a later one hands `message` to it and is told to end.
+    pub fn acquire_app(app: &str, message: &str) -> Role {
+        match crate::handover::send_line(app, message, Duration::from_secs(2)) {
+            Some(true) => Role::Forwarded,
+            _ => {
+                crate::handover::bind(app);
+                Role::Primary(InstanceGuard)
+            }
+        }
+    }
+    /// Whether a running `app` took the line.
+    pub fn send_to(app: &str, message: &str) -> bool { crate::handover::send_line(app, message, Duration::from_secs(2)) == Some(true) }
+    pub fn serve(on_message: impl Fn(String) + Send + Sync + 'static) { serve_app(&instance_name(), on_message) }
+    /// Every line that comes to `app`'s socket, on a thread of its own; the socket is made here when `acquire_app` did not.
+    pub fn serve_app(app: &str, on_message: impl Fn(String) + Send + Sync + 'static) {
+        crate::handover::serve_with(app, &crate::handover::OPEN, move |m, ack| {
+            on_message(m);
+            ack.done();
+        });
+    }
+    pub fn runs_elevated_elsewhere(_app: &str) -> bool { false }
+    pub fn elevated_copy_runs() -> bool { false }
+    pub fn notice(_title: &str, _text: &str) {}
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_line_reaches_the_program_that_serves_it() {
+            let app = format!("rf-test-look-{}", std::process::id());
+            assert!(!send_to(&app, "x"), "nobody serves it yet");
+            assert!(matches!(acquire_app(&app, "first"), Role::Primary(_)));
+            let (tx, rx) = std::sync::mpsc::channel();
+            serve_app(&app, move |m| {
+                let _ = tx.send(m);
+            });
+            assert!(send_to(&app, "hello"));
+            assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), "hello");
+            assert!(matches!(acquire_app(&app, "second"), Role::Forwarded));
+            assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), "second");
+            crate::handover::unbind(&app);
+        }
+    }
 }
 
 pub mod sta {
@@ -1701,13 +2173,18 @@ pub mod thumbs {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum Kind { Icon, Thumbnail, ThumbnailOnly }
 
-    pub fn has_provider(_ext: &str) -> bool { false }
+    pub fn has_provider(ext: &str) -> bool { crate::thumbnails::has_provider(ext) }
+    pub fn stand_in(_is_dir: bool, _ext: &str) -> PathBuf { PathBuf::new() }
     pub fn keep_gdiplus_alive() {}
     pub fn folder_has_own_icon(_attrs: u32) -> bool { false }
     pub fn has_unique_icon(_ext: &str) -> bool { false }
-    pub fn picture_only(_path: &Path, _size: u32) -> Option<Bgra> { None }
-    pub fn get_image(_path: &Path, _size: u32, _kind: Kind) -> anyhow::Result<Bgra> {
-        anyhow::bail!("thumbnails not implemented on Linux yet")
+    pub fn picture_only(path: &Path, size: u32) -> Option<Bgra> { crate::thumbnails::thumbnail(path, size) }
+    pub fn get_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
+        // (a file type's icon is the app's own on Linux, from its icon set: only a file's own picture is made here)
+        if kind == Kind::Icon {
+            anyhow::bail!("no file icons from the system on Linux");
+        }
+        crate::thumbnails::thumbnail(path, size).ok_or_else(|| anyhow::anyhow!("no thumbnail"))
     }
 
     #[derive(Clone)]
@@ -1718,11 +2195,12 @@ pub mod thumbs {
         pub kind: Kind,
         pub urgent: bool,
         pub fit: Option<u32>,
+        pub keep_icon: bool,
     }
 
     impl Request {
         pub fn new(key: u64, path: PathBuf, size: u32, kind: Kind) -> Self {
-            Self { key, path, size, kind, urgent: false, fit: None }
+            Self { key, path, size, kind, urgent: false, fit: None, keep_icon: false }
         }
     }
 
@@ -1735,15 +2213,95 @@ pub mod thumbs {
         pub urgent: bool,
     }
 
-    pub struct ThumbPool;
+    type Queue = Arc<(parking_lot::Mutex<Vec<(Request, std::time::Instant)>>, parking_lot::Condvar)>;
+
+    /// Workers for thumbnails. The newest requests go first (they are the rows the user looks at now), an `urgent` one (the
+    /// preview of the file just selected) before them all; the workers run at a lower priority (nice 10), so a folder of large
+    /// pictures never slows the window down.
+    pub struct ThumbPool {
+        queue: Queue,
+        on_done: Arc<dyn Fn(Response) + Send + Sync>,
+    }
+
+    /// Requests waiting past this many: the oldest half (scrolled away) is dropped and told, to be asked again when seen.
+    const BACKLOG: usize = 512;
+
     impl ThumbPool {
-        pub fn new(_workers: usize, _on_done: impl Fn(Response) + Send + Sync + 'static) -> Self { Self }
-        pub fn request(&self, _req: Request) {}
-        pub fn clear(&self) {}
+        pub fn with_priority(workers: usize, _foreground: bool, on_done: impl Fn(Response) + Send + Sync + 'static) -> Self {
+            Self::new(workers, on_done)
+        }
+        pub fn new(workers: usize, on_done: impl Fn(Response) + Send + Sync + 'static) -> Self {
+            let queue: Queue = Arc::new(Default::default());
+            let on_done: Arc<dyn Fn(Response) + Send + Sync> = Arc::new(on_done);
+            for i in 0..workers.max(1) {
+                let (queue, on_done) = (queue.clone(), on_done.clone());
+                let _ = std::thread::Builder::new().name(format!("rf-thumb-{i}")).spawn(move || {
+                    unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 10) };
+                    loop {
+                        let (req, queued) = {
+                            let mut q = queue.0.lock();
+                            loop {
+                                if let Some(i) = q.iter().rposition(|(r, _)| r.urgent) {
+                                    break q.remove(i);
+                                }
+                                if let Some(x) = q.pop() {
+                                    break x;
+                                }
+                                queue.1.wait(&mut q);
+                            }
+                        };
+                        let started = std::time::Instant::now();
+                        let image = get_image(&req.path, req.fit.unwrap_or(req.size), req.kind).ok().map(Arc::new);
+                        on_done(Response { key: req.key, image, dropped: false, waited: started - queued, took: started.elapsed(), urgent: req.urgent });
+                    }
+                });
+            }
+            Self { queue, on_done }
+        }
+        pub fn request(&self, req: Request) {
+            let mut q = self.queue.0.lock();
+            let dropped: Vec<(Request, std::time::Instant)> = if q.len() >= BACKLOG { q.drain(0..BACKLOG / 2).collect() } else { Vec::new() };
+            q.push((req, std::time::Instant::now()));
+            drop(q);
+            self.queue.1.notify_one();
+            for (d, at) in dropped {
+                (self.on_done)(Response { key: d.key, image: None, dropped: true, waited: at.elapsed(), took: Duration::ZERO, urgent: d.urgent });
+            }
+        }
+        pub fn clear(&self) { self.queue.0.lock().clear(); }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_pool_answers_every_request() {
+            let d = std::env::temp_dir().join(format!("rf-thumbpool-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            let p = d.join("a.txt-not-a-picture");
+            std::fs::write(&p, b"x").unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let tx = parking_lot::Mutex::new(tx);
+            let pool = ThumbPool::new(2, move |r| {
+                let _ = tx.lock().send(r.key);
+            });
+            for k in 0..5 {
+                pool.request(Request::new(k, p.clone(), 96, Kind::Thumbnail));
+            }
+            let mut got: Vec<u64> = (0..5).map(|_| rx.recv_timeout(Duration::from_secs(5)).unwrap()).collect();
+            got.sort();
+            assert_eq!(got, vec![0, 1, 2, 3, 4]);
+            let _ = std::fs::remove_dir_all(&d);
+        }
     }
 }
 
 pub mod toast_post {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+
     pub struct Button {
         pub label: String,
         pub argument: String,
@@ -1758,10 +2316,73 @@ pub mod toast_post {
         pub stays: bool,
     }
 
-    pub fn show(_app_id: &str, _toast: &Toast<'_>, _on_activate: impl Fn(String) + Send + Sync + 'static) -> anyhow::Result<()> {
+    // The desktop's own notifications (any freedesktop notification daemon: mako, dunst, swaync, GNOME's, KDE's) through
+    // notify-send, which waits for a click and prints the chosen action. Issue 2: as a stub Ferry's "Accept?" question and its
+    // "received" note never showed on Linux. notify-send rather than a D-Bus crate: no new dependency, and libnotify is on
+    // practically every desktop.
+
+    /// The notifications on screen, by tag, with the id the daemon gave them (to close or replace them).
+    static SHOWN: parking_lot::Mutex<Vec<(String, u32)>> = parking_lot::Mutex::new(Vec::new());
+
+    pub fn available() -> bool { crate::on_path("notify-send") }
+
+    pub fn show(_app_id: &str, toast: &Toast<'_>, on_activate: impl Fn(String) + Send + Sync + 'static) -> anyhow::Result<()> {
+        let mut cmd = Command::new("notify-send");
+        cmd.args(["--app-name=rustyfiles", "--icon=rustyfiles", "--print-id"]);
+        // (one that asks stays until answered, as the Windows toast with scenario "reminder" does)
+        cmd.arg(if toast.stays { "--expire-time=0" } else { "--expire-time=8000" });
+        if let Some(id) = id_of(toast.tag) {
+            cmd.arg(format!("--replace-id={id}"));
+        }
+        let mut arguments = Vec::new();
+        if !toast.launch.is_empty() {
+            // ("default" is the click on the notification itself)
+            cmd.arg("--action=default=Open");
+            arguments.push(("default".to_string(), toast.launch.to_string()));
+        }
+        for (i, b) in toast.buttons.iter().enumerate() {
+            cmd.arg(format!("--action=b{i}={}", b.label));
+            arguments.push((format!("b{i}"), b.argument.clone()));
+        }
+        cmd.arg(toast.title).arg(toast.lines.join("\n"));
+        let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+        let out = child.stdout.take().ok_or_else(|| anyhow::anyhow!("notify-send: no output"))?;
+        let tag = toast.tag.to_string();
+        std::thread::spawn(move || {
+            let mut lines = BufReader::new(out).lines();
+            // first the id, then (after a click) the action's name
+            if let Some(Ok(id)) = lines.next()
+                && let Ok(id) = id.trim().parse::<u32>()
+            {
+                let mut shown = SHOWN.lock();
+                shown.retain(|(t, _)| *t != tag);
+                shown.push((tag.clone(), id));
+            }
+            let chosen = lines.next().and_then(Result::ok);
+            let _ = child.wait();
+            SHOWN.lock().retain(|(t, _)| *t != tag);
+            if let Some(argument) = chosen.and_then(|c| arguments.into_iter().find(|(n, _)| *n == c.trim()).map(|(_, a)| a)) {
+                on_activate(argument);
+            }
+        });
         Ok(())
     }
-    pub fn remove(_app_id: &str, _tag: &str) {}
+
+    fn id_of(tag: &str) -> Option<u32> { SHOWN.lock().iter().find(|(t, _)| t == tag).map(|(_, id)| *id) }
+
+    /// Takes the notification away (the question was answered in the window, or the other side stopped waiting).
+    pub fn remove(_app_id: &str, tag: &str) {
+        let Some(id) = id_of(tag) else { return };
+        let _ = Command::new("gdbus")
+            .args([
+                "call", "--session", "--dest", "org.freedesktop.Notifications", "--object-path", "/org/freedesktop/Notifications",
+                "--method", "org.freedesktop.Notifications.CloseNotification",
+            ])
+            .arg(id.to_string())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+    }
 }
 
 pub mod tree_watch {
@@ -1800,32 +2421,39 @@ pub mod volume {
 
     pub fn drive_type_name(_t: u32) -> &'static str { "Fixed" }
     pub fn volume_info(root: &Path) -> anyhow::Result<VolumeInfo> {
-        Ok(VolumeInfo { root: root.to_path_buf(), drive_type: "Fixed".into(), ..Default::default() })
+        let v = crate::devices::scan().into_iter().filter(|v| v.mount.as_ref().is_some_and(|m| root.starts_with(m))).max_by_key(|v| v.mount.as_ref().map_or(0, |m| m.as_os_str().len()));
+        let (free, total) = crate::devices::free_and_total(root).unwrap_or((0, 0));
+        let serial = v.as_ref().map_or(0, |v| u32::from_str_radix(&v.uuid.replace('-', "").chars().take(8).collect::<String>(), 16).unwrap_or(0));
+        let drive_type = match &v { Some(v) if v.network => "Network", Some(v) if v.removable => "Removable", _ => "Fixed" };
+        Ok(VolumeInfo { root: root.to_path_buf(), label: v.as_ref().map(|v| v.label.clone()).unwrap_or_default(), filesystem: v.map(|v| v.fs).unwrap_or_default(), serial, total, free, drive_type: drive_type.into() })
     }
     pub fn set_label(_root: &Path, _label: &str) -> std::io::Result<()> { Ok(()) }
     pub fn bitlocker_state(_letter: char) -> Option<u32> { None }
     pub fn bitlocker_locked(_letter: char) -> bool { false }
     pub fn bitlocker_unlock_prompt(_letter: char) -> std::io::Result<()> { Ok(()) }
-    pub fn removable_drives() -> Vec<(char, String)> { Vec::new() }
-    pub fn eject(_drive_letter: char) -> anyhow::Result<()> { anyhow::bail!("eject not implemented on Linux yet") }
+    pub fn removable_drives() -> Vec<(char, String)> {
+        crate::drives::list_drives().into_iter().filter(|d| d.kind == crate::drives::DriveKind::Removable).map(|d| (d.letter, d.display_name())).collect()
+    }
+    pub fn eject(drive_letter: char) -> anyhow::Result<()> { crate::devices::eject(drive_letter) }
 }
 
 pub mod watch {
     use std::path::Path;
     use std::time::Duration;
 
-    pub struct DirWatch;
+    /// Keeps the watch alive (crate::inotify); drop to stop.
+    pub struct DirWatch(#[allow(dead_code)] crate::inotify::Watch);
     #[derive(Debug, Clone, Default)]
     pub struct Changes {
         pub names: Vec<String>,
         pub rescan: bool,
     }
 
-    pub fn watch_dir(_dir: &Path, _debounce: Duration, _on_change: impl Fn() + Send + Sync + 'static) -> anyhow::Result<DirWatch> {
-        Ok(DirWatch)
+    pub fn watch_dir(dir: &Path, debounce: Duration, on_change: impl Fn() + Send + Sync + 'static) -> anyhow::Result<DirWatch> {
+        Ok(DirWatch(crate::inotify::watch(dir, debounce, move |_| on_change())?))
     }
-    pub fn watch_dir_changes(_dir: &Path, _debounce: Duration, _on_change: impl Fn(Changes) + Send + Sync + 'static) -> anyhow::Result<DirWatch> {
-        Ok(DirWatch)
+    pub fn watch_dir_changes(dir: &Path, debounce: Duration, on_change: impl Fn(Changes) + Send + Sync + 'static) -> anyhow::Result<DirWatch> {
+        Ok(DirWatch(crate::inotify::watch(dir, debounce, move |b| on_change(Changes { names: b.names, rescan: b.rescan }))?))
     }
 }
 
@@ -1877,4 +2505,7 @@ pub mod window {
     pub fn is_above(_a: isize, _b: isize) -> Option<bool> { None }
     pub fn exists(_hwnd: isize) -> bool { false }
     pub fn foreground() -> isize { 0 }
+    pub fn set_cloaked(_hwnd: isize, _cloaked: bool) {}
+    pub fn set_click_through(_hwnd: isize) {}
+    pub fn rect_of(_hwnd: isize) -> Option<[i32; 4]> { None }
 }

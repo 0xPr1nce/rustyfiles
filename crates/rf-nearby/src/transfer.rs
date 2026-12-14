@@ -77,9 +77,23 @@ fn mode_of(_: &std::fs::Metadata) -> Option<u32> {
     None
 }
 
-pub async fn connect(inner: &Inner, addrs: &[SocketAddr]) -> anyhow::Result<quinn::Connection> {
-    let mut last = anyhow!("the device has no address");
-    for addr in addrs {
+/// How long a device just found may take to announce an address this endpoint can reach (a Mac's IPv4 record can come seconds
+/// after its IPv6 one).
+const ADDRESS_WAIT: Duration = Duration::from_secs(10);
+
+/// Connects to a device at one of `addrs`; with none (the device has announced no reachable address yet) it waits up to
+/// [`ADDRESS_WAIT`] for discovery to bring one.
+pub async fn connect(inner: &Inner, addrs: &[SocketAddr], peer_id: &str) -> anyhow::Result<quinn::Connection> {
+    let mut addrs = addrs.to_vec();
+    if addrs.is_empty() && !peer_id.is_empty() {
+        let until = tokio::time::Instant::now() + ADDRESS_WAIT;
+        while addrs.is_empty() && tokio::time::Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            addrs = inner.addrs_of(peer_id).unwrap_or_default();
+        }
+    }
+    let mut last = anyhow!("the device has announced no address this computer can reach");
+    for addr in &addrs {
         let attempt = async {
             let connecting = inner.endpoint.connect_with(inner.client.clone(), *addr, "rustyfiles")?;
             anyhow::Ok(connecting.await?)
@@ -101,7 +115,7 @@ pub async fn send(inner: Arc<Inner>, tid: u64, addrs: Vec<SocketAddr>, peer_id: 
 
 async fn send_inner(inner: &Arc<Inner>, tid: u64, addrs: &[SocketAddr], peer_id: &str, paths: Vec<PathBuf>) -> anyhow::Result<()> {
     let (items, sources) = tokio::task::spawn_blocking(move || collect(&paths)).await??;
-    let conn = connect(inner, addrs).await?;
+    let conn = connect(inner, addrs, peer_id).await?;
     let fp = crate::tls::peer_fingerprint(&conn).ok_or_else(|| anyhow!("the device showed no certificate"))?;
     // (the device must be the one that was chosen: its certificate proves its id)
     if !peer_id.is_empty() && crate::identity::id_of(&fp) != peer_id {
@@ -748,7 +762,7 @@ pub async fn speed_test(inner: Arc<Inner>, addrs: Vec<SocketAddr>, peer_id: Stri
 }
 
 async fn speed_client(inner: &Arc<Inner>, addrs: &[SocketAddr], peer_id: &str) -> anyhow::Result<(u64, u64, u32, String)> {
-    let conn = connect(inner, addrs).await?;
+    let conn = connect(inner, addrs, peer_id).await?;
     let fp = crate::tls::peer_fingerprint(&conn).ok_or_else(|| anyhow!("the device showed no certificate"))?;
     let id = crate::identity::id_of(&fp);
     anyhow::ensure!(peer_id.is_empty() || id == peer_id, "another device answered at that address");
@@ -866,7 +880,7 @@ async fn measure(mut s: quinn::RecvStream) -> anyhow::Result<(u64, u64)> {
 /// Starts pairing with a device: both sides show the same code and both users confirm it.
 pub async fn pair_with(inner: Arc<Inner>, addrs: Vec<SocketAddr>, peer_id: String, peer_name: String) {
     let r = async {
-        let conn = connect(&inner, &addrs).await?;
+        let conn = connect(&inner, &addrs, &peer_id).await?;
         let fp = crate::tls::peer_fingerprint(&conn).ok_or_else(|| anyhow!("no certificate"))?;
         anyhow::ensure!(crate::identity::id_of(&fp) == peer_id, "another device answered at that address");
         let (mut send, mut recv) = conn.open_bi().await?;

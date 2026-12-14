@@ -107,6 +107,13 @@ pub fn weather_alpha(u: f32) -> f32 {
 /// The layout of the glass `grown` that has grown out of `island` for a panel whose own rectangle is `panel` (all device px, screen
 /// coordinates). `unit` is device px per side-island dock unit (`host::side_unit`), `scale` the monitor's.
 pub fn layout(island: Rect, panel: Rect, grown: Rect, unit: f32, scale: f32, pins_room: f32) -> Layout {
+    layout_with_field(island, panel, grown, unit, scale, pins_room, plan::SEARCH_W)
+}
+
+/// [`layout`] for an island whose own search is `field_units` dock units wide: the search as a round button is only as wide as the
+/// logo, and the panel's field starts at that size and widens over the weather alone (Discord 2026-12-13: with the search as a button
+/// and pinned apps on the left, the field took the full field's width and ran over the pinned apps).
+pub fn layout_with_field(island: Rect, panel: Rect, grown: Rect, unit: f32, scale: f32, pins_room: f32, field_units: f32) -> Layout {
     let s = if scale > 0.0 { scale } else { 1.0 };
     let k = unit / s;
     let width = grown.width() as f32 / s;
@@ -116,7 +123,7 @@ pub fn layout(island: Rect, panel: Rect, grown: Rect, unit: f32, scale: f32, pin
     let content_bottom = ((panel.bottom - grown.top) as f32 / s).max(content_top);
     let field_h = plan::SEARCH_H * k;
     let field_x = (island.left - grown.left) as f32 / s + plan::SEARCH_LEFT * k;
-    let field_w = plan::SEARCH_W * k;
+    let field_w = field_units * k;
     // (the launchers stand at the island's right end, after the weather: the field stops at their left edge, gap included)
     let row_right = if pins_room > 0.0 {
         (island.left - grown.left) as f32 / s + island.width() as f32 / s - (plan::SIDE_PAD + pins_room) * k
@@ -192,6 +199,20 @@ mod tests {
         assert_eq!(l.field_width(0.0), l.field[2]);
         assert_eq!(l.field_width(1.0), l.field_wide);
     }
+    /// The search as a round button with launchers right after the weather: the field starts at the button's size and never runs
+    /// past the launchers' left edge.
+    #[test]
+    fn a_button_search_widens_only_up_to_the_launchers() {
+        let (island, panel_rect, grown, unit) = setup(1.0, 1.0, plan::SEARCH_LEFT + plan::SEARCH_BUTTON + 70.0 + 96.0 + plan::SIDE_PAD);
+        let pins_room = 96.0;
+        let l = layout_with_field(island, panel_rect, grown, unit, 1.0, pins_room, plan::SEARCH_BUTTON);
+        let k = l.field_k;
+        let launchers_left = (island.left - grown.left) as f32 + island.width() as f32 - (plan::SIDE_PAD + pins_room) * k;
+        assert!((l.field[2] - plan::SEARCH_BUTTON * k).abs() < 0.01, "closed: the button's own size");
+        assert!(l.field[0] + l.field_wide <= launchers_left + 0.01, "open: stops before the launchers");
+        assert!(l.field_wide > l.field[2], "it still widens over the weather");
+    }
+
     use rf_win::dock::grow::{self, Corner, Spec};
     use rf_win::dock::layout::{self, Widths};
     use rf_win::dock::panel::{self, Side};

@@ -333,6 +333,13 @@ mod size_tests {
     use gpui_kit::{px, size};
 
     #[test]
+    fn the_pointer_snaps_only_in_the_save_dialog() {
+        assert!(super::snap_pointer(super::Mode::Save));
+        assert!(!super::snap_pointer(super::Mode::Open));
+        assert!(!super::snap_pointer(super::Mode::Folder));
+    }
+
+    #[test]
     fn the_dialog_opens_at_the_size_it_was_left_at_within_the_screen() {
         let laptop = size(px(1280.), px(720.));
         let first = picker_size_for(None, laptop);
@@ -358,6 +365,12 @@ fn start_folders(pinned: Option<String>, last: Option<String>, req: &Request) ->
     }
     out.extend(req.folder.clone());
     out
+}
+
+/// Whether the pointer moves to the OK button when the dialog opens. Only Save: in an Open dialog the first file is
+/// selected by itself and the pointer landing on Open invites opening a file nobody chose (issue 2439). Pure.
+fn snap_pointer(mode: Mode) -> bool {
+    mode == Mode::Save
 }
 
 /// The folder a finished pick is remembered by: the folder itself when one was picked, else the folder of the first file.
@@ -507,12 +520,12 @@ fn open_window(pipe: File, req: Request, cx: &mut App) {
             }
             let save = session.req.mode == Mode::Save;
             let ok_at = session.ok_at.clone();
-            ws.set_picker(session, window, cx);
+            ws.set_picker(Rc::clone(&session), window, cx);
             // Windows' "Snap To" (Mouse settings: "Automatically move pointer to the default button in a dialog box"): its own Open
             // and Save dialogs put the pointer on their Open / Save button, and a browser's "Save as" through ours did not (issue 148,
             // "this works for deleting or renaming items, but not ... when the save download window appears"). Once the dialog is
             // drawn and in place, as the app's own questions do (`prompt::show`).
-            if rf_win::sysparams::snap_to_default_button() {
+            if snap_pointer(session.req.mode) && rf_win::sysparams::snap_to_default_button() {
                 window
                     .spawn(cx, async move |cx| {
                         cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
@@ -1074,15 +1087,35 @@ pub(crate) fn footer(ws: &mut Workspace, s: &Rc<PickSession>, p: &Palette, windo
         .bg(p.hover)
         .border_1()
         .border_color(p.border)
-        .child(div().flex_1().min_w_0().child(crate::text_menu::input(&s.name).appearance(false).prefix(prefix)))
+        .child(div().flex_1().min_w_0().child(
+            // (right-to-left names: the selection lit where the letters are, as in the other boxes, #2015)
+            crate::rtl::selection(&s.name, rems(0.875), crate::text_menu::input(&s.name).appearance(false).prefix(prefix)),
+        ))
         .relative()
         .child(uia_place(s, rf_win::picker_uia::PickerPart::Name));
+    let quick_jump_btn = div()
+        .id("pick-quick-jump")
+        .size(px(36.))
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .rounded(theme::RADIUS_SM)
+        .cursor_pointer()
+        .border_1()
+        .border_color(p.border)
+        .bg(p.card_bg)
+        .hover(|d| d.bg(p.hover))
+        .child(Icon::new(L::FolderOpen).size(px(16.)).text_color(p.text_secondary))
+        .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Quick jump (Ctrl+G)")).build(w, cx))
+        .on_click(cx.listener(|ws, _, window, cx| ws.toggle_quick_jump(window, cx)));
     let action_row = h_flex()
         .w_full()
         .gap_3()
         .items_center()
         .children(start_pin(ws, s, p, cx))
         .children(windows_dialog_button(s, p, cx))
+        .child(quick_jump_btn)
         .children(filter)
         .child(div().flex_1())
         .child({

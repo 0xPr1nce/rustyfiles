@@ -19161,5 +19161,41 @@
   "key": "Anahtarlar bir moda uymuyor",
   "tr": "Anahtarlar bir moda uymuyor",
   "en": "The switches match no mode"
+ },
+ {
+  "id": "caba98b1",
+  "key": "Bu kısayol bir klasörü göstermiyor: kenar çubuğuna yalnızca klasörler sabitlenebilir.",
+  "tr": "Bu kısayol bir klasörü göstermiyor: kenar çubuğuna yalnızca klasörler sabitlenebilir.",
+  "en": "This shortcut doesn't point at a folder: only folders can be pinned to the sidebar."
+ },
+ {
+  "id": "9308e44f",
+  "key": "Başka yerden açılan klasörler",
+  "tr": "Başka yerden açılan klasörler",
+  "en": "Folders opened from elsewhere"
+ },
+ {
+  "id": "6391aa62",
+  "key": "Win+E, masaüstü, Explorer'ın yerine açılan klasörler ve diğer programlar: açık pencerede yeni bir sekmede ya da kendi penceresinde açılır.",
+  "tr": "Win+E, masaüstü, Explorer'ın yerine açılan klasörler ve diğer programlar: açık pencerede yeni bir sekmede ya da kendi penceresinde açılır.",
+  "en": "Win+E, the desktop, folders opened in place of Explorer and other programs: they open in a new tab of the open window, or in a window of their own."
+ },
+ {
+  "id": "1208ad41",
+  "key": "Büyütülmüş pencerede tek çubuk",
+  "tr": "Büyütülmüş pencerede tek çubuk",
+  "en": "One bar while a window is maximized"
+ },
+ {
+  "id": "3b7db618",
+  "key": "Her zaman tek çubuk",
+  "tr": "Her zaman tek çubuk",
+  "en": "Always one bar"
+ },
+ {
+  "id": "73e85597",
+  "key": "Tek çubukta üç ada, ekranın tüm genişliğinde tek bir çubukta birleşir: yalnızca bir pencere büyütülmüşken ya da her zaman. Çubuğun görünüşü \"Büyütülmüş pencerede dock arka planı\" seçiminden gelir. \"Pencereler dock'un altına girmesin\" açıkken çalışır; tam ekranda ve otomatik gizlenince yine gizlenir.",
+  "tr": "Tek çubukta üç ada, ekranın tüm genişliğinde tek bir çubukta birleşir: yalnızca bir pencere büyütülmüşken ya da her zaman. Çubuğun görünüşü \"Büyütülmüş pencerede dock arka planı\" seçiminden gelir. \"Pencereler dock'un altına girmesin\" açıkken çalışır; tam ekranda ve otomatik gizlenince yine gizlenir.",
+  "en": "With one bar, the three islands join into one bar across the whole screen: only while a window is maximized, or always. How the bar looks comes from \"Dock backdrop when maximized\". It works while \"Keep windows from going under the dock\" is on, and still hides in full screen and when auto-hidden."
  }
 ]

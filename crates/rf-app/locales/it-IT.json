@@ -3156,5 +3156,11 @@
  "31e2a9df": "Cartelle e Win+E in rustyfiles",
  "2211df2d": "Più il Dock, Inizio e il desktop",
  "e68f011d": "Explorer non si avvia",
- "fc0601e9": "Gli interruttori non corrispondono a nessuna modalità"
+ "fc0601e9": "Gli interruttori non corrispondono a nessuna modalità",
+ "caba98b1": "Questa scorciatoia non punta a una cartella: nella barra laterale si possono fissare solo le cartelle.",
+ "9308e44f": "Cartelle aperte da altrove",
+ "6391aa62": "Win+E, il desktop, le cartelle aperte al posto di Esplora file e di altri programmi: si aprono in una nuova scheda della finestra aperta oppure in una finestra propria.",
+ "1208ad41": "Una barra quando una finestra è massimizzata",
+ "3b7db618": "Sempre una barra",
+ "73e85597": "Con una sola barra, le tre isole si uniscono in un'unica barra su tutta la larghezza dello schermo: solo quando una finestra è massimizzata, oppure sempre. L'aspetto della barra dipende da \"Sfondo del Dock quando la finestra è massimizzata\". Funziona quando \"Impedisci alle finestre di andare sotto il Dock\" è attivo, e si nasconde comunque a schermo intero e quando il Dock è nascosto automaticamente."
 }

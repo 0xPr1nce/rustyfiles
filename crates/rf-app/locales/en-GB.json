@@ -3156,5 +3156,11 @@
  "31e2a9df": "Folders and Win+E in rustyfiles",
  "2211df2d": "Plus the Dock, Start and desktop",
  "e68f011d": "Explorer doesn't start",
- "fc0601e9": "The switches match no mode"
+ "fc0601e9": "The switches match no mode",
+ "caba98b1": "This shortcut doesn't point to a folder: only folders can be pinned to the sidebar.",
+ "9308e44f": "Folders opened from elsewhere",
+ "6391aa62": "Win+E, the desktop, folders opened in place of File Explorer and other programs: they open in a new tab of the open window, or in a window of their own.",
+ "1208ad41": "One bar while a window is maximised",
+ "3b7db618": "Always one bar",
+ "73e85597": "With one bar, the three islands join into one bar across the whole screen: only while a window is maximised, or always. How the bar looks comes from \"Dock backdrop when maximised\". It works while \"Keep windows from going under the dock\" is on, and still hides in full screen and when auto-hidden."
 }

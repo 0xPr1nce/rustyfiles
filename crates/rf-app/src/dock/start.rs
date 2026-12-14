@@ -233,9 +233,6 @@ pub struct StartView {
     power_hi: usize,
     /// The power menu's items on this PC (Hibernate where Windows offers it), read when the menu opens.
     power_items: Vec<PowerAction>,
-    /// The Start button's own menu (a right click on the logo: `sys_menu.rs`) is open, and the row the keyboard is on.
-    sys_menu: bool,
-    sys_hi: usize,
     /// When the "Emin misiniz?" question appeared (an "Evet" in the first moments is not an answer: `power::yes_counts`).
     power_since: Option<Instant>,
     /// The keyboard is on "Evet" (it starts on "Hayır").
@@ -467,8 +464,6 @@ impl StartView {
             power: PowerMenu::Closed,
             power_hi: 0,
             power_items: power::items(false),
-            sys_menu: false,
-            sys_hi: 0,
             power_since: None,
             confirm_yes: false,
             _grace: None,
@@ -511,8 +506,6 @@ impl StartView {
         self.notice = None;
         self.anim = Some((Instant::now(), true));
         self.app_menu = None;
-        self.sys_menu = super::sys_menu::take_wanted();
-        self.sys_hi = 0;
         self.power = PowerMenu::Closed;
         self.power_since = None;
         self.confirm_yes = false;
@@ -608,7 +601,6 @@ impl StartView {
         self.files_req = 0;
         self.app_menu = None;
         self.folder = None;
-        self.sys_menu = false;
         self.power = PowerMenu::Closed;
         cx.notify();
     }
@@ -1031,60 +1023,6 @@ impl StartView {
         cx.notify();
     }
 
-    /// The Start button's own menu, in the open panel (a right click on the logo; `panel::start_system_menu_on`).
-    pub fn open_sys_menu(&mut self, cx: &mut Context<Self>) {
-        if !self.live() {
-            return;
-        }
-        self.app_menu = None;
-        self.power = PowerMenu::Closed;
-        self.sys_menu = true;
-        self.sys_hi = 0;
-        cx.notify();
-    }
-
-    /// A row of the Start button's menu was chosen.
-    fn sys_menu_do(&mut self, act: super::sys_menu::Act, cx: &mut Context<Self>) {
-        use super::sys_menu::Act;
-        if !self.live() {
-            return;
-        }
-        self.sys_menu = false;
-        // (the quiet time comes after the row's work, as in `app_menu_do`: "Terminal as administrator" checks `live()` itself)
-        match act {
-            Act::Uri(uri) => {
-                super::panel_parts::open_uri(uri);
-                self.finish(cx);
-            }
-            Act::Open(file) => {
-                Self::open_in_shell(PathBuf::from(file));
-                self.finish(cx);
-            }
-            Act::TerminalAdmin => self.launch_app_as_admin(AppEntry { name: "Terminal".to_string(), id: "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App".to_string() }, cx),
-            Act::TaskManager => {
-                super::actions::open_task_manager();
-                self.finish(cx);
-            }
-            Act::OwnSettings => {
-                Self::let_it_come_forward();
-                super::actions::run_rustyfiles(super::actions::settings_args());
-                self.finish(cx);
-            }
-            Act::Files => {
-                Self::let_it_come_forward();
-                super::actions::run_rustyfiles(Vec::new());
-                self.finish(cx);
-            }
-            // (the power menu takes this menu's place; the panel stays)
-            Act::Power => {
-                self.power_hi = 0;
-                self.set_power(PowerMenu::Open, cx);
-            }
-        }
-        self.quiet();
-        cx.notify();
-    }
-
     fn open_menu(&mut self, app: AppEntry, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.open_menu_with(app, at, false, cx);
     }
@@ -1098,7 +1036,6 @@ impl StartView {
         if !self.live() {
             return;
         }
-        self.sys_menu = false;
         self.power = PowerMenu::Closed;
         self.app_hi = 0;
         let id = app.id.clone();
@@ -1443,28 +1380,6 @@ impl StartView {
                 (PowerMenu::Confirming(_), "enter") => {
                     cx.stop_propagation();
                     self.answer_power(self.confirm_yes, cx);
-                }
-                _ => {}
-            }
-            return;
-        }
-        if self.sys_menu {
-            let rows = super::sys_menu::rows();
-            let n = rows.len();
-            match key {
-                "escape" => {
-                    self.sys_menu = false;
-                    cx.stop_propagation();
-                    cx.notify();
-                }
-                "up" | "down" => {
-                    self.sys_hi = startlist::step_results(self.sys_hi.min(n - 1), key == "up", n);
-                    cx.stop_propagation();
-                    cx.notify();
-                }
-                "enter" => {
-                    cx.stop_propagation();
-                    self.sys_menu_do(rows[self.sys_hi.min(n - 1)].act, cx);
                 }
                 _ => {}
             }
@@ -2052,41 +1967,6 @@ impl StartView {
             out.push(col.into_any_element());
         }
 
-        // ---- the Start button's own menu, at the bottom left above the logo (it scrolls when the panel is lower than the list)
-        if self.sys_menu {
-            let rows = super::sys_menu::rows();
-            let h = super::sys_menu::height(&rows, MENU_ROW).min((view_h - 16.0).max(MENU_ROW * 3.0));
-            let hi = self.sys_hi.min(rows.len().saturating_sub(1));
-            out.push(backdrop(cx).into_any_element());
-            let mut col = v_flex().w_full();
-            for (i, row) in rows.iter().enumerate() {
-                if i > 0 && rows[i - 1].group != row.group {
-                    col = col.child(div().h(px(super::sys_menu::SEPARATOR_H)).flex().items_center().child(div().h(px(1.)).w_full().bg(border)));
-                }
-                let act = row.act;
-                col = col.child(item(("sys", i), row.icon, row.label, i == hi).on_click(cx.listener(move |this, _, _, cx| this.sys_menu_do(act, cx))));
-            }
-            out.push(
-                div()
-                    .id("start-sys-menu")
-                    .absolute()
-                    .left(px(8.))
-                    .bottom(px(extra_bottom + 8.0))
-                    .w(px(fit_w(&rows.iter().map(|r| r.label).collect::<Vec<_>>(), MENU_W) + 12.0))
-                    .h(px(h))
-                    .p(px(6.))
-                    .rounded(theme::RADIUS)
-                    .bg(menu_fill)
-                    .border_1()
-                    .border_color(border)
-                    .shadow_lg()
-                    .occlude()
-                    .overflow_y_scroll()
-                    .child(col)
-                    .into_any_element(),
-            );
-        }
-
         // ---- the power menu, above the power button at the bottom right
         match self.power {
             PowerMenu::Closed => {}
@@ -2177,7 +2057,6 @@ impl StartView {
 fn dismiss_listener(cx: &mut Context<StartView>) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
     cx.listener(|this: &mut StartView, _: &MouseDownEvent, _, cx| {
         this.app_menu = None;
-        this.sys_menu = false;
         this.quiet();
         this.set_power(PowerMenu::Closed, cx);
         cx.stop_propagation();
@@ -2189,7 +2068,7 @@ fn backdrop_of(cx: &mut Context<StartView>) -> Stateful<Div> {
     div().id("start-overlay-backdrop").absolute().inset_0().on_mouse_down(MouseButton::Left, dismiss_listener(cx)).on_mouse_down(MouseButton::Right, dismiss_listener(cx))
 }
 
-fn power_label(a: PowerAction) -> &'static str {
+pub(super) fn power_label(a: PowerAction) -> &'static str {
     match a {
         PowerAction::Lock => t!("Kilitle"),
         PowerAction::Sleep => t!("Uyku"),
@@ -2200,7 +2079,7 @@ fn power_label(a: PowerAction) -> &'static str {
     }
 }
 
-fn power_icon(a: PowerAction) -> L {
+pub(super) fn power_icon(a: PowerAction) -> L {
     match a {
         PowerAction::Lock => L::Lock,
         PowerAction::Sleep => L::Moon,

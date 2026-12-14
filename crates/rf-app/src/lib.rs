@@ -11,6 +11,7 @@ mod convert_ring;
 mod convert_table;
 mod convert_video;
 mod convert_video_helper;
+mod cursor_blur;
 mod convert_documents;
 mod aliases;
 mod app_icon;
@@ -35,6 +36,7 @@ mod calc;
 mod command_palette;
 mod conflict_dialog;
 mod ctx_menu;
+mod nav_anim;
 mod disk_dupes;
 mod disk_usage;
 pub mod dock;
@@ -104,6 +106,7 @@ mod preview_trace;
 mod program_launch;
 mod properties_view;
 mod quick_commands;
+mod quick_jump;
 mod quick_search;
 mod quicklook;
 mod run_mode;
@@ -119,6 +122,7 @@ mod rtl;
 pub(crate) mod toolbar_layout;
 mod theme;
 mod themes;
+mod themes_market;
 mod thumb_cache;
 mod workspace;
 
@@ -167,6 +171,37 @@ fn on_primary(want: Size<Pixels>, cx: &App) -> Bounds<Pixels> {
     }
 }
 
+/// Where a new main window goes while others are open: on the display of the active one (else the last one opened), maximized when
+/// it is, else at its size one step down and right, as Explorer does. Issue 2339: it opened at 1280 x 800 on the main display.
+fn like_open_window(cx: &mut App) -> Option<(WindowBounds, Option<DisplayId>)> {
+    let mains = workspace::main_windows(cx);
+    let from = cx.active_window().filter(|w| mains.iter().any(|m| m.window_id() == w.window_id())).or_else(|| mains.last().copied())?;
+    let (bounds, display) = from.update(cx, |_, window, cx| (window.window_bounds(), window.display(cx))).ok()?;
+    let area = display.as_ref().map(|d| d.visible_bounds());
+    Some((next_window_bounds(bounds, area), display.map(|d| d.id())))
+}
+
+/// The cascade step of [`like_open_window`].
+const CASCADE: f32 = 32.;
+
+fn next_window_bounds(of: WindowBounds, area: Option<Bounds<Pixels>>) -> WindowBounds {
+    let step = |b: Bounds<Pixels>| {
+        let next = Bounds::new(b.origin + point(px(CASCADE), px(CASCADE)), b.size);
+        match area {
+            // past the free area's right or bottom edge: back to its top left corner, as a cascade does
+            Some(a) if next.origin.x + next.size.width > a.origin.x + a.size.width || next.origin.y + next.size.height > a.origin.y + a.size.height => {
+                fit_window_bounds(b.size, Some(a.origin), a)
+            }
+            _ => next,
+        }
+    };
+    match of {
+        // (its restore size steps too, for when it is restored)
+        WindowBounds::Maximized(b) => WindowBounds::Maximized(step(b)),
+        WindowBounds::Windowed(b) | WindowBounds::Fullscreen(b) => WindowBounds::Windowed(step(b)),
+    }
+}
+
 fn fit_window_bounds(size: Size<Pixels>, origin: Option<Point<Pixels>>, area: Bounds<Pixels>) -> Bounds<Pixels> {
     let size = gpui_kit::size(size.width.min(area.size.width), size.height.min(area.size.height));
     let center = area.center() - point(size.width / 2., size.height / 2.);
@@ -176,8 +211,21 @@ fn fit_window_bounds(size: Size<Pixels>, origin: Option<Point<Pixels>>, area: Bo
 
 #[cfg(test)]
 mod placement_tests {
-    use super::fit_window_bounds;
-    use gpui_kit::{Bounds, point, px, size};
+    use super::{fit_window_bounds, next_window_bounds};
+    use gpui_kit::{Bounds, WindowBounds, point, px, size};
+
+    #[test]
+    fn a_new_window_takes_the_open_ones_state_one_step_down() {
+        let area = Bounds::new(point(px(1920.), px(0.)), size(px(1920.), px(1040.)));
+        let b = Bounds::new(point(px(2000.), px(100.)), size(px(1000.), px(700.)));
+        let stepped = Bounds::new(point(px(2032.), px(132.)), b.size);
+        // maximized stays maximized, on that display
+        assert_eq!(next_window_bounds(WindowBounds::Maximized(b), Some(area)), WindowBounds::Maximized(stepped));
+        assert_eq!(next_window_bounds(WindowBounds::Windowed(b), Some(area)), WindowBounds::Windowed(stepped));
+        // a step past the bottom right starts again at the top left of the free area
+        let low = Bounds::new(point(px(2800.), px(330.)), b.size);
+        assert_eq!(next_window_bounds(WindowBounds::Windowed(low), Some(area)), WindowBounds::Windowed(Bounds::new(area.origin, b.size)));
+    }
 
     #[test]
     fn restores_negative_coordinates_and_centers_on_the_fallback_screen() {
@@ -455,17 +503,41 @@ fn open_main_window_in_front_with_start(
     Some(outcome)
 }
 
+/// Starts main-process background services (Explorer window catch, Win+E keylayer, state pipe, Dock, organizer, Ferry)
+/// once for the primary single-instance process. Idempotent: safe to call both at startup and when a `--pick` /
+/// `--quick-search` primary process later opens a main window or stays in the notification area.
+pub(crate) fn activate_main_services(cx: &mut App) {
+    if !background::try_activate_main_services() {
+        return;
+    }
+    let s = cx.global::<settings::Settings>().clone();
+    log::info!("main services activated (catch_explorer_windows={})", s.catch_explorer_windows);
+    background::sync_explorer_catch(s.catch_explorer_windows);
+    if std::env::var_os("RUSTYFILES_CONFIG_DIR").is_none() || std::env::var_os("RUSTYFILES_STATE_API").is_some() {
+        state_api::apply(s.state_api, cx);
+    }
+    dock::control::start_if_wanted(&s);
+    // Win+E for the default file manager while no dock takes it (issue 44: Windows' newer Win+E skips the registry)
+    shell::keylayer::watch_main(cx);
+    // the folder organizer's watchers (only if a rule runs by itself); not in helper processes
+    organizer::init(cx);
+    // Ferry (off until the user turns it on): only the main process listens
+    ferry::init(cx);
+    cx.background_spawn(async { crate::admin_helper::check_version() }).detach();
+}
+
 fn open_main_window_handle(
     start: workspace::WindowStart,
     ipc: Option<futures::channel::mpsc::UnboundedReceiver<String>>,
     bounds: Option<WindowBounds>,
     cx: &mut App,
 ) -> Option<(AnyWindowHandle, Entity<Workspace>)> {
+    activate_main_services(cx);
     let (bounds, display_id) = match bounds {
         Some(bounds) => (bounds, None),
         None => {
-            let restored = if workspace::any_main_window(cx) { None } else { restored_bounds(cx) };
-            restored.unwrap_or_else(|| (WindowBounds::Windowed(on_primary(size(px(1280.), px(800.)), cx)), None))
+            let placed = if workspace::any_main_window(cx) { like_open_window(cx) } else { restored_bounds(cx) };
+            placed.unwrap_or_else(|| (WindowBounds::Windowed(on_primary(size(px(1280.), px(800.)), cx)), None))
         }
     };
     let options = WindowOptions {
@@ -744,6 +816,11 @@ pub fn main() {
         let rest: Vec<String> = std::env::args().skip(2).collect();
         std::process::exit(convert_video_helper::run(&rest));
     }
+    // `--cursor-blur`: the pointer motion blur's helper, nothing else (see cursor_blur): no settings, no logging, a window of its own
+    // that clicks fall through; it reads its settings on stdin and ends with it
+    if cursor_blur::is_arg(std::env::args().nth(1).as_deref()) {
+        std::process::exit(cursor_blur::run());
+    }
     // `--state`: the running rustyfiles' open folders and selection as JSON, when the user has allowed it (issue 690; see state_api)
     if std::env::args().nth(1).as_deref() == Some("--state") {
         std::process::exit(state_api::cli_main());
@@ -752,6 +829,10 @@ pub fn main() {
     if std::env::args().nth(1).as_deref() == Some(convert_cli::ARG) {
         let rest: Vec<String> = std::env::args().skip(2).collect();
         std::process::exit(convert_cli::run(&rest));
+    }
+    if std::env::args().nth(1).as_deref() == Some(convert_cli::HEIF_WORKER_ARG) {
+        let rest: Vec<_> = std::env::args_os().skip(2).collect();
+        std::process::exit(convert_cli::run_heif_worker(&rest));
     }
     // `--table-helper <file> <format>`: one table file converted in a process of its own, nothing else (see convert_table)
     if convert_table::is_arg(std::env::args().nth(1).as_deref()) {
@@ -1130,7 +1211,11 @@ pub fn main() {
             rf_win::single_instance::Role::Primary(guard) => Some(guard),
         }
     };
+    let promotable_primary = _instance.is_some() && !multi && !bar_preview && !dock && !snip_only;
     let primary_instance = _instance.is_some() && pick.is_none() && !quick_search && !bar_preview && !dock;
+    // the pointer motion blur's helper belongs to this process while the Dock is off (see cursor_blur); before the settings load,
+    // which starts it. (A test copy beside the real app counts too, so the effect can be tried there.)
+    cursor_blur::MAIN_OWNER.store((primary_instance || multi) && pick.is_none() && !quick_search && !bar_preview && !dock && !snip_only, std::sync::atomic::Ordering::Relaxed);
     let (ipc_tx, ipc_rx) = futures::channel::mpsc::unbounded::<String>();
     // second launches: each comes with the acknowledgement it waits for (the other senders of ipc_tx need none)
     let (launch_tx, launch_rx) = futures::channel::mpsc::unbounded::<(String, rf_win::handover::Ack)>();
@@ -1200,6 +1285,10 @@ pub fn main() {
         settings::apply_component_theme(cx);
         settings::prewarm_icon_pack(cx);
         cx.set_global(tags::load());
+        // (the file manager alone tidies the tags: the dock process has its own copy of them, and one writer is enough)
+        if !background::DOCK_PROCESS.load(std::sync::atomic::Ordering::Relaxed) {
+            tags::prune_gone(cx);
+        }
         let ops = cx.new(status_center::Ops::new);
         // the Status Center flyout is its own Acrylic window, opened/closed with `open`
         cx.observe(&ops, |ops, cx| {
@@ -1274,18 +1363,15 @@ pub fn main() {
             cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
             return;
         }
-        // the dock, when the setting is on (a separate process, started off the UI thread; it keeps running without us)
-        // (not for a picker or the quick search started on their own, not for a test copy)
-        // the read-only state pipe for the user's scripts, when it is on (issue 690); a test copy only when told to
-        // (RUSTYFILES_STATE_API=1): its pipe would take the user's name from the real app
-        if pick.is_none() && !quick_search && (std::env::var_os("RUSTYFILES_CONFIG_DIR").is_none() || std::env::var_os("RUSTYFILES_STATE_API").is_some()) {
+        background::allow_main_services_promotion(promotable_primary);
+        // Leave picker startup alone until a main window opens or the last picker closes (#1955).
+        if background::should_activate_main_services_at_start(pick.is_some(), quick_search) {
+            activate_main_services(cx);
+        }
+        // Test copies (`multi == true`) explicitly asking for the state pipe still get it when not a picker / quick search.
+        if !promotable_primary && pick.is_none() && !quick_search && std::env::var_os("RUSTYFILES_STATE_API").is_some() {
             let on = cx.global::<settings::Settings>().state_api;
             state_api::apply(on, cx);
-        }
-        if pick.is_none() && !quick_search && !multi {
-            dock::control::start_if_wanted(cx.global::<settings::Settings>());
-            // Win+E for the default file manager while no dock takes it (issue 44: Windows' newer Win+E skips the registry)
-            shell::keylayer::watch_main(cx);
         }
         // updates from GitHub Releases (installed copies only)
         installer::set_beta_updates(cx.global::<settings::Settings>().beta_updates);
@@ -1348,14 +1434,6 @@ pub fn main() {
         // With "run in the background" on, the app stays in the notification area instead.
         background::init(cx);
         quick_search::init(cx);
-        // the folder organizer's watchers (only if a rule runs by itself); not in helper processes
-        if primary_instance {
-            organizer::init(cx);
-            // Ferry (off until the user turns it on): only the main process listens
-            ferry::init(cx);
-            // an administrator helper older than this build is updated through a notice (admin_helper::OUTDATED)
-            cx.background_spawn(async { crate::admin_helper::check_version() }).detach();
-        }
         // GPUI would quit by itself when the last window closes (QuitMode::Default on Windows):
         // that cut running copies in half and makes background mode impossible. We decide.
         cx.set_quit_mode(gpui_kit::QuitMode::Explicit);

@@ -83,13 +83,14 @@ fn unregister_app(classes_root: &str) {
     let Ok(base) = CURRENT_USER.create(classes_root) else { return };
     let _ = base.remove_tree(PROGID);
     for e in ARCHIVE_EXTS {
-        if let Ok(k) = base.open(format!(r"{e}\OpenWithProgids")) {
+        // (`open` is read-only in windows-registry, so removing a value through it failed silently: issue 2194)
+        if let Ok(k) = base.options().read().write().open(format!(r"{e}\OpenWithProgids")) {
             let _ = k.remove_value(PROGID);
         }
     }
     let root = software_root(classes_root);
     let _ = CURRENT_USER.remove_tree(format!(r"{root}\rustyfiles"));
-    if let Ok(k) = CURRENT_USER.open(format!(r"{root}\RegisteredApplications")) {
+    if let Ok(k) = CURRENT_USER.options().read().write().open(format!(r"{root}\RegisteredApplications")) {
         let _ = k.remove_value(APP_NAME);
     }
 }
@@ -445,5 +446,21 @@ mod tests {
         }
         assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 8); // bounded
         let _ = std::fs::remove_file(&log);
+    }
+
+    /// Issue 2194: turning the registration off removes what registration wrote outside the
+    /// PROGID tree too: each extension's `OpenWithProgids` value and the `RegisteredApplications`
+    /// entry. (`Key::open` is read-only in windows-registry, so removing through it failed silently.)
+    #[test]
+    fn disable_removes_the_archive_registration_values() {
+        let root = format!(r"Software\rustyfiles-test-unreg-{}\Classes", std::process::id());
+        let software = format!(r"Software\rustyfiles-test-unreg-{}", std::process::id());
+        enable(r"C:\x\rustyfiles.exe", &root).unwrap();
+        assert!(CURRENT_USER.open(format!(r"{root}\.zip\OpenWithProgids")).and_then(|k| k.get_string(PROGID)).is_ok());
+        assert!(CURRENT_USER.open(format!(r"{software}\RegisteredApplications")).and_then(|k| k.get_string(APP_NAME)).is_ok());
+        disable(&root).unwrap();
+        assert!(CURRENT_USER.open(format!(r"{root}\.zip\OpenWithProgids")).and_then(|k| k.get_string(PROGID)).is_err(), "the .zip OpenWithProgids value stays");
+        assert!(CURRENT_USER.open(format!(r"{software}\RegisteredApplications")).and_then(|k| k.get_string(APP_NAME)).is_err(), "the RegisteredApplications entry stays");
+        let _ = CURRENT_USER.remove_tree(software);
     }
 }

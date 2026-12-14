@@ -36,8 +36,13 @@ pub fn window_app_id() -> &'static str {
 /// can send what it writes under %LOCALAPPDATA% to the package's private folder while what it deletes there is really deleted: the
 /// update from 1.1.5 to 1.1.6 removed the installed `current` and put the new one where only that package sees it, and rustyfiles was
 /// gone after the next restart.
-pub fn applies_update_at_start(first_arg: Option<&str>, packaged: bool) -> bool {
+pub fn applies_update_at_start(first_arg: Option<&str>, packaged: bool, pending: Option<&str>, dismissed: Option<&str>) -> bool {
     if packaged {
+        return false;
+    }
+    // Later on the update card means this version waits for the Restart button (issue 2076): the card only hid itself, and
+    // the next start applied the update anyway. A newer waiting version was never put off, so it is not held back.
+    if pending.is_some() && pending == dismissed {
         return false;
     }
     match first_arg {
@@ -50,8 +55,11 @@ pub fn applies_update_at_start(first_arg: Option<&str>, packaged: bool) -> bool 
 /// First thing in `main`: Velopack's install / update / uninstall hooks run here and exit.
 pub fn startup() {
     let first = std::env::args().nth(1);
+    // read only: the settings are loaded properly later, with their side effects
+    let dismissed = crate::settings::Settings::load_readonly().and_then(|s| s.dismissed_update);
+    let pending = dismissed.as_ref().and_then(|_| manager()).and_then(|um| um.get_update_pending_restart()).map(|asset| asset.Version);
     VelopackApp::build()
-        .set_auto_apply_on_startup(applies_update_at_start(first.as_deref(), rf_win::package::is_packaged()))
+        .set_auto_apply_on_startup(applies_update_at_start(first.as_deref(), rf_win::package::is_packaged(), pending.as_deref(), dismissed.as_deref()))
         .on_after_install_fast_callback(|_| {
             after_install_or_update();
             dialogs_on_by_default();
@@ -273,11 +281,19 @@ fn manager() -> Option<UpdateManager> {
 }
 
 /// This build's version (Velopack's when installed, else the crate's). Read once.
-/// "0.1.0 · b241ace · 08.11.2026 02:40": the version, the commit and when it was built.
+/// "0.1.0 · b241ace · 2026.11.08 02:40": the version, the commit and when it was built. The year stands first so the day and the
+/// month cannot be swapped when the stamp is read (issue 1943).
 pub fn version_full() -> String {
     let built = env!("RUSTYFILES_BUILT").parse::<i64>().ok().and_then(|s| chrono::DateTime::from_timestamp(s, 0));
-    let when = built.map(|t| t.with_timezone(&chrono::Local).format("%d.%m.%Y %H:%M").to_string()).unwrap_or_default();
+    let when = built.map(|t| build_stamp(&t.with_timezone(&chrono::Local))).unwrap_or_default();
     format!("{} · {} · {when}", version(), env!("RUSTYFILES_COMMIT"))
+}
+
+fn build_stamp<Tz: chrono::TimeZone>(when: &chrono::DateTime<Tz>) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    when.format("%Y.%m.%d %H:%M").to_string()
 }
 
 pub fn version() -> String {
@@ -652,7 +668,13 @@ fn first_start_defaults(cx: &mut gpui_kit::App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{DAY_MS, donate_answered, donate_due, is_beta, star_due, takes_betas, takes_over_at_first_start, within};
+    use super::{DAY_MS, build_stamp, donate_answered, donate_due, is_beta, star_due, takes_betas, takes_over_at_first_start, within};
+
+    #[test]
+    fn the_build_stamp_reads_year_first() {
+        let when = chrono::DateTime::from_timestamp(1_793_000_000, 0).unwrap();
+        assert_eq!(build_stamp(&when), "2026.10.26 07:33");
+    }
 
     /// A new install takes over folders, unless it is a portable copy or another file manager opens them already.
     #[test]
@@ -794,11 +816,15 @@ mod start_apply_tests {
     #[test]
     fn only_a_start_the_user_means_applies_a_waiting_update() {
         for open in [None, Some(r"C:\Users\x\Documents"), Some("D:\\"), Some("report.pdf"), Some("--settings=dock"), Some("--settings=speed")] {
-            assert!(applies_update_at_start(open, false), "{open:?}");
-            assert!(!applies_update_at_start(open, true), "{open:?} inside a package: the new version would land in its private folder");
+            assert!(applies_update_at_start(open, false, Some("1.2.2"), None), "{open:?}");
+            assert!(!applies_update_at_start(open, true, Some("1.2.2"), None), "{open:?} inside a package: the new version would land in its private folder");
+            // Later on the card put this version off (issue 2076): it waits for the Restart button
+            assert!(!applies_update_at_start(open, false, Some("1.2.2"), Some("1.2.2")), "{open:?} put off with Later");
+            // a newer version than the one put off was never dismissed
+            assert!(applies_update_at_start(open, false, Some("1.2.3"), Some("1.2.2")), "{open:?} newer than the dismissed one");
         }
         for side in ["--pick", "--dock", "--shell", "--quick-search", "--no-window", "--update-splash", "--bar-preview", "--shell-probe", "--veloapp-updated", "--veloapp-obsolete", "--open-with-folder"] {
-            assert!(!applies_update_at_start(Some(side), false), "{side}");
+            assert!(!applies_update_at_start(Some(side), false, Some("1.2.2"), None), "{side}");
         }
     }
 }

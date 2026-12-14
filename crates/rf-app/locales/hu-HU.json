@@ -3156,5 +3156,11 @@
  "31e2a9df": "Mappák és Win+E a rustyfilesban",
  "2211df2d": "Plusz a Dock, a Start és az asztal",
  "e68f011d": "Az Intéző nem indul el",
- "fc0601e9": "A kapcsolók egyik módnak sem felelnek meg"
+ "fc0601e9": "A kapcsolók egyik módnak sem felelnek meg",
+ "caba98b1": "Ez a parancsikon nem mappára mutat: az oldalsávra csak mappák rögzíthetők.",
+ "9308e44f": "Máshonnan megnyitott mappák",
+ "6391aa62": "A Win+E, az asztal, a Intéző helyett megnyíló mappák és más programok: a megnyitott ablak új lapján vagy saját ablakukban nyílnak meg.",
+ "1208ad41": "Egy sáv, amíg az ablak maximalizálva van",
+ "3b7db618": "Mindig egy sáv",
+ "73e85597": "Egy sávnál a három sziget egyetlen, a teljes képernyőn átnyúló sávvá áll össze: csak akkor, ha az ablak maximalizálva van, vagy mindig. A sáv megjelenését a „Dock háttere maximalizált állapotban” beállítás adja. A „Ablakok ne kerüljenek a Dock alá” beállítás bekapcsolt állapotában működik, teljes képernyőn és automatikus elrejtésnél továbbra is elrejtődik."
 }

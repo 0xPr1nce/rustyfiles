@@ -314,11 +314,18 @@ impl Plan {
     fn resolve(&mut self, answers: &[Resolve]) {
         let conflicts = std::mem::take(&mut self.conflicts);
         for ((c, mut job), r) in conflicts.into_iter().zip(answers.iter().cloned()) {
-            let r = if r == Resolve::Replace && c.mismatched() { Resolve::KeepBoth } else { r };
+            let mut r = if r == Resolve::Replace && c.mismatched() { Resolve::KeepBoth } else { r };
+            // Two sources of one name into one destination (issue 2190): the first "replace"
+            // takes the name; a second would write over it, and a move would then delete both
+            // sources leaving one file. It is kept beside it, as "keep both" does.
+            if r == Resolve::Replace && self.taken.contains(&key(&job.dst)) {
+                r = Resolve::KeepBoth;
+            }
             match r {
                 Resolve::Skip => {}
                 Resolve::Replace => {
                     job.replace = true;
+                    self.taken.insert(key(&job.dst));
                     self.undo.push((job.src.clone(), job.dst.clone()));
                     self.jobs.push(job);
                 }
@@ -1348,14 +1355,16 @@ pub fn kind_for(p: &Path) -> crate::drives::DiskKind {
 }
 
 /// How many files at once on a kind of disk, with `cores` processor threads. A spinning disk takes one (two make its head jump
-/// between them); removable media, network shares and unknown disks two; a SATA SSD up to 8; an NVMe SSD up to 16. A DRAM-less NVMe
-/// drive takes as many as one with DRAM: measured with 10,000 small files on one (WD Blue SN5000), 16 at once was fastest (4.1 s,
-/// 8 at once 5.7 s, 4 at once 9.5 s).
+/// between them); so does removable media: one stick has one write queue, so two files written at once interleave their clusters
+/// and the copy slows to a fraction of the stick's single-stream speed (issue 2265: six 600 MB files to a 32 GB FAT32 stick at
+/// about 6 MB/s, against about 19 MB/s copied one at a time). Network shares and unknown disks take two; a SATA SSD up to 8; an
+/// NVMe SSD up to 16. A DRAM-less NVMe drive takes as many as one with DRAM: measured with 10,000 small files on one (WD Blue
+/// SN5000), 16 at once was fastest (4.1 s, 8 at once 5.7 s, 4 at once 9.5 s).
 pub fn threads_for_kind(kind: crate::drives::DiskKind, cores: usize) -> usize {
     use crate::drives::DiskKind::*;
     match kind {
-        Hdd => 1,
-        UsbStick | Network | Unknown => 2,
+        Hdd | UsbStick => 1,
+        Network | Unknown => 2,
         SataSsd => cores.clamp(4, 8),
         NvmeSsd | DramlessSsd => cores.clamp(4, 16),
     }
@@ -1363,8 +1372,8 @@ pub fn threads_for_kind(kind: crate::drives::DiskKind, cores: usize) -> usize {
 
 /// Parallel copies pay off on SSDs. A spinning disk on either side copies ONE file at a time: two at once already make its head
 /// jump between them, and the copy turns from sequential into random reads (issue 679: an HDD and an HDD-backed NAS were much slower
-/// than Explorer). So does a USB disk that does not say what it is (most likely a spinning one in an enclosure). Network shares
-/// (whose disks we can't ask about) and USB sticks take two.
+/// than Explorer). So does a USB disk that does not say what it is (most likely a spinning one in an enclosure), and a USB stick:
+/// two files at once interleave their writes on the one stick (issue 2265). Network shares, whose disks we can't ask about, take two.
 fn threads_for(sources: &[PathBuf], dest: &Path) -> usize {
     let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
     let paths = sources.iter().map(PathBuf::as_path).chain(std::iter::once(dest));
@@ -1463,7 +1472,7 @@ mod tests {
     fn each_kind_of_disk_gets_its_number_of_files_at_once() {
         use crate::drives::DiskKind::*;
         assert_eq!(super::threads_for_kind(Hdd, 32), 1);
-        assert_eq!(super::threads_for_kind(UsbStick, 32), 2);
+        assert_eq!(super::threads_for_kind(UsbStick, 32), 1);
         assert_eq!(super::threads_for_kind(Network, 32), 2);
         assert_eq!(super::threads_for_kind(SataSsd, 32), 8);
         assert_eq!(super::threads_for_kind(NvmeSsd, 32), 16);
@@ -1770,6 +1779,48 @@ mod tests {
         assert_eq!(std::fs::read(dst.join("a.txt")).unwrap(), b"eski a");
         assert_eq!(std::fs::read(dst.join("a (2).txt")).unwrap(), b"kaynaktaki a (2)");
         assert_eq!(std::fs::read(dst.join("a (3).txt")).unwrap(), b"yeni a");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Issue 2190: two sources with one name into a folder that already has it. "Replace" to
+    /// both must not plan two writes onto one destination (the second would overwrite the first).
+    #[test]
+    fn two_sources_of_one_name_are_not_planned_onto_one_destination() {
+        let base = base("twonames-plan");
+        let (a, b, dst) = (base.join("a"), base.join("b"), base.join("hedef"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        std::fs::write(a.join("rapor.txt"), b"birinci").unwrap();
+        std::fs::write(b.join("rapor.txt"), b"ikinci").unwrap();
+        std::fs::write(dst.join("rapor.txt"), b"eski").unwrap();
+        let mut p = plan(&[a.join("rapor.txt"), b.join("rapor.txt")], &dst, false);
+        let n = p.conflicts.len();
+        assert_eq!(n, 2, "both sources clash with the file there");
+        p.resolve(&vec![Resolve::Replace; n]);
+        let mut dsts: Vec<PathBuf> = p.jobs.iter().map(|j| j.dst.clone()).collect();
+        dsts.sort();
+        dsts.dedup();
+        assert_eq!(dsts.len(), 2, "one destination per source: {:?}", p.jobs.iter().map(|j| &j.dst).collect::<Vec<_>>());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Issue 2190: on a move, "Replace" twice used to leave one file and delete both sources.
+    #[test]
+    fn a_move_replacing_two_sources_of_one_name_keeps_both() {
+        let base = base("twonames-move");
+        let (a, b, dst) = (base.join("a"), base.join("b"), base.join("hedef"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        let (x, y) = (a.join("rapor.txt"), b.join("rapor.txt"));
+        std::fs::write(&x, b"birinci").unwrap();
+        std::fs::write(&y, b"ikinci").unwrap();
+        std::fs::write(dst.join("rapor.txt"), b"eski").unwrap();
+        assert!(transfer(Transfer::Move, &[x.clone(), y.clone()], &dst, Arc::new(answering(Resolve::Replace))).unwrap());
+        assert!(!x.exists() && !y.exists(), "both sources moved");
+        assert_eq!(std::fs::read(dst.join("rapor.txt")).unwrap(), b"birinci");
+        assert_eq!(std::fs::read(dst.join("rapor (2).txt")).unwrap(), b"ikinci");
         let _ = std::fs::remove_dir_all(&base);
     }
 

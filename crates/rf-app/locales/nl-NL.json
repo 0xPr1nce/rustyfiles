@@ -3156,5 +3156,11 @@
  "31e2a9df": "Mappen en Win+E in rustyfiles",
  "2211df2d": "Plus het Dock, Start en bureaublad",
  "e68f011d": "Verkenner start niet",
- "fc0601e9": "De schakelaars komen met geen enkele modus overeen"
+ "fc0601e9": "De schakelaars komen met geen enkele modus overeen",
+ "caba98b1": "Deze snelkoppeling wijst niet naar een map: alleen mappen kunnen aan het navigatiedeelvenster worden vastgemaakt.",
+ "9308e44f": "Mappen die elders worden geopend",
+ "6391aa62": "Win+E, het bureaublad, mappen die in plaats van Verkenner en andere programma's worden geopend: ze openen in een nieuw tabblad van het open venster, of in een eigen venster.",
+ "1208ad41": "Eén balk bij een gemaximaliseerd venster",
+ "3b7db618": "Altijd één balk",
+ "73e85597": "Met één balk vormen de drie eilanden samen één balk over het hele scherm: alleen wanneer een venster is gemaximaliseerd, of altijd. Hoe de balk eruitziet, komt van \"Achtergrond van het Dock bij maximaliseren\". Dit werkt terwijl \"Voorkomen dat vensters onder de Dock komen\" aan staat, en de balk verbergt zich nog steeds in volledig scherm en wanneer hij automatisch verborgen is."
 }

@@ -229,9 +229,14 @@ impl DesktopView {
         if paths.is_empty() {
             return;
         }
+        // a cut is marked as in the file list, so Esc can cancel it and the lists draw the items faded (issue 1927)
+        crate::cut_marks::cutting((kind == Transfer::Move).then_some(paths.as_slice()));
+        cx.notify();
         // OpenClipboard can wait on other apps: never on the UI thread
-        rf_win::sta::run(move |owner| {
-            if let Err(e) = rf_win::clipboard::set_files(owner, &paths, kind) {
+        rf_win::sta::run(move |owner| match rf_win::clipboard::set_files(owner, &paths, kind) {
+            Ok(_) => crate::cut_marks::written(&paths),
+            Err(e) => {
+                crate::cut_marks::cutting(None);
                 log::warn!("desktop clipboard: {e:#}");
             }
         });

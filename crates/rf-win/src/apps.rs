@@ -3,6 +3,7 @@
 //!
 //! Blocks (shell enumeration, a few hundred ms): call from a worker thread.
 
+use std::path::{Path, PathBuf};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Shell::{BHID_EnumItems, IEnumShellItems, IShellItem, SHCreateItemFromParsingName, SIGDN, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING};
 use windows::core::PCWSTR;
@@ -50,6 +51,140 @@ fn is_uninstaller(name: &str) -> bool {
     l.starts_with("uninstall") || l.contains("kaldır") || l.ends_with(" uninstall") || l.ends_with(" uninstaller")
 }
 
+/// Sort apps by display name and merge entries that resolve to the same application.
+fn sort_and_deduplicate(apps: &mut Vec<App>) {
+    apps.sort_by_key(|a| a.name.to_lowercase());
+    let sorted = std::mem::take(apps);
+    let mut out = Vec::with_capacity(sorted.len());
+    let mut start = 0;
+    while start < sorted.len() {
+        let name = sorted[start].name.to_lowercase();
+        let end = sorted[start..].iter().position(|a| a.name.to_lowercase() != name).map_or(sorted.len(), |n| start + n);
+        let group = &sorted[start..end];
+        if group.len() == 1 {
+            out.push(group[0].clone());
+        } else if group.iter().all(|a| a.id.eq_ignore_ascii_case(&group[0].id)) {
+            out.push(group[0].clone());
+        } else {
+            let mut unique: Vec<(String, App, (bool, bool, bool))> = Vec::new();
+            for app in group {
+                let (identity, target, args) = app_identity(app);
+                let preference = icon_preference(app, target.as_deref(), args.as_deref());
+                keep_best(&mut unique, identity, app.clone(), preference);
+            }
+            out.extend(unique.into_iter().map(|(_, app, _)| app));
+        }
+        start = end;
+    }
+    *apps = out;
+}
+
+/// Resolve an app entry to a package identity or a normalized shortcut launch identity.
+fn app_identity(app: &App) -> (String, Option<PathBuf>, Option<String>) {
+    if app.id.contains('!') {
+        return (format!("aumid:{}", app.id.to_lowercase()), None, None);
+    }
+    let parsing = app.parsing();
+    let target = crate::dock::startapps::target_of(&parsing);
+    let args = crate::apps_direct::arguments_of(&parsing);
+    if let Some(target) = target.as_deref() {
+        if let Some(id) = package_app_id_for_target(target) {
+            return (format!("aumid:{}", id.to_lowercase()), Some(target.to_path_buf()), args);
+        }
+        if let Some(args) = args.as_deref().and_then(|args| args_without_app_id(args, &app.id)) {
+            let path = target.to_string_lossy().replace('/', "\\").to_lowercase();
+            return (format!("launch:{path}|{args}"), Some(target.to_path_buf()), Some(args));
+        }
+        return (format!("id:{}", app.id.to_lowercase()), Some(target.to_path_buf()), args);
+    }
+    (format!("id:{}", app.id.to_lowercase()), None, args)
+}
+
+/// Remove a standalone GUID from launch arguments while preserving the remaining text.
+fn args_without_app_id(args: &str, id: &str) -> Option<String> {
+    let id = id.to_ascii_lowercase();
+    if !is_guid(&id) {
+        return None;
+    }
+    args.char_indices().filter(|(start, _)| *start + id.len() <= args.len()).find_map(|(start, _)| {
+        if !args.get(start..start + id.len())?.eq_ignore_ascii_case(&id) {
+            return None;
+        }
+        let end = start + id.len();
+        let boundary = |at: usize| args.as_bytes().get(at).map_or(true, |b| b.is_ascii_whitespace() || *b == b'"');
+        if (start > 0 && !boundary(start - 1)) || !boundary(end) {
+            return None;
+        }
+        let mut normalized = args.to_string();
+        normalized.replace_range(start..end, "");
+        Some(normalized.trim().to_string())
+    })
+}
+
+/// Return whether a string has the standard 36-character GUID form.
+fn is_guid(id: &str) -> bool {
+    id.len() == 36 && id.bytes().enumerate().all(|(i, b)| if [8, 13, 18, 23].contains(&i) { b == b'-' } else { b.is_ascii_hexdigit() })
+}
+
+/// Convert a package full name to its package family name.
+fn package_family(full_name: &str) -> Option<String> {
+    let parts: Vec<_> = full_name.split('_').collect();
+    if parts.len() != 5 || parts[0].is_empty() || parts[4].is_empty() || !parts[1].bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return None;
+    }
+    Some(format!("{}_{}", parts[0], parts[4]))
+}
+
+/// Find the package manifest that owns a target and resolve its application ID.
+fn package_app_id_for_target(target: &Path) -> Option<String> {
+    let (root, full_name) = target.ancestors().find_map(|root| {
+        let manifest = root.join("AppxManifest.xml");
+        if !manifest.is_file() {
+            return None;
+        }
+        Some((root.to_path_buf(), root.file_name()?.to_str()?.to_string()))
+    })?;
+    let relative = target.strip_prefix(&root).ok()?.to_string_lossy().replace('/', "\\").to_lowercase();
+    let xml = std::fs::read_to_string(root.join("AppxManifest.xml")).ok()?;
+    package_app_id(&full_name, &relative, &xml)
+}
+
+/// Map a package-relative executable path to its manifest application user model ID.
+fn package_app_id(full_name: &str, relative: &str, xml: &str) -> Option<String> {
+    let family = package_family(full_name)?;
+    let doc = roxmltree::Document::parse(&xml).ok()?;
+    let app_id = doc.descendants().find(|n| {
+        n.is_element() && n.tag_name().name() == "Application" && n.attribute("Executable").is_some_and(|exe| exe.replace('/', "\\").eq_ignore_ascii_case(&relative))
+    })?.attribute("Id")?;
+    Some(format!("{family}!{app_id}"))
+}
+
+/// Keep one entry per identity, preferring the one with the better icon metadata.
+fn keep_best(unique: &mut Vec<(String, App, (bool, bool, bool))>, identity: String, app: App, preference: (bool, bool, bool)) {
+    if let Some((_, kept, kept_preference)) = unique.iter_mut().find(|(key, _, _)| *key == identity) {
+        if preference > *kept_preference {
+            *kept = app;
+            *kept_preference = preference;
+        }
+    } else {
+        unique.push((identity, app, preference));
+    }
+}
+
+/// Rank an entry by explicit icon availability, package identity, and target availability.
+fn icon_preference(app: &App, target: Option<&Path>, args: Option<&str>) -> (bool, bool, bool) {
+    let packaged = app.id.contains('!');
+    let Some((target, args)) = target.zip(args) else { return (false, packaged, false) };
+    let roots = crate::apps_direct::start_menu_roots();
+    let link = crate::apps_direct::find_shortcut_in(&roots, &app.name, &|path| {
+        crate::shortcut::resolve(path).is_ok_and(|info| {
+            crate::apps_direct::same_target(&info.target, target) && info.args.trim().eq_ignore_ascii_case(args.trim())
+        })
+    });
+    let icon_file = link.and_then(|path| crate::shortcut::resolve(&path).ok()).is_some_and(|info| !info.icon.is_empty() && Path::new(&info.icon).is_file());
+    (icon_file, packaged, target.is_file())
+}
+
 /// Everything in "All apps", sorted by name.
 pub fn list() -> anyhow::Result<Vec<App>> {
     ensure_com();
@@ -71,9 +206,7 @@ pub fn list() -> anyhow::Result<Vec<App>> {
             break;
         }
     }
-    // the same program from the all-users and the per-user Start menu: one row
-    apps.sort_by_key(|a| a.name.to_lowercase());
-    apps.dedup_by(|a, b| a.name.to_lowercase() == b.name.to_lowercase());
+    sort_and_deduplicate(&mut apps);
     Ok(apps)
 }
 
@@ -186,6 +319,51 @@ mod tests {
         assert_eq!(direct_way("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", Some(PathBuf::new()), None, None), Direct::Packaged("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".into()));
         // neither: nothing is guessed
         assert_eq!(direct_way("Some.Classic.Id", None, None, None), Direct::Nothing);
+    }
+
+    #[test]
+    fn same_name_keeps_distinct_apps_but_merges_case_insensitive_ids() {
+        let mut apps = vec![
+            App { name: "Map".into(), id: "Browser.WebApp!Map".into() },
+            App { name: "Map".into(), id: "Store.Map_8wekyb3d8bbwe!App".into() },
+            App { name: "map".into(), id: "browser.webapp!map".into() },
+        ];
+        sort_and_deduplicate(&mut apps);
+        assert_eq!(apps.iter().map(|app| app.id.as_str()).collect::<Vec<_>>(), ["Browser.WebApp!Map", "Store.Map_8wekyb3d8bbwe!App"]);
+    }
+
+    #[test]
+    fn package_folder_names_map_to_package_family_names() {
+        assert_eq!(package_family("Sample.App_1.2.3.4_x64__publisherid").as_deref(), Some("Sample.App_publisherid"));
+        assert_eq!(package_family("not-a-package-name"), None);
+    }
+
+    #[test]
+    fn a_package_shortcut_resolves_to_its_manifest_app_id() {
+        let manifest = r#"<Package><Applications><Application Id="Main" Executable="app/Main.exe" /><Application Id="Other" Executable="app/Other.exe" /></Applications></Package>"#;
+        assert_eq!(package_app_id("Sample.App_1.2.3.4_x64__publisherid", r"app\Main.exe", manifest).as_deref(), Some("Sample.App_publisherid!Main"));
+        assert_eq!(package_app_id("Sample.App_1.2.3.4_x64__publisherid", r"app\Missing.exe", manifest), None);
+    }
+
+    #[test]
+    fn duplicate_identity_keeps_the_entry_with_the_better_icon() {
+        let mut unique = Vec::new();
+        let stale = App { name: "Sample".into(), id: "old-id".into() };
+        let current = App { name: "Sample".into(), id: "new-id".into() };
+        keep_best(&mut unique, "launch:https://example.com".into(), stale, (false, false, true));
+        keep_best(&mut unique, "launch:https://example.com".into(), current.clone(), (true, false, true));
+        assert_eq!(unique.len(), 1);
+        assert_eq!(unique[0].1, current);
+    }
+
+    #[test]
+    fn generated_ids_do_not_change_a_shortcuts_launch_identity() {
+        let a = args_without_app_id(r#""-generated-id" "426706fb-8f49-4b61-a4f8-98567c08d7a8" "-open" "https://example.com" "-profile" "C:\\Browser Profile""#, "426706fb-8f49-4b61-a4f8-98567c08d7a8");
+        let b = args_without_app_id(r#""-generated-id" "e0c0a11a-628a-4be0-88f4-3c251872dcf8" "-open" "https://example.com" "-profile" "C:\\Browser Profile""#, "e0c0a11a-628a-4be0-88f4-3c251872dcf8");
+        assert_eq!(a, b);
+        assert!(a.unwrap().contains("https://example.com"));
+        assert!(!is_guid("not-an-id"));
+        assert_eq!(args_without_app_id(r#""-url" "https://example.com/Case" "426706fb-8f49-4b61-a4f8-98567c08d7a8""#, "426706fb-8f49-4b61-a4f8-98567c08d7a8").as_deref(), Some(r#""-url" "https://example.com/Case" """#));
     }
 
     #[test]

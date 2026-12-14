@@ -308,6 +308,7 @@ impl KeyFeed for LowLevelHook {
         let thread = std::thread::Builder::new().name("rf-keys-hook".into()).spawn(move || {
             CALLBACK.with(|c| *c.borrow_mut() = Some(on_raw));
             TRACKER.with(|m| m.set(RawTracker::seeded(Mods::seeded(async_down(VK_LSHIFT), async_down(VK_RSHIFT), async_down(VK_LCONTROL), async_down(VK_RCONTROL)))));
+            hook_thread_priority();
             let hook = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), None, 0) };
             let hook = match hook {
                 Ok(h) => h,
@@ -438,6 +439,7 @@ impl CanaryHook {
         let events = self.events.clone();
         let thread = std::thread::Builder::new().name("rf-keys-canary".into()).spawn(move || {
             CANARY_EVENTS.with(|c| *c.borrow_mut() = Some(events));
+            hook_thread_priority();
             let hook = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(canary_proc), None, 0) };
             let hook = match hook {
                 Ok(h) => h,
@@ -744,4 +746,15 @@ mod tests {
         let h = LowLevelHook::new();
         assert!(!h.running());
     }
+}
+
+/// Puts the calling thread, the one a low-level keyboard hook was installed on, at the top priority. Windows calls the hook on that
+/// thread for every key of the system and skips it when it does not answer within `LowLevelHooksTimeout`; on a machine busy with
+/// builds (2026-12-14: three compilers and their tests at once) the hook answered late, the layer took the skipped keys for a lost
+/// hook, installed it again five times within a minute and turned itself off for five minutes, Win+Shift+S with it. The callback
+/// does almost nothing, so the priority costs the machine nothing.
+pub fn hook_thread_priority() {
+    use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
+    // SAFETY: the current thread's own pseudo handle.
+    let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) };
 }
