@@ -460,6 +460,87 @@ fn shell_owns_the_dock(switch_on: bool, explorer_is_shell: bool) -> bool {
     switch_on && !explorer_is_shell
 }
 
+/// The message the dock sends the main rustyfiles after a row of its right-click menu changed a setting: this, then
+/// [`MenuSettings`] as JSON.
+pub const MENU_SETTINGS_PREFIX: &str = "\u{1}dock-menu-settings:";
+
+/// The settings the dock's right-click menu changes (`island_menu`), as the dock holds them after the change.
+///
+/// WHY (issue 2717: magnification picked in the dock's menu did not show in the open Settings window). The dock is a process of its
+/// own: it writes the settings file, but the main rustyfiles reads that file only when it starts. Its Settings page kept showing the
+/// old value, and its next change of any setting wrote the old value back. The values travel in the message, so the main app needs
+/// no read of the file on its interface thread.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MenuSettings {
+    status_hidden: Vec<String>,
+    show_desktop: bool,
+    tray_compact: bool,
+    tray_two_rows: bool,
+    tray_all_icons: bool,
+    autohide: bool,
+    lock_icons: bool,
+    labels: bool,
+    magnify: crate::settings::DockMagnify,
+    hide_recycle_bin: bool,
+    hide_downloads: bool,
+    show_task_manager: bool,
+}
+
+impl MenuSettings {
+    pub fn of(s: &Settings) -> Self {
+        Self {
+            status_hidden: s.dock_status_hidden.clone(),
+            show_desktop: s.dock_show_desktop,
+            tray_compact: s.dock_tray_compact,
+            tray_two_rows: s.dock_tray_two_rows,
+            tray_all_icons: s.dock_tray_all_icons,
+            autohide: s.dock_autohide,
+            lock_icons: s.dock_lock_icons,
+            labels: s.dock_labels,
+            magnify: s.dock_magnify,
+            hide_recycle_bin: s.dock_hide_recycle_bin,
+            hide_downloads: s.dock_hide_downloads,
+            show_task_manager: s.dock_show_task_manager,
+        }
+    }
+
+    pub fn apply(self, s: &mut Settings) {
+        s.dock_status_hidden = self.status_hidden;
+        s.dock_show_desktop = self.show_desktop;
+        s.dock_tray_compact = self.tray_compact;
+        s.dock_tray_two_rows = self.tray_two_rows;
+        s.dock_tray_all_icons = self.tray_all_icons;
+        s.dock_autohide = self.autohide;
+        s.dock_lock_icons = self.lock_icons;
+        s.dock_labels = self.labels;
+        s.dock_magnify = self.magnify;
+        s.dock_hide_recycle_bin = self.hide_recycle_bin;
+        s.dock_hide_downloads = self.hide_downloads;
+        s.dock_show_task_manager = self.show_task_manager;
+    }
+
+    pub fn encode(&self) -> String {
+        format!("{MENU_SETTINGS_PREFIX}{}", serde_json::to_string(self).unwrap_or_default())
+    }
+
+    /// None: not this message (or one this version cannot read).
+    pub fn decode(msg: &str) -> Option<Self> {
+        serde_json::from_str(msg.trim().strip_prefix(MENU_SETTINGS_PREFIX)?).ok()
+    }
+}
+
+/// In the dock process, after its menu changed a setting: hands the menu's settings to the main rustyfiles, if it runs (off the UI
+/// thread: a pipe write).
+pub fn tell_main_app(s: &Settings) {
+    if !crate::background::DOCK_PROCESS.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let msg = MenuSettings::of(s).encode();
+    std::thread::spawn(move || {
+        let _ = rf_win::single_instance::send_to(&rf_win::single_instance::instance_name(), &msg);
+    });
+}
+
 /// At the start of the main rustyfiles: starts the dock when the setting is on (off the UI thread).
 pub fn start_if_wanted(s: &Settings) {
     if !s.dock_enabled || crate::background::side_process() || disabled_by_environment() {
@@ -479,6 +560,25 @@ mod tests {
         assert!(shell_owns_the_dock(true, false), "shell mode: the guard's host owns the dock");
         assert!(!shell_owns_the_dock(true, true), "switched on during an Explorer session: started as before");
         assert!(!shell_owns_the_dock(false, false) && !shell_owns_the_dock(false, true), "no shell mode: as before");
+    }
+
+    /// Issue 2717: what the dock's menu set reaches the main app's settings whole, and nothing else of them changes.
+    #[test]
+    fn the_menus_settings_travel_to_the_main_app() {
+        let mut dock = Settings::default();
+        dock.dock_magnify = crate::settings::DockMagnify::Full;
+        dock.dock_autohide = !dock.dock_autohide;
+        dock.dock_labels = !dock.dock_labels;
+        dock.dock_status_hidden = vec!["network".to_string()];
+        let msg = MenuSettings::of(&dock).encode();
+        assert!(msg.starts_with(MENU_SETTINGS_PREFIX) && !msg.contains('\n'), "one line on the pipe: {msg}");
+        let mut main = Settings::default();
+        main.dock_enabled = !dock.dock_enabled;
+        MenuSettings::decode(&msg).expect("the message reads back").apply(&mut main);
+        assert_eq!(MenuSettings::of(&main), MenuSettings::of(&dock));
+        assert_eq!(main.dock_enabled, !dock.dock_enabled, "a setting the menu does not change stays the main app's");
+        assert_eq!(MenuSettings::decode("C:\\Users\\x"), None, "a folder to open is not this message");
+        assert_eq!(MenuSettings::decode(&format!("{MENU_SETTINGS_PREFIX}{{broken")), None);
     }
 
     #[test]
