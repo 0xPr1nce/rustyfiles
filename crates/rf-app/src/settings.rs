@@ -1208,6 +1208,21 @@ pub struct Settings {
     /// Freeze the glass of this app's windows while they are not in front: the last picture stays and nothing is captured or drawn for
     /// the window until it is in front again or the pointer is over it (`rf_win::glass::set_freeze_when_behind`). Off by default.
     pub hg_freeze_behind: bool,
+    /// Pointer motion blur: fading copies of the pointer along its path while the mouse moves fast, on every screen and over every
+    /// program, drawn by a helper process (`cursor_blur`; the design: notes/design/2026-12-13-imlec-bulanikligi.md). Off by default.
+    pub cursor_blur: bool,
+    /// Its strength next to the pointer, percent.
+    pub cursor_blur_opacity: u8,
+    /// How many milliseconds of the path it follows.
+    pub cursor_blur_length: u8,
+    /// From what speed on it shows, centimetres a second (nominal: 96 px an inch at 100 % scale).
+    pub cursor_blur_speed: u8,
+    /// While the mouse is very fast the real pointer is swapped for an invisible one, so that only the blur shows (the Windhawk mod's
+    /// way, asked for by the user on 2026-12-13). On with the blur; the blur itself is off by default.
+    pub cursor_blur_hide: bool,
+    /// Shake to find, as on a Mac: the pointer grows while the mouse is shaken (the user, 2026-12-13: "it gets lost sometimes"). Its
+    /// own switch, apart from the blur; drawn by the same helper. Off by default.
+    pub cursor_shake: bool,
     /// UI font family; `None` = Segoe UI Variable / system.
     pub font: Option<String>,
     /// The text size of the file manager's windows, percent of the usual (87, 100 or 112). Issue 89: "For lower resolution screens,
@@ -1224,6 +1239,8 @@ pub struct Settings {
     /// The first day of the season whose notice strip (`notices`) was answered. `seasonal_notice` stamped a Windows notification that
     /// was not seen in shell mode, so the strip has a stamp of its own.
     pub seasonal_strip_seen: String,
+    /// The decorations were turned off once in every file (`migrate`, 2026-12-14).
+    pub seasonal_reset_done: bool,
     pub show_toolbar: bool,
     pub show_statusbar: bool,
     /// Show the combined duration of selected video/audio files in the status bar. Off by default.
@@ -1532,6 +1549,10 @@ pub struct Settings {
     /// Our control centre's volume slider plays Windows' Default Beep when the volume is changed, as Windows 10's taskbar slider did
     /// (off; PR 1435).
     pub dock_volume_preview_sound: bool,
+    /// A click on the dock's volume symbol opens our control centre with its mixer open (the output devices, each with its own
+    /// level and the programs that play on it, as EarTrumpet's flyout) instead of with nothing opened out (off). Only with our own
+    /// control centre; the wheel over the symbol is the system's volume either way.
+    pub dock_volume_mixer: bool,
     /// The parts of our control centre the user hid (Settings > Dock): names of `dock::cc_model::PARTS` (a tile, a card, the row of
     /// quick buttons) and of single quick buttons (`Quick::key`). Empty: everything the machine has is shown.
     pub dock_cc_hidden: Vec<String>,
@@ -1545,6 +1566,10 @@ pub struct Settings {
     pub dock_status_order: Vec<String>,
     /// Which of those buttons the user hid (the same keys); empty: all are shown.
     pub dock_status_hidden: Vec<String>,
+    /// When the input language is switched in the window the user types in, its short name ("ENG", "RUS") shows for a moment next to
+    /// the text caret, or the pointer when the window has no caret to find, as on a Mac (off; `dock/lang_hint.rs`). The dock shows it:
+    /// nothing runs while the dock is off.
+    pub dock_language_hint: bool,
     /// The left and the right island are as tall as the middle one (off: they are lower, as they always were). While the dock is thin
     /// under a maximised window all three are the thin height either way.
     pub dock_side_tall: bool,
@@ -1597,6 +1622,12 @@ pub struct Settings {
     /// The bottom dock's apps beside Start and search instead of in the middle of the screen, as on Windows 10 (off). Issue 2004;
     /// the layout is vtinev's, from pull request 2021.
     pub dock_apps_left: bool,
+    /// The bottom dock's left island (Start and search) right before the apps instead of at the screen's left edge, the two centred
+    /// together, as on Windows 11 (off). Issue 971.
+    pub dock_left_centre: bool,
+    /// The space between Start and the apps while they are centred together, logical px (`layout::LEFT_CENTRE_SPACE`, 48, unless
+    /// chosen). Issue 971: the default room for the icons to grow looked like too big a gap with the magnification off.
+    pub dock_left_centre_space: u8,
     /// Legacy combined switch migrated into `dock_hide_recycle_bin` and `dock_hide_downloads` on load; kept so older files still read cleanly.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub dock_hide_places: bool,
@@ -1958,11 +1989,18 @@ impl Default for Settings {
             hg_saturation: HG_DEFAULT[3],
             hg_surface: HG_DEFAULT[4],
             hg_freeze_behind: false,
+            cursor_blur: false,
+            cursor_blur_opacity: rf_win::cursor_blur::Params::default().opacity,
+            cursor_blur_length: rf_win::cursor_blur::Params::default().length,
+            cursor_blur_speed: rf_win::cursor_blur::Params::default().min_speed,
+            cursor_blur_hide: rf_win::cursor_blur::Params::default().hide,
+            cursor_shake: false,
             font: None,
             text_percent: 100,
             seasonal_decor: false,
             seasonal_notice: String::new(),
             seasonal_strip_seen: String::new(),
+            seasonal_reset_done: false,
             show_toolbar: true,
             show_statusbar: true,
             statusbar_media_duration: false,
@@ -2090,11 +2128,13 @@ impl Default for Settings {
             dock_own_start: true,
             dock_own_control_centre: true,
             dock_volume_preview_sound: false,
+            dock_volume_mixer: false,
             dock_cc_hidden: Vec::new(),
             dock_own_calendar: true,
             dock_own_notifications: true,
             dock_status_order: Vec::new(),
             dock_status_hidden: Vec::new(),
+            dock_language_hint: false,
             dock_side_tall: false,
             dock_side_same: true,
             dock_side_size: 100,
@@ -2114,6 +2154,8 @@ impl Default for Settings {
             dock_labels: false,
             dock_pins_left: false,
             dock_apps_left: false,
+            dock_left_centre: false,
+            dock_left_centre_space: rf_win::dock::layout::LEFT_CENTRE_SPACE as u8,
             dock_hide_places: false,
             dock_hide_recycle_bin: false,
             dock_hide_downloads: false,
@@ -2625,6 +2667,12 @@ impl Settings {
             self.dock_one_switch = true;
         }
         self.parts_unnamed_in_old_file.clear();
+        // The New Year's decorations are off for everyone (2026-12-14): whoever had turned them on, from the strip that offered them or
+        // from Settings, finds them off once; turned on again in Settings, they stay on.
+        if !self.seasonal_reset_done {
+            self.seasonal_decor = false;
+            self.seasonal_reset_done = true;
+        }
     }
 
     /// Field by field: a value this version doesn't understand (a newer build's theme, a
@@ -2723,6 +2771,7 @@ impl Settings {
         rf_win::accent::set_override(rf_win::accent::parse_hex(&self.accent_color));
         crate::background::sync_tray(self.run_in_background);
         crate::background::sync_explorer_catch(self.catch_explorer_windows);
+        crate::cursor_blur::sync(self);
         crate::themes::set(&self.theme_folder);
         rf_win::thumb_disk::configure(
             local_data_dir().map(|d| d.join("thumbcache")),
@@ -3037,6 +3086,17 @@ mod tests {
         assert_eq!(renderer_mode(P::Gpu, true), M::Gpu);
         assert_eq!(renderer_mode(P::Gpu, false), M::Gpu);
         assert_eq!(renderer_mode(P::Cpu, false), M::Cpu);
+    }
+
+    #[test]
+    fn the_new_years_decorations_are_turned_off_once() {
+        let mut s = super::Settings::parse_lenient("seasonal_decor = true\n").unwrap();
+        s.migrate();
+        assert!(!s.seasonal_decor && s.seasonal_reset_done);
+        // turned on again afterwards, they stay on
+        let mut s = super::Settings::parse_lenient("seasonal_decor = true\nseasonal_reset_done = true\n").unwrap();
+        s.migrate();
+        assert!(s.seasonal_decor);
     }
 
     #[test]
@@ -3664,6 +3724,17 @@ mod dock_tests {
 ").unwrap().dock_own_control_centre, "a wrong value falls back to the default");
     }
 
+    /// The volume symbol opens the mixer only for a user who asked for it: off by default and for a file from before it.
+    #[test]
+    fn the_volume_symbol_opens_the_mixer_only_when_asked_to() {
+        assert!(!Settings::default().dock_volume_mixer);
+        assert!(!Settings::parse_lenient("theme = \"dark\"\n").unwrap().dock_volume_mixer, "a file from before it: off");
+        let on = Settings { dock_volume_mixer: true, ..Default::default() };
+        let back = Settings::parse_lenient(&toml::to_string_pretty(&on).unwrap()).unwrap();
+        assert!(back.dock_volume_mixer, "on survives a save and a load");
+        assert!(!Settings::parse_lenient("dock_volume_mixer = \"yes\"\n").unwrap().dock_volume_mixer, "a wrong value falls back to the default");
+    }
+
     #[test]
     fn hyperisland_is_off_unless_turned_on() {
         assert!(!Settings::default().dock_hyperisland);
@@ -3688,6 +3759,18 @@ mod dock_tests {
 dock_own_notifications = 3
 ").unwrap();
         assert!(wrong.dock_own_calendar && wrong.dock_own_notifications, "wrong values fall back to the default");
+    }
+
+    /// The language shown at the caret is new behaviour: off by default and for a file from before it, and on survives a save.
+    #[test]
+    fn the_language_at_the_caret_is_off_unless_asked_for() {
+        assert!(!Settings::default().dock_language_hint);
+        assert!(!Settings::parse_lenient("theme = \"dark\"
+").unwrap().dock_language_hint, "a file from before it: off");
+        let on = Settings { dock_language_hint: true, ..Default::default() };
+        assert!(Settings::parse_lenient(&toml::to_string_pretty(&on).unwrap()).unwrap().dock_language_hint);
+        assert!(!Settings::parse_lenient("dock_language_hint = \"yes\"
+").unwrap().dock_language_hint, "a wrong value: off");
     }
 
     /// The weather from the PC's position is a mode nobody gets without asking: off by default, off for a file from before it, and a

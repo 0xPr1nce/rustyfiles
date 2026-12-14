@@ -485,6 +485,11 @@ rustyfiles 是使用 AI 编程工具编写的，这一点并不隐瞒。由一�
 
 rustyfiles 还很年轻，其作者每天都用它来代替资源管理器。macOS 应用是同一核心之上的首个测试版，Linux 版将排在其后。欢迎提交错误报告和 Pull Request。
 
+## 媒体报道
+
+- [Windows File Explorer feels boring after switching to this free, open-source file manager](https://www.howtogeek.com/windows-file-explorer-boring-switching-to-free-open-source-file-manager/), How-To Geek, 2026年12月
+- [RustyFiles for Windows 11: File Explorer Alternative Adds Dual Panes, Fast Previews and Malware Warnings](https://windowsforum.com/news/rustyfiles-for-windows-11-file-explorer-alternative-adds-dual-panes-fast-previews-and-malware-warnings.456774/), WindowsForum, 2026年12月
+
 ## 收录情况
 
 - [AlternativeTo](https://alternativeto.net/software/rustyfiles/about/)，作为文件资源管理器的替代品

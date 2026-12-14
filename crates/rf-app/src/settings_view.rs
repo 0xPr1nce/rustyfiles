@@ -308,7 +308,7 @@ const FIND_MARK_FOR: std::time::Duration = std::time::Duration::from_millis(1600
 
 /// A setting's row as drawn: when a search result was picked for it, with a soft accent wash, and the page scrolled (at its first paint)
 /// so that the row stands near the top.
-fn found_mark(title: &str, p: &Palette, row: Div) -> Div {
+fn found_mark<E: Styled + ParentElement>(title: &str, p: &Palette, row: E) -> E {
     if collecting() || !FIND.with(|f| f.borrow().as_ref().is_some_and(|t| t.title == title)) {
         return row;
     }
@@ -443,7 +443,7 @@ pub(crate) fn note_as(sub: Sub) {
 /// The old pages that give rows to sub-pages, and to which (in the order a sub-page shows rows from several pages). A page not in
 /// the list gives all its rows to its own sub-page (`nav::from_old`).
 const SOURCES: &[(Page, &[Sub])] = &[
-    (Page::General, &[Sub::GeneralLanguage, Sub::GeneralStartup, Sub::Tabs, Sub::ContextMenu, Sub::TwinPane, Sub::Scrolling, Sub::Shortcuts, Sub::GeneralSeasonal]),
+    (Page::General, &[Sub::GeneralLanguage, Sub::GeneralStartup, Sub::Tabs, Sub::ContextMenu, Sub::TwinPane, Sub::Scrolling, Sub::HyperMouse, Sub::Shortcuts, Sub::GeneralSeasonal]),
     (Page::Files, &[Sub::FilesView, Sub::FilesBehaviour, Sub::FilesDelete, Sub::FilesArchives, Sub::FilesCopy, Sub::FileSearch, Sub::GeneralLanguage, Sub::FilesSizes, Sub::AppearanceSidebar, Sub::Aliases]),
     (Page::Appearance, &[Sub::AppearanceTheme, Sub::AppearanceWindow, Sub::Tabs, Sub::AppearanceBars, Sub::AppearanceSidebar, Sub::FilesView, Sub::FilesPreview, Sub::AppearanceHome]),
     (Page::Advanced, &[Sub::FilesArchives, Sub::GeneralBackup, Sub::GeneralStartup, Sub::GeneralOps, Sub::FilesCopy, Sub::FilesDelete, Sub::Performance, Sub::Integration, Sub::Admin, Sub::ContextMenu, Sub::Diagnostics, Sub::Developer]),
@@ -1612,11 +1612,21 @@ fn shell_off(guard: &std::path::Path) {
     }
 }
 
+/// Warning appended to the shell-mode confirmation when `ShellAppRuntime.exe` is missing (Windows 10).
+fn shell_prompt_body(has_runtime: bool) -> String {
+    let mut body = t!("Bir sonraki oturum açışında Explorer başlamaz; masaüstü, görev çubuğu ve Başlat rustyfiles'tan gelir. Deneysel: bazı Windows parçaları (bildirimler, bazı uygulamaların açılışı) eksik kalabilir. Geri dönmek için bu anahtarı kapatıp oturumu yeniden açın; oturum açarken Shift basılı tutmak da o seferlik Explorer'ı açar.").to_string();
+    if !has_runtime {
+        body.push_str("\n\n");
+        body.push_str(t!("Uyarı: Bu Windows sürümünde ShellAppRuntime.exe yok (ör. Windows 10). Explorer olmadan Windows Ayarları, Store / UWP uygulamaları ve bazı Aç / Kaydet pencereleri çalışmaz ya da donabilir; \"Explorer'ın yerine, Dock'la\" modunu kullanmanız önerilir."));
+    }
+    body
+}
+
 /// The shell switch on, asked once more first (it changes what Windows starts at the next sign-in); `then` runs after a "yes".
 fn ask_shell_on(guard: std::path::PathBuf, window: &mut Window, cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
     let rx = crate::prompt::pick_rich(
         t!("rustyfiles Windows kabuğu olsun mu?"),
-        t!("Bir sonraki oturum açışında Explorer başlamaz; masaüstü, görev çubuğu ve Başlat rustyfiles'tan gelir. Deneysel: bazı Windows parçaları (bildirimler, bazı uygulamaların açılışı) eksik kalabilir. Geri dönmek için bu anahtarı kapatıp oturumu yeniden açın; oturum açarken Shift basılı tutmak da o seferlik Explorer'ı açar.").to_string(),
+        shell_prompt_body(rf_win::shell_switch::has_shell_app_runtime()),
         None,
         vec![(t!("Evet, aç").into(), crate::prompt::Kind::Primary), (t!("İptal").into(), crate::prompt::Kind::Normal)],
         window,
@@ -2200,6 +2210,16 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     part_at(v.len(), Sub::Scrolling);
     v.push(section(p, t!("Kaydırma")));
     v.push(card(p, L::ChevronsUpDown, t!("Akıcı kaydırma"), None, sw("smooth", p, s.smooth_scroll, |s, v| s.smooth_scroll = v)));
+    // HyperMouse: the pointer's motion blur and shake to find, both drawn by the `--cursor-blur` helper (cursor_blur)
+    part_at(v.len(), Sub::HyperMouse);
+    v.push(cursor_blur_card(p, s, cx));
+    v.push(card(
+        p,
+        L::ScanEye,
+        t!("Sallayınca imleci büyüt"),
+        Some(t!("Mac'teki gibi: fareyi hızlıca sağa sola sallayınca imleç büyür, kaybolduğunda kolayca bulunur; durunca eski boyutuna döner.")),
+        sw("cursor-shake", p, s.cursor_shake, |s, v| s.cursor_shake = v),
+    ));
     part_at(v.len(), Sub::Shortcuts);
     v.extend(crate::snip::settings_cards(p, s));
     // the season's decorations (seasonal.rs): the switch is always here; what it says follows the season an update turned on
@@ -2949,6 +2969,122 @@ fn hyperglass_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
     ));
     shell(p)
         .child(card_body(p, L::Sparkles, t!("HyperGlass ayarları").into(), Some(t!("Cam görünümünü ayarlayın. Değişiklikler açık tüm pencerelerde hemen görünür.").into()), Some(reset)))
+        .child(div().h(px(1.)).bg(p.divider))
+        .child(v_flex().py_1().children(rows))
+        .into_any_element()
+}
+
+/// The pointer motion blur's sliders: which setting, its slider id (0..=4 are HyperGlass, 5 and 6 the Dock's), its range.
+#[derive(Clone, Copy)]
+enum BlurKnob {
+    Opacity,
+    Length,
+    Speed,
+}
+
+impl BlurKnob {
+    const ALL: [BlurKnob; 3] = [BlurKnob::Opacity, BlurKnob::Length, BlurKnob::Speed];
+
+    fn id(self) -> usize {
+        7 + self as usize
+    }
+
+    /// The lowest and highest value; the slider's positions are the steps of 1 between them.
+    fn range(self) -> (u8, u8) {
+        match self {
+            BlurKnob::Opacity => (5, 100),
+            BlurKnob::Length => (rf_win::cursor_blur::MIN_LENGTH, rf_win::cursor_blur::MAX_LENGTH),
+            BlurKnob::Speed => (5, 100),
+        }
+    }
+
+    fn get(self, s: &Settings) -> u8 {
+        let (lo, hi) = self.range();
+        match self {
+            BlurKnob::Opacity => s.cursor_blur_opacity,
+            BlurKnob::Length => s.cursor_blur_length,
+            BlurKnob::Speed => s.cursor_blur_speed,
+        }
+        .clamp(lo, hi)
+    }
+
+    fn set(self, s: &mut Settings, v: u8) {
+        match self {
+            BlurKnob::Opacity => s.cursor_blur_opacity = v,
+            BlurKnob::Length => s.cursor_blur_length = v,
+            BlurKnob::Speed => s.cursor_blur_speed = v,
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            BlurKnob::Opacity => t!("Opaklık"),
+            BlurKnob::Length => t!("İz uzunluğu"),
+            BlurKnob::Speed => t!("Başlangıç hızı"),
+        }
+    }
+
+    fn desc(self) -> &'static str {
+        match self {
+            BlurKnob::Opacity => t!("İmlece en yakın kopyanın ne kadar belirgin olacağı."),
+            BlurKnob::Length => t!("İzin imlecin yolunu kaç milisaniye geriden izleyeceği. Uzun iz daha çok bulanık görünür."),
+            BlurKnob::Speed => t!("İzin hangi hızdan sonra başlayacağı, saniyede santimetre. Yavaş harekette iz olmaz."),
+        }
+    }
+
+    fn shown(self, v: u8) -> String {
+        match self {
+            BlurKnob::Opacity => crate::i18n::pct(f32::from(v)),
+            BlurKnob::Length => format!("{v} ms"),
+            BlurKnob::Speed => v.to_string(),
+        }
+    }
+}
+
+/// "Pointer motion blur": the switch, and while it is on its three sliders (see cursor_blur). With the Dock off this process owns the
+/// helper and steps apply at once (the helper gets them on its input and uses them from the next frame). With the Dock on its process
+/// owns the helper and hears of a step when the file is written, 400 ms after the slider rests or when it is let go (`update_live`,
+/// then `dock::control::Keys` makes the dock read the file again).
+fn cursor_blur_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
+    let title = t!("İmleç hareket bulanıklığı");
+    let desc = t!("Fare hızlı hareket ederken imlecin arkasında, kendi resminin soluklaşan kopyalarından bir iz. Bütün ekranlarda ve her programda. Tam ekran oyunlarda ve sunumlarda çizilmez.");
+    let toggle = sw("cursor-blur", p, s.cursor_blur, |s, v| s.cursor_blur = v);
+    if !s.cursor_blur {
+        return card(p, L::MousePointer, title, Some(desc), toggle);
+    }
+    let mut rows: Vec<AnyElement> = Vec::new();
+    for knob in BlurKnob::ALL {
+        let (lo, hi) = knob.range();
+        let value = knob.get(s);
+        let spec = SliderSpec {
+            id: knob.id(),
+            max: hi - lo,
+            big: 10,
+            get: std::rc::Rc::new(move |cx| knob.get(cx.global::<Settings>()) - lo),
+            apply: std::rc::Rc::new(move |pos, cx| {
+                let v = (lo + pos).min(hi);
+                if knob.get(cx.global::<Settings>()) != v {
+                    settings::update_live(cx, move |s| knob.set(s, v));
+                }
+            }),
+            release: Some(std::rc::Rc::new(|cx| settings::update(cx, |_| {}))),
+        };
+        let control = h_flex()
+            .gap_3()
+            .items_center()
+            .child(slider_for(spec, p, value - lo, hg_focus(cx, knob.id()), slider_dragged(cx, knob.id())))
+            .child(div().w(px(40.)).flex_shrink_0().text_right().text_sm().text_color(p.text_secondary).child(knob.shown(value)))
+            .into_any_element();
+        rows.push(sub(p, knob.title(), Some(knob.desc()), control));
+    }
+    rows.push(sub(
+        p,
+        t!("Hızlıyken gerçek imleci gizle"),
+        Some(t!("Fare çok hızlı giderken imleç gizlenir, yalnızca bulanıklık görünür; yavaşlayınca ya da durunca hemen geri gelir.")),
+        sw("cursor-blur-hide", p, s.cursor_blur_hide, |s, v| s.cursor_blur_hide = v),
+    ));
+    shell(p)
+        .child(card_body(p, L::MousePointer, title.into(), Some(desc.into()), Some(toggle)))
         .child(div().h(px(1.)).bg(p.divider))
         .child(v_flex().py_1().children(rows))
         .into_any_element()
@@ -4566,16 +4702,16 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     v
 }
 
-fn actions(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
+/// The shortcut editor's grid: every command with its keys.
+/// `capturing`: the command waiting for new keys. `user_keys`: the user's own keys of a command, in GPUI syntax.
+fn shortcut_grid(p: &Palette, entries: Vec<(&'static str, &'static str, String)>, capturing: Option<&str>, user_keys: &dyn Fn(&str) -> Option<String>) -> Div {
+    let conflicts = crate::keymap_editor::conflicts(&entries, user_keys);
     let mut grid = div().px_4().py_3().flex().flex_wrap().gap_x_6().gap_y_0p5();
-    let capturing = crate::keymap_editor::capturing(cx);
-    let entries = crate::command_palette::shortcut_entries();
-    let conflicts = crate::keymap_editor::conflicts(&entries, &|a| crate::keymap_editor::custom_keys(a, cx));
     for (i, (label, keys, action)) in entries.into_iter().enumerate() {
-        let custom = crate::keymap_editor::custom_keys(&action, cx);
+        let custom = user_keys(&action);
         // another command has the same keys: both are marked, hovering says which
         let clash = conflicts.get(&action).map(|other| format!("{} {}", t!("Aynı kısayol:"), crate::i18n::t(other)));
-        let waiting = capturing.as_deref() == Some(action.as_str());
+        let waiting = capturing == Some(action.as_str());
         let shown: SharedString = if waiting {
             t!("Tuşlara basın…").into()
         } else if let Some(k) = &custom {
@@ -4585,10 +4721,14 @@ fn actions(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         } else {
             keys.into()
         };
+        // the search finds the command by its name and by its keys (issue 2186: these rows are not made by the card
+        // builders, so nothing else put them in the index)
+        let named = crate::i18n::t(label);
+        let named_keys = custom.as_deref().map(crate::keymap_editor::pretty).unwrap_or_else(|| keys.to_string());
+        note_setting(named, (!named_keys.is_empty()).then_some(named_keys.as_str()));
         let act = action.clone();
         let reset_act = action.clone();
-        grid = grid.child(
-            h_flex()
+        let row = h_flex()
                 .id(("kb", i))
                 .w(px(380.))
                 .h(px(32.))
@@ -4604,7 +4744,7 @@ fn actions(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                     crate::keymap_editor::start(act.clone(), cx);
                     window.refresh();
                 })
-                .child(crate::i18n::t(label))
+                .child(named)
                 .child(
                     h_flex()
                         .id(("kb-keys", i))
@@ -4648,9 +4788,16 @@ fn actions(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                                     }),
                             )
                         }),
-                ),
-        );
+                );
+        grid = grid.child(found_mark(named, p, row));
     }
+    grid
+}
+
+fn actions(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
+    let capturing = crate::keymap_editor::capturing(cx);
+    let entries = crate::command_palette::shortcut_entries();
+    let grid = shortcut_grid(p, entries, capturing.as_deref(), &|a| crate::keymap_editor::custom_keys(a, cx));
     vec![
         card(
             p,
@@ -6654,6 +6801,21 @@ mod search_tests {
         });
     }
 
+    /// Issue 2186: the shortcut editor's rows are made by hand, not by the card builders, so the search index never held
+    /// them. Every command is found by its name and by its keys, and opens the keyboard page.
+    #[test]
+    fn the_shortcut_editor_commands_are_found_by_their_name_and_keys() {
+        crate::i18n::set(crate::i18n::Lang::Tr);
+        COLLECT.with(|c| *c.borrow_mut() = Some(Vec::new()));
+        COLLECT_AT.with(|a| a.set((Sub::Shortcuts, None)));
+        let _ = super::shortcut_grid(&Palette::light(), crate::command_palette::shortcut_entries(), None, &|_: &str| None);
+        let all = COLLECT.with(|c| c.borrow_mut().take()).unwrap_or_default();
+        let titles = |q: &str| matching(all.clone(), q).into_iter().map(|f| f.title).collect::<Vec<_>>();
+        assert!(titles("kopyala").iter().any(|t| t == "Kopyala"), "a command by its name: {:?}", titles("kopyala"));
+        assert!(titles("ctrl+c").iter().any(|t| t == "Kopyala"), "a command by its keys: {:?}", titles("ctrl+c"));
+        assert!(all.iter().all(|f| f.sub == Sub::Shortcuts), "every row is on the keyboard page");
+    }
+
     #[test]
     fn the_dock_page_follows_the_look_page_and_the_search_finds_every_dock_setting_on_it() {
         crate::dock_page::while_turkish(|| {
@@ -7151,5 +7313,13 @@ mod placement_tests {
         assert_eq!(on("look", "Her zaman üstte"), None, "a window setting stays on DirectLook › Pencere");
         assert_eq!(on("look", "Videoları döngüde oynat").as_deref(), Some("LookContent"));
         assert_eq!(on("look", "Önizlenecek uzantılar").as_deref(), Some("LookTypes"));
+    }
+
+    #[test]
+    fn shell_prompt_warns_when_shell_app_runtime_is_missing() {
+        let with_rt = super::shell_prompt_body(true);
+        let without_rt = super::shell_prompt_body(false);
+        assert!(!with_rt.contains("ShellAppRuntime.exe"));
+        assert!(without_rt.contains("ShellAppRuntime.exe"));
     }
 }

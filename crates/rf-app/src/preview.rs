@@ -57,8 +57,8 @@ pub struct Preview {
     size_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     images: Entity<ImageCache>,
     _task: Option<Task<()>>,
-    /// Extension → a Windows preview handler exists (looked up off the UI thread).
-    handlers: std::collections::HashMap<String, bool>,
+    /// Extension → Windows preview-handler lookup result (`None` while looked up off the UI thread).
+    handlers: std::collections::HashMap<String, Option<rf_win::preview_host::HandlerLookup>>,
     /// The pane's scrolling, for its scrollbar (issue 401: a long list of details went under the pane's edge with nothing to show
     /// that there was more).
     scroll: ScrollHandle,
@@ -778,16 +778,28 @@ impl Preview {
         if rf_win::design::is_design_ext(&ext) && !matches!(ext.as_str(), "ai" | "eps" | "epsf") {
             return false;
         }
+        let playable = self.playable(path, e);
         match self.handlers.get(&ext) {
-            Some(v) => *v,
+            Some(Some(rf_win::preview_host::HandlerLookup::Found(_))) => true,
+            Some(_) => false,
             None => {
-                self.handlers.insert(ext.clone(), false);
+                self.handlers.insert(ext.clone(), None);
                 let p = path.to_path_buf();
-                let task = cx.background_spawn(async move { rf_win::preview_host::handler_for(&p).is_some() });
+                let task = cx.background_spawn(async move { rf_win::preview_host::lookup_handler(&p) });
                 cx.spawn(async move |this, cx| {
-                    let ok = task.await;
+                    let lookup = task.await;
                     let _ = this.update(cx, |pv, cx| {
-                        pv.handlers.insert(ext, ok);
+                        let ok = matches!(lookup, rf_win::preview_host::HandlerLookup::Found(_));
+                        // Report clearly broken preview-handler registrations once per extension
+                        // per session in the Status Center, while keeping the icon fallback (issue 2280).
+                        // Skip types our built-in media player handles so we don't claim preview is unavailable.
+                        let notice = (!playable)
+                            .then(|| REPORTED_BROKEN_HANDLERS.with(|r| broken_handler_notice(&lookup, &mut r.borrow_mut())))
+                            .flatten();
+                        pv.handlers.insert(ext, Some(lookup));
+                        if let Some((title, body)) = notice {
+                            crate::status_center::start(cx, title, move |_| Err(anyhow::anyhow!(body)));
+                        }
                         if ok {
                             cx.notify();
                         }
@@ -1389,6 +1401,41 @@ pub(crate) fn group(n: u64) -> String {
     out
 }
 
+thread_local! {
+    /// Extensions whose broken preview handler has already been reported to the Status Center this session (issue 2280).
+    static REPORTED_BROKEN_HANDLERS: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
+}
+
+/// Builds the Status Center `(title, body)` for a clearly broken preview-handler lookup,
+/// recording the extension in `reported` so each broken file type is reported at most once
+/// per session (issue 2280). Returns `None` for working/absent handlers or already-reported types.
+fn broken_handler_notice(
+    lookup: &rf_win::preview_host::HandlerLookup,
+    reported: &mut std::collections::HashSet<String>,
+) -> Option<(String, String)> {
+    use rf_win::preview_host::HandlerLookup;
+    let (ext, body_tmpl) = match lookup {
+        HandlerLookup::EmptyKey { ext } => (
+            ext,
+            t!("Windows'ta {ext} dosyaları için bir önizleme işleyicisi kaydı var ama içi boş. Bu dosyaları önizleyen programı onarmak veya yeniden yüklemek genellikle sorunu çözer."),
+        ),
+        HandlerLookup::Unregistered { ext, .. } => (
+            ext,
+            t!("Windows'ta {ext} dosyaları için bir önizleme işleyicisi kaydı var ama yüklü olmayan bir işleyiciyi gösteriyor. Bu dosyaları önizleyen programı onarmak veya yeniden yüklemek genellikle sorunu çözer."),
+        ),
+        HandlerLookup::Found(_) | HandlerLookup::None => return None,
+    };
+    let lower = ext.trim_start_matches('.').to_ascii_lowercase();
+    if lower.is_empty() || !reported.insert(lower.clone()) {
+        return None;
+    }
+    let upper = lower.to_ascii_uppercase();
+    let dotted = format!(".{lower}");
+    let title = t!("{ext} önizlemesi kullanılamıyor").replace("{ext}", &upper);
+    let body = body_tmpl.replace("{ext}", &dotted);
+    Some((title, body))
+}
+
 // ------------------------------------------------------------------ tooltips over the hosted preview
 
 #[cfg(windows)]
@@ -1619,5 +1666,41 @@ mod tests {
         let rows = item_property_rows(Path::new(r"C:\parent\photo.jpg"), &entry, None, &media);
         assert_eq!(rows.len(), 6);
         assert!(rows.iter().any(|(_, value)| value == "1920 x 1080"));
+    }
+
+    #[test]
+    fn broken_handler_notice_reports_each_broken_extension_once() {
+        use rf_win::preview_host::HandlerLookup;
+        use std::collections::HashSet;
+
+        let mut reported = HashSet::new();
+        assert_eq!(super::broken_handler_notice(&HandlerLookup::None, &mut reported), None);
+        assert!(reported.is_empty());
+
+        let empty_pdf = HandlerLookup::EmptyKey { ext: "pdf".into() };
+        let first = super::broken_handler_notice(&empty_pdf, &mut reported);
+        assert!(first.is_some());
+        let (title, body) = first.unwrap();
+        assert!(title.contains("PDF"), "{title}");
+        assert!(body.contains(".pdf"), "{body}");
+
+        // Selecting another file of the same extension (even in a different case or reason) posts nothing
+        assert_eq!(super::broken_handler_notice(&HandlerLookup::EmptyKey { ext: "PDF".into() }, &mut reported), None);
+        assert_eq!(
+            super::broken_handler_notice(
+                &HandlerLookup::Unregistered { ext: "pdf".into(), clsid: "{00000000-0000-0000-0000-000000000000}".into() },
+                &mut reported,
+            ),
+            None
+        );
+
+        // A different broken extension still posts once
+        let unreg_docx = HandlerLookup::Unregistered { ext: "docx".into(), clsid: "{00000000-0000-0000-0000-000000000000}".into() };
+        let second = super::broken_handler_notice(&unreg_docx, &mut reported);
+        assert!(second.is_some());
+        let (title, body) = second.unwrap();
+        assert!(title.contains("DOCX"), "{title}");
+        assert!(body.contains(".docx"), "{body}");
+        assert_eq!(super::broken_handler_notice(&unreg_docx, &mut reported), None);
     }
 }

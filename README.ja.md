@@ -432,6 +432,11 @@ rustyfiles は AI のコーディングツールで書かれています。そ�
 
 rustyfiles はまだ若く、作者は Explorer の代わりに毎日使っています。macOS 版は同じコア上の最初のベータで、Linux はその後に来ます。バグ報告とプルリクエストを歓迎します。
 
+## メディア掲載
+
+- [Windows File Explorer feels boring after switching to this free, open-source file manager](https://www.howtogeek.com/windows-file-explorer-boring-switching-to-free-open-source-file-manager/), How-To Geek, 2026年12月
+- [RustyFiles for Windows 11: File Explorer Alternative Adds Dual Panes, Fast Previews and Malware Warnings](https://windowsforum.com/news/rustyfiles-for-windows-11-file-explorer-alternative-adds-dual-panes-fast-previews-and-malware-warnings.456774/), WindowsForum, 2026年12月
+
 ## 掲載先
 
 - [AlternativeTo](https://alternativeto.net/software/rustyfiles/about/)（File Explorer の代替として）

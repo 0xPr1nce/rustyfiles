@@ -1369,6 +1369,11 @@ pub struct FolderView {
     overlays: Option<Arc<std::collections::HashMap<Arc<str>, i32>>>,
     /// Set to stop the questions of a folder left (a slow handler's folder must not hold up the next one).
     overlay_cancel: Arc<AtomicBool>,
+    /// The folder whose overlays are asked for (`None`: overlays off, or not a plain folder), the names already asked in it, the
+    /// names drawn since and not asked yet, and the task asking them in turn.
+    overlay_dir: Option<PathBuf>,
+    overlay_asked: HashSet<Arc<str>>,
+    overlay_want: Vec<Arc<str>>,
     _overlay_task: Option<Task<()>>,
     overlay_soon: Option<Task<()>>,
     /// When git status was last asked for, and a later ask waiting (changes coming in fast).
@@ -1414,6 +1419,81 @@ impl EventEmitter<FolderEvent> for FolderView {}
 impl Focusable for FolderView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
+    }
+}
+
+// Two seconds between requests in one view does not bound the number of slow
+// git processes across views (#1944). Share only a running scan, never a cached result.
+type ScanResult = Option<Arc<rf_win::git::GitStatus>>;
+type ScanWaiters = HashMap<PathBuf, Vec<futures::channel::oneshot::Sender<ScanResult>>>;
+
+struct RunningScan(PathBuf);
+
+static SCANS: std::sync::LazyLock<std::sync::Mutex<ScanWaiters>> = std::sync::LazyLock::new(Default::default);
+
+impl RunningScan {
+    fn join(root: &Path) -> Result<Self, futures::channel::oneshot::Receiver<ScanResult>> {
+        let mut scans = SCANS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(waiters) = scans.get_mut(root) {
+            let (tx, rx) = futures::channel::oneshot::channel();
+            waiters.retain(|w| !w.is_canceled());
+            waiters.push(tx);
+            return Err(rx);
+        }
+        scans.insert(root.to_owned(), Vec::new());
+        Ok(Self(root.to_owned()))
+    }
+
+    fn finish(mut self, result: ScanResult) -> ScanResult {
+        let waiters = SCANS.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0).unwrap_or_default();
+        self.0.clear();
+        for w in waiters {
+            let _ = w.send(result.clone());
+        }
+        result
+    }
+}
+
+impl Drop for RunningScan {
+    fn drop(&mut self) {
+        // Also release waiters if the worker unwinds.
+        if !self.0.as_os_str().is_empty() {
+            SCANS.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod running_scan_tests {
+    use super::RunningScan;
+    use std::path::Path;
+    use std::sync::Arc;
+
+    #[test]
+    fn concurrent_views_share_a_scan_and_a_later_refresh_starts_another() {
+        let root = Path::new("scan-test-a");
+        let first = RunningScan::join(root).ok().unwrap();
+        let mut other = RunningScan::join(root).err().unwrap();
+        let independent = RunningScan::join(Path::new("scan-test-b")).ok().unwrap();
+        let result = Arc::new(rf_win::git::GitStatus::default());
+        first.finish(Some(result.clone()));
+        assert!(Arc::ptr_eq(&other.try_recv().unwrap().unwrap().unwrap(), &result));
+        assert!(RunningScan::join(root).is_ok());
+        drop(independent);
+    }
+
+    #[test]
+    fn failed_or_abandoned_scans_release_waiters() {
+        let root = Path::new("scan-test-c");
+        let first = RunningScan::join(root).ok().unwrap();
+        let mut other = RunningScan::join(root).err().unwrap();
+        first.finish(None);
+        assert!(other.try_recv().unwrap().unwrap().is_none());
+        let next = RunningScan::join(root).ok().unwrap();
+        let mut last = RunningScan::join(root).err().unwrap();
+        drop(next);
+        assert!(last.try_recv().is_err());
+        assert!(RunningScan::join(root).is_ok());
     }
 }
 
@@ -1657,6 +1737,9 @@ impl FolderView {
             _git_task: None,
             overlays: None,
             overlay_cancel: Arc::new(AtomicBool::new(false)),
+            overlay_dir: None,
+            overlay_asked: HashSet::new(),
+            overlay_want: Vec::new(),
             _overlay_task: None,
             overlay_soon: None,
             git_last: None,
@@ -2366,7 +2449,11 @@ impl FolderView {
         let d = dir.clone();
         let work = cx.background_spawn(async move {
             let root = rf_win::git::repo_root(&d)?;
-            Some((rf_win::git::status(&root).ok().map(Arc::new)?, root))
+            let status = match RunningScan::join(&root) {
+                Ok(scan) => scan.finish(rf_win::git::status(&root).ok().map(Arc::new)),
+                Err(wait) => wait.await.ok().flatten(),
+            };
+            Some((status?, root))
         });
         self._git_task = Some(cx.spawn(async move |this, cx| {
             let got = work.await;
@@ -2407,33 +2494,69 @@ impl FolderView {
         }));
     }
 
-    /// Asks for the overlays of the current folder's items in the background (`rf_win::overlays`), after a listing. Only plain folders
-    /// on a disk or a share; links are left out (rustyfiles draws their arrow itself), and a huge folder's first items only.
+    /// Starts asking for the overlays of the current folder's items (`rf_win::overlays`), after a listing or a change on the disk.
+    /// Only plain folders on a disk or a share. Only the items drawn are asked, as Explorer does ([`Self::overlay_of`]): every
+    /// handler is asked about every item on one thread, about 0.6 ms an item here, so asking a whole folder up front kept one core
+    /// busy for 3 seconds in a folder of 5 000 files or more (a Discord report of the speed test using one core, 2026-12-13).
     fn refresh_overlays(&mut self, cx: &mut Context<Self>) {
-        const MOST: usize = 5_000;
         self.overlay_cancel.store(true, Ordering::Relaxed);
         self.overlay_cancel = Arc::new(AtomicBool::new(false));
-        let dir = self.location().path().map(|p| p.to_path_buf()).filter(|d| {
+        self._overlay_task = None;
+        self.overlay_asked.clear();
+        self.overlay_want.clear();
+        self.overlay_dir = self.location().path().map(|p| p.to_path_buf()).filter(|d| {
             let s = d.to_string_lossy();
             let plain = (s.len() >= 2 && s.as_bytes()[1] == b':') || (s.starts_with(r"\\") && !s.starts_with(r"\\?\"));
             plain && !self.is_search() && !crate::nav_touch::may_hold_archive(d)
-        });
-        let Some(dir) = dir.filter(|_| cx.global::<crate::settings::Settings>().show_overlays) else {
+        }).filter(|_| cx.global::<crate::settings::Settings>().show_overlays);
+        if self.overlay_dir.is_none() {
             self.overlays = None;
+        }
+        // the items on screen are drawn again and ask (a change on the disk keeps the marks shown until their new answer)
+        cx.notify();
+    }
+
+    /// Asks for the overlays of the names drawn and not asked yet, a batch at a time, until none are left.
+    fn ask_overlays(&mut self, cx: &mut Context<Self>) {
+        if self._overlay_task.is_some() {
             return;
-        };
-        let names: Vec<String> = self.entries.iter().filter(|e| !e.link).take(MOST).map(|e| e.name.to_string()).collect();
-        let cancel = self.overlay_cancel.clone();
-        let work = cx.background_spawn(async move { rf_win::overlays::indexes(&dir, names, cancel) });
+        }
         self._overlay_task = Some(cx.spawn(async move |this, cx| {
-            let got = work.await;
-            let _ = this.update(cx, |v, cx| {
-                let map: std::collections::HashMap<Arc<str>, i32> = got.into_iter().map(|(n, i)| (Arc::from(n), i)).collect();
-                if v.overlays.as_ref().is_none_or(|o| **o != map) {
-                    v.overlays = Some(Arc::new(map));
-                    cx.notify();
+            loop {
+                let Ok(Some((dir, names, cancel))) = this.update(cx, |v, _| {
+                    let names = std::mem::take(&mut v.overlay_want);
+                    if names.is_empty() {
+                        return None;
+                    }
+                    Some((v.overlay_dir.clone()?, names, v.overlay_cancel.clone()))
+                }) else {
+                    break;
+                };
+                let asked = names.clone();
+                let strings: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+                let stop = cancel.clone();
+                let got = cx.background_spawn(async move { rf_win::overlays::indexes(&dir, strings, stop) }).await;
+                if cancel.load(Ordering::Relaxed) {
+                    return;
                 }
-            });
+                let _ = this.update(cx, |v, cx| {
+                    let mut map: std::collections::HashMap<Arc<str>, i32> = v.overlays.as_deref().cloned().unwrap_or_default();
+                    for n in &asked {
+                        map.remove(n);
+                    }
+                    let found: std::collections::HashMap<&str, i32> = got.iter().map(|(n, i)| (n.as_str(), *i)).collect();
+                    for n in &asked {
+                        if let Some(i) = found.get(&**n) {
+                            map.insert(n.clone(), *i);
+                        }
+                    }
+                    if v.overlays.as_ref().is_none_or(|o| **o != map) {
+                        v.overlays = Some(Arc::new(map));
+                        cx.notify();
+                    }
+                });
+            }
+            let _ = this.update(cx, |v, _| v._overlay_task = None);
         }));
     }
 
@@ -2457,14 +2580,20 @@ impl FolderView {
         if !cx.global::<crate::settings::Settings>().show_overlays {
             return None;
         }
-        let index = {
-            let ov = self.overlays.as_ref()?;
-            // (the columns view also shows other folders' items)
-            if self.parent_of(ei)? != self.location().path()? {
-                return None;
-            }
-            *ov.get(&*self.entries.get(ei as usize)?.name)?
-        };
+        self.overlay_dir.as_ref()?;
+        // (the columns view also shows other folders' items)
+        if self.parent_of(ei)? != self.location().path()? {
+            return None;
+        }
+        let e = self.entries.get(ei as usize)?;
+        // links are left out: rustyfiles draws their arrow itself
+        if !e.link && !self.overlay_asked.contains(&e.name) {
+            let name = e.name.clone();
+            self.overlay_asked.insert(name.clone());
+            self.overlay_want.push(name);
+            self.ask_overlays(cx);
+        }
+        let index = *self.overlays.as_ref()?.get(&*self.entries.get(ei as usize)?.name)?;
         let device = ((f32::from(overlay_box(size)) * 2.0) as u32).max(32);
         self.images.update(cx, |c, cx| c.overlay(index, device, cx))
     }
@@ -2494,6 +2623,9 @@ impl FolderView {
         self.overlay_cancel.store(true, Ordering::Relaxed);
         self.overlays = None;
         self._overlay_task = None;
+        self.overlay_dir = None;
+        self.overlay_asked.clear();
+        self.overlay_want.clear();
         self.overlay_soon = None;
         self.renaming = None;
         self._rename_sub = None;
@@ -2943,20 +3075,28 @@ impl FolderView {
             let generation = self.generation;
             let (tx, mut rx) = mpsc::unbounded::<Msg>();
             std::thread::spawn(move || {
+                #[cfg(windows)]
                 use std::os::windows::fs::MetadataExt;
                 let mut es = Vec::new();
                 let mut ps: Vec<Arc<std::path::Path>> = Vec::new();
                 for p in paths {
                     let Ok(m) = std::fs::symlink_metadata(&p) else { continue };
                     let kind = if m.is_dir() { rf_core::EntryKind::Dir } else { rf_core::EntryKind::File };
-                    let (entry, parent) = tagged_hit(
-                        &p,
-                        kind,
+                    #[cfg(windows)]
+                    let (size, mod_ms, cre_ms, attrs) = (
                         m.file_size(),
                         format::filetime_to_unix_ms(m.last_write_time()),
                         format::filetime_to_unix_ms(m.creation_time()),
                         m.file_attributes(),
                     );
+                    #[cfg(not(windows))]
+                    let (size, mod_ms, cre_ms, attrs) = {
+                        let ms = |t: std::io::Result<std::time::SystemTime>| {
+                            t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64)
+                        };
+                        (if m.is_dir() { 0 } else { m.len() }, ms(m.modified()), ms(m.created()), 0u32)
+                    };
+                    let (entry, parent) = tagged_hit(&p, kind, size, mod_ms, cre_ms, attrs);
                     es.push(entry);
                     ps.push(parent);
                 }
@@ -3028,7 +3168,7 @@ impl FolderView {
                     let r = rf_win::network::shares(&server).map(|list| {
                         let es: Vec<Entry> = list
                             .iter()
-                            .map(|s| Entry::new(&s.name, rf_core::EntryKind::Dir, 0, 0, 0, 0x10))
+                            .map(|s| Entry::new(&s.name, if s.printer { rf_core::EntryKind::File } else { rf_core::EntryKind::Dir }, 0, 0, 0, if s.printer { 0 } else { 0x10 }))
                             .collect();
                         let n = es.len();
                         let _ = tx.unbounded_send(Msg::Batch(es));
@@ -3066,13 +3206,18 @@ impl FolderView {
                         let mut es = Vec::new();
                         let mut ps: Vec<Arc<std::path::Path>> = Vec::new();
                         for p in paths {
+                            #[cfg(windows)]
                             use std::os::windows::fs::MetadataExt;
                             let Ok(m) = std::fs::metadata(&p) else { continue };
                             let ms = |t: std::io::Result<std::time::SystemTime>| {
                                 t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64)
                             };
                             let kind = if m.is_dir() { rf_core::EntryKind::Dir } else { rf_core::EntryKind::File };
-                            let (entry, parent) = tagged_hit(&p, kind, if m.is_dir() { 0 } else { m.len() }, ms(m.modified()), ms(m.created()), m.file_attributes());
+                            #[cfg(windows)]
+                            let attrs = m.file_attributes();
+                            #[cfg(not(windows))]
+                            let attrs = 0u32;
+                            let (entry, parent) = tagged_hit(&p, kind, if m.is_dir() { 0 } else { m.len() }, ms(m.modified()), ms(m.created()), attrs);
                             es.push(entry);
                             ps.push(parent);
                         }
@@ -4843,7 +4988,7 @@ impl FolderView {
             window.request_animation_frame();
         }
         let ext = ExtDisplay::from_settings(cx.global::<crate::settings::Settings>());
-        let widths = self.list_column_widths(rows, ext, window);
+        let widths = self.list_column_widths(rows, ext, list_chrome(cx), window);
         let mut x = LIST_PAD_LEFT;
         self.list_cols = widths
             .iter()
@@ -4928,7 +5073,7 @@ impl FolderView {
     /// within limits, as Explorer's List is (issue 170: "each column could size to its contents"). A folder of more than
     /// `LIST_MEASURE_MOST` items has columns of one width: measuring every name would hold the window up. The widths are kept for
     /// the same names in the same order, rows per column, extension setting and text size.
-    fn list_column_widths(&mut self, rows: usize, ext: ExtDisplay, window: &mut Window) -> Vec<f32> {
+    fn list_column_widths(&mut self, rows: usize, ext: ExtDisplay, chrome: f32, window: &mut Window) -> Vec<f32> {
         let count = self.visible.len();
         let cols = count.div_ceil(rows.max(1));
         if count > LIST_MEASURE_MOST {
@@ -4938,7 +5083,7 @@ impl FolderView {
         let key = {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
-            (self.entries_gen, rows, ext, f32::from(font_px).to_bits(), &self.visible).hash(&mut h);
+            (self.entries_gen, rows, ext, f32::from(font_px).to_bits(), chrome.to_bits(), &self.visible).hash(&mut h);
             self.renamed.as_ref().map(|(a, b)| (a.to_string(), b.to_string())).hash(&mut h);
             h.finish()
         };
@@ -4958,7 +5103,7 @@ impl FolderView {
                 most = most.max(f32::from(w));
             }
             // icon 20, the gaps and padding around it and the name, and a little air
-            widths.push((most + LIST_CELL_CHROME).clamp(LIST_COL_MIN, LIST_COL_MAX));
+            widths.push((most + chrome).clamp(LIST_COL_MIN, LIST_COL_MAX));
         }
         self.list_widths = Some((key, widths.clone()));
         widths
@@ -4966,17 +5111,17 @@ impl FolderView {
 
     /// The width of every item of the List filled row by row, from the Size slider (issue 797: "names are truncated after only a few
     /// characters"): one of [`LIST_WIDTHS`], or at the last stop the longest name's, as wide as the view allows.
-    fn list_cell_width(&mut self, room: f32, ext: ExtDisplay, window: &mut Window) -> f32 {
+    fn list_cell_width(&mut self, room: f32, ext: ExtDisplay, chrome: f32, window: &mut Window) -> f32 {
         match LIST_WIDTHS.get(self.list_size as usize) {
             Some(&w) => w,
-            None => self.list_fit_width(ext, window).min(room.max(LIST_COL_MIN)),
+            None => self.list_fit_width(ext, chrome, window).min(room.max(LIST_COL_MIN)),
         }
     }
 
     /// The longest name of the folder as the List draws it, with the icon and the padding around it. Kept until the folder, the
     /// names or the text size change; a folder of more than `LIST_MEASURE_MOST` items gets the widest column of the List instead,
     /// as `list_column_widths` does.
-    fn list_fit_width(&mut self, ext: ExtDisplay, window: &mut Window) -> f32 {
+    fn list_fit_width(&mut self, ext: ExtDisplay, chrome: f32, window: &mut Window) -> f32 {
         if self.visible.len() > LIST_MEASURE_MOST {
             return LIST_COL_MAX;
         }
@@ -4984,7 +5129,7 @@ impl FolderView {
         let key = {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
-            (self.entries_gen, ext, f32::from(font_px).to_bits(), &self.visible).hash(&mut h);
+            (self.entries_gen, ext, f32::from(font_px).to_bits(), chrome.to_bits(), &self.visible).hash(&mut h);
             self.renamed.as_ref().map(|(a, b)| (a.to_string(), b.to_string())).hash(&mut h);
             h.finish()
         };
@@ -5000,7 +5145,7 @@ impl FolderView {
             let w = window.text_system().layout_line(&name, font_px, &[style.to_run(name.len())], None).width;
             most = most.max(f32::from(w));
         }
-        let w = (most + LIST_CELL_CHROME).max(LIST_COL_MIN);
+        let w = (most + chrome).max(LIST_COL_MIN);
         self.list_fit = Some((key, w));
         w
     }
@@ -6130,6 +6275,7 @@ impl FolderView {
                 let Some(now) = v.visible.iter().position(|&e| e == ei) else { return };
                 // with Ctrl held the item joins the selection, with Shift the selection runs from the anchor to it, as in Explorer's
                 // "point to select" (issue 101: each hover replaced the selection)
+                #[cfg(windows)]
                 let (ctrl, shift, mouse_down) = unsafe {
                     use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_LBUTTON, VK_RBUTTON, VK_SHIFT};
                     (
@@ -6138,6 +6284,8 @@ impl FolderView {
                         GetKeyState(VK_LBUTTON.0 as i32) < 0 || GetKeyState(VK_RBUTTON.0 as i32) < 0,
                     )
                 };
+                #[cfg(not(windows))]
+                let (ctrl, shift, mouse_down) = (false, false, false);
                 // not while a press, a drag, a rubber band, a rename, or a context menu is open, and not over an already-selected item
                 // inside a multi-selection (issue 603: hovering a selected item to right-click collapsed the selection to that item alone)
                 let busy = v.drag_origin.is_some()
@@ -6189,7 +6337,10 @@ impl FolderView {
     /// a folder in the list and a file with its program, whatever stands under the pointer by now (the listing is a new one, so
     /// the list itself does not take the pair for a double click). `false`: no such pick was waiting.
     fn finish_col_pick(&mut self, cx: &mut Context<Self>) -> bool {
+        #[cfg(windows)]
         let wait = std::time::Duration::from_millis(unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() } as u64);
+        #[cfg(not(windows))]
+        let wait = std::time::Duration::from_millis(500);
         let Some(pick) = self.col_pick.take().filter(|p| p.at.elapsed() <= wait) else { return false };
         if pick.is_dir {
             self.clear_reselect();
@@ -6245,7 +6396,10 @@ impl FolderView {
         self.slow_click_serial += 1;
         let serial = self.slow_click_serial;
         self.slow_click = Some((ei, serial));
+        #[cfg(windows)]
         let wait = std::time::Duration::from_millis(unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() } as u64);
+        #[cfg(not(windows))]
+        let wait = std::time::Duration::from_millis(500);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
             let _ = this.update(cx, |v, cx| {
@@ -8781,7 +8935,7 @@ impl FolderView {
                 let s = cx.global::<crate::settings::Settings>();
                 let (size, ext) = (s.list_item_width.min(LIST_WIDTHS.len() as u8), ExtDisplay::from_settings(s));
                 self.list_size = size;
-                self.list_tile_w = self.list_cell_width(f32::from(avail), ext, window);
+                self.list_tile_w = self.list_cell_width(f32::from(avail), ext, list_chrome(cx), window);
             }
             let cols = ((avail / (self.grid_tile_w() + GRID_GAP)).floor() as usize).max(1);
             self.grid_cols = cols;
@@ -9688,15 +9842,24 @@ impl FolderView {
                                 return;
                             }
                             let path = target.clone();
+                            #[cfg(windows)]
                             let shift = unsafe {
                                 windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT.0 as i32) < 0
                             };
+                            #[cfg(not(windows))]
+                            let shift = false;
                             rf_win::sta::run(move |owner| {
-                                let mut pt = windows::Win32::Foundation::POINT::default();
-                                unsafe {
-                                    let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt);
-                                }
-                                if let Err(e) = rf_win::ctxmenu::show_for_one(owner, &path, (pt.x, pt.y), shift, &[]) {
+                                #[cfg(windows)]
+                                let pos = {
+                                    let mut pt = windows::Win32::Foundation::POINT::default();
+                                    unsafe {
+                                        let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt);
+                                    }
+                                    (pt.x, pt.y)
+                                };
+                                #[cfg(not(windows))]
+                                let pos = (0, 0);
+                                if let Err(e) = rf_win::ctxmenu::show_for_one(owner, &path, pos, shift, &[]) {
                                     log::warn!("recent item menu: {e:#}");
                                 }
                             });
@@ -10467,6 +10630,11 @@ const LIST_COL_MIN: f32 = 140.;
 const LIST_COL_MAX: f32 = 460.;
 const LIST_CELL_CHROME: f32 = 8. + 20. + 8. + 8. + 12.;
 const LIST_MEASURE_MOST: usize = 4000;
+/// What a List cell adds to its name: with "Show checkboxes when selecting items" on, the checkbox (16) and its gap (8) stand ahead
+/// of the icon, so a width measured without them cut every name by about three letters (issue 797).
+fn list_chrome(cx: &App) -> f32 {
+    LIST_CELL_CHROME + if cx.global::<crate::settings::Settings>().show_checkboxes { 16. + 8. } else { 0. }
+}
 /// The List's item widths at the Size slider's stops (the second, 240, is the width it always had); the stop after the last is "as
 /// wide as the longest name" (issue 797).
 const LIST_WIDTHS: [f32; 4] = [180., 240., 320., 420.];
@@ -11218,11 +11386,17 @@ fn tag_layout_key(id: u32) -> PathBuf {
 
 /// How long the pointer rests on an item before "Select on hover" selects it: the system's hover time (Control Panel › Mouse;
 /// 400 ms out of the box), as Explorer's "point to select" waits.
+#[cfg(windows)]
 fn hover_time() -> std::time::Duration {
     use windows::Win32::UI::WindowsAndMessaging::{SPI_GETMOUSEHOVERTIME, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW};
     let mut ms: u32 = 0;
     let ok = unsafe { SystemParametersInfoW(SPI_GETMOUSEHOVERTIME, 0, Some(&mut ms as *mut u32 as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) }.is_ok();
     std::time::Duration::from_millis(if ok && ms > 0 { ms.min(5000) as u64 } else { 400 })
+}
+
+#[cfg(not(windows))]
+fn hover_time() -> std::time::Duration {
+    std::time::Duration::from_millis(400)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11654,6 +11828,7 @@ mod tagged_hit_tests {
 /// at a time, and sent in order; paths gone since they were indexed are left out. Returns how
 /// many were sent.
 fn send_index_hits(paths: &[PathBuf], tx: &mpsc::UnboundedSender<Msg>, cancel: &AtomicBool) -> usize {
+    #[cfg(windows)]
     use std::os::windows::fs::MetadataExt;
     let ms = |t: std::io::Result<std::time::SystemTime>| t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64);
     let row = |p: &PathBuf| -> Option<(Entry, Arc<std::path::Path>)> {
@@ -11661,7 +11836,11 @@ fn send_index_hits(paths: &[PathBuf], tx: &mpsc::UnboundedSender<Msg>, cancel: &
         let kind = if m.is_dir() { rf_core::EntryKind::Dir } else { rf_core::EntryKind::File };
         let name = p.file_name()?.to_string_lossy().into_owned();
         let parent: Arc<std::path::Path> = p.parent().unwrap_or(p).into();
-        Some((Entry::new(&name, kind, if m.is_dir() { 0 } else { m.len() }, ms(m.modified()), ms(m.created()), m.file_attributes()), parent))
+        #[cfg(windows)]
+        let attrs = m.file_attributes();
+        #[cfg(not(windows))]
+        let attrs = 0u32;
+        Some((Entry::new(&name, kind, if m.is_dir() { 0 } else { m.len() }, ms(m.modified()), ms(m.created()), attrs), parent))
     };
     let mut sent = 0usize;
     for batch in paths.chunks(2000) {
@@ -12181,11 +12360,22 @@ fn location_way(ctrl: bool, shift: bool) -> LocationWay {
     }
 }
 
+#[cfg(windows)]
 use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_CONTROL, VK_SHIFT};
 
 /// Whether a key is held now (the hardware's state, not the window's queue: a menu's click comes after its own window).
+#[cfg(windows)]
 fn key_held(vk: VIRTUAL_KEY) -> bool {
     (unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(vk.0 as i32) } as u16 & 0x8000) != 0
+}
+
+#[cfg(not(windows))]
+const VK_CONTROL: u16 = 0;
+#[cfg(not(windows))]
+const VK_SHIFT: u16 = 0;
+#[cfg(not(windows))]
+fn key_held(_vk: u16) -> bool {
+    false
 }
 
 #[cfg(test)]

@@ -11,7 +11,9 @@ use gpui_kit::*;
 use rf_core::{Location, SortDir, SortKey};
 use rf_win::ctxmenu::{MenuOutcome, ShellItem, ShellTarget};
 use rf_win::fileops::Transfer;
+#[cfg(windows)]
 use windows::Win32::Foundation::POINT;
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 use crate::fluent_menu::{self, Item, Menu, MenuIcon, Pending, Quick, Sub};
@@ -37,6 +39,11 @@ const HIDDEN_VERBS: &[&str] = &[
     "copyaspath",
     "pintohome",
     "pintohomefile",
+    // Windows' "Pin to Start" and "Unpin from Start": its handler pins only when Explorer asks (measured on Windows 11 26300: the verb
+    // run from a process that is not Explorer returns without pinning anything, and the Start list is left as it was), so here the
+    // entry would do nothing (a Discord report, "Can't pin files to start menu")
+    "pintostartscreen",
+    "unpinfromstartscreen",
     "windows.modernshare",
     "windows.share",
     "openas",
@@ -93,7 +100,7 @@ fn start_menu_job(target: ShellTarget, own: Vec<String>, send_to: bool, pkg_item
     // The submenus the shell fills only when they open ("Open with", "Cast to device") are left out of the first answer and filled
     // right after it: filling "Open with" took 70–210 ms, and nothing of Windows' showed until it was done.
     let (tx_later, later) = oneshot::channel();
-    rf_win::sta::run(move |owner| {
+    rf_win::sta::run_menu(move |owner| {
         let packaged = packaged_commands(rf_win::pkgverbs::for_items(&pkg_items, background));
         let own: Vec<OwnProgram> = own
             .into_iter()
@@ -116,12 +123,18 @@ fn start_menu_job(target: ShellTarget, own: Vec<String>, send_to: bool, pkg_item
     MenuJob { first, later }
 }
 
+#[cfg(windows)]
 fn cursor() -> (i32, i32) {
     let mut pt = POINT::default();
     unsafe {
         let _ = GetCursorPos(&mut pt);
     }
     (pt.x, pt.y)
+}
+
+#[cfg(not(windows))]
+fn cursor() -> (i32, i32) {
+    (0, 0)
 }
 
 impl FolderView {
@@ -135,10 +148,13 @@ impl FolderView {
             }
             return;
         }
+        #[cfg(windows)]
         let shift = unsafe {
             use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT};
             GetKeyState(VK_SHIFT.0 as i32) < 0
         };
+        #[cfg(not(windows))]
+        let shift = false;
         // Shift held: our menu with every command (issue 833: the settings promised that, and Shift opened Windows' classic menu
         // instead), or the classic menu by Settings › Menu › "Shift+right-click opens Windows' classic menu"; always, by the other setting
         let menu_set = &cx.global::<crate::settings::Settings>().menu;
@@ -1095,7 +1111,7 @@ impl FolderView {
                 };
                 // the shell's templates (Word, Excel…) join as soon as the shell answers
                 let (tx, rx) = oneshot::channel();
-                rf_win::sta::run(move |owner| {
+                rf_win::sta::run_menu(move |owner| {
                     let _ = tx.send(rf_win::ctxmenu::build(owner, &ShellTarget::Background(dir), false).ok());
                 });
                 let weak = view.downgrade();
@@ -2177,7 +2193,7 @@ fn packaged_items(cmds: Vec<Packaged>) -> Vec<Item> {
             if c.sub.is_empty() {
                 let id = c.id;
                 Item::action(c.title, picture, move |_, _| {
-                    rf_win::sta::run(move |_| {
+                    rf_win::sta::run_menu(move |_| {
                         if let Err(e) = rf_win::pkgverbs::invoke(id) {
                             log::warn!("packaged menu command: {e:#}");
                         }
@@ -2813,7 +2829,7 @@ fn tidy(items: Vec<ShellItem>) -> Vec<ShellItem> {
 /// drives…); `me` receives "Rename" if the shell asks for it.
 pub fn load_shell_more(menu: WeakEntity<fluent_menu::MenuView>, target: ShellTarget, me: Me, cx: &mut App) {
     let (tx, rx) = oneshot::channel();
-    rf_win::sta::run(move |owner| {
+    rf_win::sta::run_menu(move |owner| {
         let _ = tx.send(rf_win::ctxmenu::build(owner, &target, false).map_err(|e| format!("{e:#}")));
     });
     cx.spawn(async move |cx| {
@@ -2866,7 +2882,7 @@ fn to_items(me: &Me, session: u64, items: &[ShellItem], cx: &mut App) -> Vec<Ite
 fn invoke_shell(me: &Me, session: u64, id: u32, cx: &mut App) {
     let (tx, rx) = oneshot::channel();
     let dir = me.upgrade().and_then(|v| v.read(cx).current_dir());
-    rf_win::sta::run(move |owner| {
+    rf_win::sta::run_menu(move |owner| {
         let r = rf_win::ctxmenu::invoke(owner, session, id, cursor());
         if let Err(e) = &r {
             log::warn!("shell command: {e:#}");
@@ -2902,6 +2918,7 @@ fn invoke_shell(me: &Me, session: u64, id: u32, cx: &mut App) {
     .detach();
 }
 
+#[cfg(windows)]
 pub(crate) fn shift_down() -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT};
     WITH_OPTIONS.with(|w| w.get()) || unsafe { GetKeyState(VK_SHIFT.0 as i32) < 0 }
@@ -2919,6 +2936,11 @@ pub(crate) fn with_options<R>(f: impl FnOnce() -> R) -> R {
     let r = f();
     WITH_OPTIONS.with(|w| w.set(false));
     r
+}
+
+#[cfg(not(windows))]
+pub(crate) fn shift_down() -> bool {
+    WITH_OPTIONS.with(|w| w.get())
 }
 
 impl FolderView {
@@ -2974,7 +2996,7 @@ impl FolderView {
             _ => ShellTarget::Items(items),
         };
         let (tx, rx) = oneshot::channel();
-        rf_win::sta::run(move |owner| {
+        rf_win::sta::run_menu(move |owner| {
             let _ = tx.send(rf_win::ctxmenu::build(owner, &target, false).map_err(|e| format!("{e:#}")));
         });
         let menu_weak = menu_view.downgrade();

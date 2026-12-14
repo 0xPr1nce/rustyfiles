@@ -599,12 +599,12 @@ impl Places {
         }
     }
 
-    /// Asks the shell once whether the Recycle Bin holds any items and updates [`Self::recycle_full`].
+    /// Looks into the Recycle Bin's own folders once for whether it holds any items and updates [`Self::recycle_full`] (issue 2113). Not the
+    /// shell's `SHQueryRecycleBin`: that walked every item, and a bin of 130,000 items took a core for half an hour.
     pub fn refresh_recycle_icon(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            if let Ok((item_count, _)) = cx.background_spawn(async { rf_win::recycle::info() }).await {
-                let _ = this.update(cx, |places, cx| places.set_recycle_full(item_count > 0, cx));
-            }
+            let full = cx.background_spawn(async { rf_win::recycle::is_full() }).await;
+            let _ = this.update(cx, |places, cx| if let Some(full) = full { places.set_recycle_full(full, cx) });
         })
         .detach();
     }
@@ -620,25 +620,10 @@ impl Places {
         }
 
         self._recycle_task = Some(cx.spawn(async move |this, cx| {
-            let mut error_logged = false;
             loop {
-                match cx.background_spawn(async { rf_win::recycle::info() }).await {
-                    Ok((item_count, _)) => {
-                        error_logged = false;
-                        if this
-                            .update(cx, |places, cx| {
-                                places.set_recycle_full(item_count > 0, cx);
-                            })
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                    Err(error) if !error_logged => {
-                        log::warn!("could not read Recycle Bin state for its icon: {error:#}");
-                        error_logged = true;
-                    }
-                    Err(_) => {}
+                let full = cx.background_spawn(async { rf_win::recycle::is_full() }).await;
+                if this.update(cx, |places, cx| if let Some(full) = full { places.set_recycle_full(full, cx) }).is_err() {
+                    break;
                 }
                 cx.background_executor().timer(std::time::Duration::from_secs(3)).await;
             }

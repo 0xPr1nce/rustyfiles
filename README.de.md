@@ -450,6 +450,11 @@ Warum Rust: Ein Dateimanager muss mit 100,000 Dateien in einem Ordner schnell bl
 
 rustyfiles ist jung, und sein Autor benutzt es jeden Tag anstelle des Explorers. Die macOS-App ist eine erste Beta auf demselben Kern, und Linux kommt danach. Fehlerberichte und Pull Requests sind willkommen.
 
+## In der Presse
+
+- [Windows File Explorer feels boring after switching to this free, open-source file manager](https://www.howtogeek.com/windows-file-explorer-boring-switching-to-free-open-source-file-manager/), How-To Geek, Dezember 2026
+- [RustyFiles for Windows 11: File Explorer Alternative Adds Dual Panes, Fast Previews and Malware Warnings](https://windowsforum.com/news/rustyfiles-for-windows-11-file-explorer-alternative-adds-dual-panes-fast-previews-and-malware-warnings.456774/), WindowsForum, Dezember 2026
+
 ## Gelistet bei
 
 - [AlternativeTo](https://alternativeto.net/software/rustyfiles/about/), als Alternative zum File Explorer

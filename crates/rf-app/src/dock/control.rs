@@ -139,6 +139,8 @@ pub struct Keys {
     /// reads both from the file when it opens a panel, so a switch in Settings must reach it.
     pub own_start: bool,
     pub own_control_centre: bool,
+    /// A click on the volume symbol opens the control centre with its mixer open: read from the settings at the click.
+    pub volume_mixer: bool,
     /// The clock opens our own calendar and the bell our own notification panel (else Win+N): read from the file when they open.
     pub own_calendar: bool,
     pub own_notifications: bool,
@@ -164,6 +166,8 @@ pub struct Keys {
     pub pins_left: bool,
     /// The bottom dock's apps beside Start and search (issue 2004): the islands are laid out again.
     pub apps_left: bool,
+    /// The bottom dock's left island right before the apps, and the space between them (issue 971): the islands are laid out again.
+    pub left_centre: Option<u8>,
     /// The previews and the menu of the middle island's icons: read from the file when they are asked for.
     pub hover_previews: bool,
     /// HyperIsland: the running dock starts or stops it when it reads the file.
@@ -203,6 +207,10 @@ pub struct Keys {
     pub preview_size: u8,
     /// Transparent desktop cover + shell-mode wallpaper host (issues #1310, #961, #332): must reach the running cover immediately.
     pub desktop_live_wallpaper: bool,
+    /// Pointer motion blur: its switch and three sliders. While the Dock is on, its process owns the helper (`cursor_blur::owner`), so
+    /// a change made in the file manager's Settings reaches the helper only through this reload, not 5 s later at the dock's look at
+    /// the file's date.
+    pub cursor_blur: (bool, u8, u8, u8, bool, bool),
 }
 
 impl Keys {
@@ -217,6 +225,7 @@ impl Keys {
             animations: s.animations,
             own_start: s.dock_own_start,
             own_control_centre: s.dock_own_control_centre,
+            volume_mixer: s.dock_volume_mixer,
             own_calendar: s.dock_own_calendar,
             own_notifications: s.dock_own_notifications,
             status: [s.dock_status_order.clone(), s.dock_status_hidden.clone()],
@@ -232,6 +241,7 @@ impl Keys {
             labels: s.dock_labels,
             pins_left: s.dock_pins_left,
             apps_left: s.dock_apps_left,
+            left_centre: s.dock_left_centre.then_some(s.dock_left_centre_space),
             hover_previews: s.dock_hover_previews,
             hyperisland: s.dock_hyperisland,
             app_menu: s.dock_app_menu,
@@ -251,6 +261,7 @@ impl Keys {
             corner_radius: s.dock_corner_radius,
             preview_size: s.dock_preview_size,
             desktop_live_wallpaper: s.desktop_live_wallpaper,
+            cursor_blur: (s.cursor_blur, s.cursor_blur_opacity, s.cursor_blur_length, s.cursor_blur_speed, s.cursor_blur_hide, s.cursor_shake),
         }
     }
 }
@@ -495,7 +506,7 @@ mod tests {
     }
 
     fn keys(reserve: bool, city: &str) -> Keys {
-        Keys { reserve, position: crate::settings::DockPosition::Bottom, city: city.into(), weather_location: false, look: [52, 50, 67, 62], magnify: crate::settings::DockMagnify::Full, animations: crate::settings::AnimPref::System, own_start: true, own_control_centre: true, own_calendar: true, own_notifications: true, status: Default::default(), side_tall: false, side_same: true, side_size: 100, tray_compact: false, tray_two_rows: false, show_desktop: false, clock_seconds: false, battery_level: false, labels: false, pins_left: false, apps_left: false, seasonal: false, hover_previews: true, hyperisland: false, app_menu: true, gap_menu: false, thin_when_maximized: true, compact_when_thin: false, window_titles: false, maximized_backdrop: crate::settings::DockMaximizedBackdrop::Off, backdrop_always: false, start_recommended: true, start_grow: true, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, middle_shape: (false, false, false, String::new()), shell: [false; 5], corner_radius: 24, preview_size: 100, desktop_live_wallpaper: false }
+        Keys { reserve, position: crate::settings::DockPosition::Bottom, city: city.into(), weather_location: false, look: [52, 50, 67, 62], magnify: crate::settings::DockMagnify::Full, animations: crate::settings::AnimPref::System, own_start: true, own_control_centre: true, volume_mixer: false, own_calendar: true, own_notifications: true, status: Default::default(), side_tall: false, side_same: true, side_size: 100, tray_compact: false, tray_two_rows: false, show_desktop: false, clock_seconds: false, battery_level: false, labels: false, pins_left: false, apps_left: false, left_centre: None, seasonal: false, hover_previews: true, hyperisland: false, app_menu: true, gap_menu: false, thin_when_maximized: true, compact_when_thin: false, window_titles: false, maximized_backdrop: crate::settings::DockMaximizedBackdrop::Off, backdrop_always: false, start_recommended: true, start_grow: true, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, middle_shape: (false, false, false, String::new()), shell: [false; 5], corner_radius: 24, preview_size: 100, desktop_live_wallpaper: false, cursor_blur: (false, rf_win::cursor_blur::Params::default().opacity, rf_win::cursor_blur::Params::default().length, rf_win::cursor_blur::Params::default().min_speed, rf_win::cursor_blur::Params::default().hide, false) }
     }
 
     #[test]
@@ -525,6 +536,7 @@ mod tests {
             Settings { animations: crate::settings::AnimPref::Off, ..base.clone() },
             Settings { dock_own_start: false, ..base.clone() },
             Settings { dock_own_control_centre: false, ..base.clone() },
+            Settings { dock_volume_mixer: true, ..base.clone() },
             Settings { dock_own_calendar: false, ..base.clone() },
             Settings { dock_own_notifications: false, ..base.clone() },
             Settings { dock_hover_previews: false, ..base.clone() },
@@ -553,6 +565,13 @@ mod tests {
             Settings { dock_hide_recycle_bin: true, ..base.clone() },
             Settings { dock_hide_downloads: true, ..base.clone() },
             Settings { desktop_live_wallpaper: true, ..base.clone() },
+            // the pointer motion blur's helper runs in the dock's process while the Dock is on
+            Settings { cursor_blur: true, ..base.clone() },
+            Settings { cursor_blur_opacity: 80, ..base.clone() },
+            Settings { cursor_blur_length: 20, ..base.clone() },
+            Settings { cursor_blur_speed: 60, ..base.clone() },
+            Settings { cursor_blur_hide: false, ..base.clone() },
+            Settings { cursor_shake: true, ..base.clone() },
         ] {
             let mut told = Some(k.clone());
             assert!(needs_reload(&mut told, Keys::of(&change)), "{:?}", Keys::of(&change));

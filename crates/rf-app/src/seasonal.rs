@@ -326,7 +326,9 @@ pub fn grains(w: f32, h: f32, top: f32, bottom: f32) -> Vec<(f32, f32, f32, f32)
 
 /// Whether (`x`, `y`) lies inside a `w` x `h` field with corner radii `top` and `bottom`, a pixel in from the edge.
 fn in_field(x: f32, y: f32, w: f32, h: f32, top: f32, bottom: f32) -> bool {
-    let r = if y < h / 2.0 { top } else { bottom }.min(h / 2.0);
+    // the radius never passes half of either side: on a field narrower than two radii `clamp(r, w - r)` has min > max and
+    // panics (issue 2306: the shell host died at once with min = 12.8, max = 12.307693 on a thin Dock)
+    let r = if y < h / 2.0 { top } else { bottom }.min(h / 2.0).min(w / 2.0);
     let cx_ = x.clamp(r, w - r);
     let cy_ = y.clamp(r, h - r);
     (x - cx_).powi(2) + (y - cy_).powi(2) <= (r - 1.0).max(0.0).powi(2) + 0.01 || (x >= r && x <= w - r && y >= 1.0 && y <= h - 1.0)
@@ -335,6 +337,13 @@ fn in_field(x: f32, y: f32, w: f32, h: f32, top: f32, bottom: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{Season, snow_outline};
+
+    #[test]
+    fn a_field_narrower_than_two_radii_does_not_panic() {
+        // issue 2306: radius 12.8 on a field 25.107693 wide
+        assert!(super::in_field(12.0, 5.0, 25.107693, 40.0, 12.8, 12.8));
+        let _ = super::in_field(1.0, 1.0, 3.0, 3.0, 12.8, 12.8);
+    }
 
     #[test]
     fn a_season_holds_from_its_first_day_to_its_last() {

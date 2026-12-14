@@ -949,6 +949,20 @@ impl Index {
     /// `rank` scores a matching name (None: not wanted), the best names are kept, and their
     /// entries come back best first (shallower paths first among equals), at most `max`.
     pub fn search_ranked(&self, pattern: &str, under: Option<&Path>, include_hidden: bool, max: usize, rank: &(dyn Fn(&str) -> Option<i32> + Sync)) -> Option<Vec<(i32, PathBuf)>> {
+        self.search_ranked_entries(pattern, under, include_hidden, false, max, rank)
+            .map(|hits| hits.into_iter().map(|(sc, p, _)| (sc, p)).collect())
+    }
+
+    /// Like [`Self::search_ranked`], also reporting whether each hit is a folder and optionally restricting hits to folders only.
+    pub fn search_ranked_entries(
+        &self,
+        pattern: &str,
+        under: Option<&Path>,
+        include_hidden: bool,
+        dirs_only: bool,
+        max: usize,
+        rank: &(dyn Fn(&str) -> Option<i32> + Sync),
+    ) -> Option<Vec<(i32, PathBuf, bool)>> {
         let under = match under {
             Some(p) => {
                 if p.ancestors().take_while(|a| a.starts_with(&self.root) && *a != self.root.as_path()).any(skipped) {
@@ -1000,7 +1014,8 @@ impl Index {
                 s.spawn(move || {
                     let mut hits = Vec::new();
                     for i in lo.max(1)..hi {
-                        if self.flags[i] & REMOVED != 0 {
+                        let f = self.flags[i];
+                        if f & REMOVED != 0 || (dirs_only && f & DIR == 0) {
                             continue;
                         }
                         let Some(&sc) = score_of.get(&self.name_id[i]) else { continue };
@@ -1014,7 +1029,7 @@ impl Index {
         });
         let mut hits = found.into_inner().unwrap();
         hits.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
-        Some(hits.into_iter().take(max).map(|(sc, _, i)| (sc, self.path(i))).collect())
+        Some(hits.into_iter().take(max).map(|(sc, _, i)| (sc, self.path(i), self.flags[i as usize] & DIR != 0)).collect())
     }
 
     fn depth(&self, mut i: u32) -> u32 {
@@ -1873,6 +1888,23 @@ mod tests {
         assert!(names(&ix.search("gizli", None, true, 10).unwrap()).contains(&"rapor gizli.txt".to_string()));
         // searching inside the hidden folder the user opened finds what is in it
         assert_eq!(names(&ix.search("rapor", Some(&secret), false, 10).unwrap()), ["rapor gizli.txt"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn search_ranked_entries_reports_kind_and_filters_dirs_only() {
+        let root = tree("ranked-entries");
+        std::fs::create_dir_all(root.join("notes_dir")).unwrap();
+        std::fs::write(root.join("notes_file.txt"), b"x").unwrap();
+        let ix = Index::build(&root, &AtomicBool::new(false));
+        let rank = |_: &str| Some(100);
+        let both = ix.search_ranked_entries("notes", None, false, false, 10, &rank).unwrap();
+        assert_eq!(both.len(), 2);
+        assert!(both.iter().any(|(_, p, d)| p.ends_with("notes_dir") && *d));
+        assert!(both.iter().any(|(_, p, d)| p.ends_with("notes_file.txt") && !*d));
+        let dirs = ix.search_ranked_entries("notes", None, false, true, 10, &rank).unwrap();
+        assert_eq!(dirs.len(), 1);
+        assert!(dirs[0].1.ends_with("notes_dir") && dirs[0].2);
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

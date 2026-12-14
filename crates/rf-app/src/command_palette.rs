@@ -80,6 +80,7 @@ fn commands() -> Vec<Cmd> {
         cmd!("Klasör takma adına git", "@", L::AtSign, GoToFolderAlias),
         cmd!("Geçmiş klasörlerde ara", "Ctrl+P", L::Clock, SearchFolderHistory),
         cmd!("Sekmelerde ara", "Ctrl+Shift+A", L::PanelTop, SearchTabs),
+        cmd!("Quick jump", "Ctrl+G", L::FolderOpen, QuickJump),
         cmd!("Sağa döndür", "", L::RotateCwSquare, RotateRight),
         cmd!("Sola döndür", "", L::RotateCcwSquare, RotateLeft),
         cmd!("Simgeleri küçült", "Ctrl+-", L::ZoomOut, ZoomOut),

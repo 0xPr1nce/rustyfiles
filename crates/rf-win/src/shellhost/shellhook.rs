@@ -49,8 +49,44 @@ struct State {
 }
 
 /// `HSHELL_GETMINRECT` (winuser.h): "a window is being minimized or maximized. The system needs the coordinates of the minimized
-/// rectangle for the window." `lParam` points to a `SHELLHOOKINFO` (the window and a rectangle to fill in).
+/// rectangle for the window." `lParam` points to a `SHELLHOOKINFO`-like buffer whose rectangle is four `i16` edges (see
+/// [`ShellHookMinRect`]).
 pub const HSHELL_GETMINRECT: usize = 5;
+
+/// The layout Windows actually passes and reads in `lParam` of `HSHELL_GETMINRECT`: the window handle followed by a 16-bit
+/// `SMALL_RECT` (`[left, top, right, bottom]` as four `i16` values), not the 32-bit `RECT` declared in `winuser.h`'s
+/// `SHELLHOOKINFO`.
+///
+/// WHY: Windows reads only the first 8 bytes after `hwnd` as four `i16` edges (a holdover from 16-bit Windows). Writing a 32-bit
+/// `RECT` puts the high 16 bits of `left` into `top` and the high 16 bits of `top` into `bottom`: for non-negative coordinates
+/// both are `0` (empty height, so DWM drops the flight to a fade), and for a negative `left` on a monitor left of the primary the
+/// high 16 bits are `-1` (`0xFFFF`), giving a 1 px strip at `y = -1..0` that flies minimized windows to the top edge of the screen.
+#[repr(C)]
+struct ShellHookMinRect {
+    hwnd: windows::Win32::Foundation::HWND,
+    rc: [i16; 4],
+}
+
+/// Packs a screen-coordinate rectangle `[left, top, right, bottom]` into the 16-bit edges Windows expects in `HSHELL_GETMINRECT`,
+/// clamping each edge to `i16::MIN..=i16::MAX` so out-of-range coordinates cannot wrap.
+pub fn pack_small_rect(r: [i32; 4]) -> [i16; 4] {
+    r.map(|v| v.clamp(i16::MIN as i32, i16::MAX as i32) as i16)
+}
+
+/// Writes a 16-bit rectangle `[left, top, right, bottom]` into the `lParam` buffer of `HSHELL_GETMINRECT` (see
+/// [`ShellHookMinRect`]). Does nothing when `lp` is null.
+///
+/// # Safety
+/// When non-zero, `lp` must point to the buffer Windows passed in `lParam` of an `HSHELL_GETMINRECT` shell-hook message.
+pub(crate) unsafe fn write_min_rect(lp: isize, rc: [i16; 4]) {
+    if lp == 0 {
+        return;
+    }
+    unsafe {
+        let info = &mut *(lp as *mut ShellHookMinRect);
+        info.rc = rc;
+    }
+}
 
 /// Where each window goes when it is minimized: the place of its app's icon, per island (`island` is whatever its owner tells
 /// them apart by; each monitor's dock has one). Screen coordinates, device px: (window, [left, top, right, bottom]).
@@ -80,23 +116,22 @@ pub fn min_target(all: &[(u32, Vec<(isize, [i32; 4])>)], hwnd: isize, on_windows
     Some(found.find(|r| on_windows_monitor(r)).unwrap_or(first))
 }
 
-/// Answers `HSHELL_GETMINRECT`: fills the rectangle in and says so. `false`: not a window of ours to place (Windows does as it
-/// would alone).
+/// Answers `HSHELL_GETMINRECT`: fills the 16-bit rectangle in and says so. `false`: not a window of ours to place (Windows does
+/// as it would alone).
 unsafe fn answer_min_rect(lp: isize) -> bool {
-    use windows::Win32::Foundation::{POINT, RECT};
+    use windows::Win32::Foundation::POINT;
     use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint, MonitorFromWindow};
-    use windows::Win32::UI::WindowsAndMessaging::SHELLHOOKINFO;
     if lp == 0 {
         return false;
     }
     unsafe {
-        let info = &mut *(lp as *mut SHELLHOOKINFO);
+        let info = &mut *(lp as *mut ShellHookMinRect);
         let mon = MonitorFromWindow(info.hwnd, MONITOR_DEFAULTTONEAREST);
         let same = |r: &[i32; 4]| MonitorFromPoint(POINT { x: (r[0] + r[2]) / 2, y: (r[1] + r[3]) / 2 }, MONITOR_DEFAULTTONEAREST) == mon;
         let all = MIN_TARGETS.lock().unwrap_or_else(|p| p.into_inner());
         match min_target(&all, info.hwnd.0 as isize, &same) {
             Some(r) => {
-                info.rc = RECT { left: r[0], top: r[1], right: r[2], bottom: r[3] };
+                info.rc = pack_small_rect(r);
                 log::info!("shell hook: window {:#x} minimizes to {r:?}", info.hwnd.0 as isize);
                 true
             }
@@ -410,7 +445,7 @@ mod taskman_tests {
 
 #[cfg(test)]
 mod min_target_tests {
-    use super::min_target;
+    use super::{ShellHookMinRect, min_target, pack_small_rect, write_min_rect};
 
     #[test]
     fn a_window_minimizes_to_its_icon_on_its_own_monitor() {
@@ -426,5 +461,50 @@ mod min_target_tests {
         // a window no island shows is not ours to place
         assert_eq!(min_target(&all, 99, &on_home), None);
         assert_eq!(min_target(&[], 11, &on_home), None);
+    }
+
+    #[test]
+    fn small_rect_layout_matches_shellhookinfo_prefix() {
+        use std::mem::{offset_of, size_of};
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::SHELLHOOKINFO;
+        assert_eq!(offset_of!(ShellHookMinRect, hwnd), offset_of!(SHELLHOOKINFO, hwnd));
+        assert_eq!(offset_of!(ShellHookMinRect, rc), offset_of!(SHELLHOOKINFO, rc));
+        assert_eq!(size_of::<ShellHookMinRect>(), size_of::<HWND>() + 8);
+        assert!(size_of::<ShellHookMinRect>() <= size_of::<SHELLHOOKINFO>());
+    }
+
+    #[test]
+    fn pack_small_rect_keeps_signed_monitor_coordinates_and_clamps_extremes() {
+        assert_eq!(pack_small_rect([1563, 1383, 1623, 1443]), [1563, 1383, 1623, 1443]);
+        assert_eq!(pack_small_rect([-3274, 2046, -3214, 2106]), [-3274, 2046, -3214, 2106]);
+        assert_eq!(pack_small_rect([-1920, -1080, -1860, -1020]), [-1920, -1080, -1860, -1020]);
+        assert_eq!(pack_small_rect([i32::MIN, -40_000, 40_000, i32::MAX]), [i16::MIN, i16::MIN, i16::MAX, i16::MAX]);
+    }
+
+    #[test]
+    fn write_min_rect_writes_four_i16_edges_without_touching_hwnd_or_tail() {
+        use windows::Win32::Foundation::{HWND, RECT};
+        use windows::Win32::UI::WindowsAndMessaging::SHELLHOOKINFO;
+        let sentinel_hwnd = HWND(0x1234usize as *mut _);
+        let mut info = SHELLHOOKINFO { hwnd: sentinel_hwnd, rc: RECT { left: 0x1111_2222, top: 0x3333_4444, right: 0x5555_6666, bottom: 0x7777_8888 } };
+        // Negative X monitor: all four 16-bit edges land in the first 8 bytes of `rc`; `hwnd` and the trailing 8 bytes stay intact.
+        unsafe { write_min_rect((&raw mut info) as isize, pack_small_rect([-3274, 2046, -3214, 2106])) };
+        assert_eq!(info.hwnd, sentinel_hwnd);
+        let view = unsafe { &*((&raw const info) as *const ShellHookMinRect) };
+        assert_eq!(view.rc, [-3274, 2046, -3214, 2106]);
+        assert_eq!(info.rc.right, 0x5555_6666);
+        assert_eq!(info.rc.bottom, 0x7777_8888);
+
+        // Empty rectangle (used to suppress flight): zero width and zero height on every monitor.
+        unsafe { write_min_rect((&raw mut info) as isize, [0; 4]) };
+        assert_eq!(info.hwnd, sentinel_hwnd);
+        let view = unsafe { &*((&raw const info) as *const ShellHookMinRect) };
+        assert_eq!(view.rc, [0, 0, 0, 0]);
+        assert_eq!(info.rc.left, 0);
+        assert_eq!(info.rc.top, 0);
+
+        // Null pointer is a no-op.
+        unsafe { write_min_rect(0, [1, 2, 3, 4]) };
     }
 }

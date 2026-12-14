@@ -200,6 +200,11 @@ fn fail(why: &str, monitors: &[Monitor], cx: &mut App) {
     open_notice(finish::Made::failed(why), on, monitors, cx);
 }
 
+/// Whether a capture or an interactive snip overlay is currently active.
+pub fn active(cx: &App) -> bool {
+    CAPTURING.load(Ordering::Relaxed) || cx.has_global::<Session>()
+}
+
 /// A snip may start unless a picture is being taken, an overlay is up or a copy is being made (a notice does not hold one back).
 fn busy_for_start(cx: &App) -> bool {
     CAPTURING.load(Ordering::Relaxed) || WORKING.load(Ordering::Relaxed) > 0 || cx.has_global::<Session>()
@@ -297,7 +302,9 @@ fn begin(captured: Captured, cx: &mut App) {
         log::warn!("snip: the Escape hook could not be installed; Escape cancels but also reaches the program underneath");
     }
     let started = Instant::now();
-    let mut guard = plan::SessionWatch::new(rf_win::snip::place::foreground(), rf_win::snip::place::screen_signature());
+    let fg0 = rf_win::snip::place::foreground();
+    let fg0_ours = fg0 != 0 && rf_win::snip::place::is_ours(fg0);
+    let mut guard = plan::SessionWatch::new_with_ours(fg0, fg0_ours, rf_win::snip::place::screen_signature());
     let esc = cx.spawn(async move |cx| {
         let mut watch = plan::EscWatch::default();
         loop {
@@ -314,7 +321,8 @@ fn begin(captured: Captured, cx: &mut App) {
                 // nothing else ends an overlay nobody is looking at
                 let fg = rf_win::snip::place::foreground();
                 let ours = fg != 0 && rf_win::snip::place::is_ours(fg);
-                if let Some(why) = guard.check(started.elapsed().as_millis() as u64, fg, ours, rf_win::snip::place::screen_signature()) {
+                let dragging = cx.try_global::<Session>().is_some_and(|s| s.state.read(cx).model.dragging());
+                if let Some(why) = guard.check_drag(started.elapsed().as_millis() as u64, fg, ours, dragging, rf_win::snip::place::screen_signature()) {
                     log::info!("snip: ended by the watch: {why:?}");
                     cancel(cx);
                     return false;

@@ -33,6 +33,8 @@ static THREAD: OnceLock<ShellThread> = OnceLock::new();
 static DRAG_THREAD: OnceLock<ShellThread> = OnceLock::new();
 /// The thread of [`run_preview`]: a dedicated STA for `preview_host` (preview handlers and MFPlay).
 static PREVIEW_THREAD: OnceLock<ShellThread> = OnceLock::new();
+/// The thread of [`run_menu`]: context menus' own STA, where their sessions live.
+static MENU_THREAD: OnceLock<ShellThread> = OnceLock::new();
 const WM_RUN: u32 = WM_APP + 1;
 
 thread_local! {
@@ -55,7 +57,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 
 fn drain(hwnd: HWND) {
     // (all STA threads share this window procedure: the window says whose queue it is)
-    let Some(t) = [THREAD.get(), DRAG_THREAD.get(), PREVIEW_THREAD.get()].into_iter().flatten().find(|t| t.hwnd == hwnd.0 as isize) else { return };
+    let Some(t) = [THREAD.get(), DRAG_THREAD.get(), PREVIEW_THREAD.get(), MENU_THREAD.get()].into_iter().flatten().find(|t| t.hwnd == hwnd.0 as isize) else { return };
     loop {
         let job = t.queue.lock().pop_front();
         match job {
@@ -137,6 +139,16 @@ pub fn run_preview(f: impl FnOnce(HWND) + Send + 'static) {
     post(PREVIEW_THREAD.get_or_init(|| start("rf-preview-sta", false)), Box::new(f));
 }
 
+/// Runs `f` on the menu thread: a thread like the shell thread that builds and runs the context menus' shell parts (their
+/// sessions, "Open with", the packaged apps' commands) and nothing else.
+///
+/// WHY (issue 2115): the menu's job queued behind every other shell call (property columns of the Details view, a slow handler),
+/// so "Open with" showed "Loading..." for up to a minute. A menu's sessions are kept per thread, so everything that uses a session
+/// (build, fill, invoke) goes here together; a hung handler now holds the menus only, not the rest of the shell work.
+pub fn run_menu(f: impl FnOnce(HWND) + Send + 'static) {
+    post(MENU_THREAD.get_or_init(|| start("rf-menu-sta", true)), Box::new(f));
+}
+
 fn post(t: &ShellThread, job: Job) {
     t.queue.lock().push_back(job);
     unsafe {
@@ -175,6 +187,18 @@ mod tests {
         assert_eq!(super::call(Duration::from_secs(10), || 6 * 7), Some(42));
         let nested = super::call(Duration::from_secs(10), || super::call(Duration::from_secs(10), || "inner"));
         assert_eq!(nested, Some(Some("inner")));
+    }
+
+    #[test]
+    fn a_menu_job_does_not_wait_for_the_work_of_the_shell_thread() {
+        // issue 2115: the shell thread is busy (a property column's slow handler)
+        super::run(|_| std::thread::sleep(Duration::from_millis(1500)));
+        let (tx, rx) = std::sync::mpsc::channel();
+        super::run_menu(move |_| {
+            let _ = tx.send(std::thread::current().name().map(str::to_string));
+        });
+        let name = rx.recv_timeout(Duration::from_millis(700)).expect("the menu's job ran while the shell thread was busy");
+        assert_eq!(name.as_deref(), Some("rf-menu-sta"));
     }
 
     #[test]

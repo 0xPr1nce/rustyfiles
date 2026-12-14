@@ -31,31 +31,257 @@ use crate::wide::wide;
 
 const PREVIEW_HANDLER_IID: &str = "{8895b1c6-b41f-4c1c-a562-0d564250836f}";
 
+/// Outcome of resolving a Windows preview handler for a file type (issue 2280).
+///
+/// Only clearly broken registrations return [`Self::EmptyKey`] or [`Self::Unregistered`]:
+/// a file type with no preview-handler key at all returns [`Self::None`], which is normal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HandlerLookup {
+    /// A valid preview-handler CLSID was resolved and has a registered COM server.
+    Found(GUID),
+    /// No preview handler is registered for this file type (or it was disabled after hanging).
+    None,
+    /// A `shellex\{8895b1c6-b41f-4c1c-a562-0d564250836f}` key exists along the extension's
+    /// association route, but its default value is empty or unset.
+    EmptyKey { ext: String },
+    /// A preview-handler entry exists, but its value is a malformed CLSID string or names a
+    /// CLSID with no `CLSID`, `WOW6432Node\CLSID` or `PackagedCom\ClassIndex` key at all.
+    Unregistered { ext: String, clsid: String },
+}
+
+/// Read-only registry/association view for [`lookup_handler_with`], so unit tests can
+/// exercise every decision branch against a fake registry without reading the real one
+/// (issue 2280).
+trait HandlerReg {
+    /// Whether `subkey` exists under `HKEY_CLASSES_ROOT`.
+    fn hkcr_exists(&self, subkey: &str) -> bool;
+    /// Default (`""`) string value of `subkey` under `HKEY_CLASSES_ROOT`, if present.
+    fn hkcr_default(&self, subkey: &str) -> Option<String>;
+    /// Named string value `name` of `subkey` under `HKEY_CLASSES_ROOT`, if present.
+    fn hkcr_value(&self, subkey: &str, name: &str) -> Option<String>;
+    /// Effective ProgID resolved by Windows shell associations (includes UserChoice).
+    fn user_progid(&self, _dotted_ext: &str) -> Option<String> {
+        None
+    }
+    /// Preview-handler CLSID string returned by `AssocQueryStringW`, if any.
+    fn assoc_handler(&self, _dotted_ext: &str) -> Option<String> {
+        None
+    }
+}
+
+struct WinReg;
+
+impl HandlerReg for WinReg {
+    fn hkcr_exists(&self, subkey: &str) -> bool {
+        use windows::Win32::System::Registry::{HKEY, HKEY_CLASSES_ROOT, KEY_READ, RegCloseKey, RegOpenKeyExW};
+        let w = wide(subkey);
+        let mut h = HKEY::default();
+        let ok = unsafe { RegOpenKeyExW(HKEY_CLASSES_ROOT, PCWSTR(w.as_ptr()), None, KEY_READ, &mut h) }.is_ok();
+        if ok {
+            unsafe {
+                let _ = RegCloseKey(h);
+            }
+        }
+        ok
+    }
+
+    fn hkcr_default(&self, subkey: &str) -> Option<String> {
+        hkcr_reg_string(subkey, None)
+    }
+
+    fn hkcr_value(&self, subkey: &str, name: &str) -> Option<String> {
+        hkcr_reg_string(subkey, Some(name))
+    }
+
+    fn user_progid(&self, dotted_ext: &str) -> Option<String> {
+        use windows::Win32::UI::Shell::{ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR_PROGID};
+        let ext = wide(dotted_ext);
+        let mut buf = [0u16; 260];
+        let mut len = buf.len() as u32;
+        unsafe {
+            AssocQueryStringW(
+                ASSOCF_INIT_IGNOREUNKNOWN,
+                ASSOCSTR_PROGID,
+                PCWSTR(ext.as_ptr()),
+                PCWSTR::null(),
+                Some(windows::core::PWSTR(buf.as_mut_ptr())),
+                &mut len,
+            )
+            .ok()
+            .ok()?;
+        }
+        let s = crate::wide::from_wide(&buf);
+        (!s.is_empty()).then_some(s)
+    }
+
+    fn assoc_handler(&self, dotted_ext: &str) -> Option<String> {
+        let ext = wide(dotted_ext);
+        let iid = wide(PREVIEW_HANDLER_IID);
+        let mut buf = [0u16; 260];
+        let mut len = buf.len() as u32;
+        unsafe {
+            AssocQueryStringW(
+                ASSOCF_INIT_DEFAULTTOSTAR,
+                ASSOCSTR_SHELLEXTENSION,
+                PCWSTR(ext.as_ptr()),
+                PCWSTR(iid.as_ptr()),
+                Some(windows::core::PWSTR(buf.as_mut_ptr())),
+                &mut len,
+            )
+            .ok()
+            .ok()?;
+        }
+        Some(crate::wide::from_wide(&buf))
+    }
+}
+
+fn hkcr_reg_string(subkey: &str, name: Option<&str>) -> Option<String> {
+    use windows::Win32::System::Registry::{HKEY_CLASSES_ROOT, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegGetValueW};
+    let k = wide(subkey);
+    let v = name.map(wide);
+    let val_ptr = v.as_ref().map_or(PCWSTR::null(), |w| PCWSTR(w.as_ptr()));
+    let mut buf = [0u16; 260];
+    let mut len = (buf.len() * 2) as u32;
+    unsafe {
+        RegGetValueW(
+            HKEY_CLASSES_ROOT,
+            PCWSTR(k.as_ptr()),
+            val_ptr,
+            RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ,
+            None,
+            Some(buf.as_mut_ptr() as *mut _),
+            Some(&mut len),
+        )
+    }
+    .ok()
+    .ok()?;
+    let n = (len as usize / 2).min(buf.len());
+    let s = String::from_utf16_lossy(&buf[..n]);
+    Some(s.trim_end_matches('\0').to_string())
+}
+
+/// Parses a CLSID string with matching `{...}` braces or bare UUID form.
+/// Malformed strings (including half-braced strings) return `None` and are
+/// reported as [`HandlerLookup::Unregistered`] (issue 2280).
+fn parse_clsid(raw: &str) -> Option<GUID> {
+    let s = raw.trim();
+    let inner = match (s.strip_prefix('{'), s.ends_with('}')) {
+        (Some(rest), true) => rest.strip_suffix('}')?,
+        (None, false) => s,
+        _ => return None,
+    };
+    GUID::try_from(inner).ok()
+}
+
+fn format_clsid(g: &GUID) -> String {
+    format!(
+        "{{{:08X}-{:04X}-{:04X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}}}",
+        g.data1,
+        g.data2,
+        g.data3,
+        g.data4[0],
+        g.data4[1],
+        g.data4[2],
+        g.data4[3],
+        g.data4[4],
+        g.data4[5],
+        g.data4[6],
+        g.data4[7],
+    )
+}
+
+fn is_clsid_registered(braced_clsid: &str, reg: &impl HandlerReg) -> bool {
+    // Check both native and 32-bit WOW6432Node views: 32-bit preview handlers run
+    // out-of-process via 32-bit prevhost.exe (`CLSCTX_LOCAL_SERVER`).
+    for base in ["CLSID", "WOW6432Node\\CLSID"] {
+        if reg.hkcr_exists(&format!("{base}\\{braced_clsid}\\InprocServer32"))
+            || reg.hkcr_exists(&format!("{base}\\{braced_clsid}\\LocalServer32"))
+        {
+            return true;
+        }
+    }
+    // Only a CLSID with no key at all counts as unregistered (#2280: report only clearly broken
+    // registrations): a bare CLSID key or a packaged (MSIX) COM class may still be served by
+    // routes this check doesn't follow.
+    ["CLSID", "WOW6432Node\\CLSID", "PackagedCom\\ClassIndex"].iter().any(|base| reg.hkcr_exists(&format!("{base}\\{braced_clsid}")))
+}
+
+fn validate_clsid(ext: String, raw: &str, reg: &impl HandlerReg) -> HandlerLookup {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return HandlerLookup::EmptyKey { ext };
+    }
+    let Some(guid) = parse_clsid(trimmed) else {
+        return HandlerLookup::Unregistered { ext, clsid: trimmed.to_string() };
+    };
+    let braced = format_clsid(&guid);
+    if is_clsid_registered(&braced, reg) {
+        HandlerLookup::Found(guid)
+    } else {
+        HandlerLookup::Unregistered { ext, clsid: braced }
+    }
+}
+
+fn lookup_handler_with(ext: &str, reg: &impl HandlerReg) -> HandlerLookup {
+    let ext = ext.trim_start_matches('.').to_ascii_lowercase();
+    if ext.is_empty() {
+        return HandlerLookup::None;
+    }
+    let dotted = format!(".{ext}");
+    if let Some(raw) = reg.assoc_handler(&dotted) {
+        return validate_clsid(ext, &raw, reg);
+    }
+    // Walk the extension's association routes in Windows' precedence order to distinguish
+    // "no preview handler configured" (`None`) from a clearly broken entry (`EmptyKey` /
+    // `Unregistered`) (issue 2280).
+    let mut roots: Vec<String> = Vec::with_capacity(4);
+    let mut push_root = |r: String| {
+        let r = r.trim().to_string();
+        if !r.is_empty() && !roots.iter().any(|x| x.eq_ignore_ascii_case(&r)) {
+            roots.push(r);
+        }
+    };
+    push_root(dotted.clone());
+    if let Some(progid) = reg.user_progid(&dotted).or_else(|| reg.hkcr_default(&dotted)) {
+        push_root(progid);
+    }
+    push_root(format!("SystemFileAssociations\\{dotted}"));
+    if let Some(perceived) = reg.hkcr_value(&dotted, "PerceivedType") {
+        let perceived = perceived.trim();
+        if !perceived.is_empty() {
+            push_root(format!("SystemFileAssociations\\{perceived}"));
+        }
+    }
+    for root in roots {
+        let shellex = format!("{root}\\shellex\\{PREVIEW_HANDLER_IID}");
+        if reg.hkcr_exists(&shellex) {
+            return match reg.hkcr_default(&shellex) {
+                Some(raw) => validate_clsid(ext, &raw, reg),
+                None => HandlerLookup::EmptyKey { ext },
+            };
+        }
+    }
+    HandlerLookup::None
+}
+
+/// Resolves the preview handler for `path`'s type and reports clearly broken registrations
+/// (empty `shellex` key or unregistered/malformed CLSID) (issue 2280).
+pub fn lookup_handler(path: &Path) -> HandlerLookup {
+    if stopped_answering(path) {
+        return HandlerLookup::None;
+    }
+    let Some(ext) = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).filter(|e| !e.is_empty()) else {
+        return HandlerLookup::None;
+    };
+    lookup_handler_with(&ext, &WinReg)
+}
+
 /// CLSID of the preview handler registered for `path`'s type, if any.
 pub fn handler_for(path: &Path) -> Option<GUID> {
-    if stopped_answering(path) {
-        return None;
+    match lookup_handler(path) {
+        HandlerLookup::Found(clsid) => Some(clsid),
+        _ => None,
     }
-    let ext = path.extension()?.to_string_lossy().to_string();
-    let ext = wide(format!(".{ext}"));
-    let iid = wide(PREVIEW_HANDLER_IID);
-    let mut buf = [0u16; 64];
-    let mut len = buf.len() as u32;
-    unsafe {
-        AssocQueryStringW(
-            ASSOCF_INIT_DEFAULTTOSTAR,
-            ASSOCSTR_SHELLEXTENSION,
-            PCWSTR(ext.as_ptr()),
-            PCWSTR(iid.as_ptr()),
-            Some(windows::core::PWSTR(buf.as_mut_ptr())),
-            &mut len,
-        )
-        .ok()
-        .ok()?;
-    }
-    let s = crate::wide::from_wide(&buf);
-    let s = s.trim_matches(|c| c == '{' || c == '}');
-    GUID::try_from(s).ok()
 }
 
 struct Host {
@@ -1275,5 +1501,149 @@ mod watch_tests {
     #[test]
     fn a_window_that_is_gone_is_not_a_hang() {
         assert!(super::answers(windows::Win32::Foundation::HWND(0xdead_0000usize as *mut _)), "no such window: not a hang");
+    }
+}
+
+#[cfg(test)]
+mod lookup_tests {
+    use std::collections::{HashMap, HashSet};
+
+    use windows::core::GUID;
+
+    use super::{HandlerLookup, HandlerReg, PREVIEW_HANDLER_IID, lookup_handler_with};
+
+    const SAMPLE_CLSID: &str = "{3A84F9C2-6164-485C-A7D9-4B27F8AC009E}";
+
+    #[derive(Default)]
+    struct FakeReg {
+        keys: HashSet<String>,
+        defaults: HashMap<String, String>,
+        values: HashMap<(String, String), String>,
+        user_progid: Option<String>,
+        assoc_handler: Option<String>,
+    }
+
+    impl FakeReg {
+        fn add_key(&mut self, subkey: &str) {
+            self.keys.insert(subkey.to_ascii_lowercase());
+        }
+
+        fn set_default(&mut self, subkey: &str, value: &str) {
+            let k = subkey.to_ascii_lowercase();
+            self.keys.insert(k.clone());
+            self.defaults.insert(k, value.to_string());
+        }
+
+        fn set_value(&mut self, subkey: &str, name: &str, value: &str) {
+            let k = subkey.to_ascii_lowercase();
+            self.keys.insert(k.clone());
+            self.values.insert((k, name.to_ascii_lowercase()), value.to_string());
+        }
+    }
+
+    impl HandlerReg for FakeReg {
+        fn hkcr_exists(&self, subkey: &str) -> bool {
+            self.keys.contains(&subkey.to_ascii_lowercase())
+        }
+
+        fn hkcr_default(&self, subkey: &str) -> Option<String> {
+            self.defaults.get(&subkey.to_ascii_lowercase()).cloned()
+        }
+
+        fn hkcr_value(&self, subkey: &str, name: &str) -> Option<String> {
+            self.values.get(&(subkey.to_ascii_lowercase(), name.to_ascii_lowercase())).cloned()
+        }
+
+        fn user_progid(&self, _dotted_ext: &str) -> Option<String> {
+            self.user_progid.clone()
+        }
+
+        fn assoc_handler(&self, _dotted_ext: &str) -> Option<String> {
+            self.assoc_handler.clone()
+        }
+    }
+
+    #[test]
+    fn found_via_inproc_or_local_server() {
+        let mut reg = FakeReg::default();
+        reg.set_default(&format!(".pdf\\shellex\\{PREVIEW_HANDLER_IID}"), SAMPLE_CLSID);
+        reg.add_key(&format!("CLSID\\{SAMPLE_CLSID}\\InprocServer32"));
+        let expected = GUID::try_from("3A84F9C2-6164-485C-A7D9-4B27F8AC009E").unwrap();
+        assert_eq!(lookup_handler_with("PDF", &reg), HandlerLookup::Found(expected));
+
+        let mut local = FakeReg::default();
+        local.set_default(".pdf", "PDFXEdit.PDF");
+        local.set_default(&format!("PDFXEdit.PDF\\shellex\\{PREVIEW_HANDLER_IID}"), SAMPLE_CLSID);
+        local.add_key(&format!("CLSID\\{SAMPLE_CLSID}\\LocalServer32"));
+        assert_eq!(lookup_handler_with("pdf", &local), HandlerLookup::Found(expected));
+
+        let mut wow64 = FakeReg::default();
+        wow64.set_default(&format!("SystemFileAssociations\\.pdf\\shellex\\{PREVIEW_HANDLER_IID}"), SAMPLE_CLSID);
+        wow64.add_key(&format!("WOW6432Node\\CLSID\\{SAMPLE_CLSID}\\InprocServer32"));
+        assert_eq!(lookup_handler_with("pdf", &wow64), HandlerLookup::Found(expected));
+
+        // a packaged (MSIX) COM class has no HKCR\CLSID server key: not reported as broken
+        let mut packaged = FakeReg::default();
+        packaged.set_default(&format!(".pdf\\shellex\\{PREVIEW_HANDLER_IID}"), SAMPLE_CLSID);
+        packaged.add_key(&format!("PackagedCom\\ClassIndex\\{SAMPLE_CLSID}"));
+        assert_eq!(lookup_handler_with("pdf", &packaged), HandlerLookup::Found(expected));
+    }
+
+    #[test]
+    fn no_handler_key_anywhere_is_not_an_error() {
+        let mut reg = FakeReg::default();
+        reg.set_default(".xyz", "XyzApp.File");
+        reg.set_value(".xyz", "PerceivedType", "document");
+        assert_eq!(lookup_handler_with("xyz", &reg), HandlerLookup::None);
+    }
+
+    #[test]
+    fn empty_or_unset_shellex_key_reports_empty_key() {
+        let mut unset = FakeReg::default();
+        unset.add_key(&format!(".pdf\\shellex\\{PREVIEW_HANDLER_IID}"));
+        assert_eq!(lookup_handler_with("pdf", &unset), HandlerLookup::EmptyKey { ext: "pdf".into() });
+
+        let mut empty = FakeReg::default();
+        empty.set_default(&format!(".pdf\\shellex\\{PREVIEW_HANDLER_IID}"), "   ");
+        assert_eq!(lookup_handler_with("pdf", &empty), HandlerLookup::EmptyKey { ext: "pdf".into() });
+
+        let mut via_progid = FakeReg::default();
+        via_progid.user_progid = Some("PDFXEdit.PDF".into());
+        via_progid.set_default(&format!("PDFXEdit.PDF\\shellex\\{PREVIEW_HANDLER_IID}"), "");
+        assert_eq!(lookup_handler_with("pdf", &via_progid), HandlerLookup::EmptyKey { ext: "pdf".into() });
+    }
+
+    #[test]
+    fn clsid_without_server_registration_reports_unregistered() {
+        let mut missing_clsid = FakeReg::default();
+        missing_clsid.set_default(&format!(".pdf\\shellex\\{PREVIEW_HANDLER_IID}"), SAMPLE_CLSID);
+        assert_eq!(
+            lookup_handler_with("pdf", &missing_clsid),
+            HandlerLookup::Unregistered { ext: "pdf".into(), clsid: SAMPLE_CLSID.into() }
+        );
+
+        // a bare CLSID key without a server subkey is not clearly broken: not reported
+        let mut clsid_only = FakeReg::default();
+        clsid_only.assoc_handler = Some(SAMPLE_CLSID.into());
+        clsid_only.add_key(&format!("CLSID\\{SAMPLE_CLSID}"));
+        let expected = GUID::try_from("3A84F9C2-6164-485C-A7D9-4B27F8AC009E").unwrap();
+        assert_eq!(lookup_handler_with("pdf", &clsid_only), HandlerLookup::Found(expected));
+    }
+
+    #[test]
+    fn malformed_clsid_string_reports_unregistered() {
+        let mut reg = FakeReg::default();
+        reg.set_default(&format!(".pdf\\shellex\\{PREVIEW_HANDLER_IID}"), "not-a-guid");
+        assert_eq!(
+            lookup_handler_with("pdf", &reg),
+            HandlerLookup::Unregistered { ext: "pdf".into(), clsid: "not-a-guid".into() }
+        );
+
+        let mut half_braced = FakeReg::default();
+        half_braced.assoc_handler = Some("{3A84F9C2-6164-485C-A7D9-4B27F8AC009E".into());
+        assert_eq!(
+            lookup_handler_with("pdf", &half_braced),
+            HandlerLookup::Unregistered { ext: "pdf".into(), clsid: "{3A84F9C2-6164-485C-A7D9-4B27F8AC009E".into() }
+        );
     }
 }

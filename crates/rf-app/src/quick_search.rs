@@ -669,14 +669,36 @@ pub(crate) fn score_folded(n: &str, q: &str, initials: bool) -> Option<i32> {
     if let Some(i) = n.find(q) {
         return Some(400 - (i as i32).min(100) + short / 2);
     }
-    if !initials {
-        return None;
+    if initials {
+        // initials: each query letter starts a word, in order
+        let starts: Vec<char> = n.char_indices().filter(|(i, _)| is_start(*i)).map(|(_, c)| c).collect();
+        let mut it = starts.iter();
+        if q.chars().all(|qc| it.any(|&c| c == qc)) && q.chars().count() >= 2 {
+            return Some(300 + short / 2);
+        }
     }
-    // initials: each query letter starts a word, in order
-    let starts: Vec<char> = n.char_indices().filter(|(i, _)| is_start(*i)).map(|(_, c)| c).collect();
-    let mut it = starts.iter();
-    if q.chars().all(|qc| it.any(|&c| c == qc)) && q.chars().count() >= 2 {
-        return Some(300 + short / 2);
+    // A query typed with spaces still finds a name written as one word. Issue 2395.
+    // The spaces go out of the query and the name loses its separators. The match
+    // must start where a word of the name starts so it stays below every older match.
+    if q.chars().any(char::is_whitespace) {
+        let want: Vec<char> = q.chars().filter(|c| !c.is_whitespace()).collect();
+        if want.len() >= 2 {
+            let mut flat: Vec<char> = Vec::new();
+            let mut word_start: Vec<bool> = Vec::new();
+            let mut after_separator = true;
+            for c in n.chars() {
+                if c.is_alphanumeric() {
+                    flat.push(c);
+                    word_start.push(after_separator);
+                    after_separator = false;
+                } else {
+                    after_separator = true;
+                }
+            }
+            if flat.windows(want.len()).enumerate().any(|(i, w)| word_start[i] && w == want.as_slice()) {
+                return Some(200 + short / 2);
+            }
+        }
     }
     None
 }
@@ -1856,6 +1878,14 @@ mod tests {
         assert!(whole > start && start > word && word > inside && inside > initials, "{whole} {start} {word} {inside} {initials}");
         assert_eq!(score("Notepad", "xyz"), None);
         assert!(score("Şarkı listesi", "sarki").is_some());
+        // spaces in the query still find a name written as one word
+        let spaced = score_with("OneNote", "one note", true).unwrap();
+        assert!(spaced < initials);
+        assert!(score("OneNote", "one note").is_some());
+        assert!(score_with("Windows PowerShell", "power shell", true).is_some());
+        assert!(score("Notepad", "note pad").is_some());
+        // the match must start at a word of the name
+        assert_eq!(score("PhoneNotes", "one note"), None);
     }
 
     #[test]

@@ -525,6 +525,11 @@ Rust даёт скорость без сборщика мусора и отсе�
 rustyfiles молод, а его автор пользуется им каждый день вместо Explorer. Приложение для macOS — первая бета на том же ядре,
 а Linux выйдет после неё. Отчёты об ошибках и pull request'ы приветствуются.
 
+## В прессе
+
+- [Windows File Explorer feels boring after switching to this free, open-source file manager](https://www.howtogeek.com/windows-file-explorer-boring-switching-to-free-open-source-file-manager/), How-To Geek, декабрь 2026
+- [RustyFiles for Windows 11: File Explorer Alternative Adds Dual Panes, Fast Previews and Malware Warnings](https://windowsforum.com/news/rustyfiles-for-windows-11-file-explorer-alternative-adds-dual-panes-fast-previews-and-malware-warnings.456774/), WindowsForum, декабрь 2026
+
 ## Где представлен
 
 - [AlternativeTo](https://alternativeto.net/software/rustyfiles/about/), как альтернатива File Explorer
