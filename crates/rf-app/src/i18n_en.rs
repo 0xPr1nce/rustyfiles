@@ -717,6 +717,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Kutudaki tüm öğeler kalıcı olarak silinecek. Bu geri alınamaz.", "Everything in the bin will be deleted permanently. This cannot be undone."),
     ("Boşalt", "Empty"),
     ("geri alınamayacak şekilde silinecek.", "will be deleted and can't be recovered."),
+    ("An item named like a Windows device (such as \"nul\") cannot go to the Recycle Bin.", "An item named like a Windows device (such as \"nul\") cannot go to the Recycle Bin."),
     ("Geri dönüşüm kutusuna taşınsın mı?", "Move to the Recycle Bin?"),
     ("geri dönüşüm kutusuna taşınacak.", "will be moved to the Recycle Bin."),
     ("Sil", "Delete"),
