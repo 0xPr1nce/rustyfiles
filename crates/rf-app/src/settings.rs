@@ -1812,6 +1812,10 @@ pub struct Settings {
     /// With `shell_hide_taskbar`: Explorer's own auto-hide is NOT turned on, so the hidden taskbar does not slide up when the pointer
     /// touches the screen's edge (off: the auto-hide is turned on, as before; see `shell/taskbar_hide.rs`).
     pub shell_taskbar_fully_hidden: bool,
+    /// The shell's media and volume keys while nobody owns the shell window: the part of `shell/live.rs` that takes the keys
+    /// Explorer would have answered (issue 2761). Like the five parts above it is on by default and follows the one dock switch:
+    /// with Explorer away these keys are dead without it, and beside Explorer it does nothing either way.
+    pub shell_volume_keys: bool,
     /// With `shell_hide_taskbar`: Windows keeps its minimize and restore flight, to where the window's button is on the hidden taskbar
     /// (off: the dock's shell hook drops that flight, as since 1.1.6; Discord, 2026-12-10: "app windows lose their transitions").
     /// See `shell/taskbar_hide.rs`.
@@ -2303,6 +2307,7 @@ impl Default for Settings {
             shell_tray_host: true,
             shell_hide_taskbar: true,
             shell_taskbar_fully_hidden: false,
+            shell_volume_keys: true,
             dock_minimize_flight: false,
             snip_autosave: false,
             dock_one_switch: false,
