@@ -203,6 +203,9 @@ pub fn middle_click_action() -> ClickAction {
 /// group's windows. They match when the identities agree, or - a pin with no AppUserModelID of its own, or
 /// a window that sets another one than its shortcut carries (a program that names itself at run time) - when the program is the
 /// same.
+/// The publisher id of Microsoft's own Store packages (`Microsoft.WindowsNotepad_8wekyb3d8bbwe`).
+const MICROSOFT_PUBLISHER: &str = "8wekyb3d8bbwe";
+
 pub fn pin_matches(pin: &PinnedApp, group: &str, tasks: &[Task]) -> bool {
     if let Some(id) = &pin.aumid
         && id == group
@@ -220,7 +223,10 @@ pub fn pin_matches(pin: &PinnedApp, group: &str, tasks: &[Task]) -> bool {
     // A browser's installed site stays strict in the same way (issue 150): only its own id matches it.
     let pin_publisher = pin.aumid.as_deref().and_then(|id| id.split_once('!').and_then(|(family, _)| family.rsplit_once('_').map(|(_, pubid)| pubid)));
     let group_publisher = group.split_once('!').and_then(|(family, _)| family.rsplit_once('_').map(|(_, pubid)| pubid));
+    // Not for Microsoft's own publisher id: its first-party apps are many apps under one publisher and some share a program (the
+    // new Sticky Notes runs in OneNote's), so OneNote's window took a Sticky Notes pin and showed its picture (issue 2522).
     let same_publisher = pin_publisher.is_some() && pin_publisher == group_publisher
+        && pin_publisher != Some(MICROSOFT_PUBLISHER)
         && pin.aumid.as_deref().is_some_and(looks_packaged)
         && looks_packaged(group);
     if same_publisher && pin.exe.is_some() && pin.exe.as_deref() == tasks.first().and_then(|t| t.exe.as_deref()).map(|p| p.to_string_lossy().to_lowercase()).as_deref() {
@@ -970,6 +976,18 @@ mod tests {
         // and a window naming no package id at all still does not join a packaged pin by program
         let plain_window = task(3, CHATGPT_EXE, None);
         assert!(!pin_matches(&chatgpt, &plain_window.group(), std::slice::from_ref(&plain_window)), "no package on the window: the host program alone is not this app");
+    }
+
+    #[test]
+    fn two_of_microsofts_own_apps_on_one_program_stay_apart() {
+        // Issue 2522: OneNote showed Sticky Notes' picture in the Dock. Both are Microsoft's packages (one publisher id) and the new
+        // Sticky Notes runs in OneNote's program, so the same-publisher rule of issue 2524 joined OneNote's window to the Sticky Notes pin.
+        const ONENOTE: &str = r"C:\Program Files\WindowsApps\Microsoft.Office.OneNote_16001.18000.0_x64__8wekyb3d8bbwe\onenote.exe";
+        let sticky = pin("Sticky Notes", Some(ONENOTE), Some("Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe!App"));
+        let window = task(1, ONENOTE, Some("Microsoft.Office.OneNote_8wekyb3d8bbwe!microsoft.onenoteim"));
+        assert!(!pin_matches(&sticky, &window.group(), std::slice::from_ref(&window)), "OneNote is not Sticky Notes");
+        let items = merge(&[sticky], vec![group(vec![window])], 0);
+        assert_eq!(apps(&items).len(), 2, "the pin and OneNote's own icon");
     }
 
     #[test]
