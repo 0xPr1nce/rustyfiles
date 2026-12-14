@@ -281,13 +281,22 @@ pub fn fetch_manifest() -> Result<Manifest, String> {
 
 /// The bytes of a list (a URL, or for testing a file path), at most 1 MB. Blocking. Shared with the themes list.
 pub(crate) fn read_source(from: &str) -> Result<Vec<u8>, String> {
+    read_source_max(from, 1 << 20)
+}
+
+/// [`read_source`] with its own size limit. A list longer than the limit is an error that says so: it was cut at the limit before,
+/// and the store's theme list (1.17 MB) came out as "EOF while parsing a string".
+pub(crate) fn read_source_max(from: &str, max: u64) -> Result<Vec<u8>, String> {
     if from.starts_with("http://") || from.starts_with("https://") {
         let resp = agent().get(from).call().map_err(|e| e.to_string())?;
         if resp.status().as_u16() != 200 {
             return Err(format!("HTTP {}", resp.status().as_u16()));
         }
         let mut v = Vec::new();
-        resp.into_body().into_reader().take(1 << 20).read_to_end(&mut v).map_err(|e| e.to_string())?;
+        resp.into_body().into_reader().take(max + 1).read_to_end(&mut v).map_err(|e| e.to_string())?;
+        if v.len() as u64 > max {
+            return Err(format!("the list is larger than {} MB", max >> 20));
+        }
         Ok(v)
     } else {
         std::fs::read(from).map_err(|e| format!("{from}: {e}"))
