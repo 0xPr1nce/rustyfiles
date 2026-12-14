@@ -32,3 +32,72 @@ pub fn default_beep() {
         let _ = PlaySoundW(windows::core::PCWSTR(name.as_ptr()), None, SND_ALIAS | SND_ASYNC | SND_NODEFAULT | SND_SYSTEM);
     }
 }
+
+/// A camera shutter's click for a screen snip (Settings › Screen snip), asynchronously. The sound is made here, not a file: two short
+/// bursts of decaying noise 70 ms apart (the blades closing and opening), 16 bit mono at 22 050 Hz, about a fifth of a second.
+/// Silent with `RUSTYFILES_MUTE`.
+pub fn shutter() {
+    if std::env::var_os("RUSTYFILES_MUTE").is_some() {
+        return;
+    }
+    use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
+    static WAV: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    let wav = WAV.get_or_init(shutter_wav);
+    // SAFETY: SND_MEMORY reads the bytes of the static for as long as the sound plays; the static is never freed.
+    unsafe {
+        let _ = PlaySoundW(windows::core::PCWSTR(wav.as_ptr().cast()), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+    }
+}
+
+/// The WAV file of [`shutter`]: a RIFF header and the samples. Pure: the noise is a fixed linear congruential sequence.
+pub(crate) fn shutter_wav() -> Vec<u8> {
+    const RATE: u32 = 22_050;
+    let len = (RATE as f32 * 0.19) as usize;
+    let mut seed: u32 = 0x1234_5678;
+    let mut low = 0.0f32;
+    let mut samples = Vec::with_capacity(len);
+    for i in 0..len {
+        let t = i as f32 / RATE as f32;
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let noise = (seed >> 9) as f32 / (1u32 << 23) as f32 * 2.0 - 1.0;
+        // (a little low-pass takes the hiss off the clicks)
+        low += (noise - low) * 0.55;
+        let burst = |at: f32, decay: f32, gain: f32| if t >= at { gain * (-(t - at) / decay).exp() } else { 0.0 };
+        let env = burst(0.0, 0.012, 0.9) + burst(0.07, 0.018, 0.7);
+        samples.push((low * env * 0.6 * i16::MAX as f32) as i16);
+    }
+    let data = samples.len() as u32 * 2;
+    let mut w = Vec::with_capacity(44 + data as usize);
+    w.extend_from_slice(b"RIFF");
+    w.extend_from_slice(&(36 + data).to_le_bytes());
+    w.extend_from_slice(b"WAVEfmt ");
+    w.extend_from_slice(&16u32.to_le_bytes());
+    w.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    w.extend_from_slice(&1u16.to_le_bytes()); // mono
+    w.extend_from_slice(&RATE.to_le_bytes());
+    w.extend_from_slice(&(RATE * 2).to_le_bytes());
+    w.extend_from_slice(&2u16.to_le_bytes());
+    w.extend_from_slice(&16u16.to_le_bytes());
+    w.extend_from_slice(b"data");
+    w.extend_from_slice(&data.to_le_bytes());
+    for s in samples {
+        w.extend_from_slice(&s.to_le_bytes());
+    }
+    w
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_shutter_is_a_short_valid_wav() {
+        let w = super::shutter_wav();
+        assert_eq!(&w[..4], b"RIFF");
+        assert_eq!(&w[8..16], b"WAVEfmt ");
+        let data = u32::from_le_bytes(w[40..44].try_into().unwrap()) as usize;
+        assert_eq!(w.len(), 44 + data, "the header's sizes match the samples");
+        let secs = data as f32 / 2.0 / 22_050.0;
+        assert!((0.1..0.3).contains(&secs), "about a fifth of a second: {secs}");
+        let loudest = w[44..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs()).max().unwrap();
+        assert!(loudest > 1000 && loudest < i16::MAX as u16, "audible and not clipped: {loudest}");
+    }
+}

@@ -409,6 +409,9 @@ fn take(region: Rect, cx: &mut App) {
     drop(session);
     let on = plan::notice_monitor(&region, &monitors);
     let autosave = cx.try_global::<Settings>().is_some_and(|s| s.snip_autosave);
+    if cx.try_global::<Settings>().is_some_and(|s| s.snip_sound) {
+        rf_win::sound::shutter();
+    }
     work_begin();
     let (tx, rx) = futures::channel::oneshot::channel();
     let spawned = std::thread::Builder::new().name("rf-snip-copy".into()).spawn(move || {
@@ -495,6 +498,13 @@ pub fn settings_cards(p: &crate::theme::Palette, s: &Settings) -> Vec<AnyElement
             Some(t!("Kapalıyken alıntı yalnızca panoya kopyalanır; bildirimdeki Kaydet düğmesi onu elle kaydeder. Açıkken her alıntı ayrıca Ekran alıntısı YYYY-AA-GG SSddss.png adıyla kaydedilir. Ekran alıntısı Explorer çalışmıyorken Win+Shift+S ile (Windows tuşu anahtarı açıkken), Dock'un denetim merkezindeki düğmeyle ya da rustyfiles.exe --snip ile başlar.")),
             crate::settings_view::sw("snip-autosave", p, s.snip_autosave, |s, v| s.snip_autosave = v),
         ),
+        crate::settings_view::card(
+            p,
+            L::Camera,
+            t!("Alıntı alınınca deklanşör sesi çal"),
+            Some(t!("Bir alan seçip bırakınca kısa bir fotoğraf makinesi sesi duyulur.")),
+            crate::settings_view::sw("snip-sound", p, s.snip_sound, |s, v| s.snip_sound = v),
+        ),
     ]
 }
 
@@ -522,6 +532,7 @@ mod tests {
     fn the_settings_card_is_off_by_default_and_changes_its_own_field() {
         let mut s = Settings::default();
         assert!(!s.snip_autosave, "nothing changes for a user who does not ask");
+        assert!(!s.snip_sound, "the shutter is off unless asked for");
         s.snip_autosave = true;
         let json = serde_json::to_value(&s).unwrap();
         assert_eq!(json["snip_autosave"], true);
