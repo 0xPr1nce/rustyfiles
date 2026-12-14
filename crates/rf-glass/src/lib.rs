@@ -800,6 +800,15 @@ pub fn set_look(params: LookParams) {
     send_if_running(Cmd::LookChanged);
 }
 
+static FLAT_MAXIMIZED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Keep the user's refraction setting for restored windows (#2755).
+pub fn set_flat_maximized(on: bool) {
+    if FLAT_MAXIMIZED.swap(on, Ordering::AcqRel) != on {
+        send_if_running(Cmd::LookChanged);
+    }
+}
+
 /// The look set by [`set_look`] (the default until then).
 pub fn look() -> LookParams {
     *look_guard()

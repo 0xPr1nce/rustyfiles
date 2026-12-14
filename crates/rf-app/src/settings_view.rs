@@ -2980,6 +2980,10 @@ fn hyperglass_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
             .into_any_element();
         rows.push(sub(p, which.title(), Some(which.desc()), control));
     }
+    rows.push(sub(
+        p, t!("Ekranı kaplayan pencerelerde kenar kırılmasını kapat"), None,
+        sw("hg-flat-maximized", p, s.hg_flat_maximized, |s, v| s.hg_flat_maximized = v),
+    ));
     // not a look but a cost: the glass of a window that is not in front stops following the screen (off by default)
     rows.push(sub(
         p,
