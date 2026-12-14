@@ -1215,6 +1215,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Arama kutusunda yazılanlar bu klasörü süzer, Enter alt klasörlerde de arar.", "In the search box the letters filter this folder, and Enter searches its subfolders too."),
     ("Boş alana çift tıklayınca üst klasöre çık", "Double-click empty space to go up a folder"),
     ("Satırın boş yerinden seçim kutusu başlat", "Start a selection box from a row's empty space"),
+    ("Ayrıntılar görünümünde yalnızca ad ve simgeyle seç", "Select only by name or icon in Details view"),
+    ("Satırın geri kalanı boş alan gibi davranır. Seçim kutusu yalnızca ada veya simgeye değdiğinde öğeyi seçer.", "The rest of the row acts as empty space. A selection box must touch the name or icon to select the item."),
     ("Ayrıntılar ve Sütunlar görünümünde. Kapalıyken öğe, satırının neresinden tutulursa tutulsun sürüklenir.", "In the Details and Columns views. Off: an item is dragged from anywhere on its row."),
     ("Yukarı çıkınca önceki klasörü seç", "Select the previous folder when going up"),
     ("Boyut biçimi", "Size format"),
