@@ -1343,16 +1343,20 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
     }
 
     /// Pastes here, or into `target` (a folder that was right-clicked).
-    func pasteItems(into target: URL? = nil) {
+    func pasteItems(into target: URL? = nil, forceMove: Bool = false) {
         guard let dest = target ?? url else { return }
         if archive != nil {
+            guard !forceMove else { return }
             // into the archive: a copy of the files on the clipboard (a cut stays where it is)
             let pb = NSPasteboard.general
             if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] { addToArchive(urls) }
             return
         }
-        guard let (urls, move) = Clipboard.take() else { return pasteAsFile(into: dest) }
-        transfer(urls, into: dest, kind: move ? .move : .copy, selectHere: target == nil)
+        guard let (urls, move) = Clipboard.take() else {
+            if !forceMove { pasteAsFile(into: dest) }
+            return
+        }
+        transfer(urls, into: dest, kind: (move || forceMove) ? .move : .copy, selectHere: target == nil)
     }
 
     /// Text or a picture on the clipboard (no files): a new file with it, "Pasted text.txt"

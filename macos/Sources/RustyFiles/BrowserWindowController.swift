@@ -1633,6 +1633,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     @objc func cut(_ sender: Any?) { list.cutItems() }
     @objc func copy(_ sender: Any?) { list.copyItems() }
     @objc func paste(_ sender: Any?) { list.pasteItems() }
+    @objc func moveItemsHere(_ sender: Any?) { list.pasteItems(forceMove: true) }
     @objc func duplicate(_ sender: Any?) { list.duplicateSelected() }
 
     /// The folder shown in the pane without the keyboard (dual pane), if it is a folder.
@@ -1703,6 +1704,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             item.title = list.shelfShown ? String(localized: "Hide Shelf") : String(localized: "Show Shelf")
             return true
         case #selector(paste(_:)): return list.folder != nil && (list.archiveIsNil ? FileListController.canPaste : list.archiveEditable && Clipboard.hasFiles)
+        case #selector(moveItemsHere(_:)): return list.folder != nil && list.archiveIsNil && Clipboard.hasFiles
         case #selector(duplicate(_:)): return selected && list.archiveIsNil && list.url?.isFileURL == true
         case #selector(copyToOtherPane(_:)), #selector(moveToOtherPane(_:)): return dual && selected && list.archiveIsNil && otherPaneURL != nil
         case #selector(switchPane(_:)): return dual
