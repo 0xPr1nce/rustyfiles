@@ -2154,6 +2154,14 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Kapalıyken diğer uygulamaların öğeleri menünün sonunda listelenir.")),
         sw("shell-sub", p, s.menu.shell_submenu, |s, v| s.menu.shell_submenu = v),
     ));
+    // the icon buttons' row as ordinary rows (2026-12-14)
+    v.push(card(
+        p,
+        L::Rows3,
+        t!("Simge düğmeleri yerine satırlar"),
+        Some(t!("Menünün üstündeki simge düğmeleri (kes, kopyala, yapıştır, yeniden adlandır, sil…) gösterilmez; bu komutlar menünün başında adları ve kısayollarıyla satır olarak listelenir.")),
+        sw("quick-rows", p, s.menu.quick_as_rows, |s, v| s.menu.quick_as_rows = v),
+    ));
     // Windows' pictures in the menus without the rest of the Explorer look (issue 407); in that look they are there already
     if !s.windows_file_explorer_theme {
         v.push(card(
