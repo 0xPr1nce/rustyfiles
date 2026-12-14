@@ -226,7 +226,13 @@ pub fn pin_matches(pin: &PinnedApp, group: &str, tasks: &[Task]) -> bool {
     if same_publisher && pin.exe.is_some() && pin.exe.as_deref() == tasks.first().and_then(|t| t.exe.as_deref()).map(|p| p.to_string_lossy().to_lowercase()).as_deref() {
         return true;
     }
-    if is_web_app(group)
+    // Firefox gives a taskbar tab window a plain UUID as its id (issue 2687: that window matched the Firefox pin by program alone and
+    // the site picture stood on the Firefox pin). A UUID id on a Firefox window or a Firefox pin is a site of its own in the same way.
+    let firefox = pin.exe.as_deref().is_some_and(|exe| exe.ends_with("\\firefox.exe") || exe.ends_with("/firefox.exe"))
+        || tasks.iter().any(|t| t.exe.as_deref().and_then(|exe| exe.file_name()).is_some_and(|name| name.eq_ignore_ascii_case("firefox.exe")));
+    let firefox_site = firefox && (is_uuid(group) || pin.aumid.as_deref().is_some_and(is_uuid));
+    if firefox_site
+        || is_web_app(group)
         || (looks_packaged(group) && !same_publisher)
         || pin.aumid.as_deref().is_some_and(|id| is_web_app(id) || (looks_packaged(id) && !same_publisher))
     {
@@ -244,9 +250,16 @@ pub fn pin_matches(pin: &PinnedApp, group: &str, tasks: &[Task]) -> bool {
     false
 }
 
-/// Whether an AppUserModelID (lower case) is a browser's installed site: `chrome._crx_<app id>`, `msedge._crx_…`, `brave._crx_…`.
+/// Whether an AppUserModelID (lower case) is a browser site window: a Chromium site id with `._crx_` in it or a packaged Firefox
+/// taskbar tab id with `:taskbartab` in it.
 pub fn is_web_app(aumid: &str) -> bool {
-    aumid.contains("._crx_")
+    aumid.contains("._crx_") || aumid.contains(":taskbartab")
+}
+
+/// Whether the text is a UUID in its plain hyphenated form.
+fn is_uuid(text: &str) -> bool {
+    let mut parts = text.split('-');
+    [8, 4, 4, 4, 12].into_iter().all(|len| parts.next().is_some_and(|part| part.len() == len && part.bytes().all(|byte| byte.is_ascii_hexdigit()))) && parts.next().is_none()
 }
 
 /// The AppUserModelID of a packaged app looks like `Package.Name_publisherid!AppId`.
@@ -881,6 +894,31 @@ mod tests {
         assert_eq!(windows(1), vec![1], "the web app has its window");
         // the web app closed: its pin does not take the browser's window
         let items = merge(&[web, browser], vec![group(vec![tab])], 0);
+        assert!(matches!(&items[0], DockItem::App(a) if a.windows.is_empty()));
+        assert!(matches!(&items[1], DockItem::App(a) if a.windows == vec![2]));
+    }
+
+    #[test]
+    fn a_firefox_site_and_its_browser_keep_their_own_windows() {
+        const FIREFOX: &str = r"C:\Program Files\Mozilla Firefox\firefox.exe";
+        const SITE: &str = "123e4567-e89b-12d3-a456-426614174000";
+        let browser = pin("Firefox", Some(FIREFOX), Some("308046B0AF4A39CB"));
+        let site = pin("eBay", Some(FIREFOX), Some(SITE));
+        let site_window = task(1, FIREFOX, Some(SITE));
+        let tab = task(2, FIREFOX, Some("308046B0AF4A39CB"));
+        // the packaged form of the site id is a site of its own too
+        let packaged = "mozilla.firefox_n80bbvh6b1yt2!app:taskbartab-123e4567-e89b-12d3-a456-426614174000";
+        assert!(!pin_matches(&browser, packaged, &[task(3, FIREFOX, Some(packaged))]));
+        // the site window goes to its own pin though the browser pin comes first and runs the same program (issue 2687)
+        let items = merge(&[browser.clone(), site.clone()], vec![group(vec![site_window]), group(vec![tab.clone()])], 0);
+        let windows = |i: usize| match &items[i] {
+            DockItem::App(a) => a.windows.clone(),
+            _ => panic!("not an app"),
+        };
+        assert_eq!(windows(0), vec![2], "the browser has its own window only");
+        assert_eq!(windows(1), vec![1], "the site has its window");
+        // the site closed: its pin does not take the browser window
+        let items = merge(&[site, browser], vec![group(vec![tab])], 0);
         assert!(matches!(&items[0], DockItem::App(a) if a.windows.is_empty()));
         assert!(matches!(&items[1], DockItem::App(a) if a.windows == vec![2]));
     }
