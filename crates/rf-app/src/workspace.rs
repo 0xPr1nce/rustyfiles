@@ -8922,6 +8922,12 @@ pub(crate) fn drop_files_then(paths: &ExternalPaths, dest: PathBuf, cx: &mut App
     if sources.is_empty() {
         return;
     }
+    // Members dragged out of an archive arrive as the copies they were extracted to in TEMP, so the check for a drop into the items'
+    // own folder (`drop_with_keys`) did not know them: let go in the archive folder they came from, they were added to it a second
+    // time as "x (2)". Told by the members themselves, such a drop does nothing, as it does for files in a plain folder.
+    if crate::archive_view::dragged_members(&sources).is_some_and(|m| rf_win::dnd::is_invalid_drop(&m, &dest)) {
+        return;
+    }
     // items of the Recycle Bin, dragged from our bin page or from File Explorer's (issue 1817): the drop names their `$R` entries, so
     // the shell restores them here under their own names (`rf_win::recycle::drop_into`); our engine would move them as `$R…`
     if sources.iter().any(|p| rf_win::recycle::in_bin(p)) {
