@@ -1445,6 +1445,27 @@ fn look_pair(selection: &[(PathBuf, bool)], inside_archive: impl Fn(&Path) -> bo
     }
 }
 
+/// Two files selected in one pane, for the preview pane to offer their diff (issue 1915): the pair Space gives DirectLook
+/// (`look_pair`), the upper one first. A selection of more or fewer, a folder, or an item inside an archive gives none.
+fn two_selected_files(tab: &FolderView) -> Option<(PathBuf, PathBuf)> {
+    let mut sel = tab.selected.iter().copied();
+    let (Some(a), Some(b), None) = (sel.next(), sel.next(), sel.next()) else { return None };
+    // (the pane asks at every frame: the list is walked with plain compares and left at the second one)
+    let shown: Vec<(PathBuf, bool)> =
+        tab.visible.iter().copied().filter(|&ei| ei == a || ei == b).take(2).filter_map(|ei| Some((tab.path_of(ei)?, tab.entries.get(ei as usize)?.is_dir()))).collect();
+    look_pair(&shown, |p| crate::archive_view::split_inside(p).is_some())
+}
+
+/// The one file selected in a pane (folders and other selections give none).
+fn one_selected_file(tab: &FolderView) -> Option<PathBuf> {
+    let mut sel = tab.selected.iter().copied();
+    let (Some(ei), None) = (sel.next(), sel.next()) else { return None };
+    if tab.entries.get(ei as usize)?.is_dir() {
+        return None;
+    }
+    tab.path_of(ei)
+}
+
 /// True for a picture that a double click or Enter should show in DirectLook (Settings → DirectLook → "Open pictures in
 /// DirectLook") instead of handing it to the system's photo viewer, whose arrows only walk the folder it was given.
 pub(crate) fn opens_in_look(path: &std::path::Path, cx: &App) -> bool {
@@ -2388,6 +2409,18 @@ impl Workspace {
 
     fn active_tab(&self) -> &Entity<FolderView> {
         self.tabs[self.active].view()
+    }
+
+    /// The two files the preview pane offers to compare (issue 1915): two selected in the active pane, or, in a split tab, one
+    /// selected in each pane, the left (or top) pane's first, as the panes are laid out.
+    pub(crate) fn preview_pair(&self, cx: &App) -> Option<(PathBuf, PathBuf)> {
+        let here = self.active_tab().read(cx);
+        if here.selected.len() != 1 {
+            return two_selected_files(here);
+        }
+        let tab = &self.tabs[self.active];
+        let (left, right) = (one_selected_file(tab.left.read(cx))?, one_selected_file(tab.right.as_ref()?.read(cx))?);
+        look_pair(&[(left, false), (right, false)], |p| crate::archive_view::split_inside(p).is_some())
     }
 
     /// Tab (`forward`) and Shift+Tab: the keyboard goes round the window's panes, the address bar, the folder tree (when it is on
@@ -10225,6 +10258,8 @@ impl Render for Workspace {
                 let target = self.active_tab().read(cx).preview_target();
                 self.preview.update(cx, |pv, cx| pv.set_target(target, cx));
             }
+            let pair = self.preview_pair(cx);
+            self.preview.update(cx, |pv, cx| pv.set_pair(pair, cx));
             if floating_preview {
                 let pw = self.preview_w.min((self.viewport_w - content_side_used - 40.).max(PREVIEW_MIN));
                 Some(
