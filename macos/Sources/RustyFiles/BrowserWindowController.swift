@@ -60,9 +60,12 @@ final class BrowserTab {
     static let homeURL = URL(string: "rustyfiles:home")!
     /// HyperDownload's page (Location::Downloads on Windows): what is downloading and what was.
     static let downloadsURL = URL(string: "rustyfiles:downloads")!
+    /// Recently used files in the user's home folder (as Finder's Recents).
+    static let recentsURL = URL(string: "rustyfiles:recents")!
     var isSettings: Bool { url == Self.settingsURL }
     var isHome: Bool { url == Self.homeURL }
     var isDownloads: Bool { url == Self.downloadsURL }
+    var isRecents: Bool { url == Self.recentsURL }
     /// A page of the app's own rather than a folder.
     var isPage: Bool { isSettings || isHome || isDownloads || diskRoot != nil }
     /// A tag's results (rustyfiles:tag/<name>): the files that have it, from anywhere.
@@ -107,6 +110,7 @@ final class BrowserTab {
         if isSettings { return TabInfo(title: String(localized: "Settings"), icon: "settings") }
         if isHome { return TabInfo(title: String(localized: "Home"), icon: "house") }
         if isDownloads { return TabInfo(title: "HyperDownload", icon: "download") }
+        if isRecents { return TabInfo(title: String(localized: "Recents"), icon: "clock") }
         if let tag = tagName { return TabInfo(title: tag, icon: "tag") }
         if let s = smartFolder { return TabInfo(title: s.deletingPathExtension().lastPathComponent, icon: "folder-search") }
         if let s = searchSpec { return TabInfo(title: "“\(s.query)”", icon: "search") }
@@ -781,7 +785,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     func scriptState() -> [String: Any] {
         func pane(_ t: BrowserTab) -> (path: Any, kind: String, selection: [String]) {
             let kind = t.isHome ? "home" : t.isSettings ? "settings" : t.isDownloads ? "downloads" : t.diskRoot != nil ? "disk_usage" : t.searchSpec != nil ? "search"
-                : t.tagName != nil ? "tag" : t.smartFolder != nil ? "smart_folder" : "folder"
+                : t.isRecents ? "recents" : t.tagName != nil ? "tag" : t.smartFolder != nil ? "smart_folder" : "folder"
             let path: Any = t.searchSpec.map { $0.root.path } ?? (kind == "folder" && t.url.isFileURL ? t.url.path as Any : NSNull())
             var sel: [String] = []
             if kind == "folder" || kind == "search" {
@@ -1114,6 +1118,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             if let smart = SmartFolder.file(of: url) {
                 let paths = SmartFolder.results(smart)
                 result = .success(Folder.gathered(label: url.absoluteString, paths: paths, column: column, ascending: ascending, foldersFirst: first, showHidden: hidden))
+            } else if url == BrowserTab.recentsURL {
+                let paths = RecentFiles.paths()
+                result = .success(Folder.gathered(label: url.absoluteString, paths: paths, column: column, ascending: ascending, foldersFirst: first, showHidden: hidden))
             } else if let tag = TagStore.name(of: url) {
                 let paths = TagStore.files(tagged: tag)
                 result = .success(Folder.gathered(label: url.absoluteString, paths: paths, column: column, ascending: ascending, foldersFirst: first, showHidden: hidden))
@@ -1438,13 +1445,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         if dual && AppSettings.dualPanePaths { root.needsLayout = true }
         navBar.back.isEnabled = !tab.back.isEmpty
         navBar.forward.isEnabled = !tab.forward.isEmpty
-        navBar.up.isEnabled = !tab.isHome && (tab.isSettings || tab.isDownloads || tab.tagName != nil || tab.smartFolder != nil || tab.searchSpec != nil || tab.diskRoot != nil || tab.url.path != "/")
+        navBar.up.isEnabled = !tab.isHome && (tab.isSettings || tab.isDownloads || tab.isRecents || tab.tagName != nil || tab.smartFolder != nil || tab.searchSpec != nil || tab.diskRoot != nil || tab.url.path != "/")
         if tab.isSettings {
             navBar.omnibar.breadcrumb.segments = [BreadcrumbView.Segment(title: String(localized: "Settings"), url: BrowserTab.settingsURL)]
         } else if tab.isHome {
             navBar.omnibar.breadcrumb.segments = [BreadcrumbView.Segment(title: String(localized: "Home"), url: BrowserTab.homeURL)]
         } else if tab.isDownloads {
             navBar.omnibar.breadcrumb.segments = [BreadcrumbView.Segment(title: "HyperDownload", url: BrowserTab.downloadsURL)]
+        } else if tab.isRecents {
+            navBar.omnibar.breadcrumb.segments = [BreadcrumbView.Segment(title: String(localized: "Recents"), url: BrowserTab.recentsURL)]
         } else if let tag = tab.tagName {
             navBar.omnibar.breadcrumb.segments = [BreadcrumbView.Segment(title: String(localized: "Tags"), url: BrowserTab.homeURL), BreadcrumbView.Segment(title: tag, url: tab.url)]
         } else if let s = tab.smartFolder {
@@ -1527,7 +1536,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         // Settings goes up to Home, as on Windows
         if tab.isSettings || tab.isDownloads { return goHome(sender) }
         if tab.isHome { return }
-        if tab.tagName != nil { return goHome(sender) }
+        if tab.isRecents || tab.tagName != nil { return goHome(sender) }
         if let s = tab.smartFolder { return navigate(to: s.deletingLastPathComponent(), selecting: s.lastPathComponent) }
         // a search goes up to the folder it searched
         if let s = tab.searchSpec { return navigate(to: s.root) }
