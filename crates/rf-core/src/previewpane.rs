@@ -187,6 +187,47 @@ pub fn inner(w: f32, h: f32, kind: VisualKind) -> Inner {
     Inner { visual_w, visual_h: content_h, props_w: props_w.max(0.), props_h: content_h, actions_w }
 }
 
+/// The share of the room the box at the left keeps when the user drags the line between it and the details (issue 784: the
+/// splitters inside the wide pane), and the least and the most it may be.
+pub const SPLIT_MIN: f32 = 0.15;
+pub const SPLIT_MAX: f32 = 0.70;
+
+/// A share as stored in the settings, made safe: `None` when it was never set or is not a number, else the share inside
+/// [`SPLIT_MIN`]..=[`SPLIT_MAX`] (a hand-edited file may hold anything).
+pub fn stored_split(share: f32) -> Option<f32> {
+    share.is_finite().then(|| share.clamp(SPLIT_MIN, SPLIT_MAX))
+}
+
+/// The share under the pointer at `pointer_x` while the line is dragged in a pane `w` wide (the pane starts at x = 0): the
+/// pointer's distance from the pane's left padding, over the room the picture and the properties share. `actions_w` is the
+/// width of the actions column at the right, which is not room for either of them.
+pub fn split_from_drag(w: f32, pointer_x: f32, actions_w: Option<f32>) -> f32 {
+    let room = (w - 2. * WIDE_PAD - actions_w.map_or(0., |a| a + WIDE_GAP)).max(1.);
+    stored_split((pointer_x - WIDE_PAD) / room).unwrap_or(SPLIT_MIN)
+}
+
+/// The width the box at the left takes when the line is dragged to `share` of the room: kept so the box itself (at least
+/// `min`, which an audio bar makes wider) and the column of properties beside it both stay usable.
+fn visual_from_share(w: f32, share: f32, actions_w: Option<f32>, min: f32) -> f32 {
+    let room = (w - 2. * WIDE_PAD - actions_w.map_or(0., |a| a + WIDE_GAP)).max(0.);
+    let most = (room - WIDE_GAP - PROP_MIN_COL_W).max(min);
+    (room * stored_split(share).unwrap_or(SPLIT_MIN)).clamp(min, most)
+}
+
+/// [`inner`], with the width of the box at the left following a dragged `share` of the room when one is given: neither box
+/// goes under its minimum width. `None`: exactly [`inner`].
+pub fn inner_split(w: f32, h: f32, kind: VisualKind, share: Option<f32>) -> Inner {
+    let mut i = inner(w, h, kind);
+    let Some(s) = share.and_then(stored_split) else { return i };
+    let min = match kind {
+        VisualKind::Audio => AUDIO_MIN_W,
+        _ => VISUAL_MIN_W,
+    };
+    i.visual_w = visual_from_share(w, s, i.actions_w, min);
+    i.props_w = (w - 2. * WIDE_PAD - i.visual_w - WIDE_GAP - i.actions_w.map_or(0., |a| a + WIDE_GAP)).max(0.);
+    i
+}
+
 /// The width of the name-and-properties block when a text / archive / shortcut block stands after it (`has_block`): about half of the
 /// room, a column at least, and the block keeps `BLOCK_MIN_W`. Without a block the properties have all of `props_w`.
 pub fn info_width(props_w: f32, has_block: bool) -> f32 {
@@ -529,6 +570,51 @@ mod tests {
                     assert!(l.list_h >= list_min_h(stacked) && aw >= BOTTOM_MIN_W);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_stored_split_is_made_safe() {
+        assert_eq!(stored_split(f32::NAN), None);
+        assert_eq!(stored_split(f32::INFINITY), None);
+        assert_eq!(stored_split(0.01), Some(SPLIT_MIN));
+        assert_eq!(stored_split(0.99), Some(SPLIT_MAX));
+        assert_eq!(stored_split(0.4), Some(0.4));
+    }
+
+    #[test]
+    fn a_drag_gives_the_share_under_the_pointer() {
+        // the middle of a 1000 px pane: (500 - 12) / 976
+        let mid = split_from_drag(1000., 500., None);
+        assert!((mid - 0.5).abs() < 0.01, "{mid}");
+        assert_eq!(split_from_drag(1000., 0., None), SPLIT_MIN);
+        assert_eq!(split_from_drag(1000., 1000., None), SPLIT_MAX);
+        // the actions column is not room for the picture, so the same pointer asks for a larger share
+        assert!(split_from_drag(1400., 700., Some(ACTIONS_W)) > split_from_drag(1400., 700., None));
+    }
+
+    #[test]
+    fn a_dragged_split_keeps_both_boxes_usable() {
+        // the share decides: half the room is not what the content would ask for by itself here
+        assert_ne!(inner_split(1400., 240., VisualKind::Picture, Some(0.5)).visual_w, inner(1400., 240., VisualKind::Picture).visual_w);
+        // a share at the top still leaves the properties their column (and the actions their own width)
+        let big = inner_split(1400., 240., VisualKind::Wide, Some(0.99));
+        assert!(big.props_w >= PROP_MIN_COL_W, "{big:?}");
+        assert_eq!(big.actions_w, Some(ACTIONS_W));
+        // a share at the bottom still leaves the picture its box, an audio one room for its bar
+        assert!(inner_split(1400., 240., VisualKind::Picture, Some(0.)).visual_w >= VISUAL_MIN_W);
+        assert!(inner_split(1400., 240., VisualKind::Audio, Some(0.)).visual_w >= AUDIO_MIN_W);
+        // no share is exactly today's layout
+        for kind in [VisualKind::Picture, VisualKind::Wide, VisualKind::Compact, VisualKind::Audio] {
+            for (w, h) in [(560., 120.), (900., 200.), (1400., 300.), (1920., 520.)] {
+                assert_eq!(inner_split(w, h, kind, None), inner(w, h, kind), "{kind:?} {w}x{h}");
+            }
+        }
+        // whatever the share, the parts never add up to more than the pane
+        for share in [0., 0.15, 0.35, 0.5, 0.7, 0.95, f32::NAN] {
+            let i = inner_split(1200., 300., VisualKind::Picture, Some(share));
+            let used = 2. * WIDE_PAD + i.visual_w + WIDE_GAP + i.props_w + i.actions_w.map_or(0., |a| a + WIDE_GAP);
+            assert!(used <= 1200. + 0.01, "share {share}: {i:?}");
         }
     }
 }
