@@ -154,16 +154,33 @@ fn in_use_rich(paths: &[PathBuf], holders: &[rf_win::lockers::Locker]) -> crate:
     let place = path.parent().map(|d| SharedString::from(d.display().to_string()));
     let icon = if path.is_dir() { L::Folder } else { L::File };
     let list = (!holders.is_empty()).then(|| {
-        let rows = holders
-            .iter()
-            .map(|l| {
-                let text = if l.name.is_empty() { format!("PID {}", l.pid) } else { l.name.clone() };
-                (L::AppWindow, SharedString::from(text), SharedString::from(format!("PID {}", l.pid)))
-            })
+        let rows = holder_rows(holders)
+            .into_iter()
+            .map(|(text, end)| (L::AppWindow, SharedString::from(text), SharedString::from(end)))
             .collect();
         (SharedString::from(t!("Kullanan programlar")), rows)
     });
     crate::prompt::Rich { symbol: L::Lock, item: (icon, name.into(), place), list }
+}
+
+/// The "in use" window's rows: one per program (its name and its process id), the processes of one program on one row with their
+/// count. A browser holding a folder of temp files is a dozen processes, and as many rows pushed the window's buttons off the screen
+/// (Discord, 2026-12-14: eighteen rows of Brave).
+fn holder_rows(holders: &[rf_win::lockers::Locker]) -> Vec<(String, String)> {
+    let mut rows: Vec<(String, Vec<u32>)> = Vec::new();
+    for l in holders {
+        let name = if l.name.is_empty() { format!("PID {}", l.pid) } else { l.name.clone() };
+        match rows.iter_mut().find(|(n, _)| *n == name) {
+            Some((_, pids)) => pids.push(l.pid),
+            None => rows.push((name, vec![l.pid])),
+        }
+    }
+    rows.into_iter()
+        .map(|(name, pids)| {
+            let end = if pids.len() == 1 { format!("PID {}", pids[0]) } else { t!("{n} işlem").replace("{n}", &pids.len().to_string()) };
+            (name, end)
+        })
+        .collect()
 }
 
 /// "photos.tar.gz" → "photos" (pure string work; the unique folder is chosen at extract time).
@@ -1840,6 +1857,17 @@ impl FolderView {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_programs_holding_a_file_are_one_row_each() {
+        let l = |pid: u32, name: &str| rf_win::lockers::Locker { pid, name: name.into() };
+        let rows = super::holder_rows(&[l(1, "Brave Browser"), l(2, "Brave Browser"), l(3, "Word"), l(4, "Brave Browser"), l(5, "")]);
+        assert_eq!(rows.len(), 3, "Brave once, Word once, the unnamed one once");
+        assert_eq!(rows[0].0, "Brave Browser");
+        assert!(rows[0].1.contains('3'), "the count of its processes: {:?}", rows[0].1);
+        assert_eq!(rows[1], ("Word".to_string(), "PID 3".to_string()));
+        assert_eq!(rows[2], ("PID 5".to_string(), "PID 5".to_string()));
+    }
+
     // not `super::*`: gpui's `test` macro would shadow the built-in one
     use super::{Flattened, fileops, flatten, pasted_stem, reflatten, unflatten};
 

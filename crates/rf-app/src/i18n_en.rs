@@ -2096,6 +2096,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Programları kapat", "Close the programs"),
     ("Zorla kapat", "Force close"),
     ("Kullanan programlar", "Programs using it"),
+    ("{n} işlem", "{n} processes"),
     ("Kullanan program yok", "No program is using it"),
     ("Bu öğeleri şu anda açık tutan bir program yok.", "No program has these items open right now."),
     ("Bu öğeleri kullanan programlar", "Programs using these items"),
