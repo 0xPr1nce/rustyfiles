@@ -1745,6 +1745,10 @@ pub struct Settings {
     pub dock_tray_compact: bool,
     /// The tray icons in two rows at their usual size (off). Issue 34: compact was too small on a wide screen.
     pub dock_tray_two_rows: bool,
+    /// Every tray icon of the right island stands in the strip at all times (off): no cap, no chevron, nothing waits in the hidden-icons
+    /// panel. The strip grows to the left as far as its icons need, and the island's width follows. A dock that is off by default
+    /// (a new setting) and has its own switch on the Dock page and in the island's menu.
+    pub dock_tray_all_icons: bool,
     /// Turning the mouse wheel over a running app's icon in the dock turns that app's own sound level up or down (on; issue 21).
     pub dock_scroll_volume: bool,
     /// How much the dock's icons grow under the pointer (off / subtle / full).
@@ -2274,6 +2278,7 @@ impl Default for Settings {
             dock_win_search: false,
             dock_tray_compact: false,
             dock_tray_two_rows: false,
+            dock_tray_all_icons: false,
             dock_scroll_volume: true,
             dock_magnify: DockMagnify::Full,
             dock_hover_previews: true,
