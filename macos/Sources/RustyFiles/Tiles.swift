@@ -127,6 +127,9 @@ final class TileView: HoverView, NSViewToolTipOwner {
         }
     }
     var isSelected = false { didSet { needsDisplay = true } }
+    /// Tiles: a selected tile shows its full name, wrapped over the tiles below like Finder,
+    /// instead of the two-line "…" clamp (issue 2586). The tile frames do not move.
+    var showsFullName = false { didSet { needsLayout = true } }
     /// Appearance › Alternating row colors, in List: whether the tile stands on a shaded line.
     /// Asked when the tile draws, since the line a tile is on changes with the layout.
     var onStripedLine: (() -> Bool)?
@@ -219,7 +222,16 @@ final class TileView: HoverView, NSViewToolTipOwner {
         let b = max(16, min(28, TileMetrics.visual / 4))
         badge.frame = NSRect(x: picture.frame.minX + 4, y: picture.frame.maxY - b - 4, width: b, height: b)
         let under: CGFloat = TileMetrics.compact ? 1 : 4
-        label.frame = NSRect(x: 4, y: 4 + box + under, width: bounds.width - 8, height: bounds.height - (4 + box + under) - 4)
+        let lw = bounds.width - 8
+        if showsFullName && style == .tiles {
+            // selected: no clamp, the label grows to its full height over the tiles below (issue 2586)
+            label.maximumNumberOfLines = 0
+            let fit = label.sizeThatFits(NSSize(width: lw, height: .greatestFiniteMagnitude)).height
+            label.frame = NSRect(x: 4, y: 4 + box + under, width: lw, height: fit)
+        } else {
+            label.maximumNumberOfLines = TileMetrics.nameLines
+            label.frame = NSRect(x: 4, y: 4 + box + under, width: lw, height: bounds.height - (4 + box + under) - 4)
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -261,9 +273,17 @@ final class TileItem: NSCollectionViewItem {
         super.prepareForReuse()
         tile.hoverPoint = nil
         tile.hovered = false
+        tile.showsFullName = false
     }
 
-    override var isSelected: Bool { didSet { tile.isSelected = isSelected } }
+    override var isSelected: Bool {
+        didSet {
+            tile.isSelected = isSelected
+            tile.showsFullName = isSelected
+            // the grown label paints over the tiles below, so the cell draws above them
+            if isSelected { view.superview?.addSubview(view, positioned: .above, relativeTo: nil) }
+        }
+    }
 }
 
 /// The grid itself, with the same keys as the list.
