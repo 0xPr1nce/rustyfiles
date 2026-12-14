@@ -339,9 +339,7 @@ final class PropertiesWindow: NSWindowController, NSWindowDelegate {
         if !folder, !u.pathExtension.isEmpty { kind += " (.\(u.pathExtension))" }
         var rows: [(String, NSView)] = [(String(localized: "Type"), value(kind))]
         if !folder {
-            let app = NSWorkspace.shared.urlForApplication(toOpen: u)
-            let appName = app.map { fm.displayName(atPath: $0.path) } ?? String(localized: "Not chosen")
-            rows.append((String(localized: "Opens with"), row([value(appName), button(String(localized: "Change…")) { [weak self] in self?.changeApp() }])))
+            rows.append((String(localized: "Opens with"), openWithControl(for: u)))
         }
         rows.append((String(localized: "Location"), value(u.deletingLastPathComponent().path)))
         if folder {
@@ -478,21 +476,79 @@ final class PropertiesWindow: NSWindowController, NSWindowDelegate {
         } catch { fail(error) }
     }
 
-    /// Chooses the app for every file of this type (as Finder's "Change All…").
-    private func changeApp() {
+    /// Per-file app picker (`setDefaultApplication(at:toOpenFileAt:)`) plus "Change All…" for the type.
+    private func openWithControl(for u: URL) -> NSStackView {
+        let ws = NSWorkspace.shared
+        let fm = FileManager.default
+        let current = ws.urlForApplication(toOpen: u)?.standardizedFileURL
+        var apps = ws.urlsForApplications(toOpen: u).map { $0.standardizedFileURL }
+        if let current, !apps.contains(current) { apps.insert(current, at: 0) }
+        apps.sort { fm.displayName(atPath: $0.path).localizedCaseInsensitiveCompare(fm.displayName(atPath: $1.path)) == .orderedAscending }
+
+        let pop = NSPopUpButton(frame: .zero, pullsDown: false)
+        pop.controlSize = .small
+        pop.font = .systemFont(ofSize: 12)
+        for app in apps {
+            let item = NSMenuItem(title: fm.displayName(atPath: app.path), action: nil, keyEquivalent: "")
+            item.representedObject = app
+            let img = ws.icon(forFile: app.path)
+            img.size = NSSize(width: 14, height: 14)
+            item.image = img
+            pop.menu?.addItem(item)
+        }
+        if apps.isEmpty {
+            pop.addItem(withTitle: String(localized: "Not chosen"))
+        }
+        pop.menu?.addItem(.separator())
+        let other = NSMenuItem(title: String(localized: "Other…"), action: nil, keyEquivalent: "")
+        pop.menu?.addItem(other)
+        if let current, let idx = apps.firstIndex(of: current) {
+            pop.selectItem(at: idx)
+        }
+        pop.target = self
+        pop.action = #selector(openWithPicked(_:))
+
+        let changeAll = button(String(localized: "Change All…")) { [weak self] in self?.changeAllApps() }
+        changeAll.isEnabled = current != nil && !u.pathExtension.isEmpty
+        return row([pop, changeAll])
+    }
+
+    @objc private func openWithPicked(_ sender: NSPopUpButton) {
         let u = urls[0]
-        let panel = NSOpenPanel()
-        panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        panel.allowedContentTypes = [.application]
-        panel.prompt = String(localized: "Choose")
-        panel.message = String(localized: "Choose the app that opens every “.\(u.pathExtension)” file.")
-        panel.beginSheetModal(for: window!) { [weak self] r in
-            guard r == .OK, let app = panel.url, let type = (try? u.resourceValues(forKeys: [.contentTypeKey]))?.contentType else { return }
-            NSWorkspace.shared.setDefaultApplication(at: app, toOpen: type) { error in
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated {
-                        if let error { self?.fail(error) } else { self?.build() }
-                    }
+        if let app = sender.selectedItem?.representedObject as? URL {
+            setAppForFile(app, u)
+        } else {
+            let panel = NSOpenPanel()
+            panel.directoryURL = URL(fileURLWithPath: "/Applications")
+            panel.allowedContentTypes = [.application]
+            panel.prompt = String(localized: "Choose")
+            panel.message = String(localized: "Choose the app that opens “\(u.lastPathComponent)”.")
+            panel.beginSheetModal(for: window!) { [weak self] r in
+                guard r == .OK, let app = panel.url else { self?.build(); return }
+                self?.setAppForFile(app, u)
+            }
+        }
+    }
+
+    private func setAppForFile(_ app: URL, _ u: URL) {
+        NSWorkspace.shared.setDefaultApplication(at: app, toOpenFileAt: u) { error in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    if let error { self.fail(error) } else { self.build() }
+                }
+            }
+        }
+    }
+
+    /// Applies the current app to every file of this type (as Finder's "Change All…").
+    private func changeAllApps() {
+        let u = urls[0]
+        guard let app = NSWorkspace.shared.urlForApplication(toOpen: u),
+              let type = (try? u.resourceValues(forKeys: [.contentTypeKey]))?.contentType else { return }
+        NSWorkspace.shared.setDefaultApplication(at: app, toOpen: type) { error in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    if let error { self.fail(error) } else { self.build() }
                 }
             }
         }
