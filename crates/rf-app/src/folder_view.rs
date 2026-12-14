@@ -10965,6 +10965,9 @@ fn static_column(
     let empty_view = view.clone();
     let empty_dir = dir.clone();
     let (menu_view, menu_dir) = (view.clone(), dir.clone());
+    // files dropped on the column's own space go into the column's folder (issue 2670)
+    let (drop_dir, over_dir, hint_dir) = (dir.clone(), dir.clone(), dir.clone());
+    let (drop_color, drop_border) = (p.selection, p.accent);
     let has_rows = list.as_ref().is_some_and(|l| !l.is_empty());
     // (a scrollbar's own id per column: the column's id carries a number or a name)
     let bar_key = {
@@ -11076,6 +11079,19 @@ fn static_column(
         .on_mouse_down(MouseButton::Right, move |_, window, cx| {
             cx.stop_propagation();
             menu_view.update(cx, |v, cx| v.background_menu_in_column(menu_dir.clone(), window, cx));
+        })
+        // Files dropped on the column's empty space, or on one of its files, go into this column's folder, as in Finder. A folder
+        // row takes its own drop first (`file_drop_target`). Without this the drop reached the list around all the columns, which
+        // hands it to the current column's folder: for a file dragged from there, the folder it came from, so nothing happened
+        // (issue 2670).
+        .drag_over::<ExternalPaths>(move |s, paths, _, _| {
+            if valid_item_drop(paths.paths(), &over_dir, true) { s.bg(drop_color).border_1().border_color(drop_border) } else { s }
+        })
+        .on_drag_move::<ExternalPaths>(drop_effect_over(hint_dir))
+        .on_drop(move |paths: &ExternalPaths, _, cx| {
+            if valid_item_drop(paths.paths(), &drop_dir, true) {
+                crate::workspace::drop_files(paths, drop_dir.clone(), cx);
+            }
         })
         // the same thin scrollbar as the other layouts (issue 560: "add scroll bar on the column view list")
         .relative()
