@@ -35,6 +35,8 @@ static THREAD: OnceLock<ShellThread> = OnceLock::new();
 static DRAG_THREAD: OnceLock<ShellThread> = OnceLock::new();
 /// The thread of [`run_preview`]: a dedicated STA for `preview_host` (preview handlers and MFPlay).
 static PREVIEW_THREAD: OnceLock<ShellThread> = OnceLock::new();
+/// The thread of [`run_clipboard`]: copy, cut and paste only.
+static CLIPBOARD_THREAD: OnceLock<ShellThread> = OnceLock::new();
 /// The threads of [`run_menu`]: context menus' own STA, where their sessions live. The last one is the one in use; the ones before
 /// it got stuck in a job and were left behind (they still finish their own queue if their job ever returns).
 static MENU_THREADS: Mutex<Vec<&'static ShellThread>> = Mutex::new(Vec::new());
@@ -62,7 +64,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 
 fn drain(hwnd: HWND) {
     // (all STA threads share this window procedure: the window says whose queue it is)
-    let fixed = [THREAD.get(), DRAG_THREAD.get(), PREVIEW_THREAD.get()].into_iter().flatten().find(|t| t.hwnd == hwnd.0 as isize);
+    let fixed = [THREAD.get(), DRAG_THREAD.get(), PREVIEW_THREAD.get(), CLIPBOARD_THREAD.get()].into_iter().flatten().find(|t| t.hwnd == hwnd.0 as isize);
     let Some(t) = fixed.or_else(|| MENU_THREADS.lock().iter().copied().find(|t| t.hwnd == hwnd.0 as isize)) else { return };
     loop {
         let job = t.queue.lock().pop_front();
@@ -149,6 +151,16 @@ pub fn run_preview(f: impl FnOnce(HWND) + Send + 'static) {
     post(PREVIEW_THREAD.get_or_init(|| start("rf-preview-sta", false)), Box::new(f));
 }
 
+/// Runs `f` on the clipboard thread: a thread like the shell thread (OLE, a message pump, a hidden owner window that `f` receives,
+/// which owns what is put on the clipboard) for copy, cut and paste only.
+///
+/// WHY (issue 2712): the clipboard's jobs queued on the shared shell thread, so one call into another program that never returned
+/// there (a slow property handler, a hung server) left Ctrl+C, Ctrl+X and Ctrl+V doing nothing for the rest of the session, with
+/// nothing in the log. Drags, previews and menus have their own threads for the same reason.
+pub fn run_clipboard(f: impl FnOnce(HWND) + Send + 'static) {
+    post(CLIPBOARD_THREAD.get_or_init(|| start("rf-clipboard-sta", false)), Box::new(f));
+}
+
 /// Runs `f` on the menu thread: a thread like the shell thread that builds and runs the context menus' shell parts (their
 /// sessions, "Open with", the packaged apps' commands) and nothing else.
 ///
@@ -214,6 +226,21 @@ pub fn call<R: Send + 'static>(limit: std::time::Duration, f: impl FnOnce() -> R
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
+
+    #[test]
+    fn a_clipboard_job_does_not_wait_for_the_work_of_the_shell_thread() {
+        // issue 2712: a call that hangs on the shell thread left copy, cut and paste dead
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        super::run(move |_| {
+            let _ = held.recv_timeout(Duration::from_secs(30));
+        });
+        let (tx, rx) = std::sync::mpsc::channel();
+        super::run_clipboard(move |owner| {
+            let _ = tx.send(!owner.0.is_null());
+        });
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(true), "the clipboard's job ran, with an owner window, while the shell thread was held");
+        let _ = release.send(());
+    }
 
     /// The menu thread is one for the whole process: its tests take turns.
     static MENU_TESTS: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
