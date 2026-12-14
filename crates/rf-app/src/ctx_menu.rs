@@ -465,7 +465,8 @@ impl FolderView {
         if send_to_fits(items, cx) {
             v.push(Item::Sub { hint: None, mnemonic: None, label: t!("Gönder").into(), icon: icon(L::Send), items: Sub::Pending { key: "sendto", fallback: None }, click: None });
         }
-        if self.is_search() && items.len() == 1 {
+        // (Home's recent item with rustyfiles' own menu too: the folder a recent file is in)
+        if (self.is_search() || matches!(self.location(), Location::Home)) && items.len() == 1 {
             let p = items[0].clone();
             v.push(Item::action(t!("Dosya konumunu aç"), icon(L::FolderOpen), act(me, move |v, _, cx| v.show_location(&p, cx))));
         }

@@ -10262,7 +10262,11 @@ impl FolderView {
                             let shift = false;
                             // Below Windows' own rows, "Remove from recent items" (issue 2360): it takes the item off Home's
                             // list only; the file and Windows' own recent items are left alone.
-                            let extra = vec![rf_win::ctxmenu::ExtraItem { id: 1, label: t!("Son kullanılanlardan kaldır").to_string(), enabled: true }];
+                            // and "Open file location": the folder a recent file is in, which Windows' menu doesn't offer (Discord, 2026-12-14)
+                            let extra = vec![
+                                rf_win::ctxmenu::ExtraItem { id: 2, label: t!("Dosya konumunu aç").to_string(), enabled: true },
+                                rf_win::ctxmenu::ExtraItem { id: 1, label: t!("Son kullanılanlardan kaldır").to_string(), enabled: true },
+                            ];
                             let remove_path = path.clone();
                             let (tx, rx) = futures::channel::oneshot::channel::<rf_win::ctxmenu::MenuOutcome>();
                             rf_win::sta::run(move |owner| {
@@ -10282,9 +10286,11 @@ impl FolderView {
                                 });
                                 let _ = tx.send(outcome);
                             });
-                            cx.spawn(async move |_, cx| {
+                            cx.spawn(async move |this, cx| {
                                 let outcome = rx.await.unwrap_or(rf_win::ctxmenu::MenuOutcome::Dismissed);
-                                if outcome == rf_win::ctxmenu::MenuOutcome::Custom(1) {
+                                if outcome == rf_win::ctxmenu::MenuOutcome::Custom(2) {
+                                    let _ = this.update(cx, |v, cx| v.show_location(&remove_path, cx));
+                                } else if outcome == rf_win::ctxmenu::MenuOutcome::Custom(1) {
                                     let at = crate::places::now_ms_pub();
                                     cx.update(|cx| crate::settings::update(cx, |s| {
                                         if let Some(e) = s.recent_removed.iter_mut().find(|(q, _)| *q == remove_path) {
