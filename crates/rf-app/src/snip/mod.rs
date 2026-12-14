@@ -501,8 +501,8 @@ pub fn settings_cards(p: &crate::theme::Palette, s: &Settings) -> Vec<AnyElement
         crate::settings_view::card(
             p,
             L::Camera,
-            t!("Alıntı alınınca deklanşör sesi çal"),
-            Some(t!("Bir alan seçip bırakınca kısa bir fotoğraf makinesi sesi duyulur.")),
+            t!("Alıntı alınınca ses çal"),
+            Some(t!("Bir alan seçip bırakınca kısa, yumuşak bir ses duyulur.")),
             crate::settings_view::sw("snip-sound", p, s.snip_sound, |s, v| s.snip_sound = v),
         ),
     ]

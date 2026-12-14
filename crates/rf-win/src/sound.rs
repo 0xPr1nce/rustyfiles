@@ -33,9 +33,8 @@ pub fn default_beep() {
     }
 }
 
-/// A camera shutter's click for a screen snip (Settings › Screen snip), asynchronously. The sound is made here, not a file: two short
-/// bursts of decaying noise 70 ms apart (the blades closing and opening), 16 bit mono at 22 050 Hz, about a fifth of a second.
-/// Silent with `RUSTYFILES_MUTE`.
+/// The snip sound (Settings › Screen snip), asynchronously. The sound is made here, not a file: two short soft notes (1320 Hz, then
+/// 1760 Hz 70 ms later), 16 bit mono at 22 050 Hz, about a fifth of a second. Silent with `RUSTYFILES_MUTE`.
 pub fn shutter() {
     if std::env::var_os("RUSTYFILES_MUTE").is_some() {
         return;
@@ -49,22 +48,22 @@ pub fn shutter() {
     }
 }
 
-/// The WAV file of [`shutter`]: a RIFF header and the samples. Pure: the noise is a fixed linear congruential sequence.
+/// The WAV file of [`shutter`]: a RIFF header and the samples. Pure.
 pub(crate) fn shutter_wav() -> Vec<u8> {
     const RATE: u32 = 22_050;
-    let len = (RATE as f32 * 0.19) as usize;
-    let mut seed: u32 = 0x1234_5678;
-    let mut low = 0.0f32;
+    let len = (RATE as f32 * 0.22) as usize;
     let mut samples = Vec::with_capacity(len);
     for i in 0..len {
         let t = i as f32 / RATE as f32;
-        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        let noise = (seed >> 9) as f32 / (1u32 << 23) as f32 * 2.0 - 1.0;
-        // (a little low-pass takes the hiss off the clicks)
-        low += (noise - low) * 0.55;
-        let burst = |at: f32, decay: f32, gain: f32| if t >= at { gain * (-(t - at) / decay).exp() } else { 0.0 };
-        let env = burst(0.0, 0.012, 0.9) + burst(0.07, 0.018, 0.7);
-        samples.push((low * env * 0.6 * i16::MAX as f32) as i16);
+        let tau = std::f32::consts::TAU;
+        let mut v = if t < 0.09 { (tau * 1320.0 * t).sin() * (-t / 0.03).exp() } else { 0.0 };
+        let t2 = t - 0.07;
+        if t2 >= 0.0 {
+            v += (tau * 1760.0 * t2).sin() * (-t2 / 0.05).exp();
+        }
+        // (a 2.5 ms fade-in: no click at the start)
+        v *= (t * 400.0).min(1.0);
+        samples.push((v * 0.45 * i16::MAX as f32) as i16);
     }
     let data = samples.len() as u32 * 2;
     let mut w = Vec::with_capacity(44 + data as usize);

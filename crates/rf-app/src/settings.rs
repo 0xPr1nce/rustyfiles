@@ -1823,7 +1823,7 @@ pub struct Settings {
     /// Every screen snip is also saved to Pictures\Screenshots without asking (off: it is only copied to the clipboard, and the
     /// notice's Kaydet button saves it by hand). See `snip/`.
     pub snip_autosave: bool,
-    /// A camera shutter's click when a snip is taken (off). See `snip/` and `rf_win::sound::shutter`.
+    /// A short sound when a snip is taken (off). See `snip/` and `rf_win::sound::shutter`.
     pub snip_sound: bool,
     /// Set once a build with the one switch has read the file (`dock/parts.rs`, FILES FROM BEFORE). While the file does not have it and
     /// has the dock on, the parts it does not name are held off (see [`Settings::migrate`]); the first save writes it, together with the
