@@ -25,6 +25,20 @@ pub(crate) fn on_path(program: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(program).is_file()))
 }
 
+pub fn has_subfolder(dir: &std::path::Path) -> Option<bool> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+pub fn explorer_age_ms() -> Option<u64> {
+    None
+}
+
 /// Milliseconds since process start (used by `RUSTYFILES_TRACE_START`).
 pub fn process_age_ms() -> u64 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();

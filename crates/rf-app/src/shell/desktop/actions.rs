@@ -24,17 +24,17 @@ use crate::t;
 
 /// What the Recycle Bin's commands need of the system.
 pub(super) trait BinOps: Send + Sync {
-    /// Empties the bin on every drive. Windows asks the user first; a "No" is an `Err` here and not a fault.
+    /// Empties the bin on every drive. The user was asked before (our own dialog, issue 870); an `Err` is a fault.
     fn empty(&self) -> Result<(), String>;
 }
 
-/// The real bin: the call the Recycle Bin page's "Kutuyu boşalt" makes, with Windows' own confirmation.
+/// The real bin: the call the Recycle Bin page's "Kutuyu boşalt" makes, without Windows' own confirmation and progress window.
 pub(super) struct SystemBin;
 
 impl BinOps for SystemBin {
     fn empty(&self) -> Result<(), String> {
         rf_win::shell::ensure_com();
-        rf_win::recycle::empty(true).map_err(|e| format!("{e:#}"))
+        rf_win::recycle::empty(false).map_err(|e| format!("{e:#}"))
     }
 }
 
@@ -162,25 +162,41 @@ impl DesktopView {
         });
     }
 
-    /// "Geri Dönüşüm Kutusu'nu boşalt": Windows asks, then the bin is emptied and its icon follows.
-    pub(super) fn empty_bin(&mut self, cx: &mut Context<Self>) {
+    /// "Geri Dönüşüm Kutusu'nu boşalt": our dialog asks, then the bin is emptied and its icon follows.
+    pub(super) fn empty_bin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // (the protected preview changes nothing, and a scratch desktop's bin icon is the user's real bin)
         if let Err(why) = policy::empty_bin(self.read_only(), self.is_scratch()) {
             return self.refuse(why, cx);
         }
         let Some(b) = self.backend.clone() else { return };
-        let spawned = std::thread::Builder::new().name("rf-op-empty-bin".into()).spawn(move || {
-            if let Err(e) = empty_bin_job(&SystemBin, &|| b.items.refresh_virtuals()) {
-                // (a "No" to Windows' question comes back here too)
-                log::info!("desktop: the Recycle Bin was not emptied: {e}");
+        crate::recycle_view::confirm_empty(window, cx, move |_| {
+            let b = b.clone();
+            let spawned = std::thread::Builder::new().name("rf-op-empty-bin".into()).spawn(move || {
+                if let Err(e) = empty_bin_job(&SystemBin, &|| b.items.refresh_virtuals()) {
+                    log::info!("desktop: the Recycle Bin was not emptied: {e}");
+                }
+            });
+            if let Err(e) = spawned {
+                log::warn!("desktop: could not start emptying the Recycle Bin: {e}");
             }
         });
-        if let Err(e) = spawned {
-            log::warn!("desktop: could not start emptying the Recycle Bin: {e}");
-        }
     }
 
     // ---------- shortcuts, Open with ----------
+
+    /// "Dock'a sabitle": pins the selected virtual icon, folder, shortcut, or app to the dock.
+    pub(super) fn pin_selection_to_dock(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.selection_ids().into_iter().next() else { return };
+        let Some(it) = self.item(&id).cloned() else { return };
+        let name = self.shown_name(&it, false);
+        match it.origin {
+            Origin::Virtual(kind) => crate::dock::own_pins::pin_desktop_virtual(kind, name, cx),
+            _ => {
+                let Some(path) = self.path_of(&id) else { return };
+                crate::dock::own_pins::pin_desktop_path(path, it.is_dir, name, cx);
+            }
+        }
+    }
 
     /// "Kısayol oluştur": a shortcut to each selected file or folder, on the user's own Desktop.
     pub(super) fn create_shortcuts(&mut self, cx: &mut Context<Self>) {

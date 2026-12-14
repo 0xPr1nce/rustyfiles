@@ -75,7 +75,7 @@ pub fn empty_bin() {
 pub fn restore_last_deleted() {
     std::thread::spawn(|| {
         rf_win::shell::ensure_com();
-        match rf_win::recycle::list().map(|all| all.into_iter().max_by_key(|it| it.deleted_ms)) {
+        match rf_win::recycle::latest_item() {
             Ok(Some(it)) => {
                 if let Err(e) = rf_win::recycle::restore(std::slice::from_ref(&it)) {
                     log::warn!("dock: restore the last deleted item: {e:#}");

@@ -57,8 +57,8 @@ pub struct Preview {
     size_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     images: Entity<ImageCache>,
     _task: Option<Task<()>>,
-    /// Extension → a Windows preview handler exists (looked up off the UI thread).
-    handlers: std::collections::HashMap<String, bool>,
+    /// Extension → Windows preview-handler lookup result (`None` while looked up off the UI thread).
+    handlers: std::collections::HashMap<String, Option<rf_win::preview_host::HandlerLookup>>,
     /// The pane's scrolling, for its scrollbar (issue 401: a long list of details went under the pane's edge with nothing to show
     /// that there was more).
     scroll: ScrollHandle,
@@ -100,6 +100,8 @@ pub struct Preview {
     wide: Option<(f32, f32)>,
     /// Time marks (a test copy with RUSTYFILES_PREVIEW_TRACE only).
     trace: crate::preview_trace::PaneTrace,
+    /// Sniffed `.ts` classification for the current target (`true` = MPEG transport stream, `false` = text/TypeScript).
+    ts_video: Option<(PathBuf, bool)>,
 }
 
 /// How long the previous thumbnail may stand in for one that is still loading.
@@ -152,6 +154,23 @@ fn is_markdown(e: &Entry) -> bool {
 /// Types whose properties hold more than the file system knows (a length, a resolution, an author).
 fn is_rich(e: &Entry) -> bool {
     matches!(icons::category(e), Category::Image | Category::Video | Category::Audio | Category::Pdf | Category::Document | Category::Spreadsheet)
+}
+
+fn category_for_ts(path: &Path, e: &Entry, ts_video: Option<&(PathBuf, bool)>) -> Category {
+    if !e.is_dir() && !e.is_cloud_placeholder() && e.ext.eq_ignore_ascii_case("ts") {
+        if ts_video.is_some_and(|(tp, is_vid)| tp == path && *is_vid) {
+            return Category::Video;
+        }
+        return Category::Code;
+    }
+    icons::category(e)
+}
+
+fn is_playable_entry(path: &Path, e: &Entry, ts_video: Option<&(PathBuf, bool)>) -> bool {
+    !e.is_dir()
+        && !e.is_cloud_placeholder()
+        && matches!(category_for_ts(path, e, ts_video), Category::Video | Category::Audio)
+        && rf_win::preview_host::is_playable(path)
 }
 
 fn is_text_like(e: &Entry) -> bool {
@@ -236,6 +255,7 @@ impl Preview {
             _autoplay_task: None,
             wide: None,
             trace: Default::default(),
+            ts_video: None,
         }
     }
 
@@ -268,7 +288,7 @@ impl Preview {
 
     fn render_large(&mut self, path: PathBuf, e: Entry, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::for_window(window);
-        let cat = icons::category(&e);
+        let cat = self.effective_category(&path, &e);
         let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
         let real = self.real_of(&path);
         let handler = !self.occluded && real.is_some() && self.wants_handler(&path, &e, cx);
@@ -536,9 +556,13 @@ impl Preview {
         }
     }
 
+    fn effective_category(&self, path: &Path, e: &Entry) -> Category {
+        category_for_ts(path, e, self.ts_video.as_ref())
+    }
+
     /// Audio / video with no Windows preview handler: our own player.
     fn playable(&self, path: &Path, e: &Entry) -> bool {
-        !e.is_dir() && !e.is_cloud_placeholder() && matches!(icons::category(e), Category::Video | Category::Audio) && rf_win::preview_host::is_playable(path)
+        is_playable_entry(path, e, self.ts_video.as_ref())
     }
 
     fn owner(window: &Window) -> Option<isize> {
@@ -772,16 +796,28 @@ impl Preview {
         if rf_win::design::is_design_ext(&ext) && !matches!(ext.as_str(), "ai" | "eps" | "epsf") {
             return false;
         }
+        let playable = self.playable(path, e);
         match self.handlers.get(&ext) {
-            Some(v) => *v,
+            Some(Some(rf_win::preview_host::HandlerLookup::Found(_))) => true,
+            Some(_) => false,
             None => {
-                self.handlers.insert(ext.clone(), false);
+                self.handlers.insert(ext.clone(), None);
                 let p = path.to_path_buf();
-                let task = cx.background_spawn(async move { rf_win::preview_host::handler_for(&p).is_some() });
+                let task = cx.background_spawn(async move { rf_win::preview_host::lookup_handler(&p) });
                 cx.spawn(async move |this, cx| {
-                    let ok = task.await;
+                    let lookup = task.await;
                     let _ = this.update(cx, |pv, cx| {
-                        pv.handlers.insert(ext, ok);
+                        let ok = matches!(lookup, rf_win::preview_host::HandlerLookup::Found(_));
+                        // Report clearly broken preview-handler registrations once per extension
+                        // per session in the Status Center, while keeping the icon fallback (issue 2280).
+                        // Skip types our built-in media player handles so we don't claim preview is unavailable.
+                        let notice = (!playable)
+                            .then(|| REPORTED_BROKEN_HANDLERS.with(|r| broken_handler_notice(&lookup, &mut r.borrow_mut())))
+                            .flatten();
+                        pv.handlers.insert(ext, Some(lookup));
+                        if let Some((title, body)) = notice {
+                            crate::status_center::start(cx, title, move |_| Err(anyhow::anyhow!(body)));
+                        }
                         if ok {
                             cx.notify();
                         }
@@ -886,6 +922,7 @@ impl Preview {
         self.stop_player();
         self._autoplay_task = None;
         self._task = None;
+        self.ts_video = None;
         self.media = None;
         self._media_task = None;
         self.extra = None;
@@ -977,7 +1014,26 @@ impl Preview {
             }
         }
         if let Some((path, e)) = &self.target {
-            if !e.is_dir() && is_text_like(e) && e.size > 0 && !e.is_cloud_placeholder() && (!in_archive || e.size <= crate::archive_view::PREVIEW_EXTRACT_MAX) {
+            if !e.is_dir() && e.ext.eq_ignore_ascii_case("ts") && e.size > 0 && !e.is_cloud_placeholder() && (!in_archive || e.size <= crate::archive_view::PREVIEW_EXTRACT_MAX) {
+                let path = path.clone();
+                let p2 = path.clone();
+                let read = cx.background_spawn(async move {
+                    let real = if p2.exists() { Some(p2) } else { crate::archive_view::real_copy(&p2) };
+                    match real {
+                        Some(r) if crate::video_thumb::is_video_file(&r) => (true, None),
+                        Some(r) => (false, read_text_head(&r)),
+                        None => (false, None),
+                    }
+                });
+                self._task = Some(cx.spawn(async move |this, cx| {
+                    let (is_video, text) = read.await;
+                    let _ = this.update(cx, |v, cx| {
+                        v.ts_video = Some((path.clone(), is_video));
+                        v.text = text.map(|t| (path, t.into()));
+                        cx.notify();
+                    });
+                }));
+            } else if !e.is_dir() && is_text_like(e) && e.size > 0 && !e.is_cloud_placeholder() && (!in_archive || e.size <= crate::archive_view::PREVIEW_EXTRACT_MAX) {
                 let path = path.clone();
                 let p2 = path.clone();
                 let md = is_markdown(e);
@@ -1169,7 +1225,7 @@ impl Render for Preview {
         if let Some(size) = self.wide {
             return self.render_wide(path, e, size, window, cx);
         }
-        let cat = icons::category(&e);
+        let cat = self.effective_category(&path, &e);
         let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
         let real = self.real_of(&path);
         let handler = !self.occluded && real.is_some() && self.wants_handler(&path, &e, cx);
@@ -1378,6 +1434,41 @@ pub(crate) fn group(n: u64) -> String {
         out.push(c);
     }
     out
+}
+
+thread_local! {
+    /// Extensions whose broken preview handler has already been reported to the Status Center this session (issue 2280).
+    static REPORTED_BROKEN_HANDLERS: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
+}
+
+/// Builds the Status Center `(title, body)` for a clearly broken preview-handler lookup,
+/// recording the extension in `reported` so each broken file type is reported at most once
+/// per session (issue 2280). Returns `None` for working/absent handlers or already-reported types.
+fn broken_handler_notice(
+    lookup: &rf_win::preview_host::HandlerLookup,
+    reported: &mut std::collections::HashSet<String>,
+) -> Option<(String, String)> {
+    use rf_win::preview_host::HandlerLookup;
+    let (ext, body_tmpl) = match lookup {
+        HandlerLookup::EmptyKey { ext } => (
+            ext,
+            t!("Windows'ta {ext} dosyaları için bir önizleme işleyicisi kaydı var ama içi boş. Bu dosyaları önizleyen programı onarmak veya yeniden yüklemek genellikle sorunu çözer."),
+        ),
+        HandlerLookup::Unregistered { ext, .. } => (
+            ext,
+            t!("Windows'ta {ext} dosyaları için bir önizleme işleyicisi kaydı var ama yüklü olmayan bir işleyiciyi gösteriyor. Bu dosyaları önizleyen programı onarmak veya yeniden yüklemek genellikle sorunu çözer."),
+        ),
+        HandlerLookup::Found(_) | HandlerLookup::None => return None,
+    };
+    let lower = ext.trim_start_matches('.').to_ascii_lowercase();
+    if lower.is_empty() || !reported.insert(lower.clone()) {
+        return None;
+    }
+    let upper = lower.to_ascii_uppercase();
+    let dotted = format!(".{lower}");
+    let title = t!("{ext} önizlemesi kullanılamıyor").replace("{ext}", &upper);
+    let body = body_tmpl.replace("{ext}", &dotted);
+    Some((title, body))
 }
 
 // ------------------------------------------------------------------ tooltips over the hosted preview
@@ -1591,5 +1682,58 @@ mod tests {
         let rows = item_property_rows(Path::new(r"C:\parent\photo.jpg"), &entry, None, &media);
         assert_eq!(rows.len(), 6);
         assert!(rows.iter().any(|(_, value)| value == "1920 x 1080"));
+    }
+
+    #[test]
+    fn broken_handler_notice_reports_each_broken_extension_once() {
+        use rf_win::preview_host::HandlerLookup;
+        use std::collections::HashSet;
+
+        let mut reported = HashSet::new();
+        assert_eq!(super::broken_handler_notice(&HandlerLookup::None, &mut reported), None);
+        assert!(reported.is_empty());
+
+        let empty_pdf = HandlerLookup::EmptyKey { ext: "pdf".into() };
+        let first = super::broken_handler_notice(&empty_pdf, &mut reported);
+        assert!(first.is_some());
+        let (title, body) = first.unwrap();
+        assert!(title.contains("PDF"), "{title}");
+        assert!(body.contains(".pdf"), "{body}");
+
+        // Selecting another file of the same extension (even in a different case or reason) posts nothing
+        assert_eq!(super::broken_handler_notice(&HandlerLookup::EmptyKey { ext: "PDF".into() }, &mut reported), None);
+        assert_eq!(
+            super::broken_handler_notice(
+                &HandlerLookup::Unregistered { ext: "pdf".into(), clsid: "{00000000-0000-0000-0000-000000000000}".into() },
+                &mut reported,
+            ),
+            None
+        );
+
+        // A different broken extension still posts once
+        let unreg_docx = HandlerLookup::Unregistered { ext: "docx".into(), clsid: "{00000000-0000-0000-0000-000000000000}".into() };
+        let second = super::broken_handler_notice(&unreg_docx, &mut reported);
+        assert!(second.is_some());
+        let (title, body) = second.unwrap();
+        assert!(title.contains("DOCX"), "{title}");
+        assert!(body.contains(".docx"), "{body}");
+        assert_eq!(super::broken_handler_notice(&unreg_docx, &mut reported), None);
+    }
+
+    #[test]
+    fn ts_preview_distinguishes_typescript_from_mpeg_stream() {
+        let code = Entry::new("app.ts", EntryKind::File, 64, 0, 0, 0);
+        let code_path = Path::new(r"C:\src\app.ts");
+        assert_eq!(super::category_for_ts(code_path, &code, None), super::Category::Code);
+        assert!(!super::is_playable_entry(code_path, &code, None));
+        let ts_code = (code_path.to_path_buf(), false);
+        assert_eq!(super::category_for_ts(code_path, &code, Some(&ts_code)), super::Category::Code);
+        assert!(!super::is_playable_entry(code_path, &code, Some(&ts_code)));
+
+        let stream = Entry::new("clip.ts", EntryKind::File, 188 * 3, 0, 0, 0);
+        let stream_path = Path::new(r"C:\video\clip.ts");
+        let ts_vid = (stream_path.to_path_buf(), true);
+        assert_eq!(super::category_for_ts(stream_path, &stream, Some(&ts_vid)), super::Category::Video);
+        assert!(super::is_playable_entry(stream_path, &stream, Some(&ts_vid)));
     }
 }

@@ -11,6 +11,7 @@ mod convert_ring;
 mod convert_table;
 mod convert_video;
 mod convert_video_helper;
+mod cursor_blur;
 mod convert_documents;
 mod aliases;
 mod app_icon;
@@ -105,6 +106,7 @@ mod preview_trace;
 mod program_launch;
 mod properties_view;
 mod quick_commands;
+mod quick_jump;
 mod quick_search;
 mod quicklook;
 mod run_mode;
@@ -120,6 +122,7 @@ mod rtl;
 pub(crate) mod toolbar_layout;
 mod theme;
 mod themes;
+mod themes_market;
 mod thumb_cache;
 mod workspace;
 
@@ -500,12 +503,36 @@ fn open_main_window_in_front_with_start(
     Some(outcome)
 }
 
+/// Starts main-process background services (Explorer window catch, Win+E keylayer, state pipe, Dock, organizer, Ferry)
+/// once for the primary single-instance process. Idempotent: safe to call both at startup and when a `--pick` /
+/// `--quick-search` primary process later opens a main window or stays in the notification area.
+pub(crate) fn activate_main_services(cx: &mut App) {
+    if !background::try_activate_main_services() {
+        return;
+    }
+    let s = cx.global::<settings::Settings>().clone();
+    log::info!("main services activated (catch_explorer_windows={})", s.catch_explorer_windows);
+    background::sync_explorer_catch(s.catch_explorer_windows);
+    if std::env::var_os("RUSTYFILES_CONFIG_DIR").is_none() || std::env::var_os("RUSTYFILES_STATE_API").is_some() {
+        state_api::apply(s.state_api, cx);
+    }
+    dock::control::start_if_wanted(&s);
+    // Win+E for the default file manager while no dock takes it (issue 44: Windows' newer Win+E skips the registry)
+    shell::keylayer::watch_main(cx);
+    // the folder organizer's watchers (only if a rule runs by itself); not in helper processes
+    organizer::init(cx);
+    // Ferry (off until the user turns it on): only the main process listens
+    ferry::init(cx);
+    cx.background_spawn(async { crate::admin_helper::check_version() }).detach();
+}
+
 fn open_main_window_handle(
     start: workspace::WindowStart,
     ipc: Option<futures::channel::mpsc::UnboundedReceiver<String>>,
     bounds: Option<WindowBounds>,
     cx: &mut App,
 ) -> Option<(AnyWindowHandle, Entity<Workspace>)> {
+    activate_main_services(cx);
     let (bounds, display_id) = match bounds {
         Some(bounds) => (bounds, None),
         None => {
@@ -789,6 +816,11 @@ pub fn main() {
         let rest: Vec<String> = std::env::args().skip(2).collect();
         std::process::exit(convert_video_helper::run(&rest));
     }
+    // `--cursor-blur`: the pointer motion blur's helper, nothing else (see cursor_blur): no settings, no logging, a window of its own
+    // that clicks fall through; it reads its settings on stdin and ends with it
+    if cursor_blur::is_arg(std::env::args().nth(1).as_deref()) {
+        std::process::exit(cursor_blur::run());
+    }
     // `--state`: the running rustyfiles' open folders and selection as JSON, when the user has allowed it (issue 690; see state_api)
     if std::env::args().nth(1).as_deref() == Some("--state") {
         std::process::exit(state_api::cli_main());
@@ -797,6 +829,10 @@ pub fn main() {
     if std::env::args().nth(1).as_deref() == Some(convert_cli::ARG) {
         let rest: Vec<String> = std::env::args().skip(2).collect();
         std::process::exit(convert_cli::run(&rest));
+    }
+    if std::env::args().nth(1).as_deref() == Some(convert_cli::HEIF_WORKER_ARG) {
+        let rest: Vec<_> = std::env::args_os().skip(2).collect();
+        std::process::exit(convert_cli::run_heif_worker(&rest));
     }
     // `--table-helper <file> <format>`: one table file converted in a process of its own, nothing else (see convert_table)
     if convert_table::is_arg(std::env::args().nth(1).as_deref()) {
@@ -1175,7 +1211,11 @@ pub fn main() {
             rf_win::single_instance::Role::Primary(guard) => Some(guard),
         }
     };
+    let promotable_primary = _instance.is_some() && !multi && !bar_preview && !dock && !snip_only;
     let primary_instance = _instance.is_some() && pick.is_none() && !quick_search && !bar_preview && !dock;
+    // the pointer motion blur's helper belongs to this process while the Dock is off (see cursor_blur); before the settings load,
+    // which starts it. (A test copy beside the real app counts too, so the effect can be tried there.)
+    cursor_blur::MAIN_OWNER.store((primary_instance || multi) && pick.is_none() && !quick_search && !bar_preview && !dock && !snip_only, std::sync::atomic::Ordering::Relaxed);
     let (ipc_tx, ipc_rx) = futures::channel::mpsc::unbounded::<String>();
     // second launches: each comes with the acknowledgement it waits for (the other senders of ipc_tx need none)
     let (launch_tx, launch_rx) = futures::channel::mpsc::unbounded::<(String, rf_win::handover::Ack)>();
@@ -1323,18 +1363,15 @@ pub fn main() {
             cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
             return;
         }
-        // the dock, when the setting is on (a separate process, started off the UI thread; it keeps running without us)
-        // (not for a picker or the quick search started on their own, not for a test copy)
-        // the read-only state pipe for the user's scripts, when it is on (issue 690); a test copy only when told to
-        // (RUSTYFILES_STATE_API=1): its pipe would take the user's name from the real app
-        if pick.is_none() && !quick_search && (std::env::var_os("RUSTYFILES_CONFIG_DIR").is_none() || std::env::var_os("RUSTYFILES_STATE_API").is_some()) {
+        background::allow_main_services_promotion(promotable_primary);
+        // Leave picker startup alone until a main window opens or the last picker closes (#1955).
+        if background::should_activate_main_services_at_start(pick.is_some(), quick_search) {
+            activate_main_services(cx);
+        }
+        // Test copies (`multi == true`) explicitly asking for the state pipe still get it when not a picker / quick search.
+        if !promotable_primary && pick.is_none() && !quick_search && std::env::var_os("RUSTYFILES_STATE_API").is_some() {
             let on = cx.global::<settings::Settings>().state_api;
             state_api::apply(on, cx);
-        }
-        if pick.is_none() && !quick_search && !multi {
-            dock::control::start_if_wanted(cx.global::<settings::Settings>());
-            // Win+E for the default file manager while no dock takes it (issue 44: Windows' newer Win+E skips the registry)
-            shell::keylayer::watch_main(cx);
         }
         // updates from GitHub Releases (installed copies only)
         installer::set_beta_updates(cx.global::<settings::Settings>().beta_updates);
@@ -1397,14 +1434,6 @@ pub fn main() {
         // With "run in the background" on, the app stays in the notification area instead.
         background::init(cx);
         quick_search::init(cx);
-        // the folder organizer's watchers (only if a rule runs by itself); not in helper processes
-        if primary_instance {
-            organizer::init(cx);
-            // Ferry (off until the user turns it on): only the main process listens
-            ferry::init(cx);
-            // an administrator helper older than this build is updated through a notice (admin_helper::OUTDATED)
-            cx.background_spawn(async { crate::admin_helper::check_version() }).detach();
-        }
         // GPUI would quit by itself when the last window closes (QuitMode::Default on Windows):
         // that cut running copies in half and makes background mode impossible. We decide.
         cx.set_quit_mode(gpui_kit::QuitMode::Explicit);

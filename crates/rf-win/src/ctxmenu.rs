@@ -572,6 +572,56 @@ unsafe fn init_submenu(
     }
 }
 
+/// Verbs of the rows that are greyed out for a reason of their own (nothing to paste, read-only…), not because their state is
+/// still to come: a menu with only those greyed rows is not waited for.
+const PLAIN_GREY_VERBS: &[&str] = &["cut", "copy", "paste", "pastelink", "delete", "rename", "undelete", "link"];
+
+/// Whether a greyed-out leaf row may be one whose state is still to come (see `build_ex`).
+fn needs_state_wait(items: &[ShellItem]) -> bool {
+    items.iter().any(|i| {
+        if i.separator {
+            return false;
+        }
+        if i.children.is_empty() && i.deferred.is_none() {
+            i.id != 0 && !i.enabled && !PLAIN_GREY_VERBS.contains(&i.verb.to_ascii_lowercase().as_str())
+        } else {
+            needs_state_wait(&i.children)
+        }
+    })
+}
+
+/// Copies the `enabled` of the rows of `fresh` (same menu read again) onto `items`, by command id.
+fn apply_states(items: &mut [ShellItem], fresh: &[ShellItem]) {
+    for i in items.iter_mut() {
+        if i.id != 0 {
+            if let Some(f) = fresh.iter().find(|f| f.id == i.id) {
+                i.enabled = f.enabled;
+            }
+        }
+        if !i.children.is_empty() {
+            let kids: Vec<&ShellItem> = fresh.iter().filter(|f| f.label == i.label).flat_map(|f| f.children.iter()).collect();
+            let kids: Vec<ShellItem> = kids.into_iter().cloned().collect();
+            apply_states(&mut i.children, &kids);
+        }
+    }
+}
+
+/// Lets the messages of this thread run for `ms` milliseconds, so handlers that post their work here can finish it.
+fn pump_messages_for(ms: u64) {
+    use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage};
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+    while std::time::Instant::now() < end {
+        unsafe {
+            let mut msg = MSG::default();
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 fn trim_separators(items: &mut Vec<ShellItem>) {
     while items.first().is_some_and(|c| c.separator) {
         items.remove(0);
@@ -607,6 +657,14 @@ fn build_ex(owner: HWND, target: &ShellTarget, extended: bool, defer: bool) -> a
         init_submenu(cm3.as_ref(), cm2.as_ref(), hmenu, 0);
         let mut deferred = Vec::new();
         let mut items = read_menu(&cm, cm3.as_ref(), cm2.as_ref(), hmenu, 0, defer.then_some(&mut deferred));
+        // A command asked for with CMF_ASYNCVERBSTATE is put in greyed out and gets its real state a moment later, from the
+        // handler's own thread, on the live menu: File Explorer shows the menu long enough to see it, a menu read once does not.
+        // Notepad++'s "Edit with Notepad++" stayed grey this way on some PCs (issues 1713, 1793). So wait briefly, then read again.
+        if needs_state_wait(&items) {
+            pump_messages_for(150);
+            let fresh = read_menu(&cm, cm3.as_ref(), cm2.as_ref(), hmenu, 0, None);
+            apply_states(&mut items, &fresh);
+        }
         let ext = open_with_ext(target);
         if let Some(ext) = &ext {
             unplate_app_icons(&mut items, ext);
@@ -1183,6 +1241,23 @@ pub fn show_simple(owner: HWND, screen: (i32, i32), items: &[ExtraItem]) -> Opti
 
 #[cfg(test)]
 mod tests {
+
+    fn leaf(id: u32, verb: &str, enabled: bool) -> ShellItem {
+        ShellItem { id, label: format!("row{id}"), hint: None, mnemonic: None, verb: verb.into(), icon: None, enabled, separator: false, children: Vec::new(), deferred: None }
+    }
+
+    #[test]
+    fn state_wait_only_for_unexplained_grey_rows() {
+        assert!(!needs_state_wait(&[leaf(1, "open", true), leaf(2, "paste", false)]));
+        assert!(needs_state_wait(&[leaf(1, "open", true), leaf(2, "", false)]));
+    }
+
+    #[test]
+    fn fresh_states_are_applied_by_id() {
+        let mut items = vec![leaf(1, "", false), leaf(2, "open", true)];
+        apply_states(&mut items, &[leaf(1, "", true), leaf(2, "open", true)]);
+        assert!(items[0].enabled && items[1].enabled);
+    }
     #[test]
     fn only_a_single_shortcut_is_looked_into_for_open_file_location() {
         assert!(super::is_shortcut(std::path::Path::new("C:/Users/a/Desktop/Tool.lnk")));

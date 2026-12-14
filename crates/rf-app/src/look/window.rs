@@ -570,11 +570,19 @@ impl LookWindow {
         let buttons = h_flex()
             .gap_0p5()
             .items_center()
-            .child(self.button("look-pin", if self.pinned { L::PinOff } else { L::Pin }, t!("Sabitle").into(), self.pinned, p).on_click(
-                cx.listener(|_, _, _, cx| {
-                    cx.defer(super::LookManager::pin_current);
-                }),
-            ))
+            .child(
+                self.button(
+                    "look-pin",
+                    if self.pinned { L::PinOff } else { L::Pin },
+                    if self.pinned { t!("Sabitlemeyi kaldır") } else { t!("Sabitle") }.into(),
+                    self.pinned,
+                    p,
+                )
+                .on_click(cx.listener(|_, _, window, cx| {
+                    let handle = window.window_handle();
+                    cx.defer(move |cx| super::LookManager::toggle_pin(handle, cx));
+                })),
+            )
             .child(self.button("look-top", L::Layers, t!("Üstte tut").into(), self.topmost, p).on_click(cx.listener(|v, _, _, cx| {
                 let on = !v.topmost;
                 v.set_topmost(on, cx);

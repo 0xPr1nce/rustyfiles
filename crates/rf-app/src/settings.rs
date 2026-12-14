@@ -275,9 +275,10 @@ impl DockMaximizedBackdrop {
         self != DockMaximizedBackdrop::Off
     }
 
-    /// Whether this choice depends on watching for maximised windows (`ZoomWatch` in `dock::thin`; unnecessary while `always` keeps the bar shown).
-    pub fn needs_maximized_watch(self, always: bool) -> bool {
-        self.is_on() && !always
+    /// Whether this choice depends on watching for maximised windows (`ZoomWatch` in `dock::thin`; unnecessary while `always` keeps the
+    /// bar shown, unless `hide_maximized` needs the state to step the bar back).
+    pub fn needs_maximized_watch(self, always: bool, hide_maximized: bool) -> bool {
+        self.is_on() && (!always || hide_maximized)
     }
 
     /// Whether this choice may be selected in Settings while `always` ("Always one bar") is on (`Off` is disabled while always-on).
@@ -752,6 +753,11 @@ pub struct ColumnPrefs {
     /// and the room left over is at the right end). 0: the Name column takes whatever the others leave, as before any drag.
     #[serde(skip_serializing_if = "is_zero_u16")]
     pub name_width: u16,
+    /// The Location column's width in search results once its divider was dragged (issue 2417: it had no divider at all, so its
+    /// width could not be changed). 0: it shares the free width with the Name column, as before any drag. It is kept apart from
+    /// the Type column's width because the two columns stand in the same place in different listings.
+    #[serde(skip_serializing_if = "is_zero_u16")]
+    pub location_width: u16,
 }
 
 fn is_hundred(v: &u16) -> bool {
@@ -787,6 +793,7 @@ impl Default for ColumnPrefs {
             git_widths: [240, 130, 140, 90],
             properties: Vec::new(),
             name_width: 0,
+            location_width: 0,
         }
     }
 }
@@ -832,6 +839,15 @@ fn is_true(b: &bool) -> bool {
 
 fn is_default_preview_height(h: &f32) -> bool {
     *h == rf_core::previewpane::BOTTOM_DEFAULT_H
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NarrowPreviewMode {
+    #[default]
+    Hide,
+    Float,
+    Normal,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -904,6 +920,10 @@ pub struct Settings {
     /// "Clear" on Home's recent items: only items used after this moment are listed (Windows'
     /// own list of recent items is left alone).
     pub recent_cleared_ms: i64,
+    /// A recent item taken off Home with "Remove from recent items" (issue 2360): (its place, when it was taken off in ms).
+    /// An item used again after that moment comes back; Windows' own list of recent items is left alone, as with the clear above.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent_removed: Vec<(std::path::PathBuf, i64)>,
     /// The last searches run with Enter (newest first, ten at most): offered under the empty
     /// search box.
     pub search_history: Vec<String>,
@@ -954,6 +974,7 @@ pub struct Settings {
     /// the Properties can have an option to hide".
     pub preview_details: bool,
     pub preview_autoplay_video: bool,
+    pub preview_narrow_mode: NarrowPreviewMode,
     pub renderer: RendererPref,
     pub restore_session: bool,
     /// Last session's tab locations ("" = Home).
@@ -1208,6 +1229,21 @@ pub struct Settings {
     /// Freeze the glass of this app's windows while they are not in front: the last picture stays and nothing is captured or drawn for
     /// the window until it is in front again or the pointer is over it (`rf_win::glass::set_freeze_when_behind`). Off by default.
     pub hg_freeze_behind: bool,
+    /// Pointer motion blur: fading copies of the pointer along its path while the mouse moves fast, on every screen and over every
+    /// program, drawn by a helper process (`cursor_blur`; the design: notes/design/2026-12-13-imlec-bulanikligi.md). Off by default.
+    pub cursor_blur: bool,
+    /// Its strength next to the pointer, percent.
+    pub cursor_blur_opacity: u8,
+    /// How many milliseconds of the path it follows.
+    pub cursor_blur_length: u8,
+    /// From what speed on it shows, centimetres a second (nominal: 96 px an inch at 100 % scale).
+    pub cursor_blur_speed: u8,
+    /// While the mouse is very fast the real pointer is swapped for an invisible one, so that only the blur shows (the Windhawk mod's
+    /// way, asked for by the user on 2026-12-13). On with the blur; the blur itself is off by default.
+    pub cursor_blur_hide: bool,
+    /// Shake to find, as on a Mac: the pointer grows while the mouse is shaken (the user, 2026-12-13: "it gets lost sometimes"). Its
+    /// own switch, apart from the blur; drawn by the same helper. Off by default.
+    pub cursor_shake: bool,
     /// UI font family; `None` = Segoe UI Variable / system.
     pub font: Option<String>,
     /// The text size of the file manager's windows, percent of the usual (87, 100 or 112). Issue 89: "For lower resolution screens,
@@ -1224,6 +1260,8 @@ pub struct Settings {
     /// The first day of the season whose notice strip (`notices`) was answered. `seasonal_notice` stamped a Windows notification that
     /// was not seen in shell mode, so the strip has a stamp of its own.
     pub seasonal_strip_seen: String,
+    /// The decorations were turned off once in every file (`migrate`, 2026-12-14).
+    pub seasonal_reset_done: bool,
     pub show_toolbar: bool,
     pub show_statusbar: bool,
     /// Show the combined duration of selected video/audio files in the status bar. Off by default.
@@ -1284,6 +1322,14 @@ pub struct Settings {
     pub select_on_hover: bool,
     /// Each tab as wide as its name (within the usual limits) instead of all tabs equally wide. Issue 119.
     pub tabs_fit_names: bool,
+    /// The tabs stand in a column down the left of the window instead of a strip across the top, as browsers' vertical tabs
+    /// (issue 1790). Off by default.
+    pub vertical_tabs: bool,
+    /// How wide that column is while it is out (issue 1790): its edge is dragged, and the width is kept here (200 px by
+    /// default). A collapsed column is `VTAB_COLLAPSED_W` wide whatever this says.
+    pub vertical_tabs_width: f32,
+    /// The column at the left is collapsed to a narrow strip of icons, as a browser's vertical tabs (issue 1790). Off by default.
+    pub vertical_tabs_collapsed: bool,
     /// The List layout fills each column from top to bottom and scrolls sideways, as Explorer's List does (issue 170).
     pub list_columns_first: bool,
     /// How wide each item of the List (filled row by row) is: a stop of the Size slider, `folder_view::LIST_WIDTHS` and then "as wide
@@ -1515,6 +1561,9 @@ pub struct Settings {
     pub dock_maximized_backdrop: DockMaximizedBackdrop,
     /// Keep the chosen backdrop bar active even without a maximised window (still hidden in full screen and while tucked; issue 984).
     pub dock_backdrop_always: bool,
+    /// Over the desktop only the islands show (translucent); while a window is maximised the full-width bar is there and the islands
+    /// turn opaque (the taskbar behaviour of TranslucentTB's dynamic modes, on the dock's band).
+    pub dock_backdrop_hide_maximized: bool,
     /// Place the dock on the bottom or right edge.
     pub dock_position: DockPosition,
     /// The city the dock's weather is for. Empty: no weather and no network request.
@@ -1526,12 +1575,18 @@ pub struct Settings {
     /// The dock's logo opens our own Start panel and its search field our own search (on). Off: the old behaviour, the logo sends the
     /// Windows key and the field opens the quick search window.
     pub dock_own_start: bool,
+    /// Optional path to a custom Start button image (PNG, SVG, ICO, JPG, WebP, BMP, GIF). Empty uses the built-in 4-square logo.
+    pub dock_start_icon: String,
     /// The dock's network and volume symbols open our own control centre (on). Off: the old behaviour, they send Win+A (Windows' quick
     /// settings).
     pub dock_own_control_centre: bool,
     /// Our control centre's volume slider plays Windows' Default Beep when the volume is changed, as Windows 10's taskbar slider did
     /// (off; PR 1435).
     pub dock_volume_preview_sound: bool,
+    /// A click on the dock's volume symbol opens our control centre with its mixer open (the output devices, each with its own
+    /// level and the programs that play on it, as EarTrumpet's flyout) instead of with nothing opened out (off). Only with our own
+    /// control centre; the wheel over the symbol is the system's volume either way.
+    pub dock_volume_mixer: bool,
     /// The parts of our control centre the user hid (Settings > Dock): names of `dock::cc_model::PARTS` (a tile, a card, the row of
     /// quick buttons) and of single quick buttons (`Quick::key`). Empty: everything the machine has is shown.
     pub dock_cc_hidden: Vec<String>,
@@ -1545,6 +1600,10 @@ pub struct Settings {
     pub dock_status_order: Vec<String>,
     /// Which of those buttons the user hid (the same keys); empty: all are shown.
     pub dock_status_hidden: Vec<String>,
+    /// When the input language is switched in the window the user types in, its short name ("ENG", "RUS") shows for a moment next to
+    /// the text caret, or the pointer when the window has no caret to find, as on a Mac (off; `dock/lang_hint.rs`). The dock shows it:
+    /// nothing runs while the dock is off.
+    pub dock_language_hint: bool,
     /// The left and the right island are as tall as the middle one (off: they are lower, as they always were). While the dock is thin
     /// under a maximised window all three are the thin height either way.
     pub dock_side_tall: bool,
@@ -1571,11 +1630,21 @@ pub struct Settings {
     /// its events are shown in the Dock's calendar, read-only (empty: none, and nothing is fetched). A secret: never logged.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub dock_calendar_url: String,
+    /// With auto-hide on: how long the pointer has to stay at the screen's edge before the dock comes up, in tens of milliseconds
+    /// (0: at once, as it always did). With a wait, the buttons along the bottom of a window can be used without the dock coming up
+    /// over them each time the pointer passes the edge.
+    pub dock_reveal_delay: u8,
     /// The dock's islands on a solid fill instead of the glass (off; issue 113).
     pub dock_opaque: bool,
+    /// Optional opacity override for the dock islands (`0..=100%`). `None` keeps the shipped defaults (100% opaque in solid mode, default HyperGlass tint in glass mode).
+    #[serde(default)]
+    pub dock_opacity: Option<u8>,
     /// The glass's tone follows what is behind it (on): light glass with dark text over a bright page. Off: the theme alone decides,
     /// glass or not (issue 388: "the dark theme randomly resets to light" over a bright window).
     pub dock_adaptive_tone: bool,
+    /// A soft shadow under the dock's and the tray's icons while the glass is light, so a white or light grey icon still shows (off;
+    /// `rf_win::dock::icon_shadow`).
+    pub dock_icon_shadow: bool,
     /// The Dock without its motions and on a solid fill: less work while a game keeps the graphics card busy (issue 133).
     pub dock_performance: bool,
     /// A thin "Show desktop" strip at the right end of the primary monitor's right island, after the bell, as on Windows' taskbar (off;
@@ -1597,6 +1666,12 @@ pub struct Settings {
     /// The bottom dock's apps beside Start and search instead of in the middle of the screen, as on Windows 10 (off). Issue 2004;
     /// the layout is vtinev's, from pull request 2021.
     pub dock_apps_left: bool,
+    /// The bottom dock's left island (Start and search) right before the apps instead of at the screen's left edge, the two centred
+    /// together, as on Windows 11 (off). Issue 971.
+    pub dock_left_centre: bool,
+    /// The space between Start and the apps while they are centred together, logical px (`layout::LEFT_CENTRE_SPACE`, 48, unless
+    /// chosen). Issue 971: the default room for the icons to grow looked like too big a gap with the magnification off.
+    pub dock_left_centre_space: u8,
     /// Legacy combined switch migrated into `dock_hide_recycle_bin` and `dock_hide_downloads` on load; kept so older files still read cleanly.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub dock_hide_places: bool,
@@ -1610,6 +1685,10 @@ pub struct Settings {
     /// only lights a card, the keys keep the selection). Both ways were asked for on Discord: a hand resting on the mouse took the
     /// selection from the keys (2026-12-04, 2026-12-06), and pointing at a card was how others chose (2026-12-07).
     pub dock_switcher_hover_selects: bool,
+    /// Our Alt+Tab switcher stands on liquid glass (on, as it always has; issue 1874). Off, the switcher opens on a solid opaque
+    /// panel instead: no glass engine, no transparency, whatever the main window's backdrop and Windows' own transparency say.
+    #[serde(skip_serializing_if = "is_true")]
+    pub dock_switcher_glass: bool,
     /// The badges programs put on their taskbar buttons (a chat's unread count) are shown on their icons in the dock (off; issue 705).
     /// They come through the tray host (`rf_win::dock::badges`), so only while it runs.
     pub dock_app_badges: bool,
@@ -1626,10 +1705,17 @@ pub struct Settings {
     /// Apps never shown in the dock: program file names or app names, separated by commas (the same request).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub dock_ignored_apps: String,
+    /// Programs whose windows never make the dock hide as for a full-screen game or video, even when they cover the whole monitor:
+    /// program file names separated by commas (for example FL64.exe, Lightshot.exe).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub dock_fullscreen_ignored_apps: String,
     /// The left island's search: a field, its button only, or none (`DockSearch`).
     pub dock_search: DockSearch,
     /// A click on the dock's search field or button opens HyperSearch instead of the Start panel (issue 41). Off by default.
     pub dock_search_hypersearch: bool,
+    /// Win+S and Win+Q open the dock's search (as a click on it) instead of Windows' search, while the Windows key opens our Start.
+    /// Off by default: with it off the keys are Windows' own, as they always were.
+    pub dock_win_search: bool,
     /// The tray icons of the right island stand closer together (18 px a cell instead of 24; off). Issue 34.
     pub dock_tray_compact: bool,
     /// The tray icons in two rows at their usual size (off). Issue 34: compact was too small on a wide screen.
@@ -1654,6 +1740,8 @@ pub struct Settings {
     /// While a window is maximised on the dock's monitor the middle island drops to the side islands' height, the band it reserves
     /// shrinks with it, and it grows back when the pointer comes near (on; the dock itself is opt-in). Off: the dock of before.
     pub dock_thin_when_maximized: bool,
+    /// Keep a thin middle island thin under the pointer while a maximised window stands on its band (off; magnification still works).
+    pub dock_keep_thin_on_hover: bool,
     /// Opt-in: contract the middle island horizontally while thin.
     pub dock_compact_when_thin: bool,
     /// In the One bar style at the bottom the middle island is a row of task buttons, a running app's with its window's title, that
@@ -1833,6 +1921,7 @@ impl Default for Settings {
             home_hidden: Vec::new(),
             home_split_drives: false,
             recent_cleared_ms: 0,
+            recent_removed: Vec::new(),
             search_history: Vec::new(),
             toolbar_hidden: Vec::new(),
             toolbar_order: Vec::new(),
@@ -1958,11 +2047,18 @@ impl Default for Settings {
             hg_saturation: HG_DEFAULT[3],
             hg_surface: HG_DEFAULT[4],
             hg_freeze_behind: false,
+            cursor_blur: false,
+            cursor_blur_opacity: rf_win::cursor_blur::Params::default().opacity,
+            cursor_blur_length: rf_win::cursor_blur::Params::default().length,
+            cursor_blur_speed: rf_win::cursor_blur::Params::default().min_speed,
+            cursor_blur_hide: rf_win::cursor_blur::Params::default().hide,
+            cursor_shake: false,
             font: None,
             text_percent: 100,
             seasonal_decor: false,
             seasonal_notice: String::new(),
             seasonal_strip_seen: String::new(),
+            seasonal_reset_done: false,
             show_toolbar: true,
             show_statusbar: true,
             statusbar_media_duration: false,
@@ -1994,6 +2090,9 @@ impl Default for Settings {
             rename_several_in_place: false,
             select_on_hover: false,
             tabs_fit_names: false,
+            vertical_tabs: false,
+            vertical_tabs_width: 200.0,
+            vertical_tabs_collapsed: false,
             list_columns_first: false,
             list_item_width: 1,
             ctrl_wheel_layouts: false,
@@ -2005,6 +2104,7 @@ impl Default for Settings {
             tab_terminal_button: true,
             preview_details: true,
             preview_autoplay_video: false,
+            preview_narrow_mode: NarrowPreviewMode::Hide,
             type_to_filter: false,
             filter_arrow_navigation: false,
             type_to_search: false,
@@ -2084,17 +2184,21 @@ impl Default for Settings {
             dock_reserve: true,
             dock_maximized_backdrop: DockMaximizedBackdrop::Off,
             dock_backdrop_always: false,
+            dock_backdrop_hide_maximized: false,
             dock_position: DockPosition::Bottom,
             dock_weather_city: String::new(),
             dock_weather_location: false,
             dock_own_start: true,
+            dock_start_icon: String::new(),
             dock_own_control_centre: true,
             dock_volume_preview_sound: false,
+            dock_volume_mixer: false,
             dock_cc_hidden: Vec::new(),
             dock_own_calendar: true,
             dock_own_notifications: true,
             dock_status_order: Vec::new(),
             dock_status_hidden: Vec::new(),
+            dock_language_hint: false,
             dock_side_tall: false,
             dock_side_same: true,
             dock_side_size: 100,
@@ -2104,8 +2208,11 @@ impl Default for Settings {
             dock_autohide_slide: false,
             dock_start_main_only: false,
             dock_calendar_url: String::new(),
+            dock_reveal_delay: 0,
             dock_opaque: false,
+            dock_opacity: None,
             dock_adaptive_tone: true,
+            dock_icon_shadow: false,
             dock_performance: false,
             dock_show_desktop: false,
             dock_hypertask: false,
@@ -2114,19 +2221,24 @@ impl Default for Settings {
             dock_labels: false,
             dock_pins_left: false,
             dock_apps_left: false,
+            dock_left_centre: false,
+            dock_left_centre_space: rf_win::dock::layout::LEFT_CENTRE_SPACE as u8,
             dock_hide_places: false,
             dock_hide_recycle_bin: false,
             dock_hide_downloads: false,
             dock_running_divider: false,
             dock_switcher_hover_selects: false,
+            dock_switcher_glass: true,
             dock_app_badges: false,
             dock_lively: false,
             dock_lock_icons: false,
             dock_corner_radius: 24,
             dock_preview_size: 100,
             dock_ignored_apps: String::new(),
+            dock_fullscreen_ignored_apps: String::new(),
             dock_search: DockSearch::Field,
             dock_search_hypersearch: false,
+            dock_win_search: false,
             dock_tray_compact: false,
             dock_tray_two_rows: false,
             dock_scroll_volume: true,
@@ -2137,6 +2249,7 @@ impl Default for Settings {
             dock_app_menu: true,
             dock_gap_menu: false,
             dock_thin_when_maximized: true,
+            dock_keep_thin_on_hover: false,
             dock_compact_when_thin: false,
             dock_window_titles: false,
             dock_start_recommended: true,
@@ -2625,6 +2738,12 @@ impl Settings {
             self.dock_one_switch = true;
         }
         self.parts_unnamed_in_old_file.clear();
+        // The New Year's decorations are off for everyone (2026-12-14): whoever had turned them on, from the strip that offered them or
+        // from Settings, finds them off once; turned on again in Settings, they stay on.
+        if !self.seasonal_reset_done {
+            self.seasonal_decor = false;
+            self.seasonal_reset_done = true;
+        }
     }
 
     /// Field by field: a value this version doesn't understand (a newer build's theme, a
@@ -2710,6 +2829,7 @@ impl Settings {
     pub(crate) fn apply_side_effects(&self) {
         rf_win::dock::layout::set_radius(self.dock_corner_radius as f32);
         rf_win::dock::preview::set_size(self.dock_preview_size.max(1) as f32 / 100.0);
+        rf_win::dock::fullscreen::set_ignored_apps(&self.dock_fullscreen_ignored_apps);
         sync_name_index(self.name_index, &self.index_excluded, self.index_hard_drives, &self.index_drives, &self.index_clouds);
         crate::i18n::set(self.language);
         crate::aliases::set(self.folder_aliases.clone());
@@ -2723,6 +2843,7 @@ impl Settings {
         rf_win::accent::set_override(rf_win::accent::parse_hex(&self.accent_color));
         crate::background::sync_tray(self.run_in_background);
         crate::background::sync_explorer_catch(self.catch_explorer_windows);
+        crate::cursor_blur::sync(self);
         crate::themes::set(&self.theme_folder);
         rf_win::thumb_disk::configure(
             local_data_dir().map(|d| d.join("thumbcache")),
@@ -2760,6 +2881,9 @@ impl Settings {
         // HyperGlass: the engine redraws every glass window once when the look changes, and does nothing for the same look again
         HG_SURFACE.store(self.hg_surface.min(100), Ordering::Relaxed);
         rf_win::glass::set_look(self.hyperglass_look());
+        if crate::background::DOCK_PROCESS.load(Ordering::Relaxed) {
+            rf_win::glass::set_tint_opacity_override(self.dock_opacity.map(|v| f32::from(v.min(100)) / 100.0));
+        }
         rf_win::glass::set_freeze_when_behind(self.hg_freeze_behind);
         gpui_windows::SMOOTH_SCROLL.store(self.smooth_scroll, Ordering::Relaxed);
         WINDOWS_FILE_EXPLORER_THEME.store(self.windows_file_explorer_theme, Ordering::Relaxed);
@@ -3037,6 +3161,17 @@ mod tests {
         assert_eq!(renderer_mode(P::Gpu, true), M::Gpu);
         assert_eq!(renderer_mode(P::Gpu, false), M::Gpu);
         assert_eq!(renderer_mode(P::Cpu, false), M::Cpu);
+    }
+
+    #[test]
+    fn the_new_years_decorations_are_turned_off_once() {
+        let mut s = super::Settings::parse_lenient("seasonal_decor = true\n").unwrap();
+        s.migrate();
+        assert!(!s.seasonal_decor && s.seasonal_reset_done);
+        // turned on again afterwards, they stay on
+        let mut s = super::Settings::parse_lenient("seasonal_decor = true\nseasonal_reset_done = true\n").unwrap();
+        s.migrate();
+        assert!(s.seasonal_decor);
     }
 
     #[test]
@@ -3664,6 +3799,17 @@ mod dock_tests {
 ").unwrap().dock_own_control_centre, "a wrong value falls back to the default");
     }
 
+    /// The volume symbol opens the mixer only for a user who asked for it: off by default and for a file from before it.
+    #[test]
+    fn the_volume_symbol_opens_the_mixer_only_when_asked_to() {
+        assert!(!Settings::default().dock_volume_mixer);
+        assert!(!Settings::parse_lenient("theme = \"dark\"\n").unwrap().dock_volume_mixer, "a file from before it: off");
+        let on = Settings { dock_volume_mixer: true, ..Default::default() };
+        let back = Settings::parse_lenient(&toml::to_string_pretty(&on).unwrap()).unwrap();
+        assert!(back.dock_volume_mixer, "on survives a save and a load");
+        assert!(!Settings::parse_lenient("dock_volume_mixer = \"yes\"\n").unwrap().dock_volume_mixer, "a wrong value falls back to the default");
+    }
+
     #[test]
     fn hyperisland_is_off_unless_turned_on() {
         assert!(!Settings::default().dock_hyperisland);
@@ -3690,6 +3836,18 @@ dock_own_notifications = 3
         assert!(wrong.dock_own_calendar && wrong.dock_own_notifications, "wrong values fall back to the default");
     }
 
+    /// The language shown at the caret is new behaviour: off by default and for a file from before it, and on survives a save.
+    #[test]
+    fn the_language_at_the_caret_is_off_unless_asked_for() {
+        assert!(!Settings::default().dock_language_hint);
+        assert!(!Settings::parse_lenient("theme = \"dark\"
+").unwrap().dock_language_hint, "a file from before it: off");
+        let on = Settings { dock_language_hint: true, ..Default::default() };
+        assert!(Settings::parse_lenient(&toml::to_string_pretty(&on).unwrap()).unwrap().dock_language_hint);
+        assert!(!Settings::parse_lenient("dock_language_hint = \"yes\"
+").unwrap().dock_language_hint, "a wrong value: off");
+    }
+
     /// The weather from the PC's position is a mode nobody gets without asking: off by default, off for a file from before it, and a
     /// wrong value costs nothing.
     #[test]
@@ -3702,6 +3860,16 @@ dock_own_notifications = 3
         assert!(!Settings::parse_lenient("dock_weather_location = \"yes\"\n").unwrap().dock_weather_location, "a wrong value falls back to off");
         // and no coordinates are ever part of the settings file
         assert!(!text.to_lowercase().contains("latitude") && !text.to_lowercase().contains("longitude"));
+    }
+
+    /// The shadow under the icons is off by default and for a file from before it; a wrong value costs nothing.
+    #[test]
+    fn the_icon_shadow_is_off_unless_asked_for() {
+        assert!(!Settings::default().dock_icon_shadow);
+        assert!(!Settings::parse_lenient("theme = \"dark\"\n").unwrap().dock_icon_shadow, "a file from before it: off");
+        let on = Settings { dock_icon_shadow: true, ..Default::default() };
+        assert!(Settings::parse_lenient(&toml::to_string_pretty(&on).unwrap()).unwrap().dock_icon_shadow);
+        assert!(!Settings::parse_lenient("dock_icon_shadow = \"yes\"\n").unwrap().dock_icon_shadow, "a wrong value falls back to off");
     }
 
     #[test]
@@ -3718,28 +3886,33 @@ dock_own_notifications = 3
     fn the_dock_settings_round_trip() {
         use super::DockPosition;
         assert_eq!(Settings::default().dock_position, DockPosition::Bottom);
-        let s = Settings { dock_enabled: true, dock_reserve: false, dock_window_titles: true, dock_position: DockPosition::Right, dock_weather_city: "Erzincan".into(), ..Default::default() };
+        assert!(Settings::default().dock_start_icon.is_empty());
+        assert!(Settings::parse_lenient("theme = \"dark\"\n").unwrap().dock_start_icon.is_empty());
+        let s = Settings { dock_enabled: true, dock_reserve: false, dock_window_titles: true, dock_position: DockPosition::Right, dock_weather_city: "Erzincan".into(), dock_start_icon: "custom-start.png".into(), ..Default::default() };
         let text = toml::to_string_pretty(&s).unwrap();
         let back = Settings::parse_lenient(&text).unwrap();
         assert!(back.dock_enabled);
         assert!(!back.dock_reserve);
         assert!(back.dock_window_titles);
         assert_eq!(back.dock_weather_city, "Erzincan");
+        assert_eq!(back.dock_start_icon, "custom-start.png");
         assert_eq!(back.dock_position, DockPosition::Right);
         assert_eq!(back.dock_position.edge(), rf_win::dock::layout::DockEdge::Right);
         assert_eq!(Settings::default().dock_maximized_backdrop, super::DockMaximizedBackdrop::Off);
         assert!(!Settings::default().dock_backdrop_always);
         assert!(!super::DockMaximizedBackdrop::Off.is_on());
-        assert!(!super::DockMaximizedBackdrop::Off.needs_maximized_watch(false));
-        assert!(!super::DockMaximizedBackdrop::Off.needs_maximized_watch(true));
+        assert!(!super::DockMaximizedBackdrop::Off.needs_maximized_watch(false, false));
+        assert!(!super::DockMaximizedBackdrop::Off.needs_maximized_watch(true, false));
+        assert!(!super::DockMaximizedBackdrop::Off.needs_maximized_watch(true, true));
         for mode in [
             super::DockMaximizedBackdrop::MergeBar,
             super::DockMaximizedBackdrop::Blur,
             super::DockMaximizedBackdrop::Solid,
         ] {
             assert!(mode.is_on());
-            assert!(mode.needs_maximized_watch(false));
-            assert!(!mode.needs_maximized_watch(true));
+            assert!(mode.needs_maximized_watch(false, false));
+            assert!(!mode.needs_maximized_watch(true, false));
+            assert!(mode.needs_maximized_watch(true, true), "stepping the bar back needs the maximised state even with the bar always on");
             for always in [false, true] {
                 let m = Settings { dock_maximized_backdrop: mode, dock_backdrop_always: always, ..Default::default() };
                 let back_m = Settings::parse_lenient(&toml::to_string_pretty(&m).unwrap()).unwrap();
@@ -3859,6 +4032,21 @@ dock_own_notifications = 3
         let parsed = Settings::parse_lenient(&text).unwrap();
         assert!(!parsed.ctrl_number_tabs);
         assert!(!parsed.ctrl_9_last_tab);
+    }
+
+    #[test]
+    fn vertical_tabs_default_off_and_round_trip() {
+        assert!(!Settings::default().vertical_tabs);
+        assert_eq!(Settings::default().vertical_tabs_width, 200.0);
+        assert!(!Settings::default().vertical_tabs_collapsed);
+        assert!(!Settings::parse_lenient("theme = \"dark\"\n").unwrap().vertical_tabs);
+
+        let custom = Settings { vertical_tabs: true, vertical_tabs_width: 240.0, vertical_tabs_collapsed: true, ..Default::default() };
+        let text = toml::to_string_pretty(&custom).unwrap();
+        let parsed = Settings::parse_lenient(&text).unwrap();
+        assert!(parsed.vertical_tabs);
+        assert_eq!(parsed.vertical_tabs_width, 240.0);
+        assert!(parsed.vertical_tabs_collapsed);
     }
 
     #[test]

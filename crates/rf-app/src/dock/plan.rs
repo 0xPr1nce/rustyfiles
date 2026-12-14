@@ -336,6 +336,17 @@ pub fn right_width_secondary(clock_width: f32, bell: bool) -> f32 {
     SIDE_PAD + clock_width + if bell { RIGHT_GAP + BUTTON } else { 0.0 } + SIDE_PAD
 }
 
+/// The lengths along the edge of a secondary monitor's left and right island, with the search as `search` and with the bell or
+/// without (dock units). On the right edge the islands stand: the search is a button under the Start button and the clock is a
+/// block [`CLOCK_H`] high, whatever the words of the horizontal row take (issue 2192).
+pub fn secondary_lengths(vertical: bool, search: rf_win::dock::monitors::Search, clock_width: f32, bell: bool) -> (f32, f32) {
+    if !vertical {
+        return (left_width_secondary(search), right_width_secondary(clock_width, bell));
+    }
+    let button = if shown_search(search).is_some() { LOGO_GAP + SEARCH_BUTTON } else { 0.0 };
+    (2.0 * SIDE_PAD + LOGO + button, right_width_secondary(CLOCK_H, bell))
+}
+
 // ---- the middle island
 
 /// The middle island's width at rest for this many icons and separators (`rf_win` has the formula; icons at rest are 44 px).
@@ -806,6 +817,20 @@ mod tests {
         let empty = ClockLines { time: String::new(), date: String::new() };
         assert_eq!(vertical_scale(&empty, 48.0), 1.0);
         assert_eq!(vertical_room(30.0), CLOCK_PAD, "a thinner-than-padding island still leaves the padding");
+    }
+
+    /// On the right edge the side islands stand: a secondary monitor's are as long as Start over the search button, and the clock
+    /// block with the bell, whatever the horizontal row's widths are (issue 2192).
+    #[test]
+    fn a_vertical_secondary_dock_is_measured_along_its_edge() {
+        use rf_win::dock::monitors::Search;
+        let clock = clock_width(&ClockLines { time: "8:52 am".into(), date: "13/12/2026".into() });
+        // padding, Start, gap, search button, padding; padding, clock block, gap, bell, padding: a field has no room on this edge
+        assert_eq!(secondary_lengths(true, Search::Field, clock, true), (88.0, 88.0));
+        assert_eq!(secondary_lengths(true, Search::Button, clock, true), (88.0, 88.0));
+        assert_eq!(secondary_lengths(true, Search::Button, clock, false).1, 52.0);
+        // the horizontal dock is measured as before
+        assert_eq!(secondary_lengths(false, Search::Field, clock, true).1, right_width_secondary(clock, true));
     }
 
     #[test]

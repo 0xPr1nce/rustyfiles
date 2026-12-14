@@ -87,6 +87,8 @@ pub struct Prefs {
     pub maximized_backdrop: crate::settings::DockMaximizedBackdrop,
     /// Keep the chosen backdrop strip active even without a maximised window (issue 984).
     pub backdrop_always: bool,
+    /// Step the strip back while a window is maximised, and keep it up the rest of the time.
+    pub hide_maximized: bool,
     pub position: DockEdge,
     /// The weather city, trimmed. Empty: no weather from a city.
     pub city: String,
@@ -102,6 +104,8 @@ pub struct Prefs {
     pub pins_left: bool,
     /// The bottom dock's apps beside Start and search instead of in the middle (issue 2004).
     pub apps_left: bool,
+    /// The bottom dock's left island right before the apps, the two centred together, with the space between them (issue 971).
+    pub left_centre: Option<u8>,
     /// The side islands are as tall as the middle one.
     pub side_tall: bool,
     /// When true, side islands follow `size`; when false, they use `side_size`.
@@ -120,6 +124,8 @@ pub struct Prefs {
     pub opaque: bool,
     /// The One bar's task buttons with window titles (`thin::titles_wanted`): the middle islands lay their items out again.
     pub window_titles: bool,
+    /// Optional island opacity override (`0..=100`, `None` = shipped defaults).
+    pub opacity: Option<u8>,
     /// The islands' corner radius (logical px).
     pub radius: u8,
     /// How much the middle island icons grow under the pointer. Kept here so a change redraws them at once (issue 2431).
@@ -132,6 +138,7 @@ impl Prefs {
             reserve: s.dock_reserve,
             maximized_backdrop: s.dock_maximized_backdrop,
             backdrop_always: s.dock_backdrop_always,
+            hide_maximized: s.dock_backdrop_hide_maximized,
             position: s.dock_position.edge(),
             city: s.dock_weather_city.trim().to_string(),
             location: s.dock_weather_location,
@@ -140,6 +147,7 @@ impl Prefs {
             apps_where: s.dock_apps_where,
             pins_left: s.dock_pins_left,
             apps_left: s.dock_apps_left,
+            left_centre: s.dock_left_centre.then_some(s.dock_left_centre_space),
             side_tall: s.dock_side_tall,
             side_same: s.dock_side_same,
             side_size: s.dock_side_size,
@@ -149,6 +157,7 @@ impl Prefs {
             autohide: s.dock_autohide,
             opaque: s.dock_opaque || s.dock_performance,
             window_titles: super::thin::titles_wanted(s),
+            opacity: s.dock_opacity.map(|v| v.min(100)),
             radius: s.dock_corner_radius,
             magnify: s.dock_magnify,
         }
@@ -182,6 +191,7 @@ pub struct Changes {
     pub autohide: bool,
     pub opaque: bool,
     pub magnify: bool,
+    pub opacity: bool,
 }
 
 pub fn changes(old: &Prefs, new: &Prefs) -> Changes {
@@ -192,13 +202,14 @@ pub fn changes(old: &Prefs, new: &Prefs) -> Changes {
         monitors: old.all_monitors != new.all_monitors,
         apps: old.apps_where != new.apps_where || old.pins_left != new.pins_left || old.window_titles != new.window_titles,
         // (a new corner radius: the islands' windows take new regions and their glass new corners, as when their height changes)
-        side: old.side_tall != new.side_tall || old.radius != new.radius || old.position != new.position || old.apps_left != new.apps_left,
+        side: old.side_tall != new.side_tall || old.radius != new.radius || old.position != new.position || old.apps_left != new.apps_left || old.left_centre != new.left_centre,
         side_size: old.side_same != new.side_same || old.side_size != new.side_size,
         status: old.status != new.status || old.position != new.position,
         search: old.search != new.search || old.start_main_only != new.start_main_only || old.position != new.position,
         autohide: old.autohide != new.autohide,
         opaque: old.opaque != new.opaque,
         magnify: old.magnify != new.magnify,
+        opacity: old.opacity != new.opacity,
     }
 }
 
@@ -335,6 +346,8 @@ struct Dock {
     sliding: bool,
     /// Where the slide under way has got to (0 up, 1 away): a slide the other way begins there, not at its own start.
     slide_p: f32,
+    /// Auto-hide: since when the pointer has been at the screen's edge without leaving it (`Settings::dock_reveal_delay`).
+    edge_since: Option<Instant>,
 }
 
 impl Dock {
@@ -421,7 +434,7 @@ impl Host {
         let (mon, area) = self.area_of(dock)?;
         let size = fitted_factor(self.prefs.size, &mon, self.prefs.position);
         let side_size = fitted_side_factor(&self.prefs, &mon);
-        Some(geo_for(&mon, area, dock.widths, size, side_size, self.prefs.side_tall, self.prefs.apps_left, self.prefs.position))
+        Some(geo_for(&mon, area, dock.widths, size, side_size, self.prefs.side_tall, self.prefs.apps_left, self.prefs.left_centre, self.prefs.position))
     }
 
     /// The scale and the size factor a dock is drawn at.
@@ -444,13 +457,17 @@ impl Host {
         let Some((mon, area)) = self.area_of(dock) else { return dock.content };
         let unit = rf_win::dock::size::unit(mon.scale(), fitted_factor(self.prefs.size, &mon, self.prefs.position)).max(0.01);
         let side_unit = rf_win::dock::size::unit(mon.scale(), fitted_side_factor(&self.prefs, &mon)).max(0.01);
+        // (on the right edge the side islands stand, and are measured along it: issue 2192)
+        let vertical = self.prefs.position == DockEdge::Right;
+        let (left_field, right_with_bell) = plan::secondary_lengths(vertical, Search::Field, self.clock_width, true);
+        let (left_button, _) = plan::secondary_lengths(vertical, Search::Button, self.clock_width, true);
         monitors::content(
             false,
             &Wants {
                 area: layout::edge_axes(area, self.prefs.position).width() as f32 / side_unit,
-                left_field: plan::left_width_secondary(Search::Field),
-                left_button: plan::left_width_secondary(Search::Button),
-                right_with_bell: plan::right_width_secondary(self.clock_width, true),
+                left_field,
+                left_button,
+                right_with_bell,
                 middle: dock.widths.middle * (unit / side_unit),
             },
         )
@@ -468,11 +485,13 @@ impl Host {
 /// `side_size`: the independent size factor for the left and right islands (equal to `size` when `dock_side_same` is on).
 /// `side_tall`: the side islands are as tall as the middle one (the setting); the layout then gives them at least that height at rest.
 /// `apps_left`: the middle island beside the left one (the bottom edge only, issue 2004).
-fn geo_for(mon: &MonitorInfo, area: Rect, widths: Widths, size: f32, side_size: f32, side_tall: bool, apps_left: bool, edge: DockEdge) -> Geo {
+/// `left_centre`: the left island this many design units before the middle one, the two centred together (the bottom edge only,
+/// issue 971).
+fn geo_for(mon: &MonitorInfo, area: Rect, widths: Widths, size: f32, side_size: f32, side_tall: bool, apps_left: bool, left_centre: Option<u8>, edge: DockEdge) -> Geo {
     let scale = mon.scale();
     let unit = rf_win::dock::size::unit(scale, size);
     let side_unit = rf_win::dock::size::unit(scale, side_size);
-    let islands = layout::islands_sized_on_edge(area, unit, side_unit, widths, side_tall || edge == DockEdge::Right, edge, apps_left);
+    let islands = layout::islands_sized_on_edge(area, unit, side_unit, widths, side_tall || edge == DockEdge::Right, edge, apps_left, left_centre.map(f32::from));
     Geo {
         scale,
         unit,
@@ -620,6 +639,13 @@ pub fn island_window_on(mon: MonId, kind: Kind, cx: &App) -> Option<(AnyWindowHa
 }
 
 /// An island's glass on the active monitor (its tone is the panel's).
+/// The dock in use: its monitor and its left island's glass (what the Start button's menu opens from).
+pub fn active_left_glass(cx: &App) -> Option<(MonId, Rc<RefCell<IslandGlass>>)> {
+    let h = cx.try_global::<Host>()?;
+    let d = h.active_dock();
+    Some((d.id, d.placed_of(Kind::Left)?.glass.clone()))
+}
+
 pub fn island_glass(kind: Kind, cx: &App) -> Option<Rc<RefCell<IslandGlass>>> {
     let h = cx.try_global::<Host>()?;
     h.active_dock().placed_of(kind).map(|p| p.glass.clone())
@@ -785,8 +811,8 @@ pub fn frame_palette(glass: &RefCell<IslandGlass>, window: &mut Window) -> (Pale
     let now = backdrop::now_ms();
     let (pal, settled, fallback) = {
         let g = glass.borrow();
-        // (a solid island paints its own fill like one whose glass is not running, unless handed off to a unified merged bar)
-        (g.palette(now), g.tone_settled(now), !g.merged() && (g.fallback() || g.plain()))
+        // (a solid island paints its own fill like one whose glass is not running, unless handed off to a unified merged bar or set to 0%)
+        (g.palette(now), g.tone_settled(now), !g.merged() && !g.opacity_zero() && (g.fallback() || g.plain()))
     };
     if !settled {
         window.request_animation_frame();
@@ -1075,7 +1101,8 @@ pub(super) fn backdrop_inputs(cx: &App) -> Option<Vec<super::band_backdrop::MonI
         crate::settings::DockMaximizedBackdrop::Solid => rf_win::dock::band_backdrop::Style::Solid,
     };
     let always = host.prefs.backdrop_always;
-    let read_pending = !always && super::thin::is_read_pending(cx);
+    let hide_maximized = host.prefs.hide_maximized;
+    let read_pending = (!always || hide_maximized) && super::thin::is_read_pending(cx);
     let dark = cx.try_global::<Env>().is_none_or(|e| e.dark);
     let edge = host.prefs.position;
     let glass_avail = crate::settings::glass_available();
@@ -1095,8 +1122,10 @@ pub(super) fn backdrop_inputs(cx: &App) -> Option<Vec<super::band_backdrop::MonI
             let unit = rf_win::dock::size::unit(scale, size);
             let fallback = rf_win::dock::thin::reserved_thickness(unit, super::thin::band_is_thin_on(d.id, cx));
             let band = rf_win::dock::band_backdrop::band_rect(area, mon.work, edge, fallback);
-            let maximized = !always && super::thin::is_maximized_on(d.id, cx);
-            let wanted = rf_win::dock::band_backdrop::wanted(host.prefs.reserve, host.prefs.autohide, d.fullscreen, d.tucked, maximized, always);
+            let maximized = (!always || hide_maximized) && super::thin::is_maximized_on(d.id, cx);
+            // (the switch hides the bar for a MAXIMISED window, not for one merely snapped to the band)
+            let stands = if hide_maximized { super::thin::is_zoomed_on(d.id, cx) } else { maximized };
+            let wanted = rf_win::dock::band_backdrop::wanted(host.prefs.reserve, host.prefs.autohide, d.fullscreen, d.tucked, stands, always, hide_maximized);
             let rest_side = |kind: Kind| {
                 let g = d.geo?.glass(kind);
                 Some(layout::edge_axes(lowered_rect(layout::edge_axes(g, edge), d.side_drop), edge))
@@ -1589,14 +1618,14 @@ fn open_dock(d: &monitors::Display, cx: &mut App) {
         sliding: false,
         slide_p: 0.0,
         inside_at: None,
+        edge_since: None,
         region: None,
         side_drop: 0,
         told_bands: Vec::new(),
     };
     dock.content = host.content_of(&dock);
     // (the islands are as wide as their content says: the search as a button on a narrow monitor, no bell when it has gone)
-    dock.widths.left = plan::left_width_secondary(dock.content.search);
-    dock.widths.right = plan::right_width_secondary(plan::clock_width(&lines), dock.content.bell);
+    (dock.widths.left, dock.widths.right) = plan::secondary_lengths(host.prefs.position == DockEdge::Right, dock.content.search, plan::clock_width(&lines), dock.content.bell);
     let Some(geo) = host.compute_geo(&dock) else { return };
     let scale = d.info.scale();
     dock.geo = Some(geo);
@@ -1797,6 +1826,7 @@ fn sync_autohide(cx: &mut App) {
             for d in &mut h.docks {
                 d.tucked = false;
                 d.inside_at = None;
+                d.edge_since = None;
             }
         }
         for id in tucked {
@@ -1974,6 +2004,13 @@ fn slide_tuck(mon: MonId, cx: &mut App) {
     .detach();
 }
 
+/// Whether the pointer has stayed at the screen's edge long enough to bring a hidden dock up: `since` is when it got there (`None`:
+/// it is not there now). A pointer that only passes the edge on its way to the buttons at the bottom of a window leaves it before
+/// `wait` is over, and the dock stays down; with no wait it comes up at once, as it always did.
+fn edge_held(since: Option<Instant>, now: Instant, wait: Duration) -> bool {
+    since.is_some_and(|t| now.duration_since(t) >= wait)
+}
+
 /// The pointer's place on the screen in device px.
 fn cursor_px() -> Option<(i32, i32)> {
     let mut p = windows::Win32::Foundation::POINT::default();
@@ -1992,6 +2029,7 @@ fn autohide_step(cx: &mut App) -> bool {
     let busy = super::panel::is_open(cx) || super::app_menu::is_open(cx) || super::island_menu::is_open(cx) || super::sys_menu::is_open(cx);
     let for_windows = cx.try_global::<Settings>().is_some_and(|s| s.dock_autohide_windows);
     let after = cx.try_global::<Settings>().map_or(AUTOHIDE_AFTER, |s| Duration::from_millis(u64::from(s.dock_autohide_delay) * 100));
+    let reveal_after = Duration::from_millis(cx.try_global::<Settings>().map_or(0, |s| s.dock_reveal_delay as u64 * 10));
     let looks: Vec<(MonId, rf_win::dock::layout::Rect, i32, bool)> = host
         .docks
         .iter()
@@ -1999,15 +2037,28 @@ fn autohide_step(cx: &mut App) -> bool {
             let unit = host.scale_size_of(d).map_or(1.0, |(s, z)| rf_win::dock::size::unit(s, z));
             let side_unit = host.scale_side_size_of(d).map_or(unit, |(s, z)| rf_win::dock::size::unit(s, z));
             let rect = host.area_of(d).map_or(d.monitor.rect, |(m, _)| m.rect);
-            // (where the islands stand when they are up: a window there covers the dock)
-            let covered = !for_windows || d.geo.as_ref().is_none_or(|g| rf_win::dock::covered::window_over(&[g.islands.left, g.islands.middle, g.islands.right]));
+            // (where the islands' glass stands when they are up: a window there covers the dock.
+            // Only the glass counts, not the whole placement window: the halo margin around the glass
+            // is transparent and lets the pointer through, so a window merely touching it must not hide the dock.
+            // A dock without geometry counts as not covered: it must not tuck itself, let alone all docks.)
+            let covered = !for_windows
+                || d.geo.as_ref().is_some_and(|g| {
+                    rf_win::dock::covered::window_over(&[g.islands.left, g.islands.middle, g.islands.right])
+                });
             (d.id, rect, band_thickness_for(unit, side_unit, host.prefs.position == DockEdge::Right, false), covered)
         })
         .collect();
+    // Auto-hide is one setting for every dock: a window covering the dock on
+    // any monitor tucks all of them in the same step, so the secondary dock
+    // does not linger up just because its own screen has no covering window.
+    // (A dock still untucks on its own edge, a kept panel, or when nothing
+    // covers any dock any more — the decision's `!covered` branch.)
+    let any_covered = looks.iter().any(|(_, _, _, covered)| *covered);
     let now = Instant::now();
     let mut changed = Vec::new();
     let Some(h) = host_mut(cx) else { return false };
-    for (id, r, band, covered) in looks {
+    for (id, r, band, _covered) in looks {
+        let covered = any_covered;
         let Some(d) = h.docks.iter_mut().find(|d| d.id == id) else { continue };
         let edge = h.prefs.position;
         let r = layout::edge_axes(r, edge);
@@ -2022,6 +2073,9 @@ fn autohide_step(cx: &mut App) -> bool {
             in_x && in_y && y >= r.bottom - band - 16,
             busy && id == active,
         );
+        // Only the pointer is made to wait: the Start panel opened by the Windows key (`kept`) still brings the dock up at once.
+        d.edge_since = if at_edge { Some(d.edge_since.unwrap_or(now)) } else { None };
+        let at_edge = edge_held(d.edge_since, now, reveal_after);
         if !d.tucked && (near || kept) {
             d.inside_at = Some(now);
         }
@@ -2072,8 +2126,28 @@ fn wake_glass_poll(cx: &mut App) {
 /// (PR 1423); both from a task of the message loop, as every glass call here is made (see the module docs: letting go of the glass
 /// engine and attaching it again restyle the window, and inside an update of the app GPUI could not take the messages that brings).
 fn apply_opaque(cx: &mut App) {
+    let Some(on) = cx.try_global::<Host>().map(|h| h.prefs.opaque) else { return };
+    set_plain(cx, on);
+}
+
+/// The islands go plain (no glass) while the bar's "hide when maximized" switch is on and a window is maximized: opaque, like the
+/// taskbar in TranslucentTB's normal mode, and glass again in the background. Called whenever that state may have changed.
+pub(super) fn sync_plain(cx: &mut App) {
+    let Some((opaque, hide, zoomed)) = cx.try_global::<Host>().map(|h| {
+        (h.prefs.opaque, h.prefs.hide_maximized, h.docks.iter().any(|d| super::thin::is_zoomed_on(d.id, cx)))
+    }) else {
+        return;
+    };
+    let on = opaque || (hide && zoomed);
+    if super::look::plain() == on {
+        return;
+    }
+    set_plain(cx, on);
+}
+
+/// Turns every island's glass off (plain) or back on; the windows paint again afterwards.
+fn set_plain(cx: &mut App, on: bool) {
     let Some(host) = cx.try_global::<Host>() else { return };
-    let on = host.prefs.opaque;
     super::look::set_plain(on);
     let glasses: Vec<Rc<RefCell<IslandGlass>>> = host.docks.iter().flat_map(|d| d.placed.iter().map(|p| p.glass.clone())).collect();
     cx.spawn(async move |cx| {
@@ -2083,6 +2157,33 @@ fn apply_opaque(cx: &mut App) {
         let _ = cx.update(|cx| {
             crate::shell::cover::refresh_dock_windows(cx);
             if !on {
+                wake_glass_poll(cx);
+            }
+        });
+    })
+    .detach();
+}
+
+/// The "dock opacity" slider changed: every island's glass tint and fallback fill follow the override (`None` = shipped defaults, with
+/// `0%` suppressing the glass shape), and the islands paint again. Runs the glass update from a message-loop task and repaints at
+/// the end of that task (like [`apply_opaque`]) so `frame_palette` never paints the stale state.
+fn apply_opacity(cx: &mut App) {
+    let Some(host) = cx.try_global::<Host>() else { return };
+    let op = host.prefs.opacity;
+    let plain = host.prefs.opaque;
+    super::look::set_opacity(op);
+    rf_win::glass::set_tint_opacity_override(op.map(|v| f32::from(v) / 100.0));
+    let glasses: Vec<Rc<RefCell<IslandGlass>>> = host.docks.iter().flat_map(|d| d.placed.iter().map(|p| p.glass.clone())).collect();
+    cx.spawn(async move |cx| {
+        let mut leaving_zero = false;
+        for g in glasses {
+            let mut g = g.borrow_mut();
+            leaving_zero |= g.opacity_zero() && op != Some(0);
+            g.set_opacity_zero(op == Some(0));
+        }
+        let _ = cx.update(|cx| {
+            crate::shell::cover::refresh_dock_windows(cx);
+            if !plain && leaving_zero {
                 wake_glass_poll(cx);
             }
         });
@@ -2303,6 +2404,9 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
             middle.update(cx, |_, cx| cx.notify());
         }
     }
+    if ch.opacity {
+        apply_opacity(cx);
+    }
     if ch.city
         && let Some(left) = left
     {
@@ -2377,6 +2481,8 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
     }
     // the thin dock follows its switch (see thin.rs)
     super::thin::on_settings(cx);
+    // the language at the caret follows its switch (see lang_hint.rs)
+    super::lang_hint::on_settings(cx);
     crate::shell::cover::refresh_dock_windows(cx);
     // (the taskbar's hide may just have been switched: the slow watch would see it too)
     super::corners::refresh(cx);
@@ -2489,6 +2595,7 @@ pub fn shutdown(cx: &mut App) {
     // the desktop cover goes next: its windows close and Explorer's desktop is simply visible again
     crate::shell::cover::stop(cx);
     super::thin::shutdown(cx);
+    super::lang_hint::shutdown(cx);
     super::panel::shutdown(cx);
     rf_win::dock::system::watch_all_monitors(false);
     host.secondary_watch = None;
@@ -2557,9 +2664,11 @@ fn open_island<V: Render + 'static>(
 /// The dock process's start (called once, with the settings loaded, after the application is running).
 pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     let prefs = Prefs::of(cx.global::<Settings>());
-    // (before the islands are made: each glass takes the switch when it is made)
+    // (before the islands are made: each glass takes the switch and opacity when it is made)
     super::look::set_plain(prefs.opaque);
     super::thin::set_window_titles(prefs.window_titles);
+    super::look::set_opacity(prefs.opacity);
+    rf_win::glass::set_tint_opacity_override(prefs.opacity.map(|v| f32::from(v) / 100.0));
     super::backdrop::set_adaptive(cx.global::<Settings>().dock_adaptive_tone);
     // the published calendar's events (`cal_feed.rs`): the cached copy at once, the network in the background
     super::cal_feed::sync(&cx.global::<Settings>().dock_calendar_url);
@@ -2592,7 +2701,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
 
     let lines = rf_win::dock::clock::system_lines(super::right::clock_seconds_on(cx));
     let widths = Widths { left: plan::left_width(None), middle: plan::middle_width_at_rest(2, 0), right: plan::right_width(&lines) };
-    let geo = geo_for(&monitor, area, widths, size, side_size, prefs.side_tall, prefs.apps_left, prefs.position);
+    let geo = geo_for(&monitor, area, widths, size, side_size, prefs.side_tall, prefs.apps_left, prefs.left_centre, prefs.position);
 
     let mut home = Dock {
         id: MonId::HOME,
@@ -2612,6 +2721,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         sliding: false,
         slide_p: 0.0,
         inside_at: None,
+        edge_since: None,
         region: None,
         side_drop: 0,
         told_bands: Vec::new(),
@@ -2699,6 +2809,8 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     super::thin::start(cx);
     // the full-edge backdrop strip behind the Dock (nothing runs while the setting is off)
     super::band_backdrop::start(cx);
+    // the input language at the caret when it is switched (the setting's switch; nothing runs when it is off)
+    super::lang_hint::start(cx);
     // The other programs' tray icons (nothing at all without a tray source: see tray_source.rs). After the setup job above has been queued:
     // the strip asks for a wider right island at once, and that placement must come after the first one, which was worked out for the
     // island without a strip and would otherwise be the last word.
@@ -2925,7 +3037,7 @@ mod tests {
     }
 
     fn prefs(reserve: bool, city: &str) -> Prefs {
-        Prefs { reserve, maximized_backdrop: Default::default(), backdrop_always: false, position: rf_win::dock::layout::DockEdge::Bottom, city: city.into(), location: false, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, pins_left: false, apps_left: false, side_tall: false, side_same: true, side_size: 100, status: Default::default(), search: Default::default(), start_main_only: false, autohide: false, opaque: false, window_titles: false, radius: 24, magnify: crate::settings::DockMagnify::Full }
+        Prefs { reserve, maximized_backdrop: Default::default(), backdrop_always: false, hide_maximized: false, position: rf_win::dock::layout::DockEdge::Bottom, city: city.into(), location: false, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, pins_left: false, apps_left: false, left_centre: None, side_tall: false, side_same: true, side_size: 100, status: Default::default(), search: Default::default(), start_main_only: false, autohide: false, opaque: false, window_titles: false, opacity: None, radius: 24, magnify: crate::settings::DockMagnify::Full }
     }
 
     #[test]
@@ -2974,6 +3086,22 @@ mod tests {
     }
 
     #[test]
+    fn auto_hide_waits_for_the_pointer_to_stay_at_the_edge() {
+        use super::edge_held;
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let wait = Duration::from_millis(300);
+        // no wait set: at once, as before
+        assert!(edge_held(Some(t0), t0, Duration::ZERO));
+        // a wait: not while the pointer has only just got there, then once it has stayed
+        assert!(!edge_held(Some(t0), t0 + Duration::from_millis(160), wait), "passing the edge on the way to a window's buttons");
+        assert!(edge_held(Some(t0), t0 + wait, wait));
+        // not at the edge: never, however long the wait has been over
+        assert!(!edge_held(None, t0 + wait * 10, wait));
+        assert!(!edge_held(None, t0, Duration::ZERO));
+    }
+
+    #[test]
     fn preferences_come_from_the_settings_trimmed() {
         let s = Settings { dock_reserve: false, dock_weather_city: "  Erzincan ".into(), ..Default::default() };
         assert_eq!(Prefs::of(&s), prefs(false, "Erzincan"));
@@ -2986,8 +3114,8 @@ mod tests {
     fn the_switch_for_the_position_changes_the_weather_source_like_the_city_does() {
         let base = prefs(true, "Ankara");
         let located = Prefs { location: true, ..base.clone() };
-        assert_eq!(changes(&base, &located), Changes { reserve: false, city: true, size: false, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, magnify: false });
-        assert_eq!(changes(&located, &located), Changes { reserve: false, city: false, size: false, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, magnify: false });
+        assert_eq!(changes(&base, &located), Changes { reserve: false, city: true, size: false, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, magnify: false, opacity: false });
+        assert_eq!(changes(&located, &located), Changes { reserve: false, city: false, size: false, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, magnify: false, opacity: false });
         // off by default, and the settings carry it through
         assert!(!Prefs::of(&Settings::default()).location);
         assert!(Prefs::of(&Settings { dock_weather_location: true, ..Default::default() }).location);
@@ -2996,14 +3124,14 @@ mod tests {
     #[test]
     fn only_what_changed_is_applied() {
         let base = prefs(true, "Ankara");
-        assert_eq!(changes(&base, &base), Changes { reserve: false, city: false, size: false, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, magnify: false });
-        assert_eq!(changes(&base, &prefs(false, "Ankara")), Changes { reserve: true, city: false, size: false, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, magnify: false });
-        assert_eq!(changes(&base, &prefs(true, "İzmir")), Changes { reserve: false, city: true, size: false, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, magnify: false });
-        assert_eq!(changes(&base, &prefs(false, "")), Changes { reserve: true, city: true, size: false, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, magnify: false });
+        assert_eq!(changes(&base, &base), Changes { reserve: false, city: false, size: false, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, magnify: false, opacity: false });
+        assert_eq!(changes(&base, &prefs(false, "Ankara")), Changes { reserve: true, city: false, size: false, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, magnify: false, opacity: false });
+        assert_eq!(changes(&base, &prefs(true, "İzmir")), Changes { reserve: false, city: true, size: false, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, magnify: false, opacity: false });
+        assert_eq!(changes(&base, &prefs(false, "")), Changes { reserve: true, city: true, size: false, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, magnify: false, opacity: false });
         let still = Prefs { magnify: crate::settings::DockMagnify::Off, ..base.clone() };
         assert!(changes(&base, &still).magnify, "issue 2431: the running dock redraws the icons when magnification changes");
         let bigger = Prefs { size: crate::dock::size_pref::DockSizePref::from_permille(1200), ..base.clone() };
-        assert_eq!(changes(&base, &bigger), Changes { reserve: false, city: false, size: true, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, magnify: false });
+        assert_eq!(changes(&base, &bigger), Changes { reserve: false, city: false, size: true, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, magnify: false, opacity: false });
     }
 
     /// What a window has before the first layout is the layout's own margins, times the dock's size factor.
@@ -3034,10 +3162,10 @@ mod tests {
     fn the_switch_and_the_apps_rule_are_changes_the_running_dock_acts_on() {
         let base = prefs(true, "Ankara");
         let off = Prefs { all_monitors: false, ..base.clone() };
-        assert_eq!(changes(&base, &off), Changes { reserve: false, city: false, size: false, monitors: true, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, magnify: false });
+        assert_eq!(changes(&base, &off), Changes { reserve: false, city: false, size: false, monitors: true, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, magnify: false, opacity: false });
         let by_window = Prefs { apps_where: crate::settings::DockAppsWhere::Window, ..base.clone() };
-        assert_eq!(changes(&base, &by_window), Changes { reserve: false, city: false, size: false, monitors: false, apps: true, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, magnify: false });
-        assert_eq!(changes(&base, &base), Changes { reserve: false, city: false, size: false, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, magnify: false });
+        assert_eq!(changes(&base, &by_window), Changes { reserve: false, city: false, size: false, monitors: false, apps: true, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, magnify: false, opacity: false });
+        assert_eq!(changes(&base, &base), Changes { reserve: false, city: false, size: false, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, magnify: false, opacity: false });
     }
 
     #[test]
@@ -3045,11 +3173,11 @@ mod tests {
         let base = prefs(true, "Ankara");
         assert!(changes(&base, &Prefs { window_titles: true, ..base.clone() }).apps, "task buttons lay the middle island out again");
         let tall = Prefs { side_tall: true, ..base.clone() };
-        assert_eq!(changes(&base, &tall), Changes { reserve: false, city: false, size: false, monitors: false, apps: false, side: true, side_size: false, status: false, search: false, autohide: false, opaque: false, magnify: false });
+        assert_eq!(changes(&base, &tall), Changes { reserve: false, city: false, size: false, monitors: false, apps: false, side: true, side_size: false, status: false, search: false, autohide: false, opaque: false, magnify: false, opacity: false });
         let bigger_sides = Prefs { side_size: 125, ..base.clone() };
-        assert_eq!(changes(&base, &bigger_sides), Changes { reserve: false, city: false, size: false, monitors: false, apps: false, side: false, side_size: true, status: false, search: false, autohide: false, opaque: false, magnify: false });
+        assert_eq!(changes(&base, &bigger_sides), Changes { reserve: false, city: false, size: false, monitors: false, apps: false, side: false, side_size: true, status: false, search: false, autohide: false, opaque: false, magnify: false, opacity: false });
         let reordered = Prefs { status: [vec!["volume".into()], Vec::new()], ..base.clone() };
-        assert_eq!(changes(&base, &reordered), Changes { reserve: false, city: false, size: false, monitors: false, apps: false, side: false, side_size: false, status: true, search: false, autohide: false, opaque: false, magnify: false });
+        assert_eq!(changes(&base, &reordered), Changes { reserve: false, city: false, size: false, monitors: false, apps: false, side: false, side_size: false, status: true, search: false, autohide: false, opaque: false, magnify: false, opacity: false });
         let hidden = Prefs { status: [Vec::new(), vec!["security".into()]], ..base.clone() };
         assert!(changes(&base, &hidden).status);
         // off and untouched by default, and the settings carry them through

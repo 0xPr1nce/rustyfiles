@@ -7,6 +7,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 use gpui_kit::assets::IconName as L;
@@ -47,6 +48,9 @@ pub struct LeftIsland {
     /// How many launchers stand at the island's right end: the pinned apps that are not running, with `Settings::dock_pins_left` (the
     /// home dock's middle island holds them and tells this one, `MiddleIsland::set_left_pins`).
     pins_n: usize,
+    custom_icon_key: (String, u32),
+    custom_icon_gen: u64,
+    custom_icon: Option<Arc<RenderImage>>,
 }
 
 /// A launcher's square, the space between two, and the space before the first (dock units).
@@ -74,6 +78,9 @@ impl LeftIsland {
             button: StartButton::new(),
             t0: Instant::now(),
             pins_n: 0,
+            custom_icon_key: (String::new(), 0),
+            custom_icon_gen: 0,
+            custom_icon: None,
         };
         me.set_weather_source(city, location, cx);
         me
@@ -406,6 +413,38 @@ fn text_14<E: Styled>(el: E, k: f32) -> E {
     if k == 1.0 { el.text_sm() } else { el.text_size(px(14. * k)) }
 }
 
+impl LeftIsland {
+    fn sync_custom_icon(&mut self, path: &str, px_size: u32, cx: &mut Context<Self>) {
+        let trimmed = path.trim();
+        let px_size = px_size.clamp(24, 256);
+        if self.custom_icon_key.0 == trimmed && self.custom_icon_key.1 == px_size {
+            return;
+        }
+        let path_changed = self.custom_icon_key.0 != trimmed;
+        self.custom_icon_key = (trimmed.to_string(), px_size);
+        self.custom_icon_gen = self.custom_icon_gen.wrapping_add(1);
+        let seq = self.custom_icon_gen;
+        if trimmed.is_empty() {
+            self.custom_icon = None;
+            return;
+        }
+        if path_changed {
+            self.custom_icon = None;
+        }
+        let path_owned = trimmed.to_string();
+        cx.spawn(async move |this, cx| {
+            let img = cx.background_executor().spawn(async move { start_button::load_custom_icon(&path_owned, px_size) }).await;
+            let _ = this.update(cx, |me, cx| {
+                if me.custom_icon_gen == seq {
+                    me.custom_icon = img;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+}
+
 impl Render for LeftIsland {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // only the island whose Start panel is open shows what is typed in it (the others keep their word)
@@ -448,6 +487,14 @@ impl Render for LeftIsland {
         let mon = self.mon;
         let logo_glass = self.glass.clone();
         let vertical = super::host::vertical(cx);
+        let start_icon_path = cx.try_global::<crate::settings::Settings>().map(|s| s.dock_start_icon.clone()).unwrap_or_default();
+        let icon_px = ((plan::LOGO * k * scale_factor * start_button::OVERSHOOT).ceil() as u32).clamp(24, 256);
+        self.sync_custom_icon(&start_icon_path, icon_px, cx);
+        let logo_el = if let Some(img) = self.custom_icon.clone() {
+            start_button::custom_logo(img, frames, k, scale_factor).into_any_element()
+        } else {
+            start_button::logo(frames, k, scale_factor, pal.mix, crate::seasonal::on(cx)).into_any_element()
+        };
         let logo = div()
             .id("dock-logo")
             .relative()
@@ -456,7 +503,7 @@ impl Render for LeftIsland {
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .child(start_button::logo(frames, k, scale_factor, pal.mix, crate::seasonal::on(cx)))
+            .child(logo_el)
             .child(canvas(|_, _, _| (), move |bounds, _, window, _| pointer_probe(me, bounds, window)).absolute().size_full())
             .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| me.logo_press(cx)))
             // A right click opens the Start button's own menu of system tools in a standalone pop-up window (issue 156).

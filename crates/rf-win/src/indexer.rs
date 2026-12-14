@@ -459,6 +459,27 @@ pub fn search_ranked(pattern: &str, under: &Path, include_hidden: bool, max: usi
     ix.as_ref()?.search_ranked(pattern, Some(under), include_hidden, max, rank)
 }
 
+/// [`search_ranked`] with folder flags and optional folder-only filtering ([`Index::search_ranked_entries`]).
+pub fn search_ranked_entries(
+    pattern: &str,
+    under: &Path,
+    include_hidden: bool,
+    dirs_only: bool,
+    max: usize,
+    rank: &(dyn Fn(&str) -> Option<i32> + Sync),
+) -> Option<Vec<(i32, PathBuf, bool)>> {
+    let slot = {
+        let g = service().lock();
+        let s = g.as_ref()?;
+        s.slots.iter().find(|s| under.starts_with(&s.root) || under.to_string_lossy().to_lowercase().starts_with(&s.root.to_string_lossy().to_lowercase())).cloned()?
+    };
+    if slot.state.load(Ordering::Relaxed) != State::Ready as u8 {
+        return None;
+    }
+    let ix = slot.index.try_read_for(SEARCH_WAIT)?;
+    ix.as_ref()?.search_ranked_entries(pattern, Some(under), include_hidden, dirs_only, max, rank)
+}
+
 /// (root, state, live entries, bytes in memory) per root.
 pub fn status() -> Vec<(PathBuf, State, usize, usize)> {
     let g = service().lock();

@@ -1493,7 +1493,14 @@ impl Render for MiddleIsland {
         };
         self.bell_x = pointer;
         // (no bell while the dock is thin; it comes in with the growth, and task buttons do not grow at all)
-        let height = if titles { 0.0 } else { sq.bell(height) };
+        // A thin dock can stay thin under the pointer while the icon magnification setting still runs over it.
+        let height = if titles {
+            0.0
+        } else if super::thin::keep_thin_on_hover(mon, cx) {
+            height
+        } else {
+            sq.bell(height)
+        };
         let frame = match pointer {
             Some(x) if height > 0.0 && strength != magnify::Strength::Off => {
                 let x = if compact { sq.rest_pointer_x(x, rest_width, &self.slots, &rest) } else { x };
@@ -1624,6 +1631,7 @@ impl Render for MiddleIsland {
         // the icon in the hand is drawn last, over the others
         let mut held_cell: Option<AnyElement> = None;
         let drop_fill = pal.hover_fill().hsla();
+        let shadow_o = super::icon_shadow::opacity(pal, cx);
         for (ix, item) in self.items.iter().enumerate() {
             let Draw { x, w, held, dx, grow, up, opacity, mark, failed } = draws[ix];
             // (an app's or a place's picture on whole device pixels: `plan::whole_pixels`)
@@ -1803,8 +1811,13 @@ impl Render for MiddleIsland {
                     // dock units times the unit), so it is reduced by a quarter at most - and not at all at rest and at the peak.
                     let drawn_px = w * scale;
                     let shown = self.icon_srcs.get(ix).and_then(|k| k.as_ref()).and_then(|(key, _)| self.levels.get(key).map(|l| l.pick(drawn_px).clone()).or_else(|| self.icons.get(key)));
+                    // (the icon's own shadow layer, under it: only on the dock's own sets, and only while the glass is light)
+                    let under = shadow_o.zip(self.icon_srcs.get(ix).and_then(|k| k.as_ref())).and_then(|(o, (key, _))| Some((self.levels.get(key)?.shadow(drawn_px)?, o)));
                     let picture: AnyElement = match shown {
-                        Some(img) => gpui_kit::img(img).size_full().into_any_element(),
+                        Some(img) => match under {
+                            Some((s, o)) => div().relative().size_full().child(super::icon_shadow::layer(s, o)).child(gpui_kit::img(img).size_full()).into_any_element(),
+                            None => gpui_kit::img(img).size_full().into_any_element(),
+                        },
                         None => div()
                             .size_full()
                             .rounded(u(w * 0.24))

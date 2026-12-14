@@ -469,6 +469,7 @@ pub fn current(window: &Window, cx: &App) -> Option<Entity<MenuView>> {
 }
 
 /// The screen rectangle of a window of ours (device px); `None` when it is gone.
+#[cfg(windows)]
 fn screen_rect(w: AnyWindowHandle, cx: &mut App) -> Option<rf_win::dock::layout::Rect> {
     let hwnd = w.update(cx, |_, window, _| crate::look::window::hwnd_of(window)).ok()?;
     let mut r = windows::Win32::Foundation::RECT::default();
@@ -477,7 +478,13 @@ fn screen_rect(w: AnyWindowHandle, cx: &mut App) -> Option<rf_win::dock::layout:
     Some(rf_win::dock::layout::Rect { left: r.left, top: r.top, right: r.right, bottom: r.bottom })
 }
 
+#[cfg(not(windows))]
+fn screen_rect(_w: AnyWindowHandle, _cx: &mut App) -> Option<rf_win::dock::layout::Rect> {
+    None
+}
+
 /// Whether the window in front belongs to this process.
+#[cfg(windows)]
 fn front_is_ours() -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
     // SAFETY: plain reads.
@@ -493,6 +500,57 @@ fn front_is_ours() -> bool {
     }
 }
 
+/// Whether a screen-capture program's overlay is in front (Win+Shift+S, Print Screen: `dock::fullscreen::is_capture_overlay`). A
+/// pop-up of ours that loses the foreground to it stays, to be in the picture, as Windows' own menus and the dock's panels do
+/// (`dock::panel::watch_once`); it closed, and so could never be in a screenshot.
+pub(crate) fn capture_in_front() -> bool {
+    let fg = rf_win::dock::foreground_root();
+    fg != 0 && rf_win::dock::fullscreen::is_capture_overlay(fg)
+}
+
+/// `observe_window_activation` for a pop-up of ours that goes when its window stops being the active one: `lost` runs then. Under a
+/// screenshot's overlay ([`capture_in_front`]) it waits, and once the overlay is gone runs only if the window is still not the active
+/// one: the overlay mostly gives the foreground back to it, but when it does not (the capture program's own window comes up, or a
+/// click went elsewhere) the window is not told again that it is not active.
+pub(crate) fn observe_lost<T: 'static>(window: &mut Window, cx: &mut Context<T>, lost: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static) -> Subscription {
+    let lost = Rc::new(lost);
+    cx.observe_window_activation(window, move |this, window, cx| {
+        if window.is_window_active() {
+            return;
+        }
+        // (no window in front: the foreground is changing hands, perhaps to the overlay; the next look, one ORPHAN_LOOK later, decides,
+        // and a foreground that is still none then, UAC's secure desktop, is no capture)
+        if rf_win::dock::foreground_root() != 0 && !capture_in_front() {
+            lost(this, window, cx);
+            return;
+        }
+        let lost = lost.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(ORPHAN_LOOK).await;
+                if this.upgrade().is_none() {
+                    return;
+                }
+                if capture_in_front() {
+                    continue;
+                }
+                let _ = this.update_in(cx, |this, window, cx| {
+                    if !window.is_window_active() {
+                        lost(this, window, cx);
+                    }
+                });
+                return;
+            }
+        })
+        .detach();
+    })
+}
+
+#[cfg(not(windows))]
+fn front_is_ours() -> bool {
+    true
+}
+
 /// Watches an open pop-up menu from outside and puts it away when the usual way cannot (`geo::menu_orphaned`: a menu whose window
 /// never got the foreground is never told that it lost it). A look every [`ORPHAN_LOOK`] while this menu is the open one; nothing
 /// runs once it is closed.
@@ -505,6 +563,10 @@ fn watch_orphan(view: Entity<MenuView>, cx: &mut App) {
             cx.background_executor().timer(ORPHAN_LOOK).await;
             let go_on = cx.update(|cx| {
                 let Some(h) = host(cx).filter(|h| h.view == view && h.popup) else { return false };
+                if crate::snip::active(cx) {
+                    was_down = geo::any_button_down();
+                    return true;
+                }
                 let down = geo::any_button_down();
                 let pressed = down && !std::mem::replace(&mut was_down, down);
                 was_down = down;
@@ -515,7 +577,8 @@ fn watch_orphan(view: Entity<MenuView>, cx: &mut App) {
                         let rects: Vec<_> = wins.iter().filter_map(|w| screen_rect(*w, cx)).collect();
                         rects.len() == wins.len() && !rects.iter().any(|r| r.contains(c.0, c.1))
                     });
-                if geo::menu_orphaned(outside, front_is_ours(), opened.elapsed().as_millis() as u64) {
+                // (a screenshot is being taken: the overlay is in front and the user drags over it, see `capture_in_front`)
+                if geo::menu_orphaned(outside, front_is_ours(), opened.elapsed().as_millis() as u64) && !capture_in_front() {
                     log::info!("menu: put away by its watch (it was not the window in front)");
                     let _ = h.main.update(cx, |_, window, cx| close_inner(false, window, cx));
                     return false;
@@ -803,10 +866,7 @@ impl LevelView {
         let subs = vec![
             cx.observe(&menu, |_, _, cx| cx.notify()),
             // clicking anywhere outside the menu's windows closes it
-            cx.observe_window_activation(window, |this: &mut Self, window, cx| {
-                if window.is_window_active() {
-                    return;
-                }
+            observe_lost(window, cx, |this: &mut Self, _, cx| {
                 let menu = this.menu.clone();
                 cx.defer(move |cx| {
                     let Some(h) = host(cx).filter(|h| h.view == menu) else { return };
@@ -983,6 +1043,14 @@ pub(crate) fn without_stray_separators(items: Vec<Item>) -> Vec<Item> {
 
 fn level_height(items: &[Item], quick: bool, m: &Metrics) -> f32 {
     m.pad_y * 2. + if quick { quick_h() } else { 0. } + items.iter().map(|i| i.height(m)).sum::<f32>()
+}
+
+/// The height a level's own window is opened at: `level_height` counts the content only, but the opaque panel's `border_1`
+/// sits inside that window, so the window needs a pixel more at the top and at the bottom or the border eats into the
+/// padding (issue 1877: the last row's highlight 3 px from the bottom border against 5 px at the sides). The glass
+/// panels have no border and open at `level_height` itself.
+fn popup_height(items: &[Item], quick: bool, m: &Metrics, opaque: bool) -> f32 {
+    level_height(items, quick, m) + if opaque { 2. } else { 0. }
 }
 
 /// Where the first level of a menu of height `h` stands inside `ay..=bottom` when it is opened at `py`: below the pointer when it
@@ -1698,6 +1766,12 @@ impl MenuView {
         menu_w().max(self.min_w)
     }
 
+    /// Whether the panels are drawn with the opaque `border_1` panel (the in-window fallback and the Solid popups), as
+    /// opposed to the borderless glass ones: their windows are `popup_height` tall, these are `level_height` tall.
+    fn bordered(&self) -> bool {
+        matches!(self.background, WindowBackgroundAppearance::Opaque)
+    }
+
     /// Rects of every visible level inside `area`, for a menu opened at `anchor` (same space:
     /// window-local for the in-window menu, screen for popups). Fixed width + known row heights
     /// mean positions are computed, not measured, so cascading submenus flip left / move up
@@ -1711,7 +1785,10 @@ impl MenuView {
         let mut out: Vec<Bounds<Pixels>> = Vec::new();
         for (lv, items) in levels.iter().enumerate() {
             let quick = lv == 0 && !self.quick.is_empty();
-            let h = level_height(items, quick, &m).min(max_h);
+            // a bordered panel's border sits outside its content (the in-window fallback) or inside its window (the
+            // popups): only the popups need the extra 2 px, and the in-window menus keep `level_height` (issue 1877)
+            let bordered = self.bordered() && self.popup.is_some() && std::env::var_os("RF_INWINDOW_MENU").is_none();
+            let h = popup_height(items, quick, &m, bordered).min(max_h);
             let (x, y) = match out.last() {
                 None => {
                     let (px_, py_) = (f32::from(anchor.x), f32::from(anchor.y));
@@ -1762,8 +1839,12 @@ impl MenuView {
         let m = liquid::metrics(self.liquid);
         let quick = lv == 0 && !self.quick.is_empty();
         let full = level_height(items, quick, &m);
-        let scroll = max_h.is_some_and(|mh| full > mh + 0.5);
-        let list_max = max_h.unwrap_or(full) - 2. * m.pad_y - if quick { quick_h() } else { 0. };
+        // `max_h` is the window's height on the popup path, borders included (see `popup_height`): a level that exactly
+        // fills its area is not more than the content, so it must not scroll (issue 1877)
+        let bordered = self.bordered() && self.popup.is_some() && std::env::var_os("RF_INWINDOW_MENU").is_none();
+        let cap = max_h.map(|mh| mh - if bordered { 2. } else { 0. });
+        let scroll = cap.is_some_and(|mh| full > mh + 0.5);
+        let list_max = cap.unwrap_or(full) - 2. * m.pad_y - if quick { quick_h() } else { 0. };
         let handle = self.scroll_of(lv);
         let mut list =
             v_flex().id(("menu-list", lv)).relative().when(scroll, |d| d.max_h(px(list_max)).overflow_y_scroll().track_scroll(&handle));
@@ -1915,7 +1996,7 @@ fn mnemonic_match(items: &[Item], current_hl: Option<usize>, ch: char) -> Mnemon
 
 #[cfg(test)]
 mod tests {
-    use super::{AfterClose, Capsule, Item, MenuIcon, MnemonicMatch, after_close, capsule_target, expand_sides, level_height, mnemonic_candidates, mnemonic_match, should_reactivate_menu_owner, without_stray_separators};
+    use super::{AfterClose, Capsule, Item, MenuIcon, MnemonicMatch, after_close, capsule_target, expand_sides, level_height, mnemonic_candidates, mnemonic_match, popup_height, should_reactivate_menu_owner, without_stray_separators};
 
     /// Issue 1400: with the side buttons shown as rows, "Copy in quotation marks (Ctrl+Alt+C)" was the row's name; the shortcut
     /// belongs in the row's shortcut column, as the row above it has its own.
@@ -2000,6 +2081,20 @@ mod tests {
         assert_eq!(level_height(&rows(5, 2), false, &m), 12.0 + 5.0 * 34.0 + 2.0 * 9.0);
         assert_eq!(Item::Separator.height(&m), 9.0);
         assert_eq!(rows(1, 0)[0].height(&m), 34.0);
+    }
+
+    /// Issue 1877: the opaque panel's `border_1` sits inside its popup window, so a window opened at `level_height`
+    /// had its bottom (and top) padding eaten by the border: the last row's highlight stood 3 px from the bottom
+    /// border against 5 px at the sides. The bordered popup needs the content height plus the two border pixels;
+    /// the borderless glass panels and (outside `popup_height`) the content itself keep `level_height`.
+    #[test]
+    fn a_bordered_popup_opens_two_pixels_taller_than_its_content() {
+        for liquid in [false, true] {
+            let m = metrics(liquid);
+            assert_eq!(popup_height(&rows(5, 2), false, &m, true), level_height(&rows(5, 2), false, &m) + 2.0);
+            assert_eq!(popup_height(&rows(5, 2), false, &m, false), level_height(&rows(5, 2), false, &m));
+            assert_eq!(popup_height(&rows(1, 0), true, &m, true), level_height(&rows(1, 0), true, &m) + 2.0);
+        }
     }
 
     #[test]

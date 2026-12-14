@@ -252,11 +252,119 @@ impl LookManager {
         Self::report_windows(cx);
     }
 
+    /// Toggles one window's pin: the active window becomes pinned (it stays on screen and the
+    /// next preview opens a new window); a pinned window becomes the active one again, so the
+    /// next preview reuses it instead of opening another (issue 2381: clicking the pin button
+    /// on an already-pinned preview did nothing, because pinning only ever took the active
+    /// window, and a pinned window is by then no longer the active one).
+    pub fn toggle_pin(handle: AnyWindowHandle, cx: &mut App) {
+        let Some(h) = handle.downcast::<LookWindow>() else { return };
+        // one borrow of the manager for both slots `toggle_membership` moves between
+        let m = Self::global(cx);
+        if matches!(
+            toggle_membership(&mut m.active, &mut m.pinned, h, |h: &WindowHandle<LookWindow>| h.window_id()),
+            Toggle::Untracked
+        ) {
+            return;
+        }
+        // every tracked window's flag follows its slot: the toggled one, and the one the
+        // active slot held a moment ago if unpinning pinned it in the toggled one's place
+        let actives: Vec<_> = Self::global(cx).active.iter().copied().collect();
+        let pinneds: Vec<_> = Self::global(cx).pinned.iter().copied().collect();
+        for h in actives {
+            let _ = h.update(cx, |v, _, cx| {
+                v.pinned = false;
+                cx.notify();
+            });
+        }
+        for h in pinneds {
+            let _ = h.update(cx, |v, _, cx| {
+                v.pinned = true;
+                cx.notify();
+            });
+        }
+        Self::report_windows(cx);
+    }
+
     pub fn is_visible(cx: &mut App) -> bool {
         Self::with_active(cx, |_, _, _| ()).is_some()
     }
 
     pub fn current_path(cx: &mut App) -> Option<PathBuf> {
         Self::with_active(cx, |v, _, _| v.path.clone())
+    }
+}
+
+/// What a pin toggle did to a window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Toggle {
+    /// It was the active window; it is pinned now.
+    Pinned,
+    /// It was pinned; it is the active window now.
+    Unpinned,
+    /// The manager does not track this window; nothing changed.
+    Untracked,
+}
+
+/// Moves `handle` between the active slot and the pinned list: the active window becomes
+/// pinned, a pinned window becomes active again (the window that held the active slot by
+/// then is pinned in its place, so no live preview is ever dropped from tracking — issue
+/// 2381). `id_of` reads a window's identity off its handle, which keeps this testable with
+/// plain values.
+fn toggle_membership<H, I>(active: &mut Option<H>, pinned: &mut Vec<H>, handle: H, id_of: impl Fn(&H) -> I) -> Toggle
+where
+    H: Copy + PartialEq,
+    I: PartialEq,
+{
+    let id = id_of(&handle);
+    if let Some(pos) = pinned.iter().position(|h| id_of(h) == id) {
+        pinned.remove(pos);
+        // the slot's current holder is pinned in its place, unless it is this same window
+        if let Some(old) = active.take() {
+            if id_of(&old) != id {
+                pinned.push(old);
+            }
+        }
+        *active = Some(handle);
+        return Toggle::Unpinned;
+    }
+    if active.is_some_and(|h| id_of(&h) == id) {
+        pinned.push(handle);
+        *active = None;
+        return Toggle::Pinned;
+    }
+    Toggle::Untracked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Toggle, toggle_membership};
+
+    fn id(n: &u64) -> u64 {
+        *n
+    }
+
+    #[test]
+    fn pinning_twice_unpins_the_same_window() {
+        // issue 2381: pin, then click the pin button again on the pinned preview
+        let (mut active, mut pinned) = (Some(1u64), Vec::new());
+        assert_eq!(toggle_membership(&mut active, &mut pinned, 1, id), Toggle::Pinned);
+        assert_eq!((active, pinned.as_slice()), (None, [1].as_slice()));
+        assert_eq!(toggle_membership(&mut active, &mut pinned, 1, id), Toggle::Unpinned);
+        assert_eq!((active, pinned.as_slice()), (Some(1), [].as_slice()));
+    }
+
+    #[test]
+    fn unpinning_a_pinned_window_pins_the_active_one_in_its_place() {
+        let (mut active, mut pinned) = (Some(2u64), vec![1u64]);
+        assert_eq!(toggle_membership(&mut active, &mut pinned, 1, id), Toggle::Unpinned);
+        assert_eq!((active, pinned.as_slice()), (Some(1), [2].as_slice()));
+    }
+
+    #[test]
+    fn a_window_the_manager_does_not_track_changes_nothing() {
+        let (mut active, mut pinned) = (Some(2u64), vec![1u64]);
+        assert_eq!(toggle_membership(&mut active, &mut pinned, 9, id), Toggle::Untracked);
+        assert_eq!((active, pinned.as_slice()), (Some(2), [1].as_slice()));
     }
 }

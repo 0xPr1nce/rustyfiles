@@ -423,6 +423,8 @@ pub(crate) fn is_revealing() -> bool {
 pub(crate) fn set_revealing(on: bool) {
     REVEALING.store(on, Ordering::Release);
 }
+/// Per-process tint opacity override (`0.0..=1.0`, used by the Dock process so Dock opacity works independently of global `hg_tint`).
+static TINT_OPACITY_OVERRIDE: Mutex<Option<f32>> = Mutex::new(None);
 /// The setting "freeze the glass while not in front" (see [`set_freeze_when_behind`]).
 static FREEZE_BEHIND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Other windows of ours (menus, flyouts, the Properties window, the preview pane's host) that asked to stay out of the screen capture.
@@ -801,6 +803,23 @@ pub fn set_look(params: LookParams) {
 /// The look set by [`set_look`] (the default until then).
 pub fn look() -> LookParams {
     *look_guard()
+}
+
+/// Overrides the glass tint density (`0.0..=1.0`) for this process (used by the Dock process so Dock opacity works independently of global `hg_tint`).
+pub fn set_tint_opacity_override(opacity: Option<f32>) {
+    let next = opacity.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 1.0));
+    {
+        let mut cur = TINT_OPACITY_OVERRIDE.lock().unwrap_or_else(|p| p.into_inner());
+        if *cur == next {
+            return;
+        }
+        *cur = next;
+    }
+    send_if_running(Cmd::LookChanged);
+}
+
+pub(crate) fn tint_opacity_override() -> Option<f32> {
+    *TINT_OPACITY_OVERRIDE.lock().unwrap_or_else(|p| p.into_inner())
 }
 
 /// The setting "freeze the glass while the window is not in front" (off by default, for the whole process). It only touches windows

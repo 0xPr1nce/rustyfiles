@@ -15,6 +15,8 @@
 //!   "rustyfiles denetim merkezini kullan" is off), the time and date (our own calendar panel, `cal_view.rs`; Win+N when
 //!   "rustyfiles takvimi kullan" is off), a bell (our own notification panel, `notif_view.rs`, with a badge carrying the count of
 //!   notifications while there are any; Win+N when "rustyfiles bildirim panelini kullan" is off). `right.rs`
+//!   With "Dil değişince göster" on, a switch of the input language also shows the language's short name for a moment at the text
+//!   caret of the window the user types in (`lang_hint.rs`).
 //!
 //! A DOCK ON EVERY MONITOR (setting "Dock'u her ekranda göster", on by default; see docs/design/dock.md): `host.rs` keeps a list of docks,
 //! the home dock (the primary monitor's, the one above) and one for each other monitor, found by the monitor's device name
@@ -66,15 +68,18 @@ pub(crate) use host::dock_edge;
 mod hover_preview;
 mod island_menu;
 mod icon_levels;
+mod icon_shadow;
 mod icons;
 mod jump_source;
+// the input language shown at the caret when it was switched (a setting, off by default)
+mod lang_hint;
 mod left;
 pub(crate) mod look;
 mod middle;
 mod notif_model;
 mod notif_state;
 mod notif_view;
-mod own_pins;
+pub(crate) mod own_pins;
 pub(crate) mod parts;
 pub(crate) mod parts_status;
 mod panel;
@@ -151,6 +156,25 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
 /// (`shell/keylayer.rs`) calls it for a tap of the Windows key. False: it could not open (see `panel::toggle_start_reported`).
 pub fn toggle_start(cx: &mut App) -> bool {
     panel::toggle_start_reported(cx)
+}
+
+/// Win+X: the Start button's menu of system tools on the dock in use, as a right click on the logo opens it. False when no Dock runs.
+pub fn open_system_menu(cx: &mut App) -> bool {
+    let Some((mon, glass)) = host::active_left_glass(cx) else { return false };
+    sys_menu::open(mon, glass, cx);
+    true
+}
+
+/// Win+S or Win+Q (Settings: `dock_win_search`): what a click on the left island's search does, our Start panel with its search, or
+/// HyperSearch when the dock's search is set to open it (issue 41). False: Start could not open (see `toggle_start`).
+pub fn open_search(cx: &mut App) -> bool {
+    let s = cx.try_global::<crate::settings::Settings>();
+    if s.is_none_or(|s| s.dock_own_start) && !s.is_some_and(|s| s.dock_search_hypersearch) {
+        panel::toggle_start_reported(cx)
+    } else {
+        actions::open_quick_search();
+        true
+    }
 }
 
 /// Win+1 .. Win+9: the home dock's `n`-th app (0-based), as a click on its icon (issue 91).
