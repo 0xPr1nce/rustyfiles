@@ -387,6 +387,9 @@ extension SettingsContent {
                     options: [("select", String(localized: "Selects the item whose name starts with those letters")), ("filter", String(localized: "Filters this folder"))],
                     get: { AppSettings.typeToFilter ? "filter" : "select" }, set: { AppSettings.typeToFilter = $0 == "filter" })),
             .card(
+                title: String(localized: "Search subfolders while typing"), detail: String(localized: "Typing in the search box also searches the subfolders after a moment, and a click elsewhere closes the box. Off, it filters this folder and Enter searches the subfolders."), icon: "search",
+                control: .toggle(get: { AppSettings.searchWhileTyping }, set: { AppSettings.searchWhileTyping = $0 })),
+            .card(
                 title: String(localized: "Select the folder you came from when going up"), detail: nil, icon: "corner-left-up",
                 control: .toggle(get: { AppSettings.upSelectsPrevious }, set: { AppSettings.upSelectsPrevious = $0 })),
             .card(

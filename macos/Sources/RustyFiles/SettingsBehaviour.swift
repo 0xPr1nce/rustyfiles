@@ -262,6 +262,13 @@ extension AppSettings {
         set { store(newValue, "folderSizesOnNetwork") }
     }
 
+    /// Typing in the filter box searches the subfolders too after a moment (and a click elsewhere
+    /// closes the box). Off: the box filters this folder and Enter searches, as before.
+    static var searchWhileTyping: Bool {
+        get { flag("searchWhileTyping", false) }
+        set { store(newValue, "searchWhileTyping") }
+    }
+
     static var autoFolderSizes: Bool {
         get { flag("autoFolderSizes", false) }
         set { store(newValue, "autoFolderSizes") }

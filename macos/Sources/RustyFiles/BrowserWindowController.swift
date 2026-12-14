@@ -486,8 +486,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         }
         omni.onSubmitPath = { [weak self] text in self?.submitPath(text) }
         omni.onSearch = { [weak self] text in self?.runSearch(text) }
+        omni.onLiveSearch = { [weak self] text in self?.liveSearch(text) }
         omni.onFilter = { [weak self] text in
-            self?.list.filter = text
+            // the names found by a search are not narrowed again by the typed text
+            self?.list.filter = AppSettings.searchWhileTyping && self?.tab.searchSpec != nil ? "" : text
             self?.list.commandBar.filter.isOn = !text.isEmpty
         }
 
@@ -718,7 +720,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         if t === tab {
             watch()
             updateChrome()
-            l.focus()
+            // a search started while typing in the box must not take the cursor away from it
+            if !(AppSettings.searchWhileTyping && navBar.omnibar.mode == .filter) { l.focus() }
         } else {
             // the other pane went elsewhere: its watch follows it
             watch()
@@ -1168,6 +1171,32 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         guard !q.isEmpty else { return }
         let root = tab.searchSpec?.root ?? (tab.url.isFileURL ? tab.url : FileManager.default.homeDirectoryForCurrentUser)
         navigate(to: BrowserTab.searchURL(root: root, query: q))
+    }
+
+    /// The search while the filter box is still being typed in: the page changes to the search of
+    /// what is typed so far, in place (one history step for the whole search, the box stays open).
+    func liveSearch(_ query: String) {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        let url: URL
+        if q.isEmpty {
+            guard let s = tab.searchSpec else { return }
+            url = s.root
+        } else {
+            let root = tab.searchSpec?.root ?? (tab.url.isFileURL ? tab.url : FileManager.default.homeDirectoryForCurrentUser)
+            url = BrowserTab.searchURL(root: root, query: q)
+        }
+        guard url != tab.url else { return }
+        saveTabState()
+        if tab.searchSpec == nil {
+            tab.back.append(tab.url)
+            tab.forward.removeAll()
+            list.filter = ""
+        }
+        tab.url = url
+        tab.selection = []
+        tab.scrollY = nil
+        load(tab)
+        refreshTabs()
     }
 
     /// Starts the walk and shows what it finds as it finds it (four times a second).
