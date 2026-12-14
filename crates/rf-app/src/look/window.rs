@@ -683,8 +683,8 @@ impl LookWindow {
                     content
                         .h_full()
                         .window_control_area(WindowControlArea::Drag)
-                        .when(cfg!(target_os = "linux"), |d| d.on_double_click(|_, window, _| window.zoom_window()))
-                        .when(cfg!(target_os = "macos"), |d| d.on_double_click(|_, window, _| window.titlebar_double_click())),
+                        .when(cfg!(target_os = "linux"), |d| d.on_click(|ev, window, _| if ev.click_count() >= 2 { window.zoom_window() }))
+                        .when(cfg!(target_os = "macos"), |d| d.on_click(|ev, window, _| if ev.click_count() >= 2 { window.titlebar_double_click() })),
                 )
                 .when(controls, |d| {
                     d.child(overlay_control("look-minimize", L::WindowMinimize, WindowControlArea::Min, false))
