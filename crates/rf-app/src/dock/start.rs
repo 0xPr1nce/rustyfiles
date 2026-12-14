@@ -259,6 +259,8 @@ pub struct StartView {
     _search: Option<Task<()>>,
     _files: Option<Task<()>>,
     _starter: Option<Task<()>>,
+    /// Reads the list again while the panel is open when a program's shortcut comes or goes (issue 2662).
+    _apps_changed: Task<()>,
     /// When the dock last started a window-less rustyfiles by itself for the file search (see [`auto_start_due`]).
     auto_started: Option<Instant>,
 
@@ -485,6 +487,7 @@ impl StartView {
             _search: None,
             _files: None,
             _starter: None,
+            _apps_changed: Self::follow_apps(cx),
             auto_started: None,
             icons: IconCache::default(),
             icon_scale: 0.0,
@@ -497,6 +500,24 @@ impl StartView {
         // (the list of apps, the pins and the user's name are read when the panel opens, `on_open`: the view is made by the first click
         // on the Start button, so there is nothing to warm up before it, and a timer started here would only read it all a second time)
         me
+    }
+
+    /// Issue 2662: an app installed while the panel is open shows up in it, not only at the next opening (a closed panel reads the new
+    /// list when it opens, `load_data`).
+    fn follow_apps(cx: &mut Context<Self>) -> Task<()> {
+        let mut changed = quick_search::apps_changed();
+        cx.spawn(async move |this, cx| {
+            while futures::StreamExt::next(&mut changed).await.is_some() {
+                let alive = this.update(cx, |me, cx| {
+                    if me.open() {
+                        me.load_data(cx);
+                    }
+                });
+                if alive.is_err() {
+                    return;
+                }
+            }
+        })
     }
 
     // ------------------------------------------------------------------ opening and closing (called by panel.rs)
