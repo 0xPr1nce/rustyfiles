@@ -505,14 +505,64 @@ pub fn title(s: &str) -> String {
     title_with(s, turkish())
 }
 
-fn title_with(s: &str, turkish: bool) -> String {
-    map_words(s, turkish, |w, tr| {
-        let mut cs = w.chars();
-        match cs.next() {
-            Some(first) => upper_char(first, tr) + &cs.map(|c| lower_char(c, tr)).collect::<String>(),
-            None => String::new(),
+/// The apostrophes a word can keep (straight and curly).
+fn is_apostrophe(c: char) -> bool {
+    matches!(c, '\'' | '\u{2019}')
+}
+
+/// Title Case of one word that may hold apostrophes (issues 1919, 1924): the part after an
+/// apostrophe is only joined to the word when it is a contraction or possessive ending (s, t, d,
+/// m, re, ve, ll), so "Life's" stays "Life's". Any other part starts a new word, which keeps the
+/// capital of a name: "O'Brien", "D'Angelo".
+fn title_word(w: &str, tr: bool) -> String {
+    const JOINED: [&str; 7] = ["s", "t", "d", "m", "re", "ve", "ll"];
+    let mut out = String::with_capacity(w.len());
+    let mut rest = w;
+    let mut first = true;
+    loop {
+        let (part, tail) = match rest.find(is_apostrophe) {
+            Some(i) => (&rest[..i], &rest[i..]),
+            None => (rest, ""),
+        };
+        let joined = !first && JOINED.iter().any(|e| part.eq_ignore_ascii_case(e));
+        let mut cs = part.chars();
+        if joined {
+            out.extend(cs.map(|c| lower_char(c, tr)));
+        } else if let Some(f) = cs.next() {
+            out.push_str(&upper_char(f, tr));
+            out.extend(cs.map(|c| lower_char(c, tr)));
         }
-    })
+        let Some(apos) = tail.chars().next() else { break };
+        out.push(apos);
+        rest = &tail[apos.len_utf8()..];
+        first = false;
+    }
+    out
+}
+
+fn title_with(s: &str, turkish: bool) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut word = String::new();
+    let flush = |word: &mut String, out: &mut String| {
+        if !word.is_empty() {
+            out.push_str(&title_word(word, turkish && is_turkish_word(word)));
+            word.clear();
+        }
+    };
+    // an apostrophe between two letters belongs to the word, so the part after it can be judged
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c.is_alphanumeric() {
+            word.push(c);
+        } else if is_apostrophe(c) && !word.is_empty() && chars.peek().is_some_and(|n| n.is_alphanumeric()) {
+            word.push(c);
+        } else {
+            flush(&mut word, &mut out);
+            out.push(c);
+        }
+    }
+    flush(&mut word, &mut out);
+    out
 }
 
 /// Case-insensitive sort weight of a character (two digits are compared as numbers before this is asked).
@@ -794,5 +844,15 @@ mod tests {
         assert_eq!(idx, vec![1, 2, 0]);
         let s = s.toggled(SortKey::Size);
         assert_eq!(s.dir, SortDir::Asc);
+    }
+
+    /// Issues 1919 and 1924: an apostrophe stays inside the word, so "Life's" is not "Life'S",
+    /// while a name after it keeps its capital ("O'Brien", "D'Angelo").
+    #[test]
+    fn an_apostrophe_keeps_its_word_together_in_title_case() {
+        assert_eq!(title_with("Life's", true), "Life's");
+        assert_eq!(title_with("Life’s", true), "Life’s", "the curly apostrophe too");
+        assert_eq!(title_with("don't we're I'll they've he'd I'm", true), "Don't We're I'll They've He'd I'm");
+        assert_eq!(title_with("O'Brien D'Angelo", true), "O'Brien D'Angelo");
     }
 }
