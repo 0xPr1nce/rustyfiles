@@ -313,8 +313,14 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &
         if kind == Transfer::Move {
             // the same file system: a rename, at once (into an existing folder of the same name: merged below)
             if !dst.is_dir() || !src.is_dir() {
-                if dst.is_dir() != src.is_dir() || (exists(dst) && !src.is_dir()) {
-                    let _ = remove_any(dst);
+                // A file renamed over a file replaces it in one step on Linux, so a rename that
+                // fails leaves the old file as it was; only a folder where a file goes (or the
+                // other way) has to go first, or the rename cannot work at all.
+                if exists(dst) && dst.is_dir() != src.is_dir() {
+                    if let Err(e) = remove_any(dst) {
+                        run.fail(dst, &e);
+                        continue;
+                    }
                 }
                 match std::fs::rename(src, dst) {
                     Ok(()) => {
@@ -538,6 +544,28 @@ mod tests {
         assert_eq!(std::fs::read(d.join("out/report.txt")).unwrap(), b"first");
         assert_eq!(std::fs::read(d.join("out/report (2).txt")).unwrap(), b"second");
         assert!(!d.join("a/report.txt").exists() && !d.join("b/report.txt").exists(), "both sources moved");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A move that fails must not take the file it would have replaced: a file renamed over a
+    /// file replaces it in one step on Linux, so the destination is only removed first when it is
+    /// of another kind (a folder where a file goes, or the other way).
+    #[test]
+    fn a_failed_move_keeps_the_file_it_would_have_replaced() {
+        let d = scratch("move-fails");
+        std::fs::create_dir(d.join("out")).unwrap();
+        std::fs::write(d.join("a"), b"new").unwrap();
+        std::fs::write(d.join("out/a"), b"old").unwrap();
+        let src = d.join("a");
+        let vanish = src.clone();
+        let mut t = tracker();
+        // the source is gone by the time the move runs, as when another program deletes it
+        t.ask = Some(Box::new(move |_| {
+            std::fs::remove_file(&vanish).unwrap();
+            Some(vec![Resolve::Replace])
+        }));
+        assert!(transfer(Transfer::Move, &[src], &d.join("out"), &t).is_err());
+        assert_eq!(std::fs::read(d.join("out/a")).unwrap(), b"old", "a failed move leaves the destination as it was");
         let _ = std::fs::remove_dir_all(&d);
     }
 }
