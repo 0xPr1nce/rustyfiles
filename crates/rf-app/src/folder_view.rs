@@ -9837,6 +9837,13 @@ impl FolderView {
 
         // (the cards of each group: with the groups off they are all in the first)
         let split_drives = cx.global::<crate::settings::Settings>().home_split_drives;
+        // the drives as rows of a table, as This PC's Details view has them (`home_drives_list`, 2026-12-14)
+        let drives_list = cx.global::<crate::settings::Settings>().home_drives_list;
+        // that table's columns: name, how full, total size, free space, file system (the name gives way first when it is narrow)
+        const DL_NAME: f32 = 280.;
+        const DL_BAR: f32 = 220.;
+        const DL_SIZE: f32 = 100.;
+        const DL_FS: f32 = 80.;
         let mut drive_cards: [Vec<AnyElement>; 3] = Default::default();
         let mut drive_roots: [Vec<(PathBuf, bool)>; 3] = Default::default();
         for (i, d) in drives.into_iter().enumerate() {
@@ -9862,6 +9869,83 @@ impl FolderView {
             let bar_color = if frac > 0.9 { p.danger } else { p.accent };
             let menu_root = root.clone();
             drive_roots[slot].push((root.clone(), true));
+            if drives_list {
+                let full: SharedString = crate::places::drive_name(&d).into();
+                let tip = full.clone();
+                let sized = |text: String| h_flex().w(px(DL_SIZE)).flex_shrink_0().justify_end().whitespace_nowrap().child(text);
+                drive_cards[slot].push(
+                    h_flex()
+                        .id(("drive", i))
+                        .h(px(36.))
+                        .px_2()
+                        .gap_3()
+                        .items_center()
+                        .text_sm()
+                        .rounded(theme::RADIUS_SM)
+                        .border_1()
+                        .border_color(transparent_black())
+                        .cursor_pointer()
+                        .hover(|s| s.bg(p.hover))
+                        .child(
+                            h_flex()
+                                .w(px(DL_NAME))
+                                .min_w_0()
+                                .gap_2()
+                                .items_center()
+                                .child(home_icon(pack_icon(cx, places::drive_icon_names(d.kind), 20.).or(shell_icon), places::drive_icon(&d), 20., (!windows_file_explorer_theme).then_some(p.text_secondary)))
+                                .child(
+                                    div()
+                                        .id(("drive-name", i))
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .whitespace_nowrap()
+                                        .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                                        .child(full),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .w(px(DL_BAR))
+                                .flex_shrink_0()
+                                .h(px(14.))
+                                .bg(p.pressed)
+                                .child(div().h_full().bg(bar_color).w(relative(frac))),
+                        )
+                        .child(sized(if d.total > 0 { format::size(d.total) } else { String::new() }))
+                        .child(sized(if d.total > 0 { format::size(d.free) } else { String::new() }).text_color(p.text_secondary))
+                        .child(div().w(px(DL_FS)).flex_shrink_0().pl_2().whitespace_nowrap().text_color(p.text_secondary).child(d.fs.clone()))
+                        // where the space goes, as its own tab, as on the card
+                        .child(
+                            div()
+                                .id(("drive-usage", i))
+                                .size(px(24.))
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(theme::RADIUS_SM)
+                                .hover(|s| s.bg(p.hover))
+                                .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Disk kullanımını göster")).build(w, cx))
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    cx.stop_propagation();
+                                    cx.emit(FolderEvent::OpenInNewTab(Location::DiskUsage(usage_root.clone())))
+                                }))
+                                .child(Icon::new(L::ChartPie).size(px(14.)).text_color(p.text_secondary)),
+                        )
+                        .when(picked(&root), |d| d.bg(p.selection).border_color(p.accent))
+                        .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.home_tile_click(root.clone(), ev, cx)))
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |_, _: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                cx.emit(FolderEvent::SidebarMenu(menu_root.clone()));
+                            }),
+                        )
+                        .into_any_element(),
+                );
+                continue;
+            }
             drive_cards[slot].push(
                 card(("drive", i).into())
                     .min_w_0()
@@ -9954,6 +10038,29 @@ impl FolderView {
             };
             for ((key, title, cards), roots) in groups.into_iter().zip(drive_roots) {
                 if cards.is_empty() || !shown(key) {
+                    continue;
+                }
+                if drives_list {
+                    // one column, so the arrow keys go up and down the rows
+                    nav.push(HomeGroup { cols: 1, items: roots });
+                    let head = |text: &'static str, w: f32, end: bool| h_flex().w(px(w)).flex_shrink_0().when(end, |d| d.justify_end()).whitespace_nowrap().child(text);
+                    let header = h_flex()
+                        .h(px(28.))
+                        .px_2()
+                        .gap_3()
+                        .items_center()
+                        .text_xs()
+                        .text_color(p.text_secondary)
+                        .border_b_1()
+                        .border_color(p.border)
+                        .child(h_flex().w(px(DL_NAME)).min_w_0().child(t!("Ad")))
+                        .child(head(t!("Doluluk"), DL_BAR, false))
+                        .child(head(t!("Toplam boyut"), DL_SIZE, true))
+                        .child(head(t!("Boş alan"), DL_SIZE, true))
+                        .child(head(t!("Dosya sistemi"), DL_FS, false).pl_2());
+                    // (as wide as its columns: the header's line stopped nowhere on a wide window)
+                    let table_w = DL_NAME + DL_BAR + 2. * DL_SIZE + DL_FS + 24. + 5. * 12. + 16.;
+                    drive_sections.push(v_flex().gap_2().child(section(title)).child(v_flex().max_w(px(table_w)).gap_0p5().child(header).children(cards)).into_any_element());
                     continue;
                 }
                 nav.push(HomeGroup { cols: tile_cols(avail, 240., 340., 12.) as usize, items: roots });

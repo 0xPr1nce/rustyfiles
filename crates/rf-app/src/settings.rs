@@ -922,6 +922,9 @@ pub struct Settings {
     /// The Home page's drives are three groups, as in This PC: local disks, removable drives (USB, discs) and network drives (off: one list).
     /// A group can be hidden on its own with `home_hidden` ("drives_local", "drives_removable", "drives_network").
     pub home_split_drives: bool,
+    /// The Home page's drives are rows of a table, as This PC's Details view has them (name, a bar of how full, total size, free
+    /// space, file system), instead of cards. Off. A user asked for it on 2026-12-14, with a picture of This PC.
+    pub home_drives_list: bool,
     /// "Clear" on Home's recent items: only items used after this moment are listed (Windows'
     /// own list of recent items is left alone).
     pub recent_cleared_ms: i64,
@@ -1942,6 +1945,7 @@ impl Default for Settings {
             drive_place_icons: Vec::new(),
             home_hidden: Vec::new(),
             home_split_drives: false,
+            home_drives_list: false,
             recent_cleared_ms: 0,
             recent_removed: Vec::new(),
             search_history: Vec::new(),
