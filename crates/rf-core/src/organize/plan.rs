@@ -922,7 +922,8 @@ mod tests {
         assert_eq!(preview_dest(&r, &file(DL, "a.jpg"), &ctx), Ok(Dest::Move(PathBuf::from(format!(r"{PICS}\2024\03\a.jpg")))));
         let r = rule(1, "r", vec![], Action::Recycle);
         assert_eq!(preview_dest(&r, &file(DL, "a.jpg"), &ctx), Ok(Dest::Recycle));
-        let deep = format!(r"D:\{}", "klasör\\".repeat(45));
+        // (past the extended-length limit, issue 2649: a path over Explorer's 260 is fine now)
+        let deep = format!(r"D:\{}", "klasör\\".repeat(4700));
         let r = rule(1, "r", vec![], Action::MoveTo { folder: PathBuf::from(deep) });
         assert_eq!(preview_dest(&r, &file(DL, "a.jpg"), &ctx), Err(SkipReason::PathTooLong));
         let r = rule(1, "r", vec![], Action::MoveToTemplate { template: r"D:\{name}".into() });
