@@ -4204,8 +4204,11 @@ impl FolderView {
             grid_size: self.grid_size,
             group: self.group.index(),
             then: self.sort_then,
-            sort_property: property_sort.map(|(name, _)| name),
-            group_property: self.props.stored_group(),
+            // a property sort or group the folder was opened with is restored once the listing
+            // is in: until then it is only pending, and saving the layout now (a size or view
+            // change while the folder loads) must not erase it from the file (issue 2650)
+            sort_property: property_sort.map(|(name, _)| name).or_else(|| self.pending_layout_properties.as_ref().and_then(|(sort, _)| sort.clone())),
+            group_property: self.props.stored_group().or_else(|| self.pending_layout_properties.as_ref().and_then(|(_, group)| group.clone())),
         }
     }
 
