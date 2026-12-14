@@ -1666,6 +1666,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
 
     /// Properties of the selection, or of the folder shown when nothing is selected (⌘I).
     @objc func showProperties(_ sender: Any?) { list.showProperties() }
+    @objc func makeAlias(_ sender: Any?) { list.makeAliasSelected() }
+    @objc func ejectCurrentVolume(_ sender: Any?) { if let vol = ejectableVolume() { eject(vol) } }
+
+    private func ejectableVolume() -> URL? {
+        guard let url = list.url, url.isFileURL,
+            let v = try? url.resourceValues(forKeys: [.volumeURLKey, .volumeIsEjectableKey, .volumeIsRemovableKey]),
+            (v.volumeIsEjectable == true || v.volumeIsRemovable == true),
+            let vol = v.allValues[.volumeURLKey] as? URL, vol.path != "/"
+        else { return nil }
+        return vol
+    }
 
     @objc func togglePreviewPane(_ sender: Any?) {
         list.togglePreviewPane(nil)
@@ -1730,6 +1741,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             item.state = AppSettings.showHidden ? .on : .off
             return true
         case #selector(showProperties(_:)): return list.archiveIsNil && list.url != nil
+        case #selector(makeAlias(_:)): return list.archiveIsNil && !list.selectedURLs.isEmpty
+        case #selector(ejectCurrentVolume(_:)): return ejectableVolume() != nil
         case #selector(togglePreviewPane(_:)):
             item.title = list.previewShown ? String(localized: "Hide Preview") : String(localized: "Show Preview")
             return true

@@ -392,6 +392,15 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
 
     @objc func togglePreviewPane(_ sender: Any?) { previewShown.toggle() }
 
+    func makeAliasSelected() {
+        guard archive == nil else { return }
+        let urls = selectedURLs
+        guard !urls.isEmpty else { return }
+        run { try urls.map { try FileOps.makeAlias($0) } } done: { made in
+            self.reloadSelecting(made.map(\.lastPathComponent))
+        }
+    }
+
     func showProperties() {
         guard archive == nil else { return }
         let urls = selectedURLs
