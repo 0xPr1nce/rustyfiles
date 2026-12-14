@@ -84,6 +84,14 @@ impl KeyLayer {
         }
     }
 
+    /// Seeds which Alt keys are already down when the hook starts, so their later release clears
+    /// `shared.believed` instead of leaving Alt believed-down.
+    pub fn with_alt_held(mut self, alt_left: bool, alt_right: bool) -> KeyLayer {
+        self.held.lalt = alt_left;
+        self.held.ralt = alt_right;
+        self
+    }
+
     /// The layer confirms a Windows key is really down (the keyboard's own state) before it takes E or D: a belief the hook's events
     /// left stale (a release it never saw: the secure desktop, a stalled hook) must not make it swallow a typed letter.
     pub fn with_probe(mut self, probe: Arc<dyn KeyProbe>) -> KeyLayer {
