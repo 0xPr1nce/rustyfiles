@@ -1150,10 +1150,11 @@ fn transfer_now(
         let pairs = t.results.lock().unwrap().clone();
         // what now sits directly in the destination: the new item, or the folder a merge went into
         let mut tops: Vec<std::path::PathBuf> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for (_, dst) in &pairs {
             if let Some(first) = dst.strip_prefix(&top).ok().and_then(|rel| rel.components().next()) {
                 let p = top.join(first);
-                if !tops.contains(&p) {
+                if seen.insert(p.clone()) {
                     tops.push(p);
                 }
             }
