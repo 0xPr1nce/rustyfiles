@@ -87,6 +87,8 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
     private var displayedFolder: Folder?
     var folder: Folder? { card.blocksFileInteraction ? nil : displayedFolder }
     private(set) var url: URL?
+    private var springTarget: URL?
+    private var springTimer: Timer?
     /// The archive and the folder in it, while one is shown.
     private(set) var archive: ArchiveView?
     var sortKey: ListColumn = AppSettings.sortKey
@@ -3045,25 +3047,63 @@ extension FileListController {
         return true
     }
 
+    /// Spring-loaded folders: hovering a dragged item over a folder opens it after Finder's springing delay.
+    private func updateSpringLoad(for dest: URL?, valid: Bool) {
+        guard valid, let dest, dest != url else {
+            cancelSpringLoad()
+            return
+        }
+        if springTarget == dest { return }
+        cancelSpringLoad()
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: "com.apple.springing.enabled") != nil && !defaults.bool(forKey: "com.apple.springing.enabled") {
+            return
+        }
+        let configured = defaults.double(forKey: "com.apple.springing.delay")
+        let delay = configured > 0 ? min(max(configured, 0.2), 2.0) : 0.65
+        springTarget = dest
+        springTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.springTarget == dest else { return }
+                self.cancelSpringLoad()
+                self.onOpenFolder?(dest)
+            }
+        }
+    }
+
+    private func cancelSpringLoad() {
+        springTimer?.invalidate()
+        springTimer = nil
+        springTarget = nil
+    }
+
     func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int, proposedDropOperation op: NSTableView.DropOperation) -> NSDragOperation {
         let onFolder = op == .on && dropTarget(row: row) != url
         if !onFolder { tableView.setDropRow(-1, dropOperation: .on) }
-        return validate(info, into: dropTarget(row: onFolder ? row : nil))
+        let dest = dropTarget(row: onFolder ? row : nil)
+        let res = validate(info, into: dest)
+        updateSpringLoad(for: onFolder ? dest : nil, valid: !res.isEmpty)
+        return res
     }
 
     func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int, dropOperation op: NSTableView.DropOperation) -> Bool {
-        accept(info, into: dropTarget(row: row >= 0 && op == .on ? row : nil))
+        cancelSpringLoad()
+        return accept(info, into: dropTarget(row: row >= 0 && op == .on ? row : nil))
     }
 
     func collectionView(_ collectionView: NSCollectionView, validateDrop info: NSDraggingInfo, proposedIndexPath path: AutoreleasingUnsafeMutablePointer<NSIndexPath>, dropOperation op: UnsafeMutablePointer<NSCollectionView.DropOperation>) -> NSDragOperation {
         let row = gridRow(path.pointee as IndexPath)
         let onFolder = op.pointee == .on && dropTarget(row: row) != url
         if !onFolder { op.pointee = .before }
-        return validate(info, into: dropTarget(row: onFolder ? row : nil))
+        let dest = dropTarget(row: onFolder ? row : nil)
+        let res = validate(info, into: dest)
+        updateSpringLoad(for: onFolder ? dest : nil, valid: !res.isEmpty)
+        return res
     }
 
     func collectionView(_ collectionView: NSCollectionView, acceptDrop info: NSDraggingInfo, indexPath: IndexPath, dropOperation op: NSCollectionView.DropOperation) -> Bool {
-        accept(info, into: dropTarget(row: op == .on ? gridRow(indexPath) : nil))
+        cancelSpringLoad()
+        return accept(info, into: dropTarget(row: op == .on ? gridRow(indexPath) : nil))
     }
 }
 
