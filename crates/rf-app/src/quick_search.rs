@@ -166,6 +166,67 @@ pub fn init(cx: &mut App) {
 static APPS: Mutex<Option<(Instant, Arc<Vec<rf_win::apps::App>>)>> = Mutex::new(None);
 /// One enumeration at a time (each keystroke's search would start its own).
 static LISTING: Mutex<()> = Mutex::new(());
+/// Flipped when a Start Menu `Programs` folder changes so the next Start/HyperSearch read gets the new app (issue 2662).
+static APPS_DIRTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static APPS_WATCHES: std::sync::OnceLock<Vec<rf_win::watch::DirWatch>> = std::sync::OnceLock::new();
+
+fn start_menu_program_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(d) = dirs::data_dir() {
+        dirs.push(d.join(r"Microsoft\Windows\Start Menu\Programs"));
+    }
+    if let Some(d) = std::env::var_os("ProgramData") {
+        dirs.push(PathBuf::from(d).join(r"Microsoft\Windows\Start Menu\Programs"));
+    }
+    dirs
+}
+
+fn ensure_apps_watches() {
+    APPS_WATCHES.get_or_init(|| {
+        let mut out = Vec::new();
+        for dir in start_menu_program_dirs() {
+            if !dir.is_dir() {
+                continue;
+            }
+            match rf_win::watch::watch_dir_tree(&dir, Duration::from_millis(500), invalidate_apps) {
+                Ok(w) => out.push(w),
+                Err(e) => log::warn!("quick search: Start menu folder {} not watched: {e}", dir.display()),
+            }
+        }
+        out
+    });
+}
+
+fn invalidate_apps() {
+    if APPS_DIRTY.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
+    std::thread::Builder::new()
+        .name("quick-search-refresh-apps".into())
+        .spawn(|| {
+            let _ = refresh_apps_now();
+        })
+        .ok();
+}
+
+fn refresh_apps_now() -> Option<Arc<Vec<rf_win::apps::App>>> {
+    let _one = LISTING.lock().unwrap();
+    if !APPS_DIRTY.load(std::sync::atomic::Ordering::Acquire)
+        && let Some((at, list)) = APPS.lock().unwrap().clone()
+        && at.elapsed() <= APPS_STALE
+    {
+        return Some(list);
+    }
+    match read_apps() {
+        Ok(l) if !l.is_empty() => {
+            let list = Arc::new(l);
+            *APPS.lock().unwrap() = Some((Instant::now(), list.clone()));
+            APPS_DIRTY.store(false, std::sync::atomic::Ordering::Release);
+            Some(list)
+        }
+        _ => None,
+    }
+}
 
 /// Reads "All apps" from the shell. In the dock process this runs on the one shell thread that pumps messages: a worker thread that
 /// asks the shell becomes an apartment that never pumps, and several of those asking at once hang the shell (see `rf_win::sta::call`).
@@ -186,9 +247,11 @@ pub(crate) fn apps_if_read() -> Option<Arc<Vec<rf_win::apps::App>>> {
 /// "All apps": cached; a stale list is served while a fresh one is read. Blocks while the very first list is read (a second to
 /// start with): not on the UI thread.
 pub(crate) fn apps() -> Arc<Vec<rf_win::apps::App>> {
+    ensure_apps_watches();
+    let dirty = APPS_DIRTY.load(std::sync::atomic::Ordering::Acquire);
     let cached = APPS.lock().unwrap().clone();
     match cached {
-        Some((at, list)) => {
+        Some((at, list)) if !dirty => {
             if at.elapsed() > APPS_STALE {
                 *APPS.lock().unwrap() = Some((Instant::now(), list.clone()));
                 std::thread::spawn(|| {
@@ -199,21 +262,8 @@ pub(crate) fn apps() -> Arc<Vec<rf_win::apps::App>> {
             }
             list
         }
-        None => {
-            let _one = LISTING.lock().unwrap();
-            if let Some((_, list)) = APPS.lock().unwrap().clone() {
-                return list;
-            }
-            match read_apps() {
-                Ok(l) if !l.is_empty() => {
-                    let list = Arc::new(l);
-                    *APPS.lock().unwrap() = Some((Instant::now(), list.clone()));
-                    list
-                }
-                // not cached: the shell may not be ready yet, the next search asks again
-                _ => Arc::new(Vec::new()),
-            }
-        }
+        Some((_, fallback)) => refresh_apps_now().unwrap_or(fallback),
+        None => refresh_apps_now().unwrap_or_else(|| Arc::new(Vec::new())),
     }
 }
 
@@ -1894,6 +1944,13 @@ mod tests {
         assert_eq!(web_url(WebSearch::Google, "rust gpui"), "https://www.google.com/search?q=rust+gpui");
         assert_eq!(web_url(WebSearch::DuckDuckGo, "ç&="), "https://duckduckgo.com/?q=%C3%A7%26%3D");
         assert_eq!(web_url(WebSearch::Brave, "rust gpui ç"), "https://search.brave.com/search?q=rust+gpui+%C3%A7");
+    }
+
+    #[test]
+    fn start_menu_program_dirs_include_user_and_system_programs() {
+        let dirs = super::start_menu_program_dirs();
+        assert!(!dirs.is_empty());
+        assert!(dirs.iter().all(|d| d.ends_with(r"Microsoft\Windows\Start Menu\Programs")));
     }
 
     #[test]
