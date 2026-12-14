@@ -378,6 +378,15 @@ final class PropertiesWindow: NSWindowController, NSWindowDelegate {
         }
 
         // a downloaded file: where it came from, and Unblock (Gatekeeper's quarantine)
+        section(String(localized: "Comments"))
+        let comment = NSTextField(string: Self.finderComment(u))
+        comment.placeholderString = String(localized: "Add a Finder comment…")
+        comment.font = .systemFont(ofSize: 12)
+        comment.bezelStyle = .roundedBezel
+        comment.target = self
+        comment.action = #selector(commentEdited(_:))
+        add(comment)
+
         if Self.quarantined(u) {
             section(String(localized: "Security"))
             let note = value(String(localized: "This item came from another computer or the internet. macOS checks it with Gatekeeper and asks before opening it."))
@@ -397,6 +406,38 @@ final class PropertiesWindow: NSWindowController, NSWindowDelegate {
     }
 
     nonisolated private static func quarantined(_ u: URL) -> Bool { getxattr(u.path, "com.apple.quarantine", nil, 0, 0, 0) > 0 }
+
+    private static let commentAttr = "com.apple.metadata:kMDItemFinderComment"
+
+    nonisolated private static func finderComment(_ u: URL) -> String {
+        let len = getxattr(u.path, commentAttr, nil, 0, 0, 0)
+        guard len > 0 else { return "" }
+        var data = Data(count: len)
+        let got = data.withUnsafeMutableBytes { buf in
+            getxattr(u.path, commentAttr, buf.baseAddress, len, 0, 0)
+        }
+        guard got > 0 else { return "" }
+        if let str = try? PropertyListSerialization.propertyList(from: data, format: nil) as? String {
+            return str
+        }
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+
+    @objc private func commentEdited(_ field: NSTextField) {
+        let u = urls[0]
+        let text = field.stringValue
+        if text.isEmpty {
+            _ = removexattr(u.path, Self.commentAttr, 0)
+            return
+        }
+        guard let data = try? PropertyListSerialization.data(fromPropertyList: text, format: .binary, options: 0) else { return }
+        let rc = data.withUnsafeBytes { buf in
+            setxattr(u.path, Self.commentAttr, buf.baseAddress, data.count, 0, 0)
+        }
+        if rc != 0 {
+            fail(NSError(domain: NSPOSIXErrorDomain, code: Int(errno)))
+        }
+    }
 
     /// Size, size on disk and contents of everything selected, down every folder, updated as it
     /// goes ("Calculating…" until the end).
