@@ -60,7 +60,7 @@ pub struct KeyLayer {
     given_up: bool,
     held: Held,
     /// The keys whose press was swallowed and whose release is still to come, indexed by `combo_slot`.
-    combo_down: [bool; 20],
+    combo_down: [bool; 21],
     /// The mask key was sent for the current Windows-key hold because a chord of ours took a key.
     combo_masked: bool,
     /// The keyboard's own state, asked once at the press of E or D (see `on_event`); `None` in the layer's unit tests that do not need it.
@@ -78,7 +78,7 @@ impl KeyLayer {
             seq: 0,
             given_up: false,
             held: Held { lwin: win_left, rwin: win_right, ..Held::default() },
-            combo_down: [false; 20],
+            combo_down: [false; 21],
             combo_masked: false,
             probe: None,
         }
@@ -133,7 +133,7 @@ impl KeyLayer {
             let shell_combos = win_key && self.shared.combos_on();
             // About to decide on a chord with a Windows key believed down: ask the keyboard once.
             // If neither Windows key is down, the belief is stale, so let the typing pass.
-            if k.down && !k.injected() && combo_slot(k.vk).is_some() && (shell_combos || !matches!(k.vk, VK_OEM_PERIOD | VK_V | VK_SPACE)) &&
+            if k.down && !k.injected() && combo_slot(k.vk).is_some() && (shell_combos || !matches!(k.vk, VK_OEM_PERIOD | VK_V | VK_SPACE | super::machine::VK_TAB)) &&
                 self.win.any_down() && let Some(p) = &self.probe && !p.down(VK_LWIN) && !p.down(VK_RWIN) {
                 self.win.forget_held();
                 self.held.lwin = false;
@@ -278,6 +278,8 @@ fn combo_slot(vk: u32) -> Option<usize> {
         VK_X => Some(17),
         // (Win+Q, with Win+S: the dock's search)
         super::machine::VK_Q => Some(18),
+        // (Win+Tab with no Explorer: the switcher, issue 2731)
+        super::machine::VK_TAB => Some(20),
         _ => None,
     }
 }
@@ -860,6 +862,25 @@ mod tests {
     }
 
     #[test]
+    fn win_and_tab_opens_the_switcher_only_with_no_explorer() {
+        // issue 2731: with no Explorer, Task View is not there and Win+Tab did nothing
+        use crate::winkey::Combo;
+        for shell in [false, true] {
+            let mut r = combo_rig(false);
+            r.shared.set_combos(shell);
+            assert!(!r.win_down(VK_LWIN));
+            assert_eq!(r.feed.push_raw(0x09, 0x0F, 0, true), shell, "the press of Tab is taken in shell mode only");
+            assert_eq!(r.feed.push_raw(0x09, 0x0F, 0, false), shell);
+            assert!(!r.win_up(VK_LWIN));
+            if shell {
+                assert_eq!(r.posted(), vec![Posted::WinCombo(Combo::TaskView)]);
+            } else {
+                assert!(r.posted().is_empty(), "beside Explorer Win+Tab stays Task View");
+            }
+        }
+    }
+
+    #[test]
     fn both_input_panel_shortcuts_are_taken_once_only_in_shell_mode() {
         use crate::shellhost::input_panel::View;
         use crate::winkey::Combo;
@@ -1046,8 +1067,8 @@ mod tests {
         r.feed.push_raw(KEY_E, SCAN_E, 0, false);
         r.feed.push_raw(VK_LSHIFT, 0x2A, 0, false);
         r.win_up(VK_LWIN);
-        // Win+L, Win+K, Win+Tab
-        for key in [0x4C, 0x4B, 0x09] {
+        // Win+L, Win+K (Win+Tab is ours with no Explorer since issue 2731: see `win_and_tab_opens_the_switcher_only_with_no_explorer`)
+        for key in [0x4C, 0x4B] {
             r.win_down(VK_LWIN);
             assert!(!r.feed.push_raw(key, 0x1E, 0, true));
             r.feed.push_raw(key, 0x1E, 0, false);
