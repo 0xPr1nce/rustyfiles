@@ -1247,6 +1247,8 @@ pub mod fileops {
     pub fn delete_tracked(paths: &[PathBuf], permanent: bool, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
         crate::ops::delete_tracked(paths, permanent, &tracker)
     }
+    /// (Windows only: there a name such as `nul` is a device's; here it is a file like any other)
+    pub fn device_named(_p: &Path) -> bool { false }
     pub fn rename(_path: &Path, _new_name: &str) -> anyhow::Result<bool> {
         anyhow::bail!("not implemented on Linux yet")
     }
