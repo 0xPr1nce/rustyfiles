@@ -204,9 +204,55 @@ fn invalidate_apps() {
     std::thread::Builder::new()
         .name("quick-search-refresh-apps".into())
         .spawn(|| {
-            let _ = refresh_apps_now();
+            let before = apps_if_read();
+            if let Some(now) = refresh_apps_now()
+                && before.is_none_or(|b| *b != *now)
+            {
+                tell_apps_changed();
+            }
+            for wait in START_MENU_REREADS {
+                std::thread::sleep(wait);
+                read_apps_once_more();
+            }
         })
         .ok();
+}
+
+/// Issue 2662: the shell's AppsFolder shows a change in the Start menu's folders only some seconds later (measured on Windows 11: about
+/// 3.4 s for an added shortcut, 3.9 s for a removed one), so the read made right after the change usually returns the old list, and
+/// a removed app stayed listed until `APPS_STALE`. The list is read again after these pauses (about 2.5, 5.5 and 14.5 s after the
+/// change); a read that finds the same list changes nothing.
+const START_MENU_REREADS: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(3), Duration::from_secs(9)];
+
+/// Reads "All apps" and, when it differs from the list held, keeps it and tells the listeners.
+fn read_apps_once_more() {
+    let _one = LISTING.lock().unwrap();
+    let Ok(l) = read_apps() else { return };
+    if l.is_empty() {
+        return;
+    }
+    let mut cached = APPS.lock().unwrap();
+    if cached.as_ref().is_some_and(|(_, old)| **old == l) {
+        return;
+    }
+    *cached = Some((Instant::now(), Arc::new(l)));
+    drop(cached);
+    tell_apps_changed();
+}
+
+/// Who wants to hear that "All apps" changed after a change in the Start menu's folders (an open Start panel).
+static APPS_LISTENERS: Mutex<Vec<futures::channel::mpsc::UnboundedSender<()>>> = Mutex::new(Vec::new());
+
+/// Told each time "All apps" was read again and differs, because a program's shortcut came or went.
+pub(crate) fn apps_changed() -> futures::channel::mpsc::UnboundedReceiver<()> {
+    let (tx, rx) = futures::channel::mpsc::unbounded();
+    APPS_LISTENERS.lock().unwrap().push(tx);
+    rx
+}
+
+fn tell_apps_changed() {
+    log::info!("quick search: the Start menu changed, All apps read again ({} apps)", apps_if_read().map_or(0, |l| l.len()));
+    APPS_LISTENERS.lock().unwrap().retain(|tx| tx.unbounded_send(()).is_ok());
 }
 
 fn refresh_apps_now() -> Option<Arc<Vec<rf_win::apps::App>>> {
