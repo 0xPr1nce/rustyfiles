@@ -52,8 +52,9 @@ use crate::settings::Settings;
 use crate::t;
 
 /// How far the icons' bottom edge is above the island's bottom edge (logical px): every icon, grown or not, stands on this line, so
-/// the running marks below them do not move.
-const BASELINE: f32 = 12.0;
+/// the running marks below them do not move. Half of what the island leaves around a resting icon, so the icon sits in its middle
+/// (it was 12, two px low: 16 above, 12 below; Discord, 2026-12-15, a designer's measure of "14 px over, 10 px under").
+const BASELINE: f32 = (rf_win::dock::layout::MIDDLE_HEIGHT - ICON_REST) / 2.0;
 /// The room an app's name takes under its icon when the names are on (`Settings::dock_labels`): the icons stand this much higher.
 const LABEL_H: f32 = 13.0;
 /// The running mark's distance below the icons.
@@ -2390,6 +2391,12 @@ mod tests {
         let over = grown_top - rf_win::dock::layout::MIDDLE_HEIGHT;
         assert!(over > 0.0 && over + 1.0 <= rf_win::dock::layout::HEADROOM, "the grown icon reaches {over} px over the glass; the headroom is {}", rf_win::dock::layout::HEADROOM);
         assert!(BASELINE - DOT_DROP - look::running_dot_size(true).1 >= 0.0, "the mark stays inside the island");
+    }
+
+    #[test]
+    fn a_resting_icon_sits_in_the_middle_of_the_island() {
+        let above = rf_win::dock::layout::MIDDLE_HEIGHT - BASELINE - ICON_REST;
+        assert_eq!(above, BASELINE, "as much room over the icon as under it");
     }
 
     #[test]
