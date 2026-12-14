@@ -147,8 +147,10 @@ pub fn open(req: OpenRequest, cx: &mut App) -> bool {
         // size Windows suggests for the new DPI (which GPUI takes) is the old one scaled, so the cards were cut off (issue 282:
         // 125 % and 100 % monitors). The second time the DPI is the monitor's and the size stays as planned.
         geo::show_at(hwnd, plan.window);
-        // (the quiet kind: no tap of the Alt key into the program that is in front)
-        rf_win::window::bring_to_front_quietly(hwnd);
+        if !hooked {
+            // (the quiet kind: no tap of the Alt key into the program that is in front)
+            rf_win::window::bring_to_front_quietly(hwnd);
+        }
         let shown_at = started.elapsed();
         let (cards, live) = cx.update(|cx| handle.update(cx, |v, window, cx| {
             v.on_shown(window, cx);
