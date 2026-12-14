@@ -723,18 +723,18 @@ mod tests {
         let base = Settings { dock_enabled: true, ..Default::default() };
         let mut told = Some(Keys::of(&base));
         assert!(!needs_reload(&mut told, Keys::of(&base)));
-        // the switch moves all five at once
+        // the switch moves all six at once
         let mut told = Some(Keys::of(&base));
         assert!(needs_reload(&mut told, Keys::of(&Settings { dock_enabled: false, ..base.clone() })));
-        assert_eq!(Keys::of(&Settings { dock_enabled: false, ..base.clone() }).shell, [false; 5]);
-        assert_eq!(Keys::of(&base).shell, [true; 5]);
+        assert_eq!(Keys::of(&Settings { dock_enabled: false, ..base.clone() }).shell, [false; 6]);
+        assert_eq!(Keys::of(&base).shell, [true; 6]);
         // each part's own value moves its own flag while the switch is on
         for (i, p) in Part::ALL.into_iter().enumerate() {
             let mut s = base.clone();
             p.set_own_value(&mut s, false);
             let mut told = Some(Keys::of(&base));
             assert!(needs_reload(&mut told, Keys::of(&s)), "{p:?}");
-            let mut want = [true; 5];
+            let mut want = [true; 6];
             want[i] = false;
             assert_eq!(Keys::of(&s).shell, want);
             // with the switch off the override changes nothing that runs: no reload

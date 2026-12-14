@@ -251,6 +251,7 @@ impl Why {
             (Why::NotStarted, Part::Taskbar) => t!("Görev çubuğunu gizleme başlatılamadı."),
             (Why::NotStarted, Part::WinKey | Part::Switcher) => t!("Windows tuşu ve Alt+Tab başlatılamadı."),
             (Why::NotStarted, Part::TrayHost) => t!("Tepsi simgeleri toplanamıyor: tepsi penceresi kurulamadı."),
+            (Why::NotStarted, Part::VolumeKeys) => t!("Ses ve medya tuşları başlatılamadı."),
         };
         format!("{what} {}", t!("Diğer parçalar çalışmaya devam ediyor."))
     }
@@ -338,7 +339,7 @@ mod tests {
         let mut names: Vec<_> = Part::ALL.iter().map(|p| p.field()).collect();
         names.sort_unstable();
         names.dedup();
-        assert_eq!(names.len(), 5);
+        assert_eq!(names.len(), 6);
     }
 
     // ---- what an old settings file becomes
@@ -368,7 +369,7 @@ mod tests {
     #[test]
     fn only_the_parts_the_file_does_not_name_are_held_and_a_named_true_is_kept() {
         let s = Settings::parse_migrated("dock_enabled = true\nshell_win_key = true\nshell_tray_host = true\n").unwrap();
-        assert_eq!(run_flags(&s), [false, false, true, false, true, true]);
+        assert_eq!(run_flags(&s), [false, false, true, false, true, false]);
     }
 
     #[test]
@@ -424,15 +425,15 @@ mod tests {
         assert_eq!(Part::from_field("dock_enabled"), None);
         // the list of unnamed parts is never written to the file
         let s = Settings::parse_lenient_pub("dock_enabled = true\n").unwrap();
-        assert_eq!(s.parts_unnamed_in_old_file.len(), 5);
+        assert_eq!(s.parts_unnamed_in_old_file.len(), 6);
         assert!(!toml::to_string(&s).unwrap().contains("parts_unnamed"));
     }
 
     #[test]
     fn a_file_that_names_a_part_as_true_keeps_it_and_one_that_names_it_false_holds_it_off() {
-        let s = Settings::parse_migrated("dock_enabled = true\nshell_hide_taskbar = true\nshell_win_key = false\nshell_own_switcher = false\nshell_tray_host = false\nshell_desktop_cover = false\n").unwrap();
-        assert_eq!(run_flags(&s), [false, true, false, false, false, true]);
-        assert_eq!(held_off(&s), [Part::Desktop, Part::WinKey, Part::Switcher, Part::TrayHost]);
+        let s = Settings::parse_migrated("dock_enabled = true\nshell_hide_taskbar = true\nshell_win_key = false\nshell_own_switcher = false\nshell_tray_host = false\nshell_desktop_cover = false\nshell_volume_keys = false\n").unwrap();
+        assert_eq!(run_flags(&s), [false, true, false, false, false, false]);
+        assert_eq!(held_off(&s), [Part::Desktop, Part::WinKey, Part::Switcher, Part::TrayHost, Part::VolumeKeys]);
     }
 
     #[test]
