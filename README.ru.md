@@ -45,7 +45,7 @@
   <a href="https://sourceforge.net/projects/rustyfiles/"><img alt="Download from SourceForge" src="https://img.shields.io/badge/SourceForge-232326?style=for-the-badge&logo=sourceforge&logoColor=white"></a>
   <br>
   <a href="https://rustyfiles.com"><img alt="Сайт" src="https://img.shields.io/badge/rustyfiles.com-232326?style=flat-square&logo=googlechrome&logoColor=white"></a>
-  <a href="https://discord.gg/K2banZ36zJ"><img alt="Присоединиться к Discord" src="https://img.shields.io/badge/Discord-5865F2?style=flat-square&logo=discord&logoColor=white"></a>
+  <a href="https://discord.gg/rustyfiles"><img alt="Присоединиться к Discord" src="https://img.shields.io/badge/Discord-5865F2?style=flat-square&logo=discord&logoColor=white"></a>
   <a href="https://github.com/sponsors/gelenmedya"><img alt="Спонсировать на GitHub" src="https://img.shields.io/badge/Sponsor-EA4AAA?style=flat-square&logo=githubsponsors&logoColor=white"></a>
   <a href="https://www.buymeacoffee.com/ozerguzel"><img alt="Угостите меня кофе" src="https://img.shields.io/badge/Buy_me_a_coffee-FFDD00?style=flat-square&logo=buymeacoffee&logoColor=black"></a>
   <br>
@@ -442,7 +442,7 @@ cd rustyfiles
 
 </details>
 
-**Вопросы или идеи?** Заходите поздороваться в [Discord](https://discord.gg/K2banZ36zJ) или на
+**Вопросы или идеи?** Заходите поздороваться в [Discord](https://discord.gg/rustyfiles) или на
 [rustyfiles.com](https://rustyfiles.com).
 
 ## Устройство изнутри
