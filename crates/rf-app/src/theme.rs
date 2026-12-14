@@ -539,6 +539,26 @@ pub const ROW_H: Pixels = px(30.);
 pub const TITLEBAR_H: Pixels = px(40.);
 
 /// The file manager window's tab row: [`TITLEBAR_H`], or 32 with "Compact window" (the tabs are 28 high and stand at its bottom).
+/// `top` laid over `base` at `amount` (0..=1) of its opacity, as one layer is painted over another: the accent washes of the window's
+/// top (`Settings::accent_active_tab` and its neighbours). A clear `base` (a bar over Mica) gets the wash alone, so the backdrop still
+/// shows through it.
+pub fn wash(base: Hsla, top: Hsla, amount: f32) -> Hsla {
+    let (b, t) = (base.to_rgb(), top.to_rgb());
+    let a = amount.clamp(0., 1.) * t.a;
+    let out = a + b.a * (1. - a);
+    if out <= 0. {
+        return base;
+    }
+    let ch = |tc: f32, bc: f32| (tc * a + bc * b.a * (1. - a)) / out;
+    Rgba { r: ch(t.r, b.r), g: ch(t.g, b.g), b: ch(t.b, b.b), a: out }.into()
+}
+
+/// How strong the accent wash of the window's top is: light, so it tints rather than paints (a stronger one was found too much), and a
+/// little stronger in the dark theme, where a pale wash disappears.
+pub fn accent_wash_amount(p: &Palette) -> f32 {
+    if p.dark { 0.12 } else { 0.08 }
+}
+
 pub fn titlebar_h() -> Pixels {
     if crate::settings::compact_window() { px(32.) } else { TITLEBAR_H }
 }

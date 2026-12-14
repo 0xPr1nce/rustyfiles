@@ -3997,6 +3997,39 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             cx,
         )));
     }
+    // the accent colour over parts of the window's top, each on its own switch (2026-12-14)
+    let accent_parts = [s.accent_active_tab, s.accent_address_bar, s.accent_commandbar];
+    v.push((ag(AppearanceGroup::Theme), expander(
+        "accent-parts",
+        p,
+        L::Palette,
+        t!("Vurgu rengi pencerenin üstünde"),
+        Some(t!("Seçili sekme, adres çubuğu ve komut çubuğu vurgu renginin hafif bir tonunu alır, her biri kendi anahtarıyla.")),
+        None,
+        move || {
+            const PARTS: [(&str, &str); 3] = [
+                ("accent-active-tab", "Seçili sekme"),
+                ("accent-address-bar", "Adres çubuğu"),
+                ("accent-commandbar", "Komut çubuğu"),
+            ];
+            PARTS
+                .iter()
+                .enumerate()
+                .map(|(i, &(id, label))| {
+                    let on = accent_parts[i];
+                    sub(&pp, crate::i18n::t(label), None, switch(id, &pp, on, move |_, cx| settings::update(cx, |s| {
+                        let field = match i {
+                            0 => &mut s.accent_active_tab,
+                            1 => &mut s.accent_address_bar,
+                            _ => &mut s.accent_commandbar,
+                        };
+                        *field = !on;
+                    })))
+                })
+                .collect()
+        },
+        cx,
+    )));
     let home_hidden = s.home_hidden.clone();
     let recent_arrivals = s.recent_arrivals;
     let split_drives = s.home_split_drives;
