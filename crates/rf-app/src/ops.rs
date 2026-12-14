@@ -677,10 +677,10 @@ impl FolderView {
             let _ = tx.send(rf_win::clipboard::get_files(owner).map_err(|e| log::warn!("paste: {e:#}")).ok().flatten());
         });
         if rf_win::ftp::is_remote(&dir) {
-            // FTP: upload the clipboard files (folders are skipped), then refresh
+            // FTP or SFTP: upload the clipboard files, folders with all they hold, then refresh
             let url = dir.to_string_lossy().into_owned();
             cx.spawn(async move |this, cx| {
-                if let Ok(Some((paths, _))) = rx.await {
+                if let Ok(Some((paths, kind))) = rx.await {
                     // items cut on this same SFTP server: moved there by a rename on the server, nothing goes down and back up
                     if let Some(urls) = crate::shell_view::take_server_cut(&paths, &url) {
                         let (tx, done) = oneshot::channel();
@@ -699,16 +699,14 @@ impl FolderView {
                         let _ = this.update(cx, |v, cx| v.refresh(cx));
                         return;
                     }
-                    let work = cx.background_spawn(async move {
-                        // (folders with all they hold)
-                        for p in &paths {
-                            if let Err(e) = rf_win::remote::upload_tree(p, &url) {
-                                log::warn!("ftp upload {p:?}: {e}");
-                            }
-                        }
+                    // The upload a drop makes, with the clipboard's own verb (#1716: a cut pasted onto the server was only copied
+                    // there and stayed on this PC); a move deletes the items here once they are all up, and a failure shows in the
+                    // Status Center instead of only in the log.
+                    let _ = cx.update(|cx| {
+                        crate::status_center::transfer_then(cx, kind, paths, dir, move |_, cx| {
+                            let _ = this.update(cx, |v, cx| v.refresh(cx));
+                        })
                     });
-                    work.await;
-                    let _ = this.update(cx, |v, cx| v.refresh(cx));
                 }
             })
             .detach();
