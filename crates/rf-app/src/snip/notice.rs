@@ -24,6 +24,8 @@ pub struct NoticeView {
     outcome: Outcome,
     /// The PNG `Kaydet` writes (the bytes the clipboard got).
     png: Option<Arc<Vec<u8>>>,
+    /// The small picture shown on the left.
+    thumb: Option<Arc<RenderImage>>,
     hwnd: isize,
     dark: bool,
     popup: Option<PopupGlass>,
@@ -83,6 +85,7 @@ impl NoticeView {
         NoticeView {
             outcome: made.outcome,
             png: made.png,
+            thumb: made.thumb,
             hwnd: crate::look::window::hwnd_of(window),
             dark: rf_win::accent::system_is_dark(),
             popup: None,
@@ -230,84 +233,103 @@ impl Render for NoticeView {
         let offer = plan::offers_save(&self.outcome) && !self.saving;
         let offer_text = plan::offers_text(&self.outcome, self.text.as_ref()) && !self.saving;
         let mark = if good { L::Check } else { L::X };
+        let tile = look.pal.field_fill().hsla();
+        // the round mark: the accent with a check when it worked, a plain disc with a cross when it did not
+        let badge = |size: f32| {
+            div()
+                .size(px(size))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(if good { look.accent } else { tile })
+                .child(Icon::new(mark).size(px(size * 0.58)).text_color(if good { look.on_accent } else { look.pal.text().hsla() }))
+        };
+        // the picture: a rounded frame with a hairline, the badge on its corner; without a picture the frame holds the badge alone
+        let picture = div()
+            .relative()
+            .w(px(96.))
+            .h(px(80.))
+            .flex_shrink_0()
+            .overflow_hidden()
+            .rounded(px(10.))
+            .border_1()
+            .border_color(look.pal.separator().hsla())
+            .bg(tile)
+            .map(|d| match &self.thumb {
+                Some(t) => d
+                    .child(img(t.clone()).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover))
+                    .child(div().absolute().right(px(5.)).bottom(px(5.)).child(badge(20.))),
+                None => d.flex().items_center().justify_center().child(badge(36.)),
+            });
+        let button = |id: &'static str, icon: L, label: &'static str, primary: bool| {
+            h_flex()
+                .id(id)
+                .h(px(30.))
+                .pl(px(10.))
+                .pr(px(14.))
+                .gap(px(6.))
+                .flex_shrink_0()
+                .items_center()
+                .rounded_full()
+                .cursor_pointer()
+                .text_size(px(12.5))
+                .when(primary, |d| d.bg(look.accent).text_color(look.on_accent).font_weight(FontWeight::SEMIBOLD))
+                .when(!primary, |d| d.bg(tile).hover(move |s| s.bg(hover)).active(move |s| s.bg(pressed)))
+                .child(Icon::new(icon).size(px(14.)))
+                .child(label)
+        };
         h_flex()
             .id("snip-notice")
             .size_full()
             .bg(fill)
-            .px(px(12.))
-            .gap(px(10.))
+            .p(px(12.))
+            .gap(px(12.))
             .items_center()
             .text_color(look.pal.text().hsla())
             .on_hover(cx.listener(|this, on: &bool, _, _| this.hovered = *on))
-            .child(
-                div()
-                    .size(px(30.))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .bg(if good { look.accent } else { look.pal.field_fill().hsla() })
-                    .child(Icon::new(mark).size(px(16.)).text_color(if good { look.on_accent } else { look.pal.text().hsla() })),
-            )
+            .child(picture)
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .child(div().truncate().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child(text_line.unwrap_or(headline_text(headline))))
-                    .child(div().truncate().text_size(px(12.)).text_color(look.pal.text_secondary().hsla()).child(subtitle(&self.outcome, self.saving, self.text.as_ref()))),
-            )
-            .when(offer_text, |d| {
-                d.child(
-                    div()
-                        .id("snip-copy-text")
-                        .h(px(30.))
-                        .px(px(12.))
-                        .flex()
-                        .flex_shrink_0()
-                        .items_center()
-                        .rounded(px(7.))
-                        .bg(look.pal.field_fill().hsla())
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover))
-                        .active(move |s| s.bg(pressed))
-                        .text_size(px(13.))
-                        .child(t!("Metni kopyala"))
-                        .on_click(cx.listener(|this, _, _, cx| this.copy_text(cx))),
-                )
-            })
-            .when(offer, |d| {
-                d.child(
-                    div()
-                        .id("snip-save")
-                        .h(px(30.))
-                        .px(px(12.))
-                        .flex()
-                        .items_center()
-                        .rounded(px(7.))
-                        .bg(look.pal.field_fill().hsla())
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover))
-                        .active(move |s| s.bg(pressed))
-                        .text_size(px(13.))
-                        .child(t!("Kaydet"))
-                        .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
-                )
-            })
-            .child(
-                div()
-                    .id("snip-notice-close")
-                    .size(px(28.))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
-                    .active(move |s| s.bg(pressed))
-                    .child(Icon::new(L::X).size(px(14.)).text_color(look.pal.text_secondary().hsla()))
-                    .on_click(cx.listener(|_, _, _, cx| cx.defer(super::close_notice))),
+                    .h_full()
+                    .justify_between()
+                    .child(
+                        h_flex()
+                            .items_start()
+                            .gap(px(6.))
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(div().truncate().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(text_line.unwrap_or(headline_text(headline))))
+                                    .child(div().truncate().text_size(px(12.)).text_color(look.pal.text_secondary().hsla()).child(subtitle(&self.outcome, self.saving, self.text.as_ref()))),
+                            )
+                            .child(
+                                div()
+                                    .id("snip-notice-close")
+                                    .size(px(24.))
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_full()
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(hover))
+                                    .active(move |s| s.bg(pressed))
+                                    .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Kapat")).build(w, cx))
+                                    .child(Icon::new(L::X).size(px(14.)).text_color(look.pal.text_secondary().hsla()))
+                                    .on_click(cx.listener(|_, _, _, cx| cx.defer(super::close_notice))),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .gap(px(8.))
+                            .when(offer, |d| d.child(button("snip-save", L::Save, t!("Kaydet"), true).on_click(cx.listener(|this, _, _, cx| this.save(cx)))))
+                            .when(offer_text, |d| d.child(button("snip-copy-text", L::Type, t!("Metni kopyala"), !offer).on_click(cx.listener(|this, _, _, cx| this.copy_text(cx))))),
+                    ),
             )
     }
 }
