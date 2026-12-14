@@ -127,15 +127,7 @@ impl Filter {
         if !self.query.is_empty() {
             let by_ext = crate::namefilter::has_ext_word(&self.query).then(|| crate::namefilter::parse(&self.query));
             let text = by_ext.as_ref().map_or(self.query.as_str(), |f| f.name.as_str());
-            let regex = regex_query(text);
-            let found = |name: &str| {
-                text.is_empty()
-                    || match &regex {
-                        Some(re) => re.is_match(name),
-                        None if text.contains(['*', '?']) => matches_patterns(text, name),
-                        None => contains_ignore_case(name, text),
-                    }
-            };
+            let found = |name: &str| text.is_empty() || query_matches(text, name);
             if by_ext.as_ref().is_some_and(|f| !f.ext_ok(&e.name)) || (!found(&e.name) && !e.label.as_deref().is_some_and(found)) {
                 return false;
             }
@@ -262,6 +254,24 @@ fn regex_query(text: &str) -> Option<regex::Regex> {
         }
         re
     })
+}
+
+/// Whether one of the filter text's conditions matches `name`. `;` separates conditions once a
+/// regular expression is among them (`re:`), so a regex can be combined with the `*` / `?`
+/// patterns and plain words the filter always took (issue 1788). Without a regex the text is
+/// read as one condition, as before: a plain `;` in a name is still found as it is.
+fn query_matches(text: &str, name: &str) -> bool {
+    let has_regex = text.split(';').any(|p| p.trim_start().get(..3).is_some_and(|q| q.eq_ignore_ascii_case("re:")));
+    let one = |p: &str| {
+        if let Some(re) = regex_query(p) {
+            re.is_match(name)
+        } else if p.contains(['*', '?']) {
+            matches_patterns(p, name)
+        } else {
+            contains_ignore_case(name, p)
+        }
+    };
+    if has_regex { text.split(';').map(str::trim).filter(|p| !p.is_empty()).any(one) } else { one(text) }
 }
 
 #[cfg(test)]
@@ -405,6 +415,14 @@ mod regex_filter_tests {
         // the words beside it still work: an extension asked for, with a regex for the name
         let g = Filter { query: "re:^a ext:pdf".into(), ..Default::default() };
         assert!(g.accepts(&file("a.pdf")) && !g.accepts(&file("a.txt")) && !g.accepts(&file("b.pdf")));
+    }
+
+    #[test]
+    fn a_regex_and_a_pattern_can_be_asked_for_together() {
+        let f = Filter { query: r"re:^rapor-\d+\.pdf$;*.md".into(), ..Default::default() };
+        assert!(f.accepts(&file("rapor-12.pdf")), "the regex condition");
+        assert!(f.accepts(&file("notes.md")), "the pattern beside it");
+        assert!(!f.accepts(&file("notes.txt")));
     }
 
     #[test]
