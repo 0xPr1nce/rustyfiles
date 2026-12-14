@@ -318,7 +318,7 @@ final class PropertiesWindow: NSWindowController, NSWindowDelegate {
         let folder = Self.isFolder(u)
         let v = try? u.resourceValues(forKeys: [
             .localizedTypeDescriptionKey, .contentTypeKey, .fileSizeKey, .totalFileAllocatedSizeKey, .creationDateKey,
-            .contentModificationDateKey, .contentAccessDateKey, .isHiddenKey, .isUserImmutableKey, .tagNamesKey, .volumeIsRootFileSystemKey,
+            .contentModificationDateKey, .contentAccessDateKey, .isHiddenKey, .isUserImmutableKey, .hasHiddenExtensionKey, .tagNamesKey, .volumeIsRootFileSystemKey,
         ])
 
         // the icon and the name, renamed in place on Return
@@ -366,7 +366,14 @@ final class PropertiesWindow: NSWindowController, NSWindowDelegate {
             self?.set(.isUserImmutableKey, on)
         }
         let hidden = check(String(localized: "Hidden"), v?.isHidden == true) { [weak self] on in self?.set(.isHiddenKey, on) }
-        let list = NSStackView(views: [locked, hidden])
+        var attrViews: [NSView] = [locked, hidden]
+        if !u.pathExtension.isEmpty {
+            let hideExt = check(String(localized: "Hide extension"), v?.hasHiddenExtension == true) { [weak self] on in
+                self?.set(.hasHiddenExtensionKey, on)
+            }
+            attrViews.append(hideExt)
+        }
+        let list = NSStackView(views: attrViews)
         list.orientation = .vertical
         list.alignment = .leading
         list.spacing = 6
@@ -471,7 +478,13 @@ final class PropertiesWindow: NSWindowController, NSWindowDelegate {
         do {
             for u in urls {
                 var v = URLResourceValues()
-                if key == .isHiddenKey { v.isHidden = on } else { v.isUserImmutable = on }
+                if key == .isHiddenKey {
+                    v.isHidden = on
+                } else if key == .hasHiddenExtensionKey {
+                    v.hasHiddenExtension = on
+                } else {
+                    v.isUserImmutable = on
+                }
                 var url = u
                 try url.setResourceValues(v)
             }
