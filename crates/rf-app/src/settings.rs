@@ -652,6 +652,10 @@ pub struct MenuPrefs {
     pub git_menu: bool,
     /// Shell extensions under "Show more options" (off = listed at the bottom of the menu).
     pub shell_submenu: bool,
+    /// The row of icon buttons at the top of a menu (cut, copy, paste, rename, share, delete, properties) is gone, and its commands are
+    /// ordinary rows with their names and keys at the top of the menu instead. Off. A user asked on 2026-12-14 to turn that row off
+    /// ("not that useful to me") and for a longer menu.
+    pub quick_as_rows: bool,
     /// A program that puts the same command into Windows 11's new menu and into the classic one (NanaZip does) is listed once: with
     /// this on the classic entry is the one kept, else the new one, as Windows' own first menu shows it. A user on Discord,
     /// 2026-11-24: "Only one item should be present, and we need a switch to select the preference (classic vs. modern)".
@@ -703,6 +707,7 @@ impl Default for MenuPrefs {
             move_to: false,
             git_menu: true,
             shell_submenu: true,
+            quick_as_rows: false,
             prefer_classic_commands: false,
             program_commands: ProgramCommands::Both,
             hidden_commands: Vec::new(),

@@ -201,6 +201,41 @@ impl Quick {
     }
 }
 
+/// A quick button's tooltip split into the row's name and its shortcut: "Cut  (Ctrl+X)" is ("Cut", "Ctrl+X"); a tip without one
+/// ("Share") is the name alone.
+fn split_tip(tip: &str) -> (String, Option<String>) {
+    match tip.split_once("  (") {
+        Some((name, key)) if key.ends_with(')') => (name.to_string(), Some(key.trim_end_matches(')').to_string())),
+        _ => (tip.to_string(), None),
+    }
+}
+
+/// The quick buttons as ordinary rows at the top of the menu, a separator under them (`MenuPrefs::quick_as_rows`): the row of icons
+/// is gone and nothing it offered is lost. Each row keeps its button's access key, which the menu's own rows never take.
+fn quick_into_rows(menu: Menu) -> Menu {
+    if menu.quick.is_empty() {
+        return menu;
+    }
+    let mut items: Vec<Item> = menu
+        .quick
+        .into_iter()
+        .map(|q| {
+            let (name, key) = split_tip(&q.tip);
+            let run = q.run.clone();
+            let row = Item::action(name, MenuIcon::Lucide(q.icon), move |w, cx| run(w, cx)).enabled(q.enabled).mnemonic(q.key);
+            match key {
+                Some(k) => row.hint(k),
+                None => row,
+            }
+        })
+        .collect();
+    if !menu.items.is_empty() {
+        items.push(Item::Separator);
+    }
+    items.extend(menu.items);
+    Menu { quick: Vec::new(), items }
+}
+
 #[derive(Default)]
 pub struct Menu {
     pub quick: Vec<Quick>,
@@ -373,6 +408,7 @@ fn show_ex(
     let (liquid, background) = material.resolve(auto_liquid, explorer_context, crate::settings::materials_available(), crate::settings::glass_available());
     let restore = window.focused(cx);
     let main = window.window_handle();
+    let menu = if cx.global::<crate::settings::Settings>().menu.quick_as_rows { quick_into_rows(menu) } else { menu };
     let view = cx.new(|cx| MenuView {
         quick: menu.quick,
         root: Rc::new(menu.items),
@@ -1996,7 +2032,7 @@ fn mnemonic_match(items: &[Item], current_hl: Option<usize>, ch: char) -> Mnemon
 
 #[cfg(test)]
 mod tests {
-    use super::{AfterClose, Capsule, Item, MenuIcon, MnemonicMatch, after_close, capsule_target, expand_sides, level_height, mnemonic_candidates, mnemonic_match, popup_height, should_reactivate_menu_owner, without_stray_separators};
+    use super::{AfterClose, Capsule, Item, Menu, MenuIcon, Quick, quick_into_rows, split_tip, MnemonicMatch, after_close, capsule_target, expand_sides, level_height, mnemonic_candidates, mnemonic_match, popup_height, should_reactivate_menu_owner, without_stray_separators};
 
     /// Issue 1400: with the side buttons shown as rows, "Copy in quotation marks (Ctrl+Alt+C)" was the row's name; the shortcut
     /// belongs in the row's shortcut column, as the row above it has its own.
@@ -2037,6 +2073,27 @@ mod tests {
         let mut v: Vec<Item> = (0..n).map(|i| Item::action(format!("row {i}"), MenuIcon::None, |_, _| {})).collect();
         v.extend((0..seps).map(|_| Item::Separator));
         v
+    }
+
+    #[test]
+    fn a_quick_buttons_tip_splits_into_the_rows_name_and_its_shortcut() {
+        assert_eq!(split_tip("Cut  (Ctrl+X)"), ("Cut".to_string(), Some("Ctrl+X".to_string())));
+        assert_eq!(split_tip("Özellikler  (Alt+Enter)"), ("Özellikler".to_string(), Some("Alt+Enter".to_string())));
+        assert_eq!(split_tip("Share"), ("Share".to_string(), None));
+        // a name with brackets of its own is not cut
+        assert_eq!(split_tip("Copy (as path)"), ("Copy (as path)".to_string(), None));
+    }
+
+    #[test]
+    fn the_quick_buttons_become_rows_above_a_separator() {
+        let menu = Menu {
+            quick: vec![Quick::new(super::L::Copy, "Copy  (Ctrl+C)", true, |_, _| {}).key('c'), Quick::new(super::L::Share2, "Share", false, |_, _| {})],
+            items: rows(2, 0),
+        };
+        let out = quick_into_rows(menu);
+        assert!(out.quick.is_empty());
+        assert_eq!(out.items.len(), 2 + 1 + 2);
+        assert!(matches!(out.items[2], Item::Separator));
     }
 
     #[test]
