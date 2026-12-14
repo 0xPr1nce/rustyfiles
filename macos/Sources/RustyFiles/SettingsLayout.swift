@@ -29,6 +29,12 @@ extension AppSettings {
         set { store(newValue, "adaptiveLayout") }
     }
 
+    /// In Column view, start at the opened folder instead of showing parent columns (issue 1862).
+    static var columnViewStartAtFolder: Bool {
+        get { d.bool(forKey: "columnViewStartAtFolder") }
+        set { store(newValue, "columnViewStartAtFolder") }
+    }
+
     enum GroupBy: String, CaseIterable {
         case none, type, date, size, name
 
@@ -130,6 +136,11 @@ extension SettingsContent {
                         AppSettings.adaptiveLayout = $0 == "adaptive"
                         if $0 != "adaptive" { AppSettings.defaultView = ViewMode(rawValue: $0) ?? .details }
                     })),
+            .card(
+                title: String(localized: "Start Column view at opened folder"),
+                detail: String(localized: "Hide parent folder columns on the left in Column view."),
+                icon: "columns-3",
+                control: .toggle(get: { AppSettings.columnViewStartAtFolder }, set: { AppSettings.columnViewStartAtFolder = $0 })),
             .section(String(localized: "Sort and group")),
             .card(
                 title: String(localized: "Sort by"), detail: nil, icon: "arrow-up-down",

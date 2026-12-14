@@ -325,12 +325,14 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         // Rebuilt from the path: a root URL that came from mountedVolumeURLs is `file:///` in a form
         // whose deletingLastPathComponent() gives "/..", "/../.." and never equals itself, so the
         // loop below never stopped at "/" and the Columns view listed "/" in two side columns.
-        var child = URL(fileURLWithPath: url.path, isDirectory: true)
-        for _ in 0..<2 {
-            let parent = child.deletingLastPathComponent()
-            guard parent.path != child.path else { break }
-            chain.insert((parent, child.lastPathComponent), at: 0)
-            child = parent
+        if !AppSettings.columnViewStartAtFolder {
+            var child = URL(fileURLWithPath: url.path, isDirectory: true)
+            for _ in 0..<2 {
+                let parent = child.deletingLastPathComponent()
+                guard parent.path != child.path else { break }
+                chain.insert((parent, child.lastPathComponent), at: 0)
+                child = parent
+            }
         }
         for (i, col) in millerLeft.enumerated() {
             let k = i - (millerLeft.count - chain.count)
@@ -866,6 +868,8 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
             if let url { loadColumnData(url) }
             applyColumnWidths()
             reloadItems()
+        case "columnViewStartAtFolder":
+            updateMillerColumns()
         case "groupBy":
             groupBy = AppSettings.groupBy
             rearrange()
