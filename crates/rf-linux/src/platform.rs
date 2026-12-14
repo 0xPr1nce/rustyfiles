@@ -1959,7 +1959,57 @@ pub mod recycle {
     pub fn list_keys_only() -> anyhow::Result<Vec<String>> { Ok(Vec::new()) }
     pub fn list() -> anyhow::Result<Vec<RecycleItem>> { Ok(Vec::new()) }
     pub fn restore(_items: &[RecycleItem]) -> anyhow::Result<()> { Ok(()) }
-    pub fn restore_moved(_pairs: &[(PathBuf, PathBuf)], _cancel: &dyn Fn() -> bool) -> Restored { Restored::default() }
+
+    /// Puts back what a delete moved to the trash (the undo of a delete): each pair is (where it
+    /// was, where the trash keeps it now). A file whose old place is taken again is left in the
+    /// trash and reported in `taken`, never written over. `cancel` stops between two items.
+    pub fn restore_moved(pairs: &[(PathBuf, PathBuf)], cancel: &dyn Fn() -> bool) -> Restored {
+        let trash = rf_core::freedesktop_trash::Trash::from_env();
+        restore_moved_into(trash.as_ref(), pairs, cancel)
+    }
+
+    fn restore_moved_into(trash: Option<&rf_core::freedesktop_trash::Trash>, pairs: &[(PathBuf, PathBuf)], cancel: &dyn Fn() -> bool) -> Restored {
+        let mut out = Restored::default();
+        for (orig, bin) in pairs {
+            if cancel() {
+                break;
+            }
+            if std::fs::symlink_metadata(bin).is_err() {
+                out.gone += 1;
+                continue;
+            }
+            if std::fs::symlink_metadata(orig).is_ok() {
+                out.taken.push((orig.clone(), bin.clone()));
+                continue;
+            }
+            let r = match trash {
+                // the trash knows its record file and how to cross a file system
+                Some(t) => t
+                    .restore(&[rf_core::freedesktop_trash::TrashItem {
+                        name: bin.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+                        original_path: orig.clone(),
+                        deletion_date: String::new(),
+                        deleted_ms: 0,
+                        size: 0,
+                        trashed_path: bin.clone(),
+                        is_dir: false,
+                    }])
+                    .pop()
+                    .map(|(_, r)| r)
+                    .unwrap_or_else(|| Err(std::io::Error::other("nothing to restore"))),
+                None => crate::fileops::rename_no_replace(bin, orig).map(|()| orig.clone()),
+            };
+            match r {
+                Ok(_) => out.done += 1,
+                Err(e) => {
+                    log::warn!("restore {}: {e}", orig.display());
+                    out.taken.push((orig.clone(), bin.clone()));
+                }
+            }
+        }
+        out
+    }
+
     pub fn cut(_items: &[RecycleItem]) -> anyhow::Result<()> { Ok(()) }
     pub fn in_bin(_path: &Path) -> bool { false }
     pub fn delete_by_keys(_keys: &[String]) -> anyhow::Result<()> { Ok(()) }
@@ -1969,6 +2019,58 @@ pub mod recycle {
         Ok(crate::dnd::DropEffect(0))
     }
     pub fn drop_into(_owner: isize, _dir: &Path, _bin_paths: &[PathBuf]) -> anyhow::Result<()> { Ok(()) }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn scratch(name: &str) -> PathBuf {
+            let d = std::env::temp_dir().join(format!("rf-linux-recycle-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            d
+        }
+
+        #[test]
+        fn undoing_a_delete_puts_the_file_back_and_clears_its_trash_record() {
+            let d = scratch("undo");
+            let trash = rf_core::freedesktop_trash::Trash::new(d.join("Trash"));
+            let f = d.join("notes.txt");
+            std::fs::write(&f, b"hello").unwrap();
+            let dest = trash.trash(std::slice::from_ref(&f)).pop().unwrap().1.unwrap();
+            assert!(!f.exists() && dest.exists());
+            let r = restore_moved_into(Some(&trash), &[(f.clone(), dest.clone())], &|| false);
+            assert_eq!((r.done, r.gone, r.taken.len()), (1, 0, 0));
+            assert_eq!(std::fs::read(&f).unwrap(), b"hello");
+            assert!(!dest.exists());
+            assert!(trash.list().unwrap().is_empty(), "the .trashinfo record goes too");
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn a_taken_place_is_reported_and_the_trash_entry_kept() {
+            let d = scratch("undo-taken");
+            let trash = rf_core::freedesktop_trash::Trash::new(d.join("Trash"));
+            let f = d.join("notes.txt");
+            std::fs::write(&f, b"old").unwrap();
+            let dest = trash.trash(std::slice::from_ref(&f)).pop().unwrap().1.unwrap();
+            std::fs::write(&f, b"new").unwrap();
+            let r = restore_moved_into(Some(&trash), &[(f.clone(), dest.clone())], &|| false);
+            assert_eq!((r.done, r.taken.len()), (0, 1));
+            assert_eq!(std::fs::read(&f).unwrap(), b"new", "the file there is not written over");
+            assert_eq!(std::fs::read(&dest).unwrap(), b"old");
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn a_missing_trash_entry_is_counted_as_gone() {
+            let d = scratch("undo-gone");
+            let gone = d.join("Trash/files/notes.txt");
+            let r = restore_moved_into(None, &[(d.join("notes.txt"), gone)], &|| false);
+            assert_eq!((r.done, r.gone, r.taken.len()), (0, 1, 0));
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
 }
 
 pub mod rotate {
