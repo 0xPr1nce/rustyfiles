@@ -8974,12 +8974,21 @@ fn ask_drop(sources: Vec<PathBuf>, dest: PathBuf, after: Box<dyn FnOnce(&mut App
     }
     items.push(fluent_menu::Item::Separator);
     items.push(fluent_menu::Item::action(t!("İptal"), MenuIcon::Lucide(L::X), |_, _| {}));
-    // (the drop is being handled inside this window's update: the menu opens right after it)
-    cx.defer(move |cx| {
-        let _ = handle.update(cx, |_, window, cx| {
-            fluent_menu::show(fluent_menu::Menu { quick: Vec::new(), items }, at, window, cx);
+    // The drop is handled while our own drag may still be ending on its thread. The menu waits for that thread to part from the
+    // window input and then for one more frame. A menu opened sooner is closed by the parting (issue 2714).
+    cx.spawn(async move |cx| {
+        let began = std::time::Instant::now();
+        while rf_win::dnd::our_drag_running() && began.elapsed() < std::time::Duration::from_secs(5) {
+            cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
+        }
+        cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
+        let _ = cx.update(|cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                fluent_menu::show(fluent_menu::Menu { quick: Vec::new(), items }, at, window, cx);
+            });
         });
-    });
+    })
+    .detach();
 }
 
 /// The window under the pointer and the pointer's place in it (window coordinates).
@@ -8990,10 +8999,14 @@ fn window_under_cursor(cx: &mut App) -> Option<(AnyWindowHandle, Point<Pixels>)>
     cx.windows().into_iter().find_map(|h| {
         let at = h
             .update(cx, |_, window, _| {
+                // A hidden window cannot take the drop or show the menu (issue 2714).
+                let hwnd = crate::look::window::hwnd_of(window);
+                let shown = hwnd == 0
+                    || unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(windows::Win32::Foundation::HWND(hwnd as *mut _)) }.as_bool();
                 let s = window.scale_factor().max(0.01);
                 let b = window.bounds();
                 let at = point(px(p.x as f32 / s) - b.origin.x, px(p.y as f32 / s) - b.origin.y);
-                (at.x >= px(0.) && at.y >= px(0.) && at.x < b.size.width && at.y < b.size.height).then_some(at)
+                (shown && at.x >= px(0.) && at.y >= px(0.) && at.x < b.size.width && at.y < b.size.height).then_some(at)
             })
             .ok()
             .flatten()?;
