@@ -459,7 +459,7 @@ extension SettingsContent {
                 control: .toggle(get: { AppSettings.scriptState }, set: { AppSettings.scriptState = $0 })),
             .section(String(localized: "Settings and files")),
             .card(
-                title: String(localized: "Settings file"), detail: nil, icon: "file-cog",
+                title: String(localized: "Settings file"), detail: String(localized: "Export all settings to a file, or import them from one."), icon: "file-cog",
                 control: .buttons([
                     (String(localized: "Export…"), { SettingsFile.export() }),
                     (String(localized: "Import…"), { SettingsFile.importFile() }),
