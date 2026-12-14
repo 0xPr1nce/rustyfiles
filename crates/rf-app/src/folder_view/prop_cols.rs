@@ -628,6 +628,10 @@ impl FolderView {
         };
         self.props.sort = Some(PropSort { name: name.clone(), dir, by_column: true });
         self.props_start_job(Purpose::Sort, cx);
+        // the choice is the folder's layout from the click: reading every file's value can take
+        // a while, and leaving the folder or closing the app before the job ends used to lose
+        // the sort altogether, so the layout file kept the old key (issue 2650)
+        self.remember_layout(cx);
         cx.notify();
     }
 
@@ -638,6 +642,7 @@ impl FolderView {
         }
         self.props.sort = Some(PropSort { name, dir: self.sort.dir, by_column: false });
         self.props_start_job(Purpose::Sort, cx);
+        self.remember_layout(cx);
         cx.notify();
     }
 
@@ -692,6 +697,7 @@ impl FolderView {
         }
         self.props.group = Some(PropGroup { name, keys: None, carry: None });
         self.props_start_job(Purpose::Group, cx);
+        self.remember_layout(cx);
         cx.notify();
     }
 
@@ -923,6 +929,7 @@ impl FolderView {
         self.sort = spec;
         self.sorted_cache = None;
         self.props_start_job(Purpose::Sort, cx);
+        self.remember_layout(cx);
         true
     }
 
