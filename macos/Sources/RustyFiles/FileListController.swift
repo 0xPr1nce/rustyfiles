@@ -6,9 +6,9 @@ import UniformTypeIdentifiers
 /// Cards (wide, with type, size and date beside the picture) and List (a small icon and the
 /// name, many to a row).
 enum ViewMode: String, CaseIterable {
-    case details, tiles, cards, list, columns
+    case details, tiles, cards, list, columns, gallery
 
-    var isGrid: Bool { self == .tiles || self == .cards || self == .list }
+    var isGrid: Bool { self == .tiles || self == .cards || self == .list || self == .gallery }
 
     var title: String {
         switch self {
@@ -17,6 +17,7 @@ enum ViewMode: String, CaseIterable {
         case .cards: String(localized: "Cards")
         case .list: String(localized: "List")
         case .columns: String(localized: "Columns")
+        case .gallery: String(localized: "Gallery")
         }
     }
 
@@ -27,6 +28,7 @@ enum ViewMode: String, CaseIterable {
         case .cards: "layout-list"
         case .list: "rows-3"
         case .columns: "columns-3"
+        case .gallery: "image"
         }
     }
 
@@ -87,6 +89,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
     private var displayedFolder: Folder?
     var folder: Folder? { card.blocksFileInteraction ? nil : displayedFolder }
     private(set) var url: URL?
+    private let galleryStage = GalleryStageView()
     /// The archive and the folder in it, while one is shown.
     private(set) var archive: ArchiveView?
     var sortKey: ListColumn = AppSettings.sortKey
@@ -466,8 +469,19 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
             millerNext.isHidden = !next
             millerNext.frame = NSRect(x: x, y: barH, width: max(w, b.width - x), height: h)
         }
-        tileScroll.frame = NSRect(x: 0, y: barH, width: b.width, height: b.height - statusH - barH)
-        if listByColumns {
+        let isGallery = viewMode == .gallery && !pageShown
+        if galleryStage.superview == nil { card.addSubview(galleryStage) }
+        galleryStage.isHidden = !isGallery
+        if isGallery {
+            let availH = max(0, b.height - statusH - barH)
+            let stripH = min(132, max(96, availH * 0.28))
+            let stageH = max(0, availH - stripH)
+            galleryStage.frame = NSRect(x: 0, y: barH, width: b.width, height: stageH)
+            tileScroll.frame = NSRect(x: 0, y: barH + stageH, width: b.width, height: stripH)
+        } else {
+            tileScroll.frame = NSRect(x: 0, y: barH, width: b.width, height: b.height - statusH - barH)
+        }
+        if listByColumns || isGallery {
             // List: filled column by column, each column as wide as its longest name
             if tileLayout.scrollDirection != .horizontal || tileLayout.sectionInset.right != TileMetrics.padX + Self.tailRoom {
                 tileLayout.scrollDirection = .horizontal
@@ -621,6 +635,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         for c in table.tableColumns where c.identifier.rawValue != ListColumn.name.rawValue { c.isHidden = columns }
         (millerLeft + [millerNext]).forEach { $0.isHidden = !columns }
         if columns { updateMillerColumns() }
+        if viewMode == .gallery { updateGalleryStage() }
         card.needsLayout = true
         // the grid's cells take the style's size
         let size = viewMode.cellSize
@@ -636,7 +651,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         guard !card.blocksFileInteraction else { return [] }
         switch viewMode {
         case .details, .columns: return table.selectedRowIndexes
-        case .tiles, .cards, .list: return IndexSet(tiles.selectionIndexPaths.map(gridRow))
+        case .tiles, .cards, .list, .gallery: return IndexSet(tiles.selectionIndexPaths.map(gridRow))
         }
     }
 
@@ -646,7 +661,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
             let rows = rows.subtracting(IndexSet(foldedRows))
             table.selectRowIndexes(rows, byExtendingSelection: false)
             if scrollToFirst, let first = rows.first { table.scrollRowToVisible(first) }
-        case .tiles, .cards, .list:
+        case .tiles, .cards, .list, .gallery:
             let rows = rows.subtracting(IndexSet(foldedRows))
             let paths = Set(rows.map(gridPath))
             tiles.selectionIndexPaths = paths
@@ -680,7 +695,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         listWidths = nil
         switch viewMode {
         case .details, .columns: table.reloadData()
-        case .tiles, .cards, .list: tiles.reloadData()
+        case .tiles, .cards, .list, .gallery: tiles.reloadData()
         }
     }
 
@@ -690,7 +705,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         case .details, .columns:
             scroll.contentView.scroll(to: NSPoint(x: 0, y: -scroll.contentInsets.top))
             scroll.reflectScrolledClipView(scroll.contentView)
-        case .tiles, .cards, .list:
+        case .tiles, .cards, .list, .gallery:
             tiles.layoutSubtreeIfNeeded()
             tileScroll.contentView.scroll(to: .zero)
             tileScroll.reflectScrolledClipView(tileScroll.contentView)
@@ -1115,7 +1130,17 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         listLens.move(to: box, animated: animated && !table.inLiveResize)
     }
 
+    private func updateGalleryStage() {
+        guard viewMode == .gallery else { return }
+        guard let folder else { galleryStage.show(nil); return }
+        guard let u: URL = selectedURLs.first else { galleryStage.show(nil); return }
+        let vals = try? u.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
+        let sz = vals?.isDirectory == true ? String(localized: "Folder") : ByteCountFormatter.string(fromByteCount: Int64(vals?.fileSize ?? 0), countStyle: .file)
+        galleryStage.show(u, sizeText: sz)
+    }
+
     private func selectionChanged() {
+        if viewMode == .gallery { updateGalleryStage() }
         cancelClickRename()
         // Details and the active column share the same table and name cells.
         if AppSettings.selectionBoxes, !viewMode.isGrid {
@@ -1519,7 +1544,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
     /// The next (or previous) layout, in the order Windows steps through them.
     func stepLayout(_ delta: Int) {
         guard !pageShown else { return }
-        let order: [ViewMode] = [.details, .list, .cards, .tiles, .columns]
+        let order: [ViewMode] = [.details, .list, .cards, .tiles, .columns, .gallery]
         let i = order.firstIndex(of: viewMode) ?? 0
         let n = min(max(i + delta, 0), order.count - 1)
         if n != i { setViewMode(order[n]) }
@@ -1571,7 +1596,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         switch viewMode {
         case .details, .columns:
             return (table.view(atColumn: 0, row: row, makeIfNecessary: make) as? NameCellView)?.textField
-        case .tiles, .cards, .list:
+        case .tiles, .cards, .list, .gallery:
             let path = gridPath(row)
             if make { tiles.scrollToItems(at: [path], scrollPosition: .nearestHorizontalEdge) }
             return (tiles.item(at: path) as? TileItem)?.tile.label
