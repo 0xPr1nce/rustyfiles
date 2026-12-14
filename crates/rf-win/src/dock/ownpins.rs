@@ -205,8 +205,29 @@ impl PinFile {
 
     /// Pins an app at the end of the list. False when it already is, or cannot be.
     pub fn pin(&mut self, app: &DockApp) -> bool {
-        if self.is_pinned(app) {
-            return false;
+        self.pin_with(app, |_| true)
+    }
+
+    /// [`pin`](Self::pin), where a pin whose shortcut or program is gone (`exists` false: the dock no longer shows it, see
+    /// [`alive_indices`](Self::alive_indices)) is replaced by the new one instead of counting as pinned. WHY: a user deleted the
+    /// copied Firefox shortcuts in the config folder; the Firefox pin vanished from the Dock, and "Pin to the dock" did nothing
+    /// because the hidden pin still matched (Discord, 2026-12-14).
+    pub fn pin_with(&mut self, app: &DockApp, exists: impl Fn(&Path) -> bool) -> bool {
+        if let Some(i) = self.find(app) {
+            let alive = match &self.pins[i].launch {
+                LaunchRec::Link { path } | LaunchRec::Exe { path, .. } => exists(path),
+                LaunchRec::Packaged { .. } => true,
+            };
+            if alive {
+                return false;
+            }
+            return match pin_from_app(app) {
+                Some(p) => {
+                    self.pins[i] = p;
+                    true
+                }
+                None => false,
+            };
         }
         match pin_from_app(app) {
             Some(p) => {
@@ -685,6 +706,27 @@ mod tests {
         assert_eq!(f.find(&dock_app("chrome", "unknown", None, false)), None, "another program with the same name is not the pinned one");
         assert_eq!(f.find(&dock_app("Unknown", "unknown", None, false)), None);
         assert_eq!(f.find(&dock_app("", "", None, false)), None, "an empty name matches nothing");
+    }
+
+    #[test]
+    fn a_pin_whose_shortcut_is_gone_is_replaced_when_the_app_is_pinned_again() {
+        let mut f = PinFile { seeded: true, ..PinFile::default() };
+        let old_link = PathBuf::from(r"C:\cfg\pins\Firefox (3).lnk");
+        f.pins.push(OwnPin {
+            name: "Firefox".into(),
+            aumid: None,
+            exe: Some(r"c:\program files\mozilla firefox\firefox.exe".into()),
+            launch: LaunchRec::Link { path: old_link.clone() },
+            icon: IconRec::File { path: old_link.clone() },
+        });
+        let firefox = PathBuf::from(r"C:\Program Files\Mozilla Firefox\firefox.exe");
+        let app = dock_app("Firefox", r"c:\program files\mozilla firefox\firefox.exe", Some(Launch::Exe { path: firefox.clone(), args: String::new() }), false);
+        let gone = |p: &Path| p != old_link.as_path();
+        assert!(f.alive_indices(gone).is_empty(), "the dock no longer shows it");
+        assert!(f.pin_with(&app, gone), "pinned again: the dead pin is replaced");
+        assert_eq!(f.pins.len(), 1, "replaced, not added beside it");
+        assert_eq!(f.alive_indices(gone), vec![0]);
+        assert!(!f.pin_with(&app, gone), "now alive: a second pin does nothing");
     }
 
     #[test]

@@ -249,7 +249,7 @@ fn apply_start_app(app: &rf_win::apps::App) -> Result<Changed, ownpins::ChangeEr
 }
 
 fn apply(app: &DockApp, pin: bool) -> Result<Changed, ownpins::ChangeError> {
-    apply_with(|f| if pin { f.pin(app) } else { f.unpin(app) })
+    apply_with(|f| if pin { f.pin_with(app, |p| p.exists()) } else { f.unpin(app) })
 }
 
 fn apply_with(edit: impl FnOnce(&mut ownpins::PinFile) -> bool) -> Result<Changed, ownpins::ChangeError> {
