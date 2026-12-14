@@ -705,10 +705,16 @@ fn without_dot_root(entries: Vec<ArchiveEntry>) -> Vec<ArchiveEntry> {
 /// [`list_with`] with the names as the archive stores them.
 fn list_stored(path: &Path, opts: &Options) -> Result<Vec<ArchiveEntry>> {
     let kind = kind_of(path).with_context(|| crate::tr::tr("Desteklenmeyen arşiv türü: {path}").replace("{path}", &path.display().to_string()))?;
+    // opened once: each open reads the archive's whole directory
+    let opened = match kind {
+        Kind::Zip => rarchive::Archive::open(path).ok(),
+        Kind::SevenZ => own_archive(path, opts)?,
+        _ => None,
+    };
     match kind {
-        Kind::Zip if rarchive::Archive::open(path).is_ok() => {
+        Kind::Zip if opened.is_some() => {
             // our own reader lists anything with a readable directory (split sets too)
-            let a = rarchive::Archive::open(path).map_err(own::map_err)?;
+            let a = opened.unwrap();
             Ok(a.entries()
                 .iter()
                 .map(|e| ArchiveEntry {
@@ -737,7 +743,7 @@ fn list_stored(path: &Path, opts: &Options) -> Result<Vec<ArchiveEntry>> {
             }
             Ok(out)
         }
-        Kind::SevenZ if own_archive(path, opts)?.is_some() => Ok(own_entries(&own_archive(path, opts)?.unwrap())),
+        Kind::SevenZ if opened.is_some() => Ok(own_entries(&opened.unwrap())),
         Kind::SevenZ => {
             let ar = open_7z_archive(path, opts)?;
             Ok(ar
@@ -815,8 +821,9 @@ fn list_stored(path: &Path, opts: &Options) -> Result<Vec<ArchiveEntry>> {
 /// (central directory only); 7z: encrypted header or an AES coder. Other formats: `false`.
 pub fn needs_password(path: &Path) -> Result<bool> {
     let kind = kind_of(path).with_context(|| crate::tr::tr("Desteklenmeyen arşiv türü: {path}").replace("{path}", &path.display().to_string()))?;
+    let opened = if kind == Kind::Zip { own_zip(path, &Options::default()) } else { None };
     match kind {
-        Kind::Zip if own_zip(path, &Options::default()).is_some() => Ok(own_zip(path, &Options::default()).unwrap().needs_password()),
+        Kind::Zip if opened.is_some() => Ok(opened.unwrap().needs_password()),
         Kind::Zip => {
             let mut za = zip::ZipArchive::new(BufReader::new(open_source(path)?)).context(crate::tr::tr("Zip dosyası okunamadı"))?;
             for i in 0..za.len() {
@@ -826,14 +833,14 @@ pub fn needs_password(path: &Path) -> Result<bool> {
             }
             Ok(false)
         }
-        Kind::SevenZ if matches!(rarchive::Archive::open(path), Err(rarchive::Error::NeedPassword)) => Ok(true),
-        Kind::SevenZ if own_archive(path, &Options::default()).ok().flatten().is_some() => {
-            Ok(own_archive(path, &Options::default())?.unwrap().needs_password())
-        }
-        Kind::SevenZ => match open_7z_archive(path, &Options::default()) {
-            Ok(ar) => Ok(sz_is_encrypted(&ar)),
-            Err(e) if e.downcast_ref::<PasswordError>().is_some() => Ok(true),
-            Err(e) => Err(e),
+        Kind::SevenZ => match rarchive::Archive::open(path) {
+            Err(rarchive::Error::NeedPassword) => Ok(true),
+            Ok(a) if a.can_extract() => Ok(a.needs_password()),
+            _ => match open_7z_archive(path, &Options::default()) {
+                Ok(ar) => Ok(sz_is_encrypted(&ar)),
+                Err(e) if e.downcast_ref::<PasswordError>().is_some() => Ok(true),
+                Err(e) => Err(e),
+            },
         },
         Kind::Rar => rar::needs_password(path),
         _ => Ok(false),
@@ -2602,6 +2609,23 @@ mod tests {
     #[test]
     fn sevenz_password_roundtrip() {
         password_roundtrip(Format::SevenZ, "p.7z");
+    }
+
+    /// A 7z with only its content encrypted (7-Zip without "Encrypt file names"): the names list
+    /// without a password, marked encrypted, and the probe asks for one.
+    #[test]
+    fn sevenz_content_only_encrypted() {
+        let out = tmp("7zcontent");
+        let arch = out.join("c.7z");
+        let mut sw = sevenz_rust2::ArchiveWriter::create(&arch).unwrap();
+        sw.set_content_methods(sz_content_methods(5, Some("gizli")));
+        sw.set_encrypt_header(false);
+        sw.push_archive_entry(sevenz_rust2::ArchiveEntry::new_file("a.txt"), Some(&b"merhaba"[..])).unwrap();
+        sw.finish().unwrap();
+        assert!(needs_password(&arch).unwrap());
+        let l = list(&arch).unwrap();
+        assert!(l.iter().any(|e| e.path == "a.txt" && e.encrypted), "{l:?}");
+        let _ = fs::remove_dir_all(&out);
     }
 
     #[test]
