@@ -10352,7 +10352,7 @@ impl FolderView {
                                 };
                                 #[cfg(not(windows))]
                                 let pos = (0, 0);
-                                let outcome = rf_win::ctxmenu::show_for_one(owner, &shown, pos, shift, &extra).unwrap_or_else(|e| {
+                                let outcome = rf_win::ctxmenu::show_for_one(owner, &path, pos, shift, &extra).unwrap_or_else(|e| {
                                     log::warn!("recent item menu: {e:#}");
                                     rf_win::ctxmenu::MenuOutcome::Dismissed
                                 });
@@ -10370,18 +10370,7 @@ impl FolderView {
                                         } else {
                                             s.recent_removed.push((remove_path.clone(), at));
                                         }
-                                    }
-                                    rf_win::ctxmenu::MenuOutcome::Custom(REMOVE_RECENT) => {
-                                        let at = crate::places::now_ms_pub();
-                                        let _ = cx.update(|cx| crate::settings::update(cx, |s| {
-                                            if let Some(e) = s.recent_removed.iter_mut().find(|(q, _)| *q == path) {
-                                                e.1 = at;
-                                            } else {
-                                                s.recent_removed.push((path.clone(), at));
-                                            }
-                                        }));
-                                    }
-                                    _ => {}
+                                    }));
                                 }
                             })
                             .detach();
