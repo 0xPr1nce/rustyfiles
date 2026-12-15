@@ -129,6 +129,8 @@ pub enum TreeEvent {
     Menu(PathBuf),
     /// The menu key, Shift+F10: the sidebar's folder menu next to the row (the point), never Windows' classic menu.
     KeyMenu(PathBuf, Point<Pixels>),
+    /// F2, the Rename command: rename this folder (the same box as the sidebar menu's Rename).
+    Rename(PathBuf),
     /// Escape, Tab: give the focus back to the file list.
     Leave,
     /// The eject button of a USB stick's or a disc's root row: remove that drive safely.
@@ -600,6 +602,13 @@ impl SidebarTree {
             }
             return;
         }
+        // F2 renames the folder the keyboard is on, as in Explorer's tree (Discord, 2026-12-16: the tree had no rename on the keyboard;
+        // the file list's F2 is bound to its own context, so it never reached a focused tree)
+        if key == "f2" && !m.shift {
+            cx.stop_propagation();
+            self.rename_cursor(cx);
+            return;
+        }
         // Plus and minus open and close the folder the cursor is on, as in Explorer's tree (issue 38). With or without Shift: "+" is a
         // shifted key on most layouts. (Tab and Escape hand the keyboard to the file list, below.)
         let typed = ev.keystroke.key_char.as_deref();
@@ -660,6 +669,15 @@ impl SidebarTree {
         };
         cx.stop_propagation();
         self.apply_key(k, cx);
+    }
+
+    /// Asks the window to rename the folder under the keyboard's row (a drive's root has no name to change: the window ignores it).
+    fn rename_cursor(&mut self, cx: &mut Context<Self>) {
+        if let Some(row) = self.model.cursor_row()
+            && let Some(path) = self.model.rows().get(row).and_then(|r| self.model.path_of(r.id)).map(Path::to_path_buf)
+        {
+            cx.emit(TreeEvent::Rename(path));
+        }
     }
 
     /// The keyboard came to the tree with Tab (issue 38: "the selected item should be made visible (jump to item) or if no item is
@@ -1133,6 +1151,11 @@ impl Render for SidebarTree {
                 cx.stop_propagation();
                 cx.emit(TreeEvent::Leave);
             }))
+            // (the Rename command from the palette or a rebound key: the tree is the focus, so it is the tree's folder)
+            .on_action(cx.listener(|this, _: &crate::actions::RenameItem, _, cx| {
+                cx.stop_propagation();
+                this.rename_cursor(cx);
+            }))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| this.on_key(ev, cx)))
             // (a sideways turn only: the turn up and down is the sidebar's)
             .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
@@ -1219,6 +1242,7 @@ impl Workspace {
                 self.focus_active(window, cx);
                 self.active_tab().clone().update(cx, |v, cx| v.keyboard_entered(cx));
             }
+            TreeEvent::Rename(path) => self.rename_place(path.clone(), window, cx),
             TreeEvent::Eject(letter) => self.eject_drive(*letter, window, cx),
         }
     }
