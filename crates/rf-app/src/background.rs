@@ -91,11 +91,19 @@ pub fn sync_explorer_catch(on: bool) {
     });
 }
 
-/// Settings changed: the tray icon is there exactly while background mode is on.
-pub fn sync_tray(on: bool) {
+/// Pure decision: whether the main app should show its notification-area (tray) icon (issue 2504).
+/// Side processes (DirectLook, the dock) never own the main app's tray icon; otherwise it is shown
+/// while background mode is on unless the user chose to hide the tray icon.
+pub(crate) fn tray_icon_visible(run_in_background: bool, hide_tray_icon: bool, side: bool) -> bool {
+    !side && run_in_background && !hide_tray_icon
+}
+
+/// Settings changed: the tray icon is there while background mode is on and "Hide system tray icon" is off (issue 2504).
+pub fn sync_tray(run_in_background: bool, hide_tray_icon: bool) {
     if side_process() {
         return;
     }
+    let on = tray_icon_visible(run_in_background, hide_tray_icon, false);
     if TRAY_ON.swap(on, Ordering::Relaxed) == on {
         return;
     }
@@ -222,7 +230,17 @@ pub fn op_finished(ops: &Entity<Ops>, id: u64, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{explorer_catch_allowed, should_activate_main_services_at_start};
+    use super::{explorer_catch_allowed, should_activate_main_services_at_start, tray_icon_visible};
+
+    #[test]
+    fn tray_icon_visibility_respects_background_hide_setting_and_side_process() {
+        assert!(tray_icon_visible(true, false, false));
+        assert!(!tray_icon_visible(true, true, false));
+        assert!(!tray_icon_visible(false, false, false));
+        assert!(!tray_icon_visible(false, true, false));
+        assert!(!tray_icon_visible(true, false, true));
+        assert!(!tray_icon_visible(true, true, true));
+    }
 
     #[test]
     fn explorer_catch_skips_side_and_unpromoted_pick_but_runs_when_promoted() {

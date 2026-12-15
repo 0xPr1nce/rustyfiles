@@ -148,7 +148,7 @@ impl DesktopView {
             cx.spawn(async move |_, cx| {
                 if let Ok(Some(dir)) = rx.await {
                     // (always locked: the user's profile folder is not a thing to rename or re-attribute from the desktop)
-                    cx.update(|cx| crate::properties_view::open_with(vec![dir], images, true, cx));
+                    cx.update(|cx| crate::properties_view::open_with(vec![dir], images, crate::properties_view::Lock::ReadOnly, cx));
                 }
             })
             .detach();
@@ -219,7 +219,7 @@ impl DesktopView {
         let at = self.take_menu_point(Via::Menu);
         // GetClipboardData can block on a slow source app
         let (tx, rx) = oneshot::channel();
-        rf_win::sta::run(move |owner| {
+        rf_win::sta::run_clipboard(move |owner| {
             let _ = tx.send(rf_win::clipboard::get_files(owner).map_err(|e| log::warn!("desktop paste shortcut: {e:#}")).ok().flatten());
         });
         cx.spawn(async move |this, cx| {

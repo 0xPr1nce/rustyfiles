@@ -39,9 +39,31 @@ const READONLY: u32 = 0x1;
 const HIDDEN: u32 = 0x2;
 const SYSTEM: u32 = 0x4;
 
+/// What a Properties window may write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lock {
+    /// Every edit may be applied.
+    Open,
+    /// The file belongs to every account on the shared desktop. The file itself stays locked. The Compatibility settings still save because Windows keeps them for this user alone (issue 2073).
+    Shared,
+    /// Nothing may be applied. The desktop preview uses this for files it must not change.
+    ReadOnly,
+}
+
+impl Lock {
+    /// Whether Apply may go ahead with these edits. A shared file lets only the Compatibility settings through.
+    fn allows(self, compat_changed: bool, file_changed: bool) -> bool {
+        match self {
+            Lock::Open => true,
+            Lock::Shared => compat_changed && !file_changed,
+            Lock::ReadOnly => false,
+        }
+    }
+}
+
 thread_local! {
-    /// The Properties windows that are open: the items each one shows (see [`same_items`]), whether it is locked, its window.
-    static OPEN: std::cell::RefCell<Vec<(Vec<String>, bool, AnyWindowHandle)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The Properties windows that are open: the items each one shows (see [`same_items`]), how it is locked, its window.
+    static OPEN: std::cell::RefCell<Vec<(Vec<String>, Lock, AnyWindowHandle)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// The items of a Properties window as one value that is equal for the same items in any order and any letter case.
@@ -53,8 +75,8 @@ fn same_items(paths: &[PathBuf]) -> Vec<String> {
 }
 
 /// The window that already shows exactly these items, if it is still open. Windows that were closed leave the list here.
-fn open_window_for(key: &[String], locked: bool, cx: &mut App) -> Option<AnyWindowHandle> {
-    let all: Vec<(Vec<String>, bool, AnyWindowHandle)> = OPEN.with(|o| std::mem::take(&mut *o.borrow_mut()));
+fn open_window_for(key: &[String], locked: Lock, cx: &mut App) -> Option<AnyWindowHandle> {
+    let all: Vec<(Vec<String>, Lock, AnyWindowHandle)> = OPEN.with(|o| std::mem::take(&mut *o.borrow_mut()));
     let alive: Vec<_> = all.into_iter().filter(|(_, _, h)| h.update(cx, |_, _, _| ()).is_ok()).collect();
     let found = alive.iter().find(|(k, l, _)| k.as_slice() == key && *l == locked).map(|(_, _, h)| *h);
     OPEN.with(|o| *o.borrow_mut() = alive);
@@ -65,23 +87,21 @@ fn open_window_for(key: &[String], locked: bool, cx: &mut App) -> Option<AnyWind
 /// again for what a window already shows, that window comes to the front instead of a second one opening over it (issue 337:
 /// every click on Properties opened another window, and the earlier ones lay behind the main window).
 pub fn open(paths: Vec<PathBuf>, images: Entity<ImageCache>, cx: &mut App) {
-    open_with(paths, images, false, cx);
+    open_with(paths, images, Lock::Open, cx);
 }
 
-/// Like [`open`], but LOCKED when `locked`: everything is shown, nothing is written (a rename, attribute bits, a shortcut's fields,
-/// the compatibility settings ... are all applied in one place, [`PropsView::apply`], which refuses). The desktop preview uses it
-/// for files it is not allowed to change.
-pub fn open_with(paths: Vec<PathBuf>, images: Entity<ImageCache>, locked: bool, cx: &mut App) {
+/// Like [`open`], with the writes `locked` allows. Every edit is applied in one place. [`PropsView::apply`] refuses the rest.
+pub fn open_with(paths: Vec<PathBuf>, images: Entity<ImageCache>, locked: Lock, cx: &mut App) {
     open_on(paths, images, locked, Page::General, cx)
 }
 
 /// [`open_with`] on page `start` (General, or the Hashes of one file).
-fn open_on(paths: Vec<PathBuf>, images: Entity<ImageCache>, locked: bool, start: Page, cx: &mut App) {
+fn open_on(paths: Vec<PathBuf>, images: Entity<ImageCache>, locked: Lock, start: Page, cx: &mut App) {
     open_on_display(paths, images, locked, start, true, cx)
 }
 
 /// `may_wait`: the window in front may be asked for its display later, once it is free (see below).
-fn open_on_display(paths: Vec<PathBuf>, images: Entity<ImageCache>, locked: bool, start: Page, may_wait: bool, cx: &mut App) {
+fn open_on_display(paths: Vec<PathBuf>, images: Entity<ImageCache>, locked: Lock, start: Page, may_wait: bool, cx: &mut App) {
     if paths.is_empty() {
         return;
     }
@@ -149,7 +169,7 @@ fn open_on_display(paths: Vec<PathBuf>, images: Entity<ImageCache>, locked: bool
 /// Opens Properties for one file on its Hashes page: the preview pane's "Calculate hash" (Discord, 2026-12-01: the hashes squeezed
 /// the preview; Files keeps them in Properties too). A Properties window of the file that is open already is brought forward.
 pub fn open_hashes(path: PathBuf, images: Entity<ImageCache>, cx: &mut App) {
-    open_on(vec![path], images, false, Page::Hashes, cx);
+    open_on(vec![path], images, Lock::Open, Page::Hashes, cx);
 }
 
 /// A Properties window renamed its item: it is that item's window from now on.
@@ -419,8 +439,8 @@ pub struct PropsView {
     hash: Option<Entity<crate::hash_panel::HashPanel>>,
     error: Option<SharedString>,
     busy: bool,
-    /// Opened by [`open_with`] as locked: [`PropsView::apply`] writes nothing.
-    locked: bool,
+    /// How [`open_with`] locked this window. [`PropsView::apply`] writes only what it allows.
+    locked: Lock,
     /// The page asked for at the opening (see `open_hashes`): shown as soon as the item is read and the page is there.
     start_page: Option<Page>,
     frame_dark: Option<bool>,
@@ -543,7 +563,7 @@ impl PropsView {
             frame_dark: None,
             cancel: Default::default(),
             focus: cx.focus_handle(),
-            locked: false,
+            locked: Lock::Open,
             start_page: None,
         };
         v.load(window, cx);
@@ -830,16 +850,20 @@ impl PropsView {
         }
     }
 
-    fn dirty(&self, cx: &App) -> bool {
+    /// An edit that writes the file itself or something stored in it.
+    fn file_dirty(&self, cx: &App) -> bool {
         self.renamed_to(cx).is_some()
             || self.attrs.changed()
             || (self.blocked && self.unblock)
             || self.link_now(cx) != self.link_loaded
             || self.url_now(cx).is_some()
-            || self.compat != self.compat_loaded
             || self.folder_icon != self.folder_icon_loaded
             || self.desc_now(cx) != self.desc_loaded
             || self.label_now(cx).is_some()
+    }
+
+    fn dirty(&self, cx: &App) -> bool {
+        self.file_dirty(cx) || self.compat != self.compat_loaded
     }
 
     /// Applies the edits on a helper thread; `close` closes the window when it worked.
@@ -853,7 +877,7 @@ impl PropsView {
             }
             return;
         }
-        if self.locked {
+        if !self.locked.allows(self.compat != self.compat_loaded, self.file_dirty(cx)) {
             // every write of this window is below this line
             self.error = Some(t!("Bu pencere kilitli: değişiklikler uygulanmaz").into());
             cx.notify();
@@ -2465,8 +2489,8 @@ impl Render for PropsView {
 #[cfg(test)]
 mod tests {
     use super::{
-        ARCHIVE, AtomicBool, NOT_INDEXED, Path, READONLY, attrs_from, breakable, is_pe, is_root, merge_attrs, signable, title_bar_content_width, unbreakable,
-        walk,
+        ARCHIVE, AtomicBool, Lock, NOT_INDEXED, Path, READONLY, attrs_from, breakable, is_pe, is_root, merge_attrs, signable, title_bar_content_width,
+        unbreakable, walk,
     };
 
     #[test]
@@ -2479,6 +2503,16 @@ mod tests {
         assert_eq!(unbreakable("3,53 MB (3.699.550 bayt)"), "3,53 MB (3.699.550 bayt)");
         assert_eq!(unbreakable(&breakable("a\u{200B}b.txt")), "a\u{200B}b.txt");
         assert_eq!(unbreakable(r"C:\a\ b"), r"C:\a\ b");
+    }
+
+    #[test]
+    fn a_shared_file_lets_only_its_compatibility_settings_save() {
+        // issue 2073: the shortcut sits on the shared desktop and the Compatibility settings live with this user alone
+        assert!(Lock::Shared.allows(true, false));
+        assert!(!Lock::Shared.allows(true, true));
+        assert!(!Lock::Shared.allows(false, true));
+        assert!(!Lock::ReadOnly.allows(true, false));
+        assert!(Lock::Open.allows(true, true));
     }
 
     #[test]

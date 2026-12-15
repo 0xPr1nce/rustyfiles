@@ -65,12 +65,12 @@ pub(crate) fn surface(mode: TransferProgress, status_bar_on: bool, picker: bool)
     }
 }
 
-/// Whether a conflict question opens its dialog at once. With a strip or a card the question
-/// is on them, and the dialog (whose backdrop would cover them) opens only from "Seç…". With
-/// the Status Center only there is nothing else to ask on, and with no window at all the
-/// dialog's code answers for itself.
-pub(crate) fn question_in_dialog(mode: TransferProgress, any_window: bool) -> bool {
-    mode == TransferProgress::StatusCenter || !any_window
+/// Whether a conflict question opens its dialog at once. With a strip or a card in the
+/// window the work started from the question is on them. The dialog opens only from the
+/// choose button there. Work started on the desktop has no strip or card to ask on. The
+/// same holds for the Status Center setting and for work with no asking window at all.
+pub(crate) fn question_in_dialog(mode: TransferProgress, asking_window: bool) -> bool {
+    mode == TransferProgress::StatusCenter || !asking_window
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -723,9 +723,9 @@ mod tests {
     fn a_question_opens_its_dialog_at_once_only_where_nothing_else_can_ask_it() {
         use TransferProgress::{FloatingCard, StatusBar, StatusCenter};
         assert!(question_in_dialog(StatusCenter, true));
-        assert!(!question_in_dialog(StatusBar, true), "the strip asks; its dialog would cover it");
+        assert!(!question_in_dialog(StatusBar, true), "the strip asks in its own window");
         assert!(!question_in_dialog(FloatingCard, true));
-        // no window at all: the dialog's own code answers the copy
+        // no asking window: the dialog asks where the work started
         assert!(question_in_dialog(StatusBar, false));
         assert!(question_in_dialog(FloatingCard, false));
     }

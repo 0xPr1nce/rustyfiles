@@ -125,15 +125,114 @@ impl Filter {
         // emptied the list until Enter)
         // ("ext:pdf" words ask for the extension, the words beside them for the name: see `namefilter`)
         if !self.query.is_empty() {
-            let by_ext = crate::namefilter::has_ext_word(&self.query).then(|| crate::namefilter::parse(&self.query));
-            let text = by_ext.as_ref().map_or(self.query.as_str(), |f| f.name.as_str());
-            let found = |name: &str| text.is_empty() || if text.contains(['*', '?']) { matches_patterns(text, name) } else { contains_ignore_case(name, text) };
-            if by_ext.as_ref().is_some_and(|f| !f.ext_ok(&e.name)) || (!found(&e.name) && !e.label.as_deref().is_some_and(found)) {
+            let kept = with_query(&self.query, |q| {
+                let found = |name: &str| q.finds(name);
+                !(q.by_ext.as_ref().is_some_and(|f| !f.ext_ok(&e.name)) || (!found(&e.name) && !e.label.as_deref().is_some_and(found)))
+            });
+            if !kept {
                 return false;
             }
         }
         true
     }
+}
+
+/// A filter text taken apart once for all the names of a folder, not once per name.
+struct Query {
+    query: String,
+    by_ext: Option<crate::namefilter::NameFilter>,
+    /// Any of them finds a name; none finds every name.
+    conds: Vec<Cond>,
+}
+
+enum Cond {
+    Regex(regex::Regex),
+    /// `*` / `?` patterns, folded.
+    Patterns(Vec<String>),
+    Text(String),
+}
+
+impl Query {
+    /// `;` separates conditions once a regular expression is among them (`re:`), so a regex can be combined with the `*` / `?`
+    /// patterns and plain words (issue 1788). Without one the text is a single condition: a `;` in a name is still found.
+    fn new(query: &str) -> Self {
+        let by_ext = crate::namefilter::has_ext_word(query).then(|| crate::namefilter::parse(query));
+        let text = by_ext.as_ref().map_or(query, |f| f.name.as_str());
+        let has_regex = text.split(';').any(|p| p.trim_start().get(..3).is_some_and(|q| q.eq_ignore_ascii_case("re:")));
+        let cond = |p: &str| match regex_query(p) {
+            Some(re) => Cond::Regex(re),
+            None if p.contains(['*', '?']) => Cond::Patterns(p.split(';').map(|p| fold_case(p.trim())).filter(|p| !p.is_empty()).collect()),
+            None => Cond::Text(p.to_string()),
+        };
+        let conds = if text.is_empty() {
+            Vec::new()
+        } else if has_regex {
+            text.split(';').map(str::trim).filter(|p| !p.is_empty()).map(cond).collect()
+        } else {
+            vec![cond(text)]
+        };
+        Query { query: query.to_string(), by_ext, conds }
+    }
+
+    fn finds(&self, name: &str) -> bool {
+        self.conds.is_empty()
+            || self.conds.iter().any(|c| match c {
+                Cond::Regex(re) => re.is_match(name),
+                Cond::Patterns(p) => matches_folded(p, name),
+                Cond::Text(t) => contains_ignore_case(name, t),
+            })
+    }
+}
+
+/// Runs `f` with the [`Query`] of `query`, kept per thread until the text changes.
+fn with_query<R>(query: &str, f: impl FnOnce(&Query) -> R) -> R {
+    thread_local! {
+        static LAST: std::cell::RefCell<Option<Query>> = const { std::cell::RefCell::new(None) };
+    }
+    LAST.with(|last| {
+        let mut last = last.borrow_mut();
+        if last.as_ref().is_none_or(|q| q.query != query) {
+            *last = Some(Query::new(query));
+        }
+        f(last.as_ref().unwrap())
+    })
+}
+
+/// [`matches_patterns`] with the patterns folded beforehand.
+fn matches_folded(patterns: &[String], name: &str) -> bool {
+    if patterns.iter().any(|p| p == "*" || p == "*.*") {
+        return true;
+    }
+    if name.is_ascii() && patterns.iter().all(|p| p.is_ascii()) {
+        return patterns.iter().any(|p| glob_ascii(p.as_bytes(), name.as_bytes()));
+    }
+    let name: Vec<char> = fold_case(name).chars().collect();
+    patterns.iter().any(|p| glob(&p.chars().collect::<Vec<_>>(), &name))
+}
+
+/// [`glob`] on an ASCII name against a lowercase ASCII pattern, without case.
+fn glob_ascii(p: &[u8], s: &[u8]) -> bool {
+    let (mut pi, mut si, mut star, mut mark) = (0, 0, None, 0);
+    while si < s.len() {
+        if pi < p.len() && (p[pi] == b'?' || p[pi] == s[si].to_ascii_lowercase()) {
+            pi += 1;
+            si += 1;
+        } else if pi < p.len() && p[pi] == b'*' {
+            star = Some(pi);
+            mark = si;
+            pi += 1;
+        } else if let Some(st) = star {
+            pi = st + 1;
+            mark += 1;
+            si = mark;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == b'*' {
+        pi += 1;
+    }
+    pi == p.len()
 }
 
 /// Does `name` match one of the patterns of `spec` ("*.txt;*.md", "*.*", "rapor-??.pdf")?
@@ -221,6 +320,22 @@ pub fn typeahead_row(names: &[impl AsRef<str>], typed: &str, from: usize) -> Opt
     }
     let start = from % n;
     (0..n).map(|k| (start + k) % n).find(|&i| fold_case(names[i].as_ref()).starts_with(&needle))
+}
+
+/// The regular expression of a filter text written as `re:<pattern>` (the prefix in any case),
+/// for the filter of an open folder (issue 1788: it knew only a substring and the `*` / `?`
+/// patterns). `None` for any other text, for an empty pattern and for one that does not compile:
+/// the text is then read as it always was, so a half-typed expression still filters something
+/// instead of hiding every name.
+///
+/// The expression is matched against the shown name without case, like the rest of the filter
+/// (and Windows' own search box).
+fn regex_query(text: &str) -> Option<regex::Regex> {
+    let pattern = text.get(..3).filter(|p| p.eq_ignore_ascii_case("re:")).map(|_| text[3..].trim_start())?;
+    if pattern.is_empty() {
+        return None;
+    }
+    regex::RegexBuilder::new(pattern).case_insensitive(true).build().ok()
 }
 
 #[cfg(test)]
@@ -341,6 +456,67 @@ mod tests {
         assert!(f.accepts(&txt) && !f.accepts(&pdf));
         let f = Filter { query: "rapor ext:txt".into(), ..Default::default() };
         assert!(!f.accepts(&txt) && !f.accepts(&pdf));
+    }
+}
+
+#[cfg(test)]
+mod regex_filter_tests {
+    use super::*;
+
+    fn file(name: &str) -> Entry {
+        Entry::new(name, EntryKind::File, 0, 0, 0, 0)
+    }
+
+    /// Issue 1788: `re:` in the filter is a regular expression, not text to find in the name.
+    #[test]
+    fn a_regex_after_re_is_matched_as_one() {
+        let f = Filter { query: r"re:^rapor-\d+\.pdf$".into(), ..Default::default() };
+        assert!(f.accepts(&file("rapor-12.pdf")));
+        assert!(!f.accepts(&file("xrapor-12.pdf")), "the ^ is an anchor, not a character to find");
+        assert!(!f.accepts(&file("rapor-x.pdf")));
+        // the prefix is read in any case, and the expression ignores case like the rest of the filter
+        assert!(Filter { query: "RE:^readme".into(), ..Default::default() }.accepts(&file("README.md")));
+        // the words beside it still work: an extension asked for, with a regex for the name
+        let g = Filter { query: "re:^a ext:pdf".into(), ..Default::default() };
+        assert!(g.accepts(&file("a.pdf")) && !g.accepts(&file("a.txt")) && !g.accepts(&file("b.pdf")));
+    }
+
+    #[test]
+    fn a_regex_and_a_pattern_can_be_asked_for_together() {
+        let f = Filter { query: r"re:^rapor-\d+\.pdf$;*.md".into(), ..Default::default() };
+        assert!(f.accepts(&file("rapor-12.pdf")), "the regex condition");
+        assert!(f.accepts(&file("notes.md")), "the pattern beside it");
+        assert!(!f.accepts(&file("notes.txt")));
+    }
+
+    #[test]
+    fn an_empty_or_broken_expression_stays_plain_text() {
+        // it does not compile: the text is looked for as it is, so what was typed is still seen
+        assert!(Filter { query: "re:[".into(), ..Default::default() }.accepts(&file("re:[ notes.txt")));
+        // an empty pattern is no regex either: "re:" is text like any other
+        assert!(Filter { query: "re:".into(), ..Default::default() }.accepts(&file("re: notes.txt")));
+        // a query without the prefix is filtered as it always was
+        assert!(Filter { query: "notes".into(), ..Default::default() }.accepts(&file("my notes.txt")));
+    }
+
+    #[test]
+    fn each_new_filter_text_is_matched_as_itself() {
+        // a session types many expressions: every key of one makes a new one
+        for i in 0..100 {
+            let f = Filter { query: format!("re:^n{i}$"), ..Default::default() };
+            assert!(f.accepts(&file(&format!("N{i}"))) && !f.accepts(&file(&format!("n{i}x"))), "{i}");
+        }
+        let names = ["Rapor-12.PDF", "notes.md", "işlem.txt", "a;b.txt"];
+        let kept = |q: &str| names.iter().map(|n| Filter { query: q.into(), ..Default::default() }.accepts(&file(n))).collect::<Vec<_>>();
+        assert_eq!(kept("*.pdf"), [true, false, false, false]);
+        assert_eq!(kept("r?por*"), [true, false, false, false]);
+        assert_eq!(kept("İŞ*.TXT"), [false, false, true, false]);
+        assert_eq!(kept("*.md;*.txt"), [false, true, true, true]);
+        assert_eq!(kept("a;b"), [false, false, false, true]);
+        assert_eq!(kept("re:^n;*.pdf"), [true, true, false, false]);
+        assert_eq!(kept("*.pdf"), [true, false, false, false]);
+        assert_eq!(kept("ext:txt"), [false, false, true, true]);
+        assert_eq!(kept("*"), [true, true, true, true]);
     }
 }
 

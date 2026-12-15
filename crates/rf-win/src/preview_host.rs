@@ -1123,21 +1123,26 @@ fn load(hwnd: HWND, path: &Path, rect: RECT, colors: &Colors) -> Option<IPreview
         let ph = create_handler(&clsid)?;
         let wpath = wide(path);
         let mut ok = false;
-        if let Ok(init) = ph.cast::<IInitializeWithItem>() {
-            if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(wpath.as_ptr()), None) {
-                ok = init.Initialize(&item, STGM_READ.0).is_ok();
+        // The stream goes first (issue 2631: a PDF shown in the pane could not be saved over
+        // by another program until the pane closed). Handed the path the handler opens the file
+        // itself and can hold it against writes. The stream here is opened sharing read and
+        // write. Another program can still save over the file while the preview shows it. A
+        // handler with no stream route or one that refuses the stream keeps the path routes.
+        if let Ok(init) = ph.cast::<IInitializeWithStream>() {
+            if let Ok(stream) = SHCreateStreamOnFileEx(PCWSTR(wpath.as_ptr()), (STGM_READ | STGM_SHARE_DENY_NONE).0, 0, false, None) {
+                ok = init.Initialize(&stream, STGM_READ.0).is_ok();
+            }
+        }
+        if !ok {
+            if let Ok(init) = ph.cast::<IInitializeWithItem>() {
+                if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(wpath.as_ptr()), None) {
+                    ok = init.Initialize(&item, STGM_READ.0).is_ok();
+                }
             }
         }
         if !ok {
             if let Ok(init) = ph.cast::<IInitializeWithFile>() {
                 ok = init.Initialize(PCWSTR(wpath.as_ptr()), STGM_READ.0).is_ok();
-            }
-        }
-        if !ok {
-            if let Ok(init) = ph.cast::<IInitializeWithStream>() {
-                if let Ok(stream) = SHCreateStreamOnFileEx(PCWSTR(wpath.as_ptr()), (STGM_READ | STGM_SHARE_DENY_NONE).0, 0, false, None) {
-                    ok = init.Initialize(&stream, STGM_READ.0).is_ok();
-                }
             }
         }
         if !ok {

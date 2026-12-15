@@ -221,7 +221,7 @@ pub(crate) fn entries() -> Vec<Entry> {
             dock,
             L::PanelBottom,
             t!("Dock tarzı"),
-            Some(t!("Tek çubukta üç ada, ekranın tüm genişliğinde tek bir çubukta birleşir: yalnızca bir pencere büyütülmüşken ya da her zaman. Çubuğun görünüşü \"Büyütülmüş pencerede dock arka planı\" seçiminden gelir. Tek çubuk seçilince \"Pencereler dock'un altına girmesin\" açılır ve dock'un otomatik gizlenmesi kapanır: çubuk ikisini de ister. Tam ekranda gizlenir.")),
+            Some(t!("Tek çubukta üç ada, ekranın tüm genişliğinde tek bir çubukta birleşir: yalnızca bir pencere büyütülmüşken ya da her zaman. Çubuğun görünüşü \"Büyütülmüş pencerede dock arka planı\" seçiminden gelir. Tek çubuk seçilince \"Pencereler dock'un altına girmesin\" açılır. Otomatik gizleme açıkken çubuk dock ile birlikte gizlenir. Tam ekranda da gizlenir.")),
             Control::Pick(style_of, set_style, style_choices),
         ),
         e(
@@ -243,6 +243,16 @@ pub(crate) fn entries() -> Vec<Entry> {
             t!("Büyütülmüş pencerede çubuk opak olsun"),
             Some(t!("Masaüstünde yalnızca adalar görünür (saydam); büyütülmüş bir pencere varken tam genişlikte çubuk ve adalar opak olur. Bir arka plan stili seçili ve \"Pencereler dock'un altına girmesin\" açık olmalı.")),
             Control::Switch(|s| s.dock_backdrop_hide_maximized, |s, v| s.dock_backdrop_hide_maximized = v),
+        ),
+        e(
+            "dock-bar-app-theme",
+            "dock_bar_app_theme",
+            General,
+            dock,
+            L::Palette,
+            t!("Tek çubuk uygulamanın temasını izlesin"),
+            Some(t!("Tek çubuk tarzında çubuk, adaları ve Dock'un panelleri RustyFiles'ın temasının renklerini alır: Açık, Koyu, OLED siyah, tema klasörü, vurgu rengi ve malzeme.")),
+            Control::Switch(|s| s.dock_bar_app_theme, |s, v| s.dock_bar_app_theme = v),
         ),
         e(
             "dock-taskbar-fully-hidden",
@@ -504,6 +514,16 @@ pub(crate) fn entries() -> Vec<Entry> {
             t!("Tepsi iki satırda"),
             Some(t!("Sağ adadaki tepsi simgeleri olağan boylarında, iki satır halinde dizilir; aynı genişliğe iki kat simge sığar. Yalnızca adada gösterilen program simgelerine uygulanır: ^ panelindekilere ve Windows'un kendi göstergelerine (ağ, ses, güvenlik) uygulanmaz.")),
             Control::Switch(|s| s.dock_tray_two_rows, |s, v| s.dock_tray_two_rows = v),
+        ),
+        e(
+            "dock-tray-all-icons",
+            "dock_tray_all_icons",
+            General,
+            dock,
+            L::Grid2x2,
+            t!("Tepsi simgelerinin tümü adada"),
+            Some(t!("Sağ adadaki tepsi simgelerinin tümü, sığmayan bir simge kalmadan, adada her zaman görünür: ne bir sınıra takılırlar ne de ^ panelinde beklerler. Şerit, simgeler gerektirdiği kadar sola doğru büyür ve ada bununla genişler. Kapalıyken simgeler adaya sığdıkları kadar yerde durur, sığmayanın hepsi ^ panelindedir.")),
+            Control::Switch(|s| s.dock_tray_all_icons, |s, v| s.dock_tray_all_icons = v),
         ),
         e(
             "dock-all-monitors",
@@ -788,6 +808,16 @@ pub(crate) fn entries() -> Vec<Entry> {
             t!("İndirilenler'i gizle"),
             Some(t!("Orta adanın sonundaki İndirilenler simgesi gösterilmez.")),
             Control::Switch(|s| s.dock_hide_downloads, |s, v| s.dock_hide_downloads = v),
+        ),
+        e(
+            "dock-show-task-manager",
+            "dock_show_task_manager",
+            Middle,
+            dock,
+            L::Activity,
+            t!("Görev Yöneticisi'ni dock'ta göster"),
+            Some(t!("Orta adanın sonuna bir Görev Yöneticisi simgesi eklenir.")),
+            Control::Switch(|s| s.dock_show_task_manager, |s, v| s.dock_show_task_manager = v),
         ),
         e(
             "dock-running-divider",
@@ -1181,12 +1211,10 @@ fn set_style(s: &mut Settings, v: u8) {
     }
 }
 
-/// One bar is only drawn while windows stop above the Dock and the Dock does not hide itself (`band_backdrop::wanted`). Picking it
-/// with either set the other way showed nothing at all, and nothing said why (a user on Discord, 2026-12-14, with auto-hide on: "not a
-/// single combination of the settings did anything"): the choice sets both.
+/// One bar is only drawn while windows stop above the Dock (`band_backdrop::wanted`). Picking it with that set the other way showed
+/// nothing at all and nothing said why. Auto hide may stay on. The bar stands while the Dock is up and hides with it (issue 2508).
 fn needs_for_one_bar(s: &mut Settings) {
     s.dock_reserve = true;
-    s.dock_autohide = false;
 }
 
 /// The Dock's three styles, as [`style_of`] numbers them.
@@ -1493,9 +1521,9 @@ mod tests {
         assert_eq!(secs, Section::ALL.to_vec(), "an empty section would be a heading with nothing under it");
         // the sections hold what the page promises
         let ids = |sec: Section| g.iter().find(|(s, _)| *s == sec).map(|(_, v)| v.iter().map(|e| e.field).collect::<Vec<_>>()).unwrap();
-        assert_eq!(ids(Section::General), ["dock_enabled", "dock_reserve", "dock_backdrop_always", "dock_maximized_backdrop", "dock_backdrop_hide_maximized", "shell_taskbar_fully_hidden", "dock_minimize_flight", "dock_position", "dock_size", "dock_side_tall", "dock_autohide", "dock_autohide_windows", "dock_autohide_delay", "dock_autohide_slide", "dock_reveal_delay", "dock_fullscreen_ignored_apps", "dock_opaque", "dock_opacity", "dock_adaptive_tone", "dock_icon_shadow", "dock_performance", "dock_show_desktop", "dock_gap_menu", "dock_hypertask", "dock_tray_compact", "dock_pins_left", "dock_apps_left", "dock_left_centre", "dock_left_centre_space", "dock_labels", "dock_tray_two_rows", "dock_all_monitors", "dock_magnify", "dock_lively", "dock_lock_icons", "dock_corner_radius", "dock_preview_size", "dock_scroll_volume", "dock_switcher_hover_selects", "dock_switcher_glass", "dock_start_grow"]);
+        assert_eq!(ids(Section::General), ["dock_enabled", "dock_reserve", "dock_backdrop_always", "dock_maximized_backdrop", "dock_backdrop_hide_maximized", "dock_bar_app_theme", "shell_taskbar_fully_hidden", "dock_minimize_flight", "dock_position", "dock_size", "dock_side_tall", "dock_autohide", "dock_autohide_windows", "dock_autohide_delay", "dock_autohide_slide", "dock_reveal_delay", "dock_fullscreen_ignored_apps", "dock_opaque", "dock_opacity", "dock_adaptive_tone", "dock_icon_shadow", "dock_performance", "dock_show_desktop", "dock_gap_menu", "dock_hypertask", "dock_tray_compact", "dock_pins_left", "dock_apps_left", "dock_left_centre", "dock_left_centre_space", "dock_labels", "dock_tray_two_rows", "dock_tray_all_icons", "dock_all_monitors", "dock_magnify", "dock_lively", "dock_lock_icons", "dock_corner_radius", "dock_preview_size", "dock_scroll_volume", "dock_switcher_hover_selects", "dock_switcher_glass", "dock_start_grow"]);
         assert_eq!(ids(Section::Left), ["dock_own_start", "dock_start_icon", "dock_start_main_only", "dock_start_recommended", "dock_search", "dock_search_hypersearch", "dock_win_search", "dock_weather_city"]);
-        assert_eq!(ids(Section::Middle), ["dock_hyperisland", "dock_hover_previews", "dock_preview_middle_close", "dock_app_menu", "dock_thin_when_maximized", "dock_keep_thin_on_hover", "dock_compact_when_thin", "dock_window_titles", "dock_apps_where", "dock_hide_recycle_bin", "dock_hide_downloads", "dock_running_divider", "dock_app_badges", "dock_ignored_apps"]);
+        assert_eq!(ids(Section::Middle), ["dock_hyperisland", "dock_hover_previews", "dock_preview_middle_close", "dock_app_menu", "dock_thin_when_maximized", "dock_keep_thin_on_hover", "dock_compact_when_thin", "dock_window_titles", "dock_apps_where", "dock_hide_recycle_bin", "dock_hide_downloads", "dock_show_task_manager", "dock_running_divider", "dock_app_badges", "dock_ignored_apps"]);
         assert_eq!(ids(Section::Right), ["dock_own_control_centre", "dock_volume_preview_sound", "dock_volume_mixer", "dock_own_calendar", "dock_calendar_url", "dock_own_notifications", "dock_battery_level", "dock_clock_seconds", "dock_language_hint"]);
     }
 
@@ -1685,13 +1713,16 @@ mod tests {
         let style = all.iter().find(|e| e.field == "dock_backdrop_always").expect("the style entry");
         assert!(matches!(style.control, Control::Pick(..)), "the style is a choice, not a switch inside the backdrop's card");
         // choosing one bar while the backdrop is off gives it the merged glass, so the bar shows at once
-        let mut s = Settings::default();
+        let mut s = Settings { dock_autohide: true, ..Default::default() };
         if let Control::Pick(get, set, _) = style.control {
             assert_eq!(get(&s), 0);
             set(&mut s, 2);
             assert_eq!(get(&s), 2);
             assert!(s.dock_backdrop_always);
             assert_eq!(s.dock_maximized_backdrop, crate::settings::DockMaximizedBackdrop::MergeBar);
+            // auto hide stays as the user set it and the band is reserved for the bar
+            assert!(s.dock_autohide);
+            assert!(s.dock_reserve);
             // back to separate islands: no bar at a maximized window either (it was left on, and people saw one bar there)
             set(&mut s, 0);
             assert_eq!(get(&s), 0);

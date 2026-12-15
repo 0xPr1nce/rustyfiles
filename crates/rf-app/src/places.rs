@@ -595,6 +595,8 @@ impl Places {
         // it again: the bars kept the numbers of the window's first reading (issue 2331). Read it when a rustyfiles window comes in
         // front (the change was most likely made in another app) and every 10 s while one stays there, off the UI thread. Not on
         // network drives: a share that is gone can hold the call for seconds.
+        // The name and the file system are read with the space. Formatting a drive in another program changes both while its
+        // letter stays the same and the old words stayed until a restart (issue 2710).
         cx.spawn(async move |this, cx| {
             let (mut was_front, mut read_at) = (false, None::<std::time::Instant>);
             loop {
@@ -614,8 +616,17 @@ impl Places {
                 }) else {
                     break;
                 };
-                let read: Vec<(char, u64, u64)> = cx
-                    .background_spawn(async move { roots.into_iter().filter_map(|(l, root)| rf_win::drives::space_of(&root).map(|(free, total)| (l, free, total))).collect() })
+                let read: Vec<DriveReading> = cx
+                    .background_spawn(async move {
+                        roots
+                            .into_iter()
+                            .filter_map(|(letter, root)| {
+                                let (free, total) = rf_win::drives::space_of(&root)?;
+                                let name = rf_win::drives::label_and_fs_of(&root);
+                                Some(DriveReading { letter, free, total, name })
+                            })
+                            .collect()
+                    })
                     .await;
                 let alive = this
                     .update(cx, |p, cx| {
@@ -889,14 +900,29 @@ fn space_due(front: bool, was_front: bool, since: Option<std::time::Duration>) -
     front && (!was_front || since.is_none_or(|d| d >= std::time::Duration::from_secs(10)))
 }
 
-/// Puts the sizes just read (letter, free, total) on their drives; true when one of them changed. Pure.
-fn put_space(drives: &mut [Drive], read: &[(char, u64, u64)]) -> bool {
+/// One drive as the space reading found it. The name holds the label and the file system and is
+/// None while the volume cannot be read.
+struct DriveReading {
+    letter: char,
+    free: u64,
+    total: u64,
+    name: Option<(String, String)>,
+}
+
+/// Puts the readings just taken on their drives. True when one of them changed. Pure.
+fn put_space(drives: &mut [Drive], read: &[DriveReading]) -> bool {
     let mut changed = false;
-    for &(letter, free, total) in read {
-        if let Some(d) = drives.iter_mut().find(|d| d.letter == letter)
-            && (d.free, d.total) != (free, total)
+    for reading in read {
+        let Some(d) = drives.iter_mut().find(|d| d.letter == reading.letter) else { continue };
+        if (d.free, d.total) != (reading.free, reading.total) {
+            (d.free, d.total) = (reading.free, reading.total);
+            changed = true;
+        }
+        if let Some((label, fs)) = &reading.name
+            && (&d.label, &d.fs) != (label, fs)
         {
-            (d.free, d.total) = (free, total);
+            d.label.clone_from(label);
+            d.fs.clone_from(fs);
             changed = true;
         }
     }
@@ -905,7 +931,7 @@ fn put_space(drives: &mut [Drive], read: &[(char, u64, u64)]) -> bool {
 
 #[cfg(test)]
 mod space_tests {
-    use super::put_space;
+    use super::{DriveReading, put_space};
     use rf_win::{Drive, DriveKind};
     use std::path::PathBuf;
 
@@ -913,15 +939,32 @@ mod space_tests {
         Drive { root: PathBuf::from(format!("{letter}:\\")), letter, label: String::new(), kind: DriveKind::Fixed, total, free, fs: String::new(), external: false, no_media: false }
     }
 
+    fn reading(letter: char, free: u64, total: u64) -> DriveReading {
+        DriveReading { letter, free, total, name: None }
+    }
+
     /// Issue 2331: a drive whose free space moved shows the new number; the same numbers again change nothing (no redraw).
     #[test]
     fn a_drive_takes_its_new_free_space() {
         let mut drives = vec![drive('C', 100, 500), drive('D', 7, 9)];
-        assert!(put_space(&mut drives, &[('C', 80, 500), ('D', 7, 9)]));
+        assert!(put_space(&mut drives, &[reading('C', 80, 500), reading('D', 7, 9)]));
         assert_eq!((drives[0].free, drives[1].free), (80, 7));
-        assert!(!put_space(&mut drives, &[('C', 80, 500), ('D', 7, 9)]));
+        assert!(!put_space(&mut drives, &[reading('C', 80, 500), reading('D', 7, 9)]));
         // (a drive that left the list meanwhile is skipped)
-        assert!(!put_space(&mut drives, &[('E', 1, 2)]));
+        assert!(!put_space(&mut drives, &[reading('E', 1, 2)]));
+    }
+
+    /// Issue 2710: a drive formatted in another program shows the name and the file system it has
+    /// now. The same reading again changes nothing.
+    #[test]
+    fn a_formatted_drive_takes_its_new_name_and_file_system() {
+        let mut drives = vec![drive('E', 10, 100)];
+        drives[0].label = "OLD".into();
+        drives[0].fs = "FAT32".into();
+        let read = [DriveReading { letter: 'E', free: 90, total: 100, name: Some(("NEW".into(), "exFAT".into())) }];
+        assert!(put_space(&mut drives, &read));
+        assert_eq!((drives[0].label.as_str(), drives[0].fs.as_str(), drives[0].free), ("NEW", "exFAT", 90));
+        assert!(!put_space(&mut drives, &read));
     }
 
     /// Issue 2331: the space is read when a window comes in front (it was most likely changed in another app), then every 10 s;
