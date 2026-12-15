@@ -1282,11 +1282,15 @@ mod com {
                 let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             }
             let d = Dialog::new(true).unwrap();
-            let full_file = std::path::PathBuf::from(r"C:\Projects\AE\project.aep");
+            // a folder that exists: a folder that has gone starts in the nearest one that does (issue 589)
+            let folder = std::env::temp_dir().join(format!("rf-dialog-folder-{}", std::process::id()));
+            std::fs::create_dir_all(&folder).unwrap();
+            let full_file = folder.join("project.aep");
             d.st.borrow_mut().file_name = full_file.to_string_lossy().into_owned();
             let req = d.request(HWND::default());
-            assert_eq!(req.folder, Some(r"C:\Projects\AE".to_string()));
+            assert_eq!(req.folder, Some(folder.to_string_lossy().into_owned()));
             assert_eq!(req.file_name, "project.aep");
+            let _ = std::fs::remove_dir_all(&folder);
         }
     }
 
