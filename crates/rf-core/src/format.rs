@@ -260,7 +260,8 @@ pub fn datetime_full(ms: i64) -> String {
 
 /// The date alone, "05.11.2026", in the system's own short date: a day heading, a "last modified on" line.
 pub fn date(ms: i64) -> String {
-    if ms <= 0 {
+    // Only 0 is "no time": a negative one is a real date before 1970 (issue 2615), and NTFS goes back to 1601.
+    if ms == 0 {
         return String::new();
     }
     let chrono::LocalResult::Single(dt) = Local.timestamp_millis_opt(ms) else { return String::new() };
@@ -268,7 +269,8 @@ pub fn date(ms: i64) -> String {
 }
 
 fn datetime_with(ms: i64, style: DateStyle, now: i64, en: bool) -> String {
-    if ms <= 0 {
+    // Only 0 is "no time": a negative one is a real date before 1970 (issue 2615), and NTFS goes back to 1601.
+    if ms == 0 {
         return String::new();
     }
     let chrono::LocalResult::Single(dt) = Local.timestamp_millis_opt(ms) else { return String::new() };
@@ -381,7 +383,11 @@ mod tests {
         assert!(!day.contains(':'), "no time: {day}");
         assert!(day.contains("2027") || day.contains("27"), "the year is there: {day}");
         assert_eq!(date(0), "");
-        assert_eq!(date(-1), "");
+        // A time before 1970 is a real date, not "no date" (issue 2615: a file date was empty for any year before 1970).
+        // The earliest NTFS date is 1601-01-01; local time can put it a day either side, so only the day is checked.
+        let oldest = datetime_with(-11_644_473_600_000, DateStyle::Universal, 0, false);
+        assert!(oldest.starts_with("1601-01-01") || oldest.starts_with("1600-12-31"), "{oldest}");
+        assert!(!date(-1_000_000_000_000).is_empty(), "a 1938 date is shown");
     }
 
     #[test]

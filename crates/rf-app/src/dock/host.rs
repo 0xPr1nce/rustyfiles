@@ -126,14 +126,27 @@ pub struct Prefs {
     pub window_titles: bool,
     /// Optional island opacity override (`0..=100`, `None` = shipped defaults).
     pub opacity: Option<u8>,
+    /// The One bar follows the app's theme ([`follows_app_theme`]): the bar, its islands and the dock's panels take its palette.
+    pub app_theme: bool,
+    /// ... and that theme has no glass (OLED black, the Solid material, or the Solid backdrop): the islands are a solid fill too.
+    pub theme_solid: bool,
+    /// ... and the app's material is not HyperGlass: the dock's panels take the theme's surface instead of glass.
+    pub popup_no_glass: bool,
     /// The islands' corner radius (logical px).
     pub radius: u8,
     /// How much the middle island icons grow under the pointer. Kept here so a change redraws them at once (issue 2431).
     pub magnify: crate::settings::DockMagnify,
 }
 
+/// Settings > Dock > "One bar follows the app's theme", which only counts in the One bar style (`dock_backdrop_always` with a
+/// backdrop chosen, as `thin.rs` reads it).
+pub fn follows_app_theme(s: &Settings) -> bool {
+    s.dock_bar_app_theme && s.dock_backdrop_always && s.dock_maximized_backdrop.is_on()
+}
+
 impl Prefs {
     pub fn of(s: &Settings) -> Prefs {
+        let app_theme = follows_app_theme(s);
         Prefs {
             reserve: s.dock_reserve,
             maximized_backdrop: s.dock_maximized_backdrop,
@@ -158,9 +171,20 @@ impl Prefs {
             opaque: s.dock_opaque || s.dock_performance,
             window_titles: super::thin::titles_wanted(s),
             opacity: s.dock_opacity.map(|v| v.min(100)),
+            app_theme,
+            theme_solid: app_theme
+                && (s.theme == crate::settings::ThemePref::Black
+                    || s.backdrop == crate::settings::BackdropPref::Solid
+                    || s.dock_maximized_backdrop == crate::settings::DockMaximizedBackdrop::Solid),
+            popup_no_glass: app_theme && s.backdrop != crate::settings::BackdropPref::Glass,
             radius: s.dock_corner_radius,
             magnify: s.dock_magnify,
         }
+    }
+
+    /// The islands paint a solid fill: the "solid background" switch, or a followed theme without glass.
+    pub fn effective_plain(&self) -> bool {
+        self.opaque || self.theme_solid
     }
 
     /// Whether the dock keeps windows from going under it: never while it hides itself (it comes up over them).
@@ -207,7 +231,7 @@ pub fn changes(old: &Prefs, new: &Prefs) -> Changes {
         status: old.status != new.status || old.position != new.position,
         search: old.search != new.search || old.start_main_only != new.start_main_only || old.position != new.position,
         autohide: old.autohide != new.autohide,
-        opaque: old.opaque != new.opaque,
+        opaque: old.effective_plain() != new.effective_plain(),
         magnify: old.magnify != new.magnify,
         opacity: old.opacity != new.opacity,
     }
@@ -548,6 +572,12 @@ pub fn visible_glass_rect(kind: Kind, cx: &App) -> Option<Rect> {
 /// [`visible_glass_rect`] for the dock on this monitor.
 pub fn visible_glass_rect_on(mon: MonId, kind: Kind, cx: &App) -> Option<Rect> {
     cx.try_global::<Host>()?.dock(mon)?.geo.map(|g| g.glass(kind))
+}
+
+/// Whether this monitor's dock is away from the screen (auto-hide tucked, or hidden for a full-screen program): no icon of it is on
+/// screen to fly a minimized window to (issue 2759). `false` while the host or the dock is unknown, which tells nothing about away.
+pub fn dock_away_on(mon: MonId, cx: &App) -> bool {
+    cx.try_global::<Host>().and_then(|h| h.dock(mon)).is_some_and(|d| d.tucked || d.fullscreen)
 }
 
 /// A side island's glass as it is DRAWN NOW on this monitor's dock (device px, screen coordinates): [`visible_glass_rect_on`] with its
@@ -1066,6 +1096,18 @@ fn apply_visibility(mon: MonId, cx: &mut App) {
         d.slide_gen = d.slide_gen.wrapping_add(1);
         std::mem::replace(&mut d.sliding, false)
     });
+    // (the middle island tells the shell hook again where minimized windows go: at the icon that is on screen, or nowhere while the
+    // dock is away (issue 2759); taken out first so the borrow of the host below is free)
+    let middle = host_mut(cx).and_then(|h| h.dock_mut(mon)).and_then(|d| d.middle.take());
+    if let Some(middle) = &middle {
+        middle.update(cx, |v, cx| v.visibility_changed(cx));
+    }
+    if let Some(middle) = middle
+        && let Some(h) = host_mut(cx)
+        && let Some(d) = h.dock_mut(mon)
+    {
+        d.middle = Some(middle);
+    }
     let Some(host) = cx.try_global::<Host>() else { return };
     let Some(dock) = host.dock(mon) else { return };
     let visible = !dock.fullscreen && !dock.tucked;
@@ -1094,8 +1136,11 @@ fn apply_visibility(mon: MonId, cx: &mut App) {
 /// Returns `None` when the host is missing or the backdrop setting is `Off` so `refresh` can retract cleanly (issue 1065).
 pub(super) fn backdrop_inputs(cx: &App) -> Option<Vec<super::band_backdrop::MonInput>> {
     let host = cx.try_global::<Host>()?;
+    let plain = host.prefs.effective_plain();
     let style = match host.prefs.maximized_backdrop {
         crate::settings::DockMaximizedBackdrop::Off => return None,
+        // (a followed theme without glass: the bar is as solid as its islands)
+        _ if host.prefs.theme_solid => rf_win::dock::band_backdrop::Style::Solid,
         crate::settings::DockMaximizedBackdrop::MergeBar => rf_win::dock::band_backdrop::Style::MergeBar,
         crate::settings::DockMaximizedBackdrop::Blur => rf_win::dock::band_backdrop::Style::Blur,
         crate::settings::DockMaximizedBackdrop::Solid => rf_win::dock::band_backdrop::Style::Solid,
@@ -1103,11 +1148,15 @@ pub(super) fn backdrop_inputs(cx: &App) -> Option<Vec<super::band_backdrop::MonI
     let always = host.prefs.backdrop_always;
     let hide_maximized = host.prefs.hide_maximized;
     let read_pending = (!always || hide_maximized) && super::thin::is_read_pending(cx);
-    let dark = cx.try_global::<Env>().is_none_or(|e| e.dark);
+    let sys_dark = cx.try_global::<Env>().is_none_or(|e| e.dark);
+    // (the One bar following the app's theme takes the theme's tone and fill, not the system's)
+    let app_pal = host.prefs.app_theme.then(|| super::look::app_theme(sys_dark));
+    let dark = app_pal.as_ref().map_or(sys_dark, |p| p.dark);
+    let solid_theme = app_pal.as_ref().map(super::look::solid_bar_rgb);
     let edge = host.prefs.position;
     let glass_avail = crate::settings::glass_available();
     let use_glass = match style {
-        rf_win::dock::band_backdrop::Style::MergeBar => !host.prefs.opaque && glass_avail,
+        rf_win::dock::band_backdrop::Style::MergeBar => !plain && glass_avail,
         rf_win::dock::band_backdrop::Style::Blur => glass_avail,
         rf_win::dock::band_backdrop::Style::Solid => false,
     };
@@ -1125,7 +1174,7 @@ pub(super) fn backdrop_inputs(cx: &App) -> Option<Vec<super::band_backdrop::MonI
             let maximized = (!always || hide_maximized) && super::thin::is_maximized_on(d.id, cx);
             // (the switch hides the bar for a MAXIMISED window, not for one merely snapped to the band)
             let stands = if hide_maximized { super::thin::is_zoomed_on(d.id, cx) } else { maximized };
-            let wanted = rf_win::dock::band_backdrop::wanted(host.prefs.reserve, host.prefs.autohide, d.fullscreen, d.tucked, stands, always, hide_maximized);
+            let wanted = rf_win::dock::band_backdrop::wanted(host.prefs.reserve, d.fullscreen, d.tucked, stands, always, hide_maximized);
             let rest_side = |kind: Kind| {
                 let g = d.geo?.glass(kind);
                 Some(layout::edge_axes(lowered_rect(layout::edge_axes(g, edge), d.side_drop), edge))
@@ -1147,7 +1196,7 @@ pub(super) fn backdrop_inputs(cx: &App) -> Option<Vec<super::band_backdrop::MonI
             let middle_win = d.geo.map(|g| g.placement(Kind::Middle).window);
             let right_win = d.geo.map(|g| g.placement(Kind::Right).window);
             let radius_px = super::backdrop::radius_px(unit);
-            let effective_dark = if use_glass && style == rf_win::dock::band_backdrop::Style::MergeBar {
+            let effective_dark = if app_pal.is_none() && use_glass && style == rf_win::dock::band_backdrop::Style::MergeBar {
                 d.placed_of(Kind::Middle).map_or(dark, |p| p.glass.borrow().dark())
             } else {
                 dark
@@ -1156,6 +1205,7 @@ pub(super) fn backdrop_inputs(cx: &App) -> Option<Vec<super::band_backdrop::MonI
                 mon: d.id,
                 wanted,
                 fullscreen: d.fullscreen,
+                tucked: d.tucked,
                 monitor_rect: area,
                 read_pending,
                 style,
@@ -1170,6 +1220,7 @@ pub(super) fn backdrop_inputs(cx: &App) -> Option<Vec<super::band_backdrop::MonI
                 middle_win,
                 right_win,
                 radius_px,
+                solid_theme,
                 behind_hwnd,
                 middle_hwnd,
             })
@@ -1951,6 +2002,18 @@ fn slide_tuck(mon: MonId, cx: &mut App) {
     }
     // (the islands leave their places: the gaps between them go until the slide is over)
     super::gaps::refresh(cx);
+    // The one bar follows the dock. It goes as the dock tucks away and stands again as the dock comes up.
+    super::band_backdrop::refresh(cx);
+    // (the minimize targets follow the dock's away state at once, slide or no slide (issue 2759))
+    let middle = host_mut(cx).and_then(|h| h.dock_mut(mon)).and_then(|d| d.middle.take());
+    if let Some(middle) = middle {
+        middle.update(cx, |v, cx| v.visibility_changed(cx));
+        if let Some(h) = host_mut(cx)
+            && let Some(d) = h.dock_mut(mon)
+        {
+            d.middle = Some(middle);
+        }
+    }
     cx.spawn(async move |cx| {
         loop {
             // One step per refresh of the display (`DwmFlush` on a worker thread): a 15 ms timer, which Windows rounds to its own
@@ -2126,7 +2189,7 @@ fn wake_glass_poll(cx: &mut App) {
 /// (PR 1423); both from a task of the message loop, as every glass call here is made (see the module docs: letting go of the glass
 /// engine and attaching it again restyle the window, and inside an update of the app GPUI could not take the messages that brings).
 fn apply_opaque(cx: &mut App) {
-    let Some(on) = cx.try_global::<Host>().map(|h| h.prefs.opaque) else { return };
+    let Some(on) = cx.try_global::<Host>().map(|h| h.prefs.effective_plain()) else { return };
     set_plain(cx, on);
 }
 
@@ -2134,7 +2197,7 @@ fn apply_opaque(cx: &mut App) {
 /// taskbar in TranslucentTB's normal mode, and glass again in the background. Called whenever that state may have changed.
 pub(super) fn sync_plain(cx: &mut App) {
     let Some((opaque, hide, zoomed)) = cx.try_global::<Host>().map(|h| {
-        (h.prefs.opaque, h.prefs.hide_maximized, h.docks.iter().any(|d| super::thin::is_zoomed_on(d.id, cx)))
+        (h.prefs.effective_plain(), h.prefs.hide_maximized, h.docks.iter().any(|d| super::thin::is_zoomed_on(d.id, cx)))
     }) else {
         return;
     };
@@ -2335,6 +2398,8 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
     let mut fresh = fresh;
     // (the compact tray: the strip is laid out again when the switch changed)
     super::tray_strip::apply_compact(fresh.dock_tray_compact, fresh.dock_tray_two_rows, cx);
+    // (the same for "show all tray icons": the strip has no cap then, and the island grows to the left as far as its icons need)
+    super::tray_strip::apply_all_icons(fresh.dock_tray_all_icons, cx);
     // A size slider that is being dragged (or just was) is ahead of the file: the file may hold an earlier step of the same drag.
     let size_verdict = host_mut(cx).map(|h| h.live.file(Instant::now(), fresh.dock_size.permille()));
     if let Some(SizeFile::Keep { recheck }) = size_verdict
@@ -2376,11 +2441,23 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
     let Some(host) = host_mut(cx) else { return };
     host.settings_stamp = stamp;
     let ch = changes(&host.prefs, &new);
+    let popup_changed = host.prefs.popup_no_glass != new.popup_no_glass;
+    // (no island watches the app's theme: the dock is drawn again when it follows the theme or just stopped)
+    let repaint = host.prefs.app_theme || new.app_theme;
     rf_win::dock::layout::set_radius(new.radius as f32);
     // (before the middle islands give their widths again: `ch.apps`)
     super::thin::set_window_titles(new.window_titles);
+    super::look::set_follows_app_theme(new.app_theme);
+    super::look::set_popup_no_glass(new.popup_no_glass);
     host.prefs = new.clone();
     let left = host.home().left.clone();
+    if popup_changed {
+        // (an open panel keeps the surface it opened with: it opens again with the new one)
+        let cause = rf_win::dock::panel::CloseCause::LayoutChanged;
+        super::panel::close(cause, cx);
+        super::app_menu::close(cause, cx);
+        super::island_menu::close(cause, cx);
+    }
     if ch.size {
         // A size from the file: everything at once (what a drag does step by step and at its end).
         perform(size_live::FROM_FILE, cx);
@@ -2490,6 +2567,9 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
     super::bin_feed::on_settings(cx);
     super::band_backdrop::on_settings(cx);
     super::hyperisland::on_settings(cx);
+    if repaint {
+        cx.refresh_windows();
+    }
 }
 
 /// Does the pieces of work a [`Redo`] lists, in the order `Redo::steps` gives them (so what the dock does while a slider is dragged,
@@ -2665,7 +2745,9 @@ fn open_island<V: Render + 'static>(
 pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     let prefs = Prefs::of(cx.global::<Settings>());
     // (before the islands are made: each glass takes the switch and opacity when it is made)
-    super::look::set_plain(prefs.opaque);
+    super::look::set_follows_app_theme(prefs.app_theme);
+    super::look::set_popup_no_glass(prefs.popup_no_glass);
+    super::look::set_plain(prefs.effective_plain());
     super::thin::set_window_titles(prefs.window_titles);
     super::look::set_opacity(prefs.opacity);
     rf_win::glass::set_tint_opacity_override(prefs.opacity.map(|v| f32::from(v) / 100.0));
@@ -3037,7 +3119,7 @@ mod tests {
     }
 
     fn prefs(reserve: bool, city: &str) -> Prefs {
-        Prefs { reserve, maximized_backdrop: Default::default(), backdrop_always: false, hide_maximized: false, position: rf_win::dock::layout::DockEdge::Bottom, city: city.into(), location: false, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, pins_left: false, apps_left: false, left_centre: None, side_tall: false, side_same: true, side_size: 100, status: Default::default(), search: Default::default(), start_main_only: false, autohide: false, opaque: false, window_titles: false, opacity: None, radius: 24, magnify: crate::settings::DockMagnify::Full }
+        Prefs { reserve, maximized_backdrop: Default::default(), backdrop_always: false, hide_maximized: false, position: rf_win::dock::layout::DockEdge::Bottom, city: city.into(), location: false, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, pins_left: false, apps_left: false, left_centre: None, side_tall: false, side_same: true, side_size: 100, status: Default::default(), search: Default::default(), start_main_only: false, autohide: false, opaque: false, window_titles: false, opacity: None, app_theme: false, theme_solid: false, popup_no_glass: false, radius: 24, magnify: crate::settings::DockMagnify::Full }
     }
 
     #[test]

@@ -1089,6 +1089,22 @@ pub fn main_windows(cx: &App) -> Vec<AnyWindowHandle> {
         .unwrap_or_default()
 }
 
+/// The browser windows that draw a transfer strip or card. A picker window draws neither.
+pub(crate) fn browser_windows(cx: &App) -> Vec<AnyWindowHandle> {
+    let open = cx.windows();
+    cx.try_global::<OpenWorkspaces>()
+        .map(|g| {
+            open.into_iter()
+                .filter(|w| {
+                    g.0.iter().any(|(h, ws)| {
+                        ws.upgrade().is_some_and(|ws| ws.read(cx).picker.is_none()) && w.window_id() == h.window_id()
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// The folders open in the tabs of rustyfiles' windows (not an Open / Save dialog's), each once, in the order of the windows and their
 /// tabs. Issue 226: the dialog offers them as tabs of its own, one click away.
 pub(crate) fn open_folders(cx: &App) -> Vec<PathBuf> {
@@ -1478,6 +1494,24 @@ pub(crate) fn can_restore_win_e_session(prefs: &crate::settings::Settings) -> bo
     prefs.run_in_background && prefs.startup == crate::settings::StartupPref::Continue && !prefs.session_tabs.is_empty()
 }
 
+pub(crate) fn startup_folder(prefs: &crate::settings::Settings) -> Option<PathBuf> {
+    if prefs.startup != crate::settings::StartupPref::NewTab
+        || prefs.new_tab_opens != crate::settings::NewTabOpens::Folder
+        || prefs.new_tab_folder.is_empty()
+    {
+        return None;
+    }
+    let raw = prefs.new_tab_folder.as_str();
+    if raw.starts_with(r"\\") || raw.starts_with("//") {
+        return None;
+    }
+    let p = PathBuf::from(raw);
+    if rf_win::drives::is_network_path(&p) || !p.is_dir() {
+        return None;
+    }
+    Some(p)
+}
+
 fn launch_window_start(msg: &str, has_browser_window: bool, loc: Location, prefs: &crate::settings::Settings) -> WindowStart {
     if !has_browser_window {
         if msg.trim().is_empty() {
@@ -1487,6 +1521,10 @@ fn launch_window_start(msg: &str, has_browser_window: bool, loc: Location, prefs
         if msg.trim() == WIN_E_ARG && can_restore_win_e_session(prefs) {
             return WindowStart::RestoreAndAdd(loc);
         }
+    }
+    let trimmed = msg.trim();
+    if loc == Location::Home && trimmed != WIN_E_ARG && trimmed != WIN_E_PLACE && startup_folder(prefs).is_some() {
+        return WindowStart::Default;
     }
     WindowStart::At(loc)
 }
@@ -1505,6 +1543,13 @@ pub fn route_ipc_shown(msg: String, cx: &mut App) -> bool {
     }
     // the dock's file search asks this app over the pipe (the dock does not hold the name index), and a window-less start greets it
     if crate::search_pipe::handle_private(&msg, cx.global::<crate::settings::Settings>().name_index) {
+        return true;
+    }
+    // a setting changed from the dock's right-click menu: the open Settings window shows it (issue 2717)
+    if let Some(m) = crate::dock::control::MenuSettings::decode(&msg) {
+        if crate::dock::control::MenuSettings::of(cx.global::<crate::settings::Settings>()) != m {
+            crate::settings::update(cx, move |s| m.apply(s));
+        }
         return true;
     }
     if let Some(pipe) = msg.strip_prefix(crate::picker::PICK_PREFIX) {
@@ -2142,7 +2187,7 @@ impl Workspace {
                 }
                 this.activate(0, window, cx);
             }
-            None => this.open_tab(Location::Home, window, cx),
+            None => this.open_tab(startup_folder(&prefs).map(Location::Path).unwrap_or(Location::Home), window, cx),
         }
         if let Some(loc) = extra_tab {
             this.open_tab(loc, window, cx);
@@ -3231,6 +3276,14 @@ impl Workspace {
             }
             return;
         }
+        // Settings › DirectLook › "Space opens Seer": the file goes to Seer (a file inside an archive has no path it can open)
+        if cx.global::<crate::settings::Settings>().space_seer {
+            match self.active_tab().read(cx).preview_target() {
+                Some((path, _)) if crate::archive_view::split_inside(&path).is_none() => crate::seer::space(path),
+                target => log::info!("seer: Space with nothing Seer can open ({:?})", target.map(|(p, _)| p)),
+            }
+            return;
+        }
         if !cx.global::<crate::settings::Settings>().directlook_enabled {
             return;
         }
@@ -4016,13 +4069,17 @@ impl Workspace {
         }
         let n = self.addr_suggest.len();
         match ev.keystroke.key.as_str() {
-            "down" => {
-                self.addr_sel = Some(self.addr_sel.map_or(0, |i| (i + 1) % n));
-                cx.stop_propagation();
-                cx.notify();
-            }
-            "up" => {
-                self.addr_sel = Some(self.addr_sel.map_or(n - 1, |i| (i + n - 1) % n));
+            "down" | "up" => {
+                self.addr_sel = Some(match (ev.keystroke.key.as_str(), self.addr_sel) {
+                    ("down", s) => s.map_or(0, |i| (i + 1) % n),
+                    (_, s) => s.map_or(n - 1, |i| (i + n - 1) % n),
+                });
+                // the highlighted folder goes into the box too, as in Explorer (issue 2196), so
+                // typing "\" next goes on into it; set_value sends no Change, so the list stays
+                if let Some(p) = self.addr_sel.and_then(|i| self.addr_suggest.get(i)) {
+                    let text = p.to_string_lossy().into_owned();
+                    self.address.update(cx, |s, cx| s.set_value(text, window, cx));
+                }
                 cx.stop_propagation();
                 cx.notify();
             }
@@ -6007,7 +6064,7 @@ impl Workspace {
             .items_center()
             .when(explorer_look, |d| d.rounded(theme::RADIUS))
             .when(!explorer_look, |d| d.rounded_full())
-            .bg(p.content_bg)
+            .bg(if cx.global::<crate::settings::Settings>().accent_address_bar { theme::wash(p.content_bg, p.accent, theme::accent_wash_amount(p)) } else { p.content_bg })
             .border_1()
             .border_color(if focused { p.accent } else { p.border })
             .relative()
@@ -6439,9 +6496,12 @@ impl Workspace {
         // under the bookmarks bar its line is the bar's top edge (two lines made the top a pixel thicker)
         let bookmarks_above = self.picker.is_none() && cx.global::<crate::settings::Settings>().bookmarks_bar;
 
+        let accent_bar = cx.global::<crate::settings::Settings>().accent_commandbar;
         h_flex()
             .h(px(theme::command_bar_h(windows_theme)))
             .when(windows_theme, |d| d.bg(p.toolbar_bg))
+            // the accent wash (Settings › Appearance › Theme), over the Explorer look's bar colour or over nothing
+            .when(accent_bar, |d| d.bg(theme::wash(if windows_theme { p.toolbar_bg } else { gpui_kit::transparent_black() }, p.accent, theme::accent_wash_amount(p))))
             .when(windows_theme, |d| d.px_1())
             .when(!windows_theme, |d| d.px_2())
             .gap_0p5()
@@ -6660,9 +6720,12 @@ impl Workspace {
         // under the bookmarks bar its line is the bar's top edge (two lines made the top a pixel thicker)
         let bookmarks_above = self.picker.is_none() && cx.global::<crate::settings::Settings>().bookmarks_bar;
 
+        let accent_bar = cx.global::<crate::settings::Settings>().accent_commandbar;
         h_flex()
             .h(px(theme::command_bar_h(windows_theme)))
             .when(windows_theme, |d| d.bg(p.toolbar_bg))
+            // the accent wash (Settings › Appearance › Theme), over the Explorer look's bar colour or over nothing
+            .when(accent_bar, |d| d.bg(theme::wash(if windows_theme { p.toolbar_bg } else { gpui_kit::transparent_black() }, p.accent, theme::accent_wash_amount(p))))
             .when(windows_theme, |d| d.px_1())
             .when(!windows_theme, |d| d.px_2())
             .gap_0p5()
@@ -8868,6 +8931,12 @@ pub(crate) fn drop_files_then(paths: &ExternalPaths, dest: PathBuf, cx: &mut App
     if sources.is_empty() {
         return;
     }
+    // Members dragged out of an archive arrive as the copies they were extracted to in TEMP, so the check for a drop into the items'
+    // own folder (`drop_with_keys`) did not know them: let go in the archive folder they came from, they were added to it a second
+    // time as "x (2)". Told by the members themselves, such a drop does nothing, as it does for files in a plain folder.
+    if crate::archive_view::dragged_members(&sources).is_some_and(|m| rf_win::dnd::is_invalid_drop(&m, &dest)) {
+        return;
+    }
     // items of the Recycle Bin, dragged from our bin page or from File Explorer's (issue 1817): the drop names their `$R` entries, so
     // the shell restores them here under their own names (`rf_win::recycle::drop_into`); our engine would move them as `$R…`
     if sources.iter().any(|p| rf_win::recycle::in_bin(p)) {
@@ -8920,12 +8989,21 @@ fn ask_drop(sources: Vec<PathBuf>, dest: PathBuf, after: Box<dyn FnOnce(&mut App
     }
     items.push(fluent_menu::Item::Separator);
     items.push(fluent_menu::Item::action(t!("İptal"), MenuIcon::Lucide(L::X), |_, _| {}));
-    // (the drop is being handled inside this window's update: the menu opens right after it)
-    cx.defer(move |cx| {
-        let _ = handle.update(cx, |_, window, cx| {
-            fluent_menu::show(fluent_menu::Menu { quick: Vec::new(), items }, at, window, cx);
+    // The drop is handled while our own drag may still be ending on its thread. The menu waits for that thread to part from the
+    // window input and then for one more frame. A menu opened sooner is closed by the parting (issue 2714).
+    cx.spawn(async move |cx| {
+        let began = std::time::Instant::now();
+        while rf_win::dnd::our_drag_running() && began.elapsed() < std::time::Duration::from_secs(5) {
+            cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
+        }
+        cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
+        let _ = cx.update(|cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                fluent_menu::show(fluent_menu::Menu { quick: Vec::new(), items }, at, window, cx);
+            });
         });
-    });
+    })
+    .detach();
 }
 
 /// The window under the pointer and the pointer's place in it (window coordinates).
@@ -8936,10 +9014,14 @@ fn window_under_cursor(cx: &mut App) -> Option<(AnyWindowHandle, Point<Pixels>)>
     cx.windows().into_iter().find_map(|h| {
         let at = h
             .update(cx, |_, window, _| {
+                // A hidden window cannot take the drop or show the menu (issue 2714).
+                let hwnd = crate::look::window::hwnd_of(window);
+                let shown = hwnd == 0
+                    || unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(windows::Win32::Foundation::HWND(hwnd as *mut _)) }.as_bool();
                 let s = window.scale_factor().max(0.01);
                 let b = window.bounds();
                 let at = point(px(p.x as f32 / s) - b.origin.x, px(p.y as f32 / s) - b.origin.y);
-                (at.x >= px(0.) && at.y >= px(0.) && at.x < b.size.width && at.y < b.size.height).then_some(at)
+                (shown && at.x >= px(0.) && at.y >= px(0.) && at.x < b.size.width && at.y < b.size.height).then_some(at)
             })
             .ok()
             .flatten()?;
@@ -8962,7 +9044,9 @@ fn drop_with_keys(sources: Vec<PathBuf>, dest: PathBuf, ctrl: bool, shift: bool,
     if rf_win::dnd::is_invalid_drop_as(&sources, &dest, crate::ops::drop_transfer(&sources, &dest, ctrl, shift)) {
         return;
     }
+    let staged = staged_drop_dir(&sources, &std::env::temp_dir());
     let (sources, held) = hold_archiver_drop(sources, &std::env::temp_dir());
+    let held = held.or(staged);
     let kind = crate::ops::drop_transfer(&sources, &dest, ctrl, shift);
     let count = sources.len();
     crate::status_center::transfer_then(cx, kind, sources, dest, move |arrived, cx| {
@@ -8971,12 +9055,36 @@ fn drop_with_keys(sources: Vec<PathBuf>, dest: PathBuf, ctrl: bool, shift: bool,
         // for a day (`sweep_old_drops`): the archiver's own copy is gone by then.
         if let Some(here) = held.filter(|_| arrived.len() >= count) {
             std::thread::spawn(move || match std::fs::remove_dir_all(&here) {
-                Ok(()) => log::info!("drop from an archiver: {} cleaned up", here.display()),
-                Err(e) => log::warn!("drop from an archiver: could not clean up {}: {e}", here.display()),
+                Ok(()) => log::info!("drop staging: {} cleaned up", here.display()),
+                Err(e) => log::warn!("drop staging: could not clean up {}: {e}", here.display()),
             });
         }
         after(cx)
     });
+}
+
+/// The one staging folder under TEMP\rustyfiles-drop that every source sits in. Virtual files are written there at the drop
+/// (issue 2705) and only swept a day later. The transfer is their last use once every item has arrived. Anything mixed or
+/// elsewhere returns None so a folder the user owns is never removed.
+fn staged_drop_dir(sources: &[PathBuf], temp: &Path) -> Option<PathBuf> {
+    let root = temp.join("rustyfiles-drop");
+    let mut dir: Option<PathBuf> = None;
+    for source in sources {
+        let rest = source.strip_prefix(&root).ok()?;
+        let mut parts = rest.components();
+        let first = match parts.next()? {
+            std::path::Component::Normal(name) => name,
+            _ => return None,
+        };
+        parts.next()?;
+        let here = root.join(first);
+        match &dir {
+            None => dir = Some(here),
+            Some(known) if *known == here => {}
+            Some(_) => return None,
+        }
+    }
+    dir
 }
 
 /// The folder under TEMP where drops from archivers are kept (see [`hold_archiver_drop`]).
@@ -9166,6 +9274,18 @@ mod archiver_drop_tests {
         // and so does a drop that mixes the two
         assert_eq!(hold_archiver_drop(vec![own.clone(), temp.join("7zEother").join("a")], &temp).0.len(), 2);
         let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    /// Issue 2705: virtual files staged for one drop are recognised for cleanup after the transfer. Mixed sources are not.
+    #[test]
+    fn one_staging_folder_is_recognised_and_mixed_sources_are_left_alone() {
+        let temp = std::env::temp_dir().join(format!("rfstaged{}", std::process::id()));
+        let here = temp.join("rustyfiles-drop").join("123-456-0");
+        let sources = vec![here.join("a.txt"), here.join("folder").join("b.txt")];
+        assert_eq!(super::staged_drop_dir(&sources, &temp), Some(here.clone()));
+        assert_eq!(super::staged_drop_dir(&[here.join("a.txt"), temp.join("mine.txt")], &temp), None);
+        assert_eq!(super::staged_drop_dir(&[here.clone()], &temp), None);
+        assert_eq!(super::staged_drop_dir(&[temp.join("rustyfiles-drop").join("..").join("mine.txt")], &temp), None);
     }
 
     /// A drop kept more than a day ago goes at the next sweep (every start); today's stays.
@@ -9611,7 +9731,15 @@ impl Render for Workspace {
             self.tab_scrolled_to = None;
             self.tab_scroll = ScrollHandle::new();
         }
-        let titlebar = self.render_titlebar(&p, window, cx);
+        // the accent wash of the selected tab (Settings › Appearance › Theme): only that colour changes, so the rest of the title bar is
+        // drawn as before
+        let titlebar = {
+            let mut hp = p;
+            if cx.global::<crate::settings::Settings>().accent_active_tab {
+                hp.tab_active = theme::wash(p.tab_active, p.accent, theme::accent_wash_amount(&p) * 2.);
+            }
+            self.render_titlebar(&hp, window, cx)
+        };
         self.tab_lens = false;
         let strip_frame = crate::glass::StripFrame {
             on_screen: true,
@@ -10047,6 +10175,14 @@ impl Render for Workspace {
             && let Some((path, _)) = self.active_tab().read(cx).preview_target()
         {
             crate::quicklook::selection_is(&path);
+        }
+        // an open Seer preview follows the focused item too (`seer::selection_is` sends only what changed while Seer is visible)
+        if cx.global::<crate::settings::Settings>().space_seer
+            && window.is_window_active()
+            && let Some((path, _)) = self.active_tab().read(cx).preview_target()
+            && crate::archive_view::split_inside(&path).is_none()
+        {
+            crate::seer::selection_is(&path);
         }
         // Hızlı Bakış penceresi uygulamadan açıldıysa odaktaki öğeyi izler (oklar burada çalışır)
         let look_open = crate::folder_view::QUICK_LOOK_OPEN.load(std::sync::atomic::Ordering::Relaxed);
@@ -10932,6 +11068,49 @@ mod launch_tests {
         }
         // places a session can't keep come back as Home
         assert_eq!(super::session_text(&Location::Settings), "");
+    }
+
+    #[test]
+    fn a_new_window_at_home_opens_the_folder_chosen_for_new_tabs() {
+        use super::{WIN_E_ARG, WIN_E_PLACE, WindowStart, launch_window_start, startup_folder};
+        use crate::settings::{NewTabOpens, Settings, StartupPref};
+
+        let dir = std::env::temp_dir().join(format!("rf-startup-folder-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+
+        let mut prefs = Settings::default();
+        prefs.startup = StartupPref::NewTab;
+        prefs.new_tab_opens = NewTabOpens::Folder;
+        prefs.new_tab_folder = dir.to_string_lossy().into_owned();
+        assert_eq!(startup_folder(&prefs), Some(dir.clone()));
+
+        let home_clsid = "shell:::{f874310e-b6b7-47dc-bc84-b9e6b38f5903}";
+        assert_eq!(launch_window_start("", false, Location::Home, &prefs), WindowStart::Default);
+        assert_eq!(launch_window_start("", true, Location::Home, &prefs), WindowStart::Default);
+        assert_eq!(launch_window_start(home_clsid, false, Location::Home, &prefs), WindowStart::Default);
+        assert_eq!(launch_window_start(home_clsid, true, Location::Home, &prefs), WindowStart::Default);
+
+        let this_pc = Location::from_shell_name(WIN_E_PLACE).unwrap();
+        assert_eq!(launch_window_start(WIN_E_ARG, false, this_pc.clone(), &prefs), WindowStart::At(this_pc.clone()));
+        assert_eq!(launch_window_start(WIN_E_ARG, true, this_pc.clone(), &prefs), WindowStart::At(this_pc.clone()));
+        assert_eq!(launch_window_start(WIN_E_PLACE, false, this_pc.clone(), &prefs), WindowStart::At(this_pc.clone()));
+        assert_eq!(launch_window_start(WIN_E_PLACE, true, this_pc.clone(), &prefs), WindowStart::At(this_pc));
+
+        let docs = Location::Path(PathBuf::from(r"C:\Docs"));
+        assert_eq!(launch_window_start(r"C:\Docs", false, docs.clone(), &prefs), WindowStart::At(docs.clone()));
+        assert_eq!(launch_window_start(r"C:\Docs", true, docs.clone(), &prefs), WindowStart::At(docs));
+
+        prefs.new_tab_folder = r"\\nonexistent-server\share".into();
+        assert_eq!(startup_folder(&prefs), None);
+
+        prefs.new_tab_folder = dir.join("does-not-exist").to_string_lossy().into_owned();
+        assert_eq!(startup_folder(&prefs), None);
+
+        prefs.new_tab_folder = dir.to_string_lossy().into_owned();
+        prefs.startup = StartupPref::Continue;
+        assert_eq!(startup_folder(&prefs), None);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

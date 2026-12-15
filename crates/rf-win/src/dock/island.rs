@@ -307,7 +307,10 @@ pub fn is_above(above: isize, below: isize) -> bool {
 /// Shows or hides the island without activating anything (a full-screen application is in front: hide; it left: show).
 pub fn set_visible(hwnd: isize, visible: bool) {
     unsafe {
-        let _ = ShowWindow(hwnd_of(hwnd), if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
+        let was_visible = ShowWindow(hwnd_of(hwnd), if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
+        if visible && !was_visible.as_bool() {
+            crate::glass::shown(hwnd);
+        }
     }
     if visible {
         raise(hwnd);

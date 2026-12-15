@@ -40,6 +40,93 @@ pub(crate) mod sort_ext;
 /// The marks of a compared split tab ("Panelleri karşılaştır").
 pub(crate) mod compare;
 
+#[derive(Clone)]
+pub(crate) enum RenameInput {
+    Single(Entity<gpui_kit::component::input::InputState>),
+    Multi(Entity<gpui_kit::component::input::TextareaState>),
+}
+
+impl RenameInput {
+    pub(crate) fn focus(&self, window: &mut Window, cx: &mut App) {
+        match self {
+            Self::Single(s) => s.update(cx, |s, cx| s.focus(window, cx)),
+            Self::Multi(s) => s.update(cx, |s, cx| s.focus(window, cx)),
+        }
+    }
+
+    pub(crate) fn value(&self, cx: &App) -> SharedString {
+        match self {
+            Self::Single(s) => s.read(cx).value(),
+            Self::Multi(s) => s.read(cx).value(),
+        }
+    }
+
+    pub(crate) fn insert(&self, text: String, window: &mut Window, cx: &mut App) {
+        match self {
+            Self::Single(s) => s.update(cx, |s, cx| s.insert(text, window, cx)),
+            Self::Multi(s) => s.update(cx, |s, cx| s.insert(text, window, cx)),
+        }
+    }
+
+    pub(crate) fn set_selected_range(&self, range: std::ops::Range<usize>, cx: &mut App) {
+        match self {
+            Self::Single(s) => s.update(cx, |s, cx| s.set_selected_range(range, cx)),
+            Self::Multi(s) => s.update(cx, |s, cx| s.set_selected_range(range, cx)),
+        }
+    }
+
+    pub(crate) fn set_context_menu_enabled(&self, enabled: bool, cx: &mut App) {
+        match self {
+            Self::Single(s) => s.update(cx, |s, _| s.set_context_menu_enabled(enabled)),
+            Self::Multi(s) => s.update(cx, |s, _| s.set_context_menu_enabled(enabled)),
+        }
+    }
+
+    pub(crate) fn handle_rtl_key_down<T: 'static>(&self, ev: &KeyDownEvent, cx: &mut Context<T>) {
+        match self {
+            Self::Single(s) => crate::rtl::handle_key_down(s, ev, cx),
+            Self::Multi(s) => crate::rtl::handle_key_down(s, ev, cx),
+        }
+    }
+
+    /// Renders this editor for single-line rename slots (Details, Columns, List, Cards, Photos).
+    pub(crate) fn render_single(&self, text_size: Option<Pixels>, lift: Pixels, px_1: bool, text_xs: bool) -> AnyElement {
+        let rtl_font: gpui_kit::AbsoluteLength = match text_size {
+            Some(sz) => sz.into(),
+            None if text_xs => rems(0.75).into(),
+            None => rems(0.875).into(),
+        };
+        match self {
+            Self::Single(inp) => crate::rtl::selection(
+                inp,
+                rtl_font,
+                crate::text_menu::input(inp)
+                    .appearance(false)
+                    .small()
+                    .when(px_1, |d| d.px_1())
+                    .when(!px_1, |d| d.px_0())
+                    .when(text_xs, |d| d.text_xs())
+                    .when_some(text_size, |d, sz| d.text_size(sz))
+                    .when(lift != px(0.), |d| d.mt(-lift)),
+            )
+            .into_any_element(),
+            Self::Multi(inp) => crate::rtl::selection(
+                inp,
+                rtl_font,
+                crate::text_menu::textarea(inp)
+                    .appearance(false)
+                    .small()
+                    .when(px_1, |d| d.px_1())
+                    .when(!px_1, |d| d.px_0())
+                    .when(text_xs, |d| d.text_xs())
+                    .when_some(text_size, |d, sz| d.text_size(sz))
+                    .when(lift != px(0.), |d| d.mt(-lift)),
+            )
+            .into_any_element(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewMode {
     Details,
@@ -480,6 +567,18 @@ fn group_key(g: GroupBy, e: &Entry, now: chrono::DateTime<chrono::Local>) -> (u3
                 (0, "#".into())
             }
         }
+    }
+}
+
+#[derive(Default)]
+struct NameTargets {
+    icon: Option<Bounds<Pixels>>,
+    label: Option<Bounds<Pixels>>,
+}
+
+impl NameTargets {
+    fn touches(&self, area: Bounds<Pixels>) -> bool {
+        self.icon.is_some_and(|b| b.intersects(&area)) || self.label.is_some_and(|b| b.intersects(&area))
     }
 }
 
@@ -1159,6 +1258,8 @@ pub struct FolderView {
     pub(crate) entries: Vec<Entry>,
     /// Search mode only: parent folder of each entry (aligned with `entries`).
     parents: Vec<Arc<std::path::Path>>,
+    /// Tag view only: the paths the open tag listing was made from, so a tag change elsewhere reloads it (tail of PR #470).
+    tag_paths: Vec<PathBuf>,
     /// Shell folders only: what the shell knows about each entry (aligned with `entries`).
     pub(crate) shell_items: Vec<rf_win::shellfolder::ShellChild>,
     /// Parsing names of the items shown from a kept list that the listing now running has not found again (Msg::ShellKept).
@@ -1329,7 +1430,7 @@ pub struct FolderView {
     soft_started: Instant,
     _watch: Option<rf_win::watch::DirWatch>,
     _watch_task: Option<Task<()>>,
-    pub renaming: Option<(u32, Entity<gpui_kit::component::input::InputState>)>,
+    pub renaming: Option<(u32, RenameInput)>,
     /// Several items renamed in place at once (`multi_rename.rs`); `renaming` is then the leading item's box.
     pub(crate) multi: Option<crate::multi_rename::Multi>,
     /// The last place asked about by `folder_sizes_here`, and whether it is on the network.
@@ -1413,6 +1514,7 @@ pub struct FolderView {
     pointer_away: bool,
     /// Rubber-band selection in list-content coordinates.
     marquee: Option<Marquee>,
+    name_targets: HashMap<u32, NameTargets>,
     /// Where the selection box reaches now (window px, inside the list's area) and how far the pointer is past the area's top
     /// (negative) or bottom (positive) edge, which scrolls the list (`marquee_moved`).
     marquee_at: Point<Pixels>,
@@ -1520,6 +1622,13 @@ impl FolderView {
         cx.observe_global::<crate::tags::Tags>(|this, cx| {
             // (a sort by tag makes its ranks again; any other key: one comparison)
             this.sortx_tags_changed(cx);
+            if let Location::Tag(id) = this.location().clone() {
+                let now = cx.global::<crate::tags::Tags>().0.paths_with(id);
+                if now != this.tag_paths {
+                    this.load(cx);
+                    return;
+                }
+            }
             if this.group == GroupBy::Tag {
                 this.refresh_tag_snap(cx);
                 this.rebuild_visible();
@@ -1623,6 +1732,7 @@ impl FolderView {
             grouped_at: 0,
             cloud_cache: Default::default(),
             parents: Vec::new(),
+            tag_paths: Vec::new(),
             shell_items: Vec::new(),
             shell_kept: std::collections::HashSet::new(),
             shell_title: None,
@@ -1722,6 +1832,7 @@ impl FolderView {
             prefetch_serial: 0,
             pointer_away: false,
             marquee: None,
+            name_targets: HashMap::new(),
             marquee_at: Point::default(),
             marquee_over: 0.,
             marquee_scrolling: false,
@@ -2146,7 +2257,7 @@ impl FolderView {
                 Some(inp) => div()
                     .capture_key_down({
                         let input = inp.clone();
-                        cx.listener(move |_, ev: &KeyDownEvent, _, cx| crate::rtl::handle_key_down(&input, ev, cx))
+                        cx.listener(move |_, ev: &KeyDownEvent, _, cx| input.handle_rtl_key_down(ev, cx))
                     })
                     .flex_1()
                     .min_w_0()
@@ -2176,7 +2287,7 @@ impl FolderView {
                     .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| this.commit_rename_if_open(window, cx)))
                     // (the label's size: the kit's small box writes 14 px, and with File Explorer's measures the name is 12, so it
                     // grew while it was being renamed)
-                    .child(crate::rtl::selection(&inp, list_text, crate::text_menu::input(&inp).appearance(false).small().text_size(list_text).px_0().mt(px(-RENAME_TEXT_LIFT))))
+                    .child(inp.render_single(Some(list_text), px(RENAME_TEXT_LIFT), false, false))
                     .into_any_element(),
                 None => div()
                     .flex_1()
@@ -2368,10 +2479,6 @@ impl FolderView {
         if let (Location::RecycleBin, Some(rv)) = (self.location(), self.recycle.clone()) {
             rv.update(cx, |r, cx| r.reload(cx));
         }
-        // (the disk analysis measures again: issue 2172)
-        if let (Location::DiskUsage(_), Some(dv)) = (self.location(), self.disk_usage.clone()) {
-            dv.update(cx, |d, cx| d.rescan(cx));
-        }
     }
 
     /// A drive that could not be read because BitLocker keeps it locked: Windows' own unlock window opens, as from Explorer, and
@@ -2423,6 +2530,11 @@ impl FolderView {
         }
         if let (Location::RecycleBin, Some(rv)) = (self.location(), self.recycle.clone()) {
             rv.update(cx, |r, cx| r.reload(cx));
+        }
+        // (the disk analysis measures again on F5: issue 2172. The call sat in reload_bin, which also runs when a tab comes
+        // to the front, so switching tabs threw away a finished analysis and walked the whole drive again)
+        if let (Location::DiskUsage(_), Some(dv)) = (self.location(), self.disk_usage.clone()) {
+            dv.update(cx, |d, cx| d.rescan(cx));
         }
         // folders whose size was asked for are measured again, not forgotten
         let measured: Vec<PathBuf> = self.folder_sizes.keys().cloned().collect();
@@ -2646,6 +2758,7 @@ impl FolderView {
         self.overlay_want.clear();
         self.overlay_soon = None;
         self.renaming = None;
+        self.tag_paths.clear();
         self._rename_sub = None;
         self.multi = None;
         self.renamed = None;
@@ -3088,6 +3201,7 @@ impl FolderView {
         }
         if let Location::Tag(id) = self.location().clone() {
             let paths = cx.global::<crate::tags::Tags>().0.paths_with(id);
+            self.tag_paths = paths.clone();
             self.loading = true;
             self.load_started = Instant::now();
             let generation = self.generation;
@@ -3410,11 +3524,11 @@ impl FolderView {
                         .map_err(|e| e.to_string()),
                     },
                 };
-                // A network folder refused for want of a sign-in (issue 2294: "Listing error (code 1326)", and nothing asked for a
-                // name and password): Windows' own sign-in window, once, as Explorer does, and the folder is read again.
+                // A network folder refused for want of a sign in (issue 2294 and issue 2587 for an admin share): Windows shows its
+                // own sign in window once as Explorer does and the folder is read again.
                 let r = match r {
                     Err(e)
-                        if !soft && !cancel.load(Ordering::Relaxed) && rf_win::network::sign_in_error(&e) && rf_win::localized::is_network(&path) =>
+                        if !soft && !cancel.load(Ordering::Relaxed) && rf_win::network::sign_in_wanted(&path, &e) && rf_win::localized::is_network(&path) =>
                     {
                         match rf_win::network::sign_in_place(&path) {
                             Some(place) if rf_win::network::sign_in(&place) => rf_win::list_dir(&path, 512, &|| cancel.load(Ordering::Relaxed), &mut |b| {
@@ -4104,8 +4218,11 @@ impl FolderView {
             grid_size: self.grid_size,
             group: self.group.index(),
             then: self.sort_then,
-            sort_property: property_sort.map(|(name, _)| name),
-            group_property: self.props.stored_group(),
+            // a property sort or group the folder was opened with is restored once the listing
+            // is in: until then it is only pending, and saving the layout now (a size or view
+            // change while the folder loads) must not erase it from the file (issue 2650)
+            sort_property: property_sort.map(|(name, _)| name).or_else(|| self.pending_layout_properties.as_ref().and_then(|(sort, _)| sort.clone())),
+            group_property: self.props.stored_group().or_else(|| self.pending_layout_properties.as_ref().and_then(|(_, group)| group.clone())),
         }
     }
 
@@ -5565,9 +5682,58 @@ impl FolderView {
         let e = &self.entries[ei as usize];
         let visual = download_marked(link_marked(visual, visual_px, e.link, overlay), self.part_frac(ei));
         let rename_input = self.renaming.as_ref().filter(|(i, _)| *i == ei).map(|(_, inp)| inp.clone());
+        let renaming_here = rename_input.is_some();
         let label: AnyElement = match rename_input {
+            // Auto-growing multi-line rename box in Grid Tiles (issue 1700): floats over the bottom of the tile
+            // (and any row below) without shifting neighbouring tiles.
+            Some(RenameInput::Multi(inp)) => {
+                let box_el = div()
+                    .absolute()
+                    .top(px(-2.))
+                    .left_0()
+                    .right_0()
+                    .occlude()
+                    .rounded(px(4.))
+                    .bg(p.card_bg)
+                    .border_1()
+                    .border_color(p.accent)
+                    .capture_key_down({
+                        let input = inp.clone();
+                        cx.listener(move |this, ev: &KeyDownEvent, window, cx| {
+                            let k = &ev.keystroke;
+                            if k.key == "tab" && !k.modifiers.control && !k.modifiers.alt && !k.modifiers.platform {
+                                cx.stop_propagation();
+                                this.rename_step(!k.modifiers.shift, window, cx);
+                                return;
+                            }
+                            if k.key == "enter" && k.modifiers.shift && !k.modifiers.control && !k.modifiers.alt && !k.modifiers.platform {
+                                cx.stop_propagation();
+                                this.commit_rename(window, cx);
+                                return;
+                            }
+                            crate::rtl::handle_key_down(&input, ev, cx);
+                        })
+                    })
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    // several items renamed at once: the right button inserts a number or a date (issue 435)
+                    .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                        if this.multi.is_some() && ev.button == MouseButton::Right {
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .capture_any_mouse_up(cx.listener(|this, ev: &MouseUpEvent, window, cx| {
+                        if this.multi.is_some() && ev.button == MouseButton::Right {
+                            cx.stop_propagation();
+                            this.multi_rename_menu(window, cx);
+                        }
+                    }))
+                    // a press anywhere else applies the new name, as in Explorer (issue 180)
+                    .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| this.commit_rename_if_open(window, cx)))
+                    .child(crate::rtl::selection(&inp, list_text, crate::text_menu::textarea(&inp).appearance(false).xsmall().text_size(list_text).line_height(px(self.name_line))));
+                div().w_full().min_h(px(self.name_line)).relative().child(deferred(box_el).with_priority(1)).into_any_element()
+            }
             // the text stays where the label was: centered, the label's size
-            Some(inp) => div()
+            Some(RenameInput::Single(inp)) => div()
                 .capture_key_down({
                     let input = inp.clone();
                     cx.listener(move |_, ev: &KeyDownEvent, _, cx| crate::rtl::handle_key_down(&input, ev, cx))
@@ -5636,12 +5802,11 @@ impl FolderView {
             f
         });
         // Settings › "Size under the name" (discussion 529): a file's size, a folder's when it is known
-        let size_line = (style == GridStyle::Tiles && crate::settings::tile_size_line())
+        let size_line = (style == GridStyle::Tiles && !renaming_here && crate::settings::tile_size_line())
             .then(|| if e.is_dir() { card_dir_size.clone() } else { Some(format::size(e.size)) })
             .flatten()
             .map(|s| div().w_full().text_xs().line_height(px(self.name_line)).text_center().text_color(p.text_tertiary).whitespace_nowrap().child(s));
         let name_text = crate::rtl::display_text(&self.row_label(e, ext_display, renamed.as_ref()));
-        let renaming_here = self.renaming.as_ref().is_some_and(|(i, _)| *i == ei);
         // the mark of a compared split tab (Shift+F2) in the cell's own space, beside the name: in a corner it covered the name or
         // the picture (issue 1889). Only a Photos picture, which fills its whole cell, keeps it in the corner (see `finish_cell`).
         let mark = g.compare_marks.as_ref().and_then(|m| self.compare_mark_of(m, ei)).map(|m| compare::badge(m, vi));
@@ -5700,7 +5865,7 @@ impl FolderView {
                     .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| this.commit_rename_if_open(window, cx)))
                     // (the label's size: the kit's small box writes 14 px, and with File Explorer's measures the name is 12, so it
                     // grew while it was being renamed)
-                    .child(crate::rtl::selection(&inp, list_text, crate::text_menu::input(&inp).appearance(false).small().text_size(list_text).px_0().mt(px(-RENAME_TEXT_LIFT)))),
+                    .child(inp.render_single(Some(list_text), px(RENAME_TEXT_LIFT), false, false)),
             )
         } else {
             match style {
@@ -5819,12 +5984,12 @@ impl FolderView {
                         .border_color(p.accent)
                         .capture_key_down({
                             let input = inp.clone();
-                            cx.listener(move |_, ev: &KeyDownEvent, _, cx| crate::rtl::handle_key_down(&input, ev, cx))
+                            cx.listener(move |_, ev: &KeyDownEvent, _, cx| input.handle_rtl_key_down(ev, cx))
                         })
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         // a press anywhere else applies the new name, as in Explorer (issue 180)
                         .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| this.commit_rename_if_open(window, cx)))
-                        .child(crate::rtl::selection(&inp, rems(0.75), crate::text_menu::input(&inp).appearance(false).small().px_1().text_xs())),
+                        .child(inp.render_single(None, px(0.), true, true)),
                 )
             });
         // (a picture reads as any other item: its name, then what it is, its size and date)
@@ -6560,6 +6725,8 @@ impl FolderView {
             match self.view_mode {
                 ViewMode::Details => {
                     let pad = 4.0;
+                    let names_only = cx.global::<crate::settings::Settings>().details_name_only;
+                    let area = Bounds::from_corners(point(px(x0), px(y0)), point(px(x1), px(y1)));
                     let rows = if self.grouped() { self.rows.len() } else { n };
                     // the list's own pitch: it puts row i at i x its height in WHOLE device pixels, so at 175 % a 30 px row is 29.71 px
                     // apart and 30 drifted by 0.29 px a row, two rows off by row 100 (issue 807)
@@ -6584,7 +6751,9 @@ impl FolderView {
                                 r
                             };
                             if let Some(&ei) = self.visible.get(vi) {
-                                sel.insert(ei);
+                                if !names_only || self.name_targets.get(&ei).is_some_and(|t| t.touches(area)) {
+                                    sel.insert(ei);
+                                }
                             }
                         }
                     }
@@ -7251,9 +7420,13 @@ impl FolderView {
             .or_else(|| (self.selected.len() == 1).then(|| *self.selected.iter().next().unwrap()))
     }
 
+    pub(crate) fn uses_multiline_rename(&self) -> bool {
+        self.view_mode == ViewMode::Grid && self.grid_style == GridStyle::Tiles
+    }
+
     pub(crate) fn set_renaming(
         &mut self,
-        r: Option<(u32, Entity<gpui_kit::component::input::InputState>)>,
+        r: Option<(u32, RenameInput)>,
         sub: Option<Subscription>,
     ) {
         self.renaming = r;
@@ -7373,6 +7546,13 @@ impl FolderView {
             self.rename_after_load = true;
             self.soft_reload(cx);
         }
+    }
+
+    /// [`expect_new_item`] for a listing that is already on its way, so no reload of our own: inside an archive, the write
+    /// rereads the archive when it finishes, and that listing selects the new item and opens its rename box, as anywhere.
+    pub(crate) fn expect_new_item_listed(&mut self, name: String) {
+        self.set_reselect(name);
+        self.rename_after_load = true;
     }
 
     /// A middle click on a folder opens it in a new tab, in every view (issue 245: only Details did).
@@ -7648,6 +7828,18 @@ impl FolderView {
         }
     }
 
+    fn on_background_right_down(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        crate::hover_tip::press(cx);
+        self.hover_pick = None;
+        self.right_press = None;
+        window.focus(&self.focus, cx);
+        self.selected.clear();
+        self.focus_walk = false;
+        cx.notify();
+        self.show_context_menu(true, window, cx);
+    }
+
     /// `at`: where the press was, when the list follows the button (a drag, or the menu on the release); `None` opens the menu now.
     fn on_row_right_down(&mut self, vi: usize, at: Option<Point<Pixels>>, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
@@ -7771,7 +7963,8 @@ impl FolderView {
         let browse = !e.is_dir()
             && !self.picking
             && cx.global::<crate::settings::Settings>().browse_archives
-            && crate::archive_view::is_browsable(first.as_deref().unwrap_or(&path));
+            && crate::archive_view::is_browsable(first.as_deref().unwrap_or(&path))
+            && !crate::archive_view::runs_as_program(&path);
         let path = if browse { first.unwrap_or(path) } else { path };
         // an archive goes where the setting says (its own tab or window, or here as a folder)
         let archive_to = if e.is_dir() { crate::settings::ArchiveOpen::Here } else { cx.global::<crate::settings::Settings>().archives_open_in };
@@ -8477,6 +8670,27 @@ impl FolderView {
         .detach();
     }
 
+    // Use the clipped label and icon as laid out, including font, scaling and hidden extensions (#2784).
+    fn name_target(d: Div, vi: usize, ei: u32, icon: bool, hover: bool, hand: bool, cx: &Context<Self>) -> AnyElement {
+        let view = cx.entity();
+        d.relative().child(canvas(move |mut bounds, _, cx| {
+            view.update(cx, |this, _| {
+                bounds.origin = this.content_point(bounds.origin);
+                let targets = this.name_targets.entry(ei).or_default();
+                if icon { targets.icon = Some(bounds); } else { targets.label = Some(bounds); }
+            });
+        }, |_, _, _, _| {}).absolute().inset_0().size_full())
+        .id((if icon { "details-icon" } else { "details-label" }, vi))
+        .when(hand, |d| d.cursor_pointer())
+        .when(hover, |d| d.on_hover(cx.listener(move |this, on: &bool, _, cx| this.hover_row(vi, *on, cx))))
+        .into_any_element()
+    }
+
+    fn hits_name(&self, ei: u32, pos: Point<Pixels>) -> bool {
+        let at = self.content_point(pos);
+        self.name_targets.get(&ei).is_some_and(|t| t.touches(Bounds::from_corners(at, at)))
+    }
+
     fn render_rows(&mut self, range: std::ops::Range<usize>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = Palette::for_window(window);
         // the items a copy or a move is still writing here (a folder copied in shows up before its files are all in)
@@ -8488,6 +8702,11 @@ impl FolderView {
         let renamed = self.renamed.clone();
         let checkboxes = prefs.show_checkboxes;
         let hover_select = prefs.select_on_hover;
+        let names_only = prefs.details_name_only;
+        // Keep rows that scrolled out of view until the selection box is released (#2784).
+        if self.marquee.is_none() {
+            self.name_targets.clear();
+        }
         let alternating = prefs.alternating_rows;
         let single_click = prefs.single_click;
         let heat_now = prefs.heatmap.then(now_ms);
@@ -8665,15 +8884,20 @@ impl FolderView {
                     row
                 })
             });
-            // OneDrive & co. (Files' sync status): online-only = cloud, always kept here = check
+            // OneDrive & co. (Files' sync status): online-only = cloud, always kept here = check.
+            // A plain local item beside a sync folder has no sync state and the cell stays blank
+            // (issue 2613). Only an item the listing marked with the Cloud Files tag counts as
+            // available here (issue 1719).
             let sync_cell = col_sync.then(|| {
                 const PINNED: u32 = 0x80000;
-                let (icon, color, label) = if e.is_cloud_placeholder() {
-                    (Some(L::Cloud), p.accent, t!("Yalnızca çevrimiçi"))
+                let state = if e.is_cloud_placeholder() {
+                    Some((L::Cloud, p.accent, t!("Yalnızca çevrimiçi")))
                 } else if e.attrs & PINNED != 0 {
-                    (Some(L::CircleCheck), gpui_kit::rgb(0x2EA043).into(), t!("Her zaman bu cihazda"))
+                    Some((L::CircleCheck, gpui_kit::rgb(0x2EA043).into(), t!("Her zaman bu cihazda")))
+                } else if e.cloud {
+                    Some((L::CircleCheck, p.text_tertiary, t!("Bu cihazda kullanılabilir")))
                 } else {
-                    (Some(L::CircleCheck), p.text_tertiary, t!("Bu cihazda kullanılabilir"))
+                    None
                 };
                 h_flex()
                     .w(px(cw[6]))
@@ -8683,8 +8907,8 @@ impl FolderView {
                     .items_center()
                     .overflow_hidden()
                     .text_color(p.text_secondary)
-                    .children(icon.map(|ic| Icon::new(ic).size(px(14.)).text_color(color)))
-                    .child(Self::held_text(label, cx))
+                    .children(state.map(|(ic, color, _)| Icon::new(ic).size(px(14.)).text_color(color)))
+                    .children(state.map(|(_, _, label)| Self::held_text(label, cx)))
             });
             let cloud_badge = if col_sync { None } else {
                 const PINNED: u32 = 0x80000;
@@ -8706,12 +8930,13 @@ impl FolderView {
             };
             let rename_input = self.renaming.as_ref().filter(|(i, _)| *i == ei).map(|(_, inp)| inp.clone());
             let renaming_row = rename_input.is_some();
+            let hand = hand_cursor(single_click, e.is_dir());
             let name_el: AnyElement = match rename_input {
                 // the box grows to the left (border + padding) so the text keeps its place
                 Some(inp) => div()
                     .capture_key_down({
                         let input = inp.clone();
-                        cx.listener(move |_, ev: &KeyDownEvent, _, cx| crate::rtl::handle_key_down(&input, ev, cx))
+                        cx.listener(move |_, ev: &KeyDownEvent, _, cx| input.handle_rtl_key_down(ev, cx))
                     })
                     .flex_1()
                     // (as tall as the row at the tightest size)
@@ -8741,7 +8966,7 @@ impl FolderView {
                     .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| this.commit_rename_if_open(window, cx)))
                     // (the label's size: the kit's small box writes 14 px, and with File Explorer's measures the name is 12, so it
                     // grew while it was being renamed)
-                    .child(crate::rtl::selection(&inp, list_text, crate::text_menu::input(&inp).appearance(false).small().text_size(list_text).px_0().mt(px(-RENAME_TEXT_LIFT))))
+                    .child(inp.render_single(Some(list_text), px(RENAME_TEXT_LIFT), false, false))
                     .into_any_element(),
                 None => {
                     let plain = div()
@@ -8753,6 +8978,9 @@ impl FolderView {
                         .when(dim, |d| d.opacity(0.6))
                         .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true))
                         .child(name.clone());
+                    let plain = if names_only {
+                        Self::name_target(plain, vi, ei, false, hover_select, hand, cx)
+                    } else { plain.into_any_element() };
                     if arriving.iter().any(|n| n.eq_ignore_ascii_case(&e.name)) {
                         // still being written into: an arrow that breathes beside the name, until the transfer is over
                         h_flex()
@@ -8770,7 +8998,7 @@ impl FolderView {
                             )
                             .into_any_element()
                     } else {
-                        plain.into_any_element()
+                        plain
                     }
                 }
             };
@@ -8797,7 +9025,7 @@ impl FolderView {
                 .items_center()
                 .text_size(list_text)
                 .relative()
-                .when(hand_cursor(single_click, e.is_dir()), |d| d.cursor_pointer())
+                .when(!names_only && hand, |d| d.cursor_pointer())
                 .when(selected, |d| d.bg(p.selection).child(theme::selection_pill_joined(&p, sel_above, sel_below)))
                 // Settings → "Alternating row colors": by the visible index, which counts the rows as they are drawn (folded groups'
                 // rows are not in it), so the shading does not move when the list scrolls
@@ -8814,17 +9042,40 @@ impl FolderView {
                 })
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, ev: &MouseDownEvent, window, cx| this.on_row_mouse_down(vi, ev, window, cx)),
+                    cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                        if names_only && !this.hits_name(ei, ev.position) {
+                            this.text_hit = false;
+                            this.name_hit = false;
+                            this.icon_hit = false;
+                            this.slow_click = None;
+                            this.hover_pick = None;
+                            return;
+                        }
+                        this.on_row_mouse_down(vi, ev, window, cx);
+                    }),
                 )
-                .on_mouse_up(MouseButton::Left, cx.listener(move |this, ev: &MouseUpEvent, _, cx| this.on_row_mouse_up(vi, ev, cx)))
+                .on_mouse_up(MouseButton::Left, cx.listener(move |this, ev: &MouseUpEvent, _, cx| {
+                    if !names_only || this.hits_name(ei, ev.position) {
+                        this.on_row_mouse_up(vi, ev, cx);
+                    }
+                }))
                 .on_mouse_down(
                     MouseButton::Right,
-                    cx.listener(move |this, ev: &MouseDownEvent, window, cx| this.on_row_right_down(vi, Some(ev.position), window, cx)),
+                    cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                        if !names_only || renaming_row || this.hits_name(ei, ev.position) {
+                            this.on_row_right_down(vi, Some(ev.position), window, cx);
+                        }
+                    }),
                 )
                 .when_some(self.path_of(ei), |d, path| file_drop_target(d, path, e.is_dir(), &p, Some(cx.entity().downgrade())))
-                .on_mouse_down(MouseButton::Middle, cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.middle_open(vi, ev.modifiers.shift, ev.position, cx)))
+                .on_mouse_down(MouseButton::Middle, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                    if !names_only || this.hits_name(ei, ev.position) {
+                        this.middle_open(vi, ev.modifiers.shift, ev.position, cx);
+                    }
+                }))
                 .child(
                     h_flex()
+                        .h_full()
                         .map(|d| match name_w {
                             Some(w) => d.w(px(w)).flex_shrink_0(),
                             None => d.flex_1().min_w(px(180.)),
@@ -8843,7 +9094,9 @@ impl FolderView {
                             px(16.),
                             e.link,
                             overlay,
-                        ), self.part_frac(ei))))
+                        ), self.part_frac(ei))).map(|d| if names_only {
+                            Self::name_target(d, vi, ei, true, hover_select, hand, cx)
+                        } else { d.into_any_element() }))
                         .child(name_el)
                         // encrypted: an archive member that needs a password, or an EFS file
                         .children((e.attrs & rf_core::attrs::ENCRYPTED != 0).then(|| Icon::new(L::Lock).size(px(12.)).flex_shrink_0().text_color(p.text_secondary)))
@@ -8852,7 +9105,18 @@ impl FolderView {
                         .children(compare_marks.as_ref().and_then(|m| self.compare_mark_of(m, ei)).map(|m| compare::badge(m, vi)))
                         // (not while the rename box is there: it took half the column with the box, which then showed only part
                         // of the name and scrolled it, issue 449)
-                        .when(!renaming_row, |d| d.child(div().flex_1()))
+                        // Right-clicking the blank space to the right of the name opens the folder's background menu, like File Explorer (issue 2553).
+                        .when(!renaming_row, |d| {
+                            d.child(
+                                div()
+                                    .flex_1()
+                                    .h_full()
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        cx.listener(|this, _: &MouseDownEvent, window, cx| this.on_background_right_down(window, cx)),
+                                    ),
+                            )
+                        })
                         .children(cloud_badge),
                 )
                 // the columns after Name: clipped to what the pane shows and scrolled sideways together (issues 342, 372)
@@ -8940,7 +9204,7 @@ impl FolderView {
                 .children(prop_cells)))
                 .on_hover(cx.listener(move |this, on: &bool, window, cx| {
                     this.item_hover(vi, *on, window, cx);
-                    if hover_select {
+                    if hover_select && !names_only {
                         this.hover_row(vi, *on, cx);
                     }
                 }));
@@ -9110,12 +9374,7 @@ impl FolderView {
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                            this.hover_pick = None;
-                            window.focus(&this.focus, cx);
-                            this.selected.clear();
-                            this.focus_walk = false;
-                            cx.notify();
-                            this.show_context_menu(true, window, cx);
+                            this.on_background_right_down(window, cx);
                         }),
                     )
                     .on_mouse_up(
@@ -9447,6 +9706,79 @@ impl FolderView {
         true
     }
 
+    /// Context menu for right-clicking empty space on the Home page (issue 2603).
+    fn show_home_context_menu(&mut self, pos: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::fluent_menu::{Item, Menu, MenuIcon};
+
+        let me = cx.entity().downgrade();
+        let home_hidden = cx.global::<crate::settings::Settings>().home_hidden.clone();
+        let mut items = Vec::new();
+
+        {
+            let me = me.clone();
+            items.push(
+                Item::action(t!("Yenile"), MenuIcon::Lucide(L::RotateCw), move |_, cx| {
+                    let _ = me.update(cx, |v, cx| v.refresh(cx));
+                })
+                .hint("F5"),
+            );
+        }
+
+        if !self.picking {
+            items.push(Item::Separator);
+            items.push(
+                Item::action(t!("Yeni sekme"), MenuIcon::Lucide(L::Plus), move |window, cx| {
+                    window.dispatch_action(Box::new(crate::actions::NewTab), cx);
+                })
+                .hint("Ctrl+T"),
+            );
+            items.push(
+                Item::action(t!("Yeni pencere"), MenuIcon::Lucide(L::AppWindow), move |window, cx| {
+                    window.dispatch_action(Box::new(crate::actions::NewWindow), cx);
+                })
+                .hint("Ctrl+N"),
+            );
+        }
+
+        const SECTIONS: [(&str, &str); 6] = [
+            ("quick", "Hızlı Erişim"),
+            ("drives", "Sürücüler"),
+            ("devices", "Cihazlar"),
+            ("network", "Ağ konumları"),
+            ("tags", "Etiketler"),
+            ("recent", "Son kullanılanlar"),
+        ];
+        let section_items: Vec<Item> = SECTIONS
+            .iter()
+            .map(|&(key, label)| {
+                let on = !home_hidden.iter().any(|h| h == key);
+                Item::action(crate::i18n::t(label), MenuIcon::None, move |_, cx| {
+                    crate::settings::update(cx, |s| {
+                        s.home_hidden.retain(|h| h != key);
+                        if on {
+                            s.home_hidden.push(key.to_string());
+                        }
+                    });
+                })
+                .checked(on)
+            })
+            .collect();
+
+        items.push(Item::Separator);
+        items.push(Item::sub(t!("Ana sayfa bölümleri"), MenuIcon::Lucide(L::House), section_items));
+
+        if !self.picking {
+            items.push(
+                Item::action(t!("Ayarlar"), MenuIcon::Lucide(L::Settings), move |window, cx| {
+                    window.dispatch_action(Box::new(crate::actions::GoSettings), cx);
+                })
+                .hint("Ctrl+,"),
+            );
+        }
+
+        crate::fluent_menu::show(Menu { quick: Vec::new(), items }, pos, window, cx);
+    }
+
     fn render_home(&mut self, p: &Palette, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let places = self.places.read(cx);
         let pinned = places.pinned.clone();
@@ -9577,6 +9909,13 @@ impl FolderView {
 
         // (the cards of each group: with the groups off they are all in the first)
         let split_drives = cx.global::<crate::settings::Settings>().home_split_drives;
+        // the drives as rows of a table, as This PC's Details view has them (`home_drives_list`, 2026-12-14)
+        let drives_list = cx.global::<crate::settings::Settings>().home_drives_list;
+        // that table's columns: name, how full, total size, free space, file system (the name gives way first when it is narrow)
+        const DL_NAME: f32 = 280.;
+        const DL_BAR: f32 = 220.;
+        const DL_SIZE: f32 = 100.;
+        const DL_FS: f32 = 80.;
         let mut drive_cards: [Vec<AnyElement>; 3] = Default::default();
         let mut drive_roots: [Vec<(PathBuf, bool)>; 3] = Default::default();
         for (i, d) in drives.into_iter().enumerate() {
@@ -9602,6 +9941,83 @@ impl FolderView {
             let bar_color = if frac > 0.9 { p.danger } else { p.accent };
             let menu_root = root.clone();
             drive_roots[slot].push((root.clone(), true));
+            if drives_list {
+                let full: SharedString = crate::places::drive_name(&d).into();
+                let tip = full.clone();
+                let sized = |text: String| h_flex().w(px(DL_SIZE)).flex_shrink_0().justify_end().whitespace_nowrap().child(text);
+                drive_cards[slot].push(
+                    h_flex()
+                        .id(("drive", i))
+                        .h(px(36.))
+                        .px_2()
+                        .gap_3()
+                        .items_center()
+                        .text_sm()
+                        .rounded(theme::RADIUS_SM)
+                        .border_1()
+                        .border_color(transparent_black())
+                        .cursor_pointer()
+                        .hover(|s| s.bg(p.hover))
+                        .child(
+                            h_flex()
+                                .w(px(DL_NAME))
+                                .min_w_0()
+                                .gap_2()
+                                .items_center()
+                                .child(home_icon(pack_icon(cx, places::drive_icon_names(d.kind), 20.).or(shell_icon), places::drive_icon(&d), 20., (!windows_file_explorer_theme).then_some(p.text_secondary)))
+                                .child(
+                                    div()
+                                        .id(("drive-name", i))
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .whitespace_nowrap()
+                                        .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                                        .child(full),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .w(px(DL_BAR))
+                                .flex_shrink_0()
+                                .h(px(14.))
+                                .bg(p.pressed)
+                                .child(div().h_full().bg(bar_color).w(relative(frac))),
+                        )
+                        .child(sized(if d.total > 0 { format::size(d.total) } else { String::new() }))
+                        .child(sized(if d.total > 0 { format::size(d.free) } else { String::new() }).text_color(p.text_secondary))
+                        .child(div().w(px(DL_FS)).flex_shrink_0().pl_2().whitespace_nowrap().text_color(p.text_secondary).child(d.fs.clone()))
+                        // where the space goes, as its own tab, as on the card
+                        .child(
+                            div()
+                                .id(("drive-usage", i))
+                                .size(px(24.))
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(theme::RADIUS_SM)
+                                .hover(|s| s.bg(p.hover))
+                                .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Disk kullanımını göster")).build(w, cx))
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    cx.stop_propagation();
+                                    cx.emit(FolderEvent::OpenInNewTab(Location::DiskUsage(usage_root.clone())))
+                                }))
+                                .child(Icon::new(L::ChartPie).size(px(14.)).text_color(p.text_secondary)),
+                        )
+                        .when(picked(&root), |d| d.bg(p.selection).border_color(p.accent))
+                        .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.home_tile_click(root.clone(), ev, cx)))
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |_, _: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                cx.emit(FolderEvent::SidebarMenu(menu_root.clone()));
+                            }),
+                        )
+                        .into_any_element(),
+                );
+                continue;
+            }
             drive_cards[slot].push(
                 card(("drive", i).into())
                     .min_w_0()
@@ -9649,7 +10065,7 @@ impl FolderView {
                                             .whitespace_nowrap()
                                             .text_xs()
                                             .text_color(p.text_secondary)
-                                            .child(div().min_w_0().overflow_hidden().text_ellipsis().child(if d.total > 0 { format!("{} {} / {}", format::size(d.free), t!("boş"), format::size(d.total)) } else { String::new() }))
+                                            .child(div().min_w_0().overflow_hidden().text_ellipsis().child(if d.total > 0 { crate::rtl::capacity_line(&format::size(d.free), t!("boş"), &format::size(d.total)) } else { String::new() }))
                                             .when(d.total > 0, |r| r.child(div().flex_shrink_0().child(format!("{}%", (frac * 100.).round() as u32)))),
                                     ),
                             )
@@ -9694,6 +10110,29 @@ impl FolderView {
             };
             for ((key, title, cards), roots) in groups.into_iter().zip(drive_roots) {
                 if cards.is_empty() || !shown(key) {
+                    continue;
+                }
+                if drives_list {
+                    // one column, so the arrow keys go up and down the rows
+                    nav.push(HomeGroup { cols: 1, items: roots });
+                    let head = |text: &'static str, w: f32, end: bool| h_flex().w(px(w)).flex_shrink_0().when(end, |d| d.justify_end()).whitespace_nowrap().child(text);
+                    let header = h_flex()
+                        .h(px(28.))
+                        .px_2()
+                        .gap_3()
+                        .items_center()
+                        .text_xs()
+                        .text_color(p.text_secondary)
+                        .border_b_1()
+                        .border_color(p.border)
+                        .child(h_flex().w(px(DL_NAME)).min_w_0().child(t!("Ad")))
+                        .child(head(t!("Doluluk"), DL_BAR, false))
+                        .child(head(t!("Toplam boyut"), DL_SIZE, true))
+                        .child(head(t!("Boş alan"), DL_SIZE, true))
+                        .child(head(t!("Dosya sistemi"), DL_FS, false).pl_2());
+                    // (as wide as its columns: the header's line stopped nowhere on a wide window)
+                    let table_w = DL_NAME + DL_BAR + 2. * DL_SIZE + DL_FS + 24. + 5. * 12. + 16.;
+                    drive_sections.push(v_flex().gap_2().child(section(title)).child(v_flex().max_w(px(table_w)).gap_0p5().child(header).children(cards)).into_any_element());
                     continue;
                 }
                 nav.push(HomeGroup { cols: tile_cols(avail, 240., 340., 12.) as usize, items: roots });
@@ -9893,16 +10332,14 @@ impl FolderView {
                             };
                             #[cfg(not(windows))]
                             let shift = false;
-                            // "Open file location" above Windows' items, as in Explorer's Recent and in search results: the recent
-                            // list's items are in many folders, and the list alone does not say which.
-                            // Also keep "Remove from recent items" (issue 2360) from upstream.
-                            const OPEN_LOCATION: u32 = 1;
-                            const REMOVE_RECENT: u32 = 2;
-                            let extra = [
-                                rf_win::ctxmenu::ExtraItem { id: OPEN_LOCATION, label: t!("Dosya konumunu aç").to_string(), enabled: true },
-                                rf_win::ctxmenu::ExtraItem { id: REMOVE_RECENT, label: t!("Son kullanılanlardan kaldır").to_string(), enabled: true },
+                            // Below Windows' own rows, "Remove from recent items" (issue 2360): it takes the item off Home's
+                            // list only; the file and Windows' own recent items are left alone.
+                            // and "Open file location": the folder a recent file is in, which Windows' menu doesn't offer (Discord, 2026-12-14)
+                            let extra = vec![
+                                rf_win::ctxmenu::ExtraItem { id: 2, label: t!("Dosya konumunu aç").to_string(), enabled: true },
+                                rf_win::ctxmenu::ExtraItem { id: 1, label: t!("Son kullanılanlardan kaldır").to_string(), enabled: true },
                             ];
-                            let shown = path.clone();
+                            let remove_path = path.clone();
                             let (tx, rx) = futures::channel::oneshot::channel::<rf_win::ctxmenu::MenuOutcome>();
                             rf_win::sta::run(move |owner| {
                                 #[cfg(windows)]
@@ -9922,14 +10359,16 @@ impl FolderView {
                                 let _ = tx.send(outcome);
                             });
                             cx.spawn(async move |this, cx| {
-                                match rx.await.unwrap_or(rf_win::ctxmenu::MenuOutcome::Dismissed) {
-                                    rf_win::ctxmenu::MenuOutcome::Custom(OPEN_LOCATION) => {
-                                        if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
-                                            let (parent, name) = (parent.to_path_buf(), name.to_string_lossy().into_owned());
-                                            let _ = this.update(cx, |v, cx| {
-                                                v.set_reselect(name);
-                                                v.navigate(Location::Path(parent), cx);
-                                            });
+                                let outcome = rx.await.unwrap_or(rf_win::ctxmenu::MenuOutcome::Dismissed);
+                                if outcome == rf_win::ctxmenu::MenuOutcome::Custom(2) {
+                                    let _ = this.update(cx, |v, cx| v.show_location(&remove_path, cx));
+                                } else if outcome == rf_win::ctxmenu::MenuOutcome::Custom(1) {
+                                    let at = crate::places::now_ms_pub();
+                                    cx.update(|cx| crate::settings::update(cx, |s| {
+                                        if let Some(e) = s.recent_removed.iter_mut().find(|(q, _)| *q == remove_path) {
+                                            e.1 = at;
+                                        } else {
+                                            s.recent_removed.push((remove_path.clone(), at));
                                         }
                                     }
                                     rf_win::ctxmenu::MenuOutcome::Custom(REMOVE_RECENT) => {
@@ -10006,6 +10445,13 @@ impl FolderView {
             .size_full()
             .relative()
             .overflow_y_scroll()
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.show_home_context_menu(ev.position, window, cx);
+                }),
+            )
             .child(width_probe)
             .child(
                 v_flex()
@@ -10608,6 +11054,9 @@ fn static_column(
     let empty_view = view.clone();
     let empty_dir = dir.clone();
     let (menu_view, menu_dir) = (view.clone(), dir.clone());
+    // files dropped on the column's own space go into the column's folder (issue 2670)
+    let (drop_dir, over_dir, hint_dir) = (dir.clone(), dir.clone(), dir.clone());
+    let (drop_color, drop_border) = (p.selection, p.accent);
     let has_rows = list.as_ref().is_some_and(|l| !l.is_empty());
     // (a scrollbar's own id per column: the column's id carries a number or a name)
     let bar_key = {
@@ -10720,6 +11169,19 @@ fn static_column(
             cx.stop_propagation();
             menu_view.update(cx, |v, cx| v.background_menu_in_column(menu_dir.clone(), window, cx));
         })
+        // Files dropped on the column's empty space, or on one of its files, go into this column's folder, as in Finder. A folder
+        // row takes its own drop first (`file_drop_target`). Without this the drop reached the list around all the columns, which
+        // hands it to the current column's folder: for a file dragged from there, the folder it came from, so nothing happened
+        // (issue 2670).
+        .drag_over::<ExternalPaths>(move |s, paths, _, _| {
+            if valid_item_drop(paths.paths(), &over_dir, true) { s.bg(drop_color).border_1().border_color(drop_border) } else { s }
+        })
+        .on_drag_move::<ExternalPaths>(drop_effect_over(hint_dir))
+        .on_drop(move |paths: &ExternalPaths, _, cx| {
+            if valid_item_drop(paths.paths(), &drop_dir, true) {
+                crate::workspace::drop_files(paths, drop_dir.clone(), cx);
+            }
+        })
         // the same thin scrollbar as the other layouts (issue 560: "add scroll bar on the column view list")
         .relative()
         .child(body)
@@ -10768,6 +11230,32 @@ fn tile_row_h(base: f32, extra: usize, line: f32) -> f32 {
 /// The lines a tile's name has beyond its two, from Settings (issue 452).
 fn extra_name_lines() -> usize {
     crate::settings::tile_name_lines().clamp(2, 4) as usize - 2
+}
+
+/// Maximum rows the Grid Tiles rename box can auto-grow to (at least 3, or 2 + extra lines from Settings, issue 1700).
+pub(crate) fn grid_rename_max_rows_for(extra_lines: usize) -> usize {
+    (2 + extra_lines).max(3)
+}
+
+pub(crate) fn grid_rename_max_rows() -> usize {
+    grid_rename_max_rows_for(extra_name_lines())
+}
+
+pub(crate) fn strip_rename_newlines(s: &str) -> String {
+    s.replace(['\r', '\n'], "")
+}
+
+/// Strips any pasted or inserted line breaks from a multi-line rename box, keeping the cursor in place.
+pub(crate) fn sanitize_textarea_newlines(state: &Entity<gpui_kit::component::input::TextareaState>, window: &mut Window, cx: &mut App) {
+    let val = state.read(cx).value();
+    if val.contains('\r') || val.contains('\n') {
+        let clean = strip_rename_newlines(&val);
+        let cursor = state.read(cx).cursor().min(clean.len());
+        state.update(cx, |s, cx| {
+            s.set_value(clean, window, cx);
+            s.set_selected_range(cursor..cursor, cx);
+        });
+    }
 }
 /// The pixels a tile's picture is asked for: the size step's own, or what its box is on this screen when that is more. The box's
 /// pixels exactly, not rounded up to some step: an icon made 176 px wide and drawn into 168 (medium tiles at 175 %) has every one
@@ -10989,7 +11477,7 @@ impl Render for FolderView {
             self.begin_rename(window, cx);
             cx.on_next_frame(window, |this, window, cx| {
                 if let Some((_, inp)) = this.renaming.clone() {
-                    inp.update(cx, |s, cx| s.focus(window, cx));
+                    inp.focus(window, cx);
                 }
             });
         }
@@ -11595,6 +12083,18 @@ fn row_press_band(mode: ViewMode, on_item: bool, was_selected: bool, boxes_from_
 
 #[cfg(test)]
 mod row_press_tests {
+    #[test]
+    fn details_box_must_reach_the_icon_or_the_visible_label() {
+        use super::{Bounds, NameTargets, point, px};
+        let rect = |x, y, r, b| Bounds::from_corners(point(px(x), px(y)), point(px(r), px(b)));
+        let targets = NameTargets { icon: Some(rect(18., 7., 34., 23.)), label: Some(rect(42., 5., 93., 25.)) };
+        assert!(targets.touches(rect(20., 10., 20., 10.)));
+        assert!(targets.touches(rect(92., 0., 120., 90.)));
+        assert!(!targets.touches(rect(35., 0., 41., 90.)));
+        assert!(!targets.touches(rect(94., 0., 400., 90.)));
+        assert!(!targets.touches(rect(0., 0., 400., 4.)));
+    }
+
     use super::{ViewMode, row_press_band};
 
     #[test]
@@ -12569,5 +13069,24 @@ mod heatmap_tests {
         assert_eq!(heat_fill(0, now, false), None);
         // a date in the future (a clock that was ahead) counts as just now
         assert_eq!(heat_fill(now + 3_600_000, now, true).map(|c| c.h), heat_fill(now, now, true).map(|c| c.h));
+    }
+}
+
+#[cfg(test)]
+mod grid_rename_tests {
+    use super::{grid_rename_max_rows_for, strip_rename_newlines};
+
+    #[test]
+    fn grid_rename_grows_to_at_least_three_lines_or_tile_setting() {
+        assert_eq!(grid_rename_max_rows_for(0), 3);
+        assert_eq!(grid_rename_max_rows_for(1), 3);
+        assert_eq!(grid_rename_max_rows_for(2), 4);
+    }
+
+    #[test]
+    fn strip_rename_newlines_removes_cr_and_lf() {
+        assert_eq!(strip_rename_newlines("hello\nworld"), "helloworld");
+        assert_eq!(strip_rename_newlines("a\r\nb\nc\r"), "abc");
+        assert_eq!(strip_rename_newlines("plain.txt"), "plain.txt");
     }
 }

@@ -32,6 +32,14 @@ fn ends_with_archive_suffix(n: &str) -> bool {
     ARCHIVE_SUFFIXES.iter().any(|s| n.ends_with(s)) || rf_archive::is_numbered_tar_name(n)
 }
 
+/// An archive that is also a program, which a double click starts with its own program as in Explorer (a .jar with Java, a
+/// .vsix with Visual Studio's installer) instead of opening it like a folder: Burp Suite's .jar "did not open" (Discord,
+/// 2026-12-14). Open as archive still lists it.
+pub fn runs_as_program(p: &Path) -> bool {
+    let n = lower_name(p);
+    n.ends_with(".jar") || n.ends_with(".vsix")
+}
+
 /// [`is_browsable`] from the name alone, for the UI thread: it never opens the file. A bare `name.001` (a split set whose format only
 /// the first bytes tell) counts as not browsable here; `name.7z.001` is told by its name.
 pub fn is_browsable_by_name(p: &Path) -> bool {
@@ -124,7 +132,7 @@ pub fn password_problem(e: &anyhow::Error) -> Option<bool> {
 /// Before browsing a protected archive: `Some(false)` = a password is needed, `Some(true)` =
 /// the remembered one is wrong (and is forgotten), `None` = go ahead. Disk access.
 pub fn password_gate(archive: &Path) -> Option<bool> {
-    if !rf_archive::needs_password(archive).unwrap_or(false) {
+    if !needs_password_kept(archive) {
         return None;
     }
     let opts = options(archive);
@@ -138,6 +146,24 @@ pub fn password_gate(archive: &Path) -> Option<bool> {
         }
         _ => None,
     }
+}
+
+/// [`rf_archive::needs_password`] kept by the archive's date, as its listing is: every click inside the archive asks it.
+fn needs_password_kept(archive: &Path) -> bool {
+    let m = mtime_ms(archive);
+    if let Some(&(t, b)) = PROBES.lock().unwrap().as_ref().and_then(|c| c.get(archive)) {
+        if t == m {
+            return b;
+        }
+    }
+    let Ok(b) = rf_archive::needs_password(archive) else { return false };
+    let mut g = PROBES.lock().unwrap();
+    let c = g.get_or_insert_with(HashMap::new);
+    if c.len() > 32 {
+        c.clear();
+    }
+    c.insert(archive.to_path_buf(), (m, b));
+    b
 }
 
 /// Needs a password that we don't have yet? (cheap probe; disk access)
@@ -348,6 +374,7 @@ pub fn watch_plan(path: &Path) -> Option<(PathBuf, PathBuf)> {
 type Listing = Arc<Vec<rf_archive::ArchiveEntry>>;
 
 static LISTINGS: Mutex<Option<HashMap<PathBuf, (i64, Listing)>>> = Mutex::new(None);
+static PROBES: Mutex<Option<HashMap<PathBuf, (i64, bool)>>> = Mutex::new(None);
 
 fn mtime_ms(p: &Path) -> i64 {
     std::fs::metadata(p)
@@ -378,11 +405,14 @@ fn listing(archive: &Path) -> anyhow::Result<Listing> {
     Ok(l)
 }
 
-/// Drops what is cached for `archive`: its listing, and the copies of its members extracted for DirectLook and the preview pane. A
-/// rewrite of the archive must be read again even when its date did not move (a FAT drive keeps dates to two seconds, and a split
-/// set's volumes bring their own), and a copy kept by the old date shows the old bytes.
+/// Drops what is cached for `archive`: its listing, whether it needs a password, and the copies of its members extracted for
+/// DirectLook and the preview pane. A rewrite of the archive must be read again even when its date did not move (a FAT drive keeps
+/// dates to two seconds, and a split set's volumes bring their own), and a copy kept by the old date shows the old bytes.
 pub fn forget(archive: &Path) {
     if let Some(c) = LISTINGS.lock().unwrap().as_mut() {
+        c.remove(archive);
+    }
+    if let Some(c) = PROBES.lock().unwrap().as_mut() {
         c.remove(archive);
     }
     if let Some(c) = LOOK_COPIES.lock().unwrap().as_mut() {
@@ -465,6 +495,24 @@ pub fn list_inside(archive: &Path, inner: &Path) -> anyhow::Result<Vec<Entry>> {
 /// Where items opened or copied out of archives are extracted.
 pub(crate) fn temp_root() -> PathBuf {
     std::env::temp_dir().join("rustyfiles-arsiv")
+}
+
+/// The copies the last drag out of an archive was made of, each with the member it was extracted from. A drop only sees the
+/// copies in TEMP; let go in the archive's folder they came from they were added to it again as "x (2)".
+static DRAGGED: Mutex<Vec<(PathBuf, PathBuf)>> = Mutex::new(Vec::new());
+
+/// Remembers that `copies` were extracted from `members` (in order) for a drag out of an archive.
+pub(crate) fn note_dragged(members: &[PathBuf], copies: &[PathBuf]) {
+    if let Ok(mut d) = DRAGGED.lock() {
+        *d = copies.iter().cloned().zip(members.iter().cloned()).collect();
+    }
+}
+
+/// The archive members a drop's `sources` were extracted from, when every one of them is a copy made for the last drag out of an
+/// archive; None for anything else.
+pub(crate) fn dragged_members(sources: &[PathBuf]) -> Option<Vec<PathBuf>> {
+    let d = DRAGGED.lock().ok()?;
+    sources.iter().map(|s| d.iter().find(|(copy, _)| copy == s).map(|(_, m)| m.clone())).collect()
 }
 
 /// Extracts the given items (paths inside archives) into a new temp folder per archive and
@@ -633,7 +681,7 @@ pub fn copy_items(cx: &mut gpui_kit::App, paths: Vec<PathBuf>) {
             return Ok(true);
         }
         let (tx, rx) = std::sync::mpsc::channel();
-        rf_win::sta::run(move |owner| {
+        rf_win::sta::run_clipboard(move |owner| {
             let _ = tx.send(rf_win::clipboard::set_files(owner, &real, rf_win::fileops::Transfer::Copy));
         });
         rx.recv().map_err(|_| anyhow::anyhow!("pano"))??;
@@ -747,6 +795,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_jar_or_vsix_starts_its_program_and_other_zips_open_as_folders() {
+        assert!(runs_as_program(Path::new(r"C:\Burp\burpsuite_desktop_v2026.11.2.JAR")));
+        assert!(runs_as_program(Path::new("ext.vsix")));
+        for p in ["a.zip", "app.apk", "pkg.nupkg", "a.jar.zip"] {
+            assert!(!runs_as_program(Path::new(p)), "{p}");
+            assert!(is_browsable(Path::new(p)), "{p}");
+        }
+    }
+
+    #[test]
     fn a_split_archives_parts_are_known_by_name() {
         assert_eq!(split_part("AmazingGame.zip.004"), Some(("zip", 4)));
         assert_eq!(split_part("Holiday photos.TAR.GZ.002"), Some(("tar.gz", 2)));
@@ -846,6 +904,28 @@ mod tests {
         std::fs::remove_dir_all(&base).unwrap();
     }
 
+    #[test]
+    fn the_password_probe_is_kept_by_the_date_and_dropped_when_the_archive_is_forgotten() {
+        let base = std::env::temp_dir().join(format!("rf-av-probe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let one = base.join("bir.txt");
+        std::fs::write(&one, b"1").unwrap();
+        let zip = base.join("p.zip");
+        rf_archive::compress(&[one.clone()], &zip, rf_archive::Format::Zip, 5, &mut |_| {}, &|| false).unwrap();
+        assert_eq!(password_gate(&zip), None);
+        let date = std::fs::metadata(&zip).unwrap().modified().unwrap();
+        let locked = base.join("locked.zip");
+        let opts = rf_archive::CompressOptions { password: Some("x".into()), ..Default::default() };
+        rf_archive::compress_with(&[one], &locked, rf_archive::Format::Zip, 5, &opts, &mut |_| {}, &|| false).unwrap();
+        std::fs::rename(&locked, &zip).unwrap();
+        std::fs::OpenOptions::new().write(true).open(&zip).unwrap().set_times(std::fs::FileTimes::new().set_modified(date)).unwrap();
+        assert_eq!(password_gate(&zip), None, "the date says nothing has changed");
+        forget(&zip);
+        assert_eq!(password_gate(&zip), Some(false), "a password is needed");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
     /// #11: a .zip file itself is not an item inside an archive (deleting it asked to delete ""
     /// from inside it); its entries are.
     #[test]
@@ -861,6 +941,22 @@ mod tests {
         assert_eq!(split_inside(&zip), None);
         assert_eq!(split_inside(&zip.join("a.txt")), Some((zip.clone(), PathBuf::from("a.txt"))));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_drag_out_of_an_archive_dropped_back_where_it_came_from_is_known_by_its_members() {
+        let zip = PathBuf::from(r"C:\a\paket.zip");
+        let members = vec![zip.join("doc.txt"), zip.join("sub").join("pic.png")];
+        let copies = vec![PathBuf::from(r"C:\t\paket-1\doc.txt"), PathBuf::from(r"C:\t\paket-1\sub\pic.png")];
+        note_dragged(&members, &copies);
+        assert_eq!(dragged_members(&copies), Some(members.clone()));
+        assert_eq!(dragged_members(&copies[..1]), Some(members[..1].to_vec()));
+        // the copy dropped back into the archive's folder it came from is a drop into its own folder; into another folder it is not
+        let doc = dragged_members(&copies[..1]).unwrap();
+        assert!(rf_win::dnd::is_invalid_drop(&doc, &zip));
+        assert!(!rf_win::dnd::is_invalid_drop(&doc, &zip.join("sub")));
+        // a drop that has anything else in it is a plain drop
+        assert_eq!(dragged_members(&[copies[0].clone(), PathBuf::from(r"C:\other.txt")]), None);
     }
 
     #[test]

@@ -73,11 +73,17 @@ impl Run<'_> {
 
 /// `name (2).ext`, `name (3).ext`… the first one free in `dir`.
 fn keep_both_name(dir: &Path, name: &str, is_dir: bool) -> PathBuf {
+    free_name(dir, name, is_dir, &[])
+}
+
+/// The same, also skipping the names `taken` already has: a plan can send several sources of one
+/// name to one folder before any of them is on disk (issue 2536).
+fn free_name(dir: &Path, name: &str, is_dir: bool, taken: &[PathBuf]) -> PathBuf {
     let (stem, ext) = if is_dir { (name, "") } else { split_ext(name) };
     for n in 2..100_000 {
         let candidate = if ext.is_empty() { format!("{stem} ({n})") } else { format!("{stem} ({n}).{ext}") };
         let p = dir.join(candidate);
-        if std::fs::symlink_metadata(&p).is_err() {
+        if std::fs::symlink_metadata(&p).is_err() && !taken.contains(&p) {
             return p;
         }
     }
@@ -280,6 +286,18 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &
         }
     }
 
+    // Two sources of one name must not end at one path: the second copy would write over the
+    // first, and a move then deletes both sources (issue 2536). The first keeps the name; the
+    // others are kept beside it, as "Keep both" does.
+    let mut taken: Vec<PathBuf> = Vec::new();
+    for (src, dst) in plan.iter_mut() {
+        if taken.contains(dst) {
+            let name = dst.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            *dst = free_name(dest_dir, &name, src.is_dir(), &taken);
+        }
+        taken.push(dst.clone());
+    }
+
     let mut totals = Totals::default();
     for (src, _) in &plan {
         measure(src, &mut totals);
@@ -295,8 +313,14 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &
         if kind == Transfer::Move {
             // the same file system: a rename, at once (into an existing folder of the same name: merged below)
             if !dst.is_dir() || !src.is_dir() {
-                if dst.is_dir() != src.is_dir() || (exists(dst) && !src.is_dir()) {
-                    let _ = remove_any(dst);
+                // A file renamed over a file replaces it in one step on Linux, so a rename that
+                // fails leaves the old file as it was; only a folder where a file goes (or the
+                // other way) has to go first, or the rename cannot work at all.
+                if exists(dst) && dst.is_dir() != src.is_dir() {
+                    if let Err(e) = remove_any(dst) {
+                        run.fail(dst, &e);
+                        continue;
+                    }
                 }
                 match std::fs::rename(src, dst) {
                     Ok(()) => {
@@ -388,12 +412,51 @@ pub fn delete_permanent(paths: &[PathBuf], tracker: &Tracker) -> anyhow::Result<
     Ok(true)
 }
 
+/// Moves `paths` into `trash` (rf-core's freedesktop implementation), reporting each one like
+/// [`delete_permanent`] does and remembering where each went in `tracker.results` (the undo record).
+fn trash_into(trash: &rf_core::freedesktop_trash::Trash, paths: &[PathBuf], tracker: &Tracker) -> anyhow::Result<bool> {
+    let mut totals = Totals::default();
+    for p in paths {
+        measure(p, &mut totals);
+    }
+    let mut run = Run { tracker, done_items: 0, total_items: totals.items, done_bytes: 0, total_bytes: totals.bytes, errors: Vec::new() };
+    tracker.bytes.set(0, totals.bytes);
+    (tracker.on_progress)(0, totals.items.max(1), None);
+    for p in paths {
+        if run.cancelled() {
+            return Ok(false);
+        }
+        let mut one = Totals::default();
+        measure(p, &mut one);
+        // one path at a time: the operation can be cancelled between two of them
+        match trash.trash(std::slice::from_ref(p)).pop() {
+            Some((_, Ok(dest))) => {
+                tracker.results.lock().unwrap().push((p.clone(), dest));
+                run.done_items = run.done_items.saturating_add(one.items.saturating_sub(1));
+                run.add_bytes(one.bytes);
+                run.step(p);
+            }
+            Some((_, Err(e))) => {
+                run.fail(p, &e);
+                run.step(p);
+            }
+            None => {}
+        }
+    }
+    if !run.errors.is_empty() {
+        anyhow::bail!("{} item(s) could not be moved to the trash:\n{}", run.errors.len(), run.errors.join("\n"));
+    }
+    Ok(true)
+}
+
 pub fn delete_tracked(paths: &[PathBuf], permanent: bool, tracker: &Tracker) -> anyhow::Result<bool> {
     if permanent {
         return delete_permanent(paths, tracker);
     }
-    // (the freedesktop trash comes with its own change, on top of the trash spec of rf-core)
-    anyhow::bail!("moving to the trash is not implemented on Linux yet")
+    let Some(trash) = rf_core::freedesktop_trash::Trash::from_env() else {
+        anyhow::bail!("no home folder: the trash cannot be found");
+    };
+    trash_into(&trash, paths, tracker)
 }
 
 #[cfg(test)]
@@ -479,6 +542,110 @@ mod tests {
         std::fs::write(d.join("x/y/z"), b"1").unwrap();
         assert!(delete_permanent(&[d.join("x")], &tracker()).unwrap());
         assert!(!d.join("x").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Issue 2536: two sources of one name must not end at one path. Without a
+    /// clash question the second copy wrote over the first.
+    #[test]
+    fn two_sources_of_one_name_both_arrive() {
+        let d = scratch("twice");
+        for sub in ["a", "b", "out"] {
+            std::fs::create_dir(d.join(sub)).unwrap();
+        }
+        std::fs::write(d.join("a/report.txt"), b"first").unwrap();
+        std::fs::write(d.join("b/report.txt"), b"second").unwrap();
+        let sources = [d.join("a/report.txt"), d.join("b/report.txt")];
+        assert!(transfer(Transfer::Copy, &sources, &d.join("out"), &tracker()).unwrap());
+        assert_eq!(std::fs::read(d.join("out/report.txt")).unwrap(), b"first");
+        assert_eq!(std::fs::read(d.join("out/report (2).txt")).unwrap(), b"second");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Issue 2536: "Replace" answered for both sources of one name wrote both to
+    /// one path, and the move then deleted both sources: one file was lost.
+    #[test]
+    fn replacing_twice_keeps_the_second_file_beside_the_first() {
+        let d = scratch("twice-replace");
+        for sub in ["a", "b", "out"] {
+            std::fs::create_dir(d.join(sub)).unwrap();
+        }
+        std::fs::write(d.join("a/report.txt"), b"first").unwrap();
+        std::fs::write(d.join("b/report.txt"), b"second").unwrap();
+        std::fs::write(d.join("out/report.txt"), b"old").unwrap();
+        let mut t = tracker();
+        t.ask = Some(Box::new(|c| {
+            assert_eq!(c.len(), 2, "one clash for each source");
+            Some(vec![Resolve::Replace; c.len()])
+        }));
+        let sources = [d.join("a/report.txt"), d.join("b/report.txt")];
+        assert!(transfer(Transfer::Move, &sources, &d.join("out"), &t).unwrap());
+        assert_eq!(std::fs::read(d.join("out/report.txt")).unwrap(), b"first");
+        assert_eq!(std::fs::read(d.join("out/report (2).txt")).unwrap(), b"second");
+        assert!(!d.join("a/report.txt").exists() && !d.join("b/report.txt").exists(), "both sources moved");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A deleted file goes to the freedesktop trash, not away for good, and where it went is
+    /// remembered for the undo record (the same as the Recycle Bin on Windows).
+    #[test]
+    fn trashing_a_file_moves_it_to_the_trash_and_records_it() {
+        let d = scratch("trash");
+        let trash = rf_core::freedesktop_trash::Trash::new(d.join("Trash"));
+        let f = d.join("notes.txt");
+        std::fs::write(&f, b"hello").unwrap();
+        let t = tracker();
+        assert!(trash_into(&trash, &[f.clone()], &t).unwrap());
+        assert!(!f.exists(), "the deleted file left its folder");
+        let items = trash.list().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].original_path, f);
+        assert_eq!(items[0].deletion_date.len(), 19, "YYYY-MM-DDTHH:MM:SS");
+        let results = t.results.lock().unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0], (f, items[0].trashed_path.clone()));
+        assert!(t.failures.lock().unwrap().is_empty());
+        drop(results);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// One path that cannot go does not stop the rest: the failure is recorded in the tracker and
+    /// said in the error the app shows, and the file after it is still trashed.
+    #[test]
+    fn a_file_that_cannot_be_trashed_is_reported_and_the_rest_goes() {
+        let d = scratch("trash-fail");
+        let trash = rf_core::freedesktop_trash::Trash::new(d.join("Trash"));
+        let ok = d.join("ok.txt");
+        std::fs::write(&ok, b"x").unwrap();
+        let missing = d.join("gone.txt");
+        let t = tracker();
+        let err = trash_into(&trash, &[missing.clone(), ok.clone()], &t).unwrap_err();
+        assert!(err.to_string().contains("gone.txt"), "{err}");
+        assert!(!ok.exists());
+        assert_eq!(t.results.lock().unwrap().len(), 1);
+        assert_eq!(t.failures.lock().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A move that fails must not take the file it would have replaced: a file renamed over a
+    /// file replaces it in one step on Linux, so the destination is only removed first when it is
+    /// of another kind (a folder where a file goes, or the other way).
+    #[test]
+    fn a_failed_move_keeps_the_file_it_would_have_replaced() {
+        let d = scratch("move-fails");
+        std::fs::create_dir(d.join("out")).unwrap();
+        std::fs::write(d.join("a"), b"new").unwrap();
+        std::fs::write(d.join("out/a"), b"old").unwrap();
+        let src = d.join("a");
+        let vanish = src.clone();
+        let mut t = tracker();
+        // the source is gone by the time the move runs, as when another program deletes it
+        t.ask = Some(Box::new(move |_| {
+            std::fs::remove_file(&vanish).unwrap();
+            Some(vec![Resolve::Replace])
+        }));
+        assert!(transfer(Transfer::Move, &[src], &d.join("out"), &t).is_err());
+        assert_eq!(std::fs::read(d.join("out/a")).unwrap(), b"old", "a failed move leaves the destination as it was");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -109,6 +109,9 @@ pub trait Actions {
     fn open_windows_settings(&mut self);
     /// Win+X: the Start button's menu of system tools, which only Explorer opens for that key. False when there is no Dock to open it.
     fn open_system_menu(&mut self) -> bool;
+    /// Win+Tab with no Explorer: our window switcher, open until a window is chosen (Explorer's Task View is not there). False when
+    /// it could not be opened.
+    fn open_task_view(&mut self) -> bool;
     /// Win+Shift+S: our screen snip.
     fn start_snip(&mut self);
     /// Win+. or Win+V: ask Windows to show the appropriate input panel view.
@@ -219,6 +222,15 @@ pub fn handle(p: Posted, log_only: bool, shared: &Shared, a: &mut dyn Actions) {
                 a.log("win+x: the system tools menu");
             } else {
                 a.log("win+x: no Dock to open the system tools menu on");
+            }
+        }
+        Posted::WinCombo(Combo::TaskView) => {
+            if log_only {
+                a.log("win+tab: would open the window switcher (log only)");
+            } else if a.open_task_view() {
+                a.log("win+tab: the window switcher");
+            } else {
+                a.log("win+tab: the window switcher could not be opened");
             }
         }
         Posted::WinCombo(Combo::Search) => {
@@ -351,6 +363,10 @@ impl Actions for GpuiActions<'_> {
 
     fn open_system_menu(&mut self) -> bool {
         crate::dock::open_system_menu(self.cx)
+    }
+
+    fn open_task_view(&mut self) -> bool {
+        crate::shell::switcher::open_preview(self.cx)
     }
 
     fn open_windows_settings(&mut self) {
@@ -682,6 +698,7 @@ mod tests {
         settings: u32,
         run_works: bool,
         quick_searches: u32,
+        task_views: u32,
         snips: u32,
         input_panels: Vec<View>,
         layouts: u32,
@@ -716,6 +733,10 @@ mod tests {
             self.quick_searches += 1;
         }
         fn open_system_menu(&mut self) -> bool {
+            true
+        }
+        fn open_task_view(&mut self) -> bool {
+            self.task_views += 1;
             true
         }
 

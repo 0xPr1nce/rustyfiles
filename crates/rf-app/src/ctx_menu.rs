@@ -74,16 +74,19 @@ const PREPARE_AFTER: std::time::Duration = std::time::Duration::from_millis(350)
 /// How long a prepared menu is used for a right click; older, it is built again.
 const PREPARED_FOR: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// What the shell's worker gives for a menu: the classic menu (session, items), the user's own programs for "Open with", the SendTo
-/// folder's entries, Windows 11's packaged commands.
-type MenuFirst = (Result<(u64, Vec<ShellItem>), String>, Vec<OwnProgram>, Vec<SendTarget>, Vec<Packaged>);
+/// What the shell's worker gives for a menu: the classic menu (session, items), Windows 11's packaged commands.
+type MenuFirst = (Result<(u64, Vec<ShellItem>), String>, Vec<Packaged>);
 /// The submenus the worker left for later, filled right after: (`ShellItem::deferred`, items).
 type MenuLater = Result<Vec<(u8, Vec<ShellItem>)>, String>;
+/// "Open with"'s handlers, read on their own background thread (issue 2115, 2756).
+type MenuOpenWith = Vec<rf_win::openwith::App>;
 
-/// A menu being built (or built) on the shell's worker: its first part, and the submenus left for later.
+/// A menu being built (or built) on the shell's worker: its first part, the submenus left for later,
+/// and "Open with"'s handlers on their own thread.
 pub(crate) struct MenuJob {
     first: oneshot::Receiver<MenuFirst>,
     later: oneshot::Receiver<MenuLater>,
+    open_with: oneshot::Receiver<MenuOpenWith>,
 }
 
 /// A menu prepared while the pointer rested on these items (Settings › "Prepare the menu ahead").
@@ -94,33 +97,38 @@ pub(crate) struct PreparedMenu {
 }
 
 /// Builds a menu's shell parts on the shell's worker: the classic menu (its self-filling submenus left for a second step that
-/// follows at once), "Open with"'s own programs, "Send to", Windows 11's packaged commands.
-fn start_menu_job(target: ShellTarget, own: Vec<String>, send_to: bool, pkg_items: Vec<PathBuf>, background: bool) -> MenuJob {
+/// follows at once) and Windows 11's packaged commands. "Open with"'s handlers are read on their own background thread
+/// (issue 2115, 2756), so that submenu no longer waits behind this job: it used to be filled at the very end of it, behind a
+/// `CoCreateInstance` that can hang for good (issue 2713).
+fn start_menu_job(target: ShellTarget, pkg_items: Vec<PathBuf>, background: bool) -> MenuJob {
     let (tx, first) = oneshot::channel();
-    // The submenus the shell fills only when they open ("Open with", "Cast to device") are left out of the first answer and filled
-    // right after it: filling "Open with" took 70–210 ms, and nothing of Windows' showed until it was done.
+    // The submenus the shell fills only when they open ("Cast to device") are left out of the first answer and filled
+    // right after it: filling one took 70–210 ms, and nothing of Windows' showed until it was done.
     let (tx_later, later) = oneshot::channel();
+    let pkg_for_menu = pkg_items.clone();
     rf_win::sta::run_menu(move |owner| {
-        let packaged = packaged_commands(rf_win::pkgverbs::for_items(&pkg_items, background));
-        let own: Vec<OwnProgram> = own
-            .into_iter()
-            .map(|program| {
-                let icon = rf_win::thumbs::get_image(std::path::Path::new(&program), 32, rf_win::thumbs::Kind::Icon).ok();
-                (program, icon)
-            })
-            .collect();
-        let targets: Vec<SendTarget> = if send_to { send_to_targets() } else { Vec::new() };
+        let packaged = packaged_commands(rf_win::pkgverbs::for_items(&pkg_for_menu, background));
         // (the empty area's menu fills "New" at once: its submenu is how "New" is told)
         let built = if background { rf_win::ctxmenu::build(owner, &target, false) } else { rf_win::ctxmenu::build_deferring(owner, &target) };
         let built = built.map_err(|e| format!("{e:#}"));
         let later = built.as_ref().ok().filter(|(_, items)| items.iter().any(|i| i.deferred.is_some())).map(|(s, _)| *s);
-        let _ = tx.send((built, own, targets, packaged));
+        let _ = tx.send((built, packaged));
         let _ = tx_later.send(match later {
             Some(session) => rf_win::ctxmenu::fill_deferred(session).map_err(|e| format!("{e:#}")),
             None => Ok(Vec::new()),
         });
     });
-    MenuJob { first, later }
+    // "Open with"'s handlers, on a background thread of their own (issue 2115, 2756):
+    // `SHAssocEnumHandlers` needs no shell STA, and a menu thread stuck in a packaged command
+    // (issue 2713) must not hold them. The user's own programs and Send to are read by the
+    // caller alongside (see `show_context_menu`), not here.
+    let (tx_ow, open_with) = oneshot::channel();
+    let ext = rf_win::openwith::ext_for_items(&pkg_items);
+    std::thread::spawn(move || {
+        let handlers = ext.as_deref().map(rf_win::openwith::handlers).unwrap_or_default();
+        let _ = tx_ow.send(handlers);
+    });
+    MenuJob { first, later, open_with }
 }
 
 #[cfg(windows)]
@@ -181,10 +189,8 @@ impl FolderView {
 
         // Shell items in the background: QueryContextMenu can take a second with slow extensions.
         let target = if background { ShellTarget::Background(dir.clone()) } else { ShellTarget::Items(items.clone()) };
-        // The user's own programs for the first selected file's type (Settings > File types): the first rows of "Open with". Their
-        // icons are read on the worker, with the shell's items: never on the UI thread.
-        let own: Vec<String> = if background { Vec::new() } else { items.first().map(|f| rf_win::openrules::programs_for(f)).unwrap_or_default() };
-        // "Send to" (issue 117): its entries and their icons are read on the worker too, only when the menu has the row
+        // The user's own programs for the first selected file's type (Settings > File types): read with their icons
+        // on the Open with task below, never on the UI thread (a registry read here would stall the click).
         let send_to = !background && send_to_fits(&items, cx);
         let drives = if send_to { self.send_to_drives(cx) } else { Vec::new() };
         let send_items = items.clone();
@@ -200,33 +206,84 @@ impl FolderView {
         let own_wallpaper = !background && items.len() == 1 && rf_win::fileactions::is_image(&items[0]);
         let job = match self.prepared_menu.take() {
             Some(p) if !background && p.key == items && p.at.elapsed() < PREPARED_FOR => p.job,
-            _ => start_menu_job(target, own, send_to, pkg_items, background),
+            _ => start_menu_job(target, pkg_items, background),
         };
-        let MenuJob { first: rx, later: rx_later } = job;
+        let MenuJob { first: rx, later: rx_later, open_with: rx_ow } = job;
         let menu_weak = menu_view.downgrade();
+        // "Open with" on its own thread (issue 2115, 2756): it must not wait for the menu job above.
+        let ow_weak = menu_weak.clone();
+        let ow_me = me.clone();
+        let ow_ext = rf_win::openwith::ext_for_items(&items);
+        let ow_items = items.clone();
+        // The user's own programs (Settings > File types) and their icons are read on the same
+        // background task as the handlers: `programs_for` is a registry read, `get_image` a
+        // shell call, and neither may run on the UI executor this coroutine runs on.
+        let ow_first = if background { None } else { items.first().cloned() };
         cx.spawn(async move |_, cx| {
-            let (result, own, targets, packaged) = rx.await.unwrap_or_else(|_| (Err("cancelled".into()), Vec::new(), Vec::new(), Vec::new()));
+            let (apps, own) = cx
+                .background_spawn(async move {
+                    let apps = rx_ow.await.unwrap_or_default();
+                    let own: Vec<OwnProgram> = ow_first
+                        .map(|f| rf_win::openrules::programs_for(&f))
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|program| {
+                            let icon = rf_win::thumbs::get_image(std::path::Path::new(&program), 32, rf_win::thumbs::Kind::Icon).ok();
+                            (program, icon)
+                        })
+                        .collect();
+                    (apps, own)
+                })
+                .await;
+            let _ = cx.update(|cx| {
+                if let Some(m) = ow_weak.upgrade() {
+                    let pending = open_with_pending(&ow_me, own, ow_ext.clone(), apps, ow_items.clone(), cx);
+                    m.update(cx, |m, cx| m.set_pending("openwith", pending, cx));
+                }
+            });
+        })
+        .detach();
+        // "Send to" on its own thread (issue 2756): its entries are read from the SendTo folder,
+        // not from the shell menu, so a stuck menu job must not hold it either.
+        if send_to {
+            let st_weak = menu_weak.clone();
+            let st_drives = drives.clone();
+            let st_items = send_items.clone();
+            cx.spawn(async move |_, cx| {
+                let (tx, rx) = oneshot::channel::<Vec<SendTarget>>();
+                std::thread::spawn(move || {
+                    let _ = tx.send(send_to_targets());
+                });
+                let targets = rx.await.unwrap_or_default();
+                let _ = cx.update(|cx| {
+                    if let Some(m) = st_weak.upgrade() {
+                        let pending = send_to_items(targets, st_drives, st_items);
+                        m.update(cx, |m, cx| m.set_pending("sendto", pending, cx));
+                    }
+                });
+            })
+            .detach();
+        }
+        cx.spawn(async move |_, cx| {
+            let (result, packaged) = rx.await.unwrap_or_else(|_| (Err("cancelled".into()), Vec::new()));
             let session = result.as_ref().ok().map(|(s, _)| *s);
-            let (open_with_later, own_later) = cx.update(|cx| {
-                // "Open with" left for later: its row waits for it, and the user's own programs with it
-                let mut open_with_later = None;
-                let (more, open_with, new) = match result {
+            cx.update(|cx| {
+                let (more, _open_with, new) = match result {
                     Ok((session, mut shell)) => {
-                        if let Some(ix) = shell.iter().position(|it| it.deferred.is_some() && it.verb.eq_ignore_ascii_case("openas")) {
-                            open_with_later = shell.remove(ix).deferred;
-                        }
+                        // The shell's own "Open with" (the `openas` submenu) is ours now, read from
+                        // `rf_win::openwith` (issue 2115, 2756): drop it here so it is not listed twice.
+                        shell.retain(|it| !(it.deferred.is_some() && it.verb.eq_ignore_ascii_case("openas")) && !(it.verb.eq_ignore_ascii_case("openas") && !it.children.is_empty()));
                         if own_wallpaper {
                             shell.retain(|it| !it.verb.eq_ignore_ascii_case("setdesktopwallpaper"));
                         }
-                        let ours: Vec<String> = if send_to { targets.iter().map(|(t, _)| t.name.clone()).collect() } else { Vec::new() };
-                        split_shell_items(&me, session, shell, background, &ours, cx)
+                        split_shell_items(&me, session, shell, background, &[], cx)
                     }
                     Err(e) => {
                         log::warn!("shell menu: {e}");
                         (Pending::Failed, Pending::Failed, Pending::Failed)
                     }
                 };
-                let (open_with, own_later) = if open_with_later.is_some() { (None, own) } else { (Some(with_own_programs(&me, own, open_with)), Vec::new()) };
+                let _ = _open_with;
                 let more = with_packaged(packaged, more, &cx.global::<crate::settings::Settings>().menu, &names);
                 if let Pending::Ready(v) = &more {
                     remember_more(more_key.clone(), v.is_empty());
@@ -235,49 +292,30 @@ impl FolderView {
                 if let Some(m) = menu_weak.upgrade() {
                     m.update(cx, |m, cx| {
                         m.set_pending("more", more, cx);
-                        if let Some(open_with) = open_with {
-                            m.set_pending("openwith", open_with, cx);
-                        }
                         m.set_pending("new", new, cx);
-                        if send_to {
-                            m.set_pending("sendto", send_to_items(targets, drives, send_items), cx);
-                        }
                         // Settings: shell extensions listed in the menu itself, not in a submenu
                         if inline {
                             m.inline_pending("more", cx);
                         }
                     });
                 }
-                (open_with_later, own_later)
             });
             // the submenus left for later, filled by the worker right after the rest
             let filled = rx_later.await.unwrap_or_else(|_| Err("cancelled".into()));
             let Some(session) = session else { return };
             let _ = cx.update(|cx| {
                 let Some(m) = menu_weak.upgrade() else { return };
-                let mut own_later = Some(own_later);
                 match filled {
                     Ok(subs) => {
                         for (k, children) in subs {
-                            let items = if Some(k) == open_with_later {
-                                Pending::Ready(Rc::new(open_with_items(&me, session, children, cx)))
-                            } else {
-                                Pending::Ready(Rc::new(to_items(&me, session, &tidy(children), cx)))
-                            };
-                            if Some(k) == open_with_later {
-                                let open_with = with_own_programs(&me, own_later.take().unwrap_or_default(), items);
-                                m.update(cx, |m, cx| m.set_pending("openwith", open_with, cx));
-                            } else if let Some(&key) = DEFERRED_KEYS.get(k as usize) {
+                            let items = Pending::Ready(Rc::new(to_items(&me, session, &tidy(children), cx)));
+                            if let Some(&key) = DEFERRED_KEYS.get(k as usize) {
                                 m.update(cx, |m, cx| m.set_pending(key, items, cx));
                             }
                         }
                     }
                     Err(e) => {
                         log::warn!("shell menu, submenus left for later: {e}");
-                        if open_with_later.is_some() {
-                            let open_with = with_own_programs(&me, own_later.take().unwrap_or_default(), Pending::Failed);
-                            m.update(cx, |m, cx| m.set_pending("openwith", open_with, cx));
-                        }
                         for key in DEFERRED_KEYS {
                             m.update(cx, |m, cx| m.set_pending(key, Pending::Failed, cx));
                         }
@@ -323,9 +361,7 @@ impl FolderView {
         if self.prepared_menu.as_ref().is_some_and(|p| p.key == items && p.at.elapsed() < PREPARED_FOR) {
             return;
         }
-        let own = items.first().map(|f| rf_win::openrules::programs_for(f)).unwrap_or_default();
-        let send_to = send_to_fits(&items, cx);
-        let job = start_menu_job(ShellTarget::Items(items.clone()), own, send_to, items.clone(), false);
+        let job = start_menu_job(ShellTarget::Items(items.clone()), items.clone(), false);
         self.prepared_menu = Some(PreparedMenu { key: items, at: std::time::Instant::now(), job });
     }
 
@@ -483,7 +519,8 @@ impl FolderView {
         if send_to_fits(items, cx) {
             v.push(Item::Sub { hint: None, mnemonic: None, label: t!("Gönder").into(), icon: icon(L::Send), items: Sub::Pending { key: "sendto", fallback: None }, click: None });
         }
-        if self.is_search() && items.len() == 1 {
+        // (Home's recent item with rustyfiles' own menu too: the folder a recent file is in)
+        if (self.is_search() || matches!(self.location(), Location::Home)) && items.len() == 1 {
             let p = items[0].clone();
             v.push(Item::action(t!("Dosya konumunu aç"), icon(L::FolderOpen), act(me, move |v, _, cx| v.show_location(&p, cx))));
         }
@@ -2651,9 +2688,10 @@ mod twin_tests {
 type SendTarget = (rf_win::sendto::Target, Option<rf_win::thumbs::Bgra>);
 
 /// The SendTo folder's entries with their icons, kept from one right click to the next: reading them took about 100 ms on every
-/// click. Read again when the folder's modification time changes (an entry added, removed or renamed). Call on the shell's worker
-/// thread.
+/// click. Read again when the folder's modification time changes (an entry added, removed or renamed). Call on a thread with
+/// COM initialised (the names come from the shell); this one initialises it itself, so any background thread may call it.
 fn send_to_targets() -> Vec<SendTarget> {
+    rf_win::shell::ensure_com();
     type Cache = Option<(std::time::SystemTime, Vec<SendTarget>)>;
     static CACHE: std::sync::Mutex<Cache> = std::sync::Mutex::new(None);
     let stamp = rf_win::sendto::folder().and_then(|f| std::fs::metadata(f).ok()).and_then(|m| m.modified().ok());
@@ -2717,11 +2755,14 @@ fn send_to_items(targets: Vec<SendTarget>, drives: Vec<(PathBuf, String, L)>, it
 
 /// "Open with", with the user's own programs for the file's type first (in their order), then what Windows offers. Without a list
 /// for the type the submenu is Windows' alone. The programs are there also when the shell's part failed.
-fn with_own_programs(me: &Me, own: Vec<OwnProgram>, rest: Pending) -> Pending {
-    if own.is_empty() {
-        return rest;
-    }
-    let mut items: Vec<Item> = own
+///
+/// The handlers come from `rf_win::openwith` (issue 2115, 2756): Windows' own association
+/// handlers, asked on a background thread, so this submenu no longer waits for the menu's shell
+/// work. The shell's classic "Open with" (the `openas` submenu) is not used any more: it was a
+/// submenu the shell fills when it opens, at the end of that work, which is what left it on
+/// "Loading…" (issue 2115).
+fn open_with_pending(me: &Me, own: Vec<OwnProgram>, ext: Option<String>, apps: Vec<rf_win::openwith::App>, items: Vec<PathBuf>, cx: &mut App) -> Pending {
+    let mut rows: Vec<Item> = own
         .into_iter()
         .map(|(program, picture)| {
             let picture = picture.as_ref().and_then(crate::image_cache::to_render_image).map(MenuIcon::Image).unwrap_or_else(|| icon(L::AppWindow));
@@ -2729,13 +2770,28 @@ fn with_own_programs(me: &Me, own: Vec<OwnProgram>, rest: Pending) -> Pending {
             Item::action(label, picture, act(me, move |v, window, cx| v.open_selection_in(program.clone(), window, cx)))
         })
         .collect();
-    if let Pending::Ready(more) = &rest
-        && !more.is_empty()
-    {
-        items.push(Item::Separator);
-        items.extend(more.iter().cloned());
+    match ext {
+        Some(ext) => {
+            if !apps.is_empty() && !rows.is_empty() {
+                rows.push(Item::Separator);
+            }
+            for app in &apps {
+                let (ext, name, items) = (ext.clone(), app.name.clone(), items.clone());
+                let picture = app.icon.as_ref().map(|i| fluent_menu::shell_menu_icon(i, cx)).unwrap_or_else(|| icon(L::AppWindow));
+                rows.push(Item::action(app.name.clone(), picture, move |_, _| {
+                    let (ext, name, items) = (ext.clone(), name.clone(), items.clone());
+                    rf_win::sta::run(move |_| {
+                        if let Err(e) = rf_win::openwith::invoke(&ext, &name, &items) {
+                            log::warn!("open with {name:?}: {e:#}");
+                        }
+                    });
+                }));
+            }
+        }
+        None => {}
     }
-    Pending::Ready(Rc::new(items))
+    rows.push(Item::action(t!("Başka bir uygulama seç"), icon(L::LayoutGrid), act(me, |v, _, _| v.open_with())));
+    Pending::Ready(Rc::new(rows))
 }
 
 /// Turns the shell menu into our three lazy lists: "Show more options" (what is left after
@@ -2774,39 +2830,22 @@ mod send_to_tests {
     }
 }
 
-/// The rows of "Open with": the shell's, but "Choose another app" (the `openas` verb) is ours, the chooser shown directly as a double
-/// click on a type nothing opens shows it: the verb goes through the type's registry keys, which a security suite (360 Total Security)
-/// rewrites, and its window then came up blank (issue 1147).
-fn open_with_items(me: &Me, session: u64, children: Vec<ShellItem>, cx: &mut App) -> Vec<Item> {
-    let v = tidy(children);
-    let at = v.iter().position(|c| c.verb.eq_ignore_ascii_case("openas"));
-    let Some(at) = at else { return to_items(me, session, &v, cx) };
-    let label = v[at].label.clone();
-    let rest: Vec<ShellItem> = v.into_iter().enumerate().filter(|(i, _)| *i != at).map(|(_, c)| c).collect();
-    let mut items = to_items(me, session, &rest, cx);
-    items.insert(at.min(items.len()), Item::action(label, icon(L::LayoutGrid), act(me, |v, _, _| v.open_with())));
-    items
-}
-
 fn split_shell_items(me: &Me, session: u64, shell: Vec<ShellItem>, background: bool, send_to_names: &[String], cx: &mut App) -> (Pending, Pending, Pending) {
     let is_hidden = |it: &ShellItem| !it.verb.is_empty() && HIDDEN_VERBS.contains(&it.verb.to_ascii_lowercase().as_str());
     let has_child_verb = |it: &ShellItem, verb: &str| it.children.iter().any(|c| c.verb.eq_ignore_ascii_case(verb));
 
     let mut more_src = Vec::new();
-    let mut open_with: Option<Vec<ShellItem>> = None;
     let mut new: Option<Vec<ShellItem>> = None;
     for it in shell {
-        if !it.children.is_empty() && has_child_verb(&it, "openas") {
-            open_with = Some(it.children.clone());
+        // The shell's "Open with" (the `openas` rows): ours now, read from `rf_win::openwith`
+        // on its own thread (issue 2115, 2756). Drop it here so it is not listed twice; the
+        // returned `open_with` pending is unused by the caller.
+        if it.verb.eq_ignore_ascii_case("openas") || (!it.children.is_empty() && has_child_verb(&it, "openas")) {
             continue;
         }
         if !it.children.is_empty() && has_child_verb(&it, "NewFolder") {
             new = Some(it.children.clone());
             continue;
-        }
-        if it.verb.eq_ignore_ascii_case("openas") && open_with.is_none() {
-            // a single "Open with…" entry: say what it does
-            open_with = Some(vec![ShellItem { label: t!("Başka bir uygulama seç").into(), ..it.clone() }]);
         }
         if is_hidden(&it) || is_shells_send_to(&it, send_to_names) {
             continue;
@@ -2815,10 +2854,7 @@ fn split_shell_items(me: &Me, session: u64, shell: Vec<ShellItem>, background: b
     }
     let more = to_items(me, session, &tidy(more_src), cx);
 
-    let open_with = match open_with {
-        Some(v) => Pending::Ready(Rc::new(open_with_items(me, session, v, cx))),
-        None => Pending::Ready(Rc::new(vec![Item::action(t!("Başka bir uygulama seç"), icon(L::LayoutGrid), act(me, |v, _, _| v.open_with()))])),
-    };
+    let open_with = Pending::Failed;
     let new = match new.filter(|_| background) {
         Some(v) => {
             // ours for Folder and Text (inline rename), the shell for every other template; Folder and Shortcut first, then the
