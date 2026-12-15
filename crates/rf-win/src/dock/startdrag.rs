@@ -1385,7 +1385,7 @@ mod tests {
     fn a_packaged_app_has_no_shortcut_to_drag_and_a_classic_one_may() {
         let store = App { name: "Calculator".into(), id: "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".into() };
         assert_eq!(shortcut_of(&store), None, "no folder is even looked at for a package");
-        let classic = App { name: "Zzz-no-such-app-1f3a9".into(), id: r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\notepad.exe".into() };
+        let classic = App { name: "Zzz-no-such-app-1f3a9".into(), id: r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\zzz-no-such-app-1f3a9.exe".into() };
         assert_eq!(shortcut_of(&classic), None, "nothing in the Start menu has this name");
     }
 
