@@ -1815,6 +1815,13 @@ impl Render for QuickSearch {
                         cx.stop_propagation();
                         cx.notify();
                     }
+                    // Tab and Shift+Tab walk the results as the arrows do (#2743)
+                    "tab" if n > 0 && !m.control && !m.alt && !m.platform => {
+                        this.selected = (this.selected + if m.shift { n - 1 } else { 1 }) % n;
+                        this.reveal = true;
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
                     "delete" if m.shift && this.items.get(this.selected).is_some_and(|i| i.section == Section::Recent) => {
                         cx.stop_propagation();
                         let ix = this.selected;
