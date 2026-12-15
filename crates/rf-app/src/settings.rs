@@ -123,6 +123,18 @@ pub enum TransferProgress {
     StatusCenter,
 }
 
+/// How the "Recent changes heatmap" shows an item's age (Settings → Appearance).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum HeatStyle {
+    /// The whole box of the item is tinted.
+    #[default]
+    Row,
+    /// Details has a column of its own with the age in a coloured badge, as One Commander's "Color File Age"; the rows stay plain.
+    /// The other views, with no column to put it in, keep the tint.
+    Column,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum DatePref {
@@ -764,6 +776,8 @@ pub struct ColumnPrefs {
     pub sync: bool,
     /// Widths of tags, git, sync.
     pub extra_widths: [u16; 3],
+    /// Width (px) of the heatmap's age column (`HeatStyle::Column`), dragged in the header.
+    pub modified_age_width: u16,
     /// Files' commit columns (inside a repository): last commit message, author, date, hash.
     pub git_message: bool,
     pub git_author: bool,
@@ -812,6 +826,7 @@ impl Default for ColumnPrefs {
             git: true,
             sync: true,
             extra_widths: [130, 120, 150],
+            modified_age_width: 84,
             git_message: false,
             git_author: false,
             git_date: false,
@@ -1256,6 +1271,9 @@ pub struct Settings {
     /// violet for five years ago, so what changed lately stands out. Off by default.
     #[serde(default)]
     pub heatmap: bool,
+    /// How the heatmap shows the age: the item's whole box (the default) or a column of badges in Details. Only matters with it on.
+    #[serde(default)]
+    pub heatmap_style: HeatStyle,
     /// Lines of a name under a tile in the grid (2 to 4; issue 452: two cut long names short). The row grows by a line each.
     pub tile_name_lines: u8,
     /// A line with the size under each tile's name in the grid (off; discussion 529: Cards show it, the grid did not). A folder's
@@ -2132,6 +2150,7 @@ impl Default for Settings {
             compact_items: false,
             alternating_rows: false,
             heatmap: false,
+            heatmap_style: HeatStyle::Row,
             tile_name_lines: 2,
             tile_size_line: false,
             video_badge: true,
