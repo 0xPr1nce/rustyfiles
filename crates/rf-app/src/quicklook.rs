@@ -221,7 +221,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let zip = dir.join("paket.zip");
-        let mut eocd = b"PK\u0005\u0006".to_vec();
+        let mut eocd = b"PK\x05\x06".to_vec();
         eocd.resize(22, 0);
         std::fs::write(&zip, eocd).unwrap();
         assert_eq!(real_path(zip.clone()), Some(zip.clone()));
