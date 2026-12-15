@@ -337,7 +337,7 @@ fn found_mark<E: Styled + ParentElement>(title: &str, p: &Palette, row: E) -> E 
     )
 }
 
-fn collecting() -> bool {
+pub(crate) fn collecting() -> bool {
     COLLECT.with(|c| c.borrow().is_some())
 }
 
@@ -2980,6 +2980,10 @@ fn hyperglass_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
             .into_any_element();
         rows.push(sub(p, which.title(), Some(which.desc()), control));
     }
+    rows.push(sub(
+        p, t!("Ekranı kaplayan pencerelerde kenar kırılmasını kapat"), None,
+        sw("hg-flat-maximized", p, s.hg_flat_maximized, |s, v| s.hg_flat_maximized = v),
+    ));
     // not a look but a cost: the glass of a window that is not in front stops following the screen (off by default)
     rows.push(sub(
         p,
@@ -4533,6 +4537,13 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         t!("Satırın boş yerinden seçim kutusu başlat"),
         Some(t!("Ayrıntılar ve Sütunlar görünümünde. Kapalıyken öğe, satırının neresinden tutulursa tutulsun sürüklenir.")),
         sw("row-box", p, s.row_selection_box, |s, v| s.row_selection_box = v),
+    ));
+    v.push(card(
+        p,
+        L::ListChecks,
+        t!("Ayrıntılar görünümünde yalnızca ad ve simgeyle seç"),
+        Some(t!("Satırın geri kalanı boş alan gibi davranır. Seçim kutusu yalnızca ada veya simgeye değdiğinde öğeyi seçer.")),
+        sw("details-name-only", p, s.details_name_only, |s, v| s.details_name_only = v),
     ));
     v.push(card(p, L::FolderUp, t!("Yukarı çıkınca önceki klasörü seç"), None, sw("prev-sel", p, s.select_previous_on_up, |s, v| s.select_previous_on_up = v)));
     v.push(card(
@@ -6294,7 +6305,7 @@ fn download_update_now(cx: &mut App) {
 
 const REPO_URL: &str = "https://github.com/gelenmedya/rustyfiles";
 const SITE_URL: &str = "https://rustyfiles.com";
-const DISCORD_URL: &str = "https://discord.gg/K2banZ36zJ";
+const DISCORD_URL: &str = "https://discord.gg/rustyfiles";
 const ISSUES_URL: &str = "https://github.com/gelenmedya/rustyfiles/issues/new";
 const RELEASES_URL: &str = "https://github.com/gelenmedya/rustyfiles/releases";
 
