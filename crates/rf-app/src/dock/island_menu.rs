@@ -65,6 +65,8 @@ pub enum Spot {
     RecycleBin,
     /// The Downloads folder's icon on the middle island.
     Downloads,
+    /// Task Manager's icon on the middle island (PR #583's option).
+    TaskManager,
 }
 
 /// A page of Windows' Settings (or Windows Security) a row opens.
@@ -102,6 +104,8 @@ pub enum Row {
     DesktopStrip,
     TrayCompact,
     TrayTwoRows,
+    /// Every tray icon stands in the strip: no cap, nothing waits in the hidden-icons panel.
+    TrayAllIcons,
     /// The dock's quick switches, ticked while on: hide it until the pointer comes, keep the icons where they are (no drag moves
     /// them), the apps' names under their icons.
     AutoHide,
@@ -120,7 +124,7 @@ pub enum Row {
     EmptyBin,
     /// The Downloads folder's row: open it.
     OpenDownloads,
-    /// Hide the Recycle Bin or Downloads independently from the middle island.
+    /// Hide the Recycle Bin or Downloads independently from the middle island, or turn Task Manager off there.
     HidePlace(rf_win::dock::Place),
     /// The IME mode button's rows with a Japanese IME: put the window's IME in a mode (the one it is in is ticked), and open the
     /// settings of one of the user's IMEs (the index into [`ImeMenu::tools`]).
@@ -199,6 +203,11 @@ pub fn items(spot: Spot, right: bool, home: bool, offered: &[Status], tray: bool
             v.push(Item::Separator);
             v.push(Item::Row(Row::HidePlace(rf_win::dock::Place::Downloads)));
         }
+        Spot::TaskManager => {
+            v.push(Item::Row(Row::TaskManager));
+            v.push(Item::Separator);
+            v.push(Item::Row(Row::HidePlace(rf_win::dock::Place::TaskManager)));
+        }
         Spot::Glass => {
             v.push(Item::Row(Row::TaskManager));
             v.push(Item::Row(Row::ShowDesktop));
@@ -219,6 +228,7 @@ pub fn items(spot: Spot, right: bool, home: bool, offered: &[Status], tray: bool
                 if tray {
                     v.push(Item::Row(Row::TrayCompact));
                     v.push(Item::Row(Row::TrayTwoRows));
+                    v.push(Item::Row(Row::TrayAllIcons));
                 }
             }
         }
@@ -658,6 +668,7 @@ impl MenuView {
         if !self.live() {
             return;
         }
+        let before = super::control::MenuSettings::of(cx.global::<crate::settings::Settings>());
         match row {
             Row::TaskManager => super::actions::open_task_manager(),
             Row::ShowDesktop => {
@@ -676,6 +687,7 @@ impl MenuView {
             Row::DesktopStrip => crate::settings::update(cx, |st| st.dock_show_desktop = !st.dock_show_desktop),
             Row::TrayCompact => crate::settings::update(cx, |st| st.dock_tray_compact = !st.dock_tray_compact),
             Row::TrayTwoRows => crate::settings::update(cx, |st| st.dock_tray_two_rows = !st.dock_tray_two_rows),
+            Row::TrayAllIcons => crate::settings::update(cx, |st| st.dock_tray_all_icons = !st.dock_tray_all_icons),
             Row::AutoHide => crate::settings::update(cx, |st| st.dock_autohide = !st.dock_autohide),
             Row::LockIcons => crate::settings::update(cx, |st| st.dock_lock_icons = !st.dock_lock_icons),
             Row::Labels => crate::settings::update(cx, |st| st.dock_labels = !st.dock_labels),
@@ -704,6 +716,7 @@ impl MenuView {
                 crate::settings::update(cx, move |st| match p {
                     rf_win::dock::Place::RecycleBin => st.dock_hide_recycle_bin = true,
                     rf_win::dock::Place::Downloads => st.dock_hide_downloads = true,
+                    rf_win::dock::Place::TaskManager => st.dock_show_task_manager = false,
                 });
                 if p == rf_win::dock::Place::RecycleBin {
                     super::bin_feed::on_settings(cx);
@@ -746,6 +759,11 @@ impl MenuView {
                     }
                 });
             }
+        }
+        // an open Settings window of the main app shows the change at once, and does not write the old value back (issue 2717)
+        let s = cx.global::<crate::settings::Settings>();
+        if super::control::MenuSettings::of(s) != before {
+            super::control::tell_main_app(s);
         }
         self.closing = true;
         cx.defer(|cx| close(CloseCause::Chosen, cx));
@@ -804,6 +822,7 @@ fn ticked(row: Row, cx: &App) -> Option<bool> {
         Row::DesktopStrip => Some(st.is_some_and(|s| s.dock_show_desktop)),
         Row::TrayCompact => Some(st.is_some_and(|s| s.dock_tray_compact)),
         Row::TrayTwoRows => Some(st.is_some_and(|s| s.dock_tray_two_rows)),
+        Row::TrayAllIcons => Some(st.is_some_and(|s| s.dock_tray_all_icons)),
         Row::AutoHide => Some(st.is_some_and(|s| s.dock_autohide)),
         Row::LockIcons => Some(st.is_some_and(|s| s.dock_lock_icons)),
         Row::Labels => Some(st.is_some_and(|s| s.dock_labels)),
@@ -821,6 +840,7 @@ fn label(row: Row) -> (Option<L>, String, Option<&'static str>) {
         Row::DesktopStrip => (None, t!("Masaüstünü göster şeridi").to_string(), None),
         Row::TrayCompact => (None, t!("Sıkışık tepsi").to_string(), None),
         Row::TrayTwoRows => (None, t!("Tepsi iki satırda").to_string(), None),
+        Row::TrayAllIcons => (None, t!("Tepsi simgelerinin tümü adada").to_string(), None),
         Row::AutoHide => (None, t!("Dock'u otomatik gizle").to_string(), None),
         Row::LockIcons => (None, t!("Simgeleri kilitle").to_string(), None),
         Row::Labels => (None, t!("İkonların altında adlar").to_string(), None),
@@ -1035,6 +1055,7 @@ mod tests {
         // discussion 1439: the Recycle Bin's icon can empty it, and either place can be hidden on its own
         assert_eq!(rows(&items(Spot::RecycleBin, false, true, &[], false)), [Row::OpenBin, Row::RestoreLastDeleted, Row::EmptyBin, Row::HidePlace(rf_win::dock::Place::RecycleBin), Row::DockSettings]);
         assert_eq!(rows(&items(Spot::Downloads, false, true, &[], false)), [Row::OpenDownloads, Row::HidePlace(rf_win::dock::Place::Downloads), Row::DockSettings]);
+        assert_eq!(rows(&items(Spot::TaskManager, false, true, &[], false)), [Row::TaskManager, Row::HidePlace(rf_win::dock::Place::TaskManager), Row::DockSettings]);
     }
 
     #[test]
@@ -1044,7 +1065,7 @@ mod tests {
         let m = rows(&items(Spot::Glass, true, true, &offered, true));
         assert_eq!(&m[..2], [Row::TaskManager, Row::ShowDesktop]);
         assert!(m.contains(&Row::Shown(Status::Language)));
-        assert!(m.contains(&Row::TrayCompact) && m.contains(&Row::DesktopStrip));
+        assert!(m.contains(&Row::TrayCompact) && m.contains(&Row::DesktopStrip) && m.contains(&Row::TrayAllIcons));
         assert_eq!(m.last(), Some(&Row::DockSettings));
         assert!(!super::offered(false, true).contains(&Status::Language), "one keyboard layout: no language symbol to offer");
         // a secondary monitor's right island has no symbols, tray or strip, only the dock's switches
@@ -1052,6 +1073,7 @@ mod tests {
         let plain: Vec<Row> = [Row::TaskManager, Row::ShowDesktop].into_iter().chain(quick).chain([Row::DockSettings]).collect();
         assert_eq!(rows(&items(Spot::Glass, true, false, &offered, true)), plain);
         assert!(!rows(&items(Spot::Glass, true, true, &offered, false)).contains(&Row::TrayCompact), "no tray strip: no tray rows");
+        assert!(!rows(&items(Spot::Glass, true, true, &offered, false)).contains(&Row::TrayAllIcons), "no tray strip: no tray rows");
         // the middle and the left island's empty glass: the dock's switches, none of the right island's own groups
         assert_eq!(rows(&items(Spot::Glass, false, true, &offered, true)), plain);
     }

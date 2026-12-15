@@ -533,7 +533,6 @@ pub mod folder_custom {
     pub struct FolderIcon {
         pub file: String,
         pub index: i32,
-        pub localized: bool,
     }
     pub fn expand_env(s: &str) -> String { s.to_string() }
     pub fn folder_icon(_dir: &Path) -> Option<(String, i32)> { None }
@@ -587,6 +586,7 @@ pub mod glass {
     pub fn set_look(_look: LookParams) {}
     pub fn set_freezable(_hwnd: isize, _on: bool) {}
     pub fn set_freeze_when_behind(_on: bool) {}
+    pub fn set_flat_maximized(_on: bool) {}
     pub fn pointer_over(_hwnd: isize) {}
 }
 
@@ -688,55 +688,6 @@ pub mod localized {
     pub fn folder_label(_p: &Path, _attrs: Option<u32>) -> Option<std::sync::Arc<str>> { None }
     pub fn label_if_known(_p: &Path) -> Option<std::sync::Arc<str>> { None }
     pub fn warm<I: IntoIterator<Item = PathBuf>>(_dirs: I) -> usize { 0 }
-}
-
-pub mod lockers {
-    use std::path::PathBuf;
-    pub const MAX_FILES: usize = 2000;
-    #[derive(Debug, Clone)]
-    pub struct Locker {
-        pub pid: u32,
-        pub name: String,
-    }
-
-    /// Validate a `u32` PID before passing it to `libc::kill`.
-    /// Rejects 0 (own process group), 1 (init), our own PID, and any value
-    /// above `i32::MAX` (which would wrap negative and signal a process group).
-    fn target_pid(pid: u32) -> Option<libc::pid_t> {
-        if pid <= 1 || pid == std::process::id() {
-            return None;
-        }
-        let raw = libc::pid_t::try_from(pid).ok()?;
-        (raw > 1).then_some(raw)
-    }
-
-    pub fn who_holds(_paths: &[PathBuf]) -> anyhow::Result<Vec<Locker>> { Ok(Vec::new()) }
-    pub fn working_in(_dirs: &[PathBuf]) -> Vec<Locker> { Vec::new() }
-    pub fn can_close(l: &Locker) -> bool { target_pid(l.pid).is_some() }
-    pub fn ask_to_close(pid: u32) -> usize {
-        let Some(raw) = target_pid(pid) else { return 0; };
-        if unsafe { libc::kill(raw, libc::SIGTERM) } == 0 { 1 } else { 0 }
-    }
-    pub fn end(pid: u32) -> anyhow::Result<()> {
-        let Some(raw) = target_pid(pid) else {
-            anyhow::bail!("refusing to terminate invalid or protected pid {pid}");
-        };
-        if unsafe { libc::kill(raw, libc::SIGKILL) } != 0 {
-            let err = std::io::Error::last_os_error();
-            if err.raw_os_error() != Some(libc::ESRCH) {
-                return Err(err.into());
-            }
-        }
-        Ok(())
-    }
-    pub fn running(pid: u32) -> bool {
-        let Some(raw) = target_pid(pid) else { return false; };
-        if unsafe { libc::kill(raw, 0) } == 0 {
-            true
-        } else {
-            std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
-        }
-    }
 }
 
 pub mod menu_theme {
@@ -1413,12 +1364,6 @@ pub mod package {
     pub fn store_update_available() -> anyhow::Result<bool> { Ok(false) }
     pub fn launch_path(exe: &Path) -> PathBuf { exe.to_path_buf() }
     pub fn is_packaged() -> bool { false }
-}
-
-pub mod collate {
-    use std::cmp::Ordering;
-    pub fn compare_chars(a: char, b: char) -> Ordering { a.to_lowercase().cmp(b.to_lowercase()) }
-    pub fn compare_strs(a: &str, b: &str) -> Ordering { a.to_lowercase().cmp(&b.to_lowercase()) }
 }
 
 pub mod folder_procs {

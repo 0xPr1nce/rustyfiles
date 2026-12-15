@@ -820,7 +820,8 @@ fn rich_body(title: &SharedString, message: Option<SharedString>, r: &Rich, p: &
                     v_flex()
                         .gap_1()
                         .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text_secondary).child(heading))
-                        .children(rows.into_iter().map(|(ic, text, end)| {
+                        // (a list that scrolls past ten rows: a long one pushed the buttons off the screen, Discord 2026-12-14)
+                        .child(v_flex().id("dlg-rich-list").max_h(px(300.)).overflow_y_scroll().children(rows.into_iter().map(|(ic, text, end)| {
                             h_flex()
                                 .gap_2()
                                 .items_center()
@@ -828,7 +829,7 @@ fn rich_body(title: &SharedString, message: Option<SharedString>, r: &Rich, p: &
                                 .child(Icon::new(ic).size(px(16.)).flex_shrink_0().text_color(p.text_secondary))
                                 .child(div().flex_1().min_w_0().text_sm().text_ellipsis().overflow_hidden().whitespace_nowrap().child(text))
                                 .child(div().flex_shrink_0().text_xs().text_color(p.text_tertiary).child(end))
-                        }))
+                        })))
                 })),
         )
 }

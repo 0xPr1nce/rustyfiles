@@ -188,6 +188,7 @@ impl Shared {
     /// (the layer notices at its next event). Used when the keyboard shows Alt up while the chord believes it is held.
     pub fn close_current_chord(&self) {
         let n = self.open_seq.load(Ordering::Relaxed);
+        self.chord_held.store(false, Ordering::Relaxed);
         self.chord_closed(((n & 0xFFFF) as u16).max(1));
     }
 
@@ -449,5 +450,15 @@ mod tests {
         s.set_wanted(true, false);
         assert!(s.win_on() && !s.alt_on());
         assert!(Shared::new(Arc::new(Clock::manual()), true).log_only());
+    }
+
+    #[test]
+    fn closing_the_current_chord_clears_chord_held_at_once() {
+        let (_, s) = shared();
+        let seq = s.next_seq();
+        s.set_chord_held(true);
+        s.close_current_chord();
+        assert!(!s.chord_held());
+        assert_eq!(s.take_reset(), Some(Reset { seq, give_up: false }));
     }
 }

@@ -7,7 +7,9 @@
 //! The watcher also announces every device that is already connected when it starts; those announcements are one burst and are
 //! read once.
 //!
-//! A machine without a Bluetooth radio (no adapter, or the driver is off) gives `available: false` and the tile is left out.
+//! A machine without a Bluetooth adapter gives `available: false` and the tile is left out. An adapter whose radio the
+//! listing misses for a moment still gives a tile and its state reads as unavailable until a later reading finds the
+//! radio (issue 2745).
 
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::time::Duration;
@@ -91,7 +93,7 @@ pub fn devices_of(paired: Vec<String>, connected: &[String]) -> Vec<Device> {
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct BluetoothSnapshot {
-    /// There is a Bluetooth radio.
+    /// The machine has a Bluetooth adapter.
     pub available: bool,
     pub power: Power,
     /// The names of the connected devices (in the order Windows gave them, without repeats).
@@ -189,8 +191,19 @@ fn radio() -> Option<Radio> {
     super::radio::find(super::radio::Kind::Bluetooth)
 }
 
+/// The reading when the radio listing has no Bluetooth radio in it. The tile stays while the machine has an adapter
+/// (issue 2745: the tile vanished again and again while Bluetooth was on and a keyboard was connected) and the state
+/// reads as unavailable until a later reading finds the radio. No adapter means no tile as before.
+fn without_radio(adapter_present: bool, version: Option<&'static str>) -> BluetoothSnapshot {
+    if adapter_present {
+        BluetoothSnapshot { available: true, power: Power::Disabled, version, ..Default::default() }
+    } else {
+        BluetoothSnapshot::default()
+    }
+}
+
 fn read() -> BluetoothSnapshot {
-    let Some(radio) = radio() else { return BluetoothSnapshot::default() };
+    let Some(radio) = radio() else { return without_radio(super::btaudio::adapter_present(), adapter_version()) };
     let power = super::radio::power_of(&radio);
     let version = adapter_version();
     if power != Power::On {
@@ -395,6 +408,18 @@ mod tests {
         let shown: Vec<(&str, bool)> = list.iter().map(|d| (d.name.as_str(), d.connected)).collect();
         assert_eq!(shown, [("Fare", true), ("Kumanda", true), ("Hoparlör", false), ("Klavye", false), ("kulaklık", false)]);
         assert!(devices_of(Vec::new(), &[]).is_empty());
+    }
+
+    #[test]
+    fn a_missing_radio_keeps_the_tile_while_the_adapter_is_there() {
+        // issue 2745: Bluetooth on and a keyboard connected and still the tile came and went with the radio listing
+        let s = without_radio(true, Some("5.4"));
+        assert!(s.available);
+        assert_eq!(s.power, Power::Disabled);
+        assert_eq!(s.version, Some("5.4"));
+        assert!(s.connected.is_empty() && s.devices.is_empty());
+        // no adapter at all: no tile
+        assert_eq!(without_radio(false, None), BluetoothSnapshot::default());
     }
 
     #[test]

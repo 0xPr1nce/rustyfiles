@@ -50,6 +50,9 @@ pub enum Combo {
     SystemMenu,
     /// Win+S or Win+Q: the dock's search (taken only when Settings asks for it: `Shared::search_on`).
     Search,
+    /// Win+Tab: Explorer's Task View, which nothing answers with no Explorer (issue 2731): our window switcher, opened to stay. Taken
+    /// only while no Explorer is the shell.
+    TaskView,
 }
 
 pub const VK_E: u32 = 0x45;
@@ -62,6 +65,7 @@ pub const VK_V: u32 = 0x56;
 pub const VK_OEM_PERIOD: u32 = 0xBE;
 pub const VK_SPACE: u32 = 0x20;
 pub const VK_Q: u32 = 0x51;
+pub const VK_TAB: u32 = 0x09;
 pub const VK_SHIFT: u32 = 0x10;
 pub const VK_LSHIFT: u32 = 0xA0;
 pub const VK_RSHIFT: u32 = 0xA1;
@@ -83,9 +87,12 @@ const fn combo_of(vk: u32, input_panels: bool) -> Option<Combo> {
         VK_OEM_PERIOD if input_panels => Some(Combo::InputPanel(View::Emoji)),
         VK_V if input_panels => Some(Combo::InputPanel(View::Clipboard)),
         VK_SPACE if input_panels => Some(Combo::NextLayout),
+        VK_TAB if input_panels => Some(Combo::TaskView),
         // (Win+Shift+S is the snip: a held Shift keeps it out of here)
         VK_S | VK_Q => Some(Combo::Search),
         0x31..=0x39 => Some(Combo::App((vk - 0x31) as u8)),
+        // (Win+0: the tenth app, as on Windows' taskbar; issue 2701)
+        0x30 => Some(Combo::App(9)),
         _ => None,
     }
 }
@@ -172,18 +179,23 @@ impl WinMachine {
     /// Beside Explorer, its panel keys count as other keys during the hold (issue 1097).
     pub fn feed_ex(&mut self, vk: u32, down: bool, injected: bool, modifier_held: bool, shift_only: bool, input_panels: bool) -> WinOutcome {
         if injected {
-            // A key another program sends while a Windows key is held still makes the hold a chord: a hotkey daemon such as whkd
-            // swallows the chord's own key and sends a dummy key (0xE8) in its place, the way it tells Windows' Start not to open,
-            // so without this the hold looked like a clean tap and our Start opened too (issue 2308). Otherwise ignored: our own
-            // mask key comes after the release, and the Dock's Start button sends the Windows key itself.
-            if down && !is_win(vk) && self.any_down() {
+            // A key another program sends (press or release) while a Windows key is held still makes the hold a chord: a hotkey
+            // daemon such as whkd or PowerToys Run swallows the chord's own key and sends a dummy key (0xE8, 0xFF, VK_CONTROL) in
+            // its place, the way it tells Windows' Start not to open, so without this the hold looked like a clean tap and our
+            // Start opened too (issues 2308, 2604). Otherwise ignored: our own mask key comes after the release, and the Dock's
+            // Start button sends the Windows key itself.
+            if !is_win(vk) && self.any_down() {
                 self.clean = false;
             }
             return WinOutcome::Nothing;
         }
         if !is_win(vk) {
             if !down {
-                // (releases of other keys mean nothing, except that the key of a chord of ours may be pressed again)
+                // A non-Win key released while a Windows key is held spoils a clean tap: an earlier WH_KEYBOARD_LL hook (such as
+                // PowerToys Run on Win+Space) may have swallowed the press and let the release through (issue 2604).
+                if self.any_down() {
+                    self.clean = false;
+                }
                 if self.last_combo == Some(vk) {
                     self.last_combo = None;
                 }
@@ -637,5 +649,35 @@ mod tests {
         let mut e = WinMachine::new();
         e.feed_ex(VK_LWIN, true, false, false, false, false);
         assert_eq!(e.feed_ex(VK_SPACE, true, false, false, false, false), WinOutcome::Nothing);
+    }
+
+    #[test]
+    fn a_non_win_key_release_while_win_is_held_spoils_tap_when_press_was_swallowed() {
+        // PowerToys Run (or another earlier WH_KEYBOARD_LL hook) swallows Space down on Win+Space,
+        // so our hook only sees Win down -> Space up -> Win up (issue 2604).
+        let mut m = WinMachine::new();
+        assert_eq!(m.feed(VK_LWIN, true, false, false), WinOutcome::Nothing);
+        assert_eq!(m.feed(VK_SPACE, false, false, false), WinOutcome::Nothing);
+        assert_eq!(m.feed(VK_LWIN, false, false, false), WinOutcome::Nothing);
+        // normal bare Win tap still opens Start afterwards
+        assert_eq!(run(&mut m, &[(VK_LWIN, true), (VK_LWIN, false)]), vec![WinOutcome::Nothing, WinOutcome::Tap]);
+    }
+
+    #[test]
+    fn an_injected_dummy_key_up_or_down_while_win_is_held_spoils_tap() {
+        // PowerToys Run may inject a dummy key (e.g. 0xFF or VK_CONTROL), sometimes key-up only, to suppress Start (issue 2604).
+        let mut m = WinMachine::new();
+        assert_eq!(m.feed(VK_LWIN, true, false, false), WinOutcome::Nothing);
+        assert_eq!(m.feed(0xFF, false, true, false), WinOutcome::Nothing);
+        assert_eq!(m.feed(VK_LWIN, false, false, false), WinOutcome::Nothing);
+
+        let mut m2 = WinMachine::new();
+        assert_eq!(m2.feed(VK_LWIN, true, false, false), WinOutcome::Nothing);
+        assert_eq!(m2.feed(0x11, true, true, false), WinOutcome::Nothing);
+        assert_eq!(m2.feed(0x11, false, true, false), WinOutcome::Nothing);
+        assert_eq!(m2.feed(VK_LWIN, false, false, false), WinOutcome::Nothing);
+
+        // normal bare Win tap still opens Start afterwards
+        assert_eq!(run(&mut m, &[(VK_LWIN, true), (VK_LWIN, false)]), vec![WinOutcome::Nothing, WinOutcome::Tap]);
     }
 }

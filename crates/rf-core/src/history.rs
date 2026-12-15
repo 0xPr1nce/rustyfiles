@@ -92,8 +92,8 @@ impl Location {
         match self {
             // `\\server\share` → `\\server` (lists the server's shares)
             Location::Path(p) if unc_share_root(p).is_some() => unc_share_root(p).map(Location::Path),
-            // ftp://host is the top of an FTP site
-            Location::Path(p) if is_ftp_root(p) => Some(Location::Home),
+            // the host of an FTP site is its top, however the site is opened (ftp, ftps, sftp)
+            Location::Path(p) if is_site_root(p) => Some(Location::Home),
             Location::Path(p) => match p.parent() {
                 Some(par) if !par.as_os_str().is_empty() => Some(Location::Path(par.to_path_buf())),
                 _ => Some(Location::Home),
@@ -156,13 +156,17 @@ pub fn shell_parent(parsing: &str) -> Location {
     Location::Shell { parsing: up.to_string(), name: String::new() }
 }
 
-fn is_ftp_root(p: &Path) -> bool {
+/// Whether `p` is the host at the top of a file-transfer site: `ftp://host`, `ftps://host/`,
+/// `sftp://user@host:22`. All three schemes open a site, and none of them has anything above the
+/// host: `ftp:` is not a folder.
+fn is_site_root(p: &Path) -> bool {
     let Some(s) = p.to_str() else { return false };
     let s = s.replace('\\', "/");
-    // byte-safe: never slice inside a multi-byte character (C:\Öğrenci)
-    s.as_bytes().get(..6).is_some_and(|b| b.eq_ignore_ascii_case(b"ftp://"))
-        && s.len() > 6
-        && !s[6..].trim_end_matches('/').contains('/')
+    let Some((scheme, rest)) = s.split_once("://") else { return false };
+    if !matches!(scheme.to_ascii_lowercase().as_str(), "ftp" | "ftps" | "sftp") {
+        return false;
+    }
+    !rest.is_empty() && !rest.trim_end_matches('/').contains('/')
 }
 
 /// For exactly `\\server\share` (optionally with a trailing separator) returns `\\server`.
@@ -376,6 +380,17 @@ mod tests {
         assert_eq!(up(r"C:\aaç"), Some(Location::Path(PathBuf::from(r"C:\"))));
         assert_eq!(up(r"\\wsl.localhost\Ubuntu"), Some(Location::Home));
         assert_eq!(up("ftp://host"), Some(Location::Home));
+    }
+
+    #[test]
+    fn url_site_roots_go_home() {
+        let up = |s: &str| Location::Path(PathBuf::from(s)).parent();
+        // FTP sites are opened by more than one scheme: FTP, its TLS form, and SFTP.
+        for root in ["ftp://host", "ftps://host/", "sftp://user@host:22", "SFTP://HOST"] {
+            assert_eq!(up(root), Some(Location::Home), "{root} is the top of a site");
+        }
+        assert_eq!(up("ftps://host/dir"), Some(Location::Path(PathBuf::from("ftps://host"))));
+        assert_eq!(up("sftp://host/a/b"), Some(Location::Path(PathBuf::from("sftp://host/a"))));
     }
 
     #[test]

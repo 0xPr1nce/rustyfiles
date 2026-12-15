@@ -205,8 +205,29 @@ impl PinFile {
 
     /// Pins an app at the end of the list. False when it already is, or cannot be.
     pub fn pin(&mut self, app: &DockApp) -> bool {
-        if self.is_pinned(app) {
-            return false;
+        self.pin_with(app, |_| true)
+    }
+
+    /// [`pin`](Self::pin), where a pin whose shortcut or program is gone (`exists` false: the dock no longer shows it, see
+    /// [`alive_indices`](Self::alive_indices)) is replaced by the new one instead of counting as pinned. WHY: a user deleted the
+    /// copied Firefox shortcuts in the config folder; the Firefox pin vanished from the Dock, and "Pin to the dock" did nothing
+    /// because the hidden pin still matched (Discord, 2026-12-14).
+    pub fn pin_with(&mut self, app: &DockApp, exists: impl Fn(&Path) -> bool) -> bool {
+        if let Some(i) = self.find(app) {
+            let alive = match &self.pins[i].launch {
+                LaunchRec::Link { path } | LaunchRec::Exe { path, .. } => exists(path),
+                LaunchRec::Packaged { .. } => true,
+            };
+            if alive {
+                return false;
+            }
+            return match pin_from_app(app) {
+                Some(p) => {
+                    self.pins[i] = p;
+                    true
+                }
+                None => false,
+            };
         }
         match pin_from_app(app) {
             Some(p) => {
@@ -405,17 +426,49 @@ fn version_key(program: &Path) -> Vec<u64> {
     name.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).filter_map(|s| s.parse().ok()).collect()
 }
 
-/// Points the pins whose program moved to a newer version folder ([`relocated`]) at it: the program it starts, the program a running
-/// window is matched by, and the icon's file when it was the program. Writes the file when something moved (whole, as [`save`] does,
-/// under the change lock). Blocks (disk): a worker thread. Returns how many pins were moved.
+/// A Firefox pin saved before issue 2003 was fixed can keep a site picture from the taskbartabs icons folder.
+/// That picture belongs to a web app shortcut and not to Firefox itself. Point such a pin back at the program. Pure.
+fn repair_taskbar_tab_icon(pin: &mut OwnPin) -> bool {
+    let program = match &pin.launch {
+        LaunchRec::Exe { path, .. } => Some(path.clone()),
+        _ => pin.exe.as_ref().map(PathBuf::from),
+    };
+    let Some(program) = program.filter(|p| {
+        let text = p.to_string_lossy().replace('/', "\\");
+        text.rsplit('\\').next().is_some_and(|n| n.eq_ignore_ascii_case("firefox.exe"))
+    }) else {
+        return false;
+    };
+    let wrong = match &pin.icon {
+        IconRec::File { path } | IconRec::Resource { file: path, .. } => {
+            let p = path.to_string_lossy().replace('/', "\\").to_lowercase();
+            p.contains("\\taskbartabs\\icons\\") && p.ends_with(".ico")
+        }
+        _ => false,
+    };
+    if !wrong {
+        return false;
+    }
+    pin.icon = IconRec::File { path: program };
+    true
+}
+
+/// Points the pins whose program moved to a newer version folder ([`relocated`]) at it: the program it starts and the program a
+/// running window is matched by and the icon file when it was the program. It also repairs a Firefox pin saved with a taskbartabs
+/// site picture. Writes the file when something changed. Blocks on disk so it belongs on a worker thread.
+/// Returns how many pins changed.
 pub fn heal(path: &Path) -> usize {
     let _guard = LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let Loaded::Found(mut file) = load_checked(path) else { return 0 };
     let list_dirs = |d: &Path| -> Vec<PathBuf> {
         std::fs::read_dir(d).map(|r| r.flatten().filter(|e| e.path().is_dir()).map(|e| e.path()).collect()).unwrap_or_default()
     };
-    let mut moved = 0;
+    let mut changed = 0;
     for pin in &mut file.pins {
+        if repair_taskbar_tab_icon(pin) {
+            log::info!("dock: the pin of {} got its own icon back", pin.name);
+            changed += 1;
+        }
         let LaunchRec::Exe { path: old, .. } = &pin.launch else { continue };
         if old.exists() {
             continue;
@@ -435,14 +488,14 @@ pub fn heal(path: &Path) -> usize {
             _ => {}
         }
         log::info!("dock: the pin of {} moved to {} (the app updated itself)", pin.name, new.display());
-        moved += 1;
+        changed += 1;
     }
-    if moved > 0
+    if changed > 0
         && let Err(e) = save(path, &file)
     {
-        log::warn!("dock: the moved pins could not be written: {e}");
+        log::warn!("dock: the healed pins could not be written: {e}");
     }
-    moved
+    changed
 }
 
 /// Why a change was not made.
@@ -653,6 +706,27 @@ mod tests {
         assert_eq!(f.find(&dock_app("chrome", "unknown", None, false)), None, "another program with the same name is not the pinned one");
         assert_eq!(f.find(&dock_app("Unknown", "unknown", None, false)), None);
         assert_eq!(f.find(&dock_app("", "", None, false)), None, "an empty name matches nothing");
+    }
+
+    #[test]
+    fn a_pin_whose_shortcut_is_gone_is_replaced_when_the_app_is_pinned_again() {
+        let mut f = PinFile { seeded: true, ..PinFile::default() };
+        let old_link = PathBuf::from(r"C:\cfg\pins\Firefox (3).lnk");
+        f.pins.push(OwnPin {
+            name: "Firefox".into(),
+            aumid: None,
+            exe: Some(r"c:\program files\mozilla firefox\firefox.exe".into()),
+            launch: LaunchRec::Link { path: old_link.clone() },
+            icon: IconRec::File { path: old_link.clone() },
+        });
+        let firefox = PathBuf::from(r"C:\Program Files\Mozilla Firefox\firefox.exe");
+        let app = dock_app("Firefox", r"c:\program files\mozilla firefox\firefox.exe", Some(Launch::Exe { path: firefox.clone(), args: String::new() }), false);
+        let gone = |p: &Path| p != old_link.as_path();
+        assert!(f.alive_indices(gone).is_empty(), "the dock no longer shows it");
+        assert!(f.pin_with(&app, gone), "pinned again: the dead pin is replaced");
+        assert_eq!(f.pins.len(), 1, "replaced, not added beside it");
+        assert_eq!(f.alive_indices(gone), vec![0]);
+        assert!(!f.pin_with(&app, gone), "now alive: a second pin does nothing");
     }
 
     #[test]
@@ -896,6 +970,35 @@ mod relocate_tests {
         assert_eq!(f.pins[0].exe, Some(want.to_string_lossy().to_lowercase()));
         assert_eq!(f.pins[0].icon, IconRec::File { path: want });
         assert_eq!(heal(&file_path), 0, "nothing more to move");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn heal_gives_a_saved_firefox_pin_its_own_icon_back() {
+        use super::{IconRec, LaunchRec, Loaded, OwnPin, PinFile, heal, load_checked, save};
+        let root = std::env::temp_dir().join(format!("rf-heal-firefox-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let firefox = PathBuf::from(r"C:\Program Files\Mozilla Firefox\firefox.exe");
+        let site = PathBuf::from(r"C:\Users\u\AppData\Roaming\Mozilla\Firefox\Profiles\abc\taskbartabs\icons\site.ico");
+        let pin = |name: &str, program: PathBuf, icon: PathBuf| OwnPin {
+            name: name.into(),
+            aumid: None,
+            exe: Some(program.to_string_lossy().to_lowercase()),
+            launch: LaunchRec::Exe { path: program, args: String::new() },
+            icon: IconRec::File { path: icon },
+        };
+        let custom = PathBuf::from(r"C:\icons\mine.ico");
+        let other = PathBuf::from(r"C:\Apps\Other\other.exe");
+        let pins = vec![pin("Firefox", firefox.clone(), site.clone()), pin("Firefox custom", firefox.clone(), custom.clone()), pin("Other", other, site)];
+        let file_path = root.join("dock-pins.json");
+        save(&file_path, &PinFile { version: 1, seeded: true, pins }).unwrap();
+        assert_eq!(heal(&file_path), 1);
+        let Loaded::Found(f) = load_checked(&file_path) else { panic!("the file is gone") };
+        assert_eq!(f.pins[0].icon, IconRec::File { path: firefox });
+        assert_eq!(f.pins[1].icon, IconRec::File { path: custom }, "a chosen picture stays");
+        assert!(matches!(&f.pins[2].icon, IconRec::File { path } if path.to_string_lossy().ends_with("site.ico")), "another program is left alone");
+        assert_eq!(heal(&file_path), 0, "nothing more to repair");
         let _ = std::fs::remove_dir_all(&root);
     }
 
