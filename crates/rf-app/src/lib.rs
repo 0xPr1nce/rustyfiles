@@ -1478,6 +1478,8 @@ pub fn main() {
                 } else {
                     hyperdownload::refresh_host_if_stale();
                 }
+                // (the windowed add-ons in Start, where a search finds them; installs from before had none)
+                addons::sync_start_entries();
             });
         }
         // DirectLook ayrı süreç: önceden başlatılır ki ilk Boşluk beklemesin (testlerde değil)

@@ -144,6 +144,60 @@ fn old_root() -> Option<PathBuf> {
 /// The file in an add-on's folder that names its installed version.
 const INSTALLED: &str = "installed.json";
 
+/// The add-ons that are programs of their own, with a window, and the name of their Start menu entry. Without one they were not
+/// found by a search in Start (Windows' or the Dock's), which reads the Start menu's shortcuts (2026-12-16). HyperDownload is not
+/// here: started on its own it has no window, its downloads show in rustyfiles.
+const IN_START: [(&str, &str); 2] = [("inalterm", "inalterm"), ("hypertask", "HyperTask")];
+
+/// The user's Start menu programs folder.
+fn start_menu_dir() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join(r"Microsoft\Windows\Start Menu\Programs")).filter(|d| d.is_dir())
+}
+
+/// Whether `target` is the program of an add-on of ours, in either add-ons folder.
+fn in_our_folders(target: &Path) -> bool {
+    [root(), old_root()].into_iter().flatten().any(|r| target.starts_with(r))
+}
+
+/// What a Start menu entry needs: written when missing or pointing at another version of the add-on, removed when the add-on is
+/// gone. A shortcut of that name that points elsewhere (the user's own, a copy built by hand) is never touched. Pure.
+fn start_entry_action(existing: Option<&Path>, program: Option<&Path>, ours: impl Fn(&Path) -> bool) -> Option<bool> {
+    match (existing, program) {
+        (Some(e), _) if !ours(e) => None,
+        (Some(e), Some(p)) if e == p => None,
+        (_, Some(_)) => Some(true),
+        (Some(_), None) => Some(false),
+        (None, None) => None,
+    }
+}
+
+/// Brings the Start menu entries of the windowed add-ons ([`IN_START`]) in line with what is installed. Blocking (COM, a few
+/// small files): off the interface thread. A test copy and the portable copy leave the Start menu alone.
+pub fn sync_start_entries() {
+    if keeps_own_folder() {
+        return;
+    }
+    let Some(dir) = start_menu_dir() else { return };
+    for (id, name) in IN_START {
+        let link = dir.join(format!("{name}.lnk"));
+        let existing = link.is_file().then(|| rf_win::shortcut::resolve(&link).map(|i| i.target).unwrap_or_default());
+        let program = program(id);
+        match start_entry_action(existing.as_deref(), program.as_deref(), in_our_folders) {
+            Some(true) => {
+                if let Some(p) = &program
+                    && let Err(e) = rf_win::shortcut::create(&link, p)
+                {
+                    log::warn!("add-on {id}: its Start menu entry was not written: {e}");
+                }
+            }
+            Some(false) => {
+                let _ = std::fs::remove_file(&link);
+            }
+            None => {}
+        }
+    }
+}
+
 pub(crate) fn dir_of(id: &str) -> Option<PathBuf> {
     // (an id from the list becomes a folder name: only plain names)
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
@@ -611,6 +665,8 @@ pub fn install(info: &AddonInfo, progress: &dyn Fn(u64, u64), cancelled: &dyn Fn
         log::warn!("add-on {}: its browser extension was not brought up to {}: {e}", info.id, info.version);
     }
     CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // (the Start menu entry names the version's folder: it follows the new one)
+    sync_start_entries();
     Ok(now)
 }
 
@@ -622,6 +678,7 @@ pub fn remove(id: &str) -> Result<(), String> {
         let _ = std::fs::remove_dir_all(old);
     }
     let r = std::fs::remove_dir_all(&dir).map_err(|e| e.to_string());
+    sync_start_entries();
     CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     r
 }
@@ -631,6 +688,22 @@ pub static CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64:
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_start_entry_follows_the_add_on_and_leaves_other_shortcuts_alone() {
+        use std::path::Path;
+        let ours = |p: &Path| p.starts_with(r"C:\a\rustyfiles-addons");
+        let v1 = Path::new(r"C:\a\rustyfiles-addons\inalterm\0.1.3\inalterm.exe");
+        let v2 = Path::new(r"C:\a\rustyfiles-addons\inalterm\0.1.4\inalterm.exe");
+        let own = Path::new(r"D:\dev\inalterm\target\release\inalterm.exe");
+        assert_eq!(super::start_entry_action(None, Some(v1), ours), Some(true), "installed, no entry: written");
+        assert_eq!(super::start_entry_action(Some(v1), Some(v1), ours), None, "already right");
+        assert_eq!(super::start_entry_action(Some(v1), Some(v2), ours), Some(true), "an update moves it");
+        assert_eq!(super::start_entry_action(Some(v1), None, ours), Some(false), "removed with the add-on");
+        assert_eq!(super::start_entry_action(Some(own), Some(v1), ours), None, "the user's own shortcut stays");
+        assert_eq!(super::start_entry_action(Some(own), None, ours), None);
+        assert_eq!(super::start_entry_action(None, None, ours), None);
+    }
+
     #[test]
     fn add_ons_live_beside_the_app_folder_and_a_test_copy_keeps_its_own() {
         use std::path::Path;
