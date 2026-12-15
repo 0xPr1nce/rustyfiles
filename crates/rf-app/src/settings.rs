@@ -616,6 +616,20 @@ pub enum QuickCompress {
     Rar,
 }
 
+/// What the "Create archive" dialog last made, for the next one to start with (never the password).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArchiveChoices {
+    /// The format by its extension: "zip", "7z", "tar.zst", "tar.gz", "tar" or "rar". Empty (never made one): ZIP.
+    pub format: String,
+    /// The compression level as 7-Zip counts it: 0 none, 1 fast, 5 normal, 9 the most. `None`: normal.
+    pub level: Option<u32>,
+    /// The size of a part in bytes. 0: the list's own first choice.
+    pub part: u64,
+    /// That size as it was typed when it was one's own ("250 MB"); empty when it came from the list.
+    pub own: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MenuPrefs {
@@ -1496,6 +1510,8 @@ pub struct Settings {
     pub archives_open_in: ArchiveOpen,
     /// What a click on "Sıkıştır" in the right-click menu does: compress at once in this format, or (`Menu`) only open its submenu.
     pub quick_compress: QuickCompress,
+    /// The "Create archive" dialog's last format, level and part size, which the next one opens with.
+    pub archive_choices: ArchiveChoices,
     /// What a click on "Çıkar" in the right-click menu does: extract at once, or (`Menu`) only open its submenu.
     pub quick_extract: QuickExtract,
     /// What a drag without Ctrl or Shift does (issue 466).
@@ -2201,6 +2217,7 @@ impl Default for Settings {
             address_real_names: false,
             browse_archives: true,
             quick_compress: QuickCompress::Zip,
+            archive_choices: ArchiveChoices::default(),
             quick_extract: QuickExtract::Named,
             plain_drag: PlainDrag::Auto,
             spring_folders: false,
