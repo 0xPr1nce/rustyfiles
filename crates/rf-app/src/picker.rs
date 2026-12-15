@@ -41,10 +41,25 @@ pub struct PickSession {
     /// next download was saved over the file before it (issue 389).
     pub touched: Cell<bool>,
     _sub: RefCell<Option<Subscription>>,
+    /// The names offered over the name box (discussion 1591).
+    suggest: RefCell<Suggest>,
     /// Where the Open / Save button was last drawn, for Windows' "Snap To" (issue 148).
     pub ok_at: Rc<Cell<Option<Bounds<Pixels>>>>,
     uia: Option<Rc<rf_win::picker_uia::PickerUiaHandle>>,
 }
+
+/// Names of the folder on screen that begin with what is typed, each with whether it is a folder.
+#[derive(Default)]
+struct Suggest {
+    names: Vec<(String, bool)>,
+    /// The highlighted one.
+    at: Option<usize>,
+    /// The folder they are in.
+    dir: Option<PathBuf>,
+}
+
+/// At most this many names are offered.
+const SUGGESTED: usize = 8;
 
 impl PickSession {
     /// The patterns of the chosen file type ("" = all files).
@@ -472,6 +487,7 @@ fn open_window(pipe: File, req: Request, cx: &mut App) {
                 last_selection: RefCell::new(Vec::new()),
                 touched: Cell::new(false),
                 _sub: RefCell::new(None),
+                suggest: RefCell::default(),
                 ok_at: Rc::new(Cell::new(None)),
                 uia: uia.clone(),
             });
@@ -482,6 +498,7 @@ fn open_window(pipe: File, req: Request, cx: &mut App) {
                         if let Some(u) = ws.picker().and_then(|s| s.uia.clone()) {
                             u.set_name(&input.read(cx).value());
                         }
+                        suggest(ws, cx);
                     }
                     _ => {}
                 }
@@ -741,6 +758,121 @@ pub(crate) fn renamed_for_type(name: &str, old: &str, new: &str) -> Option<Strin
     of_old.then(|| format!("{stem}.{to}"))
 }
 
+/// Those of `names` that begin with `typed`, whatever the capitals: files, then folders, each in the list's order. None when the
+/// only one is typed out already.
+fn suggested<'a>(names: impl Iterator<Item = (&'a str, bool)> + Clone, typed: &str) -> Vec<(String, bool)> {
+    let typed = typed.trim_start().to_lowercase();
+    let begins = |name: &str| {
+        let mut n = name.chars().flat_map(char::to_lowercase);
+        typed.chars().all(|c| n.next() == Some(c))
+    };
+    let of = |dirs: bool| names.clone().filter(move |(_, dir)| *dir == dirs);
+    let found: Vec<(String, bool)> = of(false).chain(of(true)).filter(|(n, _)| !typed.is_empty() && begins(n)).take(SUGGESTED).map(|(n, dir)| (n.to_string(), dir)).collect();
+    match found.as_slice() {
+        [(one, _)] if one.to_lowercase() == typed => Vec::new(),
+        _ => found,
+    }
+}
+
+/// Offers names for what was just typed in the name box. They come from the listing on screen, so the file type has sorted them
+/// out already and nothing is read from the disk.
+fn suggest(ws: &Workspace, cx: &mut Context<Workspace>) {
+    let Some(s) = ws.picker() else { return };
+    let view = ws.active_view().read(cx);
+    let dir = view.current_dir();
+    let names = match dir {
+        Some(_) => suggested(view.visible.iter().map(|&ei| view.entry(ei)).map(|e| (&*e.name, e.is_dir())), &s.name.read(cx).value()),
+        None => Vec::new(),
+    };
+    s.suggest.replace(Suggest { names, at: None, dir });
+    cx.notify();
+}
+
+/// Puts a suggestion into the name box; the list goes away with it.
+fn take_suggestion(s: &PickSession, ix: usize, window: &mut Window, cx: &mut App) {
+    if let Some((name, _)) = s.suggest.take().names.into_iter().nth(ix) {
+        s.name.update(cx, |st, cx| {
+            st.set_value(name, window, cx);
+            st.focus(window, cx);
+        });
+    }
+}
+
+/// Tab in the name box: takes the highlighted suggestion or the first one; when saving only a highlighted one, or a new name would
+/// turn into that of a file that exists. Whether it took one.
+pub(crate) fn suggest_tab(s: &PickSession, window: &mut Window, cx: &mut App) -> bool {
+    let first = (s.req.mode != Mode::Save && !s.suggest.borrow().names.is_empty()).then_some(0);
+    let Some(at) = s.suggest.borrow().at.or(first) else { return false };
+    take_suggestion(s, at, window, cx);
+    true
+}
+
+/// A key in the name box while names are offered: the arrows walk them (the name goes into the box, as in the address bar), Escape
+/// closes the list. Whether the key was one of these.
+pub(crate) fn suggest_key(s: &PickSession, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Workspace>) -> bool {
+    let (n, at) = (s.suggest.borrow().names.len(), s.suggest.borrow().at);
+    let m = &ev.keystroke.modifiers;
+    if n == 0 || m.modified() || m.shift {
+        return false;
+    }
+    match ev.keystroke.key.as_str() {
+        key @ ("down" | "up") => {
+            let to = if key == "down" { at.map_or(0, |i| (i + 1) % n) } else { at.map_or(n - 1, |i| (i + n - 1) % n) };
+            s.suggest.borrow_mut().at = Some(to);
+            let name = s.suggest.borrow().names[to].0.clone();
+            s.name.update(cx, |st, cx| st.set_value(name, window, cx));
+        }
+        "escape" => drop(s.suggest.take()),
+        _ => return false,
+    }
+    cx.notify();
+    true
+}
+
+/// The list of suggestions, over the name box (the box is at the window's bottom).
+fn suggestions(s: &Rc<PickSession>, p: &Palette) -> Option<AnyElement> {
+    use gpui_kit::assets::IconName as L;
+    let shown = s.suggest.borrow();
+    if shown.names.is_empty() {
+        return None;
+    }
+    let rows = shown.names.iter().enumerate().map(|(i, (name, dir))| {
+        let s = s.clone();
+        h_flex()
+            .id(("pick-suggest", i))
+            .mx_1()
+            .px_2()
+            .h(px(28.))
+            .gap_2()
+            .items_center()
+            .rounded(theme::RADIUS_SM)
+            .text_sm()
+            .when(shown.at == Some(i), |d| d.bg(p.selection))
+            .hover(|d| d.bg(p.hover))
+            .cursor_pointer()
+            .child(Icon::new(if *dir { L::Folder } else { L::File }).size(px(14.)).text_color(if *dir { p.accent } else { p.text_secondary }))
+            .child(div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(name.clone()))
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                cx.stop_propagation();
+                take_suggestion(&s, i, window, cx);
+                window.refresh();
+            })
+    });
+    let list = v_flex()
+        .absolute()
+        .bottom(px(38.))
+        .left_0()
+        .right_0()
+        .py_1()
+        .rounded(theme::RADIUS)
+        .bg(p.card_bg)
+        .border_1()
+        .border_color(p.border)
+        .shadow_lg()
+        .children(rows);
+    Some(deferred(list).with_priority(2).into_any_element())
+}
+
 /// Keeps the name box in step with the selection (files when opening or saving, a folder when
 /// picking one).
 fn sync_name(ws: &Workspace, s: &PickSession, window: &mut Window, cx: &mut App) {
@@ -832,6 +964,7 @@ fn valid_save_target(target: &Path) -> bool {
 
 pub(crate) fn accept(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
     let Some(s) = ws.picker() else { return };
+    s.suggest.take();
     // A name typed in the file name box that is a shortcut's ("Projects" with Projects.lnk here): one to a folder goes there, as in
     // Windows' own dialog (a sponsor's mail, 2026-12-07: a folder of shortcuts to get around with, and the save made
     // "Projects.lnk.pdf" in it). The link is read off the UI thread; anything else goes on as typed.
@@ -1043,6 +1176,10 @@ fn tell(msg: &str, window: &mut Window, cx: &mut App) {
 /// The strip at the bottom of the window.
 pub(crate) fn footer(ws: &mut Workspace, s: &Rc<PickSession>, p: &Palette, window: &mut Window, cx: &mut Context<Workspace>) -> AnyElement {
     sync_name(ws, s, window, cx);
+    // the names offered go with the keyboard, and with the folder they are in
+    if !s.name.read(cx).focus_handle(cx).is_focused(window) || ws.active_view().read(cx).current_dir() != s.suggest.borrow().dir {
+        s.suggest.take();
+    }
     // the button says what it will do: the app's own words for a folder while a folder is what OK answers with
     let ok: SharedString = {
         let dir = ws.active_view().read(cx).current_dir();
@@ -1113,7 +1250,9 @@ pub(crate) fn footer(ws: &mut Workspace, s: &Rc<PickSession>, p: &Palette, windo
             crate::rtl::selection(&s.name, rems(0.875), crate::text_menu::input(&s.name).appearance(false).prefix(prefix)),
         ))
         .relative()
-        .child(uia_place(s, rf_win::picker_uia::PickerPart::Name));
+        .key_context(crate::actions::PICK_NAME_CTX)
+        .child(uia_place(s, rf_win::picker_uia::PickerPart::Name))
+        .children(suggestions(s, p));
     let quick_jump_btn = div()
         .id("pick-quick-jump")
         .size(px(36.))
@@ -1172,10 +1311,23 @@ pub(crate) fn footer(ws: &mut Workspace, s: &Rc<PickSession>, p: &Palette, windo
 #[cfg(test)]
 mod tests {
     // not `super::*`: gpui's `test` macro would shadow the built-in one
-    use super::{folder_choice, name_after_folder, names_text, parse_names, renamed_for_type, resolve, save_ext, typed_shortcut, valid_save_target};
+    use super::{SUGGESTED, folder_choice, name_after_folder, names_text, parse_names, renamed_for_type, resolve, save_ext, suggested, typed_shortcut, valid_save_target};
 
     /// A name typed into the file name box may be a shortcut's (a folder of shortcuts to get around with, as in Windows' own
     /// dialog): "Projects" names "Projects.lnk" when there is one, and "Projects.lnk" itself; a path too.
+    #[test]
+    fn names_that_begin_with_the_typed_text_are_offered() {
+        let here = [("Invoices", true), ("inventory", true), ("Invoice 1.pdf", false), ("INVOICE 2.pdf", false), ("Notes.txt", false), ("Şema.pdf", false)];
+        let of = |typed: &str| suggested(here.iter().copied(), typed).into_iter().map(|(n, _)| n).collect::<Vec<_>>();
+        assert_eq!(of("inv"), ["Invoice 1.pdf", "INVOICE 2.pdf", "Invoices", "inventory"]);
+        assert_eq!(of("invoice 2"), ["INVOICE 2.pdf"]);
+        assert_eq!(of("şE"), ["Şema.pdf"]);
+        assert_eq!(of("notes.TXT"), Vec::<String>::new(), "typed out already");
+        assert_eq!(of("voice"), Vec::<String>::new(), "only from the beginning");
+        assert_eq!(of(" "), Vec::<String>::new());
+        assert_eq!(suggested((0..20).map(|_| ("a", false)), "A").len(), SUGGESTED);
+    }
+
     #[test]
     fn a_typed_name_can_name_a_shortcut() {
         use std::path::PathBuf;
