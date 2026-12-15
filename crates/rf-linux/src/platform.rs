@@ -1154,8 +1154,205 @@ pub mod fileactions {
     }
     pub fn has_verb(_p: &Path, _verb: &str) -> bool { false }
     pub fn has_drop_handler(_p: &Path) -> bool { false }
-    pub fn set_wallpaper(_path: &Path) -> anyhow::Result<()> { anyhow::bail!("not implemented on Linux yet") }
+
+    /// One program that puts a picture on the background, with its arguments.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct WallpaperCommand {
+        pub program: String,
+        pub args: Vec<String>,
+    }
+
+    /// The desktops the session names, lower case, each once, in the order they are named: `XDG_CURRENT_DESKTOP` is a
+    /// colon-separated list ("ubuntu:GNOME"), `XDG_SESSION_DESKTOP` and `DESKTOP_SESSION` name one each ("plasma", "xfce").
+    /// A full path in `DESKTOP_SESSION` ("/usr/share/xsessions/plasma") gives its last part. Pure.
+    pub fn desktop_names(current: Option<&str>, session: Option<&str>, desktop_session: Option<&str>) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for text in [current, session, desktop_session].into_iter().flatten() {
+            for name in text.split([':', ';']) {
+                let name = name.rsplit('/').next().unwrap_or(name).trim().to_lowercase();
+                if !name.is_empty() && !out.contains(&name) {
+                    out.push(name);
+                }
+            }
+        }
+        out
+    }
+
+    /// `path` as a `file://` URI, the form the GSettings schemas take: everything outside the unreserved characters is
+    /// percent-encoded (`%20` for a space, the UTF-8 bytes of a Turkish letter), so a picture whose name has spaces or non-ASCII
+    /// letters still reaches the desktop. Pure.
+    pub fn file_uri(path: &Path) -> String {
+        let mut out = String::from("file://");
+        for &b in path.as_os_str().as_encoded_bytes() {
+            if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~') {
+                out.push(b as char);
+            } else {
+                out.push_str(&format!("%{b:02X}"));
+            }
+        }
+        out
+    }
+
+    /// The programs to run to put `path` on the background, in order: the desktop's own tool, else a generic X11 one. `has` says
+    /// whether a program is in $PATH. Empty when nothing here can do it. Pure: nothing runs.
+    pub fn wallpaper_commands(path: &Path, desktops: &[String], has: &dyn Fn(&str) -> bool) -> Vec<WallpaperCommand> {
+        let plain = path.display().to_string();
+        let uri = file_uri(path);
+        let named = |names: &[&str]| desktops.iter().any(|d| names.contains(&d.as_str()));
+        let cmd = |program: &str, args: &[&str]| WallpaperCommand {
+            program: program.into(),
+            args: args.iter().map(|a| a.to_string()).collect(),
+        };
+        let mut out: Vec<WallpaperCommand> = Vec::new();
+        if named(&["gnome", "ubuntu", "unity", "budgie", "pantheon", "pop"]) && has("gsettings") {
+            // both the light and the dark picture: without the second, a desktop in dark mode keeps its old one
+            out.push(cmd("gsettings", &["set", "org.gnome.desktop.background", "picture-uri", &uri]));
+            out.push(cmd("gsettings", &["set", "org.gnome.desktop.background", "picture-uri-dark", &uri]));
+        } else if named(&["cinnamon"]) && has("gsettings") {
+            out.push(cmd("gsettings", &["set", "org.cinnamon.desktop.background", "picture-uri", &uri]));
+        } else if named(&["mate"]) && has("gsettings") {
+            out.push(cmd("gsettings", &["set", "org.mate.background", "picture-filename", &plain]));
+        } else if named(&["kde", "plasma"]) && has("qdbus") {
+            // each desktop's background is its own plasma item: a script asks every one for its configuration.
+            // The URI is percent-encoded, so no quote of the user's file name can end the script's string.
+            let script = format!(
+                concat!(
+                    "var ds = desktops(); ",
+                    "for (i = 0; i < ds.length; i++) {{ ",
+                    "d = ds[i]; d.wallpaperPlugin = \"org.kde.image\"; ",
+                    "d.currentConfigGroup = Array(\"Wallpaper\", \"org.kde.image\", \"General\"); ",
+                    "d.writeConfig(\"Image\", \"{}\"); }}"
+                ),
+                uri
+            );
+            out.push(cmd("qdbus", &["org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell.evaluateScript", &script]));
+        } else if named(&["xfce", "xfce5"]) && has("xfconf-query") {
+            out.push(cmd("xfconf-query", &["-c", "xfce4-desktop", "-p", "/backdrop/screen0/monitor0/workspace0/last-image", "-s", &plain]));
+        } else if named(&["sway"]) && has("swaymsg") {
+            out.push(cmd("swaymsg", &["output", "*", "bg", &plain, "fill"]));
+        } else if named(&["hyprland"]) && has("hyprctl") {
+            out.push(cmd("hyprctl", &["hyprpaper", "wallpaper", &format!(",{plain}")]));
+        } else if named(&["lxde", "lxqt"]) && has("pcmanfm") {
+            out.push(cmd("pcmanfm", &["--set-wallpaper", &plain]));
+        }
+        if out.is_empty() {
+            // a desktop with no tool of its own (or an unknown one): the X11 tools that set the root picture
+            if has("feh") {
+                out.push(cmd("feh", &["--bg-fill", &plain]));
+            } else if has("hsetroot") {
+                out.push(cmd("hsetroot", &["-fill", &plain]));
+            } else if has("xwallpaper") {
+                out.push(cmd("xwallpaper", &["--zoom", &plain]));
+            }
+        }
+        out
+    }
+
+    /// Puts `path` on the background with the first tool that works ([`wallpaper_commands`]). The picture must be a file of its
+    /// own: a picture inside an archive is extracted by the app before this is called.
+    pub fn set_wallpaper(path: &Path) -> anyhow::Result<()> {
+        if !path.is_file() {
+            anyhow::bail!("the picture {} is not a file", path.display());
+        }
+        let desktops = desktop_names(
+            std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref(),
+            std::env::var("XDG_SESSION_DESKTOP").ok().as_deref(),
+            std::env::var("DESKTOP_SESSION").ok().as_deref(),
+        );
+        let commands = wallpaper_commands(path, &desktops, &crate::on_path);
+        if commands.is_empty() {
+            anyhow::bail!(
+                "no program here sets the wallpaper (desktop: {})",
+                if desktops.is_empty() { "unknown".to_string() } else { desktops.join(", ") }
+            );
+        }
+        // every command is tried (GNOME's dark picture may not exist on an old desktop) and one that worked is enough;
+        // the first error is kept for when none did
+        let mut first_error: Option<anyhow::Error> = None;
+        let mut worked = false;
+        for c in &commands {
+            match std::process::Command::new(&c.program).args(&c.args).status() {
+                Ok(s) if s.success() => worked = true,
+                Ok(s) => {
+                    first_error.get_or_insert(anyhow::anyhow!("{} exited with {s}", c.program));
+                }
+                Err(e) => {
+                    first_error.get_or_insert(anyhow::anyhow!("{}: {e}", c.program));
+                }
+            };
+        }
+        if worked { Ok(()) } else { Err(first_error.unwrap_or_else(|| anyhow::anyhow!("the wallpaper was not set"))) }
+    }
+
     pub fn install_font_for_user(_path: &Path) -> anyhow::Result<PathBuf> { anyhow::bail!("not implemented on Linux yet") }
+
+    #[cfg(test)]
+    mod wallpaper_tests {
+        use super::*;
+
+        fn tools(names: &'static [&'static str]) -> impl Fn(&str) -> bool {
+            move |p| names.contains(&p)
+        }
+
+        fn argv(c: &WallpaperCommand) -> Vec<&str> {
+            c.args.iter().map(String::as_str).collect()
+        }
+
+        #[test]
+        fn the_session_names_its_desktops_once_each_in_order() {
+            assert_eq!(desktop_names(Some("ubuntu:GNOME"), Some("ubuntu"), None), ["ubuntu", "gnome"]);
+            assert_eq!(desktop_names(None, None, Some("/usr/share/xsessions/plasma")), ["plasma"]);
+            assert_eq!(desktop_names(Some("KDE"), None, Some("plasma")), ["kde", "plasma"]);
+            assert!(desktop_names(None, None, None).is_empty());
+        }
+
+        #[test]
+        fn a_file_uri_encodes_what_a_shell_would_not_take() {
+            assert_eq!(file_uri(Path::new("/home/ali/Pictures/cat.jpg")), "file:///home/ali/Pictures/cat.jpg");
+            assert_eq!(file_uri(Path::new("/home/ali/My Pictures/cat 1.jpg")), "file:///home/ali/My%20Pictures/cat%201.jpg");
+            assert_eq!(file_uri(Path::new("/tmp/göl.jpg")), "file:///tmp/g%C3%B6l.jpg");
+        }
+
+        #[test]
+        fn gnome_takes_the_picture_for_both_modes() {
+            let cmds = wallpaper_commands(Path::new("/tmp/a.png"), &["gnome".into()], &tools(&["gsettings"]));
+            assert_eq!(cmds.len(), 2);
+            assert_eq!(cmds[0].program, "gsettings");
+            assert_eq!(argv(&cmds[0])[..3], ["set", "org.gnome.desktop.background", "picture-uri"]);
+            assert_eq!(argv(&cmds[0])[3], "file:///tmp/a.png");
+            assert_eq!(argv(&cmds[1])[2], "picture-uri-dark");
+        }
+
+        #[test]
+        fn kde_gets_a_script_that_sets_every_desktops_picture() {
+            let cmds = wallpaper_commands(Path::new("/tmp/a b.png"), &["kde".into()], &tools(&["qdbus"]));
+            assert_eq!(cmds.len(), 1);
+            assert_eq!(cmds[0].program, "qdbus");
+            let script = cmds[0].args.last().unwrap();
+            assert!(script.contains("org.kde.image") && script.contains("file:///tmp/a%20b.png"), "{script}");
+        }
+
+        #[test]
+        fn the_desktops_own_tool_wins_and_a_missing_one_falls_back() {
+            let p = Path::new("/tmp/a.png");
+            let own = wallpaper_commands(p, &["sway".into()], &tools(&["swaymsg", "feh"]));
+            assert_eq!(own.len(), 1);
+            assert_eq!(own[0].program, "swaymsg");
+            assert_eq!(argv(&own[0])[..3], ["output", "*", "bg"]);
+            let fallback = wallpaper_commands(p, &["sway".into()], &tools(&["feh"]));
+            assert_eq!(fallback[0].program, "feh");
+        }
+
+        #[test]
+        fn the_generic_x11_tools_are_tried_in_order() {
+            let p = Path::new("/tmp/a.png");
+            assert_eq!(wallpaper_commands(p, &[], &tools(&["hsetroot", "feh"]))[0].program, "feh");
+            assert_eq!(wallpaper_commands(p, &[], &tools(&["hsetroot"]))[0].program, "hsetroot");
+            assert_eq!(wallpaper_commands(p, &[], &tools(&["xwallpaper"]))[0].program, "xwallpaper");
+            assert!(wallpaper_commands(p, &[], &tools(&[])).is_empty());
+            assert!(wallpaper_commands(p, &["unknown-desktop".into()], &tools(&[])).is_empty());
+        }
+    }
 }
 
 pub mod fileinfo {
