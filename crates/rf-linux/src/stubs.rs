@@ -217,6 +217,7 @@ pub mod ctxmenu {
         Invoked(String),
         Custom(u32),
         OpenLocation(PathBuf),
+        NewFolder,
     }
 
     #[derive(Clone)]
