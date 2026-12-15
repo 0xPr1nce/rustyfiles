@@ -658,6 +658,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Yılbaşı süsleri", "New Year's decorations"),
     ("10 Aralık ile 7 Ocak arasında Dock'un adalarının üstünde kar, arama kutularında buz olur. Hareket etmez, ek bir yük getirmez.", "From 10 December to 7 January, snow rests on the Dock's islands and ice on the search fields. Nothing moves, so it costs nothing."),
     ("Şu an süslerin dönemi değil; bir sonraki dönem bir güncellemeyle gelir.", "It isn't a season for decorations now; the next one comes with an update."),
+    ("No decorations on the Dock", "No decorations on the Dock"),
+    ("The Dock and its Start menu stay without snow and frost, while the file manager's windows and HyperSearch keep the decorations.", "The Dock and its Start menu stay without snow and frost, while the file manager's windows and HyperSearch keep the decorations."),
     ("Sezonsal", "Seasonal"),
     ("Süsleri kapat", "Turn off"),
     ("Arka planı kapat", "Turn off"),

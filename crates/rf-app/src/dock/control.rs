@@ -148,7 +148,8 @@ pub struct Keys {
     pub status: [Vec<String>; 2],
     /// The side islands are as tall as the middle one: the running dock lays its islands out again.
     pub side_tall: bool,
-    /// The New Year's decorations (snow on the islands): the islands are drawn again.
+    /// The New Year's decorations on the Dock (snow on the islands; `seasonal::dock_decorated`, so that keeping them off the Dock alone
+    /// redraws it too): the islands are drawn again.
     pub seasonal: bool,
     pub side_same: bool,
     pub side_size: u8,
@@ -239,7 +240,7 @@ impl Keys {
             own_notifications: s.dock_own_notifications,
             status: [s.dock_status_order.clone(), s.dock_status_hidden.clone()],
             side_tall: s.dock_side_tall,
-            seasonal: s.seasonal_decor,
+            seasonal: crate::seasonal::dock_decorated(s),
             side_same: s.dock_side_same,
             side_size: s.dock_side_size,
             tray_compact: s.dock_tray_compact,

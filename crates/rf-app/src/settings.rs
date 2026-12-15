@@ -1273,6 +1273,10 @@ pub struct Settings {
     /// update turned on holds (`seasonal::SEASON`). Off by default (2026-12-13: a look that changes by itself should be asked for):
     /// while a season holds, a notice strip offers it once (`notices`). Settings > General > Seasonal.
     pub seasonal_decor: bool,
+    /// The decorations stay off the Dock (its snow, Start's snowy logo, the frost of its search fields) while the file manager's windows
+    /// and HyperSearch keep theirs. Off by default: the Dock is decorated as before. Issues 2525 and 2667 disliked the snow on the
+    /// taskbar, and turning `seasonal_decor` off took the frost away from the windows too. Settings > General > Seasonal.
+    pub seasonal_decor_no_dock: bool,
     /// No longer read: the first day of the season whose Windows notification was sent ("2026-12-10"). Kept so that files that carry it
     /// load as they are.
     pub seasonal_notice: String,
@@ -2100,6 +2104,7 @@ impl Default for Settings {
             font: None,
             text_percent: 100,
             seasonal_decor: false,
+            seasonal_decor_no_dock: false,
             seasonal_notice: String::new(),
             seasonal_strip_seen: String::new(),
             seasonal_reset_done: false,
@@ -3226,6 +3231,18 @@ mod tests {
         let mut s = super::Settings::parse_lenient("seasonal_decor = true\nseasonal_reset_done = true\n").unwrap();
         s.migrate();
         assert!(s.seasonal_decor);
+    }
+
+    #[test]
+    fn keeping_the_decorations_off_the_dock_is_read_from_the_file_and_off_by_default() {
+        // a file from before the switch: the Dock stays decorated, as it was
+        let mut s = super::Settings::parse_lenient("seasonal_decor = true\nseasonal_reset_done = true\n").unwrap();
+        s.migrate();
+        assert!(s.seasonal_decor && !s.seasonal_decor_no_dock);
+        // the switch on survives the migration and leaves the decorations themselves on
+        let mut s = super::Settings::parse_lenient("seasonal_decor = true\nseasonal_reset_done = true\nseasonal_decor_no_dock = true\n").unwrap();
+        s.migrate();
+        assert!(s.seasonal_decor && s.seasonal_decor_no_dock);
     }
 
     #[test]
