@@ -6914,8 +6914,20 @@ impl Workspace {
                     .hover(|s| s.bg(p.hover).text_color(p.text))
                     .child(crate::rtl::display_text(&label))
                     .when_some(target.path().map(Path::to_path_buf), |d, dir| {
-                        d.drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(drop_bg))
+                        let (cue_dir, accent) = (dir.clone(), p.accent);
+                        d.drag_over::<ExternalPaths>(move |s, _, _, cx| s.bg(crate::spring_load::cue(&cue_dir, drop_bg, accent, cx)))
                             .on_drag_move::<ExternalPaths>(crate::folder_view::drop_effect_over(dir.clone()))
+                            // files held over a folder of the path open it, as a click does (#1728); the one shown is open already
+                            .when(target != *loc, |d| {
+                                let (ws, to, spring_dir) = (cx.entity().downgrade(), target.clone(), dir.clone());
+                                d.on_drag_move::<ExternalPaths>(move |ev, window, cx| {
+                                    let (ws, to) = (ws.clone(), to.clone());
+                                    let open = move |window: &mut Window, cx: &mut App| {
+                                        let _ = ws.update(cx, |ws, cx| ws.go_by_crumb(to.clone(), window, cx));
+                                    };
+                                    crate::spring_load::hover(&spring_dir, ev, ev.bounds.contains(&ev.event.position), window, cx, &open);
+                                })
+                            })
                             .on_drop(move |paths: &ExternalPaths, _, cx| drop_files(paths, dir.clone(), cx))
                     })
                     // a folder of the path is a place like the sidebar's: the middle button opens it in a tab of its own and the
