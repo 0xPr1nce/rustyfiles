@@ -248,7 +248,15 @@ pub fn get_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
 fn shell_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
     ensure_com();
     let w = wide(path);
-    let factory: IShellItemImageFactory = unsafe { SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None)? };
+    let factory: IShellItemImageFactory = match unsafe { SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None) } {
+        Ok(f) => f,
+        // A phone's photo (issue 2978: every one stayed an icon, an Android phone over MTP in the report, an iPhone here): its folder
+        // does not take its parsing name back, so it is found the way a phone's folder is opened (see `shellfolder::bind`).
+        Err(e) => match path.to_str().filter(|s| s.starts_with("::")) {
+            Some(name) => windows::core::Interface::cast(&crate::shellfolder::bind(name).map_err(|_| e)?)?,
+            None => return Err(e.into()),
+        },
+    };
     let sz = SIZE { cx: size as i32, cy: size as i32 };
     // A folder preview is drawn by the shell at 256 px. Asked at a medium tile size it can come back flattened with no
     // see through ground and the alpha check below then takes it for a black square and shows the plain folder instead
