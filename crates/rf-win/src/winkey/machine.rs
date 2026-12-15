@@ -50,6 +50,9 @@ pub enum Combo {
     SystemMenu,
     /// Win+S or Win+Q: the dock's search (taken only when Settings asks for it: `Shared::search_on`).
     Search,
+    /// Win+Tab: Explorer's Task View, which nothing answers with no Explorer (issue 2731): our window switcher, opened to stay. Taken
+    /// only while no Explorer is the shell.
+    TaskView,
 }
 
 pub const VK_E: u32 = 0x45;
@@ -62,6 +65,7 @@ pub const VK_V: u32 = 0x56;
 pub const VK_OEM_PERIOD: u32 = 0xBE;
 pub const VK_SPACE: u32 = 0x20;
 pub const VK_Q: u32 = 0x51;
+pub const VK_TAB: u32 = 0x09;
 pub const VK_SHIFT: u32 = 0x10;
 pub const VK_LSHIFT: u32 = 0xA0;
 pub const VK_RSHIFT: u32 = 0xA1;
@@ -83,6 +87,7 @@ const fn combo_of(vk: u32, input_panels: bool) -> Option<Combo> {
         VK_OEM_PERIOD if input_panels => Some(Combo::InputPanel(View::Emoji)),
         VK_V if input_panels => Some(Combo::InputPanel(View::Clipboard)),
         VK_SPACE if input_panels => Some(Combo::NextLayout),
+        VK_TAB if input_panels => Some(Combo::TaskView),
         // (Win+Shift+S is the snip: a held Shift keeps it out of here)
         VK_S | VK_Q => Some(Combo::Search),
         0x31..=0x39 => Some(Combo::App((vk - 0x31) as u8)),
