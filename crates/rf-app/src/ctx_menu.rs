@@ -538,7 +538,10 @@ impl FolderView {
             let link_items = items.to_vec();
             v.push(Item::action(t!("Kısayol oluştur"), icon(L::Link), move |_, _| create_shortcuts(link_items.clone())));
         }
-        if full && !self.is_search() && !in_archive {
+        // in the normal menu too when several items in a plain folder are selected (issue 3041: the website names this command
+        // but only the full menu showed it and Show more options holds the shell rows only)
+        let plain_folder = matches!(self.location(), Location::Path(_)) && !rf_win::ftp::is_ftp(dir) && rf_win::network::server_root(dir).is_none();
+        if !self.is_search() && !in_archive && (full || (items.len() > 1 && plain_folder)) {
             let sel = items.to_vec();
             v.push(Item::action(t!("Seçimle klasör oluştur"), icon(L::FolderInput), act(me, move |v, _, cx| v.folder_with_selection(sel.clone(), cx))));
         }
