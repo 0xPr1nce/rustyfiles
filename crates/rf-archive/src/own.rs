@@ -110,6 +110,8 @@ struct SmallFile {
 struct OpenFile {
     w: BufWriter<File>,
     target: PathBuf,
+    /// The file it takes the place of once it is whole (`crate::Taken::Replace`).
+    over: Option<PathBuf>,
     mtime: Option<std::time::SystemTime>,
     written: u64,
 }
@@ -205,7 +207,7 @@ impl rarchive::Sink for DiskSink<'_> {
             self.sh.stats.lock().unwrap().skipped += 1;
             return Ok(false);
         }
-        let rel = {
+        let at = {
             let mut relinked = self.sh.relinked.lock().unwrap_or_else(|p| p.into_inner());
             match crate::unlinked(self.sh.dest, &rel, e.is_dir, &mut relinked) {
                 Ok(r) => r,
@@ -215,14 +217,15 @@ impl rarchive::Sink for DiskSink<'_> {
                 }
             }
         };
-        let wanted = self.sh.dest.join(&rel);
+        let (wanted, over) = self.sh.only.settle(&rel, self.sh.dest.join(&at));
         if e.is_dir {
             std::fs::create_dir_all(&wanted)
                 .map_err(|x| self.fail(anyhow::Error::new(x).context(crate::tr::tr("Klasör oluşturulamadı: {path}").replace("{path}", &wanted.display().to_string()))))?;
             self.sh.stats.lock().unwrap().dirs += 1;
             return Ok(false);
         }
-        if self.pool.is_some() && e.size <= parwrite::SMALL {
+        // the pool only makes new files: one that takes another's place is written below
+        if self.pool.is_some() && !over && e.size <= parwrite::SMALL {
             *self.sh.current.lock().unwrap() = name;
             self.small = Some(SmallFile { wanted, mtime: mtime(e), data: Vec::with_capacity(e.size as usize) });
             return Ok(true);
@@ -246,11 +249,12 @@ impl rarchive::Sink for DiskSink<'_> {
                 }
             }
         };
-        if target != wanted {
+        if target != wanted && !over {
             self.sh.stats.lock().unwrap().renamed += 1;
         }
         *self.sh.current.lock().unwrap() = name;
-        self.open = Some(OpenFile { w: BufWriter::with_capacity(1 << 20, file), target, mtime: mtime(e), written: 0 });
+        let over = (over && target != wanted).then_some(wanted);
+        self.open = Some(OpenFile { w: BufWriter::with_capacity(1 << 20, file), target, over, mtime: mtime(e), written: 0 });
         Ok(true)
     }
 
@@ -289,6 +293,11 @@ impl rarchive::Sink for DiskSink<'_> {
         };
         if let Some(t) = o.mtime {
             let _ = file.set_modified(t);
+        }
+        drop(file);
+        if let Some(Err(x)) = o.over.map(|old| crate::put_over(&target, &old)) {
+            let _ = std::fs::remove_file(&target);
+            return Err(self.fail(x));
         }
         let mut st = self.sh.stats.lock().unwrap();
         st.files += 1;

@@ -4875,6 +4875,25 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Bir arşiv yeni bir klasöre çıkarılınca o klasör yeni sekmede açılır")),
         sw("open-extracted", p, s.open_after_extract, |s, v| s.open_after_extract = v),
     ));
+    use crate::settings::ExtractTaken as T;
+    v.push(card(
+        p,
+        L::CopyPlus,
+        t!("Çıkarılan dosyanın adı zaten varsa"),
+        Some(t!("Sor, kopyalamadaki gibi sorar; diğerleri sormadan bütün dosyalar için geçerlidir")),
+        dropdown(
+            "extract-taken",
+            p,
+            s.extract_taken,
+            vec![
+                (T::Ask, t!("Sor").to_string()),
+                (T::Replace, t!("Değiştir").to_string()),
+                (T::Skip, t!("Atla").to_string()),
+                (T::KeepBoth, t!("İkisini de tut").to_string()),
+            ],
+            |s, v| s.extract_taken = v,
+        ),
+    ));
     part_at(v.len(), Sub::FileSearch);
     v.push(card(
         p,
