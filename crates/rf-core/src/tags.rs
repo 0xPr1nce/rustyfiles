@@ -200,8 +200,8 @@ impl TagStore {
         let text = match crate::read_config(path) {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Self::default(),
-            Err(_) => {
-                crate::backup_corrupt(path);
+            Err(e) => {
+                log::warn!("tags load {}: {e}", path.display());
                 return Self::default();
             }
         };
