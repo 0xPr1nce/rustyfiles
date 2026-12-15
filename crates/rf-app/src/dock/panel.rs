@@ -437,6 +437,22 @@ pub fn toggle_start_reported(cx: &mut App) -> bool {
     grow_panels::took_effect(before, seen(cx), PanelId::START) || more::is_making(PanelId::START)
 }
 
+/// A key (Win+A, Win+N) asks for the right island's panel `id`: opened on the monitor that has the pointer, closed wherever it is open.
+/// False when there is no right island to sit above (no Dock on that monitor), and nothing happens.
+pub fn toggle_right_by_key(id: PanelId, toggle: fn(MonId, &mut App), cx: &mut App) -> bool {
+    let pointer = host::monitor_at_pointer(cx);
+    let open_on = panel(cx).and_then(|p| p.open).is_some_and(|o| o == id).then(|| host::active(cx));
+    let mon = rf_win::dock::monitors::key_target(open_on, pointer);
+    if host::visible_glass_rect_on(mon, Kind::Right, cx).is_none() {
+        return false;
+    }
+    toggle(mon, cx);
+    true
+}
+
+/// The control centre's panel id, for [`toggle_right_by_key`].
+pub const CONTROL_CENTRE_ID: PanelId = PanelId::CONTROL_CENTRE;
+
 /// The right island's network or volume symbol: opens the control centre, closes it when it is the open one.
 pub fn toggle_control_centre_on(mon: MonId, cx: &mut App) {
     more::toggle_made(PanelId::CONTROL_CENTRE, mon, cx);
