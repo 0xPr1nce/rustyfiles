@@ -47,6 +47,7 @@ struct Slot {
     /// change journal. Its watcher misses what changed on the other side (a file added on the
     /// web or another PC), so it is walked again now and then, like a share.
     cloud: bool,
+    /// A re-walk of a network root is running on a thread of its own.
     rescanning: AtomicBool,
     /// The folder of the saved indexes: changes in it are not the root's.
     ignore: PathBuf,
