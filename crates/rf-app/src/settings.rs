@@ -107,6 +107,29 @@ impl CopyVerify {
     }
 }
 
+/// The format a picture from the clipboard is written in when it is pasted as a file (issue 2795).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum PasteImageFormat {
+    /// Lossless, how it always was.
+    #[default]
+    Png,
+    /// Smaller file, no transparency (the picture is laid on black).
+    Jpeg,
+    /// Smaller file, transparency kept (lossless WebP).
+    Webp,
+}
+
+impl PasteImageFormat {
+    pub fn ext(self) -> &'static str {
+        match self {
+            PasteImageFormat::Png => ".png",
+            PasteImageFormat::Jpeg => ".jpg",
+            PasteImageFormat::Webp => ".webp",
+        }
+    }
+}
+
 /// Where the progress of a running copy, move or delete is shown besides the Status Center
 /// (whose button always has a progress ring).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -1421,6 +1444,8 @@ pub struct Settings {
     pub fast_recycle: bool,
     /// Check copies after writing them.
     pub copy_verify: CopyVerify,
+    /// The format a picture from the clipboard is saved in when pasted as a file (issue 2795).
+    pub paste_image_format: PasteImageFormat,
     /// A copy into a WSL distribution leaves no "file:Zone.Identifier" file beside it (the download mark Windows writes there as a
     /// file of its own). A user on Discord, 2026-11-20.
     pub wsl_drop_zone: bool,
@@ -2164,6 +2189,7 @@ impl Default for Settings {
             copy_disk_kinds: Default::default(),
             fast_recycle: true,
             copy_verify: CopyVerify::Off,
+            paste_image_format: PasteImageFormat::Png,
             wsl_drop_zone: false,
             copy_speed_limit: 0,
             status_clear_hours: 0,

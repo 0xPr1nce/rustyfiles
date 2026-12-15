@@ -4430,6 +4430,19 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         ),
     ));
     v.push(card(p, L::SquarePlus, t!("Klasörleri yeni sekmede aç"), None, sw("dir-newtab", p, s.open_folders_in_new_tab, |s, v| s.open_folders_in_new_tab = v)));
+    v.push(card(
+        p,
+        L::ClipboardPaste,
+        t!("Yapıştırılan resmin biçimi"),
+        Some(t!("Panodaki resim dosya olarak yapıştırıldığında kaydedileceği biçim. PNG kayıpsız; JPG ve WebP daha küçük dosya verir.")),
+        dropdown(
+            "paste-image-format",
+            p,
+            s.paste_image_format,
+            vec![(crate::settings::PasteImageFormat::Png, "PNG".into()), (crate::settings::PasteImageFormat::Jpeg, "JPG".into()), (crate::settings::PasteImageFormat::Webp, "WebP".into())],
+            |s, v| s.paste_image_format = v,
+        ),
+    ));
     part_at(v.len(), Sub::FilesDelete);
     v.push(card(
         p,
