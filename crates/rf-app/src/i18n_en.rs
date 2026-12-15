@@ -2436,6 +2436,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Az önce", "Just now"),
     ("önce", "ago"),
     ("Son eklenen", "Recently added"),
+    ("Başlat'ta sabitlenenleri ve tüm uygulamaları birlikte göster", "Show pinned and all apps together in Start"),
+    ("Tüm uygulamalar, önerilenler yerine sabitlenenlerin altında görünür.", "Show all apps under the pinned apps instead of recommendations."),
     ("Başlat'ta önerilenler", "Recommended in Start"),
     ("Başlat panelinde sabitlenmiş uygulamaların altında en son açtığınız belgeler (ne zaman açıldığıyla birlikte) görünür. Kapalıyken bölüm çizilmez ve sabitlenenler o yeri kullanır.", "The Start panel shows the documents you opened most recently (with when you opened them) under the pinned apps. When off, the section is not drawn and the pinned apps take its room."),
     ("{items} kopyalanıyor: {dest}", "Copying {items}: {dest}"),
