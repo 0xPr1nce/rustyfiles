@@ -1929,6 +1929,7 @@ fn delete_now(cx: &mut App, paths: Vec<std::path::PathBuf>, permanent: bool, rec
     let (reread, noted) = reread_after();
     let on_done: OnDone = Box::new(move |_, cx: &mut App| {
         reread(cx);
+        crate::disk_usage::forget_deleted(cx, deleted.clone());
         // what was deleted leaves the tags (only what is really gone: a part that failed keeps its tags)
         crate::tags::forget_deleted(cx, deleted);
         if !permanent {

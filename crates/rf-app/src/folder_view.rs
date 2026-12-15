@@ -2473,6 +2473,11 @@ impl FolderView {
         }
     }
 
+    /// The disk analysis made in this pane, if there is one.
+    pub(crate) fn analysis(&self) -> Option<Entity<crate::disk_usage::DiskUsageView>> {
+        self.disk_usage.clone()
+    }
+
     /// The Recycle Bin page reads the bin again; nothing anywhere else (issue 609: a tab showing the bin did not see what another
     /// tab had just recycled; the bin sends no change notice we watch).
     pub(crate) fn reload_bin(&mut self, cx: &mut Context<Self>) {
@@ -11489,7 +11494,7 @@ impl Render for FolderView {
                     Some(dv) if dv.read(cx).root() == root => dv.clone(),
                     _ => {
                         let dv = cx.new(|cx| crate::disk_usage::DiskUsageView::new(root, cx));
-                        cx.subscribe(&dv, |this, _, ev: &crate::disk_usage::DiskEvent, cx| match ev {
+                        cx.subscribe_in(&dv, window, |this, _, ev: &crate::disk_usage::DiskEvent, window, cx| match ev {
                             crate::disk_usage::DiskEvent::ShowInFolder(path) => {
                                 if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
                                     this.set_reselect(name.to_string_lossy().into_owned());
@@ -11498,6 +11503,7 @@ impl Render for FolderView {
                             }
                             // (this tab stays on the analysis: the workspace opens the folder in a tab of its own)
                             crate::disk_usage::DiskEvent::OpenInNewTab(path) => cx.emit(FolderEvent::OpenInNewTab(Location::Path(path.clone()))),
+                            crate::disk_usage::DiskEvent::Delete(path) => this.delete_paths(vec![path.clone()], false, window, cx),
                         })
                         .detach();
                         self.disk_usage = Some(dv.clone());

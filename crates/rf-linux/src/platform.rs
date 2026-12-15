@@ -734,6 +734,7 @@ pub mod diskusage {
         pub bytes: AtomicU64,
     }
 
+    #[derive(Clone)]
     pub struct DiskTree {
         root: PathBuf,
     }
@@ -755,7 +756,9 @@ pub mod diskusage {
         pub fn allocated(&self, _i: u32) -> u64 { 0 }
         pub fn weight(&self, _i: u32, _m: Metric) -> u64 { 0 }
         pub fn files(&self, _i: u32) -> u32 { 0 }
-        pub fn children(&self, _i: u32) -> std::ops::Range<u32> { 0..0 }
+        pub fn children(&self, _i: u32) -> impl Iterator<Item = u32> + '_ { 0..0 }
+        pub fn remove(&mut self, _i: u32) {}
+        pub fn lies_in(&self, _i: u32, _dir: u32) -> bool { false }
         pub fn sorted_children(&self, _i: u32, _m: Metric) -> Vec<u32> { Vec::new() }
         pub fn path(&self, _i: u32) -> PathBuf { self.root.clone() }
         pub fn find(&self, _path: &Path) -> Option<u32> { None }
