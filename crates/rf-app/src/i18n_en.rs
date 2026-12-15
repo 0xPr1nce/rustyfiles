@@ -643,6 +643,7 @@ pub const EN: &[(&str, &str)] = &[
     ("İndiriliyor", "Downloading"),
     ("Güncelle", "Update"),
     ("Kur", "Install"),
+    ("Masaüstüne kısayol", "Shortcut on the desktop"),
     ("Bağla", "Mount"),
     ("Onar", "Repair"),
     ("Programı kaldır", "Uninstall"),

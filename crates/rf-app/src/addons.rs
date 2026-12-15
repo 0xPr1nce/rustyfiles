@@ -159,41 +159,65 @@ fn in_our_folders(target: &Path) -> bool {
     [root(), old_root()].into_iter().flatten().any(|r| target.starts_with(r))
 }
 
-/// What a Start menu entry needs: written when missing or pointing at another version of the add-on, removed when the add-on is
-/// gone. A shortcut of that name that points elsewhere (the user's own, a copy built by hand) is never touched. Pure.
-fn start_entry_action(existing: Option<&Path>, program: Option<&Path>, ours: impl Fn(&Path) -> bool) -> Option<bool> {
+/// What an entry needs: written when missing (only where `create` says so: the Start menu, not the desktop) or pointing at another
+/// version of the add-on, removed when the add-on is gone. A shortcut of that name that points elsewhere (the user's own, a copy
+/// built by hand) is never touched. Pure.
+fn start_entry_action(existing: Option<&Path>, program: Option<&Path>, create: bool, ours: impl Fn(&Path) -> bool) -> Option<bool> {
     match (existing, program) {
         (Some(e), _) if !ours(e) => None,
         (Some(e), Some(p)) if e == p => None,
-        (_, Some(_)) => Some(true),
+        (Some(_), Some(_)) => Some(true),
+        (None, Some(_)) => create.then_some(true),
         (Some(_), None) => Some(false),
         (None, None) => None,
     }
 }
 
-/// Brings the Start menu entries of the windowed add-ons ([`IN_START`]) in line with what is installed. Blocking (COM, a few
-/// small files): off the interface thread. A test copy and the portable copy leave the Start menu alone.
+/// The desktop shortcut of a windowed add-on ([`IN_START`]), made only when the user asks for it on the add-ons page.
+fn desktop_link(id: &str) -> Option<PathBuf> {
+    let (_, name) = IN_START.iter().find(|(i, _)| *i == id)?;
+    Some(dirs::desktop_dir()?.join(format!("{name}.lnk")))
+}
+
+/// Whether `id` can have a desktop shortcut (a windowed add-on that is installed) and has none yet. A file check.
+pub fn can_add_desktop_link(id: &str) -> bool {
+    !keeps_own_folder() && installed(id).is_some() && desktop_link(id).is_some_and(|l| !l.exists())
+}
+
+/// Puts a shortcut of `id` on the desktop. Blocking (COM): off the interface thread. Later updates keep it pointing at the
+/// installed version ([`sync_start_entries`]), and removing the add-on removes it.
+pub fn add_desktop_link(id: &str) -> Result<(), String> {
+    let link = desktop_link(id).ok_or("no desktop shortcut for this add-on")?;
+    let exe = program(id).ok_or("the add-on is not installed")?;
+    rf_win::shortcut::create(&link, &exe).map_err(|e| e.to_string())
+}
+
+/// Brings the Start menu entries of the windowed add-ons ([`IN_START`]) in line with what is installed, and their desktop
+/// shortcuts where the user made one. Blocking (COM, a few small files): off the interface thread. A test copy and the portable
+/// copy leave the Start menu and the desktop alone.
 pub fn sync_start_entries() {
     if keeps_own_folder() {
         return;
     }
-    let Some(dir) = start_menu_dir() else { return };
+    let start = start_menu_dir();
     for (id, name) in IN_START {
-        let link = dir.join(format!("{name}.lnk"));
-        let existing = link.is_file().then(|| rf_win::shortcut::resolve(&link).map(|i| i.target).unwrap_or_default());
         let program = program(id);
-        match start_entry_action(existing.as_deref(), program.as_deref(), in_our_folders) {
-            Some(true) => {
-                if let Some(p) = &program
-                    && let Err(e) = rf_win::shortcut::create(&link, p)
-                {
-                    log::warn!("add-on {id}: its Start menu entry was not written: {e}");
+        let places = [start.as_ref().map(|d| (d.join(format!("{name}.lnk")), true)), desktop_link(id).map(|l| (l, false))];
+        for (link, create) in places.into_iter().flatten() {
+            let existing = link.is_file().then(|| rf_win::shortcut::resolve(&link).map(|i| i.target).unwrap_or_default());
+            match start_entry_action(existing.as_deref(), program.as_deref(), create, in_our_folders) {
+                Some(true) => {
+                    if let Some(p) = &program
+                        && let Err(e) = rf_win::shortcut::create(&link, p)
+                    {
+                        log::warn!("add-on {id}: {} was not written: {e}", link.display());
+                    }
                 }
+                Some(false) => {
+                    let _ = std::fs::remove_file(&link);
+                }
+                None => {}
             }
-            Some(false) => {
-                let _ = std::fs::remove_file(&link);
-            }
-            None => {}
         }
     }
 }
@@ -695,13 +719,14 @@ mod tests {
         let v1 = Path::new(r"C:\a\rustyfiles-addons\inalterm\0.1.3\inalterm.exe");
         let v2 = Path::new(r"C:\a\rustyfiles-addons\inalterm\0.1.4\inalterm.exe");
         let own = Path::new(r"D:\dev\inalterm\target\release\inalterm.exe");
-        assert_eq!(super::start_entry_action(None, Some(v1), ours), Some(true), "installed, no entry: written");
-        assert_eq!(super::start_entry_action(Some(v1), Some(v1), ours), None, "already right");
-        assert_eq!(super::start_entry_action(Some(v1), Some(v2), ours), Some(true), "an update moves it");
-        assert_eq!(super::start_entry_action(Some(v1), None, ours), Some(false), "removed with the add-on");
-        assert_eq!(super::start_entry_action(Some(own), Some(v1), ours), None, "the user's own shortcut stays");
-        assert_eq!(super::start_entry_action(Some(own), None, ours), None);
-        assert_eq!(super::start_entry_action(None, None, ours), None);
+        assert_eq!(super::start_entry_action(None, Some(v1), true, ours), Some(true), "installed, no entry: written");
+        assert_eq!(super::start_entry_action(None, Some(v1), false, ours), None, "no desktop shortcut unless asked for");
+        assert_eq!(super::start_entry_action(Some(v1), Some(v1), true, ours), None, "already right");
+        assert_eq!(super::start_entry_action(Some(v1), Some(v2), false, ours), Some(true), "an update moves it, the desktop's too");
+        assert_eq!(super::start_entry_action(Some(v1), None, false, ours), Some(false), "removed with the add-on");
+        assert_eq!(super::start_entry_action(Some(own), Some(v1), true, ours), None, "the user's own shortcut stays");
+        assert_eq!(super::start_entry_action(Some(own), None, true, ours), None);
+        assert_eq!(super::start_entry_action(None, None, true, ours), None);
     }
 
     #[test]
