@@ -21,10 +21,65 @@ pub struct App {
 }
 
 impl App {
-    /// What the shell takes to start it, or to draw its icon.
+    /// What the shell takes to start it, or to draw its icon: its AppsFolder item, or the shortcut itself for an entry read from
+    /// the Start menu's folders ([`unlisted_shortcuts`]).
     pub fn parsing(&self) -> String {
-        format!("{APPS_FOLDER}\\{}", self.id)
+        if is_link_file(&self.id) { self.id.clone() } else { format!("{APPS_FOLDER}\\{}", self.id) }
     }
+}
+
+/// Whether an entry's id is a shortcut file of the Start menu (an entry the AppsFolder does not list yet), not an AppsFolder id.
+fn is_link_file(id: &str) -> bool {
+    let p = Path::new(id);
+    p.is_absolute() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
+}
+
+/// The Start menu's shortcuts (`(name, file)`) under `roots`, three folders deep.
+fn start_menu_shortcuts(roots: &[PathBuf]) -> Vec<(String, PathBuf)> {
+    fn walk(dir: &Path, depth: u32, out: &mut Vec<(String, PathBuf)>) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            match e.file_type() {
+                Ok(t) if t.is_dir() && depth > 0 => walk(&p, depth - 1, out),
+                Ok(t) if t.is_file() && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk")) => {
+                    if let Some(stem) = p.file_stem() {
+                        out.push((stem.to_string_lossy().into_owned(), p));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for r in roots {
+        walk(r, 3, &mut out);
+    }
+    out
+}
+
+/// The shortcuts that "All apps" does not list, by name. Pure.
+fn not_listed(apps: &[App], shortcuts: Vec<(String, PathBuf)>) -> Vec<(String, PathBuf)> {
+    let names: std::collections::HashSet<String> = apps.iter().map(|a| a.name.trim().to_lowercase()).collect();
+    let mut seen = std::collections::HashSet::new();
+    shortcuts
+        .into_iter()
+        .filter(|(name, _)| !name.trim().is_empty() && !is_uninstaller(name) && !names.contains(&name.trim().to_lowercase()))
+        .filter(|(name, _)| seen.insert(name.trim().to_lowercase()))
+        .collect()
+}
+
+/// Start menu shortcuts that "All apps" does not list yet, as entries of their own (their id is the shortcut file).
+///
+/// WHY: the AppsFolder takes in a new Start menu shortcut only while Explorer runs. With rustyfiles as the shell, inalterm's and
+/// HyperTask's entries made at 02:27 were still missing from it minutes later (2026-12-16), so a program installed in shell mode
+/// was never found by Start's search. A shortcut to a document or web page is left out, as in [`list`].
+fn unlisted_shortcuts(apps: &[App]) -> Vec<App> {
+    not_listed(apps, start_menu_shortcuts(&crate::apps_direct::start_menu_roots()))
+        .into_iter()
+        .filter(|(_, link)| crate::shortcut::resolve(link).is_ok_and(|i| !is_document(&i.target.to_string_lossy())))
+        .map(|(name, link)| App { name, id: link.to_string_lossy().into_owned() })
+        .collect()
 }
 
 fn display(item: &IShellItem, sigdn: SIGDN) -> Option<String> {
@@ -216,6 +271,11 @@ pub fn list() -> anyhow::Result<Vec<App>> {
             break;
         }
     }
+    let extra = unlisted_shortcuts(&apps);
+    if !extra.is_empty() {
+        log::info!("apps: {} Start menu shortcut(s) not in All apps yet, listed from the folder", extra.len());
+        apps.extend(extra);
+    }
     sort_and_deduplicate(&mut apps);
     Ok(apps)
 }
@@ -308,6 +368,23 @@ fn launch_directly(app: &App) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_start_menu_shortcut_all_apps_does_not_list_is_added_once() {
+        use std::path::PathBuf;
+        let apps = vec![super::App { name: "Sunbird".into(), id: r"C:\x\sunbird.exe".into() }];
+        let found = vec![
+            ("sunbird".to_string(), PathBuf::from(r"C:\sm\Sunbird.lnk")),
+            ("inalterm".to_string(), PathBuf::from(r"C:\sm\inalterm.lnk")),
+            ("inalterm".to_string(), PathBuf::from(r"C:\all\inalterm.lnk")),
+            ("Uninstall Foo".to_string(), PathBuf::from(r"C:\sm\Uninstall Foo.lnk")),
+        ];
+        let got = super::not_listed(&apps, found);
+        assert_eq!(got, vec![("inalterm".to_string(), PathBuf::from(r"C:\sm\inalterm.lnk"))]);
+        let app = super::App { name: "inalterm".into(), id: r"C:\sm\inalterm.lnk".into() };
+        assert_eq!(app.parsing(), r"C:\sm\inalterm.lnk", "started and drawn from the shortcut itself");
+        assert_eq!(super::App { name: "a".into(), id: "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App".into() }.parsing(), r"shell:AppsFolder\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App");
+    }
+
     use super::*;
 
     #[test]
