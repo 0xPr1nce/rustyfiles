@@ -392,20 +392,21 @@ impl FolderView {
 
     fn items_menu(&self, me: &Me, dir: &std::path::Path, items: &[PathBuf], cx: &mut Context<Self>) -> Menu {
         let single_dir = items.len() == 1 && self.selected_is_single_dir();
-        // one archive that opens like a folder: it can open in a new tab or window too (Discord, 2026-11-20)
-        let single_archive = items.len() == 1
-            && !single_dir
-            && cx.global::<crate::settings::Settings>().browse_archives
-            && items[0].exists()
-            && crate::archive_view::is_browsable(&items[0]);
-        let has_files = !self.selected_is_single_dir() || items.len() > 1;
-        let target_dir = if single_dir { items[0].clone() } else { dir.to_path_buf() };
-        let prefs = cx.global::<crate::settings::Settings>();
-        let (mp, show_flatten, explorer_theme) = (prefs.menu.clone(), prefs.show_flatten, prefs.windows_file_explorer_theme);
         // Members of an archive (ZIP, 7z, RAR... opened like a folder) have no file of their own: the rows that need one are left out
         // (a shortcut, running as administrator, compressing, tags, the Shelf, the terminal...), and the few that make sense take an
         // extracted copy first (the desktop background, installing a font). Copying out, dragging out, renaming and deleting inside work.
         let in_archive = items.iter().any(|p| crate::archive_view::split(p).is_some() && !p.exists());
+        // one archive that opens like a folder: it can open in a new tab or window too (Discord, 2026-11-20).
+        // An archive inside another archive counts too (issue 2973): it opens from its copy.
+        let single_archive = items.len() == 1
+            && !single_dir
+            && cx.global::<crate::settings::Settings>().browse_archives
+            && ((items[0].exists() && crate::archive_view::is_browsable(&items[0]))
+                || (in_archive && crate::archive_view::is_browsable_by_name(&items[0])));
+        let has_files = !self.selected_is_single_dir() || items.len() > 1;
+        let target_dir = if single_dir { items[0].clone() } else { dir.to_path_buf() };
+        let prefs = cx.global::<crate::settings::Settings>();
+        let (mp, show_flatten, explorer_theme) = (prefs.menu.clone(), prefs.show_flatten, prefs.windows_file_explorer_theme);
         let mut v: Vec<Item> = Vec::new();
 
         let open_icon = if explorer_theme {

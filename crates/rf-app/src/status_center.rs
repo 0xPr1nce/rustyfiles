@@ -1565,12 +1565,23 @@ fn extract_now(cx: &mut App, archive: std::path::PathBuf, to: ExtractTo) {
     let made2 = made.clone();
     let (reread, noted) = reread_after();
     let work = move |t: Arc<Tracker>| {
+        // an archive inside another archive (issue 2973) is extracted from its copy and what
+        // comes out lands beside the outer archive: its own place is inside that file
+        let mut archive = archive;
+        let mut parent = archive.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+        if !archive.exists() {
+            if let Some((outer, _)) = crate::archive_view::split_inside(&archive) {
+                if let Some(real) = crate::archive_view::member_file(&archive) {
+                    parent = outer.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+                    archive = real;
+                }
+            }
+        }
         let opts = crate::archive_view::options(&archive);
-        let parent = archive.parent().map(|p| p.to_path_buf()).unwrap_or_default();
         let (dest, result) = match &to {
             ExtractTo::Here => (parent.clone(), None),
             ExtractTo::Named => {
-                let d = rf_archive::smart_extract_dir(&archive);
+                let d = rf_archive::named_dir(&archive, &parent);
                 (d.clone(), Some(d))
             }
             ExtractTo::Into(d) => (d.clone(), Some(d.clone())),
