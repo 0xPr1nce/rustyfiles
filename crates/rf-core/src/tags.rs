@@ -200,6 +200,11 @@ impl TagStore {
         let text = match crate::read_config(path) {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Self::default(),
+            // Not valid text (a damaged file, not a passing lock): keep it aside like a bad JSON.
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                crate::backup_corrupt(path);
+                return Self::default();
+            }
             Err(e) => {
                 log::warn!("tags load {}: {e}", path.display());
                 return Self::default();
