@@ -397,9 +397,11 @@ fn follow(slot: Arc<Slot>, cancel: &Arc<AtomicBool>) {
             }
         }
         seen = now;
+        // (the time first: the flag is taken only for a re-walk that starts here. Taken before the time check, it was set on the first
+        // round and never cleared, so a share or cloud drive was never walked again, nor walked after it came back from an eject)
         if let Some(period) = rescan_period
-            && !slot.rescanning.swap(true, Ordering::Relaxed)
             && last_rescan.elapsed() >= period
+            && !slot.rescanning.swap(true, Ordering::Relaxed)
         {
             last_rescan = Instant::now();
             let (s2, c2) = (slot.clone(), cancel.clone());
