@@ -1545,6 +1545,13 @@ pub fn route_ipc_shown(msg: String, cx: &mut App) -> bool {
     if crate::search_pipe::handle_private(&msg, cx.global::<crate::settings::Settings>().name_index) {
         return true;
     }
+    // a setting changed from the dock's right-click menu: the open Settings window shows it (issue 2717)
+    if let Some(m) = crate::dock::control::MenuSettings::decode(&msg) {
+        if crate::dock::control::MenuSettings::of(cx.global::<crate::settings::Settings>()) != m {
+            crate::settings::update(cx, move |s| m.apply(s));
+        }
+        return true;
+    }
     if let Some(pipe) = msg.strip_prefix(crate::picker::PICK_PREFIX) {
         crate::picker::begin(pipe.to_string(), cx);
         return true;
@@ -4062,13 +4069,17 @@ impl Workspace {
         }
         let n = self.addr_suggest.len();
         match ev.keystroke.key.as_str() {
-            "down" => {
-                self.addr_sel = Some(self.addr_sel.map_or(0, |i| (i + 1) % n));
-                cx.stop_propagation();
-                cx.notify();
-            }
-            "up" => {
-                self.addr_sel = Some(self.addr_sel.map_or(n - 1, |i| (i + n - 1) % n));
+            "down" | "up" => {
+                self.addr_sel = Some(match (ev.keystroke.key.as_str(), self.addr_sel) {
+                    ("down", s) => s.map_or(0, |i| (i + 1) % n),
+                    (_, s) => s.map_or(n - 1, |i| (i + n - 1) % n),
+                });
+                // the highlighted folder goes into the box too, as in Explorer (issue 2196), so
+                // typing "\" next goes on into it; set_value sends no Change, so the list stays
+                if let Some(p) = self.addr_sel.and_then(|i| self.addr_suggest.get(i)) {
+                    let text = p.to_string_lossy().into_owned();
+                    self.address.update(cx, |s, cx| s.set_value(text, window, cx));
+                }
                 cx.stop_propagation();
                 cx.notify();
             }
@@ -8915,6 +8926,12 @@ pub(crate) fn drop_files_then(paths: &ExternalPaths, dest: PathBuf, cx: &mut App
     if sources.is_empty() {
         return;
     }
+    // Members dragged out of an archive arrive as the copies they were extracted to in TEMP, so the check for a drop into the items'
+    // own folder (`drop_with_keys`) did not know them: let go in the archive folder they came from, they were added to it a second
+    // time as "x (2)". Told by the members themselves, such a drop does nothing, as it does for files in a plain folder.
+    if crate::archive_view::dragged_members(&sources).is_some_and(|m| rf_win::dnd::is_invalid_drop(&m, &dest)) {
+        return;
+    }
     // items of the Recycle Bin, dragged from our bin page or from File Explorer's (issue 1817): the drop names their `$R` entries, so
     // the shell restores them here under their own names (`rf_win::recycle::drop_into`); our engine would move them as `$R…`
     if sources.iter().any(|p| rf_win::recycle::in_bin(p)) {
@@ -8967,12 +8984,21 @@ fn ask_drop(sources: Vec<PathBuf>, dest: PathBuf, after: Box<dyn FnOnce(&mut App
     }
     items.push(fluent_menu::Item::Separator);
     items.push(fluent_menu::Item::action(t!("İptal"), MenuIcon::Lucide(L::X), |_, _| {}));
-    // (the drop is being handled inside this window's update: the menu opens right after it)
-    cx.defer(move |cx| {
-        let _ = handle.update(cx, |_, window, cx| {
-            fluent_menu::show(fluent_menu::Menu { quick: Vec::new(), items }, at, window, cx);
+    // The drop is handled while our own drag may still be ending on its thread. The menu waits for that thread to part from the
+    // window input and then for one more frame. A menu opened sooner is closed by the parting (issue 2714).
+    cx.spawn(async move |cx| {
+        let began = std::time::Instant::now();
+        while rf_win::dnd::our_drag_running() && began.elapsed() < std::time::Duration::from_secs(5) {
+            cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
+        }
+        cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
+        let _ = cx.update(|cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                fluent_menu::show(fluent_menu::Menu { quick: Vec::new(), items }, at, window, cx);
+            });
         });
-    });
+    })
+    .detach();
 }
 
 /// The window under the pointer and the pointer's place in it (window coordinates).
@@ -8983,10 +9009,14 @@ fn window_under_cursor(cx: &mut App) -> Option<(AnyWindowHandle, Point<Pixels>)>
     cx.windows().into_iter().find_map(|h| {
         let at = h
             .update(cx, |_, window, _| {
+                // A hidden window cannot take the drop or show the menu (issue 2714).
+                let hwnd = crate::look::window::hwnd_of(window);
+                let shown = hwnd == 0
+                    || unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(windows::Win32::Foundation::HWND(hwnd as *mut _)) }.as_bool();
                 let s = window.scale_factor().max(0.01);
                 let b = window.bounds();
                 let at = point(px(p.x as f32 / s) - b.origin.x, px(p.y as f32 / s) - b.origin.y);
-                (at.x >= px(0.) && at.y >= px(0.) && at.x < b.size.width && at.y < b.size.height).then_some(at)
+                (shown && at.x >= px(0.) && at.y >= px(0.) && at.x < b.size.width && at.y < b.size.height).then_some(at)
             })
             .ok()
             .flatten()?;
@@ -9009,7 +9039,9 @@ fn drop_with_keys(sources: Vec<PathBuf>, dest: PathBuf, ctrl: bool, shift: bool,
     if rf_win::dnd::is_invalid_drop_as(&sources, &dest, crate::ops::drop_transfer(&sources, &dest, ctrl, shift)) {
         return;
     }
+    let staged = staged_drop_dir(&sources, &std::env::temp_dir());
     let (sources, held) = hold_archiver_drop(sources, &std::env::temp_dir());
+    let held = held.or(staged);
     let kind = crate::ops::drop_transfer(&sources, &dest, ctrl, shift);
     let count = sources.len();
     crate::status_center::transfer_then(cx, kind, sources, dest, move |arrived, cx| {
@@ -9018,12 +9050,36 @@ fn drop_with_keys(sources: Vec<PathBuf>, dest: PathBuf, ctrl: bool, shift: bool,
         // for a day (`sweep_old_drops`): the archiver's own copy is gone by then.
         if let Some(here) = held.filter(|_| arrived.len() >= count) {
             std::thread::spawn(move || match std::fs::remove_dir_all(&here) {
-                Ok(()) => log::info!("drop from an archiver: {} cleaned up", here.display()),
-                Err(e) => log::warn!("drop from an archiver: could not clean up {}: {e}", here.display()),
+                Ok(()) => log::info!("drop staging: {} cleaned up", here.display()),
+                Err(e) => log::warn!("drop staging: could not clean up {}: {e}", here.display()),
             });
         }
         after(cx)
     });
+}
+
+/// The one staging folder under TEMP\rustyfiles-drop that every source sits in. Virtual files are written there at the drop
+/// (issue 2705) and only swept a day later. The transfer is their last use once every item has arrived. Anything mixed or
+/// elsewhere returns None so a folder the user owns is never removed.
+fn staged_drop_dir(sources: &[PathBuf], temp: &Path) -> Option<PathBuf> {
+    let root = temp.join("rustyfiles-drop");
+    let mut dir: Option<PathBuf> = None;
+    for source in sources {
+        let rest = source.strip_prefix(&root).ok()?;
+        let mut parts = rest.components();
+        let first = match parts.next()? {
+            std::path::Component::Normal(name) => name,
+            _ => return None,
+        };
+        parts.next()?;
+        let here = root.join(first);
+        match &dir {
+            None => dir = Some(here),
+            Some(known) if *known == here => {}
+            Some(_) => return None,
+        }
+    }
+    dir
 }
 
 /// The folder under TEMP where drops from archivers are kept (see [`hold_archiver_drop`]).
@@ -9213,6 +9269,18 @@ mod archiver_drop_tests {
         // and so does a drop that mixes the two
         assert_eq!(hold_archiver_drop(vec![own.clone(), temp.join("7zEother").join("a")], &temp).0.len(), 2);
         let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    /// Issue 2705: virtual files staged for one drop are recognised for cleanup after the transfer. Mixed sources are not.
+    #[test]
+    fn one_staging_folder_is_recognised_and_mixed_sources_are_left_alone() {
+        let temp = std::env::temp_dir().join(format!("rfstaged{}", std::process::id()));
+        let here = temp.join("rustyfiles-drop").join("123-456-0");
+        let sources = vec![here.join("a.txt"), here.join("folder").join("b.txt")];
+        assert_eq!(super::staged_drop_dir(&sources, &temp), Some(here.clone()));
+        assert_eq!(super::staged_drop_dir(&[here.join("a.txt"), temp.join("mine.txt")], &temp), None);
+        assert_eq!(super::staged_drop_dir(&[here.clone()], &temp), None);
+        assert_eq!(super::staged_drop_dir(&[temp.join("rustyfiles-drop").join("..").join("mine.txt")], &temp), None);
     }
 
     /// A drop kept more than a day ago goes at the next sweep (every start); today's stays.

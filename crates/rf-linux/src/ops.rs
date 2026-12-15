@@ -313,8 +313,14 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &
         if kind == Transfer::Move {
             // the same file system: a rename, at once (into an existing folder of the same name: merged below)
             if !dst.is_dir() || !src.is_dir() {
-                if dst.is_dir() != src.is_dir() || (exists(dst) && !src.is_dir()) {
-                    let _ = remove_any(dst);
+                // A file renamed over a file replaces it in one step on Linux, so a rename that
+                // fails leaves the old file as it was; only a folder where a file goes (or the
+                // other way) has to go first, or the rename cannot work at all.
+                if exists(dst) && dst.is_dir() != src.is_dir() {
+                    if let Err(e) = remove_any(dst) {
+                        run.fail(dst, &e);
+                        continue;
+                    }
                 }
                 match std::fs::rename(src, dst) {
                     Ok(()) => {
@@ -406,12 +412,51 @@ pub fn delete_permanent(paths: &[PathBuf], tracker: &Tracker) -> anyhow::Result<
     Ok(true)
 }
 
+/// Moves `paths` into `trash` (rf-core's freedesktop implementation), reporting each one like
+/// [`delete_permanent`] does and remembering where each went in `tracker.results` (the undo record).
+fn trash_into(trash: &rf_core::freedesktop_trash::Trash, paths: &[PathBuf], tracker: &Tracker) -> anyhow::Result<bool> {
+    let mut totals = Totals::default();
+    for p in paths {
+        measure(p, &mut totals);
+    }
+    let mut run = Run { tracker, done_items: 0, total_items: totals.items, done_bytes: 0, total_bytes: totals.bytes, errors: Vec::new() };
+    tracker.bytes.set(0, totals.bytes);
+    (tracker.on_progress)(0, totals.items.max(1), None);
+    for p in paths {
+        if run.cancelled() {
+            return Ok(false);
+        }
+        let mut one = Totals::default();
+        measure(p, &mut one);
+        // one path at a time: the operation can be cancelled between two of them
+        match trash.trash(std::slice::from_ref(p)).pop() {
+            Some((_, Ok(dest))) => {
+                tracker.results.lock().unwrap().push((p.clone(), dest));
+                run.done_items = run.done_items.saturating_add(one.items.saturating_sub(1));
+                run.add_bytes(one.bytes);
+                run.step(p);
+            }
+            Some((_, Err(e))) => {
+                run.fail(p, &e);
+                run.step(p);
+            }
+            None => {}
+        }
+    }
+    if !run.errors.is_empty() {
+        anyhow::bail!("{} item(s) could not be moved to the trash:\n{}", run.errors.len(), run.errors.join("\n"));
+    }
+    Ok(true)
+}
+
 pub fn delete_tracked(paths: &[PathBuf], permanent: bool, tracker: &Tracker) -> anyhow::Result<bool> {
     if permanent {
         return delete_permanent(paths, tracker);
     }
-    // (the freedesktop trash comes with its own change, on top of the trash spec of rf-core)
-    anyhow::bail!("moving to the trash is not implemented on Linux yet")
+    let Some(trash) = rf_core::freedesktop_trash::Trash::from_env() else {
+        anyhow::bail!("no home folder: the trash cannot be found");
+    };
+    trash_into(&trash, paths, tracker)
 }
 
 #[cfg(test)]
@@ -538,6 +583,69 @@ mod tests {
         assert_eq!(std::fs::read(d.join("out/report.txt")).unwrap(), b"first");
         assert_eq!(std::fs::read(d.join("out/report (2).txt")).unwrap(), b"second");
         assert!(!d.join("a/report.txt").exists() && !d.join("b/report.txt").exists(), "both sources moved");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A deleted file goes to the freedesktop trash, not away for good, and where it went is
+    /// remembered for the undo record (the same as the Recycle Bin on Windows).
+    #[test]
+    fn trashing_a_file_moves_it_to_the_trash_and_records_it() {
+        let d = scratch("trash");
+        let trash = rf_core::freedesktop_trash::Trash::new(d.join("Trash"));
+        let f = d.join("notes.txt");
+        std::fs::write(&f, b"hello").unwrap();
+        let t = tracker();
+        assert!(trash_into(&trash, &[f.clone()], &t).unwrap());
+        assert!(!f.exists(), "the deleted file left its folder");
+        let items = trash.list().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].original_path, f);
+        assert_eq!(items[0].deletion_date.len(), 19, "YYYY-MM-DDTHH:MM:SS");
+        let results = t.results.lock().unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0], (f, items[0].trashed_path.clone()));
+        assert!(t.failures.lock().unwrap().is_empty());
+        drop(results);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// One path that cannot go does not stop the rest: the failure is recorded in the tracker and
+    /// said in the error the app shows, and the file after it is still trashed.
+    #[test]
+    fn a_file_that_cannot_be_trashed_is_reported_and_the_rest_goes() {
+        let d = scratch("trash-fail");
+        let trash = rf_core::freedesktop_trash::Trash::new(d.join("Trash"));
+        let ok = d.join("ok.txt");
+        std::fs::write(&ok, b"x").unwrap();
+        let missing = d.join("gone.txt");
+        let t = tracker();
+        let err = trash_into(&trash, &[missing.clone(), ok.clone()], &t).unwrap_err();
+        assert!(err.to_string().contains("gone.txt"), "{err}");
+        assert!(!ok.exists());
+        assert_eq!(t.results.lock().unwrap().len(), 1);
+        assert_eq!(t.failures.lock().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A move that fails must not take the file it would have replaced: a file renamed over a
+    /// file replaces it in one step on Linux, so the destination is only removed first when it is
+    /// of another kind (a folder where a file goes, or the other way).
+    #[test]
+    fn a_failed_move_keeps_the_file_it_would_have_replaced() {
+        let d = scratch("move-fails");
+        std::fs::create_dir(d.join("out")).unwrap();
+        std::fs::write(d.join("a"), b"new").unwrap();
+        std::fs::write(d.join("out/a"), b"old").unwrap();
+        let src = d.join("a");
+        let vanish = src.clone();
+        let mut t = tracker();
+        // the source is gone by the time the move runs, as when another program deletes it
+        t.ask = Some(Box::new(move |_| {
+            std::fs::remove_file(&vanish).unwrap();
+            Some(vec![Resolve::Replace])
+        }));
+        assert!(transfer(Transfer::Move, &[src], &d.join("out"), &t).is_err());
+        assert_eq!(std::fs::read(d.join("out/a")).unwrap(), b"old", "a failed move leaves the destination as it was");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

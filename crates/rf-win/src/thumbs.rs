@@ -459,8 +459,53 @@ pub fn folder_has_own_icon(attrs: u32) -> bool {
 }
 
 /// Extensions whose icon differs per file. They must not be cached by extension. CorelDRAW gives each CDR file a picture of its own design as its icon (issue 1966). Cached by extension the first design stood for every CDR file.
+/// A type that says so in the registry is one too (issue 2692: Cimatron `.elt` files each carry an icon of their own, and the first
+/// one stood for all of them).
 pub fn has_unique_icon(ext: &str) -> bool {
-    matches!(ext, "exe" | "lnk" | "ico" | "url" | "cur" | "ani" | "scr" | "cpl" | "msc" | "appref-ms" | "website" | "cdr")
+    matches!(ext, "exe" | "lnk" | "ico" | "url" | "cur" | "ani" | "scr" | "cpl" | "msc" | "appref-ms" | "website" | "cdr") || registered_per_file_icon(ext)
+}
+
+/// Whether a type's registered `DefaultIcon` is `%1` (the file itself holds its icon, as an .exe does), or a program registered an
+/// icon handler for it (`ShellEx\IconHandler`, asked for each file). Read once for each extension and kept until the program ends. A
+/// type with neither keeps one shared icon for all its files, as before.
+fn registered_per_file_icon(ext: &str) -> bool {
+    static KNOWN: Mutex<Option<std::collections::HashMap<String, bool>>> = Mutex::new(None);
+    if ext.is_empty() || ext.len() > 32 || !ext.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '+' | '~')) {
+        return false;
+    }
+    if let Some(&known) = KNOWN.lock().get_or_insert_with(Default::default).get(ext) {
+        return known;
+    }
+    // (asked outside the lock, as `has_provider` does)
+    let found = icon_registration(ext);
+    KNOWN.lock().get_or_insert_with(Default::default).insert(ext.to_string(), found);
+    found
+}
+
+/// Whether the text of a `DefaultIcon` value says that the icon is in the file itself: `%1`, with or without quotes or an icon index.
+fn is_file_icon_value(text: &str) -> bool {
+    let t = text.trim().trim_matches('"');
+    let t = t.strip_prefix('@').unwrap_or(t);
+    t == "%1" || t.strip_prefix("%1,").is_some_and(|i| i.trim().trim_start_matches('-').chars().all(|c| c.is_ascii_digit()))
+}
+
+fn icon_registration(ext: &str) -> bool {
+    use windows::Win32::UI::Shell::{ASSOCF_NONE, ASSOCSTR, ASSOCSTR_DEFAULTICON, ASSOCSTR_SHELLEXTENSION, AssocQueryStringW};
+    let dotted = wide(&format!(".{ext}"));
+    let query = |what: ASSOCSTR, extra: Option<&[u16]>| -> Option<String> {
+        let mut buf = [0u16; 260];
+        let mut len = buf.len() as u32;
+        let extra = extra.map_or(PCWSTR::null(), |e| PCWSTR(e.as_ptr()));
+        // SAFETY: the strings end in a zero and `len` is the buffer's size in characters
+        let hr = unsafe { AssocQueryStringW(ASSOCF_NONE, what, PCWSTR(dotted.as_ptr()), extra, Some(windows::core::PWSTR(buf.as_mut_ptr())), &mut len) };
+        let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        (hr == windows::Win32::Foundation::S_OK && end > 0).then(|| String::from_utf16_lossy(&buf[..end]))
+    };
+    if query(ASSOCSTR_DEFAULTICON, None).is_some_and(|v| is_file_icon_value(&v)) {
+        return true;
+    }
+    // IExtractIconW: the handler a program registered to give each file its icon
+    query(ASSOCSTR_SHELLEXTENSION, Some(&wide("{000214FA-0000-0000-C000-000000000046}"))).is_some()
 }
 
 pub struct Request {
@@ -535,8 +580,8 @@ fn urgent_image(path: &Path, size: u32, kind: Kind) -> Option<Bgra> {
 /// 1.5 s after the shell host had started. Read back from a file, an icon costs well under a millisecond. A shortcut's icon can
 /// change while the shortcut file does not (its program was updated), so an icon served from the file is made again once the
 /// workers have nothing else to do (`REFRESH`), and the file then holds the new one: a changed icon is late by one start at most.
-fn make_or_read(req: &Request) -> Option<Bgra> {
-    let make = || get_image(&req.path, req.size, req.kind).ok().map(|b| fit_to(b, kept_px(req.size, req.fit)));
+fn make_or_read(req: &Request) -> Option<Arc<Bgra>> {
+    let make = || get_image(&req.path, req.size, req.kind).ok().map(|b| Arc::new(fit_to(b, kept_px(req.size, req.fit))));
     let kind = match req.kind {
         Kind::Thumbnail => 1,
         Kind::ThumbnailOnly => 2,
@@ -559,7 +604,7 @@ fn make_or_read(req: &Request) -> Option<Bgra> {
                 }
             }
         }
-        return Some(b);
+        return Some(Arc::new(b));
     }
     let started = std::time::Instant::now();
     let made = make();
@@ -567,7 +612,7 @@ fn make_or_read(req: &Request) -> Option<Bgra> {
     if let Some(b) = &made
         && (started.elapsed() >= crate::thumb_disk::MIN_COST || kind == 4)
     {
-        crate::thumb_disk::put_safe(&store, &key, b);
+        crate::thumb_disk::put_later(store, key, b.clone());
     }
     made
 }
@@ -733,7 +778,7 @@ impl ThumbPool {
                             let req = take_next(&mut stack.lock(), quick_only);
                             let Some(req) = req else { break };
                             let started = std::time::Instant::now();
-                            let image = make_or_read(&req).map(Arc::new);
+                            let image = make_or_read(&req);
                             on_done(Response { key: req.key, image, dropped: false, waited: started - req.queued, took: started.elapsed(), urgent: false });
                         }
                         // (not the quick worker: refreshing a kept icon can hold it as a slow handler would)
@@ -814,6 +859,22 @@ mod tests {
     fn a_corel_design_has_an_icon_of_its_own() {
         assert!(super::has_unique_icon("cdr"));
         assert!(!super::has_unique_icon("txt"));
+    }
+
+    #[test]
+    fn a_type_whose_icon_is_in_the_file_has_one_per_file() {
+        // issue 2692: a registered "%1" icon is the file's own
+        assert!(super::is_file_icon_value("%1"));
+        assert!(super::is_file_icon_value("\"%1\""));
+        assert!(super::is_file_icon_value("%1,0"));
+        assert!(super::is_file_icon_value("@%1"));
+        assert!(!super::is_file_icon_value(r"%SystemRoot%\system32\imageres.dll,-102"));
+        assert!(!super::is_file_icon_value(r"C:\x\app.exe,1"));
+        assert!(!super::is_file_icon_value(""));
+        // a text file has one icon for all
+        assert!(!super::registered_per_file_icon("txt"));
+        assert!(!super::registered_per_file_icon(""));
+        assert!(!super::registered_per_file_icon(r"a\b"));
     }
 
     #[test]

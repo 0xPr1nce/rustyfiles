@@ -574,6 +574,12 @@ pub fn visible_glass_rect_on(mon: MonId, kind: Kind, cx: &App) -> Option<Rect> {
     cx.try_global::<Host>()?.dock(mon)?.geo.map(|g| g.glass(kind))
 }
 
+/// Whether this monitor's dock is away from the screen (auto-hide tucked, or hidden for a full-screen program): no icon of it is on
+/// screen to fly a minimized window to (issue 2759). `false` while the host or the dock is unknown, which tells nothing about away.
+pub fn dock_away_on(mon: MonId, cx: &App) -> bool {
+    cx.try_global::<Host>().and_then(|h| h.dock(mon)).is_some_and(|d| d.tucked || d.fullscreen)
+}
+
 /// A side island's glass as it is DRAWN NOW on this monitor's dock (device px, screen coordinates): [`visible_glass_rect_on`] with its
 /// top where a thin dock's tall side island has it at the moment. For what is placed on the island's own content (the tray strip's
 /// cells, which are centred in the glass); a panel is placed by the glass at rest, because an open panel makes the dock full.
@@ -1090,6 +1096,18 @@ fn apply_visibility(mon: MonId, cx: &mut App) {
         d.slide_gen = d.slide_gen.wrapping_add(1);
         std::mem::replace(&mut d.sliding, false)
     });
+    // (the middle island tells the shell hook again where minimized windows go: at the icon that is on screen, or nowhere while the
+    // dock is away (issue 2759); taken out first so the borrow of the host below is free)
+    let middle = host_mut(cx).and_then(|h| h.dock_mut(mon)).and_then(|d| d.middle.take());
+    if let Some(middle) = &middle {
+        middle.update(cx, |v, cx| v.visibility_changed(cx));
+    }
+    if let Some(middle) = middle
+        && let Some(h) = host_mut(cx)
+        && let Some(d) = h.dock_mut(mon)
+    {
+        d.middle = Some(middle);
+    }
     let Some(host) = cx.try_global::<Host>() else { return };
     let Some(dock) = host.dock(mon) else { return };
     let visible = !dock.fullscreen && !dock.tucked;
@@ -1986,6 +2004,16 @@ fn slide_tuck(mon: MonId, cx: &mut App) {
     super::gaps::refresh(cx);
     // The one bar follows the dock. It goes as the dock tucks away and stands again as the dock comes up.
     super::band_backdrop::refresh(cx);
+    // (the minimize targets follow the dock's away state at once, slide or no slide (issue 2759))
+    let middle = host_mut(cx).and_then(|h| h.dock_mut(mon)).and_then(|d| d.middle.take());
+    if let Some(middle) = middle {
+        middle.update(cx, |v, cx| v.visibility_changed(cx));
+        if let Some(h) = host_mut(cx)
+            && let Some(d) = h.dock_mut(mon)
+        {
+            d.middle = Some(middle);
+        }
+    }
     cx.spawn(async move |cx| {
         loop {
             // One step per refresh of the display (`DwmFlush` on a worker thread): a 15 ms timer, which Windows rounds to its own

@@ -57,6 +57,19 @@ const POLL_MS: u64 = 60;
 const POLL_NEAR_MS: u64 = 16;
 /// Events that arrive while a walk over the windows runs make one more walk, no sooner than this after the last one.
 const READ_GAP_MS: u64 = 50;
+/// Smooth height transition when switching between a maximized thin bar and floating islands (issue 2580).
+const MAXIMIZED_TRANSITION_MS: u32 = 200;
+
+fn transition_duration(animations: bool, maximized_transition: bool) -> u32 {
+    if !animations {
+        return 0;
+    }
+    if maximized_transition {
+        MAXIMIZED_TRANSITION_MS
+    } else {
+        plan::hover_duration(true)
+    }
+}
 
 /// The setting is on (read by the task-list callback on another thread: one atomic, nothing else, when it is off).
 static ENABLED: AtomicBool = AtomicBool::new(false);
@@ -101,6 +114,8 @@ struct MonThin {
     zone: Option<Zone>,
     /// 1: the full dock, 0: the thin one. Starts full and settled.
     grow: Presence,
+    /// Last seen maximized state, to give maximized/restore transitions a smoother 200 ms ease-out.
+    last_maximized: bool,
     waker: Option<Task<()>>,
     wake_gen: u64,
 }
@@ -112,7 +127,7 @@ impl MonThin {
         let mut model = Model::new();
         model.inputs.enabled = enabled;
         model.inputs.keep_thin_on_hover = keep_thin_on_hover;
-        MonThin { mon, model, zone: None, grow, waker: None, wake_gen: 0 }
+        MonThin { mon, model, zone: None, grow, last_maximized: false, waker: None, wake_gen: 0 }
     }
 }
 
@@ -647,9 +662,11 @@ fn reevaluate(mon: MonId, cx: &mut App) {
     m.model.inputs.open = open;
     let look = m.model.look(now);
     log::debug!("dock: thin look of dock {}: {:?} -> thin {} (wake {:?})", mon.0, m.model.inputs, look.thin, look.wake_at);
+    let maximized_transition = m.last_maximized != m.model.inputs.maximized;
+    m.last_maximized = m.model.inputs.maximized;
     let mut motion = false;
     if look.thin == m.grow.is_in() {
-        m.grow.set_duration(plan::hover_duration(crate::settings::animations()));
+        m.grow.set_duration(transition_duration(crate::settings::animations(), maximized_transition));
         if look.thin {
             m.grow.leave(now);
         } else {
@@ -697,7 +714,15 @@ fn reevaluate(mon: MonId, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     // (explicit names: `super::*` would bring the toolkit's own `test` attribute along and shadow the standard one)
-    use super::{ENABLED, Ordering, Slot, Squeeze, compact_picture, fit_glass, picture, plan, task_changed, titles_wanted};
+    use super::{ENABLED, MAXIMIZED_TRANSITION_MS, Ordering, Slot, Squeeze, compact_picture, fit_glass, picture, plan, task_changed, titles_wanted, transition_duration};
+
+    #[test]
+    fn maximized_transition_uses_200ms_and_hover_keeps_160ms() {
+        assert_eq!(transition_duration(true, true), MAXIMIZED_TRANSITION_MS);
+        assert_eq!(transition_duration(true, false), plan::hover_duration(true));
+        assert_eq!(transition_duration(false, true), 0);
+        assert_eq!(transition_duration(false, false), 0);
+    }
     use rf_win::dock::layout::{self, ICON_REST};
     use rf_win::dock::magnify::{self, Frame};
 
