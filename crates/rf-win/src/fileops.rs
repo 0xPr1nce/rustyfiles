@@ -470,6 +470,9 @@ pub struct Tracker {
     /// shows its own "in use" window (it may close the programs) and answers whether to try them again. Without it, the shell's own
     /// "File In Use" window comes up as before.
     pub in_use: Option<Box<dyn Fn(&[PathBuf], Held) -> bool + Send + Sync>>,
+    /// Asked (on the worker thread, blocking) before a copy that does not fit: the destination, the bytes needed and the bytes free.
+    /// Without it the copy starts anyway.
+    pub no_room: Option<Box<dyn Fn(&Path, u64, u64) -> NoRoom + Send + Sync>>,
     /// Gives the operation's card a new title (from any thread), when the work turns out to be other than it said: a recycle
     /// that Windows does as a permanent delete (issue 1442).
     pub retitle: Option<Box<dyn Fn(String) + Send + Sync>>,
@@ -499,6 +502,15 @@ pub enum Held {
     Move,
 }
 
+/// The answer to [`Tracker::no_room`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoRoom {
+    /// Look at the free space again.
+    Retry,
+    Anyway,
+    Cancel,
+}
+
 impl Tracker {
     pub fn set_verify(&self, v: crate::fastcopy::Verify) {
         self.verify.store(v as u8, Ordering::Relaxed);
@@ -524,6 +536,7 @@ impl Tracker {
             ask: None,
             failures: Default::default(),
             in_use: None,
+            no_room: None,
             retitle: None,
         }
     }

@@ -142,6 +142,26 @@ pub(crate) async fn settle_in_use(paths: Vec<PathBuf>, why: &'static str, skip: 
     }
 }
 
+/// The question before a copy into `folder` that does not fit on its disk.
+pub(crate) async fn ask_no_room(folder: PathBuf, need: u64, free: u64, handle: AnyWindowHandle, cx: &mut AsyncApp) -> fileops::NoRoom {
+    use crate::prompt::{Kind, Rich};
+    use fileops::NoRoom;
+    use gpui_kit::assets::IconName as L;
+    let disk = folder.components().next().map(|c| c.as_os_str().to_string_lossy().into_owned()).unwrap_or_default();
+    let name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| folder.display().to_string());
+    let place = folder.parent().map(|d| SharedString::from(d.display().to_string()));
+    let title = t!("{disk} üzerinde yeterli yer yok").replace("{disk}", &disk);
+    let msg = t!("{need} gerekiyor, {free} boş.").replace("{need}", &rf_core::format::size(need)).replace("{free}", &rf_core::format::size(free));
+    let rich = Rich { symbol: L::HardDrive, item: (L::Folder, name.into(), place), list: None };
+    let labels = vec![(t!("Yeniden dene").into(), Kind::Primary), (t!("Yine de devam et").into(), Kind::Normal), (t!("İptal").into(), Kind::Normal)];
+    let Ok(rx) = handle.update(cx, |_, window, cx| crate::prompt::pick_rich(title, msg, Some(rich), labels, window, cx)) else { return NoRoom::Cancel };
+    match rx.await {
+        Ok(0) => NoRoom::Retry,
+        Ok(1) => NoRoom::Anyway,
+        _ => NoRoom::Cancel,
+    }
+}
+
 /// The "in use" window's layout: a big lock, the item with its icon, name and folder, and the programs that hold it.
 fn in_use_rich(paths: &[PathBuf], holders: &[rf_win::lockers::Locker]) -> crate::prompt::Rich {
     use gpui_kit::assets::IconName as L;
