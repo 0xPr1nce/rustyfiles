@@ -28,6 +28,8 @@ use crate::theme::{self, Palette};
 
 /// Details columns that are as wide as what they show.
 mod auto_cols;
+/// The text of the heatmap's age column.
+mod file_age;
 /// Columns for any Windows property (the "Diğer sütunlar…" columns).
 pub(crate) mod prop_cols;
 /// The Photos layout: justified rows of pictures under month headers.
@@ -487,43 +489,81 @@ fn list_line(p: &Palette, alternating: bool, striped: bool) -> (bool, Hsla) {
     }
 }
 
-/// The "Recent changes heatmap" scale, One Commander's "Color File Age" legend read off its settings (1h 10', 2d, 20d, 6m, 1y, 5y):
-/// an item's age in minutes and the hue it gets there, in degrees. Between two marks the hue moves evenly on a logarithmic scale of
-/// the age; past the last one it stays violet.
-const HEAT_SCALE: [(f32, f32); 8] = [
-    (0., 0.),
-    (70., 21.),
-    (2. * 1440., 74.),
-    (20. * 1440., 92.),
-    (182. * 1440., 165.),
-    (365. * 1440., 200.),
-    (5. * 365. * 1440., 243.),
-    (10. * 365. * 1440., 268.),
+/// The "Recent changes heatmap" scale: an item's age in minutes and its colour there, as hue in degrees, saturation and lightness.
+/// Measured off One Commander 3.108's own "Color File Age" badges (its default saturation 200 and lightness 190 of 240): red
+/// now, yellow at a day, green by three weeks, turquoise at a month, blue at six months, lilac at a year, and from about eight
+/// months on paler and greyer the older it is. Between two marks the colour moves evenly on a logarithmic scale of the age; past
+/// the last one it stays. (The first version of this scale put twenty days at 92°, so everything from two days to three weeks
+/// was the same yellow-green.)
+const HEAT_SCALE: [(f32, f32, f32, f32); 15] = [
+    (0., 0., 0.83, 0.79),
+    (70., 20., 0.83, 0.79),
+    (1440., 52., 0.83, 0.79),
+    (3. * 1440., 70., 0.83, 0.79),
+    (20. * 1440., 162., 0.83, 0.79),
+    (31. * 1440., 181., 0.83, 0.79),
+    (60. * 1440., 190., 0.83, 0.79),
+    (90. * 1440., 198., 0.83, 0.79),
+    (180. * 1440., 225., 0.83, 0.79),
+    (245. * 1440., 236., 0.81, 0.84),
+    (300. * 1440., 244., 0.78, 0.87),
+    (365. * 1440., 254., 0.80, 0.91),
+    (2. * 365. * 1440., 264., 0.64, 0.91),
+    (3. * 365. * 1440., 269., 0.45, 0.92),
+    (10. * 365. * 1440., 275., 0.25, 0.92),
 ];
 
-/// The tint of an item's box with the "Recent changes heatmap" on, for an item last modified or created at `changed_ms` (`now_ms`
-/// is the time of the frame): One Commander's rainbow, red for what changed just now, through orange, yellow and green (days and
-/// weeks), turquoise and blue (months, a year), to violet for five years and more ([`HEAT_SCALE`]). Every age gets the same light
-/// strength, so the hue alone tells the age and the names and the selection read as before.
-pub(crate) fn heat_fill(changed_ms: i64, now_ms: i64, dark: bool) -> Option<Hsla> {
-    if changed_ms <= 0 {
-        return None;
-    }
-    let hue = heat_hue((now_ms - changed_ms).max(0) as f32 / 60_000.);
-    Some(hsla(hue / 360., 0.8, if dark { 0.6 } else { 0.55 }, if dark { 0.22 } else { 0.2 }))
-}
-
-/// The hue in degrees for an age in minutes (see [`HEAT_SCALE`]).
-fn heat_hue(minutes: f32) -> f32 {
+/// Hue (degrees), saturation and lightness for an age in minutes (see [`HEAT_SCALE`]).
+fn heat_color(minutes: f32) -> (f32, f32, f32) {
     let at = |m: f32| (1. + m).ln();
-    let x = at(minutes);
+    let x = at(minutes.max(0.));
     for w in HEAT_SCALE.windows(2) {
-        let ((m0, h0), (m1, h1)) = (w[0], w[1]);
+        let ((m0, h0, s0, l0), (m1, h1, s1, l1)) = (w[0], w[1]);
         if minutes <= m1 {
-            return h0 + (h1 - h0) * ((x - at(m0)) / (at(m1) - at(m0))).clamp(0., 1.);
+            let t = ((x - at(m0)) / (at(m1) - at(m0))).clamp(0., 1.);
+            return (h0 + (h1 - h0) * t, s0 + (s1 - s0) * t, l0 + (l1 - l0) * t);
         }
     }
-    HEAT_SCALE[HEAT_SCALE.len() - 1].1
+    let (_, h, s, l) = HEAT_SCALE[HEAT_SCALE.len() - 1];
+    (h, s, l)
+}
+
+/// The age in minutes of an item that changed at `changed_ms`, None for an unknown date; a date in the future (a clock that was
+/// ahead) counts as just now.
+fn heat_minutes(changed_ms: i64, now_ms: i64) -> Option<f32> {
+    (changed_ms > 0).then(|| (now_ms - changed_ms).max(0) as f32 / 60_000.)
+}
+
+/// The tint of an item's box with the "Recent changes heatmap" on, for an item last modified or created at `changed_ms` (`now_ms`
+/// is the time of the frame): the hue of [`HEAT_SCALE`], at one light strength for every age so that the names and the
+/// selection read as before; what is years old is greyer, as its badge is.
+pub(crate) fn heat_fill(changed_ms: i64, now_ms: i64, dark: bool) -> Option<Hsla> {
+    let (h, s, _) = heat_color(heat_minutes(changed_ms, now_ms)?);
+    Some(hsla(h / 360., s, if dark { 0.6 } else { 0.55 }, if dark { 0.22 } else { 0.2 }))
+}
+
+/// How the age column's badge is drawn: its fill, its text and, on glass, its edge.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct HeatBadge {
+    fill: Hsla,
+    text: Hsla,
+    edge: Option<Hsla>,
+}
+
+/// The age column's badge for an item that changed at `changed_ms`: the hue of [`HEAT_SCALE`] in every theme, as that is what
+/// tells the age, with its lightness made for the theme. Light: One Commander's own opaque pastel with dark text. Dark: the same
+/// hue deeper with light text, as a pastel badge stood out of a dark list like a sticker; what is years old gets darker and greyer
+/// there as it gets paler and greyer in light. Glass (`liquid`): see-through, with an edge of its own hue, as the other controls
+/// on glass are.
+fn heat_badge(changed_ms: i64, now_ms: i64, dark: bool, liquid: bool) -> Option<HeatBadge> {
+    let (h, s, l) = heat_color(heat_minutes(changed_ms, now_ms)?);
+    let (s, l) = if dark { (s * 0.78, 0.40 - (l - 0.79) * 0.8) } else { (s, l) };
+    let alpha = if liquid { 0.72 } else { 1. };
+    Some(HeatBadge {
+        fill: hsla(h / 360., s, l, alpha),
+        text: if dark { hsla(0., 0., 0.95, 1.) } else { rgb(0x1b2230).into() },
+        edge: liquid.then(|| hsla(h / 360., s, if dark { 0.6 } else { 0.55 }, 0.55)),
+    })
 }
 
 fn now_ms() -> i64 {
@@ -731,6 +771,8 @@ fn join_description(parts: &[Option<String>]) -> String {
 #[derive(Clone, Copy)]
 struct Cols {
     modified: bool,
+    /// The heatmap's age column (see `heat_column`).
+    modified_age: bool,
     created: bool,
     kind: bool,
     size: bool,
@@ -744,7 +786,7 @@ struct Cols {
 /// The widths the Details columns after Name are drawn at (see `FolderView::drawn_widths`).
 struct DrawnWidths {
     /// as `FolderView::col_widths`
-    cols: [f32; 11],
+    cols: [f32; 12],
     /// the Type column's (Location in results from several folders)
     kind: Pixels,
     /// the property columns', in their order
@@ -753,11 +795,20 @@ struct DrawnWidths {
     cut: Option<usize>,
 }
 
-/// The Name column's index for the column drag (the other columns are 0..11, see `col_widths`).
-const NAME_COL: usize = 11;
+/// The heatmap's age column's index for the column drag (see `col_widths`).
+const AGE_COL: usize = 11;
+/// The Name column's index for the column drag (the other columns are 0..12, see `col_widths`).
+const NAME_COL: usize = 12;
 /// The Location column's index for the column drag: in search results it stands where the Type column stands in a folder, but it
 /// keeps a width of its own (`ColumnPrefs::location_width`, issue 2417).
-const LOCATION_COL: usize = 12;
+const LOCATION_COL: usize = 13;
+
+/// With the heatmap on and its style "column", Details shows the age as a coloured badge in a column of its own instead of
+/// tinting every row (issue 352 asked for the date column coloured by age, as One Commander's "Color File Age"); the other
+/// views keep the tint, they have no columns to put it in.
+fn heat_column(s: &crate::settings::Settings) -> bool {
+    s.heatmap && s.heatmap_style == crate::settings::HeatStyle::Column
+}
 
 /// The Location column's width now: the drag in progress wins, then the width the user dragged it to, then the automatic share of
 /// the free width. Pure.
@@ -784,6 +835,7 @@ pub(crate) enum ColKey {
     GitAuthor,
     GitDate,
     GitHash,
+    ModifiedAge,
     Modified,
     Created,
     Kind,
@@ -792,7 +844,7 @@ pub(crate) enum ColKey {
 
 impl ColKey {
     /// The order they always stood in.
-    pub(crate) const DEFAULT: [ColKey; 11] = [
+    pub(crate) const DEFAULT: [ColKey; 12] = [
         ColKey::Tags,
         ColKey::Git,
         ColKey::Sync,
@@ -800,6 +852,7 @@ impl ColKey {
         ColKey::GitAuthor,
         ColKey::GitDate,
         ColKey::GitHash,
+        ColKey::ModifiedAge,
         ColKey::Modified,
         ColKey::Created,
         ColKey::Kind,
@@ -816,6 +869,7 @@ impl ColKey {
             ColKey::GitAuthor => "git_author",
             ColKey::GitDate => "git_date",
             ColKey::GitHash => "git_hash",
+            ColKey::ModifiedAge => "modified_age",
             ColKey::Modified => "modified",
             ColKey::Created => "created",
             ColKey::Kind => "type",
@@ -841,6 +895,10 @@ pub(crate) fn col_order(saved: &[String]) -> Vec<ColKey> {
         if !out.contains(&k) {
             out.push(k);
         }
+    }
+    // A saved layout from before the age column still keeps it next to the date.
+    if !out.contains(&ColKey::ModifiedAge) && let Some(i) = out.iter().position(|k| *k == ColKey::Modified) {
+        out.insert(i, ColKey::ModifiedAge);
     }
     for k in ColKey::DEFAULT {
         if !out.contains(&k) {
@@ -937,6 +995,13 @@ mod col_order_tests {
         assert_eq!(&o[..2], &[ColKey::Size, ColKey::Kind]);
         assert_eq!(o.len(), ColKey::DEFAULT.len(), "every column once");
         assert_eq!(o[2], ColKey::Tags, "then the default order");
+    }
+
+    #[test]
+    fn a_saved_layout_without_age_puts_it_before_the_modified_date() {
+        let saved = ["type".to_string(), "modified".to_string(), "size".to_string()];
+        let order = col_order(&saved);
+        assert_eq!(&order[..4], &[ColKey::Kind, ColKey::ModifiedAge, ColKey::Modified, ColKey::Size]);
     }
 
     #[test]
@@ -1305,7 +1370,9 @@ pub struct FolderView {
     row_size: u8,
     /// Column resize in progress: (column, mouse x at start, width at start), live widths.
     col_drag: Option<(usize, f32, f32)>,
-    col_live: Option<[f32; 11]>,
+    col_live: Option<[f32; 12]>,
+    /// While the heatmap's age column shows, a redraw every 30 seconds, so that "5 min" does not stay "5 min".
+    age_refresh: Option<Task<()>>,
     /// The grouped Grid's lines and, per visible index, the line its row of tiles starts at; with what they were made for (rows,
     /// visible items, columns, slices per row).
     grid_units: std::rc::Rc<(Vec<GridUnit>, Vec<usize>)>,
@@ -1828,6 +1895,7 @@ impl FolderView {
             hbar_grab: std::rc::Rc::new(std::cell::Cell::new(0.)),
             drag_room: (0., 0.),
             col_live: None,
+            age_refresh: None,
             col_dragged: 0,
             col_save_gen: 0,
             auto_cols: Default::default(),
@@ -3450,6 +3518,7 @@ impl FolderView {
         } else if let Location::Search { root, query } = self.location().clone() {
             let include_hidden = self.filter.show_hidden;
             let use_index = cx.global::<crate::settings::Settings>().search_index;
+            let max_results = cx.global::<crate::settings::Settings>().search_max_results.max(1);
             // "tag:Kırmızı" / "etiket:kırmızı": tagged items under this folder (Files' tag: query)
             let tag_paths: Option<Vec<PathBuf>> = {
                 let lower = rf_core::entry::fold_case(&query);
@@ -3511,7 +3580,7 @@ impl FolderView {
                         let mut paths = Vec::new();
                         for (drive, state, _, _) in rf_win::indexer::status() {
                             if state == rf_win::indexer::State::Ready
-                                && let Some(found) = rf_win::indexer::search(&own, &drive, include_hidden, 50_000usize.saturating_sub(paths.len()))
+                                && let Some(found) = rf_win::indexer::search(&own, &drive, include_hidden, max_results.saturating_sub(paths.len()))
                             {
                                 paths.extend(found);
                             }
@@ -3523,7 +3592,7 @@ impl FolderView {
                     }
                     // (Windows Search gave up on: the walk keeps saying so)
                     let mut windows_silent = false;
-                    if let Some(paths) = rf_win::indexer::search(&own, &root, include_hidden, 50_000) {
+                    if let Some(paths) = rf_win::indexer::search(&own, &root, include_hidden, max_results) {
                         let looked_up = t_index.elapsed();
                         found = send_index_hits(&paths, &tx, &cancel);
                         log::info!("search: the index answered \"{query}\" in {} with {} hits ({looked_up:?} to find, {:?} with details)", root.display(), found, t_index.elapsed());
@@ -3553,7 +3622,7 @@ impl FolderView {
                         let (done_tx, done_rx) = std::sync::mpsc::channel();
                         let _ = std::thread::Builder::new().name("rf-wsearch".into()).spawn(move || {
                             let stop = || cancel2.load(Ordering::Relaxed) || given_up2.load(Ordering::Relaxed);
-                            let r = rf_win::wsearch::search(&root2, &query2, 50_000, &stop, &mut |hits| {
+                            let r = rf_win::wsearch::search(&root2, &query2, max_results, &stop, &mut |hits| {
                                 delivered2.fetch_add(hits.len().max(1), Ordering::Relaxed);
                                 let mut es = Vec::with_capacity(hits.len());
                                 let mut ps = Vec::with_capacity(hits.len());
@@ -3608,7 +3677,7 @@ impl FolderView {
                     if !windows_silent {
                         let _ = tx.unbounded_send(Msg::Stage(SearchStage::Walk));
                     }
-                    let q = rf_win::search::SearchQuery { root, pattern: own, include_hidden, max_results: 50_000 };
+                    let q = rf_win::search::SearchQuery { root, pattern: own, include_hidden, max_results };
                     let tx2 = tx.clone();
                     let r = rf_win::search::search(&q, &|| cancel.load(Ordering::Relaxed), &mut |hits| {
                         let mut es = Vec::with_capacity(hits.len());
@@ -3638,17 +3707,25 @@ impl FolderView {
                     // but every open/copy would fail later)
                     Some((archive, inner)) => match crate::archive_view::password_gate(&archive) {
                         Some(wrong) => Err(format!("{}{}{}", crate::archive_view::PASSWORD_MARK, wrong as u8, archive.display())),
-                        None => crate::archive_view::list_inside(&archive, &inner)
-                            .map(|es| {
-                                let n = es.len();
-                                all.extend(es.iter().cloned());
-                                let _ = tx2.unbounded_send(Msg::Batch(es));
-                                n
-                            })
-                            .map_err(|e| match crate::archive_view::password_problem(&e) {
-                                Some(wrong) => format!("{}{}{}", crate::archive_view::PASSWORD_MARK, wrong as u8, archive.display()),
-                                None => format!("{e:#}"),
-                            }),
+                        // an archive inside the archive is read from its copy (issue 2973) and
+                        // asks for its own password when it has one
+                        None => {
+                            let (archive, inner) = crate::archive_view::resolved(archive, inner);
+                            match crate::archive_view::password_gate(&archive) {
+                                Some(wrong) => Err(format!("{}{}{}", crate::archive_view::PASSWORD_MARK, wrong as u8, archive.display())),
+                                None => crate::archive_view::list_inside(&archive, &inner)
+                                    .map(|es| {
+                                        let n = es.len();
+                                        all.extend(es.iter().cloned());
+                                        let _ = tx2.unbounded_send(Msg::Batch(es));
+                                        n
+                                    })
+                                    .map_err(|e| match crate::archive_view::password_problem(&e) {
+                                        Some(wrong) => format!("{}{}{}", crate::archive_view::PASSWORD_MARK, wrong as u8, archive.display()),
+                                        None => format!("{e:#}"),
+                                    }),
+                            }
+                        }
                     },
                     None => match ahead {
                         Some((rx, ahead_cancel)) => crate::launch_prefetch::relay(rx, ahead_cancel, &|| cancel.load(Ordering::Relaxed), &mut |b| {
@@ -8246,12 +8323,12 @@ impl FolderView {
 
     /// Column widths (modified, created, type, size, tags, git, sync): the live drag, else Settings, with every column nobody has
     /// dragged at the width its content measures (`auto_cols.rs`).
-    /// …then the commit columns (message, author, date, hash) at 7..11.
-    fn col_widths(&self, cx: &App) -> [f32; 11] {
+    /// …then the commit columns at 7..11 and the modified age at 11.
+    fn col_widths(&self, cx: &App) -> [f32; 12] {
         self.col_live.unwrap_or_else(|| {
             let c = self.col_prefs(cx);
             let (a, b, g) = (c.widths, c.extra_widths, c.git_widths);
-            self.auto_cols.apply([a[0], a[1], a[2], a[3], b[0], b[1], b[2], g[0], g[1], g[2], g[3]].map(f32::from))
+            self.auto_cols.apply([a[0], a[1], a[2], a[3], b[0], b[1], b[2], g[0], g[1], g[2], g[3], c.modified_age_width].map(f32::from))
         })
     }
 
@@ -8312,7 +8389,8 @@ impl FolderView {
         let date = take(c.git_date && repo, w[9]);
         let author = take(c.git_author && repo, w[8]);
         let hash = take(c.git_hash && repo, w[10]);
-        Cols { modified, created, kind, size, tags, git, sync, commit: [message, author, date, hash] }
+        let modified_age = heat_column(cx.global::<crate::settings::Settings>()) && self.view_mode == ViewMode::Details;
+        Cols { modified, modified_age, created, kind, size, tags, git, sync, commit: [message, author, date, hash] }
     }
 
     /// The Details columns after Name, sideways: how wide they are together, and how much of that the pane shows beside the Name
@@ -8346,6 +8424,7 @@ impl FolderView {
                     ColKey::GitDate => (vis.commit[2], 9),
                     ColKey::GitHash => (vis.commit[3], 10),
                     ColKey::Modified => (vis.modified, 0),
+                    ColKey::ModifiedAge => (vis.modified_age, AGE_COL),
                     ColKey::Created => (vis.created, 1),
                     ColKey::Kind => (vis.kind, 2),
                     ColKey::Size => (vis.size, 3),
@@ -8390,7 +8469,7 @@ impl FolderView {
         let vis = self.visible_cols(cx);
         let w = self.col_widths(cx);
         let mut used = 0.;
-        for (on, width) in [(vis.modified, w[0]), (vis.created, w[1]), (vis.size, w[3]), (vis.tags, w[4]), (vis.git, w[5]), (vis.sync, w[6])] {
+        for (on, width) in [(vis.modified, w[0]), (vis.modified_age, w[AGE_COL]), (vis.created, w[1]), (vis.size, w[3]), (vis.tags, w[4]), (vis.git, w[5]), (vis.sync, w[6])] {
             if on {
                 used += width;
             }
@@ -8488,7 +8567,7 @@ impl FolderView {
         let vis = self.visible_cols(cx);
         let w = self.col_widths(cx);
         let mut used = 0.;
-        for (on, width) in [(vis.modified, w[0]), (vis.created, w[1]), (vis.size, w[3]), (vis.tags, w[4]), (vis.git, w[5]), (vis.sync, w[6])] {
+        for (on, width) in [(vis.modified, w[0]), (vis.modified_age, w[AGE_COL]), (vis.created, w[1]), (vis.size, w[3]), (vis.tags, w[4]), (vis.git, w[5]), (vis.sync, w[6])] {
             if on {
                 used += width;
             }
@@ -8658,6 +8737,9 @@ impl FolderView {
                         cells.push((ColKey::commit(i), plain(id, label, w[7 + i]).child(handle(7 + i, cx))));
                     }
                 }
+                if vis.modified_age {
+                    cells.push((ColKey::ModifiedAge, col("h-age", t!("Dosya yaşı"), SortKey::Modified, Some(px(w[AGE_COL])), false, cx).justify_center().relative().child(handle(AGE_COL, cx))));
+                }
                 if vis.modified {
                     cells.push((ColKey::Modified, col("h-mod", t!("Değiştirme tarihi"), SortKey::Modified, Some(px(w[0])), false, cx).relative().child(handle(0, cx))));
                 }
@@ -8728,6 +8810,7 @@ impl FolderView {
         match ix {
             0..=3 => c.widths[ix] = width,
             4..=6 => c.extra_widths[ix - 4] = width,
+            AGE_COL => c.modified_age_width = width,
             _ => c.git_widths[(ix - 7).min(3)] = width,
         }
     }
@@ -8769,6 +8852,7 @@ impl FolderView {
             c.extra_widths = d.extra_widths;
             c.git_widths = d.git_widths;
             c.location_width = d.location_width;
+            c.modified_age_width = d.modified_age_width;
         });
         self.fit_name_col(window, cx);
     }
@@ -8790,6 +8874,7 @@ impl FolderView {
         let stock = match ix {
             0..=3 => d.widths[ix],
             4..=6 => d.extra_widths[ix - 4],
+            AGE_COL => d.modified_age_width,
             _ => d.git_widths[(ix - 7).min(3)],
         };
         self.update_cols(cx, |c| Self::store_col_width(c, ix, stock));
@@ -8871,13 +8956,15 @@ impl FolderView {
         }
         let alternating = prefs.alternating_rows;
         let single_click = prefs.single_click;
-        let heat_now = prefs.heatmap.then(now_ms);
+        // (with the style "column" the age has a column of its own and the rows stay plain)
+        let heat_now = (prefs.heatmap && !heat_column(prefs)).then(now_ms);
         // folders inside an archive have no size of their own to measure
         let measurable = !self.location().path().is_some_and(crate::archive_view::is_browsable_path);
         let folder_sizes = self.folder_sizes_here(cx) || prefs.folder_sizes_everything;
         let on_disk = prefs.folder_size_on_disk;
         let vis = self.visible_cols(cx);
         let show_date = vis.modified;
+        let age_now = vis.modified_age.then(now_ms);
         let show_created = vis.created;
         let show_type = vis.kind;
         let show_size = vis.size;
@@ -8887,6 +8974,11 @@ impl FolderView {
         let h_off = self.h_off;
         let grouped = self.grouped();
         let row_h = self.row_h();
+        // The age badge is a small box of one width for every age (as One Commander has it), a few pixels shorter than the row,
+        // wide enough for "10 min" with the edge it has on glass.
+        let age_badge_h = (f32::from(row_h) - 4.).min(22.);
+        let age_badge_text = px(f32::from(list_text).min(age_badge_h - 4.));
+        let age_badge_w = px((f32::from(age_badge_text) * 4.2).max(56.));
         let (col_tags, col_git, col_sync) = (vis.tags, vis.git, vis.sync);
         // columns for Windows properties: None (and nothing else below runs) when the user has added none
         let prop_ctx = self.props_row_ctx(cx);
@@ -9290,6 +9382,29 @@ impl FolderView {
                     cells.extend(git_cell.map(|c| (ColKey::Git, c.into_any_element())));
                     cells.extend(sync_cell.map(|c| (ColKey::Sync, c.into_any_element())));
                     cells.extend(commit_cells);
+                    cells.extend(age_now.map(|now| {
+                        // the later of modified and created, as the tint of the other views (a copied file keeps its source's date);
+                        // minutes rounded as Date modified's "22 min ago" is, so that the two agree
+                        let changed = e.modified_ms.max(e.created_ms);
+                        let badge = heat_minutes(changed, now).zip(heat_badge(changed, now, p.dark, p.liquid)).map(|(m, badge)| {
+                            h_flex()
+                                .w(age_badge_w)
+                                .max_w_full()
+                                .h(px(age_badge_h))
+                                .px(px(5.))
+                                .items_center()
+                                .justify_end()
+                                .rounded(theme::RADIUS_SM)
+                                .bg(badge.fill)
+                                .when_some(badge.edge, |d, edge| d.border_1().border_color(edge))
+                                .text_color(badge.text)
+                                .text_size(age_badge_text)
+                                .line_height(px(age_badge_h - 2.))
+                                .child(div().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().child(file_age::label(m.round() as u64)))
+                        });
+                        let cell = h_flex().w(px(cw[AGE_COL])).flex_shrink_0().px_2().items_center().justify_center().overflow_hidden().children(badge);
+                        (ColKey::ModifiedAge, cell.into_any_element())
+                    }));
                     cells.extend(show_date.then(|| (ColKey::Modified, {
                     div()
                         .w(px(cw[0]))
@@ -9381,6 +9496,20 @@ impl FolderView {
         let list_rows_before = std::mem::take(&mut self.list_rows);
         // (every group folded leaves no item but the groups' headers: that is not an empty folder)
         let shown = count.max(self.rows.len());
+        if self.view_mode == ViewMode::Details && heat_column(cx.global::<crate::settings::Settings>()) && count > 0 {
+            // Only a rendered Details pane arms the next tick. Hidden tabs stop after the pending tick.
+            if self.age_refresh.is_none() {
+                self.age_refresh = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_secs(30)).await;
+                    let _ = this.update(cx, |view, cx| {
+                        view.age_refresh = None;
+                        cx.notify();
+                    });
+                }));
+            }
+        } else {
+            self.age_refresh = None;
+        }
         let mut side_bar = false;
         // Details and Grid get a scrollbar over the list (Columns has one list per column).
         let mut list_body = false;
@@ -13515,29 +13644,40 @@ mod a11y_description_tests {
 
 #[cfg(test)]
 mod heatmap_tests {
-    use super::{heat_fill, heat_hue};
+    use super::{heat_badge, heat_color, heat_fill};
 
-    /// The heatmap follows One Commander's legend: red now, yellow-green at two days, green at twenty, turquoise at six months,
-    /// blue at a year, violet from five years; the same strength for every age, none for an unknown date.
+    /// The heatmap follows One Commander's badges as measured: red now, yellow at a day, green by three weeks, turquoise at a
+    /// month, blue at six months, lilac at a year and paler after; the same strength of tint for every age, none for an unknown
+    /// date.
     #[test]
-    fn the_hue_follows_one_commanders_legend() {
+    fn the_colours_follow_one_commanders_badges() {
         let day = 1440.;
+        let hue = |m: f32| heat_color(m).0;
         let near = |a: f32, b: f32| (a - b).abs() < 0.5;
-        assert!(near(heat_hue(0.), 0.));
-        assert!(near(heat_hue(70.), 21.));
-        assert!(near(heat_hue(2. * day), 74.));
-        assert!(near(heat_hue(20. * day), 92.));
-        assert!(near(heat_hue(182. * day), 165.));
-        assert!(near(heat_hue(365. * day), 200.));
-        assert!(near(heat_hue(5. * 365. * day), 243.));
-        assert!(near(heat_hue(50. * 365. * day), 268.));
-        // older is always further along
-        let ages = [1., 30., 300., day, 5. * day, 60. * day, 300. * day, 3. * 365. * day, 8. * 365. * day];
-        assert!(ages.windows(2).all(|w| heat_hue(w[0]) < heat_hue(w[1])));
+        assert!(near(hue(0.), 0.));
+        assert!(near(hue(day), 52.));
+        assert!(near(hue(3. * day), 70.));
+        assert!(near(hue(20. * day), 162.));
+        assert!(near(hue(180. * day), 225.));
+        assert!(near(hue(365. * day), 254.));
+        assert!(near(hue(50. * 365. * day), 275.));
+        // two days and three weeks are told apart (the first scale had them 18° apart)
+        assert!(hue(20. * day) - hue(2. * day) > 80.);
+        // older is always further along, and from a year on paler
+        let ages = [1., 5., 30., 100., 300., 600., day, 1.5 * day, 5. * day, 60. * day, 300. * day, 3. * 365. * day, 8. * 365. * day];
+        assert!(ages.windows(2).all(|w| hue(w[0]) < hue(w[1])));
+        assert!(heat_color(3. * 365. * day).1 < heat_color(180. * day).1);
         let now = 1_800_000_000_000;
         let (fresh, old) = (heat_fill(now - 60_000, now, false).unwrap(), heat_fill(now - 400 * 24 * 3_600_000, now, false).unwrap());
         assert_eq!(fresh.a, old.a);
         assert_eq!(heat_fill(0, now, false), None);
+        assert_eq!(heat_badge(0, now, false, false), None);
+        // the badge keeps its hue in every theme; it is opaque but on glass, where it has an edge
+        let day_old = now - 24 * 3_600_000;
+        let (light, dark, glass) = (heat_badge(day_old, now, false, false).unwrap(), heat_badge(day_old, now, true, false).unwrap(), heat_badge(day_old, now, true, true).unwrap());
+        assert_eq!((light.fill.h, light.fill.a, light.edge), (dark.fill.h, 1., None));
+        assert!(dark.fill.l < 0.5 && light.fill.l > 0.7 && dark.text.l > light.text.l);
+        assert!(glass.fill.a < 1. && glass.edge.is_some());
         // a date in the future (a clock that was ahead) counts as just now
         assert_eq!(heat_fill(now + 3_600_000, now, true).map(|c| c.h), heat_fill(now, now, true).map(|c| c.h));
     }

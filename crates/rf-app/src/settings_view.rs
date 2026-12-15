@@ -4,6 +4,7 @@
 //! or an expander with child settings.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 use gpui_kit::assets::IconName as L;
 use gpui_kit::component::{Icon, h_flex, v_flex};
@@ -15,8 +16,8 @@ use crate::fluent_menu::{self, Item, Menu, MenuIcon};
 use crate::select_box::{Choice, select_box};
 use crate::i18n::Lang;
 use crate::settings::{
-    self, AnimPref, BackdropPref, ClickPref, DatePref, DefaultView, DeletePref, FolderAnimPref, IconThemePref, IdePref, PlaceholderIconsPref, ProgramCommands, RendererPref,
-    Settings, StartupPref, ThemePref,
+    self, AnimPref, BackdropPref, ClickPref, DatePref, DefaultView, DeletePref, DialogPlacement, FolderAnimPref, IconThemePref, IdePref, PlaceholderIconsPref,
+    ProgramCommands, RendererPref, Settings, StartupPref, ThemePref,
 };
 use crate::settings_nav::{self as nav, Cat, Place, Sub};
 use crate::t;
@@ -1307,6 +1308,9 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
                 let title = if experimental_sub(sub) { format!("{name} ({})", t!("deneysel")) } else { name.to_string() };
                 let mut body = build_sub(sub, p, &s, cx);
                 body.extend(related_rows(p, sub));
+                // every sub-page carries its own reset (issue 2143); a page with nothing of its own (tags, organizer,
+                // speed) still gets it, and the confirmation says there is nothing to do
+                body.push(reset_card(p, sub));
                 (title, body)
             }
         }
@@ -1464,6 +1468,108 @@ fn related_rows(p: &Palette, sub: Sub) -> Vec<AnyElement> {
         );
     }
     out
+}
+
+/// "Reset this page to default" (issue 2143): one card at the end of a sub-page, and the "reset all" on the backup page.
+/// The confirmation names what resets and what stays; the reset itself goes through `settings::update`, so the file, the
+/// dock process, DirectLook and the icon caches follow the usual path and everything the option allows applies at once.
+fn reset_card(p: &Palette, sub: Sub) -> AnyElement {
+    card(
+        p,
+        L::RotateCcw,
+        t!("Bu sayfayı varsayılanlara döndür"),
+        Some(t!("Bu sayfadaki ayarlar ilk kurulduğundaki değerlerine döner; diğer sayfaların ayarları ve dil aynen kalır. Etiketleriniz, sık kullanılanlarınız ve açık sekmeleriniz de kalır.")),
+        button("reset-page", p, t!("Sıfırla…"), move |window, cx| confirm_reset(sub, window, cx)),
+    )
+}
+
+/// The reset-all card (issue 2143), on the backup page next to export and import.
+fn reset_all_card(p: &Palette) -> AnyElement {
+    card(
+        p,
+        L::RotateCcw,
+        t!("Tüm ayarları varsayılanlara döndür"),
+        Some(t!("Bütün ayarlar ilk kurulduğundaki değerlerine döner. Diliniz, etiketleriniz, sık kullanılanlarınız ve açık sekmeleriniz kalır; tekrar açılışta aynı sekmelerle açılır.")),
+        button("reset-all", p, t!("Tümünü sıfırla…"), move |window, cx| confirm_reset_all(window, cx)),
+    )
+}
+
+fn confirm_reset(sub: Sub, window: &mut Window, cx: &mut App) {
+    use crate::prompt::{Button, Kind};
+    let s = cx.global::<Settings>().clone();
+    let changed = crate::settings_reset::changed_on(&s, sub);
+    let count = changed.len();
+    let name = crate::i18n::t(nav::info(sub).shown_name()).to_string();
+    let message = if count == 0 {
+        format!(
+            "{}\n\n{}",
+            t!("Bu sayfada varsayılanından farklı bir ayar yok; yapılacak bir şey yok."),
+            t!("Dönüş dilinize, etiketlerinize, sık kullanılanlarınıza ve sekmelerinize dokunmaz.")
+        )
+    } else {
+        format!(
+            "{}\n\n{}",
+            format!(
+                "{} {name} {}.",
+                t!("Şunlar varsayılanlarına dönecek:"),
+                count
+            ),
+            t!("Diğer sayfaların ayarları, diliniz, etiketleriniz, sık kullanılanlarınız ve sekmeleriniz aynen kalır. Birkaç ayar ancak yeniden başlatılınca etkili olur; rustyfiles bunu sorar.")
+        )
+    };
+    crate::prompt::show(
+        t!("Bu sayfayı sıfırla"),
+        Some(message),
+        None,
+        vec![
+            Button::new(t!("Sıfırla"), if count == 0 { Kind::Normal } else { Kind::Danger }, move |_, window, cx| {
+                if count > 0 {
+                    crate::settings::update(cx, |s| crate::settings_reset::reset_fields(s, sub));
+                }
+                window.refresh();
+                Ok(())
+            }),
+            Button::cancel(),
+        ],
+        window,
+        cx,
+    );
+}
+
+fn confirm_reset_all(window: &mut Window, cx: &mut App) {
+    use crate::prompt::{Button, Kind};
+    let s = cx.global::<Settings>().clone();
+    let count = crate::settings_reset::changed_all(&s).len();
+    let message = if count == 0 {
+        format!(
+            "{}\n\n{}",
+            t!("Varsayılanından farklı bir ayar yok; yapılacak bir şey yok."),
+            t!("Dönüş dilinize, etiketlerinize, sık kullanılanlarınıza ve sekmelerinize dokunmaz.")
+        )
+    } else {
+        format!(
+            "{}\n\n{}",
+            format!("{} {}.", t!("Bütün ayarlar varsayılanlarına dönecek:"), count),
+            t!("Diliniz, etiketleriniz, sık kullanılanlarınız ve sekmeleriniz kalır. Birkaç ayar ancak yeniden başlatılınca etkili olur; rustyfiles bunu sorar.")
+        )
+    };
+    crate::prompt::show(
+        t!("Tüm ayarları sıfırla"),
+        Some(message),
+        None,
+        vec![
+            Button::new(t!("Tümünü sıfırla"), if count == 0 { Kind::Normal } else { Kind::Danger }, move |_, window, cx| {
+                if count > 0 {
+                    crate::settings::update(cx, |s| crate::settings_reset::reset_all_fields(s));
+                }
+                window.refresh();
+                Ok(())
+            }),
+            Button::cancel(),
+        ],
+        window,
+        cx,
+    );
 }
 
 /// "Dosyalar › Arşivler": where a sub-page is, for a search result.
@@ -2041,6 +2147,13 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         t!("Sekmelerde kapatma düğmesi"),
         Some(t!("Kapalıyken yer sekmenin adına kalır; sekme orta tıkla ya da Ctrl+W ile kapanır")),
         sw("tab-close-btn", p, s.tab_close_buttons, |s, v| s.tab_close_buttons = v),
+    ));
+    v.push(card(
+        p,
+        L::X,
+        t!("Sekmeye çift tıklayınca kapat"),
+        Some(t!("Kapalıyken çift tık sekmeyi yalnızca öne getirir. Sabitlenmiş sekmeler kapanmaz.")),
+        sw("tab-dblclick-close", p, s.double_click_closes_tab, |s, v| s.double_click_closes_tab = v),
     ));
     v.push(card(
         p,
@@ -3439,6 +3552,19 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         )),
         (ag(AppearanceGroup::Files), card(
             p,
+            L::Columns3,
+            t!("Isı haritası stili"),
+            Some(t!("Tüm satır: öğenin kutusu renklenir. Yaş sütunu: Ayrıntılar görünümünde yaş, renkli bir kutuyla ayrı bir sütunda gösterilir ve satırlar sade kalır; diğer görünümlerde satır renklenmeye devam eder.")),
+            dropdown(
+                "heatmap-style",
+                p,
+                s.heatmap_style,
+                vec![(crate::settings::HeatStyle::Row, t!("Tüm satır").into()), (crate::settings::HeatStyle::Column, t!("Yaş sütunu").into())],
+                |s, v| s.heatmap_style = v,
+            ),
+        )),
+        (ag(AppearanceGroup::Files), card(
+            p,
             L::LayoutGrid,
             t!("Izgarada ad satırları"),
             Some(t!("Uzun adlar simgenin altında en çok bu kadar satıra yayılır")),
@@ -3726,6 +3852,13 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Önizleme seçilen klasörün boyutunu kendiliğinden hesaplamaz; altındaki Boyutu hesapla düğmesine basılınca hesaplar")),
         sw("preview-folder-size", p, s.preview_folder_size_on_request, |s, v| s.preview_folder_size_on_request = v),
     )));
+    v.push((ag(AppearanceGroup::Preview), card(
+        p,
+        L::FileDiff,
+        t!("Önizlemede iki dosyayı karşılaştır"),
+        Some(t!("İki dosya seçiliyken (ya da bölünmüş sekmenin her panelinde birer dosya) önizleme farklarını göstermeyi önerir")),
+        sw("preview-compare", p, s.preview_compare, |s, v| s.preview_compare = v),
+    )));
     // the sidebar's rows and the tabs with Windows' own pictures, as the Explorer look has them (issue 1211); that look has them anyway
     if !s.windows_file_explorer_theme {
         v.push((ag(AppearanceGroup::Sidebar), card(
@@ -3740,6 +3873,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     let libs = s.show_libraries;
     let user_folders = s.sidebar_user_folders;
     let recent = s.sidebar_recent;
+    let groups_on = s.sidebar_groups_on;
     let space = s.sidebar_drive_space;
     let bars = s.sidebar_drive_bars;
     let free = s.sidebar_drive_free;
@@ -3781,6 +3915,9 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                         cx.refresh_windows();
                     }),
                 ),
+                sub(&pp, t!("Klasör grupları"), Some(t!("Sabitlenenlerin altında kendi adlarınızla klasör grupları ve bir Yeni grup düğmesi")), switch("sb-groups", &pp, groups_on, move |_, cx| {
+                    settings::update(cx, |s| s.sidebar_groups_on = !groups_on)
+                })),
                 sub(&pp, t!("Sürücüler"), None, switch("sb-drives", &pp, shown("drives"), {
                     let on = shown("drives");
                     move |_, cx| settings::update(cx, |s| show_section(s, "drives", !on))
@@ -4515,6 +4652,19 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         ),
     ));
     v.push(card(p, L::SquarePlus, t!("Klasörleri yeni sekmede aç"), None, sw("dir-newtab", p, s.open_folders_in_new_tab, |s, v| s.open_folders_in_new_tab = v)));
+    v.push(card(
+        p,
+        L::ClipboardPaste,
+        t!("Yapıştırılan resmin biçimi"),
+        Some(t!("Panodaki resim dosya olarak yapıştırıldığında kaydedileceği biçim. PNG kayıpsız; JPG ve WebP daha küçük dosya verir.")),
+        dropdown(
+            "paste-image-format",
+            p,
+            s.paste_image_format,
+            vec![(crate::settings::PasteImageFormat::Png, "PNG".into()), (crate::settings::PasteImageFormat::Jpeg, "JPG".into()), (crate::settings::PasteImageFormat::Webp, "WebP".into())],
+            |s, v| s.paste_image_format = v,
+        ),
+    ));
     part_at(v.len(), Sub::FilesDelete);
     v.push(card(
         p,
@@ -4733,6 +4883,30 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Dizinlenmiş klasörlerde dosya içerikleri de aranır ve kind:picture, size:>10MB gibi filtreler çalışır")),
         sw("search-index", p, s.search_index, |s, v| s.search_index = v),
     ));
+    // while a drive's first build runs, keep the status line moving: the entries counted so far
+    // change every second or two, and a share can take minutes (issue 736's progress display)
+    if cx.global::<Settings>().name_index && !collecting() && rf_win::indexer::status().iter().any(|(_, st, ..)| *st == rf_win::indexer::State::Building) {
+        static POLLING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !POLLING.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            cx.spawn(async move |cx| {
+                loop {
+                    cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+                    let building = cx.update(|cx| {
+                        let building = rf_win::indexer::status().iter().any(|(_, st, ..)| *st == rf_win::indexer::State::Building);
+                        if building {
+                            cx.refresh_windows();
+                        }
+                        building
+                    });
+                    if !building {
+                        break;
+                    }
+                }
+                POLLING.store(false, std::sync::atomic::Ordering::Relaxed);
+            })
+            .detach();
+        }
+    }
     v.push(card(
         p,
         L::Zap,
@@ -5285,9 +5459,13 @@ fn text_editor_card(p: &Palette, s: &Settings, code_editors: &[rf_win::editors::
 fn terminal_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
     const KNOWN: &[(&str, &str)] = &[("pwsh.exe", "PowerShell 7"), ("powershell.exe", "Windows PowerShell"), ("cmd.exe", "cmd")];
     let wt = rf_win::shell::is_windows_terminal(&s.terminal_path);
+    let inalterm = rf_win::shell::is_inalterm(&s.terminal_path);
+    let has_inalterm = crate::addons::installed(crate::ctx_menu::INALTERM).is_some();
     let profiles = wt_profiles(cx);
     let label = if s.terminal_path.is_empty() {
         t!("Otomatik: Windows Terminal, yoksa PowerShell").to_string()
+    } else if inalterm {
+        "inalterm".to_string()
     } else if wt {
         let profile = &s.terminal_profile;
         let name = profiles.iter().find(|p| p.id.eq_ignore_ascii_case(profile)).map(|p| p.name.clone());
@@ -5320,6 +5498,14 @@ fn terminal_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
             .flex_wrap()
             .justify_end()
             .child(menu_button("terminal-wt", p, "Windows Terminal", move |cx| wt_profile_menu(chosen.as_deref(), cx)))
+            .when(has_inalterm, |el| {
+                el.child(button("terminal-inalterm", p, "inalterm", |_, cx| {
+                    settings::update(cx, |s| {
+                        s.terminal_path = crate::ctx_menu::INALTERM.to_string();
+                        s.terminal_profile.clear();
+                    })
+                }))
+            })
             .children(choices)
             .child(button("terminal-browse", p, t!("Gözat"), |window, cx| pick_into(window, cx, t!("Terminal seç"), PickTarget::Terminal)))
             .child(button("terminal-reset", p, t!("Otomatik"), |_, cx| {
@@ -5797,6 +5983,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             }
         }),
     ]);
+    out.push(reset_all_card(p));
     part_at(out.len(), Sub::GeneralStartup);
     out.extend(vec![
         // (also at the top of General's own page, above its sub-pages; here the search finds it)
@@ -6113,6 +6300,23 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         t!("Aç / Kaydet penceresinde kenar çubuğu açık"),
         Some(t!("Kapalıyken kenar çubuğu bir simge şerididir, üstüne gelince açılır. Pencerede kenarını sürükleyerek de değişir.")),
         sw("picker-sidebar", p, !s.picker_sidebar_rail, |s, v| s.picker_sidebar_rail = !v),
+    ));
+    // issue 1022: the dialog used to open on the primary monitor even when the app was on a secondary one
+    out.push(card(
+        p,
+        L::Monitor,
+        t!("Aç / Kaydet penceresinin konumu"),
+        Some(t!("Diğer programların Aç / Kaydet penceresi programın olduğu ekranda açılır; konumu buradan seçilir.")),
+        dropdown(
+            "dialog-placement",
+            p,
+            s.dialog_placement,
+            vec![
+                (DialogPlacement::Center, t!("Ekranın ortası").into()),
+                (DialogPlacement::TopLeft, t!("Sol üst köşe").into()),
+            ],
+            |s, v| s.dialog_placement = v,
+        ),
     ));
     // the folders some apps' Open / Save windows always start in (set with the pin button of the dialog)
     for (i, (app, dir)) in s.dialog_folders.iter().enumerate() {
@@ -6862,12 +7066,17 @@ fn index_drives_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
 /// "Local drives' file names are kept in an index … · C:\ 2.1 million entries, 84 MB · E:\ indexing…"
 fn name_index_status() -> String {
     let mut s = t!("Yerel sürücülerdeki dosya adları bir dizinde tutulur: alt klasörlerde arama milisaniyeler sürer. Dizin arka planda hazırlanır ve güncel tutulur.").to_string();
+    let entries: std::collections::HashMap<PathBuf, usize> = rf_win::indexer::entries_so_far().into_iter().collect();
     let parts: Vec<String> = rf_win::indexer::status()
         .into_iter()
         .map(|(root, state, live, mem)| {
             let r = root.to_string_lossy().trim_end_matches('\\').to_string();
             match state {
-                rf_win::indexer::State::Building => format!("{r} {}", t!("hazırlanıyor…")),
+                // how far the running build has got (issue 736: a drive that is building says so)
+                rf_win::indexer::State::Building => {
+                    let n = entries.get(&root).copied().unwrap_or(0);
+                    format!("{r} {} ({} {})", t!("hazırlanıyor…"), crate::bench_view::count(n as u64), t!("öğe"))
+                }
                 rf_win::indexer::State::Failed => format!("{r} {}", t!("dizinlenemedi")),
                 rf_win::indexer::State::Ready => {
                     t!("{root} {n} öğe, {mb} MB").replace("{root}", &r).replace("{n}", &crate::bench_view::count(live as u64)).replace("{mb}", &(mem >> 20).to_string())

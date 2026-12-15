@@ -107,6 +107,29 @@ impl CopyVerify {
     }
 }
 
+/// The format a picture from the clipboard is written in when it is pasted as a file (issue 2795).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum PasteImageFormat {
+    /// Lossless, how it always was.
+    #[default]
+    Png,
+    /// Smaller file, no transparency (the picture is laid on black).
+    Jpeg,
+    /// Smaller file, transparency kept (lossless WebP).
+    Webp,
+}
+
+impl PasteImageFormat {
+    pub fn ext(self) -> &'static str {
+        match self {
+            PasteImageFormat::Png => ".png",
+            PasteImageFormat::Jpeg => ".jpg",
+            PasteImageFormat::Webp => ".webp",
+        }
+    }
+}
+
 /// Where the progress of a running copy, move or delete is shown besides the Status Center
 /// (whose button always has a progress ring).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -121,6 +144,18 @@ pub enum TransferProgress {
     /// Only in the Status Center (how it was before).
     #[serde(rename = "statuscenter")]
     StatusCenter,
+}
+
+/// How the "Recent changes heatmap" shows an item's age (Settings → Appearance).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum HeatStyle {
+    /// The whole box of the item is tinted.
+    #[default]
+    Row,
+    /// Details has a column of its own with the age in a coloured badge, as One Commander's "Color File Age"; the rows stay plain.
+    /// The other views, with no column to put it in, keep the tint.
+    Column,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -156,6 +191,17 @@ pub struct SessionTabMark {
     pub pinned: bool,
     /// The name the user gave the tab ("" = none, the folder's name shows).
     pub name: String,
+}
+
+/// A group of folders in the sidebar (`Settings::sidebar_groups`): its name, its folders in the user's order, and whether it is folded
+/// shut with a click on its heading. Groups are told apart by their names, which are kept unique (`sidebar_groups::checked_name`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SidebarGroup {
+    pub name: String,
+    pub folders: Vec<std::path::PathBuf>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub folded: bool,
 }
 
 /// The second pane of a tab in the saved session (issue 20: a window split in two came back with one pane, at the left pane's
@@ -764,6 +810,8 @@ pub struct ColumnPrefs {
     pub sync: bool,
     /// Widths of tags, git, sync.
     pub extra_widths: [u16; 3],
+    /// Width (px) of the heatmap's age column (`HeatStyle::Column`), dragged in the header.
+    pub modified_age_width: u16,
     /// Files' commit columns (inside a repository): last commit message, author, date, hash.
     pub git_message: bool,
     pub git_author: bool,
@@ -799,6 +847,16 @@ fn is_zero_u16(v: &u16) -> bool {
     *v == 0
 }
 
+pub const DEFAULT_SEARCH_MAX_RESULTS: usize = 50_000;
+
+fn default_search_max_results() -> usize {
+    DEFAULT_SEARCH_MAX_RESULTS
+}
+
+fn is_default_search_max_results(v: &usize) -> bool {
+    *v == DEFAULT_SEARCH_MAX_RESULTS
+}
+
 impl Default for ColumnPrefs {
     fn default() -> Self {
         Self {
@@ -812,6 +870,7 @@ impl Default for ColumnPrefs {
             git: true,
             sync: true,
             extra_widths: [130, 120, 150],
+            modified_age_width: 84,
             git_message: false,
             git_author: false,
             git_date: false,
@@ -890,6 +949,16 @@ pub enum NarrowPreviewMode {
     Normal,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum DialogPlacement {
+    /// Centered on the monitor of the app that asked (the old behavior).
+    #[default]
+    Center,
+    /// Top-left of the app's monitor's work area.
+    TopLeft,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -915,6 +984,9 @@ pub struct Settings {
     /// the file selection window ... is too large for a standard 1920x1080 px laptop screen".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub picker_size: Option<[u16; 2]>,
+    /// Where the Open/Save window of other apps opens (issue 1022): centered on the monitor of the app that asked, or at the
+    /// top-left of that monitor's work area.
+    pub dialog_placement: DialogPlacement,
     pub sidebar_open: bool,
     /// The sidebar as a narrow strip of icons (drag it narrow to get there).
     pub sidebar_rail: bool,
@@ -951,6 +1023,12 @@ pub struct Settings {
     /// Drive"), by its key in `places::DRIVE_PLACE_ICONS`; a folder not named here has the folder's.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub drive_place_icons: Vec<(std::path::PathBuf, String)>,
+    /// Groups of folders in the sidebar under names of the user's own, under the pinned folders, as OneCommander has them
+    /// (`crate::sidebar_groups`). Shown while `sidebar_groups_on` is; kept when it is switched off. The pins stay a list of their own.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sidebar_groups: Vec<SidebarGroup>,
+    /// The sidebar's folder groups and their New group button (Settings › Appearance › Sidebar sections; off by default).
+    pub sidebar_groups_on: bool,
     /// Sections of the Home page that are hidden: "quick", "drives", "devices", "tags",
     /// "network", "recent".
     pub home_hidden: Vec<String>,
@@ -974,6 +1052,9 @@ pub struct Settings {
     /// The last searches run with Enter (newest first, ten at most): offered under the empty
     /// search box.
     pub search_history: Vec<String>,
+    /// The most hits one search returns. Set in settings.toml for folders and shares with more files than the default holds.
+    #[serde(default = "default_search_max_results", skip_serializing_if = "is_default_search_max_results")]
+    pub search_max_results: usize,
     /// Buttons of the command bar that are hidden ("new", "cut", "copy", "paste", "rename",
     /// "share", "delete", "props", "filter", "sort", "view", "preview").
     pub toolbar_hidden: Vec<String>,
@@ -1150,6 +1231,8 @@ pub struct Settings {
     pub last_tab_close: LastTabClose,
     /// The x on the tabs (a discussion of 2026-11-30: off, the room goes to the title; a middle click or Ctrl+W still closes a tab).
     pub tab_close_buttons: bool,
+    /// A double click on a tab closes it (issue 2906). Off: the second click only brings the tab forward, as before.
+    pub double_click_closes_tab: bool,
     /// With the window maximized, the room above the tabs belongs to them: the pointer thrown to the top of the screen lands on a tab
     /// (Discord, 2026-12-01: "toss the mouse up ... and hover over tabs", as browsers do). Off: that strip stays the title bar, to grab
     /// the window by.
@@ -1256,6 +1339,9 @@ pub struct Settings {
     /// violet for five years ago, so what changed lately stands out. Off by default.
     #[serde(default)]
     pub heatmap: bool,
+    /// How the heatmap shows the age: the item's whole box (the default) or a column of badges in Details. Only matters with it on.
+    #[serde(default)]
+    pub heatmap_style: HeatStyle,
     /// Lines of a name under a tile in the grid (2 to 4; issue 452: two cut long names short). The row grows by a line each.
     pub tile_name_lines: u8,
     /// A line with the size under each tile's name in the grid (off; discussion 529: Cards show it, the grid did not). A folder's
@@ -1439,6 +1525,9 @@ pub struct Settings {
     /// The preview pane measures a selected folder's size only when its "Calculate size" button is pressed (off: at once). Discussion
     /// 1127: selecting a big folder or a network one walked all of it.
     pub preview_folder_size_on_request: bool,
+    /// With two files selected (or one in each pane of a split tab) the preview pane offers to show their diff (issue 1915). Off:
+    /// the bar would come up for any two files, most of which are not two versions of one file.
+    pub preview_compare: bool,
     /// Folder sizes also on network drives and shares (a discussion of 2026-11-30: off keeps the network quiet while local folders
     /// are measured). Only counts while `calculate_folder_sizes` is on.
     pub folder_sizes_on_network: bool,
@@ -1468,6 +1557,8 @@ pub struct Settings {
     pub fast_recycle: bool,
     /// Check copies after writing them.
     pub copy_verify: CopyVerify,
+    /// The format a picture from the clipboard is saved in when pasted as a file (issue 2795).
+    pub paste_image_format: PasteImageFormat,
     /// A copy into a WSL distribution leaves no "file:Zone.Identifier" file beside it (the download mark Windows writes there as a
     /// file of its own). A user on Discord, 2026-11-20.
     pub wsl_drop_zone: bool,
@@ -1836,6 +1927,8 @@ pub struct Settings {
     /// The Start panel shows "Önerilenler" (the documents opened most recently) under the pinned apps (on). Off: the section is not
     /// drawn and the pinned grid takes its room.
     pub dock_start_recommended: bool,
+    /// Show pinned apps and the alphabetical list together when Start opens.
+    pub dock_start_app_overview: bool,
     /// The Start panel grows out of the left island: the island's glass widens upwards into the panel and shrinks back into the island
     /// when it closes (`dock/grow_host.rs`). On by default; off: the panel opens above the island as a window of its own, as it always did.
     pub dock_start_grow: bool,
@@ -1999,6 +2092,7 @@ impl Default for Settings {
             picker_sidebar_rail: true,
             picker_see_through: false,
             picker_size: None,
+            dialog_placement: DialogPlacement::default(),
             sidebar_open: true,
             sidebar_rail: false,
             sidebar_width: DEFAULT_SIDEBAR_WIDTH,
@@ -2010,6 +2104,8 @@ impl Default for Settings {
             sidebar_hidden: Vec::new(),
             sidebar_folded: Vec::new(),
             drive_places: Vec::new(),
+            sidebar_groups: Vec::new(),
+            sidebar_groups_on: false,
             drive_place_icons: Vec::new(),
             home_hidden: Vec::new(),
             home_split_drives: false,
@@ -2018,6 +2114,7 @@ impl Default for Settings {
             recent_hidden: Vec::new(),
             recent_removed: Vec::new(),
             search_history: Vec::new(),
+            search_max_results: DEFAULT_SEARCH_MAX_RESULTS,
             toolbar_hidden: Vec::new(),
             toolbar_order: Vec::new(),
             toolbar_right_order: Vec::new(),
@@ -2089,6 +2186,7 @@ impl Default for Settings {
             new_tab_folder: String::new(),
             last_tab_close: LastTabClose::Window,
             tab_close_buttons: true,
+            double_click_closes_tab: false,
             tabs_reach_top: true,
             menu_side_buttons: true,
             menu_show_all: false,
@@ -2129,6 +2227,7 @@ impl Default for Settings {
             compact_items: false,
             alternating_rows: false,
             heatmap: false,
+            heatmap_style: HeatStyle::Row,
             tile_name_lines: 2,
             tile_size_line: false,
             video_badge: true,
@@ -2218,6 +2317,7 @@ impl Default for Settings {
             binary_prefixes: false,
             calculate_folder_sizes: false,
             preview_folder_size_on_request: false,
+            preview_compare: false,
             folder_sizes_on_network: true,
             folder_sizes_everything: false,
             duplicates_min_mb: 1,
@@ -2227,6 +2327,7 @@ impl Default for Settings {
             copy_disk_kinds: Default::default(),
             fast_recycle: true,
             copy_verify: CopyVerify::Off,
+            paste_image_format: PasteImageFormat::Png,
             wsl_drop_zone: false,
             copy_speed_limit: 0,
             status_clear_hours: 0,
@@ -2364,6 +2465,7 @@ impl Default for Settings {
             dock_compact_when_thin: false,
             dock_window_titles: false,
             dock_start_recommended: true,
+            dock_start_app_overview: false,
             // on: the Start panel grows out of the island; the switch on the Dock page turns it off
             dock_start_grow: true,
             dock_size: Default::default(),
@@ -3266,6 +3368,17 @@ mod tests {
     }
 
     #[test]
+    fn search_max_results_defaults_and_survives_save_and_load() {
+        let mut settings = super::Settings::parse_lenient("").unwrap();
+        assert_eq!(settings.search_max_results, 50_000);
+        settings.search_max_results = 200_000;
+        let text = toml::to_string_pretty(&settings).unwrap();
+        assert!(text.contains("search_max_results = 200000"), "{text}");
+        let restored = super::Settings::parse_migrated(&text).unwrap();
+        assert_eq!(restored.search_max_results, 200_000);
+    }
+
+    #[test]
     fn quicklook_path_roundtrips_without_enabling_external_preview() {
         let mut s = Settings::parse_lenient("").unwrap();
         assert!(!s.space_quicklook && s.quicklook_path.is_empty());
@@ -3556,6 +3669,14 @@ show_hidden = true").unwrap();
         assert!(prefs.show_hidden, "Show hidden items should be visible by default");
         assert!(!prefs.open_in_background_tab, "Open in new tab in background is off by default: \"Open in new tab\" stays a side button");
     }
+
+    #[test]
+    fn a_double_click_on_a_tab_does_not_close_it_until_asked() {
+        assert!(!Settings::default().double_click_closes_tab, "issue 2906: off by default, a double click is easy to make by accident");
+        // a settings file written before the switch existed reads as off
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert!(!old.double_click_closes_tab);
+    }
 }
 
 /// Where data that can be rebuilt lives (remembered folder sizes): `%LOCALAPPDATA%\rustyfiles`,
@@ -3654,6 +3775,21 @@ mod lenient_tests {
         assert!(back.sidebar_user_folders);
         // the section is a switch of its own: the pins are not touched
         assert_eq!(back.pinned, Settings::default().pinned);
+    }
+
+    #[test]
+    fn folder_groups_default_off_and_round_trip_beside_the_pins() {
+        let s = Settings::parse_lenient("theme = \"dark\"\npinned = ['C:\\Work']\n").unwrap();
+        assert!(!s.sidebar_groups_on && s.sidebar_groups.is_empty(), "older settings files have no groups");
+        let groups = vec![
+            super::SidebarGroup { name: "Projects".into(), folders: vec![r"D:\Projects\website".into(), r"D:\Projects\app".into()], folded: false },
+            super::SidebarGroup { name: "Work".into(), folders: vec![r"C:\Work\clients".into()], folded: true },
+        ];
+        let on = Settings { sidebar_groups_on: true, sidebar_groups: groups.clone(), pinned: s.pinned.clone(), ..Default::default() };
+        let back = Settings::parse_lenient(&toml::to_string_pretty(&on).unwrap()).unwrap();
+        assert!(back.sidebar_groups_on);
+        assert_eq!(back.sidebar_groups, groups);
+        assert_eq!(back.pinned, Some(vec![std::path::PathBuf::from(r"C:\Work")]), "the pins are a list of their own");
     }
 
     #[test]

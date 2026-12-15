@@ -78,6 +78,23 @@
         }
       },
       "icon": "https://raw.githubusercontent.com/gelenmedya/inalterm/main/crates/inalterm/assets/icon.svg"
+    },
+    {
+      "id": "battray",
+      "name": "BatTray",
+      "version": "2.7.0",
+      "license": "MIT",
+      "by": "community",
+      "author": "MertBak",
+      "source": "https://github.com/MertBak/battray",
+      "files": {
+        "x64": {
+          "url": "https://github.com/MertBak/battray/releases/download/v2.7.0/battray-2.7.0-x64.zip",
+          "sha256": "68d1ebc3c39fab90d7622543e6b3f897bd6172b7a044c3227df2f2a54ea96a9b",
+          "size": 364366
+        }
+      },
+      "icon": "https://raw.githubusercontent.com/MertBak/battray/v2.7.0/docs/icon.png"
     }
   ]
 }

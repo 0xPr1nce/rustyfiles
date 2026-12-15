@@ -71,6 +71,7 @@ const OUTCOME_WAIT: Duration = Duration::from_millis(300);
 /// How long clicks and Enter are ignored after a click removed a menu or answered the question.
 const QUIET: Duration = Duration::from_millis(350);
 /// A row of "Tüm uygulamalar" and a letter header have the same height (the virtual list needs equal rows).
+const INDEX_COLS: usize = 4;
 const ROW_H: f32 = 40.0;
 const RESULT_H: f32 = 46.0;
 const MENU_W: f32 = 236.0;
@@ -225,6 +226,8 @@ pub struct StartView {
     wheel: page::WheelPager,
     /// Whether the last frame drew the "Tümü" / "Geri" button (Tab only stops on what is drawn).
     page_button_drawn: bool,
+    overview: bool,
+    alphabet: Option<usize>,
     list_scroll: UniformListScrollHandle,
     results_scroll: ScrollHandle,
     reveal_results: bool,
@@ -460,6 +463,8 @@ impl StartView {
             layout: page::home_layout(page::PANEL_MAX_H, 0, page::REC_MAX),
             wheel: page::WheelPager::default(),
             page_button_drawn: false,
+            overview: false,
+            alphabet: None,
             list_scroll: UniformListScrollHandle::new(),
             results_scroll: ScrollHandle::new(),
             reveal_results: false,
@@ -535,6 +540,8 @@ impl StartView {
         self._grace = None;
         // (the panel always opens on its home page, at the first page of the pins, with the keyboard nowhere in particular)
         self.page = Page::Home;
+        self.overview = cx.global::<Settings>().dock_start_app_overview;
+        self.alphabet = None;
         self.spot = None;
         self.cursor = None;
         self.grid_page = 0;
@@ -772,6 +779,7 @@ impl StartView {
             return;
         }
         self.query = q.clone();
+        self.alphabet = None;
         self.best_is_file = quick_search::best_is_a_file(&q);
         super::panel::set_typed(&q, cx);
         self.cursor = None;
@@ -1129,7 +1137,7 @@ impl StartView {
                 Some((app, point(px(PAD + col as f32 * CELL_W + CELL_W / 2.0), px(top + row as f32 * page::TILE_H + page::TILE_H / 2.0))))
             }
             // (a recommended entry is a document: it has no app menu)
-            (Page::All, _, Some(Cursor::App(j))) => {
+            (_, _, Some(Cursor::App(j))) => {
                 let app = self.apps.get(j).cloned()?;
                 Some((app, point(px(PAD + 80.0), px(RESULTS_TOP + page::HEAD_H + PANEL_H / 4.0))))
             }
@@ -1153,7 +1161,7 @@ impl StartView {
                     self.activate_rec(j, how, cx);
                     None
                 }
-                (Page::All, _, Some(Cursor::App(j))) => self.apps.get(j).cloned(),
+                (_, _, Some(Cursor::App(j))) => self.apps.get(j).cloned(),
                 _ => None,
             };
             if let Some(app) = app {
@@ -1456,6 +1464,15 @@ impl StartView {
             cx.stop_propagation();
             return;
         }
+        if self.alphabet.is_some() && self.alphabet_key(key, m.shift, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        if !m.control && !m.alt && !m.platform && key == "f4" && self.query.trim().is_empty() && self.overview && self.apps_ready {
+            self.open_alphabet(window, cx);
+            cx.stop_propagation();
+            return;
+        }
         if key == "tab" {
             cx.stop_propagation();
             self.tab(m.shift, window, cx);
@@ -1524,6 +1541,24 @@ impl StartView {
     /// follows the cursor), on the all-apps page through the list. `field` is where the search field is: the way into the content and
     /// back to the field follows it (`startkeys`).
     fn move_cursor(&mut self, mv: Move, field: FieldAt) {
+        if self.overview && self.page == Page::Home {
+            if self.cursor == Some(Cursor::App(0)) && mv == Move::Up && !self.pin_cells.is_empty() {
+                let end = page::page_range(self.grid_page, self.layout.per_page, self.pin_cells.len()).end;
+                self.spot = end.checked_sub(1).map(|j| Spot::Pin(j / page::COLS * page::COLS));
+                self.cursor = None;
+                return;
+            }
+            let last_pin_row = match self.spot {
+                Some(Spot::Pin(i)) => i / page::COLS + 1 >= page::page_range(self.grid_page, self.layout.per_page, self.pin_cells.len()).end.div_ceil(page::COLS),
+                _ => false,
+            };
+            let from_lower_field = field == FieldAt::Bottom && self.spot.is_none() && matches!(mv, Move::Up | Move::PageUp);
+            if self.cursor.is_some() || self.pin_cells.is_empty() || (last_pin_row && mv == Move::Down) || from_lower_field {
+                self.spot = None;
+                self.move_list_cursor(mv, if last_pin_row { FieldAt::Top } else { field });
+                return;
+            }
+        }
         match self.page {
             Page::Home => {
                 let (per, shown) = (self.layout.per_page, self.rec_shown());
@@ -1532,14 +1567,16 @@ impl StartView {
                     self.grid_page = page::page_of(i, per);
                 }
             }
-            Page::All => {
-                self.cursor = startkeys::list_step(field, self.cursor, mv, self.apps.len(), self.nearest_app_to_field());
-                if let Some(Cursor::App(j)) = self.cursor
-                    && let Some(row) = startlist::row_of_app(&self.rows, j)
-                {
-                    self.list_scroll.scroll_to_item(row, ScrollStrategy::Nearest);
-                }
-            }
+            Page::All => self.move_list_cursor(mv, field),
+        }
+    }
+
+    fn move_list_cursor(&mut self, mv: Move, field: FieldAt) {
+        self.cursor = startkeys::list_step(field, self.cursor, mv, self.apps.len(), self.nearest_app_to_field());
+        if let Some(Cursor::App(j)) = self.cursor
+            && let Some(row) = startlist::row_of_app(&self.rows, j)
+        {
+            self.list_scroll.scroll_to_item(row, ScrollStrategy::Nearest);
         }
     }
 
@@ -1558,6 +1595,7 @@ impl StartView {
             return;
         }
         self.page = to;
+        self.alphabet = None;
         self.spot = None;
         self.cursor = None;
         self.app_menu = None;
@@ -1567,6 +1605,62 @@ impl StartView {
         }
         self.focus_field(window, cx);
         cx.notify();
+    }
+
+    fn open_alphabet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.overview || !self.live() || !self.apps_ready {
+            return;
+        }
+        let cells = startlist::jump_index(&self.rows, self.turkish);
+        self.alphabet = Some(cells.iter().position(|(_, row)| row.is_some()).unwrap_or(0));
+        self.focus_field(window, cx);
+        cx.notify();
+    }
+
+    fn close_alphabet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.alphabet = None;
+        self.focus_field(window, cx);
+        cx.notify();
+    }
+
+    fn jump_to_header(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.live() || !matches!(self.rows.get(row), Some(Row::Header(_))) {
+            return;
+        }
+        self.spot = None;
+        self.cursor = match self.rows.get(row + 1) { Some(Row::App(i)) => Some(Cursor::App(*i)), _ => None };
+        self.close_alphabet(window, cx);
+        self.list_scroll.scroll_to_item_strict(row, ScrollStrategy::Top);
+    }
+
+    fn alphabet_key(&mut self, key: &str, shift: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(at) = self.alphabet else { return false };
+        let cells = startlist::jump_index(&self.rows, self.turkish);
+        let step = match key {
+            "escape" | "backspace" | "f4" => {
+                self.close_alphabet(window, cx);
+                return true;
+            }
+            "enter" | "space" => {
+                if let Some((_, Some(row))) = cells.get(at) {
+                    self.jump_to_header(*row, window, cx);
+                }
+                return true;
+            }
+            "tab" if shift => -1,
+            "tab" | "right" => 1,
+            "left" => -1,
+            "down" => INDEX_COLS as isize,
+            "up" => -(INDEX_COLS as isize),
+            _ => return false,
+        };
+        // Try the same column first on vertical movement; sparse letters may leave this column empty.
+        let len = cells.len() as isize;
+        let next_in = |delta: isize| (1..=len).map(|i| (at as isize + i * delta).rem_euclid(len) as usize)
+            .find(|&i| i != at && cells[i].1.is_some());
+        self.alphabet = next_in(step).or_else(|| next_in(step.signum())).or(Some(at));
+        cx.notify();
+        true
     }
 
     // ------------------------------------------------------------------ icons
@@ -1660,6 +1754,8 @@ impl Render for StartView {
 
         let body = if searching {
             self.render_results(pal, theme, cx)
+        } else if self.alphabet.is_some() {
+            self.render_alphabet(pal, theme, cx)
         } else if self.page == Page::Home {
             self.render_home(pal, theme, window, cx)
         } else {

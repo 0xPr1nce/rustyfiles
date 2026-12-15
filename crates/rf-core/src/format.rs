@@ -203,6 +203,13 @@ fn size_in(bytes: u64, en: bool, decimal: bool, iec: bool, own: Option<&Units>) 
         v /= base;
         u += 1;
     }
+    // The number is rounded for the eye: 1023.999 KB would print as "1024 KB", a unit it is not in
+    // (issue 1271). Only a value of 100 or more is printed without decimals, so only it can round up
+    // to the base; one step is always enough, as the value just divided is about 1.
+    while u < units.len() - 1 && v >= 100.0 && (v + 0.5).floor() >= base {
+        v /= base;
+        u += 1;
+    }
     let s = if v >= 100.0 {
         format!("{v:.0}")
     } else if v >= 10.0 {
@@ -244,6 +251,17 @@ mod units_tests {
         assert_eq!(units_for("sr"), units_for("sr-Cyrl"));
         assert!(units_for("zh-Hans").is_none());
         assert!(units_for("sr-Latn").is_none(), "Latin-script Serbian keeps KB, MB");
+    }
+
+    #[test]
+    fn a_size_that_rounds_up_to_the_base_moves_to_the_next_unit() {
+        // issue 1271: 1 MiB - 1 is 1023.999 KB, which was shown as "1024 KB"
+        assert_eq!(size_in((1 << 20) - 1, true, false, false, None), "1.00 MB");
+        assert_eq!(size_in(1 << 20, true, false, false, None), "1.00 MB");
+        // the decimal units too: 999.96 KB is not "1000 KB"
+        assert_eq!(size_in(999_960, true, true, false, None), "1.00 MB");
+        // one that does not reach the base keeps its unit
+        assert_eq!(size_in(1000 * 1024, true, false, false, None), "1000 KB");
     }
 }
 
