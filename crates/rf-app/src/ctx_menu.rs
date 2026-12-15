@@ -2020,6 +2020,10 @@ pub(crate) fn can_open_terminal(dir: &std::path::Path) -> bool {
 }
 
 pub(crate) fn open_terminal(d: PathBuf) {
+    if rf_win::shell::is_inalterm_selected() && crate::addons::installed(INALTERM).is_some() {
+        open_in_inalterm(d);
+        return;
+    }
     std::thread::spawn(move || {
         if can_open_terminal(&d) {
             let _ = rf_win::shell::open_terminal(&d);
