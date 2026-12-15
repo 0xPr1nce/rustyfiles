@@ -538,18 +538,11 @@ fn open_window(pipe: File, req: Request, cx: &mut App) {
                     })
                     .detach();
             }
-            // Save: the name is what the user came to type, so the box has the keyboard with the name selected up to its extension,
-            // as in Windows' own dialog; nothing had it, and typing went nowhere (Discord, 2026-11-23). On the next frame: a focus
-            // target that is not part of the frame being drawn is dropped by GPUI.
+            // Save: the name is what the user came to type, so the box has the keyboard with the whole name selected, as in Windows'
+            // own dialog; nothing had it, and typing went nowhere (Discord, 2026-11-23). On the next frame: a focus target that is
+            // not part of the frame being drawn is dropped by GPUI.
             if save {
-                cx.on_next_frame(window, move |_, window, cx| {
-                    name.update(cx, |s, cx| {
-                        let text = s.value().to_string();
-                        let stem = text.rfind('.').filter(|&i| i > 0).unwrap_or(text.len());
-                        s.focus(window, cx);
-                        s.set_selected_range(0..stem, cx);
-                    });
-                });
+                cx.on_next_frame(window, move |_, window, cx| select_name(&name, window, cx));
             } else {
                 // Open / pick a folder: the list has the keyboard, as in Windows' own dialog: the arrows move in it, Enter opens a
                 // folder, and Enter on nothing is the OK button (issue 1237: with nothing focused, Enter went nowhere and "Select
@@ -846,14 +839,10 @@ pub(crate) fn accept(ws: &mut Workspace, window: &mut Window, cx: &mut Context<W
         let dir = ws.active_view().read(cx).current_dir();
         let text = s.name.read(cx).value().trim().to_string();
         if let Some(link) = typed_shortcut(dir.as_deref(), &text).filter(|l| l.is_file()) {
-            let name = s.name.clone();
             cx.spawn_in(window, async move |ws, cx| {
                 let folder = cx.background_executor().spawn(async move { crate::folder_view::shortcut_folder(&link) }).await;
                 let _ = ws.update_in(cx, |ws, window, cx| match folder {
-                    Some(to) => {
-                        ws.active_view().update(cx, |v, cx| v.navigate(Location::Path(to), cx));
-                        name.update(cx, |st, cx| st.set_value("", window, cx));
-                    }
+                    Some(to) => open_typed_folder(ws, &s, to, window, cx),
                     None => accept_as_typed(ws, window, cx),
                 });
             })
@@ -864,6 +853,39 @@ pub(crate) fn accept(ws: &mut Workspace, window: &mut Window, cx: &mut Context<W
     accept_as_typed(ws, window, cx);
 }
 
+/// What the name box holds after the folder typed into it was opened: in a Save dialog the name the app gave, with the chosen type's
+/// extension (#2507). Pure.
+fn name_after_folder(req: &Request, filter_ix: u32) -> String {
+    if req.mode != Mode::Save {
+        return String::new();
+    }
+    let spec = |ix: u32| req.filters.get(ix.saturating_sub(1) as usize).map_or("", |f| f.spec.as_str());
+    renamed_for_type(&req.file_name, spec(req.filter_index), spec(filter_ix)).unwrap_or_else(|| req.file_name.clone())
+}
+
+/// The keyboard goes to the name box, with the name selected. The extension too: left behind a folder's name typed there, it made a
+/// file's name of it (#2507). A name typed without one gets it back ([`save_ext`]).
+fn select_name(name: &Entity<InputState>, window: &mut Window, cx: &mut App) {
+    name.update(cx, |s, cx| {
+        let all = 0..s.value().len();
+        s.focus(window, cx);
+        s.set_selected_range(all, cx);
+    });
+}
+
+/// Goes to a folder named in the name box.
+fn open_typed_folder(ws: &mut Workspace, s: &PickSession, to: PathBuf, window: &mut Window, cx: &mut Context<Workspace>) {
+    ws.active_view().update(cx, |v, cx| v.navigate(Location::Path(to), cx));
+    let name = name_after_folder(&s.req, s.filter_ix.get());
+    let back = !name.is_empty();
+    s.name.update(cx, |st, cx| st.set_value(name, window, cx));
+    if back {
+        // nothing is picked in this folder yet: a file the list selects by itself must not take the name's place
+        s.touched.set(false);
+        select_name(&s.name, window, cx);
+    }
+}
+
 /// [`accept`] for the name as typed (no shortcut to follow).
 fn accept_as_typed(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
     let Some(s) = ws.picker() else { return };
@@ -871,10 +893,6 @@ fn accept_as_typed(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Wor
     let dir = view.read(cx).current_dir();
     let text = s.name.read(cx).value().trim().to_string();
     let sel = selection(ws, cx);
-    let navigate = |ws: &mut Workspace, to: PathBuf, window: &mut Window, cx: &mut Context<Workspace>| {
-        ws.active_view().update(cx, |v, cx| v.navigate(Location::Path(to), cx));
-        s.name.update(cx, |st, cx| st.set_value("", window, cx));
-    };
     match s.req.mode {
         Mode::Folder => {
             let chosen = match sel.as_slice() {
@@ -898,14 +916,14 @@ fn accept_as_typed(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Wor
             let names = parse_names(&text);
             if names.is_empty() {
                 if let [(p, true)] = sel.as_slice() {
-                    navigate(ws, p.clone(), window, cx);
+                    open_typed_folder(ws, &s, p.clone(), window, cx);
                 }
                 return;
             }
             let targets: Vec<PathBuf> = names.iter().filter_map(|n| resolve(dir.as_deref(), n)).collect();
             if let [one] = targets.as_slice() {
                 if one.is_dir() {
-                    return navigate(ws, one.clone(), window, cx);
+                    return open_typed_folder(ws, &s, one.clone(), window, cx);
                 }
             }
             if targets.is_empty() || targets.iter().any(|t| !t.is_file()) {
@@ -921,7 +939,7 @@ fn accept_as_typed(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Wor
                 return tell(t!("Önce kaydedilecek klasörü açın."), window, cx);
             };
             if target.is_dir() {
-                return navigate(ws, target, window, cx);
+                return open_typed_folder(ws, &s, target, window, cx);
             }
             // a name Windows does not allow: said here, the dialog stays open (issue 1315: "Paper title: subtitle.pdf" was handed to the
             // browser, which saved nothing and said nothing; a colon even names an NTFS stream)
@@ -1154,7 +1172,7 @@ pub(crate) fn footer(ws: &mut Workspace, s: &Rc<PickSession>, p: &Palette, windo
 #[cfg(test)]
 mod tests {
     // not `super::*`: gpui's `test` macro would shadow the built-in one
-    use super::{folder_choice, names_text, parse_names, renamed_for_type, resolve, save_ext, typed_shortcut, valid_save_target};
+    use super::{folder_choice, name_after_folder, names_text, parse_names, renamed_for_type, resolve, save_ext, typed_shortcut, valid_save_target};
 
     /// A name typed into the file name box may be a shortcut's (a folder of shortcuts to get around with, as in Windows' own
     /// dialog): "Projects" names "Projects.lnk" when there is one, and "Projects.lnk" itself; a path too.
@@ -1199,6 +1217,25 @@ mod tests {
         assert_eq!(renamed_for_type("my.photo.png", "*.png", "*.webp").as_deref(), Some("my.photo.webp"));
     }
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn a_folder_typed_as_the_name_gives_the_save_name_back() {
+        use rustyfiles_dialog::proto::{Filter, Mode, Request};
+        let filter = |name: &str, spec: &str| Filter { name: name.into(), spec: spec.into() };
+        let save = Request {
+            mode: Mode::Save,
+            file_name: "photo.png".into(),
+            filters: vec![filter("PNG", "*.png"), filter("JPEG", "*.jpg;*.jpeg"), filter("All files", "*.*")],
+            filter_index: 1,
+            ..Default::default()
+        };
+        assert_eq!(name_after_folder(&save, 1), "photo.png");
+        assert_eq!(name_after_folder(&save, 2), "photo.jpg", "the type chosen since then");
+        assert_eq!(name_after_folder(&save, 3), "photo.png");
+        assert_eq!(name_after_folder(&Request { filters: Vec::new(), filter_index: 0, ..save.clone() }, 1), "photo.png");
+        assert_eq!(name_after_folder(&Request { mode: Mode::Open, ..save.clone() }, 1), "", "an Open dialog has no name to keep");
+        assert_eq!(name_after_folder(&Request { file_name: String::new(), ..save }, 1), "");
+    }
 
     #[test]
     fn an_app_that_takes_folders_gets_the_selected_folder_or_the_open_one() {
