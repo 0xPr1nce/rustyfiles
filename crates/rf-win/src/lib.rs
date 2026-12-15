@@ -54,6 +54,7 @@ pub mod overlays;
 pub mod press_activate;
 pub mod syncroots;
 pub mod git;
+pub mod grant_access;
 pub mod git_program;
 pub mod wt_profiles;
 /// The glass backdrop lives in its own crate (rf-glass) so the HyperTask add-on can use it without the rest of rf-win.

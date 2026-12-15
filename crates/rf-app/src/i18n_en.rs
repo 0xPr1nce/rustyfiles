@@ -3342,5 +3342,8 @@ pub const EN: &[(&str, &str)] = &[
     // Add-on cards: a check and a settings button of their own
     ("Güncel", "Up to date"),
     ("HyperTask ayarları", "HyperTask settings"),
+    // "Access denied": File Explorer's Continue (issue 2723)
+    ("Erişimi aç", "Continue"),
+    ("Bu klasörü açma izniniz yok. Devam ederseniz Windows yönetici izni ister ve hesabınız bu klasörü kalıcı olarak okuyabilir.", "You don't have permission to open this folder. Continue asks Windows for administrator rights and lets your account read this folder from now on."),
+    ("Bu klasöre erişim verilemedi", "Couldn't give access to this folder"),
 ];
-
