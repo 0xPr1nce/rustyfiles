@@ -8982,6 +8982,17 @@ fn ask_drop(sources: Vec<PathBuf>, dest: PathBuf, after: Box<dyn FnOnce(&mut App
     if allowed & gpui_windows::dnd_hint::LINK != 0 && !rf_win::ftp::is_ftp(&dest) {
         items.push(item(t!("Kısayolları burada oluştur"), L::Link, (false, false, true)));
     }
+    if let Some((here_label, named_label)) = drop_extract_labels(&sources, &dest) {
+        items.push(fluent_menu::Item::Separator);
+        let (s1, d1) = (sources.clone(), dest.clone());
+        items.push(fluent_menu::Item::action(here_label, MenuIcon::Lucide(L::FolderDown), move |_, cx| {
+            crate::status_center::extract_to(cx, s1.clone(), crate::status_center::ExtractTo::Into(d1.clone()));
+        }));
+        let (s2, d2) = (sources.clone(), dest.clone());
+        items.push(fluent_menu::Item::action(named_label, MenuIcon::Lucide(L::FolderInput), move |_, cx| {
+            crate::status_center::extract_to(cx, s2.clone(), crate::status_center::ExtractTo::NamedInto(d2.clone()));
+        }));
+    }
     items.push(fluent_menu::Item::Separator);
     items.push(fluent_menu::Item::action(t!("İptal"), MenuIcon::Lucide(L::X), |_, _| {}));
     // The drop is handled while our own drag may still be ending on its thread. The menu waits for that thread to part from the
@@ -8999,6 +9010,26 @@ fn ask_drop(sources: Vec<PathBuf>, dest: PathBuf, after: Box<dyn FnOnce(&mut App
         });
     })
     .detach();
+}
+
+/// Labels for the archive extraction items in a right-button drop menu: `(Extract here, Extract to <folder>)`.
+/// Shown only when every dropped item is a supported archive and `dest` is a real local directory.
+#[cfg(any(windows, test))]
+fn drop_extract_labels(sources: &[PathBuf], dest: &std::path::Path) -> Option<(String, String)> {
+    if sources.is_empty()
+        || rf_win::ftp::is_ftp(dest)
+        || !dest.is_dir()
+        || !sources.iter().all(|p| !p.is_dir() && rf_archive::is_supported(p))
+    {
+        return None;
+    }
+    let here = t!("Buraya çıkar").to_string();
+    let named = if sources.len() > 1 {
+        t!("Her birini kendi klasörüne çıkar").to_string()
+    } else {
+        format!("{} {}\\", t!("Klasöre çıkar:"), crate::ops::archive_stem(&sources[0]))
+    };
+    Some((here, named))
 }
 
 /// The window under the pointer and the pointer's place in it (window coordinates).
@@ -11547,5 +11578,39 @@ mod picker_single_pane_tests {
         assert_eq!(super::next_click_pref(ClickPref::Never), ClickPref::Always);
         assert_eq!(super::next_click_pref(ClickPref::Always), ClickPref::Never);
         assert_eq!(super::next_click_pref(ClickPref::Folders), ClickPref::Never);
+    }
+
+    #[test]
+    fn drop_extract_labels_detects_single_multi_mixed_and_non_archives() {
+        use super::drop_extract_labels;
+        use crate::t;
+
+        let dir = std::env::temp_dir();
+
+        // Single archive: "Extract here" + "Extract to <stem>\"
+        let single = drop_extract_labels(&[PathBuf::from("demo.zip")], &dir);
+        let (here, named) = single.expect("single archive should offer extraction");
+        assert_eq!(here, t!("Buraya çıkar"));
+        assert!(named.contains("demo\\"), "expected stem in {named:?}");
+
+        // Compound archive extension (e.g. .tar.gz) strips both suffixes.
+        let (_, tar_named) = drop_extract_labels(&[PathBuf::from("photos.tar.gz")], &dir).expect("tar.gz should offer extraction");
+        assert!(tar_named.contains("photos\\"), "expected photos stem in {tar_named:?}");
+
+        // Multiple archives: "Extract here" + "Extract each to its own folder"
+        let multi = drop_extract_labels(&[PathBuf::from("a.zip"), PathBuf::from("b.7z")], &dir);
+        let (here_m, named_m) = multi.expect("multiple archives should offer extraction");
+        assert_eq!(here_m, t!("Buraya çıkar"));
+        assert_eq!(named_m, t!("Her birini kendi klasörüne çıkar"));
+
+        // Mixed archive + regular file: no extraction items.
+        assert!(drop_extract_labels(&[PathBuf::from("a.zip"), PathBuf::from("notes.txt")], &dir).is_none());
+
+        // Non-archive files or empty list: no extraction items.
+        assert!(drop_extract_labels(&[PathBuf::from("notes.txt")], &dir).is_none());
+        assert!(drop_extract_labels(&[], &dir).is_none());
+
+        // Non-existent / non-directory target: no extraction items.
+        assert!(drop_extract_labels(&[PathBuf::from("demo.zip")], std::path::Path::new("Z:\\__nonexistent_rf_drop_dir__")).is_none());
     }
 }

@@ -1407,6 +1407,8 @@ pub enum ExtractTo {
     Smart,
     /// This folder, as is.
     Into(std::path::PathBuf),
+    /// A new folder named after the archive, inside this folder (right-drag drop target).
+    NamedInto(std::path::PathBuf),
     /// "Smart", inside this folder (several archives extracted to a chosen folder).
     SmartInto(std::path::PathBuf),
 }
@@ -1482,7 +1484,7 @@ fn ask_then_extract(cx: &mut App, mut rest: Vec<std::path::PathBuf>, to: Extract
 
 fn extract_now(cx: &mut App, archive: std::path::PathBuf, to: ExtractTo) {
     let title = match &to {
-        ExtractTo::Into(d) | ExtractTo::SmartInto(d) => format!("{} {} → {}", t!("Çıkarılıyor:"), short(&archive), short(d)),
+        ExtractTo::Into(d) | ExtractTo::NamedInto(d) | ExtractTo::SmartInto(d) => format!("{} {} → {}", t!("Çıkarılıyor:"), short(&archive), short(d)),
         _ => format!("{} {}", t!("Çıkarılıyor:"), short(&archive)),
     };
     // the folder holding the result, when it is a new one: opened afterwards if the user wants
@@ -1499,13 +1501,17 @@ fn extract_now(cx: &mut App, archive: std::path::PathBuf, to: ExtractTo) {
                 (d.clone(), Some(d))
             }
             ExtractTo::Into(d) => (d.clone(), Some(d.clone())),
+            ExtractTo::NamedInto(d) => {
+                let sub = rf_archive::smart_extract_dir_in(&archive, d);
+                (sub.clone(), Some(sub))
+            }
             // (the folder that holds the result is known once it is out: rf_archive::extract_smart_with)
             ExtractTo::Smart => (parent.clone(), None),
             ExtractTo::SmartInto(d) => (d.clone(), None),
         };
         // (the folder the result goes into: the archive's own, or the one picked; a folder made there is under it)
         noted.note_made(&[match &to {
-            ExtractTo::Into(d) | ExtractTo::SmartInto(d) => d.clone(),
+            ExtractTo::Into(d) | ExtractTo::NamedInto(d) | ExtractTo::SmartInto(d) => d.clone(),
             _ => parent.clone(),
         }]);
         let cancel = t.cancel.clone();

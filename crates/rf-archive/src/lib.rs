@@ -484,10 +484,15 @@ pub(crate) fn unlinked(dest: &Path, rel: &Path, last: bool, relinked: &mut std::
 /// Files' "Extract to <name>\" target: a folder next to the archive, named after it without the
 /// archive extension (`photos.tar.gz` -> `photos`), made unique (`photos (2)`) if it exists.
 pub fn smart_extract_dir(archive: &Path) -> PathBuf {
+    smart_extract_dir_in(archive, archive.parent().unwrap_or(Path::new("")))
+}
+
+/// Like [`smart_extract_dir`], but places the new folder inside `into` (e.g. a drop target).
+pub fn smart_extract_dir_in(archive: &Path, into: &Path) -> PathBuf {
     let name = archive.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let (stem, _) = split_name(&name);
     let stem = if stem.is_empty() { "Arşiv" } else { stem };
-    let dir = archive.parent().unwrap_or(Path::new("")).join(stem);
+    let dir = into.join(stem);
     unique_path(&dir, false)
 }
 
