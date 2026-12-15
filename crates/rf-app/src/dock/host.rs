@@ -2916,9 +2916,15 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     // they exist. Nothing happens in a dock the file manager started (the guard's variable is not there).
     // Started by the guard as the Windows shell: the mapped network drives Explorer would have connected at sign-in are connected
     // here (issue 751), on a thread of their own (a server that is away takes seconds).
+    // The sender goes to the start-up thread once the windows exist: the job below, the one that tells the guard. Built here so
+    // that the callback can hold it whether or not this host was started by the guard (a dock the file manager started sends on
+    // nothing: there is no receiver).
+    let (startup_ready_tx, startup_ready_rx) = std::sync::mpsc::channel::<()>();
     if std::env::var_os(rf_win::shellhost::ready::VAR).is_some() {
-        // and the programs set to start with Windows, once per sign-in (issues 812 and 1285: nobody started them)
-        crate::shell::startup::run_once_per_sign_in();
+        // and the programs set to start with Windows, once per sign-in (issues 812 and 1285: nobody started them).
+        // The programs that do not go first wait for the sender below: a program that starts in the tray finds the shell there,
+        // as Explorer starts them after the tray is up (issue 2952).
+        crate::shell::startup::run_once_per_sign_in(Some(startup_ready_rx));
         // and a theme chosen in Settings gets its wallpaper (issue 905: the theme engine asks Explorer for it)
         crate::shell::theme::watch();
         let _ = std::thread::Builder::new().name("restore network drives".into()).spawn(|| {
@@ -2931,13 +2937,16 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
             }
         });
     }
-    on_message_loop(cx, || match rf_win::shellhost::ready::signal_if_asked() {
-        Ok(true) => {
-            crate::shell::timing::mark("the guard was told the desktop is ready");
-            log::info!("shell: the guard was told the desktop is ready")
+    on_message_loop(cx, move || {
+        let _ = startup_ready_tx.send(());
+        match rf_win::shellhost::ready::signal_if_asked() {
+            Ok(true) => {
+                crate::shell::timing::mark("the guard was told the desktop is ready");
+                log::info!("shell: the guard was told the desktop is ready")
+            }
+            Ok(false) => {}
+            Err(e) => log::warn!("shell: the guard could not be told the desktop is ready: {e}"),
         }
-        Ok(false) => {}
-        Err(e) => log::warn!("shell: the guard could not be told the desktop is ready: {e}"),
     });
     // the other monitors' docks (nothing at all with the switch off and no secondary dock: no list of monitors is even read)
     sync_docks(cx);
