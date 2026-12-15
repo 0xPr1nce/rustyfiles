@@ -1281,7 +1281,10 @@ mod com {
     ///   XAML's, while our window was up and the app's thread waited in Show). The same calls made by a plain program here pick and
     ///   return normally, so it is something of Terminal's XAML while its UI thread pumps inside our Show. Until that is found, Terminal
     ///   keeps Windows' dialog.
-    const UNTOUCHED: [&str; 3] = ["PickerHost.exe", "SLDWORKS.exe", "WindowsTerminal.exe"];
+    /// * dia.exe: Dia from the Store showed no dialog at all on an upload button while the wrapper was in between (issue 2979). Edge
+    ///   on the same PC opened rustyfiles fine. The reporter put dia.exe on the Windows dialog list by hand and uploads worked again.
+    ///   Until the wrapper works inside Dia it keeps the Windows dialog.
+    const UNTOUCHED: [&str; 4] = ["PickerHost.exe", "SLDWORKS.exe", "WindowsTerminal.exe", "dia.exe"];
 
     /// Modules other programs put into every app that hook Windows' dialog object: where one is loaded, the app gets Windows' own
     /// class straight from comdlg32.dll (not even our factory), so the object it hooks is the one it expects.
