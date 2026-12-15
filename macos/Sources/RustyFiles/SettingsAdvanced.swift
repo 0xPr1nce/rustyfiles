@@ -401,6 +401,12 @@ extension SettingsContent {
                     options: [("", String(localized: "None"))] + GlobalHotKey.choices.map { ($0.id, $0.title) },
                     get: { AppSettings.globalHotKey }, set: { AppSettings.globalHotKey = $0 })),
             .card(
+                title: String(localized: "Terminal command"),
+                detail: TerminalCommand.statusDetail, icon: "square-terminal",
+                control: .buttons(TerminalCommand.isInstalled
+                    ? [(String(localized: "Uninstall"), { TerminalCommand.uninstallInteractive() })]
+                    : [(String(localized: "Install"), { TerminalCommand.installInteractive() })])),
+            .card(
                 title: String(localized: "Open disks when they're connected"),
                 detail: String(localized: "A USB stick, a card or a disk image opens in a tab, as Finder does."), icon: "hard-drive",
                 control: .toggle(get: { AppSettings.openMountedDisks }, set: { AppSettings.openMountedDisks = $0 })),

@@ -93,6 +93,37 @@ enum SelfTest {
                   && !ItemDisplay.isPackageDirectory(named: custom, extraExtensions: []),
               "custom extensions supplement rather than alter the cached system result")
 
+        let cliDir = root.appendingPathComponent("cli-bin", isDirectory: true)
+        do {
+            let installed = try TerminalCommand.install(into: cliDir, appBundlePath: "/Applications/rusty's files.app")
+            let rf = cliDir.appendingPathComponent("rf")
+            let rustyfiles = cliDir.appendingPathComponent("rustyfiles")
+            let script = (try? String(contentsOf: rf, encoding: .utf8)) ?? ""
+            check(installed == cliDir
+                      && fm.isExecutableFile(atPath: rf.path)
+                      && fm.isExecutableFile(atPath: rustyfiles.path)
+                      && TerminalCommand.installedDirectory(in: [cliDir]) == cliDir
+                      && script.contains("APP='/Applications/rusty'\\''s files.app'"),
+                  "terminal command install writes executable rf and rustyfiles launchers with escaped app path")
+            try TerminalCommand.uninstall(from: [cliDir])
+            check(!fm.fileExists(atPath: rf.path)
+                      && !fm.fileExists(atPath: rustyfiles.path)
+                      && TerminalCommand.installedDirectory(in: [cliDir]) == nil,
+                  "terminal command uninstall removes both managed launchers")
+            try "custom".write(to: rf, atomically: true, encoding: .utf8)
+            var conflictRejected = false
+            do {
+                _ = try TerminalCommand.install(into: cliDir, appBundlePath: "/Applications/rustyfiles.app")
+            } catch {
+                conflictRejected = true
+            }
+            try TerminalCommand.uninstall(from: [cliDir])
+            check(conflictRejected && ((try? String(contentsOf: rf, encoding: .utf8)) == "custom"),
+                  "terminal command install and uninstall leave unrelated existing files untouched")
+        } catch {
+            check(false, "terminal command self-test failed: \(error)")
+        }
+
         let tileItem = TileItem()
         tileItem.tile.hoverPoint = NSPoint(x: 10, y: 10)
         tileItem.tile.hovered = true
