@@ -493,7 +493,7 @@ impl Render for LeftIsland {
         let logo_el = if let Some(img) = self.custom_icon.clone() {
             start_button::custom_logo(img, frames, k, scale_factor).into_any_element()
         } else {
-            start_button::logo(frames, k, scale_factor, pal.mix, crate::seasonal::on(cx)).into_any_element()
+            start_button::logo(frames, k, scale_factor, pal.mix, crate::seasonal::on_dock(cx)).into_any_element()
         };
         let logo = div()
             .id("dock-logo")
@@ -539,7 +539,7 @@ impl Render for LeftIsland {
             .bg(pal.field_fill().hsla())
             .relative()
             // the New Year's frost (seasonal.rs)
-            .when(crate::seasonal::on(cx), |d| d.child(crate::seasonal::frost(if button { plan::SEARCH_BUTTON } else { plan::SEARCH_H } * k / 2.0, pal.mix < 0.5)))
+            .when(crate::seasonal::on_dock(cx), |d| d.child(crate::seasonal::frost(if button { plan::SEARCH_BUTTON } else { plan::SEARCH_H } * k / 2.0, pal.mix < 0.5)))
             // (away: the panel's field stands in its place, same size, same look, with the keyboard; this one keeps its room, so the
             // weather does not move, and takes the press for the panel's field, which lies under this window: the text cursor over it,
             // and a press gives the keyboard to the panel's field and does not close the panel)
@@ -660,7 +660,7 @@ impl Render for LeftIsland {
             });
 
         // the New Year's snow on the island's glass (seasonal.rs; the box is exactly the glass), none while the merged bar has it
-        let snow = (crate::seasonal::on(cx) && !self.glass.borrow().merged() && !super::snow_strip::covers(self.mon, cx)).then(|| crate::seasonal::snow_cap(None, rf_win::dock::layout::radius() * k, pal.mix < 0.5));
+        let snow = (crate::seasonal::on_dock(cx) && !self.glass.borrow().merged() && !super::snow_strip::covers(self.mon, cx)).then(|| crate::seasonal::snow_cap(None, rf_win::dock::layout::radius() * k, pal.mix < 0.5));
         super::host::island_box(pal, fallback, k)
             .children(snow)
             // a right click on the glass between and around the controls (or Shift+Right-click anywhere on the island): dock menu

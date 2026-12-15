@@ -2305,6 +2305,14 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         }),
         sw("seasonal-decor", p, s.seasonal_decor, |s, v| s.seasonal_decor = v),
     ));
+    // the Dock on its own (issues 2525, 2667): the snow on the taskbar can go while the windows keep their frost
+    v.push(card(
+        p,
+        L::PanelBottom,
+        t!("No decorations on the Dock"),
+        Some(t!("The Dock and its Start menu stay without snow and frost, while the file manager's windows and HyperSearch keep the decorations.")),
+        sw("seasonal-decor-no-dock", p, s.seasonal_decor_no_dock, |s, v| s.seasonal_decor_no_dock = v),
+    ));
     v
 }
 
