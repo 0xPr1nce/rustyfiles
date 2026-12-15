@@ -220,10 +220,25 @@ fn remove_any(p: &Path) -> std::io::Result<()> {
 /// Copy or move `sources` into `dest_dir`. Returns like `fileops::transfer_tracked`.
 pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &Tracker) -> anyhow::Result<bool> {
     std::fs::create_dir_all(dest_dir)?;
+    // A source inside another source (a folder and something in it, from a search result or on
+    // the shelf) is moved with it: left in the list, its turn comes after the folder has taken it
+    // away and the move fails with "path not found" (issue 2498).
+    let mut kept: Vec<PathBuf> = Vec::with_capacity(sources.len());
+    if kind == Transfer::Move {
+        for (i, s) in sources.iter().enumerate() {
+            let nested = sources.iter().enumerate().any(|(j, o)| j != i && o != s && s.starts_with(o));
+            if !nested {
+                kept.push(s.clone());
+            }
+        }
+    } else {
+        kept.extend_from_slice(sources);
+    }
+    let sources = kept;
     // what goes where; a copy into its own folder keeps both without asking (Explorer's "- Copy")
     let mut plan: Vec<(PathBuf, PathBuf)> = Vec::new();
     let mut conflicts: Vec<Conflict> = Vec::new();
-    for src in sources {
+    for src in &sources {
         let Some(name) = src.file_name() else { continue };
         let dst = dest_dir.join(name);
         if dst == *src {
@@ -624,6 +639,24 @@ mod tests {
         assert!(!ok.exists());
         assert_eq!(t.results.lock().unwrap().len(), 1);
         assert_eq!(t.failures.lock().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Issue 2498: a folder and something inside it (both rows of a search result, or on the
+    /// shelf) are moved once. The child goes with its folder; left in the list its turn comes
+    /// after the folder has taken it away and the move fails with "path not found".
+    #[test]
+    fn a_folder_and_a_file_inside_it_are_moved_once() {
+        let d = scratch("nested");
+        std::fs::create_dir_all(d.join("src/sub")).unwrap();
+        std::fs::write(d.join("src/sub/f.txt"), b"x").unwrap();
+        std::fs::create_dir(d.join("out")).unwrap();
+        // the file first and the folder first: either order is one move
+        for sources in [[d.join("src/sub/f.txt"), d.join("src")], [d.join("src"), d.join("src/sub/f.txt")]] {
+            assert!(transfer(Transfer::Move, &sources, &d.join("out"), &tracker()).unwrap(), "{sources:?}");
+            assert_eq!(std::fs::read(d.join("out/src/sub/f.txt")).unwrap(), b"x");
+            std::fs::rename(d.join("out/src"), d.join("src")).unwrap();
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 
