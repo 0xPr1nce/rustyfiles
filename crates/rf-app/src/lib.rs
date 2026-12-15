@@ -1468,9 +1468,17 @@ pub fn main() {
         if !bar_preview {
             addons_page::start_checks(cx);
         }
-        // HyperDownload's browser registration, when an older rustyfiles wrote it without an extension id this one knows
+        // The add-ons move out of rustyfiles' own folder, where an update ended them (see `addons::root`); HyperDownload's browser
+        // registration then names its new place. Otherwise that registration is written again only when an older rustyfiles
+        // wrote it without an extension id this one knows.
         if std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_none() && !bar_preview {
-            let _ = std::thread::Builder::new().name("hd-host".into()).spawn(hyperdownload::refresh_host_if_stale);
+            let _ = std::thread::Builder::new().name("hd-host".into()).spawn(|| {
+                if addons::move_out_of_the_app_folder().iter().any(|id| id == hyperdownload::ID) {
+                    hyperdownload::register_host();
+                } else {
+                    hyperdownload::refresh_host_if_stale();
+                }
+            });
         }
         // DirectLook ayrı süreç: önceden başlatılır ki ilk Boşluk beklemesin (testlerde değil)
         if cx.global::<settings::Settings>().directlook_enabled && std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_none() && !bar_preview {

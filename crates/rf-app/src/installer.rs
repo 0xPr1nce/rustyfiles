@@ -123,6 +123,12 @@ fn before_uninstall() {
     std::thread::sleep(Duration::from_millis(500));
     // and so does a running dock (a process of its own that outlives rustyfiles' window)
     crate::dock::control::stop_for_update();
+    // The add-ons live beside rustyfiles' folder, so the uninstall would leave them (see `addons::root`): HyperDownload's browser
+    // and "Open with" entries go first, while its program is there, then the folder (what a running add-on holds stays).
+    crate::hyperdownload::unregister_host();
+    if let Some(root) = crate::addons::root().filter(|r| !r.starts_with(crate::settings::local_data_dir().unwrap_or_default())) {
+        let _ = std::fs::remove_dir_all(root);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -105,14 +105,127 @@ impl AddonInfo {
     }
 }
 
-/// `<local data>\addons`.
+/// Where add-ons are installed: `rustyfiles-addons` BESIDE rustyfiles' own folder (`%LOCALAPPDATA%\rustyfiles-addons`).
+///
+/// WHY NOT INSIDE IT (2026-12-16): an update of rustyfiles ends every process whose program is under its folder, `%LOCALAPPDATA%\
+/// rustyfiles` (Velopack 1.2.161's apply: "Checking for running processes in ..." then "Killing process" for each). With the
+/// add-ons in `rustyfiles\addons`, an update also ended inalterm with every shell in it (and would end HyperDownload in the middle
+/// of a download, and HyperTask). The updater's log showed inalterm.exe and its two OpenConsole.exe among the killed processes.
+///
+/// A copy with settings of its own (`RUSTYFILES_CONFIG_DIR`) and the portable copy keep them in their own folder, as before: no
+/// updater runs there.
 pub fn root() -> Option<PathBuf> {
+    let base = crate::settings::local_data_dir()?;
+    Some(root_for(&base, keeps_own_folder()))
+}
+
+/// The add-ons' folder for a data folder `base`. Pure.
+fn root_for(base: &Path, own_folder: bool) -> PathBuf {
+    if own_folder {
+        return base.join("addons");
+    }
+    match (base.parent(), base.file_name()) {
+        (Some(parent), Some(name)) => parent.join(format!("{}-addons", name.to_string_lossy())),
+        _ => base.join("addons"),
+    }
+}
+
+/// Whether this copy keeps everything in its own data folder (a test copy, the portable copy).
+fn keeps_own_folder() -> bool {
+    std::env::var_os("RUSTYFILES_CONFIG_DIR").is_some_and(|d| !d.is_empty()) || rf_win::portable::data_dir().is_some()
+}
+
+/// Where add-ons were installed up to 1.3.0-beta.1: inside rustyfiles' own folder. What is still there is moved out by
+/// [`move_out_of_the_app_folder`]; until then it is used where it is.
+fn old_root() -> Option<PathBuf> {
     crate::settings::local_data_dir().map(|d| d.join("addons"))
 }
 
+/// The file in an add-on's folder that names its installed version.
+const INSTALLED: &str = "installed.json";
+
 pub(crate) fn dir_of(id: &str) -> Option<PathBuf> {
     // (an id from the list becomes a folder name: only plain names)
-    (!id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')).then(|| root().map(|r| r.join(id))).flatten()
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return None;
+    }
+    let new = root()?.join(id);
+    // an add-on not moved yet (it was running at every start since the update) stays in use where it is
+    if !new.join(INSTALLED).is_file()
+        && let Some(old) = old_root().map(|r| r.join(id)).filter(|o| *o != new && o.join(INSTALLED).is_file())
+    {
+        return Some(old);
+    }
+    Some(new)
+}
+
+/// Moves the add-ons still in rustyfiles' own folder out of it, to [`root`] (see there why). Blocking, a few renames: call it off
+/// the interface thread. Gives the ids that were moved.
+///
+/// An add-on that is running cannot be moved (Windows does not rename a folder whose program is open): it is left where it is,
+/// whole, and used there ([`dir_of`]), and the next start tries again. Its `installed.json` goes last, so a move that stops half way
+/// leaves the add-on working from its old place. The browser extension's folder is NOT moved: a browser remembers an extension
+/// loaded by hand by its folder ([`extension_dir`]).
+pub fn move_out_of_the_app_folder() -> Vec<String> {
+    let (Some(old), Some(new)) = (old_root(), root()) else { return Vec::new() };
+    if old == new || !old.is_dir() {
+        return Vec::new();
+    }
+    let moved = move_addons(&old, &new);
+    // (the cached logos come along when nothing is there yet; they are fetched again otherwise)
+    if !new.join("logos").exists() {
+        let _ = std::fs::rename(old.join("logos"), new.join("logos"));
+    }
+    if !moved.is_empty() {
+        log::info!("add-ons: moved out of rustyfiles' own folder to {}: {}", new.display(), moved.join(", "));
+        CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    moved
+}
+
+/// [`move_out_of_the_app_folder`] between two folders. Pure but for the disk.
+fn move_addons(old: &Path, new: &Path) -> Vec<String> {
+    let mut moved = Vec::new();
+    let Ok(rd) = std::fs::read_dir(old) else { return moved };
+    for e in rd.flatten() {
+        let from = e.path();
+        let id = e.file_name().to_string_lossy().into_owned();
+        // (only an installed add-on, and never over one that is already in the new place)
+        if !from.join(INSTALLED).is_file() || new.join(&id).join(INSTALLED).is_file() {
+            continue;
+        }
+        let to = new.join(&id);
+        if std::fs::create_dir_all(&to).is_err() {
+            continue;
+        }
+        let parts: Vec<_> = std::fs::read_dir(&from)
+            .map(|r| r.flatten().map(|p| p.file_name()).filter(|n| n != INSTALLED && n != EXTENSION_DIR).collect())
+            .unwrap_or_default();
+        let mut done = Vec::new();
+        let mut whole = true;
+        for name in parts {
+            if std::fs::rename(from.join(&name), to.join(&name)).is_ok() {
+                done.push(name);
+            } else {
+                whole = false;
+                break;
+            }
+        }
+        if !whole || std::fs::rename(from.join(INSTALLED), to.join(INSTALLED)).is_err() {
+            // (put back what went, so the add-on stays whole in its old place until the next try)
+            for name in done {
+                let _ = std::fs::rename(to.join(&name), from.join(&name));
+            }
+            let _ = std::fs::remove_dir(&to);
+            log::info!("add-ons: {id} is in use, it stays in rustyfiles' own folder until a later start");
+            continue;
+        }
+        // (the folder goes when nothing of it is left; the extension's folder keeps it otherwise)
+        let _ = std::fs::remove_dir(&from);
+        moved.push(id);
+    }
+    let _ = std::fs::remove_dir(old);
+    moved
 }
 
 /// Whether a version from the list may become a folder name: dotted numbers and letters (`1.2.0`, `0.3.0-beta.1`), nothing that
@@ -128,7 +241,7 @@ pub(crate) fn valid_version(v: &str) -> bool {
 /// The version of `id` that is installed, if one is.
 pub fn installed(id: &str) -> Option<Installed> {
     let d = dir_of(id)?;
-    let i: Installed = serde_json::from_slice(&std::fs::read(d.join("installed.json")).ok()?).ok()?;
+    let i: Installed = serde_json::from_slice(&std::fs::read(d.join(INSTALLED)).ok()?).ok()?;
     (valid_version(&i.version) && !i.exe.contains(['/', '\\', ':']) && d.join(&i.version).join(&i.exe).is_file()).then_some(i)
 }
 
@@ -138,6 +251,12 @@ const EXTENSION_DIR: &str = "extension";
 /// Where the browser extension of `id` is unpacked. ONE place for every version: a browser remembers an extension loaded by hand
 /// by its folder, so the folder must not move when the add-on is updated.
 pub fn extension_dir(id: &str) -> Option<PathBuf> {
+    // (an extension unpacked before the add-ons moved out of rustyfiles' folder stays there, where the browser knows it)
+    if let Some(old) = old_root().map(|r| r.join(id).join(EXTENSION_DIR)).filter(|d| d.join("manifest.json").is_file())
+        && dir_of(id).is_some()
+    {
+        return Some(old);
+    }
     dir_of(id).map(|d| d.join(EXTENSION_DIR))
 }
 
@@ -149,7 +268,7 @@ fn extension_version_in(dir: &Path) -> Option<String> {
 
 /// The version of `id`'s extension that is unpacked, when one is.
 pub fn extension_version(id: &str) -> Option<String> {
-    extension_version_in(&dir_of(id)?)
+    extension_version_in(extension_dir(id)?.parent()?)
 }
 
 /// Brings `file` (the extension's zip), checks its SHA-256 and unpacks it into `dir`'s extension folder, in place of what was
@@ -191,8 +310,9 @@ fn unpack_extension(dir: &Path, file: &FileRef, cancelled: &dyn Fn() -> bool) ->
 /// Puts the browser extension of `info` ready in its folder ([`extension_dir`]): downloaded, checked, unpacked. Blocking.
 pub fn install_extension(info: &AddonInfo, cancelled: &dyn Fn() -> bool) -> Result<PathBuf, String> {
     let file = info.extension.as_ref().ok_or_else(|| format!("{} has no browser extension in the list", info.name))?;
-    let dir = dir_of(&info.id).ok_or("no folder for add-ons")?;
-    unpack_extension(&dir, file, cancelled)
+    let ext = extension_dir(&info.id).ok_or("no folder for add-ons")?;
+    let dir = ext.parent().ok_or("no folder for add-ons")?;
+    unpack_extension(dir, file, cancelled)
 }
 
 /// The installed program of `id`.
@@ -472,7 +592,7 @@ pub fn install(info: &AddonInfo, progress: &dyn Fn(u64, u64), cancelled: &dyn Fn
     let _ = std::fs::remove_dir_all(&target);
     std::fs::rename(&staging, &target).map_err(|e| e.to_string())?;
     let now = Installed { version: info.version.clone(), exe };
-    std::fs::write(dir.join("installed.json"), serde_json::to_vec_pretty(&now).unwrap_or_default()).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join(INSTALLED), serde_json::to_vec_pretty(&now).unwrap_or_default()).map_err(|e| e.to_string())?;
     // the older versions (one still running keeps its files until it ends: what cannot be removed now is left)
     if let Ok(rd) = std::fs::read_dir(&dir) {
         for e in rd.flatten() {
@@ -484,7 +604,7 @@ pub fn install(info: &AddonInfo, progress: &dyn Fn(u64, u64), cancelled: &dyn Fn
         }
     }
     // an extension put ready before goes with the program's version (in the same folder, so the browser keeps it)
-    if extension_version_in(&dir).is_some()
+    if extension_version(&info.id).is_some()
         && info.extension.is_some()
         && let Err(e) = install_extension(info, cancelled)
     {
@@ -497,6 +617,10 @@ pub fn install(info: &AddonInfo, progress: &dyn Fn(u64, u64), cancelled: &dyn Fn
 /// Removes `id` (its folder; its own data elsewhere stays).
 pub fn remove(id: &str) -> Result<(), String> {
     let dir = dir_of(id).ok_or("no folder for add-ons")?;
+    // (with its browser extension, which may still be in rustyfiles' own folder: see [`extension_dir`])
+    if let Some(old) = old_root().map(|r| r.join(id)).filter(|o| *o != dir && o.is_dir()) {
+        let _ = std::fs::remove_dir_all(old);
+    }
     let r = std::fs::remove_dir_all(&dir).map_err(|e| e.to_string());
     CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     r
@@ -507,6 +631,67 @@ pub static CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64:
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn add_ons_live_beside_the_app_folder_and_a_test_copy_keeps_its_own() {
+        use std::path::Path;
+        let base = Path::new(r"C:\Users\u\AppData\Local\rustyfiles");
+        assert_eq!(super::root_for(base, false), Path::new(r"C:\Users\u\AppData\Local\rustyfiles-addons"));
+        assert_eq!(super::root_for(base, true), base.join("addons"));
+    }
+
+    #[test]
+    fn add_ons_move_out_whole_and_the_extension_stays() {
+        let t = std::env::temp_dir().join(format!("rf-addons-move-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let (old, new) = (t.join("rustyfiles").join("addons"), t.join("rustyfiles-addons"));
+        let term = old.join("inalterm");
+        std::fs::create_dir_all(term.join("0.1.3")).unwrap();
+        std::fs::write(term.join("0.1.3").join("inalterm.exe"), b"x").unwrap();
+        std::fs::write(term.join("installed.json"), br#"{"version":"0.1.3","exe":"inalterm.exe"}"#).unwrap();
+        let hd = old.join("hyperdownload");
+        std::fs::create_dir_all(hd.join("1.0.0")).unwrap();
+        std::fs::create_dir_all(hd.join("extension")).unwrap();
+        std::fs::write(hd.join("extension").join("manifest.json"), b"{}").unwrap();
+        std::fs::write(hd.join("installed.json"), b"{}").unwrap();
+        // (a folder that is no installed add-on is left alone)
+        std::fs::create_dir_all(old.join("half")).unwrap();
+
+        let mut moved = super::move_addons(&old, &new);
+        moved.sort();
+        assert_eq!(moved, ["hyperdownload", "inalterm"]);
+        assert!(new.join("inalterm").join("0.1.3").join("inalterm.exe").is_file());
+        assert!(new.join("inalterm").join("installed.json").is_file());
+        assert!(!term.exists(), "an emptied folder goes");
+        assert!(new.join("hyperdownload").join("1.0.0").is_dir());
+        assert!(hd.join("extension").join("manifest.json").is_file(), "the browser knows the extension by its folder");
+        assert!(!new.join("hyperdownload").join("extension").exists());
+        assert!(old.join("half").is_dir());
+        // a second run finds nothing more to move
+        assert!(super::move_addons(&old, &new).is_empty());
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_add_on_in_use_stays_whole_where_it_is() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let t = std::env::temp_dir().join(format!("rf-addons-busy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let (old, new) = (t.join("rustyfiles").join("addons"), t.join("rustyfiles-addons"));
+        let a = old.join("hypertask");
+        std::fs::create_dir_all(a.join("2.0.0")).unwrap();
+        std::fs::write(a.join("2.0.0").join("hypertask.exe"), b"x").unwrap();
+        std::fs::write(a.join("installed.json"), b"{}").unwrap();
+        // (held open without delete sharing, as a running program's image is)
+        let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(a.join("2.0.0").join("hypertask.exe")).unwrap();
+        assert!(super::move_addons(&old, &new).is_empty());
+        assert!(a.join("installed.json").is_file() && a.join("2.0.0").join("hypertask.exe").is_file());
+        assert!(!new.join("hypertask").exists());
+        drop(held);
+        assert_eq!(super::move_addons(&old, &new), ["hypertask"]);
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
     #[test]
     fn only_plain_versions_become_folder_names() {
         for ok in ["1.2.0", "0.3.0-beta.1", "2026_12"] {
