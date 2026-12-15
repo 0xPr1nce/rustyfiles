@@ -10416,7 +10416,8 @@ impl FolderView {
         };
         let windows_icons = cx.global::<crate::settings::Settings>().windows_placeholder_icons;
         for (i, (r, time)) in recent.into_iter().zip(recent_times).enumerate() {
-            let e = rf_core::Entry::new(&r.name, if r.is_dir { rf_core::EntryKind::Dir } else { rf_core::EntryKind::File }, 0, 0, 0, 0);
+            // the marks item_icon gives a folder: a known or customised folder keeps its own Windows picture (issue 3025)
+            let e = rf_core::Entry::new(&r.name, if r.is_dir { rf_core::EntryKind::Dir } else { rf_core::EntryKind::File }, 0, 0, 0, if r.is_dir { 0x10 | 0x1 } else { 0x20 });
             let cat = icons::category(&e);
             let parent = r.target.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
             let target = r.target.clone();
@@ -10433,10 +10434,13 @@ impl FolderView {
             };
             let picture = item_icon(cx, &r.target, &names, cat, ext, is_dir, 16.);
             let use_win = windows_icons.applies(is_dir);
+            // With the Windows icon theme the row asks for the same icon a folder row asks for (issue 3025). Home asked only for a
+            // pack picture here. The outline icons stayed for good while folders showed the Windows icons.
             // Settings › "Windows' icons while pictures load": Windows' own icon for the item's type, as the lists show, instead of ours
-            let picture = match (picture, use_win, r.target.parent()) {
-                (None, true, Some(dir)) => self.images.update(cx, |c, cx| c.windows_icon(dir, &e, crate::image_cache::row_icon_px(), cx)),
-                (picture, _, _) => picture,
+            let picture = match (picture, r.target.parent()) {
+                (None, Some(dir)) if !freedesktop || pack.is_empty() => self.images.update(cx, |c, cx| c.icon(dir, &e, cx)),
+                (None, Some(dir)) if use_win => self.images.update(cx, |c, cx| c.windows_icon(dir, &e, crate::image_cache::row_icon_px(), cx)),
+                (picture, _) => picture,
             };
             // folders under their Explorer name (Downloads → İndirilenler)
             let shown: String = if is_dir { rf_win::localized::label_if_known(&target).map_or_else(|| r.name.clone(), |l| l.to_string()) } else { r.name.clone() };
