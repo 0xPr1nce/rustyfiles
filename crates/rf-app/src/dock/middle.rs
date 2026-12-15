@@ -2121,7 +2121,7 @@ fn badge_images(p: &rf_win::trayhost::IconBitmap) -> Option<(u32, Vec<std::sync:
         let buf = image::RgbaImage::from_raw(b.width, b.height, b.bgra)?;
         Some(std::sync::Arc::new(RenderImage::new(vec![image::Frame::new(buf)])))
     };
-    let images: Vec<_> = (1..=rf_win::dock::badges::MAX_FACTOR).map_while(|k| rf_win::dock::badges::repeated(p, k).and_then(to_image)).collect();
+    let images: Vec<_> = (1..=rf_win::dock::badges::MAX_FACTOR).map_while(|k| rf_win::dock::badges::enlarged(p, k).and_then(to_image)).collect();
     (!images.is_empty()).then(|| (p.width.max(p.height), images))
 }
 
