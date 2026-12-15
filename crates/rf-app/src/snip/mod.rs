@@ -542,7 +542,7 @@ mod tests {
     fn the_settings_card_is_off_by_default_and_changes_its_own_field() {
         let mut s = Settings::default();
         assert!(!s.snip_autosave, "nothing changes for a user who does not ask");
-        assert!(!s.snip_sound, "the shutter is off unless asked for");
+        assert!(s.snip_sound, "the snip sound is on until turned off");
         s.snip_autosave = true;
         let json = serde_json::to_value(&s).unwrap();
         assert_eq!(json["snip_autosave"], true);

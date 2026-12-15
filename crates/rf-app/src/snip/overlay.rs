@@ -1,5 +1,5 @@
 //! The overlay window of one monitor: the frozen picture of that monitor, dimmed, with the clear rectangle of the drag (or of the
-//! window or the monitor under the pointer) cut out of the dim, an edge in the system accent (with a white hairline outside it) and its size in pixels beside it in a dark pill.
+//! window or the monitor under the pointer) cut out of the dim, an outline in the system accent and its size in pixels beside it.
 //!
 //! The view only feeds events into the shared model and draws what the model says; every decision is `rf_win::snip::model`'s. The
 //! picture is drawn once, full size, and the dim is laid over it as strips around the clear rectangle (`plan::dim_strips`), so nothing
@@ -15,7 +15,7 @@ use rf_win::snip::model::{self, Outcome};
 use super::{State, plan};
 
 /// How dark the dim is: black at this opacity over the frozen picture.
-const DIM: f32 = 0.42;
+const DIM: f32 = 0.5;
 
 pub struct OverlayView {
     ix: usize,
@@ -112,9 +112,9 @@ impl Render for OverlayView {
 
         let mut root = div()
             .id(("snip-overlay", self.ix))
+            .font_family(super::ui_font(cx))
             .relative()
             .size_full()
-            .font_family(super::ui_font(cx))
             .overflow_hidden()
             .bg(black())
             .cursor_crosshair()
@@ -123,16 +123,9 @@ impl Render for OverlayView {
             root = root.child(div().absolute().left(px(x)).top(px(y)).w(px(sw)).h(px(sh)).bg(dim));
         }
         if let Some((x, y, hw, hh)) = hole.and_then(|r| plan::clip_to(r, w, h)) {
-            // The edge: a hairline of white just outside the clear part and the accent just inside it, so it reads on a dark picture
-            // (the white) and on a white one (the accent) alike. In the window mode (it points at a thing) the accent is thicker and
-            // the clear part gets a faint wash of the accent; around a region the inside stays as clean as the picture.
-            let window_mode = mode == model::Mode::Window;
-            let acc = accent();
-            let mut wash = acc;
-            wash.a = 0.14;
-            root = root.child(div().absolute().left(px(x - 1.0)).top(px(y - 1.0)).w(px(hw + 2.0)).h(px(hh + 2.0)).border_1().border_color(hsla(0.0, 0.0, 1.0, 0.85)));
-            let edge = div().absolute().left(px(x)).top(px(y)).w(px(hw)).h(px(hh)).border_color(acc);
-            root = root.child(if window_mode { edge.border_4().bg(wash) } else { edge.border_2() });
+            // the outline: thicker in the window mode (it points at a thing) than around a region
+            let outline = div().absolute().left(px(x)).top(px(y)).w(px(hw)).h(px(hh)).border_color(accent());
+            root = root.child(if mode == model::Mode::Window { outline.border_4() } else { outline.border_1() });
         }
         if let Some(r) = target {
             // the label goes to the overlay that holds its corner
@@ -152,13 +145,10 @@ impl Render for OverlayView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(crate::theme::RADIUS_SM)
-                        .border_1()
-                        .border_color(hsla(0.0, 0.0, 1.0, 0.16))
-                        .bg(hsla(0.0, 0.0, 0.06, 0.84))
-                        .text_color(hsla(0.0, 0.0, 1.0, 0.96))
-                        .text_size(px(12.))
-                        .font_weight(FontWeight::MEDIUM)
+                        .rounded(px(6.))
+                        .bg(hsla(0.0, 0.0, 0.0, 0.78))
+                        .text_color(hsla(0.0, 0.0, 1.0, 0.95))
+                        .text_size(px(12.5))
                         .child(text),
                 );
             }

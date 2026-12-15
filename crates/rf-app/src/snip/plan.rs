@@ -10,14 +10,14 @@ use rf_win::snip::clip::Written;
 use rf_win::snip::geom::Monitor;
 
 /// The toolbar's size, logical px.
-pub const TOOLBAR_W: f32 = 440.0;
+pub const TOOLBAR_W: f32 = 404.0;
 pub const TOOLBAR_H: f32 = 52.0;
 /// The gap between the top of the monitor and the toolbar, logical px.
 pub const TOOLBAR_TOP: f32 = 20.0;
 
-/// The notice's size, logical px: the picture on the left, the words above the two buttons on the right.
-pub const NOTICE_W: f32 = 460.0;
-pub const NOTICE_H: f32 = 104.0;
+/// The notice's size, logical px (wide enough for Metni kopyala and Kaydet beside the words).
+pub const NOTICE_W: f32 = 440.0;
+pub const NOTICE_H: f32 = 60.0;
 /// The gap between the bottom of the work area and the notice, logical px (clear of the dock's islands, which sit at the bottom).
 pub const NOTICE_BOTTOM: f32 = 96.0;
 /// How long the notice stays when nobody points at it.
@@ -92,19 +92,6 @@ pub fn dim_strips(w: f32, h: f32, hole: Option<LRect>) -> Vec<LRect> {
         v.push((hx + hw, hy, w - (hx + hw), hh));
     }
     v
-}
-
-/// The size of the notice's small picture: the snip scaled down to fit `max_w` by `max_h` device px, its shape kept, never enlarged and
-/// never empty (a picture of nothing has no thumbnail).
-pub fn thumb_size(w: u32, h: u32, max_w: u32, max_h: u32) -> Option<(u32, u32)> {
-    if w == 0 || h == 0 || max_w == 0 || max_h == 0 {
-        return None;
-    }
-    if w <= max_w && h <= max_h {
-        return Some((w, h));
-    }
-    let k = (max_w as f32 / w as f32).min(max_h as f32 / h as f32);
-    Some((((w as f32 * k).round() as u32).max(1), ((h as f32 * k).round() as u32).max(1)))
 }
 
 /// What the size label says: "1280 × 720".
@@ -300,14 +287,14 @@ mod tests {
     #[test]
     fn the_toolbar_is_centred_at_the_top_in_device_pixels() {
         let r = toolbar_rect(&mon(0, 0, 1920, 1080, 1.0));
-        assert_eq!((r.width(), r.height()), (440, 52));
-        assert_eq!(r.left, (1920 - 440) / 2);
+        assert_eq!((r.width(), r.height()), (404, 52));
+        assert_eq!(r.left, (1920 - 404) / 2);
         assert_eq!(r.top, 20);
         // 150 %: everything is 1.5 times larger in device pixels, and the gap too
         let r = toolbar_rect(&mon(-2560, -400, 0, 1040, 1.5));
-        assert_eq!((r.width(), r.height()), (660, 78));
+        assert_eq!((r.width(), r.height()), (606, 78));
         assert_eq!(r.top, -400 + 30);
-        assert_eq!(r.left, -2560 + (2560 - 660) / 2);
+        assert_eq!(r.left, -2560 + (2560 - 606) / 2);
         assert!(r.right <= 0 && r.left >= -2560, "inside its own monitor, which has a negative origin");
     }
 
@@ -316,9 +303,9 @@ mod tests {
         let m = mon(0, 0, 1920, 1080, 1.0);
         let work = Rect::new(0, 0, 1920, 1040);
         let r = notice_rect(&m, &work);
-        assert_eq!((r.width(), r.height()), (460, 104));
+        assert_eq!((r.width(), r.height()), (440, 60));
         assert_eq!(r.bottom, 1040 - 96);
-        assert_eq!(r.left, (1920 - 460) / 2);
+        assert_eq!(r.left, (1920 - 440) / 2);
         // no work area known: the monitor stands in for it
         assert_eq!(notice_rect(&m, &Rect::default()).bottom, 1080 - 96);
         // a work area that is not on this monitor at all is not believed
@@ -329,18 +316,9 @@ mod tests {
     }
 
     #[test]
-    fn the_thumbnail_keeps_the_shape_and_is_never_bigger_than_the_snip_or_the_box() {
-        assert_eq!(thumb_size(1920, 1080, 192, 128), Some((192, 108)));
-        assert_eq!(thumb_size(100, 4000, 192, 128), Some((3, 128)));
-        assert_eq!(thumb_size(50, 40, 192, 128), Some((50, 40)));
-        assert_eq!(thumb_size(0, 40, 192, 128), None);
-        assert_eq!(thumb_size(10, 10, 0, 128), None);
-    }
-
-    #[test]
     fn a_nonsense_scale_is_one() {
         let r = toolbar_rect(&mon(0, 0, 1000, 500, 0.0));
-        assert_eq!(r.width(), 440);
+        assert_eq!(r.width(), 404);
     }
 
     #[test]

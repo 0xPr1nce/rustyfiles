@@ -73,71 +73,40 @@ impl Render for ToolbarView {
         let fill = glass_watch::dock_panel_fill(self.dark, self.popup.as_ref().is_none_or(|g| g.fallback()));
         let current = self.state.read(cx).model.mode();
         let (hover, pressed) = (look.pal.hover_fill().hsla(), look.pal.pressed_fill().hsla());
-        let text = look.pal.text().hsla();
-        // The three modes sit in one pill-shaped track, like Windows 11's segmented controls; the chosen one is a pill of the accent inside it.
-        let tips = [t!("Sürükleyerek bir bölge seç"), t!("Bir pencere seç"), t!("Tüm ekranı al")];
-        let mut track = h_flex().p(px(3.)).gap(px(2.)).items_center().rounded(crate::theme::RADIUS).bg(look.pal.field_fill().hsla());
+        let mut bar = h_flex().id("snip-toolbar").size_full().font_family(super::ui_font(cx)).bg(fill).px(px(8.)).gap(px(4.)).items_center().text_color(look.pal.text().hsla()).text_size(px(13.));
         for (i, (mode, icon, label)) in modes().into_iter().enumerate() {
             let on = mode == current;
-            let tip = tips[i];
-            track = track.child(
+            bar = bar.child(
                 h_flex()
                     .id(("snip-mode", i))
-                    .h(px(34.))
-                    .px(px(14.))
+                    .h(px(36.))
+                    .px(px(12.))
                     .gap(px(7.))
                     .items_center()
-                    .rounded(crate::theme::RADIUS_SM)
+                    .rounded(px(8.))
                     .cursor_pointer()
-                    .text_color(if on { look.on_accent } else { look.pal.text_secondary().hsla() })
-                    .when(on, |d| d.bg(look.accent).font_weight(FontWeight::SEMIBOLD))
-                    .when(!on, |d| d.hover(move |s| s.bg(hover).text_color(text)).active(move |s| s.bg(pressed)))
-                    .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip).build(w, cx))
+                    .when(on, |d| d.bg(look.accent).text_color(look.on_accent))
+                    .when(!on, |d| d.hover(move |s| s.bg(hover)).active(move |s| s.bg(pressed)))
                     .child(Icon::new(icon).size(px(16.)))
                     .child(label)
                     .on_click(cx.listener(move |this, _, _, cx| this.set_mode(mode, cx))),
             );
         }
-        // the key that leaves, shown as a small key cap so nobody has to guess how to get out
-        let keycap = div()
-            .px(px(6.))
-            .h(px(20.))
-            .flex()
-            .items_center()
-            .rounded(crate::theme::RADIUS_SM)
-            .border_1()
-            .border_color(look.pal.separator().hsla())
-            .text_size(px(11.))
-            .text_color(look.pal.text_secondary().hsla())
-            .child("Esc");
-        h_flex()
-            .id("snip-toolbar")
-            .size_full()
-            .font_family(super::ui_font(cx))
-            .bg(fill)
-            .px(px(8.))
-            .gap(px(8.))
-            .items_center()
-            .text_color(text)
-            .text_size(px(13.))
-            .child(track)
-            .child(div().flex_1())
-            .child(keycap)
-            .child(
-                h_flex()
-                    .id("snip-close")
-                    .size(px(34.))
-                    .flex_shrink_0()
-                    .items_center()
-                    .justify_center()
-                    .rounded(crate::theme::RADIUS_SM)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
-                    .active(move |s| s.bg(pressed))
-                    .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Esc ile vazgeç")).build(w, cx))
-                    .child(Icon::new(L::X).size(px(16.)))
-                    .on_click(cx.listener(|_, _, _, cx| cx.defer(super::cancel))),
-            )
+        bar.child(div().w(px(1.)).h(px(22.)).mx(px(4.)).flex_shrink_0().bg(look.pal.separator().hsla())).child(
+            h_flex()
+                .id("snip-close")
+                .size(px(36.))
+                .flex_shrink_0()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .active(move |s| s.bg(pressed))
+                .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Kapat")).build(w, cx))
+                .child(Icon::new(L::X).size(px(16.)))
+                .on_click(cx.listener(|_, _, _, cx| cx.defer(super::cancel))),
+        )
     }
 }
 

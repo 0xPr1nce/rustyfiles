@@ -13,7 +13,7 @@ use rf_win::snip::encode::Formats;
 use rf_win::snip::frame::{Part, crop_parts};
 use rf_win::snip::save::{LocalTime, save_png};
 
-use super::plan::{self, Outcome};
+use super::plan::Outcome;
 
 /// One captured monitor as the overlay holds it: its place on the virtual screen and the picture, which the overlay draws and the cut
 /// reads. The pixels live once, inside the picture (B G R A, top row first).
@@ -44,58 +44,21 @@ impl Source {
 pub struct Made {
     pub outcome: Outcome,
     pub png: Option<Arc<Vec<u8>>>,
-    /// A small copy of the picture for the notice to show (device px, at most `THUMB_MAX`); `None` when there is no picture.
-    pub thumb: Option<Arc<RenderImage>>,
 }
 
 impl Made {
     /// A snip that came to nothing before there was a picture: the notice says "Alıntı alınamadı". `why` goes to the log, not the user.
     pub fn failed(why: &str) -> Made {
-        Made { outcome: Outcome { size: None, copied: Err(why.to_string()), saved: None, has_png: false }, png: None, thumb: None }
+        Made { outcome: Outcome { size: None, copied: Err(why.to_string()), saved: None, has_png: false }, png: None }
     }
-}
-
-/// The most the notice's picture needs, device px (its box is 96 by 80 logical; room for a 2x screen).
-const THUMB_MAX: (u32, u32) = (192, 160);
-
-/// The snip scaled down for the notice. Each small pixel is the average of up to 3 by 3 samples of the big one, so text stays
-/// readable and a 4K region costs about thirty thousand reads, not a pass over its millions of pixels. Runs on the finishing thread.
-fn thumbnail(f: &rf_win::snip::frame::Frame) -> Option<Arc<RenderImage>> {
-    let (tw, th) = plan::thumb_size(f.width, f.height, THUMB_MAX.0, THUMB_MAX.1)?;
-    if f.bgra.len() != f.width as usize * f.height as usize * 4 {
-        return None;
-    }
-    let (sx, sy) = (f.width as f32 / tw as f32, f.height as f32 / th as f32);
-    let mut out = Vec::with_capacity(tw as usize * th as usize * 4);
-    for y in 0..th {
-        for x in 0..tw {
-            let mut acc = [0u32; 4];
-            let mut n = 0u32;
-            for j in 0..3 {
-                for i in 0..3 {
-                    let px = (((x as f32 + (i as f32 + 0.5) / 3.0) * sx) as u32).min(f.width - 1);
-                    let py = (((y as f32 + (j as f32 + 0.5) / 3.0) * sy) as u32).min(f.height - 1);
-                    let at = (py as usize * f.width as usize + px as usize) * 4;
-                    for c in 0..4 {
-                        acc[c] += f.bgra[at + c] as u32;
-                    }
-                    n += 1;
-                }
-            }
-            out.extend(acc.map(|v| (v / n) as u8));
-        }
-    }
-    let buf = image::RgbaImage::from_raw(tw, th, out)?;
-    Some(Arc::new(RenderImage::new(vec![image::Frame::new(buf)])))
 }
 
 /// The steps. `save_dir`: `Some` writes the PNG there too (the setting that saves every snip).
 pub fn process(parts: &[Part<'_>], region: Rect, save_dir: Option<&Path>, clip: &mut dyn ClipApi, now: &LocalTime) -> Made {
     let Some(frame) = crop_parts(parts, region) else {
-        return Made { outcome: Outcome { size: None, copied: Err("the region could not be cut".into()), saved: None, has_png: false }, png: None, thumb: None };
+        return Made { outcome: Outcome { size: None, copied: Err("the region could not be cut".into()), saved: None, has_png: false }, png: None };
     };
     let size = (frame.width, frame.height);
-    let thumb = thumbnail(&frame);
     let formats = Formats::of(&frame);
     drop(frame);
     let copied = write(clip, &formats);
@@ -104,7 +67,7 @@ pub fn process(parts: &[Part<'_>], region: Rect, save_dir: Option<&Path>, clip: 
         (Some(dir), Some(png)) => Some(save_png(dir, png, &stem(), now).map_err(|e| e.to_string())),
         _ => None,
     };
-    Made { outcome: Outcome { size: Some(size), copied, saved, has_png: png.is_some() }, png, thumb }
+    Made { outcome: Outcome { size: Some(size), copied, saved, has_png: png.is_some() }, png }
 }
 
 /// A clipboard that could not even be made: every step says why.
