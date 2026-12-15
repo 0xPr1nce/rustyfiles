@@ -4618,7 +4618,7 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             p,
             L::Move,
             t!("Sürüklerken üzerinde bekletilen klasör açılsın"),
-            Some(t!("Dosyaları bir klasörün (listede, kenar çubuğunda ya da ağaçta) üzerinde bir an tutunca o klasör açılır; bırakma daha derine yapılabilir")),
+            Some(t!("Dosyaları bir klasörün (listede, kenar çubuğunda, ağaçta ya da adres çubuğunda) üzerinde bir an tutunca o klasör açılır; bırakma daha derine yapılabilir")),
             sw("spring-folders", p, s.spring_folders, |s, v| s.spring_folders = v),
         ));
         use crate::settings::QuickExtract as X;
