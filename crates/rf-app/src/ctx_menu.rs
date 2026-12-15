@@ -2760,19 +2760,23 @@ fn open_with_pending(me: &Me, own: Vec<OwnProgram>, ext: Option<String>, apps: V
             for app in &apps {
                 let (ext, name, items) = (ext.clone(), app.name.clone(), items.clone());
                 let picture = app.icon.as_ref().map(|i| fluent_menu::shell_menu_icon(i, cx)).unwrap_or_else(|| icon(L::AppWindow));
-                rows.push(Item::action(app.name.clone(), picture, move |_, _| {
+                rows.push(Item::action(app.name.clone(), picture, move |_, cx| {
                     let (ext, name, items) = (ext.clone(), name.clone(), items.clone());
-                    rf_win::sta::run(move |_| {
-                        if let Err(e) = rf_win::openwith::invoke(&ext, &name, &items) {
-                            log::warn!("open with {name:?}: {e:#}");
-                        }
+                    // an item inside an archive is extracted first (issue 2995)
+                    crate::archive_view::with_real_items(cx, items, move |real| {
+                        rf_win::sta::run(move |_| {
+                            if let Err(e) = rf_win::openwith::invoke(&ext, &name, &real) {
+                                log::warn!("open with {name:?}: {e:#}");
+                            }
+                        });
+                        Ok(())
                     });
                 }));
             }
         }
         None => {}
     }
-    rows.push(Item::action(t!("Başka bir uygulama seç"), icon(L::LayoutGrid), act(me, |v, _, _| v.open_with())));
+    rows.push(Item::action(t!("Başka bir uygulama seç"), icon(L::LayoutGrid), act(me, |v, _, cx| v.open_with(cx))));
     Pending::Ready(Rc::new(rows))
 }
 
