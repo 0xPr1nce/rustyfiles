@@ -1150,6 +1150,8 @@ pub enum BarMenu {
     Compress,
     /// The optional Extract button: the "Çıkar" submenu for the selected archives (discussion 677).
     Extract,
+    /// The optional Ferry button: the "Ferry ile gönder" submenu for the selection, the devices nearby in one click.
+    Ferry,
 }
 
 impl FolderView {
@@ -1202,6 +1204,14 @@ impl FolderView {
                     return;
                 }
                 extract_menu(&sel)
+            }
+            BarMenu::Ferry => {
+                let sel = self.selection_paths();
+                // (members of an archive have no file of their own to send, as in the right-click menu)
+                if sel.is_empty() || sel.iter().any(|p| crate::archive_view::split(p).is_some() && !p.exists()) {
+                    return;
+                }
+                crate::ferry::menu_items(&sel, cx)
             }
             BarMenu::More => {
                 // (what it holds: `MORE_KEYS`, less what `more_left_out` takes away)
