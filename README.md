@@ -6,7 +6,7 @@
   <a href="README.de.md">Deutsch</a> ·
   <a href="README.hi.md">हिंदी</a> ·
   <a href="README.ml.md">മലയാളം</a> ·
-  <a href="README.gj.md">ગુજરાતી</a> ·
+  <a href="README.gu.md">ગુજરાતી</a> ·
   <a href="README.es.md">Español</a> ·
   <a href="README.fr.md">Français</a> ·
   <a href="README.pt-BR.md">Português (Brasil)</a> ·
