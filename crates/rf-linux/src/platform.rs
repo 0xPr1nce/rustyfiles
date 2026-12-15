@@ -375,18 +375,40 @@ pub mod apps {
     fn exec_argv(exec: &str, icon: &str, name: &str, desktop_file: &str) -> Option<Vec<String>> {
         let mut out = Vec::new();
         for w in crate::thumbnails::split_args(exec) {
-            match w.as_str() {
-                "%f" | "%F" | "%u" | "%U" => {}
-                "%i" => {
-                    if !icon.is_empty() {
-                        out.push("--icon".into());
-                        out.push(icon.into());
-                    }
+            // A field code may stand inside an argument ("--title=%c"), so each argument is rebuilt with its
+            // codes expanded, and one left empty is dropped (issue 1362, the Desktop Entry spec).
+            let mut word = String::new();
+            let mut chars = w.chars();
+            while let Some(c) = chars.next() {
+                if c != '%' {
+                    word.push(c);
+                    continue;
                 }
-                "%c" => out.push(name.into()),
-                "%k" => out.push(desktop_file.into()),
-                "%%" => out.push("%".into()),
-                _ => out.push(w),
+                match chars.next() {
+                    // no file: the app list starts a program, not a file
+                    Some('f' | 'F' | 'u' | 'U') => {}
+                    // %i stands for two arguments, so it is only expanded where it is the whole one
+                    Some('i') if w == "%i" => {
+                        if !icon.is_empty() {
+                            out.push("--icon".into());
+                            out.push(icon.into());
+                        }
+                    }
+                    Some('c') => word.push_str(name),
+                    Some('k') => word.push_str(desktop_file),
+                    Some('%') => word.push('%'),
+                    // deprecated by the spec: removed
+                    Some('d' | 'D' | 'n' | 'N' | 'v' | 'm') => {}
+                    // an unknown code stays as it was typed
+                    Some(other) => {
+                        word.push('%');
+                        word.push(other);
+                    }
+                    None => word.push('%'),
+                }
+            }
+            if !word.is_empty() {
+                out.push(word);
             }
         }
         (!out.is_empty()).then_some(out)
@@ -487,6 +509,20 @@ pub mod apps {
             // an empty icon gets no --icon with an empty argument
             assert_eq!(argv("app %i", "", "App", ""), ["app"]);
             assert_eq!(exec_argv("%f", "", "", ""), None, "nothing to start");
+        }
+
+        /// The Desktop Entry spec expands a field code wherever it stands in an argument ("--title=%c"), and
+        /// the deprecated ones (%d %D %n %N %v %m) are removed. %i stands for two arguments, so it is only
+        /// expanded where it is the whole one.
+        #[test]
+        fn field_codes_inside_an_argument_are_expanded() {
+            let argv = |exec, icon, name, file| exec_argv(exec, icon, name, file).unwrap();
+            assert_eq!(
+                argv("app --title=%c --icon=%k %d", "appicon", "My App", "/x/a.desktop"),
+                ["app", "--title=My App", "--icon=/x/a.desktop"]
+            );
+            assert_eq!(argv("app %%f", "", "", ""), ["app", "%f"], "%% is a percent, not a code");
+            assert_eq!(argv("app --icon=%i", "appicon", "", ""), ["app", "--icon=%i"], "a two-argument code only whole");
         }
 
         /// A program of the list really starts, detached, with the arguments its entry asks for.
