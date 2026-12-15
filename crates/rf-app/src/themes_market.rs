@@ -14,6 +14,9 @@ pub const MANIFEST_URL: &str = "https://raw.githubusercontent.com/gelenmedya/rus
 
 /// A `theme.toml` is a few KB of colours: a download that goes past this is not one, and is stopped.
 const MAX_FILE: u64 = 256 * 1024;
+/// The theme list's size limit: the list is about 1.2 MB with its 1951 themes, so 8 MB leaves room to grow (it was read with the
+/// add-on list's 1 MB and came out cut).
+const MAX_LIST: u64 = 8 << 20;
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct ThemeList {
@@ -52,7 +55,7 @@ impl ThemeInfo {
 /// Reads the list (blocking: call it off the UI thread).
 pub fn fetch_list() -> Result<ThemeList, String> {
     let from = std::env::var("RUSTYFILES_THEMES_MANIFEST").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| MANIFEST_URL.to_string());
-    serde_json::from_slice(&crate::addons::read_source(&from)?).map_err(|e| e.to_string())
+    serde_json::from_slice(&crate::addons::read_source_max(&from, MAX_LIST)?).map_err(|e| e.to_string())
 }
 
 /// Whether an id may become a folder name (it was read from a list on the internet).
@@ -151,7 +154,9 @@ mod tests {
     /// again whenever a theme file changes (`Get-FileHash -Algorithm SHA256 themes\<id>\theme.toml`).
     #[test]
     fn every_listed_theme_is_in_the_repository_with_its_sha256() {
-        let list: ThemeList = serde_json::from_slice(&std::fs::read(repo_root().join("themes.json")).unwrap()).unwrap();
+        let bytes = std::fs::read(repo_root().join("themes.json")).unwrap();
+        assert!((bytes.len() as u64) < MAX_LIST / 2, "the list nears the size the app reads: raise MAX_LIST");
+        let list: ThemeList = serde_json::from_slice(&bytes).unwrap();
         assert!(!list.themes.is_empty());
         for t in &list.themes {
             assert!(valid_id(&t.id), "{}", t.id);

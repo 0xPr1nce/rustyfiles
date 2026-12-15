@@ -447,8 +447,11 @@ impl<F: KeyFeed> KeyService<F> {
         self.installs.push(now);
         self.canary.stop();
         let (l, r) = (self.probe.down(VK_LWIN), self.probe.down(VK_RWIN));
-        let mut layer = KeyLayer::new(shared.clone(), self.mask.clone(), l, r).with_probe(self.probe.clone());
-        shared.set_believed(read_tracked(self.probe.as_ref()));
+        let (lalt, ralt) = (self.probe.down(VK_LMENU), self.probe.down(VK_RMENU));
+        let mut layer = KeyLayer::new(shared.clone(), self.mask.clone(), l, r).with_alt_held(lalt, ralt).with_probe(self.probe.clone());
+        shared.set_chord_held(false);
+        let _ = shared.take_reset();
+        shared.set_believed(Tracked { win: l || r, alt: lalt || ralt });
         // every event the hook is called for is counted in the shared state, against the canary's count at the beats
         let counted = shared.clone();
         let started = self.feed.start_raw(Box::new(move |k| {
@@ -996,6 +999,54 @@ mod tests {
             assert_eq!(r.svc.heartbeat(false), Beat::Fine, "at {t}");
         }
         assert_eq!(r.canary.lock().started(), 1, "the canary was not churned while the keyboard was quiet");
+    }
+
+    #[test]
+    fn reinstalling_while_a_chord_was_held_clears_stale_chord_state_so_no_phantom_lost_fires() {
+        let mut r = rig();
+        r.svc.set_wanted(false, true).unwrap();
+        r.svc.heartbeat(false);
+        r.svc.feed_mut().push_raw(VK_LMENU, 0x38, LLKHF_ALTDOWN, true);
+        r.probe.set(VK_LMENU, true);
+        assert!(r.svc.feed_mut().push_raw(VK_TAB, 0x0F, LLKHF_ALTDOWN, true));
+        assert!(r.svc.shared().unwrap().chord_held());
+        let _ = wait_for(&r.got, 1);
+        r.got.lock().clear();
+        // Force a reinstall (e.g. thread ended) while Alt is already released.
+        r.probe.set(VK_LMENU, false);
+        r.svc.feed_mut().stop();
+        r.clock.set(1_000 + MIN_GAP_MS + 10);
+        assert_eq!(r.svc.heartbeat(false), Beat::Reinstalled(Why::ThreadEnded));
+        assert!(!r.svc.shared().unwrap().chord_held(), "fresh layer starts with chord closed");
+        let _ = wait_for(&r.got, 1);
+        r.got.lock().clear();
+        // Subsequent beats with Alt up must NOT fire a phantom second Posted::Lost.
+        for t in [3_500u64, 3_750, 4_000] {
+            r.clock.set(t);
+            assert_eq!(r.svc.heartbeat(false), Beat::Fine, "at {t}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        assert!(r.got.lock().is_empty(), "unexpected phantom posts: {:?}", r.got.lock());
+    }
+
+    #[test]
+    fn reinstalling_while_alt_is_held_seeds_alt_so_releasing_it_does_not_loop_reinstalls() {
+        let mut r = rig();
+        r.svc.set_wanted(false, true).unwrap();
+        r.svc.heartbeat(false);
+        r.probe.set(VK_LMENU, true);
+        r.svc.feed_mut().stop();
+        r.clock.set(1_000 + MIN_GAP_MS + 10);
+        assert_eq!(r.svc.heartbeat(false), Beat::Reinstalled(Why::ThreadEnded));
+        assert!(r.svc.shared().unwrap().believed().alt);
+        // User releases Alt afterwards: the seeded layer must observe the release and clear believed.alt.
+        r.probe.set(VK_LMENU, false);
+        r.svc.feed_mut().push_raw(VK_LMENU, 0x38, 0, false);
+        assert!(!r.svc.shared().unwrap().believed().alt);
+        for t in [5_500u64, 5_750, 6_000] {
+            r.clock.set(t);
+            assert_eq!(r.svc.heartbeat(false), Beat::Fine, "at {t}");
+        }
     }
 
     #[test]
