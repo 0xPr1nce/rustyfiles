@@ -580,8 +580,8 @@ fn urgent_image(path: &Path, size: u32, kind: Kind) -> Option<Bgra> {
 /// 1.5 s after the shell host had started. Read back from a file, an icon costs well under a millisecond. A shortcut's icon can
 /// change while the shortcut file does not (its program was updated), so an icon served from the file is made again once the
 /// workers have nothing else to do (`REFRESH`), and the file then holds the new one: a changed icon is late by one start at most.
-fn make_or_read(req: &Request) -> Option<Bgra> {
-    let make = || get_image(&req.path, req.size, req.kind).ok().map(|b| fit_to(b, kept_px(req.size, req.fit)));
+fn make_or_read(req: &Request) -> Option<Arc<Bgra>> {
+    let make = || get_image(&req.path, req.size, req.kind).ok().map(|b| Arc::new(fit_to(b, kept_px(req.size, req.fit))));
     let kind = match req.kind {
         Kind::Thumbnail => 1,
         Kind::ThumbnailOnly => 2,
@@ -604,7 +604,7 @@ fn make_or_read(req: &Request) -> Option<Bgra> {
                 }
             }
         }
-        return Some(b);
+        return Some(Arc::new(b));
     }
     let started = std::time::Instant::now();
     let made = make();
@@ -612,7 +612,7 @@ fn make_or_read(req: &Request) -> Option<Bgra> {
     if let Some(b) = &made
         && (started.elapsed() >= crate::thumb_disk::MIN_COST || kind == 4)
     {
-        crate::thumb_disk::put_safe(&store, &key, b);
+        crate::thumb_disk::put_later(store, key, b.clone());
     }
     made
 }
@@ -778,7 +778,7 @@ impl ThumbPool {
                             let req = take_next(&mut stack.lock(), quick_only);
                             let Some(req) = req else { break };
                             let started = std::time::Instant::now();
-                            let image = make_or_read(&req).map(Arc::new);
+                            let image = make_or_read(&req);
                             on_done(Response { key: req.key, image, dropped: false, waited: started - req.queued, took: started.elapsed(), urgent: false });
                         }
                         // (not the quick worker: refreshing a kept icon can hold it as a slow handler would)
