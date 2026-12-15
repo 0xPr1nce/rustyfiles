@@ -853,11 +853,14 @@ impl FolderView {
     }
 
     /// The rows of "Klasöre taşı": a new folder for the selection (made, filled and then named in the list, as "Seçimle klasör
-    /// oluştur" does), then the folders the list shows here. From the loaded listing, so opening the menu reads nothing from the
-    /// disk; the move itself goes through the Status Center (progress, the same-name question, Undo).
+    /// oluştur" does), any other folder (discussion 2799), then the folders the list shows here. From the loaded listing, so opening
+    /// the menu reads nothing from the disk; the move itself goes through the Status Center (progress, the same-name question, Undo).
     fn move_to_items(&self, me: &Me, dir: &std::path::Path, items: &[PathBuf]) -> Vec<Item> {
-        let sel = items.to_vec();
-        let mut v = vec![Item::action(t!("Yeni klasör"), icon(L::FolderPlus), act(me, move |v, _, cx| v.folder_with_selection(sel.clone(), cx)))];
+        let (sel, any) = (items.to_vec(), items.to_vec());
+        let mut v = vec![
+            Item::action(t!("Yeni klasör"), icon(L::FolderPlus), act(me, move |v, _, cx| v.folder_with_selection(sel.clone(), cx))),
+            Item::action(t!("Klasör seç…"), icon(L::FolderSearch), move |_, cx| crate::status_center::move_pick(cx, any.clone())),
+        ];
         let shown = self.visible.iter().map(|&ei| self.entry(ei)).filter(|e| e.is_dir()).map(|e| &*e.name);
         let targets = move_targets(shown, items);
         if !targets.is_empty() {
