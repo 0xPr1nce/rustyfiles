@@ -2725,6 +2725,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Her ekranda hepsi", "Every app on every monitor"),
     ("Pencerenin olduğu ekranda", "On the monitor the window is on"),
     ("Ana ekranda hepsi, diğerlerinde pencereninki", "All on the main screen, each window's on the others"),
+    ("Sabit uygulamalar yalnızca ana ekranda", "Pinned apps on the main screen only"),
+    ("Her ekranda bir Dock varken sabitlenmiş ama o ekranda çalışmayan uygulamalar yalnızca ana ekranın Dock'unda durur; diğer ekranlardaki Dock'lar yalnızca çalışan uygulamaları gösterir.", "With a Dock on every monitor, pinned apps that aren't running there stay on the main screen's Dock; other monitors' Docks show only running apps."),
     ("Yüklü uygulamalar", "Installed apps"),
     ("Güç seçenekleri", "Power options"),
     ("Aygıt Yöneticisi", "Device Manager"),
