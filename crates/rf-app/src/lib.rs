@@ -262,6 +262,8 @@ pub(crate) fn install_panic_log() {
         }
         // (the shell host's process also says it in the log, where the other exit reasons are)
         shell::exits::on_panic(info);
+        // Explorer's desktop icons, if a see-through desktop of this process hid them (issue 2782)
+        rf_win::desktop::explorer_icons::show_back_now();
         prev(info);
     }));
 }
@@ -928,6 +930,8 @@ pub fn main() {
         .format_timestamp_millis()
         .init();
     start_mark("logging");
+    // before any desktop of ours runs: Explorer's icons left hidden by a dock that was killed are shown again (issue 2782)
+    shell::cover::recover_explorer_icons();
     // `rustyfiles --shell-restart [--log=<filter>|--log=off]`: the running shell host (or dock) ends and starts again, the guard does not
     // count it as a crash; with `--log` the new one logs with that filter (kept in log-filter.txt until `--log=off`)
     if std::env::args().nth(1).as_deref() == Some("--shell-restart") {

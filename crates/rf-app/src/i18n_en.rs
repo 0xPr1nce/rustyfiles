@@ -2778,8 +2778,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Masaüstünün duvar kâğıdı yuvarlak köşelerle çizilir; köşelerin arkası siyah kalır. Büyütülmüş bir pencere köşeyi kapatır: etki yalnızca masaüstü görünürken vardır.", "The desktop's wallpaper is drawn with rounded corners; black shows behind them. A maximized window covers the corner: the effect is there only while the desktop is visible."),
     ("Canlı duvar kâğıdı uygulamaları", "Live wallpaper apps"),
     (
-        "Masaüstünün arka planını saydam bırakır ve kabuk modunda duvar kâğıdı katmanı sağlar; Wallpaper Engine, Lively ve Rainmeter gibi uygulamalar simgelerinizin arkasında çalışabilir. Explorer etkinken çift simge görmemek için Explorer'da masaüstü simgelerini gizleyin.",
-        "Leaves the desktop background transparent and provides a wallpaper layer in shell mode so apps like Wallpaper Engine, Lively, and Rainmeter can draw behind your icons. While Explorer is running, hide Explorer's desktop icons to avoid duplicate icons.",
+        "Masaüstünün arka planını saydam bırakır ve kabuk modunda duvar kâğıdı katmanı sağlar; Wallpaper Engine, Lively ve Rainmeter gibi uygulamalar simgelerinizin arkasında çalışabilir.",
+        "Leaves the desktop background transparent and provides a wallpaper layer in shell mode so apps like Wallpaper Engine, Lively, and Rainmeter can draw behind your icons.",
     ),
     ("Beta sürümlerini de al", "Take beta versions too"),
     ("Bu kopya bir beta sürümüdür: anahtar kapalıyken de sonraki betaları alır, kararlı sürüm çıkınca ona geçer.", "This copy is a beta version: it takes the next betas with the switch off too, and moves to the release when it is out."),
