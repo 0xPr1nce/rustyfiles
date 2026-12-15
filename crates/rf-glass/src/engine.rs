@@ -1189,6 +1189,18 @@ impl Engine {
                     w.restale();
                 }
             }
+            Cmd::Shown { hwnd } => {
+                // A quick hide and show can fall between polls. Recheck the window and resend
+                // its capture exclusion before drawing the returning island (#2780).
+                if let Some(w) = self.wins.get_mut(&hwnd) {
+                    self.dwm.remove(&hwnd);
+                    self.excl.set_visible(hwnd, false);
+                    self.excl.set_visible(hwnd, true);
+                    w.restale();
+                    w.presented = None;
+                    self.cover_due = true;
+                }
+            }
             Cmd::LookChanged => {
                 // Every window draws again, once, with the look that `draw` reads from the process-wide value.
                 for w in self.wins.values_mut() {
@@ -2462,6 +2474,26 @@ mod tests {
         w.visible = true;
         w.geo = Some(geo_at(100, 1300, 720, 96, 1));
         w
+    }
+
+    #[test]
+    fn showing_an_island_between_visibility_polls_refreshes_its_frame_and_exclusion() {
+        let mut e = idle_engine(CaptureMode::Session);
+        for hwnd in [1, 2] {
+            e.wins.insert(hwnd, settled_window(hwnd, geo_at(0, 0, 400, 80, 1)));
+            e.excl.attach(hwnd);
+            e.excl.set_visible(hwnd, true);
+        }
+        let version = e.excl.version();
+        e.cover_due = false;
+        e.command(Cmd::Shown { hwnd: 1 });
+        let w = &e.wins[&1];
+        assert!(w.dirty && w.stale && w.presented.is_none());
+        assert!(e.cover_due);
+        assert!(!e.wins[&2].dirty && e.wins[&2].presented.is_some());
+        e.excl.set_visible(1, true);
+        e.excl.set_visible(2, true);
+        assert_eq!(e.excl.version(), version + 1);
     }
 
     /// A window that comes into view again is drawn at once from a fresh backdrop and presented whatever the loop guard remembers: the
