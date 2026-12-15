@@ -860,6 +860,20 @@ fn is_default_preview_height(h: &f32) -> bool {
     *h == rf_core::previewpane::BOTTOM_DEFAULT_H
 }
 
+/// One item taken out of Home's Recent with the list's checkboxes: the path, and when it was used at that moment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HiddenRecent {
+    pub path: String,
+    pub used_ms: i64,
+}
+
+impl HiddenRecent {
+    /// Whether this removal hides the same path used at `used_ms`: a later use is newer and shows again.
+    pub fn hides(&self, path: &str, used_ms: i64) -> bool {
+        self.used_ms >= used_ms && self.path.eq_ignore_ascii_case(path)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum NarrowPreviewMode {
@@ -942,6 +956,10 @@ pub struct Settings {
     /// "Clear" on Home's recent items: only items used after this moment are listed (Windows'
     /// own list of recent items is left alone).
     pub recent_cleared_ms: i64,
+    /// Items taken out of Home's Recent one by one (the list's checkboxes): the path and the moment they were used then. A later
+    /// use of the same path is newer and shows again.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub recent_hidden: Vec<HiddenRecent>,
     /// A recent item taken off Home with "Remove from recent items" (issue 2360): (its place, when it was taken off in ms).
     /// An item used again after that moment comes back; Windows' own list of recent items is left alone, as with the clear above.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1986,6 +2004,7 @@ impl Default for Settings {
             home_split_drives: false,
             home_drives_list: false,
             recent_cleared_ms: 0,
+            recent_hidden: Vec::new(),
             recent_removed: Vec::new(),
             search_history: Vec::new(),
             toolbar_hidden: Vec::new(),
@@ -4189,5 +4208,19 @@ dock_own_notifications = 3
         let custom = Settings { hide_shortcut_extensions: true, ..Default::default() };
         let text = toml::to_string_pretty(&custom).unwrap();
         assert!(Settings::parse_lenient(&text).unwrap().hide_shortcut_extensions);
+    }
+}
+
+#[cfg(test)]
+mod hidden_recent_tests {
+    use super::HiddenRecent;
+
+    #[test]
+    fn a_removal_hides_the_same_path_until_it_is_used_again() {
+        let h = HiddenRecent { path: r"C:\a.txt".into(), used_ms: 100 };
+        assert!(h.hides(r"c:\A.TXT", 100), "paths compare without case");
+        assert!(h.hides(r"C:\a.txt", 90), "an older use is the one removed");
+        assert!(!h.hides(r"C:\a.txt", 110), "used again later: shown again");
+        assert!(!h.hides(r"C:\b.txt", 100), "another path");
     }
 }
