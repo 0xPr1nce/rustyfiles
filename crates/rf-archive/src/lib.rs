@@ -9,7 +9,7 @@
 //! | Format | List / extract | Create | Add / delete | Password |
 //! |---|---|---|---|---|
 //! | zip | yes | yes (deflate / store) | yes (raw copy of untouched entries) | read ZipCrypto + AES; write AES-256 |
-//! | 7z | yes | yes (LZMA2 / copy) | yes (full re-encode) | read + write AES-256 (+ header encryption) |
+//! | 7z | yes | yes (LZMA2 / copy) | yes (raw copy of untouched blocks) | read + write AES-256 (+ header encryption) |
 //! | tar, tar.gz / tgz, tar.zst / tzst, tar.xz / txz, tar.bz2 / tbz2 | yes | tar.zst only | yes (same codec) | no |
 //! | gz, xz, zst, bz2 (single file) | yes | no | no | no |
 //! | rar 1.5 - 5 (incl. `.partN.rar`, `.r00` sets) | yes | no | no | read (RAR 3 - 5) |
@@ -28,8 +28,8 @@
 //!   as `x.rar.001` is not supported.
 //! * UDF 2.50+ (metadata / virtual partitions: Blu-ray, rewritable media) and multi-session ISOs.
 //! * Spanned zips in the `.z01` style (only 7-Zip style `.001` splits).
-//! * Editing: 7z loses its solid layout, tar entries other than files / dirs / links are
-//!   dropped, non-UTF-8 tar names are rewritten lossily; archives are rewritten as a whole.
+//! * Editing: tar entries other than files / dirs / links are dropped, non-UTF-8 tar names are
+//!   rewritten lossily; archives are rewritten as a whole.
 //!
 //! # Passwords
 //! [`list_with`], [`extract_with`], [`add`], [`delete`] take [`Options`]. A missing / wrong
