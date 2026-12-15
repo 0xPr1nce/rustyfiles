@@ -813,6 +813,16 @@ fn is_zero_u16(v: &u16) -> bool {
     *v == 0
 }
 
+pub const DEFAULT_SEARCH_MAX_RESULTS: usize = 50_000;
+
+fn default_search_max_results() -> usize {
+    DEFAULT_SEARCH_MAX_RESULTS
+}
+
+fn is_default_search_max_results(v: &usize) -> bool {
+    *v == DEFAULT_SEARCH_MAX_RESULTS
+}
+
 impl Default for ColumnPrefs {
     fn default() -> Self {
         Self {
@@ -989,6 +999,9 @@ pub struct Settings {
     /// The last searches run with Enter (newest first, ten at most): offered under the empty
     /// search box.
     pub search_history: Vec<String>,
+    /// The most hits one search returns. Set in settings.toml for folders and shares with more files than the default holds.
+    #[serde(default = "default_search_max_results", skip_serializing_if = "is_default_search_max_results")]
+    pub search_max_results: usize,
     /// Buttons of the command bar that are hidden ("new", "cut", "copy", "paste", "rename",
     /// "share", "delete", "props", "filter", "sort", "view", "preview").
     pub toolbar_hidden: Vec<String>,
@@ -2039,6 +2052,7 @@ impl Default for Settings {
             recent_hidden: Vec::new(),
             recent_removed: Vec::new(),
             search_history: Vec::new(),
+            search_max_results: DEFAULT_SEARCH_MAX_RESULTS,
             toolbar_hidden: Vec::new(),
             toolbar_order: Vec::new(),
             toolbar_right_order: Vec::new(),
@@ -3286,6 +3300,17 @@ mod tests {
         let restored = super::Settings::parse_migrated(&text).unwrap();
         assert!(restored.usb_stop_hotkey);
         assert_eq!(restored.usb_stop_hotkey_keys, "ctrl-alt-u");
+    }
+
+    #[test]
+    fn search_max_results_defaults_and_survives_save_and_load() {
+        let mut settings = super::Settings::parse_lenient("").unwrap();
+        assert_eq!(settings.search_max_results, 50_000);
+        settings.search_max_results = 200_000;
+        let text = toml::to_string_pretty(&settings).unwrap();
+        assert!(text.contains("search_max_results = 200000"), "{text}");
+        let restored = super::Settings::parse_migrated(&text).unwrap();
+        assert_eq!(restored.search_max_results, 200_000);
     }
 
     #[test]
