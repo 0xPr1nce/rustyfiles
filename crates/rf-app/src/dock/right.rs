@@ -282,8 +282,14 @@ impl RightIsland {
             Some(s) => status_order::drawn(&s.dock_status_order, &s.dock_status_hidden, removable, languages, mode, super::sysstate::has_battery(cx)),
             None => status_order::drawn(&[], &[], removable, languages, mode, super::sysstate::has_battery(cx)),
         };
-        // the tray strip leaves Windows Security's own icon out while this button is drawn (tray_feed: no second shield)
-        super::tray_feed::SECURITY_BUTTON_SHOWN.store(list.contains(&Status::Security), std::sync::atomic::Ordering::Relaxed);
+        // the tray strip leaves Windows' own icon out while its button is drawn here, and takes it back when the user hides the
+        // button, so the icon falls back to the strip and its ^ panel instead of vanishing from both (issue 2741)
+        let buttons = rf_win::trayhost::own_icons::OwnButtons {
+            volume: list.contains(&Status::Volume),
+            network: list.contains(&Status::Network),
+            power: list.contains(&Status::Battery),
+        };
+        super::tray_feed::set_buttons_shown(buttons, list.contains(&Status::Security));
         list
     }
 

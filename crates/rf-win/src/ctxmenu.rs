@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::{E_NOINTERFACE, E_NOTIMPL, E_POINTER, HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::System::Com::{CoTaskMemFree, IServiceProvider, IServiceProvider_Impl};
+use windows::Win32::System::Com::{IDataObject, CoTaskMemFree, IServiceProvider, IServiceProvider_Impl};
 use windows::Win32::System::Ole::IObjectWithSite;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
@@ -148,6 +148,13 @@ fn ui_object_for_items<T: Interface>(owner: HWND, items: &[PathBuf]) -> anyhow::
     let desktop = unsafe { windows::Win32::UI::Shell::SHGetDesktopFolder()? };
     let full: Vec<*const ITEMIDLIST> = abs.iter().map(|p| p.0 as *const _).collect();
     Ok(unsafe { desktop.GetUIObjectOf(owner, &full, None)? })
+}
+
+/// The shell's data object for `items` (their `CF_HDROP`, the shell's own formats): what an
+/// `IAssocHandler::Invoke` (see `crate::openwith`) and a context menu are built from. Call on a
+/// shell STA thread.
+pub fn data_object_for(items: &[PathBuf]) -> anyhow::Result<IDataObject> {
+    ui_object_for_items(HWND::default(), items)
 }
 
 /// Bound through the item's real parent in the shell namespace, so drive roots (`C:\`,

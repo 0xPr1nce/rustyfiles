@@ -361,6 +361,7 @@ pub(crate) enum Cmd {
     SetLens { hwnd: isize, slot: u8, lens: Option<LensSpec>, animate: bool },
     /// The process-wide look changed (`set_look`): every window draws again.
     LookChanged,
+    Shown { hwnd: isize },
     /// A window's glass may (or may not) freeze while the window is not in front, see [`set_freezable`].
     Freezable { hwnd: isize, on: bool },
     /// Something that decides what a window is owed changed (the setting [`set_freeze_when_behind`], the foreground window, the pointer
@@ -387,6 +388,7 @@ impl Cmd {
             Cmd::ExtrasChanged => "extras",
             Cmd::SetLens { .. } => "set_lens",
             Cmd::LookChanged => "look",
+            Cmd::Shown { .. } => "shown",
             Cmd::Freezable { .. } => "freezable",
             Cmd::CareChanged => "care",
             Cmd::ScanNow => "scan",
@@ -798,6 +800,20 @@ pub fn set_look(params: LookParams) {
     }
     // without a running engine nothing is drawn; the thread that starts later reads the value itself
     send_if_running(Cmd::LookChanged);
+}
+
+/// Ask for a fresh frame after showing a previously hidden glass window.
+pub fn shown(hwnd: isize) {
+    send_if_running(Cmd::Shown { hwnd });
+}
+
+static FLAT_MAXIMIZED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Keep the user's refraction setting for restored windows (#2755).
+pub fn set_flat_maximized(on: bool) {
+    if FLAT_MAXIMIZED.swap(on, Ordering::AcqRel) != on {
+        send_if_running(Cmd::LookChanged);
+    }
 }
 
 /// The look set by [`set_look`] (the default until then).
