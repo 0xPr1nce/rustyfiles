@@ -49,6 +49,10 @@ pub struct AddonInfo {
     /// The maker's name, shown beside the "Community" badge.
     #[serde(default)]
     pub author: Option<String>,
+    /// The add-on's logo (a PNG, ICO or SVG on the web): the card shows it, read once and kept on disk for when there is no
+    /// connection; without it (or before it has come) the card shows a symbol of the app's own.
+    #[serde(default)]
+    pub icon: Option<String>,
 }
 
 /// Who made an add-on or a theme, for the badge on its card.
@@ -281,13 +285,22 @@ pub fn fetch_manifest() -> Result<Manifest, String> {
 
 /// The bytes of a list (a URL, or for testing a file path), at most 1 MB. Blocking. Shared with the themes list.
 pub(crate) fn read_source(from: &str) -> Result<Vec<u8>, String> {
+    read_source_max(from, 1 << 20)
+}
+
+/// [`read_source`] with its own size limit. A list longer than the limit is an error that says so: it was cut at the limit before,
+/// and the store's theme list (1.17 MB) came out as "EOF while parsing a string".
+pub(crate) fn read_source_max(from: &str, max: u64) -> Result<Vec<u8>, String> {
     if from.starts_with("http://") || from.starts_with("https://") {
         let resp = agent().get(from).call().map_err(|e| e.to_string())?;
         if resp.status().as_u16() != 200 {
             return Err(format!("HTTP {}", resp.status().as_u16()));
         }
         let mut v = Vec::new();
-        resp.into_body().into_reader().take(1 << 20).read_to_end(&mut v).map_err(|e| e.to_string())?;
+        resp.into_body().into_reader().take(max + 1).read_to_end(&mut v).map_err(|e| e.to_string())?;
+        if v.len() as u64 > max {
+            return Err(format!("the list is larger than {} MB", max >> 20));
+        }
         Ok(v)
     } else {
         std::fs::read(from).map_err(|e| format!("{from}: {e}"))
@@ -731,7 +744,7 @@ mod tests {
         let zip = tmp.join("demo.zip");
         rf_archive::compress(&[src.join("demo.exe")], &zip, rf_archive::Format::Zip, 5, &mut |_| {}, &|| false).unwrap();
         let sha: String = Sha256::digest(std::fs::read(&zip).unwrap()).iter().map(|b| format!("{b:02x}")).collect();
-        let mut info = AddonInfo { id: "demo".into(), name: "Demo".into(), version: "0.1.0".into(), license: "MIT".into(), source: String::new(), extension: None, files: Default::default(), experimental: false, by: None, author: None };
+        let mut info = AddonInfo { id: "demo".into(), name: "Demo".into(), version: "0.1.0".into(), license: "MIT".into(), source: String::new(), extension: None, files: Default::default(), experimental: false, by: None, author: None, icon: None };
         info.files.insert(arch().into(), FileRef { url: zip.display().to_string(), sha256: "00".into(), size: 0 });
         let err = install(&info, &|_, _| {}, &|| false).unwrap_err();
         assert!(err.contains("SHA-256"), "{err}");
