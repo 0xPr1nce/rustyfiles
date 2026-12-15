@@ -7079,7 +7079,8 @@ impl FolderView {
                     cx.stop_propagation();
                     return;
                 }
-                if self.cursor_entry().is_some() || QUICK_LOOK_OPEN.load(Ordering::Relaxed) {
+                // Home keeps its selection in home_selected and has no folder cursor (issue 3024): ask what the preview would show instead.
+                if self.preview_target().is_some() || QUICK_LOOK_OPEN.load(Ordering::Relaxed) {
                     self.space_hold = (!QUICK_LOOK_OPEN.load(Ordering::Relaxed)).then_some(now);
                     cx.emit(FolderEvent::QuickLook);
                     cx.stop_propagation();
