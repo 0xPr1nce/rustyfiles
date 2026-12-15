@@ -337,7 +337,7 @@ fn found_mark<E: Styled + ParentElement>(title: &str, p: &Palette, row: E) -> E 
     )
 }
 
-fn collecting() -> bool {
+pub(crate) fn collecting() -> bool {
     COLLECT.with(|c| c.borrow().is_some())
 }
 

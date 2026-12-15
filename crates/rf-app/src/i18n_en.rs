@@ -3339,5 +3339,8 @@ pub const EN: &[(&str, &str)] = &[
     // Hide system tray icon (issue 2504): English in both places (Turkish left for the maintainer)
     ("Hide system tray icon", "Hide system tray icon"),
     ("Keep running in the background without showing an icon in the notification area", "Keep running in the background without showing an icon in the notification area"),
+    // Add-on cards: a check and a settings button of their own
+    ("Güncel", "Up to date"),
+    ("HyperTask ayarları", "HyperTask settings"),
 ];
 
