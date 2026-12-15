@@ -3688,6 +3688,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     let hidden = s.sidebar_hidden.clone();
     let libs = s.show_libraries;
     let user_folders = s.sidebar_user_folders;
+    let recent = s.sidebar_recent;
     let space = s.sidebar_drive_space;
     let bars = s.sidebar_drive_bars;
     let free = s.sidebar_drive_free;
@@ -3708,6 +3709,27 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 sub(&pp, t!("Kullanıcı klasörleri"), Some(t!("Masaüstü, İndirilenler, Belgeler, Resimler, Müzik ve Videolar sabitlenenlerden ayrı, kendi bölümlerinde")), switch("sb-user-folders", &pp, user_folders, move |_, cx| {
                     settings::update(cx, |s| s.sidebar_user_folders = !user_folders)
                 })),
+                sub(
+                    &pp,
+                    t!("Son klasörler"),
+                    Some(t!("En son gidilen klasörler, sabitlenenlerin altında kendi bölümlerinde")),
+                    dropdown(
+                        "sb-recent",
+                        &pp,
+                        recent,
+                        vec![(0, t!("Kapalı").to_string()), (5, "5".to_string()), (10, "10".to_string())],
+                        |s, v| s.sidebar_recent = v,
+                    ),
+                ),
+                sub(
+                    &pp,
+                    t!("Klasör geçmişi"),
+                    Some(t!("Gidilen klasörler; kenar çubuğu, Ctrl+P, Ctrl+G ve komut paleti bunları gösterir")),
+                    button("sb-recent-clear", &pp, t!("Temizle"), |_, cx| {
+                        crate::folder_history::forget(None);
+                        cx.refresh_windows();
+                    }),
+                ),
                 sub(&pp, t!("Sürücüler"), None, switch("sb-drives", &pp, shown("drives"), {
                     let on = shown("drives");
                     move |_, cx| settings::update(cx, |s| show_section(s, "drives", !on))
