@@ -132,7 +132,7 @@ pub fn password_problem(e: &anyhow::Error) -> Option<bool> {
 /// Before browsing a protected archive: `Some(false)` = a password is needed, `Some(true)` =
 /// the remembered one is wrong (and is forgotten), `None` = go ahead. Disk access.
 pub fn password_gate(archive: &Path) -> Option<bool> {
-    if !rf_archive::needs_password(archive).unwrap_or(false) {
+    if !needs_password_kept(archive) {
         return None;
     }
     let opts = options(archive);
@@ -146,6 +146,24 @@ pub fn password_gate(archive: &Path) -> Option<bool> {
         }
         _ => None,
     }
+}
+
+/// [`rf_archive::needs_password`] kept by the archive's date, as its listing is: every click inside the archive asks it.
+fn needs_password_kept(archive: &Path) -> bool {
+    let m = mtime_ms(archive);
+    if let Some(&(t, b)) = PROBES.lock().unwrap().as_ref().and_then(|c| c.get(archive)) {
+        if t == m {
+            return b;
+        }
+    }
+    let Ok(b) = rf_archive::needs_password(archive) else { return false };
+    let mut g = PROBES.lock().unwrap();
+    let c = g.get_or_insert_with(HashMap::new);
+    if c.len() > 32 {
+        c.clear();
+    }
+    c.insert(archive.to_path_buf(), (m, b));
+    b
 }
 
 /// Needs a password that we don't have yet? (cheap probe; disk access)
@@ -356,6 +374,7 @@ pub fn watch_plan(path: &Path) -> Option<(PathBuf, PathBuf)> {
 type Listing = Arc<Vec<rf_archive::ArchiveEntry>>;
 
 static LISTINGS: Mutex<Option<HashMap<PathBuf, (i64, Listing)>>> = Mutex::new(None);
+static PROBES: Mutex<Option<HashMap<PathBuf, (i64, bool)>>> = Mutex::new(None);
 
 fn mtime_ms(p: &Path) -> i64 {
     std::fs::metadata(p)
@@ -386,11 +405,14 @@ fn listing(archive: &Path) -> anyhow::Result<Listing> {
     Ok(l)
 }
 
-/// Drops what is cached for `archive`: its listing, and the copies of its members extracted for DirectLook and the preview pane. A
-/// rewrite of the archive must be read again even when its date did not move (a FAT drive keeps dates to two seconds, and a split
-/// set's volumes bring their own), and a copy kept by the old date shows the old bytes.
+/// Drops what is cached for `archive`: its listing, whether it needs a password, and the copies of its members extracted for
+/// DirectLook and the preview pane. A rewrite of the archive must be read again even when its date did not move (a FAT drive keeps
+/// dates to two seconds, and a split set's volumes bring their own), and a copy kept by the old date shows the old bytes.
 pub fn forget(archive: &Path) {
     if let Some(c) = LISTINGS.lock().unwrap().as_mut() {
+        c.remove(archive);
+    }
+    if let Some(c) = PROBES.lock().unwrap().as_mut() {
         c.remove(archive);
     }
     if let Some(c) = LOOK_COPIES.lock().unwrap().as_mut() {
@@ -879,6 +901,28 @@ mod tests {
         assert_eq!(names(list_inside(&zip, Path::new("")).unwrap()), ["bir.txt"], "the date says nothing has changed");
         forget(&zip);
         assert_eq!(names(list_inside(&zip, Path::new("")).unwrap()), ["bir.txt", "iki.txt"]);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn the_password_probe_is_kept_by_the_date_and_dropped_when_the_archive_is_forgotten() {
+        let base = std::env::temp_dir().join(format!("rf-av-probe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let one = base.join("bir.txt");
+        std::fs::write(&one, b"1").unwrap();
+        let zip = base.join("p.zip");
+        rf_archive::compress(&[one.clone()], &zip, rf_archive::Format::Zip, 5, &mut |_| {}, &|| false).unwrap();
+        assert_eq!(password_gate(&zip), None);
+        let date = std::fs::metadata(&zip).unwrap().modified().unwrap();
+        let locked = base.join("locked.zip");
+        let opts = rf_archive::CompressOptions { password: Some("x".into()), ..Default::default() };
+        rf_archive::compress_with(&[one], &locked, rf_archive::Format::Zip, 5, &opts, &mut |_| {}, &|| false).unwrap();
+        std::fs::rename(&locked, &zip).unwrap();
+        std::fs::OpenOptions::new().write(true).open(&zip).unwrap().set_times(std::fs::FileTimes::new().set_modified(date)).unwrap();
+        assert_eq!(password_gate(&zip), None, "the date says nothing has changed");
+        forget(&zip);
+        assert_eq!(password_gate(&zip), Some(false), "a password is needed");
         std::fs::remove_dir_all(&base).unwrap();
     }
 
