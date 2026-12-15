@@ -332,6 +332,7 @@ struct WinGeo {
     dpi: u32,
     /// Maximized, or covering its whole monitor: square corners.
     square: bool,
+    maximized: bool,
     /// The radius the system cuts this window's corners with, px at 100 % (0: it does not round, as on Windows 10).
     round: f32,
     hmon: isize,
@@ -341,6 +342,13 @@ struct WinGeo {
 }
 
 impl WinGeo {
+    fn window_look(&self, mut params: super::LookParams, flat_edges: bool) -> super::LookParams {
+        if self.maximized && flat_edges {
+            params.refraction = 0.0;
+        }
+        params
+    }
+
     fn scale(&self) -> f32 {
         self.dpi as f32 / 96.0
     }
@@ -436,7 +444,8 @@ unsafe fn measure(hwnd: isize, dwm: &mut BTreeMap<isize, DwmFacts>, now: Instant
         && origin.x + w as i32 >= mi.rcMonitor.right
         && origin.y + ht as i32 >= mi.rcMonitor.bottom;
     let also = monitors_also(RECT { left: origin.x, top: origin.y, right: origin.x + w as i32, bottom: origin.y + ht as i32 }, hmon.0 as isize);
-    Seen::Shown(WinGeo { x: origin.x, y: origin.y, w, h: ht, dpi, square: covers || IsZoomed(h).as_bool(), round: facts.round, hmon: hmon.0 as isize, also })
+    let maximized = IsZoomed(h).as_bool();
+    Seen::Shown(WinGeo { x: origin.x, y: origin.y, w, h: ht, dpi, square: covers || maximized, maximized, round: facts.round, hmon: hmon.0 as isize, also })
 }
 
 /// The monitors other than `main` that `r` (screen px) lies on, two at most.
@@ -851,7 +860,8 @@ unsafe fn draw(gfx: &Gfx, mon: &Monitor, others: &[&Monitor], w: &mut Win) -> Re
     // The settings' look; a shape below 160 CSS px (by the GLASS's short side, not the window's) gets its rim bounded by the shape
     // (a window never does, a dock island does). The look is part of what the loop guard compares, so a change of the settings (or of
     // the theme) is drawn.
-    let mut look = Look::regular(w.dark, &super::look()).sized(glass_w.min(glass_h) / geo.scale()).rim_capped(super::rim_cap(w.hwnd));
+    let params = geo.window_look(super::look(), super::FLAT_MAXIMIZED.load(std::sync::atomic::Ordering::Acquire));
+    let mut look = Look::regular(w.dark, &params).sized(glass_w.min(glass_h) / geo.scale()).rim_capped(super::rim_cap(w.hwnd));
     if let Some(op) = super::tint_opacity_override() {
         apply_tint_opacity_override(&mut look, w.dark, op);
     }
@@ -2452,7 +2462,18 @@ mod tests {
     // --- glass that is seen -----------------------------------------------------------------------------------------------------------
 
     fn geo_at(x: i32, y: i32, w: u32, h: u32, hmon: isize) -> WinGeo {
-        WinGeo { x, y, w, h, dpi: 96, square: false, round: 8.0, hmon, also: [0; 2] }
+        WinGeo { x, y, w, h, dpi: 96, square: false, maximized: false, round: 8.0, hmon, also: [0; 2] }
+    }
+
+    #[test]
+    fn only_maximized_windows_lose_refraction_and_keep_their_frost() {
+        let mut geo = geo_at(0, 0, 1920, 1080, 1);
+        geo.square = true;
+        let p = LookParams::DEFAULT;
+        assert_eq!(geo.window_look(p, true), p);
+        geo.maximized = true;
+        assert_eq!(geo.window_look(p, false), p);
+        assert_eq!(geo.window_look(p, true), LookParams { refraction: 0.0, ..p });
     }
 
     /// A window that is shown, measured, drawn and at rest.

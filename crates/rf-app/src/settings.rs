@@ -1242,6 +1242,7 @@ pub struct Settings {
     pub hg_frost: u8,
     pub hg_tint: u8,
     pub hg_refraction: u8,
+    pub hg_flat_maximized: bool,
     pub hg_saturation: u8,
     pub hg_surface: u8,
     /// Freeze the glass of this app's windows while they are not in front: the last picture stays and nothing is captured or drawn for
@@ -2085,6 +2086,7 @@ impl Default for Settings {
             hg_frost: HG_DEFAULT[0],
             hg_tint: HG_DEFAULT[1],
             hg_refraction: HG_DEFAULT[2],
+            hg_flat_maximized: false,
             hg_saturation: HG_DEFAULT[3],
             hg_surface: HG_DEFAULT[4],
             hg_freeze_behind: false,
@@ -2929,6 +2931,7 @@ impl Settings {
         // HyperGlass: the engine redraws every glass window once when the look changes, and does nothing for the same look again
         HG_SURFACE.store(self.hg_surface.min(100), Ordering::Relaxed);
         rf_win::glass::set_look(self.hyperglass_look());
+        rf_win::glass::set_flat_maximized(self.hg_flat_maximized);
         if crate::background::DOCK_PROCESS.load(Ordering::Relaxed) {
             rf_win::glass::set_tint_opacity_override(self.dock_opacity.map(|v| f32::from(v.min(100)) / 100.0));
         }
@@ -3596,14 +3599,16 @@ yeni_alan = 3").unwrap();
 
     #[test]
     fn hyperglass_values_round_trip() {
-        let s = Settings { hg_frost: 0, hg_tint: 100, hg_refraction: 13, hg_saturation: 77, hg_surface: 5, ..Default::default() };
+        let s = Settings { hg_frost: 0, hg_tint: 100, hg_refraction: 13, hg_flat_maximized: true, hg_saturation: 77, hg_surface: 5, ..Default::default() };
         let text = toml::to_string_pretty(&s).unwrap();
         let back = Settings::parse_lenient(&text).unwrap();
         assert_eq!((back.hg_frost, back.hg_tint, back.hg_refraction, back.hg_saturation, back.hg_surface), (0, 100, 13, 77, 5));
+        assert!(back.hg_flat_maximized);
         // an old file has none of them: every one is the default
         let old = Settings::parse_lenient("theme = \"dark\"
 ").unwrap();
         assert_eq!(super::HG_DEFAULT, [old.hg_frost, old.hg_tint, old.hg_refraction, old.hg_saturation, old.hg_surface]);
+        assert!(!old.hg_flat_maximized);
     }
 
     #[test]

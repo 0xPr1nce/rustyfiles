@@ -1849,6 +1849,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Bulanıklık", "Frost"),
     ("Ton", "Tint"),
     ("Kenar kırılması", "Edge refraction"),
+    ("Ekranı kaplayan pencerelerde kenar kırılmasını kapat", "Turn off edge refraction in maximized windows"),
     ("Renk doygunluğu", "Colour saturation"),
     ("Yüzey örtüsü", "Surface wash"),
     ("Camın arkasındaki görüntünün ne kadar bulanık olacağı. En solda cam berraktır.", "How blurred the picture behind the glass is. At the far left the glass is clear."),
