@@ -256,11 +256,17 @@ pub fn delete_shared(paths: &[std::path::PathBuf]) -> SharedDelete {
     }
 }
 
+/// Whether the demo hook is on (`RUSTYFILES_EJECT_FAKE=1`): a made-up removable `Z:` drive stands in for a USB drive, so the
+/// force-stop and reconnect paths can be tried without real hardware. One place for the switch, so every caller agrees.
+pub(crate) fn eject_fake() -> bool {
+    std::env::var_os("RUSTYFILES_EJECT_FAKE").is_some()
+}
+
 /// Force-stops the USB device behind drive `letter` through the administrator helper (#3065): the helper disables the disk's
 /// USB parent node, only after checking that its id starts with `USB\`. Returns that parent's device id, which
 /// [`usb_resume`] later enables again. Blocking: not on the interface's thread.
 pub fn usb_stop(letter: char) -> Result<String, String> {
-    if std::env::var_os("RUSTYFILES_EJECT_FAKE").is_some() {
+    if eject_fake() {
         std::thread::sleep(std::time::Duration::from_millis(200));
         return Ok("USB\\VID_FAKE\\RF3020".to_string());
     }
@@ -286,7 +292,7 @@ pub fn usb_stop(letter: char) -> Result<String, String> {
 /// Enables again the USB device node with `device_id` (as returned by [`usb_stop`]) through the administrator helper. Blocking:
 /// not on the interface's thread.
 pub fn usb_resume(device_id: &str) -> Result<(), String> {
-    if std::env::var_os("RUSTYFILES_EJECT_FAKE").is_some() {
+    if eject_fake() {
         std::thread::sleep(std::time::Duration::from_millis(200));
         return Ok(());
     }
