@@ -2731,6 +2731,70 @@ mod tests {
         let _ = fs::remove_dir_all(&out);
     }
 
+    /// Packs `files` into one solid 7z (its small members are written by the pool).
+    fn solid_7z(out: &Path, files: &[(String, Vec<u8>)]) -> PathBuf {
+        let src = out.join("src");
+        for (name, data) in files {
+            let p = src.join(name);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(&p, data).unwrap();
+            File::options().write(true).open(&p).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000)).unwrap();
+        }
+        let top: Vec<PathBuf> = fs::read_dir(&src).unwrap().map(|e| e.unwrap().path()).collect();
+        let arch = out.join("solid.7z");
+        compress(&top, &arch, Format::SevenZ, 1, &mut |_| {}, &|| false).unwrap();
+        assert!(rarchive::Archive::open(&arch).unwrap().is_solid());
+        arch
+    }
+
+    #[test]
+    fn a_solid_7z_gives_every_file_its_content_date_and_a_free_name() {
+        let out = tmp("solid-all");
+        let mut files: Vec<(String, Vec<u8>)> = (0..300).map(|i| (format!("d{}/f{i}.txt", i % 7), format!("file {i} ").repeat(i).into_bytes())).collect();
+        files.push(("d1/big.bin".into(), (0..5_000_000u32).map(|i| (i % 253) as u8).collect()));
+        let arch = solid_7z(&out, &files);
+        let dest = out.join("dest");
+        for old in ["d3/f10.txt", "d1/big.bin"] {
+            fs::create_dir_all(dest.join(old).parent().unwrap()).unwrap();
+            fs::write(dest.join(old), b"was here").unwrap();
+        }
+        let st = extract(&arch, &dest, &mut |_| {}, &|| false).unwrap();
+        assert_eq!((st.files, st.bytes, st.renamed), (301, files.iter().map(|f| f.1.len() as u64).sum(), 2));
+        for (name, data) in &files {
+            let got = match name.as_str() {
+                "d3/f10.txt" => dest.join("d3/f10 (2).txt"),
+                "d1/big.bin" => dest.join("d1/big (2).bin"),
+                n => dest.join(n),
+            };
+            assert!(fs::read(&got).unwrap() == *data, "{name}");
+            assert_eq!(fs::metadata(&got).unwrap().modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs(), 1_700_000_000, "{name}");
+        }
+        assert_eq!(fs::read(dest.join("d3/f10.txt")).unwrap(), b"was here");
+        assert_eq!(fs::read(dest.join("d1/big.bin")).unwrap(), b"was here");
+        let _ = fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn a_limit_a_failed_write_and_a_cancel_stop_a_solid_7z() {
+        let out = tmp("solid-stop");
+        let arch = solid_7z(&out, &[("a/one.bin".into(), vec![0; 3 << 20]), ("b/two.bin".into(), vec![1; 3 << 20])]);
+        let opts = Options { max_bytes: Some(4 << 20), ..Default::default() };
+        let err = extract_with(&arch, &out.join("capped"), &opts, &mut |_| {}, &|| false).unwrap_err();
+        assert!(format!("{err:#}").contains("büyük"), "{err:#}");
+        // a folder can't be made where a file is: the pool fails on the last member, after the decoder is done
+        let blocked = out.join("blocked");
+        fs::create_dir_all(&blocked).unwrap();
+        fs::write(blocked.join("b"), b"a file").unwrap();
+        let opts = Options { only: vec!["a/one.bin".into(), "b/two.bin".into()], ..Default::default() };
+        let err = extract_with(&arch, &blocked, &opts, &mut |_| {}, &|| false).unwrap_err();
+        assert!(format!("{err:#}").contains("Klasör oluşturulamadı"), "{err:#}");
+        let dest = out.join("cancelled");
+        let err = extract(&arch, &dest, &mut |_| {}, &|| true).unwrap_err();
+        assert!(err.downcast_ref::<Cancelled>().is_some(), "{err:#}");
+        assert_eq!(fs::read_dir(&dest).unwrap().count(), 0);
+        let _ = fs::remove_dir_all(&out);
+    }
+
     /// A private security report: a folder of the archive whose name a link already holds in the destination is
     /// made under a free name instead; nothing is written through the link. A junction on Windows (no Developer Mode needed), a
     /// symbolic link elsewhere.
@@ -2782,6 +2846,10 @@ mod tests {
         extract(&tgz, &dest, &mut |_| {}, &|| false).unwrap();
         assert_eq!(fs::read_dir(&outside).unwrap().count(), 0, "nothing was written through the link (tar)");
         assert!(dest.join("sub (3)").join("t.txt").is_file() || dest.join("sub (2)").join("t.txt").is_file(), "the tar's members are inside the destination");
+        // so do a solid 7z's
+        let sz = solid_7z(&out, &[("sub/s.txt".into(), b"7z1".to_vec()), ("sub/deep/v.txt".into(), b"7z2".to_vec())]);
+        extract(&sz, &dest, &mut |_| {}, &|| false).unwrap();
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0, "nothing was written through the link (7z)");
         let _ = fs::remove_dir(dest.join("sub"));
         let _ = fs::remove_dir_all(&out);
     }
