@@ -796,10 +796,18 @@ pub fn start_with_id(
             for (list, reply) in asks {
                 cx.update(|cx| {
                     let mode = cx.global::<crate::settings::Settings>().transfer_progress;
-                    if crate::transfer_view::question_in_dialog(mode, !cx.windows().is_empty()) {
-                        crate::conflict_dialog::show_shared(list, reply, origin, cx);
-                    } else if let Some(w) = origin.or_else(|| cx.active_window()).or_else(|| cx.windows().first().copied()) {
-                        // the question is on the strip or the card (every window's); the app comes forward as the dialog would have brought it
+                    // Only a browser window draws the strip or the card. Work started on the
+                    // desktop would wait for an answer on a surface that is not there. It
+                    // asks in the dialog instead. The dialog goes to a browser window when
+                    // one is open and otherwise to the window the work started from.
+                    let browsers = crate::workspace::browser_windows(cx);
+                    let asking = origin
+                        .filter(|o| browsers.iter().any(|b| b.window_id() == o.window_id()))
+                        .or_else(|| origin.is_none().then(|| browsers.first().copied()).flatten());
+                    if crate::transfer_view::question_in_dialog(mode, asking.is_some()) {
+                        crate::conflict_dialog::show_shared(list, reply, asking.or_else(|| browsers.first().copied()).or(origin), cx);
+                    } else if let Some(w) = asking {
+                        // the question is on the strip or the card of that window: it comes forward as the dialog would have brought it
                         let _ = w.update(cx, |_, window, _| window.activate_window());
                     }
                 });
@@ -1142,10 +1150,11 @@ fn transfer_now(
         let pairs = t.results.lock().unwrap().clone();
         // what now sits directly in the destination: the new item, or the folder a merge went into
         let mut tops: Vec<std::path::PathBuf> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for (_, dst) in &pairs {
             if let Some(first) = dst.strip_prefix(&top).ok().and_then(|rel| rel.components().next()) {
                 let p = top.join(first);
-                if !tops.contains(&p) {
+                if seen.insert(p.clone()) {
                     tops.push(p);
                 }
             }
@@ -1483,18 +1492,6 @@ fn extract_now(cx: &mut App, archive: std::path::PathBuf, to: ExtractTo) {
     let work = move |t: Arc<Tracker>| {
         let opts = crate::archive_view::options(&archive);
         let parent = archive.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-        let smart = |into: &std::path::Path| match rf_archive::list_with(&archive, &opts) {
-            Ok(entries) => {
-                let (d, r) = rf_archive::smart_dest(&archive, into, &entries);
-                let r = (r != parent).then_some(r);
-                (d, r)
-            }
-            // (a wrong password and the like: the extraction below reports it)
-            Err(_) => {
-                let d = rf_archive::named_dir(&archive, into);
-                (d.clone(), Some(d))
-            }
-        };
         let (dest, result) = match &to {
             ExtractTo::Here => (parent.clone(), None),
             ExtractTo::Named => {
@@ -1502,8 +1499,9 @@ fn extract_now(cx: &mut App, archive: std::path::PathBuf, to: ExtractTo) {
                 (d.clone(), Some(d))
             }
             ExtractTo::Into(d) => (d.clone(), Some(d.clone())),
-            ExtractTo::Smart => smart(&parent),
-            ExtractTo::SmartInto(d) => smart(d),
+            // (the folder that holds the result is known once it is out: rf_archive::extract_smart_with)
+            ExtractTo::Smart => (parent.clone(), None),
+            ExtractTo::SmartInto(d) => (d.clone(), None),
         };
         // (the folder the result goes into: the archive's own, or the one picked; a folder made there is under it)
         noted.note_made(&[match &to {
@@ -1512,8 +1510,15 @@ fn extract_now(cx: &mut App, archive: std::path::PathBuf, to: ExtractTo) {
         }]);
         let cancel = t.cancel.clone();
         let mut prog = archive_progress(&t);
-        match rf_archive::extract_with(&archive, &dest, &opts, &mut prog, &|| cancel.load(Ordering::Relaxed)) {
-            Ok(_) => {
+        let stop = || cancel.load(Ordering::Relaxed);
+        let res = match &to {
+            ExtractTo::Smart | ExtractTo::SmartInto(_) => {
+                rf_archive::extract_smart_with(&archive, &dest, &opts, &mut prog, &stop).map(|(_, r)| (r != parent).then_some(r))
+            }
+            _ => rf_archive::extract_with(&archive, &dest, &opts, &mut prog, &stop).map(|_| result),
+        };
+        match res {
+            Ok(result) => {
                 *made2.lock() = result;
                 Ok(true)
             }

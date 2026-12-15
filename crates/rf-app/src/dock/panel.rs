@@ -520,6 +520,23 @@ fn open_waiting(cx: &mut App) {
     }
 }
 
+/// Where a panel of `size` stands above the island `kind`. A panel that grows keeps the place its grown glass is counted from. An
+/// ordinary one also stands clear of the other islands. The middle island is taller than a side one. A wide panel placed from the
+/// side island alone overlapped its top (issue 2492).
+fn placed(kind: Kind, glass: Rect, size: (f32, f32), scale: f32, side: Side, work: Rect, grows: bool, cx: &App) -> Rect {
+    let edge = host::dock_edge(cx);
+    let rect = geo::place_on_edge(glass, size, scale, side, work, edge);
+    if grows {
+        return rect;
+    }
+    let others: Vec<Rect> = [Kind::Left, Kind::Middle, Kind::Right]
+        .into_iter()
+        .filter(|k| *k != kind)
+        .filter_map(|k| host::visible_glass_rect(k, cx))
+        .collect();
+    geo::clear_of_islands(rect, &others, scale, work, edge)
+}
+
 /// Where a panel's own content stands: inside the grown glass when it grows, else it is the window.
 fn content_of(id: PanelId, grown: Option<Rect>, panel_rect: Rect, side: Side) -> Rect {
     grown.map_or(panel_rect, |g| grow_panels::content_rect_in(g, panel_rect, Corner::from(side), id != OVERFLOW))
@@ -560,7 +577,10 @@ fn open_panel(id: PanelId, cx: &mut App) {
     // (not where the grown glass would lie under another island: that screen opens the panel the ordinary way, see `grow_host::fits`)
     let grow_cfg = grow_host::config(id, kind, cx).filter(|_| !host::vertical(cx)).filter(|cfg| grow_host::fits(*cfg, glass, panel_rect, scale, cx));
     // (a panel that grows gives up its own bottom row, the island's row is its bottom row: placed with the smaller height)
-    let panel_rect = grow_cfg.map_or(panel_rect, |cfg| geo::place_on_edge(glass, grow_host::panel_size(cfg, size), scale, side, work, host::dock_edge(cx)));
+    let panel_rect = match grow_cfg {
+        Some(cfg) => placed(kind, glass, grow_host::panel_size(cfg, size), scale, side, work, true, cx),
+        None => placed(kind, glass, size, scale, side, work, false, cx),
+    };
     // pressed again while the panel shrinks back into its island: the motion turns round and the panel keeps what it shows
     let reversal = grow_cfg.is_some() && grow_host::is_closing(id, cx);
     let grown = grow_cfg.and_then(|cfg| grow_host::prepare(grow_host::Prep { id, cfg, side, island_glass: glass, panel: panel_rect, hwnd, island: island.clone(), dark, scale }, cx));
@@ -611,7 +631,7 @@ fn open_panel(id: PanelId, cx: &mut App) {
     }
     // the rectangle again: opening may have changed what the panel wants to show (its height)
     let size = hooks.size(cx);
-    let panel_rect = geo::place_on_edge(glass, grow_cfg.map_or(size, |cfg| grow_host::panel_size(cfg, size)), scale, side, work, host::dock_edge(cx));
+    let panel_rect = placed(kind, glass, grow_cfg.map_or(size, |cfg| grow_host::panel_size(cfg, size)), scale, side, work, grow_cfg.is_some(), cx);
     let grown = grow_cfg.and_then(|cfg| grow_host::prepare(grow_host::Prep { id, cfg, side, island_glass: glass, panel: panel_rect, hwnd, island: island.clone(), dark, scale }, cx));
     let rect = grown.unwrap_or(panel_rect);
     {
@@ -715,7 +735,7 @@ fn refit(id: PanelId, size: Option<(f32, f32)>, cx: &mut App) {
         cx.defer(|cx| close(CloseCause::LayoutChanged, cx));
         return;
     }
-    let panel_rect = geo::place_on_edge(glass, grow_cfg.map_or(size, |cfg| grow_host::panel_size(cfg, size)), scale, side, work, host::dock_edge(cx));
+    let panel_rect = placed(kind, glass, grow_cfg.map_or(size, |cfg| grow_host::panel_size(cfg, size)), scale, side, work, grow_cfg.is_some(), cx);
     let grown = grow_cfg.and_then(|cfg| {
         let dark = dark_now(&island);
         grow_host::prepare(grow_host::Prep { id, cfg, side, island_glass: glass, panel: panel_rect, hwnd, island, dark, scale }, cx)

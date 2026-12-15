@@ -186,8 +186,8 @@ impl DesktopView {
         });
     }
 
-    /// Alt+Enter. The window can rename and change attributes, so it opens LOCKED (everything shown, nothing applied) whenever
-    /// changing these files is not allowed: in the read-only preview, and for Public Desktop items.
+    /// Alt+Enter. The window can rename and change attributes, so it opens locked whenever changing these files is not allowed.
+    /// The preview locks every edit. A Public Desktop item locks the file alone and its Compatibility settings still save.
     pub(super) fn properties(&mut self, cx: &mut Context<Self>) {
         let ids = self.selection_ids();
         // a system icon has its own Properties (System for This PC, the bin's settings for the Recycle Bin ...), not the Desktop folder's
@@ -197,7 +197,11 @@ impl DesktopView {
             return self.virtual_properties(k, cx);
         }
         let origins: Vec<Origin> = ids.iter().map(|i| self.item(i).map_or(Origin::Public, |it| it.origin)).collect();
-        let locked = policy::change_items(self.read_only(), &origins).is_err();
+        let locked = match policy::change_items(self.read_only(), &origins) {
+            Ok(()) => crate::properties_view::Lock::Open,
+            Err(policy::Refusal::NotYours) => crate::properties_view::Lock::Shared,
+            Err(_) => crate::properties_view::Lock::ReadOnly,
+        };
         let mut paths = self.paths_of(&ids);
         if paths.is_empty() {
             paths.extend(self.backend.as_ref().and_then(|b| b.target_dir()));
@@ -233,7 +237,7 @@ impl DesktopView {
         crate::cut_marks::cutting((kind == Transfer::Move).then_some(paths.as_slice()));
         cx.notify();
         // OpenClipboard can wait on other apps: never on the UI thread
-        rf_win::sta::run(move |owner| match rf_win::clipboard::set_files(owner, &paths, kind) {
+        rf_win::sta::run_clipboard(move |owner| match rf_win::clipboard::set_files(owner, &paths, kind) {
             Ok(_) => crate::cut_marks::written(&paths),
             Err(e) => {
                 crate::cut_marks::cutting(None);
@@ -258,7 +262,7 @@ impl DesktopView {
         let at = self.take_menu_point(via);
         // GetClipboardData can block on a slow source app
         let (tx, rx) = oneshot::channel();
-        rf_win::sta::run(move |owner| {
+        rf_win::sta::run_clipboard(move |owner| {
             let _ = tx.send(rf_win::clipboard::get_files(owner).map_err(|e| log::warn!("desktop paste: {e:#}")).ok().flatten());
         });
         cx.spawn(async move |this, cx| {

@@ -140,27 +140,22 @@ fn attrs_of(path: &Path) -> Option<u32> {
 pub struct FolderIcon {
     pub file: String,
     pub index: i32,
-    /// True when `[.ShellClassInfo]` carries `LocalizedResourceName` (present on Windows' built-in
-    /// known folders such as Music, Videos, Pictures and Documents).
-    pub localized: bool,
 }
 
-/// Reads the folder's icon metadata from `desktop.ini`, including whether Windows marked the folder
-/// with a `LocalizedResourceName`.
+/// Reads the folder's icon metadata from `desktop.ini`.
 pub fn folder_icon_info(dir: &Path) -> Option<FolderIcon> {
     let lines = read_lines(&dir.join("desktop.ini"));
-    let localized = get_key(&lines, SECTION, "LocalizedResourceName").is_some_and(|s| !s.is_empty());
     if let Some(res) = get_key(&lines, SECTION, "IconResource").filter(|s| !s.is_empty()) {
         // "path,index"; the index may be negative (a resource id) and the path may itself hold commas
         let (file, index) = match res.rsplit_once(',') {
             Some((f, i)) if i.trim().parse::<i32>().is_ok() => (f.trim().trim_matches('"').to_string(), i.trim().parse().unwrap_or(0)),
             _ => (res.trim_matches('"').to_string(), 0),
         };
-        return Some(FolderIcon { file, index, localized });
+        return Some(FolderIcon { file, index });
     }
     let file = get_key(&lines, SECTION, "IconFile").filter(|s| !s.is_empty())?;
     let index = get_key(&lines, SECTION, "IconIndex").and_then(|s| s.parse().ok()).unwrap_or(0);
-    Some(FolderIcon { file: file.trim_matches('"').to_string(), index, localized })
+    Some(FolderIcon { file: file.trim_matches('"').to_string(), index })
 }
 
 /// The folder's own icon from its desktop.ini (`[.ShellClassInfo]` `IconResource=path,index`, or `IconFile` +

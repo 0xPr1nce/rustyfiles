@@ -5,7 +5,7 @@ use crate::t;
 use std::path::PathBuf;
 
 use futures::channel::oneshot;
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::*;
 use rf_win::ctxmenu::MenuOutcome;
 use rf_win::fileops::{self, Transfer};
@@ -16,7 +16,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT};
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
-use crate::folder_view::FolderView;
+use crate::folder_view::{FolderView, RenameInput};
 use rf_win::ctxmenu::ExtraItem;
 
 const MENU_NEW_TAB: u32 = 1;
@@ -45,6 +45,7 @@ const MENU_HYPERDOWNLOAD: u32 = 24;
 const MENU_FERRY: u32 = 25;
 const MENU_COPY_NAME: u32 = 26;
 const MENU_COPY_STEM: u32 = 27;
+const MENU_REMOVE_TAG: u32 = 28;
 /// The rows of the classic menu's second menu for Ferry: a device nearby each, then the settings.
 const MENU_FERRY_BASE: u32 = 10_000;
 
@@ -59,10 +60,17 @@ pub(crate) fn classic_extra_shown(id: u32, background: bool, mp: &crate::setting
         MENU_COPY_PATH | MENU_COPY_NAME | MENU_COPY_STEM => background || mp.copy_path,
         MENU_TERMINAL | MENU_TERMINAL_ADMIN => mp.terminal,
         MENU_EXTRACT_HERE | MENU_EXTRACT_SMART | MENU_EXTRACT_TO | MENU_EXTRACT_PICK | MENU_ZIP | MENU_7Z => mp.compress,
-        MENU_TAGS => mp.tags,
+        MENU_TAGS | MENU_REMOVE_TAG => mp.tags,
         MENU_SHELF => mp.shelf,
         _ => true,
     }
+}
+
+/// Whether a classic-menu outcome ends in a rename box in our window: Rename itself, and a new folder or text file, whose
+/// name is typed in the box that follows. The window has to be brought back to the front for all three, or the box opens
+/// in an inactive window with no selection and no caret.
+fn classic_outcome_opens_rename(outcome: &MenuOutcome) -> bool {
+    matches!(outcome, MenuOutcome::Rename | MenuOutcome::Custom(MENU_NEW_FOLDER | MENU_NEW_TEXT))
 }
 
 /// Our "in use" window, for `path` that another program holds (the shell showed its own "File In Use" / "Folder In Use"): it names
@@ -146,16 +154,33 @@ fn in_use_rich(paths: &[PathBuf], holders: &[rf_win::lockers::Locker]) -> crate:
     let place = path.parent().map(|d| SharedString::from(d.display().to_string()));
     let icon = if path.is_dir() { L::Folder } else { L::File };
     let list = (!holders.is_empty()).then(|| {
-        let rows = holders
-            .iter()
-            .map(|l| {
-                let text = if l.name.is_empty() { format!("PID {}", l.pid) } else { l.name.clone() };
-                (L::AppWindow, SharedString::from(text), SharedString::from(format!("PID {}", l.pid)))
-            })
+        let rows = holder_rows(holders)
+            .into_iter()
+            .map(|(text, end)| (L::AppWindow, SharedString::from(text), SharedString::from(end)))
             .collect();
         (SharedString::from(t!("Kullanan programlar")), rows)
     });
     crate::prompt::Rich { symbol: L::Lock, item: (icon, name.into(), place), list }
+}
+
+/// The "in use" window's rows: one per program (its name and its process id), the processes of one program on one row with their
+/// count. A browser holding a folder of temp files is a dozen processes, and as many rows pushed the window's buttons off the screen
+/// (Discord, 2026-12-14: eighteen rows of Brave).
+fn holder_rows(holders: &[rf_win::lockers::Locker]) -> Vec<(String, String)> {
+    let mut rows: Vec<(String, Vec<u32>)> = Vec::new();
+    for l in holders {
+        let name = if l.name.is_empty() { format!("PID {}", l.pid) } else { l.name.clone() };
+        match rows.iter_mut().find(|(n, _)| *n == name) {
+            Some((_, pids)) => pids.push(l.pid),
+            None => rows.push((name, vec![l.pid])),
+        }
+    }
+    rows.into_iter()
+        .map(|(name, pids)| {
+            let end = if pids.len() == 1 { format!("PID {}", pids[0]) } else { t!("{n} işlem").replace("{n}", &pids.len().to_string()) };
+            (name, end)
+        })
+        .collect()
 }
 
 /// "photos.tar.gz" → "photos" (pure string work; the unique folder is chosen at extract time).
@@ -366,7 +391,7 @@ impl FolderView {
         crate::cut_marks::cutting((kind == Transfer::Move).then_some(paths.as_slice()));
         cx.notify();
         // OpenClipboard can wait on other apps: never on the UI thread.
-        rf_win::sta::run(move |owner| match rf_win::clipboard::set_files(owner, &paths, kind) {
+        rf_win::sta::run_clipboard(move |owner| match rf_win::clipboard::set_files(owner, &paths, kind) {
             Ok(_) => crate::cut_marks::written(&paths),
             Err(e) => {
                 crate::cut_marks::cutting(None);
@@ -450,7 +475,11 @@ impl FolderView {
         cx.spawn_in(window, async move |this, cx| {
             let errors = task.await;
             let _ = this.update_in(cx, |v, window, cx| {
-                v.soft_reload(cx);
+                if matches!(v.location(), rf_core::Location::Tag(_)) {
+                    v.refresh(cx);
+                } else {
+                    v.soft_reload(cx);
+                }
                 if !errors.is_empty() {
                     log::warn!("rotate: {}", errors.join("; "));
                     crate::prompt::show(
@@ -527,7 +556,7 @@ impl FolderView {
     /// The clipboard's files into the shell folder `dest` (a phone's), then the folder is read again (nothing watches it).
     fn paste_into_shell(&mut self, dest: PathBuf, cx: &mut Context<Self>) {
         let (tx, rx) = oneshot::channel();
-        rf_win::sta::run(move |owner| {
+        rf_win::sta::run_clipboard(move |owner| {
             let _ = tx.send(rf_win::clipboard::get_files(owner).map_err(|e| log::warn!("paste: {e:#}")).ok().flatten());
         });
         cx.spawn(async move |this, cx| {
@@ -603,7 +632,7 @@ impl FolderView {
             return;
         }
         let (tx, rx) = oneshot::channel();
-        rf_win::sta::run(move |owner| {
+        rf_win::sta::run_clipboard(move |owner| {
             let _ = tx.send(rf_win::clipboard::get_files(owner).map_err(|e| log::warn!("paste: {e:#}")).ok().flatten());
         });
         cx.spawn(async move |this, cx| {
@@ -633,7 +662,7 @@ impl FolderView {
     fn paste_now(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
         // GetClipboardData can block on a slow source app (delayed rendering).
         let (tx, rx) = oneshot::channel();
-        rf_win::sta::run(move |owner| {
+        rf_win::sta::run_clipboard(move |owner| {
             let _ = tx.send(rf_win::clipboard::get_files(owner).map_err(|e| log::warn!("paste: {e:#}")).ok().flatten());
         });
         if rf_win::ftp::is_ftp(&dir) {
@@ -663,7 +692,7 @@ impl FolderView {
             if clip.is_none() && !rf_win::vfiles::clipboard_has() {
                 // Read on the clipboard thread, not here: GetClipboardData can wait for the program that copied.
                 let (ctx, crx) = oneshot::channel();
-                rf_win::sta::run(move |owner| {
+                rf_win::sta::run_clipboard(move |owner| {
                     let _ = ctx.send(rf_win::clipboard::get_content(owner).map_err(|e| log::warn!("paste: {e:#}")).ok().flatten());
                 });
                 let Ok(Some(made)) = crx.await else { return };
@@ -823,8 +852,11 @@ impl FolderView {
         }
         // A WSL drive or a network share has no Recycle Bin: Delete there is a permanent delete, asked with our own question (Windows'
         // engine would ask its own "permanently delete?" instead: two different dialogs for the same thing, Discord 2026-11-23)
-        let permanent = permanent || rf_win::localized::is_network(&paths[0]) || !cx.global::<crate::settings::Settings>().delete_to_bin;
-        let ask = match cx.global::<crate::settings::Settings>().confirm_delete {
+        // An item named like a device (`nul`: `rf_win::fileops::device_named`) has no way into the Recycle Bin either, and was not
+        // deleted at all. It is deleted for good, and always asked, saying why: the user pressed Delete, not Shift+Delete.
+        let device = paths.iter().any(|p| rf_win::fileops::device_named(p));
+        let permanent = permanent || device || rf_win::localized::is_network(&paths[0]) || !cx.global::<crate::settings::Settings>().delete_to_bin;
+        let ask = device || match cx.global::<crate::settings::Settings>().confirm_delete {
             DeletePref::Always => true,
             DeletePref::PermanentOnly => permanent,
             DeletePref::Never => false,
@@ -843,6 +875,7 @@ impl FolderView {
         } else {
             (t!("Geri dönüşüm kutusuna taşınsın mı?"), format!("{what} {}", t!("geri dönüşüm kutusuna taşınacak.")))
         };
+        let msg = if device { format!("{msg} {}", t!("An item named like a Windows device (such as \"nul\") cannot go to the Recycle Bin.")) } else { msg };
         crate::prompt::show(
             title,
             Some(msg),
@@ -919,14 +952,14 @@ impl FolderView {
             if folder {
                 let name = crate::archive_view::unique_name(t!("Yeni klasör"), "", &taken);
                 crate::archive_view::mkdir_inside(cx, archive, inner, name.clone());
-                self.set_reselect(name);
+                self.expect_new_item_listed(name);
             } else {
                 let name = crate::archive_view::unique_name(t!("Yeni metin belgesi"), ".txt", &taken);
                 let tmp = std::env::temp_dir().join(format!("rustyfiles-new-{}", std::process::id()));
                 let file = tmp.join(&name);
                 if std::fs::create_dir_all(&tmp).and_then(|_| std::fs::write(&file, b"")).is_ok() {
                     crate::archive_view::add_into(cx, archive, std::path::PathBuf::from(inner), vec![file]);
-                    self.set_reselect(name);
+                    self.expect_new_item_listed(name);
                 }
             }
             return;
@@ -1064,17 +1097,33 @@ impl FolderView {
             None => e.name.to_string(),
         };
         let sel_end = if e.is_dir() { name.len() } else { e.stem_len().min(name.len()) };
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(name));
-        let sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| match ev {
-            InputEvent::PressEnter { .. } => this.commit_rename(window, cx),
-            // (not while the box's own right-click menu has the keyboard: text_menu.rs, as in multi_rename.rs)
-            InputEvent::Blur if !crate::fluent_menu::is_open(cx) => this.commit_rename(window, cx),
-            _ => {}
-        });
-        input.update(cx, |s, cx| {
-            s.focus(window, cx);
-            s.set_selected_range(0..sel_end, cx);
-        });
+        let (input, sub) = if self.uses_multiline_rename() {
+            let inp = cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .auto_grow(1, crate::folder_view::grid_rename_max_rows())
+                    .submit_on_enter(true)
+                    .default_value(name)
+            });
+            let sub = cx.subscribe_in(&inp, window, |this, state, ev: &InputEvent, window, cx| match ev {
+                InputEvent::Change => crate::folder_view::sanitize_textarea_newlines(state, window, cx),
+                InputEvent::PressEnter { .. } => this.commit_rename(window, cx),
+                // (not while the box's own right-click menu has the keyboard: text_menu.rs, as in multi_rename.rs)
+                InputEvent::Blur if !crate::fluent_menu::is_open(cx) => this.commit_rename(window, cx),
+                _ => {}
+            });
+            (RenameInput::Multi(inp), sub)
+        } else {
+            let inp = cx.new(|cx| InputState::new(window, cx).default_value(name));
+            let sub = cx.subscribe_in(&inp, window, |this, _, ev: &InputEvent, window, cx| match ev {
+                InputEvent::PressEnter { .. } => this.commit_rename(window, cx),
+                // (not while the box's own right-click menu has the keyboard: text_menu.rs, as in multi_rename.rs)
+                InputEvent::Blur if !crate::fluent_menu::is_open(cx) => this.commit_rename(window, cx),
+                _ => {}
+            });
+            (RenameInput::Single(inp), sub)
+        };
+        input.focus(window, cx);
+        input.set_selected_range(0..sel_end, cx);
         self.set_renaming(Some((ei, input)), Some(sub));
         cx.notify();
     }
@@ -1118,7 +1167,7 @@ impl FolderView {
             return false;
         }
         let Some((ei, input)) = self.renaming.take() else { return false };
-        let typed = input.read(cx).value().trim().to_string();
+        let typed = crate::folder_view::strip_rename_newlines(&input.value(cx)).trim().to_string();
         // characters Windows does not allow: tidied rather than refused, so that what was typed is not lost (issue 370)
         let typed = if cx.global::<crate::settings::Settings>().fix_name_characters { rf_core::rename::tidy_name(&typed) } else { typed };
         let new_name = match self.hidden_extension(ei, cx) {
@@ -1265,6 +1314,11 @@ impl FolderView {
         let background = background || items.is_empty();
         // From the listing, not the disk: a stat here could hang on an offline network path.
         let single_dir = items.len() == 1 && self.selected_is_single_dir();
+        let tag_view_id = if let rf_core::Location::Tag(id) = self.location().clone() {
+            Some(id)
+        } else {
+            None
+        };
         let item = |id: u32, label: &str| ExtraItem { id, label: label.to_string(), enabled: true };
         let extra: Vec<ExtraItem> = if background {
             vec![
@@ -1316,6 +1370,9 @@ impl FolderView {
             v.push(item(MENU_ZIP, t!("ZIP olarak sıkıştır")));
             v.push(item(MENU_7Z, t!("7z olarak sıkıştır")));
             v.push(item(MENU_TAGS, t!("Etiketle…")));
+            if tag_view_id.is_some() {
+                v.push(item(MENU_REMOVE_TAG, t!("Etiketi kaldır")));
+            }
             v.push(item(MENU_SHELF, t!("Rafa ekle\tCtrl+Shift+S")));
             // as in our own menu, where it is a submenu (issue 1074: "Send with Ferry" was missing with "Always the classic
             // Windows menu" on); here it opens a second menu with the devices, as "Tag…" does
@@ -1395,7 +1452,7 @@ impl FolderView {
             });
             // The menu is shown for the shell thread's own window, brought to the front for it, and that window stays in front after
             // the menu closes. The rename box would then open in an inactive window, with no selection and no caret.
-            if outcome == MenuOutcome::Rename {
+            if classic_outcome_opens_rename(&outcome) {
                 let _ = handle.update(cx, |_, window, _| {
                     if !window.is_window_active() {
                         window.activate_window();
@@ -1457,6 +1514,15 @@ impl FolderView {
                     }
                 }
                 MenuOutcome::Custom(MENU_TAGS) => v.tag_menu(tag_items.clone(), cx),
+                MenuOutcome::Custom(MENU_REMOVE_TAG) => {
+                    if let Some(id) = tag_view_id {
+                        crate::tags::update(cx, |t| {
+                            let on: Vec<PathBuf> =
+                                tag_items.iter().filter(|p| t.has(p, id)).cloned().collect();
+                            t.toggle(&on, id);
+                        });
+                    }
+                }
                 MenuOutcome::Custom(MENU_FERRY) => v.ferry_menu(tag_items.clone(), cx),
                 MenuOutcome::Custom(MENU_SHELF) => cx.emit(crate::folder_view::FolderEvent::AddToShelf(tag_items.clone())),
                 MenuOutcome::Custom(MENU_OTHER_OPEN) => {
@@ -1593,7 +1659,14 @@ pub(crate) fn drag_archive_items_out(items: Vec<PathBuf>) {
     #[cfg(not(windows))]
     let ui_thread = 0u32;
     rf_win::dnd::drag_asked();
-    let handle = std::thread::spawn(move || crate::archive_view::extract_items(&items, &|| false, &mut |_| {}));
+    let handle = std::thread::spawn(move || {
+        let copies = crate::archive_view::extract_items(&items, &|| false, &mut |_| {});
+        // (so a drop of the copies back into the folder they came from is known: see `workspace::drop_files_then`)
+        if let Ok(c) = &copies {
+            crate::archive_view::note_dragged(&items, c);
+        }
+        copies
+    });
     rf_win::sta::run_drag(move |owner| {
         if let Err(e) = rf_win::dnd::drag_out_deferred(owner, ui_thread, handle) {
             log::warn!("drag: {e:#}");
@@ -1795,6 +1868,17 @@ impl FolderView {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_programs_holding_a_file_are_one_row_each() {
+        let l = |pid: u32, name: &str| rf_win::lockers::Locker { pid, name: name.into() };
+        let rows = super::holder_rows(&[l(1, "Brave Browser"), l(2, "Brave Browser"), l(3, "Word"), l(4, "Brave Browser"), l(5, "")]);
+        assert_eq!(rows.len(), 3, "Brave once, Word once, the unnamed one once");
+        assert_eq!(rows[0].0, "Brave Browser");
+        assert!(rows[0].1.contains('3'), "the count of its processes: {:?}", rows[0].1);
+        assert_eq!(rows[1], ("Word".to_string(), "PID 3".to_string()));
+        assert_eq!(rows[2], ("PID 5".to_string(), "PID 5".to_string()));
+    }
+
     // not `super::*`: gpui's `test` macro would shadow the built-in one
     use super::{Flattened, fileops, flatten, pasted_stem, reflatten, unflatten};
 
@@ -1849,7 +1933,7 @@ mod tests {
     use super::{
         MENU_7Z, MENU_BULK_RENAME, MENU_COPY_NAME, MENU_COPY_PATH, MENU_COPY_STEM, MENU_EXTRACT_HERE, MENU_EXTRACT_PICK, MENU_EXTRACT_SMART, MENU_EXTRACT_TO,
         MENU_NEW_FOLDER, MENU_NEW_TAB, MENU_NEW_TEXT, MENU_OPEN_LOCATION, MENU_OTHER_COPY, MENU_OTHER_MOVE, MENU_OTHER_OPEN, MENU_PASTE,
-        MENU_PIN, MENU_SHELF, MENU_TAGS, MENU_TERMINAL, MENU_TERMINAL_ADMIN, MENU_ZIP, classic_extra_shown,
+        MENU_PIN, MENU_SHELF, MENU_TAGS, MENU_TERMINAL, MENU_TERMINAL_ADMIN, MENU_ZIP, classic_extra_shown, classic_outcome_opens_rename,
     };
     use crate::settings::MenuPrefs;
     use std::sync::Arc;
@@ -1933,6 +2017,20 @@ mod tests {
         assert!(one(|m| m.open_in_new_window = false).is_empty());
         assert!(one(|m| m.create_shortcut = false).is_empty());
         assert!(one(|m| m.select = false).is_empty());
+    }
+
+    /// A new folder or text file from the classic menu ends in a rename box just as Rename does, so the window is brought
+    /// back to the front for it too; the other rows open no box.
+    #[test]
+    fn classic_new_item_outcomes_open_a_rename_box() {
+        use rf_win::ctxmenu::MenuOutcome;
+        assert!(classic_outcome_opens_rename(&MenuOutcome::Rename));
+        assert!(classic_outcome_opens_rename(&MenuOutcome::Custom(MENU_NEW_FOLDER)));
+        assert!(classic_outcome_opens_rename(&MenuOutcome::Custom(MENU_NEW_TEXT)));
+        assert!(!classic_outcome_opens_rename(&MenuOutcome::Custom(MENU_PASTE)));
+        assert!(!classic_outcome_opens_rename(&MenuOutcome::Custom(MENU_TERMINAL)));
+        assert!(!classic_outcome_opens_rename(&MenuOutcome::Dismissed));
+        assert!(!classic_outcome_opens_rename(&MenuOutcome::Invoked("open".into())));
     }
 
     fn tree(root: &std::path::Path) {

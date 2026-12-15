@@ -337,7 +337,7 @@ fn found_mark<E: Styled + ParentElement>(title: &str, p: &Palette, row: E) -> E 
     )
 }
 
-fn collecting() -> bool {
+pub(crate) fn collecting() -> bool {
     COLLECT.with(|c| c.borrow().is_some())
 }
 
@@ -2154,6 +2154,14 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Kapalıyken diğer uygulamaların öğeleri menünün sonunda listelenir.")),
         sw("shell-sub", p, s.menu.shell_submenu, |s, v| s.menu.shell_submenu = v),
     ));
+    // the icon buttons' row as ordinary rows (2026-12-14)
+    v.push(card(
+        p,
+        L::Rows3,
+        t!("Simge düğmeleri yerine satırlar"),
+        Some(t!("Menünün üstündeki simge düğmeleri (kes, kopyala, yapıştır, yeniden adlandır, sil…) gösterilmez; bu komutlar menünün başında adları ve kısayollarıyla satır olarak listelenir.")),
+        sw("quick-rows", p, s.menu.quick_as_rows, |s, v| s.menu.quick_as_rows = v),
+    ));
     // Windows' pictures in the menus without the rest of the Explorer look (issue 407); in that look they are there already
     if !s.windows_file_explorer_theme {
         v.push(card(
@@ -2972,6 +2980,10 @@ fn hyperglass_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
             .into_any_element();
         rows.push(sub(p, which.title(), Some(which.desc()), control));
     }
+    rows.push(sub(
+        p, t!("Ekranı kaplayan pencerelerde kenar kırılmasını kapat"), None,
+        sw("hg-flat-maximized", p, s.hg_flat_maximized, |s, v| s.hg_flat_maximized = v),
+    ));
     // not a look but a cost: the glass of a window that is not in front stops following the screen (off by default)
     rows.push(sub(
         p,
@@ -3997,9 +4009,43 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             cx,
         )));
     }
+    // the accent colour over parts of the window's top, each on its own switch (2026-12-14)
+    let accent_parts = [s.accent_active_tab, s.accent_address_bar, s.accent_commandbar];
+    v.push((ag(AppearanceGroup::Theme), expander(
+        "accent-parts",
+        p,
+        L::Palette,
+        t!("Vurgu rengi pencerenin üstünde"),
+        Some(t!("Seçili sekme, adres çubuğu ve komut çubuğu vurgu renginin hafif bir tonunu alır, her biri kendi anahtarıyla.")),
+        None,
+        move || {
+            const PARTS: [(&str, &str); 3] = [
+                ("accent-active-tab", "Seçili sekme"),
+                ("accent-address-bar", "Adres çubuğu"),
+                ("accent-commandbar", "Komut çubuğu"),
+            ];
+            PARTS
+                .iter()
+                .enumerate()
+                .map(|(i, &(id, label))| {
+                    let on = accent_parts[i];
+                    sub(&pp, crate::i18n::t(label), None, switch(id, &pp, on, move |_, cx| settings::update(cx, |s| {
+                        let field = match i {
+                            0 => &mut s.accent_active_tab,
+                            1 => &mut s.accent_address_bar,
+                            _ => &mut s.accent_commandbar,
+                        };
+                        *field = !on;
+                    })))
+                })
+                .collect()
+        },
+        cx,
+    )));
     let home_hidden = s.home_hidden.clone();
     let recent_arrivals = s.recent_arrivals;
     let split_drives = s.home_split_drives;
+    let drives_list = s.home_drives_list;
     v.push((ag(AppearanceGroup::Home), expander(
         "home-sections",
         p,
@@ -4032,6 +4078,8 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             ));
             // the drives in groups, as This PC has them, each group on its own switch
             rows.push(sub(&pp, crate::i18n::t("Sürücüleri gruplara ayır"), Some(crate::i18n::t("Yerel diskler, çıkarılabilir sürücüler (USB, disk) ve ağ sürücüleri ayrı başlıklar altında gösterilir, Bu bilgisayar'daki gibi.")), switch("hm-split-drives", &pp, split_drives, move |_, cx| settings::update(cx, |s| s.home_split_drives = !split_drives))));
+            // the drives as This PC's Details view lists them, a row each (2026-12-14)
+            rows.push(sub(&pp, crate::i18n::t("Sürücüleri liste olarak göster"), Some(crate::i18n::t("Sürücüler kart yerine satır satır gösterilir: ad, doluluk çubuğu, toplam boyut, boş alan ve dosya sistemi, Bu bilgisayar'ın Ayrıntılar görünümündeki gibi.")), switch("hm-drives-list", &pp, drives_list, move |_, cx| settings::update(cx, |s| s.home_drives_list = !drives_list))));
             if split_drives {
                 for (key, id, label) in [("drives_local", "hm-drives-local", "Yerel diskler"), ("drives_removable", "hm-drives-removable", "Çıkarılabilir sürücüler"), ("drives_network", "hm-drives-network", "Ağ sürücüleri")] {
                     let on = !home_hidden.iter().any(|h| h == key);
@@ -4489,6 +4537,13 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         t!("Satırın boş yerinden seçim kutusu başlat"),
         Some(t!("Ayrıntılar ve Sütunlar görünümünde. Kapalıyken öğe, satırının neresinden tutulursa tutulsun sürüklenir.")),
         sw("row-box", p, s.row_selection_box, |s, v| s.row_selection_box = v),
+    ));
+    v.push(card(
+        p,
+        L::ListChecks,
+        t!("Ayrıntılar görünümünde yalnızca ad ve simgeyle seç"),
+        Some(t!("Satırın geri kalanı boş alan gibi davranır. Seçim kutusu yalnızca ada veya simgeye değdiğinde öğeyi seçer.")),
+        sw("details-name-only", p, s.details_name_only, |s, v| s.details_name_only = v),
     ));
     v.push(card(p, L::FolderUp, t!("Yukarı çıkınca önceki klasörü seç"), None, sw("prev-sel", p, s.select_previous_on_up, |s, v| s.select_previous_on_up = v)));
     v.push(card(
@@ -5351,7 +5406,29 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         } else {
             t!("QuickLook kurulu değil: Microsoft Store'dan ya da GitHub'dan (QL-Win/QuickLook) kurulabilir.")
         }),
-        switch("space-ql", p, ql, move |_, cx| settings::update(cx, |s| s.space_quicklook = !ql)),
+        switch("space-ql", p, ql, move |_, cx| {
+            settings::update(cx, |s| {
+                s.space_quicklook = !ql;
+                if s.space_quicklook {
+                    s.space_seer = false;
+                }
+            })
+        }),
+    ));
+    let seer = s.space_seer;
+    v.push(card(
+        p,
+        L::ScanEye,
+        t!("Space opens Seer"),
+        Some(t!("Seer is a separate app available from 1218.io or the Microsoft Store. An open preview follows the selection.")),
+        switch("space-seer", p, seer, move |_, cx| {
+            settings::update(cx, |s| {
+                s.space_seer = !seer;
+                if s.space_seer {
+                    s.space_quicklook = false;
+                }
+            })
+        }),
     ));
     v.push(card(
         p,
@@ -5664,6 +5741,14 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             t!("Pencere kapatılınca arka planda çalışmaya devam et"),
             Some(t!("Bildirim alanında bir simge kalır; yeni pencere anında açılır")),
             sw("background", p, s.run_in_background, |s, v| s.run_in_background = v),
+        ),
+        // Separate switch so background mode can keep running without showing a tray icon (issue 2504).
+        card(
+            p,
+            L::EyeOff,
+            t!("Hide system tray icon"),
+            Some(t!("Keep running in the background without showing an icon in the notification area")),
+            sw("hide-tray-icon", p, s.hide_tray_icon, |s, v| s.hide_tray_icon = v),
         ),
     ]);
     part_at(out.len(), Sub::GeneralOps);
@@ -6220,7 +6305,7 @@ fn download_update_now(cx: &mut App) {
 
 const REPO_URL: &str = "https://github.com/gelenmedya/rustyfiles";
 const SITE_URL: &str = "https://rustyfiles.com";
-const DISCORD_URL: &str = "https://discord.gg/K2banZ36zJ";
+const DISCORD_URL: &str = "https://discord.gg/rustyfiles";
 const ISSUES_URL: &str = "https://github.com/gelenmedya/rustyfiles/issues/new";
 const RELEASES_URL: &str = "https://github.com/gelenmedya/rustyfiles/releases";
 
@@ -6376,8 +6461,21 @@ enum PickTarget {
     QuickLook,
 }
 
+/// Shows a notice on the window the user clicked in. The file dialog belongs to the shell thread and its hidden owner so by the
+/// time it closes no window of ours may count as active: asking only the active window lost the import question without a word
+/// (issue 2635). The clicked window is tried first and the others after it.
+fn notice_on(origin: AnyWindowHandle, title: &str, message: String, cx: &mut App) {
+    for w in [Some(origin), cx.active_window(), cx.windows().first().copied()].into_iter().flatten() {
+        if w.update(cx, |_, window, cx| crate::prompt::notice(title.to_string(), message.clone(), window, cx)).is_ok() {
+            return;
+        }
+    }
+    log::warn!("a notice could not be shown: {title}: {message}");
+}
+
 /// Runs a Windows file dialog on the shell thread and applies the result.
-fn pick_into(_window: &mut Window, cx: &mut App, title: &str, target: PickTarget) {
+fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget) {
+    let origin = window.window_handle();
     let title = title.to_string();
     let (tx, rx) = futures::channel::oneshot::channel::<Option<std::path::PathBuf>>();
     let images = [(t!("Resimler"), "*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif")];
@@ -6425,10 +6523,8 @@ fn pick_into(_window: &mut Window, cx: &mut App, title: &str, target: PickTarget
             7 => {
                 if crate::quicklook::valid_override(&path) {
                     settings::update(cx, |s| s.quicklook_path = path.display().to_string());
-                } else if let Some(window) = cx.active_window() {
-                    let _ = window.update(cx, |_, window, cx| {
-                        crate::prompt::notice(t!("QuickLook program yolu"), t!("QuickLook.exe dosyasını seçin.").into(), window, cx);
-                    });
+                } else {
+                    notice_on(origin, t!("QuickLook program yolu"), t!("QuickLook.exe dosyasını seçin.").into(), cx);
                 }
             }
             6 => {
@@ -6448,28 +6544,48 @@ fn pick_into(_window: &mut Window, cx: &mut App, title: &str, target: PickTarget
                 });
             }
             _ => {
-                let read = std::fs::read_to_string(&path)
-                    .ok()
-                    .and_then(|t| crate::settings_transfer::import_text(t.trim_start_matches('\u{feff}'), &crate::settings_transfer::profile()).ok());
-                if let Some((text, dialogs)) = read {
-                    // Programs the file would have rustyfiles start, and the Open / Save dialog registration, are asked about first:
-                    // a settings file may come from someone else (a private security report).
-                    let classes = rf_win::dialog_reg::CLASSES;
-                    let current = toml::Table::try_from(cx.global::<Settings>()).unwrap_or_default();
-                    let imported: toml::Table = toml::from_str(&text).unwrap_or_default();
-                    let programs = crate::settings_transfer::changed_programs(&imported, &current);
-                    let dialogs_on = dialogs == Some(true) && !rf_win::dialog_reg::is_enabled(classes);
-                    if programs.is_empty() && !dialogs_on {
-                        crate::settings_transfer::apply_import(text, dialogs, true, cx);
+                // Every exit here says what happened (issue 2635): a file that cannot be read or parsed used to end the import
+                // with no prompt and no message and that looked exactly like a click that did nothing.
+                let read = match std::fs::read_to_string(&path) {
+                    Ok(text) => text,
+                    Err(e) => {
+                        log::warn!("import settings: {} could not be read: {e}", path.display());
+                        notice_on(origin, t!("Ayarları içe aktar"), format!("{}: {e}", t!("Ayar dosyası okunamadı")), cx);
                         return;
                     }
-                    let Some(window) = cx.active_window() else { return };
-                    let mut what: Vec<String> = programs.iter().map(|k| program_key_name(k).to_string()).collect();
-                    if dialogs_on {
-                        what.push(t!("rustyfiles'ın Aç / Kaydet pencereleri").to_string());
+                };
+                let (text, dialogs) = match crate::settings_transfer::import_text(read.trim_start_matches('\u{feff}'), &crate::settings_transfer::profile()) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        log::warn!("import settings: {} is not a settings file: {e}", path.display());
+                        notice_on(origin, t!("Ayarları içe aktar"), format!("{}: {e}", t!("Ayar dosyası geçerli bir ayar dosyası değil")), cx);
+                        return;
                     }
-                    let message = format!("{}\n\n• {}", t!("Bu dosya rustyfiles'ın çalıştıracağı programları da değiştiriyor. Yalnızca dosyaya güveniyorsan al:"), what.join("\n• "));
-                    let asked = window.update(cx, |_, window, cx| {
+                };
+                // Programs the file would have rustyfiles start, and the Open / Save dialog registration, are asked about first:
+                // a settings file may come from someone else (a private security report).
+                let classes = rf_win::dialog_reg::CLASSES;
+                let current = toml::Table::try_from(cx.global::<Settings>()).unwrap_or_default();
+                let imported: toml::Table = toml::from_str(&text).unwrap_or_default();
+                let programs = crate::settings_transfer::changed_programs(&imported, &current);
+                let dialogs_on = dialogs == Some(true) && !rf_win::dialog_reg::is_enabled(classes);
+                if programs.is_empty() && !dialogs_on {
+                    if !crate::settings_transfer::apply_import(text, dialogs, true, cx) {
+                        notice_on(origin, t!("Ayarları içe aktar"), t!("Ayarlar alınamadı. Ayrıntı günlükte.").into(), cx);
+                    }
+                    return;
+                }
+                let mut what: Vec<String> = programs.iter().map(|k| program_key_name(k).to_string()).collect();
+                if dialogs_on {
+                    what.push(t!("rustyfiles'ın Aç / Kaydet pencereleri").to_string());
+                }
+                let message = format!("{}\n\n• {}", t!("Bu dosya rustyfiles'ın çalıştıracağı programları da değiştiriyor. Yalnızca dosyaya güveniyorsan al:"), what.join("\n• "));
+                // The question goes to the window the click came from first (issue 2635): after the file dialog closes there
+                // may be no active window, and the import then ended here without asking or saying anything.
+                let mut asked = None;
+                for w in [Some(origin), cx.active_window(), cx.windows().first().copied()].into_iter().flatten() {
+                    let message = message.clone();
+                    match w.update(cx, |_, window, cx| {
                         crate::prompt::pick_rich(
                             t!("Ayarları içe aktar"),
                             message,
@@ -6482,19 +6598,31 @@ fn pick_into(_window: &mut Window, cx: &mut App, title: &str, target: PickTarget
                             window,
                             cx,
                         )
-                    });
-                    if let Ok(rx) = asked {
-                        cx.spawn(async move |cx| {
-                            let take = match rx.await {
-                                Ok(0) => true,
-                                Ok(1) => false,
-                                _ => return,
-                            };
-                            cx.update(|cx| crate::settings_transfer::apply_import(text, dialogs, take, cx));
-                        })
-                        .detach();
+                    }) {
+                        Ok(rx) => {
+                            asked = Some(rx);
+                            break;
+                        }
+                        Err(e) => log::warn!("import settings: the question could not be shown on a window: {e}"),
                     }
                 }
+                let Some(rx) = asked else {
+                    log::warn!("import settings: no window could show the question so nothing was imported");
+                    return;
+                };
+                cx.spawn(async move |cx| {
+                    let take = match rx.await {
+                        Ok(0) => true,
+                        Ok(1) => false,
+                        _ => return,
+                    };
+                    cx.update(|cx| {
+                        if !crate::settings_transfer::apply_import(text, dialogs, take, cx) {
+                            notice_on(origin, t!("Ayarları içe aktar"), t!("Ayarlar alınamadı. Ayrıntı günlükte.").into(), cx);
+                        }
+                    });
+                })
+                .detach();
             }
         });
     })

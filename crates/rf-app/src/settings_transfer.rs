@@ -87,15 +87,16 @@ pub fn export_text(settings: &toml::Table, dialogs_on: bool, profile: &str) -> R
 
 /// An exported file read back: the settings text with this PC's profile put in, and the Open / Save dialog choice when the file has
 /// one (files exported before 1.0.5 do not).
-pub fn import_text(text: &str, profile: &str) -> Result<(String, Option<bool>), toml::de::Error> {
-    let mut t: toml::Table = toml::from_str(text)?;
+pub fn import_text(text: &str, profile: &str) -> Result<(String, Option<bool>), String> {
+    let mut t: toml::Table = toml::from_str(text).map_err(|e| e.to_string())?;
     let dialogs = t.remove(DIALOGS_KEY).and_then(|v| v.as_bool());
     for k in PRIVATE_KEYS {
         t.remove(*k);
     }
     let mut v = toml::Value::Table(t);
     map_strings(&mut v, &|s| from_portable(s, profile));
-    Ok((toml::to_string(&v).unwrap_or_default(), dialogs))
+    // (a file that cannot be written back is an error the user hears about and not an empty text that imports as defaults: issue 2635)
+    Ok((toml::to_string(&v).map_err(|e| e.to_string())?, dialogs))
 }
 
 /// This PC's profile folder (`%USERPROFILE%`), or nothing to replace when it is not set.
@@ -107,7 +108,9 @@ pub fn profile() -> String {
 /// Save dialogs off when they are off. This PC's window, session and private things always stay.
 ///
 /// [`PROGRAM_KEYS`]: crate::settings_transfer::PROGRAM_KEYS
-pub fn apply_import(text: String, dialogs: Option<bool>, take_programs: bool, cx: &mut gpui_kit::App) {
+/// False when the text could not be read as settings at all so the caller can say so instead of leaving the old settings in
+/// place without a word (issue 2635).
+pub fn apply_import(text: String, dialogs: Option<bool>, take_programs: bool, cx: &mut gpui_kit::App) -> bool {
     let classes = rf_win::dialog_reg::CLASSES;
     // the file's Open / Save dialog choice, when it has one (issue 432); switching them on only when the programs were taken
     if let Some(want) = dialogs
@@ -120,38 +123,46 @@ pub fn apply_import(text: String, dialogs: Option<bool>, take_programs: bool, cx
         }
         crate::FILE_DIALOGS.store(rf_win::dialog_reg::is_enabled(classes), std::sync::atomic::Ordering::Relaxed);
     }
-    if let Ok(new) = crate::settings::Settings::parse_lenient_pub(&text) {
-        crate::settings::update(cx, |s| {
-            let old = s.clone();
-            *s = new;
-            // this machine's window placement, session and private things
-            s.window = old.window;
-            s.session_tabs = old.session_tabs.clone();
-            s.session_panes = old.session_panes.clone();
-            s.session_tab_marks = old.session_tab_marks.clone();
-            s.session_active = old.session_active;
-            s.saved_sessions = old.saved_sessions.clone();
-            s.search_history = old.search_history.clone();
-            s.dialog_folders = old.dialog_folders.clone();
-            s.dock_weather_city = old.dock_weather_city.clone();
-            s.ferry_name = old.ferry_name.clone();
-            s.ferry_inbox = old.ferry_inbox.clone();
-            s.recent_cleared_ms = old.recent_cleared_ms;
-            s.recent_removed = old.recent_removed.clone();
-            if !take_programs {
-                s.git_path = old.git_path.clone();
-                s.ide_path = old.ide_path.clone();
-                s.terminal_path = old.terminal_path.clone();
-                // (the profile goes with its terminal)
-                s.terminal_profile = old.terminal_profile.clone();
-                s.text_editor_path = old.text_editor_path.clone();
-                s.quicklook_path = old.quicklook_path.clone();
-                s.open_rules = old.open_rules.clone();
-                s.toolbar_commands = old.toolbar_commands.clone();
-                s.app_icon = old.app_icon.clone();
-                s.theme_folder = old.theme_folder.clone();
-            }
-        });
+    match crate::settings::Settings::parse_lenient_pub(&text) {
+        Err(e) => {
+            log::warn!("import settings: the file could not be read as settings: {e}");
+            false
+        }
+        Ok(new) => {
+            crate::settings::update(cx, |s| {
+                let old = s.clone();
+                *s = new;
+                // this machine's window placement, session and private things
+                s.window = old.window;
+                s.session_tabs = old.session_tabs.clone();
+                s.session_panes = old.session_panes.clone();
+                s.session_tab_marks = old.session_tab_marks.clone();
+                s.session_active = old.session_active;
+                s.saved_sessions = old.saved_sessions.clone();
+                s.search_history = old.search_history.clone();
+                s.dialog_folders = old.dialog_folders.clone();
+                s.dock_weather_city = old.dock_weather_city.clone();
+                s.dock_calendar_url = old.dock_calendar_url.clone();
+                s.ferry_name = old.ferry_name.clone();
+                s.ferry_inbox = old.ferry_inbox.clone();
+                s.recent_cleared_ms = old.recent_cleared_ms;
+                s.recent_removed = old.recent_removed.clone();
+                if !take_programs {
+                    s.git_path = old.git_path.clone();
+                    s.ide_path = old.ide_path.clone();
+                    s.terminal_path = old.terminal_path.clone();
+                    // (the profile goes with its terminal)
+                    s.terminal_profile = old.terminal_profile.clone();
+                    s.text_editor_path = old.text_editor_path.clone();
+                    s.quicklook_path = old.quicklook_path.clone();
+                    s.open_rules = old.open_rules.clone();
+                    s.toolbar_commands = old.toolbar_commands.clone();
+                    s.app_icon = old.app_icon.clone();
+                    s.theme_folder = old.theme_folder.clone();
+                }
+            });
+            true
+        }
     }
 }
 
@@ -173,6 +184,16 @@ mod tests {
         assert!(!back.contains("theirs"));
         assert_eq!(from_portable("%USERPROFILE%x", r"C:\Users\Me"), "%USERPROFILE%x", "only as a whole path part");
         assert_eq!(from_portable(r"%USERPROFILE%\Docs", r"C:\Users\Me"), r"C:\Users\Me\Docs");
+    }
+
+    #[test]
+    fn every_private_setting_is_kept_from_this_pc_on_import() {
+        // a key left out of the file arrives as its default: without this line the import emptied it (the calendar feed did)
+        let src = include_str!("settings_transfer.rs");
+        for k in PRIVATE_KEYS {
+            let kept = [format!("s.{k} = old.{k}.clone();"), format!("s.{k} = old.{k};")];
+            assert!(kept.iter().any(|l| src.contains(l.as_str())), "{k} is not kept from this PC on import");
+        }
     }
 
     #[test]
@@ -216,6 +237,12 @@ mod tests {
         let pinned: Vec<&str> = t["pinned"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
         assert_eq!(pinned, [r"C:\Users\Other\Downloads", r"C:\Users\Other", r"C:\Users\Myselfie\Desktop", r"D:\Work"]);
         assert!(!t.contains_key(DIALOGS_KEY), "not a setting of the file");
+    }
+
+    #[test]
+    fn a_file_that_is_not_toml_is_an_error_not_an_empty_import() {
+        // issue 2635: the caller tells the user instead of the import ending without a word
+        assert!(import_text("theme = ", r"C:\Users\x").is_err());
     }
 
     #[test]
