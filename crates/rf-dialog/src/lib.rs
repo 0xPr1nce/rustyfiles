@@ -335,6 +335,11 @@ mod com {
                 .or_else(|| st.default_folder.clone())
                 .or(file_dir)
                 .or_else(|| unsafe { self.real.GetFolder() }.ok().and_then(|item| item_path(&item)));
+            // a folder that has gone (a drive that is not connected, a folder deleted since the app remembered it) would make the
+            // picker fail to open: start in the nearest folder that exists, as Windows' own dialog does (issue 589)
+            let folder = folder.and_then(|f| {
+                crate::proto::nearest_existing_folder(std::path::Path::new(&f), &|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned())
+            });
             Request {
                 mode,
                 multi: st.options.0 & FOS_ALLOWMULTISELECT.0 != 0,
