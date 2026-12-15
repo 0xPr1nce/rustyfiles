@@ -625,6 +625,14 @@ beta on the same core, and a Linux port is growing on main. Bug reports and pull
 - [Scoop](https://scoop.sh), from its own bucket (see [Install](#install))
 - [Homebrew](https://brew.sh), from its own tap (see [Install](#install))
 
+## Contributors
+
+More than a hundred people have sent code to rustyfiles. The ones who have done the most so far: [oakawol](https://github.com/oakawol), [denfry](https://github.com/denfry), [ElectroUndead](https://github.com/ElectroUndead), [pham-noah](https://github.com/pham-noah), [MSedgeMC](https://github.com/MSedgeMC), [NKrN2](https://github.com/NKrN2), [jokwa135](https://github.com/jokwa135), [ericplane](https://github.com/ericplane), [EgeKayseri](https://github.com/EgeKayseri), [RightFS](https://github.com/RightFS), [Ruchir317](https://github.com/Ruchir317), [JosueMeserom](https://github.com/JosueMeserom).
+
+They found and reported security problems privately, so they could be fixed before anyone else knew: [Ruchir317](https://github.com/Ruchir317), [ericplane](https://github.com/ericplane), [nqt-mnm](https://github.com/nqt-mnm), [Liam-G](https://github.com/Liam-G), [AlvistCruise](https://github.com/AlvistCruise), [pmrochen](https://github.com/pmrochen).
+
+Everyone who opened an issue, tested a beta or answered someone on Discord is part of this too. The full list is on [GitHub](https://github.com/gelenmedya/rustyfiles/graphs/contributors).
+
 ## Supporters
 
 rustyfiles is free and stays free. These people support its work on [GitHub Sponsors](https://github.com/sponsors/gelenmedya) and [Buy Me a Coffee](https://buymeacoffee.com/ozerguzel). Thank you!

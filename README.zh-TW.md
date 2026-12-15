@@ -475,6 +475,14 @@ rustyfiles 還很年輕，它的作者每天都用它取代 Explorer。macOS 應
 - [Awesome Rust](https://github.com/rust-unofficial/awesome-rust#file-manager)，列於 File manager 類別
 - [Scoop](https://scoop.sh)，來自其自己的 bucket（見 [安裝](#安裝)）
 
+## 貢獻者
+
+已有一百多人為 rustyfiles 提交過程式碼。目前貢獻最多的是：[oakawol](https://github.com/oakawol), [denfry](https://github.com/denfry), [ElectroUndead](https://github.com/ElectroUndead), [pham-noah](https://github.com/pham-noah), [MSedgeMC](https://github.com/MSedgeMC), [NKrN2](https://github.com/NKrN2), [jokwa135](https://github.com/jokwa135), [ericplane](https://github.com/ericplane), [EgeKayseri](https://github.com/EgeKayseri), [RightFS](https://github.com/RightFS), [Ruchir317](https://github.com/Ruchir317), [JosueMeserom](https://github.com/JosueMeserom)。
+
+發現安全問題並私下回報、讓問題在別人知道之前就獲得修復的人：[Ruchir317](https://github.com/Ruchir317), [ericplane](https://github.com/ericplane), [nqt-mnm](https://github.com/nqt-mnm), [Liam-G](https://github.com/Liam-G), [AlvistCruise](https://github.com/AlvistCruise), [pmrochen](https://github.com/pmrochen)。
+
+每一位提出 issue、測試測試版或在 Discord 上幫助他人的人，也都是其中的一員。完整名單見 [GitHub](https://github.com/gelenmedya/rustyfiles/graphs/contributors)。
+
 ## 支持者
 
 rustyfiles 免費，並將一直免費。以下使用者透過 [GitHub Sponsors](https://github.com/sponsors/gelenmedya) 與 [Buy Me a Coffee](https://buymeacoffee.com/ozerguzel) 支持它的開發。謝謝！

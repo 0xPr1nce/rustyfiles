@@ -549,6 +549,14 @@ beta sürümü; bir Linux portu main'de büyüyor. Hata raporları ve pull reque
 - [Awesome Rust](https://github.com/rust-unofficial/awesome-rust#file-manager), File manager bölümünde
 - [Scoop](https://scoop.sh), kendi bucket'ından ([Kurulum](#kurulum) bölümüne bakın)
 
+## Katkıda bulunanlar
+
+rustyfiles'a yüzden fazla kişi kod gönderdi. Şimdiye kadar en çok katkıda bulunanlar: [oakawol](https://github.com/oakawol), [denfry](https://github.com/denfry), [ElectroUndead](https://github.com/ElectroUndead), [pham-noah](https://github.com/pham-noah), [MSedgeMC](https://github.com/MSedgeMC), [NKrN2](https://github.com/NKrN2), [jokwa135](https://github.com/jokwa135), [ericplane](https://github.com/ericplane), [EgeKayseri](https://github.com/EgeKayseri), [RightFS](https://github.com/RightFS), [Ruchir317](https://github.com/Ruchir317), [JosueMeserom](https://github.com/JosueMeserom).
+
+Güvenlik açıklarını bulup gizlice bildirenler, böylece başkası fark etmeden düzeltilebildi: [Ruchir317](https://github.com/Ruchir317), [ericplane](https://github.com/ericplane), [nqt-mnm](https://github.com/nqt-mnm), [Liam-G](https://github.com/Liam-G), [AlvistCruise](https://github.com/AlvistCruise), [pmrochen](https://github.com/pmrochen).
+
+Issue açan, beta deneyen ya da Discord'da birine cevap veren herkes de bunun bir parçası. Tam liste [GitHub'da](https://github.com/gelenmedya/rustyfiles/graphs/contributors).
+
 ## Destekçiler
 
 rustyfiles ücretsiz ve ücretsiz kalacak. Bu kişiler gelişimini [GitHub Sponsors](https://github.com/sponsors/gelenmedya) ve [Buy Me a Coffee](https://buymeacoffee.com/ozerguzel) üzerinden destekliyor. Teşekkürler!

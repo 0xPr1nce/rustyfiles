@@ -559,6 +559,14 @@ núcleo, y un port a Linux crece en main. Los informes de errores y las pull req
 - [Awesome Rust](https://github.com/rust-unofficial/awesome-rust#file-manager), en la sección de gestores de archivos
 - [Scoop](https://scoop.sh), desde su propio bucket (ver [Instalación](#instalación))
 
+## Colaboradores
+
+Más de cien personas han enviado código a rustyfiles. Quienes más han aportado hasta ahora: [oakawol](https://github.com/oakawol), [denfry](https://github.com/denfry), [ElectroUndead](https://github.com/ElectroUndead), [pham-noah](https://github.com/pham-noah), [MSedgeMC](https://github.com/MSedgeMC), [NKrN2](https://github.com/NKrN2), [jokwa135](https://github.com/jokwa135), [ericplane](https://github.com/ericplane), [EgeKayseri](https://github.com/EgeKayseri), [RightFS](https://github.com/RightFS), [Ruchir317](https://github.com/Ruchir317), [JosueMeserom](https://github.com/JosueMeserom).
+
+Encontraron y notificaron en privado problemas de seguridad, para que se corrigieran antes de que nadie más lo supiera: [Ruchir317](https://github.com/Ruchir317), [ericplane](https://github.com/ericplane), [nqt-mnm](https://github.com/nqt-mnm), [Liam-G](https://github.com/Liam-G), [AlvistCruise](https://github.com/AlvistCruise), [pmrochen](https://github.com/pmrochen).
+
+Todos los que abrieron un issue, probaron una beta o ayudaron a alguien en Discord también forman parte. La lista completa está en [GitHub](https://github.com/gelenmedya/rustyfiles/graphs/contributors).
+
 ## Patrocinadores
 
 rustyfiles es gratuito y lo seguirá siendo. Estas personas apoyan su desarrollo en [GitHub Sponsors](https://github.com/sponsors/gelenmedya) y [Buy Me a Coffee](https://buymeacoffee.com/ozerguzel). ¡Gracias!

@@ -479,6 +479,14 @@ rustyfiles est jeune, et son auteur l'utilise chaque jour à la place de l'Explo
 - [Awesome Rust](https://github.com/rust-unofficial/awesome-rust#file-manager), dans la section File manager
 - [Scoop](https://scoop.sh), depuis son propre bucket (voir [Installation](#installation))
 
+## Contributeurs
+
+Plus de cent personnes ont envoyé du code à rustyfiles. Ceux qui en ont fait le plus jusqu'ici : [oakawol](https://github.com/oakawol), [denfry](https://github.com/denfry), [ElectroUndead](https://github.com/ElectroUndead), [pham-noah](https://github.com/pham-noah), [MSedgeMC](https://github.com/MSedgeMC), [NKrN2](https://github.com/NKrN2), [jokwa135](https://github.com/jokwa135), [ericplane](https://github.com/ericplane), [EgeKayseri](https://github.com/EgeKayseri), [RightFS](https://github.com/RightFS), [Ruchir317](https://github.com/Ruchir317), [JosueMeserom](https://github.com/JosueMeserom).
+
+Ils ont trouvé et signalé en privé des problèmes de sécurité, pour qu'ils soient corrigés avant que quiconque ne le sache : [Ruchir317](https://github.com/Ruchir317), [ericplane](https://github.com/ericplane), [nqt-mnm](https://github.com/nqt-mnm), [Liam-G](https://github.com/Liam-G), [AlvistCruise](https://github.com/AlvistCruise), [pmrochen](https://github.com/pmrochen).
+
+Toutes les personnes qui ont ouvert une issue, testé une bêta ou répondu à quelqu'un sur Discord en font aussi partie. La liste complète est sur [GitHub](https://github.com/gelenmedya/rustyfiles/graphs/contributors).
+
 ## Soutiens
 
 rustyfiles est gratuit et le restera. Ces personnes soutiennent son développement sur [GitHub Sponsors](https://github.com/sponsors/gelenmedya) et [Buy Me a Coffee](https://buymeacoffee.com/ozerguzel). Merci !

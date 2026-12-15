@@ -548,6 +548,14 @@ rustyfiles молод, а его автор пользуется им кажды
 - [Awesome Rust](https://github.com/rust-unofficial/awesome-rust#file-manager), в разделе File manager
 - [Scoop](https://scoop.sh), из собственного бакета (см. [Установка](#установка))
 
+## Участники
+
+Более ста человек прислали код в rustyfiles. Больше всех на сегодня сделали: [oakawol](https://github.com/oakawol), [denfry](https://github.com/denfry), [ElectroUndead](https://github.com/ElectroUndead), [pham-noah](https://github.com/pham-noah), [MSedgeMC](https://github.com/MSedgeMC), [NKrN2](https://github.com/NKrN2), [jokwa135](https://github.com/jokwa135), [ericplane](https://github.com/ericplane), [EgeKayseri](https://github.com/EgeKayseri), [RightFS](https://github.com/RightFS), [Ruchir317](https://github.com/Ruchir317), [JosueMeserom](https://github.com/JosueMeserom).
+
+Нашли проблемы безопасности и сообщили о них приватно, чтобы их исправили раньше, чем о них узнал кто-то ещё: [Ruchir317](https://github.com/Ruchir317), [ericplane](https://github.com/ericplane), [nqt-mnm](https://github.com/nqt-mnm), [Liam-G](https://github.com/Liam-G), [AlvistCruise](https://github.com/AlvistCruise), [pmrochen](https://github.com/pmrochen).
+
+Все, кто открывал issue, тестировал бету или помогал кому-то в Discord, тоже часть этого. Полный список на [GitHub](https://github.com/gelenmedya/rustyfiles/graphs/contributors).
+
 ## Спонсоры
 
 rustyfiles бесплатен и останется бесплатным. Эти люди поддерживают его разработку через [GitHub Sponsors](https://github.com/sponsors/gelenmedya) и [Buy Me a Coffee](https://buymeacoffee.com/ozerguzel). Спасибо!

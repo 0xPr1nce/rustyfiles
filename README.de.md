@@ -476,6 +476,14 @@ rustyfiles ist jung, und sein Autor benutzt es jeden Tag anstelle des Explorers.
 - [Awesome Rust](https://github.com/rust-unofficial/awesome-rust#file-manager), im Abschnitt File manager
 - [Scoop](https://scoop.sh), aus dem eigenen Bucket (siehe [Installation](#installation))
 
+## Mitwirkende
+
+Mehr als hundert Menschen haben Code zu rustyfiles beigetragen. Am meisten bisher: [oakawol](https://github.com/oakawol), [denfry](https://github.com/denfry), [ElectroUndead](https://github.com/ElectroUndead), [pham-noah](https://github.com/pham-noah), [MSedgeMC](https://github.com/MSedgeMC), [NKrN2](https://github.com/NKrN2), [jokwa135](https://github.com/jokwa135), [ericplane](https://github.com/ericplane), [EgeKayseri](https://github.com/EgeKayseri), [RightFS](https://github.com/RightFS), [Ruchir317](https://github.com/Ruchir317), [JosueMeserom](https://github.com/JosueMeserom).
+
+Sicherheitsprobleme haben vertraulich gemeldet, damit sie behoben werden konnten, bevor jemand anderes davon wusste: [Ruchir317](https://github.com/Ruchir317), [ericplane](https://github.com/ericplane), [nqt-mnm](https://github.com/nqt-mnm), [Liam-G](https://github.com/Liam-G), [AlvistCruise](https://github.com/AlvistCruise), [pmrochen](https://github.com/pmrochen).
+
+Auch alle, die ein Issue eröffnet, eine Beta getestet oder jemandem auf Discord geantwortet haben, gehören dazu. Die vollständige Liste steht auf [GitHub](https://github.com/gelenmedya/rustyfiles/graphs/contributors).
+
 ## Unterstützer
 
 rustyfiles ist kostenlos und bleibt es. Diese Menschen unterstützen die Arbeit daran über [GitHub Sponsors](https://github.com/sponsors/gelenmedya) und [Buy Me a Coffee](https://buymeacoffee.com/ozerguzel). Danke!
