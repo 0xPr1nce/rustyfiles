@@ -4534,6 +4534,13 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Ayrıntılar ve Sütunlar görünümünde. Kapalıyken öğe, satırının neresinden tutulursa tutulsun sürüklenir.")),
         sw("row-box", p, s.row_selection_box, |s, v| s.row_selection_box = v),
     ));
+    v.push(card(
+        p,
+        L::ListChecks,
+        t!("Ayrıntılar görünümünde yalnızca ad ve simgeyle seç"),
+        Some(t!("Satırın geri kalanı boş alan gibi davranır. Seçim kutusu yalnızca ada veya simgeye değdiğinde öğeyi seçer.")),
+        sw("details-name-only", p, s.details_name_only, |s, v| s.details_name_only = v),
+    ));
     v.push(card(p, L::FolderUp, t!("Yukarı çıkınca önceki klasörü seç"), None, sw("prev-sel", p, s.select_previous_on_up, |s, v| s.select_previous_on_up = v)));
     v.push(card(
         p,
