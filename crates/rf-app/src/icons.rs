@@ -271,7 +271,14 @@ pub fn category_for_ext(ext: &str) -> Category {
 
 /// Files the shell can render a content thumbnail for: the types of our own list, and those of `may_have_thumbnail`.
 pub fn has_thumbnail(e: &Entry) -> bool {
-    has_sure_thumbnail(e) || may_have_thumbnail(e)
+    has_sure_thumbnail(e) || may_have_thumbnail(e) || has_cloud_thumbnail(e)
+}
+
+/// A cloud placeholder (OneDrive "online-only" and the like) of a type that is pictured as a matter of course: it is shown with
+/// the picture Windows keeps for it or its sync provider hands over, as File Explorer shows it, without the file being read
+/// (issue 1745: such files only ever had their icon). See rf-win's `thumbs::Kind::Cloud`.
+pub fn has_cloud_thumbnail(e: &Entry) -> bool {
+    !e.is_dir() && e.is_cloud_placeholder() && matches!(category(e), Category::Image | Category::Video | Category::Pdf)
 }
 
 /// Files whose icon is their own picture: a program's logo, a shortcut's target icon, a `.url`'s site icon (`has_unique_icon`). Windows

@@ -805,7 +805,7 @@ impl ImageCache {
         if !matches!(crate::settings::icon_theme(), crate::settings::IconThemePref::Freedesktop) || pack.is_empty() {
             return PackPicture::Native;
         }
-        if skip_thumbnail_kinds && crate::icons::has_sure_thumbnail(e) {
+        if skip_thumbnail_kinds && (crate::icons::has_sure_thumbnail(e) || crate::icons::has_cloud_thumbnail(e)) {
             return PackPicture::Native;
         }
         let path = dir.join(&*e.name);
@@ -1047,7 +1047,11 @@ impl ImageCache {
                 return own;
             }
         }
+        // A cloud placeholder's picture, as File Explorer shows it (issue 1745): asked without the file being read (`Kind::Cloud`).
+        // Not on an FTP server (no placeholders there anyway).
+        let cloud = crate::icons::has_cloud_thumbnail(e) && !rf_win::ftp::is_remote(dir);
         let sure_thumb = crate::icons::has_sure_thumbnail(e)
+            || cloud
             || (!e.is_dir() && !e.is_cloud_placeholder() && self.entry_category(dir, e, cx) == crate::icons::Category::Video);
         // The theme folder's picture for what has no content picture (a folder too: the theme's folder wins over its preview).
         let ext = crate::icons::icon_ext(e);
@@ -1079,7 +1083,9 @@ impl ImageCache {
             let generation = FOLDER_ICON_GEN.load(std::sync::atomic::Ordering::Relaxed);
             key_of(&[&"dirpathL", &dir, &&*e.name, &e.modified_ms, &e.attrs, &key_size, &generation])
         } else if per_file {
-            file_picture_key(urgent && wants_thumb, dir, &e.name, &e.modified_ms, e.size, key_size)
+            // (whether the file is online-only too: once it is downloaded, its size and time are the same, and the type's icon a
+            // placeholder fell back to was kept in its place, issue 1745)
+            file_picture_key(urgent && wants_thumb, dir, &e.name, &(e.modified_ms, cloud), e.size, key_size)
         } else if e.is_dir() {
             key_of(&[&"dirL", &key_size])
         } else {
@@ -1087,7 +1093,11 @@ impl ImageCache {
         };
         let part = crate::icons::part_of_archive(e).is_some();
         let path = if sftp || part { rf_win::thumbs::stand_in(e.is_dir(), ext) } else { dir.join(&*e.name) };
-        let kind = if wants_thumb { Kind::Thumbnail } else { Kind::Icon };
+        let kind = match (wants_thumb, cloud) {
+            (true, true) => Kind::Cloud,
+            (true, false) => Kind::Thumbnail,
+            (false, _) => Kind::Icon,
+        };
         // every per-file picture (an exe's or a shortcut's icon too) is in the LRU, or browsing
         // folders of programs would keep them all until the app closes
         let r = self.lookup(
