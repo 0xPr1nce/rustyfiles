@@ -519,10 +519,101 @@ pub fn logo(frames: [Frame; DIAGONALS], k: f32, scale_factor: f32, light: f32, s
 }
 
 const MAX_START_ICON_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_ANIMATED_FRAMES: usize = 240;
+const MAX_RASTER_SIDE: u32 = 256;
 
-/// Loads and decodes a custom Start button image (`PNG`, `SVG`, `ICO`, `JPG`, `WebP`, `BMP`, `GIF`) as a GPUI-ready BGRA [`RenderImage`].
+#[derive(Clone)]
+pub struct CustomIconFrame {
+    pub image: Arc<RenderImage>,
+    pub delay_ms: u32,
+}
+
+#[derive(Clone)]
+pub struct CustomIcon {
+    pub frames: Arc<[CustomIconFrame]>,
+    pub total_ms: u64,
+}
+
+impl CustomIcon {
+    pub fn is_animated(&self) -> bool {
+        self.frames.len() > 1 && self.total_ms > 0
+    }
+
+    /// Frame to paint at `elapsed_ms`, plus milliseconds remaining until the next frame switch.
+    pub fn frame_at(&self, elapsed_ms: u64) -> (&Arc<RenderImage>, Option<u64>) {
+        if !self.is_animated() {
+            return (&self.frames[0].image, None);
+        }
+        let pos = elapsed_ms % self.total_ms;
+        let mut acc = 0u64;
+        for f in self.frames.iter() {
+            acc += f.delay_ms as u64;
+            if pos < acc {
+                return (&f.image, Some((acc - pos).max(1)));
+            }
+        }
+        (&self.frames[0].image, Some(self.frames[0].delay_ms.max(1) as u64))
+    }
+}
+
+fn rgba_to_render_image(mut buf: image::RgbaImage) -> Arc<RenderImage> {
+    let (w, h) = (buf.width(), buf.height());
+    if w > MAX_RASTER_SIDE || h > MAX_RASTER_SIDE {
+        let scale = MAX_RASTER_SIDE as f32 / w.max(h) as f32;
+        let nw = (w as f32 * scale).round().max(1.0) as u32;
+        let nh = (h as f32 * scale).round().max(1.0) as u32;
+        buf = image::imageops::resize(&buf, nw, nh, image::imageops::FilterType::Triangle);
+    }
+    for p in buf.chunks_exact_mut(4) {
+        p.swap(0, 2);
+    }
+    Arc::new(RenderImage::new(vec![image::Frame::new(buf)]))
+}
+
+fn collect_animated_frames<'a>(frames: image::Frames<'a>) -> Option<CustomIcon> {
+    let mut out = Vec::new();
+    let mut total_ms = 0u64;
+    for frame in frames.take(MAX_ANIMATED_FRAMES) {
+        let Ok(frame) = frame else { break };
+        let (n, d) = frame.delay().numer_denom_ms();
+        let delay_ms = if d == 0 || n == 0 { 80 } else { (n / d).max(20) };
+        total_ms += delay_ms as u64;
+        out.push(CustomIconFrame { image: rgba_to_render_image(frame.into_buffer()), delay_ms });
+    }
+    (out.len() > 1).then(|| CustomIcon { frames: Arc::from(out), total_ms })
+}
+
+fn decode_raster_custom_icon(bytes: &[u8]) -> Option<CustomIcon> {
+    use image::AnimationDecoder as _;
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok();
+    if let Some(format) = reader.and_then(|r| r.format()) {
+        let anim = match format {
+            image::ImageFormat::Gif => image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes))
+                .ok()
+                .and_then(|dec| collect_animated_frames(dec.into_frames())),
+            image::ImageFormat::WebP => image::codecs::webp::WebPDecoder::new(std::io::Cursor::new(bytes))
+                .ok()
+                .filter(|dec| dec.has_animation())
+                .and_then(|dec| collect_animated_frames(dec.into_frames())),
+            image::ImageFormat::Png => image::codecs::png::PngDecoder::new(std::io::Cursor::new(bytes))
+                .ok()
+                .filter(|dec| dec.is_apng().unwrap_or(false))
+                .and_then(|dec| dec.apng().ok())
+                .and_then(|apng| collect_animated_frames(apng.into_frames())),
+            _ => None,
+        };
+        if anim.is_some() {
+            return anim;
+        }
+    }
+    let decoded = image::load_from_memory(bytes).ok()?;
+    let frame = CustomIconFrame { image: rgba_to_render_image(decoded.to_rgba8()), delay_ms: 0 };
+    Some(CustomIcon { frames: Arc::from([frame]), total_ms: 0 })
+}
+
+/// Loads and decodes a custom Start button image or animation (`PNG`, `APNG`, `SVG`, `ICO`, `JPG`, `WebP`, `BMP`, `GIF`).
 /// Intended for a background thread: never call on the UI thread.
-pub fn load_custom_icon(path: &str, px_size: u32) -> Option<Arc<RenderImage>> {
+pub fn load_custom_icon_media(path: &str, px_size: u32) -> Option<CustomIcon> {
     let trimmed = path.trim();
     if trimmed.is_empty() {
         return None;
@@ -539,20 +630,27 @@ pub fn load_custom_icon(path: &str, px_size: u32) -> Option<Arc<RenderImage>> {
     }
     let bytes = std::fs::read(file_path).ok()?;
     let is_svg = file_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg"));
-    decode_custom_icon(&bytes, is_svg, px_size)
+    decode_custom_icon_media(&bytes, is_svg, px_size)
 }
 
-fn decode_custom_icon(bytes: &[u8], is_svg: bool, px_size: u32) -> Option<Arc<RenderImage>> {
+fn decode_custom_icon_media(bytes: &[u8], is_svg: bool, px_size: u32) -> Option<CustomIcon> {
     if is_svg {
-        return raster_start_svg(bytes, px_size);
+        return raster_start_svg(bytes, px_size).map(|image| CustomIcon {
+            frames: Arc::from([CustomIconFrame { image, delay_ms: 0 }]),
+            total_ms: 0,
+        });
     }
-    image::load_from_memory(bytes).ok().map(|decoded| {
-        let mut buf = decoded.to_rgba8();
-        for p in buf.chunks_exact_mut(4) {
-            p.swap(0, 2);
-        }
-        Arc::new(RenderImage::new(vec![image::Frame::new(buf)]))
-    })
+    decode_raster_custom_icon(bytes)
+}
+
+#[cfg(test)]
+fn load_custom_icon(path: &str, px_size: u32) -> Option<Arc<RenderImage>> {
+    load_custom_icon_media(path, px_size).map(|m| m.frames[0].image.clone())
+}
+
+#[cfg(test)]
+fn decode_custom_icon(bytes: &[u8], is_svg: bool, px_size: u32) -> Option<Arc<RenderImage>> {
+    decode_custom_icon_media(bytes, is_svg, px_size).map(|m| m.frames[0].image.clone())
 }
 
 fn raster_start_svg(svg: &[u8], px_size: u32) -> Option<Arc<RenderImage>> {
@@ -1127,6 +1225,68 @@ mod tests {
         rgba.save(&png_path).unwrap();
         let png_img = super::load_custom_icon(&png_path.display().to_string(), 48).expect("png should decode");
         assert_eq!(png_img.size(0).width.0, 8);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn custom_icon_media_decodes_multi_frame_gif_and_advances_frames() {
+        let dir = std::env::temp_dir().join(format!("rf_start_anim_gif_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let gif_path = dir.join("anim.gif");
+
+        let mut bytes = Vec::new();
+        {
+            let mut enc = image::codecs::gif::GifEncoder::new(&mut bytes);
+            enc.set_repeat(image::codecs::gif::Repeat::Infinite).unwrap();
+            let f1 = image::Frame::from_parts(
+                image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 255])),
+                0,
+                0,
+                image::Delay::from_numer_denom_ms(100, 1),
+            );
+            let f2 = image::Frame::from_parts(
+                image::RgbaImage::from_pixel(4, 4, image::Rgba([0, 0, 255, 255])),
+                0,
+                0,
+                image::Delay::from_numer_denom_ms(120, 1),
+            );
+            enc.encode_frames([f1, f2]).unwrap();
+        }
+        std::fs::write(&gif_path, &bytes).unwrap();
+
+        let media = super::load_custom_icon_media(&gif_path.display().to_string(), 48).expect("animated gif should decode");
+        assert!(media.is_animated());
+        assert_eq!(media.frames.len(), 2);
+        assert_eq!(media.total_ms, 220);
+
+        let (img0, wait0) = media.frame_at(0);
+        assert_eq!(wait0, Some(100));
+        let (img1, wait1) = media.frame_at(100);
+        assert_eq!(wait1, Some(120));
+        assert!(!std::sync::Arc::ptr_eq(img0, img1));
+        let (img_wrap, wait_wrap) = media.frame_at(220);
+        assert!(std::sync::Arc::ptr_eq(img_wrap, img0));
+        assert_eq!(wait_wrap, Some(100));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn custom_icon_media_static_icon_returns_no_next_delay() {
+        let dir = std::env::temp_dir().join(format!("rf_start_static_media_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let png_path = dir.join("static.png");
+        let rgba = image::RgbaImage::from_pixel(8, 8, image::Rgba([10, 20, 30, 255]));
+        rgba.save(&png_path).unwrap();
+
+        let media = super::load_custom_icon_media(&png_path.display().to_string(), 48).expect("static png should decode");
+        assert!(!media.is_animated());
+        assert_eq!(media.frames.len(), 1);
+        let (_, wait) = media.frame_at(500);
+        assert_eq!(wait, None);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

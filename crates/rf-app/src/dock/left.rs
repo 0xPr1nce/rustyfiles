@@ -7,8 +7,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName as L;
 use gpui_kit::component::{Icon, h_flex, v_flex};
@@ -50,7 +49,8 @@ pub struct LeftIsland {
     pins_n: usize,
     custom_icon_key: (String, u32),
     custom_icon_gen: u64,
-    custom_icon: Option<Arc<RenderImage>>,
+    custom_icon: Option<start_button::CustomIcon>,
+    icon_timer_armed: bool,
 }
 
 /// A launcher's square, the space between two, and the space before the first (dock units).
@@ -81,6 +81,7 @@ impl LeftIsland {
             custom_icon_key: (String::new(), 0),
             custom_icon_gen: 0,
             custom_icon: None,
+            icon_timer_armed: false,
         };
         me.set_weather_source(city, location, cx);
         me
@@ -416,12 +417,13 @@ fn text_14<E: Styled>(el: E, k: f32) -> E {
 impl LeftIsland {
     fn sync_custom_icon(&mut self, path: &str, px_size: u32, cx: &mut Context<Self>) {
         let trimmed = path.trim();
-        let px_size = px_size.clamp(24, 256);
-        if self.custom_icon_key.0 == trimmed && self.custom_icon_key.1 == px_size {
+        let is_svg = std::path::Path::new(trimmed).extension().is_some_and(|e| e.eq_ignore_ascii_case("svg"));
+        let key_px = if is_svg { px_size.clamp(24, 256) } else { 0 };
+        if self.custom_icon_key.0 == trimmed && self.custom_icon_key.1 == key_px {
             return;
         }
         let path_changed = self.custom_icon_key.0 != trimmed;
-        self.custom_icon_key = (trimmed.to_string(), px_size);
+        self.custom_icon_key = (trimmed.to_string(), key_px);
         self.custom_icon_gen = self.custom_icon_gen.wrapping_add(1);
         let seq = self.custom_icon_gen;
         if trimmed.is_empty() {
@@ -432,11 +434,12 @@ impl LeftIsland {
             self.custom_icon = None;
         }
         let path_owned = trimmed.to_string();
+        let decode_px = px_size.clamp(24, 256);
         cx.spawn(async move |this, cx| {
-            let img = cx.background_executor().spawn(async move { start_button::load_custom_icon(&path_owned, px_size) }).await;
+            let media = cx.background_executor().spawn(async move { start_button::load_custom_icon_media(&path_owned, decode_px) }).await;
             let _ = this.update(cx, |me, cx| {
                 if me.custom_icon_gen == seq {
-                    me.custom_icon = img;
+                    me.custom_icon = media;
                     cx.notify();
                 }
             });
@@ -490,8 +493,26 @@ impl Render for LeftIsland {
         let start_icon_path = cx.try_global::<crate::settings::Settings>().map(|s| s.dock_start_icon.clone()).unwrap_or_default();
         let icon_px = ((plan::LOGO * k * scale_factor * start_button::OVERSHOOT).ceil() as u32).clamp(24, 256);
         self.sync_custom_icon(&start_icon_path, icon_px, cx);
-        let logo_el = if let Some(img) = self.custom_icon.clone() {
-            start_button::custom_logo(img, frames, k, scale_factor).into_any_element()
+        let logo_el = if let Some(media) = self.custom_icon.as_ref() {
+            let (img, next_ms) = if crate::settings::animations() {
+                media.frame_at(now)
+            } else {
+                (&media.frames[0].image, None)
+            };
+            if let Some(wait_ms) = next_ms
+                && !self.icon_timer_armed
+            {
+                self.icon_timer_armed = true;
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_millis(wait_ms.clamp(16, 2000))).await;
+                    let _ = this.update(cx, |me, cx| {
+                        me.icon_timer_armed = false;
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            start_button::custom_logo(img.clone(), frames, k, scale_factor).into_any_element()
         } else {
             start_button::logo(frames, k, scale_factor, pal.mix, crate::seasonal::on(cx)).into_any_element()
         };

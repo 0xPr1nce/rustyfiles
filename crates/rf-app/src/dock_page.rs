@@ -1312,7 +1312,7 @@ fn pick_start_icon(cx: &mut App, set: fn(&mut Settings, String)) {
     let filter_label = t!("Simge dosyaları").to_string();
     rf_win::sta::run(move |owner| {
         use rf_win::dialogs::{Pick, pick};
-        let filters = [(filter_label.as_str(), "*.png;*.svg;*.ico;*.jpg;*.jpeg;*.webp;*.bmp;*.gif")];
+        let filters = [(filter_label.as_str(), "*.png;*.apng;*.svg;*.ico;*.jpg;*.jpeg;*.webp;*.bmp;*.gif")];
         let r = pick(owner, &title, Pick::File { filters: &filters });
         let _ = tx.send(r);
     });
