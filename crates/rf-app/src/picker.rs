@@ -729,6 +729,9 @@ fn resolve(dir: Option<&Path>, name: &str) -> Option<PathBuf> {
 /// The extension a typed name without one gets when saving: the chosen file type's (issue 424: "JPEG" chosen and "photo" typed
 /// came back as photo.png, the app's default), else the app's default, else none ("All files").
 pub(crate) fn save_ext(spec: &str, default_ext: &str) -> Option<String> {
+    // (an app may give its default with the dot, ".prproj", which Windows' dialog takes as well: with it the name came out as
+    // "meow..prproj", issue 2775)
+    let default_ext = default_ext.trim().trim_start_matches('.');
     first_ext(spec).or_else(|| (!default_ext.is_empty()).then(|| default_ext.to_string()))
 }
 
@@ -1186,6 +1189,8 @@ mod tests {
         assert_eq!(save_ext("*.jpg;*.jpeg", "png").as_deref(), Some("jpg"), "the chosen type over the app's default");
         assert_eq!(save_ext("*.*", "png").as_deref(), Some("png"), "All files: the app's default");
         assert_eq!(save_ext("*.*", ""), None);
+        assert_eq!(save_ext("*.*", ".prproj").as_deref(), Some("prproj"), "a default given with its dot: no second dot (issue 2775)");
+        assert_eq!(save_ext("*.*", "."), None);
         assert_eq!(renamed_for_type("photo.png", "*.png", "*.jpg;*.jpeg").as_deref(), Some("photo.jpg"));
         assert_eq!(renamed_for_type("photo.PNG", "*.png", "*.jpg").as_deref(), Some("photo.jpg"));
         assert_eq!(renamed_for_type("photo", "*.png", "*.jpg"), None, "no extension: it is added when saving");
