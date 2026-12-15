@@ -1492,18 +1492,6 @@ fn extract_now(cx: &mut App, archive: std::path::PathBuf, to: ExtractTo) {
     let work = move |t: Arc<Tracker>| {
         let opts = crate::archive_view::options(&archive);
         let parent = archive.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-        let smart = |into: &std::path::Path| match rf_archive::list_with(&archive, &opts) {
-            Ok(entries) => {
-                let (d, r) = rf_archive::smart_dest(&archive, into, &entries);
-                let r = (r != parent).then_some(r);
-                (d, r)
-            }
-            // (a wrong password and the like: the extraction below reports it)
-            Err(_) => {
-                let d = rf_archive::named_dir(&archive, into);
-                (d.clone(), Some(d))
-            }
-        };
         let (dest, result) = match &to {
             ExtractTo::Here => (parent.clone(), None),
             ExtractTo::Named => {
@@ -1511,8 +1499,9 @@ fn extract_now(cx: &mut App, archive: std::path::PathBuf, to: ExtractTo) {
                 (d.clone(), Some(d))
             }
             ExtractTo::Into(d) => (d.clone(), Some(d.clone())),
-            ExtractTo::Smart => smart(&parent),
-            ExtractTo::SmartInto(d) => smart(d),
+            // (the folder that holds the result is known once it is out: rf_archive::extract_smart_with)
+            ExtractTo::Smart => (parent.clone(), None),
+            ExtractTo::SmartInto(d) => (d.clone(), None),
         };
         // (the folder the result goes into: the archive's own, or the one picked; a folder made there is under it)
         noted.note_made(&[match &to {
@@ -1521,8 +1510,15 @@ fn extract_now(cx: &mut App, archive: std::path::PathBuf, to: ExtractTo) {
         }]);
         let cancel = t.cancel.clone();
         let mut prog = archive_progress(&t);
-        match rf_archive::extract_with(&archive, &dest, &opts, &mut prog, &|| cancel.load(Ordering::Relaxed)) {
-            Ok(_) => {
+        let stop = || cancel.load(Ordering::Relaxed);
+        let res = match &to {
+            ExtractTo::Smart | ExtractTo::SmartInto(_) => {
+                rf_archive::extract_smart_with(&archive, &dest, &opts, &mut prog, &stop).map(|(_, r)| (r != parent).then_some(r))
+            }
+            _ => rf_archive::extract_with(&archive, &dest, &opts, &mut prog, &stop).map(|_| result),
+        };
+        match res {
+            Ok(result) => {
                 *made2.lock() = result;
                 Ok(true)
             }
