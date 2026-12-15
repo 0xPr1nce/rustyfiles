@@ -9871,7 +9871,7 @@ impl FolderView {
         }
         let mut pinned_grid = div().grid().grid_cols(tile_cols(avail, 140., 220., 12.)).gap_3();
         let labels = {
-            let named: Vec<(String, &std::path::Path)> = pinned.iter().map(|f| (crate::i18n::td(&f.title), f.path.as_path())).collect();
+            let named: Vec<(String, &std::path::Path)> = pinned.iter().map(|f| (crate::places::pin_title(f), f.path.as_path())).collect();
             crate::places::pin_labels(&named)
         };
         for (i, f) in pinned.into_iter().enumerate() {
