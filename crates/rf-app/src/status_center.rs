@@ -197,6 +197,8 @@ enum Ev {
     Ask(Vec<rf_win::fastcopy::Conflict>, crate::conflict_dialog::Reply),
     /// The work thread found items another program holds and waits for the "in use" window's answer (try again or not).
     InUse(Vec<std::path::PathBuf>, rf_win::fileops::Held, std::sync::mpsc::Sender<bool>),
+    /// The copy thread found too little room in the folder (bytes needed, bytes free) and waits for the reply.
+    NoRoom(std::path::PathBuf, u64, u64, std::sync::mpsc::Sender<rf_win::fileops::NoRoom>),
     /// The work is other than the card says (see `Tracker::retitle`).
     Title(String),
     Done(Result<bool, String>),
@@ -721,6 +723,22 @@ pub fn start_with_id(
         asking.store(false, Ordering::Relaxed);
         again
     }));
+    let rtx = tx.clone();
+    let room_cancel = tracker.cancel.clone();
+    tracker.no_room = Some(Box::new(move |folder, need, free| {
+        use rf_win::fileops::NoRoom;
+        let (atx, arx) = std::sync::mpsc::channel();
+        if rtx.unbounded_send(Ev::NoRoom(folder.to_path_buf(), need, free, atx)).is_err() {
+            return NoRoom::Cancel;
+        }
+        loop {
+            match arx.recv_timeout(Duration::from_millis(200)) {
+                Ok(answer) => return answer,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if !room_cancel.load(Ordering::Relaxed) => {}
+                Err(_) => return NoRoom::Cancel,
+            }
+        }
+    }));
     let ttx = tx.clone();
     tracker.retitle = Some(Box::new(move |title| {
         let _ = ttx.unbounded_send(Ev::Title(title));
@@ -747,6 +765,7 @@ pub fn start_with_id(
             let mut finished = false;
             let mut asks = Vec::new();
             let mut helds = Vec::new();
+            let mut full = Vec::new();
             let _ = entity.update(cx, |ops, cx| {
                 if let Some(op) = ops.ops.iter_mut().find(|o| o.id == id) {
                     for e in evs {
@@ -762,6 +781,10 @@ pub fn start_with_id(
                             Ev::InUse(items, held, reply) => {
                                 op.current = Some(t!("Kullanımda").to_string());
                                 helds.push((items, held, reply));
+                            }
+                            Ev::NoRoom(folder, need, free, reply) => {
+                                op.current = Some(t!("Yeterli yer yok").to_string());
+                                full.push((folder, need, free, reply));
                             }
                             Ev::Progress(t, d, cur) => {
                                 if t > 0 {
@@ -820,6 +843,14 @@ pub fn start_with_id(
                 cx.spawn(async move |cx| {
                     let again = crate::ops::settle_in_use(items, why, true, w, cx).await;
                     let _ = reply.send(again);
+                })
+                .detach();
+            }
+            for (folder, need, free, reply) in full {
+                // (no window to ask in: the dropped reply cancels)
+                let Some(w) = cx.update(|cx| origin.or_else(|| cx.active_window()).or_else(|| cx.windows().first().copied())) else { continue };
+                cx.spawn(async move |cx| {
+                    let _ = reply.send(crate::ops::ask_no_room(folder, need, free, w, cx).await);
                 })
                 .detach();
             }

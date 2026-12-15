@@ -35,12 +35,12 @@ use std::time::{Duration, Instant, SystemTime};
 
 use windows::Win32::Storage::FileSystem::{
     COPY_FILE_FAIL_IF_EXISTS, COPY_FILE_RESTARTABLE, COPYFILE2_CALLBACK_CHUNK_FINISHED, COPYFILE2_EXTENDED_PARAMETERS, COPYFILE2_MESSAGE,
-    COPYFILE2_MESSAGE_ACTION, COPYFILE2_PROGRESS_CANCEL, COPYFILE2_PROGRESS_CONTINUE, CopyFile2, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT,
-    FILE_FLAGS_AND_ATTRIBUTES, GetFileAttributesW, MOVE_FILE_FLAGS, MOVEFILE_REPLACE_EXISTING, MoveFileExW, SetFileAttributesW,
+    COPYFILE2_MESSAGE_ACTION, COPYFILE2_PROGRESS_CANCEL, COPYFILE2_PROGRESS_CONTINUE, CopyFile2, FILE_ATTRIBUTE_COMPRESSED, FILE_ATTRIBUTE_READONLY,
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAGS_AND_ATTRIBUTES, GetFileAttributesW, MOVE_FILE_FLAGS, MOVEFILE_REPLACE_EXISTING, MoveFileExW, SetFileAttributesW,
 };
 use windows::core::PCWSTR;
 
-use crate::fileops::{Tracker, Transfer};
+use crate::fileops::{NoRoom, Tracker, Transfer};
 use crate::wide::long_path;
 
 /// Files above this size are copied unbuffered (no point filling the cache with them).
@@ -138,6 +138,8 @@ struct Plan {
     whole: Vec<PathBuf>,
     /// Destination paths this plan writes (lowercase), so "keep both" picks a free name.
     taken: HashSet<String>,
+    /// Bytes of the files that are replaced.
+    replaced: u64,
 }
 
 /// Whether two paths are the same file or folder (volume serial and file index).
@@ -396,6 +398,7 @@ impl Plan {
                 Resolve::Skip => {}
                 Resolve::Replace => {
                     job.replace = true;
+                    self.replaced += c.dst_size;
                     self.taken.insert(key(&job.dst));
                     self.undo.push((job.src.clone(), job.dst.clone()));
                     self.jobs.push(job);
@@ -770,11 +773,42 @@ fn execute(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &Track
             None => return (Outcome { cancelled: true, ..Default::default() }, None),
         }
     }
+    let need = p.jobs.iter().filter(|j| j.op == Op::Copy).map(|j| j.size).sum::<u64>().saturating_sub(p.replaced);
+    let ask = |free| tracker.no_room.as_ref().map_or(NoRoom::Anyway, |ask| ask(dest_dir, need, free));
+    if !settle_room(|| short_of_room(need, sources, dest_dir), ask) {
+        return (Outcome { cancelled: true, ..Default::default() }, None);
+    }
     p.jobs = order(std::mem::take(&mut p.jobs));
     let jr = journal_start(kind, rename, tracker.verify_mode(), sources, dest_dir, &p);
     let n = p.jobs.len();
     let out = run_jobs(p, tracker, threads, jr.as_ref().map(|j| (j, (0..n).collect::<Vec<_>>())), Vec::new());
     (out, jr)
+}
+
+/// Asks until the copies fit (`short` gives the bytes free while they do not), or the user goes on anyway. `false` = cancelled.
+fn settle_room(short: impl Fn() -> Option<u64>, ask: impl Fn(u64) -> NoRoom) -> bool {
+    while let Some(free) = short() {
+        match ask(free) {
+            NoRoom::Retry => {}
+            NoRoom::Anyway => return true,
+            NoRoom::Cancel => return false,
+        }
+    }
+    true
+}
+
+/// The bytes free on `dir`'s disk when copies of `need` bytes do not fit there. None too when they may take less room than that: into a
+/// compressed folder, and within one ReFS disk (a copy shares its blocks with the original).
+fn short_of_room(need: u64, sources: &[PathBuf], dir: &Path) -> Option<u64> {
+    use std::os::windows::fs::MetadataExt;
+    let (free, total) = crate::drives::space_of(dir)?;
+    if free >= need || total == 0 {
+        return None;
+    }
+    let compressed = std::fs::metadata(dir).is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_COMPRESSED.0 != 0);
+    let root = format!("{}\\", volume_key(dir));
+    let shared = sources.iter().all(|s| same_volume(s, dir)) && crate::drives::label_and_fs_of(Path::new(&root)).is_some_and(|(_, fs)| fs == "ReFS");
+    (!compressed && !shared).then_some(free)
 }
 
 /// Creates the plan's folders and runs its jobs (already ordered) on `threads` threads.
@@ -1871,6 +1905,47 @@ mod tests {
         assert!(!transfer(Transfer::Copy, &[src.clone()], &dst, Arc::new(t)).unwrap());
         assert!(!dst.join("kaynak/alt/başka.txt").exists());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_copy_that_does_not_fit_is_asked_about_until_it_does() {
+        let asked = Cell::new(0);
+        let answer = |r: NoRoom| {
+            let asked = &asked;
+            move |free| {
+                assert_eq!(free, 5);
+                asked.set(asked.get() + 1);
+                r
+            }
+        };
+        assert!(settle_room(|| None, answer(NoRoom::Cancel)));
+        assert_eq!(asked.get(), 0, "it fits: nothing is asked");
+        assert!(!settle_room(|| Some(5), answer(NoRoom::Cancel)));
+        assert!(settle_room(|| Some(5), answer(NoRoom::Anyway)));
+        // room is made after the second question
+        asked.set(0);
+        assert!(settle_room(|| (asked.get() < 2).then_some(5), answer(NoRoom::Retry)));
+        assert_eq!(asked.get(), 2);
+    }
+
+    #[test]
+    fn replaced_files_make_room_for_the_new_ones() {
+        let b = base("room");
+        let (src, dst) = (b.join("src"), b.join("dst"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        for f in ["a", "b"] {
+            std::fs::write(src.join(f), [0; 10]).unwrap();
+            std::fs::write(dst.join(f), [0; 7]).unwrap();
+        }
+        let mut p = plan(&[src.join("a"), src.join("b")], &dst, false);
+        p.resolve(&[Resolve::Replace, Resolve::KeepBoth]);
+        assert_eq!(p.replaced, 7);
+        // (from another disk: on one ReFS disk a copy takes no room)
+        let from = [PathBuf::from(r"\\server\share\a")];
+        assert_eq!(short_of_room(1, &from, &dst), None);
+        assert!(short_of_room(u64::MAX, &from, &dst).is_some());
+        let _ = std::fs::remove_dir_all(&b);
     }
 
     #[test]

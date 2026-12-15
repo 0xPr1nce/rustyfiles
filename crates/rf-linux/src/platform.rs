@@ -1158,6 +1158,9 @@ pub mod fileops {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum Held { Delete, Move }
 
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum NoRoom { Retry, Anyway, Cancel }
+
     #[derive(Debug)]
     pub struct InUse;
     impl std::fmt::Display for InUse {
@@ -1194,6 +1197,7 @@ pub mod fileops {
         pub ask: Option<Box<dyn Fn(&[crate::fastcopy::Conflict]) -> Option<Vec<crate::fastcopy::Resolve>> + Send + Sync>>,
         pub failures: Mutex<Vec<(i32, Option<PathBuf>)>>,
         pub in_use: Option<Box<dyn Fn(&[PathBuf], Held) -> bool + Send + Sync>>,
+        pub no_room: Option<Box<dyn Fn(&Path, u64, u64) -> NoRoom + Send + Sync>>,
         pub retitle: Option<Box<dyn Fn(String) + Send + Sync>>,
     }
 
@@ -1225,6 +1229,7 @@ pub mod fileops {
                 ask: None,
                 failures: Mutex::new(Vec::new()),
                 in_use: None,
+                no_room: None,
                 retitle: None,
             }
         }
