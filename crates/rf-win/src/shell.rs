@@ -50,10 +50,13 @@ fn exec_here(path: &Path, verb: Option<&str>, args: Option<&str>) -> anyhow::Res
     let file = wide(path);
     let verb_w = verb.map(wide);
     let args_w = args.map(wide);
-    let dir = path.parent().map(wide);
+    // An address (https://…, ms-windows-store://…) goes to its protocol handler, not to a shell item: it has no ID list to ask
+    // for, and its "folder" (`Path::parent`) is no folder to run in (issue 2203: the links in Settings did nothing).
+    let launch = rf_core::addrcmd::launch(path);
+    let dir = launch.dir.map(wide);
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_INVOKEIDLIST | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        fMask: if launch.address { SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI } else { SEE_MASK_INVOKEIDLIST | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI },
         lpVerb: verb_w.as_ref().map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr())),
         lpFile: PCWSTR(file.as_ptr()),
         lpParameters: args_w.as_ref().map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr())),
