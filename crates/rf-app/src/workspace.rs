@@ -2402,6 +2402,10 @@ impl Workspace {
         let tree = self.tree_focus(cx);
         let picker = self.picker();
         let in_name = picker.as_ref().is_some_and(|s| s.name.read(cx).focus_handle(cx).is_focused(window));
+        if forward && in_name && picker.as_ref().is_some_and(|s| crate::picker::suggest_tab(s, window, cx)) {
+            cx.notify();
+            return;
+        }
         let here = if self.editing_address {
             Pane::Address
         } else if in_name {
@@ -10636,14 +10640,9 @@ impl Render for Workspace {
                                     if nav && !s.name.read(cx).focus_handle(cx).is_focused(window) {
                                         s.touched.set(true);
                                     }
-                                    // Tab in the name box: the list's own Tab binding belongs to the list's key context, which the box
-                                    // is not in, so the key reaches this listener; the box goes on round the dialog as the list does
-                                    // (issue 389's dialog: the list, then the name box).
-                                    if k.key == "tab" && !k.modifiers.control && !k.modifiers.alt && !k.modifiers.platform {
-                                        if s.name.read(cx).focus_handle(cx).is_focused(window) {
-                                            cx.stop_propagation();
-                                            this.cycle_focus(!k.modifiers.shift, window, cx);
-                                        }
+                                    if s.name.read(cx).focus_handle(cx).is_focused(window) && crate::picker::suggest_key(&s, ev, window, cx) {
+                                        cx.stop_propagation();
+                                        return;
                                     }
                                     // (Escape in the name box; in the list it is the list's, which tells us: FolderEvent::Escape)
                                     if k.key == "escape" && !k.modifiers.modified() && s.name.read(cx).focus_handle(cx).is_focused(window) {
