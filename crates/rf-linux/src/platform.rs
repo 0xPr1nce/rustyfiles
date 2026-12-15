@@ -1175,11 +1175,14 @@ pub mod fileops {
 
     impl ByteProgress {
         pub fn set(&self, done: u64, total: u64) {
-            self.done.store(done, Ordering::Relaxed);
+            // total first: a reader that sees the new `done` never pairs it with an older, smaller total
             self.total.store(total, Ordering::Relaxed);
+            self.done.store(done.min(total), Ordering::Relaxed);
         }
         pub fn get(&self) -> (u64, u64) {
-            (self.done.load(Ordering::Relaxed), self.total.load(Ordering::Relaxed))
+            let done = self.done.load(Ordering::Relaxed);
+            let total = self.total.load(Ordering::Relaxed);
+            (done.min(total), total)
         }
     }
 
@@ -1299,6 +1302,23 @@ pub mod fileops {
         let p = unique_name(dir, stem, ext);
         std::fs::write(&p, b"")?;
         Ok(p)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::ByteProgress;
+
+        /// The interface reads the counters while the copy thread writes them. A `done` read
+        /// beside an older, smaller `total` must not read as past the end, or the bar shows the
+        /// whole of it while the copy still runs (issue 1408). The Windows tracker clamps the same way.
+        #[test]
+        fn done_never_reads_past_the_total() {
+            let p = ByteProgress::default();
+            p.set(150, 100);
+            assert_eq!(p.get(), (100, 100));
+            p.set(40, 100);
+            assert_eq!(p.get(), (40, 100));
+        }
     }
 }
 
