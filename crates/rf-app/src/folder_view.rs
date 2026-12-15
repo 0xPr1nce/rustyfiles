@@ -6764,6 +6764,11 @@ impl FolderView {
         } else {
             thumb
         };
+        // An online-only picture drawn with its thumbnail is not faded, as in File Explorer (issue 1745): faded, every photo of a
+        // folder kept in the cloud looked washed out beside the downloaded ones. Hidden and cut files still fade, and so does an
+        // online-only file of a type that has no picture (`has_cloud_thumbnail`).
+        let dim = dim
+            && !(!placeholder && icons::has_cloud_thumbnail(e) && !e.is_hidden() && !(crate::cut_marks::any() && self.path_of(ei).is_some_and(|p| crate::cut_marks::is_cut(&p))));
         // The Photos layout draws a picture at its row's own size, not in a square box (`photo_cell`).
         if style == GridStyle::Photos && !e.is_dir() && matches!(cat, Category::Image | Category::Video) {
             return Some(self.photo_cell(vi, ei, part, thumb, placeholder, cat, dim, g, cx));
