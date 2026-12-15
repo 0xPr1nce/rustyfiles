@@ -1742,12 +1742,24 @@ impl FolderView {
             let s = cx.global::<crate::settings::Settings>();
             (s.default_row_size, s.default_grid_size)
         };
+        // the folder order as this view last saw it: the switch in Settings reaches the folder
+        // already open and every remembered layout (issue 2949: turning Folders first off
+        // changed nothing, also after a restart, in a folder shown before)
+        let mut folder_order = {
+            let s = cx.global::<crate::settings::Settings>();
+            (s.folders_first, !s.folders_first && s.files_first)
+        };
         cx.observe_global::<crate::settings::Settings>(move |this, cx| {
             let s = cx.global::<crate::settings::Settings>();
             let sizes = (s.default_row_size, s.default_grid_size);
             let before = std::mem::replace(&mut default_sizes, sizes);
             if sizes != before {
                 this.default_sizes_changed(before, sizes, cx);
+            }
+            let s = cx.global::<crate::settings::Settings>();
+            let order = (s.folders_first, !s.folders_first && s.files_first);
+            if std::mem::replace(&mut folder_order, order) != order {
+                this.folder_order_changed(order, cx);
             }
             let s = cx.global::<crate::settings::Settings>();
             let (hidden, system, dot) = (s.show_hidden, s.show_system_files, !s.show_dot_files);
@@ -4398,6 +4410,29 @@ impl FolderView {
         }
         self.row_size = row;
         self.grid_size = grid;
+    }
+
+    /// Settings › Folders first was flipped: this folder takes the new order now and every
+    /// remembered layout takes it too (issue 2949). Unlike the default sizes above the switch
+    /// is not only for folders without a layout of their own: a remembered layout holds the
+    /// order as it stood when the folder was last touched, so the switch reached no folder the
+    /// user had ever shown and a restart read the old order back. The order chosen in one
+    /// folder from its Sort menu stands from then on, until the switch moves again.
+    fn folder_order_changed(&mut self, order: (bool, bool), cx: &mut Context<Self>) {
+        crate::layouts::set_order_everywhere(order.0, order.1, cx);
+        let spec = SortSpec { dirs_first: order.0, files_first: order.1, ..self.sort };
+        if spec == self.sort {
+            return;
+        }
+        // a list sorted by a property column follows the folder order, as from the Sort menu
+        if self.props_sort_spec_changed(spec, cx) {
+            return;
+        }
+        self.sort = spec;
+        self.sortx_ensure(cx);
+        if !self.sortx_must_wait() {
+            self.rebuild_visible();
+        }
     }
 
     /// Per-folder memory: the user changed the view, sort or grouping of this folder.
