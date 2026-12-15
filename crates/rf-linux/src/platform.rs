@@ -539,7 +539,8 @@ pub mod complete {
     /// Folder completions for `input`: the folders whose name starts with what was typed after
     /// the last separator, in any case, sorted the way the file list sorts names and at most
     /// `limit` of them. `~` at the start is the user's folder; hidden folders are left out unless
-    /// `include_hidden`. Only folders, and only for an absolute place (what `completable` takes).
+    /// `include_hidden`, or the typed name itself starts with a dot. Only folders, and only for an
+    /// absolute place (what `completable` takes).
     pub fn complete_dirs(input: &str, limit: usize, include_hidden: bool) -> Vec<PathBuf> {
         if limit == 0 {
             return Vec::new();
@@ -557,7 +558,8 @@ pub mod complete {
         for entry in entries.flatten() {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if !include_hidden && name.starts_with('.') {
+            // A typed dot asks for the hidden ones (issue 2909): the rest stay out unless asked for.
+            if !include_hidden && name.starts_with('.') && !prefix.starts_with('.') {
                 continue;
             }
             if !name.to_lowercase().starts_with(&prefix) {
@@ -623,6 +625,21 @@ pub mod complete {
             assert!(complete_dirs("relative/Al", 5, false).is_empty());
             assert!(complete_dirs(&format!("{}/missing/", base.display()), 5, false).is_empty());
             assert!(complete_dirs(&format!("{}/Al", base.display()), 0, false).is_empty(), "no limit, nothing");
+            std::fs::remove_dir_all(&base).unwrap();
+        }
+
+        /// Issue 2909: a typed dot means the hidden folders are what is asked for. With
+        /// hidden items off the rest stay out, but ".con" completes ".config".
+        #[test]
+        fn a_typed_dot_completes_hidden_folders() {
+            let base = scratch("hidden-prefix");
+            std::fs::create_dir_all(base.join(".config")).unwrap();
+            std::fs::create_dir_all(base.join("config")).unwrap();
+            let names = |input: &str| -> Vec<String> {
+                complete_dirs(input, 10, false).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect()
+            };
+            assert_eq!(names(&format!("{}/.con", base.display())), [".config"], "the dot asks for the hidden one");
+            assert_eq!(names(&format!("{}/con", base.display())), ["config"], "without it hidden folders stay out");
             std::fs::remove_dir_all(&base).unwrap();
         }
 
