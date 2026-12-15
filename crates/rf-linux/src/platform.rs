@@ -2507,11 +2507,130 @@ pub mod shell {
     pub fn run_program(_program: &Path, _args: &str, _dir: Option<&Path>) -> anyhow::Result<()> {
         anyhow::bail!("run_program not implemented on Linux yet")
     }
-    pub fn open_terminal(_dir: &Path) -> anyhow::Result<()> { anyhow::bail!("open_terminal not implemented on Linux yet") }
+    /// The terminal programs tried when `$TERMINAL` names none, in the order they are preferred: the desktop's own first,
+    /// then the common ones.
+    const TERMINALS: &[&str] = &["x-terminal-emulator", "gnome-terminal", "konsole", "xfce4-terminal", "alacritty", "kitty", "wezterm", "foot", "xterm"];
+
+    /// The terminal to start: `$TERMINAL` when it is set and installed (the user's own choice), else the first of
+    /// [`TERMINALS`] that is. `installed` says whether a program is there (the tests give their own answer).
+    pub fn terminal_program(wanted: Option<&str>, installed: &dyn Fn(&str) -> bool) -> Option<String> {
+        let wanted = wanted.map(str::trim).filter(|w| !w.is_empty());
+        if let Some(w) = wanted
+            && installed(w)
+        {
+            return Some(w.to_string());
+        }
+        TERMINALS.iter().find(|t| installed(t)).map(|t| t.to_string())
+    }
+
+    /// How a terminal is told to open in `dir`: the arguments that name the folder, for the ones that do not keep the
+    /// working directory they are started in (a running GNOME Terminal or Konsole reuses its own window and ignores it).
+    /// A program we know nothing special about gets none: it is started in the folder and opens there.
+    pub fn terminal_args(program: &str, dir: &Path) -> Vec<String> {
+        let d = dir.to_string_lossy().into_owned();
+        match Path::new(program).file_name().and_then(|n| n.to_str()).unwrap_or(program) {
+            "gnome-terminal" | "xfce4-terminal" => vec!["--working-directory".into(), d],
+            "konsole" => vec!["--workdir".into(), d],
+            "wezterm" => vec!["start".into(), "--cwd".into(), d],
+            "kitty" => vec!["--directory".into(), d],
+            "alacritty" => vec!["--working-directory".into(), d],
+            "foot" => vec!["--working-directory".into(), d],
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn open_terminal(dir: &Path) -> anyhow::Result<()> {
+        let wanted = std::env::var("TERMINAL").ok();
+        let installed = |p: &str| if p.contains('/') { Path::new(p).is_file() } else { crate::on_path(p) };
+        let program = terminal_program(wanted.as_deref(), &installed).ok_or_else(|| anyhow::anyhow!("no terminal found (set $TERMINAL)"))?;
+        let mut child = std::process::Command::new(&program)
+            .args(terminal_args(&program, dir))
+            .current_dir(dir)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| anyhow::anyhow!("{program}: {e}"))?;
+        // reaped on a thread of its own, so a terminal that stays open is no zombie of this window
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
+    }
     pub fn open_terminal_admin(_dir: &Path) -> anyhow::Result<()> {
         anyhow::bail!("open_terminal_admin not implemented on Linux yet")
     }
     pub fn resolve_shell_path(_s: &str) -> Option<PathBuf> { None }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::os::unix::fs::PermissionsExt;
+
+        fn scratch(name: &str) -> PathBuf {
+            let d = std::env::temp_dir().join(format!("rf-shell-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            d
+        }
+
+        #[test]
+        fn the_users_terminal_wins_and_then_the_desktops() {
+            let there = |p: &str| ["my-term", "konsole", "xterm"].contains(&p);
+            assert_eq!(terminal_program(Some("my-term"), &there).as_deref(), Some("my-term"));
+            // one that is not installed is passed over
+            assert_eq!(terminal_program(Some("gone"), &there).as_deref(), Some("konsole"));
+            assert_eq!(terminal_program(Some("  "), &there).as_deref(), Some("konsole"));
+            assert_eq!(terminal_program(None, &there).as_deref(), Some("konsole"));
+            // the desktop's own comes before the rest of the list
+            assert_eq!(terminal_program(None, &|p| p == "xterm" || p == "x-terminal-emulator").as_deref(), Some("x-terminal-emulator"));
+            assert_eq!(terminal_program(Some("konsole"), &|_| false), None);
+        }
+
+        #[test]
+        fn the_folder_is_named_the_way_each_terminal_takes_it() {
+            let d = Path::new("/tmp/a folder");
+            assert_eq!(terminal_args("gnome-terminal", d), ["--working-directory", "/tmp/a folder"]);
+            assert_eq!(terminal_args("/usr/bin/konsole", d), ["--workdir", "/tmp/a folder"]);
+            assert_eq!(terminal_args("wezterm", d), ["start", "--cwd", "/tmp/a folder"]);
+            assert_eq!(terminal_args("alacritty", d), ["--working-directory", "/tmp/a folder"]);
+            // a terminal we know nothing special about opens where it is started
+            assert_eq!(terminal_args("xterm", d), Vec::<String>::new());
+        }
+
+        #[test]
+        fn open_terminal_starts_it_in_the_folder() {
+            let d = scratch("terminal");
+            let dir = d.join("work");
+            std::fs::create_dir_all(&dir).unwrap();
+            let mark = d.join("mark");
+            let script = d.join("gnome-terminal");
+            std::fs::write(&script, format!("#!/bin/sh\nprintf \"%s|%s\\n\" \"$PWD\" \"$*\" > {}\n", mark.display())).unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let old = std::env::var_os("TERMINAL");
+            // SAFETY: this test is the only one that sets TERMINAL, and it puts back what was there before it ends
+            unsafe { std::env::set_var("TERMINAL", &script) };
+            open_terminal(&dir).unwrap();
+            let mut text = String::new();
+            for _ in 0..200 {
+                if let Ok(t) = std::fs::read_to_string(&mark) {
+                    text = t;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            unsafe {
+                match old {
+                    Some(v) => std::env::set_var("TERMINAL", v),
+                    None => std::env::remove_var("TERMINAL"),
+                }
+            }
+            let (pwd, args) = text.trim().split_once('|').unwrap();
+            assert_eq!(std::fs::canonicalize(pwd).unwrap(), std::fs::canonicalize(&dir).unwrap());
+            assert_eq!(args, format!("--working-directory {}", dir.display()));
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
 }
 
 pub mod single_instance {
