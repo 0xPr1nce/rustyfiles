@@ -637,11 +637,13 @@ struct Tab {
     /// A name the user gave the tab. It shows instead of the folder's name and stays when the tab goes to another folder (the way
     /// browsers and Arke keep a tab's name: it is the tab's name, not the folder's).
     name: Option<String>,
+    /// The tab (its left pane) this one was opened from in the background, until it is looked at: see `open_tab_beside`.
+    opener: Option<EntityId>,
 }
 
 impl Tab {
     fn new(left: Entity<FolderView>) -> Self {
-        Self { left, right: None, right_active: false, pinned: false, name: None }
+        Self { left, right: None, right_active: false, pinned: false, name: None, opener: None }
     }
 
     /// The pane that has focus (toolbar, sidebar and status bar act on it).
@@ -1275,6 +1277,13 @@ fn drag_destination(pinned: &[bool], from: usize, to: usize) -> usize {
     let group = pinned.iter().filter(|p| **p).count();
     let last = pinned.len().saturating_sub(1);
     if pinned.get(from).copied().unwrap_or(false) { to.min(group.saturating_sub(1)) } else { to.clamp(group, last) }
+}
+
+/// Where a tab opened from tab `from` (`me`) goes: right after it, and after the tabs opened from it that nobody has looked at yet, so
+/// that several opened in a row keep their order. Never among the pinned ones.
+fn beside_slot<K: PartialEq>(pinned: &[bool], openers: &[Option<K>], from: usize, me: &K) -> usize {
+    let start = (from + 1).max(pinned.iter().filter(|p| **p).count());
+    start + openers.iter().skip(start).take_while(|o| o.as_ref() == Some(me)).count()
 }
 
 /// The tabs "Close other tabs" closes with `keep` in front: all but `keep`, and pinned tabs stay.
@@ -2475,29 +2484,21 @@ impl Workspace {
                 }
             }
             FolderEvent::OpenInNewTab(loc) => {
-                let keep = this.active;
-                this.open_tab(loc.clone(), window, cx);
                 // a view asked for by name (disk usage) is what the user wants to see now
                 let wanted = matches!(loc, Location::DiskUsage(_));
-                if !wanted && !cx.global::<crate::settings::Settings>().focus_new_tab {
-                    this.activate(keep, window, cx);
-                }
+                let front = wanted || cx.global::<crate::settings::Settings>().focus_new_tab;
+                this.open_tab_beside(loc.clone(), None, front, window, cx);
             }
             FolderEvent::OpenInNewTabSelecting(loc, name) => {
-                let keep = this.active;
-                this.open_tab_selecting(loc.clone(), Some(name.clone()), window, cx);
-                if !cx.global::<crate::settings::Settings>().focus_new_tab {
-                    this.activate(keep, window, cx);
-                }
+                let front = cx.global::<crate::settings::Settings>().focus_new_tab;
+                this.open_tab_beside(loc.clone(), Some(name.clone()), front, window, cx);
             }
             FolderEvent::OpenInBackgroundTab(loc) => {
                 // The user asked for the background by name: the tab in front stays, whatever the setting says.
-                let keep = this.active;
-                this.open_tab(loc.clone(), window, cx);
-                this.activate(keep, window, cx);
+                this.open_tab_beside(loc.clone(), None, false, window, cx);
             }
             // (and for the front: the new tab is the one shown)
-            FolderEvent::OpenInFrontTab(loc) => this.open_tab(loc.clone(), window, cx),
+            FolderEvent::OpenInFrontTab(loc) => this.open_tab_beside(loc.clone(), None, true, window, cx),
             FolderEvent::OpenInNewWindow(loc) => {
                 let loc = loc.clone();
                 let mut b = window.bounds();
@@ -2597,10 +2598,28 @@ impl Workspace {
     /// middle click or Ctrl+click: in front or behind as Settings › General › "Always switch to a folder opened in a new tab" says, the
     /// same as from the list; `shift` turns it round for this one click, as in browsers.
     pub(crate) fn open_tab_as_set(&mut self, loc: Location, shift: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let keep = self.active;
-        self.open_tab(loc, window, cx);
-        if cx.global::<crate::settings::Settings>().focus_new_tab == shift {
-            self.activate(keep, window, cx);
+        let front = cx.global::<crate::settings::Settings>().focus_new_tab != shift;
+        self.open_tab_beside(loc, None, front, window, cx);
+    }
+
+    /// A tab the user opens in this window, shown at once (`front`) or left behind, with `select` selected in it. "New tabs open
+    /// beside the current one" puts it right after the tab in front instead of at the end (#1783).
+    fn open_tab_beside(&mut self, loc: Location, select: Option<String>, front: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (from, count) = (self.active, self.tabs.len());
+        let me = self.tabs.get(from).map(|t| t.left.entity_id());
+        let openers: Vec<Option<EntityId>> = self.tabs.iter().map(|t| t.opener).collect();
+        self.open_tab_selecting(loc, select, window, cx);
+        // (a page that is open once per window may have come to the front instead)
+        let beside = me.filter(|_| self.tabs.len() > count && cx.global::<crate::settings::Settings>().new_tabs_beside);
+        if let Some(me) = beside {
+            self.move_tab(count, beside_slot(&self.pinned_flags(), &openers, from, &me), window, cx);
+        }
+        let opened = self.active;
+        if !front {
+            self.activate(from, window, cx);
+            if let Some(t) = self.tabs.get_mut(opened).filter(|_| opened != from) {
+                t.opener = beside;
+            }
         }
     }
 
@@ -2797,6 +2816,7 @@ impl Workspace {
         let other = ix != self.active;
         self.filter_arrow_used = false;
         self.active = ix;
+        self.tabs[ix].opener = None;
         if other {
             // a bin shown in the tab that comes to the front is read again (issue 609)
             self.active_tab().update(cx, |v, cx| v.reload_bin(cx));
@@ -2924,7 +2944,7 @@ impl Workspace {
             .filter(|p| p.is_dir());
         let front = self.tabs.get(self.active).map(|t| t.view().read(cx).location().clone());
         let start = own.map(Location::Path).unwrap_or_else(|| new_tab_start(current, front));
-        self.open_tab(start, window, cx);
+        self.open_tab_beside(start, None, true, window, cx);
         if cx.global::<crate::settings::Settings>().new_tab_address {
             // (on the next frame: the new tab's address bar is not drawn yet, and a focus target outside the frame is dropped)
             cx.on_next_frame(window, |this, window, cx| this.begin_address_edit(window, cx));
@@ -3109,7 +3129,7 @@ impl Workspace {
             Item::action(t!("Yeni sekme"), MenuIcon::Lucide(L::Plus), act(|ws, _, w, cx| ws.open_new_tab(w, cx))).hint("Ctrl+T"),
             Item::action(t!("Sekmeyi çoğalt"), MenuIcon::Lucide(L::Copy), act(|ws, ix, w, cx| {
                 if let Some(loc) = ws.tabs.get(ix).map(|t| t.view().read(cx).location().clone()) {
-                    ws.open_tab(loc, w, cx);
+                    ws.open_tab_beside(loc, None, true, w, cx);
                 }
             }))
             .hint("Ctrl+Shift+K"),
@@ -3732,12 +3752,12 @@ impl Workspace {
             && cx.global::<crate::settings::Settings>().pages_in_new_tab
             && !matches!(self.active_tab().read(cx).location(), Location::Home | Location::Settings | Location::RecycleBin)
         {
-            self.open_tab(loc, window, cx);
+            self.open_tab_beside(loc, None, true, window, cx);
             return;
         }
         // Settings always gets a single pane: asked for from a split tab, it opens in a tab of its own (issue 281).
         if matches!(loc, Location::Settings) && self.tabs[self.active].right.is_some() {
-            self.open_tab(loc, window, cx);
+            self.open_tab_beside(loc, None, true, window, cx);
             return;
         }
         self.active_tab().clone().update(cx, |v, cx| v.navigate(loc, cx));
@@ -5266,13 +5286,7 @@ impl Workspace {
             Item::action(t!("Yeni sekmede aç"), MenuIcon::Lucide(L::SquarePlus), {
                 let me = me.clone();
                 move |w: &mut Window, cx: &mut App| {
-                    let _ = me.update(cx, |ws, cx| {
-                        let keep = ws.active;
-                        ws.open_tab(Location::Downloads, w, cx);
-                        if !cx.global::<crate::settings::Settings>().focus_new_tab {
-                            ws.activate(keep, w, cx);
-                        }
-                    });
+                    let _ = me.update(cx, |ws, cx| ws.open_tab_as_set(Location::Downloads, false, w, cx));
                 }
             }),
             Item::Separator,
@@ -5418,13 +5432,7 @@ impl Workspace {
         };
         let mut items = vec![
             Item::action(t!("Aç"), MenuIcon::Lucide(L::SquareArrowOutUpRight), with(|ws, p, w, cx| ws.navigate(Location::Path(p), w, cx))),
-            Item::action(t!("Yeni sekmede aç"), MenuIcon::Lucide(L::SquarePlus), with(|ws, p, w, cx| {
-                let keep = ws.active;
-                ws.open_tab(Location::Path(p), w, cx);
-                if !cx.global::<crate::settings::Settings>().focus_new_tab {
-                    ws.activate(keep, w, cx);
-                }
-            })),
+            Item::action(t!("Yeni sekmede aç"), MenuIcon::Lucide(L::SquarePlus), with(|ws, p, w, cx| ws.open_tab_as_set(Location::Path(p), false, w, cx))),
             Item::action(t!("Yeni pencerede aç"), MenuIcon::Lucide(L::AppWindow), with(|_, p, w, cx| {
                 let mut b = w.bounds();
                 b.origin.x += px(36.);
@@ -5476,7 +5484,7 @@ impl Workspace {
         }
         // a drive's disk usage, in a tab of its own (it was offered only on Home: a Discord report)
         if path.parent().is_none() && !rf_win::localized::is_network(&path) {
-            items.push(Item::action(t!("Disk kullanımını göster"), MenuIcon::Lucide(L::ChartPie), with(|ws, p, w, cx| ws.open_tab(Location::DiskUsage(p), w, cx))));
+            items.push(Item::action(t!("Disk kullanımını göster"), MenuIcon::Lucide(L::ChartPie), with(|ws, p, w, cx| ws.open_tab_beside(Location::DiskUsage(p), None, true, w, cx))));
         }
         // Windows' own Map / Disconnect network drive, on a drive's row (discussion 1063: they were in the command palette only, and
         // were looked for here, as in File Explorer's This PC)
@@ -10411,7 +10419,7 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &DuplicateTab, window, cx| {
                 let loc = this.active_tab().read(cx).location().clone();
-                this.open_tab(loc, window, cx);
+                this.open_tab_beside(loc, None, true, window, cx);
             }))
             .on_action(cx.listener(|this, _: &CloseOtherTabs, window, cx| this.close_other_tabs(window, cx)))
             .on_action(cx.listener(|this, _: &CloseAllTabs, window, cx| this.close_all_tabs(window, cx)))
@@ -11245,7 +11253,7 @@ pub(crate) fn visible_places(places: Vec<crate::places::Pinned>, hidden: &[Strin
 
 #[cfg(test)]
 mod pinned_tab_tests {
-    use super::{drag_destination, marks_to_restore, others_to_close, pin_destination, side_to_close, tab_marks};
+    use super::{beside_slot, drag_destination, marks_to_restore, others_to_close, pin_destination, side_to_close, tab_marks};
     use crate::settings::{SessionTabMark, Settings};
 
     /// Applies what `set_tab_pinned` does to a list of flags (the tab at `ix` moves to its destination with the flag flipped).
@@ -11280,6 +11288,19 @@ mod pinned_tab_tests {
         assert_eq!(drag_destination(&f, 0, 4), 1, "a pinned tab stays among the pinned");
         assert_eq!(drag_destination(&f, 1, 0), 0);
         assert_eq!(drag_destination(&[false, false, false], 0, 2), 2, "no pinned tab, no limit");
+    }
+
+    #[test]
+    fn a_tab_opened_beside_the_current_one_keeps_the_order_it_was_opened_in() {
+        let none = [None::<u32>; 4];
+        assert_eq!(beside_slot(&[false; 4], &none, 1, &7), 2);
+        assert_eq!(beside_slot(&[false; 4], &none, 3, &7), 4, "the last tab: at the end");
+        // two opened from tab 7 (at 1) and not looked at yet: the third goes after them
+        assert_eq!(beside_slot(&[false; 5], &[None, None, Some(7), Some(7), None], 1, &7), 4);
+        assert_eq!(beside_slot(&[false; 5], &[None, None, None, Some(7), None], 1, &7), 2, "the first one was looked at");
+        assert_eq!(beside_slot(&[false; 4], &[None, None, Some(8), None], 1, &7), 2, "opened from another tab");
+        assert_eq!(beside_slot(&[true, true, true, false], &none, 0, &7), 3, "after the pinned tabs");
+        assert_eq!(beside_slot(&[true, true, false, false], &[None, None, Some(7), None], 0, &7), 3);
     }
 
     #[test]
