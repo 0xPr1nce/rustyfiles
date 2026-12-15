@@ -1652,18 +1652,9 @@ fn feed<'a, 'b>(item: &Item, ctx: &'a mut CompressCtx<'b>) -> Result<Feed<'a, 'b
     Ok(Feed { file, ctx })
 }
 
-fn zip_put<W: Write + Seek>(
-    zw: &mut zip::ZipWriter<W>,
-    item: &Item,
-    level: u32,
-    password: Option<&str>,
-    ctx: &mut CompressCtx,
-) -> Result<()> {
+/// The options the `zip` crate writes `item` with, before any encryption.
+fn zip_options(item: &Item, level: u32) -> zip::write::SimpleFileOptions {
     use zip::write::SimpleFileOptions;
-    if (ctx.cancelled)() {
-        ctx.was_cancelled = true;
-        bail!("iptal");
-    }
     let method = if level == 0 { zip::CompressionMethod::Stored } else { zip::CompressionMethod::Deflated };
     let mut opts = SimpleFileOptions::default().compression_method(method);
     if level > 0 {
@@ -1674,10 +1665,27 @@ fn zip_put<W: Write + Seek>(
     }) {
         opts = opts.last_modified_time(dt);
     }
+    if !item.is_dir {
+        opts = opts.large_file(item.size >= 0xFFFF_0000);
+    }
+    opts
+}
+
+fn zip_put<W: Write + Seek>(
+    zw: &mut zip::ZipWriter<W>,
+    item: &Item,
+    level: u32,
+    password: Option<&str>,
+    ctx: &mut CompressCtx,
+) -> Result<()> {
+    if (ctx.cancelled)() {
+        ctx.was_cancelled = true;
+        bail!("iptal");
+    }
+    let opts = zip_options(item, level);
     if item.is_dir {
         zw.add_directory(item.name.clone(), opts)?;
     } else {
-        opts = opts.large_file(item.size >= 0xFFFF_0000);
         if let Some(pw) = password {
             let opts = opts.with_aes_encryption(zip::AesMode::Aes256, pw);
             zw.start_file(item.name.clone(), opts)?;
@@ -1693,15 +1701,10 @@ fn zip_put<W: Write + Seek>(
 
 fn write_zip(items: &[Item], part: &mut Part, level: u32, password: Option<&str>, ctx: &mut CompressCtx) -> Result<()> {
     // our parallel writer; a password needs WinZip AES from the zip crate
-    if password.is_none() {
-        return zipwrite::write(items, part, level, ctx, false);
+    match password {
+        None => zipwrite::write(items, part, level, ctx, false),
+        Some(pw) => zipwrite::write_aes(items, part, level, pw, ctx),
     }
-    let mut zw = zip::ZipWriter::new(BufWriter::with_capacity(CHUNK, part));
-    for item in items {
-        zip_put(&mut zw, item, level, password, ctx)?;
-    }
-    zw.finish()?.flush()?;
-    Ok(())
 }
 
 fn sz_content_methods(level: u32, password: Option<&str>) -> Vec<sevenz_rust2::EncoderConfiguration> {
