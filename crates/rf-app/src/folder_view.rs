@@ -13419,7 +13419,6 @@ mod heatmap_tests {
 }
 
 #[cfg(test)]
-<<<<<<< HEAD
 mod recent_sort_tests {
     use super::{RecentSort, sort_recent};
     use crate::places::Recent;
