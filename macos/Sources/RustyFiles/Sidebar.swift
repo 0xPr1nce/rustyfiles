@@ -154,6 +154,7 @@ final class SidebarView: FlippedView {
     private let list = SidebarListView()
     private let divider = Divider()
     private let bottom = SidebarListView()
+    private var cloudWatcher: DirectoryWatcher?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -178,6 +179,19 @@ final class SidebarView: FlippedView {
         NotificationCenter.default.addObserver(self, selector: #selector(refreshEjectIndicators), name: Self.ejectStateChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(volumesChanged), name: .rfPinsChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged(_:)), name: .rfSettingsChanged, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(appDidBecomeActive), name: NSApplication.didBecomeActiveNotification, object: nil)
+        watchCloudStorage()
+    }
+
+    /// Watches ~/Library/CloudStorage so adding or removing a cloud provider updates the sidebar without restarting.
+    private func watchCloudStorage() {
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/CloudStorage")
+        cloudWatcher = DirectoryWatcher(url: dir) { [weak self] in self?.reload() }
+    }
+
+    @objc private func appDidBecomeActive() {
+        if cloudWatcher == nil { watchCloudStorage() }
+        reload()
     }
 
     @objc private func settingsChanged(_ note: Notification) {
@@ -280,13 +294,19 @@ final class SidebarView: FlippedView {
 
     /// The cloud folders this Mac syncs: iCloud Drive, then each File Provider root under
     /// ~/Library/CloudStorage by its provider's name (the account added when one has several).
-    static func cloudPlaces() -> [(title: String, url: URL)] {
+    static func cloudPlaces(in library: URL? = nil) -> [(title: String, url: URL)] {
         let fm = FileManager.default
-        let lib = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library")
+        let lib = library ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Library")
         var out: [(String, URL)] = []
         let icloud = lib.appendingPathComponent("Mobile Documents/com~apple~CloudDocs")
         if fm.fileExists(atPath: icloud.path) { out.append(("iCloud Drive", icloud)) }
-        let roots = ((try? fm.contentsOfDirectory(at: lib.appendingPathComponent("CloudStorage"), includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? [])
+        let keys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey]
+        // Only real folders are File Provider roots; stray files or packages in CloudStorage are not.
+        let roots = ((try? fm.contentsOfDirectory(at: lib.appendingPathComponent("CloudStorage"), includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])) ?? [])
+            .filter {
+                let v = try? $0.resourceValues(forKeys: Set(keys))
+                return v?.isDirectory == true && v?.isPackage != true
+            }
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
         let names: [String: String] = ["GoogleDrive": "Google Drive", "OneDrive": "OneDrive", "Dropbox": "Dropbox", "Box": "Box", "pCloudDrive": "pCloud Drive"]
         let providers = roots.map { $0.lastPathComponent.split(separator: "-", maxSplits: 1).map(String.init) }
