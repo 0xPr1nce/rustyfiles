@@ -2150,6 +2150,13 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     ));
     v.push(card(
         p,
+        L::X,
+        t!("Sekmeye çift tıklayınca kapat"),
+        Some(t!("Kapalıyken çift tık sekmeyi yalnızca öne getirir. Sabitlenmiş sekmeler kapanmaz.")),
+        sw("tab-dblclick-close", p, s.double_click_closes_tab, |s, v| s.double_click_closes_tab = v),
+    ));
+    v.push(card(
+        p,
         L::ArrowUpToLine,
         t!("Pencere büyükken sekmeler ekranın üst kenarına kadar"),
         Some(t!("İmleci ekranın en üstüne atıp sekmeye tıklayabilirsiniz. Kapalıyken sekmelerin üstündeki şerit pencereyi tutup çekmek için kalır.")),
