@@ -5204,9 +5204,13 @@ fn text_editor_card(p: &Palette, s: &Settings, code_editors: &[rf_win::editors::
 fn terminal_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
     const KNOWN: &[(&str, &str)] = &[("pwsh.exe", "PowerShell 7"), ("powershell.exe", "Windows PowerShell"), ("cmd.exe", "cmd")];
     let wt = rf_win::shell::is_windows_terminal(&s.terminal_path);
+    let inalterm = rf_win::shell::is_inalterm(&s.terminal_path);
+    let has_inalterm = crate::addons::installed(crate::ctx_menu::INALTERM).is_some();
     let profiles = wt_profiles(cx);
     let label = if s.terminal_path.is_empty() {
         t!("Otomatik: Windows Terminal, yoksa PowerShell").to_string()
+    } else if inalterm {
+        "inalterm".to_string()
     } else if wt {
         let profile = &s.terminal_profile;
         let name = profiles.iter().find(|p| p.id.eq_ignore_ascii_case(profile)).map(|p| p.name.clone());
@@ -5239,6 +5243,14 @@ fn terminal_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
             .flex_wrap()
             .justify_end()
             .child(menu_button("terminal-wt", p, "Windows Terminal", move |cx| wt_profile_menu(chosen.as_deref(), cx)))
+            .when(has_inalterm, |el| {
+                el.child(button("terminal-inalterm", p, "inalterm", |_, cx| {
+                    settings::update(cx, |s| {
+                        s.terminal_path = crate::ctx_menu::INALTERM.to_string();
+                        s.terminal_profile.clear();
+                    })
+                }))
+            })
             .children(choices)
             .child(button("terminal-browse", p, t!("Gözat"), |window, cx| pick_into(window, cx, t!("Terminal seç"), PickTarget::Terminal)))
             .child(button("terminal-reset", p, t!("Otomatik"), |_, cx| {
