@@ -289,8 +289,9 @@ impl Palette {
             apply_explorer_light(&mut p, window.is_window_active(), material);
         }
         if crate::settings::solid_backdrop() {
-            // "Solid" material: Windows 11's plain window color instead of Mica
-            p.window_bg = if p.dark { hex(0x202020) } else { hex(0xF3F3F3) };
+            // "Solid" material: Windows 11's plain window color instead of Mica. The Black theme stays pure black:
+            // its bars and rail are clear, so a grey window ground showed through them as a tinted band (issue 2768)
+            p.window_bg = solid_window_bg(&p, crate::settings::theme_override() == crate::settings::ThemePref::Black);
         }
         // Linux (issue 2): no Mica or Acrylic is painted behind the window there; the window is see-through and the compositor's blur
         // (Hyprland, KWin) shows through it instead, so the window's own tint carries the material: nearly opaque for Mica, clearer
@@ -342,8 +343,19 @@ impl Palette {
     /// one the "Solid" material has. For the Open / Save window: it opens over another program's window, and a see-through material showed that program
     /// and the desktop through the file list.
     pub fn matte(mut self) -> Self {
-        self.window_bg = if self.dark { hex(0x202020) } else { hex(0xF3F3F3) };
+        self.window_bg = solid_window_bg(&self, black_popups());
         self
+    }
+}
+
+/// The plain window ground of the "Solid" material: Windows 11's own colour, or pure black on the Black theme.
+fn solid_window_bg(p: &Palette, black_theme: bool) -> Hsla {
+    if black_theme {
+        hex(0x000000)
+    } else if p.dark {
+        hex(0x202020)
+    } else {
+        hex(0xF3F3F3)
     }
 }
 
@@ -597,7 +609,7 @@ pub fn command_bar_h(explorer: bool) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Palette, apply_explorer_light, glass_bar_wash, glass_washes};
+    use super::{Palette, apply_explorer_light, glass_bar_wash, glass_washes, hex, solid_window_bg};
 
     #[test]
     fn primary_dialog_hover_does_not_cover_the_fill_or_focus_ring() {
@@ -686,6 +698,13 @@ mod tests {
         assert_ne!(solid_active.titlebar_bg, solid_inactive.titlebar_bg);
         assert_ne!(solid_active.tab_active, solid_inactive.tab_active);
         assert_eq!(solid_active.address_bg.a, 1.0);
+    }
+
+    #[test]
+    fn solid_material_keeps_the_black_theme_pure_black() {
+        assert_eq!(solid_window_bg(&Palette::black(), true), hex(0x000000));
+        assert_eq!(solid_window_bg(&Palette::dark(), false), hex(0x202020));
+        assert_eq!(solid_window_bg(&Palette::light(), false), hex(0xF3F3F3));
     }
 
     #[test]

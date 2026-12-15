@@ -21,6 +21,8 @@ type Job = Box<dyn FnOnce(HWND) + Send>;
 struct ShellThread {
     hwnd: isize,
     queue: Mutex<VecDeque<Job>>,
+    /// When the job running there began; `None` between jobs. Read by [`run_menu`] to tell a menu thread that is stuck.
+    busy_since: Mutex<Option<std::time::Instant>>,
 }
 
 thread_local! {
@@ -33,8 +35,13 @@ static THREAD: OnceLock<ShellThread> = OnceLock::new();
 static DRAG_THREAD: OnceLock<ShellThread> = OnceLock::new();
 /// The thread of [`run_preview`]: a dedicated STA for `preview_host` (preview handlers and MFPlay).
 static PREVIEW_THREAD: OnceLock<ShellThread> = OnceLock::new();
-/// The thread of [`run_menu`]: context menus' own STA, where their sessions live.
-static MENU_THREAD: OnceLock<ShellThread> = OnceLock::new();
+/// The thread of [`run_clipboard`]: copy, cut and paste only.
+static CLIPBOARD_THREAD: OnceLock<ShellThread> = OnceLock::new();
+/// The threads of [`run_menu`]: context menus' own STA, where their sessions live. The last one is the one in use; the ones before
+/// it got stuck in a job and were left behind (they still finish their own queue if their job ever returns).
+static MENU_THREADS: Mutex<Vec<&'static ShellThread>> = Mutex::new(Vec::new());
+/// A menu thread busy with one job for longer than this is taken as stuck: the next menu job gets a new thread.
+const MENU_STUCK_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
 const WM_RUN: u32 = WM_APP + 1;
 
 thread_local! {
@@ -57,11 +64,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 
 fn drain(hwnd: HWND) {
     // (all STA threads share this window procedure: the window says whose queue it is)
-    let Some(t) = [THREAD.get(), DRAG_THREAD.get(), PREVIEW_THREAD.get(), MENU_THREAD.get()].into_iter().flatten().find(|t| t.hwnd == hwnd.0 as isize) else { return };
+    let fixed = [THREAD.get(), DRAG_THREAD.get(), PREVIEW_THREAD.get(), CLIPBOARD_THREAD.get()].into_iter().flatten().find(|t| t.hwnd == hwnd.0 as isize);
+    let Some(t) = fixed.or_else(|| MENU_THREADS.lock().iter().copied().find(|t| t.hwnd == hwnd.0 as isize)) else { return };
     loop {
         let job = t.queue.lock().pop_front();
         match job {
-            Some(j) => j(hwnd),
+            Some(j) => {
+                *t.busy_since.lock() = Some(std::time::Instant::now());
+                j(hwnd);
+                *t.busy_since.lock() = None;
+            }
             None => break,
         }
     }
@@ -107,7 +119,7 @@ fn start(name: &str, shell_thread: bool) -> ShellThread {
         })
         .expect("spawn shell thread");
     let hwnd = rx.recv().unwrap_or(0);
-    ShellThread { hwnd, queue: Mutex::new(VecDeque::new()) }
+    ShellThread { hwnd, queue: Mutex::new(VecDeque::new()), busy_since: Mutex::new(None) }
 }
 
 /// Runs `f` on the shell STA thread. `f` receives the hidden owner window.
@@ -139,14 +151,47 @@ pub fn run_preview(f: impl FnOnce(HWND) + Send + 'static) {
     post(PREVIEW_THREAD.get_or_init(|| start("rf-preview-sta", false)), Box::new(f));
 }
 
+/// Runs `f` on the clipboard thread: a thread like the shell thread (OLE, a message pump, a hidden owner window that `f` receives,
+/// which owns what is put on the clipboard) for copy, cut and paste only.
+///
+/// WHY (issue 2712): the clipboard's jobs queued on the shared shell thread, so one call into another program that never returned
+/// there (a slow property handler, a hung server) left Ctrl+C, Ctrl+X and Ctrl+V doing nothing for the rest of the session, with
+/// nothing in the log. Drags, previews and menus have their own threads for the same reason.
+pub fn run_clipboard(f: impl FnOnce(HWND) + Send + 'static) {
+    post(CLIPBOARD_THREAD.get_or_init(|| start("rf-clipboard-sta", false)), Box::new(f));
+}
+
 /// Runs `f` on the menu thread: a thread like the shell thread that builds and runs the context menus' shell parts (their
 /// sessions, "Open with", the packaged apps' commands) and nothing else.
 ///
 /// WHY (issue 2115): the menu's job queued behind every other shell call (property columns of the Details view, a slow handler),
 /// so "Open with" showed "Loading..." for up to a minute. A menu's sessions are kept per thread, so everything that uses a session
 /// (build, fill, invoke) goes here together; a hung handler now holds the menus only, not the rest of the shell work.
+///
+/// A handler that never returns held the menus for the rest of the session (issue 2713: the packaged "Ask M365 Copilot" command's
+/// server never answered its activation, and every later menu stood at "Loading..."; a cancel of the call did not free it). So a
+/// thread busy with one job for longer than [`MENU_STUCK_AFTER`] is left behind and the next job starts a new menu thread.
 pub fn run_menu(f: impl FnOnce(HWND) + Send + 'static) {
-    post(MENU_THREAD.get_or_init(|| start("rf-menu-sta", true)), Box::new(f));
+    let t = {
+        let mut threads = MENU_THREADS.lock();
+        match threads.last().copied() {
+            Some(t) if !is_stuck(*t.busy_since.lock(), std::time::Instant::now(), MENU_STUCK_AFTER) => t,
+            last => {
+                if last.is_some() {
+                    log::warn!("menus: the menu thread has been busy with one job for over {} s; a new one takes the menus", MENU_STUCK_AFTER.as_secs());
+                }
+                let fresh: &'static ShellThread = Box::leak(Box::new(start("rf-menu-sta", true)));
+                threads.push(fresh);
+                fresh
+            }
+        }
+    };
+    post(t, Box::new(f));
+}
+
+/// Whether a thread that began its current job at `since` (`None`: idle) is stuck by `now`.
+fn is_stuck(since: Option<std::time::Instant>, now: std::time::Instant, limit: std::time::Duration) -> bool {
+    since.is_some_and(|s| now.saturating_duration_since(s) > limit)
 }
 
 fn post(t: &ShellThread, job: Job) {
@@ -183,6 +228,46 @@ mod tests {
     use std::time::Duration;
 
     #[test]
+    fn a_clipboard_job_does_not_wait_for_the_work_of_the_shell_thread() {
+        // issue 2712: a call that hangs on the shell thread left copy, cut and paste dead
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        super::run(move |_| {
+            let _ = held.recv_timeout(Duration::from_secs(30));
+        });
+        let (tx, rx) = std::sync::mpsc::channel();
+        super::run_clipboard(move |owner| {
+            let _ = tx.send(!owner.0.is_null());
+        });
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(true), "the clipboard's job ran, with an owner window, while the shell thread was held");
+        let _ = release.send(());
+    }
+
+    /// The menu thread is one for the whole process: its tests take turns.
+    static MENU_TESTS: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
+    #[test]
+    fn a_menu_job_that_never_returns_does_not_hold_the_next_menus() {
+        let _menus = MENU_TESTS.lock();
+        // issue 2713: one stuck handler left every later menu at "Loading..."
+        let now = std::time::Instant::now();
+        assert!(!super::is_stuck(None, now, super::MENU_STUCK_AFTER), "idle");
+        assert!(!super::is_stuck(Some(now), now + Duration::from_secs(1), super::MENU_STUCK_AFTER), "a slow job is not stuck yet");
+        assert!(super::is_stuck(Some(now), now + Duration::from_secs(4), super::MENU_STUCK_AFTER));
+        // a job that blocks the menu thread well past the limit, then a menu job: it still runs
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        super::run_menu(move |_| {
+            let _ = held.recv_timeout(Duration::from_secs(30));
+        });
+        std::thread::sleep(super::MENU_STUCK_AFTER + Duration::from_millis(400));
+        let (tx, rx) = std::sync::mpsc::channel();
+        super::run_menu(move |_| {
+            let _ = tx.send(std::thread::current().id());
+        });
+        assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok(), "the next menu job ran on a new thread");
+        let _ = release.send(());
+    }
+
+    #[test]
     fn a_call_gives_its_answer_and_a_call_from_inside_a_call_does_not_wait_for_itself() {
         assert_eq!(super::call(Duration::from_secs(10), || 6 * 7), Some(42));
         let nested = super::call(Duration::from_secs(10), || super::call(Duration::from_secs(10), || "inner"));
@@ -191,6 +276,7 @@ mod tests {
 
     #[test]
     fn a_menu_job_does_not_wait_for_the_work_of_the_shell_thread() {
+        let _menus = MENU_TESTS.lock();
         // issue 2115: the shell thread is busy (a property column's slow handler)
         super::run(|_| std::thread::sleep(Duration::from_millis(1500)));
         let (tx, rx) = std::sync::mpsc::channel();

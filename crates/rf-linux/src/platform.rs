@@ -253,7 +253,7 @@ pub mod apppkg {
 }
 
 pub mod apps {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     #[derive(Debug, Clone)]
     pub struct App {
@@ -277,9 +277,241 @@ pub mod apps {
     }
     pub fn direct_way_of(_app: &App) -> Direct { Direct::Nothing }
     pub fn launch_directly_for_probe(_app: &App) -> anyhow::Result<()> { anyhow::bail!("not implemented on Linux yet") }
-    pub fn list() -> anyhow::Result<Vec<App>> { Ok(Vec::new()) }
-    pub fn launch(_app: &App) -> anyhow::Result<()> { anyhow::bail!("not implemented on Linux yet") }
+
+    /// The folders applications' `.desktop` entries are read from: the user's first, then the system's (XDG Base Directory).
+    fn data_dirs() -> Vec<PathBuf> {
+        let mut v = Vec::new();
+        if let Some(d) = dirs::data_dir() {
+            v.push(d);
+        }
+        let sys = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
+        v.extend(sys.split(':').filter(|s| !s.is_empty()).map(PathBuf::from));
+        v
+    }
+
+    /// One application's `[Desktop Entry]`, as much of it as the app list and starting it need.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct Entry {
+        /// The `.desktop` file's name ("firefox.desktop"): the id the list gives and the app gives back.
+        id: String,
+        name: String,
+        exec: String,
+        icon: String,
+    }
+
+    /// The entry a `.desktop` file's text holds, when it is one to show: a program with a name and a command, neither hidden
+    /// nor `NoDisplay`, and its `TryExec=` (when it has one) really installed.
+    fn entry_of(id: &str, text: &str) -> Option<Entry> {
+        let mut section = false;
+        let (mut name, mut exec, mut icon, mut kind) = (String::new(), String::new(), String::new(), String::new());
+        let (mut try_exec, mut hidden, mut no_display) = (None, false, false);
+        for line in text.lines() {
+            let line = line.trim();
+            if line.starts_with('[') {
+                section = line == "[Desktop Entry]";
+                continue;
+            }
+            if !section || line.starts_with('#') {
+                continue;
+            }
+            let Some((k, v)) = line.split_once('=') else { continue };
+            let v = v.trim();
+            match k.trim() {
+                "Name" => name = v.to_string(),
+                "Exec" => exec = v.to_string(),
+                "Icon" => icon = v.to_string(),
+                "TryExec" => try_exec = Some(v.to_string()),
+                "Type" => kind = v.to_string(),
+                "NoDisplay" => no_display = v.eq_ignore_ascii_case("true"),
+                "Hidden" => hidden = v.eq_ignore_ascii_case("true"),
+                _ => {}
+            }
+        }
+        if kind != "Application" || hidden || no_display || name.is_empty() || exec.is_empty() {
+            return None;
+        }
+        if let Some(t) = try_exec.filter(|t| !t.is_empty()) {
+            let there = if t.contains('/') { Path::new(&t).is_file() } else { crate::on_path(&t) };
+            if !there {
+                return None;
+            }
+        }
+        Some(Entry { id: id.to_string(), name, exec, icon })
+    }
+
+    /// The applications of these data folders, each `.desktop` id once (the first folder keeps one it shares with a later
+    /// folder, as the XDG spec says), sorted by name.
+    fn entries_in(dirs: &[PathBuf]) -> Vec<Entry> {
+        let mut by_id: std::collections::BTreeMap<String, Entry> = std::collections::BTreeMap::new();
+        for d in dirs {
+            let Ok(rd) = std::fs::read_dir(d.join("applications")) else { continue };
+            for e in rd.flatten() {
+                let path = e.path();
+                if path.extension().and_then(|x| x.to_str()) != Some("desktop") {
+                    continue;
+                }
+                let Some(id) = path.file_name().and_then(|n| n.to_str()).map(str::to_string) else { continue };
+                if by_id.contains_key(&id) {
+                    continue;
+                }
+                let Ok(text) = std::fs::read_to_string(&path) else { continue };
+                if let Some(entry) = entry_of(&id, &text) {
+                    by_id.insert(id, entry);
+                }
+            }
+        }
+        let mut v: Vec<Entry> = by_id.into_values().collect();
+        v.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.id.cmp(&b.id)));
+        v
+    }
+
+    /// The installed applications of the desktop: what "All apps" lists and what the default-app chooser offers.
+    pub fn list() -> anyhow::Result<Vec<App>> {
+        Ok(entries_in(&data_dirs()).into_iter().map(|e| App { name: e.name, id: e.id }).collect())
+    }
+
+    /// An `Exec=` line as a program and its arguments, with the field codes the spec gives: `%f %F %u %U` are the file (none
+    /// here: the app list starts a program, not a file), `%i` the icon, `%c` the name, `%k` the desktop file, `%%` a percent.
+    fn exec_argv(exec: &str, icon: &str, name: &str, desktop_file: &str) -> Option<Vec<String>> {
+        let mut out = Vec::new();
+        for w in crate::thumbnails::split_args(exec) {
+            match w.as_str() {
+                "%f" | "%F" | "%u" | "%U" => {}
+                "%i" => {
+                    if !icon.is_empty() {
+                        out.push("--icon".into());
+                        out.push(icon.into());
+                    }
+                }
+                "%c" => out.push(name.into()),
+                "%k" => out.push(desktop_file.into()),
+                "%%" => out.push("%".into()),
+                _ => out.push(w),
+            }
+        }
+        (!out.is_empty()).then_some(out)
+    }
+
+    /// Starts `argv` and leaves it running on its own: without a terminal, and reaped on a thread of its own so it is no
+    /// zombie of this window.
+    fn spawn(argv: &[String]) -> anyhow::Result<()> {
+        let mut child = std::process::Command::new(&argv[0])
+            .args(&argv[1..])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| anyhow::anyhow!("{}: {e}", argv[0]))?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
+    }
+
+    /// Starts one application of the list.
+    pub fn launch(app: &App) -> anyhow::Result<()> {
+        let dirs = data_dirs();
+        let entry = entries_in(&dirs).into_iter().find(|e| e.id == app.id).ok_or_else(|| anyhow::anyhow!("{}: no application entry", app.id))?;
+        let file = dirs.iter().map(|d| d.join("applications").join(&entry.id)).find(|p| p.is_file()).unwrap_or_default();
+        let argv = exec_argv(&entry.exec, &entry.icon, &entry.name, &file.to_string_lossy())
+            .ok_or_else(|| anyhow::anyhow!("{}: empty Exec=", entry.id))?;
+        spawn(&argv)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn scratch(name: &str) -> PathBuf {
+            let d = std::env::temp_dir().join(format!("rf-apps-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            d
+        }
+
+        fn desktop(name: &str, exec: &str) -> String {
+            format!("[Desktop Entry]\nType=Application\nName={name}\nExec={exec}\n")
+        }
+
+        /// The list the app asks for is the desktop's own applications (the public call, over XDG's folders).
+        #[test]
+        fn the_installed_applications_are_listed() {
+            let d = scratch("xdg");
+            let apps = d.join("applications");
+            std::fs::create_dir_all(&apps).unwrap();
+            std::fs::write(apps.join("firefox.desktop"), desktop("Firefox", "/usr/bin/firefox %u")).unwrap();
+            std::fs::write(apps.join("hidden.desktop"), "[Desktop Entry]\nType=Application\nName=Hidden\nExec=x\nNoDisplay=true\n").unwrap();
+            // SAFETY: this test alone sets these two variables, and it puts them back before it ends
+            unsafe {
+                std::env::set_var("XDG_DATA_HOME", &d);
+                std::env::set_var("XDG_DATA_DIRS", d.join("system"));
+            }
+            let got = list();
+            unsafe {
+                std::env::remove_var("XDG_DATA_HOME");
+                std::env::remove_var("XDG_DATA_DIRS");
+            }
+            let names: Vec<String> = got.unwrap().into_iter().map(|a| a.name).collect();
+            assert_eq!(names, ["Firefox"]);
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        /// The list is read from the data folders: the user's entry wins over the system's of the same id, hidden and
+        /// non-program entries are not apps, and the list is by name.
+        #[test]
+        fn the_application_list_is_read_once_per_id_and_sorted() {
+            let d = scratch("list");
+            let (user, system) = (d.join("user").join("applications"), d.join("system").join("applications"));
+            std::fs::create_dir_all(&user).unwrap();
+            std::fs::create_dir_all(&system).unwrap();
+            std::fs::write(user.join("firefox.desktop"), desktop("Firefox", "/usr/bin/firefox %u")).unwrap();
+            std::fs::write(system.join("firefox.desktop"), desktop("Firefox (system)", "/usr/bin/firefox")).unwrap();
+            std::fs::write(system.join("gimp.desktop"), desktop("GIMP", "gimp %U")).unwrap();
+            std::fs::write(system.join("hidden.desktop"), "[Desktop Entry]\nType=Application\nName=Hidden\nExec=x\nNoDisplay=true\n").unwrap();
+            std::fs::write(system.join("gone.desktop"), "[Desktop Entry]\nType=Application\nName=Gone\nExec=x\nHidden=true\n").unwrap();
+            std::fs::write(system.join("link.desktop"), "[Desktop Entry]\nType=Link\nName=A link\nURL=https://example.com\n").unwrap();
+            std::fs::write(system.join("nothere.desktop"), "[Desktop Entry]\nType=Application\nName=Not here\nExec=x\nTryExec=/nonexistent/program\n").unwrap();
+            std::fs::write(system.join("notes.txt"), "not a desktop entry").unwrap();
+            let got: Vec<String> = entries_in(&[d.join("user"), d.join("system")]).into_iter().map(|e| e.name).collect();
+            assert_eq!(got, ["Firefox", "GIMP"]);
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        /// `Exec=` becomes the program and its arguments; the field codes that stand for a file go (no file is opened), and
+        /// the others are filled in.
+        #[test]
+        fn an_exec_line_becomes_the_program_and_its_arguments() {
+            let argv = |exec, icon, name, file| exec_argv(exec, icon, name, file).unwrap();
+            assert_eq!(argv("/usr/bin/firefox --new-window %u", "firefox", "Firefox", "/x/f.desktop"), ["/usr/bin/firefox", "--new-window"]);
+            assert_eq!(argv("gimp %i %c %k %%", "gimp", "GIMP", "/x/g.desktop"), ["gimp", "--icon", "gimp", "GIMP", "/x/g.desktop", "%"]);
+            // an empty icon gets no --icon with an empty argument
+            assert_eq!(argv("app %i", "", "App", ""), ["app"]);
+            assert_eq!(exec_argv("%f", "", "", ""), None, "nothing to start");
+        }
+
+        /// A program of the list really starts, detached, with the arguments its entry asks for.
+        #[test]
+        fn an_application_starts_from_its_entry() {
+            let d = scratch("launch");
+            let apps = d.join("applications");
+            std::fs::create_dir_all(&apps).unwrap();
+            let mark = d.join("started");
+            std::fs::write(apps.join("probe.desktop"), desktop("Probe", &format!("/bin/sh -c \"echo hi > {}\" %U", mark.display()))).unwrap();
+            let entry = entries_in(&[d.clone()]).into_iter().find(|e| e.id == "probe.desktop").unwrap();
+            let argv = exec_argv(&entry.exec, &entry.icon, &entry.name, "").unwrap();
+            spawn(&argv).unwrap();
+            for _ in 0..100 {
+                if mark.exists() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            assert_eq!(std::fs::read_to_string(&mark).unwrap(), "hi\n");
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
 }
+
 
 pub mod clipboard {
     use std::path::PathBuf;
@@ -1015,6 +1247,8 @@ pub mod fileops {
     pub fn delete_tracked(paths: &[PathBuf], permanent: bool, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
         crate::ops::delete_tracked(paths, permanent, &tracker)
     }
+    /// (Windows only: there a name such as `nul` is a device's; here it is a file like any other)
+    pub fn device_named(_p: &Path) -> bool { false }
     pub fn rename(_path: &Path, _new_name: &str) -> anyhow::Result<bool> {
         anyhow::bail!("not implemented on Linux yet")
     }
@@ -2057,7 +2291,57 @@ pub mod recycle {
     pub fn list_keys_only() -> anyhow::Result<Vec<String>> { Ok(Vec::new()) }
     pub fn list() -> anyhow::Result<Vec<RecycleItem>> { Ok(Vec::new()) }
     pub fn restore(_items: &[RecycleItem]) -> anyhow::Result<()> { Ok(()) }
-    pub fn restore_moved(_pairs: &[(PathBuf, PathBuf)], _cancel: &dyn Fn() -> bool) -> Restored { Restored::default() }
+
+    /// Puts back what a delete moved to the trash (the undo of a delete): each pair is (where it
+    /// was, where the trash keeps it now). A file whose old place is taken again is left in the
+    /// trash and reported in `taken`, never written over. `cancel` stops between two items.
+    pub fn restore_moved(pairs: &[(PathBuf, PathBuf)], cancel: &dyn Fn() -> bool) -> Restored {
+        let trash = rf_core::freedesktop_trash::Trash::from_env();
+        restore_moved_into(trash.as_ref(), pairs, cancel)
+    }
+
+    fn restore_moved_into(trash: Option<&rf_core::freedesktop_trash::Trash>, pairs: &[(PathBuf, PathBuf)], cancel: &dyn Fn() -> bool) -> Restored {
+        let mut out = Restored::default();
+        for (orig, bin) in pairs {
+            if cancel() {
+                break;
+            }
+            if std::fs::symlink_metadata(bin).is_err() {
+                out.gone += 1;
+                continue;
+            }
+            if std::fs::symlink_metadata(orig).is_ok() {
+                out.taken.push((orig.clone(), bin.clone()));
+                continue;
+            }
+            let r = match trash {
+                // the trash knows its record file and how to cross a file system
+                Some(t) => t
+                    .restore(&[rf_core::freedesktop_trash::TrashItem {
+                        name: bin.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+                        original_path: orig.clone(),
+                        deletion_date: String::new(),
+                        deleted_ms: 0,
+                        size: 0,
+                        trashed_path: bin.clone(),
+                        is_dir: false,
+                    }])
+                    .pop()
+                    .map(|(_, r)| r)
+                    .unwrap_or_else(|| Err(std::io::Error::other("nothing to restore"))),
+                None => crate::fileops::rename_no_replace(bin, orig).map(|()| orig.clone()),
+            };
+            match r {
+                Ok(_) => out.done += 1,
+                Err(e) => {
+                    log::warn!("restore {}: {e}", orig.display());
+                    out.taken.push((orig.clone(), bin.clone()));
+                }
+            }
+        }
+        out
+    }
+
     pub fn cut(_items: &[RecycleItem]) -> anyhow::Result<()> { Ok(()) }
     pub fn in_bin(_path: &Path) -> bool { false }
     pub fn delete_by_keys(_keys: &[String]) -> anyhow::Result<()> { Ok(()) }
@@ -2067,6 +2351,58 @@ pub mod recycle {
         Ok(crate::dnd::DropEffect(0))
     }
     pub fn drop_into(_owner: isize, _dir: &Path, _bin_paths: &[PathBuf]) -> anyhow::Result<()> { Ok(()) }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn scratch(name: &str) -> PathBuf {
+            let d = std::env::temp_dir().join(format!("rf-linux-recycle-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            d
+        }
+
+        #[test]
+        fn undoing_a_delete_puts_the_file_back_and_clears_its_trash_record() {
+            let d = scratch("undo");
+            let trash = rf_core::freedesktop_trash::Trash::new(d.join("Trash"));
+            let f = d.join("notes.txt");
+            std::fs::write(&f, b"hello").unwrap();
+            let dest = trash.trash(std::slice::from_ref(&f)).pop().unwrap().1.unwrap();
+            assert!(!f.exists() && dest.exists());
+            let r = restore_moved_into(Some(&trash), &[(f.clone(), dest.clone())], &|| false);
+            assert_eq!((r.done, r.gone, r.taken.len()), (1, 0, 0));
+            assert_eq!(std::fs::read(&f).unwrap(), b"hello");
+            assert!(!dest.exists());
+            assert!(trash.list().unwrap().is_empty(), "the .trashinfo record goes too");
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn a_taken_place_is_reported_and_the_trash_entry_kept() {
+            let d = scratch("undo-taken");
+            let trash = rf_core::freedesktop_trash::Trash::new(d.join("Trash"));
+            let f = d.join("notes.txt");
+            std::fs::write(&f, b"old").unwrap();
+            let dest = trash.trash(std::slice::from_ref(&f)).pop().unwrap().1.unwrap();
+            std::fs::write(&f, b"new").unwrap();
+            let r = restore_moved_into(Some(&trash), &[(f.clone(), dest.clone())], &|| false);
+            assert_eq!((r.done, r.taken.len()), (0, 1));
+            assert_eq!(std::fs::read(&f).unwrap(), b"new", "the file there is not written over");
+            assert_eq!(std::fs::read(&dest).unwrap(), b"old");
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn a_missing_trash_entry_is_counted_as_gone() {
+            let d = scratch("undo-gone");
+            let gone = d.join("Trash/files/notes.txt");
+            let r = restore_moved_into(None, &[(d.join("notes.txt"), gone)], &|| false);
+            assert_eq!((r.done, r.gone, r.taken.len()), (0, 1, 0));
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
 }
 
 pub mod rotate {
@@ -2549,6 +2885,9 @@ pub mod watch {
 
     pub fn watch_dir(dir: &Path, debounce: Duration, on_change: impl Fn() + Send + Sync + 'static) -> anyhow::Result<DirWatch> {
         Ok(DirWatch(crate::inotify::watch(dir, debounce, move |_| on_change())?))
+    }
+    pub fn watch_dir_tree(dir: &Path, debounce: Duration, on_change: impl Fn() + Send + Sync + 'static) -> anyhow::Result<DirWatch> {
+        watch_dir(dir, debounce, on_change)
     }
     pub fn watch_dir_changes(dir: &Path, debounce: Duration, on_change: impl Fn(Changes) + Send + Sync + 'static) -> anyhow::Result<DirWatch> {
         Ok(DirWatch(crate::inotify::watch(dir, debounce, move |b| on_change(Changes { names: b.names, rescan: b.rescan }))?))

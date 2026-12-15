@@ -72,7 +72,7 @@ pub fn cancel() -> bool {
     };
     // OpenClipboard can wait on other apps: never on the UI thread. Reading the clipboard inside the job also covers
     // a cut whose write is still queued ahead of it on the same thread, and one changed in between.
-    rf_win::sta::run(move |owner| {
+    rf_win::sta::run_clipboard(move |owner| {
         let clip = rf_win::clipboard::get_files(owner).map_err(|e| log::warn!("clipboard: {e:#}")).ok().flatten();
         if clip.is_some_and(|(clip, kind)| is_our_cut(&clip, kind, &paths))
             && let Err(e) = rf_win::clipboard::clear(owner)

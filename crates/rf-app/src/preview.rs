@@ -1087,6 +1087,17 @@ impl Preview {
     }
 }
 
+/// ComfyUI stores its whole graph in picture metadata and Windows hands it back as Title or
+/// Comment. That graph belongs in Properties and not in the preview pane. Issue 2715.
+fn media_value_is_machine_graph(value: &str) -> bool {
+    let value = value.trim_start();
+    if value.starts_with("Workflow:") || value.starts_with("Prompt:") {
+        return true;
+    }
+    value.chars().count() > 200
+        && serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(value).is_ok()
+}
+
 pub(crate) fn item_property_rows(
     path: &Path,
     e: &Entry,
@@ -1103,7 +1114,9 @@ pub(crate) fn item_property_rows(
         rows.push((t!("Boyut"), size_and_bytes(e.size)));
     }
     for (label, value) in media {
-        rows.push((crate::i18n::t(label), value.clone()));
+        if !media_value_is_machine_graph(value) {
+            rows.push((crate::i18n::t(label), value.clone()));
+        }
     }
     rows.push((t!("Değiştirilme"), format::datetime(e.modified_ms)));
     rows.push((t!("Oluşturulma"), format::datetime(e.created_ms)));
@@ -1682,6 +1695,23 @@ mod tests {
         let rows = item_property_rows(Path::new(r"C:\parent\photo.jpg"), &entry, None, &media);
         assert_eq!(rows.len(), 6);
         assert!(rows.iter().any(|(_, value)| value == "1920 x 1080"));
+    }
+
+    #[test]
+    fn machine_graph_metadata_stays_out_of_the_preview_pane() {
+        let entry = Entry::new("picture.png", EntryKind::File, 1024, 0, 0, 0);
+        let long_graph = format!("{{\"node\":\"{}\"}}", "x".repeat(220));
+        let media = [
+            ("Title", "Workflow: {\"1\":{}}".to_string()),
+            ("Comment", "Prompt: {\"2\":{}}".to_string()),
+            ("Title", long_graph),
+            ("Title", "A quiet evening".to_string()),
+        ];
+        let rows = item_property_rows(Path::new(r"C:\parent\picture.png"), &entry, None, &media);
+        assert!(rows.iter().any(|(_, value)| value == "A quiet evening"));
+        assert!(!rows.iter().any(|(_, value)| value.starts_with("Workflow:")));
+        assert!(!rows.iter().any(|(_, value)| value.starts_with("Prompt:")));
+        assert!(!rows.iter().any(|(_, value)| value.chars().count() > 200));
     }
 
     #[test]
