@@ -600,6 +600,18 @@ pub enum QuickExtract {
     Here,
 }
 
+/// What an extraction does with a file whose name is taken (discussion 1580).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ExtractTaken {
+    /// The question a copy asks.
+    #[default]
+    Ask,
+    Replace,
+    Skip,
+    KeepBoth,
+}
+
 /// The format a click on "Sıkıştır" compresses in (Discord, 2026-11-20: "a default zipping method setting in settings").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -1514,6 +1526,8 @@ pub struct Settings {
     pub archive_choices: ArchiveChoices,
     /// What a click on "Çıkar" in the right-click menu does: extract at once, or (`Menu`) only open its submenu.
     pub quick_extract: QuickExtract,
+    /// What an extraction does with a file whose name is taken.
+    pub extract_taken: ExtractTaken,
     /// What a drag without Ctrl or Shift does (issue 466).
     pub plain_drag: PlainDrag,
     /// Files dragged over a folder and held there for a moment open that folder (a list row, a sidebar place, a tree row), as in
@@ -2219,6 +2233,7 @@ impl Default for Settings {
             quick_compress: QuickCompress::Zip,
             archive_choices: ArchiveChoices::default(),
             quick_extract: QuickExtract::Named,
+            extract_taken: ExtractTaken::Ask,
             plain_drag: PlainDrag::Auto,
             spring_folders: false,
             own_thumbnails: true,
