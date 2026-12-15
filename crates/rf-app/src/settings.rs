@@ -1109,6 +1109,8 @@ pub struct Settings {
     pub last_tab_close: LastTabClose,
     /// The x on the tabs (a discussion of 2026-11-30: off, the room goes to the title; a middle click or Ctrl+W still closes a tab).
     pub tab_close_buttons: bool,
+    /// A double click on a tab closes it (issue 2906). Off: the second click only brings the tab forward, as before.
+    pub double_click_closes_tab: bool,
     /// With the window maximized, the room above the tabs belongs to them: the pointer thrown to the top of the screen lands on a tab
     /// (Discord, 2026-12-01: "toss the mouse up ... and hover over tabs", as browsers do). Off: that strip stays the title bar, to grab
     /// the window by.
@@ -2032,6 +2034,7 @@ impl Default for Settings {
             new_tab_folder: String::new(),
             last_tab_close: LastTabClose::Window,
             tab_close_buttons: true,
+            double_click_closes_tab: false,
             tabs_reach_top: true,
             menu_side_buttons: true,
             menu_show_all: false,
@@ -3462,6 +3465,14 @@ show_hidden = true").unwrap();
         assert!(prefs.refresh, "Refresh should be visible by default");
         assert!(prefs.show_hidden, "Show hidden items should be visible by default");
         assert!(!prefs.open_in_background_tab, "Open in new tab in background is off by default: \"Open in new tab\" stays a side button");
+    }
+
+    #[test]
+    fn a_double_click_on_a_tab_does_not_close_it_until_asked() {
+        assert!(!Settings::default().double_click_closes_tab, "issue 2906: off by default, a double click is easy to make by accident");
+        // a settings file written before the switch existed reads as off
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert!(!old.double_click_closes_tab);
     }
 }
 

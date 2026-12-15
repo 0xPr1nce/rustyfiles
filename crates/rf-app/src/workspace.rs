@@ -2866,6 +2866,18 @@ impl Workspace {
         self.activate(next.min(self.tabs.len() - 1), window, cx);
     }
 
+    /// A press on tab `ix`: it comes to the front, and with Settings › "Double click closes a tab" on, a second press at once closes
+    /// it (issue 2906). A pinned tab is never closed this way, as its x is not shown either. Off by default: a double click is easy to
+    /// make by accident.
+    fn tab_pressed(&mut self, ix: usize, click_count: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let closes = click_count >= 2 && cx.global::<crate::settings::Settings>().double_click_closes_tab && self.tabs.get(ix).is_some_and(|t| !t.pinned);
+        if closes {
+            self.close_tab(ix, window, cx);
+        } else {
+            self.activate(ix, window, cx);
+        }
+    }
+
     /// Removes a temporarily-snapped tab when the pointer drags back out of the tab bar or cancels (without recording it in closed-tab history).
     fn remove_snapped_tab(&mut self, ix: usize, restore_active: usize, window: &mut Window, cx: &mut Context<Self>) {
         if ix < self.tabs.len() && self.tabs.len() > 1 {
@@ -4545,10 +4557,10 @@ impl Workspace {
                     ))
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                        cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                             // Keep the title bar from turning a tab drag into a window move.
                             cx.stop_propagation();
-                            this.activate(i, window, cx)
+                            this.tab_pressed(i, ev.click_count, window, cx)
                         }),
                     )
                     .on_mouse_down(
@@ -4613,7 +4625,7 @@ impl Workspace {
                             cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                                 if ev.position.y < strip_bottom {
                                     cx.stop_propagation();
-                                    this.activate(i, window, cx)
+                                    this.tab_pressed(i, ev.click_count, window, cx)
                                 }
                             }),
                         )
@@ -5085,9 +5097,9 @@ impl Workspace {
             })
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    this.activate(i, window, cx)
+                    this.tab_pressed(i, ev.click_count, window, cx)
                 }),
             )
             .on_mouse_down(
