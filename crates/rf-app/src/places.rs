@@ -213,10 +213,20 @@ fn ms_of(t: std::time::SystemTime) -> i64 {
     t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
+/// Whether the recent list may ask the disk about `p` on its own. A path inside a WSL distribution is left alone: the
+/// asking itself starts a stopped distribution and its virtual machine although nobody opened anything there (issue 3056).
+/// The sidebar icon probe learned the same lesson in issue 2087.
+fn recent_probe_allowed(p: &std::path::Path) -> bool {
+    !rf_win::fastcopy::on_wsl(p)
+}
+
 /// The files that came into Downloads in the last [`ARRIVAL_DAYS`] days (by when they were made there), newest first. A download
 /// still being written (.crdownload, .part, .tmp) is left out.
 fn recent_downloads(limit: usize) -> Vec<Recent> {
     let Some(dir) = rf_win::known::KnownFolder::Downloads.path() else { return Vec::new() };
+    if !recent_probe_allowed(&dir) {
+        return Vec::new();
+    }
     let since = ms_of(std::time::SystemTime::now()) - ARRIVAL_DAYS * 86_400_000;
     let mut out = arrived_in(&dir, since);
     out.sort_by(|a, b| b.used_ms.cmp(&a.used_ms));
@@ -284,6 +294,16 @@ fn arrived_file(e: &std::fs::DirEntry, meta: &std::fs::Metadata, since: i64) -> 
 #[cfg(test)]
 mod arrived_tests {
     #[test]
+    fn the_recent_list_never_probes_a_wsl_path_on_its_own() {
+        use std::path::Path;
+        assert!(!super::recent_probe_allowed(Path::new(r"\\wsl.localhost\Debian\home\me\a.kmz")));
+        assert!(!super::recent_probe_allowed(Path::new(r"\\wsl$\Debian\home")));
+        assert!(!super::recent_probe_allowed(Path::new(r"\\?\UNC\wsl.localhost\Debian\x")));
+        assert!(super::recent_probe_allowed(Path::new(r"C:\Users\me\Downloads\a.pdf")));
+        assert!(super::recent_probe_allowed(Path::new(r"\\nas\share\a.pdf")));
+    }
+
+    #[test]
     fn files_in_downloads_and_in_its_folders_one_level_down_count_and_deeper_ones_do_not() {
         let root = std::env::temp_dir().join(format!("rf-arrived-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -343,6 +363,7 @@ fn arrivals() -> Vec<Recent> {
     let list = with_arrivals(|l| l.clone());
     list.into_iter()
         .filter(|(_, at)| *at >= since)
+        .filter(|(p, _)| recent_probe_allowed(p))
         .filter_map(|(p, at)| {
             let meta = std::fs::metadata(&p).ok()?;
             Some(Recent {
@@ -372,7 +393,7 @@ fn windows_recent(limit: usize) -> Vec<Recent> {
     let mut out: Vec<Recent> = Vec::new();
     for (t, link) in links.into_iter().take(limit * 3) {
         let Ok(info) = rf_win::shortcut::resolve(&link) else { continue };
-        if info.target.as_os_str().is_empty() || out.iter().any(|r| r.target == info.target) {
+        if info.target.as_os_str().is_empty() || !recent_probe_allowed(&info.target) || out.iter().any(|r| r.target == info.target) {
             continue;
         }
         let Ok(meta) = std::fs::metadata(&info.target) else { continue };
