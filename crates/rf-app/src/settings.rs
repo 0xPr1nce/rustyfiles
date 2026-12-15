@@ -644,8 +644,8 @@ pub struct MenuPrefs {
     /// "Yazdır" in the first menu for files Windows can print (issue 1125: "a print shop"). Off by default: it is otherwise under
     /// "Show more options", and most people print from the program.
     pub print: bool,
-    /// "Klasöre taşı": the selection into one of this folder's own folders, or into a new one (pull request 1103). Off by default,
-    /// as a new row of the item menu is.
+    /// "Klasöre taşı": the selection into one of this folder's own folders, into a new one (pull request 1103) or into any other. Off
+    /// by default, as a new row of the item menu is.
     pub move_to: bool,
     /// The "Git" submenu of a folder's background menu (initialize a repository, clone one). On by default, as it always was;
     /// issue 2114 asked for a way to hide it.
