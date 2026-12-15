@@ -193,6 +193,17 @@ pub struct SessionTabMark {
     pub name: String,
 }
 
+/// A group of folders in the sidebar (`Settings::sidebar_groups`): its name, its folders in the user's order, and whether it is folded
+/// shut with a click on its heading. Groups are told apart by their names, which are kept unique (`sidebar_groups::checked_name`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SidebarGroup {
+    pub name: String,
+    pub folders: Vec<std::path::PathBuf>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub folded: bool,
+}
+
 /// The second pane of a tab in the saved session (issue 20: a window split in two came back with one pane, at the left pane's
 /// folder; only the left pane of each tab was written).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1012,6 +1023,12 @@ pub struct Settings {
     /// Drive"), by its key in `places::DRIVE_PLACE_ICONS`; a folder not named here has the folder's.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub drive_place_icons: Vec<(std::path::PathBuf, String)>,
+    /// Groups of folders in the sidebar under names of the user's own, under the pinned folders, as OneCommander has them
+    /// (`crate::sidebar_groups`). Shown while `sidebar_groups_on` is; kept when it is switched off. The pins stay a list of their own.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sidebar_groups: Vec<SidebarGroup>,
+    /// The sidebar's folder groups and their New group button (Settings › Appearance › Sidebar sections; off by default).
+    pub sidebar_groups_on: bool,
     /// Sections of the Home page that are hidden: "quick", "drives", "devices", "tags",
     /// "network", "recent".
     pub home_hidden: Vec<String>,
@@ -2085,6 +2102,8 @@ impl Default for Settings {
             sidebar_hidden: Vec::new(),
             sidebar_folded: Vec::new(),
             drive_places: Vec::new(),
+            sidebar_groups: Vec::new(),
+            sidebar_groups_on: false,
             drive_place_icons: Vec::new(),
             home_hidden: Vec::new(),
             home_split_drives: false,
@@ -3753,6 +3772,21 @@ mod lenient_tests {
         assert!(back.sidebar_user_folders);
         // the section is a switch of its own: the pins are not touched
         assert_eq!(back.pinned, Settings::default().pinned);
+    }
+
+    #[test]
+    fn folder_groups_default_off_and_round_trip_beside_the_pins() {
+        let s = Settings::parse_lenient("theme = \"dark\"\npinned = ['C:\\Work']\n").unwrap();
+        assert!(!s.sidebar_groups_on && s.sidebar_groups.is_empty(), "older settings files have no groups");
+        let groups = vec![
+            super::SidebarGroup { name: "Projects".into(), folders: vec![r"D:\Projects\website".into(), r"D:\Projects\app".into()], folded: false },
+            super::SidebarGroup { name: "Work".into(), folders: vec![r"C:\Work\clients".into()], folded: true },
+        ];
+        let on = Settings { sidebar_groups_on: true, sidebar_groups: groups.clone(), pinned: s.pinned.clone(), ..Default::default() };
+        let back = Settings::parse_lenient(&toml::to_string_pretty(&on).unwrap()).unwrap();
+        assert!(back.sidebar_groups_on);
+        assert_eq!(back.sidebar_groups, groups);
+        assert_eq!(back.pinned, Some(vec![std::path::PathBuf::from(r"C:\Work")]), "the pins are a list of their own");
     }
 
     #[test]
