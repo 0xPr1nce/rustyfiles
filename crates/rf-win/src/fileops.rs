@@ -197,6 +197,24 @@ pub fn delete(paths: &[PathBuf], permanent: bool) -> anyhow::Result<bool> {
 /// The engine part of every delete. With no shell: a permanent delete is our own parallel delete alone (what it cannot remove is an
 /// error that says so), the Recycle Bin is refused.
 fn delete_through_engine(paths: &[PathBuf], permanent: bool, flags: u32, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
+    // An item named like a device (`nul`) is removed here by its `\\?\` name: neither the engine nor a plain file call reaches it
+    // ([`device_named`]). Only for a permanent delete: the Recycle Bin cannot take such an item.
+    let rest: Vec<PathBuf>;
+    let paths = if permanent && paths.iter().any(|p| device_named(p)) {
+        for p in paths.iter().filter(|p| device_named(p)) {
+            remove_device_named(p)?;
+            if let Some(dir) = p.parent() {
+                crate::shell::notify_updated(dir);
+            }
+        }
+        rest = paths.iter().filter(|p| !device_named(p)).cloned().collect();
+        if rest.is_empty() {
+            return Ok(true);
+        }
+        &rest[..]
+    } else {
+        paths
+    };
     let op_kind = if permanent { Op::PermanentDelete } else { Op::RecycleDelete };
     if guard::plan(op_kind, guard::shell_present()) == Plan::Own {
         let threads = crate::fastdelete::threads_for(paths);
@@ -224,6 +242,33 @@ fn delete_through_engine(paths: &[PathBuf], permanent: bool, flags: u32, tracker
     // prompt stays (FOFX_SHOWELEVATIONPROMPT), only the confirmation is answered.
     let retry = FOF_NOCONFIRMATION.0 as u32 | FOFX_SHOWELEVATIONPROMPT.0;
     if tracker.in_use.is_some() { quietly(paths.to_vec(), Held::Delete, retry, tracker, run) } else { run(paths, 0, tracker) }
+}
+
+/// Whether Windows reads the full path `p` as a device instead of the file of that name: `C:\x\nul` means `\\.\nul` (on Windows 10
+/// also `con`, `aux`, `com1`…, with or without an extension). Such a file can exist all the same (made by its `\\?\` name: a
+/// script's `> nul` run in Git Bash leaves one), and then no plain file call and no shell item reaches it: it was listed and could
+/// not be deleted. Asked of Windows itself, as the names differ between its versions. Reads no disk.
+pub fn device_named(p: &Path) -> bool {
+    use windows::Win32::Storage::FileSystem::GetFullPathNameW;
+    let w = wide(p);
+    let (dev, verbatim): (Vec<u16>, Vec<u16>) = (r"\\.\".encode_utf16().collect(), r"\\?\".encode_utf16().collect());
+    // (a path that is a device's or a `\\?\` one already says what it means; a shell name or an FTP address is no path)
+    if !p.is_absolute() || w.starts_with(&dev) || w.starts_with(&verbatim) {
+        return false;
+    }
+    // a device's name is short (`\\.\CONIN$`): a longer answer does not fit and is not one
+    let mut full = [0u16; 16];
+    let n = unsafe { GetFullPathNameW(PCWSTR(w.as_ptr()), Some(&mut full), None) } as usize;
+    n > 0 && n < full.len() && full.starts_with(&dev)
+}
+
+/// Removes an item [`device_named`] for good, by its `\\?\` name, which Windows takes as written.
+fn remove_device_named(p: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStringExt;
+    let mut w = crate::wide::long_path(p);
+    w.pop(); // NUL
+    let p = PathBuf::from(std::ffi::OsString::from_wide(&w));
+    if std::fs::symlink_metadata(&p)?.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) }
 }
 
 pub fn rename(path: &Path, new_name: &str) -> anyhow::Result<bool> {
@@ -716,6 +761,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// A file called `nul` (made by its `\\?\` name) was listed and could not be deleted: its plain path means the NUL device.
+    #[test]
+    fn a_file_named_like_a_device_is_deleted_for_good() {
+        let d = scratch("device-name");
+        let nul = d.join("nul");
+        let verbatim = PathBuf::from(format!(r"\\?\{}", nul.display()));
+        std::fs::write(&verbatim, b"x").unwrap();
+        std::fs::write(d.join("nulx.txt"), b"x").unwrap();
+        assert!(device_named(&nul));
+        assert!(!device_named(&d.join("nulx.txt")) && !device_named(&d) && !device_named(&verbatim));
+        assert!(!device_named(Path::new(r"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\nul")));
+        assert!(std::fs::remove_file(&nul).is_err() && verbatim.exists(), "a plain delete does not reach it");
+        assert!(delete_tracked(std::slice::from_ref(&nul), true, quiet_tracker()).unwrap());
+        assert!(!verbatim.exists());
+        assert!(d.join("nulx.txt").exists());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

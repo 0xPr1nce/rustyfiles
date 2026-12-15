@@ -852,8 +852,11 @@ impl FolderView {
         }
         // A WSL drive or a network share has no Recycle Bin: Delete there is a permanent delete, asked with our own question (Windows'
         // engine would ask its own "permanently delete?" instead: two different dialogs for the same thing, Discord 2026-11-23)
-        let permanent = permanent || rf_win::localized::is_network(&paths[0]) || !cx.global::<crate::settings::Settings>().delete_to_bin;
-        let ask = match cx.global::<crate::settings::Settings>().confirm_delete {
+        // An item named like a device (`nul`: `rf_win::fileops::device_named`) has no way into the Recycle Bin either, and was not
+        // deleted at all. It is deleted for good, and always asked, saying why: the user pressed Delete, not Shift+Delete.
+        let device = paths.iter().any(|p| rf_win::fileops::device_named(p));
+        let permanent = permanent || device || rf_win::localized::is_network(&paths[0]) || !cx.global::<crate::settings::Settings>().delete_to_bin;
+        let ask = device || match cx.global::<crate::settings::Settings>().confirm_delete {
             DeletePref::Always => true,
             DeletePref::PermanentOnly => permanent,
             DeletePref::Never => false,
@@ -872,6 +875,7 @@ impl FolderView {
         } else {
             (t!("Geri dönüşüm kutusuna taşınsın mı?"), format!("{what} {}", t!("geri dönüşüm kutusuna taşınacak.")))
         };
+        let msg = if device { format!("{msg} {}", t!("An item named like a Windows device (such as \"nul\") cannot go to the Recycle Bin.")) } else { msg };
         crate::prompt::show(
             title,
             Some(msg),
@@ -1655,7 +1659,14 @@ pub(crate) fn drag_archive_items_out(items: Vec<PathBuf>) {
     #[cfg(not(windows))]
     let ui_thread = 0u32;
     rf_win::dnd::drag_asked();
-    let handle = std::thread::spawn(move || crate::archive_view::extract_items(&items, &|| false, &mut |_| {}));
+    let handle = std::thread::spawn(move || {
+        let copies = crate::archive_view::extract_items(&items, &|| false, &mut |_| {});
+        // (so a drop of the copies back into the folder they came from is known: see `workspace::drop_files_then`)
+        if let Ok(c) = &copies {
+            crate::archive_view::note_dragged(&items, c);
+        }
+        copies
+    });
     rf_win::sta::run_drag(move |owner| {
         if let Err(e) = rf_win::dnd::drag_out_deferred(owner, ui_thread, handle) {
             log::warn!("drag: {e:#}");
