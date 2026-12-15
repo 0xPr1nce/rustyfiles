@@ -45,7 +45,7 @@
   <a href="https://sourceforge.net/projects/rustyfiles/"><img alt="Download from SourceForge" src="https://img.shields.io/badge/SourceForge-232326?style=for-the-badge&logo=sourceforge&logoColor=white"></a>
   <br>
   <a href="https://rustyfiles.com"><img alt="ウェブサイト" src="https://img.shields.io/badge/rustyfiles.com-232326?style=flat-square&logo=googlechrome&logoColor=white"></a>
-  <a href="https://discord.gg/K2banZ36zJ"><img alt="Discord に参加" src="https://img.shields.io/badge/Discord-5865F2?style=flat-square&logo=discord&logoColor=white"></a>
+  <a href="https://discord.gg/rustyfiles"><img alt="Discord に参加" src="https://img.shields.io/badge/Discord-5865F2?style=flat-square&logo=discord&logoColor=white"></a>
   <a href="https://github.com/sponsors/gelenmedya"><img alt="GitHub でスポンサーになる" src="https://img.shields.io/badge/Sponsor-EA4AAA?style=flat-square&logo=githubsponsors&logoColor=white"></a>
   <a href="https://www.buymeacoffee.com/ozerguzel"><img alt="コーヒーをおごる" src="https://img.shields.io/badge/Buy_me_a_coffee-FFDD00?style=flat-square&logo=buymeacoffee&logoColor=black"></a>
   <br>
@@ -360,7 +360,7 @@ cd rustyfiles
 
 </details>
 
-**質問やアイデアはありますか?** [Discord](https://discord.gg/K2banZ36zJ) で声をかけてください。または [rustyfiles.com](https://rustyfiles.com) をご覧ください。
+**質問やアイデアはありますか?** [Discord](https://discord.gg/rustyfiles) で声をかけてください。または [rustyfiles.com](https://rustyfiles.com) をご覧ください。
 
 ## 内部構造
 
@@ -457,6 +457,14 @@ rustyfiles はまだ若く、作者は Explorer の代わりに毎日使って�
 - [Awesome GPUI](https://github.com/zed-industries/awesome-gpui#productivity)（Productivity の項目）
 - [Awesome Rust](https://github.com/rust-unofficial/awesome-rust#file-manager)（File manager の項目）
 - [Scoop](https://scoop.sh)（独自のバケットから。[インストール](#インストール)を参照）
+
+## コントリビューター
+
+rustyfiles には 100 人以上がコードを送ってくれました。これまでに特に多く貢献してくれた方々：[oakawol](https://github.com/oakawol), [denfry](https://github.com/denfry), [ElectroUndead](https://github.com/ElectroUndead), [pham-noah](https://github.com/pham-noah), [MSedgeMC](https://github.com/MSedgeMC), [NKrN2](https://github.com/NKrN2), [jokwa135](https://github.com/jokwa135), [ericplane](https://github.com/ericplane), [EgeKayseri](https://github.com/EgeKayseri), [RightFS](https://github.com/RightFS), [Ruchir317](https://github.com/Ruchir317), [JosueMeserom](https://github.com/JosueMeserom)。
+
+セキュリティ上の問題を見つけて非公開で報告し、ほかの誰かに知られる前に修正できるようにしてくれた方々：[Ruchir317](https://github.com/Ruchir317), [ericplane](https://github.com/ericplane), [nqt-mnm](https://github.com/nqt-mnm), [Liam-G](https://github.com/Liam-G), [AlvistCruise](https://github.com/AlvistCruise), [pmrochen](https://github.com/pmrochen)。
+
+Issue を立ててくれた方、ベータを試してくれた方、Discord で誰かに答えてくれた方も皆その一員です。全員の一覧は [GitHub](https://github.com/gelenmedya/rustyfiles/graphs/contributors) にあります。
 
 ## サポーター
 
