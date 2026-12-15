@@ -438,20 +438,24 @@ fn run(slot: Arc<Slot>, cancel: Arc<AtomicBool>) {
     }
     let walk_stop = Arc::new(AtomicBool::new(false));
     let started = Instant::now();
-    let (s2, c2, w2) = (slot.clone(), cancel.clone(), walk_stop.clone());
+    let (s2, w2) = (slot.clone(), walk_stop.clone());
     let walk = std::thread::Builder::new().name("rf-indexer-walk".into()).spawn(move || {
         s2.progress.store(0, Ordering::Relaxed);
-        let fresh = Index::build_counting(&s2.root, &c2, &s2.progress);
+        // (the walk's own flag: the give-up below, or a cancel of the whole indexer, raises it)
+        let fresh = Index::build_counting(&s2.root, &w2, &s2.progress);
         s2.progress.store(0, Ordering::Relaxed);
         let stopped = w2.load(Ordering::Relaxed);
         (fresh, stopped)
     });
     let fresh = match walk {
         Ok(handle) => {
-            while quota(&slot.root, Some(started), Instant::now(), idle_for()) != Quota::GiveUp && !cancel.load(Ordering::Relaxed) {
+            while !handle.is_finished() && quota(&slot.root, Some(started), Instant::now(), idle_for()) != Quota::GiveUp && !cancel.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_secs(1));
             }
-            if quota(&slot.root, Some(started), Instant::now(), idle_for()) == Quota::GiveUp {
+            if cancel.load(Ordering::Relaxed) {
+                walk_stop.store(true, Ordering::Relaxed);
+            }
+            if !handle.is_finished() && quota(&slot.root, Some(started), Instant::now(), idle_for()) == Quota::GiveUp {
                 walk_stop.store(true, Ordering::Relaxed);
                 mark_stuck(&slot.root);
                 log::info!("indexer: {}: giving up a walk that did not finish in {} s (issue 2839)", slot.root.display(), started.elapsed().as_secs());
