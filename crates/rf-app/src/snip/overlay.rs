@@ -112,6 +112,7 @@ impl Render for OverlayView {
 
         let mut root = div()
             .id(("snip-overlay", self.ix))
+            .font_family(super::ui_font(cx))
             .relative()
             .size_full()
             .overflow_hidden()

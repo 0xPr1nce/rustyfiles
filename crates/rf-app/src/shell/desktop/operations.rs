@@ -237,7 +237,7 @@ impl DesktopView {
         crate::cut_marks::cutting((kind == Transfer::Move).then_some(paths.as_slice()));
         cx.notify();
         // OpenClipboard can wait on other apps: never on the UI thread
-        rf_win::sta::run(move |owner| match rf_win::clipboard::set_files(owner, &paths, kind) {
+        rf_win::sta::run_clipboard(move |owner| match rf_win::clipboard::set_files(owner, &paths, kind) {
             Ok(_) => crate::cut_marks::written(&paths),
             Err(e) => {
                 crate::cut_marks::cutting(None);
@@ -262,7 +262,7 @@ impl DesktopView {
         let at = self.take_menu_point(via);
         // GetClipboardData can block on a slow source app
         let (tx, rx) = oneshot::channel();
-        rf_win::sta::run(move |owner| {
+        rf_win::sta::run_clipboard(move |owner| {
             let _ = tx.send(rf_win::clipboard::get_files(owner).map_err(|e| log::warn!("desktop paste: {e:#}")).ok().flatten());
         });
         cx.spawn(async move |this, cx| {

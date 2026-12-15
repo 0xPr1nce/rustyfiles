@@ -337,7 +337,7 @@ fn found_mark<E: Styled + ParentElement>(title: &str, p: &Palette, row: E) -> E 
     )
 }
 
-fn collecting() -> bool {
+pub(crate) fn collecting() -> bool {
     COLLECT.with(|c| c.borrow().is_some())
 }
 
@@ -2154,6 +2154,14 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Kapalıyken diğer uygulamaların öğeleri menünün sonunda listelenir.")),
         sw("shell-sub", p, s.menu.shell_submenu, |s, v| s.menu.shell_submenu = v),
     ));
+    // the icon buttons' row as ordinary rows (2026-12-14)
+    v.push(card(
+        p,
+        L::Rows3,
+        t!("Simge düğmeleri yerine satırlar"),
+        Some(t!("Menünün üstündeki simge düğmeleri (kes, kopyala, yapıştır, yeniden adlandır, sil…) gösterilmez; bu komutlar menünün başında adları ve kısayollarıyla satır olarak listelenir.")),
+        sw("quick-rows", p, s.menu.quick_as_rows, |s, v| s.menu.quick_as_rows = v),
+    ));
     // Windows' pictures in the menus without the rest of the Explorer look (issue 407); in that look they are there already
     if !s.windows_file_explorer_theme {
         v.push(card(
@@ -2972,6 +2980,10 @@ fn hyperglass_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
             .into_any_element();
         rows.push(sub(p, which.title(), Some(which.desc()), control));
     }
+    rows.push(sub(
+        p, t!("Ekranı kaplayan pencerelerde kenar kırılmasını kapat"), None,
+        sw("hg-flat-maximized", p, s.hg_flat_maximized, |s, v| s.hg_flat_maximized = v),
+    ));
     // not a look but a cost: the glass of a window that is not in front stops following the screen (off by default)
     rows.push(sub(
         p,
@@ -3997,9 +4009,43 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             cx,
         )));
     }
+    // the accent colour over parts of the window's top, each on its own switch (2026-12-14)
+    let accent_parts = [s.accent_active_tab, s.accent_address_bar, s.accent_commandbar];
+    v.push((ag(AppearanceGroup::Theme), expander(
+        "accent-parts",
+        p,
+        L::Palette,
+        t!("Vurgu rengi pencerenin üstünde"),
+        Some(t!("Seçili sekme, adres çubuğu ve komut çubuğu vurgu renginin hafif bir tonunu alır, her biri kendi anahtarıyla.")),
+        None,
+        move || {
+            const PARTS: [(&str, &str); 3] = [
+                ("accent-active-tab", "Seçili sekme"),
+                ("accent-address-bar", "Adres çubuğu"),
+                ("accent-commandbar", "Komut çubuğu"),
+            ];
+            PARTS
+                .iter()
+                .enumerate()
+                .map(|(i, &(id, label))| {
+                    let on = accent_parts[i];
+                    sub(&pp, crate::i18n::t(label), None, switch(id, &pp, on, move |_, cx| settings::update(cx, |s| {
+                        let field = match i {
+                            0 => &mut s.accent_active_tab,
+                            1 => &mut s.accent_address_bar,
+                            _ => &mut s.accent_commandbar,
+                        };
+                        *field = !on;
+                    })))
+                })
+                .collect()
+        },
+        cx,
+    )));
     let home_hidden = s.home_hidden.clone();
     let recent_arrivals = s.recent_arrivals;
     let split_drives = s.home_split_drives;
+    let drives_list = s.home_drives_list;
     v.push((ag(AppearanceGroup::Home), expander(
         "home-sections",
         p,
@@ -4032,6 +4078,8 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             ));
             // the drives in groups, as This PC has them, each group on its own switch
             rows.push(sub(&pp, crate::i18n::t("Sürücüleri gruplara ayır"), Some(crate::i18n::t("Yerel diskler, çıkarılabilir sürücüler (USB, disk) ve ağ sürücüleri ayrı başlıklar altında gösterilir, Bu bilgisayar'daki gibi.")), switch("hm-split-drives", &pp, split_drives, move |_, cx| settings::update(cx, |s| s.home_split_drives = !split_drives))));
+            // the drives as This PC's Details view lists them, a row each (2026-12-14)
+            rows.push(sub(&pp, crate::i18n::t("Sürücüleri liste olarak göster"), Some(crate::i18n::t("Sürücüler kart yerine satır satır gösterilir: ad, doluluk çubuğu, toplam boyut, boş alan ve dosya sistemi, Bu bilgisayar'ın Ayrıntılar görünümündeki gibi.")), switch("hm-drives-list", &pp, drives_list, move |_, cx| settings::update(cx, |s| s.home_drives_list = !drives_list))));
             if split_drives {
                 for (key, id, label) in [("drives_local", "hm-drives-local", "Yerel diskler"), ("drives_removable", "hm-drives-removable", "Çıkarılabilir sürücüler"), ("drives_network", "hm-drives-network", "Ağ sürücüleri")] {
                     let on = !home_hidden.iter().any(|h| h == key);
@@ -4489,6 +4537,13 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         t!("Satırın boş yerinden seçim kutusu başlat"),
         Some(t!("Ayrıntılar ve Sütunlar görünümünde. Kapalıyken öğe, satırının neresinden tutulursa tutulsun sürüklenir.")),
         sw("row-box", p, s.row_selection_box, |s, v| s.row_selection_box = v),
+    ));
+    v.push(card(
+        p,
+        L::ListChecks,
+        t!("Ayrıntılar görünümünde yalnızca ad ve simgeyle seç"),
+        Some(t!("Satırın geri kalanı boş alan gibi davranır. Seçim kutusu yalnızca ada veya simgeye değdiğinde öğeyi seçer.")),
+        sw("details-name-only", p, s.details_name_only, |s, v| s.details_name_only = v),
     ));
     v.push(card(p, L::FolderUp, t!("Yukarı çıkınca önceki klasörü seç"), None, sw("prev-sel", p, s.select_previous_on_up, |s, v| s.select_previous_on_up = v)));
     v.push(card(
@@ -6250,7 +6305,7 @@ fn download_update_now(cx: &mut App) {
 
 const REPO_URL: &str = "https://github.com/gelenmedya/rustyfiles";
 const SITE_URL: &str = "https://rustyfiles.com";
-const DISCORD_URL: &str = "https://discord.gg/K2banZ36zJ";
+const DISCORD_URL: &str = "https://discord.gg/rustyfiles";
 const ISSUES_URL: &str = "https://github.com/gelenmedya/rustyfiles/issues/new";
 const RELEASES_URL: &str = "https://github.com/gelenmedya/rustyfiles/releases";
 

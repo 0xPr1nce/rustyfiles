@@ -570,6 +570,18 @@ fn group_key(g: GroupBy, e: &Entry, now: chrono::DateTime<chrono::Local>) -> (u3
     }
 }
 
+#[derive(Default)]
+struct NameTargets {
+    icon: Option<Bounds<Pixels>>,
+    label: Option<Bounds<Pixels>>,
+}
+
+impl NameTargets {
+    fn touches(&self, area: Bounds<Pixels>) -> bool {
+        self.icon.is_some_and(|b| b.intersects(&area)) || self.label.is_some_and(|b| b.intersects(&area))
+    }
+}
+
 struct Marquee {
     start: Point<Pixels>,
     cur: Point<Pixels>,
@@ -1502,6 +1514,7 @@ pub struct FolderView {
     pointer_away: bool,
     /// Rubber-band selection in list-content coordinates.
     marquee: Option<Marquee>,
+    name_targets: HashMap<u32, NameTargets>,
     /// Where the selection box reaches now (window px, inside the list's area) and how far the pointer is past the area's top
     /// (negative) or bottom (positive) edge, which scrolls the list (`marquee_moved`).
     marquee_at: Point<Pixels>,
@@ -1819,6 +1832,7 @@ impl FolderView {
             prefetch_serial: 0,
             pointer_away: false,
             marquee: None,
+            name_targets: HashMap::new(),
             marquee_at: Point::default(),
             marquee_over: 0.,
             marquee_scrolling: false,
@@ -6711,6 +6725,8 @@ impl FolderView {
             match self.view_mode {
                 ViewMode::Details => {
                     let pad = 4.0;
+                    let names_only = cx.global::<crate::settings::Settings>().details_name_only;
+                    let area = Bounds::from_corners(point(px(x0), px(y0)), point(px(x1), px(y1)));
                     let rows = if self.grouped() { self.rows.len() } else { n };
                     // the list's own pitch: it puts row i at i x its height in WHOLE device pixels, so at 175 % a 30 px row is 29.71 px
                     // apart and 30 drifted by 0.29 px a row, two rows off by row 100 (issue 807)
@@ -6735,7 +6751,9 @@ impl FolderView {
                                 r
                             };
                             if let Some(&ei) = self.visible.get(vi) {
-                                sel.insert(ei);
+                                if !names_only || self.name_targets.get(&ei).is_some_and(|t| t.touches(area)) {
+                                    sel.insert(ei);
+                                }
                             }
                         }
                     }
@@ -8652,6 +8670,27 @@ impl FolderView {
         .detach();
     }
 
+    // Use the clipped label and icon as laid out, including font, scaling and hidden extensions (#2784).
+    fn name_target(d: Div, vi: usize, ei: u32, icon: bool, hover: bool, hand: bool, cx: &Context<Self>) -> AnyElement {
+        let view = cx.entity();
+        d.relative().child(canvas(move |mut bounds, _, cx| {
+            view.update(cx, |this, _| {
+                bounds.origin = this.content_point(bounds.origin);
+                let targets = this.name_targets.entry(ei).or_default();
+                if icon { targets.icon = Some(bounds); } else { targets.label = Some(bounds); }
+            });
+        }, |_, _, _, _| {}).absolute().inset_0().size_full())
+        .id((if icon { "details-icon" } else { "details-label" }, vi))
+        .when(hand, |d| d.cursor_pointer())
+        .when(hover, |d| d.on_hover(cx.listener(move |this, on: &bool, _, cx| this.hover_row(vi, *on, cx))))
+        .into_any_element()
+    }
+
+    fn hits_name(&self, ei: u32, pos: Point<Pixels>) -> bool {
+        let at = self.content_point(pos);
+        self.name_targets.get(&ei).is_some_and(|t| t.touches(Bounds::from_corners(at, at)))
+    }
+
     fn render_rows(&mut self, range: std::ops::Range<usize>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = Palette::for_window(window);
         // the items a copy or a move is still writing here (a folder copied in shows up before its files are all in)
@@ -8663,6 +8702,11 @@ impl FolderView {
         let renamed = self.renamed.clone();
         let checkboxes = prefs.show_checkboxes;
         let hover_select = prefs.select_on_hover;
+        let names_only = prefs.details_name_only;
+        // Keep rows that scrolled out of view until the selection box is released (#2784).
+        if self.marquee.is_none() {
+            self.name_targets.clear();
+        }
         let alternating = prefs.alternating_rows;
         let single_click = prefs.single_click;
         let heat_now = prefs.heatmap.then(now_ms);
@@ -8886,6 +8930,7 @@ impl FolderView {
             };
             let rename_input = self.renaming.as_ref().filter(|(i, _)| *i == ei).map(|(_, inp)| inp.clone());
             let renaming_row = rename_input.is_some();
+            let hand = hand_cursor(single_click, e.is_dir());
             let name_el: AnyElement = match rename_input {
                 // the box grows to the left (border + padding) so the text keeps its place
                 Some(inp) => div()
@@ -8933,6 +8978,9 @@ impl FolderView {
                         .when(dim, |d| d.opacity(0.6))
                         .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true))
                         .child(name.clone());
+                    let plain = if names_only {
+                        Self::name_target(plain, vi, ei, false, hover_select, hand, cx)
+                    } else { plain.into_any_element() };
                     if arriving.iter().any(|n| n.eq_ignore_ascii_case(&e.name)) {
                         // still being written into: an arrow that breathes beside the name, until the transfer is over
                         h_flex()
@@ -8950,7 +8998,7 @@ impl FolderView {
                             )
                             .into_any_element()
                     } else {
-                        plain.into_any_element()
+                        plain
                     }
                 }
             };
@@ -8977,7 +9025,7 @@ impl FolderView {
                 .items_center()
                 .text_size(list_text)
                 .relative()
-                .when(hand_cursor(single_click, e.is_dir()), |d| d.cursor_pointer())
+                .when(!names_only && hand, |d| d.cursor_pointer())
                 .when(selected, |d| d.bg(p.selection).child(theme::selection_pill_joined(&p, sel_above, sel_below)))
                 // Settings → "Alternating row colors": by the visible index, which counts the rows as they are drawn (folded groups'
                 // rows are not in it), so the shading does not move when the list scrolls
@@ -8994,15 +9042,37 @@ impl FolderView {
                 })
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, ev: &MouseDownEvent, window, cx| this.on_row_mouse_down(vi, ev, window, cx)),
+                    cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                        if names_only && !this.hits_name(ei, ev.position) {
+                            this.text_hit = false;
+                            this.name_hit = false;
+                            this.icon_hit = false;
+                            this.slow_click = None;
+                            this.hover_pick = None;
+                            return;
+                        }
+                        this.on_row_mouse_down(vi, ev, window, cx);
+                    }),
                 )
-                .on_mouse_up(MouseButton::Left, cx.listener(move |this, ev: &MouseUpEvent, _, cx| this.on_row_mouse_up(vi, ev, cx)))
+                .on_mouse_up(MouseButton::Left, cx.listener(move |this, ev: &MouseUpEvent, _, cx| {
+                    if !names_only || this.hits_name(ei, ev.position) {
+                        this.on_row_mouse_up(vi, ev, cx);
+                    }
+                }))
                 .on_mouse_down(
                     MouseButton::Right,
-                    cx.listener(move |this, ev: &MouseDownEvent, window, cx| this.on_row_right_down(vi, Some(ev.position), window, cx)),
+                    cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                        if !names_only || renaming_row || this.hits_name(ei, ev.position) {
+                            this.on_row_right_down(vi, Some(ev.position), window, cx);
+                        }
+                    }),
                 )
                 .when_some(self.path_of(ei), |d, path| file_drop_target(d, path, e.is_dir(), &p, Some(cx.entity().downgrade())))
-                .on_mouse_down(MouseButton::Middle, cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.middle_open(vi, ev.modifiers.shift, ev.position, cx)))
+                .on_mouse_down(MouseButton::Middle, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                    if !names_only || this.hits_name(ei, ev.position) {
+                        this.middle_open(vi, ev.modifiers.shift, ev.position, cx);
+                    }
+                }))
                 .child(
                     h_flex()
                         .h_full()
@@ -9024,7 +9094,9 @@ impl FolderView {
                             px(16.),
                             e.link,
                             overlay,
-                        ), self.part_frac(ei))))
+                        ), self.part_frac(ei))).map(|d| if names_only {
+                            Self::name_target(d, vi, ei, true, hover_select, hand, cx)
+                        } else { d.into_any_element() }))
                         .child(name_el)
                         // encrypted: an archive member that needs a password, or an EFS file
                         .children((e.attrs & rf_core::attrs::ENCRYPTED != 0).then(|| Icon::new(L::Lock).size(px(12.)).flex_shrink_0().text_color(p.text_secondary)))
@@ -9132,7 +9204,7 @@ impl FolderView {
                 .children(prop_cells)))
                 .on_hover(cx.listener(move |this, on: &bool, window, cx| {
                     this.item_hover(vi, *on, window, cx);
-                    if hover_select {
+                    if hover_select && !names_only {
                         this.hover_row(vi, *on, cx);
                     }
                 }));
@@ -9837,6 +9909,13 @@ impl FolderView {
 
         // (the cards of each group: with the groups off they are all in the first)
         let split_drives = cx.global::<crate::settings::Settings>().home_split_drives;
+        // the drives as rows of a table, as This PC's Details view has them (`home_drives_list`, 2026-12-14)
+        let drives_list = cx.global::<crate::settings::Settings>().home_drives_list;
+        // that table's columns: name, how full, total size, free space, file system (the name gives way first when it is narrow)
+        const DL_NAME: f32 = 280.;
+        const DL_BAR: f32 = 220.;
+        const DL_SIZE: f32 = 100.;
+        const DL_FS: f32 = 80.;
         let mut drive_cards: [Vec<AnyElement>; 3] = Default::default();
         let mut drive_roots: [Vec<(PathBuf, bool)>; 3] = Default::default();
         for (i, d) in drives.into_iter().enumerate() {
@@ -9862,6 +9941,83 @@ impl FolderView {
             let bar_color = if frac > 0.9 { p.danger } else { p.accent };
             let menu_root = root.clone();
             drive_roots[slot].push((root.clone(), true));
+            if drives_list {
+                let full: SharedString = crate::places::drive_name(&d).into();
+                let tip = full.clone();
+                let sized = |text: String| h_flex().w(px(DL_SIZE)).flex_shrink_0().justify_end().whitespace_nowrap().child(text);
+                drive_cards[slot].push(
+                    h_flex()
+                        .id(("drive", i))
+                        .h(px(36.))
+                        .px_2()
+                        .gap_3()
+                        .items_center()
+                        .text_sm()
+                        .rounded(theme::RADIUS_SM)
+                        .border_1()
+                        .border_color(transparent_black())
+                        .cursor_pointer()
+                        .hover(|s| s.bg(p.hover))
+                        .child(
+                            h_flex()
+                                .w(px(DL_NAME))
+                                .min_w_0()
+                                .gap_2()
+                                .items_center()
+                                .child(home_icon(pack_icon(cx, places::drive_icon_names(d.kind), 20.).or(shell_icon), places::drive_icon(&d), 20., (!windows_file_explorer_theme).then_some(p.text_secondary)))
+                                .child(
+                                    div()
+                                        .id(("drive-name", i))
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .whitespace_nowrap()
+                                        .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                                        .child(full),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .w(px(DL_BAR))
+                                .flex_shrink_0()
+                                .h(px(14.))
+                                .bg(p.pressed)
+                                .child(div().h_full().bg(bar_color).w(relative(frac))),
+                        )
+                        .child(sized(if d.total > 0 { format::size(d.total) } else { String::new() }))
+                        .child(sized(if d.total > 0 { format::size(d.free) } else { String::new() }).text_color(p.text_secondary))
+                        .child(div().w(px(DL_FS)).flex_shrink_0().pl_2().whitespace_nowrap().text_color(p.text_secondary).child(d.fs.clone()))
+                        // where the space goes, as its own tab, as on the card
+                        .child(
+                            div()
+                                .id(("drive-usage", i))
+                                .size(px(24.))
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(theme::RADIUS_SM)
+                                .hover(|s| s.bg(p.hover))
+                                .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Disk kullanımını göster")).build(w, cx))
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    cx.stop_propagation();
+                                    cx.emit(FolderEvent::OpenInNewTab(Location::DiskUsage(usage_root.clone())))
+                                }))
+                                .child(Icon::new(L::ChartPie).size(px(14.)).text_color(p.text_secondary)),
+                        )
+                        .when(picked(&root), |d| d.bg(p.selection).border_color(p.accent))
+                        .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.home_tile_click(root.clone(), ev, cx)))
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |_, _: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                cx.emit(FolderEvent::SidebarMenu(menu_root.clone()));
+                            }),
+                        )
+                        .into_any_element(),
+                );
+                continue;
+            }
             drive_cards[slot].push(
                 card(("drive", i).into())
                     .min_w_0()
@@ -9954,6 +10110,29 @@ impl FolderView {
             };
             for ((key, title, cards), roots) in groups.into_iter().zip(drive_roots) {
                 if cards.is_empty() || !shown(key) {
+                    continue;
+                }
+                if drives_list {
+                    // one column, so the arrow keys go up and down the rows
+                    nav.push(HomeGroup { cols: 1, items: roots });
+                    let head = |text: &'static str, w: f32, end: bool| h_flex().w(px(w)).flex_shrink_0().when(end, |d| d.justify_end()).whitespace_nowrap().child(text);
+                    let header = h_flex()
+                        .h(px(28.))
+                        .px_2()
+                        .gap_3()
+                        .items_center()
+                        .text_xs()
+                        .text_color(p.text_secondary)
+                        .border_b_1()
+                        .border_color(p.border)
+                        .child(h_flex().w(px(DL_NAME)).min_w_0().child(t!("Ad")))
+                        .child(head(t!("Doluluk"), DL_BAR, false))
+                        .child(head(t!("Toplam boyut"), DL_SIZE, true))
+                        .child(head(t!("Boş alan"), DL_SIZE, true))
+                        .child(head(t!("Dosya sistemi"), DL_FS, false).pl_2());
+                    // (as wide as its columns: the header's line stopped nowhere on a wide window)
+                    let table_w = DL_NAME + DL_BAR + 2. * DL_SIZE + DL_FS + 24. + 5. * 12. + 16.;
+                    drive_sections.push(v_flex().gap_2().child(section(title)).child(v_flex().max_w(px(table_w)).gap_0p5().child(header).children(cards)).into_any_element());
                     continue;
                 }
                 nav.push(HomeGroup { cols: tile_cols(avail, 240., 340., 12.) as usize, items: roots });
@@ -10155,7 +10334,11 @@ impl FolderView {
                             let shift = false;
                             // Below Windows' own rows, "Remove from recent items" (issue 2360): it takes the item off Home's
                             // list only; the file and Windows' own recent items are left alone.
-                            let extra = vec![rf_win::ctxmenu::ExtraItem { id: 1, label: t!("Son kullanılanlardan kaldır").to_string(), enabled: true }];
+                            // and "Open file location": the folder a recent file is in, which Windows' menu doesn't offer (Discord, 2026-12-14)
+                            let extra = vec![
+                                rf_win::ctxmenu::ExtraItem { id: 2, label: t!("Dosya konumunu aç").to_string(), enabled: true },
+                                rf_win::ctxmenu::ExtraItem { id: 1, label: t!("Son kullanılanlardan kaldır").to_string(), enabled: true },
+                            ];
                             let remove_path = path.clone();
                             let (tx, rx) = futures::channel::oneshot::channel::<rf_win::ctxmenu::MenuOutcome>();
                             rf_win::sta::run(move |owner| {
@@ -10175,9 +10358,11 @@ impl FolderView {
                                 });
                                 let _ = tx.send(outcome);
                             });
-                            cx.spawn(async move |_, cx| {
+                            cx.spawn(async move |this, cx| {
                                 let outcome = rx.await.unwrap_or(rf_win::ctxmenu::MenuOutcome::Dismissed);
-                                if outcome == rf_win::ctxmenu::MenuOutcome::Custom(1) {
+                                if outcome == rf_win::ctxmenu::MenuOutcome::Custom(2) {
+                                    let _ = this.update(cx, |v, cx| v.show_location(&remove_path, cx));
+                                } else if outcome == rf_win::ctxmenu::MenuOutcome::Custom(1) {
                                     let at = crate::places::now_ms_pub();
                                     cx.update(|cx| crate::settings::update(cx, |s| {
                                         if let Some(e) = s.recent_removed.iter_mut().find(|(q, _)| *q == remove_path) {
@@ -10858,6 +11043,9 @@ fn static_column(
     let empty_view = view.clone();
     let empty_dir = dir.clone();
     let (menu_view, menu_dir) = (view.clone(), dir.clone());
+    // files dropped on the column's own space go into the column's folder (issue 2670)
+    let (drop_dir, over_dir, hint_dir) = (dir.clone(), dir.clone(), dir.clone());
+    let (drop_color, drop_border) = (p.selection, p.accent);
     let has_rows = list.as_ref().is_some_and(|l| !l.is_empty());
     // (a scrollbar's own id per column: the column's id carries a number or a name)
     let bar_key = {
@@ -10969,6 +11157,19 @@ fn static_column(
         .on_mouse_down(MouseButton::Right, move |_, window, cx| {
             cx.stop_propagation();
             menu_view.update(cx, |v, cx| v.background_menu_in_column(menu_dir.clone(), window, cx));
+        })
+        // Files dropped on the column's empty space, or on one of its files, go into this column's folder, as in Finder. A folder
+        // row takes its own drop first (`file_drop_target`). Without this the drop reached the list around all the columns, which
+        // hands it to the current column's folder: for a file dragged from there, the folder it came from, so nothing happened
+        // (issue 2670).
+        .drag_over::<ExternalPaths>(move |s, paths, _, _| {
+            if valid_item_drop(paths.paths(), &over_dir, true) { s.bg(drop_color).border_1().border_color(drop_border) } else { s }
+        })
+        .on_drag_move::<ExternalPaths>(drop_effect_over(hint_dir))
+        .on_drop(move |paths: &ExternalPaths, _, cx| {
+            if valid_item_drop(paths.paths(), &drop_dir, true) {
+                crate::workspace::drop_files(paths, drop_dir.clone(), cx);
+            }
         })
         // the same thin scrollbar as the other layouts (issue 560: "add scroll bar on the column view list")
         .relative()
@@ -11871,6 +12072,18 @@ fn row_press_band(mode: ViewMode, on_item: bool, was_selected: bool, boxes_from_
 
 #[cfg(test)]
 mod row_press_tests {
+    #[test]
+    fn details_box_must_reach_the_icon_or_the_visible_label() {
+        use super::{Bounds, NameTargets, point, px};
+        let rect = |x, y, r, b| Bounds::from_corners(point(px(x), px(y)), point(px(r), px(b)));
+        let targets = NameTargets { icon: Some(rect(18., 7., 34., 23.)), label: Some(rect(42., 5., 93., 25.)) };
+        assert!(targets.touches(rect(20., 10., 20., 10.)));
+        assert!(targets.touches(rect(92., 0., 120., 90.)));
+        assert!(!targets.touches(rect(35., 0., 41., 90.)));
+        assert!(!targets.touches(rect(94., 0., 400., 90.)));
+        assert!(!targets.touches(rect(0., 0., 400., 4.)));
+    }
+
     use super::{ViewMode, row_press_band};
 
     #[test]

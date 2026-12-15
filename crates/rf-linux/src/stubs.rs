@@ -586,6 +586,7 @@ pub mod glass {
     pub fn set_look(_look: LookParams) {}
     pub fn set_freezable(_hwnd: isize, _on: bool) {}
     pub fn set_freeze_when_behind(_on: bool) {}
+    pub fn set_flat_maximized(_on: bool) {}
     pub fn pointer_over(_hwnd: isize) {}
 }
 
@@ -1363,12 +1364,6 @@ pub mod package {
     pub fn store_update_available() -> anyhow::Result<bool> { Ok(false) }
     pub fn launch_path(exe: &Path) -> PathBuf { exe.to_path_buf() }
     pub fn is_packaged() -> bool { false }
-}
-
-pub mod collate {
-    use std::cmp::Ordering;
-    pub fn compare_chars(a: char, b: char) -> Ordering { a.to_lowercase().cmp(b.to_lowercase()) }
-    pub fn compare_strs(a: &str, b: &str) -> Ordering { a.to_lowercase().cmp(&b.to_lowercase()) }
 }
 
 pub mod folder_procs {

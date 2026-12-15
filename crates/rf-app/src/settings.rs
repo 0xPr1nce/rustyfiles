@@ -652,6 +652,10 @@ pub struct MenuPrefs {
     pub git_menu: bool,
     /// Shell extensions under "Show more options" (off = listed at the bottom of the menu).
     pub shell_submenu: bool,
+    /// The row of icon buttons at the top of a menu (cut, copy, paste, rename, share, delete, properties) is gone, and its commands are
+    /// ordinary rows with their names and keys at the top of the menu instead. Off. A user asked on 2026-12-14 to turn that row off
+    /// ("not that useful to me") and for a longer menu.
+    pub quick_as_rows: bool,
     /// A program that puts the same command into Windows 11's new menu and into the classic one (NanaZip does) is listed once: with
     /// this on the classic entry is the one kept, else the new one, as Windows' own first menu shows it. A user on Discord,
     /// 2026-11-24: "Only one item should be present, and we need a switch to select the preference (classic vs. modern)".
@@ -703,6 +707,7 @@ impl Default for MenuPrefs {
             move_to: false,
             git_menu: true,
             shell_submenu: true,
+            quick_as_rows: false,
             prefer_classic_commands: false,
             program_commands: ProgramCommands::Both,
             hidden_commands: Vec::new(),
@@ -917,6 +922,9 @@ pub struct Settings {
     /// The Home page's drives are three groups, as in This PC: local disks, removable drives (USB, discs) and network drives (off: one list).
     /// A group can be hidden on its own with `home_hidden` ("drives_local", "drives_removable", "drives_network").
     pub home_split_drives: bool,
+    /// The Home page's drives are rows of a table, as This PC's Details view has them (name, a bar of how full, total size, free
+    /// space, file system), instead of cards. Off. A user asked for it on 2026-12-14, with a picture of This PC.
+    pub home_drives_list: bool,
     /// "Clear" on Home's recent items: only items used after this moment are listed (Windows'
     /// own list of recent items is left alone).
     pub recent_cleared_ms: i64,
@@ -1000,6 +1008,12 @@ pub struct Settings {
     pub hidden_places: Vec<String>,
     /// The accent colour of rustyfiles as "#RRGGBB"; empty: Windows' own accent (Settings > Appearance).
     pub accent_color: String,
+    /// A light wash of the accent colour over parts of the window's top, each on its own switch (Settings › Appearance › Theme): the
+    /// selected tab, the address bar and the command bar. All off. A user asked on 2026-12-14 for "accent colour in the header or a
+    /// few other elements of the UI", with a switch for each; the whole tab row in the accent was tried and found too much.
+    pub accent_active_tab: bool,
+    pub accent_address_bar: bool,
+    pub accent_commandbar: bool,
     /// The user's own programs for kinds of files (Settings > File types; `rf_core::openrules`): the first program of a list opens
     /// such a file on a double click, all of them stand first under "Open with". Only rustyfiles follows them.
     pub open_rules: Vec<rf_core::openrules::OpenRule>,
@@ -1228,6 +1242,7 @@ pub struct Settings {
     pub hg_frost: u8,
     pub hg_tint: u8,
     pub hg_refraction: u8,
+    pub hg_flat_maximized: bool,
     pub hg_saturation: u8,
     pub hg_surface: u8,
     /// Freeze the glass of this app's windows while they are not in front: the last picture stays and nothing is captured or drawn for
@@ -1370,6 +1385,7 @@ pub struct Settings {
     /// In the Details and Columns views a press on the empty space of a row starts a selection box, as in Explorer (issue 239). Off:
     /// the item is dragged from anywhere on its row, as before 0.9.9 (asked for on Discord, 2026-11-24: "It feels off").
     pub row_selection_box: bool,
+    pub details_name_only: bool,
     pub select_previous_on_up: bool,
     pub decimal_sizes: bool,
     /// With binary sizes: KiB, MiB, GiB instead of Explorer's KB, MB, GB (a request on Discord, 2026-11-23).
@@ -1731,6 +1747,10 @@ pub struct Settings {
     pub dock_tray_compact: bool,
     /// The tray icons in two rows at their usual size (off). Issue 34: compact was too small on a wide screen.
     pub dock_tray_two_rows: bool,
+    /// Every tray icon of the right island stands in the strip at all times (off): no cap, no chevron, nothing waits in the hidden-icons
+    /// panel. The strip grows to the left as far as its icons need, and the island's width follows. A dock that is off by default
+    /// (a new setting) and has its own switch on the Dock page and in the island's menu.
+    pub dock_tray_all_icons: bool,
     /// Turning the mouse wheel over a running app's icon in the dock turns that app's own sound level up or down (on; issue 21).
     pub dock_scroll_volume: bool,
     /// How much the dock's icons grow under the pointer (off / subtle / full).
@@ -1794,6 +1814,10 @@ pub struct Settings {
     /// With `shell_hide_taskbar`: Explorer's own auto-hide is NOT turned on, so the hidden taskbar does not slide up when the pointer
     /// touches the screen's edge (off: the auto-hide is turned on, as before; see `shell/taskbar_hide.rs`).
     pub shell_taskbar_fully_hidden: bool,
+    /// The shell's media and volume keys while nobody owns the shell window: the part of `shell/live.rs` that takes the keys
+    /// Explorer would have answered (issue 2761). Like the five parts above it is on by default and follows the one dock switch:
+    /// with Explorer away these keys are dead without it, and beside Explorer it does nothing either way.
+    pub shell_volume_keys: bool,
     /// With `shell_hide_taskbar`: Windows keeps its minimize and restore flight, to where the window's button is on the hidden taskbar
     /// (off: the dock's shell hook drops that flight, as since 1.1.6; Discord, 2026-12-10: "app windows lose their transitions").
     /// See `shell/taskbar_hide.rs`.
@@ -1801,6 +1825,9 @@ pub struct Settings {
     /// Every screen snip is also saved to Pictures\Screenshots without asking (off: it is only copied to the clipboard, and the
     /// notice's Kaydet button saves it by hand). See `snip/`.
     pub snip_autosave: bool,
+    /// A short sound when a snip is taken (on: the user, 2026-12-15, "there is still no sound when I snip"; it can be turned off).
+    /// See `snip/` and `rf_win::sound::shutter`.
+    pub snip_sound: bool,
     /// Set once a build with the one switch has read the file (`dock/parts.rs`, FILES FROM BEFORE). While the file does not have it and
     /// has the dock on, the parts it does not name are held off (see [`Settings::migrate`]); the first save writes it, together with the
     /// held values, so that the hold survives the marker.
@@ -1931,6 +1958,7 @@ impl Default for Settings {
             drive_place_icons: Vec::new(),
             home_hidden: Vec::new(),
             home_split_drives: false,
+            home_drives_list: false,
             recent_cleared_ms: 0,
             recent_removed: Vec::new(),
             search_history: Vec::new(),
@@ -1960,6 +1988,9 @@ impl Default for Settings {
             hidden_drives: Vec::new(),
             hidden_places: Vec::new(),
             accent_color: String::new(),
+            accent_active_tab: false,
+            accent_address_bar: false,
+            accent_commandbar: false,
             open_rules: Vec::new(),
             open_packaged_alone: false,
             run_in_background: true,
@@ -2056,6 +2087,7 @@ impl Default for Settings {
             hg_frost: HG_DEFAULT[0],
             hg_tint: HG_DEFAULT[1],
             hg_refraction: HG_DEFAULT[2],
+            hg_flat_maximized: false,
             hg_saturation: HG_DEFAULT[3],
             hg_surface: HG_DEFAULT[4],
             hg_freeze_behind: false,
@@ -2122,6 +2154,7 @@ impl Default for Settings {
             type_to_search: false,
             double_click_up: true,
             row_selection_box: true,
+            details_name_only: false,
             select_previous_on_up: true,
             decimal_sizes: false,
             binary_prefixes: false,
@@ -2256,6 +2289,7 @@ impl Default for Settings {
             dock_win_search: false,
             dock_tray_compact: false,
             dock_tray_two_rows: false,
+            dock_tray_all_icons: false,
             dock_scroll_volume: true,
             dock_magnify: DockMagnify::Full,
             dock_hover_previews: true,
@@ -2280,8 +2314,10 @@ impl Default for Settings {
             shell_tray_host: true,
             shell_hide_taskbar: true,
             shell_taskbar_fully_hidden: false,
+            shell_volume_keys: true,
             dock_minimize_flight: false,
             snip_autosave: false,
+            snip_sound: true,
             dock_one_switch: false,
             parts_unnamed_in_old_file: Vec::new(),
             desktop_icon_this_pc: Default::default(),
@@ -2896,6 +2932,7 @@ impl Settings {
         // HyperGlass: the engine redraws every glass window once when the look changes, and does nothing for the same look again
         HG_SURFACE.store(self.hg_surface.min(100), Ordering::Relaxed);
         rf_win::glass::set_look(self.hyperglass_look());
+        rf_win::glass::set_flat_maximized(self.hg_flat_maximized);
         if crate::background::DOCK_PROCESS.load(Ordering::Relaxed) {
             rf_win::glass::set_tint_opacity_override(self.dock_opacity.map(|v| f32::from(v.min(100)) / 100.0));
         }
@@ -3563,14 +3600,16 @@ yeni_alan = 3").unwrap();
 
     #[test]
     fn hyperglass_values_round_trip() {
-        let s = Settings { hg_frost: 0, hg_tint: 100, hg_refraction: 13, hg_saturation: 77, hg_surface: 5, ..Default::default() };
+        let s = Settings { hg_frost: 0, hg_tint: 100, hg_refraction: 13, hg_flat_maximized: true, hg_saturation: 77, hg_surface: 5, ..Default::default() };
         let text = toml::to_string_pretty(&s).unwrap();
         let back = Settings::parse_lenient(&text).unwrap();
         assert_eq!((back.hg_frost, back.hg_tint, back.hg_refraction, back.hg_saturation, back.hg_surface), (0, 100, 13, 77, 5));
+        assert!(back.hg_flat_maximized);
         // an old file has none of them: every one is the default
         let old = Settings::parse_lenient("theme = \"dark\"
 ").unwrap();
         assert_eq!(super::HG_DEFAULT, [old.hg_frost, old.hg_tint, old.hg_refraction, old.hg_saturation, old.hg_surface]);
+        assert!(!old.hg_flat_maximized);
     }
 
     #[test]

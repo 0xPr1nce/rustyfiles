@@ -156,6 +156,8 @@ pub struct Keys {
     pub tray_compact: bool,
     /// The tray in two rows: the same.
     pub tray_two_rows: bool,
+    /// Every tray icon in the strip: the running dock lays its tray strip out again (no cap, no hidden-icons panel).
+    pub tray_all_icons: bool,
     /// The "Show desktop" strip and the names under the icons: the islands are drawn again.
     pub show_desktop: bool,
     /// The clock's seconds: the right island's clock changes its text and its pace.
@@ -202,10 +204,10 @@ pub struct Keys {
     pub apps_where: crate::settings::DockAppsWhere,
     /// The middle island's places, ignored apps and line between pinned and running apps: the island is built again when they change.
     pub middle_shape: (bool, bool, bool, String, bool),
-    /// Which of the dock's five parts run (`parts::run_flags`), in this order: desktop cover, hiding Windows' taskbar, the Windows key,
-    /// Alt+Tab, the tray host. The dock starts or stops each of them when it reads the file, so the reload must not wait for its 5 s
+    /// Which of the dock's six parts run (`parts::run_flags`), in this order: desktop cover, hiding Windows' taskbar, the Windows key,
+    /// Alt+Tab, the tray host, the volume keys. The dock starts or stops each of them when it reads the file, so the reload must not wait for its 5 s
     /// look at the file's date. These are the RESULT of the one switch and each part's own value, so the one switch moves all five.
-    pub shell: [bool; 5],
+    pub shell: [bool; 6],
     /// The islands' corner radius: the running dock lays its islands out again.
     pub corner_radius: u8,
     /// The previews' size: read when a preview opens.
@@ -242,6 +244,7 @@ impl Keys {
             side_size: s.dock_side_size,
             tray_compact: s.dock_tray_compact,
             tray_two_rows: s.dock_tray_two_rows,
+            tray_all_icons: s.dock_tray_all_icons,
             show_desktop: s.dock_show_desktop,
             clock_seconds: s.dock_clock_seconds,
             battery_level: s.dock_battery_level,
@@ -457,6 +460,87 @@ fn shell_owns_the_dock(switch_on: bool, explorer_is_shell: bool) -> bool {
     switch_on && !explorer_is_shell
 }
 
+/// The message the dock sends the main rustyfiles after a row of its right-click menu changed a setting: this, then
+/// [`MenuSettings`] as JSON.
+pub const MENU_SETTINGS_PREFIX: &str = "\u{1}dock-menu-settings:";
+
+/// The settings the dock's right-click menu changes (`island_menu`), as the dock holds them after the change.
+///
+/// WHY (issue 2717: magnification picked in the dock's menu did not show in the open Settings window). The dock is a process of its
+/// own: it writes the settings file, but the main rustyfiles reads that file only when it starts. Its Settings page kept showing the
+/// old value, and its next change of any setting wrote the old value back. The values travel in the message, so the main app needs
+/// no read of the file on its interface thread.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MenuSettings {
+    status_hidden: Vec<String>,
+    show_desktop: bool,
+    tray_compact: bool,
+    tray_two_rows: bool,
+    tray_all_icons: bool,
+    autohide: bool,
+    lock_icons: bool,
+    labels: bool,
+    magnify: crate::settings::DockMagnify,
+    hide_recycle_bin: bool,
+    hide_downloads: bool,
+    show_task_manager: bool,
+}
+
+impl MenuSettings {
+    pub fn of(s: &Settings) -> Self {
+        Self {
+            status_hidden: s.dock_status_hidden.clone(),
+            show_desktop: s.dock_show_desktop,
+            tray_compact: s.dock_tray_compact,
+            tray_two_rows: s.dock_tray_two_rows,
+            tray_all_icons: s.dock_tray_all_icons,
+            autohide: s.dock_autohide,
+            lock_icons: s.dock_lock_icons,
+            labels: s.dock_labels,
+            magnify: s.dock_magnify,
+            hide_recycle_bin: s.dock_hide_recycle_bin,
+            hide_downloads: s.dock_hide_downloads,
+            show_task_manager: s.dock_show_task_manager,
+        }
+    }
+
+    pub fn apply(self, s: &mut Settings) {
+        s.dock_status_hidden = self.status_hidden;
+        s.dock_show_desktop = self.show_desktop;
+        s.dock_tray_compact = self.tray_compact;
+        s.dock_tray_two_rows = self.tray_two_rows;
+        s.dock_tray_all_icons = self.tray_all_icons;
+        s.dock_autohide = self.autohide;
+        s.dock_lock_icons = self.lock_icons;
+        s.dock_labels = self.labels;
+        s.dock_magnify = self.magnify;
+        s.dock_hide_recycle_bin = self.hide_recycle_bin;
+        s.dock_hide_downloads = self.hide_downloads;
+        s.dock_show_task_manager = self.show_task_manager;
+    }
+
+    pub fn encode(&self) -> String {
+        format!("{MENU_SETTINGS_PREFIX}{}", serde_json::to_string(self).unwrap_or_default())
+    }
+
+    /// None: not this message (or one this version cannot read).
+    pub fn decode(msg: &str) -> Option<Self> {
+        serde_json::from_str(msg.trim().strip_prefix(MENU_SETTINGS_PREFIX)?).ok()
+    }
+}
+
+/// In the dock process, after its menu changed a setting: hands the menu's settings to the main rustyfiles, if it runs (off the UI
+/// thread: a pipe write).
+pub fn tell_main_app(s: &Settings) {
+    if !crate::background::DOCK_PROCESS.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let msg = MenuSettings::of(s).encode();
+    std::thread::spawn(move || {
+        let _ = rf_win::single_instance::send_to(&rf_win::single_instance::instance_name(), &msg);
+    });
+}
+
 /// At the start of the main rustyfiles: starts the dock when the setting is on (off the UI thread).
 pub fn start_if_wanted(s: &Settings) {
     if !s.dock_enabled || crate::background::side_process() || disabled_by_environment() {
@@ -476,6 +560,25 @@ mod tests {
         assert!(shell_owns_the_dock(true, false), "shell mode: the guard's host owns the dock");
         assert!(!shell_owns_the_dock(true, true), "switched on during an Explorer session: started as before");
         assert!(!shell_owns_the_dock(false, false) && !shell_owns_the_dock(false, true), "no shell mode: as before");
+    }
+
+    /// Issue 2717: what the dock's menu set reaches the main app's settings whole, and nothing else of them changes.
+    #[test]
+    fn the_menus_settings_travel_to_the_main_app() {
+        let mut dock = Settings::default();
+        dock.dock_magnify = crate::settings::DockMagnify::Full;
+        dock.dock_autohide = !dock.dock_autohide;
+        dock.dock_labels = !dock.dock_labels;
+        dock.dock_status_hidden = vec!["network".to_string()];
+        let msg = MenuSettings::of(&dock).encode();
+        assert!(msg.starts_with(MENU_SETTINGS_PREFIX) && !msg.contains('\n'), "one line on the pipe: {msg}");
+        let mut main = Settings::default();
+        main.dock_enabled = !dock.dock_enabled;
+        MenuSettings::decode(&msg).expect("the message reads back").apply(&mut main);
+        assert_eq!(MenuSettings::of(&main), MenuSettings::of(&dock));
+        assert_eq!(main.dock_enabled, !dock.dock_enabled, "a setting the menu does not change stays the main app's");
+        assert_eq!(MenuSettings::decode("C:\\Users\\x"), None, "a folder to open is not this message");
+        assert_eq!(MenuSettings::decode(&format!("{MENU_SETTINGS_PREFIX}{{broken")), None);
     }
 
     #[test]
@@ -516,7 +619,7 @@ mod tests {
     }
 
     fn keys(reserve: bool, city: &str) -> Keys {
-        Keys { reserve, position: crate::settings::DockPosition::Bottom, city: city.into(), weather_location: false, look: [52, 50, 67, 62], magnify: crate::settings::DockMagnify::Full, animations: crate::settings::AnimPref::System, own_start: true, own_control_centre: true, volume_mixer: false, own_calendar: true, own_notifications: true, status: Default::default(), side_tall: false, side_same: true, side_size: 100, tray_compact: false, tray_two_rows: false, show_desktop: false, clock_seconds: false, battery_level: false, labels: false, pins_left: false, apps_left: false, left_centre: None, seasonal: false, hover_previews: true, hyperisland: false, app_menu: true, gap_menu: false, thin_when_maximized: true, compact_when_thin: false, window_titles: false, maximized_backdrop: crate::settings::DockMaximizedBackdrop::Off, backdrop_always: false, app_theme: None, start_recommended: true, start_grow: true, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, middle_shape: (false, false, false, String::new(), false), shell: [false; 5], corner_radius: 24, preview_size: 100, desktop_live_wallpaper: false, cursor_blur: (false, rf_win::cursor_blur::Params::default().opacity, rf_win::cursor_blur::Params::default().length, rf_win::cursor_blur::Params::default().min_speed, rf_win::cursor_blur::Params::default().hide, false), icon_shadow: false, keep_thin_on_hover: false }
+        Keys { reserve, position: crate::settings::DockPosition::Bottom, city: city.into(), weather_location: false, look: [52, 50, 67, 62], magnify: crate::settings::DockMagnify::Full, animations: crate::settings::AnimPref::System, own_start: true, own_control_centre: true, volume_mixer: false, own_calendar: true, own_notifications: true, status: Default::default(), side_tall: false, side_same: true, side_size: 100, tray_compact: false, tray_two_rows: false, tray_all_icons: false, show_desktop: false, clock_seconds: false, battery_level: false, labels: false, pins_left: false, apps_left: false, left_centre: None, seasonal: false, hover_previews: true, hyperisland: false, app_menu: true, gap_menu: false, thin_when_maximized: true, compact_when_thin: false, window_titles: false, maximized_backdrop: crate::settings::DockMaximizedBackdrop::Off, backdrop_always: false, app_theme: None, start_recommended: true, start_grow: true, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, middle_shape: (false, false, false, String::new(), false), shell: [false; 6], corner_radius: 24, preview_size: 100, desktop_live_wallpaper: false, cursor_blur: (false, rf_win::cursor_blur::Params::default().opacity, rf_win::cursor_blur::Params::default().length, rf_win::cursor_blur::Params::default().min_speed, rf_win::cursor_blur::Params::default().hide, false), icon_shadow: false, keep_thin_on_hover: false }
     }
 
     #[test]
@@ -620,18 +723,18 @@ mod tests {
         let base = Settings { dock_enabled: true, ..Default::default() };
         let mut told = Some(Keys::of(&base));
         assert!(!needs_reload(&mut told, Keys::of(&base)));
-        // the switch moves all five at once
+        // the switch moves all six at once
         let mut told = Some(Keys::of(&base));
         assert!(needs_reload(&mut told, Keys::of(&Settings { dock_enabled: false, ..base.clone() })));
-        assert_eq!(Keys::of(&Settings { dock_enabled: false, ..base.clone() }).shell, [false; 5]);
-        assert_eq!(Keys::of(&base).shell, [true; 5]);
+        assert_eq!(Keys::of(&Settings { dock_enabled: false, ..base.clone() }).shell, [false; 6]);
+        assert_eq!(Keys::of(&base).shell, [true; 6]);
         // each part's own value moves its own flag while the switch is on
         for (i, p) in Part::ALL.into_iter().enumerate() {
             let mut s = base.clone();
             p.set_own_value(&mut s, false);
             let mut told = Some(Keys::of(&base));
             assert!(needs_reload(&mut told, Keys::of(&s)), "{p:?}");
-            let mut want = [true; 5];
+            let mut want = [true; 6];
             want[i] = false;
             assert_eq!(Keys::of(&s).shell, want);
             // with the switch off the override changes nothing that runs: no reload
