@@ -55,6 +55,17 @@ pub fn pin_labels(pins: &[(String, &std::path::Path)]) -> Vec<String> {
         .collect()
 }
 
+/// The name a pinned folder is shown with. A pin named after its folder keeps that name as it is (issue 2934: a folder
+/// named Test was shown with the Chinese word for test because the name went through the interface translation). Only a
+/// built in folder title is translated. A folder with a name of its own in desktop.ini shows that name.
+pub fn pin_title(pin: &Pinned) -> String {
+    if pin.title == rf_core::history::pin_name(&pin.path) {
+        rf_win::localized::label_if_known(&pin.path).map_or_else(|| pin.title.clone(), |l| l.to_string())
+    } else {
+        crate::i18n::td(&pin.title)
+    }
+}
+
 #[cfg(test)]
 mod pin_label_tests {
     use std::path::Path;
@@ -66,6 +77,12 @@ mod pin_label_tests {
         // a drive's root has no parent to name
         let roots = [("D:".to_string(), Path::new(r"D:\")), ("D:".to_string(), Path::new(r"D:\"))];
         assert_eq!(super::pin_labels(&roots), ["D:", "D:"]);
+    }
+
+    #[test]
+    fn a_pin_named_after_its_folder_keeps_that_name() {
+        let pin = super::Pinned { title: "Test".to_string(), path: std::path::PathBuf::from(r"C:\work\Test"), icon: super::L::Folder, shell_icon: None };
+        assert_eq!(super::pin_title(&pin), "Test");
     }
 
     /// The sidebar's user folders section lists them in the alphabetical order of their names, as "This PC" did (accents aside).

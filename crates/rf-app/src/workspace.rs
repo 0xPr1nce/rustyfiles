@@ -902,8 +902,8 @@ fn update_jump_list(places: &crate::places::Places) {
     if !places.loaded || !places.extras_loaded || std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_some() || std::env::var_os("RUSTYFILES_INSTANCE").is_some() {
         return;
     }
-    // in the UI language, as the sidebar shows them (a default pin's title is its Turkish name)
-    let pins: Vec<(String, PathBuf)> = places.pinned.iter().map(|p| (crate::i18n::td(&p.title), p.path.clone())).collect();
+    // as the sidebar shows them: a built in title in the UI language and a folder name as it is
+    let pins: Vec<(String, PathBuf)> = places.pinned.iter().map(|p| (crate::places::pin_title(p), p.path.clone())).collect();
     // the folders used last (Windows' recent items), without the pinned ones
     let recent: Vec<(String, PathBuf)> = places
         .recent
@@ -7731,15 +7731,9 @@ impl Workspace {
         // the open folder is already a selected row of the sidebar (a pinned folder or a drive): the tree draws no second selection
         let mut shown_elsewhere = pinned.iter().any(|f| cur == Location::Path(f.path.clone()));
         let labels = {
-            // a pin named after its folder shows the folder's own name from desktop.ini, as the list and Explorer do (#2379; the
-            // cache only: the places' reading filled it on a worker)
-            let named: Vec<(String, &std::path::Path)> = pinned
-                .iter()
-                .map(|f| {
-                    let own = (f.title == rf_core::history::pin_name(&f.path)).then(|| rf_win::localized::label_if_known(&f.path)).flatten();
-                    (own.map_or_else(|| crate::i18n::td(&f.title), |l| l.to_string()), f.path.as_path())
-                })
-                .collect();
+            // a pin shows its own folder name or the name from desktop.ini and only a built in title is translated
+            // (the cache only: the places reading filled it on a worker)
+            let named: Vec<(String, &std::path::Path)> = pinned.iter().map(|f| (crate::places::pin_title(f), f.path.as_path())).collect();
             crate::places::pin_labels(&named)
         };
         let mut recycle_item = bin_layout.recycle_in_pinned.then(|| self.pinned_recycle_item(p, cx).into_any_element());
