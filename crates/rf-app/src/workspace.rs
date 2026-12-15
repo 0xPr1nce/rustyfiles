@@ -8965,7 +8965,6 @@ pub(crate) fn drop_files_then(paths: &ExternalPaths, dest: PathBuf, cx: &mut App
 fn ask_drop(sources: Vec<PathBuf>, dest: PathBuf, after: Box<dyn FnOnce(&mut App)>, cx: &mut App) {
     use crate::fluent_menu::{self, MenuIcon};
     let allowed = gpui_windows::dnd_hint::allowed();
-    let Some((handle, at)) = window_under_cursor(cx) else { return };
     let after = std::rc::Rc::new(std::cell::RefCell::new(Some(after)));
     let item = |label: &'static str, icon: L, keys: (bool, bool, bool)| {
         let (sources, dest, after) = (sources.clone(), dest.clone(), after.clone());
@@ -9004,6 +9003,8 @@ fn ask_drop(sources: Vec<PathBuf>, dest: PathBuf, after: Box<dyn FnOnce(&mut App
         }
         cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
         let _ = cx.update(|cx| {
+            // Looked up here, after the drag has ended: during the drop event the window is not in the app's window list yet.
+            let Some((handle, at)) = window_under_cursor(cx) else { return };
             let _ = handle.update(cx, |_, window, cx| {
                 fluent_menu::show(fluent_menu::Menu { quick: Vec::new(), items }, at, window, cx);
             });
