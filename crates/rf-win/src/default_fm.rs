@@ -51,7 +51,8 @@ pub fn enable(exe: &str, classes_root: &str) -> anyhow::Result<()> {
 
 /// Archive types rustyfiles browses, offered in Windows' Default apps and "Open with". Which
 /// app opens them is the user's choice (Windows keeps it signed; no program may set it).
-pub const ARCHIVE_EXTS: [&str; 9] = [".zip", ".7z", ".rar", ".tar", ".tgz", ".txz", ".tzst", ".tbz2", ".tbz"];
+/// (Windows types a file by its last extension: a `.tar.gz` is a `.gz` to it.)
+pub const ARCHIVE_EXTS: [&str; 13] = [".zip", ".7z", ".rar", ".tar", ".tgz", ".txz", ".tzst", ".tbz2", ".tbz", ".gz", ".bz2", ".xz", ".zst"];
 const PROGID: &str = "rustyfiles.Archive";
 /// Name under RegisteredApplications (`ms-settings:defaultapps?registeredAppUser=rustyfiles`).
 pub const APP_NAME: &str = "rustyfiles";
@@ -125,6 +126,10 @@ fn app_registered(exe: &str, classes_root: &str) -> bool {
         && CURRENT_USER.open(format!(r"{classes_root}\{PROGID}\shell\open\command")).and_then(|k| k.get_string("DelegateExecute")).is_err()
         // written in another language (before the type name was translated, or the interface's language changed since): written again
         && CURRENT_USER.open(format!(r"{classes_root}\{PROGID}")).and_then(|k| k.get_string("")).is_ok_and(|d| d == type_name())
+        // written before a type was added to `ARCHIVE_EXTS`: written again
+        && CURRENT_USER
+            .open(format!(r"{}\rustyfiles\Capabilities\FileAssociations", software_root(classes_root)))
+            .is_ok_and(|k| ARCHIVE_EXTS.iter().all(|e| k.get_string(e).is_ok_and(|p| p == PROGID)))
 }
 
 fn verb_command(classes_root: &str, verb: &str) -> Option<String> {
@@ -463,6 +468,26 @@ mod tests {
         assert!(!is_shell_place(r"C:\Users"));
         assert!(!is_shell_place(r"\\nas\share"));
         assert!(!should_forward_to_explorer(r"C:\Windows"));
+    }
+
+    #[test]
+    fn a_registration_from_before_an_archive_type_was_added_gains_it() {
+        let root = format!(r"Software\rustyfiles-types-{}\Classes", std::process::id());
+        let fa = format!(r"Software\rustyfiles-types-{}\rustyfiles\Capabilities\FileAssociations", std::process::id());
+        let progids = format!(r"{root}\.gz\OpenWithProgids");
+        enable(r"C:\x\rustyfiles.exe", &root).unwrap();
+        assert_eq!(CURRENT_USER.open(&fa).unwrap().get_string(".gz").unwrap(), PROGID);
+        assert!(CURRENT_USER.open(&progids).unwrap().get_string(PROGID).is_ok());
+        // as a version that did not offer itself for .gz left it
+        CURRENT_USER.options().read().write().open(&fa).unwrap().remove_value(".gz").unwrap();
+        CURRENT_USER.options().read().write().open(&progids).unwrap().remove_value(PROGID).unwrap();
+        assert!(!app_registered(r"C:\x\rustyfiles.exe", &root));
+        assert!(add_archives(r"C:\x\rustyfiles.exe", &root));
+        assert_eq!(CURRENT_USER.open(&fa).unwrap().get_string(".gz").unwrap(), PROGID);
+        assert!(CURRENT_USER.open(&progids).unwrap().get_string(PROGID).is_ok());
+        assert!(!add_archives(r"C:\x\rustyfiles.exe", &root), "nothing left to do");
+        disable(&root).unwrap();
+        let _ = CURRENT_USER.remove_tree(format!(r"Software\rustyfiles-types-{}", std::process::id()));
     }
 
     #[test]

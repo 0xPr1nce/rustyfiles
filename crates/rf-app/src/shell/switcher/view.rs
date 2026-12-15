@@ -156,6 +156,12 @@ fn effect_while_menu_open(effect: Effect) -> MenuChordAction {
     }
 }
 
+/// Whether losing window activation should dismiss the switcher: only in non-hooked (command/sticky)
+/// mode once the window has been active and is not held open by a context menu or in-flight move.
+fn should_dismiss_on_deactivation(hooked: bool, been_active: bool, held_open: bool) -> bool {
+    !hooked && been_active && !held_open
+}
+
 impl SwitcherView {
     #[allow(clippy::too_many_arguments)]
     pub fn new(session: Session, layout: Layout, work: rf_win::dock::Rect, previous: isize, dark: bool, hooked: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -166,7 +172,7 @@ impl SwitcherView {
         let sub = cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.been_active = true;
-            } else if this.been_active && !this.hold_open(cx) {
+            } else if should_dismiss_on_deactivation(this.hooked, this.been_active, this.hold_open(cx)) {
                 this.finish(Closing::LostForeground, cx);
             }
         });
@@ -240,7 +246,9 @@ impl SwitcherView {
             self._watch = Some(glass_watch::watch(cx, |this: &mut Self| this.popup.as_mut()));
         }
         self.show_pictures();
-        window.focus(&self.focus, cx);
+        if !self.hooked {
+            window.focus(&self.focus, cx);
+        }
         self.load_icons(cx);
         self.start_guard(cx);
         cx.notify();
@@ -406,7 +414,11 @@ impl SwitcherView {
                 if this.closing {
                     return;
                 }
-                rf_win::window::bring_to_front_quietly(me);
+                if !this.hooked {
+                    rf_win::window::bring_to_front_quietly(me);
+                } else {
+                    rf_win::dock::panel::show_at(me, this.layout.window);
+                }
                 if moved {
                     this.show_pictures();
                     cx.notify();
@@ -668,7 +680,7 @@ mod tests {
     use rf_win::dock::winmove::Screen;
     use rf_win::switcher::chord::{Dir, Effect, Scope};
 
-    use super::{CardMenuRow, MenuChordAction, card_menu_plan, effect_while_menu_open};
+    use super::{CardMenuRow, MenuChordAction, card_menu_plan, effect_while_menu_open, should_dismiss_on_deactivation};
 
     #[test]
     fn card_menu_lists_monitors_only_with_two_or_more_and_marks_current() {
@@ -699,6 +711,15 @@ mod tests {
         assert_eq!(effect_while_menu_open(Effect::Move(Dir::Right)), MenuChordAction::Ignore);
         assert_eq!(effect_while_menu_open(Effect::Close), MenuChordAction::Ignore);
         assert_eq!(effect_while_menu_open(Effect::Open { scope: Scope::AllWindows, backwards: false }), MenuChordAction::Ignore);
+    }
+
+    #[test]
+    fn deactivation_does_not_dismiss_a_hooked_switcher() {
+        assert!(!should_dismiss_on_deactivation(true, true, false));
+        assert!(!should_dismiss_on_deactivation(true, false, false));
+        assert!(should_dismiss_on_deactivation(false, true, false));
+        assert!(!should_dismiss_on_deactivation(false, false, false));
+        assert!(!should_dismiss_on_deactivation(false, true, true));
     }
 }
 
