@@ -2089,7 +2089,11 @@ fn autohide_step(cx: &mut App) -> bool {
     }
     let Some((x, y)) = cursor_px() else { return true };
     let active = host.active_dock().id;
-    let busy = super::panel::is_open(cx) || super::app_menu::is_open(cx) || super::island_menu::is_open(cx) || super::sys_menu::is_open(cx);
+    let busy = super::panel::is_open(cx)
+        || super::app_menu::is_open(cx)
+        || super::island_menu::is_open(cx)
+        || super::sys_menu::is_open(cx)
+        || super::hover_preview::is_shown(cx);
     let for_windows = cx.try_global::<Settings>().is_some_and(|s| s.dock_autohide_windows);
     let after = cx.try_global::<Settings>().map_or(AUTOHIDE_AFTER, |s| Duration::from_millis(u64::from(s.dock_autohide_delay) * 100));
     let reveal_after = Duration::from_millis(cx.try_global::<Settings>().map_or(0, |s| s.dock_reveal_delay as u64 * 10));
