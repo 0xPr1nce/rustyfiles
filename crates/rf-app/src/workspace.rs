@@ -6043,7 +6043,7 @@ impl Workspace {
 
     /// Navigation row: back / forward / up / refresh, the Omnibar (one box for path, search and
     /// commands, like Files) and the Status Center button.
-    fn render_toolbar(&mut self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_toolbar(&mut self, p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let popups_open = self.popups_open(cx);
         let explorer_look = cx.global::<crate::settings::Settings>().windows_file_explorer_theme;
         let tab = self.active_tab().read(cx);
@@ -6067,7 +6067,7 @@ impl Workspace {
         } else if self.editing_address {
             crate::rtl::selection(&self.address, rems(0.875), crate::text_menu::input(&self.address).appearance(false)).into_any_element()
         } else {
-            self.render_breadcrumb(&loc, p, cx).into_any_element()
+            self.render_breadcrumb(&loc, p, window, cx).into_any_element()
         };
         let focused = self.editing_address || searching;
         let chip = active_query.filter(|_| !searching).map(|q| {
@@ -6866,7 +6866,7 @@ impl Workspace {
             .into_any_element()
     }
 
-    fn render_breadcrumb(&mut self, loc: &Location, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_breadcrumb(&mut self, loc: &Location, p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let drop_bg = p.selection;
         // (the row fills the box; its own width, measured as it is laid out, is the room the segments have)
         let room = self.crumb_room.clone();
@@ -6903,10 +6903,18 @@ impl Workspace {
             other => vec![(crate::i18n::td(&other.title()), other.clone())],
         };
         // Too long for the address box: hide leading segments after the drive behind "…"
-        // (the current folder must stay visible). Widths are estimated from text length.
+        // (the current folder must stay visible). Each name is measured as it is drawn: counting
+        // letters at one width let wide letters through at half their size and the last folder
+        // was cut (issue 895).
         let measured = self.crumb_room.get();
-        let budget = if measured > 0. { measured + 30. } else { self.viewport_w - 260. - 4. * 36. - 9. * 36. - 90. };
-        let est = |l: &str| l.chars().count() as f32 * 7.4 + 30.;
+        let budget = if measured > 0. { measured } else { self.viewport_w - 260. - 4. * 36. - 9. * 36. - 90. };
+        let sm = px(f32::from(window.rem_size()) * 0.875);
+        let font = window.text_style().font();
+        let ts = window.text_system();
+        let est = |l: &str| {
+            let run = TextRun { len: l.len(), font: font.clone(), color: Hsla::default(), background_color: None, underline: None, strikethrough: None };
+            crumb_width(f32::from(ts.layout_line(l, sm, &[run], None).width))
+        };
         let mut crumbs = crumbs;
         let mut hidden: Option<Location> = None;
         while crumbs.len() > 2 && crumbs.iter().map(|(l, _)| est(l)).sum::<f32>() + 60. > budget {
@@ -8761,7 +8769,7 @@ fn bar_menu_pos(button: Bounds<Pixels>, windows_theme: bool) -> Point<Pixels> {
 #[cfg(test)]
 mod bar_menu_tests {
     // (not `use super::*` nor `use gpui_kit::*`: either brings gpui's `test` attribute in, and `#[test]` expands into itself)
-    use super::bar_menu_pos;
+    use super::{bar_menu_pos, crumb_width};
     use gpui_kit::{Bounds, point, px, size};
 
     /// Issue 1876: the menu of the bar's "More" and "New" buttons used to open where the cursor was, so clicking the button's right
@@ -8773,6 +8781,13 @@ mod bar_menu_tests {
         // (a button further right, and the bar's other look: still its own left edge, under the bar)
         let new = Bounds::new(point(px(96.), px(100.)), size(px(84.), px(32.)));
         assert_eq!(f32::from(bar_menu_pos(new, true).x), 96., "each button opens its own menu on its own edge");
+    }
+
+    /// Issue 895: a folder name is measured as drawn, so a name of wide letters takes its real room in the address bar.
+    #[test]
+    fn a_crumb_takes_its_measured_name_and_its_chevron() {
+        assert_eq!(crumb_width(84.), 114.);
+        assert_eq!(crumb_width(0.), 30.);
     }
 }
 
@@ -9223,6 +9238,11 @@ pub fn open_in_ide(dir: PathBuf, ide: String) {
 /// The height of every part of the address bar's path (the home button, the chevrons, the folders): one height, so each is clickable over
 /// all it lights up (issue 835: the home button and the chevrons were shorter than the folders).
 const CRUMB_H: f32 = 24.0;
+
+/// The room one address bar folder takes: its measured name plus the chevron before it and the padding around it (issue 895).
+fn crumb_width(text_width: f32) -> f32 {
+    text_width + 30.
+}
 
 pub(crate) fn drop_files(paths: &ExternalPaths, dest: PathBuf, cx: &mut App) {
     drop_files_then(paths, dest, cx, |_| {});
@@ -10062,7 +10082,7 @@ impl Render for Workspace {
             tab_claimed: self.tab_lens_claimed,
             plus_claimed: self.plus_lens_claimed,
         };
-        let toolbar = self.render_toolbar(&p, cx);
+        let toolbar = self.render_toolbar(&p, window, cx);
         let bookmarks_bar = self.render_bookmarks_bar(&p, window, cx);
         // the command bar acts on the tab's list: not in Settings, nor on Home's shelves…
         // (the Windows look keeps it on Home too by default, greyed out as Explorer's is: it went away and the page jumped up,
