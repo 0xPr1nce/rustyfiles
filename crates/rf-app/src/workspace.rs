@@ -1040,6 +1040,18 @@ pub(crate) fn reload_bins(cx: &mut App) {
     }
 }
 
+/// The disk analyses that are open (any tab, any window).
+pub(crate) fn open_analyses(cx: &App) -> Vec<Entity<crate::disk_usage::DiskUsageView>> {
+    let list = cx.try_global::<OpenWorkspaces>().map(|g| g.0.clone()).unwrap_or_default();
+    let mut found = Vec::new();
+    for ws in list.iter().filter_map(|(_, ws)| ws.upgrade()) {
+        for t in &ws.read(cx).tabs {
+            found.extend(std::iter::once(&t.left).chain(&t.right).filter_map(|v| v.read(cx).analysis()));
+        }
+    }
+    found
+}
+
 /// A transfer or a deletion is over: every pane (of any tab, of any window) that shows a folder it changed reads it again where the system's change
 /// notices can't be relied on, and so does the folder tree.
 pub(crate) fn reread_touched(touched: &rf_core::touched::Touched, cx: &mut App) {
