@@ -1649,11 +1649,13 @@ fn encode_pasted_image(img: &image::RgbaImage, format: crate::settings::PasteIma
     match format {
         crate::settings::PasteImageFormat::Png => img.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)?,
         crate::settings::PasteImageFormat::Jpeg => {
-            // a JPEG has no transparency: the picture is laid on black (to_rgb8 alone would keep the colour hidden under a clear pixel)
+            // a JPEG has no transparency: the picture is laid on white, as Paint does (to_rgb8 alone would keep the colour hidden under
+            // a clear pixel)
             let mut flat = image::DynamicImage::ImageRgba8(img.clone()).to_rgb8();
             for (p, src) in flat.pixels_mut().zip(img.pixels()) {
                 for c in 0..3 {
-                    p.0[c] = (u16::from(src.0[c]) * u16::from(src.0[3]) / 255) as u8;
+                    let a = u16::from(src.0[3]);
+                    p.0[c] = ((u16::from(src.0[c]) * a + 255 * (255 - a)) / 255) as u8;
                 }
             }
             flat.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Jpeg)?
