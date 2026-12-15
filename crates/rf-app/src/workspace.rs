@@ -7485,6 +7485,7 @@ impl Workspace {
                 let row = dir.clone();
                 let cue_dir = dir.clone();
                 let spring_dir = dir.clone();
+                let is_open = self.active_tab().read(cx).location().path().is_some_and(|cur| crate::spring_load::same_path(cur, &dir));
                 // (at a pin's edge the row is not the drop's target: no highlight, the line says where the pin goes)
                 d.drag_over::<ExternalPaths>(move |s, _, _, cx| if insert_here.is_some() { s } else { s.bg(crate::spring_load::cue(&cue_dir, drop_bg, drop_border, cx)).border_1().border_color(drop_border) })
                     .on_drag_move::<ExternalPaths>(crate::folder_view::drop_effect_over(dir.clone()))
@@ -7498,7 +7499,7 @@ impl Workspace {
                                     let _ = ws.update(cx, |ws, cx| ws.navigate(to.clone(), window, cx));
                                 }
                             };
-                            let inside = ev.bounds.contains(&ev.event.position) && insert_here.is_none();
+                            let inside = ev.bounds.contains(&ev.event.position) && !is_open && insert_here.is_none();
                             crate::spring_load::hover(&spring_dir, ev, inside, window, cx, &open);
                         }
                     })

@@ -831,6 +831,7 @@ impl SidebarTree {
     fn render_row(&self, ix: usize, row: Row, frame: &Frame, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let Frame { mark, focused, now, aside } = *frame;
         let mut info = self.model.info(&row, now);
+        let is_open = info.selected;
         // (one selected row in the whole sidebar: see `shown_elsewhere`)
         info.selected &= !self.shown_elsewhere;
         let id = row.id;
@@ -1069,7 +1070,7 @@ impl SidebarTree {
                             let _ = tree.update(cx, |_, cx| cx.emit(TreeEvent::Navigate(dir.clone())));
                         }
                     };
-                    let inside = ev.bounds.contains(&ev.event.position);
+                    let inside = ev.bounds.contains(&ev.event.position) && !is_open;
                     crate::spring_load::hover(&dir, ev, inside, window, cx, &open);
                 }
             })
