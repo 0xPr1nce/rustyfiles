@@ -287,9 +287,11 @@ fn save(slot: &Slot) {
     }
     // writing the file only reads it: searches go on meanwhile
     if let Some(ix) = slot.index.read().as_ref() {
-        match ix.save(&slot.file) {
-            Ok(()) => slot.changed_since_save.store(false, Ordering::Relaxed),
-            Err(e) => log::info!("indexer: saving {}: {e}", slot.file.display()),
+        // cleared before the write, so a change made while it runs is not forgotten
+        slot.changed_since_save.store(false, Ordering::Relaxed);
+        if let Err(e) = ix.save(&slot.file) {
+            slot.changed_since_save.store(true, Ordering::Relaxed);
+            log::info!("indexer: saving {}: {e}", slot.file.display());
         }
     }
 }
@@ -662,6 +664,7 @@ mod tests {
             ignore: dir.to_path_buf(),
             hold: Mutex::new(Hold::default()),
             progress: Arc::new(AtomicUsize::new(0)),
+            save_lock: Mutex::new(()),
         })
     }
 
