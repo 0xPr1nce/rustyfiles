@@ -883,6 +883,10 @@ impl MiddleIsland {
         if self.drag.is_some() {
             return;
         }
+        // (with "Highlight" the plate follows the pointer: the island is drawn again)
+        if cx.global::<Settings>().dock_magnify.highlights() {
+            cx.notify();
+        }
         if on {
             self.hover_ix = Some(ix);
             let info = match (self.items.get(ix), self.icon_anchor_x(ix, cx)) {
@@ -1465,6 +1469,8 @@ impl Render for MiddleIsland {
         // the palette follows the tone (what is behind the glass), the fill below it is the island's own while the glass is not running
         let (pal, fallback) = super::host::frame_palette(&self.glass, window);
         let strength = cx.global::<Settings>().dock_magnify.strength();
+        // "Highlight": the icons do not grow, the one under the pointer stands on a plate as on Windows' taskbar
+        let highlight = cx.global::<Settings>().dock_magnify.highlights();
         // (a file drag that ended or left the window without a drop on an icon: the magnification it held goes)
         if self.drag_over && !cx.has_active_drag() {
             self.drag_over = false;
@@ -1882,6 +1888,19 @@ impl Render for MiddleIsland {
                         let g = grow * w;
                         div().absolute().when(!vertical, |d| d.left(u(dx - g)).top(u(-up - g))).when(vertical, |d| d.top(u(dx - g)).left(u(-up - g))).w(u(w + 2.0 * g)).h(u(w + 2.0 * g)).opacity(opacity).child(picture).into_any_element()
                     };
+                    // the plate under the icon the pointer is on ("Highlight"): a little bigger than the icon, drawn first, under the picture.
+                    // It must stay on the glass: the window shows nothing outside its region (the glass and the icons' boxes, `hit`), so
+                    // across the dock it reaches no further than the glass does from the icon; on a thin dock that is little or nothing.
+                    let plate = (highlight && self.hover_ix == Some(ix) && self.drag.is_none()).then(|| {
+                        let (along, toward_edge, away) = highlight_pads(w, baseline, glass_h / k);
+                        let (pw, ph) = (w + 2.0 * along, w + away + toward_edge);
+                        div()
+                            .absolute()
+                            .when(!vertical, |d| d.left(u(-along)).top(u(-away)).w(u(pw)).h(u(ph)))
+                            .when(vertical, |d| d.top(u(-along)).left(u(-away)).h(u(pw)).w(u(ph)))
+                            .rounded(u(4.0))
+                            .bg(pal.hover_fill().hsla())
+                    });
                     div()
                         .id(("dock-item", ix))
                         .absolute()
@@ -1890,6 +1909,7 @@ impl Render for MiddleIsland {
                         .w(u(w))
                         .h(u(w))
                         .cursor_pointer()
+                        .children(plate)
                         .child(picture)
                         // The sound level over the picture, inside the icon's own box (the window's shape is cut around the icons: nothing
                         // may be drawn outside them): the symbol, the number and a thin bar, light on a dark plate in either theme.
@@ -2072,6 +2092,19 @@ impl Render for MiddleIsland {
     }
 }
 
+/// The "Highlight" plate's margins around an icon of side `w` (dock units): along the dock, toward the screen edge the dock stands at,
+/// and away from it. Windows' taskbar puts a 24 px icon on a 40 px plate, so the margin is about a third of the icon; along the dock it
+/// stops short of the next icon (`ICON_GAP` apart). The icon stands `baseline` above the glass's edge and the glass is `glass_h` high:
+/// across the dock the plate keeps `PLATE_INSET` inside the glass, as Windows' plate keeps inside the taskbar, and what would stand out
+/// of the glass would not be shown anyway (a thin dock leaves little room).
+fn highlight_pads(w: f32, baseline: f32, glass_h: f32) -> (f32, f32, f32) {
+    const PLATE_INSET: f32 = 2.0;
+    let along = (w * 0.33).clamp(4.0, rf_win::dock::layout::ICON_GAP * 0.8);
+    let below = (baseline - PLATE_INSET).max(0.0);
+    let above = (glass_h - baseline - w - PLATE_INSET).max(0.0);
+    (along, along.min(below), along.min(above))
+}
+
 /// The keys of the apps that have a window asking for attention.
 /// One app's badge as the dock draws it: the picture's side and the picture with its pixels repeated once, twice, ... (`images[k - 1]`,
 /// as many as `rf_win::dock::badges::repeated` keeps), so that each icon size finds one to draw without stretching it.
@@ -2147,6 +2180,19 @@ mod tests {
     use super::format_task_title;
     use super::nth_app;
     use super::take_idle_pins;
+
+    #[test]
+    fn the_highlight_plate_stays_on_the_glass() {
+        // a full dock: room all round, the plate has its whole margin, a third of the icon but short of the next icon (8)
+        assert_eq!(super::highlight_pads(48.0, 12.0, 72.0), (8.0, 8.0, 8.0));
+        // a small icon: about a third, at least 4 (Windows: a 24 px icon on a 40 px plate)
+        assert_eq!(super::highlight_pads(12.0, 12.0, 72.0), (4.0, 4.0, 4.0));
+        // a thin dock: the plate stops 2 units inside the glass, above and below; along the dock it keeps its margin
+        assert_eq!(super::highlight_pads(24.0, 6.0, 36.0), (7.92, 4.0, 4.0));
+        // an icon as high as the glass, standing on its edge: nothing across, the plate is the icon's own height
+        let (along, toward_edge, away) = super::highlight_pads(40.0, 0.0, 40.0);
+        assert!(along > 0.0 && toward_edge == 0.0 && away == 0.0);
+    }
 
     #[test]
     fn task_button_title_shows_window_title_and_app_name() {

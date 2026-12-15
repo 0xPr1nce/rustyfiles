@@ -247,6 +247,8 @@ impl FolderAnimPref {
 pub enum DockMagnify {
     /// They stay as they are.
     Off,
+    /// They stay as they are, and the one under the pointer stands on a rounded plate, as on Windows' taskbar.
+    Highlight,
     /// The icon under the pointer grows to 1.25 times.
     Subtle,
     /// To 1.55 times, like the Mac's dock.
@@ -292,10 +294,15 @@ impl DockMagnify {
     pub fn strength(self) -> rf_win::dock::magnify::Strength {
         use rf_win::dock::magnify::Strength;
         match self {
-            DockMagnify::Off => Strength::Off,
+            DockMagnify::Off | DockMagnify::Highlight => Strength::Off,
             DockMagnify::Subtle => Strength::Subtle,
             DockMagnify::Full => Strength::Full,
         }
+    }
+
+    /// Whether the icon under the pointer gets a plate instead of growing.
+    pub fn highlights(self) -> bool {
+        self == DockMagnify::Highlight
     }
 }
 
@@ -4151,8 +4158,10 @@ dock_own_notifications = 3
         assert!(Settings::parse_lenient("theme = \"dark\"\n").unwrap().dock_scroll_volume);
         assert!(!Settings::parse_lenient("dock_scroll_volume = false\n").unwrap().dock_scroll_volume);
         assert_eq!(Settings::parse_lenient("theme = \"dark\"\n").unwrap().dock_magnify, DockMagnify::Full, "a file from before has none: the default");
-        for (m, s, name) in [(DockMagnify::Off, Strength::Off, "off"), (DockMagnify::Subtle, Strength::Subtle, "subtle"), (DockMagnify::Full, Strength::Full, "full")] {
+        // "highlight": the icons keep their size (no magnification) and the one under the pointer gets a plate, as on Windows' taskbar
+        for (m, s, name) in [(DockMagnify::Off, Strength::Off, "off"), (DockMagnify::Highlight, Strength::Off, "highlight"), (DockMagnify::Subtle, Strength::Subtle, "subtle"), (DockMagnify::Full, Strength::Full, "full")] {
             assert_eq!(m.strength(), s);
+            assert_eq!(m.highlights(), m == DockMagnify::Highlight);
             let text = toml::to_string_pretty(&Settings { dock_magnify: m, ..Default::default() }).unwrap();
             assert!(text.contains(&format!("dock_magnify = \"{name}\"")), "{text}");
             assert_eq!(Settings::parse_lenient(&text).unwrap().dock_magnify, m);
