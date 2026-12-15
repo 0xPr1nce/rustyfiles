@@ -154,16 +154,33 @@ fn in_use_rich(paths: &[PathBuf], holders: &[rf_win::lockers::Locker]) -> crate:
     let place = path.parent().map(|d| SharedString::from(d.display().to_string()));
     let icon = if path.is_dir() { L::Folder } else { L::File };
     let list = (!holders.is_empty()).then(|| {
-        let rows = holders
-            .iter()
-            .map(|l| {
-                let text = if l.name.is_empty() { format!("PID {}", l.pid) } else { l.name.clone() };
-                (L::AppWindow, SharedString::from(text), SharedString::from(format!("PID {}", l.pid)))
-            })
+        let rows = holder_rows(holders)
+            .into_iter()
+            .map(|(text, end)| (L::AppWindow, SharedString::from(text), SharedString::from(end)))
             .collect();
         (SharedString::from(t!("Kullanan programlar")), rows)
     });
     crate::prompt::Rich { symbol: L::Lock, item: (icon, name.into(), place), list }
+}
+
+/// The "in use" window's rows: one per program (its name and its process id), the processes of one program on one row with their
+/// count. A browser holding a folder of temp files is a dozen processes, and as many rows pushed the window's buttons off the screen
+/// (Discord, 2026-12-14: eighteen rows of Brave).
+fn holder_rows(holders: &[rf_win::lockers::Locker]) -> Vec<(String, String)> {
+    let mut rows: Vec<(String, Vec<u32>)> = Vec::new();
+    for l in holders {
+        let name = if l.name.is_empty() { format!("PID {}", l.pid) } else { l.name.clone() };
+        match rows.iter_mut().find(|(n, _)| *n == name) {
+            Some((_, pids)) => pids.push(l.pid),
+            None => rows.push((name, vec![l.pid])),
+        }
+    }
+    rows.into_iter()
+        .map(|(name, pids)| {
+            let end = if pids.len() == 1 { format!("PID {}", pids[0]) } else { t!("{n} işlem").replace("{n}", &pids.len().to_string()) };
+            (name, end)
+        })
+        .collect()
 }
 
 /// "photos.tar.gz" → "photos" (pure string work; the unique folder is chosen at extract time).
@@ -374,7 +391,7 @@ impl FolderView {
         crate::cut_marks::cutting((kind == Transfer::Move).then_some(paths.as_slice()));
         cx.notify();
         // OpenClipboard can wait on other apps: never on the UI thread.
-        rf_win::sta::run(move |owner| match rf_win::clipboard::set_files(owner, &paths, kind) {
+        rf_win::sta::run_clipboard(move |owner| match rf_win::clipboard::set_files(owner, &paths, kind) {
             Ok(_) => crate::cut_marks::written(&paths),
             Err(e) => {
                 crate::cut_marks::cutting(None);
@@ -539,7 +556,7 @@ impl FolderView {
     /// The clipboard's files into the shell folder `dest` (a phone's), then the folder is read again (nothing watches it).
     fn paste_into_shell(&mut self, dest: PathBuf, cx: &mut Context<Self>) {
         let (tx, rx) = oneshot::channel();
-        rf_win::sta::run(move |owner| {
+        rf_win::sta::run_clipboard(move |owner| {
             let _ = tx.send(rf_win::clipboard::get_files(owner).map_err(|e| log::warn!("paste: {e:#}")).ok().flatten());
         });
         cx.spawn(async move |this, cx| {
@@ -615,7 +632,7 @@ impl FolderView {
             return;
         }
         let (tx, rx) = oneshot::channel();
-        rf_win::sta::run(move |owner| {
+        rf_win::sta::run_clipboard(move |owner| {
             let _ = tx.send(rf_win::clipboard::get_files(owner).map_err(|e| log::warn!("paste: {e:#}")).ok().flatten());
         });
         cx.spawn(async move |this, cx| {
@@ -645,7 +662,7 @@ impl FolderView {
     fn paste_now(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
         // GetClipboardData can block on a slow source app (delayed rendering).
         let (tx, rx) = oneshot::channel();
-        rf_win::sta::run(move |owner| {
+        rf_win::sta::run_clipboard(move |owner| {
             let _ = tx.send(rf_win::clipboard::get_files(owner).map_err(|e| log::warn!("paste: {e:#}")).ok().flatten());
         });
         if rf_win::ftp::is_ftp(&dir) {
@@ -675,7 +692,7 @@ impl FolderView {
             if clip.is_none() && !rf_win::vfiles::clipboard_has() {
                 // Read on the clipboard thread, not here: GetClipboardData can wait for the program that copied.
                 let (ctx, crx) = oneshot::channel();
-                rf_win::sta::run(move |owner| {
+                rf_win::sta::run_clipboard(move |owner| {
                     let _ = ctx.send(rf_win::clipboard::get_content(owner).map_err(|e| log::warn!("paste: {e:#}")).ok().flatten());
                 });
                 let Ok(Some(made)) = crx.await else { return };
@@ -835,8 +852,11 @@ impl FolderView {
         }
         // A WSL drive or a network share has no Recycle Bin: Delete there is a permanent delete, asked with our own question (Windows'
         // engine would ask its own "permanently delete?" instead: two different dialogs for the same thing, Discord 2026-11-23)
-        let permanent = permanent || rf_win::localized::is_network(&paths[0]) || !cx.global::<crate::settings::Settings>().delete_to_bin;
-        let ask = match cx.global::<crate::settings::Settings>().confirm_delete {
+        // An item named like a device (`nul`: `rf_win::fileops::device_named`) has no way into the Recycle Bin either, and was not
+        // deleted at all. It is deleted for good, and always asked, saying why: the user pressed Delete, not Shift+Delete.
+        let device = paths.iter().any(|p| rf_win::fileops::device_named(p));
+        let permanent = permanent || device || rf_win::localized::is_network(&paths[0]) || !cx.global::<crate::settings::Settings>().delete_to_bin;
+        let ask = device || match cx.global::<crate::settings::Settings>().confirm_delete {
             DeletePref::Always => true,
             DeletePref::PermanentOnly => permanent,
             DeletePref::Never => false,
@@ -855,6 +875,7 @@ impl FolderView {
         } else {
             (t!("Geri dönüşüm kutusuna taşınsın mı?"), format!("{what} {}", t!("geri dönüşüm kutusuna taşınacak.")))
         };
+        let msg = if device { format!("{msg} {}", t!("An item named like a Windows device (such as \"nul\") cannot go to the Recycle Bin.")) } else { msg };
         crate::prompt::show(
             title,
             Some(msg),
@@ -1638,7 +1659,14 @@ pub(crate) fn drag_archive_items_out(items: Vec<PathBuf>) {
     #[cfg(not(windows))]
     let ui_thread = 0u32;
     rf_win::dnd::drag_asked();
-    let handle = std::thread::spawn(move || crate::archive_view::extract_items(&items, &|| false, &mut |_| {}));
+    let handle = std::thread::spawn(move || {
+        let copies = crate::archive_view::extract_items(&items, &|| false, &mut |_| {});
+        // (so a drop of the copies back into the folder they came from is known: see `workspace::drop_files_then`)
+        if let Ok(c) = &copies {
+            crate::archive_view::note_dragged(&items, c);
+        }
+        copies
+    });
     rf_win::sta::run_drag(move |owner| {
         if let Err(e) = rf_win::dnd::drag_out_deferred(owner, ui_thread, handle) {
             log::warn!("drag: {e:#}");
@@ -1840,6 +1868,17 @@ impl FolderView {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_programs_holding_a_file_are_one_row_each() {
+        let l = |pid: u32, name: &str| rf_win::lockers::Locker { pid, name: name.into() };
+        let rows = super::holder_rows(&[l(1, "Brave Browser"), l(2, "Brave Browser"), l(3, "Word"), l(4, "Brave Browser"), l(5, "")]);
+        assert_eq!(rows.len(), 3, "Brave once, Word once, the unnamed one once");
+        assert_eq!(rows[0].0, "Brave Browser");
+        assert!(rows[0].1.contains('3'), "the count of its processes: {:?}", rows[0].1);
+        assert_eq!(rows[1], ("Word".to_string(), "PID 3".to_string()));
+        assert_eq!(rows[2], ("PID 5".to_string(), "PID 5".to_string()));
+    }
+
     // not `super::*`: gpui's `test` macro would shadow the built-in one
     use super::{Flattened, fileops, flatten, pasted_stem, reflatten, unflatten};
 

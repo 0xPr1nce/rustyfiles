@@ -49,6 +49,14 @@ struct State {
     theme_shown: usize,
     /// Each theme's name and author, folded, in the list's order: what the search looks in (made once when the list arrives).
     theme_hay: Vec<String>,
+    /// Each add-on's logo once read (`None`: there is none, it could not be read: the card keeps its symbol).
+    logos: HashMap<String, Option<Arc<RenderImage>>>,
+    logo_loading: std::collections::HashSet<String>,
+    /// The add-on whose settings are open under the cards (its "Settings" button).
+    open_settings: Option<String>,
+    /// Add-ons whose "Check for updates" is reading the list now, and those it found up to date.
+    checking: std::collections::HashSet<String>,
+    up_to_date: std::collections::HashSet<String>,
 }
 
 /// Matches shown before "Show more", and what each click adds.
@@ -482,6 +490,138 @@ fn load_extension(info: AddonInfo, exe: std::path::PathBuf, cx: &mut App) {
 }
 
 /// The symbol of an add-on's tile (the page had one picture for all of them).
+/// The add-on's logo, read in the background the first time it is asked for: the web first (a new logo shows), then the copy kept
+/// on disk (no connection). `None` until it has come, and for good when neither has it: the card shows [`symbol`] then.
+fn logo(info: &AddonInfo, cx: &mut App) -> Option<Arc<RenderImage>> {
+    let st = state(cx);
+    if let Some(l) = st.logos.get(&info.id) {
+        return l.clone();
+    }
+    let url = info.icon.clone().filter(|u| u.starts_with("https://"))?;
+    if !st.logo_loading.insert(info.id.clone()) {
+        return None;
+    }
+    let id = info.id.clone();
+    cx.spawn(async move |cx| {
+        let key = id.clone();
+        let got = cx.background_spawn(async move { read_logo(&key, &url) }).await;
+        cx.update(|cx| {
+            let st = state(cx);
+            st.logo_loading.remove(&id);
+            st.logos.insert(id, got);
+            cx.refresh_windows();
+        });
+    })
+    .detach();
+    None
+}
+
+/// Where an add-on's logo is kept: beside the add-ons, by its id and the address's kind of file.
+fn logo_path(id: &str, url: &str) -> Option<std::path::PathBuf> {
+    let ext = url.rsplit('.').next().filter(|e| matches!(e.to_ascii_lowercase().as_str(), "png" | "ico" | "svg")).unwrap_or("png");
+    Some(addons::root()?.join("logos").join(format!("{id}.{}", ext.to_ascii_lowercase())))
+}
+
+/// Reads the logo from the web (and keeps it), else the kept copy. Runs off the interface thread.
+fn read_logo(id: &str, url: &str) -> Option<Arc<RenderImage>> {
+    let path = logo_path(id, url);
+    let fresh = addons::read_source_max(url, 2 << 20).ok().filter(|b| decode_logo(b, url).is_some());
+    if let (Some(bytes), Some(path)) = (&fresh, &path) {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(path, bytes);
+    }
+    let bytes = fresh.or_else(|| path.and_then(|p| std::fs::read(p).ok()))?;
+    decode_logo(&bytes, url)
+}
+
+/// A PNG, ICO or SVG's picture for the card (twice its 44 px, for a 2x screen). Pure.
+fn decode_logo(bytes: &[u8], url: &str) -> Option<Arc<RenderImage>> {
+    if url.to_ascii_lowercase().ends_with(".svg") {
+        return crate::icon_theme::raster_svg_bytes(bytes, 88);
+    }
+    let img = image::load_from_memory(bytes).ok()?;
+    let mut buf = img.resize(88, 88, image::imageops::FilterType::Lanczos3).to_rgba8();
+    crate::icon_theme::to_bgra(buf.as_mut());
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(buf)])))
+}
+
+/// Whether an add-on has settings of its own in rustyfiles (its card gets a "Settings" button).
+fn has_settings(id: &str) -> bool {
+    id == crate::hyperdownload::ID || id == "hypertask"
+}
+
+/// "Check for updates" on one add-on's card: the list is read again now, and the card says whether there is something newer.
+fn check_one(id: String, cx: &mut App) {
+    let st = state(cx);
+    if !st.checking.insert(id.clone()) {
+        return;
+    }
+    st.up_to_date.remove(&id);
+    cx.refresh_windows();
+    cx.spawn(async move |cx| {
+        let got = cx.background_spawn(async { addons::fetch_manifest() }).await;
+        cx.update(|cx| {
+            let st = state(cx);
+            st.checking.remove(&id);
+            match got {
+                Ok(m) => {
+                    let newer = m.addons.iter().find(|i| i.id == id).is_some_and(|i| {
+                        i.file().is_some() && addons::installed(&id).is_some_and(|h| addons::newer(&i.version, &h.version))
+                    });
+                    if !newer {
+                        st.up_to_date.insert(id.clone());
+                    }
+                    st.errors.remove(&id);
+                    st.manifest = Some(Ok(m));
+                }
+                Err(e) => {
+                    st.errors.insert(id, e);
+                }
+            }
+            cx.refresh_windows();
+        });
+    })
+    .detach();
+}
+
+/// The settings of an installed add-on, under the cards when its "Settings" button is on, and always while Settings' search reads
+/// the pages (so they are found by name: an add-on's settings belong to the search only while it is installed).
+fn addon_settings(id: &str, info: Option<&AddonInfo>, p: &Palette, cx: &mut App) -> Vec<AnyElement> {
+    let mut out = Vec::new();
+    match id {
+        crate::hyperdownload::ID => {
+            out.push(heading(p, t!("HyperDownload ayarları"), None));
+            out.push(download_folder_card(p, cx));
+            let own = cx.global::<crate::settings::Settings>().hd_own_window;
+            out.push(card(
+                p,
+                L::PictureInPicture2,
+                t!("İndirilenler ayrı pencerede açılsın"),
+                Some(t!("Kenar çubuğundaki HyperDownload satırı, sayfayı sekme yerine kendi penceresinde açar")),
+                crate::settings_view::switch("hd-own-window", p, own, move |_, cx| crate::settings::update(cx, |s| s.hd_own_window = !own)),
+            ));
+            if let Some(info) = info {
+                out.extend(extension_card(info, p, cx));
+            }
+        }
+        "hypertask" => {
+            out.push(heading(p, t!("HyperTask ayarları"), None));
+            let on = cx.global::<crate::settings::Settings>().dock_hypertask;
+            out.push(card(
+                p,
+                L::Activity,
+                t!("Windows Görev Yöneticisi yerine HyperTask'ı aç"),
+                Some(t!("Dock'un sağ tık menüsündeki ve Başlat'taki Görev Yöneticisi, HyperTask kuruluysa onu açar (Ayarlar › Eklentiler). Kurulu değilse Windows'un Görev Yöneticisi eskisi gibi açılır.")),
+                crate::settings_view::switch("addon-hypertask-dock", p, on, move |_, cx| crate::settings::update(cx, |s| s.dock_hypertask = !on)),
+            ));
+        }
+        _ => {}
+    }
+    out
+}
+
 fn symbol(id: &str) -> L {
     match id {
         "hyperdownload" => L::CloudDownload,
@@ -641,20 +781,24 @@ fn addon_card(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
     if info.experimental {
         badges = badges.child(crate::settings_view::experimental_pill(p));
     }
+    // the add-on's own logo when it has come (the web, or the copy kept for no connection), else our symbol for it
+    let mark: AnyElement = match logo(info, cx) {
+        Some(l) => img(l).flex_shrink_0().size(px(44.)).rounded(crate::theme::RADIUS).into_any_element(),
+        None => div()
+            .flex_shrink_0()
+            .size(px(44.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(crate::theme::RADIUS)
+            .bg(p.accent.opacity(0.14))
+            .child(Icon::new(symbol(&id)).size(px(22.)).text_color(p.accent))
+            .into_any_element(),
+    };
     let head = h_flex()
         .gap_3()
         .items_start()
-        .child(
-            div()
-                .flex_shrink_0()
-                .size(px(44.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(crate::theme::RADIUS)
-                .bg(p.accent.opacity(0.14))
-                .child(Icon::new(symbol(&id)).size(px(22.)).text_color(p.accent)),
-        )
+        .child(mark)
         .child(
             v_flex()
                 .flex_1()
@@ -692,6 +836,8 @@ fn addon_card(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
     }
     if update {
         state_pills = state_pills.child(pill(p, Some(L::ArrowUp), format!("{} {}", t!("Yeni sürüm:"), info.version), true));
+    } else if have.is_some() && state(cx).up_to_date.contains(&id) {
+        state_pills = state_pills.child(pill(p, Some(L::Check), t!("Güncel"), false));
     }
 
     let footer: AnyElement = match (&busy, &have) {
@@ -741,6 +887,26 @@ fn addon_card(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
             if update {
                 let i = info.clone();
                 row = row.child(action(SharedString::from(format!("addon-update-{id}")), p, t!("Güncelle"), true, move |_, cx| install(i.clone(), cx)));
+            } else {
+                // each add-on can be asked about now, apart from the background check every six hours
+                let checking = state(cx).checking.contains(&id);
+                let cid = id.clone();
+                row = row.child(action(
+                    SharedString::from(format!("addon-check-{id}")),
+                    p,
+                    if checking { t!("Denetleniyor…") } else { t!("Güncellemeleri denetle") },
+                    false,
+                    move |_, cx| check_one(cid.clone(), cx),
+                ));
+            }
+            if has_settings(&id) {
+                let open = state(cx).open_settings.as_deref() == Some(id.as_str());
+                let sid = id.clone();
+                row = row.child(action(SharedString::from(format!("addon-settings-{id}")), p, t!("Ayarlar"), open, move |_, cx| {
+                    let st = state(cx);
+                    st.open_settings = if st.open_settings.as_deref() == Some(sid.as_str()) { None } else { Some(sid.clone()) };
+                    cx.refresh_windows();
+                }));
             }
             let _ = (h, can_open);
             let rid = id.clone();
@@ -1057,6 +1223,18 @@ fn themes_section(p: &Palette, cols: usize, cx: &mut App) -> Vec<AnyElement> {
 }
 
 pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
+    // Settings' search reads every page: the installed add-ons' settings are found by name, the list from the web or not
+    if crate::settings_view::collecting() {
+        let manifest = state(cx).manifest.clone().and_then(Result::ok);
+        let mut out = Vec::new();
+        for id in [crate::hyperdownload::ID, "hypertask"] {
+            if addons::installed(id).is_some() {
+                let info = manifest.as_ref().and_then(|m| m.addons.iter().find(|i| i.id == id).cloned());
+                out.extend(addon_settings(id, info.as_ref(), p, cx));
+            }
+        }
+        return out;
+    }
     if state(cx).manifest.is_none() {
         load(cx);
     }
@@ -1106,21 +1284,10 @@ pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
     if !cards.is_empty() {
         out.push(grid(cards, cols));
     }
-    // what belongs to an installed HyperDownload: below the grid, where the settings of an add-on are
-    if let Some(info) = manifest.addons.iter().find(|i| i.id == crate::hyperdownload::ID)
-        && addons::installed(&info.id).is_some()
-    {
-        out.push(heading(p, t!("HyperDownload ayarları"), None));
-        out.push(download_folder_card(p, cx));
-        let own = cx.global::<crate::settings::Settings>().hd_own_window;
-        out.push(card(
-            p,
-            L::PictureInPicture2,
-            t!("İndirilenler ayrı pencerede açılsın"),
-            Some(t!("Kenar çubuğundaki HyperDownload satırı, sayfayı sekme yerine kendi penceresinde açar")),
-            crate::settings_view::switch("hd-own-window", p, own, move |_, cx| crate::settings::update(cx, |s| s.hd_own_window = !own)),
-        ));
-        out.extend(extension_card(info, p, cx));
+    // the settings of the add-on whose "Settings" button is on, below the grid (one at a time, only while it is installed)
+    if let Some(id) = state(cx).open_settings.clone().filter(|id| addons::installed(id).is_some()) {
+        let info = manifest.addons.iter().find(|i| i.id == id).cloned();
+        out.extend(addon_settings(&id, info.as_ref(), p, cx));
     }
     out.extend(themes_section(p, cols, cx));
     let _ = v_flex;
@@ -1129,8 +1296,24 @@ pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ThemeFilter, ThemeInfo, downloading, matching_themes};
+    use super::{ThemeFilter, ThemeInfo, decode_logo, downloading, has_settings, matching_themes};
     use serde_json::json;
+
+    #[test]
+    fn a_logo_is_read_from_an_svg_and_a_broken_file_keeps_the_symbol() {
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="red"/></svg>"#;
+        assert!(decode_logo(svg, "https://x/icon.svg").is_some());
+        assert!(decode_logo(b"not a picture", "https://x/icon.png").is_none(), "a broken download falls back to the symbol");
+    }
+
+    #[test]
+    fn every_listed_add_on_names_a_logo_and_the_ones_with_settings_have_the_button() {
+        let list: crate::addons::Manifest = serde_json::from_slice(&std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../addons.json")).unwrap()).unwrap();
+        for a in &list.addons {
+            assert!(a.icon.as_deref().is_some_and(|u| u.starts_with("https://")), "{} has no logo", a.id);
+        }
+        assert!(has_settings("hyperdownload") && has_settings("hypertask") && !has_settings("inalterm"));
+    }
 
     fn theme(name: &str, author: &str, appearance: Option<&str>) -> ThemeInfo {
         serde_json::from_value(json!({"id": name, "name": name, "author": author, "version": "1", "appearance": appearance,

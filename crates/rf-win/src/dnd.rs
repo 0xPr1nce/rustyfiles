@@ -314,7 +314,6 @@ pub(crate) fn drag_data(owner: HWND, ui_thread: u32, data: IDataObject, allowed:
         DRAGGING.store(true, Ordering::SeqCst);
         let began = Instant::now();
         let r = SHDoDragDrop(Some(owner), &data, None, allowed);
-        DRAGGING.store(false, Ordering::SeqCst);
         // (a drag that Windows ends at once never showed: it took the button for up, or could not take the mouse)
         let took = began.elapsed().as_millis();
         if took < 60 {
@@ -323,6 +322,8 @@ pub(crate) fn drag_data(owner: HWND, ui_thread: u32, data: IDataObject, allowed:
         if attached {
             let _ = AttachThreadInput(me, ui_thread, false);
         }
+        // The drag counts as running until the input queues part again. A menu opened before that parting is closed by it (issue 2714).
+        DRAGGING.store(false, Ordering::SeqCst);
         put_away_drag_images(serial);
         Ok(r?)
     }

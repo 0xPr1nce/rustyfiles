@@ -668,6 +668,7 @@ impl MenuView {
         if !self.live() {
             return;
         }
+        let before = super::control::MenuSettings::of(cx.global::<crate::settings::Settings>());
         match row {
             Row::TaskManager => super::actions::open_task_manager(),
             Row::ShowDesktop => {
@@ -758,6 +759,11 @@ impl MenuView {
                     }
                 });
             }
+        }
+        // an open Settings window of the main app shows the change at once, and does not write the old value back (issue 2717)
+        let s = cx.global::<crate::settings::Settings>();
+        if super::control::MenuSettings::of(s) != before {
+            super::control::tell_main_app(s);
         }
         self.closing = true;
         cx.defer(|cx| close(CloseCause::Chosen, cx));

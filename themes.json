@@ -37,6 +37,240 @@
       "appearance": "light"
     },
     {
+      "id": "charcoal",
+      "name": "Charcoal",
+      "author": "rustyfiles",
+      "by": "rustyfiles",
+      "version": "1.0.0",
+      "description": "A neutral charcoal a step darker than the default, with a warm amber accent; its light side is warm stone.",
+      "colors": [
+        "#1B1C1F",
+        "#232428",
+        "#F0A64A"
+      ],
+      "file": {
+        "url": "https://raw.githubusercontent.com/gelenmedya/rustyfiles/main/themes/charcoal/theme.toml",
+        "sha256": "bb583a74c463ffc0902d0182bb514adc4a6c67212a6f70127d50c66dfefb29ff"
+      },
+      "appearance": "dark"
+    },
+    {
+      "id": "ink",
+      "name": "Ink",
+      "author": "rustyfiles",
+      "by": "rustyfiles",
+      "version": "1.0.0",
+      "description": "Blue-black ink with a cobalt accent, darker than the default but not black; its light side is ink on paper.",
+      "colors": [
+        "#12151C",
+        "#1A1F29",
+        "#6E9BFF"
+      ],
+      "file": {
+        "url": "https://raw.githubusercontent.com/gelenmedya/rustyfiles/main/themes/ink/theme.toml",
+        "sha256": "394e31763e9a0142c1babd958d8165f0a341a5fc1e19b9a10317a4edd2823808"
+      },
+      "appearance": "dark"
+    },
+    {
+      "id": "vampire",
+      "name": "Vampire",
+      "author": "rustyfiles",
+      "by": "rustyfiles",
+      "version": "1.0.0",
+      "description": "Deep plum with a pink-crimson accent, dark first; its light side is a pale rose.",
+      "colors": [
+        "#1E1A24",
+        "#29232F",
+        "#FF5C8A"
+      ],
+      "file": {
+        "url": "https://raw.githubusercontent.com/gelenmedya/rustyfiles/main/themes/vampire/theme.toml",
+        "sha256": "b0afbc395d10000ae35fba062d9f49162fcd21961f9fb56759eb859ce01d5647"
+      },
+      "appearance": "dark"
+    },
+    {
+      "id": "fjord",
+      "name": "Fjord",
+      "author": "rustyfiles",
+      "by": "rustyfiles",
+      "version": "1.0.0",
+      "description": "Arctic slate with a frost-blue accent, calm and low in contrast, dark first; its light side is snow.",
+      "colors": [
+        "#262B35",
+        "#2F3541",
+        "#8CC4D8"
+      ],
+      "file": {
+        "url": "https://raw.githubusercontent.com/gelenmedya/rustyfiles/main/themes/fjord/theme.toml",
+        "sha256": "d7592986f27bf99ce6b2014b0d9c4a16ac9c67706235b1f0b9ea9b34dd14a01a"
+      },
+      "appearance": "dark"
+    },
+    {
+      "id": "paper",
+      "name": "Paper",
+      "author": "rustyfiles",
+      "by": "rustyfiles",
+      "version": "1.0.0",
+      "description": "Warm cream paper with a terracotta accent, light first; its dark side is sepia night.",
+      "colors": [
+        "#F3EFE7",
+        "#FFFEFB",
+        "#B4532A"
+      ],
+      "file": {
+        "url": "https://raw.githubusercontent.com/gelenmedya/rustyfiles/main/themes/paper/theme.toml",
+        "sha256": "7afbf878a47cc6f3c729f5721d627117876bd18876641b96f5ec837680beffc5"
+      },
+      "appearance": "light"
+    },
+    {
+      "id": "sage",
+      "name": "Sage",
+      "author": "rustyfiles",
+      "by": "rustyfiles",
+      "version": "1.0.0",
+      "description": "Soft green-grey with a forest-green accent, light first; its dark side is a deep forest.",
+      "colors": [
+        "#ECF0EB",
+        "#FFFFFF",
+        "#2F7D4F"
+      ],
+      "file": {
+        "url": "https://raw.githubusercontent.com/gelenmedya/rustyfiles/main/themes/sage/theme.toml",
+        "sha256": "fd5e6c6ee66625ca77529f899d61bae2162eded72545b803727b4a13d092d290"
+      },
+      "appearance": "light"
+    },
+    {
+      "id": "graphite",
+      "name": "Graphite",
+      "author": "rustyfiles",
+      "by": "rustyfiles",
+      "version": "1.0.0",
+      "description": "A cool graphite grey a step darker than the default, with a calm sea-green accent; its light side is pale grey.",
+      "colors": [
+        "#202226",
+        "#2A2C31",
+        "#7CC4B8"
+      ],
+      "file": {
+        "url": "https://raw.githubusercontent.com/gelenmedya/rustyfiles/main/themes/graphite/theme.toml",
+        "sha256": "f1cc426d8865a665c2f2a5f33d78b63293c88e2b41121ab22ba430ab637b8953"
+      },
+      "appearance": "dark"
+    },
+    {
+      "id": "onyx",
+      "name": "Onyx",
+      "author": "rustyfiles",
+      "by": "rustyfiles",
+      "version": "1.0.0",
+      "description": "A warm near-black, darker than Charcoal but never pure black, with a soft gold accent; its light side is warm ivory.",
+      "colors": [
+        "#19181A",
+        "#222024",
+        "#E3B964"
+      ],
+      "file": {
+        "url": "https://raw.githubusercontent.com/gelenmedya/rustyfiles/main/themes/onyx/theme.toml",
+        "sha256": "2a4ecbe1890c1a3c8b302925e59bca107ba98189b0c986dfde2e473963e34795"
+      },
+      "appearance": "dark"
+    },
+    {
+      "id": "smoke",
+      "name": "Smoke",
+      "author": "rustyfiles",
+      "by": "rustyfiles",
+      "version": "1.0.0",
+      "description": "A soft charcoal, the lightest of the dark greys, with a gentle lavender accent; its light side is misty lilac grey.",
+      "colors": [
+        "#26262A",
+        "#303035",
+        "#B4A2FF"
+      ],
+      "file": {
+        "url": "https://raw.githubusercontent.com/gelenmedya/rustyfiles/main/themes/smoke/theme.toml",
+        "sha256": "d576db41c8892fd42a53ceb2c25d9a32962b4a4dd38794f68048aa9502cca7fa"
+      },
+      "appearance": "dark"
+    },
+    {
+      "id": "espresso",
+      "name": "Espresso",
+      "author": "rustyfiles",
+      "by": "rustyfiles",
+      "version": "1.0.0",
+      "description": "A brown-tinted charcoal with a copper accent, warm and easy on the eyes at night; its light side is latte.",
+      "colors": [
+        "#211C19",
+        "#2B2521",
+        "#E08A5A"
+      ],
+      "file": {
+        "url": "https://raw.githubusercontent.com/gelenmedya/rustyfiles/main/themes/espresso/theme.toml",
+        "sha256": "cadbe6a924d3331fafdca4501460a288955d3d1fd6525373d286e9605e6cdc98"
+      },
+      "appearance": "dark"
+    },
+    {
+      "id": "obsidian",
+      "name": "Obsidian",
+      "author": "rustyfiles",
+      "by": "rustyfiles",
+      "version": "1.0.0",
+      "description": "A deep blue-black with a violet accent; its light side is cool lilac.",
+      "colors": [
+        "#15141B",
+        "#1E1C26",
+        "#9D7CFF"
+      ],
+      "file": {
+        "url": "https://raw.githubusercontent.com/gelenmedya/rustyfiles/main/themes/obsidian/theme.toml",
+        "sha256": "220cced670b8ca1d0db99f95b5799edd072a55293b6cb0c18b77defd18e1fb5a"
+      },
+      "appearance": "dark"
+    },
+    {
+      "id": "carbon",
+      "name": "Carbon",
+      "author": "rustyfiles",
+      "by": "rustyfiles",
+      "version": "1.0.0",
+      "description": "A plain neutral charcoal with no tint at all and a fresh lime accent; its light side is neutral grey.",
+      "colors": [
+        "#1C1C1C",
+        "#252525",
+        "#A3D96B"
+      ],
+      "file": {
+        "url": "https://raw.githubusercontent.com/gelenmedya/rustyfiles/main/themes/carbon/theme.toml",
+        "sha256": "0c307df035f97ac56b009184aa251d2b8c360ca37f8512d1c12407113ecd713b"
+      },
+      "appearance": "dark"
+    },
+    {
+      "id": "storm",
+      "name": "Storm",
+      "author": "rustyfiles",
+      "by": "rustyfiles",
+      "version": "1.0.0",
+      "description": "A blue-grey charcoal with a sky-blue accent; its light side is cool and clear.",
+      "colors": [
+        "#1E2228",
+        "#272C33",
+        "#6CB8F0"
+      ],
+      "file": {
+        "url": "https://raw.githubusercontent.com/gelenmedya/rustyfiles/main/themes/storm/theme.toml",
+        "sha256": "8be36bfe81f0c96402f62a3a3a12e3536e56ac346924d534e9694953615236fc"
+      },
+      "appearance": "dark"
+    },
+    {
       "id": "0-protan-prism-theme--0-protan-prism",
       "name": "0 Protan Prism",
       "author": "Brian Ortega",

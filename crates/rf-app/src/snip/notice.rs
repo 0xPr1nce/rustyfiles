@@ -232,6 +232,7 @@ impl Render for NoticeView {
         let mark = if good { L::Check } else { L::X };
         h_flex()
             .id("snip-notice")
+            .font_family(super::ui_font(cx))
             .size_full()
             .bg(fill)
             .px(px(12.))
