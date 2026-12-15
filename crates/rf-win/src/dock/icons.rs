@@ -31,7 +31,7 @@ pub(super) fn raw_icon(src: &IconSource, px: u32) -> anyhow::Result<Bgra> {
     let got = match src {
         IconSource::File(p) => shell(p)?,
         IconSource::Shell(name) => shell(Path::new(name))?,
-        IconSource::Packaged(id) => shell(Path::new(&format!("shell:AppsFolder\\{id}")))?,
+        IconSource::Packaged(id) => shell(Path::new(&crate::apps::parsing_of(id)))?,
         IconSource::Resource { file, index } => match extract_resource(file, *index, px) {
             Some(b) => b,
             // a damaged or moved icon file: what the shell shows for the file itself

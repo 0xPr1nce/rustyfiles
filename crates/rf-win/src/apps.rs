@@ -24,8 +24,13 @@ impl App {
     /// What the shell takes to start it, or to draw its icon: its AppsFolder item, or the shortcut itself for an entry read from
     /// the Start menu's folders ([`unlisted_shortcuts`]).
     pub fn parsing(&self) -> String {
-        if is_link_file(&self.id) { self.id.clone() } else { format!("{APPS_FOLDER}\\{}", self.id) }
+        parsing_of(&self.id)
     }
+}
+
+/// What the shell takes for the entry of id `id` (see [`App::parsing`]): also where its icon is drawn from.
+pub fn parsing_of(id: &str) -> String {
+    if is_link_file(id) { id.to_string() } else { format!("{APPS_FOLDER}\\{id}") }
 }
 
 /// Whether an entry's id is a shortcut file of the Start menu (an entry the AppsFolder does not list yet), not an AppsFolder id.
