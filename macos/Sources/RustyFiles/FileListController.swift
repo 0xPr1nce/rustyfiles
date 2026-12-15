@@ -2079,6 +2079,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
             b.add(String(localized: "Bulk rename…"), "pencil-line", key: String(Character(UnicodeScalar(NSF2FunctionKey)!)), mods: []) { [weak self] in self?.bulkRename() }
         }
         b.add(String(localized: "Copy item path"), "clipboard-copy", key: "c", mods: [.command, .option]) { MenuActions.copyPaths(urls) }
+        if archive == nil, items.count == 1, urls.count == 1, let item = urls.first { MenuActions.googleDriveLink(item, b) }
         // the commands seldom needed come with ⌥ or ⇧ held, as Windows' extended ones with Shift
         if archive == nil, !NSEvent.modifierFlags.intersection([.option, .shift]).isEmpty {
             b.add(String(localized: "Programs using it"), "lock") { [weak self] in Lockers.show(urls, window: self?.card.window) }
@@ -2302,6 +2303,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
                 MenuActions.setPinned(dir, !pinned)
             }
             b.add(String(localized: "Copy path"), "clipboard-copy") { MenuActions.copyPaths([dir]) }
+            if archive == nil { MenuActions.googleDriveLink(dir, b) }
             b.add(String(localized: "Disk usage"), "chart-pie") { [weak self] in self?.onDiskUsage?(dir) }
             // HyperDownload, once installed (Settings › Add-ons)
             if archive == nil, HyperDownload.isInstalled {
