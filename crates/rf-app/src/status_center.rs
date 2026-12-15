@@ -41,6 +41,8 @@ pub struct OpState {
     cancel: Arc<AtomicBool>,
     /// Our copy engine waits while set (the shell engine ignores it).
     paused: Arc<AtomicBool>,
+    /// The worker waits for an answer: a name that exists, a file in use.
+    asking: Arc<AtomicBool>,
     started: Instant,
     /// A button on the finished operation (the folder organizer's "Geri al"), see [`set_result`].
     action: Option<ResultAction>,
@@ -97,6 +99,7 @@ impl OpState {
             phase: OpPhase::Running,
             cancel,
             paused,
+            asking: Default::default(),
             started: Instant::now(),
             action: None,
             live: false,
@@ -317,6 +320,11 @@ impl Ops {
     /// by progress reports (a disk that stops answering sends none).
     fn wants_tick(&self) -> bool {
         self.ops.iter().any(|o| o.phase == OpPhase::Running && !o.paused.load(Ordering::Relaxed))
+    }
+
+    /// Something runs that waits neither for Resume nor for an answer: the PC is kept awake for it.
+    fn works(&self) -> bool {
+        self.ops.iter().any(|o| o.phase == OpPhase::Running && !o.paused.load(Ordering::Relaxed) && !o.asking.load(Ordering::Relaxed))
     }
 
     /// An operation ended. When it was the last one of a run long enough to be noticed, the ring
@@ -568,21 +576,33 @@ const TICK_MS: u64 = 1000;
 /// out from the clock each time a window draws, and a window draws on progress reports: when a
 /// disk or a share stops answering no report comes, and without this the last "45 MB/sn · ~12 sn"
 /// would stay on screen. Stops by itself once nothing runs (nothing wakes anything when idle).
+/// Keeps the PC awake too while something works: Windows does not count disk work as activity.
 fn keep_ticking(cx: &mut App, ops: &Entity<Ops>) {
     let ops = ops.clone();
     cx.spawn(async move |cx| {
+        let mut awake = None;
         loop {
             cx.background_executor().timer(Duration::from_millis(TICK_MS)).await;
-            let go = ops.update(cx, |o, cx| {
+            let (go, works) = ops.update(cx, |o, cx| {
                 if o.running() == 0 {
                     o.ticking = false;
-                    return false;
+                    return (false, false);
                 }
                 if o.wants_tick() {
                     cx.notify();
                 }
-                true
+                (true, o.works())
             });
+            if !works {
+                awake = None;
+            } else if awake.is_none() {
+                let held = cx.update(|cx| cx.prevent_idle_sleep("A file operation is running")).await;
+                if let Err(e) = &held {
+                    log::warn!("the PC is not kept awake: {e:#}");
+                }
+                // (a refusal is kept as well: asked once, not every second)
+                awake = Some(held);
+            }
             if !go {
                 break;
             }
@@ -624,6 +644,7 @@ pub fn start_with_id(
     let Some(entity) = cx.try_global::<OpsGlobal>().map(|g| g.0.clone()) else { return 0 };
     let cancel = Arc::new(AtomicBool::new(false));
     let paused = Arc::new(AtomicBool::new(false));
+    let asking = Arc::new(AtomicBool::new(false));
     let bytes = Arc::new(ByteProgress::default());
     // questions about the operation go to the window it was started from
     let origin = cx.active_window();
@@ -632,7 +653,9 @@ pub fn start_with_id(
         let id = ops.next;
         ops.next += 1;
         ops.drop_old(cx);
-        ops.ops.push(OpState::new(id, title, cancel.clone(), paused.clone(), bytes.clone()));
+        let mut op = OpState::new(id, title, cancel.clone(), paused.clone(), bytes.clone());
+        op.asking = asking.clone();
+        ops.ops.push(op);
         let tick = ops.began();
         // ring pictures an earlier colour left behind are given back to the toolkit now and then (see `transfer_view::release_retired`)
         crate::transfer_view::release_retired(cx);
@@ -663,17 +686,21 @@ pub fn start_with_id(
     tracker.paused = paused;
     tracker.bytes = bytes;
     let atx = tx.clone();
+    let waits = asking.clone();
     tracker.ask = Some(Box::new(move |list| {
         let (rtx, rrx) = std::sync::mpsc::channel();
         atx.unbounded_send(Ev::Ask(list.to_vec(), rtx)).ok()?;
+        waits.store(true, Ordering::Relaxed);
         // no reply (the dialog went away) or the operation cancelled meanwhile = cancel
-        loop {
+        let answer = loop {
             match rrx.recv_timeout(Duration::from_millis(200)) {
-                Ok(answer) => return answer,
+                Ok(answer) => break answer,
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) if !asking_cancel.load(Ordering::Relaxed) => {}
-                Err(_) => return None,
+                Err(_) => break None,
             }
-        }
+        };
+        waits.store(false, Ordering::Relaxed);
+        answer
     }));
     let htx = tx.clone();
     let held_cancel = tracker.cancel.clone();
@@ -682,14 +709,17 @@ pub fn start_with_id(
         if htx.unbounded_send(Ev::InUse(items.to_vec(), held, rtx)).is_err() {
             return false;
         }
+        asking.store(true, Ordering::Relaxed);
         // no reply (the window went away) or the operation cancelled meanwhile = do not try again
-        loop {
+        let again = loop {
             match rrx.recv_timeout(Duration::from_millis(200)) {
-                Ok(again) => return again,
+                Ok(again) => break again,
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) if !held_cancel.load(Ordering::Relaxed) => {}
-                Err(_) => return false,
+                Err(_) => break false,
             }
-        }
+        };
+        asking.store(false, Ordering::Relaxed);
+        again
     }));
     let ttx = tx.clone();
     tracker.retitle = Some(Box::new(move |title| {
@@ -2569,6 +2599,25 @@ mod tests {
         o.ops[0].paused.store(false, Ordering::Relaxed);
         o.ops[0].phase = OpPhase::Done;
         assert!(!o.wants_tick());
+    }
+
+    #[test]
+    fn the_pc_is_kept_awake_only_for_work_that_waits_for_nobody() {
+        let mut o = Ops::blank();
+        assert!(!o.works(), "nothing runs");
+        o.ops = vec![op(1, "a", OpPhase::Running, 0, 1), op(2, "b", OpPhase::Done, 1, 1)];
+        assert!(o.works());
+        o.ops[0].paused.store(true, Ordering::Relaxed);
+        assert!(!o.works(), "paused");
+        o.ops[0].paused.store(false, Ordering::Relaxed);
+        o.ops[0].asking.store(true, Ordering::Relaxed);
+        assert!(!o.works(), "a question is open");
+        o.ops[1].phase = OpPhase::Running;
+        assert!(o.works(), "the other one goes on");
+        o.ops[0].asking.store(false, Ordering::Relaxed);
+        o.ops[0].phase = OpPhase::Failed("x".into());
+        o.ops[1].phase = OpPhase::Cancelled;
+        assert!(!o.works());
     }
 
     #[test]
