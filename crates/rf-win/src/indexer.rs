@@ -182,6 +182,97 @@ fn wait_until_idle(root: &Path, cancel: &AtomicBool) -> bool {
     false
 }
 
+/// How long a first or prompted walk of a non-journaled root may run before it is given up.
+/// On a spinning disk the walk can legitimately take minutes (one thread, background
+/// priority, see `walk`), so this is not a deadline for honest walks: it is the bound past
+/// which a walk is not making progress anyone can see, and stopping it costs little (nothing
+/// is swapped in, and the saved index keeps answering searches) while walking on costs the
+/// drive, the CPU and the fan for as long as it runs. A walk still running at the limit is
+/// cancelled, marked stuck ([`STUCK_QUIET`]), and the root is left alone until it is quiet:
+/// nothing is walked again inside that window, so a machine that is busy for its own reasons
+/// is never whole-walked over and over by us.
+///
+/// WHY (issue 2839: rustyfiles burning CPU and metadata I/O for hours while sitting idle in
+/// the dock, no file operation by the user, ~157k "other" I/O operations a second and
+/// several cores). A non-journaled root is followed by a recursive watcher and refreshed
+/// once a second from it, and a volume that is busy for its own reasons (a sync client's
+/// backfill, a build, a backup writing under the root) reports thousands of changes a
+/// second; listing those folders again, and our own saved index under the root, keeps the
+/// reports coming. Nothing in that loop ever gives up: the refresh runs every second for as
+/// long as the reports do, and a re-walk started from it finishes only when the reports
+/// stop. The bound above and the quiet below are what breaks it: past the limit the walk is
+/// cancelled and the root is not touched again until it has been quiet for a while, so an
+/// idle process stops burning the machine even on a volume that never settles on its own.
+const STUCK_WALK_LIMIT: Duration = Duration::from_secs(5 * 60);
+/// How long a stuck root is left alone before it is walked again: the volume gets this long
+/// quiet to settle down (its own storms end inside it), and a walk that starts while it is
+/// still storming ends the same way, without the drive having been whole-walked in between.
+/// The PC being idle for [`STUCK_IDLE`] brings the wait forward; the quiet is the floor.
+const STUCK_QUIET: Duration = Duration::from_secs(10 * 60);
+/// How long the PC must have been idle before a root given up as stuck is walked again
+/// anyway: a machine nobody has touched for a while is the only time a whole walk that
+/// might run long is wanted.
+const STUCK_IDLE: Duration = Duration::from_secs(2 * 60);
+/// When a root's walk was given up as stuck: [`STUCK_WALK_LIMIT`] on a walk that would not
+/// finish. `None` when no root is stuck. Only one root is ever walked at a time here (see
+/// [`quota`]), so one mark is enough.
+static STUCK: parking_lot::Mutex<Option<(PathBuf, Instant)>> = parking_lot::Mutex::new(None);
+
+/// What a walk of a non-journaled root is allowed to do, and for how long, before it is
+/// given up as stuck and the root is left alone for [`STUCK_QUIET`] (see [`mark_stuck`]).
+/// Pure: the turns of [`follow`] and the give-up in [`run`] read it, the tests walk both
+/// sides without waiting for the person at the keyboard.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Quota {
+    /// Walk now: no walk of this root is stuck, or the quiet has passed, or the PC has been
+    /// idle long enough ([`STUCK_IDLE`]).
+    Go,
+    /// A walk of this root was given up; wait until the quiet passes (or the PC idles).
+    Wait,
+    /// Cancel the walk in progress: it has run past [`STUCK_WALK_LIMIT`].
+    GiveUp,
+}
+
+/// Whether a walk of `root` may start, and whether one still running has run out of its
+/// allowance. `started`: when the walk in progress began (`None` in [`follow`], where no
+/// walk runs and only the start gate matters). `idle`: how long nobody has touched the
+/// keyboard or mouse. `now`: the present instant.
+fn quota(root: &Path, started: Option<Instant>, now: Instant, idle: Duration) -> Quota {
+    if let Some(since) = started
+        && now.duration_since(since) >= STUCK_WALK_LIMIT
+    {
+        return Quota::GiveUp;
+    }
+    let stuck = STUCK.lock();
+    let Some((stuck_root, given_up)) = stuck.as_ref() else { return Quota::Go };
+    if stuck_root != root {
+        return Quota::Go;
+    }
+    if now.duration_since(*given_up) >= STUCK_QUIET || idle >= STUCK_IDLE {
+        return Quota::Go;
+    }
+    Quota::Wait
+}
+
+/// Gives up a walk of `root` that has run past [`STUCK_WALK_LIMIT`]: marks it stuck now, so
+/// nothing walks it again until [`quota`] says Go. The caller cancels the walk.
+fn mark_stuck(root: &Path) {
+    *STUCK.lock() = Some((root.to_path_buf(), Instant::now()));
+    log::info!(
+        "indexer: {} is not walked again for a while: a walk of it did not finish in {} s (issue 2839)",
+        root.display(),
+        STUCK_WALK_LIMIT.as_secs()
+    );
+}
+
+/// Clears the stuck mark of `root` (a walk finished): the next walk is walked normally.
+fn clear_stuck(root: &Path) {
+    let mut g = STUCK.lock();
+    if g.as_ref().is_some_and(|(r, _)| r == root) {
+        *g = None;
+    }
+}
+
 struct Service {
     slots: Vec<Arc<Slot>>,
     cancel: Arc<AtomicBool>,
@@ -329,26 +420,75 @@ fn run(slot: Arc<Slot>, cancel: Arc<AtomicBool>) {
         None => {}
     }
     // a walk again (the saved index stays searchable meanwhile) or any walk of a hard drive: once the PC is idle. Only an SSD's first
-    // walk starts at once: until it is done there is nothing to search.
+    // walk starts at once: until it is done there is nothing to search. A non-journaled root gets a bounded
+    // first walk (issue 2839, see STUCK_WALK_LIMIT): the walk runs on its own thread with its own
+    // cancel flag, so this one can give it up at the limit and go on to `follow` (which holds the
+    // watcher and the quota for everything below) instead of walking the drive for ever. A
+    // journaled root keeps the plain walk: its follow is through the journal, which never floods.
     if (loaded || slot.spinning) && !wait_until_idle(&slot.root, &cancel) {
         return;
     }
-    slot.progress.store(0, Ordering::Relaxed);
-    let fresh = Index::build_counting(&slot.root, &cancel, &slot.progress);
-    slot.progress.store(0, Ordering::Relaxed);
-    if cancel.load(Ordering::Relaxed) {
+    if slot.journaled {
+        slot.progress.store(0, Ordering::Relaxed);
+        let fresh = Index::build_counting(&slot.root, &cancel, &slot.progress);
+        slot.progress.store(0, Ordering::Relaxed);
+        finish_walk(&slot, fresh);
+        follow(slot, &cancel);
         return;
     }
-    log::info!("indexer: {} walked in {:.1} s, {} entries, {} MB", slot.root.display(), t.elapsed().as_secs_f32(), fresh.live(), fresh.memory() >> 20);
+    let walk_stop = Arc::new(AtomicBool::new(false));
+    let started = Instant::now();
+    let (s2, c2, w2) = (slot.clone(), cancel.clone(), walk_stop.clone());
+    let walk = std::thread::Builder::new().name("rf-indexer-walk".into()).spawn(move || {
+        s2.progress.store(0, Ordering::Relaxed);
+        let fresh = Index::build_counting(&s2.root, &c2, &s2.progress);
+        s2.progress.store(0, Ordering::Relaxed);
+        let stopped = w2.load(Ordering::Relaxed);
+        (fresh, stopped)
+    });
+    let fresh = match walk {
+        Ok(handle) => {
+            while quota(&slot.root, Some(started), Instant::now(), idle_for()) != Quota::GiveUp && !cancel.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            if quota(&slot.root, Some(started), Instant::now(), idle_for()) == Quota::GiveUp {
+                walk_stop.store(true, Ordering::Relaxed);
+                mark_stuck(&slot.root);
+                log::info!("indexer: {}: giving up a walk that did not finish in {} s (issue 2839)", slot.root.display(), started.elapsed().as_secs());
+                // (joined below; the walk stops at its next folder)
+            }
+            match handle.join() {
+                Ok((fresh, stopped)) => Some((fresh, stopped)),
+                Err(_) => None,
+            }
+        }
+        Err(_) => None,
+    };
+    match fresh {
+        Some((fresh, stopped)) if !stopped && !cancel.load(Ordering::Relaxed) => {
+            clear_stuck(&slot.root);
+            finish_walk(&slot, fresh);
+        }
+        _ => {
+            // given up (or cancelled): nothing is swapped in; the saved index, if any, keeps
+            // answering searches and `follow` holds the root through its quota from here
+        }
+    }
+    follow(slot, &cancel);
+}
+
+/// Swaps a finished walk in, or marks the root failed when there is nothing to search and
+/// nothing was saved before. Journaled and bounded walks both end here (the fitted walk's
+/// timing is logged by the caller, in the walk thread's own terms).
+fn finish_walk(slot: &Slot, fresh: Index) {
     if fresh.is_empty() && slot.index.read().is_none() {
         slot.state.store(State::Failed as u8, Ordering::Relaxed);
     } else {
         *slot.index.write() = Some(fresh);
         slot.state.store(State::Ready as u8, Ordering::Relaxed);
         slot.changed_since_save.store(true, Ordering::Relaxed);
-        save(&slot);
+        save(slot);
     }
-    follow(slot, &cancel);
 }
 
 /// 3. keeps up with changes until cancelled.
@@ -367,8 +507,21 @@ fn follow(slot: Arc<Slot>, cancel: &Arc<AtomicBool>) {
     // before it and the folders were listed again, so the saved index is current up to there
     // (a start reads from it; reading a little twice costs nothing).
     let mut seen = crate::usn::query(&slot.root).map(|j| j.next);
+    // A walk given up as stuck (issue 2839) holds the root quiet here: nothing is listed or
+    // refreshed while the quota says wait, so a busy volume is not kept busy by us listing it
+    // again every second. The dirty folders the watcher reports meanwhile are left in
+    // `slot.dirty` for the turn that walks again; the index on hand keeps answering searches.
+    let mut said_stuck = false;
     while !cancel.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_secs(1));
+        if quota(&slot.root, None, Instant::now(), idle_for()) == Quota::Wait {
+            if !said_stuck {
+                log::info!("indexer: {} is left alone until it is quiet (issue 2839)", slot.root.display());
+                said_stuck = true;
+            }
+            continue;
+        }
+        said_stuck = false;
         // let go of for an eject ([`release_drive`]): nothing on the drive is touched until it has stayed past the grace time; then
         // it is watched again, and walked again once the PC is idle (what changed meanwhile was not seen)
         let released = slot.hold.lock().released;
@@ -391,7 +544,7 @@ fn follow(slot: Arc<Slot>, cancel: &Arc<AtomicBool>) {
                 continue;
             }
             log::info!("indexer: {} stayed: watched again", slot.root.display());
-            if !slot.rescanning.swap(true, Ordering::Relaxed) {
+            if quota(&slot.root, None, Instant::now(), idle_for()) == Quota::Go && !slot.rescanning.swap(true, Ordering::Relaxed) {
                 let (s2, c2) = (slot.clone(), cancel.clone());
                 let _ = std::thread::Builder::new().name("rf-indexer".into()).spawn(move || {
                     if wait_until_idle(&s2.root, &c2) && s2.hold.lock().released.is_none() {
@@ -421,6 +574,7 @@ fn follow(slot: Arc<Slot>, cancel: &Arc<AtomicBool>) {
         // (the time first: the flag is taken only for a re-walk that starts here. Taken before the time check, it was set on the first
         // round and never cleared, so a share or cloud drive was never walked again, nor walked after it came back from an eject)
         if let Some(period) = rescan_period
+            && quota(&slot.root, None, Instant::now(), idle_for()) == Quota::Go
             && last_rescan.elapsed() >= period
             && !slot.rescanning.swap(true, Ordering::Relaxed)
         {
@@ -647,6 +801,43 @@ fn follow_journal(slot: &Slot, cancel: &AtomicBool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue 2839 truth table for a non-journaled root's walk quota: a walk that has run past
+    /// [`STUCK_WALK_LIMIT`] without finishing is given up, and a root given up as stuck is
+    /// not walked again until the quiet passes or the PC has been idle long enough; a walk
+    /// that finishes clears the mark and the next one walks normally. Fails with the give-up
+    /// stubbed (the long walk never ends the quota) and with the quiet stubbed to zero (the
+    /// root is walked again at once).
+    #[test]
+    fn a_walk_given_up_as_stuck_holds_the_quiet_and_a_finished_one_clears_it() {
+        let root = Path::new(r"C:\rf2839-quota-root");
+        let now = Instant::now();
+        let started = now - STUCK_WALK_LIMIT;
+        // a walk still running at the limit is given up; one just begun is not
+        assert_eq!(quota(root, Some(started), now, Duration::ZERO), Quota::GiveUp);
+        assert_eq!(quota(root, Some(now), now, Duration::ZERO), Quota::Go);
+        // in `follow` no walk runs: with nothing stuck, the quota is Go
+        {
+            let mut g = STUCK.lock();
+            *g = None;
+        }
+        assert_eq!(quota(root, None, now, Duration::ZERO), Quota::Go);
+        // stuck now: wait, unless the PC has been idle long enough
+        mark_stuck(root);
+        assert_eq!(quota(root, None, Instant::now(), Duration::ZERO), Quota::Wait);
+        assert_eq!(quota(root, None, Instant::now(), STUCK_IDLE), Quota::Go);
+        assert_eq!(quota(root, None, Instant::now() + STUCK_QUIET, Duration::ZERO), Quota::Go);
+        // another root is not held by this root's mark
+        assert_eq!(quota(Path::new(r"D:\other"), None, Instant::now(), Duration::ZERO), Quota::Go);
+        // a finished walk clears the mark
+        clear_stuck(root);
+        assert_eq!(quota(root, None, Instant::now(), Duration::ZERO), Quota::Go);
+        // clearing another root's mark leaves this one alone
+        mark_stuck(root);
+        clear_stuck(Path::new(r"E:\elsewhere"));
+        assert_eq!(quota(root, None, Instant::now(), Duration::ZERO), Quota::Wait);
+        clear_stuck(root);
+    }
 
     fn plain_slot(root: &Path, dir: &Path) -> Arc<Slot> {
         Arc::new(Slot {
