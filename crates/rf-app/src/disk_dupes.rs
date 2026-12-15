@@ -83,7 +83,8 @@ impl DupesView {
                         v.state = State::Idle;
                         v.note = Some(t!("Arama durduruldu.").to_string());
                     } else {
-                        v.ticks = out.groups.iter().map(|g| keep_newest(&g.files)).collect();
+                        let roots = system_roots();
+                        v.ticks = out.groups.iter().map(|g| spare_system(&g.files, keep_newest(&g.files), &roots)).collect();
                         v.state = State::Done { folder, out };
                         v.rebuild_rows();
                     }
@@ -138,7 +139,12 @@ impl DupesView {
 
     fn keep_all(&mut self, newest: bool, cx: &mut Context<Self>) {
         if let State::Done { out, .. } = &self.state {
-            self.ticks = out.groups.iter().map(|g| if newest { keep_newest(&g.files) } else { keep_oldest(&g.files) }).collect();
+            let roots = system_roots();
+            self.ticks = out
+                .groups
+                .iter()
+                .map(|g| spare_system(&g.files, if newest { keep_newest(&g.files) } else { keep_oldest(&g.files) }, &roots))
+                .collect();
             self.note = None;
             cx.notify();
         }
@@ -147,9 +153,10 @@ impl DupesView {
     /// Ticks, in every group with a copy in `folder`, all the copies outside it.
     fn keep_in_folder(&mut self, folder: &Path, cx: &mut Context<Self>) {
         if let State::Done { out, .. } = &self.state {
+            let roots = system_roots();
             for (g, t) in out.groups.iter().zip(self.ticks.iter_mut()) {
                 if let Some(k) = keep_in(&g.files, folder) {
-                    *t = k;
+                    *t = spare_system(&g.files, k, &roots);
                 }
             }
             self.note = None;
@@ -306,6 +313,29 @@ pub(crate) fn keep_oldest(files: &[Dup]) -> Vec<bool> {
 pub(crate) fn keep_in(files: &[Dup], folder: &Path) -> Option<Vec<bool>> {
     let inside: Vec<bool> = files.iter().map(|d| d.path.parent() == Some(folder)).collect();
     inside.iter().any(|&i| i).then(|| inside.iter().map(|&i| !i).collect())
+}
+
+/// The folders of Windows and of installed programs (Windows, Program Files, ProgramData), lower case with a trailing backslash.
+fn system_roots() -> Vec<String> {
+    ["windir", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData"]
+        .iter()
+        .filter_map(|v| std::env::var(v).ok())
+        .filter(|r| !r.is_empty())
+        .map(|r| format!("{}\\", r.trim_end_matches('\\').to_lowercase()))
+        .collect()
+}
+
+/// The ticks with every copy under a system folder left unticked: Windows and programs keep the same file in several places on
+/// purpose (System32 and WinSxS, each program its own runtime), and a search of C: ticked them for the Recycle Bin (Discord,
+/// 2026-12-14: "i see a lot of system32 files selected"). They can still be ticked by hand. Pure.
+pub(crate) fn spare_system(files: &[Dup], mut ticks: Vec<bool>, roots: &[String]) -> Vec<bool> {
+    for (d, t) in files.iter().zip(ticks.iter_mut()) {
+        let p = format!("{}\\", d.path.to_string_lossy().to_lowercase());
+        if roots.iter().any(|r| p.starts_with(r.as_str())) {
+            *t = false;
+        }
+    }
+    ticks
 }
 
 /// Whether file `i` may be ticked: never the last unticked copy of a group (one copy always stays).
@@ -533,12 +563,22 @@ impl DupesView {
 #[cfg(test)]
 mod tests {
     // (not `super::*`: gpui's `test` macro would take the place of `#[test]`)
-    use super::{keep_in, keep_newest, keep_oldest, may_tick};
+    use super::{keep_in, keep_newest, keep_oldest, may_tick, spare_system};
     use rf_win::duplicates::Dup;
     use std::path::Path;
 
     fn dup(path: &str, modified: u64) -> Dup {
         Dup { path: path.into(), modified, links: Vec::new() }
+    }
+
+    #[test]
+    fn copies_in_windows_or_program_folders_are_never_ticked_by_themselves() {
+        let roots = vec![r"c:\windows\".to_string(), r"c:\program files\".to_string()];
+        let g = vec![dup(r"C:\Windows\System32\a.dll", 1), dup(r"C:\Windows\WinSxS\x\a.dll", 3), dup(r"C:\Users\me\a.dll", 2)];
+        assert_eq!(spare_system(&g, keep_newest(&g), &roots), vec![false, false, true]);
+        let g = vec![dup(r"C:\Program Files\App\b.dll", 1), dup(r"C:\Program Files Old\b.dll", 2)];
+        assert_eq!(spare_system(&g, vec![true, true], &roots), vec![false, true], "a folder whose name only starts the same is not one");
+        assert_eq!(spare_system(&g, vec![true, false], &[]), vec![true, false]);
     }
 
     #[test]

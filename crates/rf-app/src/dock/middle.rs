@@ -52,8 +52,9 @@ use crate::settings::Settings;
 use crate::t;
 
 /// How far the icons' bottom edge is above the island's bottom edge (logical px): every icon, grown or not, stands on this line, so
-/// the running marks below them do not move.
-const BASELINE: f32 = 12.0;
+/// the running marks below them do not move. Half of what the island leaves around a resting icon, so the icon sits in its middle
+/// (it was 12, two px low: 16 above, 12 below; Discord, 2026-12-15, a designer's measure of "14 px over, 10 px under").
+const BASELINE: f32 = (rf_win::dock::layout::MIDDLE_HEIGHT - ICON_REST) / 2.0;
 /// The room an app's name takes under its icon when the names are on (`Settings::dock_labels`): the icons stand this much higher.
 const LABEL_H: f32 = 13.0;
 /// The running mark's distance below the icons.
@@ -158,8 +159,9 @@ pub struct MiddleIsland {
     /// Counts the showings of a level: the timer that ends one ends only its own.
     vol_serial: u64,
     rest_items: Vec<(f32, f32)>,
-    /// What the minimize targets were last told for (see `tell_min_targets`): the glass's place and the unit; `None` asks for a telling.
-    min_told: Option<(i32, i32, i32, u32, bool)>,
+    /// What the minimize targets were last told for (see `tell_min_targets`): the glass's place, the unit and whether the dock is
+    /// away; `None` asks for a telling.
+    min_told: Option<(i32, i32, i32, u32, bool, bool)>,
     /// The glass and the icons' boxes as they were drawn last (dock units, the window's coordinates): what a right click is told
     /// "empty glass" or "an icon" by.
     last_glass: [f32; 4],
@@ -476,6 +478,13 @@ impl MiddleIsland {
         cx.notify();
     }
 
+    /// The dock came back up or went away (auto-hide or a full-screen program): the minimize targets follow at once, without waiting
+    /// for a frame the hidden island may never draw (issue 2759).
+    pub fn visibility_changed(&mut self, cx: &mut Context<Self>) {
+        self.min_told = None;
+        self.tell_min_targets(0.0, &rf_win::dock::thin::Squeeze::at(0.0), false, cx);
+    }
+
     /// Lets go of the icons of apps that are not in the dock any more once there are many (a long session sees many apps come and go):
     /// the sets are given back to the toolkit, the states forgotten. The icons of the items now in the dock are never touched.
     fn prune_icons(&mut self, cx: &mut Context<Self>) {
@@ -764,7 +773,10 @@ impl MiddleIsland {
 
     /// Tells the shell hook where each window of this island's apps goes when it is minimized: its app's icon at rest, on the screen
     /// (`rf_win::shellhost::shellhook::set_min_targets`: with no Explorer, Windows asks the shell for that place and animates the
-    /// window to it). Called on every frame, it does work only when the windows, the layout at rest or the glass's place changed.
+    /// window to it). While the dock itself is away (auto-hide tucked, or a full-screen program in front) the icon it would fly to is
+    /// not on screen, so the told place is empty: Windows drops the flight and fades the window there instead of flying it to a hidden
+    /// icon, which reads as the animation being forgotten once the dock has hidden (issue 2759, the shell-mode twin of #1332).
+    /// Called on every frame, it does work only when the windows, the layout at rest, the glass's place or that away state changed.
     fn tell_min_targets(&mut self, rest_width: f32, sq: &rf_win::dock::thin::Squeeze, compact: bool, cx: &App) {
         if compact && sq.grow > 0.0 && !sq.is_full() && self.min_told.is_some() {
             return;
@@ -774,7 +786,8 @@ impl MiddleIsland {
         glass = rf_win::dock::layout::edge_axes(glass, edge);
         let unit = host::env_on(self.mon, cx).unit();
         let thin = compact && sq.grow == 0.0;
-        let now = (glass.left, glass.top, glass.bottom, unit.to_bits(), thin);
+        let away = host::dock_away_on(self.mon, cx);
+        let now = (glass.left, glass.top, glass.bottom, unit.to_bits(), thin, away);
         if self.min_told == Some(now) {
             return;
         }
@@ -788,11 +801,19 @@ impl MiddleIsland {
             &self.rest_items
         };
         let mut targets = Vec::new();
-        for (item, &(x, w)) in self.items.iter().zip(spans) {
-            let DockItem::App(a) = item else { continue };
-            let (left, right) = min_target_span(glass.left, x, w, unit);
-            let r = rf_win::dock::layout::edge_axes(rf_win::dock::layout::Rect::new(left, glass.top, right, glass.bottom), edge);
-            targets.extend(a.windows.iter().map(|&h| (h, [r.left, r.top, r.right, r.bottom])));
+        if away {
+            // no icon to fly to is on screen: an empty rectangle makes Windows drop the flight (see `dock::attention`)
+            for item in &self.items {
+                let DockItem::App(a) = item else { continue };
+                targets.extend(a.windows.iter().map(|&h| (h, [0; 4])));
+            }
+        } else {
+            for (item, &(x, w)) in self.items.iter().zip(spans) {
+                let DockItem::App(a) = item else { continue };
+                let (left, right) = min_target_span(glass.left, x, w, unit);
+                let r = rf_win::dock::layout::edge_axes(rf_win::dock::layout::Rect::new(left, glass.top, right, glass.bottom), edge);
+                targets.extend(a.windows.iter().map(|&h| (h, [r.left, r.top, r.right, r.bottom])));
+            }
         }
         rf_win::shellhost::shellhook::set_min_targets(self.mon.0, targets);
     }
@@ -2370,5 +2391,28 @@ mod tests {
         let over = grown_top - rf_win::dock::layout::MIDDLE_HEIGHT;
         assert!(over > 0.0 && over + 1.0 <= rf_win::dock::layout::HEADROOM, "the grown icon reaches {over} px over the glass; the headroom is {}", rf_win::dock::layout::HEADROOM);
         assert!(BASELINE - DOT_DROP - look::running_dot_size(true).1 >= 0.0, "the mark stays inside the island");
+    }
+
+    #[test]
+    fn a_resting_icon_sits_in_the_middle_of_the_island() {
+        let above = rf_win::dock::layout::MIDDLE_HEIGHT - BASELINE - ICON_REST;
+        assert_eq!(above, BASELINE, "as much room over the icon as under it");
+    }
+
+    #[test]
+    fn a_minimize_target_follows_whether_the_dock_is_away() {
+        // issue 2759: while the dock is tucked away by auto-hide (or hidden for a full-screen program) its icons are not on screen, so
+        // a window minimized then must not be told to fly to the hidden icon: the told rectangle is empty and Windows drops the flight
+        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/dock/middle.rs")).unwrap().replace("\r\n", "\n");
+        let host = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/dock/host.rs")).unwrap().replace("\r\n", "\n");
+        let tell = &text[text.find("fn tell_min_targets").unwrap()..];
+        let tell = &tell[..tell.find("\n    /// The centre of item").unwrap()];
+        assert!(tell.contains("host::dock_away_on"), "the away state is asked");
+        assert!(tell.contains("[0; 4]"), "away: every window is told an empty rectangle");
+        assert!(tell.contains("min_told"), "the away state is part of what was last told");
+        assert!(host.contains("pub fn dock_away_on"), "the host names the away state");
+        assert!(host.contains("d.tucked || d.fullscreen"), "away is tucked or full-screen");
+        assert!(host.contains("visibility_changed"), "a visibility change re-tells at once");
+        assert!(text.contains("pub fn visibility_changed"), "the middle island re-tells on a visibility change");
     }
 }
