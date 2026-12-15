@@ -3322,12 +3322,13 @@ impl Workspace {
     /// Boşluk: DirectLook'a (ayrı süreç) aç/kapat iletisi. DirectLook kapalıyken bir şey yapmaz.
     fn toggle_quick_look(&mut self, cx: &mut Context<Self>) {
         use std::sync::atomic::Ordering;
-        // Settings › DirectLook › "Space opens QuickLook": the file goes to QuickLook (a file inside an archive has no path it can open)
+        // Settings › DirectLook › "Space opens QuickLook": the file goes to QuickLook. A file
+        // inside an archive is extracted first so QuickLook gets a real copy (issue 2998).
         let settings = cx.global::<crate::settings::Settings>();
         if settings.space_quicklook {
             match self.active_tab().read(cx).preview_target() {
-                Some((path, _)) if crate::archive_view::split_inside(&path).is_none() => crate::quicklook::space(path, PathBuf::from(&settings.quicklook_path)),
-                target => log::info!("quicklook: Space with nothing QuickLook can open ({:?})", target.map(|(p, _)| p)),
+                Some((path, _)) => crate::quicklook::space(path, PathBuf::from(&settings.quicklook_path)),
+                None => log::info!("quicklook: Space with nothing QuickLook can open"),
             }
             return;
         }
@@ -10449,9 +10450,9 @@ impl Render for Workspace {
         // an open QuickLook preview follows the focused item too (`quicklook::selection_is` sends only what changed)
         if cx.global::<crate::settings::Settings>().space_quicklook
             && window.is_window_active()
-            && let Some((path, _)) = self.active_tab().read(cx).preview_target()
+            && let Some((path, e)) = self.active_tab().read(cx).preview_target()
         {
-            crate::quicklook::selection_is(&path);
+            crate::quicklook::selection_is(&path, e.size);
         }
         // an open Seer preview follows the focused item too (`seer::selection_is` sends only what changed while Seer is visible)
         if cx.global::<crate::settings::Settings>().space_seer
