@@ -10765,6 +10765,9 @@ impl Render for Workspace {
                     .items_center()
                     .justify_center()
                     .bg(hsla(0., 0., 0., 0.3))
+                    // the pointer over the dialog is not over the folder behind it: without this the rows under it kept their hover, and
+                    // their details cards (a folder's name, dates and path) opened over the dialog (issue 3048); the other dialogs' veils do it too
+                    .occlude()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(br)
             }))
