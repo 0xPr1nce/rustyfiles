@@ -347,6 +347,9 @@ struct Dock {
     geo: Option<Geo>,
     /// What the islands hold at this width (see `rf_win::dock::monitors::content`).
     content: Content,
+    /// How many launchers stand at the left island's right end (the pinned apps that are not running, with `dock_pins_left`): what the
+    /// island wants is that much wider, on every dock (issue 3072).
+    left_pins: usize,
     /// A full-screen program is in front on this monitor: the islands are hidden.
     fullscreen: bool,
     /// The dock was brought up over a full-screen program for the Start panel ([`peek_over_fullscreen`]): until then it stays up
@@ -485,6 +488,10 @@ impl Host {
         let vertical = self.prefs.position == DockEdge::Right;
         let (left_field, right_with_bell) = plan::secondary_lengths(vertical, Search::Field, self.clock_width, true);
         let (left_button, _) = plan::secondary_lengths(vertical, Search::Button, self.clock_width, true);
+        // (the launchers at the left island's right end are part of what it wants, so the search field gives way before the middle
+        // island is squeezed: issue 3072)
+        let pins = super::left::pins_extra(dock.left_pins);
+        let (left_field, left_button) = (left_field + pins, left_button + pins);
         monitors::content(
             false,
             &Wants {
@@ -892,6 +899,20 @@ pub fn set_width(mon: MonId, kind: Kind, width: f32, cx: &mut App) -> bool {
         return true;
     }
     *slot = width;
+    request_layout(cx);
+    true
+}
+
+/// The left island of `mon`'s dock has `n` launchers at its right end now (issue 3072): the dock is placed again, because what the
+/// island holds at this width may change with them. False when the host has no dock for it yet; the island tells it again with its
+/// next width.
+pub fn set_left_pins(mon: MonId, n: usize, cx: &mut App) -> bool {
+    let Some(host) = host_mut(cx) else { return false };
+    let Some(dock) = host.dock_mut(mon) else { return false };
+    if dock.left_pins == n {
+        return true;
+    }
+    dock.left_pins = n;
     request_layout(cx);
     true
 }
@@ -1662,6 +1683,7 @@ fn open_dock(d: &monitors::Display, cx: &mut App) {
         widths,
         geo: None,
         content: Content { primary: false, search: Search::Field, bell: true },
+        left_pins: 0,
         fullscreen: rf_win::dock::fullscreen::on_monitor(d.info.rect),
         peek_until: None,
         tucked: false,
@@ -2800,6 +2822,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         widths,
         geo: Some(geo),
         content: Content::HOME,
+        left_pins: 0,
         fullscreen: false,
         peek_until: None,
         tucked: false,
