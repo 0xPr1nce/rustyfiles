@@ -520,12 +520,19 @@ fn open_waiting(cx: &mut App) {
     }
 }
 
+/// With "Start and search in the middle" the Start panel opens in the middle of the screen, as Windows 11's does, not lined up with
+/// its island's left edge (that put it off-centre once there were many apps; Discord, 2026-12-15). It then no longer shares its
+/// island's corner, so it opens as an ordinary pop-up (`grow_host::fits`) rather than growing out of the island.
+fn centred_for_start(kind: Kind, rect: Rect, work: Rect, cx: &App) -> Rect {
+    if kind == Kind::Left && host::start_in_middle(cx) { geo::centred_in(rect, work) } else { rect }
+}
+
 /// Where a panel of `size` stands above the island `kind`. A panel that grows keeps the place its grown glass is counted from. An
 /// ordinary one also stands clear of the other islands. The middle island is taller than a side one. A wide panel placed from the
 /// side island alone overlapped its top (issue 2492).
 fn placed(kind: Kind, glass: Rect, size: (f32, f32), scale: f32, side: Side, work: Rect, grows: bool, cx: &App) -> Rect {
     let edge = host::dock_edge(cx);
-    let rect = geo::place_on_edge(glass, size, scale, side, work, edge);
+    let rect = centred_for_start(kind, geo::place_on_edge(glass, size, scale, side, work, edge), work, cx);
     if grows {
         return rect;
     }
@@ -573,7 +580,7 @@ fn open_panel(id: PanelId, cx: &mut App) {
     let dark = dark_now(&island);
     // A panel that grows out of its island (with the setting on) has a window as big as the grown glass; see grow_host.rs.
     let size = hooks.size(cx);
-    let panel_rect = geo::place_on_edge(glass, size, scale, side, work, host::dock_edge(cx));
+    let panel_rect = centred_for_start(kind, geo::place_on_edge(glass, size, scale, side, work, host::dock_edge(cx)), work, cx);
     // (not where the grown glass would lie under another island: that screen opens the panel the ordinary way, see `grow_host::fits`)
     let grow_cfg = grow_host::config(id, kind, cx).filter(|_| !host::vertical(cx)).filter(|cfg| grow_host::fits(*cfg, glass, panel_rect, scale, cx));
     // (a panel that grows gives up its own bottom row, the island's row is its bottom row: placed with the smaller height)
@@ -730,7 +737,7 @@ fn refit(id: PanelId, size: Option<(f32, f32)>, cx: &mut App) {
     // again against them, with the same rule the opening used. One that now lies under another island cannot stay: the panel is put
     // away at once (a deferred close: this can run inside the panel's own update, which must not be re-entered).
     if let Some(cfg) = grow_cfg
-        && !grow_host::fits(cfg, glass, geo::place_on_edge(glass, size, scale, side, work, host::dock_edge(cx)), scale, cx)
+        && !grow_host::fits(cfg, glass, centred_for_start(kind, geo::place_on_edge(glass, size, scale, side, work, host::dock_edge(cx)), work, cx), scale, cx)
     {
         cx.defer(|cx| close(CloseCause::LayoutChanged, cx));
         return;

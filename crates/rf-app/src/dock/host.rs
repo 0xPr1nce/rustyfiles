@@ -545,6 +545,11 @@ pub fn dock_edge(cx: &App) -> DockEdge {
     cx.try_global::<Host>().map_or_else(|| cx.try_global::<Settings>().map_or(DockEdge::Bottom, |s| s.dock_position.edge()), |h| h.prefs.position)
 }
 
+/// Start and search stand in the middle with the apps ("Start and search in the middle"): on a bottom dock, apps not on the left.
+pub fn start_in_middle(cx: &App) -> bool {
+    cx.try_global::<Host>().is_some_and(|h| h.prefs.left_centre.is_some() && !h.prefs.apps_left && h.prefs.position == DockEdge::Bottom)
+}
+
 pub fn vertical(cx: &App) -> bool {
     dock_edge(cx) == DockEdge::Right
 }
