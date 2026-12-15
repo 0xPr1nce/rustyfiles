@@ -519,7 +519,8 @@ pub fn logo(frames: [Frame; DIAGONALS], k: f32, scale_factor: f32, light: f32, s
 }
 
 const MAX_START_ICON_BYTES: u64 = 16 * 1024 * 1024;
-const MAX_ANIMATED_FRAMES: usize = 240;
+// 120 frames of 256 x 256 RGBA is about 31 MB held at most (240 would be 63 MB for one small icon)
+const MAX_ANIMATED_FRAMES: usize = 120;
 const MAX_RASTER_SIDE: u32 = 256;
 
 #[derive(Clone)]
