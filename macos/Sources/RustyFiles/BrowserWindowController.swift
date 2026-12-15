@@ -399,7 +399,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         let key = AppSettings.changedKey(note)
         if key == "material" || key == "theme" { applyMaterial() }
         if key == "interfacePercent" { applyScale() }
-        if key == "tabPath" || key == "tabCloseButtons" || key == "tabsFitNames" || key == "tabTerminal" { refreshTabs() }
+        if key == "tabPath" || key == "tabCloseButtons" || key == "tabsFitNames" || key == "tabTerminal" || key == "dualPaneTabTitles" { refreshTabs() }
         if key == "dualPanePaths" || key == "dualStacked" || key == "bookmarksBar" || key == "support" { root.needsLayout = true }
         if key == "compactWindow" {
             [leftList, rightList].forEach { $0.card.applyCompact(); $0.card.needsLayout = true }
@@ -612,6 +612,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         rightActive = right
         watch()
         updateChrome()
+        refreshTabs()
         root.needsLayout = true
         leftList.card.needsDisplay = true
         rightList.card.needsDisplay = true
@@ -630,6 +631,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             leftList.card.isActivePane = false
             root.needsLayout = true
             showTab()
+            refreshTabs()
         } else {
             saveTabState()
             let r = BrowserTab(url: tab.isPage ? FileManager.default.homeDirectoryForCurrentUser : tab.url)
@@ -638,6 +640,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             root.needsLayout = true
             load(r)
             updateChrome()
+            refreshTabs()
         }
         leftList.updateCommands()
         rightList.updateCommands()
@@ -654,6 +657,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             if !t.isPage, t.url.isFileURL {
                 info.path = (t.url.path as NSString).abbreviatingWithTildeInPath
                 info.hint = hints[i]
+            }
+            if AppSettings.dualPaneTabTitles, let r = t.right {
+                @MainActor func label(_ pane: BrowserTab) -> String {
+                    if AppSettings.tabPath, !pane.isPage, pane.url.isFileURL {
+                        return (pane.url.path as NSString).abbreviatingWithTildeInPath
+                    }
+                    return pane.info.title
+                }
+                info.leftTitle = label(t)
+                info.rightTitle = label(r)
+                info.rightActive = rightActive
+                info.hint = nil
             }
             return info
         }

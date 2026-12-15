@@ -309,6 +309,11 @@ extension SettingsContent {
                 title: String(localized: "Dual pane: each pane shows its path"), detail: nil, icon: "columns-2",
                 control: .toggle(get: { AppSettings.dualPanePaths }, set: { AppSettings.dualPanePaths = $0 })),
             .card(
+                title: String(localized: "Dual pane: both panes' folders on the tab"),
+                detail: String(localized: "A dual-pane tab shows both panes' folders in its title, left pane first; the focused pane's part is highlighted"),
+                icon: "columns-2",
+                control: .toggle(get: { AppSettings.dualPaneTabTitles }, set: { AppSettings.dualPaneTabTitles = $0 })),
+            .card(
                 title: String(localized: "Closing the last tab"), detail: nil, icon: "square-x",
                 control: .choice(
                     options: [("window", String(localized: "Closes the window")), ("home", String(localized: "Keeps the window and shows Home"))],
