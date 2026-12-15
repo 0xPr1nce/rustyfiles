@@ -1744,23 +1744,122 @@ pub mod hash {
     }
     impl std::error::Error for Cancelled {}
 
+    const BUF: usize = 1 << 20;
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
     pub fn compute(
-        _path: &Path,
-        _on_progress: &mut dyn FnMut(u64, u64),
-        _cancel: &dyn Fn() -> bool,
+        path: &Path,
+        on_progress: &mut dyn FnMut(u64, u64),
+        cancel: &dyn Fn() -> bool,
     ) -> anyhow::Result<Hashes> {
-        anyhow::bail!("hash not implemented on Linux yet")
+        let mut f = std::fs::File::open(path)?;
+        let total = f.metadata()?.len();
+        compute_reader(&mut f, total, on_progress, cancel)
     }
 
     pub fn compute_reader(
-        _reader: &mut dyn Read,
-        _total: u64,
-        _on_progress: &mut dyn FnMut(u64, u64),
-        _cancel: &dyn Fn() -> bool,
+        reader: &mut dyn Read,
+        total: u64,
+        on_progress: &mut dyn FnMut(u64, u64),
+        cancel: &dyn Fn() -> bool,
     ) -> anyhow::Result<Hashes> {
-        anyhow::bail!("hash not implemented on Linux yet")
+        use md5::Md5;
+        use sha1::Sha1;
+        use sha2::{Digest, Sha256, Sha384, Sha512};
+        let (mut md5, mut sha1, mut sha256, mut sha384, mut sha512) =
+            (Md5::new(), Sha1::new(), Sha256::new(), Sha384::new(), Sha512::new());
+        let mut crc = crc32fast::Hasher::new();
+        let mut buf = vec![0u8; BUF];
+        let mut done = 0u64;
+        loop {
+            if cancel() {
+                return Err(Cancelled.into());
+            }
+            // Read a whole chunk where the reader has it, so progress is reported per MiB and not per pipe read.
+            let mut n = 0;
+            while n < BUF {
+                let k = reader.read(&mut buf[n..])?;
+                if k == 0 {
+                    break;
+                }
+                n += k;
+            }
+            if n == 0 {
+                break;
+            }
+            let chunk = &buf[..n];
+            // one pass over the file fills all six
+            md5.update(chunk);
+            sha1.update(chunk);
+            sha256.update(chunk);
+            sha384.update(chunk);
+            sha512.update(chunk);
+            crc.update(chunk);
+            done += n as u64;
+            on_progress(done, total.max(done));
+            if n < BUF {
+                break;
+            }
+        }
+        Ok(Hashes {
+            md5: hex(&md5.finalize()),
+            sha1: hex(&sha1.finalize()),
+            sha256: hex(&sha256.finalize()),
+            sha384: hex(&sha384.finalize()),
+            sha512: hex(&sha512.finalize()),
+            crc32: format!("{:08x}", crc.finalize()),
+            size: done,
+        })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn known_vectors() {
+            let mut data: &[u8] = b"abc";
+            let h = compute_reader(&mut data, 3, &mut |_, _| {}, &|| false).unwrap();
+            assert_eq!(h.md5, "900150983cd24fb0d6963f7d28e17f72");
+            assert_eq!(h.sha1, "a9993e364706816aba3e25717850c26c9cd0d89d");
+            assert_eq!(h.sha256, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+            assert_eq!(h.sha384, "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7");
+            assert_eq!(h.sha512, "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f");
+            assert_eq!(h.crc32, "352441c2");
+            assert_eq!(h.size, 3);
+        }
+
+        #[test]
+        fn an_empty_reader_hashes_the_empty_string() {
+            let mut data: &[u8] = b"";
+            let h = compute_reader(&mut data, 0, &mut |_, _| {}, &|| false).unwrap();
+            assert_eq!(h.md5, "d41d8cd98f00b204e9800998ecf8427e");
+            assert_eq!(h.sha1, "da39a3ee5e6b4b0d3255bfef95601890afd80709");
+            assert_eq!(h.sha256, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+            assert_eq!(h.sha384, "38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b");
+            assert_eq!(h.sha512, "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e");
+            assert_eq!(h.crc32, "00000000");
+            assert_eq!(h.size, 0);
+        }
+
+        #[test]
+        fn progress_is_reported_per_chunk_and_a_cancel_stops() {
+            let p = std::env::temp_dir().join(format!("rf-linux-hash-{}.bin", std::process::id()));
+            std::fs::write(&p, vec![7u8; (1 << 20) * 2 + (1 << 19)]).unwrap();
+            let mut calls = Vec::new();
+            compute(&p, &mut |d, t| calls.push((d, t)), &|| false).unwrap();
+            assert_eq!(calls.len(), 3);
+            assert_eq!(calls.last().unwrap().0, (1 << 20) * 2 + (1 << 19));
+            let e = compute(&p, &mut |_, _| {}, &|| true).unwrap_err();
+            assert!(e.downcast_ref::<Cancelled>().is_some());
+            let _ = std::fs::remove_file(&p);
+        }
     }
 }
+
 
 pub mod known {
     use std::path::PathBuf;
