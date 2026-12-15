@@ -858,20 +858,22 @@ pub fn island_glass(cx: &App) -> Option<std::rc::Rc<RefCell<super::backdrop::Isl
 /// its own hover list. The chevron owns no program and is told to nobody.
 pub fn hover(src: Source, on: bool, cx: &mut App) {
     let Some(st) = cx.try_global::<TrayState>() else { return };
+    // (read now: the state is changed below)
+    let (current, pressed) = (st.hover, st.press.is_some());
     if on {
-        if st.hover != Some(src) {
+        if current != Some(src) {
             // (an enter can land before the leave of the cell before it: that program still gets its way out)
-            if let Some(old) = st.hover {
+            if let Some(old) = current {
                 tell_hover(old, ClickKind::HoverOut, cx);
             }
             cx.update_global::<TrayState, _>(|s, _| s.hover = Some(src));
-            if st.press.is_none() {
+            if !pressed {
                 tell_hover(src, ClickKind::HoverIn, cx);
             }
         }
         let anchor = tip_anchor(src, cx);
         super::tray_tip::hover(anchor, cx);
-    } else if st.hover == Some(src) {
+    } else if current == Some(src) {
         tell_hover(src, ClickKind::HoverOut, cx);
         cx.update_global::<TrayState, _>(|s, _| s.hover = None);
         // (moving from one cell to the next is a leave and then an enter in one go: the tip is told only if nothing was entered)
