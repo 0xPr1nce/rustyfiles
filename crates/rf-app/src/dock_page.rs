@@ -1232,7 +1232,7 @@ fn radius_choices() -> Vec<(u8, String)> {
 }
 
 fn magnify_choices() -> Vec<(DockMagnify, String)> {
-    vec![(DockMagnify::Off, t!("Kapalı").into()), (DockMagnify::Subtle, t!("Hafif").into()), (DockMagnify::Full, t!("Tam").into())]
+    vec![(DockMagnify::Off, t!("Kapalı").into()), (DockMagnify::Highlight, t!("Highlight").into()), (DockMagnify::Subtle, t!("Hafif").into()), (DockMagnify::Full, t!("Tam").into())]
 }
 
 fn maximized_backdrop_choices() -> Vec<(DockMaximizedBackdrop, String)> {
