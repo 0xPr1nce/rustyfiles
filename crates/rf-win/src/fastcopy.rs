@@ -25,7 +25,8 @@
 //! Blocking: call from a worker thread.
 
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::{Mutex, OnceLock};
@@ -162,6 +163,45 @@ fn same_file(a: &Path, b: &Path) -> bool {
     matches!((id(a), id(b)), (Some(x), Some(y)) if x == y)
 }
 
+/// A folder's volume serial and, where the file system lists them, its items' file ids by name.
+fn listed_ids(dir: &Path) -> Option<(u32, Option<HashMap<OsString, u128>>)> {
+    use std::os::windows::ffi::OsStringExt;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::{ERROR_NO_MORE_FILES, HANDLE};
+    use windows::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_ID_EXTD_DIR_INFO, FileIdExtdDirectoryInfo, FileIdExtdDirectoryRestartInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
+    };
+    const FILE_LIST_DIRECTORY: u32 = 1;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    let f = std::fs::OpenOptions::new().access_mode(FILE_LIST_DIRECTORY).share_mode(7).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(dir).ok()?;
+    let h = HANDLE(f.as_raw_handle());
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    unsafe { GetFileInformationByHandle(h, &mut info) }.ok()?;
+    let mut ids = HashMap::new();
+    // u64 elements: the records hold 8-byte fields
+    let mut buf = vec![0u64; 8 * 1024];
+    let mut class = FileIdExtdDirectoryRestartInfo;
+    loop {
+        if let Err(e) = unsafe { GetFileInformationByHandleEx(h, class, buf.as_mut_ptr().cast(), (buf.len() * 8) as u32) } {
+            let done = class == FileIdExtdDirectoryInfo && e.code() == ERROR_NO_MORE_FILES.to_hresult();
+            return Some((info.dwVolumeSerialNumber, done.then_some(ids)));
+        }
+        class = FileIdExtdDirectoryInfo;
+        let base = buf.as_ptr().cast::<u8>();
+        let mut off = 0;
+        loop {
+            let e = unsafe { &*base.add(off).cast::<FILE_ID_EXTD_DIR_INFO>() };
+            let name = unsafe { std::slice::from_raw_parts(e.FileName.as_ptr(), e.FileNameLength as usize / 2) };
+            ids.insert(OsString::from_wide(name), u128::from_le_bytes(e.FileId.Identifier));
+            if e.NextEntryOffset == 0 {
+                break;
+            }
+            off += e.NextEntryOffset as usize;
+        }
+    }
+}
+
 fn key(p: &Path) -> String {
     p.to_string_lossy().to_lowercase()
 }
@@ -222,16 +262,28 @@ impl Plan {
     }
 
     fn visit(&mut self, src: &Path, dst: &Path, meta: &std::fs::Metadata, rename: bool) -> Result<(), HasLink> {
+        self.visit_known(src, dst, meta, rename, None)
+    }
+
+    /// [`Plan::visit`] with what a merge's listings said of `dst`: its metadata, and whether it is `src` itself.
+    fn visit_known(&mut self, src: &Path, dst: &Path, meta: &std::fs::Metadata, rename: bool, known: Option<(std::fs::Metadata, bool)>) -> Result<(), HasLink> {
         // already planned by another source of this transfer (same name from two folders)
         if self.taken.contains(&key(dst)) {
             let free = self.free_name(dst, meta.is_dir());
             return self.visit(src, &free, meta, rename);
         }
-        let there = std::fs::symlink_metadata(dst).ok();
+        let (there, same) = match known {
+            Some((d, same)) => (Some(d), same),
+            None => {
+                let there = std::fs::symlink_metadata(dst).ok();
+                let same = there.is_some() && same_file(src, dst);
+                (there, same)
+            }
+        };
         // the destination IS the source, reached by another path (Z: and \\nas\share, a
         // junction, subst): nothing to do. As a conflict, "Replace" wrote the file over itself
         // and a move then deleted the "source", the only copy.
-        if there.is_some() && same_file(src, dst) {
+        if same {
             return Ok(());
         }
         match there {
@@ -252,13 +304,32 @@ impl Plan {
             // folder onto folder: merge, item by item
             Some(d) if meta.is_dir() && d.is_dir() && !is_reparse(&d) => {
                 self.src_dirs.push(src.into());
-                let rd = std::fs::read_dir(src).map_err(|_| HasLink)?;
-                for e in rd.flatten() {
-                    let m = std::fs::symlink_metadata(e.path()).map_err(|_| HasLink)?;
+                let items: Vec<(OsString, std::io::Result<std::fs::Metadata>)> =
+                    std::fs::read_dir(src).map_err(|_| HasLink)?.flatten().map(|e| (e.file_name(), e.metadata())).collect();
+                // each folder listed once instead of up to four opens per item, unless the destination
+                // holds far more than comes in; an item the listings can't answer for is looked at on its own
+                let most = items.len().saturating_mul(64);
+                let listed: HashMap<OsString, std::fs::Metadata> = std::fs::read_dir(dst)
+                    .map(|r| r.take(most + 1).flatten().filter_map(|e| Some((e.file_name(), e.metadata().ok()?))).collect())
+                    .unwrap_or_default();
+                let ids = (listed.len() <= most).then(|| listed_ids(src).zip(listed_ids(dst))).flatten();
+                let one_file = |name: &OsString| -> Option<bool> {
+                    let ((sv, s), (dv, d)) = ids.as_ref()?;
+                    if sv != dv {
+                        return Some(false);
+                    }
+                    let (a, b) = (*s.as_ref()?.get(name)?, *d.as_ref()?.get(name)?);
+                    // (0 and all ones: no id from this file system)
+                    let real = |x: u128| x != 0 && x != u128::MAX && x != u64::MAX as u128;
+                    (real(a) && real(b)).then_some(a == b)
+                };
+                for (name, m) in items {
+                    let m = m.map_err(|_| HasLink)?;
                     if is_reparse(&m) {
                         return Err(HasLink);
                     }
-                    self.visit(&e.path(), &dst.join(e.file_name()), &m, rename)?;
+                    let known = listed.get(&name).and_then(|d| Some((d.clone(), one_file(&name)?)));
+                    self.visit_known(&src.join(&name), &dst.join(&name), &m, rename, known)?;
                 }
             }
             Some(d) => {
@@ -1520,6 +1591,43 @@ mod tests {
         assert!(!same_file(&a, &b));
         assert!(!same_file(&a, &dir.join("missing")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A merge planned from the listings: a hard link of the source is left alone, other files of its name are
+    /// asked about (one differing in case too), a new name is copied; the inner folder goes item by item.
+    #[test]
+    fn a_merge_knows_a_hard_link_of_the_source() {
+        let base = base("merge-listed");
+        let (src, dst) = (base.join("kaynak"), base.join("hedef"));
+        std::fs::create_dir_all(src.join("alt")).unwrap();
+        std::fs::create_dir_all(dst.join("kaynak/alt")).unwrap();
+        for n in ["bağlı.txt", "farklı.txt", "Harf.txt", "yeni.txt", "alt/iç.txt", "alt/başka.txt"] {
+            std::fs::write(src.join(n), n).unwrap();
+        }
+        for n in ["bağlı.txt", "alt/iç.txt"] {
+            std::fs::hard_link(src.join(n), dst.join("kaynak").join(n)).unwrap();
+        }
+        std::fs::write(dst.join("kaynak/farklı.txt"), b"eski").unwrap();
+        std::fs::write(dst.join("kaynak/harf.txt"), b"eski").unwrap();
+        std::fs::write(dst.join("kaynak/alt/başka.txt"), b"eski").unwrap();
+        for i in 0..130 {
+            std::fs::write(dst.join(format!("kaynak/alt/eski {i}.txt")), b"eski").unwrap();
+        }
+        let p = plan(&[src.clone()], &dst, false);
+        let mut asked: Vec<PathBuf> = p.conflicts.iter().map(|c| c.0.dst.clone()).collect();
+        let mut want: Vec<PathBuf> = ["farklı.txt", "Harf.txt", "alt/başka.txt"].iter().map(|n| dst.join("kaynak").join(n)).collect();
+        asked.sort();
+        want.sort();
+        assert_eq!(asked, want);
+        assert_eq!(p.jobs.iter().map(|j| j.dst.clone()).collect::<Vec<_>>(), vec![dst.join("kaynak/yeni.txt")]);
+        // (where the volume lists file ids, the hard link was known from them)
+        let ids = |d: &Path| listed_ids(d).and_then(|(_, ids)| ids);
+        if let (Some(a), Some(b)) = (ids(&src), ids(&dst.join("kaynak"))) {
+            let n = |s: &str| OsString::from(s);
+            assert_eq!(a.get(&n("bağlı.txt")), b.get(&n("bağlı.txt")));
+            assert_ne!(a.get(&n("farklı.txt")), b.get(&n("farklı.txt")));
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
     use std::sync::atomic::AtomicBool;
 
