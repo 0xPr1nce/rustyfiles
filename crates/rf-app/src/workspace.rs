@@ -5440,6 +5440,12 @@ impl Workspace {
                 Item::action(t!("Kenar çubuğuna sabitle"), MenuIcon::Lucide(L::Pin), with(|ws, p, _, cx| ws.set_pinned(p, true, cx)))
             },
         ];
+        if cx.global::<crate::settings::Settings>().sidebar_recent > 0 && crate::folder_history::is_listed(&path) {
+            items.push(Item::action(t!("Son klasörlerden kaldır"), MenuIcon::Lucide(L::ListX), with(|_, p, _, cx| {
+                crate::folder_history::forget(Some(&p));
+                cx.notify();
+            })));
+        }
         // a folder of the user's own in the Drives section (issue 408); a drive is there already
         if !root {
             let listed = cx.global::<crate::settings::Settings>().drive_places.contains(&path);
@@ -7680,6 +7686,42 @@ impl Workspace {
                     .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(drop_bg).border_color(drop_border))
                     .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.pin_dropped(paths, cx))),
             );
+        }
+        // The folders visited last (`sidebar_recent`, off by default), in view with the pins. Not on the rail, where they all look alike.
+        let recent = cx.global::<crate::settings::Settings>().sidebar_recent;
+        if recent > 0 && !rail {
+            let list = crate::folder_history::listed(recent, &self.current_pins(cx));
+            if list.is_none() {
+                cx.spawn(async move |this, cx| {
+                    cx.background_spawn(async { crate::folder_history::load() }).await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                })
+                .detach();
+            }
+            let mut list = list.unwrap_or_default();
+            if !list.is_empty() {
+                head = head.child(self.sidebar_fold(header(t!("Son klasörler")), t!("Son klasörler"), "recent", folded("recent"), rail, p, cx));
+            }
+            if folded("recent") {
+                list.clear();
+            }
+            let named: Vec<(String, &Path)> = list
+                .iter()
+                .map(|f| (rf_win::localized::label_if_known(f).map_or_else(|| rf_core::history::display_name(f), |l| l.to_string()), f.as_path()))
+                .collect();
+            for (i, name) in crate::places::pin_labels(&named).into_iter().enumerate() {
+                let loc = Location::Path(list[i].clone());
+                // (the folder tree marks the open folder itself)
+                let active = cur == loc && !self.shows_tree(rail);
+                // (nobody pinned these, so the name alone may not say which folder it is)
+                let tip: SharedString = list[i].to_string_lossy().into_owned().into();
+                head = head.child(
+                    div()
+                        .id(tip.clone())
+                        .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                        .child(self.sidebar_item(("sb-recent", i).into(), L::Folder, p.accent, name, loc, active, false, None, p, cx, crate::icon_theme::FOLDER_NAMES)),
+                );
+            }
         }
         let pins_apart = self.shows_tree(rail) && !explorer_look;
         if explorer_look && !pins_apart {
