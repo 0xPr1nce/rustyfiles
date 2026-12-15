@@ -76,7 +76,7 @@ impl Render for ToolbarView {
         let text = look.pal.text().hsla();
         // The three modes sit in one pill-shaped track, like Windows 11's segmented controls; the chosen one is a pill of the accent inside it.
         let tips = [t!("Sürükleyerek bir bölge seç"), t!("Bir pencere seç"), t!("Tüm ekranı al")];
-        let mut track = h_flex().p(px(3.)).gap(px(2.)).items_center().rounded_full().bg(look.pal.field_fill().hsla());
+        let mut track = h_flex().p(px(3.)).gap(px(2.)).items_center().rounded(crate::theme::RADIUS).bg(look.pal.field_fill().hsla());
         for (i, (mode, icon, label)) in modes().into_iter().enumerate() {
             let on = mode == current;
             let tip = tips[i];
@@ -87,7 +87,7 @@ impl Render for ToolbarView {
                     .px(px(14.))
                     .gap(px(7.))
                     .items_center()
-                    .rounded_full()
+                    .rounded(crate::theme::RADIUS_SM)
                     .cursor_pointer()
                     .text_color(if on { look.on_accent } else { look.pal.text_secondary().hsla() })
                     .when(on, |d| d.bg(look.accent).font_weight(FontWeight::SEMIBOLD))
@@ -104,7 +104,7 @@ impl Render for ToolbarView {
             .h(px(20.))
             .flex()
             .items_center()
-            .rounded(px(5.))
+            .rounded(crate::theme::RADIUS_SM)
             .border_1()
             .border_color(look.pal.separator().hsla())
             .text_size(px(11.))
@@ -113,6 +113,7 @@ impl Render for ToolbarView {
         h_flex()
             .id("snip-toolbar")
             .size_full()
+            .font_family(super::ui_font(cx))
             .bg(fill)
             .px(px(8.))
             .gap(px(8.))
@@ -129,7 +130,7 @@ impl Render for ToolbarView {
                     .flex_shrink_0()
                     .items_center()
                     .justify_center()
-                    .rounded_full()
+                    .rounded(crate::theme::RADIUS_SM)
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
                     .active(move |s| s.bg(pressed))

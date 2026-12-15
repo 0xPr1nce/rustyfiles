@@ -399,6 +399,16 @@ pub fn cancel(cx: &mut App) {
     }
 }
 
+/// The typeface the snip's windows write in: the one chosen in Settings (as the file manager's windows do), else the component
+/// theme's. In the Dock's process that theme is the Dock's own (Segoe UI Variable), so the setting is read first (2026-12-15: "the
+/// snip does not have rustyfiles' chosen font").
+pub(crate) fn ui_font(cx: &App) -> gpui::SharedString {
+    cx.try_global::<Settings>()
+        .and_then(|s| s.font.clone())
+        .map(Into::into)
+        .unwrap_or_else(|| gpui_kit::component::theme::Theme::global(cx).font_family.clone())
+}
+
 /// The user took `region` (device px of the virtual screen): the overlay goes away at once and the rest happens on a thread.
 fn take(region: Rect, cx: &mut App) {
     let Some(session) = close_session(cx) else { return };
