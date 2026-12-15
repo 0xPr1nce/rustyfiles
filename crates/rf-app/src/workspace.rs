@@ -1992,6 +1992,7 @@ impl Workspace {
         })
         .detach();
         cx.observe_global::<crate::tags::Tags>(|_, cx| cx.notify()).detach();
+        cx.observe_global::<crate::stopped_drives::StoppedDrives>(|_, cx| cx.notify()).detach();
         // The system's light / dark switch reaches the window as an event only; nothing else redraws it. The palette and the glass's tint
         // (`set_dark`) are decided in `render`, so a window left alone would keep the old theme until the next click.
         cx.observe_window_appearance(window, |_: &mut Self, window, cx| {
@@ -6949,7 +6950,9 @@ impl Workspace {
     }
 
     /// The eject button of a drive's row: removed the way Explorer removes it (the shell's verb, on the shell thread); a drive that
-    /// is still there afterwards has files open on it, and is told so. The sidebar reads the drives again either way.
+    /// is still there afterwards has files open on it, and is told so. Refused, the user may force-stop the USB drive instead
+    /// (#3065): the drive leaves the active list and stays in the sidebar greyed with a Reconnect button. The sidebar reads the
+    /// drives again either way.
     pub(crate) fn eject_drive(&mut self, letter: char, window: &mut Window, cx: &mut Context<Self>) {
         let places = self.places.clone();
         cx.spawn_in(window, async move |_, cx| {
@@ -6973,18 +6976,93 @@ impl Workspace {
                     (r, still)
                 })
                 .await;
-            let _ = cx.update(|window, cx| {
+            // the label the drive had before the refresh takes it away, for its disconnected row
+            let asked = cx.update(|window, cx| -> Option<(futures::channel::oneshot::Receiver<usize>, String)> {
+                let label = places
+                    .read(cx)
+                    .drives
+                    .iter()
+                    .find(|d| d.letter.eq_ignore_ascii_case(&letter))
+                    .map(|d| d.label.trim().to_string())
+                    .filter(|l| !l.is_empty())
+                    .unwrap_or_else(|| {
+                        if std::env::var_os("RUSTYFILES_EJECT_FAKE").is_some() {
+                            "DENEME".to_string()
+                        } else {
+                            crate::i18n::t("USB Sürücü").to_string()
+                        }
+                    });
                 places.update(cx, |pl, cx| pl.refresh(cx));
                 let (r, still) = done;
-                if !matches!(r, Some(Ok(()))) || still {
-                    log::warn!("sidebar: {letter}: could not be removed safely: {r:?} (still there: {still})");
-                    crate::log_drive_holders(letter);
-                    // (what Windows said about the refusal, when it said something: who holds the disk)
-                    let why = match &r {
-                        Some(Err(e)) => format!("\n{e}"),
-                        _ => String::new(),
-                    };
-                    crate::prompt::notice(crate::i18n::t("Güvenle çıkar"), format!("{}{why}", crate::i18n::t("Kullanımda: açık dosyaları kapatıp yeniden deneyin")), window, cx);
+                if matches!(r, Some(Ok(()))) && !still {
+                    return None;
+                }
+                log::warn!("sidebar: {letter}: could not be removed safely: {r:?} (still there: {still})");
+                crate::log_drive_holders(letter);
+                // (what Windows said about the refusal, when it said something: who holds the disk)
+                let why = match &r {
+                    Some(Err(e)) => format!("\n{e}"),
+                    _ => String::new(),
+                };
+                let message = format!(
+                    "{}{why}\n\n{}",
+                    crate::i18n::t("Kullanımda: açık dosyaları kapatıp yeniden deneyin"),
+                    crate::i18n::t("Bu aygıt kullanımda. Zorla durdurmak kaydedilmemiş verileri kaybettirebilir.")
+                );
+                // Cancel is the last button and the explicit default: Enter and Escape leave the drive alone
+                let labels = vec![
+                    (crate::i18n::t("Zorla durdur").into(), crate::prompt::Kind::Danger),
+                    (crate::i18n::t("İptal").into(), crate::prompt::Kind::Normal),
+                ];
+                let rx = crate::prompt::pick_rich_with_default(crate::i18n::t("Güvenle çıkar"), message, None, labels, 1, window, cx);
+                Some((rx, label))
+            });
+            let Ok(Some((rx, label))) = asked else { return };
+            if rx.await.unwrap_or(1) != 0 {
+                return;
+            }
+            let done = cx.background_executor().spawn(async move { crate::admin_helper::usb_stop(letter) }).await;
+            let _ = cx.update(|window, cx| match done {
+                Ok(device_id) => {
+                    log::info!("sidebar: {letter}: force-stopped USB device ({device_id})");
+                    crate::stopped_drives::add(
+                        crate::stopped_drives::StoppedDrive { letter: letter.to_ascii_uppercase(), label, device_id },
+                        cx,
+                    );
+                    places.update(cx, |pl, cx| pl.refresh(cx));
+                }
+                Err(e) => {
+                    log::warn!("sidebar: {letter}: force stop failed: {e}");
+                    crate::prompt::notice(crate::i18n::t("Güvenle çıkar"), e, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The Reconnect button of a disconnected USB drive's row (#3065): enables the stopped USB device again through the
+    /// administrator helper, then removes its greyed row and refreshes the drives.
+    pub(crate) fn reconnect_drive(&mut self, letter: char, device_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::stopped_drives::busy(cx).is_some() {
+            return;
+        }
+        let places = self.places.clone();
+        let letter = letter.to_ascii_uppercase();
+        cx.spawn_in(window, async move |_, cx| {
+            let _ = cx.update(|_, cx| crate::stopped_drives::set_busy(Some(letter), cx));
+            let done = cx.background_executor().spawn(async move { crate::admin_helper::usb_resume(&device_id) }).await;
+            let _ = cx.update(|window, cx| {
+                crate::stopped_drives::set_busy(None, cx);
+                match done {
+                    Ok(()) => {
+                        log::info!("sidebar: {letter}: reconnected the USB device");
+                        crate::stopped_drives::remove(letter, cx);
+                        places.update(cx, |pl, cx| pl.refresh(cx));
+                    }
+                    Err(e) => {
+                        log::warn!("sidebar: {letter}: reconnect failed: {e}");
+                        crate::prompt::notice(crate::i18n::t("Bağlantı kesildi"), e, window, cx);
+                    }
                 }
             });
         })
@@ -7705,8 +7783,12 @@ impl Workspace {
         let hidden = cx.global::<crate::settings::Settings>().sidebar_hidden.clone();
         let shown = |k: &str| !hidden.iter().any(|h| h == k);
         // (with the folder tree on, the drives are the tree's roots: the user found the second list of them needless)
-        let drives = if shown("drives") && !self.shows_tree(rail) { drives } else { Vec::new() };
+        let drives_section = shown("drives") && !self.shows_tree(rail);
+        let drives = if drives_section { drives } else { Vec::new() };
         let drives_folded = folded("drives");
+        // force-stopped USB drives (#3065): greyed rows with a Reconnect button, under the active drives
+        let stopped: Vec<crate::stopped_drives::StoppedDrive> =
+            if drives_section && !rail && !drives_folded { crate::stopped_drives::list(cx) } else { Vec::new() };
         shown_elsewhere |= !drives_folded && drives.iter().any(|d| cur == Location::Path(d.root.clone()));
         // The user's folders in a section of their own, apart from the pins (`sidebar_user_folders`, off by default), as Explorer had
         // them under "This PC" before Windows 11: under the pins, above the tree and the drives. Each is where Windows has it now, and
@@ -7748,7 +7830,7 @@ impl Workspace {
         // network drives under Network instead (discussion 1174): their rows are made with the others and put there below
         let net_apart = shown("network") && cx.global::<crate::settings::Settings>().sidebar_network_drives_apart;
         let is_net = |d: &rf_win::drives::Drive| net_apart && d.kind == rf_win::drives::DriveKind::Network;
-        if drives.iter().any(|d| !is_net(d)) || !drive_places.is_empty() {
+        if drives.iter().any(|d| !is_net(d)) || !drive_places.is_empty() || !stopped.is_empty() {
             col = col.child(self.sidebar_fold(header(t!("Sürücüler")), t!("Sürücüler"), "drives", drives_folded, rail, p, cx));
         }
         // (a folded section's rows are not made at all; the network drives listed under Network go with that section, not this one)
@@ -7799,6 +7881,80 @@ impl Workspace {
                 net_drive_rows.push(row.into_any_element());
             } else {
                 col = col.child(row);
+            }
+        }
+        if !stopped.is_empty() {
+            let busy = crate::stopped_drives::busy(cx);
+            let any_busy = busy.is_some();
+            let text_percent = cx.global::<crate::settings::Settings>().sidebar_text_percent;
+            let text_scale = if text_percent == 0 { 1. } else { f32::from(text_percent.clamp(75, 125)) / 100. };
+            let row_h = sidebar_row_height(if metrics && !rail { 32. } else if explorer_look || rail { 36. } else { 32. }, compact, medium, extra_compact);
+            for (i, d) in stopped.into_iter().enumerate() {
+                let is_busy = busy == Some(d.letter);
+                let label = if d.label.trim().is_empty() {
+                    format!("{}:", d.letter)
+                } else {
+                    format!("{} ({}:)", d.label.trim(), d.letter)
+                };
+                let letter = d.letter;
+                let device_id = d.device_id;
+                let button_label = if is_busy { t!("Yeniden bağlanıyor…") } else { t!("Yeniden bağlan") };
+                let button = div()
+                    .id(("sb-stopped-reconnect", i))
+                    .flex_shrink_0()
+                    .h(px((row_h - 8.).clamp(24., 28.)))
+                    .px(px(8.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(theme::RADIUS_SM)
+                    .border_1()
+                    .border_color(p.border)
+                    .text_size(px(12.))
+                    .text_color(if any_busy { p.text_tertiary } else { p.text })
+                    .when(!any_busy, |b| {
+                        b.bg(p.hover).cursor_pointer().hover(|s| s.bg(p.pressed)).active(|s| s.bg(p.selection)).on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.reconnect_drive(letter, device_id.clone(), window, cx);
+                            },
+                        ))
+                    })
+                    .child(button_label);
+                col = col.child(
+                    h_flex()
+                        .id(("sb-stopped-drive", i))
+                        .role(Role::ListItem)
+                        .aria_label(label.clone())
+                        .flex_shrink_0()
+                        .min_h(px(row_h))
+                        .when(explorer_look, |d| d.pl(px(24.)).pr(px(8.)))
+                        .when(!explorer_look, |d| d.px_2())
+                        .when(!compact && !medium, |d| d.py_1())
+                        .when(medium, |d| d.py(px(2.)))
+                        .gap(if explorer_look { px(4.) } else { px(8.) })
+                        .items_center()
+                        .rounded(theme::RADIUS_SM)
+                        .map(|d| if metrics { d.text_size(px(12.)) } else { d.text_sm() })
+                        .when(text_percent != 0, |d| {
+                            if metrics {
+                                d.text_size(px(12. * text_scale))
+                            } else {
+                                d.text_size(px(14. * text_scale)).line_height(px((20. * text_scale).round()))
+                            }
+                        })
+                        .child(
+                            h_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .items_center()
+                                .gap(if explorer_look { px(4.) } else { px(8.) })
+                                .opacity(0.55)
+                                .child(Icon::new(L::HardDrive).size(px(16.)).flex_shrink_0().text_color(p.text_secondary))
+                                .child(div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_color(p.text_secondary).child(label)),
+                        )
+                        .child(button),
+                );
             }
         }
         for (i, path) in drive_places.into_iter().enumerate() {

@@ -759,12 +759,30 @@ impl Places {
             r
         });
         self._task = Some(cx.spawn(async move |this, cx| {
-            let (pinned, user_folders, drives, libraries, network) = work.await;
+            let (pinned, user_folders, mut drives, libraries, network) = work.await;
             // the names of the pinned folders and of the folders above them (the breadcrumb of a click on a pin), read off the UI
             // thread and not in the piece the sidebar waits for
             let pin_paths: Vec<PathBuf> = pinned.iter().chain(user_folders.iter().map(|(_, f)| f)).flat_map(|p| crate::nav_touch::label_paths(&p.path)).collect();
             let pin_names = cx.background_spawn(async move { rf_win::localized::warm(pin_paths) });
             let _ = this.update(cx, |p, cx| {
+                // Demo hook (#3065): with RUSTYFILES_EJECT_FAKE=1 a made-up removable Z: drive is listed until it is force-stopped,
+                // and comes back once it is reconnected (the same switch the Dock's eject panel uses).
+                if std::env::var_os("RUSTYFILES_EJECT_FAKE").is_some() {
+                    drives.retain(|d| d.letter != 'Z');
+                    if !crate::stopped_drives::is_stopped('Z', cx) {
+                        drives.push(Drive {
+                            root: PathBuf::from("Z:\\"),
+                            letter: 'Z',
+                            label: "DENEME".to_string(),
+                            kind: DriveKind::Removable,
+                            total: 0,
+                            free: 0,
+                            fs: String::new(),
+                            external: false,
+                            no_media: false,
+                        });
+                    }
+                }
                 // A drive that is gone from the system (unplugged, ejected elsewhere) takes the panes on it Home, as our own eject does
                 // (issue 764: Explorer closes such tabs; going Home keeps the window's tabs as they were). A drive only hidden from the
                 // list is still there and is left alone.
@@ -781,6 +799,8 @@ impl Places {
                 p.pinned = pinned;
                 p.user_folders = user_folders;
                 p.drives = drives;
+                // a drive that is back in the active list (replugged or reconnected) leaves the disconnected rows
+                crate::stopped_drives::retain_present(&p.drives, cx);
                 p.libraries = libraries;
                 p.network = network;
                 p.loaded = true;

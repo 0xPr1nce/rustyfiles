@@ -80,6 +80,8 @@ pub struct DialogView {
     /// The button the keyboard is on: it carries a ring, Enter and Space press it, Tab, Shift+Tab and the arrows move it. It starts on the
     /// main button (`main_button`); in a dialog with a text box it starts nowhere, and Tab leaves the box for the buttons.
     keyed: Option<usize>,
+    /// A default button chosen by the caller (overrides `main_button`), e.g. Cancel on a destructive question.
+    default: Option<usize>,
     /// The default button (the one Enter presses) and where it was drawn last: Windows' "Snap To" puts the pointer on it (issue 148).
     snap_ix: Option<usize>,
     snap_at: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -129,7 +131,7 @@ pub fn show_with(
     window: &mut Window,
     cx: &mut App,
 ) {
-    show_inner(title, message, input, false, choices, Vec::new(), buttons, None, None, window, cx)
+    show_inner(title, message, input, false, choices, Vec::new(), buttons, None, None, None, window, cx)
 }
 
 /// `show_with` plus check boxes under the option rows and a side button left of the buttons (a conversion dialog's "keep these as
@@ -145,7 +147,7 @@ pub fn show_with_checks(
     window: &mut Window,
     cx: &mut App,
 ) {
-    show_inner(title, message, None, false, choices, checks, buttons, None, side, window, cx)
+    show_inner(title, message, None, false, choices, checks, buttons, None, side, None, window, cx)
 }
 
 /// A plain notice with one button.
@@ -187,6 +189,33 @@ pub fn pick_rich(
     window: &mut Window,
     cx: &mut App,
 ) -> futures::channel::oneshot::Receiver<usize> {
+    pick_rich_inner(title, message, rich, labels, None, window, cx)
+}
+
+/// [`pick_rich`] with an explicit default button (the one Enter presses and "Snap To" points at), for a question whose
+/// destructive button must not be the default: `pick_rich` makes the first `Danger` button the default.
+pub fn pick_rich_with_default(
+    title: impl Into<SharedString>,
+    message: String,
+    rich: Option<Rich>,
+    labels: Vec<(SharedString, Kind)>,
+    default_ix: usize,
+    window: &mut Window,
+    cx: &mut App,
+) -> futures::channel::oneshot::Receiver<usize> {
+    pick_rich_inner(title, message, rich, labels, Some(default_ix), window, cx)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pick_rich_inner(
+    title: impl Into<SharedString>,
+    message: String,
+    rich: Option<Rich>,
+    labels: Vec<(SharedString, Kind)>,
+    default: Option<usize>,
+    window: &mut Window,
+    cx: &mut App,
+) -> futures::channel::oneshot::Receiver<usize> {
     let (tx, rx) = futures::channel::oneshot::channel::<usize>();
     let tx = Rc::new(std::cell::Cell::new(Some(tx)));
     let buttons = labels
@@ -202,13 +231,13 @@ pub fn pick_rich(
             })
         })
         .collect();
-    show_inner(title, Some(message), None, false, Vec::new(), Vec::new(), buttons, rich, None, window, cx);
+    show_inner(title, Some(message), None, false, Vec::new(), Vec::new(), buttons, rich, None, default, window, cx);
     rx
 }
 
 /// A dialog whose text box hides what is typed (passwords).
 pub fn show_secret(title: impl Into<SharedString>, message: Option<String>, placeholder: String, buttons: Vec<Button>, window: &mut Window, cx: &mut App) {
-    show_inner(title, message, Some((String::new(), placeholder)), true, Vec::new(), Vec::new(), buttons, None, None, window, cx)
+    show_inner(title, message, Some((String::new(), placeholder)), true, Vec::new(), Vec::new(), buttons, None, None, None, window, cx)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -222,12 +251,13 @@ fn show_inner(
     buttons: Vec<Button>,
     rich: Option<Rich>,
     side: Option<SideButton>,
+    default: Option<usize>,
     window: &mut Window,
     cx: &mut App,
 ) {
     crate::hover_tip::dismiss(cx);
     let restore = window.focused(cx);
-    let parts = Parts { title: title.into(), message, input, masked, choices, checks, buttons, rich, side };
+    let parts = Parts { title: title.into(), message, input, masked, choices, checks, buttons, rich, side, default };
     // on HyperGlass the dialog is a window of its own on the same glass: a dialog drawn inside the window can
     // only be a plain card over it. The same when the window could not hold a card above other programs' windows:
     // the desktop's cover window is below every one of them, so a delete asked there would sink under whatever
@@ -257,6 +287,7 @@ struct Parts {
     buttons: Vec<Button>,
     rich: Option<Rich>,
     side: Option<SideButton>,
+    default: Option<usize>,
 }
 
 /// The dialog as a window of its own over `window` (its owner: it stays above it and minimizes with it), centred on it, on
@@ -351,7 +382,7 @@ const PLAIN_W: f32 = 440.;
 const RICH_W: f32 = 520.;
 
 fn make_view(parts: Parts, owner: Option<AnyWindowHandle>, window: &mut Window, cx: &mut App) -> Entity<DialogView> {
-    let Parts { title, message, input, masked, choices, checks, buttons, rich, side } = parts;
+    let Parts { title, message, input, masked, choices, checks, buttons, rich, side, default } = parts;
     cx.new(|cx| {
         let input = input.map(|(initial, placeholder)| {
             cx.new(|cx| {
@@ -371,7 +402,7 @@ fn make_view(parts: Parts, owner: Option<AnyWindowHandle>, window: &mut Window, 
                 }
             })
         });
-        let main = main_button(&buttons.iter().map(|b| b.kind).collect::<Vec<_>>());
+        let main = default.or_else(|| main_button(&buttons.iter().map(|b| b.kind).collect::<Vec<_>>()));
         let keyed = if input.is_some() { None } else { main.or(Some(0)) };
         let snap_ix = main.or(if buttons.is_empty() { None } else { Some(0) });
         DialogView {
@@ -384,6 +415,7 @@ fn make_view(parts: Parts, owner: Option<AnyWindowHandle>, window: &mut Window, 
             checks,
             buttons,
             side,
+            default,
             focus: cx.focus_handle(),
             keyed,
             snap_ix,
@@ -525,7 +557,7 @@ impl DialogView {
     /// one. WHY (issue 42: "When using Shift + Delete ... pressing Enter does not confirm the action"): Enter looked for `Primary`
     /// only, and the permanent delete's "Delete" is `Danger`, so Enter did nothing there. Explorer's own question takes Enter too.
     fn press_primary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(ix) = main_button(&self.buttons.iter().map(|b| b.kind).collect::<Vec<_>>()) {
+        if let Some(ix) = self.default.or_else(|| main_button(&self.buttons.iter().map(|b| b.kind).collect::<Vec<_>>())) {
             self.press(ix, window, cx);
         }
     }

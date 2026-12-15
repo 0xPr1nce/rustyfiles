@@ -3342,5 +3342,13 @@ pub const EN: &[(&str, &str)] = &[
     // Add-on cards: a check and a settings button of their own
     ("Güncel", "Up to date"),
     ("HyperTask ayarları", "HyperTask settings"),
+    ("Zorla durdur", "Force stop"),
+    ("Bağlantı kesildi", "Disconnected"),
+    ("Yeniden bağlan", "Reconnect"),
+    ("Yeniden bağlanıyor…", "Reconnecting…"),
+    ("Bu aygıt kullanımda. Zorla durdurmak kaydedilmemiş verileri kaybettirebilir.", "This device is in use. Forcing it to stop may lose unsaved data."),
+    ("Zorla durdurmak için yönetici yardımcısı gerekli: Ayarlar → Gelişmiş", "Force stop needs the administrator helper: Settings → Advanced"),
+    ("Aygıt zorla durdurulamadı", "The device could not be force-stopped"),
+    ("Aygıt yeniden bağlanamadı", "The device could not be reconnected"),
 ];
 
