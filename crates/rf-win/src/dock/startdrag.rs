@@ -557,19 +557,78 @@ fn fold(s: &str) -> String {
     s.trim().to_lowercase()
 }
 
-/// The shortcut that stands for the app named `name`: the file name without `.lnk`, or the name Windows shows for it, compared without
-/// regard to case; the last one of `files` that has that name (the user's own folder is listed after the all-users one and wins). `None`
-/// when there is none.
-pub fn pick_shortcut(files: &[Listed], name: &str) -> Option<PathBuf> {
+/// Every shortcut that stands for the app named `name` by the file name without `.lnk` or by the name Windows shows for it.
+/// Case does not matter. The later folder comes first so the user folder wins over the all users folder.
+fn name_matches(files: &[Listed], name: &str) -> Vec<PathBuf> {
     let want = fold(name);
     if want.is_empty() {
-        return None;
+        return Vec::new();
     }
     files
         .iter()
         .rev()
-        .find(|f| f.path.file_stem().is_some_and(|s| fold(&s.to_string_lossy()) == want) || f.shown.as_deref().is_some_and(|n| fold(n) == want))
+        .filter(|f| f.path.file_stem().is_some_and(|s| fold(&s.to_string_lossy()) == want) || f.shown.as_deref().is_some_and(|n| fold(n) == want))
         .map(|f| f.path.clone())
+        .collect()
+}
+
+/// The shortcut that stands for the app named `name` when the name alone is trusted. `None` when there is none.
+pub fn pick_shortcut(files: &[Listed], name: &str) -> Option<PathBuf> {
+    name_matches(files, name).into_iter().next()
+}
+
+/// The shortcut of the app whose program is `target` with `args` when the name alone does not settle it. Issue 2889 has two
+/// vendors each shipping a `Configurator.lnk` for a different program. The name then picks whichever folder is read last. The
+/// name matches are read first. The one that starts the same program with the same arguments wins. When no name match starts
+/// it the whole list is read for that program. An app shown under a longer name still finds its own shortcut that way.
+/// `resolve` reads a shortcut and gives its target and arguments.
+pub(crate) fn pick_confirmed(files: &[Listed], name: &str, target: &Path, args: &str, resolve: impl Fn(&Path) -> Option<(PathBuf, String)>) -> Option<PathBuf> {
+    let same_args = |a: &str| a.trim().eq_ignore_ascii_case(args.trim());
+    let matches = name_matches(files, name);
+    let read: Vec<(PathBuf, Option<(PathBuf, String)>)> = matches.iter().map(|p| (p.clone(), resolve(p))).collect();
+    let starts_it = |r: &Option<(PathBuf, String)>| r.as_ref().is_some_and(|(t, _)| crate::apps_direct::same_target(t, target));
+    if let Some((p, _)) = read.iter().find(|(_, r)| starts_it(r) && r.as_ref().is_some_and(|(_, a)| same_args(a))) {
+        return Some(p.clone());
+    }
+    if let Some((p, _)) = read.iter().find(|(_, r)| starts_it(r)) {
+        return Some(p.clone());
+    }
+    // No shortcut of that name starts this program so the rest are read by target alone.
+    let mut exact: Vec<PathBuf> = Vec::new();
+    let mut by_target: Vec<PathBuf> = Vec::new();
+    for f in files.iter().rev() {
+        if matches.contains(&f.path) {
+            continue;
+        }
+        let Some((t, a)) = resolve(&f.path) else { continue };
+        if crate::apps_direct::same_target(&t, target) {
+            if same_args(&a) {
+                exact.push(f.path.clone());
+            } else {
+                by_target.push(f.path.clone());
+            }
+        }
+    }
+    if !exact.is_empty() {
+        // The whole list can hold several shortcuts to one program. The one whose file name and folder the app name carries
+        // is its own. A tie keeps the later folder so the user folder still wins.
+        let shown = fold(name);
+        let score = |p: &PathBuf| {
+            let stem = p.file_stem().map(|s| fold(&s.to_string_lossy())).unwrap_or_default();
+            let folder = p.parent().and_then(|d| d.file_name()).map(|s| fold(&s.to_string_lossy())).unwrap_or_default();
+            usize::from(!stem.is_empty() && shown.contains(&stem)) + usize::from(!folder.is_empty() && shown.contains(&folder))
+        };
+        let mut best = exact[0].clone();
+        for p in &exact[1..] {
+            if score(p) > score(&best) {
+                best = p.clone();
+            }
+        }
+        return Some(best);
+    }
+    // One shortcut starts the program and only its arguments are in doubt. It is the app own shortcut. Several would mean
+    // guessing so none is picked.
+    (by_target.len() == 1).then(|| by_target[0].clone())
 }
 
 /// The `file=value` lines of the `[LocalizedFileNames]` section of a folder's `desktop.ini`: the shortcut's file name (as written) and
@@ -663,14 +722,34 @@ fn shortcut_files() -> Vec<Listed> {
     out
 }
 
-/// The Start-menu shortcut of an app, if it has one. A packaged app has none (it is started by its AppUserModelID, there is no file to
-/// hand to a folder or the desktop), and a classic app whose shortcut cannot be found by its name has none either: such an app can be
-/// dropped on the dock only. Reads the disk: a worker thread.
+/// The Start menu shortcut of an app if it has one. A packaged app has none. It is started by its AppUserModelID and there is
+/// no file to hand to a folder or the desktop. A classic app is found by its name when one shortcut carries that name. A name
+/// carried by none or by several is settled by the target each shortcut starts (issue 2889). Reads the disk and may ask the
+/// shell: a worker thread.
 pub fn shortcut_of(app: &App) -> Option<PathBuf> {
     if looks_packaged(&app.id) {
         return None;
     }
-    pick_shortcut(&shortcut_files(), &app.name)
+    let files = shortcut_files();
+    let matches = name_matches(&files, &app.name);
+    if matches.len() == 1 {
+        return matches.into_iter().next();
+    }
+    confirmed_shortcut(app, files)
+}
+
+/// The shortcut confirmed by its target for an app whose name matches none or several Start menu shortcuts (issue 2889). The
+/// shell thread reads the app target and the shortcut targets. `None` when the shell does not answer or nothing starts the
+/// app program. Blocks: a worker thread.
+fn confirmed_shortcut(app: &App, files: Vec<Listed>) -> Option<PathBuf> {
+    let app = app.clone();
+    crate::sta::call(Duration::from_secs(15), move || {
+        let parsing = app.parsing();
+        let target = super::startapps::target_of(&parsing)?;
+        let args = crate::apps_direct::arguments_of(&parsing).unwrap_or_default();
+        pick_confirmed(&files, &app.name, &target, &args, |p| crate::shortcut::resolve(p).ok().map(|i| (i.target, i.args)))
+    })
+    .flatten()
 }
 
 /// A shortcut file for `app`, for a drag out of Start or "Create desktop shortcut": the Start menu's own shortcut for a classic app
@@ -1256,6 +1335,27 @@ mod tests {
         assert_eq!(pick_shortcut(&files, "Calculator"), None);
         assert_eq!(pick_shortcut(&files, ""), None);
         assert_eq!(pick_shortcut(&[], "Paint"), None);
+    }
+
+    #[test]
+    fn a_shared_shortcut_name_is_settled_by_the_target_it_starts() {
+        // Issue 2889 has two vendors each shipping a Configurator shortcut for a different program.
+        let files = vec![
+            listed(r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Equalizer APO\Configurator.lnk", None),
+            listed(r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\ViPER4Windows\Configurator.lnk", None),
+            listed(r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\ViPER4Windows\Control Panel.lnk", None),
+        ];
+        let resolve = |p: &Path| {
+            let target = if p.to_string_lossy().contains("Equalizer") { r"C:\Program Files\EqualizerAPO\Configurator.exe" } else { r"C:\Program Files\ViPER4Windows\ViPER4Windows.exe" };
+            Some((PathBuf::from(target), String::new()))
+        };
+        let viper = Path::new(r"C:\Program Files\ViPER4Windows\ViPER4Windows.exe");
+        assert_eq!(pick_confirmed(&files, "Configurator", viper, "", resolve), Some(files[1].path.clone()));
+        // An app shown under a longer name than its shortcut still finds that shortcut by target.
+        assert_eq!(pick_confirmed(&files, "ViPER4Windows Configurator", viper, "", resolve), Some(files[1].path.clone()));
+        // Nothing starts the program so no shortcut is guessed from the name alone.
+        let other = Path::new(r"C:\Program Files\Other\Other.exe");
+        assert_eq!(pick_confirmed(&files, "Configurator", other, "", resolve), None);
     }
 
     #[test]
