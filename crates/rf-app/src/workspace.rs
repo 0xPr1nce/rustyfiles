@@ -1720,9 +1720,14 @@ fn one_tab_per_window(loc: &Location) -> bool {
 
 /// Where a new tab asked for by the user starts: Home, or the place of the tab in front when the setting says "the current
 /// folder". Settings and the Recycle Bin are one tab per window, so "the same place again" would only go back to that tab and
-/// no tab would open (issue 358): from them a new tab starts at Home.
+/// no tab would open (issue 358): from them a new tab starts at Home. A search place is not copied either: opening it would
+/// run the same search a second time beside the first (issue 2942), so the new tab opens the folder the search started from.
 fn new_tab_start(current_folder: bool, front: Option<Location>) -> Location {
-    front.filter(|loc| current_folder && !one_tab_per_window(loc)).unwrap_or(Location::Home)
+    match front.filter(|loc| current_folder && !one_tab_per_window(loc)) {
+        Some(Location::Search { root, .. }) => Location::Path(root),
+        Some(loc) => loc,
+        None => Location::Home,
+    }
 }
 
 /// The tabs (their places in `keys`, ascending) that show what an earlier one shows: the same place in each pane. Of each such group
@@ -1764,6 +1769,13 @@ mod new_tab_tests {
         assert_eq!(new_tab_start(false, Some(folder.clone())), Location::Home);
         assert_eq!(new_tab_start(true, Some(folder.clone())), folder);
         assert_eq!(new_tab_start(true, None), Location::Home);
+    }
+
+    #[test]
+    fn a_new_tab_from_a_search_opens_the_folder_it_started_from() {
+        // (issue 2942: copying the search place ran the same search again in the new tab)
+        let search = Location::Search { root: PathBuf::from(r"C:\Work"), query: "report".into() };
+        assert_eq!(new_tab_start(true, Some(search)), Location::Path(PathBuf::from(r"C:\Work")));
     }
 
     #[test]
