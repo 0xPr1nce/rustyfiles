@@ -2209,7 +2209,18 @@ impl FolderView {
         let d2 = dir.clone();
         let work = cx.background_spawn(async move {
             let mut v = Vec::new();
-            let _ = rf_win::list_dir(&d2, 4096, &|| false, &mut |b| v.extend(b));
+            // a folder inside an archive is not on disk: its column lists the archive entries as the main list does (issue 3006:
+            // switching to the Columns layout inside an archive left the side columns empty and the files seemed to disappear)
+            match crate::archive_view::split(&d2) {
+                Some((archive, inner)) => {
+                    if crate::archive_view::password_gate(&archive).is_none() {
+                        v = crate::archive_view::list_inside(&archive, &inner).unwrap_or_default();
+                    }
+                }
+                None => {
+                    let _ = rf_win::list_dir(&d2, 4096, &|| false, &mut |b| v.extend(b));
+                }
+            }
             v.retain(|e| shown.accepts(e));
             v.sort_by(|a, b| spec.compare(a, b));
             v
