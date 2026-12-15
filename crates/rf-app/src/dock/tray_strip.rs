@@ -644,6 +644,7 @@ fn picture_of(st: &TrayState, i: usize, size: f32, scale: f32, pal: Palette, sha
 /// The pointer events of a cell: hovering (for the tip and the highlight) and the three buttons.
 pub fn wire(cell: Stateful<Div>, src: Source) -> Stateful<Div> {
     cell.on_hover(move |on: &bool, _, cx| hover(src, *on, cx))
+        .on_mouse_move(move |_: &MouseMoveEvent, _, cx| hover_move(src, cx))
         .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, cx| press(src, PointerButton::Left, e.click_count, cx))
         .on_mouse_down(MouseButton::Right, move |e: &MouseDownEvent, _, cx| {
             // Right-clicking the overflow chevron (or Shift+Right-clicking any tray icon) is handled by the right island to open the
@@ -853,16 +854,25 @@ pub fn island_glass(cx: &App) -> Option<std::rc::Rc<RefCell<super::backdrop::Isl
 
 // ---------------------------------------------------------------- the pointer
 
-/// The pointer entered (`on`) or left a source.
+/// The pointer entered (`on`) or left a source. The program that owns the icon is told as well so it can show and hide
+/// its own hover list. The chevron owns no program and is told to nobody.
 pub fn hover(src: Source, on: bool, cx: &mut App) {
     let Some(st) = cx.try_global::<TrayState>() else { return };
     if on {
         if st.hover != Some(src) {
+            // (an enter can land before the leave of the cell before it: that program still gets its way out)
+            if let Some(old) = st.hover {
+                tell_hover(old, ClickKind::HoverOut, cx);
+            }
             cx.update_global::<TrayState, _>(|s, _| s.hover = Some(src));
+            if st.press.is_none() {
+                tell_hover(src, ClickKind::HoverIn, cx);
+            }
         }
         let anchor = tip_anchor(src, cx);
         super::tray_tip::hover(anchor, cx);
     } else if st.hover == Some(src) {
+        tell_hover(src, ClickKind::HoverOut, cx);
         cx.update_global::<TrayState, _>(|s, _| s.hover = None);
         // (moving from one cell to the next is a leave and then an enter in one go: the tip is told only if nothing was entered)
         cx.defer(|cx| {
@@ -871,6 +881,21 @@ pub fn hover(src: Source, on: bool, cx: &mut App) {
             }
         });
     }
+}
+
+/// The pointer moved inside a source. Only the source the pointer stands on is told and never while a button is held.
+pub fn hover_move(src: Source, cx: &mut App) {
+    let Some(st) = cx.try_global::<TrayState>() else { return };
+    if st.hover == Some(src) && st.press.is_none() {
+        tell_hover(src, ClickKind::HoverMove, cx);
+    }
+}
+
+/// Hands one hover kind to the program that owns the icon at `src`.
+fn tell_hover(src: Source, kind: ClickKind, cx: &App) {
+    let Some(icon) = cx.try_global::<TrayState>().and_then(|st| st.icon_of(src)) else { return };
+    let at = geo::cursor().or_else(|| source_rect(src, cx).map(|r| (r.left, r.top))).unwrap_or((0, 0));
+    deliver(icon, kind, at, cx);
 }
 
 /// The tip for a source: the icon's cleaned tip and where it is, or the chevron's name. `None`: the icon gave no tip.
