@@ -769,26 +769,31 @@ fn refit(id: PanelId, size: Option<(f32, f32)>, cx: &mut App) {
     if p.rect == rect && p.content == content {
         return;
     }
+    let moved = p.rect != rect;
     {
         let p = cx.global_mut::<PanelHost>();
         p.rect = rect;
         p.content = content;
     }
-    // (the island's window is raised again in the same task: moving a topmost window puts it at the top of the topmost windows, over the
-    // island's row, which would stay covered and swallow its clicks until the watch looked at the order 50 ms later)
-    let island_above = grown.and_then(|_| grow_host::island_to_raise(cx));
-    // (the glass and the region are in the window's coordinates: they are sent in the same task as the move, not a frame later)
-    let resend = grown.and_then(|_| grow_host::after_move(cx));
-    cx.spawn(async move |_| {
-        geo::show_at(hwnd, rect);
-        if let Some(island) = island_above {
-            rf_win::dock::island::raise(island);
-        }
-        if let Some(resend) = resend {
-            resend();
-        }
-    })
-    .detach();
+    if moved {
+        // (the island's window is raised again in the same task: moving a topmost window puts it at the top of the topmost windows, over the
+        // island's row, which would stay covered and swallow its clicks until the watch looked at the order 50 ms later)
+        let island_above = grown.and_then(|_| grow_host::island_to_raise(cx));
+        // (the glass and the region are in the window's coordinates: they are sent in the same task as the move, not a frame later)
+        let resend = grown.and_then(|_| grow_host::after_move(cx));
+        cx.spawn(async move |_| {
+            geo::show_at(hwnd, rect);
+            if let Some(island) = island_above {
+                rf_win::dock::island::raise(island);
+            }
+            if let Some(resend) = resend {
+                resend();
+            }
+        })
+        .detach();
+    } else if let Some(resend) = grown.and_then(|_| grow_host::after_move(cx)) {
+        cx.spawn(async move |_| resend()).detach();
+    }
     // (and a frame is asked for, outside the update this may be running in: the view's own update cannot be entered again)
     if grown.is_some() {
         cx.defer(move |cx| redraw(id, cx));

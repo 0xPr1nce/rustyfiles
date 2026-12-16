@@ -224,7 +224,7 @@ pub struct CcView {
     bright_swap: Swap,
     /// The clock the motions are asked with.
     born: Instant,
-    /// Draws the frames of a detail's motion (and moves the window where the panel grows with it).
+    /// Releases the space kept for a closing detail.
     _unfold: Option<Task<()>>,
     /// What the last press on a radio's button asked for, and when (`cc_model::shown_power`).
     wifi_ask: Option<(bool, Instant)>,
@@ -365,9 +365,10 @@ impl CcView {
     fn take_detail_ask(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(detail) = cx.try_global::<DetailAsk>().and_then(|a| a.0).filter(|(_, at)| at.elapsed() < DETAIL_ASK_LIFE).map(|(d, _)| d) else { return false };
         cx.set_global(DetailAsk(None));
-        // (asked for from outside: it is there, it does not open out)
+        // (asked for from outside: it is there, it does not open out; cancel any pending fold-away timer)
         self.detail = Some(detail);
         self.unfold = Unfold::open();
+        self._unfold = None;
         if detail == Detail::Mixer {
             self.read_mixer(cx);
         }
@@ -532,9 +533,9 @@ impl CcView {
         Some(b)
     }
 
-    /// The window's height now, logical px (it follows a detail that has to make the panel taller while it opens out).
+    /// Give the host one destination, even when a snapshot arrives halfway through the motion.
     pub fn height(&self, cx: &App) -> f32 {
-        cc_model::height_at(&self.shown_now(cx), self.unfold.value(self.now_ms()))
+        self.unfold.host_height(&self.shown_now(cx), super::grow_host::active_for(PanelId::CONTROL_CENTRE, cx), self.now_ms())
     }
 
     /// Tells the panel when what is shown wants another height.
@@ -714,29 +715,30 @@ impl CcView {
         }
     }
 
-    /// Draws the frames of the detail's motion until it has come to rest (about 7 ms apart: every frame of a fast display), and
-    /// lets the window follow where the panel grows with the card.
+    /// Frames come from the window. Only a closing detail needs a deadline, cancelled if it reopens.
     fn run_unfold(&mut self, cx: &mut Context<Self>) {
+        self._unfold = None;
+        if self.unfold.opening() {
+            return;
+        }
+        let delay = self.unfold.remaining_ms(self.now_ms());
+        if delay == 0 {
+            self.detail = None;
+            return;
+        }
         self._unfold = Some(cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_millis(7)).await;
-                let Ok(done) = this.update(cx, |me, cx| {
-                    let now = me.now_ms();
-                    if me.unfold.settled(now) && !me.unfold.opening() {
+            cx.background_executor().timer(Duration::from_millis(delay + 1)).await;
+            let _ = this.update(cx, |me, cx| {
+                if !me.unfold.opening() {
+                    if me.unfold.settled(me.now_ms()) {
                         me.detail = None;
+                        me.refit(cx);
+                        cx.notify();
+                    } else {
+                        me.run_unfold(cx);
                     }
-                    // (the same frames draw the rows whose items are changing places)
-                    let done = me.unfold.settled(now) && me.sound_swap.settled(now) && me.bright_swap.settled(now);
-                    me.refit(cx);
-                    cx.notify();
-                    done
-                }) else {
-                    break;
-                };
-                if done {
-                    break;
                 }
-            }
+            });
         }));
     }
 
@@ -1103,7 +1105,6 @@ impl CcView {
             if self.detail.is_some_and(|d| d.upwards() && d != Detail::Mixer) && self.unfold.opening() {
                 self.detail = Some(if side == 0 { Detail::Outputs } else { Detail::Inputs });
             }
-            self.run_unfold(cx);
             self.refit(cx);
             return cx.notify();
         }
@@ -1127,7 +1128,6 @@ impl CcView {
             return;
         }
         self.bright_swap.go(index, self.now_ms(), crate::settings::animations());
-        self.run_unfold(cx);
         cx.notify();
     }
 
@@ -2153,25 +2153,26 @@ impl CcView {
         }
     }
 
-    /// The place a detail opens out in, at `t` of its way (0 folded, 1 open, a little past either while the spring swings): the
+    /// The place a detail opens out in at `now` ms (0 folded, 1 open, a little past either while the spring swings): the
     /// cards it takes the place of, fading, and over them its card, growing out of the edge that stays.
-    fn render_area(&self, area: &Area, t: f32, look: &Look, words: Words, cx: &mut Context<Self>) -> AnyElement {
+    fn render_area(&self, area: &Area, now: u64, look: &Look, words: Words, cx: &mut Context<Self>) -> AnyElement {
+        let t = self.unfold.value(now);
         let (place_h, card_h) = (area.place(t), area.card(t));
         // (a place that takes the place of nothing brings its gap with it as it opens: `Area::spare_gap`)
         let mut place = div().relative().w_full().h(px(place_h)).mt(px(-area.spare_gap(t))).flex_shrink_0();
         // (once it is fully out the cards under it are not built at all: nothing of them is seen, and nothing of them is a stop)
-        if !(self.unfold.opening() && self.unfold.settled(self.now_ms())) {
-            // The cards it takes the place of stand where they stood (measured from the edge that stays) and are seen only in the
-            // part of the place the card has not reached: the card wipes over them, the two are never drawn through each other
-            // (a card is a sheet of glass, not a lid). They fade as they go.
-            let top = if area.upwards { place_h - area.room } else { -card_h.min(place_h) };
-            let mut under = v_flex().absolute().left_0().right_0().top(px(top)).gap(px(cc_model::GAP)).opacity((1.0 - t).clamp(0.0, 1.0));
+        if !(self.unfold.opening() && self.unfold.settled(now)) {
+            // Anchor the covered cards to the fixed edge of the area so their position never rounds by 1 px as `place_h` animates (issue 3295).
+            let mut under = v_flex().absolute().left_0().right_0().gap(px(cc_model::GAP)).opacity((1.0 - t).clamp(0.0, 1.0));
+            under = if area.upwards { under.top_0() } else { under.bottom_0() };
             for s in &area.covered {
                 under = under.children(self.section(*s, look, words, cx));
             }
-            let mut seen = div().absolute().left_0().right_0().h(px((place_h - card_h).max(0.0))).overflow_hidden();
+            let mut seen = div().absolute().left_0().right_0().h(px((area.room - card_h).max(0.0))).overflow_hidden();
             seen = if area.upwards { seen.top_0() } else { seen.bottom_0() };
-            place = place.child(seen.child(under));
+            let mut anchor = div().absolute().left_0().right_0().h(px(area.room));
+            anchor = if area.upwards { anchor.bottom_0() } else { anchor.top_0() };
+            place = place.child(anchor.child(seen.child(under)));
         }
         // (the card takes the pointer: what is under it is not pressed through it)
         let mut card = div().absolute().left_0().right_0().occlude().opacity((t * 2.5).clamp(0.0, 1.0));
@@ -2333,17 +2334,27 @@ impl Render for CcView {
             (_, Some(_)) | (None, None) => geo::Frame { opacity: 1.0, drop_px: 0.0, done: true },
             (Some((t, opening)), None) => geo::frame(t.elapsed().as_millis() as u32, opening, crate::settings::animations()),
         };
-        if !frame.done || grown.is_some_and(|g| g.moving) {
+        let now = self.now_ms();
+        if grown.is_none() {
+            self.refit(cx);
+        }
+        if !frame.done || grown.is_some_and(|g| g.moving) || !self.unfold.settled(now)
+            || !self.sound_swap.settled(now) || !self.bright_swap.settled(now)
+        {
             window.request_animation_frame();
         }
 
         let mut body = v_flex().size_full().p(px(cc_model::PAD)).gap(px(cc_model::GAP)).opacity(frame.opacity).mt(px(frame.drop_px));
         let layout = cc_model::layout(&self.shown_now(cx));
+        // Grown panels anchor to the island below, so bottom-aligning `body` keeps the lower cards stationary without flipping alignment between closed and open details (issue 3295).
+        if grown.is_some() {
+            body = body.justify_end();
+        }
         for s in layout.before {
             body = body.children(self.section(s, &look, words, cx));
         }
         if let Some(area) = &layout.area {
-            body = body.child(self.render_area(area, self.unfold.value(self.now_ms()), &look, words, cx));
+            body = body.child(self.render_area(area, now, &look, words, cx));
         }
         for s in layout.after {
             body = body.children(self.section(s, &look, words, cx));
