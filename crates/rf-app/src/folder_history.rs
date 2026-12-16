@@ -93,7 +93,7 @@ pub fn record(loc: &Location) {
     touch(&mut st.visits, p, now_ms());
     if !st.save_pending {
         st.save_pending = true;
-        std::thread::spawn(|| {
+        let _ = std::thread::Builder::new().name("rf-history-save".into()).spawn(|| {
             std::thread::sleep(SAVE_AFTER);
             save();
         });
