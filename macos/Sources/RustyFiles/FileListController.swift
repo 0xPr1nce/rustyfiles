@@ -1076,6 +1076,19 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         header.ascending = ascending
         rearrange()
         rememberLayout()
+        rememberSortOrder()
+    }
+
+    /// Layout > Remember the sort order: written for the folder, or for every folder. (Written to the
+    /// preferences directly: the settings' own setters would sort again.)
+    private func rememberSortOrder() {
+        guard AppSettings.syncLayout, AppSettings.rememberSort, archive == nil, !(url.map { $0.scheme == "rustyfiles" } ?? true) else { return }
+        if AppSettings.sortScope == "folder" {
+            if let url { FolderSorts.set(url, sort: sortKey, ascending: ascending) }
+        } else {
+            UserDefaults.standard.set(sortKey.rawValue, forKey: "sortKey")
+            UserDefaults.standard.set(!ascending, forKey: "descending")
+        }
     }
 
     /// Group by, from the Sort button or the folder's menu (ctx_menu.rs `group_items`): this
@@ -3274,7 +3287,15 @@ extension FileListController {
 
     /// Before a folder opens: its own layout (each folder keeps its own), else the defaults.
     func prepareLayout(for url: URL) {
-        guard !AppSettings.syncLayout else { return }
+        guard !AppSettings.syncLayout else {
+            // Layout > Remember the sort order: the sort of this folder (or the last one chosen anywhere)
+            if AppSettings.rememberSort {
+                let own = AppSettings.sortScope == "folder" ? FolderSorts.get(url) : nil
+                sortKey = own?.sort ?? AppSettings.sortKey
+                ascending = own?.ascending ?? !AppSettings.descending
+            }
+            return
+        }
         let l = FolderLayouts.get(url)
         let mode = l?.view ?? AppSettings.defaultView
         if mode != viewMode {
