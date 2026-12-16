@@ -382,45 +382,82 @@ fn hover_wants_size(size: Option<DirSize>) -> bool {
     size.is_none_or(|z| z == DirSize::Unknown)
 }
 
+/// What the day groups of a date compare a time with: worked out once for a whole list, not once per entry.
+struct DayCtx {
+    now: chrono::DateTime<chrono::Local>,
+    today: chrono::NaiveDate,
+    today_week: chrono::IsoWeek,
+    last_week: chrono::IsoWeek,
+    last_month: (i32, u32),
+}
+
+impl DayCtx {
+    fn new(now: chrono::DateTime<chrono::Local>) -> Self {
+        use chrono::Datelike;
+        let today = now.date_naive();
+        let last_month = if now.month() == 1 { (now.year() - 1, 12) } else { (now.year(), now.month() - 1) };
+        DayCtx { now, today, today_week: today.iso_week(), last_week: (today - chrono::Duration::days(7)).iso_week(), last_month }
+    }
+
+    /// A time as the local calendar shows it, or None for no time (0 or less).
+    fn local(&self, ms: i64) -> Option<chrono::NaiveDateTime> {
+        use chrono::TimeZone;
+        chrono::Local.timestamp_millis_opt(ms).single().filter(|_| ms > 0).map(|t| t.naive_local())
+    }
+}
+
 /// "Today / yesterday / this week / last week ..." of a time, newest first.
 ///
 /// (Discussion 1095: "when grouping by date, there are no these groups: in the future, last week, last month, last year", as
 /// Directory Opus has them; File Explorer has last week and last month too.)
-fn relative_day(ms: i64, now: chrono::DateTime<chrono::Local>) -> (u32, String) {
-    use chrono::{Datelike, TimeZone};
-    let Some(t) = chrono::Local.timestamp_millis_opt(ms).single().filter(|_| ms > 0) else {
-        return (10, "Bilinmiyor".into());
+#[cfg(test)]
+fn relative_day(ms: i64, now: chrono::DateTime<chrono::Local>) -> (u32, &'static str) {
+    relative_day_in(ms, &DayCtx::new(now))
+}
+
+fn relative_day_in(ms: i64, ctx: &DayCtx) -> (u32, &'static str) {
+    use chrono::Datelike;
+    let Some(t) = ctx.local(ms) else {
+        return (10, "Bilinmiyor");
     };
-    let (day, today) = (t.date_naive(), now.date_naive());
-    let days = (today - day).num_days();
-    let last_week = (today - chrono::Duration::days(7)).iso_week();
-    let (last_month_year, last_month) = if now.month() == 1 { (now.year() - 1, 12) } else { (now.year(), now.month() - 1) };
+    let (day, now) = (t.date(), &ctx.now);
+    let days = (ctx.today - day).num_days();
     match days {
-        d if d < 0 => (0, "Gelecekte".into()),
-        0 => (1, "Bugün".into()),
-        1 => (2, "Dün".into()),
-        d if d < 7 && day.iso_week() == today.iso_week() => (3, "Bu hafta".into()),
-        d if d < 14 && day.iso_week() == last_week => (4, "Geçen hafta".into()),
-        _ if t.year() == now.year() && t.month() == now.month() => (5, "Bu ay".into()),
-        _ if t.year() == last_month_year && t.month() == last_month => (6, "Geçen ay".into()),
-        _ if t.year() == now.year() => (7, "Bu yıl".into()),
-        _ if t.year() == now.year() - 1 => (8, "Geçen yıl".into()),
-        _ => (9, "Daha eski".into()),
+        d if d < 0 => (0, "Gelecekte"),
+        0 => (1, "Bugün"),
+        1 => (2, "Dün"),
+        d if d < 7 && day.iso_week() == ctx.today_week => (3, "Bu hafta"),
+        d if d < 14 && day.iso_week() == ctx.last_week => (4, "Geçen hafta"),
+        _ if t.year() == now.year() && t.month() == now.month() => (5, "Bu ay"),
+        _ if (t.year(), t.month()) == ctx.last_month => (6, "Geçen ay"),
+        _ if t.year() == now.year() => (7, "Bu yıl"),
+        _ if t.year() == now.year() - 1 => (8, "Geçen yıl"),
+        _ => (9, "Daha eski"),
     }
 }
 
-/// The calendar year, month or day of a time; the order puts the newest first.
-fn calendar_key(g: GroupBy, ms: i64) -> (u32, String) {
-    use chrono::{Datelike, TimeZone};
-    let Some(t) = chrono::Local.timestamp_millis_opt(ms).single().filter(|_| ms > 0) else {
-        return (u32::MAX, "Bilinmiyor".into());
-    };
-    let (y, m, d) = (t.year().clamp(0, 9999) as u32, t.month(), t.day());
+/// The calendar year, month and day of a time, for Group by Year, Month and Day.
+fn calendar_parts(ctx: &DayCtx, ms: i64) -> Option<(u32, u32, u32)> {
+    use chrono::Datelike;
+    let t = ctx.local(ms)?;
+    Some((t.year().clamp(0, 9999) as u32, t.month(), t.day()))
+}
+
+/// The order of a calendar group (the newest first). It tells the group apart, so its label is made once per group.
+fn calendar_rank(g: GroupBy, (y, m, d): (u32, u32, u32)) -> u32 {
     match g {
-        GroupBy::Year => (10_000 - y, y.to_string()),
-        GroupBy::Month => ((10_000 - y) * 12 + (12 - m), format!("{} {y}", crate::i18n::t(MONTHS[(m as usize - 1).min(11)]))),
+        GroupBy::Year => 10_000 - y,
+        GroupBy::Month => (10_000 - y) * 12 + (12 - m),
+        _ => (10_000 - y) * 372 + (12 - m) * 31 + (31 - d),
+    }
+}
+
+fn calendar_label(g: GroupBy, (y, m, _): (u32, u32, u32), ms: i64) -> String {
+    match g {
+        GroupBy::Year => y.to_string(),
+        GroupBy::Month => format!("{} {y}", crate::i18n::t(MONTHS[(m as usize - 1).min(11)])),
         // (the day alone, in the system's own short date: a split on the space of the full date-time would cut "17 Nov 2026" to "17")
-        _ => ((10_000 - y) * 372 + (12 - m) * 31 + (31 - d), format::date(ms)),
+        _ => format::date(ms),
     }
 }
 
@@ -677,28 +714,68 @@ fn size_group(size: u64) -> (u32, &'static str) {
     }
 }
 
-fn group_key(g: GroupBy, e: &Entry, now: chrono::DateTime<chrono::Local>) -> (u32, String) {
-    match g {
-        GroupBy::None | GroupBy::Tag | GroupBy::Folder | GroupBy::Property => (0, String::new()),
-        GroupBy::Created => relative_day(e.created_ms, now),
-        GroupBy::Year | GroupBy::Month | GroupBy::Day => calendar_key(g, e.modified_ms),
-        GroupBy::Type => {
-            if e.is_dir() { (0, "Klasörler".into()) } else { (1, icons::type_label(e)) }
+/// The groups of a list, each once: a group is told apart by its order number and its label.
+struct GroupTable {
+    groups: Vec<(u32, std::borrow::Cow<'static, str>)>,
+    by_rank: std::collections::HashMap<u32, Vec<u32>>,
+}
+
+impl GroupTable {
+    /// The index of the group `(rank, label)`. When the rank alone tells the group (`unique`) the label is made only for the first
+    /// entry of it: a list of 100,000 files has a few dozen days, not 100,000 labels.
+    fn id(&mut self, rank: u32, unique: bool, label: impl FnOnce() -> std::borrow::Cow<'static, str>) -> u32 {
+        if let Some(ids) = self.by_rank.get(&rank) {
+            if unique {
+                return ids[0];
+            }
+            let label = label();
+            if let Some(&id) = ids.iter().find(|&&id| self.groups[id as usize].1 == label) {
+                return id;
+            }
+            return self.push(rank, label);
         }
-        GroupBy::Modified => relative_day(e.modified_ms, now),
+        self.push(rank, label())
+    }
+
+    fn push(&mut self, rank: u32, label: std::borrow::Cow<'static, str>) -> u32 {
+        let id = self.groups.len() as u32;
+        self.groups.push((rank, label));
+        self.by_rank.entry(rank).or_default().push(id);
+        id
+    }
+}
+
+/// The group (an index into `table`) of an entry for the keys the entry alone gives.
+fn group_id(g: GroupBy, e: &Entry, ctx: &DayCtx, table: &mut GroupTable) -> u32 {
+    use std::borrow::Cow::{Borrowed, Owned};
+    let day = |table: &mut GroupTable, ms| {
+        let (rank, label) = relative_day_in(ms, ctx);
+        table.id(rank, true, || Borrowed(label))
+    };
+    match g {
+        GroupBy::None | GroupBy::Tag | GroupBy::Folder | GroupBy::Property => table.id(0, true, || Borrowed("")),
+        GroupBy::Created => day(table, e.created_ms),
+        GroupBy::Modified => day(table, e.modified_ms),
+        GroupBy::Year | GroupBy::Month | GroupBy::Day => match calendar_parts(ctx, e.modified_ms) {
+            Some(parts) => table.id(calendar_rank(g, parts), true, || Owned(calendar_label(g, parts, e.modified_ms))),
+            None => table.id(u32::MAX, true, || Borrowed("Bilinmiyor")),
+        },
+        GroupBy::Type => {
+            if e.is_dir() { table.id(0, true, || Borrowed("Klasörler")) } else { table.id(1, false, || Owned(icons::type_label(e))) }
+        }
         GroupBy::Size => {
             if e.is_dir() {
-                return (0, "Klasörler".into());
+                return table.id(0, true, || Borrowed("Klasörler"));
             }
             let (rank, label) = size_group(e.size);
-            (rank, label.into())
+            table.id(rank, true, || Borrowed(label))
         }
         GroupBy::Name => {
             let c = e.name.chars().next().unwrap_or('#');
             if c.is_alphabetic() {
-                (1, name_initial(c, crate::i18n::is_tr()))
+                table.id(1, false, || Owned(name_initial(c, crate::i18n::is_tr())))
             } else {
-                (0, "#".into())
+                table.id(0, true, || Borrowed("#"))
             }
         }
     }
@@ -1088,34 +1165,64 @@ fn view_from_sorted(entries: &[Entry], sorted: Arc<Vec<u32>>, filter: &Filter, s
     let mut rows = Vec::new();
     let mut row_of_vi = Vec::new();
     if group != GroupBy::None {
-        let now = chrono::Local::now();
-        let keys: std::collections::HashMap<u32, (u32, String)> = v
+        let ctx = DayCtx::new(chrono::Local::now());
+        let mut table = GroupTable { groups: Vec::new(), by_rank: Default::default() };
+        // the group of every visible entry, in `v`'s order
+        let ids: Vec<u32> = v
             .iter()
             .map(|&i| match extra {
-                Some(f) if group.needs_extra() => (i, f(i)),
-                _ => (i, group_key(group, &entries[i as usize], now)),
+                Some(f) if group.needs_extra() => {
+                    let (rank, label) = f(i);
+                    table.id(rank, false, || label.into())
+                }
+                _ => group_id(group, &entries[i as usize], &ctx, &mut table),
             })
             .collect();
-        // stable: keeps the sort order inside each group
-        if group == GroupBy::Name {
-            // The headers follow the language's order (issue 1372): "É" sits by "E" and "Ñ" after
-            // "N", where the key's String would put every accented initial after "Z".
-            v.sort_by(|a, b| {
-                let (ka, kb) = (&keys[a], &keys[b]);
-                ka.0.cmp(&kb.0).then_with(|| rf_win::collate::compare_strs(&ka.1, &kb.1))
-            });
-        } else {
-            v.sort_by(|a, b| keys[a].cmp(&keys[b]));
+        // The groups in their order (sorting the few groups, not the entries); groups that compare equal take the same place.
+        let mut order: Vec<u32> = (0..table.groups.len() as u32).collect();
+        let cmp = |a: &(u32, std::borrow::Cow<'static, str>), b: &(u32, std::borrow::Cow<'static, str>)| {
+            if group == GroupBy::Name {
+                // The headers follow the language's order (issue 1372): "É" sits by "E" and "Ñ" after
+                // "N", where the key's String would put every accented initial after "Z".
+                a.0.cmp(&b.0).then_with(|| rf_win::collate::compare_strs(&a.1, &b.1))
+            } else {
+                a.cmp(b)
+            }
+        };
+        order.sort_by(|&a, &b| cmp(&table.groups[a as usize], &table.groups[b as usize]));
+        let mut place = vec![0usize; order.len()];
+        let mut places = 0;
+        for (k, &g) in order.iter().enumerate() {
+            if k > 0 && cmp(&table.groups[order[k - 1] as usize], &table.groups[g as usize]) != std::cmp::Ordering::Equal {
+                places += 1;
+            }
+            place[g as usize] = places;
         }
-        let mut current: Option<&(u32, String)> = None;
+        // stable (keeps the sort order inside each group): a counting sort by the group's place
+        let mut start = vec![0usize; places + 2];
+        for &g in &ids {
+            start[place[g as usize] + 1] += 1;
+        }
+        for k in 1..start.len() {
+            start[k] += start[k - 1];
+        }
+        let mut grouped = vec![0u32; v.len()];
+        let mut group_of = vec![0u32; v.len()];
+        for (&i, &g) in v.iter().zip(&ids) {
+            let at = &mut start[place[g as usize]];
+            grouped[*at] = i;
+            group_of[*at] = g;
+            *at += 1;
+        }
+        v = grouped;
+        let mut current: Option<u32> = None;
         let mut header_ix = 0;
         row_of_vi = Vec::with_capacity(v.len());
-        for (vi, i) in v.iter().enumerate() {
-            let k = &keys[i];
-            if current != Some(k) {
-                current = Some(k);
+        for (vi, &g) in group_of.iter().enumerate() {
+            if current != Some(g) {
+                current = Some(g);
                 header_ix = rows.len();
-                rows.push(Row::Header(k.1.clone().into(), 0));
+                rows.push(Row::Header(table.groups[g as usize].1.to_string().into(), 0));
             }
             if let Row::Header(_, n) = &mut rows[header_ix] {
                 *n += 1;
@@ -13890,6 +13997,21 @@ mod view_cost_tests {
             .collect()
     }
 
+    /// What a view shows, as one number: the visible order and the headers with their counts.
+    fn fingerprint(v: &super::View) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        v.visible.hash(&mut h);
+        v.row_of_vi.hash(&mut h);
+        for r in &v.rows {
+            match r {
+                super::Row::Header(l, n) => (l.as_ref(), n).hash(&mut h),
+                super::Row::Item(i) => i.hash(&mut h),
+            }
+        }
+        h.finish()
+    }
+
     fn time<R>(what: &str, f: impl FnOnce() -> R) -> R {
         let t = Instant::now();
         let r = f();
@@ -13912,7 +14034,7 @@ mod view_cost_tests {
         let sorted = compute_view(&es, &f, spec, SortThen::NONE, GroupBy::None, None).sorted;
         for g in [GroupBy::Modified, GroupBy::Created, GroupBy::Day, GroupBy::Month, GroupBy::Year, GroupBy::Type, GroupBy::Size, GroupBy::Name] {
             let v = time(&format!("group {g:?}"), || view_from_sorted(&es, sorted.clone(), &f, spec, SortThen::NONE, g, None));
-            println!("   rows {}", v.rows.len());
+            println!("   rows {} fingerprint {}", v.rows.len(), fingerprint(&v));
         }
         for q in ["ş", "rapor", "çalış", "IMG_00"] {
             let fq = Filter { query: q.into(), ..f.clone() };
@@ -13931,5 +14053,42 @@ mod view_cost_tests {
         assert!(!sorts_off_thread(100_000, GroupBy::Tag, by(SortKey::Name)));
         assert!(!sorts_off_thread(100_000, GroupBy::Folder, by(SortKey::Name)));
         assert!(!sorts_off_thread(100_000, GroupBy::None, by(SortKey::Tag)));
+    }
+
+    /// The headers of a grouped view, in order, with how many items each holds.
+    fn headers(v: &super::View) -> Vec<(String, usize)> {
+        v.rows.iter().filter_map(|r| if let super::Row::Header(l, n) = r { Some((l.to_string(), *n)) } else { None }).collect()
+    }
+
+    #[test]
+    fn grouping_by_size_orders_the_groups_and_keeps_the_sort_inside_each() {
+        let f = Filter { show_hidden: true, show_system: true, ..Filter::default() };
+        let es = vec![
+            Entry::new("big.bin", EntryKind::File, 5_000_000, 1, 0, 0),
+            Entry::new("a-dir", EntryKind::Dir, 0, 1, 0, 0),
+            Entry::new("empty.txt", EntryKind::File, 0, 1, 0, 0),
+            Entry::new("big2.bin", EntryKind::File, 6_000_000, 1, 0, 0),
+            Entry::new("tiny.txt", EntryKind::File, 10, 1, 0, 0),
+        ];
+        let v = compute_view(&es, &f, SortSpec::default(), SortThen::NONE, GroupBy::Size, None);
+        assert_eq!(headers(&v), [("Klasörler".into(), 1), ("Boş".into(), 1), ("Çok küçük (< 16 KB)".into(), 1), ("Orta (≤ 128 MB)".into(), 2)]);
+        let names: Vec<&str> = v.visible.iter().map(|&i| &*es[i as usize].name).collect();
+        assert_eq!(names, ["a-dir", "empty.txt", "tiny.txt", "big.bin", "big2.bin"]);
+        // every item row points at its place in the visible list, after its header
+        assert_eq!(v.row_of_vi, [1, 3, 5, 7, 8]);
+    }
+
+    #[test]
+    fn grouping_by_year_puts_the_newest_first_and_unknown_dates_last() {
+        let f = Filter { show_hidden: true, show_system: true, ..Filter::default() };
+        let ms = |y: i32| chrono::TimeZone::with_ymd_and_hms(&chrono::Local, y, 6, 15, 12, 0, 0).unwrap().timestamp_millis();
+        let es = vec![
+            Entry::new("old.txt", EntryKind::File, 1, ms(2019), 0, 0),
+            Entry::new("none.txt", EntryKind::File, 1, 0, 0, 0),
+            Entry::new("new.txt", EntryKind::File, 1, ms(2024), 0, 0),
+            Entry::new("new2.txt", EntryKind::File, 1, ms(2024), 0, 0),
+        ];
+        let v = compute_view(&es, &f, SortSpec::default(), SortThen::NONE, GroupBy::Year, None);
+        assert_eq!(headers(&v), [("2024".into(), 2), ("2019".into(), 1), ("Bilinmiyor".into(), 1)]);
     }
 }
