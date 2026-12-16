@@ -512,10 +512,10 @@ fn is_apostrophe(c: char) -> bool {
 
 /// Title Case of one word that may hold apostrophes (issues 1919, 1924): the part after an
 /// apostrophe is only joined to the word when it is a contraction or possessive ending (s, t, d,
-/// m, re, ve, ll), so "Life's" stays "Life's". Any other part starts a new word, which keeps the
-/// capital of a name: "O'Brien", "D'Angelo".
+/// m, re, ve, ll, am, i, n), so "Life's" stays "Life's" and "ma'am" is not "Ma'Am". Any other part
+/// starts a new word, which keeps the capital of a name: "O'Brien", "D'Angelo".
 fn title_word(w: &str, tr: bool) -> String {
-    const JOINED: [&str; 7] = ["s", "t", "d", "m", "re", "ve", "ll"];
+    const JOINED: [&str; 10] = ["s", "t", "d", "m", "re", "ve", "ll", "am", "i", "n"];
     let mut out = String::with_capacity(w.len());
     let mut rest = w;
     let mut first = true;
@@ -854,5 +854,14 @@ mod tests {
         assert_eq!(title_with("Life’s", true), "Life’s", "the curly apostrophe too");
         assert_eq!(title_with("don't we're I'll they've he'd I'm", true), "Don't We're I'll They've He'd I'm");
         assert_eq!(title_with("O'Brien D'Angelo", true), "O'Brien D'Angelo");
+    }
+
+    /// Issue 1919, the endings the list above does not name yet: "ma'am" is not "Ma'Am".
+    #[test]
+    fn a_short_ending_after_an_apostrophe_stays_lowercase() {
+        assert_eq!(title_with("ma'am hawai'i rock'n'roll", true), "Ma'am Hawai'i Rock'n'Roll");
+        assert_eq!(title_with("MA'AM HAWAI'I", true), "Ma'am Hawai'i", "any case of the source");
+        // a name is still capitalized
+        assert_eq!(title_with("d'angelo o'brien l'oreal", true), "D'Angelo O'Brien L'Oreal");
     }
 }
