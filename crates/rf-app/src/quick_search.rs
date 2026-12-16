@@ -1448,7 +1448,10 @@ impl QuickSearch {
             (Target::App { id, name }, _) => {
                 let app = rf_win::apps::App { id: id.clone(), name: name.clone() };
                 launch(move || {
-                    if let Err(e) = rf_win::apps::launch(&app) {
+                    // through the shell thread, ahead of its queue, as Start starts an app (issue 3234: picks were not started for
+                    // minutes while the shell thread was busy, then all at once; a worker thread asking the shell itself is what the
+                    // shell thread's own comment warns about)
+                    if let Err(e) = rf_win::dock::startapps::launch(&app) {
                         log::warn!("quick search: start {}: {e:#}", app.name);
                     }
                 });
