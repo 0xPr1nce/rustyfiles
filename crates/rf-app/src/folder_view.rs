@@ -358,7 +358,9 @@ pub(crate) fn item_tip_card(
         let badge = div().px(px(5.)).rounded(px(3.)).bg(color.opacity(0.16)).text_color(color).font_weight(FontWeight::SEMIBOLD).child(letter);
         table = table.child(line("Git".into(), h_flex().gap_2().child(badge).child(git_label(state)).into_any_element()));
     }
-    v_flex().min_w(px(220.)).max_w(px(360.)).py(px(2.)).gap(px(8.)).child(title).child(div().h(px(1.)).bg(p.divider)).child(table).into_any_element()
+    // the card fills the hover window's content box, which is the window's width less its padding and border (22 px): with its own
+    // 220 px minimum it stood 22 px wider than a 220 px window and the window cut the end of a wrapped name off (issue 3121)
+    v_flex().w_full().py(px(2.)).gap(px(8.)).child(title).child(div().h(px(1.)).bg(p.divider)).child(table).into_any_element()
 }
 
 /// What a folder's hover card shows as its size, from where the folder's measurement stands: with Settings › "Calculate a folder's
