@@ -163,7 +163,7 @@ features = [
 version = "1.4"
 
 [dependencies.zip]
-version = "9.9"
+version = "8.6"
 features = ["deflate"]
 default-features = false
 
