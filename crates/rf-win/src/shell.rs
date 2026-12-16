@@ -5,12 +5,34 @@ use std::path::Path;
 
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx};
 use windows::Win32::UI::Shell::{
-    SEE_MASK_FLAG_NO_UI, SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
+    SEE_MASK_FLAG_NO_UI, SEE_MASK_HMONITOR, SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHELLEXECUTEINFOW_0, ShellExecuteExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::PCWSTR;
 
 use crate::wide::wide;
+
+/// The monitor under the pointer, as `ShellExecuteExW` wants it (`SEE_MASK_HMONITOR` and the handle): a program started from
+/// rustyfiles opens where the user clicked. Without it a window that takes Windows' default place comes up on the primary monitor,
+/// over a full-screen window there, and the Dock shows itself over it for as long as that window is in front (issue 3216).
+/// `(0, default)` when the pointer cannot be read: the shell then chooses as before.
+pub fn launch_monitor() -> (u32, SHELLEXECUTEINFOW_0) {
+    use windows::Win32::Foundation::{HANDLE, POINT};
+    use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut pt = POINT::default();
+    // SAFETY: plain queries
+    let mon = unsafe {
+        if GetCursorPos(&mut pt).is_err() {
+            return (0, SHELLEXECUTEINFOW_0::default());
+        }
+        MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST)
+    };
+    if mon.is_invalid() {
+        return (0, SHELLEXECUTEINFOW_0::default());
+    }
+    (SEE_MASK_HMONITOR, SHELLEXECUTEINFOW_0 { hMonitor: HANDLE(mon.0) })
+}
 
 /// Initializes an STA on the current thread (idempotent; errors ignored when already initialized).
 pub fn ensure_com() {
@@ -54,14 +76,16 @@ fn exec_here(path: &Path, verb: Option<&str>, args: Option<&str>) -> anyhow::Res
     // for, and its "folder" (`Path::parent`) is no folder to run in (issue 2203: the links in Settings did nothing).
     let launch = rf_core::addrcmd::launch(path);
     let dir = launch.dir.map(wide);
+    let (mon_mask, monitor) = launch_monitor();
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: if launch.address { SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI } else { SEE_MASK_INVOKEIDLIST | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI },
+        fMask: mon_mask | if launch.address { SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI } else { SEE_MASK_INVOKEIDLIST | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI },
         lpVerb: verb_w.as_ref().map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr())),
         lpFile: PCWSTR(file.as_ptr()),
         lpParameters: args_w.as_ref().map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr())),
         lpDirectory: dir.as_ref().map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr())),
         nShow: SW_SHOWNORMAL.0,
+        Anonymous: monitor,
         ..Default::default()
     };
     unsafe { ShellExecuteExW(&mut info)? };
@@ -77,13 +101,15 @@ pub fn run_program(program: &Path, args: &str, dir: Option<&Path>) -> anyhow::Re
 fn run_program_here(program: &Path, args: &str, dir: Option<&Path>) -> anyhow::Result<()> {
     ensure_com();
     let (file, args_w, dir_w) = (wide(program), wide(args), dir.map(wide));
+    let (mon_mask, monitor) = launch_monitor();
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        fMask: mon_mask | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
         lpFile: PCWSTR(file.as_ptr()),
         lpParameters: PCWSTR(args_w.as_ptr()),
         lpDirectory: dir_w.as_ref().map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr())),
         nShow: SW_SHOWNORMAL.0,
+        Anonymous: monitor,
         ..Default::default()
     };
     unsafe { ShellExecuteExW(&mut info)? };
@@ -807,6 +833,19 @@ pub fn open_run_dialog() -> bool {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    /// Issue 3216: the start's monitor is the pointer's: the flag is set exactly when a monitor handle comes with it.
+    #[test]
+    fn a_program_is_started_on_the_pointers_monitor() {
+        let (mask, mon) = super::launch_monitor();
+        if mask == 0 {
+            // SAFETY: both union fields are a handle; reading it only compares it with null
+            assert!(unsafe { mon.hMonitor }.is_invalid());
+        } else {
+            assert_eq!(mask, windows::Win32::UI::Shell::SEE_MASK_HMONITOR);
+            assert!(!unsafe { mon.hMonitor }.is_invalid());
+        }
+    }
 
     /// Issue 1520: "no application" from a type whose program is gone leads to the chooser; other failures stay errors.
     #[test]
