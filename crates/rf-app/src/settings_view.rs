@@ -6910,6 +6910,8 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
                     return;
                 }
                 let mut what: Vec<String> = programs.iter().map(|k| program_key_name(k).to_string()).collect();
+                // (Ferry's three switches are one line)
+                what.dedup();
                 if dialogs_on {
                     what.push(t!("rustyfiles'ın Aç / Kaydet pencereleri").to_string());
                 }
@@ -6974,6 +6976,9 @@ fn program_key_name(key: &str) -> &'static str {
         "open_rules" => t!("Dosya türlerinin açıldığı programlar"),
         "toolbar_commands" => t!("Özel komutlar"),
         "app_icon" => t!("Uygulama simgesi"),
+        "background_image" => t!("Arka plan resmi"),
+        "dock_start_icon" => t!("Başlat düğmesi simgesi"),
+        "ferry_enabled" | "ferry_visibility" | "ferry_auto_accept_trusted" => t!("Ferry"),
         _ => t!("Tema klasörü"),
     }
 }
