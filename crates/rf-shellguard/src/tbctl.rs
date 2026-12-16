@@ -108,6 +108,11 @@ pub trait HideWorld {
     fn monitors(&mut self) -> Vec<MonitorGeom>;
     /// Explorer may park taskbars on other monitors while any display is in full screen.
     fn any_fullscreen(&mut self) -> bool { false }
+    /// The rectangles of the monitors that have a full-screen program in front. The default says "all of them" while
+    /// [`HideWorld::any_fullscreen`] is true: a world that cannot tell the monitors apart leaves every taskbar alone, as before.
+    fn fullscreen_rects(&mut self) -> Vec<[i32; 4]> {
+        if self.any_fullscreen() { self.monitors().into_iter().map(|m| m.rect).collect() } else { Vec::new() }
+    }
     /// Does Explorer's taskbar hide itself (its own auto-hide is on)? Then it reserves no strip, and a band that is registered with
     /// Explorer is the whole reservation - kept by Explorer through every recomputation of the work area. (A work area set behind
     /// Explorer's back is lost at each of them: measured, it came back seconds to a minute later, and never on a second monitor.)
@@ -511,11 +516,14 @@ impl Controller {
                 self.guard_failures = 0;
             }
         }
-        // Do not re-hide or take work areas while Explorer is handling full screen on ANY monitor.
+        // Do not take work areas while Explorer is handling full screen on ANY monitor.
         if w.any_fullscreen() {
             if matches!(self.edge, Edge::Releasing { .. }) {
                 self.edge = Edge::Releasing { since_ms: w.now_ms() };
             }
+            // (Discord report of 2026-12-16, 1.3.0-beta.1: a taskbar of ANOTHER monitor that Explorer shows meanwhile is hidden again; leaving all of them alone
+            // made it come up at the bottom edge or at a notification for as long as the video played)
+            self.rehide_beside_fullscreen(w);
             return;
         }
         // 2. Is there an Explorer taskbar at all? (Nothing is started for a session where there is none.)
@@ -552,6 +560,30 @@ impl Controller {
         }
         self.hide_pass(w, &live, to_hide);
         self.release_unheld_edge(w);
+    }
+
+    /// While a program is full screen on one monitor: hides again the taskbar windows of the OTHER monitors that Explorer showed
+    /// (its secondary taskbar waits below the edge and slides up at a notification or when the pointer reaches the edge). Only the
+    /// hide: the edge, the work areas and the dock's band stay as they are while anything is full screen (issue 777). The window
+    /// of the full-screen monitor itself is not touched.
+    fn rehide_beside_fullscreen(&mut self, w: &mut dyn HideWorld) {
+        if self.hidden.is_empty() || self.guard != GuardStatus::Confirmed {
+            return;
+        }
+        let fs = w.fullscreen_rects();
+        if fs.is_empty() {
+            return;
+        }
+        let Ok(live) = w.list_taskbars() else { return };
+        let mons: Vec<[i32; 4]> = w.monitors().into_iter().map(|m| m.rect).collect();
+        let to_hide: Vec<Target> = tbmodel::windows_to_hide(&live)
+            .into_iter()
+            .filter(|t| live.iter().find(|l| l.handle == t.handle).is_some_and(|l| !tbmodel::on_monitor_of(l.rect, &mons, &fs)))
+            .collect();
+        let to_hide = self.cap_fights(w, &live, to_hide);
+        if !to_hide.is_empty() {
+            self.hide_pass(w, &live, to_hide);
+        }
     }
 
     /// The edge is ours but no taskbar of ours is hidden any more (Explorer restarted and its new taskbar could not be hidden, or was
