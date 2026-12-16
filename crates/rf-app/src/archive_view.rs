@@ -807,7 +807,7 @@ pub fn open_items(cx: &mut gpui_kit::App, paths: Vec<PathBuf>) {
 }
 
 /// Whether any of `paths` is an item inside an archive with no file of its own on disk.
-fn needs_extract(paths: &[PathBuf]) -> bool {
+pub(crate) fn needs_extract(paths: &[PathBuf]) -> bool {
     paths.iter().any(|p| !p.exists() && split_inside(p).is_some())
 }
 
