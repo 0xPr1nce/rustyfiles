@@ -198,6 +198,35 @@ pub fn set(path: &Path, layout: FolderLayout, cx: &mut App) {
         }
     }
     s.map.insert(key(path), layout);
+    write_soon(cx);
+}
+
+/// Puts the folder order of Settings into every remembered layout (issue 2949: the Folders
+/// first switch changed nothing in a folder that had been shown before, because its remembered
+/// layout still held the old order, and a restart read that back). A folder order chosen in a
+/// folder after the switch was flipped is kept as before: it stands until the switch moves again.
+pub fn set_order_everywhere(dirs_first: bool, files_first: bool, cx: &mut App) {
+    if apply_order(&mut store(cx).map, dirs_first, files_first) {
+        write_soon(cx);
+    }
+}
+
+/// The order into every layout of `map`: true when one of them changed.
+fn apply_order(map: &mut HashMap<String, FolderLayout>, dirs_first: bool, files_first: bool) -> bool {
+    let mut changed = false;
+    for l in map.values_mut() {
+        if (l.dirs_first, l.files_first) != (dirs_first, files_first) {
+            l.dirs_first = dirs_first;
+            l.files_first = files_first;
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Writes the layouts in the background, a burst of changes once.
+fn write_soon(cx: &mut App) {
+    let s = store(cx);
     s.dirty_gen += 1;
     let gen_ = s.dirty_gen;
     // coalesce bursts (sort clicks) into one write
@@ -295,10 +324,19 @@ mod tests {
     use serde::Deserialize;
 
     // (not `use super::*`: that brings gpui's `test` attribute macro into scope and #[test] then loops)
-    use super::{FolderLayout, WriteJob, default_grid, default_row, write_job, write_jobs};
+    use super::{FolderLayout, WriteJob, apply_order, default_grid, default_row, write_job, write_jobs};
 
     fn layout(sort: SortKey) -> FolderLayout {
         FolderLayout { view: 0, sort, desc: true, dirs_first: true, files_first: false, row_size: 1, grid_size: 2, group: 0, then: rf_core::SortThen::NONE, sort_property: None, group_property: None }
+    }
+
+    #[test]
+    fn the_settings_order_reaches_every_remembered_layout() {
+        let mut map = HashMap::from([("c:\\a".to_string(), layout(SortKey::Name)), ("c:\\b".to_string(), FolderLayout { dirs_first: false, files_first: true, ..layout(SortKey::Size) })]);
+        assert!(apply_order(&mut map, false, false), "one layout held another order");
+        assert!(map.values().all(|l| !l.dirs_first && !l.files_first), "both layouts took the mixed order");
+        assert_eq!(map["c:\\b"].sort, SortKey::Size, "the rest of a layout is left as it was");
+        assert!(!apply_order(&mut map, false, false), "the same order again changes nothing");
     }
 
     #[test]

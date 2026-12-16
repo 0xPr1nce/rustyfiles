@@ -263,11 +263,18 @@ pub fn active_wallpaper_rects() -> Vec<Rect> {
         }
         return out;
     }
-    let Some(worker) = explorer_worker_hwnd() else {
-        return Vec::new();
-    };
     let mut out = Vec::new();
-    collect_visible_child_rects(worker, &mut out);
+    if let Some(worker) = explorer_worker_hwnd() {
+        collect_visible_child_rects(worker, &mut out);
+    }
+    // Some wallpaper apps on Windows 11 24H2+ parent their window straight to Explorer's `Progman`
+    // instead of its `WorkerW`; without this the cover stays opaque and hides them.
+    if out.is_empty() {
+        let shell = unsafe { GetShellWindow() };
+        if !shell.0.is_null() && !is_shell_app_runtime(&crate::shellhost::mode::owner_of(shell.0 as isize).program) {
+            collect_visible_child_rects(shell, &mut out);
+        }
+    }
     out
 }
 
