@@ -791,6 +791,40 @@ pub fn open_items(cx: &mut gpui_kit::App, paths: Vec<PathBuf>) {
     });
 }
 
+/// Whether any of `paths` is an item inside an archive with no file of its own on disk.
+fn needs_extract(paths: &[PathBuf]) -> bool {
+    paths.iter().any(|p| !p.exists() && split_inside(p).is_some())
+}
+
+/// Runs `action` on real files for `paths`: an item inside an archive is extracted first with
+/// progress in the Status Center and the copy is handed over. A double click already did this
+/// through [`open_items`]. Open with gave the chosen program the path inside the archive and no
+/// such file exists on disk (issue 2995). Paths already on disk go to `action` at once on this
+/// thread so `action` must not block there.
+pub fn with_real_items(cx: &mut gpui_kit::App, paths: Vec<PathBuf>, action: impl FnOnce(Vec<PathBuf>) -> anyhow::Result<()> + Send + 'static) {
+    if paths.is_empty() {
+        return;
+    }
+    if !needs_extract(&paths) {
+        if let Err(e) = action(paths) {
+            log::warn!("open: {e:#}");
+        }
+        return;
+    }
+    let title = format!("{} {}", t!("Arşivden açılıyor:"), names(&paths));
+    crate::status_center::start(cx, title, move |t| {
+        let cancel = t.cancel.clone();
+        let mut prog = crate::status_center::archive_progress_pub(&t);
+        let real = match extract_items(&paths, &|| cancel.load(std::sync::atomic::Ordering::Relaxed), &mut prog) {
+            Ok(r) => r,
+            Err(e) if e.downcast_ref::<rf_archive::Cancelled>().is_some() => return Ok(false),
+            Err(e) => return Err(e),
+        };
+        action(real)?;
+        Ok(true)
+    });
+}
+
 /// Ctrl+C on items inside an archive: the clipboard is emptied at once (a quick paste must not
 /// paste what was there before), the items are extracted, then the copies go on the clipboard
 /// unless something else was copied meanwhile. Cut copies: the archive is left as it is.
@@ -1079,6 +1113,27 @@ mod tests {
         assert!(split(&zip).is_some_and(|(_, inner)| inner.as_os_str().is_empty()), "the root still splits");
         assert_eq!(split_inside(&zip), None);
         assert_eq!(split_inside(&zip.join("a.txt")), Some((zip.clone(), PathBuf::from("a.txt"))));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Open with must extract an item inside an archive first (issue 2995). The archive itself
+    /// and a real file need no extraction.
+    #[test]
+    fn only_an_item_inside_an_archive_needs_extracting_before_it_opens() {
+        let dir = std::env::temp_dir().join(format!("rf-av-openwith-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let zip = dir.join("paket.zip");
+        let mut eocd = b"PK\x05\x06".to_vec();
+        eocd.resize(22, 0);
+        std::fs::write(&zip, eocd).unwrap();
+        let real = dir.join("a.txt");
+        std::fs::write(&real, b"a").unwrap();
+        assert!(needs_extract(&[zip.join("a.txt")]));
+        assert!(needs_extract(&[real.clone(), zip.join("alt").join("b.txt")]));
+        assert!(!needs_extract(&[zip]));
+        assert!(!needs_extract(&[real]));
+        assert!(!needs_extract(&[dir.join("yok.txt")]));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

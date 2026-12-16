@@ -1879,16 +1879,21 @@ impl FolderView {
         }
         let (tx, rx) = oneshot::channel::<Option<String>>();
         let started = program.clone();
-        std::thread::spawn(move || {
-            let mut failed = None;
-            for f in &files {
-                if let Err(e) = rf_win::openrules::open_in(&started, f) {
-                    log::warn!("open with {started:?}: {e:#}");
-                    failed = Some(format!("{e:#}"));
-                    break;
+        // an item inside an archive is extracted first (issue 2995). When extraction fails the
+        // sender is dropped with the action and the Status Center shows why.
+        crate::archive_view::with_real_items(cx, files, move |real| {
+            std::thread::spawn(move || {
+                let mut failed = None;
+                for f in &real {
+                    if let Err(e) = rf_win::openrules::open_in(&started, f) {
+                        log::warn!("open with {started:?}: {e:#}");
+                        failed = Some(format!("{e:#}"));
+                        break;
+                    }
                 }
-            }
-            let _ = tx.send(failed);
+                let _ = tx.send(failed);
+            });
+            Ok(())
         });
         cx.spawn_in(window, async move |_, cx| {
             if let Ok(Some(why)) = rx.await {
@@ -1907,10 +1912,17 @@ impl FolderView {
         .detach();
     }
 
-    pub fn open_with(&self) {
+    /// Windows' own chooser for the selected file. An item inside an archive is extracted
+    /// first so the chooser is given a real file (issue 2995).
+    pub fn open_with(&self, cx: &mut App) {
         if let Some(p) = self.selection_paths().into_iter().next() {
-            rf_win::sta::run(move |_| {
-                let _ = rf_win::shell::open_with(&p);
+            crate::archive_view::with_real_items(cx, vec![p], move |real| {
+                if let Some(p) = real.into_iter().next() {
+                    rf_win::sta::run(move |_| {
+                        let _ = rf_win::shell::open_with(&p);
+                    });
+                }
+                Ok(())
             });
         }
     }
