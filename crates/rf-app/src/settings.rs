@@ -1811,8 +1811,9 @@ pub struct Settings {
     /// With a dock on every monitor: the Start button is on the main screen's dock only, and Start (its button, the Windows key, the
     /// corner, a search) always opens there (off; issue 907, as Windows' taskbar can be set).
     pub dock_start_main_only: bool,
-    /// A published calendar's address (iCal: Google Calendar's "secret address in iCal format", Outlook's or Apple's published link):
-    /// its events are shown in the Dock's calendar, read-only (empty: none, and nothing is fetched). A secret: never logged.
+    /// Published calendar addresses (iCal: Google Calendar's "secret address in iCal format", Outlook's or Apple's published link),
+    /// one per line: their events are shown together in the Dock's calendar, read-only (empty: none, and nothing is fetched). Secrets:
+    /// never logged.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub dock_calendar_url: String,
     /// With auto-hide on: how long the pointer has to stay at the screen's edge before the dock comes up, in tens of milliseconds
@@ -4248,6 +4249,17 @@ dock_own_notifications = 3
         let removed = Settings::parse_lenient("dock_maximized_backdrop = \"always_bar\"\nshow_hidden = true\n").unwrap();
         assert_eq!(removed.dock_maximized_backdrop, super::DockMaximizedBackdrop::Off);
         assert!(removed.show_hidden);
+    }
+
+    #[test]
+    fn one_or_many_calendar_addresses_load_and_round_trip() {
+        assert!(Settings::default().dock_calendar_url.is_empty());
+        let old = Settings::parse_lenient("dock_calendar_url = \"https://a.example/a.ics\"\n").unwrap();
+        assert_eq!(old.dock_calendar_url, "https://a.example/a.ics", "an address saved before several feeds stays as it was");
+        let many = "https://a.example/a.ics\nhttps://b.example/b.ics\n";
+        let s = Settings { dock_calendar_url: many.into(), ..Default::default() };
+        let back = Settings::parse_lenient(&toml::to_string_pretty(&s).unwrap()).unwrap();
+        assert_eq!(back.dock_calendar_url, many);
     }
 
     #[test]
