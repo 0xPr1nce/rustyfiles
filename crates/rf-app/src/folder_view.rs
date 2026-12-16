@@ -8466,6 +8466,16 @@ impl FolderView {
             } else {
                 self.navigate(Location::Path(path), cx);
             }
+        } else if !self.picking && is_library_file(&path) {
+            // A `.library-ms` file listed in a folder (the Libraries folder under AppData opened by hand) opens as the library, here
+            // (issue 3280: it went to the shell, which opens Windows' own window, and with the sidebar's libraries off nothing here did).
+            let name = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let at = Location::Library { file: path, name };
+            if cx.global::<crate::settings::Settings>().open_folders_in_new_tab {
+                cx.emit(FolderEvent::OpenInNewTab(at));
+            } else {
+                self.navigate(at, cx);
+            }
         } else if self.picking && is_lnk(&path) {
             // a shortcut to a folder opens the folder in the dialog, one to a file is picked as before (issue 1298)
             self.open_shortcut(path, cx);
@@ -12202,6 +12212,11 @@ fn is_lnk(path: &std::path::Path) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
 }
 
+/// Whether `path` names a Windows library (`.library-ms`), by its name only.
+fn is_library_file(path: &std::path::Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("library-ms"))
+}
+
 /// The folder a `.lnk` file points at, if it points at one (reads the link and asks the disk: call it off the UI thread).
 pub(crate) fn shortcut_folder(link: &std::path::Path) -> Option<PathBuf> {
     rf_win::shortcut::resolve(link).ok().map(|i| i.target).filter(|t| !t.as_os_str().is_empty() && t.is_dir())
@@ -14299,5 +14314,21 @@ mod view_cost_tests {
         let after = super::patch_entries(&es, found.clone(), None);
         assert_eq!(before.2, after.kept);
         assert_eq!(before.1, after.remap);
+    }
+}
+
+#[cfg(test)]
+mod library_file_tests {
+    // (no `use super::*`: it brings gpui's own `test` attribute in and `#[test]` then recurses)
+    use super::is_library_file;
+    use std::path::Path;
+
+    /// Issue 3280: a library file opens as the library, whatever the case of its name; other files do not.
+    #[test]
+    fn a_library_file_is_known_by_its_extension() {
+        assert!(is_library_file(Path::new(r"C:\Users\x\AppData\Roaming\Microsoft\Windows\Libraries\Documents.library-ms")));
+        assert!(is_library_file(Path::new("Pictures.LIBRARY-MS")));
+        assert!(!is_library_file(Path::new("Documents.library-ms.txt")));
+        assert!(!is_library_file(Path::new("library-ms")));
     }
 }
