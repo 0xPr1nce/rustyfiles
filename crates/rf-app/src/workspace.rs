@@ -2555,6 +2555,20 @@ impl Workspace {
                     other.update(cx, |v, cx| v.navigate(loc.clone(), cx));
                 }
             }
+            // Discussion 3003: the archive opens in the second pane, the folder the user was in stays in the first. A tab with one
+            // pane is split for it, so a single double-click gives the side-by-side view the setting promises.
+            FolderEvent::OpenArchiveInOtherPane(loc) => {
+                let ix = this.active;
+                if this.tabs[ix].right.is_none() {
+                    this.toggle_dual_pane(window, cx);
+                }
+                if let Some(right) = this.tabs[ix].right.clone() {
+                    this.tabs[ix].right_active = true;
+                    right.update(cx, |v, cx| v.navigate(loc.clone(), cx));
+                    this.focus_active(window, cx);
+                }
+                cx.notify();
+            }
             FolderEvent::OpenInNewTab(loc) => {
                 // a view asked for by name (disk usage) is what the user wants to see now
                 let wanted = matches!(loc, Location::DiskUsage(_));
