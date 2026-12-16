@@ -387,10 +387,12 @@ pub fn detail_rows(d: Detail, audio: Option<&AudioSnapshot>, mic: Option<&AudioS
 
 /// The state a radio's button shows: what the last press asked for (`ask`: on or off, and how many ms ago) while Windows has not
 /// yet said so, for at most `RADIO_PENDING_MS`; else what Windows says. A radio that cannot be switched shows that, whatever was
-/// pressed.
+/// pressed - except in the moments right after a press: a button is only pressed while the radio is not `Disabled`, and an adapter
+/// that is coming up can say "disabled" (or leave the radio listing, which reads as disabled) for a moment before it answers, so
+/// that word must not take the pressed state back (issue 3228: Bluetooth turned on from the dock vanished or fell back to off until it
+/// had settled).
 pub fn shown_power(actual: Power, ask: Option<(bool, u64)>) -> Power {
     match (actual, ask) {
-        (Power::Disabled, _) => Power::Disabled,
         (_, Some((on, age))) if age < RADIO_PENDING_MS => {
             if on {
                 Power::On
@@ -1522,7 +1524,10 @@ mod tests {
         // Windows never followed: back to what it says
         assert_eq!(shown_power(Power::Off, Some((true, RADIO_PENDING_MS))), Power::Off);
         // a radio that cannot be switched is not shown as switched
-        assert_eq!(shown_power(Power::Disabled, Some((true, 0))), Power::Disabled);
+        assert_eq!(shown_power(Power::Disabled, None), Power::Disabled);
+        assert_eq!(shown_power(Power::Disabled, Some((true, RADIO_PENDING_MS))), Power::Disabled);
+        // ...but an adapter coming up says "disabled" for a moment right after the press: the pressed state stays (issue 3228)
+        assert_eq!(shown_power(Power::Disabled, Some((true, 1_500))), Power::On);
     }
 
     #[test]
