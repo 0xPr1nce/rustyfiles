@@ -256,7 +256,14 @@ fn lookup_handler_with(ext: &str, reg: &impl HandlerReg) -> HandlerLookup {
         let shellex = format!("{root}\\shellex\\{PREVIEW_HANDLER_IID}");
         if reg.hkcr_exists(&shellex) {
             return match reg.hkcr_default(&shellex) {
-                Some(raw) => validate_clsid(ext, &raw, reg),
+                // This walk only tells a broken entry from no handler. Whether a handler is used
+                // stays with AssocQueryString above, as before #2444: a valid CLSID reached only
+                // here (e.g. Windows Media Player's handler on a ProgID that the association
+                // query skips) would replace our own media player for .avi, .wmv, .aac...
+                Some(raw) => match validate_clsid(ext, &raw, reg) {
+                    HandlerLookup::Found(_) => HandlerLookup::None,
+                    broken => broken,
+                },
                 None => HandlerLookup::EmptyKey { ext },
             };
         }
@@ -1608,6 +1615,7 @@ mod lookup_tests {
         let mut reg = FakeReg::default();
         reg.set_default(&format!(".pdf\\shellex\\{PREVIEW_HANDLER_IID}"), SAMPLE_CLSID);
         reg.add_key(&format!("CLSID\\{SAMPLE_CLSID}\\InprocServer32"));
+        reg.assoc_handler = Some(SAMPLE_CLSID.into());
         let expected = GUID::try_from("3A84F9C2-6164-485C-A7D9-4B27F8AC009E").unwrap();
         assert_eq!(lookup_handler_with("PDF", &reg), HandlerLookup::Found(expected));
 
@@ -1615,18 +1623,35 @@ mod lookup_tests {
         local.set_default(".pdf", "PDFXEdit.PDF");
         local.set_default(&format!("PDFXEdit.PDF\\shellex\\{PREVIEW_HANDLER_IID}"), SAMPLE_CLSID);
         local.add_key(&format!("CLSID\\{SAMPLE_CLSID}\\LocalServer32"));
+        local.assoc_handler = Some(SAMPLE_CLSID.into());
         assert_eq!(lookup_handler_with("pdf", &local), HandlerLookup::Found(expected));
 
         let mut wow64 = FakeReg::default();
         wow64.set_default(&format!("SystemFileAssociations\\.pdf\\shellex\\{PREVIEW_HANDLER_IID}"), SAMPLE_CLSID);
         wow64.add_key(&format!("WOW6432Node\\CLSID\\{SAMPLE_CLSID}\\InprocServer32"));
+        wow64.assoc_handler = Some(SAMPLE_CLSID.into());
         assert_eq!(lookup_handler_with("pdf", &wow64), HandlerLookup::Found(expected));
 
         // a packaged (MSIX) COM class has no HKCR\CLSID server key: not reported as broken
         let mut packaged = FakeReg::default();
         packaged.set_default(&format!(".pdf\\shellex\\{PREVIEW_HANDLER_IID}"), SAMPLE_CLSID);
         packaged.add_key(&format!("PackagedCom\\ClassIndex\\{SAMPLE_CLSID}"));
+        packaged.assoc_handler = Some(SAMPLE_CLSID.into());
         assert_eq!(lookup_handler_with("pdf", &packaged), HandlerLookup::Found(expected));
+    }
+
+    #[test]
+    fn a_valid_handler_only_the_walk_reaches_is_not_used() {
+        // #2444 follow-up: .avi's ProgID carries Windows Media Player's preview handler, but the
+        // association query returns none, so the built-in player must keep the file.
+        let mut reg = FakeReg::default();
+        reg.set_default(".avi", "WMP11.AssocFile.AVI");
+        reg.set_value(".avi", "PerceivedType", "video");
+        reg.set_default(&format!("WMP11.AssocFile.AVI\\shellex\\{PREVIEW_HANDLER_IID}"), SAMPLE_CLSID);
+        reg.add_key(&format!("CLSID\\{SAMPLE_CLSID}\\InprocServer32"));
+        assert_eq!(lookup_handler_with("avi", &reg), HandlerLookup::None);
+        reg.set_default(&format!("SystemFileAssociations\\video\\shellex\\{PREVIEW_HANDLER_IID}"), SAMPLE_CLSID);
+        assert_eq!(lookup_handler_with("avi", &reg), HandlerLookup::None);
     }
 
     #[test]
