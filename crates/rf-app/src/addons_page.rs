@@ -216,7 +216,7 @@ pub fn start_checks(cx: &mut App) {
                         cx.global::<crate::settings::Settings>().addons_auto_update
                     });
                     *WAITING.lock().unwrap() = ups.clone();
-                    let _ = cx.update(|cx| cx.refresh_windows());
+                    cx.update(|cx| cx.refresh_windows());
                     if auto {
                         for info in ups {
                             // only while nothing is downloading; otherwise at the next check
@@ -906,6 +906,21 @@ fn addon_card(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
                     let st = state(cx);
                     st.open_settings = if st.open_settings.as_deref() == Some(sid.as_str()) { None } else { Some(sid.clone()) };
                     cx.refresh_windows();
+                }));
+            }
+            // a desktop shortcut, only when asked for (the Start menu entry is made on its own)
+            if addons::can_add_desktop_link(&id) {
+                let did = id.clone();
+                row = row.child(action(SharedString::from(format!("addon-desktop-{id}")), p, t!("Masaüstüne kısayol"), false, move |_, cx| {
+                    let did = did.clone();
+                    cx.spawn(async move |cx| {
+                        let r = cx.background_spawn(async move { addons::add_desktop_link(&did) }).await;
+                        if let Err(e) = r {
+                            log::warn!("add-on: the desktop shortcut was not made: {e}");
+                        }
+                        cx.update(|cx| cx.refresh_windows());
+                    })
+                    .detach();
                 }));
             }
             let _ = (h, can_open);
