@@ -65,6 +65,13 @@ impl Run<'_> {
         self.done_bytes += n;
         self.tracker.bytes.set(self.done_bytes, self.total_bytes);
     }
+    /// Bytes that will not go through the engine after all (an item renamed instead of copied):
+    /// they leave the total, so the bar stays right without the speed meter seeing them arrive at
+    /// once (issue 1292: the "1.29GB/s" of a move inside one file system).
+    fn drop_bytes(&mut self, n: u64) {
+        self.total_bytes = self.total_bytes.saturating_sub(n).max(self.done_bytes);
+        self.tracker.bytes.set(self.done_bytes, self.total_bytes);
+    }
     fn fail(&mut self, p: &Path, e: &std::io::Error) {
         self.tracker.failures.lock().unwrap().push((e.raw_os_error().unwrap_or(-1), Some(p.to_path_buf())));
         self.errors.push(format!("{}: {e}", p.display()));
@@ -341,7 +348,7 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &
                     Ok(()) => {
                         let mut t = Totals::default();
                         measure(dst, &mut t);
-                        run.add_bytes(t.bytes);
+                        run.drop_bytes(t.bytes);
                         run.done_items = run.done_items.saturating_add(t.items.saturating_sub(1));
                         run.step(dst);
                         tracker.results.lock().unwrap().push((src.clone(), dst.clone()));
@@ -516,6 +523,21 @@ mod tests {
         assert!(transfer(Transfer::Move, &[d.join("src")], &d.join("moved"), &tracker()).unwrap());
         assert!(!d.join("src").exists());
         assert!(d.join("moved/src/inner/f").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Issue 1292: a move inside one file system is a rename, so no byte goes through the engine.
+    /// Counting them as done at once makes the speed read as gigabytes a second.
+    #[test]
+    fn a_move_by_rename_reports_no_bytes_arriving_at_once() {
+        let d = scratch("rename-bytes");
+        std::fs::create_dir(d.join("out")).unwrap();
+        std::fs::write(d.join("big.bin"), vec![0u8; 2 * 1024 * 1024]).unwrap();
+        let t = tracker();
+        assert!(transfer(Transfer::Move, &[d.join("big.bin")], &d.join("out"), &t).unwrap());
+        assert!(d.join("out/big.bin").exists());
+        let (done, total) = t.bytes.get();
+        assert_eq!((done, total), (0, 0), "a rename writes nothing: neither the speed nor the bytes left may count it");
         let _ = std::fs::remove_dir_all(&d);
     }
 
