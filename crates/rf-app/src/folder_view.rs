@@ -3164,6 +3164,10 @@ impl FolderView {
         crate::hover_tip::dismiss(cx);
         // every folder landed on (navigating, Back/Forward, a refresh) is remembered for the palette's folder search
         crate::folder_history::record(self.location());
+        // (Home lists the recent items, which the places read later in a start that opens a folder: see `Places::first_recent`)
+        if matches!(self.location(), Location::Home) {
+            self.places.update(cx, |p, cx| p.ensure_recent(cx));
+        }
         self.apply_folder_layout(cx);
         self.images.update(cx, |c, _| c.cancel_pending());
         self.git = None;

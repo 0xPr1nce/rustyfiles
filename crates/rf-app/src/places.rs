@@ -585,6 +585,12 @@ pub struct Places {
     recent_read: Option<std::time::Instant>,
     /// The watch on Windows' Recent folder (see `watch_recent`).
     _recent_watch: Option<rf_win::watch::DirWatch>,
+    /// The cloud / WSL entries have been read (the other half of `extras_loaded`).
+    cloud_done: bool,
+    /// The first reading of the recent items (see `first_recent`): waiting its moment, or reading.
+    _first_recent: Option<Task<()>>,
+    /// The first reading has been asked for now (Home is shown), not for later.
+    first_recent_now: bool,
 }
 
 impl Places {
@@ -615,6 +621,9 @@ impl Places {
                 _recent_task: None,
                 recent_read: None,
                 _recent_watch: None,
+                cloud_done: false,
+                _first_recent: None,
+                first_recent_now: false,
             };
         this.refresh(cx);
         this.watch_recent(cx);
@@ -820,6 +829,43 @@ impl Places {
         }));
     }
 
+    /// Home is shown: the recent items it lists are read now, not at the moment `refresh` set for them.
+    pub fn ensure_recent(&mut self, cx: &mut Context<Self>) {
+        if self.recent_read.is_none() && !self.first_recent_now {
+            self.first_recent(None, cx);
+        }
+    }
+
+    /// The first reading of the recent items, `delay` after it was asked for (`None`: at once; it also takes the place of one that
+    /// is still waiting). WHY LATER: the list is shown by Home and by the jump list only, and its reading (a shortcut file resolved
+    /// for each item) took 60 to 100 ms of CPU in the first seconds of a start that opens a folder, which the first window does not wait for.
+    fn first_recent(&mut self, delay: Option<std::time::Duration>, cx: &mut Context<Self>) {
+        self.first_recent_now = delay.is_none();
+        self._first_recent = Some(cx.spawn(async move |this, cx| {
+            if let Some(d) = delay {
+                cx.background_executor().timer(d).await;
+            }
+            let began = std::time::Instant::now();
+            let removed: Vec<(std::path::PathBuf, i64)> = cx.try_read_global::<crate::settings::Settings, _>(|s, _| s.recent_removed.clone()).unwrap_or_default();
+            let (recent, tracking) = cx
+                .background_spawn(async move {
+                    let recent = recent_without(load_recent(RECENT_SHOWN), &removed);
+                    rf_win::localized::warm(recent.iter().filter(|r| r.is_dir).flat_map(|r| crate::nav_touch::label_paths(&r.target)));
+                    (recent, rf_win::dock::startrecent::recent_tracking_on())
+                })
+                .await;
+            let _ = this.update(cx, |p, cx| {
+                if p.recent_read.is_none_or(|at| at <= began) {
+                    p.recent = recent;
+                    p.recent_off = !tracking;
+                    p.recent_read = Some(began);
+                }
+                p.extras_loaded = p.cloud_done;
+                cx.notify();
+            });
+        }));
+    }
+
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let user_pins = cx.try_global::<crate::settings::Settings>().and_then(|s| s.pinned.clone());
         // Two pieces of work, so that the sidebar does not wait for the slow one. The recent items ask the disk about the place each
@@ -862,14 +908,25 @@ impl Places {
             (pinned, user_folders, drives, libraries, network)
         });
         let began = std::time::Instant::now();
+        // The first reading of the recent items waits (see `first_recent`): only Home and the jump list show them, and reading them
+        // costs 60 to 100 ms of CPU in the first seconds of a start that opens a folder. The cloud entries go on now: the sidebar has them.
+        let first = self.recent_read.is_none();
+        if first && self._first_recent.is_none() {
+            self.first_recent(Some(std::time::Duration::from_secs(3)), cx);
+        }
         // "Remove from recent items" (issue 2360): read the removals here, on the UI thread, before the background read
         let removed: Vec<(std::path::PathBuf, i64)> = cx.try_global::<crate::settings::Settings>().map(|s| s.recent_removed.clone()).unwrap_or_default();
         let extras = cx.background_spawn(async move {
-            let recent = recent_without(load_recent(RECENT_SHOWN), &removed);
-            // the localized names the jump list and the Home view show for these folders are read here, on this thread: the
-            // drawing only looks in the cache (see rf_win::localized::label_if_known)
-            rf_win::localized::warm(recent.iter().filter(|r| r.is_dir).flat_map(|r| crate::nav_touch::label_paths(&r.target)));
-            let r = (recent, rf_win::dock::startrecent::recent_tracking_on(), load_cloud_and_wsl());
+            let recent = if first {
+                None
+            } else {
+                let recent = recent_without(load_recent(RECENT_SHOWN), &removed);
+                // the localized names the jump list and the Home view show for these folders are read here, on this thread: the
+                // drawing only looks in the cache (see rf_win::localized::label_if_known)
+                rf_win::localized::warm(recent.iter().filter(|r| r.is_dir).flat_map(|r| crate::nav_touch::label_paths(&r.target)));
+                Some((recent, rf_win::dock::startrecent::recent_tracking_on()))
+            };
+            let r = (recent, load_cloud_and_wsl());
             log::debug!("places: recent, cloud and WSL read in {} ms", began.elapsed().as_millis());
             r
         });
@@ -922,16 +979,19 @@ impl Places {
                 p.remember_read();
                 cx.notify();
             });
-            let (recent, tracking, cloud) = extras.await;
+            let (recent, cloud) = extras.await;
             let _ = this.update(cx, |p, cx| {
                 // (the cloud entries can take seconds: the watch may have read the recent items again meanwhile)
-                if p.recent_read.is_none_or(|at| at <= began) {
+                if let Some((recent, tracking)) = recent
+                    && p.recent_read.is_none_or(|at| at <= began)
+                {
                     p.recent = recent;
                     p.recent_off = !tracking;
                     p.recent_read = Some(began);
                 }
                 p.cloud = cloud;
-                p.extras_loaded = true;
+                p.cloud_done = true;
+                p.extras_loaded = p.recent_read.is_some();
                 p.remember_read();
                 cx.notify();
             });
