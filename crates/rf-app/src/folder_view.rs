@@ -10359,6 +10359,7 @@ impl FolderView {
         let pinned = places.pinned.clone();
         let drives = places.drives.clone();
         let windows_file_explorer_theme = cx.global::<crate::settings::Settings>().windows_file_explorer_theme;
+        let sidebar_windows_icons = cx.global::<crate::settings::Settings>().sidebar_windows_icons;
         let devices = places.devices.clone();
         let network = places.network.clone();
         let (hidden, cleared, removed) = {
@@ -10471,7 +10472,9 @@ impl FolderView {
         for (i, f) in pinned.into_iter().enumerate() {
             let path = f.path.clone();
             let menu_path = f.path.clone();
-            let shell_icon = if windows_file_explorer_theme {
+            // the sidebar asks the shell for every pinned folder when its "Windows icons" switch is on, so a folder given a Windows
+            // icon (imageres.dll, shell32.dll) showed it there and a drawn glyph here (Discord, 2026-12-16: "Different icons in sidebar and quick access")
+            let shell_icon = if windows_file_explorer_theme || sidebar_windows_icons {
                 self.images.update(cx, |images, cx| {
                     images.shell_icon_ui(&path.to_string_lossy(), 28, cx)
                 })
