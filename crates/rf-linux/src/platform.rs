@@ -3424,7 +3424,9 @@ pub mod shell {
     pub fn notify_updated(_dir: &Path) {}
     pub fn note_recent(_path: &Path) {}
     pub fn records_recent(_path: &Path) -> bool { false }
-    pub fn set_terminal(_program: &str, _profile: &str) {}
+    pub fn set_terminal(_program: &str, _profile: &str, _args: Vec<String>) {}
+    pub fn wt_arguments_for(_profile: &str) -> String { String::new() }
+    pub fn wt_folder_misplaced(_args: &[String]) -> bool { false }
     pub fn is_windows_terminal(_program: &str) -> bool { false }
     pub fn open(_path: &Path) -> anyhow::Result<()> { anyhow::bail!("open not implemented on Linux yet") }
     pub fn open_with(_path: &Path) -> anyhow::Result<()> { anyhow::bail!("open_with not implemented on Linux yet") }

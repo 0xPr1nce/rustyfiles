@@ -5502,7 +5502,8 @@ fn text_editor_card(p: &Palette, s: &Settings, code_editors: &[rf_win::editors::
 }
 
 /// "Open in Terminal" starts this program (issue 224): the usual ones as buttons, any other one through "Browse". Windows Terminal's
-/// button opens a menu of its profiles, each with its own picture as Windows Terminal's new-tab menu shows it, and "Default profile".
+/// button opens a menu of its profiles, each with its own picture as Windows Terminal's new-tab menu shows it, "Default profile", and
+/// "Custom…" for arguments written by hand.
 fn terminal_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
     const KNOWN: &[(&str, &str)] = &[("pwsh.exe", "PowerShell 7"), ("powershell.exe", "Windows PowerShell"), ("cmd.exe", "cmd")];
     let wt = rf_win::shell::is_windows_terminal(&s.terminal_path);
@@ -5513,6 +5514,8 @@ fn terminal_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
         t!("Otomatik: Windows Terminal, yoksa PowerShell").to_string()
     } else if inalterm {
         "inalterm".to_string()
+    } else if wt && !s.terminal_arguments.is_empty() {
+        format!("Windows Terminal · {}", s.terminal_arguments)
     } else if wt {
         let profile = &s.terminal_profile;
         let name = profiles.iter().find(|p| p.id.eq_ignore_ascii_case(profile)).map(|p| p.name.clone());
@@ -5528,13 +5531,10 @@ fn terminal_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
         let exe = exe.to_string();
         button(("terminal-pick", i), p, *name, move |_, cx| {
             let exe = exe.clone();
-            settings::update(cx, move |s| {
-                s.terminal_path = exe;
-                s.terminal_profile.clear();
-            })
+            settings::update(cx, move |s| s.choose_terminal(exe))
         })
     });
-    let chosen = wt.then(|| s.terminal_profile.clone());
+    let chosen = wt.then(|| WtChoice::of(s));
     card(
         p,
         L::SquareTerminal,
@@ -5544,22 +5544,16 @@ fn terminal_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
             .gap_2()
             .flex_wrap()
             .justify_end()
-            .child(menu_button("terminal-wt", p, "Windows Terminal", move |cx| wt_profile_menu(chosen.as_deref(), cx)))
+            .child(menu_button("terminal-wt", p, "Windows Terminal", move |cx| wt_profile_menu(chosen.as_ref(), cx)))
             .when(has_inalterm, |el| {
                 el.child(button("terminal-inalterm", p, "inalterm", |_, cx| {
-                    settings::update(cx, |s| {
-                        s.terminal_path = crate::ctx_menu::INALTERM.to_string();
-                        s.terminal_profile.clear();
-                    })
+                    settings::update(cx, |s| s.choose_terminal(crate::ctx_menu::INALTERM.to_string()))
                 }))
             })
             .children(choices)
             .child(button("terminal-browse", p, t!("Gözat"), |window, cx| pick_into(window, cx, t!("Terminal seç"), PickTarget::Terminal)))
             .child(button("terminal-reset", p, t!("Otomatik"), |_, cx| {
-                settings::update(cx, |s| {
-                    s.terminal_path.clear();
-                    s.terminal_profile.clear();
-                })
+                settings::update(cx, |s| s.choose_terminal(String::new()))
             }))
             .into_any_element(),
     )
@@ -5599,20 +5593,78 @@ fn wt_profiles(cx: &mut App) -> std::rc::Rc<Vec<rf_win::wt_profiles::Profile>> {
     cx.default_global::<WtProfiles>().list.clone()
 }
 
-/// The menu of Windows Terminal's button: its default profile, then every profile with its picture. `chosen`: the profile chosen
-/// now (`Some("")` for the default one), when Windows Terminal is the terminal; it is checked as menus check their chosen row (the
-/// tick in the picture's place, or before it in the liquid look).
-fn wt_profile_menu(chosen: Option<&str>, cx: &mut App) -> Vec<Item> {
+/// What Windows Terminal is started with: a profile (empty for the default one), or arguments written by hand.
+#[derive(Debug, PartialEq)]
+enum WtChoice {
+    Profile(String),
+    Custom(String),
+}
+
+impl WtChoice {
+    fn of(s: &Settings) -> Self {
+        if s.terminal_arguments.is_empty() { Self::Profile(s.terminal_profile.clone()) } else { Self::Custom(s.terminal_arguments.clone()) }
+    }
+
+    /// What "Custom…" starts from: the arguments as written, or the ones that do what the profile chosen does. The profile by its name
+    /// where the name finds it, as a GUID says nothing to who reads it.
+    fn text(&self, profiles: &[rf_win::wt_profiles::Profile]) -> String {
+        match self {
+            Self::Custom(text) => text.clone(),
+            Self::Profile(id) => {
+                let named = profiles.iter().find(|p| p.id.eq_ignore_ascii_case(id)).filter(|p| p.unique_name).map(|p| p.name.as_str());
+                rf_win::shell::wt_arguments_for(named.unwrap_or(id))
+            }
+        }
+    }
+}
+
+/// The grey example in the empty box of "Custom…" (a profile that needs nothing installed).
+const WT_ARGUMENTS_EXAMPLE: &str = r#"-d {folder} ; split-pane -p "Command Prompt" -d {folder}"#;
+
+/// What "Custom…" saves for the text typed; empty is the default profile.
+fn wt_arguments_answer(text: &str) -> Result<String, String> {
+    let text = text.trim();
+    if rf_win::shell::wt_folder_misplaced(&settings::argument_list(text)) {
+        return Err(t!("{folder} yalnızca çalıştırılacak programdan önce, -d ya da --startingDirectory değeri olarak kullanılabilir. O program klasör için . kullanabilir.").to_string());
+    }
+    Ok(text.to_string())
+}
+
+fn wt_arguments_dialog(initial: String, window: &mut Window, cx: &mut App) {
+    crate::prompt::show(
+        t!("Windows Terminal bağımsız değişkenleri"),
+        Some(t!("{folder}, açılacak klasördür. Sekmeleri ve bölmeleri \";\" ile ayırın. Boş bırakırsanız varsayılan profil kullanılır.").to_string()),
+        Some((initial, WT_ARGUMENTS_EXAMPLE.to_string())),
+        vec![
+            crate::prompt::Button::new(t!("Kaydet"), crate::prompt::Kind::Primary, |text, _, cx| {
+                let args = wt_arguments_answer(&text.unwrap_or_default())?;
+                settings::update(cx, move |s| {
+                    s.choose_terminal("wt.exe".to_string());
+                    s.terminal_arguments = args;
+                });
+                Ok(())
+            }),
+            crate::prompt::Button::cancel(),
+        ],
+        window,
+        cx,
+    );
+}
+
+/// The menu of Windows Terminal's button: its default profile, then every profile with its picture, then "Custom…". `chosen`: what is
+/// chosen now, when Windows Terminal is the terminal; it is checked as menus check their chosen row (the tick in the picture's place,
+/// or before it in the liquid look).
+fn wt_profile_menu(chosen: Option<&WtChoice>, cx: &mut App) -> Vec<Item> {
     let pick = |id: String| {
         move |_: &mut Window, cx: &mut App| {
             let id = id.clone();
             settings::update(cx, move |s| {
-                s.terminal_path = "wt.exe".to_string();
+                s.choose_terminal("wt.exe".to_string());
                 s.terminal_profile = id;
             })
         }
     };
-    let mut items = vec![Item::action(t!("Varsayılan profil"), MenuIcon::Lucide(L::SquareTerminal), pick(String::new())).checked(chosen == Some(""))];
+    let mut items = vec![Item::action(t!("Varsayılan profil"), MenuIcon::Lucide(L::SquareTerminal), pick(String::new())).checked(matches!(chosen, Some(WtChoice::Profile(id)) if id.is_empty()))];
     let profiles = wt_profiles(cx);
     if !profiles.is_empty() {
         items.push(Item::Separator);
@@ -5625,9 +5677,15 @@ fn wt_profile_menu(chosen: Option<&str>, cx: &mut App) -> Vec<Item> {
             }
             None => MenuIcon::Lucide(L::SquareTerminal),
         };
-        let on = chosen.is_some_and(|c| c.eq_ignore_ascii_case(&profile.id));
+        let on = matches!(chosen, Some(WtChoice::Profile(id)) if id.eq_ignore_ascii_case(&profile.id));
         items.push(Item::action(profile.name.clone(), icon, pick(profile.id.clone())).checked(on));
     }
+    items.push(Item::Separator);
+    let initial = chosen.unwrap_or(&WtChoice::Profile(String::new())).text(&profiles);
+    items.push(
+        Item::action(t!("Özel…"), MenuIcon::Lucide(L::SlidersHorizontal), move |window, cx| wt_arguments_dialog(initial.clone(), window, cx))
+            .checked(matches!(chosen, Some(WtChoice::Custom(_)))),
+    );
     items
 }
 
@@ -5953,6 +6011,42 @@ fn normalize_exts(text: &str) -> String {
         }
     }
     out.join(";")
+}
+
+#[cfg(test)]
+mod wt_choice_tests {
+    use super::{Settings, WT_ARGUMENTS_EXAMPLE, WtChoice, wt_arguments_answer};
+    use rf_win::wt_profiles::Profile;
+
+    #[test]
+    fn custom_starts_from_what_is_chosen() {
+        let profile = |name: &str, id: &str, unique_name| Profile { name: name.into(), id: id.into(), unique_name, icon: None };
+        let list = [profile("Git Bash", "{aa}", true), profile("Same", "{bb}", false)];
+        let text = |id: &str| WtChoice::Profile(id.into()).text(&list);
+        assert_eq!(text(""), "-d {folder}");
+        assert_eq!(text("{AA}"), r#"-p "Git Bash" -d {folder}"#);
+        assert_eq!(text("{bb}"), "-p {bb} -d {folder}", "a name two profiles have does not name one");
+        assert_eq!(text("{gone}"), "-p {gone} -d {folder}");
+        assert_eq!(WtChoice::Custom("-M".into()).text(&list), "-M");
+    }
+
+    #[test]
+    fn choosing_a_terminal_discards_the_arguments_and_the_profile() {
+        let mut s = Settings::default();
+        s.terminal_arguments = "-M".into();
+        assert_eq!(WtChoice::of(&s), WtChoice::Custom("-M".into()));
+        s.terminal_profile = "{aa}".into();
+        s.choose_terminal("wt.exe".into());
+        assert_eq!(WtChoice::of(&s), WtChoice::Profile(String::new()));
+    }
+
+    #[test]
+    fn what_custom_saves() {
+        assert_eq!(wt_arguments_answer("   "), Ok(String::new()));
+        assert_eq!(wt_arguments_answer(" -d {folder} "), Ok("-d {folder}".to_string()));
+        assert!(wt_arguments_answer(WT_ARGUMENTS_EXAMPLE).is_ok(), "the example can be saved as it is");
+        assert!(wt_arguments_answer("tool --open {folder}").is_err());
+    }
 }
 
 #[cfg(test)]
@@ -6847,10 +6941,7 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
         let _ = cx.update(|cx| match kind {
             0 => settings::update(cx, |s| s.background_image = Some(path)),
             1 => settings::update(cx, |s| s.ide_path = path.display().to_string()),
-            4 => settings::update(cx, |s| {
-                s.terminal_path = path.display().to_string();
-                s.terminal_profile.clear();
-            }),
+            4 => settings::update(cx, |s| s.choose_terminal(path.display().to_string())),
             5 => settings::update(cx, |s| s.text_editor_path = path.display().to_string()),
             7 => {
                 if crate::quicklook::valid_override(&path) {
@@ -6967,6 +7058,7 @@ fn program_key_name(key: &str) -> &'static str {
         "git_path" => t!("Git programı"),
         "ide_path" => t!("Kod düzenleyici"),
         "terminal_path" => t!("Terminal"),
+        "terminal_arguments" => t!("Windows Terminal bağımsız değişkenleri"),
         "quicklook_path" => t!("QuickLook program yolu"),
         "text_editor_path" => t!("Metin düzenleyici"),
         "open_rules" => t!("Dosya türlerinin açıldığı programlar"),

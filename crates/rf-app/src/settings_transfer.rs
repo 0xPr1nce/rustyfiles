@@ -12,7 +12,7 @@ pub const DIALOGS_KEY: &str = "open_save_dialogs";
 /// Settings that name a program rustyfiles starts, or a file or folder it loads from wherever the value points: a settings file from
 /// someone else must not change them without the user saying so (a private security report: an imported file set the Git program,
 /// which runs as soon as a Git folder is browsed). [`changed_programs`] finds them in a file; the import asks first.
-pub const PROGRAM_KEYS: &[&str] = &["git_path", "ide_path", "terminal_path", "text_editor_path", "quicklook_path", "open_rules", "toolbar_commands", "app_icon", "theme_folder"];
+pub const PROGRAM_KEYS: &[&str] = &["git_path", "ide_path", "terminal_path", "terminal_arguments", "text_editor_path", "quicklook_path", "open_rules", "toolbar_commands", "app_icon", "theme_folder"];
 
 /// What this PC keeps to itself: the history of searches and of the folders open, the sessions, the folders apps' dialogs start in,
 /// the weather city, and Ferry's name and inbox. Left out of an export (a private security report: an exported file shared with others
@@ -155,6 +155,7 @@ s.recent_hidden = old.recent_hidden.clone();
                     s.terminal_path = old.terminal_path.clone();
                     // (the profile goes with its terminal)
                     s.terminal_profile = old.terminal_profile.clone();
+                    s.terminal_arguments = old.terminal_arguments.clone();
                     s.text_editor_path = old.text_editor_path.clone();
                     s.quicklook_path = old.quicklook_path.clone();
                     s.open_rules = old.open_rules.clone();
@@ -207,6 +208,16 @@ mod tests {
         assert!(!text.contains("private-token"));
         let (back, _) = import_text("dock_calendar_url = \"https://x.example/t.ics\"\n", r"C:\Users\Me").unwrap();
         assert!(!back.contains("x.example"));
+    }
+
+    #[test]
+    fn other_terminal_arguments_require_import_confirmation() {
+        let imported: toml::Table = toml::from_str("terminal_arguments = '-d . some-program'").unwrap();
+        assert_eq!(changed_programs(&imported, &toml::Table::new()), ["terminal_arguments"]);
+        let current = toml::Table::try_from(crate::settings::Settings::default()).unwrap();
+        assert_eq!(changed_programs(&imported, &current), ["terminal_arguments"]);
+        // "Keep mine" keeps them
+        assert!(include_str!("settings_transfer.rs").lines().any(|l| l.trim() == "s.terminal_arguments = old.terminal_arguments.clone();"));
     }
 
     #[test]

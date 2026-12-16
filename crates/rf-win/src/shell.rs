@@ -304,15 +304,15 @@ pub fn properties(path: &Path) -> anyhow::Result<()> {
     exec(path, Some("properties"), None)
 }
 
-/// Settings > Developer tools > "Terminal": the program "Open in Terminal" starts (issue 224), and the Windows Terminal profile it
-/// opens with. Empty program: Windows Terminal, else PowerShell; empty profile: Windows Terminal's default one.
-static TERMINAL: std::sync::Mutex<(String, String)> = std::sync::Mutex::new((String::new(), String::new()));
+/// Settings > Developer tools > "Terminal": the program "Open in Terminal" starts (issue 224), and the Windows Terminal profile or
+/// the arguments it opens with. Empty program: Windows Terminal, else PowerShell; empty profile: Windows Terminal's default one.
+static TERMINAL: std::sync::Mutex<(String, String, Vec<String>)> = std::sync::Mutex::new((String::new(), String::new(), Vec::new()));
 
 /// Sets the terminal [`open_terminal`] starts: a program's path or name (`cmd.exe`, `pwsh.exe`, `C:\Tools\Cmder\Cmder.exe`), or empty
 /// for the automatic one; and the profile Windows Terminal opens with (its GUID or name, see [`crate::wt_profiles`]), used only when
-/// the program is Windows Terminal.
-pub fn set_terminal(program: &str, profile: &str) {
-    *TERMINAL.lock().unwrap_or_else(|e| e.into_inner()) = (program.trim().trim_matches('"').to_string(), profile.trim().to_string());
+/// the program is Windows Terminal. So are `args`, its arguments written by hand, which take the profile's place ([`wt_custom_args`]).
+pub fn set_terminal(program: &str, profile: &str, args: Vec<String>) {
+    *TERMINAL.lock().unwrap_or_else(|e| e.into_inner()) = (program.trim().trim_matches('"').to_string(), profile.trim().to_string(), args);
 }
 
 /// Whether a terminal program (its path or name) is Windows Terminal.
@@ -337,6 +337,127 @@ pub fn is_inalterm_selected() -> bool {
 /// Windows Terminal splits its command line there.)
 fn wt_profile_args(profile: &str) -> Vec<String> {
     if profile.is_empty() { Vec::new() } else { vec!["-p".into(), wt_escaped(profile)] }
+}
+
+/// What stands for the folder in Windows Terminal arguments written by hand, as in the toolbar's commands.
+const FOLDER: &str = "{folder}";
+
+/// Windows Terminal's options that take a value, and its words that take none and can stand before the program a tab runs
+/// (AppCommandlineArgs.cpp of 1.25). Anything else starts that program's own command line.
+const WT_VALUE_OPTIONS: &[&str] = &[
+    "-w", "--window", "--pos", "-s", "--size", "--saved", "-p", "--profile", "-d", "--startingDirectory", "--title", "--tabColor", "--colorScheme",
+    "--sessionId",
+];
+const WT_PLAIN_WORDS: &[&str] = &[
+    "new-tab", "nt", "split-pane", "sp", "-M", "--maximized", "-F", "--fullscreen", "-f", "--focus", "-H", "--horizontal", "-V", "--vertical", "-D",
+    "--duplicate", "--suppressApplicationTitle", "--useApplicationTitle", "--appendCommandLine", "--inheritEnvironment", "--reloadEnvironment",
+];
+
+/// Arguments cut into Windows Terminal's commands as it cuts them: at each `;` without a backslash before it, also inside an argument.
+fn wt_commands(args: &[String]) -> Vec<Vec<&str>> {
+    let mut commands = vec![Vec::new()];
+    for arg in args {
+        let mut start = 0;
+        for (at, _) in arg.match_indices(';') {
+            if arg[..at].ends_with('\\') {
+                continue;
+            }
+            if start < at {
+                commands.last_mut().unwrap().push(&arg[start..at]);
+            }
+            commands.push(Vec::new());
+            start = at + 1;
+        }
+        if start < arg.len() || arg.is_empty() {
+            commands.last_mut().unwrap().push(&arg[start..]);
+        }
+    }
+    commands
+}
+
+/// The arguments written by hand, for `dir`. The separators become arguments of their own first: right after a drive's root
+/// (`C:\;`) one would read as an escaped semicolon.
+///
+/// WHY `{folder}` is the folder only at the start of a `-d` value: a folder's name is data, and the starting folder is the one
+/// place where it stays that. It is never put into the command line of a program, which can be started as administrator from here.
+///
+/// A tab or pane that is Windows PowerShell's, with no program of its own, is told a folder it would misread, as with a profile
+/// chosen (issue 1091: it came up in its own folder). `default_ps`: whether the default profile is Windows PowerShell; asked only then.
+fn wt_custom_args(args: &[String], dir: &str, default_ps: &dyn Fn() -> bool) -> Vec<String> {
+    let mut out = Vec::new();
+    for (i, command) in wt_commands(args).into_iter().enumerate() {
+        if i > 0 {
+            out.push(";".to_string());
+        }
+        // (`own`: still among Windows Terminal's own words, before the program's)
+        let (mut own, mut option) = (true, None);
+        // (what the tab starts in and as; `known`: not another pane's profile, nor a program line added to)
+        let (mut start, mut profile, mut known) = (None, "", true);
+        for arg in command {
+            let mut folder = None;
+            if own {
+                match option.take() {
+                    Some("-d" | "--startingDirectory") => folder = arg.strip_prefix(FOLDER),
+                    Some("-p" | "--profile") => profile = arg,
+                    Some(_) => {}
+                    None if WT_VALUE_OPTIONS.contains(&arg) => option = Some(arg),
+                    None => {
+                        own = WT_PLAIN_WORDS.contains(&arg);
+                        known &= !matches!(arg, "-D" | "--duplicate" | "--appendCommandLine");
+                    }
+                }
+            }
+            match folder {
+                Some(rest) => {
+                    out.push(format!("{}{rest}", wt_escaped(dir)));
+                    start = Some(format!("{dir}{}", rest.replace(r"\;", ";")));
+                }
+                None => out.push(arg.to_string()),
+            }
+        }
+        if own && known
+            && let Some(start) = start.filter(|start| ps_misreads(start))
+            && (if profile.is_empty() { default_ps() } else { is_windows_powershell_profile(profile) })
+        {
+            out.push(powershell().to_string_lossy().into_owned());
+            out.extend(ps_start_args(&start).iter().map(|a| wt_escaped(a)));
+        }
+    }
+    out
+}
+
+/// Whether `{folder}` stands where [`wt_custom_args`] leaves it as written: Settings does not save such arguments.
+pub fn wt_folder_misplaced(args: &[String]) -> bool {
+    wt_custom_args(args, "", &|| false).iter().any(|arg| arg.contains(FOLDER))
+}
+
+/// The arguments that do what choosing `profile` does (empty: the default one), as a text to start writing one's own from.
+pub fn wt_arguments_for(profile: &str) -> String {
+    let mut args = wt_profile_args(profile);
+    args.extend(["-d".to_string(), FOLDER.to_string()]);
+    command_line(&args)
+}
+
+/// `args` as one text that `CommandLineToArgvW`, and so Windows Terminal, reads back as the same arguments: for `ShellExecuteExW`,
+/// which takes no list. Backslashes count only before a quote, so those are doubled there and before the closing one.
+fn command_line(args: &[String]) -> String {
+    let quoted = |arg: &String| {
+        if !arg.is_empty() && !arg.contains([' ', '\t', '"']) {
+            return arg.clone();
+        }
+        let (mut out, mut slashes) = (String::from("\""), 0);
+        for c in arg.chars() {
+            if c == '"' {
+                out.push_str(&"\\".repeat(slashes + 1));
+            }
+            slashes = if c == '\\' { slashes + 1 } else { 0 };
+            out.push(c);
+        }
+        out.push_str(&"\\".repeat(slashes));
+        out.push('"');
+        out
+    };
+    args.iter().map(quoted).collect::<Vec<_>>().join(" ")
 }
 
 /// The arguments that make a terminal `program` (its file name, lower case) start in `dir`, for the ones that do not take the folder
@@ -365,15 +486,19 @@ pub fn open_terminal(dir: &Path) -> anyhow::Result<()> {
 }
 
 fn open_terminal_here(dir: &Path) -> anyhow::Result<()> {
-    let (chosen, profile) = TERMINAL.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let (chosen, profile, custom) = TERMINAL.lock().unwrap_or_else(|e| e.into_inner()).clone();
     // the profile counts only when Windows Terminal is the terminal chosen; the automatic one opens the default profile
     let profile = if is_windows_terminal(&chosen) { profile } else { String::new() };
+    let custom = (is_windows_terminal(&chosen) && !custom.is_empty()).then(|| wt_custom_args(&custom, &dir.to_string_lossy(), &wt_default_is_windows_powershell));
     let wt_ps = ps_misreads(&dir.to_string_lossy()) && wt_profile_is_windows_powershell(&profile);
     if !chosen.is_empty() {
         let name = Path::new(&chosen).file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
         let name = if name.ends_with(".exe") || name.contains('.') { name } else { format!("{name}.exe") };
-        let mut args = wt_profile_args(&profile);
-        args.extend(terminal_dir_args(&name, &dir.to_string_lossy(), wt_ps));
+        let args = custom.clone().unwrap_or_else(|| {
+            let mut args = wt_profile_args(&profile);
+            args.extend(terminal_dir_args(&name, &dir.to_string_lossy(), wt_ps));
+            args
+        });
         match std::process::Command::new(&chosen).args(&args).current_dir(dir).spawn() {
             Ok(_) => return Ok(()),
             // (a terminal that is gone: the automatic one rather than nothing)
@@ -382,7 +507,10 @@ fn open_terminal_here(dir: &Path) -> anyhow::Result<()> {
     }
     let d = dir.to_string_lossy();
     let wt = match windows_terminal() {
-        Some(wt) => std::process::Command::new(wt).args(wt_profile_args(&profile)).args(wt_start_args(&d, wt_ps)).spawn().is_ok(),
+        Some(wt) => {
+            let args = custom.unwrap_or_else(|| [wt_profile_args(&profile), wt_start_args(&d, wt_ps)].concat());
+            std::process::Command::new(wt).args(args).spawn().is_ok()
+        }
         None => false,
     };
     if !wt {
@@ -523,12 +651,16 @@ fn open_terminal_admin_here(dir: &Path) -> anyhow::Result<()> {
     };
     // ERROR_CANCELLED: the user said no at the prompt (asking again with PowerShell would nag)
     let declined = |e: &windows::core::Error| e.code().0 as u32 == 0x8007_04C7;
-    // the profile chosen for Windows Terminal, when Windows Terminal is the terminal chosen
-    let (chosen, profile) = TERMINAL.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    // the profile or the arguments chosen for Windows Terminal, when Windows Terminal is the terminal chosen
+    let (chosen, profile, custom) = TERMINAL.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let profile = if is_windows_terminal(&chosen) { profile } else { String::new() };
+    let custom = (is_windows_terminal(&chosen) && !custom.is_empty()).then(|| command_line(&wt_custom_args(&custom, &dir.to_string_lossy(), &wt_default_is_windows_powershell)));
     // (both by their full paths: see `windows_terminal`)
     let first = match windows_terminal() {
-        Some(wt) => run(&wt.to_string_lossy(), &terminal_args(dir, &profile, ps_misreads(&dir.to_string_lossy()) && wt_profile_is_windows_powershell(&profile))),
+        Some(wt) => {
+            let args = custom.unwrap_or_else(|| terminal_args(dir, &profile, ps_misreads(&dir.to_string_lossy()) && wt_profile_is_windows_powershell(&profile)));
+            run(&wt.to_string_lossy(), &args)
+        }
         None => Err(windows::core::Error::from(windows::Win32::Foundation::ERROR_FILE_NOT_FOUND.to_hresult())),
     };
     match first {
@@ -958,6 +1090,153 @@ mod tests {
         assert_eq!(super::run_dialog_position(work, 600, 300, 144, false), (18, 1380 - 300 - 18));
         // A dialog larger than a tiny work area still clamps to the work area origin
         assert_eq!(super::run_dialog_position([10, 20, 300, 200], 500, 300, 96, false), (10, 20));
+    }
+}
+
+#[cfg(test)]
+mod wt_argument_tests {
+    use super::{command_line, wt_arguments_for, wt_custom_args, wt_folder_misplaced};
+
+    /// A text cut as Windows cuts a program's command line, which is how both Windows Terminal and Settings read it.
+    fn argv(text: &str) -> Vec<String> {
+        use windows::Win32::Foundation::{HLOCAL, LocalFree};
+        use windows::Win32::UI::Shell::CommandLineToArgvW;
+        let wide: Vec<u16> = format!("wt {text}").encode_utf16().chain([0]).collect();
+        let mut count = 0;
+        unsafe {
+            let list = CommandLineToArgvW(windows::core::PCWSTR(wide.as_ptr()), &mut count);
+            assert!(!list.is_null());
+            let args = std::slice::from_raw_parts(list, count as usize).iter().skip(1).map(|p| p.to_string().unwrap()).collect();
+            let _ = LocalFree(Some(HLOCAL(list.cast())));
+            args
+        }
+    }
+
+    /// What Windows Terminal makes of a command line: `BuildCommands` and `Commandline::AddArg` of its 1.25, written independently
+    /// of `wt_commands`.
+    fn terminal_reads(line: &str) -> Vec<Vec<String>> {
+        let mut commands = vec![Vec::new()];
+        for arg in argv(line) {
+            let mut word = String::new();
+            let mut before = None;
+            let mut cut = false;
+            for c in arg.chars() {
+                if c == ';' && before != Some('\\') {
+                    if !word.is_empty() {
+                        commands.last_mut().unwrap().push(std::mem::take(&mut word).replace(r"\;", ";"));
+                    }
+                    commands.push(Vec::new());
+                    cut = true;
+                } else {
+                    word.push(c);
+                }
+                before = Some(c);
+            }
+            if !word.is_empty() || !cut {
+                commands.last_mut().unwrap().push(word.replace(r"\;", ";"));
+            }
+        }
+        commands
+    }
+
+    fn opened(text: &str, dir: &str) -> Vec<Vec<String>> {
+        terminal_reads(&command_line(&wt_custom_args(&argv(text), dir, &|| false)))
+    }
+
+    #[test]
+    fn every_tab_and_pane_gets_the_folder_as_it_is_named() {
+        let folders = [r"C:\work", r"C:\", r"C:\two words", r"C:\two words\", r"C:\a;b", r"C:\;b", r"C:\end;", r"C:\R&D (x86) [1]", r"C:\Iğdır 日本", r"\\server\share\", r"C:\{folder}"];
+        let texts = [
+            r#"-d {folder} ; split-pane -p "Git Bash" -d {folder}"#,
+            r#"-d {folder}; split-pane -p "Git Bash" -d {folder}"#,
+            r#"-d {folder};split-pane -p "Git Bash" -d {folder}"#,
+            r#"-d {folder} ;split-pane -p "Git Bash" -d {folder}"#,
+            r#"-d "{folder}" ; split-pane -p "Git Bash" -d "{folder}""#,
+        ];
+        for dir in folders {
+            for text in texts {
+                assert_eq!(opened(text, dir), [vec!["-d", dir], vec!["split-pane", "-p", "Git Bash", "-d", dir]], "{text} in {dir}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_folder_follows_windows_terminals_own_options() {
+        assert_eq!(opened("-w 0 nt --title x -d {folder} pwsh -NoLogo", r"C:\w"), [["-w", "0", "nt", "--title", "x", "-d", r"C:\w", "pwsh", "-NoLogo"]]);
+        assert_eq!(opened("-M ; sp -V -s .3 --startingDirectory {folder}", r"C:\w"), [vec!["-M"], vec!["sp", "-V", "-s", ".3", "--startingDirectory", r"C:\w"]]);
+        assert_eq!(opened(r"-d {folder}\src", r"C:\w"), [["-d", r"C:\w\src"]]);
+        assert_eq!(opened(r#"--title "a\;b" -d {folder}"#, r"C:\w"), [["--title", "a;b", "-d", r"C:\w"]], "an escaped separator stays a semicolon");
+        assert_eq!(opened(r#"--title "" -d {folder}"#, r"C:\w"), [["--title", "", "-d", r"C:\w"]], "an empty value keeps its place");
+    }
+
+    /// Only the starting folder of a tab or pane is the folder.
+    #[test]
+    fn a_folders_name_never_gets_into_a_programs_command_line() {
+        let refused = [
+            "{folder}",
+            "tool --open {folder}",
+            "-d {folder} tool --open {folder}",
+            "nt tool sub -d {folder}",
+            "-M tool -d {folder}",
+            "-- tool -d {folder}",
+            "--unknown -d {folder}",
+            "--title {folder}",
+            "--startingDirectory={folder}",
+            r"-d C:\x\{folder}",
+            "-d {folder} ; sp tool {folder}",
+        ];
+        for text in refused {
+            assert!(wt_folder_misplaced(&argv(text)), "{text}");
+            let line = wt_custom_args(&argv(text), r"C:\the folder", &|| false);
+            assert!(line.iter().enumerate().all(|(i, a)| !a.contains("the folder") || (i == 1 && line[0] == "-d")), "{text}: {line:?}");
+        }
+        for text in ["", "-M", "-d {folder}", r"-d {folder}\src ; sp -d {folder}"] {
+            assert!(!wt_folder_misplaced(&argv(text)), "{text}");
+        }
+    }
+
+    /// Issue 1091, for each tab and pane by itself.
+    #[test]
+    fn windows_powershells_panes_are_told_a_folder_with_square_brackets() {
+        let dir = r"C:\it's [a;b]";
+        let ps = super::powershell().to_string_lossy().into_owned();
+        let go = r"Set-Location -LiteralPath 'C:\it''s [a;b]'";
+        let told = |text: &str, default_ps: bool| -> Vec<bool> {
+            let read = terminal_reads(&command_line(&wt_custom_args(&argv(text), dir, &|| default_ps)));
+            read.iter().map(|command| command.ends_with(&[ps.clone(), "-NoExit".into(), "-Command".into(), go.into()])).collect()
+        };
+        assert_eq!(told(r#"-d {folder}; sp -p "Git Bash" -d {folder}; sp -d {folder}"#, true), [true, false, true]);
+        assert_eq!(told(r#"-d {folder}; sp -p "Windows PowerShell" -d {folder}"#, false), [false, true]);
+        assert_eq!(told("-d {folder} cmd ; sp -D -d {folder} ; nt --appendCommandLine -d {folder} ; nt", true), [false, false, false, false]);
+        // a folder it reads right is left to the profile
+        assert_eq!(opened("-d {folder}", r"C:\work"), [["-d", r"C:\work"]]);
+        assert_eq!(wt_custom_args(&argv("-d {folder}"), r"C:\work", &|| panic!("asked for nothing")), ["-d", r"C:\work"]);
+    }
+
+    #[test]
+    fn a_profile_becomes_the_text_to_start_from() {
+        assert_eq!(wt_arguments_for(""), "-d {folder}");
+        assert_eq!(wt_arguments_for("Git Bash"), r#"-p "Git Bash" -d {folder}"#);
+        for name in ["Git Bash", "odd;name", r#"My "odd" one"#, r"ends in\", r"ends in \"] {
+            let text = wt_arguments_for(name);
+            assert!(!wt_folder_misplaced(&argv(&text)), "{text}");
+            assert_eq!(opened(&text, r"C:\w"), [["-p", name, "-d", r"C:\w"]], "{text}");
+        }
+    }
+
+    /// The elevated start hands over one text: every argument of up to five of the characters that matter comes back as it was.
+    #[test]
+    fn a_command_line_reads_back_as_the_same_arguments() {
+        let mut words = vec![String::new()];
+        let mut last = words.clone();
+        for _ in 0..5 {
+            last = last.iter().flat_map(|w| ['a', ' ', '\t', '\\', '"', ';'].map(|c| format!("{w}{c}"))).collect();
+            words.extend(last.iter().cloned());
+        }
+        for word in words {
+            let args = ["first".to_string(), word, "last".to_string()];
+            assert_eq!(argv(&command_line(&args)), args, "{args:?}");
+        }
     }
 }
 
