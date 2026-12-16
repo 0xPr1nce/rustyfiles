@@ -1224,6 +1224,13 @@ fn sorts_off_thread(len: usize, group: GroupBy, sort: SortSpec) -> bool {
     len >= SORT_OFF_THREAD_FROM && !group.needs_extra() && !sort.key.needs_ranks()
 }
 
+/// [`sorts_off_thread`] for a click on a sort header: never while the listing still streams in. A batch that lands meanwhile changes
+/// the entry count, so the finished background order could not be installed and the same sort would be made again on the interface
+/// thread, after a wasted clone and a wasted sort. A sort during a load is made once, here, as before it moved off the thread.
+fn sort_click_off_thread(loading: bool, len: usize, group: GroupBy, sort: SortSpec) -> bool {
+    !loading && sorts_off_thread(len, group, sort)
+}
+
 /// Whether the order or the groups read the entries' sizes (which measured folder sizes change while the list stays).
 fn sort_reads_size(sort: SortSpec, then: SortThen, group: GroupBy) -> bool {
     sort.key == SortKey::Size || group == GroupBy::Size || then.to_list().iter().any(|&(k, _)| k == SortKey::Size)
@@ -4384,7 +4391,7 @@ impl FolderView {
     /// of a frozen window. A result that comes after the user did anything that makes another view is dropped (`view_job`).
     fn rebuild_after_sort(&mut self, cx: &mut Context<Self>) {
         let cached = matches!(&self.sorted_cache, Some((sort, generation, s)) if *sort == self.sort && *generation == self.entries_gen && s.len() == self.entries.len());
-        if !sorts_off_thread(self.entries.len(), self.group, self.sort) || cached {
+        if !sort_click_off_thread(self.loading, self.entries.len(), self.group, self.sort) || cached {
             self.rebuild_visible();
             return;
         }
@@ -14053,7 +14060,7 @@ mod grid_rename_tests {
 #[cfg(test)]
 mod view_cost_tests {
     // (no `use super::*`: it brings gpui's own `test` attribute in and `#[test]` then recurses)
-    use super::{Entry, Filter, GroupBy, Instant, SortKey, SortSpec, SortThen, a11y_item_description, compute_view, sort_reads_size, sorts_off_thread, view_from_sorted};
+    use super::{Entry, Filter, GroupBy, Instant, SortKey, SortSpec, SortThen, a11y_item_description, compute_view, sort_click_off_thread, sort_reads_size, sorts_off_thread, view_from_sorted};
     use rf_core::EntryKind;
 
     fn big(n: usize) -> Vec<Entry> {
@@ -14131,6 +14138,9 @@ mod view_cost_tests {
         assert!(!sorts_off_thread(100_000, GroupBy::Tag, by(SortKey::Name)));
         assert!(!sorts_off_thread(100_000, GroupBy::Folder, by(SortKey::Name)));
         assert!(!sorts_off_thread(100_000, GroupBy::None, by(SortKey::Tag)));
+        // while the listing streams in the sort is made once, on this thread (the background one could never be installed)
+        assert!(sort_click_off_thread(false, 100_000, GroupBy::None, by(SortKey::Name)));
+        assert!(!sort_click_off_thread(true, 100_000, GroupBy::None, by(SortKey::Name)));
     }
 
     #[test]
