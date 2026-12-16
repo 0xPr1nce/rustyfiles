@@ -106,12 +106,18 @@ pub fn sync(urls_text: &str) {
                     Ok(text) => {
                         let events = ical::parse(&text);
                         log::info!("calendar: {} events read", events.len());
-                        // (the lock keeps a removed feed's copy from being written back after its address left the list)
-                        let mut st = STATE.write();
-                        if GENERATION.load(Ordering::SeqCst) == generation {
-                            if let Some(slot) = st.feeds.get_mut(i) {
-                                *slot = events;
+                        let updated = {
+                            let mut st = STATE.write();
+                            if GENERATION.load(Ordering::SeqCst) == generation {
+                                if let Some(slot) = st.feeds.get_mut(i) {
+                                    *slot = events;
+                                }
+                                true
+                            } else {
+                                false
                             }
+                        };
+                        if updated {
                             write_cache(&url, primary, &text);
                         }
                     }
