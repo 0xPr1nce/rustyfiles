@@ -3155,33 +3155,222 @@ pub mod rotate {
 }
 
 pub mod runcmd {
+    //! Running the program of a command typed into the address field (issue 3204: on Linux a typed program did nothing).
     use std::path::{Path, PathBuf};
     use std::time::Duration;
-    use rf_core::addrcmd::CommandLine;
+    use rf_core::addrcmd::{self, CommandLine};
 
-    #[derive(Debug, Clone)]
+    #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct Found {
         pub exe: PathBuf,
         pub args: String,
     }
 
-    #[derive(Debug, Clone)]
+    #[derive(Debug, Clone, PartialEq, Eq)]
     pub enum Started { Yes, Declined, Pending, Failed(String) }
 
-    pub fn is_program_file(_p: &Path) -> bool { false }
-    pub fn search_dirs() -> Vec<PathBuf> { Vec::new() }
-    pub fn find(_readings: &[CommandLine], _work_dir: &Path) -> Option<Found> { None }
-    pub fn find_with(
-        _readings: &[CommandLine],
-        _work_dir: &Path,
-        _dirs: &[PathBuf],
-        _exists: &dyn Fn(&Path) -> bool,
-    ) -> Option<Found> {
+    /// Whether `p` is a file that can be run. On Unix that means a regular file with an
+    /// execute bit: a script needs one too (Windows starts `.bat`/`.cmd` by their name).
+    pub fn is_program_file(p: &Path) -> bool {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+
+    /// The folders a bare program name is looked for in: `PATH`, each folder once, empty
+    /// entries left out (an empty entry would mean the open folder, which is not searched).
+    pub fn search_dirs() -> Vec<PathBuf> {
+        dirs_from_path(std::env::var_os("PATH").as_deref())
+    }
+
+    fn dirs_from_path(path: Option<&std::ffi::OsStr>) -> Vec<PathBuf> {
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        for d in path.map(std::env::split_paths).into_iter().flatten() {
+            // an entry may be quoted or hold a %VAR% (as Windows' PATH does)
+            let d = PathBuf::from(addrcmd::expand_vars(d.to_string_lossy().trim_matches('"'), &|n| std::env::var(n).ok()));
+            if !d.as_os_str().is_empty() && !dirs.contains(&d) {
+                dirs.push(d);
+            }
+        }
+        dirs
+    }
+
+    /// Looks for the program of the first reading that names one. `work_dir` is the folder a
+    /// relative program with a folder part is taken from.
+    pub fn find(readings: &[CommandLine], work_dir: &Path) -> Option<Found> {
+        find_with(readings, work_dir, &search_dirs(), &is_program_file)
+    }
+
+    /// [`find`] with the world passed in (tests use folders they made themselves).
+    ///
+    /// A bare name (`htop`) is looked for in `dirs` only, never in the open folder: a file
+    /// planted in a downloaded folder must not be started by typing a well-known name. A name
+    /// with a folder part (`./tool`, `/usr/bin/tool`, `sub/tool`) is taken from there, and from
+    /// nowhere else.
+    pub fn find_with(readings: &[CommandLine], work_dir: &Path, dirs: &[PathBuf], exists: &dyn Fn(&Path) -> bool) -> Option<Found> {
+        for r in readings {
+            let program = addrcmd::expand_vars(r.program.trim(), &|n| std::env::var(n).ok());
+            let program = addrcmd::expand_home(&program, &std::env::var("HOME").unwrap_or_default()).unwrap_or(program);
+            if program.is_empty() {
+                continue;
+            }
+            let hit = if program.contains('/') {
+                let base = if Path::new(&program).is_absolute() { PathBuf::from(&program) } else { work_dir.join(&program) };
+                exists(&base).then_some(base)
+            } else {
+                dirs.iter().map(|d| d.join(&program)).find(|p| exists(p))
+            };
+            if let Some(exe) = hit {
+                return Some(Found { exe, args: r.args.clone() });
+            }
+        }
         None
     }
-    pub fn start(_found: &Found, _work_dir: &Path) -> Started { Started::Failed("not implemented on Linux yet".into()) }
-    pub fn wait_for_start(_rx: &std::sync::mpsc::Receiver<Result<(), (u32, String)>>, _limit: Duration) -> Started {
-        Started::Pending
+
+    /// Starts the program with the arguments as typed, in `work_dir`, and answers at once.
+    /// A thread waits for it, so a program that has ended does not stay a zombie.
+    pub fn start(found: &Found, work_dir: &Path) -> Started {
+        let mut cmd = std::process::Command::new(&found.exe);
+        cmd.args(crate::thumbnails::split_args(&found.args));
+        if !work_dir.as_os_str().is_empty() {
+            cmd.current_dir(work_dir);
+        }
+        match cmd.spawn() {
+            Ok(mut child) => {
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+                Started::Yes
+            }
+            Err(e) => Started::Failed(e.to_string()),
+        }
+    }
+
+    /// What the starting thread answered, or that it had not answered by `limit`.
+    pub fn wait_for_start(rx: &std::sync::mpsc::Receiver<Result<(), (u32, String)>>, limit: Duration) -> Started {
+        use std::sync::mpsc::RecvTimeoutError;
+        match rx.recv_timeout(limit) {
+            Ok(Ok(())) => Started::Yes,
+            Ok(Err((_, message))) => Started::Failed(message),
+            Err(RecvTimeoutError::Timeout) => Started::Pending,
+            Err(RecvTimeoutError::Disconnected) => Started::Failed("the thread that starts programs ended without an answer".into()),
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn scratch(name: &str) -> PathBuf {
+            let d = std::env::temp_dir().join(format!("rf-runcmd-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            d
+        }
+
+        fn cl(program: &str, args: &str) -> CommandLine {
+            CommandLine { program: program.into(), args: args.into() }
+        }
+
+        fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
+            use std::os::unix::fs::PermissionsExt as _;
+            let p = dir.join(name);
+            std::fs::write(&p, body).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        }
+
+        #[test]
+        fn only_an_executable_file_is_a_program() {
+            let d = scratch("prog");
+            let p = script(&d, "hello", "#!/bin/sh\nexit 0\n");
+            assert!(is_program_file(&p), "an executable file is a program");
+            let plain = d.join("notes.txt");
+            std::fs::write(&plain, b"x").unwrap();
+            assert!(!is_program_file(&plain), "no execute bit");
+            assert!(!is_program_file(&d), "a folder is not a program");
+            assert!(!is_program_file(&d.join("missing")));
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn the_search_path_is_read_once_per_folder_and_without_empty_entries() {
+            use std::ffi::OsStr;
+            assert_eq!(dirs_from_path(Some(OsStr::new("/a:/b::/a"))), [PathBuf::from("/a"), PathBuf::from("/b")]);
+            assert!(dirs_from_path(None).is_empty());
+            let d = scratch("path");
+            let quoted = format!("\"{}\"", d.display());
+            assert_eq!(dirs_from_path(Some(OsStr::new(&quoted))), [d.clone()], "a quoted entry is still a folder");
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn a_bare_name_is_found_on_the_search_path() {
+            let d = scratch("bare");
+            let p = script(&d, "mytool", "#!/bin/sh\nexit 0\n");
+            let found = find_with(&[cl("mytool", "-x")], Path::new("/"), &[d.clone()], &|c: &Path| c.is_file());
+            let found = found.expect("mytool is on the search path");
+            assert_eq!(found.exe, p);
+            assert_eq!(found.args, "-x");
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn a_bare_name_is_not_taken_from_the_open_folder() {
+            let work = scratch("work");
+            let _ = script(&work, "planted", "#!/bin/sh\nexit 0\n");
+            assert!(find_with(&[cl("planted", "")], &work, &[], &|c: &Path| c.is_file()).is_none(), "the open folder is not searched");
+            let _ = std::fs::remove_dir_all(&work);
+        }
+
+        #[test]
+        fn a_relative_program_is_taken_from_the_open_folder() {
+            let d = scratch("rel");
+            let sub = d.join("sub");
+            std::fs::create_dir_all(&sub).unwrap();
+            let p = script(&sub, "tool", "#!/bin/sh\nexit 0\n");
+            let found = find_with(&[cl("sub/tool", "")], &d, &[], &|c: &Path| c.is_file()).expect("sub/tool is under the open folder");
+            assert_eq!(found.exe, p);
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn the_first_reading_that_names_a_program_wins() {
+            let d = scratch("first");
+            let _ = script(&d, "second", "#!/bin/sh\nexit 0\n");
+            let found = find_with(&[cl("missing", ""), cl("second", "z")], Path::new("/"), &[d.clone()], &|c: &Path| c.is_file());
+            assert_eq!(found.map(|f| f.args), Some("z".to_string()));
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn a_started_program_runs_with_its_arguments_in_the_folder() {
+            let d = scratch("start");
+            let mark = d.join("mark.txt");
+            let p = script(&d, "writer", "#!/bin/sh\nprintf %s \"$1\" > \"$2\"\n");
+            let found = Found { exe: p, args: format!("hello \"{}\"", mark.display()) };
+            assert!(matches!(start(&found, &d), Started::Yes));
+            let mut waited = 0;
+            while !mark.exists() && waited < 5_000 {
+                std::thread::sleep(Duration::from_millis(20));
+                waited += 20;
+            }
+            assert_eq!(std::fs::read_to_string(&mark).unwrap(), "hello");
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn the_answer_of_the_starting_thread_is_read() {
+            let (tx, rx) = std::sync::mpsc::channel();
+            tx.send(Ok(())).unwrap();
+            assert!(matches!(wait_for_start(&rx, Duration::from_secs(1)), Started::Yes));
+
+            let (tx, rx) = std::sync::mpsc::channel();
+            tx.send(Err((1, "no".to_string()))).unwrap();
+            assert!(matches!(wait_for_start(&rx, Duration::from_secs(1)), Started::Failed(m) if m == "no"));
+
+            let (_tx, rx) = std::sync::mpsc::channel::<Result<(), (u32, String)>>();
+            assert!(matches!(wait_for_start(&rx, Duration::from_millis(10)), Started::Pending));
+        }
     }
 }
 
