@@ -1482,8 +1482,7 @@ pub struct Settings {
     /// F2 on several items edits their names in place, all at once (issue 435); off: the bulk rename window opens.
     pub rename_several_in_place: bool,
     /// A new file or folder opens its inline rename box as soon as it is listed, its name selected, so the name can be typed
-    /// right away (discussion 2907). Off by default: the new item is only selected.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    /// right away (discussion 2907). On by default, matching Explorer; off: the new item is only selected.
     pub rename_new_item: bool,
     pub select_on_hover: bool,
     /// Each tab as wide as its name (within the usual limits) instead of all tabs equally wide. Issue 119.
@@ -2310,7 +2309,7 @@ impl Default for Settings {
             warn_extension_change: true,
             fix_name_characters: true,
             rename_several_in_place: false,
-            rename_new_item: false,
+            rename_new_item: true,
             select_on_hover: false,
             tabs_fit_names: false,
             vertical_tabs: false,
@@ -3391,29 +3390,27 @@ pub fn starts_rename_after_create(s: &Settings) -> bool {
 
 #[cfg(test)]
 mod tests {
-    /// Discussion 2907: renaming a new item right away is off until asked for, stays off in a file that never named it, and
-    /// survives a save and load once turned on.
+    /// Discussion 2907: renaming a new item right away is on by default (matching Explorer), stays on in a file that never
+    /// named it, and survives a save and load once turned off.
     #[test]
-    fn renaming_a_new_item_is_off_by_default_and_survives_save_and_load() {
+    fn renaming_a_new_item_is_on_by_default_and_survives_save_and_load() {
         let def = Settings::default();
-        assert!(!def.rename_new_item, "discussion 2907: off by default");
-        assert!(!super::starts_rename_after_create(&def), "a new item is only selected by default");
-        let default_toml = toml::to_string_pretty(&def).unwrap();
-        assert!(!default_toml.contains("rename_new_item"), "default settings must not gain a rename_new_item key");
+        assert!(def.rename_new_item, "discussion 2907: on by default");
+        assert!(super::starts_rename_after_create(&def), "a new item opens its rename box by default");
 
         let mut settings = Settings::parse_lenient("").unwrap();
-        assert!(!settings.rename_new_item);
-        settings.rename_new_item = true;
-        assert!(super::starts_rename_after_create(&settings));
+        assert!(settings.rename_new_item);
+        settings.rename_new_item = false;
+        assert!(!super::starts_rename_after_create(&settings));
         let text = toml::to_string_pretty(&settings).unwrap();
-        assert!(text.contains("rename_new_item = true"), "{text}");
+        assert!(text.contains("rename_new_item = false"), "{text}");
         let restored = Settings::parse_migrated(&text).unwrap();
-        assert!(restored.rename_new_item);
-        assert!(super::starts_rename_after_create(&restored));
+        assert!(!restored.rename_new_item);
+        assert!(!super::starts_rename_after_create(&restored));
 
-        let explicit_off = Settings::parse_migrated("rename_new_item = false\n").unwrap();
-        assert!(!explicit_off.rename_new_item);
-        assert!(!super::starts_rename_after_create(&explicit_off));
+        let explicit_on = Settings::parse_migrated("rename_new_item = true\n").unwrap();
+        assert!(explicit_on.rename_new_item);
+        assert!(super::starts_rename_after_create(&explicit_on));
     }
 
     #[test]
