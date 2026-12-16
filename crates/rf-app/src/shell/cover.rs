@@ -9,9 +9,10 @@
 //! hidden and dirty for nothing; a window is made in tens of milliseconds, which is why monitors that come and go simply get
 //! windows made and closed (after a quiet period: [`rf_core::desktop::cover::plan::Debounce`]).
 //!
-//! WHAT IT TOUCHES. Only its own windows (`rf_win::desktop::cover`); Explorer's windows are looked at, never changed. Stopping is
-//! therefore closing the windows: [`stop`]. The desktop folders are written by the user's own actions in the view (rename, delete
-//! to the Recycle Bin, paste, new), exactly as the preview's `--writable` mode does, for the user's own Desktop folder (Public and
+//! WHAT IT TOUCHES. Its own windows (`rf_win::desktop::cover`); Explorer's windows are looked at, never changed, with one exception:
+//! while a live wallpaper shows through, Explorer's icon window is hidden and given back afterwards (issue 2782,
+//! `rf_win::desktop::explorer_icons`). Stopping is therefore closing the windows and giving those icons back: [`stop`]. The
+//! desktop folders are written by the user's own actions in the view (rename, delete to the Recycle Bin, paste, new), exactly as the preview's `--writable` mode does, for the user's own Desktop folder (Public and
 //! virtual items keep the view's protections). `RUSTYFILES_DESKTOP_DIR` makes a scratch folder the desktop on every monitor, with a
 //! layout file of its own (see `desktop::source`); a bad value fails closed to the real Desktop READ-ONLY, and so does a test copy
 //! (`RUSTYFILES_CONFIG_DIR` set) that was given no scratch folder or a misspelt variable name ([`real_desktop_guard`]).
@@ -369,7 +370,35 @@ fn sync_live_monitors(cx: &mut App) -> bool {
         }
         sync_corner_patches(cx);
     }
+    // (issue 2782: Explorer's own icons would show through a see-through desktop, under ours)
+    follow_explorer_icons(any_active);
     any_active
+}
+
+/// Where the record of Explorer's hidden desktop icons is kept (`rf_win::desktop::explorer_icons`).
+fn explorer_icons_record() -> Option<std::path::PathBuf> {
+    crate::settings::app_dir().map(|d| d.join(rf_win::desktop::explorer_icons::RECORD_FILE))
+}
+
+/// Issue 2782: beside Explorer, a see-through desktop (a live wallpaper behind it) showed Explorer's icons under ours, two sets of
+/// icons of which only ours could be clicked. Explorer's icon window is hidden while some monitor's desktop is see-through and given
+/// back when none is. An opaque desktop hides Explorer's icons by itself. With rustyfiles as the shell there is no Explorer window to
+/// hide and nothing happens.
+fn follow_explorer_icons(see_through: bool) {
+    let record = explorer_icons_record();
+    if see_through {
+        rf_win::desktop::explorer_icons::hide(record.as_deref());
+    } else {
+        rf_win::desktop::explorer_icons::show_back(record.as_deref());
+    }
+}
+
+/// At a process's start, before any desktop runs: Explorer's desktop icons left hidden by a dock that was killed or crashed are
+/// shown again (a dock that still runs keeps its own).
+pub fn recover_explorer_icons() {
+    if let Some(record) = explorer_icons_record() {
+        rf_win::desktop::explorer_icons::recover(&record);
+    }
 }
 
 /// Runs a lightweight per-monitor check ONLY while `desktop_live_wallpaper` is on so covers switch
@@ -912,8 +941,9 @@ fn remove(key: &str, cx: &mut App) {
     let _ = w.handle.update(cx, |_, window, _| window.remove_window());
 }
 
-/// Switches cover mode off: the windows close, the watches stop. Explorer's desktop was under them all the time and nothing of it was
-/// changed, so there is nothing to put back. Safe to call when it is not on, and twice.
+/// Switches cover mode off: the windows close, the watches stop. Explorer's desktop was under them all the time; the one thing of it
+/// that may have changed, its icons hidden under a see-through desktop (issue 2782), is given back. Safe to call when it is not on,
+/// and twice.
 pub fn stop(cx: &mut App) {
     if !cx.has_global::<CoverHost>() {
         return;
@@ -927,6 +957,7 @@ pub fn stop(cx: &mut App) {
     rf_win::desktop::cover::set_raised(false);
     rf_win::desktop::wallhost::stop();
     rf_win::desktop::bare::end();
+    follow_explorer_icons(false);
     drop(host);
     log::info!("cover: off");
 }
