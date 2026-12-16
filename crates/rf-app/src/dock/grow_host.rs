@@ -365,7 +365,7 @@ pub fn panel_size(cfg: Cfg, size: (f32, f32)) -> (f32, f32) {
 /// panel window's rectangle: the grown rectangle. `None` when there is no layout yet; the panel then opens as an ordinary one.
 /// Opening it again while it is closing keeps the clock where it is and turns it round.
 pub fn prepare(p: Prep, cx: &mut App) -> Option<Rect> {
-    let unit = host::dock_unit(cx)?;
+    let unit = host::side_unit(cx)?;
     let spec = Spec::new(p.island_glass, p.panel, Corner::from(p.side), layout::radius() * unit, PANEL_RADIUS * p.scale);
     let grown = spec.grown;
     let extra = grown.bottom - p.panel.bottom;
@@ -374,7 +374,10 @@ pub fn prepare(p: Prep, cx: &mut App) -> Option<Rect> {
     let mon = host::active(cx);
     // (the pinned apps that are not running stand at the left island's right end: the field stops before them, so they stay usable)
     let pins_room = host::left_island_on(mon, cx).map_or(0.0, |l| super::left::pins_extra(l.read(cx).pins()));
-    let head = (p.cfg.stays == Stays::RowAndField).then(|| grow_head::layout(p.island_glass, p.panel, grown, unit, p.scale, pins_room));
+    // (the island's search may be a round button: the panel's field starts at its size, left.rs's `button`)
+    let button = host::vertical(cx) || super::plan::shown_search(host::content_on(mon, cx).search) == Some(rf_win::dock::monitors::Search::Button);
+    let field_units = if button { super::plan::SEARCH_BUTTON } else { super::plan::SEARCH_W };
+    let head = (p.cfg.stays == Stays::RowAndField).then(|| grow_head::layout_with_field(p.island_glass, p.panel, grown, unit, p.scale, pins_room, field_units));
     let animate = crate::settings::animations();
     let now = backdrop::now_ms();
     if let Some(g) = grow_mut(cx)
@@ -756,10 +759,14 @@ fn release(cx: &mut App) {
     let hwnd = g.hwnd;
     // (the tasks go with the state)
     drop(g);
-    later(cx, move || {
-        grow::clear_region(hwnd);
-        grow::set_frameless(hwnd, false);
-    });
+    cx.spawn(async move |cx| {
+        let reopened = cx.update(|cx| grow_ref(cx).is_some_and(|g| g.hwnd == hwnd));
+        if !reopened {
+            grow::clear_region(hwnd);
+            grow::set_frameless(hwnd, false);
+        }
+    })
+    .detach();
     nudge_views(cx);
 }
 

@@ -21,6 +21,15 @@
   Rust でゼロから書かれ、Windows、そして今では macOS のためのものです。
 </p>
 
+<table align="center">
+  <tr>
+    <td align="center" width="25%"><h3>0.1 s</h3>100,000 ファイルのフォルダーを開くまで<br><sub>File Explorer: 1.15 秒</sub></td>
+    <td align="center" width="25%"><h3>17×</h3>10,000 個の小さいファイルのコピーが速い<br><sub>1.0 秒、File Explorer: 17 秒</sub></td>
+    <td align="center" width="25%"><h3>0.02 s</h3>20,000 ファイルをごみ箱へ送るまで<br><sub>Windows のエンジン: 2.3 秒</sub></td>
+    <td align="center" width="25%"><h3>10×</h3>公式の UnRAR より速い RAR<br><sub>自前のエンジン rarchive</sub></td>
+  </tr>
+</table>
+
 <p align="center">
   <a href="https://github.com/gelenmedya/rustyfiles/releases/latest"><img alt="最新バージョン" src="https://img.shields.io/github/v/release/gelenmedya/rustyfiles?label=download&labelColor=232326&color=ff6a1a"></a>
   <a href="https://github.com/gelenmedya/rustyfiles/releases"><img alt="ダウンロード数" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fgelenmedya%2Frustyfiles%2Fbadges%2Fdownloads.json"></a>
@@ -33,13 +42,28 @@
 <p align="center">
   <a href="https://github.com/gelenmedya/rustyfiles/releases/latest/download/rustyfiles-win-Setup.exe"><img alt="Windows 版をダウンロード" src="https://img.shields.io/badge/Download_for_Windows-FF6A1A?style=for-the-badge&logo=windows11&logoColor=white"></a>
   <a href="https://github.com/gelenmedya/rustyfiles/releases/latest/download/rustyfiles-mac.dmg"><img alt="macOS 版（ベータ）をダウンロード" src="https://img.shields.io/badge/Download_for_macOS_(beta)-232326?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <a href="https://sourceforge.net/projects/rustyfiles/"><img alt="Download from SourceForge" src="https://img.shields.io/badge/SourceForge-232326?style=for-the-badge&logo=sourceforge&logoColor=white"></a>
   <br>
   <a href="https://rustyfiles.com"><img alt="ウェブサイト" src="https://img.shields.io/badge/rustyfiles.com-232326?style=flat-square&logo=googlechrome&logoColor=white"></a>
-  <a href="https://discord.gg/K2banZ36zJ"><img alt="Discord に参加" src="https://img.shields.io/badge/Discord-5865F2?style=flat-square&logo=discord&logoColor=white"></a>
+  <a href="https://discord.gg/rustyfiles"><img alt="Discord に参加" src="https://img.shields.io/badge/Discord-5865F2?style=flat-square&logo=discord&logoColor=white"></a>
   <a href="https://github.com/sponsors/gelenmedya"><img alt="GitHub でスポンサーになる" src="https://img.shields.io/badge/Sponsor-EA4AAA?style=flat-square&logo=githubsponsors&logoColor=white"></a>
   <a href="https://www.buymeacoffee.com/ozerguzel"><img alt="コーヒーをおごる" src="https://img.shields.io/badge/Buy_me_a_coffee-FFDD00?style=flat-square&logo=buymeacoffee&logoColor=black"></a>
   <br>
   <sub>一人で開発しています。rustyfiles が毎日使うファイルマネージャーになったら、ぜひ支援をご検討ください。</sub>
+</p>
+
+> [!WARNING]
+> **Microsoft Defender などのウイルス対策ソフトが、ダウンロードしたファイルをトロイの木馬（例: "Trojan:Win32/Wacatac.B!ml"）として検出することがあります。これは誤検知です。**
+> 機械学習による推定で、インストーラー（Velopack）がアプリの横に置く小さなランチャーが対象です。1.1.6 以降、このランチャーはこのリポジトリからビルドした独自のもの（`crates/rf-launcher`）で、インストーラー、ポータブル zip、更新済みのすべてのコピーに入っています。
+> すべてのリリースに署名するため、SignPath Foundation のコード署名証明書を引き続き待っています。ファイルは Microsoft に報告済みです。詳細と最新情報は [#1200](https://github.com/gelenmedya/rustyfiles/issues/1200) をご覧ください。
+
+> [!IMPORTANT]
+> **rustyfiles は、このリポジトリの [Releases](https://github.com/gelenmedya/rustyfiles/releases)、[rustyfiles.com](https://rustyfiles.com)（ここにリンクしています）、[Scoop バケット](https://github.com/gelenmedya/scoop-rustyfiles)、または [SourceForge のミラー](https://sourceforge.net/projects/rustyfiles/) からだけ入手してください。**
+> インストール済みのものは Releases から自動で更新されます。rustyfiles.org などのサイトや、別のアカウントにあるこのリポジトリのコピーは私のものではなく、rustyfiles.org が提供したダウンロードは私たちのファイルではありませんでした。rustyfiles の誰も、インストールや修正のためにコマンドを PowerShell や「ファイル名を指定して実行」に貼り付けるよう求めることはありません。そうするコメントやメッセージはマルウェアです。GitHub は各リリースファイルの SHA-256 をファイルの横に表示し、すべてのリリースのノートは VirusTotal のスキャン結果で終わります。
+
+<p align="center">
+  <a href="https://trendshift.io/repositories/346358?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-346358"><img alt="rustyfiles on Trendshift: repository of the day" src="https://trendshift.io/api/badge/trendshift/repositories/346358/daily" width="250" height="55"></a>
+  <a href="https://trendshift.io/repositories/346358?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-346358"><img alt="rustyfiles on Trendshift: Rust repository of the day" src="https://trendshift.io/api/badge/trendshift/repositories/346358/daily?language=Rust" width="250" height="55"></a>
 </p>
 
 <table>
@@ -73,8 +97,8 @@
 
 <img alt="フォルダーを開く速さ: rustyfiles と File Explorer、Files、Arke、Sigma の比較" src="docs/readme/compare-speed.png" width="100%">
 
-100,000 ファイルのフォルダーは、rustyfiles がバックグラウンドで動いていれば（設定 › 詳細設定）105 ms、アプリのコールドスタートからでも 211 ms で開きます。
-File Explorer は 1.15 秒かかります。数値はアプリに組み込まれた速度テスト（設定 › 速度テスト）から取ったもので、お使いの PC でも確かめられます。
+100,000 ファイルのフォルダーは、rustyfiles がバックグラウンドで動いていれば（設定 › 詳細設定）101 ms、アプリのコールドスタートからでも 237 ms で開きます。
+File Explorer は 1.15 秒かかります。rustyfiles は、計測したすべてのファイルマネージャーの中で最速でした。Arke も含め、すべてのフォルダーで、コールドスタートからでもバックグラウンドで動いていても。数値はアプリに組み込まれた速度テスト（設定 › 速度テスト）から取ったもので、お使いの PC でも確かめられます。
 
 <details>
 <summary><b>すべての測定値と、その取り方</b></summary>
@@ -85,14 +109,14 @@ File Explorer は 1.15 秒かかります。数値はアプリに組み込まれ
 
 | フォルダー | rustyfiles（バックグラウンド） | rustyfiles（新規起動） | File Explorer | [Files](https://files.community)（バックグラウンド） | [Arke](https://github.com/Koimsurai/Arke)（バックグラウンド） | Arke（新規起動） | [Explorer++](https://explorerplusplus.com) | [Double Commander](https://doublecmd.sourceforge.io) |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| 空のフォルダー | **57 ms** | 198 ms | 973 ms | 471 ms | 95 ms | 348 ms | 494 ms | 544 ms |
-| 1,000 ファイル | 96 ms | 209 ms | 1,147 ms | 1,444 ms | **76 ms** | 334 ms | 824 ms | 590 ms |
-| 10,000 ファイル | 93 ms | 221 ms | 1,088 ms | 878 ms | **77 ms** | 336 ms | 1,986 ms | 589 ms |
-| 100,000 ファイル | **105 ms** | 211 ms | 1,148 ms | 3,661 ms | 107 ms | 358 ms | 14,913 ms | 1,395 ms |
-| 2,000 枚の写真 | 99 ms | 201 ms | 1,152 ms | 1,230 ms | **91 ms** | 352 ms | 839 ms | 548 ms |
-| 100,000 ファイルを一覧した後のメモリ | 52 MB | 62 MB | 87 MB | 301 MB | 51 MB | 64 MB | 226 MB | 140 MB |
+| 空のフォルダー | **52 ms** | 180 ms | 972 ms | 700 ms | 74 ms | 291 ms | 494 ms | 544 ms |
+| 1,000 ファイル | **52 ms** | 195 ms | 1,147 ms | 1,489 ms | 78 ms | 300 ms | 824 ms | 590 ms |
+| 10,000 ファイル | **55 ms** | 216 ms | 1,088 ms | 1,707 ms | 84 ms | 313 ms | 1,986 ms | 589 ms |
+| 100,000 ファイル | **101 ms** | 237 ms | 1,148 ms | 3,962 ms | 111 ms | 362 ms | 14,913 ms | 1,395 ms |
+| 2,000 枚の写真 | **49 ms** | 191 ms | 1,152 ms | 1,401 ms | 51 ms | 302 ms | 839 ms | 548 ms |
+| 100,000 ファイルを一覧した後のメモリ | 52 MB | 63 MB | 87 MB | 278 MB | 73 MB | 66 MB | 226 MB | 140 MB |
 
-[Sigma File Manager](https://github.com/aleksey-hoffman/sigma-file-manager) は 346 ms で起動します。開くフォルダーを指定できないため、専用の行はありません。1台のマシン（Ryzen 7 9800X3D、32 GB、NVMe SSD、Windows 11）で、2026-12-02 に計測。rustyfiles は 1.0.7、Files は 4.3、Arke は 0.11、Explorer++ と Double Commander は現行のリリースです。メモリはウィンドウ自身のプロセスのプライベートワーキングセット（タスクマネージャーの数値）で、複数のプロセスを持つアプリでは、そのプロセスだけを数えています。
+[Sigma File Manager](https://github.com/aleksey-hoffman/sigma-file-manager) は 346 ms で起動します。開くフォルダーを指定できないため、専用の行はありません。1台のマシン（Ryzen 7 9800X3D、32 GB、NVMe SSD、Windows 11）で計測。rustyfiles 1.1.5、Files 4.3、Arke 0.12 は 2026-12-08 に、File Explorer（空のフォルダーを除く）、Explorer++ と Double Commander は 2026-12-02 に計測しました。メモリはウィンドウ自身のプロセスのプライベートワーキングセット（タスクマネージャーの数値）で、複数のプロセスを持つアプリでは、そのプロセスだけを数えています。
 
 #### 変化し続ける10万ファイルのフォルダー
 
@@ -183,8 +207,10 @@ rustyfiles はローカルドライブの名前インデックスを保持し、
 
 |  | rustyfiles | Windows のエンジン（File Explorer） |
 |---|--:|--:|
-| 20,000 ファイルをごみ箱へ | **0.03 s** | 2.7 s |
+| 20,000 ファイル（2.48 GB）をごみ箱へ | **0.02 s** | 2.3 s |
 | 10,000 ファイルの ZIP を展開 | **3.2 s** | 26.2 s |
+
+ごみ箱の競争は [Arke 自身のテスト](https://github.com/Koimsurai/Arke/blob/main/docs/benchmarks.md) です: 1,000 ファイルのフォルダー 20 個を、Delete キーを押してからフォルダーが消えるまで計測。同じファイルで Arke 0.12 は 22 ms でした（3回の中央値。rustyfiles は 19 ms）。
 
 コピーエンジンは、名前の衝突を自分で処理し（置き換え、スキップ、両方残す）、一時停止と再開ができ、すべてのコピーをバイト単位で検証でき、速度に上限を設けられます。コピーのテストスクリプトは `crates/rf-win/examples/copybench.rs` です。
 
@@ -194,23 +220,26 @@ rustyfiles はローカルドライブの名前インデックスを保持し、
 
 ## 主な機能
 
-- **ブラウズ。** タブはドラッグして別のウィンドウに出せます。保存したセッション、デュアルペイン、詳細、グリッド、一覧、列の表示、グループ化、プレビューペイン、色タグ、Shelf、ネットワーク共有と FTP。
+- **ブラウズ。** タブはドラッグして別のウィンドウに出せます。保存したセッション、デュアルペイン、詳細、グリッド、一覧、列、フォトの表示、グループ化、プレビューペイン、色タグ、Shelf、ネットワーク共有、FTP と SFTP。
 - **ファイル。** 元に戻す・やり直し、一括名前変更、フォルダーサイズのオンデマンド計算、ツリーマップ付きのディスク使用量、Explorer のコンテキストメニュー全体、他のすべてのアプリとのドラッグ＆ドロップ。
 - **書庫。** ZIP、7z、RAR、tar、ISO をフォルダーのように開けます。ZIP、7z、tar は中身を編集できます。
+- **変換。** 右クリック › 変換で、画像、音声、動画、ドキュメント、表、書庫を別の形式にします。
 - **検索。** ドライブの名前インデックスと、アプリ、ファイル、ブックマーク、Windows の設定を探すクイック検索（<kbd>Alt</kbd>+<kbd>Space</kbd>）。
-- **Windows。** 任意で既定のファイルマネージャーに。<kbd>Win</kbd>+<kbd>E</kbd> や他のアプリの「開く」「保存」ダイアログも含む。
+- **Windows。** 任意で既定のファイルマネージャーに。<kbd>Win</kbd>+<kbd>E</kbd> や他のアプリの「開く」「保存」ダイアログも含む。実験的: Dock、スタート、デスクトップ（Explorer の代わりにも）。
 - **49 言語**。システムの言語に従います。
 
 <details>
 <summary><b>すべての機能を詳しく</b></summary>
 
-**ブラウズ。** タブはドラッグして並べ替えたり、新しいウィンドウに出したりできます。ウィンドウのタブを、分割ペインを含めて名前付きのセッションとして保存し、後で開き直せます。新しいタブはホームか、今いるフォルダーで開きます（設定 › 全般）。デュアルペイン。詳細、グリッド、一覧、列の表示（一覧は Explorer と同じく列ごとに埋められます）、Explorer のコンパクト表示のようなコンパクト項目、グループ化、プレビューペイン、検索、色タグ、Shelf、ライブラリ、ネットワーク共有と FTP。Git の状態の列。フォルダーサイズはオンデマンド: 「サイズを計算」をクリックすると、再起動後も覚えており、ディスク上のサイズを表示できます。フォルダーまたはドライブの「ディスク使用量を表示」は、場所を取っているものを大きい順に一覧し、クリックして辿れるツリーマップと並べて表示します。ライブラリやギャラリーなどの仮想フォルダーは rustyfiles で開き、Windows が「この PC」に一覧するデバイス（USB 接続の電話や Phone Link）はホーム画面の「デバイス」に現れます。Windows が認識するクラウドフォルダー（OneDrive、Proton Drive、Dropbox、MEGA など）はサイドバーにあります。
+**ブラウズ。** タブはドラッグして並べ替えたり、新しいウィンドウに出したりできます。タブは固定でき、名前を付けられます。ウィンドウのタブを、分割ペインを含めて名前付きのセッションとして保存し、後で開き直せます。新しいタブはホームか、今いるフォルダーで開きます（設定 › 全般）。デュアルペイン。詳細、グリッド、一覧、列の表示（一覧は Explorer と同じく列ごとに埋められます）、画像をそれぞれの縦横比で並べるフォト表示（<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>6</kbd>）、Explorer のコンパクト表示のようなコンパクト項目、グループ化、プレビューペイン、検索、色タグ、Shelf、ライブラリ、ネットワーク共有、FTP と SFTP（サーバーのフォルダーをタブで開けます）。詳細表示は複数の列で並べ替えられます（2つ目の見出しを <kbd>Shift</kbd>+クリック）。サムネイルはディスクに保存されるので、フォルダーは2回目から速く開きます（設定 › ファイル）。Git の状態の列。フォルダーサイズはオンデマンド: 「サイズを計算」をクリックすると、再起動後も覚えており、ディスク上のサイズを表示できます。フォルダーまたはドライブの「ディスク使用量を表示」は、場所を取っているものを大きい順に一覧し、クリックして辿れるツリーマップと並べて表示し、中身が同じファイルを見つけて、余分なコピーを1つずつ残してごみ箱に送れます。ライブラリやギャラリーなどの仮想フォルダーは rustyfiles で開き、Windows が「この PC」に一覧するデバイス（USB 接続の電話や Phone Link）はホーム画面の「デバイス」に現れます。Windows が認識するクラウドフォルダー（OneDrive、Proton Drive、Dropbox、MEGA など）はサイドバーにあります。
 
 **ファイル。** 名前の変更、コピー、移動、ごみ箱への削除、フォルダーの平坦化について、元に戻すとやり直しができます。一括名前変更。もう一方のペインへの複製、コピー、移動。コピーしたテキストや画像を新しいファイルとして貼り付け。Send to を含む Explorer のコンテキストメニュー全体、Explorer、デスクトップ、ブラウザー、Outlook とのドラッグ＆ドロップ、そしてタブ、固定したフォルダー、フォルダー、プログラムへのドロップ先。ファイルを他のコンピューターに送るには [Ferry](#ferry) を、ダウンロードには [HyperDownload](#hyperdownload) を使います。
 
 **書庫。** ZIP、7z、RAR、tar 系、ISO をフォルダーのように開きます。パスワード付きの ZIP、7z、RAR も含みます。ZIP、7z、tar の中では追加、削除、名前変更ができます。ZIP、7z、tar.zst の作成はどのコアでも可能です。読み取りは自前の純 Rust エンジン [rarchive](https://github.com/gelenmedya/rarchive)（[crates.io にも](https://crates.io/crates/rarchive)）で行い、1.3 GB の WinRAR 書庫を UnRAR の10倍速くデコードします。
 
-**Windows。** 任意で既定のファイルマネージャーに: フォルダー、<kbd>Win</kbd>+<kbd>E</kbd>、この PC、ごみ箱が rustyfiles で開きます。任意で、他のアプリの「開く」「保存」「フォルダーの選択」ダイアログも rustyfiles で開けます（設定 › 詳細設定）。そこにあるピンのボタンで、アプリごとに開始フォルダーを保持できます。フォトや他の Store アプリで開いた写真や動画は、そのフォルダーと一緒に来るので、前へ・次へが機能します。Explorer の `/select,` と `shell:` のパスも動きます。Mica、ダークモード、システムのアクセントカラー。ゲームやレンダリングが GPU を使い切ると、描画は CPU に移り、ちらつきなく戻ります。
+**変換。** 右クリック › 変換は、画像（JPEG、PNG、WebP、AVIF、GIF、ICO、JPEG XL、SVG、入力にはカメラの RAW も）、音声（MP3、AAC、FLAC、WAV、AIFF、OGG、入力には Opus も）、動画（MP4、音声のみ、アニメーション GIF、1コマを画像に）、ドキュメント（Markdown、HTML、テキストから PDF と DOCX へ、画像を1つの PDF に、PDF のページを画像に）、表（CSV、TSV、XLSX、ODS、JSON、HTML、Markdown）、書庫（ZIP、7z、tar.zst へ）を、元のファイルの隣に別の形式で書き出します。コードは自前で、AAC と動画には Windows 自身のエンコーダーを使います。ファイルを中クリックすると、変換できる形式のリングが開きます。<kbd>Shift</kbd>+クリックで形式のオプション（品質、ビットレートなど）を尋ね、既定として保持することもできます。`rustyfiles convert <ファイル> --to <形式>` でターミナルからも同じことができます。
+
+**Windows。** 任意で既定のファイルマネージャーに: フォルダー、<kbd>Win</kbd>+<kbd>E</kbd>、この PC、ごみ箱が rustyfiles で開きます。任意で、他のアプリの「開く」「保存」「フォルダーの選択」ダイアログも rustyfiles で開けます（設定 › 詳細設定）。そこにあるピンのボタンで、アプリごとに開始フォルダーを保持できます。フォトや他の Store アプリで開いた写真や動画は、そのフォルダーと一緒に来るので、前へ・次へが機能します。Explorer の `/select,` と `shell:` のパスも動きます。Mica、ダークモード、システムのアクセントカラー。ゲームやレンダリングが GPU を使い切ると、描画は CPU に移り、ちらつきなく戻ります。設定は12のカテゴリーに分かれ、ホームのクイックセットアップは rustyfiles を最も活かす項目をワンクリックで並べます。スクリーンリーダーは、ファイル一覧、タブ、サイドバー、ツールバー、「開く」「保存」ウィンドウを読み上げます。
 
 **アドレスバーのコマンド。** Explorer と同じく、<kbd>Ctrl</kbd>+<kbd>L</kbd> を押し、`cmd`、`powershell`、`wt`、`code .` と入力して <kbd>Enter</kbd> を押します。その文字列は最初に場所（パス、ドライブ、`%VAR%`、`shell:`）として解釈されます。開いているフォルダーにその名前のフォルダーやファイルがあれば、そちらが常に優先されます。そのような場所がない場合にだけ、最初の語を名前を指定して実行のように、プログラムとして探し、開いているフォルダーで起動します。補完からは何も起動せず、管理者権限も求めません。設定 › ファイルとフォルダー › 動作のスイッチで無効にできます。
 
@@ -226,7 +255,7 @@ rustyfiles はローカルドライブの名前インデックスを保持し、
 
 ## DirectLook
 
-ファイルを選択して <kbd>Space</kbd> を押すと、動画と音声は専用のプレイヤーで、画像、テキストとコード、書庫の中身、そしてそれ以外のものは詳細カードで表示されます。フォルダーを開いたままで矢印キーを使えば、フォルダー内を移動できます。独立したプログラムとして動くので、重い動画がファイルマネージャーを重くすることはありません。有効にすると、Explorer やデスクトップでも動きます（設定 › DirectLook）。
+ファイルを選択して <kbd>Space</kbd> を押すと、動画と音声は専用のプレイヤーで、画像、テキストとコード、書庫の中身、そしてそれ以外のものは詳細カードで表示されます。フォルダーを開いたままで矢印キーを使えば、フォルダー内を移動できます。2つのファイルを選んで <kbd>Space</kbd> を押すと比較できます。テキストは選択してコピーできます。独立したプログラムとして動くので、重い動画がファイルマネージャーを重くすることはありません。有効にすると、Explorer やデスクトップでも動きます（設定 › DirectLook）。
 
 ## Ferry
 
@@ -252,9 +281,13 @@ rustyfiles はローカルドライブの名前インデックスを保持し、
 
 rustyfiles 独自のダウンロードマネージャーで、アドオンです。設定 › アドオン › HyperDownload › **インストール**。1つのファイルを複数の接続で同時に取得し、止まったところで一時停止と再開ができ、トレントとマグネットリンクに対応し、ダウンロードのページがあり、完了する前から動画を DirectLook で再生できます。独立したプログラムです（[ソース](https://github.com/gelenmedya/hyperdownload)、MIT）。インストールをクリックしたときだけダウンロードされ、まず SHA-256 で確認され、いつでも削除できます。
 
+## アドオン
+
+設定 › アドオンには、同じ方法でインストールできる自作のアドオンがあと2つあります（MIT）。ウィンドウが固まらないタスクマネージャー **HyperTask**（[ソース](https://github.com/gelenmedya/hypertask)）は、Dock から Windows のタスクマネージャーの代わりに開けます。もう1つは Windows 用の GPU ターミナル **inalterm**（実験的、[ソース](https://github.com/gelenmedya/inalterm)）です。今のところ main のみで、次のリリースから: このページは、rustyfiles か Community の印が付いたカードのストアになり、カラーテーマをインストールして適用するテーマの部分が加わります。
+
 ## Windows での実験的機能: HyperGlass、Dock、デスクトップ
 
-既定ではオフで、まだ初期段階です。2台のモニターを持つ1台の PC で作って試しました。粗いところがあるかもしれません。見つけたことを報告してください。Explorer は下で動き続けます。Windows のものはディスク上で削除も置き換えもされません。
+既定ではオフで、まだ初期段階です。2台のモニターを持つ1台の PC で作って試しました。粗いところがあるかもしれません。見つけたことを報告してください。rustyfiles の4つの動かし方（設定 › 全般 › rustyfiles の動かし方）のうち3つでは、Explorer は下で動き続け、Windows のものはディスク上で削除も置き換えもされません。4つ目の Windows シェルとしての rustyfiles は、サインイン時に Explorer を起動しません。問題が起きたときは小さな番人が Explorer を戻し、アンインストールすればすべて元に戻ります。
 
 <img alt="rustyfiles の Dock が下部にあるデスクトップ（3つのアイランド: スタートと検索、固定と実行中のアプリ、トレイと時計）。左には Dock のスタートパネルが開き、固定したアプリと最近のファイルが表示されている。中央には adobe で見つかったアプリを表示する HyperSearch。右にはコントロールセンターがあり、Wi-Fi、Bluetooth、イーサネット、再生中の曲、音量と明るさがある" src="docs/readme/shell.png" width="100%">
 
@@ -266,6 +299,10 @@ rustyfiles 独自のダウンロードマネージャーで、アドオンです
 - **HyperGlass**（設定 › 外観）は5つ目の背景です。ウィンドウの背景がガラスになり、その後ろにあるものを曲げてすりガラスにします。
 - **Dock**（設定 › Dock、1つのスイッチ）は、Windows のタスクバーの代わりに、各モニターの下部に3つのガラスのアイランドを置きます。独自のスタートパネルと検索、ウィンドウのプレビュー付きの実行中と固定のアプリ、トレイのアイコン、コントロールセンター、通知パネルです。オンの間は、Windows キーを1回押すと Dock のスタートが開き、<kbd>Alt</kbd>+<kbd>Tab</kbd> で Dock の切り替えが開きます。Dock をオフにすると Windows のものが戻ります。
 - **rustyfiles が描くデスクトップ**は Dock と一緒に来ます。壁紙とアイコンがあり、角を丸くするオプションがあります。
+- **Dock のスタイル**（設定 › Dock）: 別々の島か1本のバーか。アプリをスタートと検索のすぐ隣に置くこともできます。
+- **HyperIsland**（設定 › Dock › HyperIsland、既定ではオフ）: 真ん中の島が上へ伸びて、いま変わったことを見せます。音量、明るさ、始まった曲、ヘッドセット、充電器、キーボードの言語、安全に取り外せる USB ドライブです。
+- **シェルとして。** Explorer がなくても <kbd>Win</kbd>+<kbd>R</kbd>、<kbd>Win</kbd>+<kbd>I</kbd>、<kbd>Win</kbd>+<kbd>Space</kbd> が動き、Windows の設定が開き、スクリーンショットは <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>、コントロールセンターのボタン、または `rustyfiles --snip` で撮れます。その通知は、Windows 自身の OCR で読み取った画像内の文字をコピーできます。
+- **HyperMouse**（今のところ main のみ、既定ではオフ）: ポインターの動きがぼやけ、マウスを振るとポインターが大きくなります。
 - **すべてのモニターの明るさ。** Windows は、ノートPCの画面にしかスライダーを持っていません。Dock のコントロールセンターは、モニターごとにスライダーを持ちます。外部モニターは DDC/CI で設定します。過去15年のほとんどのデスクトップモニターは、DisplayPort、HDMI、DVI 上でこれを話します。モニターにスライダーがない場合は、そのモニター自身のメニューで DDC/CI がオンかを確認してください。一部のドックや KVM スイッチ、アダプターはこれを通しません。
 
 </details>
@@ -275,6 +312,8 @@ rustyfiles 独自のダウンロードマネージャーで、アドオンです
 同じファイルマネージャーを、同じ Rust のコアの上に AppKit と Liquid Glass でネイティブに描いたものです。タブ、デュアルペイン、すべての表示、<kbd>Space</kbd> での Quick Look、フォルダーのように開ける書庫、一括名前変更、ディスク使用量、Shelf、色タグ、Git の状態、サーバーへの接続、Ferry、そして同じ49言語。Dock、デスクトップ、HyperSearch、DirectLook は当面 Windows にあります。HyperDownload の Mac 版は、独自のリリースで後から続きます。Apple silicon と Intel の Mac、macOS 26（Tahoe）。Windows 版と同じように自分で更新されます。
 
 ## インストール
+
+> **rustyfiles は、このリポジトリの Releases、[rustyfiles.com](https://rustyfiles.com)、winget、Scoop、[SourceForge](https://sourceforge.net/projects/rustyfiles/) からのみダウンロードしてください。** rustyfiles.org などの似たサイトは私たちのものではありません。rustyfiles.org は隠れた暗号資産マイナー入りのコピーを配布しています（[#1204](https://github.com/gelenmedya/rustyfiles/issues/1204)）。
 
 **Windows。** [rustyfiles-win-Setup.exe をダウンロード](https://github.com/gelenmedya/rustyfiles/releases/latest/download/rustyfiles-win-Setup.exe)（約 50 MB）して開きます。Windows に「Windows によって PC が保護されました」と表示されたら、**詳細情報** をクリックしてから **実行** をクリックしてください。インストーラーはまだコード署名されておらず、すべてのリリースは [VirusTotal](https://www.virustotal.com) でスキャンされています（レポートはリリースノートの末尾にリンクされています）。rustyfiles は自動で開き、スタートメニューに入ります。管理者パスワードは不要で、更新はバックグラウンドで静かにインストールされます。
 
@@ -290,7 +329,7 @@ scoop bucket add rustyfiles https://github.com/gelenmedya/scoop-rustyfiles
 scoop install rustyfiles/rustyfiles
 ```
 
-**ポータブル版または ARM64 版:** ポータブルの zip と ARM64 版インストーラー（`rustyfiles-win-arm64-Setup.exe`）が [Releases](https://github.com/gelenmedya/rustyfiles/releases) ページにあります。Windows 11 が必要です（Windows 10 では未検証）。Linux は計画中です。
+**ポータブル版または ARM64 版:** ポータブルの zip と ARM64 版インストーラー（`rustyfiles-win-arm64-Setup.exe`）が [Releases](https://github.com/gelenmedya/rustyfiles/releases) ページにあります。Windows 11 が必要です（Windows 10 では未検証）。Linux 版は main で進行中で、Linux 向けのダウンロードはまだありません。
 
 **rustyfiles でフォルダーと <kbd>Win</kbd>+<kbd>E</kbd>:** 設定 › 詳細設定 › 既定のファイルマネージャーとして設定 をオンにします。いつでもオフにできます。
 
@@ -321,7 +360,7 @@ cd rustyfiles
 
 </details>
 
-**質問やアイデアはありますか?** [Discord](https://discord.gg/K2banZ36zJ) で声をかけてください。または [rustyfiles.com](https://rustyfiles.com) をご覧ください。
+**質問やアイデアはありますか?** [Discord](https://discord.gg/rustyfiles) で声をかけてください。または [rustyfiles.com](https://rustyfiles.com) をご覧ください。
 
 ## 内部構造
 
@@ -335,7 +374,7 @@ cd rustyfiles
 | <kbd>Ctrl</kbd>+<kbd>F</kbd> | 検索（<kbd>Enter</kbd> でサブフォルダーも検索） |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> または <kbd>F1</kbd> | コマンドパレット |
 | <kbd>Ctrl</kbd>+<kbd>P</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> | 開いたことのあるフォルダーを探す、タブを探す |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd> … <kbd>5</kbd> | 詳細、グリッド、列、カード、一覧 |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd> … <kbd>6</kbd> | 詳細、グリッド、列、カード、一覧、フォト |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd>、<kbd>F6</kbd> | デュアルペイン、ペインの切り替え |
 | <kbd>Shift</kbd>+<kbd>F5</kbd> / <kbd>Shift</kbd>+<kbd>F6</kbd> | もう一方のペインへコピー、移動 |
 | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>D</kbd> | 複製 |
@@ -359,6 +398,9 @@ cd rustyfiles
 | `crates/rf-core` | 両プラットフォームで共有するモデル: 場所、履歴、エントリー、形式 |
 | `crates/rf-archive` | 書庫の操作: 閲覧、展開、作成、編集 |
 | `crates/rf-nearby` | Ferry。macOS アプリと共有 |
+| `crates/rf-convert` | 変換機能の中核: 何が何になるか、そして書き出し |
+| `crates/rf-launcher` | インストーラーがアプリの隣に置く小さな `rustyfiles.exe` |
+| `crates/rf-linux` | Linux 版。進行中 |
 | `crates/rf-player` | DirectLook の動画と音声のプレイヤー |
 | `crates/rustdecoder` | 自前の動画エンジン、作業中: MP4/MOV と MKV/WebM。H.264、HEVC、VP9、AV1 は D3D11 Video を通してグラフィックスカードでデコードし、そのテストでは ffmpeg / dav1d とビット単位で一致。ProRes と DNxHR は CPU で。音声と A/V の同期（[設計](docs/design/rustdecoder.md)） |
 | `macos/`、`crates/rf-mac` | macOS アプリ（AppKit）と Rust コアへのブリッジ |
@@ -402,7 +444,12 @@ rustyfiles は AI のコーディングツールで書かれています。そ�
 
 ## 現状
 
-rustyfiles はまだ若く、作者は Explorer の代わりに毎日使っています。macOS 版は同じコア上の最初のベータで、Linux はその後に来ます。バグ報告とプルリクエストを歓迎します。
+rustyfiles はまだ若く、作者は Explorer の代わりに毎日使っています。macOS 版は同じコア上の最初のベータで、Linux 版は main で育っています。バグ報告とプルリクエストを歓迎します。
+
+## メディア掲載
+
+- [Windows File Explorer feels boring after switching to this free, open-source file manager](https://www.howtogeek.com/windows-file-explorer-boring-switching-to-free-open-source-file-manager/), How-To Geek, 2026年12月
+- [RustyFiles for Windows 11: File Explorer Alternative Adds Dual Panes, Fast Previews and Malware Warnings](https://windowsforum.com/news/rustyfiles-for-windows-11-file-explorer-alternative-adds-dual-panes-fast-previews-and-malware-warnings.456774/), WindowsForum, 2026年12月
 
 ## 掲載先
 
@@ -411,11 +458,20 @@ rustyfiles はまだ若く、作者は Explorer の代わりに毎日使って�
 - [Awesome Rust](https://github.com/rust-unofficial/awesome-rust#file-manager)（File manager の項目）
 - [Scoop](https://scoop.sh)（独自のバケットから。[インストール](#インストール)を参照）
 
+## コントリビューター
+
+rustyfiles には 100 人以上がコードを送ってくれました。これまでに特に多く貢献してくれた方々：[oakawol](https://github.com/oakawol), [denfry](https://github.com/denfry), [ElectroUndead](https://github.com/ElectroUndead), [pham-noah](https://github.com/pham-noah), [MSedgeMC](https://github.com/MSedgeMC), [NKrN2](https://github.com/NKrN2), [jokwa135](https://github.com/jokwa135), [ericplane](https://github.com/ericplane), [EgeKayseri](https://github.com/EgeKayseri), [RightFS](https://github.com/RightFS), [Ruchir317](https://github.com/Ruchir317), [JosueMeserom](https://github.com/JosueMeserom)。
+
+セキュリティ上の問題を見つけて非公開で報告し、ほかの誰かに知られる前に修正できるようにしてくれた方々：[Ruchir317](https://github.com/Ruchir317), [ericplane](https://github.com/ericplane), [nqt-mnm](https://github.com/nqt-mnm), [Liam-G](https://github.com/Liam-G), [AlvistCruise](https://github.com/AlvistCruise), [pmrochen](https://github.com/pmrochen)。
+
+Issue を立ててくれた方、ベータを試してくれた方、Discord で誰かに答えてくれた方も皆その一員です。全員の一覧は [GitHub](https://github.com/gelenmedya/rustyfiles/graphs/contributors) にあります。
+
 ## サポーター
 
 rustyfiles は無料で、これからも無料です。次の方々が [GitHub Sponsors](https://github.com/sponsors/gelenmedya) と [Buy Me a Coffee](https://buymeacoffee.com/ozerguzel) で開発を支えてくれています。ありがとうございます！
 
 - [mul0095](https://github.com/mul0095)
+- [nqt-mnm](https://github.com/nqt-mnm)
 
 ## 謝辞
 

@@ -4,7 +4,14 @@ import AppKit
 @MainActor
 final class BrowserTab {
     var url: URL {
-        didSet { if url != oldValue { stopDiskScan() } }
+        didSet {
+            guard url != oldValue else { return }
+            stopDiskScan()
+            // A listing and its error belong to the previous URL, not the new title.
+            folder = nil
+            archive = nil
+            error = nil
+        }
     }
 
     func stopDiskScan() {
@@ -19,12 +26,20 @@ final class BrowserTab {
     var back: [URL] = []
     var forward: [URL] = []
     var folder: Folder?
-    var error: String?
+    var error: (text: String, needsAccess: Bool)?
     /// Set while the tab shows a folder inside an archive.
     var archive: ArchiveView?
     var selection: [String] = []
     var scrollY: CGFloat?
     var loadID = 0
+    /// The listing on its way was asked for by the folder's watch (a change in it).
+    var fromWatch = false
+    var loadingDelay: Task<Void, Never>?
+
+    func cancelLoadingDelay() {
+        loadingDelay?.cancel()
+        loadingDelay = nil
+    }
     /// A search's walk and what it has found so far.
     var search: SearchJob?
     /// The disk usage walk of a disk usage tab.
@@ -33,6 +48,9 @@ final class BrowserTab {
     var right: BrowserTab?
     var searchHits: [String] = []
     var searchDone = false
+    /// A list of the hits so far is being made: the next one waits for it (a search with
+    /// thousands of hits would otherwise pile them up and show nothing until it ended).
+    var searchGathering = false
 
     init(url: URL) { self.url = url.standardizedFileURL }
 
@@ -40,10 +58,13 @@ final class BrowserTab {
     static let settingsURL = URL(string: "rustyfiles:settings")!
     /// The Home page (Location::Home on Windows): quick access, drives, recent items.
     static let homeURL = URL(string: "rustyfiles:home")!
+    /// HyperDownload's page (Location::Downloads on Windows): what is downloading and what was.
+    static let downloadsURL = URL(string: "rustyfiles:downloads")!
     var isSettings: Bool { url == Self.settingsURL }
     var isHome: Bool { url == Self.homeURL }
+    var isDownloads: Bool { url == Self.downloadsURL }
     /// A page of the app's own rather than a folder.
-    var isPage: Bool { isSettings || isHome || diskRoot != nil }
+    var isPage: Bool { isSettings || isHome || isDownloads || diskRoot != nil }
     /// A tag's results (rustyfiles:tag/<name>): the files that have it, from anywhere.
     var tagName: String? { TagStore.name(of: url) }
     /// A Finder smart folder shown here (rustyfiles:smart/<file>).
@@ -85,6 +106,7 @@ final class BrowserTab {
     var info: TabInfo {
         if isSettings { return TabInfo(title: String(localized: "Settings"), icon: "settings") }
         if isHome { return TabInfo(title: String(localized: "Home"), icon: "house") }
+        if isDownloads { return TabInfo(title: "HyperDownload", icon: "download") }
         if let tag = tagName { return TabInfo(title: tag, icon: "tag") }
         if let s = smartFolder { return TabInfo(title: s.deletingPathExtension().lastPathComponent, icon: "folder-search") }
         if let s = searchSpec { return TabInfo(title: "“\(s.query)”", icon: "search") }
@@ -160,6 +182,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     private let handle = SidebarResizeHandle()
     private let paneDivider = PaneDivider()
     private let bookmarksBar = BookmarksBar()
+    /// A star or coffee question at the bottom, now and then (Support).
+    private let supportStrip = SupportStrip()
     private let leftPath = PanePathStrip(), rightPath = PanePathStrip()
     private var lastPaneArea: NSRect = .zero
     /// The left pane's share of a dual pane's width, kept across starts (0.5: half each).
@@ -193,7 +217,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         guard tabs.indices.contains(active) else { return [] }
         return [(tabs[active], leftList)] + (tabs[active].right.map { [($0, rightList)] } ?? [])
     }
-    private var watcher: DirectoryWatcher?
+    /// The folders shown in this window's panes, each watched once, by its address: a watch
+    /// outlives a change of focus between the panes, so a change it saw a moment before is not
+    /// dropped with it (issue 1357).
+    private var watchers: [URL: DirectoryWatcher] = [:]
 
     private var sidebarWidth: CGFloat = {
         let w = UserDefaults.standard.double(forKey: "sidebarWidth")
@@ -229,7 +256,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         window.contentView = frame
         applyMaterial()
         applyScale()
-        [sidebar, handle, leftList.card, rightList.card, leftPath, rightPath, paneDivider, navBar, bookmarksBar, titleBar].forEach(root.addSubview)
+        [sidebar, handle, leftList.card, rightList.card, leftPath, rightPath, paneDivider, navBar, bookmarksBar, supportStrip, titleBar].forEach(root.addSubview)
         bookmarksBar.onOpen = { [weak self] url, newTab in
             if newTab { self?.openTab(url) } else { self?.navigate(to: url) }
         }
@@ -238,8 +265,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         rightPath.onClick = { [weak self] in self?.focusPane(right: true) }
         paneDivider.onDrag = { [weak self] x in
             guard let self else { return }
-            if let x, self.lastPaneArea.width > 0 {
-                self.paneShare = min(max((x - self.lastPaneArea.minX - 3) / (self.lastPaneArea.width - 6), 0.15), 0.85)
+            let a = self.lastPaneArea
+            let (start, length) = AppSettings.dualStacked ? (a.minY, a.height) : (a.minX, a.width)
+            if let x, length > 0 {
+                self.paneShare = min(max((x - start - 3) / (length - 6), 0.15), 0.85)
             } else {
                 self.paneShare = 0.5
             }
@@ -250,10 +279,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         root.onLayout = { [weak self] in self?.layoutRoot() }
 
         window.center()
-        window.setFrameAutosaveName("rustyfiles.window")
+        // the size and place of the last window closed (issue 966): a window still closing may
+        // hold the autosave name, and then the new one would keep the default size
+        if !window.setFrameAutosaveName("rustyfiles.window") { window.setFrameUsingName("rustyfiles.window") }
         window.delegate = self
         wire()
         NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged(_:)), name: .rfSettingsChanged, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(foldersChanged(_:)), name: .rfFoldersChanged, object: nil)
 
         tabs = [BrowserTab(url: url)]
         tab.selection = name.map { [$0] } ?? []
@@ -287,13 +319,35 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         handle.frame = NSRect(x: sw - 3, y: top, width: 6, height: b.height - top)
         // no sidebar: the card keeps the 8 px margin on the left too
         let left = sidebarShown ? sw : 8
-        let area = NSRect(x: left, y: top, width: b.width - left - Metrics.cardRightMargin, height: b.height - top - Metrics.bottomSpacer)
+        // the star / coffee strip, when one is due, across the bottom under the cards
+        supportStrip.kind = Support.strip
+        let strip: CGFloat = supportStrip.kind == nil ? 0 : SupportStrip.height
+        supportStrip.isHidden = strip == 0
+        supportStrip.frame = NSRect(x: sw, y: b.height - strip, width: b.width - sw, height: strip)
+        let area = NSRect(x: left, y: top, width: b.width - left - Metrics.cardRightMargin, height: b.height - top - Metrics.bottomSpacer - strip)
         rightList.card.isHidden = !dual
         paneDivider.isHidden = !dual
         let paths = dual && AppSettings.dualPanePaths
         leftPath.isHidden = !paths
         rightPath.isHidden = !paths
-        if dual {
+        paneDivider.stacked = AppSettings.dualStacked
+        if dual && AppSettings.dualStacked {
+            // one above the other (Settings › General › Dual pane orientation), each with its path strip above it
+            let strip: CGFloat = paths ? 22 : 0
+            let h = floor(min(max((area.height - 6) * paneShare, 160), area.height - 6 - 160))
+            leftPath.frame = NSRect(x: area.minX, y: area.minY, width: area.width, height: strip)
+            leftList.card.frame = NSRect(x: area.minX, y: area.minY + strip, width: area.width, height: h - strip)
+            rightPath.frame = NSRect(x: area.minX, y: area.minY + h + 6, width: area.width, height: strip)
+            rightList.card.frame = NSRect(x: area.minX, y: area.minY + h + 6 + strip, width: area.width, height: area.height - h - 6 - strip)
+            if paths, let r = tabs[active].right {
+                leftPath.text = Self.paneTitle(tabs[active])
+                rightPath.text = Self.paneTitle(r)
+                leftPath.active = !rightActive
+                rightPath.active = rightActive
+            }
+            paneDivider.frame = NSRect(x: area.minX, y: area.minY + h, width: area.width, height: 6)
+            lastPaneArea = area
+        } else if dual {
             // two cards side by side, 6 apart (workspace.rs dual pane); the gap moves the split
             let w = floor(min(max((area.width - 6) * paneShare, 240), area.width - 6 - 240))
             let strip: CGFloat = paths ? 22 : 0
@@ -332,6 +386,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { FileUndo.shared.manager }
 
     func windowWillClose(_ notification: Notification) {
+        // keep its frame for the next window, and give the name up for it
+        window?.saveFrame(usingName: "rustyfiles.window")
+        window?.setFrameAutosaveName("")
         tabs.forEach { $0.stopDiskScansInBothPanes() }
         onClose?(self)
     }
@@ -342,8 +399,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         let key = AppSettings.changedKey(note)
         if key == "material" || key == "theme" { applyMaterial() }
         if key == "interfacePercent" { applyScale() }
-        if key == "tabPath" { refreshTabs() }
-        if key == "dualPanePaths" || key == "bookmarksBar" { root.needsLayout = true }
+        if key == "tabPath" || key == "tabCloseButtons" || key == "tabsFitNames" || key == "tabTerminal" { refreshTabs() }
+        if key == "dualPanePaths" || key == "dualStacked" || key == "bookmarksBar" || key == "support" { root.needsLayout = true }
         if key == "compactWindow" {
             [leftList, rightList].forEach { $0.card.applyCompact(); $0.card.needsLayout = true }
             root.needsLayout = true
@@ -411,6 +468,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         titleBar.plus.action = { [weak self] _ in self?.newTab(nil) }
         titleBar.strip.onSelect = { [weak self] i in self?.activate(i) }
         titleBar.strip.onClose = { [weak self] i in self?.closeTab(at: i) }
+        titleBar.strip.onTerminal = { [weak self] i in
+            guard let self, self.tabs.indices.contains(i), self.tabs[i].url.isFileURL else { return }
+            MenuActions.openInTerminal(self.tabs[i].url)
+        }
 
         navBar.back.action = { [weak self] _ in self?.goBack(nil) }
         navBar.forward.action = { [weak self] _ in self?.goForward(nil) }
@@ -435,7 +496,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
 
         sidebar.onSelect = { [weak self] item in
             guard let self else { return }
-            if let url = item.url { self.navigate(to: url) }
+            guard let url = item.url else { return }
+            // a folder opened from the sidebar takes the keyboard: the arrows work in the list at
+            // once (the sidebar is mouse-only and would stay first responder); Columns marks its first row
+            let opensFolder = url.isFileURL && item.kind != .trash
+            if item.kind == .drive, url.standardizedFileURL == self.tab.url, self.tab.error != nil {
+                // A drive may have become readable since the first attempt.
+                self.tab.error = nil
+                if self.list.viewMode == .columns { self.list.selectFirstIn = self.tab.url }
+                self.load(self.tab)
+            } else {
+                self.navigateTakingKeyboard(to: url, markFirst: opensFolder)
+            }
         }
         sidebar.onEject = { [weak self] url in self?.eject(url) }
         handle.currentWidth = { [weak self] in self?.sidebarWidth ?? Metrics.sidebarWidth }
@@ -472,7 +544,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
 
     /// One pane's list: what it asks for is done in its pane, which first takes the keyboard.
     private func wireList(_ l: FileListController, right: Bool) {
-        func pane(_ f: @escaping (BrowserWindowController) -> Void) -> () -> Void {
+        // A closure holding only a weak window, not a nested func: a nested func that names
+        // self keeps the window alive in every closure that calls it, so a closed window and
+        // all its views stayed in memory (issue 1791).
+        let pane: (@escaping (BrowserWindowController) -> Void) -> () -> Void = { [weak self] f in
             { [weak self] in
                 guard let self else { return }
                 self.focusPane(right: right)
@@ -481,6 +556,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         }
         l.onFocus = { [weak self] in self?.focusPane(right: right) }
         l.onOpenFolder = { url in pane { $0.navigate(to: url) }() }
+        l.onColumnFolder = { url in pane { $0.navigateTakingKeyboard(to: url, markFirst: true, markOrigin: true) }() }
+        l.onColumnFile = { url in pane { $0.navigateTakingKeyboard(to: url.deletingLastPathComponent(), selecting: url.lastPathComponent, markFirst: false) }() }
         l.onOpenInNewTab = { [weak self] url in self?.openTab(url) }
         l.onOpenInBackgroundTab = { [weak self] url in self?.openTab(url, activate: false) }
         l.onReveal = { url in pane { $0.navigate(to: url.deletingLastPathComponent(), selecting: url.lastPathComponent) }() }
@@ -490,8 +567,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         l.onToggleDualPane = { [weak self] in self?.toggleDualPane(nil) }
         l.isDualPane = { [weak self] in self?.isDualPane ?? false }
         l.onGoUp = pane { $0.goUp(nil) }
-        l.shelfPane.onTransfer = { [weak self] kind, urls in
-            guard let self, let dest = l.url, dest.isFileURL, !urls.isEmpty else { return }
+        l.onTypeToFilter = { [weak self] text in
+            guard let self else { return }
+            self.focusPane(right: right)
+            self.navBar.omnibar.begin(filterWith: text)
+        }
+        l.onColumnsBack = pane { $0.goUp(nil, alwaysSelecting: true) }
+        l.shelfPane.onTransfer = { [weak self, weak l] kind, urls in
+            guard let self, let dest = l?.url, dest.isFileURL, !urls.isEmpty else { return }
             Transfer(kind, urls, into: dest).start(window: self.window) { _ in
                 // moved items have left their places: the shelf is done with them
                 if kind == .move { ShelfStore.clear() }
@@ -506,8 +589,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             guard let self, let t = right ? self.tabs[self.active].right : self.tabs[self.active] else { return false }
             return back ? !t.back.isEmpty : !t.forward.isEmpty
         }
-        l.onChange = { [weak self] in
-            guard let self, self.list === l else { return }
+        l.onChange = { [weak self, weak l] in
+            guard let self, let l, self.list === l else { return }
             self.updateChrome()
         }
         l.onError = { [weak self] text in self?.showError(text) }
@@ -611,12 +694,23 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             l.showSettings()
         } else if t.isHome {
             l.showHome()
+        } else if t.isDownloads {
+            l.showDownloads()
         } else if let root = t.diskRoot {
             t.disk = l.showDiskUsage(root, scan: t.disk) { [weak t] scan in t?.disk = scan }
         } else if let folder = t.folder {
+            if t.archive == nil, t.searchSpec == nil { l.prepareLayout(for: t.url) }
             l.show(folder, at: t.url, selecting: t.selection, scrollTo: t.scrollY, archive: t.archive)
         } else if let error = t.error {
-            l.show(error: error, at: t.url)
+            l.show(error: error.text, at: t.url, needsAccess: error.needsAccess)
+        } else if t.loadID == 0 {
+            // a tab never listed yet (the other tabs of a restored session, issue 1094): list it
+            // now, instead of leaving the last tab's folder on screen
+            load(t)
+        } else if t.loadingDelay != nil {
+            l.holdWhileLoading()
+        } else {
+            l.showLoading()
         }
     }
 
@@ -628,6 +722,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             watch()
             updateChrome()
             l.focus()
+        } else {
+            // the other pane went elsewhere: its watch follows it
+            watch()
         }
     }
 
@@ -639,6 +736,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         tabs.insert(t, at: active + 1)
         active += 1
         navBar.omnibar.end()
+        leaveDualLayout()
         load(t)
         refreshTabs()
         if AppSettings.newTabAddress { DispatchQueue.main.async { [weak self] in self?.navBar.omnibar.begin(.path) } }
@@ -664,8 +762,49 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         }
         active += 1
         navBar.omnibar.end()
+        leaveDualLayout()
         load(t)
         refreshTabs()
+    }
+
+    /// A new tab came in front of a split one: the window is laid out for it at once (issue 969:
+    /// Settings opened from a split tab kept the other pane on screen until something else laid
+    /// the window out, some seconds later).
+    private func leaveDualLayout() {
+        if !dual { rightActive = false }
+        leftList.card.isActivePane = false
+        rightList.card.isActivePane = false
+        root.needsLayout = true
+    }
+
+    /// This window for `RustyFiles --state` (StateAPI): its tabs, each one's folder and selection.
+    func scriptState() -> [String: Any] {
+        func pane(_ t: BrowserTab) -> (path: Any, kind: String, selection: [String]) {
+            let kind = t.isHome ? "home" : t.isSettings ? "settings" : t.isDownloads ? "downloads" : t.diskRoot != nil ? "disk_usage" : t.searchSpec != nil ? "search"
+                : t.tagName != nil ? "tag" : t.smartFolder != nil ? "smart_folder" : "folder"
+            let path: Any = t.searchSpec.map { $0.root.path } ?? (kind == "folder" && t.url.isFileURL ? t.url.path as Any : NSNull())
+            var sel: [String] = []
+            if kind == "folder" || kind == "search" {
+                if let l = listFor(t), l.url == t.url {
+                    sel = l.selectedURLs.prefix(StateAPI.selectionMost).map(\.path)
+                } else if t.url.isFileURL {
+                    sel = t.selection.prefix(StateAPI.selectionMost).map { t.url.appendingPathComponent($0).path }
+                }
+            }
+            return (path, kind, sel)
+        }
+        let list = tabs.enumerated().map { i, t -> [String: Any] in
+            let shown = i == active && t.right != nil && rightActive ? t.right! : t
+            let p = pane(shown)
+            var d: [String: Any] = ["path": p.path, "kind": p.kind, "selection": p.selection]
+            if let r = t.right {
+                let o = pane(shown === r ? t : r)
+                d["other_path"] = o.path
+                d["other_selection"] = o.selection
+            }
+            return d
+        }
+        return ["active": window?.isMainWindow ?? false, "active_tab": active, "tabs": list]
     }
 
     /// The tabs' addresses, in order (paths, or rustyfiles:home / :settings).
@@ -890,9 +1029,33 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
 
     // MARK: navigation
 
+    /// A folder opened with the mouse from the sidebar or a side column takes the keyboard: the arrows
+    /// work in the list at once. Columns marks its first row (`markFirst`), or with `markOrigin` the
+    /// folder this one was left from when the click went up the path; a list already there only takes focus.
+    func navigateTakingKeyboard(to url: URL, selecting name: String? = nil, markFirst: Bool, markOrigin: Bool = false) {
+        let target = url.isFileURL ? url.standardizedFileURL : url
+        var name = name
+        if target != tab.url, list.viewMode == .columns {
+            let here = tab.url.path, up = target.path == "/" ? "/" : target.path + "/"
+            if markOrigin, tab.url.isFileURL, here.hasPrefix(up), here != target.path {
+                name = here.dropFirst(up.count).split(separator: "/").first.map(String.init)
+            } else if markFirst, name == nil {
+                list.selectFirstIn = target
+            }
+        }
+        navigate(to: url, selecting: name)
+        if !tab.isPage { list.focus() }
+    }
+
     func navigate(to url: URL, selecting name: String? = nil) {
         let url = url.isFileURL ? url.standardizedFileURL : url
         guard url != tab.url else { return }
+        // Settings always gets a single pane: asked for from a split tab, it opens in a tab of
+        // its own, as on Windows (a pane showing Settings could not be left again, issue 969)
+        if url == BrowserTab.settingsURL || url == BrowserTab.downloadsURL, dual {
+            if let i = tabs.firstIndex(where: { $0.url == url && $0.right == nil }) { return activate(i) }
+            return openTab(url, activate: true)
+        }
         saveTabState()
         tab.back.append(tab.url)
         tab.forward.removeAll()
@@ -907,19 +1070,31 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     /// Lists the tab's folder off the main thread: a slow or hung disk never stalls the window.
     private func load(_ t: BrowserTab, keepScroll: Bool = false) {
         t.loadID += 1
+        t.cancelLoadingDelay()
         let id = t.loadID
         let url = t.url
         if t.isPage {
             refreshPane(t)
             return
         }
-        if t.searchSpec == nil { t.search?.cancel(); t.search = nil }
+        if t.searchSpec == nil { t.search?.cancel(); t.search = nil; listFor(t)?.status.searching = false }
+        if t.folder == nil, t.error == nil {
+            // the folder left is no longer watched for this pane; the new one is once it is listed
+            watch()
+            listFor(t)?.holdWhileLoading()
+            // Local folders usually arrive before the old contents need replacing.
+            t.loadingDelay = Task { [weak self, weak t] in
+                do { try await Task.sleep(for: .milliseconds(175)) } catch { return }
+                guard !Task.isCancelled, let t, t.loadID == id else { return }
+                t.loadingDelay = nil
+                self?.listFor(t)?.showLoading()
+            }
+        }
         if let spec = t.searchSpec {
             if t === tab { updateChrome() }
             return startSearch(t, spec, id: id)
         }
         let pl = listFor(t) ?? list
-        if listFor(t) != nil, ArchivePlace.locate(url) == nil { pl.prepareLayout(for: url) }
         let (column, ascending, first, hidden) = (pl.sortKey.sort, pl.ascending, pl.foldersFirst, pl.showHidden)
         if t === tab { updateChrome() }
         Task.detached(priority: .userInitiated) {
@@ -929,6 +1104,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
                 let opened: Result<Archive, Error> = cached.map { .success($0) } ?? Result { try Archive.open(path: place.archive.path, password: pw) }
                 await MainActor.run { [weak self] in
                     guard let self, t.loadID == id else { return }
+                    t.cancelLoadingDelay()
                     self.finishArchiveLoad(t, place: place, opened: opened, triedPassword: pw != nil)
                 }
                 return
@@ -946,6 +1122,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             }
             await MainActor.run { [weak self] in
                 guard let self, t.loadID == id else { return }
+                t.cancelLoadingDelay()
                 t.archive = nil
                 switch result {
                 case .success(let f):
@@ -959,13 +1136,26 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
                 guard let l = self.listFor(t) else { return }
                 if keepScroll { t.scrollY = l.scrollY }
                 self.refreshPane(t)
+                // a file still being written (copied in by Finder, downloaded) changes its size, not the
+                // folder, so the watch says nothing more: while one was written in the last seconds the
+                // folder is listed again a moment later, until it stops changing (issue 1706)
+                if t.fromWatch {
+                    t.fromWatch = false
+                    if case .success(let f) = result, Self.hasFileBeingWritten(f) {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self, weak t] in
+                            guard let self, let t, t.loadID == id, t.url == url else { return }
+                            self.folderChanged(url)
+                        }
+                    }
+                }
                 // Advanced › Performance in the status bar
                 let ms = Date().timeIntervalSince(began) * 1000
                 l.status.performance = AppSettings.performanceInfo
                     ? String(localized: "Listed in \(String(format: "%.0f", ms)) ms") : ""
-                if self.pendingRename && l === self.list {
+                // (done either way, so a listing that failed leaves no rename waiting to block the watch)
+                if self.pendingRename, t === self.tab {
                     self.pendingRename = false
-                    l.beginRename()
+                    if l === self.list, t.folder != nil { l.beginRename() }
                 }
             }
         }
@@ -988,6 +1178,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         t.search?.cancel()
         t.searchHits = []
         t.searchDone = false
+        t.searchGathering = false
         let pl = listFor(t) ?? list
         // "tag:red AND work", "tag:red OR blue NOT done" (Windows' tag query): Spotlight's tags
         if let expr = TagQuery.expression(spec.query) {
@@ -999,6 +1190,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
                 let f = Folder.gathered(label: label, paths: paths, column: column, ascending: ascending, foldersFirst: first, showHidden: hidden)
                 await MainActor.run { [weak self] in
                     guard let self, t.loadID == id else { return }
+                    t.cancelLoadingDelay()
                     t.folder = f
                     t.error = nil
                     t.searchDone = true
@@ -1010,12 +1202,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         let job = SearchJob.start(root: spec.root.path, query: spec.query, includeHidden: pl.showHidden)
         t.search = job
         if t.folder == nil || t.searchHits.isEmpty {
+            t.cancelLoadingDelay()
             t.folder = Folder.gathered(label: t.url.absoluteString, paths: [], column: pl.sortKey.sort, ascending: pl.ascending, foldersFirst: pl.foldersFirst, showHidden: pl.showHidden)
             t.error = nil
             refreshPane(t)
         }
         pollSearch(t, id: id, shown: 0)
     }
+
+    private static let liveSearchRows = 500
 
     private func pollSearch(_ t: BrowserTab, id: Int, shown: Int) {
         guard t.loadID == id, let job = t.search else { return }
@@ -1024,18 +1219,28 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         t.searchHits += fresh
         let count = t.searchHits.count
         if let l = listFor(t) {
+            l.showSearching(!done)
             l.status.performance = done
                 ? String(localized: "Search finished · \(count.formatted()) found")
                 : String(localized: "Searching… \(count.formatted()) found in \(Int(job.foldersSeen()).formatted()) folders")
         }
-        if count != shown || done {
-            let paths = t.searchHits, label = t.url.absoluteString
+        // while the walk goes on the list is the first hits (made at once, however many more come),
+        // when it is done it is all of them
+        let want = done ? count : min(count, Self.liveSearchRows)
+        var shownNext = shown
+        if (want != shown && !t.searchGathering) || done {
+            shownNext = want
+            t.searchGathering = true
+            let paths = Array(t.searchHits.prefix(want)), label = t.url.absoluteString
             let pl = listFor(t) ?? list
             let (column, ascending, first, hidden) = (pl.sortKey.sort, pl.ascending, pl.foldersFirst, pl.showHidden)
             Task.detached(priority: .userInitiated) {
                 let f = Folder.gathered(label: label, paths: paths, column: column, ascending: ascending, foldersFirst: first, showHidden: hidden)
                 await MainActor.run { [weak self] in
                     guard let self, t.loadID == id else { return }
+                    t.searchGathering = false
+                    // a list made before the last one is not shown after it
+                    if !done && t.searchDone { return }
                     if let l = self.listFor(t), l.url == t.url {
                         t.selection = l.selectedNames
                         t.scrollY = l.scrollY
@@ -1043,11 +1248,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
                     t.folder = f
                     t.searchDone = done
                     self.listFor(t)?.show(f, at: t.url, selecting: t.selection, scrollTo: t.scrollY, archive: nil)
+                    self.listFor(t)?.showSearching(!done)
                 }
             }
         }
         guard !done else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.pollSearch(t, id: id, shown: count) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.pollSearch(t, id: id, shown: shownNext) }
     }
 
     /// The archive is listed (or not): show the folder in it, or ask for its password.
@@ -1064,7 +1270,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             } else {
                 t.folder = nil
                 t.archive = nil
-                t.error = String(localized: "“\(place.inner)” is not in “\(place.archive.lastPathComponent)”.")
+                t.error = (String(localized: "“\(place.inner)” is not in “\(place.archive.lastPathComponent)”."), false)
             }
         case .failure(ArchiveError.PasswordNeeded):
             guard listFor(t) != nil else { return }
@@ -1074,11 +1280,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             }
             t.folder = nil
             t.archive = nil
-            t.error = String(localized: "“\(place.archive.lastPathComponent)” needs a password.")
+            t.error = (String(localized: "“\(place.archive.lastPathComponent)” needs a password."), false)
         case .failure(let e):
             t.folder = nil
             t.archive = nil
-            t.error = String(localized: "“\(place.archive.lastPathComponent)” can’t be opened: \(e.localizedDescription)")
+            t.error = (String(localized: "“\(place.archive.lastPathComponent)” can’t be opened: \(e.localizedDescription)"), false)
         }
         refreshPane(t)
     }
@@ -1100,6 +1306,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         for t in tabs.flatMap({ [$0] + ($0.right.map { [$0] } ?? []) }) where isAffected(t) {
             t.search?.cancel()
             t.search = nil
+            listFor(t)?.status.searching = false
             t.url = BrowserTab.homeURL
             t.folder = nil
             t.archive = nil
@@ -1117,11 +1324,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
 
     /// Failed ejects don't change the current location; successful unmounts notify all windows.
     func eject(_ volume: URL) {
+        guard SidebarView.beginEject(volume) else { return }
         // The directory watcher holds an open descriptor that can prevent ejecting.
-        watcher = nil
+        watchers.removeAll()
         Task.detached(priority: .userInitiated) {
             let result = Result { try NSWorkspace.shared.unmountAndEjectDevice(at: volume) }
             await MainActor.run { [weak self] in
+                SidebarView.endEject(volume)
                 switch result {
                 case .success:
                     for controller in AppDelegate.shared.controllers { controller.volumeDidUnmount(volume) }
@@ -1149,6 +1358,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
 
     /// Lists the folder again in place: selection and scroll kept, or `names` selected.
     private func reload(selecting names: [String]? = nil, rename: Bool = false) {
+        // a plain reload (the folder watch) while a name is being edited, or while the listing
+        // that will start one is on its way (a new folder), would close the field or drop the
+        // rename: the rename's end lists the folder again anyway
+        if names?.isEmpty ?? true, !rename, list.isRenaming || pendingRename { return }
         if let names, !names.isEmpty {
             tab.selection = names
             tab.scrollY = nil
@@ -1159,19 +1372,65 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         load(tab, keepScroll: names?.isEmpty ?? true)
     }
 
+    /// Watches the folders the panes show (both of a dual pane): the ones already watched keep
+    /// their watch, so a change seen just before the focus moved (a file dragged from one pane
+    /// into the other) still reaches its pane; folders no longer shown are let go.
     private func watch() {
-        watcher = tab.isPage || !tab.url.isFileURL ? nil : DirectoryWatcher(url: tab.url) { [weak self] in self?.reload() }
+        // (only folders that were listed: one still loading, a slow card say, is not opened for watching yet)
+        let shown = Set(panes.map(\.0).filter { !$0.isPage && $0.url.isFileURL && $0.folder != nil }.map(\.url))
+        for u in watchers.keys where !shown.contains(u) { watchers[u] = nil }
+        for u in shown where watchers[u] == nil {
+            watchers[u] = DirectoryWatcher(url: u) { [weak self] in self?.folderChanged(u) }
+        }
     }
 
-    private static func describe(_ error: Error, at url: URL) -> String {
+    /// Whether a file in `f` was changed in the last 3 seconds (being copied in, say). Looks at
+    /// the first 20,000 rows at most.
+    private static func hasFileBeingWritten(_ f: Folder) -> Bool {
+        let since = Int64(Date().timeIntervalSince1970 * 1000) - 3000
+        for row in 0..<min(f.count(), 20_000) {
+            if let i = f.item(row: row), !i.isDir, i.modifiedMs >= since { return true }
+        }
+        return false
+    }
+
+    /// An in-app move, trash or undo changed these folders: every pane showing one lists it
+    /// again, as for a change its watch saw. A watch can miss such a change (on an SMB share,
+    /// for example).
+    @objc private func foldersChanged(_ note: Notification) {
+        guard let changed = note.object as? Set<String>, !changed.isEmpty else { return }
+        var shown: [URL] = []
+        for (t, _) in panes where t.url.isFileURL && !t.isPage && !shown.contains(t.url) {
+            if changed.contains(t.url.standardizedFileURL.path)
+                || changed.contains(t.url.resolvingSymlinksInPath().standardizedFileURL.path) {
+                shown.append(t.url)
+            }
+        }
+        for u in shown { folderChanged(u) }
+    }
+
+    /// A watched folder changed: every pane showing it lists it again in place.
+    private func folderChanged(_ u: URL) {
+        for (t, l) in panes where t.url == u && !t.isPage {
+            t.fromWatch = true
+            if t === tab {
+                reload()
+            } else {
+                if l.url == t.url { t.selection = l.selectedNames }
+                load(t, keepScroll: true)
+            }
+        }
+    }
+
+    private static func describe(_ error: Error, at url: URL) -> (text: String, needsAccess: Bool) {
         let name = FileManager.default.displayName(atPath: url.path)
         switch error as? FsError {
         case .NotFound:
-            return String(localized: "“\(name)” can’t be found.")
+            return (String(localized: "“\(name)” can’t be found."), false)
         case .PermissionDenied:
-            return String(localized: "rustyfiles can’t open “\(name)” because it doesn’t have permission. You can give it access in System Settings › Privacy & Security › Full Disk Access.")
+            return (String(localized: "rustyfiles can’t open “\(name)” because it doesn’t have permission. You can give it access in System Settings › Privacy & Security › Full Disk Access."), true)
         default:
-            return String(localized: "“\(name)” can’t be opened: \(error.localizedDescription)")
+            return (String(localized: "“\(name)” can’t be opened: \(error.localizedDescription)"), false)
         }
     }
 
@@ -1179,11 +1438,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         if dual && AppSettings.dualPanePaths { root.needsLayout = true }
         navBar.back.isEnabled = !tab.back.isEmpty
         navBar.forward.isEnabled = !tab.forward.isEmpty
-        navBar.up.isEnabled = !tab.isHome && (tab.isSettings || tab.tagName != nil || tab.smartFolder != nil || tab.searchSpec != nil || tab.diskRoot != nil || tab.url.path != "/")
+        navBar.up.isEnabled = !tab.isHome && (tab.isSettings || tab.isDownloads || tab.tagName != nil || tab.smartFolder != nil || tab.searchSpec != nil || tab.diskRoot != nil || tab.url.path != "/")
         if tab.isSettings {
             navBar.omnibar.breadcrumb.segments = [BreadcrumbView.Segment(title: String(localized: "Settings"), url: BrowserTab.settingsURL)]
         } else if tab.isHome {
             navBar.omnibar.breadcrumb.segments = [BreadcrumbView.Segment(title: String(localized: "Home"), url: BrowserTab.homeURL)]
+        } else if tab.isDownloads {
+            navBar.omnibar.breadcrumb.segments = [BreadcrumbView.Segment(title: "HyperDownload", url: BrowserTab.downloadsURL)]
         } else if let tag = tab.tagName {
             navBar.omnibar.breadcrumb.segments = [BreadcrumbView.Segment(title: String(localized: "Tags"), url: BrowserTab.homeURL), BreadcrumbView.Segment(title: tag, url: tab.url)]
         } else if let s = tab.smartFolder {
@@ -1260,9 +1521,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         refreshTabs()
     }
 
-    @objc func goUp(_ sender: Any?) {
+    @objc func goUp(_ sender: Any?) { goUp(sender, alwaysSelecting: false) }
+
+    func goUp(_ sender: Any?, alwaysSelecting: Bool) {
         // Settings goes up to Home, as on Windows
-        if tab.isSettings { return goHome(sender) }
+        if tab.isSettings || tab.isDownloads { return goHome(sender) }
         if tab.isHome { return }
         if tab.tagName != nil { return goHome(sender) }
         if let s = tab.smartFolder { return navigate(to: s.deletingLastPathComponent(), selecting: s.lastPathComponent) }
@@ -1271,7 +1534,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         if let r = tab.diskRoot { return navigate(to: r) }
         let parent = tab.url.deletingLastPathComponent()
         guard parent.path != tab.url.path else { return }
-        navigate(to: parent, selecting: AppSettings.upSelectsPrevious ? tab.url.lastPathComponent : nil)
+        navigate(to: parent, selecting: alwaysSelecting || AppSettings.upSelectsPrevious ? tab.url.lastPathComponent : nil)
     }
 
     @objc func goHome(_ sender: Any?) { navigate(to: BrowserTab.homeURL) }
@@ -1294,6 +1557,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         reload()
     }
     @objc func openSelection(_ sender: Any?) { list.openSelected() }
+    @objc func showPackageContents(_ sender: Any?) {
+        if let url = list.selectedPackageURL { navigate(to: url) }
+    }
     @objc func toggleHidden(_ sender: Any?) { AppSettings.showHidden.toggle() }
     @objc func toggleAllGroups(_ sender: Any?) { list.toggleAllGroups() }
     @objc func zoomIn(_ sender: Any?) { list.zoom(1) }
@@ -1419,6 +1685,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         case #selector(goBack(_:)): return !tab.back.isEmpty
         case #selector(goForward(_:)): return !tab.forward.isEmpty
         case #selector(goUp(_:)): return tab.url.path != "/"
+        case #selector(showPackageContents(_:)): return list.selectedPackageURL != nil
         case #selector(openSelection(_:)), #selector(cut(_:)), #selector(BrowserWindowController.copy(_:) as (BrowserWindowController) -> (Any?) -> Void), #selector(moveToTrash(_:)),
             #selector(toggleQuickLook(_:)):
             return selected

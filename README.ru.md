@@ -21,6 +21,15 @@
   Написан с нуля на Rust, для Windows, а теперь и для macOS.
 </p>
 
+<table align="center">
+  <tr>
+    <td align="center" width="25%"><h3>0.1 с</h3>чтобы открыть папку из 100,000 файлов<br><sub>File Explorer: 1.15 с</sub></td>
+    <td align="center" width="25%"><h3>17×</h3>быстрее копирование 10,000 мелких файлов<br><sub>1.0 с, File Explorer: 17 с</sub></td>
+    <td align="center" width="25%"><h3>0.02 с</h3>чтобы отправить 20,000 файлов в Корзину<br><sub>Собственный движок Windows: 2.3 с</sub></td>
+    <td align="center" width="25%"><h3>10×</h3>быстрее RAR, чем у официального UnRAR<br><sub>наш собственный движок, rarchive</sub></td>
+  </tr>
+</table>
+
 <p align="center">
   <a href="https://github.com/gelenmedya/rustyfiles/releases/latest"><img alt="Последняя версия" src="https://img.shields.io/github/v/release/gelenmedya/rustyfiles?label=download&labelColor=232326&color=ff6a1a"></a>
   <a href="https://github.com/gelenmedya/rustyfiles/releases"><img alt="Загрузки" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fgelenmedya%2Frustyfiles%2Fbadges%2Fdownloads.json"></a>
@@ -33,13 +42,30 @@
 <p align="center">
   <a href="https://github.com/gelenmedya/rustyfiles/releases/latest/download/rustyfiles-win-Setup.exe"><img alt="Скачать для Windows" src="https://img.shields.io/badge/Download_for_Windows-FF6A1A?style=for-the-badge&logo=windows11&logoColor=white"></a>
   <a href="https://github.com/gelenmedya/rustyfiles/releases/latest/download/rustyfiles-mac.dmg"><img alt="Скачать для macOS (бета)" src="https://img.shields.io/badge/Download_for_macOS_(beta)-232326?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <a href="https://sourceforge.net/projects/rustyfiles/"><img alt="Download from SourceForge" src="https://img.shields.io/badge/SourceForge-232326?style=for-the-badge&logo=sourceforge&logoColor=white"></a>
   <br>
   <a href="https://rustyfiles.com"><img alt="Сайт" src="https://img.shields.io/badge/rustyfiles.com-232326?style=flat-square&logo=googlechrome&logoColor=white"></a>
-  <a href="https://discord.gg/K2banZ36zJ"><img alt="Присоединиться к Discord" src="https://img.shields.io/badge/Discord-5865F2?style=flat-square&logo=discord&logoColor=white"></a>
+  <a href="https://discord.gg/rustyfiles"><img alt="Присоединиться к Discord" src="https://img.shields.io/badge/Discord-5865F2?style=flat-square&logo=discord&logoColor=white"></a>
   <a href="https://github.com/sponsors/gelenmedya"><img alt="Спонсировать на GitHub" src="https://img.shields.io/badge/Sponsor-EA4AAA?style=flat-square&logo=githubsponsors&logoColor=white"></a>
   <a href="https://www.buymeacoffee.com/ozerguzel"><img alt="Угостите меня кофе" src="https://img.shields.io/badge/Buy_me_a_coffee-FFDD00?style=flat-square&logo=buymeacoffee&logoColor=black"></a>
   <br>
   <sub>Его делает один человек. Если rustyfiles станет вашим ежедневным файловым менеджером, пожалуйста, поддержите его.</sub>
+</p>
+
+> [!WARNING]
+> **Microsoft Defender и некоторые другие антивирусы могут помечать загрузку как троян (например, "Trojan:Win32/Wacatac.B!ml"). Это
+> ложное срабатывание.** Это оценка на основе машинного обучения, и относится она к небольшому загрузчику, который установщик (Velopack)
+> кладёт рядом с приложением. С версии 1.1.6 этот загрузчик наш собственный, собранный из этого репозитория (`crates/rf-launcher`), в установщике, в портативном zip
+> и в каждой обновлённой копии. Для подписи каждого выпуска мы по-прежнему ждём сертификат подписи кода от SignPath Foundation. Файлы отправлены в Microsoft.
+> Подробности и новости в [#1200](https://github.com/gelenmedya/rustyfiles/issues/1200).
+
+> [!IMPORTANT]
+> **Скачивайте rustyfiles только из [Releases](https://github.com/gelenmedya/rustyfiles/releases) этого репозитория, с [rustyfiles.com](https://rustyfiles.com) (он ведёт сюда), из его [Scoop-корзины](https://github.com/gelenmedya/scoop-rustyfiles) или с [зеркала на SourceForge](https://sourceforge.net/projects/rustyfiles/).**
+> Установленные копии обновляются сами из Releases. Сайты вроде rustyfiles.org и копии этого репозитория на других аккаунтах не мои, а загрузка, которую предлагал rustyfiles.org, не была нашим файлом. Никто из rustyfiles не попросит вас вставить команду в PowerShell или в окно «Выполнить», чтобы установить или починить программу: комментарий или сообщение, которое этого требует, — вредоносное ПО. GitHub показывает SHA-256 каждого файла релиза рядом с ним, а заметки каждого релиза заканчиваются отчётами VirusTotal.
+
+<p align="center">
+  <a href="https://trendshift.io/repositories/346358?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-346358"><img alt="rustyfiles on Trendshift: repository of the day" src="https://trendshift.io/api/badge/trendshift/repositories/346358/daily" width="250" height="55"></a>
+  <a href="https://trendshift.io/repositories/346358?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-346358"><img alt="rustyfiles on Trendshift: Rust repository of the day" src="https://trendshift.io/api/badge/trendshift/repositories/346358/daily?language=Rust" width="250" height="55"></a>
 </p>
 
 <table>
@@ -73,8 +99,8 @@
 
 <img alt="Открытие папок: rustyfiles в сравнении с File Explorer, Files, Arke и Sigma" src="docs/readme/compare-speed.png" width="100%">
 
-Папка из 100,000 файлов открывается за 105 мс, пока rustyfiles работает в фоне (Параметры › Дополнительно), и за 211 мс
-при холодном запуске приложения; File Explorer тратит на это 1.15 с. Цифры получены с помощью теста скорости, встроенного в приложение: Параметры › Тест скорости, так что вы можете проверить их на своём ПК.
+Папка из 100,000 файлов открывается за 101 мс, пока rustyfiles работает в фоне (Параметры › Дополнительно), и за 237 мс
+при холодном запуске приложения; File Explorer тратит на это 1.15 с. rustyfiles оказался самым быстрым из всех файловых менеджеров, что мы измеряли, включая Arke, — на каждой папке, и при холодном запуске, и в фоне. Цифры получены с помощью теста скорости, встроенного в приложение: Параметры › Тест скорости, так что вы можете проверить их на своём ПК.
 
 <details>
 <summary><b>Все измерения и способ их проведения</b></summary>
@@ -85,14 +111,14 @@
 
 | Папка | rustyfiles, в фоне | rustyfiles, с нуля | File Explorer | [Files](https://files.community) (в фоне) | [Arke](https://github.com/Koimsurai/Arke), в фоне | Arke, с нуля | [Explorer++](https://explorerplusplus.com) | [Double Commander](https://doublecmd.sourceforge.io) |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| Пустая папка | **57 мс** | 198 мс | 973 мс | 471 мс | 95 мс | 348 мс | 494 мс | 544 мс |
-| 1,000 файлов | 96 мс | 209 мс | 1,147 мс | 1,444 мс | **76 мс** | 334 мс | 824 мс | 590 мс |
-| 10,000 файлов | 93 мс | 221 мс | 1,088 мс | 878 мс | **77 мс** | 336 мс | 1,986 мс | 589 мс |
-| 100,000 файлов | **105 мс** | 211 мс | 1,148 мс | 3,661 мс | 107 мс | 358 мс | 14,913 мс | 1,395 мс |
-| 2,000 изображений | 99 мс | 201 мс | 1,152 мс | 1,230 мс | **91 мс** | 352 мс | 839 мс | 548 мс |
-| Память после вывода списка из 100,000 файлов | 52 МБ | 62 МБ | 87 МБ | 301 МБ | 51 МБ | 64 МБ | 226 МБ | 140 МБ |
+| Пустая папка | **52 мс** | 180 мс | 972 мс | 700 мс | 74 мс | 291 мс | 494 мс | 544 мс |
+| 1,000 файлов | **52 мс** | 195 мс | 1,147 мс | 1,489 мс | 78 мс | 300 мс | 824 мс | 590 мс |
+| 10,000 файлов | **55 мс** | 216 мс | 1,088 мс | 1,707 мс | 84 мс | 313 мс | 1,986 мс | 589 мс |
+| 100,000 файлов | **101 мс** | 237 мс | 1,148 мс | 3,962 мс | 111 мс | 362 мс | 14,913 мс | 1,395 мс |
+| 2,000 изображений | **49 мс** | 191 мс | 1,152 мс | 1,401 мс | 51 мс | 302 мс | 839 мс | 548 мс |
+| Память после вывода списка из 100,000 файлов | 52 МБ | 63 МБ | 87 МБ | 278 МБ | 73 МБ | 66 МБ | 226 МБ | 140 МБ |
 
-[Sigma File Manager](https://github.com/aleksey-hoffman/sigma-file-manager) запускается за 346 мс; ему нельзя указать, какую папку открыть, поэтому отдельной строки у него нет. Измерено на одном компьютере (Ryzen 7 9800X3D, 32 ГБ, NVMe SSD, Windows 11) 2026-12-02 с rustyfiles 1.0.7, Files 4.3, Arke 0.11, Explorer++ и Double Commander (текущие версии). Память — это приватный рабочий набор собственного процесса окна (цифра из Диспетчера задач); у приложений с несколькими процессами учитывается только он.
+[Sigma File Manager](https://github.com/aleksey-hoffman/sigma-file-manager) запускается за 346 мс; ему нельзя указать, какую папку открыть, поэтому отдельной строки у него нет. Измерено на одном компьютере (Ryzen 7 9800X3D, 32 ГБ, NVMe SSD, Windows 11): rustyfiles 1.1.5, Files 4.3 и Arke 0.12 — 2026-12-08; File Explorer (кроме пустой папки), Explorer++ и Double Commander — 2026-12-02. Память — это приватный рабочий набор собственного процесса окна (цифра из Диспетчера задач); у приложений с несколькими процессами учитывается только он.
 
 #### Папка из 100,000 файлов, которая постоянно меняется
 
@@ -192,8 +218,10 @@ rustyfiles ведёт индекс имён локальных дисков и �
 
 |  | rustyfiles | Движок Windows (File Explorer) |
 |---|--:|--:|
-| 20,000 файлов в Корзину | **0.03 с** | 2.7 с |
+| 20,000 файлов (2.48 ГБ) в Корзину | **0.02 с** | 2.3 с |
 | Распаковка ZIP из 10,000 файлов | **3.2 с** | 26.2 с |
+
+Гонка с Корзиной взята из [собственного теста Arke](https://github.com/Koimsurai/Arke/blob/main/docs/benchmarks.md): 20 папок по 1,000 файлов, время от нажатия Delete до исчезновения папки. Arke 0.12 потратил 22 мс на те же файлы (медиана трёх запусков; rustyfiles — 19 мс).
 
 Движок копирования сам обрабатывает конфликты имён (заменить, пропустить или оставить оба), умеет приостанавливать и возобновлять, может проверять каждую копию побайтно и ограничивать скорость. Скрипт теста копирования: `crates/rf-win/examples/copybench.rs`.
 
@@ -204,27 +232,25 @@ rustyfiles ведёт индекс имён локальных дисков и �
 ## Что умеет
 
 - **Просмотр.** Вкладки, которые можно вытащить в отдельное окно, сохранённые сеансы, двухпанельный режим, виды «Таблица», «Сетка»,
-  «Список» и «Столбцы», группировка, панель предпросмотра, цветные метки, Полка, сетевые ресурсы и FTP.
+  «Список», «Столбцы» и «Фото», группировка, панель предпросмотра, цветные метки, Полка, сетевые ресурсы, FTP и SFTP.
 - **Файлы.** Отмена и повтор, массовое переименование, размеры папок по запросу, использование диска с treemap, полное контекстное
   меню Explorer, перетаскивание с любыми другими приложениями.
 - **Архивы.** ZIP, 7z, RAR, tar и ISO открываются как папки; внутри ZIP, 7z и tar можно редактировать.
+- **Конвертация.** Правый клик › Конвертировать превращает изображения, звук, видео, документы, таблицы и архивы в другие форматы.
 - **Поиск.** Индекс имён ваших дисков и быстрый поиск (<kbd>Alt</kbd>+<kbd>Space</kbd>) приложений, файлов, закладок
   и параметров Windows.
 - **Windows.** По желанию — файловый менеджер по умолчанию, включая <kbd>Win</kbd>+<kbd>E</kbd> и диалоги «Открыть» и «Сохранить»
-  других приложений.
+  других приложений. Экспериментально: Dock, «Пуск» и рабочий стол, даже вместо Explorer.
 - **49 языков**, по языку системы.
 
 <details>
 <summary><b>Все возможности подробно</b></summary>
 
-**Просмотр.** Вкладки можно перетаскивать для изменения порядка или вытаскивать в новое окно. Сохраните вкладки окна,
+**Просмотр.** Вкладки можно перетаскивать для изменения порядка или вытаскивать в новое окно; вкладку можно закрепить и дать ей имя. Сохраните вкладки окна,
 включая разделённые панели, как именованный сеанс и откройте его позже. Новая вкладка открывает «Главную» или папку,
-в которой вы находитесь (Параметры › Общие). Двухпанельный режим. Виды «Таблица», «Сетка», «Список» и «Столбцы» (список может
-заполняться по столбцам, как в Explorer), компактные элементы, как компактный вид в Explorer, группировка, панель предпросмотра,
-поиск, цветные метки, Полка, библиотеки, сетевые ресурсы и FTP. Столбец состояния Git. Размеры папок по запросу: нажмите
+в которой вы находитесь (Параметры › Общие). Двухпанельный режим. Виды «Таблица», «Сетка», «Список» и «Столбцы» (список может заполняться по столбцам, как в Explorer), вид «Фото», который раскладывает изображения по их собственным пропорциям (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>6</kbd>), компактные элементы, как компактный вид в Explorer, группировка, панель предпросмотра, поиск, цветные метки, Полка, библиотеки, сетевые ресурсы, FTP и SFTP (папки сервера открываются во вкладке). Таблицу можно сортировать по нескольким столбцам: <kbd>Shift</kbd>+клик по второму заголовку. Миниатюры хранятся на диске, поэтому папка открывается быстрее со второго раза (Параметры › Файлы). Столбец состояния Git. Размеры папок по запросу: нажмите
 «Вычислить размер»; они запоминаются между перезапусками и могут показывать размер на диске. «Показать использование диска»
-для папки или диска выводит, что занимает место, от самого большого к меньшему, рядом с treemap, по которому можно кликать.
-Виртуальные папки, такие как Libraries и Gallery, открываются в rustyfiles, а устройства, которые Windows показывает в разделе
+для папки или диска выводит, что занимает место, от самого большого к меньшему, рядом с treemap, по которому можно кликать, и находит файлы с одинаковым содержимым, чтобы лишние копии можно было отправить в Корзину, оставив по одной. Виртуальные папки, такие как Libraries и Gallery, открываются в rustyfiles, а устройства, которые Windows показывает в разделе
 «Этот компьютер» (телефоны по USB или через Phone Link), появляются в разделе «Устройства» на «Главной». Облачные папки,
 которые знает Windows (OneDrive, Proton Drive, Dropbox, MEGA и другие), есть на боковой панели.
 
@@ -239,12 +265,14 @@ rustyfiles ведёт индекс имён локальных дисков и �
 наш собственный движок на чистом Rust (также [на crates.io](https://crates.io/crates/rarchive)): он декодирует архив WinRAR
 на 1.3 ГБ в десять раз быстрее UnRAR.
 
+**Конвертация.** Правый клик › Конвертировать записывает изображения (JPEG, PNG, WebP, AVIF, GIF, ICO, JPEG XL, SVG и RAW камер на входе), звук (MP3, AAC, FLAC, WAV, AIFF, OGG, Opus на входе), видео (MP4, только звук, анимированный GIF, кадр как изображение), документы (Markdown, HTML и текст в PDF и DOCX, изображения в один PDF, страницы PDF в изображения), таблицы (CSV, TSV, XLSX, ODS, JSON, HTML, Markdown) и архивы (в ZIP, 7z или tar.zst) в другие форматы, рядом с оригиналами. Код наш; для AAC и видео используются кодировщики Windows. Клик средней кнопкой по файлу открывает кольцо форматов, в которые он может превратиться; <kbd>Shift</kbd>+клик спрашивает параметры формата (качество, битрейт и так далее) и может оставить их по умолчанию. `rustyfiles convert <файлы> --to <формат>` делает то же самое из терминала.
+
 **Windows.** По желанию — файловый менеджер по умолчанию: папки, <kbd>Win</kbd>+<kbd>E</kbd>, «Этот компьютер» и Корзина
 открываются в rustyfiles. По желанию диалоги «Открыть», «Сохранить» и «Выбор папки» других приложений тоже открываются
 в rustyfiles (Параметры › Дополнительно), а кнопка закрепления там сохраняет стартовую папку для каждого приложения.
 Изображения и видео, открытые в «Фотографиях» или другом приложении из Store, приходят со своей папкой, поэтому работают
 «Назад» и «Вперёд». Пути Explorer `/select,` и `shell:` работают. Mica, тёмная тема и системный акцентный цвет.
-Когда игра или рендер загружают GPU, отрисовка переходит на CPU и обратно без мерцания.
+Когда игра или рендер загружают GPU, отрисовка переходит на CPU и обратно без мерцания. В Параметрах двенадцать категорий, а «Быстрая настройка» на «Главной» перечисляет то, что даёт rustyfiles больше всего, в один клик. Программы чтения с экрана читают список файлов, вкладки, боковую панель, панель инструментов и окно «Открыть» и «Сохранить».
 
 **Команды в адресной строке.** Как в Explorer: нажмите <kbd>Ctrl</kbd>+<kbd>L</kbd>, введите `cmd`, `powershell`, `wt`
 или `code .` и нажмите <kbd>Enter</kbd>. Текст сначала воспринимается как место (путь, диск, `%VAR%`, `shell:`); папка или файл
@@ -272,7 +300,7 @@ rustyfiles ведёт индекс имён локальных дисков и �
 ## DirectLook
 
 Выберите файл и нажмите <kbd>Space</kbd>: видео и аудио со своим плеером, изображения, текст и код, содержимое архивов
-и карточка с подробностями для всего остального. Клавиши со стрелками перемещают по папке, пока она открыта. Это отдельная
+и карточка с подробностями для всего остального. Клавиши со стрелками перемещают по папке, пока она открыта; выберите два файла и нажмите <kbd>Space</kbd>, чтобы сравнить их. Текст можно выделять и копировать. Это отдельная
 программа, поэтому тяжёлое видео никогда не нагружает файловый менеджер, а если включить её, она работает и в Explorer,
 и на рабочем столе (Параметры › DirectLook).
 
@@ -310,10 +338,14 @@ rustyfiles ведёт индекс имён локальных дисков и �
 ([исходный код](https://github.com/gelenmedya/hyperdownload), MIT), которая загружается только когда вы нажимаете
 «Установить», перед этим проверяется по SHA-256 и удаляется в любой момент.
 
+## Дополнения
+
+В Параметры › Дополнения есть ещё два, они ставятся так же и сделаны нами (MIT): **HyperTask**, диспетчер задач, окно которого никогда не зависает ([исходный код](https://github.com/gelenmedya/hypertask)), его Dock может открывать вместо диспетчера задач Windows, и **inalterm**, терминал с GPU для Windows (экспериментально, [исходный код](https://github.com/gelenmedya/inalterm)). Пока только в main, в следующем выпуске: страница становится магазином карточек, каждая помечена как rustyfiles или «Сообщество», с разделом «Темы», который устанавливает цветовую тему и применяет её.
+
 ## Экспериментально на Windows: HyperGlass, Dock и рабочий стол
 
 Выключено по умолчанию и пока на ранней стадии: собрано и испытано на одном ПК с двумя мониторами. Ожидайте шероховатостей
-и, пожалуйста, сообщайте о том, что найдёте. Explorer продолжает работать в фоне; ничего из Windows не удаляется и не заменяется на диске.
+и, пожалуйста, сообщайте о том, что найдёте. В трёх из четырёх способов запуска rustyfiles (Параметры › Общие › Как работает rustyfiles) Explorer продолжает работать в фоне, и ничего из Windows не удаляется и не заменяется на диске. Четвёртый, rustyfiles как оболочка Windows, не запускает Explorer при входе; небольшой сторож возвращает Explorer, если что-то пойдёт не так, а удаление возвращает всё на место.
 
 <img alt="Рабочий стол с Dock rustyfiles внизу (три острова: Пуск и поиск, закреплённые и запущенные приложения, трей и часы), панель «Пуск» Dock открыта слева с закреплёнными приложениями и недавними файлами, HyperSearch посередине с приложениями, найденными по запросу adobe, и центр управления справа с Wi-Fi, Bluetooth, Ethernet, играющей песней, громкостью и яркостью" src="docs/readme/shell.png" width="100%">
 
@@ -328,6 +360,10 @@ rustyfiles ведёт индекс имён локальных дисков и �
   и панель уведомлений. Пока он включён, нажатие клавиши Windows открывает «Пуск» Dock, а <kbd>Alt</kbd>+<kbd>Tab</kbd>
   открывает его переключатель. Выключите Dock, и вернутся штатные элементы Windows.
 - **Рабочий стол**, нарисованный rustyfiles, идёт вместе с Dock: ваши обои и значки, с возможностью скруглённых углов.
+- **Стиль Dock** (Параметры › Dock): отдельные острова или одна панель, а приложения могут стоять прямо рядом с «Пуском» и поиском.
+- **HyperIsland** (Параметры › Dock › HyperIsland, по умолчанию выключен): средний остров вырастает вверх и показывает, что только что изменилось: громкость, яркость, начавшуюся песню, гарнитуру, зарядное устройство, язык клавиатуры, USB-накопитель, который можно безопасно извлечь.
+- **Как оболочка.** Без Explorer работают <kbd>Win</kbd>+<kbd>R</kbd>, <kbd>Win</kbd>+<kbd>I</kbd> и <kbd>Win</kbd>+<kbd>Space</kbd>, открываются Параметры Windows, а снимок экрана делается по <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>, кнопкой центра управления или `rustyfiles --snip`; в его уведомлении можно скопировать текст с картинки, распознанный собственным OCR Windows.
+- **HyperMouse** (пока только в main, по умолчанию выключен): движение указателя размывается, а указатель увеличивается, когда вы встряхиваете мышь.
 - **Яркость для каждого монитора.** Windows даёт ползунок только для встроенного экрана ноутбука; в центре управления Dock
   есть ползунок для каждого монитора. Внешние мониторы настраиваются по DDC/CI, который почти все настольные мониторы
   за последние пятнадцать лет понимают по DisplayPort, HDMI и DVI. Если у монитора нет ползунка, проверьте, что DDC/CI включён
@@ -344,6 +380,8 @@ rustyfiles ведёт индекс имён локальных дисков и �
 Обновляется сама, как приложение для Windows.
 
 ## Установка
+
+> **Скачивайте rustyfiles только из Releases этого репозитория, с [rustyfiles.com](https://rustyfiles.com), через winget, Scoop или с [SourceForge](https://sourceforge.net/projects/rustyfiles/).** rustyfiles.org и другие похожие сайты не наши: rustyfiles.org раздаёт копию со скрытым криптомайнером ([#1204](https://github.com/gelenmedya/rustyfiles/issues/1204)).
 
 **Windows.** [Скачайте rustyfiles-win-Setup.exe](https://github.com/gelenmedya/rustyfiles/releases/latest/download/rustyfiles-win-Setup.exe)
 (около 50 МБ) и откройте его. Если Windows пишет «Windows защитила ваш ПК», нажмите **Подробнее**, затем
@@ -367,7 +405,7 @@ scoop install rustyfiles/rustyfiles
 
 **Портативная версия или ARM64:** портативный zip и установщик ARM64 (`rustyfiles-win-arm64-Setup.exe`) есть на странице
 [Releases](https://github.com/gelenmedya/rustyfiles/releases). Требуется Windows 11 (Windows 10 не проверялась).
-Linux запланирован.
+Порт для Linux в работе в main; загрузки для Linux пока нет.
 
 **Папки и <kbd>Win</kbd>+<kbd>E</kbd> в rustyfiles:** включите Параметры › Дополнительно › Сделать файловым менеджером
 по умолчанию. Это можно отключить в любой момент.
@@ -404,7 +442,7 @@ cd rustyfiles
 
 </details>
 
-**Вопросы или идеи?** Заходите поздороваться в [Discord](https://discord.gg/K2banZ36zJ) или на
+**Вопросы или идеи?** Заходите поздороваться в [Discord](https://discord.gg/rustyfiles) или на
 [rustyfiles.com](https://rustyfiles.com).
 
 ## Устройство изнутри
@@ -419,7 +457,7 @@ cd rustyfiles
 | <kbd>Ctrl</kbd>+<kbd>F</kbd> | Поиск (<kbd>Enter</kbd> ищет и в подпапках) |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> или <kbd>F1</kbd> | Палитра команд |
 | <kbd>Ctrl</kbd>+<kbd>P</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> | Найти посещённую папку, найти вкладку |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd> … <kbd>5</kbd> | Таблица, сетка, столбцы, карточки, список |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd> … <kbd>6</kbd> | Таблица, сетка, столбцы, карточки, список, фото |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd>, <kbd>F6</kbd> | Двухпанельный режим, переключение панели |
 | <kbd>Shift</kbd>+<kbd>F5</kbd> / <kbd>Shift</kbd>+<kbd>F6</kbd> | Копировать, переместить в другую панель |
 | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>D</kbd> | Дублировать |
@@ -443,6 +481,9 @@ cd rustyfiles
 | `crates/rf-core` | Модель, общая для обеих платформ: расположения, история, записи, форматы |
 | `crates/rf-archive` | Операции с архивами: просмотр, распаковка, создание, редактирование |
 | `crates/rf-nearby` | Ferry, общий с приложением для macOS |
+| `crates/rf-convert` | Ядро конвертера: что во что превращается, и запись |
+| `crates/rf-launcher` | Маленький `rustyfiles.exe`, который установщик кладёт рядом с приложением |
+| `crates/rf-linux` | Порт для Linux, в работе |
 | `crates/rf-player` | Видео- и аудиоплеер DirectLook |
 | `crates/rustdecoder` | Наш собственный видеодвижок, в разработке: MP4/MOV и MKV/WebM; H.264, HEVC, VP9 и AV1 декодируются на видеокарте через D3D11 Video, побитно совпадают с ffmpeg / dav1d в его тестах; ProRes и DNxHR на CPU; аудио и синхронизация A/V ([design](docs/design/rustdecoder.md)) |
 | `macos/`, `crates/rf-mac` | Приложение для macOS (AppKit) и его мост к ядру на Rust |
@@ -493,7 +534,12 @@ Rust даёт скорость без сборщика мусора и отсе�
 ## Статус
 
 rustyfiles молод, а его автор пользуется им каждый день вместо Explorer. Приложение для macOS — первая бета на том же ядре,
-а Linux выйдет после неё. Отчёты об ошибках и pull request'ы приветствуются.
+а порт для Linux растёт в main. Отчёты об ошибках и pull request'ы приветствуются.
+
+## В прессе
+
+- [Windows File Explorer feels boring after switching to this free, open-source file manager](https://www.howtogeek.com/windows-file-explorer-boring-switching-to-free-open-source-file-manager/), How-To Geek, декабрь 2026
+- [RustyFiles for Windows 11: File Explorer Alternative Adds Dual Panes, Fast Previews and Malware Warnings](https://windowsforum.com/news/rustyfiles-for-windows-11-file-explorer-alternative-adds-dual-panes-fast-previews-and-malware-warnings.456774/), WindowsForum, декабрь 2026
 
 ## Где представлен
 
@@ -502,11 +548,20 @@ rustyfiles молод, а его автор пользуется им кажды
 - [Awesome Rust](https://github.com/rust-unofficial/awesome-rust#file-manager), в разделе File manager
 - [Scoop](https://scoop.sh), из собственного бакета (см. [Установка](#установка))
 
+## Участники
+
+Более ста человек прислали код в rustyfiles. Больше всех на сегодня сделали: [oakawol](https://github.com/oakawol), [denfry](https://github.com/denfry), [ElectroUndead](https://github.com/ElectroUndead), [pham-noah](https://github.com/pham-noah), [MSedgeMC](https://github.com/MSedgeMC), [NKrN2](https://github.com/NKrN2), [jokwa135](https://github.com/jokwa135), [ericplane](https://github.com/ericplane), [EgeKayseri](https://github.com/EgeKayseri), [RightFS](https://github.com/RightFS), [Ruchir317](https://github.com/Ruchir317), [JosueMeserom](https://github.com/JosueMeserom).
+
+Нашли проблемы безопасности и сообщили о них приватно, чтобы их исправили раньше, чем о них узнал кто-то ещё: [Ruchir317](https://github.com/Ruchir317), [ericplane](https://github.com/ericplane), [nqt-mnm](https://github.com/nqt-mnm), [Liam-G](https://github.com/Liam-G), [AlvistCruise](https://github.com/AlvistCruise), [pmrochen](https://github.com/pmrochen).
+
+Все, кто открывал issue, тестировал бету или помогал кому-то в Discord, тоже часть этого. Полный список на [GitHub](https://github.com/gelenmedya/rustyfiles/graphs/contributors).
+
 ## Спонсоры
 
 rustyfiles бесплатен и останется бесплатным. Эти люди поддерживают его разработку через [GitHub Sponsors](https://github.com/sponsors/gelenmedya) и [Buy Me a Coffee](https://buymeacoffee.com/ozerguzel). Спасибо!
 
 - [mul0095](https://github.com/mul0095)
+- [nqt-mnm](https://github.com/nqt-mnm)
 
 ## Благодарности
 

@@ -19,14 +19,14 @@
 //!    sends no mask key.
 //! 7. Stood down (or switched off) in the middle of a chord: the chord is closed and the interface is told (`Lost`) so that it closes
 //!    the switcher; the releases of what was swallowed are still swallowed.
-//! 8. Win+E, Win+D and Win+Shift+S (`Shared::combos_on`, only while no Explorer is the shell): the press of E or D, with a Windows key
+//! 8. Win+E, Win+D, Win+R, Win+I, Win+., Win+V and Win+Shift+S (`Shared::combos_on`, only while no Explorer is the shell): the press of E, D, . or V, with a Windows key
 //!    alone down before it (or of S, with Shift also down and nothing else), is swallowed and posted; its auto-repeats are swallowed; its release is swallowed because its press was (also after the
 //!    layer stood down); ONE mask key is sent for the hold, so that Windows' own Start does not open when the Windows key comes up
 //!    (the system never saw a key between the press and the release). The Windows key itself is still never swallowed.
 
 use std::sync::Arc;
 
-use super::machine::{VK_D, VK_E, VK_LWIN, VK_RWIN, VK_S, WinMachine, WinOutcome};
+use super::machine::{VK_D, VK_E, VK_I, VK_LWIN, VK_X, VK_OEM_PERIOD, VK_R, VK_RWIN, VK_S, VK_SPACE, VK_V, WinMachine, WinOutcome};
 use super::mask::MaskSender;
 use super::queue::Posted;
 use super::service::KeyProbe;
@@ -59,8 +59,8 @@ pub struct KeyLayer {
     /// The switcher could not be opened: Alt+Tab passes until Alt is released.
     given_up: bool,
     held: Held,
-    /// The keys of Win+E, Win+D and Win+Shift+S whose press was swallowed and whose release is still to come: `[E, D, S]`.
-    combo_down: [bool; 12],
+    /// The keys whose press was swallowed and whose release is still to come, indexed by `combo_slot`.
+    combo_down: [bool; 23],
     /// The mask key was sent for the current Windows-key hold because a chord of ours took a key.
     combo_masked: bool,
     /// The keyboard's own state, asked once at the press of E or D (see `on_event`); `None` in the layer's unit tests that do not need it.
@@ -78,10 +78,18 @@ impl KeyLayer {
             seq: 0,
             given_up: false,
             held: Held { lwin: win_left, rwin: win_right, ..Held::default() },
-            combo_down: [false; 12],
+            combo_down: [false; 23],
             combo_masked: false,
             probe: None,
         }
+    }
+
+    /// Seeds which Alt keys are already down when the hook starts, so their later release clears
+    /// `shared.believed` instead of leaving Alt believed-down.
+    pub fn with_alt_held(mut self, alt_left: bool, alt_right: bool) -> KeyLayer {
+        self.held.lalt = alt_left;
+        self.held.ralt = alt_right;
+        self
     }
 
     /// The layer confirms a Windows key is really down (the keyboard's own state) before it takes E or D: a belief the hook's events
@@ -129,10 +137,20 @@ impl KeyLayer {
         let mut taken = false;
         // (with only Win+E wanted the Windows key is watched for that chord alone: its tap stays Windows')
         let win_key = self.shared.win_on();
-        if (win_key || self.shared.win_e_on()) && !stale {
-            // About to decide on E or D with a Windows key believed down: ask the keyboard once (a cheap read, only on these two keys).
-            // If it says neither Windows key is down, the belief is stale: drop it, so the letter passes as the typing it is.
-            if k.down && !k.injected() && combo_slot(k.vk).is_some() && self.win.any_down() && let Some(p) = &self.probe && !p.down(VK_LWIN) && !p.down(VK_RWIN) {
+        // A Windows key that came in while the callback sat in its own SendInput passed to the system long ago, with no mask between
+        // its press and release. Acting on it now (a tap: a second Start toggle and a mask that comes too late) would open OUR Start
+        // on top of the Windows one that has opened already (issue 3238): the layer only learns which Windows keys are held.
+        if k.late {
+            self.win.observe_unseen(k.vk, k.down, k.injected());
+            if !self.win.any_down() {
+                self.combo_masked = false;
+            }
+        } else if (win_key || self.shared.win_e_on()) && !stale {
+            let shell_combos = win_key && self.shared.combos_on();
+            // About to decide on a chord with a Windows key believed down: ask the keyboard once.
+            // If neither Windows key is down, the belief is stale, so let the typing pass.
+            if k.down && !k.injected() && combo_slot(k.vk).is_some() && (shell_combos || !matches!(k.vk, VK_OEM_PERIOD | VK_V | VK_SPACE | super::machine::VK_TAB)) &&
+                self.win.any_down() && let Some(p) = &self.probe && !p.down(VK_LWIN) && !p.down(VK_RWIN) {
                 self.win.forget_held();
                 self.held.lwin = false;
                 self.held.rwin = false;
@@ -142,16 +160,18 @@ impl KeyLayer {
             let modifier_held = k.mods.shift() || k.mods.ctrl() || alt;
             // (Win+Shift+S needs to know that Shift is the ONLY modifier held)
             let shift_only = k.mods.shift() && !k.mods.ctrl() && !alt;
-            match self.win.feed_ex(k.vk, k.down, k.injected(), modifier_held, shift_only) {
+            match self.win.feed_ex(k.vk, k.down, k.injected(), modifier_held, shift_only, shell_combos) {
                 WinOutcome::Tap if win_key => {
                     // the mask goes in BEFORE the release is let through; in log-only mode nothing is sent
                     self.send_mask(log_only);
                     self.shared.post(Posted::StartTap);
                 }
                 WinOutcome::Combo(c)
-                    if (win_key && self.shared.combos_on())
+                    if (shell_combos && !matches!(c, super::machine::Combo::Search | super::machine::Combo::ControlCentre | super::machine::Combo::Notifications))
                         || (c == super::machine::Combo::Explorer && self.shared.win_e_on())
-                        || (matches!(c, super::machine::Combo::App(_)) && win_key && self.shared.digits_on()) =>
+                        || (matches!(c, super::machine::Combo::App(_)) && win_key && self.shared.digits_on())
+                        || (c == super::machine::Combo::Search && win_key && self.shared.search_on())
+                        || (win_key && self.shared.panel_on(c)) =>
                 {
                     // one mask for the hold: the system will see the Windows key go down and up with nothing between
                     if !self.combo_masked {
@@ -253,7 +273,7 @@ impl KeyLayer {
     }
 }
 
-/// Which of the three taken keys a virtual key is: `[E, D, S]`.
+/// Where a taken virtual key's press is tracked.
 fn combo_slot(vk: u32) -> Option<usize> {
     match vk {
         VK_E => Some(0),
@@ -261,6 +281,25 @@ fn combo_slot(vk: u32) -> Option<usize> {
         VK_S => Some(2),
         // (Win+1 .. Win+9)
         0x31..=0x39 => Some(3 + (vk - 0x31) as usize),
+        // (Win+0, issue 2701)
+        0x30 => Some(19),
+        VK_OEM_PERIOD => Some(12),
+        VK_V => Some(13),
+        // (Win+R, issue 1075)
+        VK_R => Some(14),
+        // (Win+Space: the next keyboard layout)
+        VK_SPACE => Some(15),
+        // (Win+I: Windows Settings, issue 2279)
+        VK_I => Some(16),
+        // (Win+X: the system tools menu)
+        VK_X => Some(17),
+        // (Win+Q, with Win+S: the dock's search)
+        super::machine::VK_Q => Some(18),
+        // (Win+Tab with no Explorer: the switcher, issue 2731)
+        super::machine::VK_TAB => Some(20),
+        // (Win+A and Win+N: the dock's control centre and notifications)
+        super::machine::VK_A => Some(21),
+        super::machine::VK_N => Some(22),
         _ => None,
     }
 }
@@ -352,6 +391,22 @@ mod tests {
         assert!(!r.win_up(VK_LWIN), "the release passes");
         assert_eq!(r.mask.sent(), 1, "the mask went in during the release's callback, before the release was let through");
         assert_eq!(r.posted(), vec![Posted::StartTap]);
+    }
+
+    #[test]
+    fn a_tap_told_late_is_not_acted_on_and_the_next_tap_still_is() {
+        // the second tap of a double tap came in while the first one's mask was inside SendInput: it passed already, so no Start
+        // toggle and no mask now (issue 3238)
+        let mut r = rig();
+        r.feed.push_raw_late(VK_LWIN, 0x5B, 0, true);
+        r.feed.push_raw_late(VK_LWIN, 0x5B, 0, false);
+        assert_eq!(r.mask.sent(), 0, "a mask after the release has passed would be too late");
+        assert_eq!(r.posted(), vec![]);
+        // and the layer's belief is back in step: the next ordinary tap is a tap
+        r.win_down(VK_LWIN);
+        r.win_up(VK_LWIN);
+        assert_eq!(r.posted(), vec![Posted::StartTap]);
+        assert_eq!(r.mask.sent(), 1);
     }
 
     #[test]
@@ -843,6 +898,54 @@ mod tests {
     }
 
     #[test]
+    fn win_and_tab_opens_the_switcher_only_with_no_explorer() {
+        // issue 2731: with no Explorer, Task View is not there and Win+Tab did nothing
+        use crate::winkey::Combo;
+        for shell in [false, true] {
+            let mut r = combo_rig(false);
+            r.shared.set_combos(shell);
+            assert!(!r.win_down(VK_LWIN));
+            assert_eq!(r.feed.push_raw(0x09, 0x0F, 0, true), shell, "the press of Tab is taken in shell mode only");
+            assert_eq!(r.feed.push_raw(0x09, 0x0F, 0, false), shell);
+            assert!(!r.win_up(VK_LWIN));
+            if shell {
+                assert_eq!(r.posted(), vec![Posted::WinCombo(Combo::TaskView)]);
+            } else {
+                assert!(r.posted().is_empty(), "beside Explorer Win+Tab stays Task View");
+            }
+        }
+    }
+
+    #[test]
+    fn both_input_panel_shortcuts_are_taken_once_only_in_shell_mode() {
+        use crate::shellhost::input_panel::View;
+        use crate::winkey::Combo;
+
+        for (key, scan, view) in [(VK_OEM_PERIOD, 0x34, View::Emoji), (VK_V, 0x2F, View::Clipboard)] {
+            for shell in [false, true] {
+                let mut r = combo_rig(false);
+                r.shared.set_combos(shell);
+                assert!(!r.win_down(VK_LWIN));
+                assert_eq!(r.feed.push_raw(key, scan, 0, true), shell);
+                assert_eq!(r.feed.push_raw(key, scan, 0, true), shell, "repeat follows the press");
+                assert_eq!(r.feed.push_raw(key, scan, 0, false), shell, "release follows the press");
+                if !shell {
+                    r.shared.set_digits(true);
+                    assert!(!r.feed.push_raw(0x33, 0x04, 0, true), "the same Windows-key hold cannot start a dock chord");
+                    assert!(!r.feed.push_raw(0x33, 0x04, 0, false));
+                }
+                assert!(!r.win_up(VK_LWIN));
+                if shell {
+                    assert_eq!(r.posted(), vec![Posted::WinCombo(Combo::InputPanel(view))]);
+                } else {
+                    assert!(r.posted().is_empty());
+                }
+                assert_eq!(r.mask.sent(), u32::from(shell));
+            }
+        }
+    }
+
+    #[test]
     fn win_and_e_takes_the_e_posts_the_chord_masks_once_and_never_opens_start() {
         let mut r = combo_rig(false);
         assert!(!r.win_down(VK_LWIN));
@@ -898,12 +1001,83 @@ mod tests {
         assert!(r.feed.push_raw(key_3, scan_3, 0, false), "and its release");
         r.win_up(VK_LWIN);
         assert_eq!(r.posted(), vec![Posted::WinCombo(Combo::App(2))]);
+        // Win+0 is the tenth app (issue 2701)
+        r.win_down(VK_LWIN);
+        assert!(r.feed.push_raw(0x30, 0x0B, 0, true), "the press of 0 is swallowed");
+        assert!(r.feed.push_raw(0x30, 0x0B, 0, false));
+        r.win_up(VK_LWIN);
+        assert_eq!(r.posted(), vec![Posted::WinCombo(Combo::App(9))]);
         r.shared.set_digits(false);
         r.win_down(VK_LWIN);
         assert!(!r.feed.push_raw(key_3, scan_3, 0, true), "off: the press of 3 passes");
         r.feed.push_raw(key_3, scan_3, 0, false);
         r.win_up(VK_LWIN);
         assert!(r.posted().is_empty());
+    }
+
+    /// Win+S and Win+Q open the dock's search when Settings asks for it, beside Explorer too; otherwise they are Windows' search,
+    /// also while the other chords are ours (no Explorer).
+    #[test]
+    fn win_s_and_win_q_are_taken_only_while_the_search_is_on() {
+        use crate::winkey::machine::{Combo, VK_Q};
+        const SCAN_Q: u32 = 0x10;
+        let mut r = combo_rig(false);
+        for (key, scan) in [(KEY_S, SCAN_S), (VK_Q, SCAN_Q)] {
+            r.win_down(VK_LWIN);
+            assert!(!r.feed.push_raw(key, scan, 0, true), "off: {key:#x} passes");
+            r.feed.push_raw(key, scan, 0, false);
+            r.win_up(VK_LWIN);
+        }
+        assert!(r.posted().is_empty());
+        r.shared.set_search(true);
+        for (key, scan) in [(KEY_S, SCAN_S), (VK_Q, SCAN_Q)] {
+            r.win_down(VK_LWIN);
+            assert!(r.feed.push_raw(key, scan, 0, true), "on: the press of {key:#x} is swallowed");
+            assert!(r.feed.push_raw(key, scan, 0, false), "and its release");
+            r.win_up(VK_LWIN);
+        }
+        assert_eq!(r.posted(), vec![Posted::WinCombo(Combo::Search), Posted::WinCombo(Combo::Search)]);
+        // Win+Shift+S stays the snip
+        r.win_down(VK_LWIN);
+        r.feed.push_raw(VK_LSHIFT, SCAN_SHIFT, 0, true);
+        assert!(r.feed.push_raw(KEY_S, SCAN_S, 0, true));
+        r.feed.push_raw(KEY_S, SCAN_S, 0, false);
+        r.feed.push_raw(VK_LSHIFT, SCAN_SHIFT, 0, false);
+        r.win_up(VK_LWIN);
+        assert_eq!(r.posted(), vec![Posted::WinCombo(Combo::Snip)]);
+    }
+
+    /// Win+A and Win+N open the dock's control centre and notifications while the dock says so (each on its own), and are Windows'
+    /// otherwise, also while the other chords are ours (no Explorer: nothing answers them then, but that is the dock's setting to make).
+    #[test]
+    fn win_a_and_win_n_are_taken_only_while_their_panel_is_the_docks() {
+        use crate::winkey::machine::{Combo, VK_A, VK_N};
+        const SCAN_A: u32 = 0x1E;
+        const SCAN_N: u32 = 0x31;
+        let mut r = combo_rig(false);
+        for (key, scan) in [(VK_A, SCAN_A), (VK_N, SCAN_N)] {
+            r.win_down(VK_LWIN);
+            assert!(!r.feed.push_raw(key, scan, 0, true), "off: {key:#x} passes");
+            r.feed.push_raw(key, scan, 0, false);
+            r.win_up(VK_LWIN);
+        }
+        assert!(r.posted().is_empty());
+        r.shared.set_panels(true, false);
+        r.win_down(VK_LWIN);
+        assert!(r.feed.push_raw(VK_A, SCAN_A, 0, true), "the control centre is ours: Win+A is swallowed");
+        assert!(r.feed.push_raw(VK_A, SCAN_A, 0, false), "and its release");
+        r.win_up(VK_LWIN);
+        r.win_down(VK_LWIN);
+        assert!(!r.feed.push_raw(VK_N, SCAN_N, 0, true), "the notifications are not: Win+N passes");
+        r.feed.push_raw(VK_N, SCAN_N, 0, false);
+        r.win_up(VK_LWIN);
+        assert_eq!(r.posted(), vec![Posted::WinCombo(Combo::ControlCentre)]);
+        r.shared.set_panels(false, true);
+        r.win_down(VK_LWIN);
+        assert!(r.feed.push_raw(VK_N, SCAN_N, 0, true));
+        assert!(r.feed.push_raw(VK_N, SCAN_N, 0, false));
+        r.win_up(VK_LWIN);
+        assert_eq!(r.posted(), vec![Posted::WinCombo(Combo::Notifications)]);
     }
 
     #[test]
@@ -962,8 +1136,8 @@ mod tests {
         r.feed.push_raw(KEY_E, SCAN_E, 0, false);
         r.feed.push_raw(VK_LSHIFT, 0x2A, 0, false);
         r.win_up(VK_LWIN);
-        // Win+L, Win+R, Win+Tab
-        for key in [0x4C, 0x52, 0x09] {
+        // Win+L, Win+K (Win+Tab is ours with no Explorer since issue 2731: see `win_and_tab_opens_the_switcher_only_with_no_explorer`)
+        for key in [0x4C, 0x4B] {
             r.win_down(VK_LWIN);
             assert!(!r.feed.push_raw(key, 0x1E, 0, true));
             r.feed.push_raw(key, 0x1E, 0, false);
@@ -974,9 +1148,10 @@ mod tests {
         assert!(!r.feed.push_raw(KEY_E, SCAN_E, LLKHF_INJECTED, true));
         r.feed.push_raw(KEY_E, SCAN_E, LLKHF_INJECTED, false);
         r.win_up(VK_LWIN);
-        // (a key a program sent is not the user's key: it does not spoil the tap, so that hold ends as a tap, as the machine says)
-        assert_eq!(r.posted(), vec![Posted::StartTap]);
-        assert_eq!(r.mask.sent(), 1, "only that tap's mask");
+        // (a key a program sent while the Windows key is held makes the hold a chord, as it does for Windows' own Start: a hotkey
+        // daemon sends one in place of the key it took, issue 2308; it is still not answered as a chord of ours)
+        assert!(r.posted().is_empty());
+        assert_eq!(r.mask.sent(), 0);
     }
 
     #[test]
@@ -1192,5 +1367,88 @@ mod tests {
         assert!(!r.feed.push_raw(KEY_S, SCAN_S, LLKHF_INJECTED, false));
         assert_eq!(r.posted(), vec![]);
         assert_eq!(r.mask.sent(), 0);
+    }
+
+    #[test]
+    fn win_i_opens_windows_settings_only_with_no_explorer_as_the_shell() {
+        // (issue 2279: Explorer is the one that answers Win+I, so with no Explorer Settings never opened from the keyboard)
+        use crate::winkey::machine::{Combo, VK_I};
+        const SCAN_I: u32 = 0x17;
+        let mut r = combo_rig(false);
+        r.win_down(VK_LWIN);
+        assert!(r.feed.push_raw(VK_I, SCAN_I, 0, true), "I press is swallowed");
+        assert!(r.feed.push_raw(VK_I, SCAN_I, 0, true), "I auto-repeat is swallowed");
+        assert!(r.feed.push_raw(VK_I, SCAN_I, 0, false), "I release follows its press");
+        assert!(!r.win_up(VK_LWIN), "the Windows key itself always passes");
+        assert_eq!(r.posted(), vec![Posted::WinCombo(Combo::Settings)]);
+        assert_eq!(r.mask.sent(), 1);
+
+        // Beside Explorer: Win+I stays Explorer's
+        let mut beside = rig_with(true, false, false);
+        beside.shared.set_win_e(true);
+        beside.shared.set_digits(true);
+        beside.win_down(VK_LWIN);
+        assert!(!beside.feed.push_raw(VK_I, SCAN_I, 0, true));
+        assert!(!beside.feed.push_raw(VK_I, SCAN_I, 0, false));
+        beside.win_up(VK_LWIN);
+        assert_eq!(beside.posted(), vec![]);
+        assert_eq!(beside.mask.sent(), 0);
+    }
+
+    #[test]
+    fn win_x_opens_the_system_tools_menu_only_with_no_explorer_as_the_shell() {
+        // (Explorer is the one that answers Win+X, so with no Explorer the system tools menu never opened from the keyboard)
+        use crate::winkey::machine::{Combo, VK_X};
+        const SCAN_X: u32 = 0x2D;
+        let mut r = combo_rig(false);
+        r.win_down(VK_LWIN);
+        assert!(r.feed.push_raw(VK_X, SCAN_X, 0, true), "X press is swallowed");
+        assert!(r.feed.push_raw(VK_X, SCAN_X, 0, false), "X release follows its press");
+        assert!(!r.win_up(VK_LWIN), "the Windows key itself always passes");
+        assert_eq!(r.posted(), vec![Posted::WinCombo(Combo::SystemMenu)]);
+        assert_eq!(r.mask.sent(), 1);
+
+        // Beside Explorer: Win+X stays Explorer's
+        let mut beside = rig_with(true, false, false);
+        beside.shared.set_win_e(true);
+        beside.win_down(VK_LWIN);
+        assert!(!beside.feed.push_raw(VK_X, SCAN_X, 0, true));
+        assert!(!beside.feed.push_raw(VK_X, SCAN_X, 0, false));
+        beside.win_up(VK_LWIN);
+        assert_eq!(beside.posted(), vec![]);
+    }
+
+    #[test]
+    fn win_r_swallows_r_masks_once_and_posts_only_when_combos_are_on() {
+        use crate::winkey::machine::Combo;
+        const SCAN_R: u32 = 0x13;
+        let mut r = combo_rig(false);
+        r.win_down(VK_LWIN);
+        assert!(r.feed.push_raw(VK_R, SCAN_R, 0, true), "R press is swallowed");
+        assert!(r.feed.push_raw(VK_R, SCAN_R, 0, true), "R auto-repeat is swallowed");
+        assert!(r.feed.push_raw(VK_R, SCAN_R, 0, false), "R release follows its press");
+        assert!(!r.win_up(VK_LWIN), "the Windows key itself always passes");
+        assert_eq!(r.posted(), vec![Posted::WinCombo(Combo::Run)]);
+        assert_eq!(r.mask.sent(), 1);
+
+        // Beside Explorer (`combos` off, even with `win_e` and `digits` on): Win+R is left untouched
+        let mut beside = rig_with(true, false, false);
+        beside.shared.set_win_e(true);
+        beside.shared.set_digits(true);
+        beside.win_down(VK_LWIN);
+        assert!(!beside.feed.push_raw(VK_R, SCAN_R, 0, true));
+        assert!(!beside.feed.push_raw(VK_R, SCAN_R, 0, false));
+        beside.win_up(VK_LWIN);
+        assert_eq!(beside.posted(), vec![]);
+        assert_eq!(beside.mask.sent(), 0);
+
+        // A stale Windows-key belief must not swallow a plain typed `r`
+        let probe = Arc::new(crate::winkey::fakes::FakeProbe::default());
+        let mut stale = rig_probing(true, false, false, Some(probe));
+        stale.shared.set_combos(true);
+        stale.win_down(VK_LWIN);
+        assert!(!stale.feed.push_raw(VK_R, SCAN_R, 0, true), "probe says Win is up: R passes as typing");
+        assert!(!stale.feed.push_raw(VK_R, SCAN_R, 0, false));
+        assert_eq!(stale.posted(), vec![]);
     }
 }

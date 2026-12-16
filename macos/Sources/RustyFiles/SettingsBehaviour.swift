@@ -37,6 +37,24 @@ extension AppSettings {
         set { store(newValue, "newTabAddress") }
     }
 
+    /// Tabs have their × (off: ⌘W and a middle click close them; Windows' tab_close_buttons).
+    static var tabCloseButtons: Bool {
+        get { flag("tabCloseButtons", true) }
+        set { store(newValue, "tabCloseButtons") }
+    }
+
+    /// A folder's tab has a button that opens Terminal in that folder (Windows' tab_terminal_button).
+    static var tabTerminal: Bool {
+        get { flag("tabTerminal", false) }
+        set { store(newValue, "tabTerminal") }
+    }
+
+    /// Each tab as wide as its name, 72 to 220 points, instead of all alike (Windows' tab_fit_names).
+    static var tabsFitNames: Bool {
+        get { flag("tabsFitNames", false) }
+        set { store(newValue, "tabsFitNames") }
+    }
+
     /// Tabs show the folder's whole path in smaller text instead of its name.
     static var tabPath: Bool {
         get { flag("tabPath", false) }
@@ -52,6 +70,25 @@ extension AppSettings {
     static var dualPanePaths: Bool {
         get { flag("dualPanePaths", true) }
         set { store(newValue, "dualPanePaths") }
+    }
+
+    /// A click on the name of the item already selected renames it once the double-click time is
+    /// over, as in Finder and Explorer.
+    static var slowClickRename: Bool {
+        get { flag("slowClickRename", true) }
+        set { store(newValue, "slowClickRename") }
+    }
+
+    /// Letters typed in a folder go to the filter box instead of selecting the item they start (Windows' type_to_filter).
+    static var typeToFilter: Bool {
+        get { flag("typeToFilter", false) }
+        set { store(newValue, "typeToFilter") }
+    }
+
+    /// Dual pane: the two panes one above the other instead of side by side (Windows' dual_pane_vertical).
+    static var dualStacked: Bool {
+        get { flag("dualStacked", false) }
+        set { store(newValue, "dualStacked") }
     }
 
     /// Closing the window's only tab: "window" closes the window, "home" keeps it and goes Home
@@ -205,13 +242,26 @@ extension AppSettings {
         set { store(newValue, "openAfterExtract") }
     }
 
-    /// Two fingers swiped left or right on the trackpad go back and forward (issue 430).
+    /// Whether horizontal swipes navigate back and forward by default.
     static var swipeNavigation: Bool {
         get { flag("swipeNavigation", true) }
         set { store(newValue, "swipeNavigation") }
     }
 
     /// The Size column shows folders' sizes by itself, worked out in the background.
+    /// Folder sizes are worked out at the top of a drive too (/, a USB disk's root), as on
+    /// Windows; off, they are there only on "Calculate size" (issue 324, 963).
+    static var folderSizesAtDriveTop: Bool {
+        get { flag("folderSizesAtDriveTop", false) }
+        set { store(newValue, "folderSizesAtDriveTop") }
+    }
+
+    /// Folder sizes are worked out on network shares too (Windows' folder_sizes_on_network); off: only on this Mac's disks.
+    static var folderSizesOnNetwork: Bool {
+        get { flag("folderSizesOnNetwork", false) }
+        set { store(newValue, "folderSizesOnNetwork") }
+    }
+
     static var autoFolderSizes: Bool {
         get { flag("autoFolderSizes", false) }
         set { store(newValue, "autoFolderSizes") }

@@ -13,11 +13,13 @@ enum TileMetrics {
         let v = UserDefaults.standard.object(forKey: "tileSize") as? Int ?? 2
         return min(max(v, 0), sizes.count - 1)
     }
-    static var width: CGFloat { sizes[size].0 }
+    /// Settings › Appearance › Compact items: tiles closer together, names closer to their pictures.
+    static var compact: Bool { UserDefaults.standard.bool(forKey: "compactItems") }
+    static var width: CGFloat { sizes[size].0 - (compact ? 8 : 0) }
     /// Lines of a name under a tile (2 to 4; Windows' tile_name_lines, issue 452): the row grows
     /// by a line for each one past two.
     static var nameLines: Int { min(max(UserDefaults.standard.object(forKey: "tileNameLines") as? Int ?? 2, 2), 4) }
-    static var rowHeight: CGFloat { sizes[size].1 + CGFloat(nameLines - 2) * lineHeight }
+    static var rowHeight: CGFloat { sizes[size].1 + CGFloat(nameLines - 2) * lineHeight - (compact ? 4 : 0) }
     /// One line of `text_xs` (12 pt).
     static let lineHeight: CGFloat = 15
     static let gap: CGFloat = 4
@@ -40,32 +42,45 @@ final class ThumbnailCache {
         return c
     }()
     private var failed: Set<String> = []
+    /// The paths pictures were kept for (NSCache can't be walked): `forget(under:)` finds a
+    /// folder's among them without listing the folder again (issue 1693).
+    private var keys: Set<String> = []
     private var pending: [String: [(NSImage) -> Void]] = [:]
 
-    func cached(_ path: String) -> NSImage? { images.object(forKey: path as NSString) }
+    /// What a picture is kept under: the path with the size and modification time the listing
+    /// has, so a file replaced in place (Finder's Replace) is pictured again and not shown with
+    /// its old picture until the folder is left (issue 1976). Starts with the path, which
+    /// `forget(under:)` relies on. A replacement with the same size and time keeps the old one.
+    nonisolated static func key(_ path: String, size: UInt64, modifiedMs: Int64) -> String {
+        "\(path)\u{0}\(size)\u{0}\(modifiedMs)"
+    }
 
-    /// Calls `done` with the thumbnail when there is one (not at all when there is none).
-    func request(_ path: String, scale: CGFloat, done: @escaping (NSImage) -> Void) {
-        if let image = cached(path) { return done(image) }
-        guard !failed.contains(path) else { return }
-        if pending[path] != nil {
-            pending[path]?.append(done)
+    func cached(_ key: String) -> NSImage? { images.object(forKey: key as NSString) }
+
+    /// Calls `done` with the thumbnail of the file at `path` when there is one (not at all when
+    /// there is none). `key` comes from `key(_:size:modifiedMs:)`.
+    func request(_ path: String, key: String, scale: CGFloat, done: @escaping (NSImage) -> Void) {
+        if let image = cached(key) { return done(image) }
+        guard !failed.contains(key) else { return }
+        if pending[key] != nil {
+            pending[key]?.append(done)
             return
         }
-        pending[path] = [done]
+        pending[key] = [done]
         let side = TileMetrics.visual
         let request = QLThumbnailGenerator.Request(
             fileAt: URL(fileURLWithPath: path), size: CGSize(width: side, height: side), scale: scale, representationTypes: .thumbnail)
         QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { rep, _ in
             let cg = rep?.cgImage
             Task { @MainActor in
-                let waiting = ThumbnailCache.shared.pending.removeValue(forKey: path) ?? []
+                let waiting = ThumbnailCache.shared.pending.removeValue(forKey: key) ?? []
                 guard let cg else {
-                    ThumbnailCache.shared.failed.insert(path)
+                    ThumbnailCache.shared.failed.insert(key)
                     return
                 }
                 let image = NSImage(cgImage: cg, size: NSSize(width: CGFloat(cg.width) / scale, height: CGFloat(cg.height) / scale))
-                ThumbnailCache.shared.images.setObject(image, forKey: path as NSString, cost: cg.bytesPerRow * cg.height)
+                ThumbnailCache.shared.images.setObject(image, forKey: key as NSString, cost: cg.bytesPerRow * cg.height)
+                ThumbnailCache.shared.keys.insert(key)
                 waiting.forEach { $0(image) }
             }
         }
@@ -75,13 +90,16 @@ final class ThumbnailCache {
     func clear() {
         images.removeAllObjects()
         failed = []
+        keys = []
     }
 
-    /// Forgets a folder's thumbnails (its files changed).
+    /// Forgets a folder's thumbnails (its files changed). Only the paths kept are looked at: the
+    /// folder is not listed again, which on a slow share held up the window (issue 1693).
     func forget(under dir: String) {
         let prefix = dir.hasSuffix("/") ? dir : dir + "/"
-        // (NSCache can't be walked: the folder's own pictures are dropped by name)
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? [] { images.removeObject(forKey: (prefix + name) as NSString) }
+        let gone = keys.filter { $0.hasPrefix(prefix) }
+        for path in gone { images.removeObject(forKey: path as NSString) }
+        keys.subtract(gone)
         failed = failed.filter { !$0.hasPrefix(prefix) }
     }
 }
@@ -200,7 +218,8 @@ final class TileView: HoverView, NSViewToolTipOwner {
         picture.frame = NSRect(x: boxX + 2, y: 4 + 2, width: TileMetrics.visual, height: TileMetrics.visual)
         let b = max(16, min(28, TileMetrics.visual / 4))
         badge.frame = NSRect(x: picture.frame.minX + 4, y: picture.frame.maxY - b - 4, width: b, height: b)
-        label.frame = NSRect(x: 4, y: 4 + box + 4, width: bounds.width - 8, height: bounds.height - (4 + box + 4) - 4)
+        let under: CGFloat = TileMetrics.compact ? 1 : 4
+        label.frame = NSRect(x: 4, y: 4 + box + under, width: bounds.width - 8, height: bounds.height - (4 + box + under) - 4)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -226,6 +245,9 @@ final class TileView: HoverView, NSViewToolTipOwner {
 final class TileItem: NSCollectionViewItem {
     static let id = NSUserInterfaceItemIdentifier("tile")
     var path = ""
+    /// The thumbnail asked for (`ThumbnailCache.key`): an answer for an older version of the
+    /// file, arriving late, is not put over the newer one (issue 1976).
+    var thumbKey = ""
 
     var tile: TileView { view as! TileView }
 
@@ -297,8 +319,9 @@ final class TileCollectionView: NSCollectionView, NSServicesMenuRequestor {
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        let downItem = indexPathForItem(at: point)
         if event.clickCount == 1, isSelectable, allowsMultipleSelection,
-           indexPathForItem(at: point) == nil,
+           downItem == nil,
            !event.modifierFlags.contains(.control) {
             let initial = selectionIndexPaths
             let toggle = event.modifierFlags.contains(.command)
@@ -320,12 +343,22 @@ final class TileCollectionView: NSCollectionView, NSServicesMenuRequestor {
             return
         }
         super.mouseDown(with: event)
-        guard event.clickCount == 2 else { return }
-        if indexPathForItem(at: convert(event.locationInWindow, from: nil)) != nil {
-            list?.openSelected()
-        } else {
-            // Files › Double-click empty space to go up (issue 439)
-            list?.emptySpaceDoubleClicked()
+        if event.clickCount == 2 {
+            if indexPathForItem(at: convert(event.locationInWindow, from: nil)) != nil {
+                list?.openSelected()
+            } else {
+                // Files › Double-click empty space to go up (issue 439)
+                list?.emptySpaceDoubleClicked()
+            }
+        } else if event.clickCount == 1, let at = downItem,
+                  !event.modifierFlags.contains(.control),
+                  let up = NSApp.currentEvent, up.type == .leftMouseUp,
+                  hypot(up.locationInWindow.x - event.locationInWindow.x, up.locationInWindow.y - event.locationInWindow.y) < 4,
+                  indexPathForItem(at: convert(up.locationInWindow, from: nil)) == at,
+                  selectionIndexPaths == [at],
+                  let list {
+            // Files › Open items with a single click, in grid layouts too (issue 1511)
+            list.singleClickRow(list.gridRow(at), modifiers: event.modifierFlags)
         }
     }
 

@@ -14,6 +14,13 @@ pub const REPO: &str = "https://github.com/gelenmedya/rustyfiles";
 /// AppUserModelID of the installed app (Velopack names shortcuts "velopack.<pack id>").
 pub const APP_ID: &str = "velopack.rustyfiles";
 
+/// The id this copy's windows have on the taskbar: the portable copy's own, so that its windows neither group under the installed
+/// copy's pinned button nor start the installed copy from it (discussion 1208). Notifications keep [`APP_ID`], which is the one
+/// a shortcut is registered for.
+pub fn window_app_id() -> &'static str {
+    if rf_win::portable::data_dir().is_some() { "velopack.rustyfiles.portable" } else { APP_ID }
+}
+
 /// Whether a process started with this first argument may apply a waiting update as it starts. Velopack does that before any code
 /// of ours runs, and it ends every running rustyfiles process to do it.
 ///
@@ -23,7 +30,21 @@ pub const APP_ID: &str = "velopack.rustyfiles";
 /// no argument, a folder or file to open, or a Settings page. Everything that begins with `--` otherwise is a side process (and
 /// the updater's own hooks, which never apply anything). The update is not lost: the next such start applies it, and so does the
 /// button in Settings and in the status bar.
-pub fn applies_update_at_start(first_arg: Option<&str>) -> bool {
+///
+/// WHY NOT A `packaged` ONE (the update of issue 1711): started by a program inside an MSIX package, we can run inside that package too
+/// (an Open/Save dialog there starts us with `--pick`, and with no rustyfiles running yet that process stays as the main app). Windows
+/// can send what it writes under %LOCALAPPDATA% to the package's private folder while what it deletes there is really deleted: the
+/// update from 1.1.5 to 1.1.6 removed the installed `current` and put the new one where only that package sees it, and rustyfiles was
+/// gone after the next restart.
+pub fn applies_update_at_start(first_arg: Option<&str>, packaged: bool, pending: Option<&str>, dismissed: Option<&str>) -> bool {
+    if packaged {
+        return false;
+    }
+    // Later on the update card means this version waits for the Restart button (issue 2076): the card only hid itself, and
+    // the next start applied the update anyway. A newer waiting version was never put off, so it is not held back.
+    if pending.is_some() && pending == dismissed {
+        return false;
+    }
     match first_arg {
         None => true,
         Some(a) if a.starts_with("--settings=") => true,
@@ -34,8 +55,11 @@ pub fn applies_update_at_start(first_arg: Option<&str>) -> bool {
 /// First thing in `main`: Velopack's install / update / uninstall hooks run here and exit.
 pub fn startup() {
     let first = std::env::args().nth(1);
+    // one value only: the settings are loaded properly later, with their side effects (a full parse here also delayed every forwarded launch)
+    let dismissed = crate::settings::Settings::dismissed_update_only();
+    let pending = dismissed.as_ref().and_then(|_| manager()).and_then(|um| um.get_update_pending_restart()).map(|asset| asset.Version);
     VelopackApp::build()
-        .set_auto_apply_on_startup(applies_update_at_start(first.as_deref()))
+        .set_auto_apply_on_startup(applies_update_at_start(first.as_deref(), rf_win::package::is_packaged(), pending.as_deref(), dismissed.as_deref()))
         .on_after_install_fast_callback(|_| {
             after_install_or_update();
             dialogs_on_by_default();
@@ -48,7 +72,7 @@ pub fn startup() {
 /// Registrations that are on follow this install: the default file manager, DirectLook's start
 /// with Windows, and the Open/Save dialog DLL (a per-build copy).
 fn after_install_or_update() {
-    let Ok(me) = std::env::current_exe() else { return };
+    let Ok(me) = std::env::current_exe().map(|e| rf_win::package::launch_path(&e)) else { return };
     if rf_win::default_fm::is_enabled(rf_win::default_fm::CLASSES) {
         let _ = rf_win::default_fm::enable(&me.display().to_string(), rf_win::default_fm::CLASSES);
     }
@@ -82,6 +106,11 @@ fn before_uninstall() {
         let _ = rf_win::default_fm::disable(classes);
     }
     let _ = rf_win::dialog_reg::disable(rf_win::dialog_reg::CLASSES);
+    // "rustyfiles as the Windows shell": the next sign-in starts Explorer again, and so does this session when we were its shell
+    // (issue 1086: the value stayed and named a file the uninstall had deleted)
+    if rf_win::shell_switch::undo_for_uninstall() {
+        log::info!("uninstall: the Windows shell was given back to Explorer");
+    }
     let none = Path::new("");
     let _ = rf_win::dialogs::set_start_with_windows_as("DirectLook", none, &[], false);
     let _ = rf_win::dialogs::set_start_with_windows(none, false);
@@ -94,12 +123,23 @@ fn before_uninstall() {
     std::thread::sleep(Duration::from_millis(500));
     // and so does a running dock (a process of its own that outlives rustyfiles' window)
     crate::dock::control::stop_for_update();
+    // The add-ons live beside rustyfiles' folder, so the uninstall would leave them (see `addons::root`): HyperDownload's browser
+    // and "Open with" entries go first, while its program is there, then the folder (what a running add-on holds stays).
+    crate::hyperdownload::unregister_host();
+    if let Some(root) = crate::addons::root().filter(|r| !r.starts_with(crate::settings::local_data_dir().unwrap_or_default())) {
+        let _ = std::fs::remove_dir_all(root);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum State {
     /// Not installed by Velopack: no updates.
     NotInstalled,
+    /// The Microsoft Store edition (an MSIX package): the Store updates it, Velopack never looks. Nothing waiting there, or the
+    /// Store could not be asked.
+    Store,
+    /// The Store edition: the Store has a newer version; the About page and the Status Center lead to its page.
+    StoreUpdate,
     Idle,
     Checking,
     UpToDate,
@@ -247,11 +287,19 @@ fn manager() -> Option<UpdateManager> {
 }
 
 /// This build's version (Velopack's when installed, else the crate's). Read once.
-/// "0.1.0 · b241ace · 08.11.2026 02:40": the version, the commit and when it was built.
+/// "0.1.0 · b241ace · 2026.11.08 02:40": the version, the commit and when it was built. The year stands first so the day and the
+/// month cannot be swapped when the stamp is read (issue 1943).
 pub fn version_full() -> String {
     let built = env!("RUSTYFILES_BUILT").parse::<i64>().ok().and_then(|s| chrono::DateTime::from_timestamp(s, 0));
-    let when = built.map(|t| t.with_timezone(&chrono::Local).format("%d.%m.%Y %H:%M").to_string()).unwrap_or_default();
+    let when = built.map(|t| build_stamp(&t.with_timezone(&chrono::Local))).unwrap_or_default();
     format!("{} · {} · {when}", version(), env!("RUSTYFILES_COMMIT"))
+}
+
+fn build_stamp<Tz: chrono::TimeZone>(when: &chrono::DateTime<Tz>) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    when.format("%Y.%m.%d %H:%M").to_string()
 }
 
 pub fn version() -> String {
@@ -274,6 +322,21 @@ pub fn deltas_are_the_smaller_download(deltas: &[u64], full: u64) -> bool {
     !deltas.is_empty() && sum < full
 }
 
+/// How long a check may wait on GitHub before it is called a failure. The update source has no timeout of its own: a connection that
+/// is made and then stalls (a proxy holding the socket, a half-open link) left the card saying "Checking…" until the app was closed
+/// (a user in China, 2026-12-04: `api.github.com` answered its headers and then took over 20 s for the body, and the check never
+/// came back).
+const CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Runs `f` on a thread of its own and gives up after `timeout`: `None` means it did not return in time, and its result is dropped.
+fn within<T: Send + 'static>(timeout: std::time::Duration, f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    rx.recv_timeout(timeout).ok()
+}
+
 /// Looks for an update and, with `download`, downloads it; without, an update found is only told (`State::Available`) and waits
 /// for the About page's Download button ([`download_available`]).
 ///
@@ -282,21 +345,91 @@ pub fn deltas_are_the_smaller_download(deltas: &[u64], full: u64) -> bool {
 /// found whatever "Download updates automatically" said. With that switch off a check now only looks. Blocking: call off the UI
 /// thread.
 pub fn check(download: bool) {
+    check_with(download, false)
+}
+
+/// [`check`] from the background checks: an update that waits for the restart stays shown as ready while the feed is asked (the
+/// status bar's restart button does not blink away every two hours).
+pub fn check_quietly(download: bool) {
+    check_with(download, true)
+}
+
+/// Whether the feed's newest version `target` is newer than the update `waiting` for the restart: the numbers first, then a release
+/// beats a pre-release of the same numbers ("1.1.5" over "1.1.5-beta.1"), then the pre-releases by their numbers. Pure.
+pub fn newer_than_waiting(target: &str, waiting: &str) -> bool {
+    fn split(v: &str) -> (Vec<u64>, Option<Vec<u64>>) {
+        let v = v.trim().trim_start_matches('v').split('+').next().unwrap_or("");
+        let (core, pre) = match v.split_once('-') {
+            Some((c, p)) => (c, Some(p)),
+            None => (v, None),
+        };
+        let nums = |s: &str| s.split(['.', '-']).map(|p| p.chars().filter(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0)).collect::<Vec<u64>>();
+        let mut c = nums(core);
+        c.resize(3, 0);
+        (c, pre.map(nums))
+    }
+    let (tc, tp) = split(target);
+    let (wc, wp) = split(waiting);
+    if tc != wc {
+        return tc > wc;
+    }
+    match (tp, wp) {
+        (None, Some(_)) => true,
+        (Some(t), Some(w)) => t > w,
+        _ => false,
+    }
+}
+
+fn check_with(download: bool, quiet: bool) {
     if std::env::var_os("RUSTYFILES_FAKE_UPDATE").is_some() {
         return fake_check(download);
+    }
+    // the Store edition is the Store's to update (its policy: no updates of its own): asked whether the Store has one
+    if rf_win::package::is_packaged() {
+        if !quiet {
+            set(State::Checking);
+        }
+        match rf_win::package::store_update_available() {
+            Ok(true) => set(State::StoreUpdate),
+            Ok(false) => set(State::Store),
+            Err(e) => {
+                log::info!("store edition: the Store could not be asked for an update: {e}");
+                set(State::Store);
+            }
+        }
+        return;
     }
     let Some(um) = manager() else {
         set(State::NotInstalled);
         return;
     };
-    if let Some(ready) = um.get_update_pending_restart() {
+    // An update downloaded earlier waits for the restart. The feed is asked anyway: a newer release may have come out since, and
+    // taking it now makes the one restart land on the newest version (the user, 2026-12-08: a copy found an update and could not look
+    // again, and one several releases behind should come up to the newest in one update). Without anything newer, or when the feed
+    // cannot be reached, the waiting update stays as it was.
+    let waiting = um.get_update_pending_restart();
+    if let Some(ready) = &waiting {
         learn_importance(&ready.Version);
-        set(State::Ready(ready.Version));
-        return;
     }
-    set(State::Checking);
-    match um.check_for_updates() {
-        Ok(UpdateCheck::UpdateAvailable(mut info)) => {
+    let keep_waiting = |why: &str| match &waiting {
+        Some(ready) => {
+            log::info!("update: {why}; {} still waits for the restart", ready.Version);
+            set(State::Ready(ready.Version.clone()));
+            true
+        }
+        None => false,
+    };
+    if !(quiet && waiting.is_some()) {
+        set(State::Checking);
+    }
+    let asking = um.clone();
+    match within(CHECK_TIMEOUT, move || asking.check_for_updates()) {
+        Some(Ok(UpdateCheck::UpdateAvailable(info)))
+            if waiting.as_ref().is_some_and(|ready| !newer_than_waiting(&info.TargetFullRelease.Version, &ready.Version)) =>
+        {
+            keep_waiting("nothing newer in the feed");
+        }
+        Some(Ok(UpdateCheck::UpdateAvailable(mut info))) => {
             let deltas: Vec<u64> = info.DeltasToTarget.iter().map(|a| a.Size).collect();
             if !deltas.is_empty() && !deltas_are_the_smaller_download(&deltas, info.TargetFullRelease.Size) {
                 log::info!("update: {} deltas ({:?} bytes) against a full package of {} bytes: taking the full one", deltas.len(), deltas, info.TargetFullRelease.Size);
@@ -311,8 +444,21 @@ pub fn check(download: bool) {
             }
             fetch(&um, *info);
         }
-        Ok(_) => set(State::UpToDate),
-        Err(e) => set(State::Failed(e.to_string())),
+        Some(Ok(_)) => {
+            if !keep_waiting("up to date") {
+                set(State::UpToDate)
+            }
+        }
+        Some(Err(e)) => {
+            if !keep_waiting(&format!("the check failed ({e})")) {
+                set(State::Failed(e.to_string()))
+            }
+        }
+        None => {
+            if !keep_waiting("GitHub did not answer") {
+                set(State::Failed("GitHub did not answer within 20 seconds; check the connection".into()))
+            }
+        }
     }
 }
 
@@ -358,6 +504,12 @@ fn fetch(um: &UpdateManager, info: UpdateInfo) {
 pub fn spawn_checks(cx: &mut gpui_kit::App, changed: impl Fn(&mut gpui_kit::App) + 'static) {
     // test copies don't look for updates, unless they fake one (RUSTYFILES_FAKE_UPDATE)
     let fake = std::env::var_os("RUSTYFILES_FAKE_UPDATE").is_some();
+    // the Store edition: the Store updates it, the checks below ask the Store (asked first, so that a test copy of the package says
+    // so too)
+    if rf_win::package::is_packaged() && !fake {
+        log::info!("store edition: package {}", rf_win::package::full_name().unwrap_or_default());
+        set(State::Store);
+    }
     if std::env::var_os("RUSTYFILES_CONFIG_DIR").is_some() && !fake {
         return;
     }
@@ -376,7 +528,7 @@ pub fn spawn_checks(cx: &mut gpui_kit::App, changed: impl Fn(&mut gpui_kit::App)
             if !auto {
                 continue;
             }
-            let run = cx.background_executor().spawn(async { check(true) });
+            let run = cx.background_executor().spawn(async { check_quietly(true) });
             redraw_while_busy(cx).await;
             run.await;
             cx.update(|cx| changed(cx));
@@ -397,6 +549,11 @@ pub async fn redraw_while_busy(cx: &mut gpui_kit::AsyncApp) {
 
 /// Restarts into the downloaded update. DirectLook is asked to quit first (its exe is replaced).
 pub fn restart_to_update() {
+    // (inside a package the new version would land in the package's private folder: see `applies_update_at_start`)
+    if let Some(package) = rf_win::package::full_name() {
+        log::warn!("update: not applied, this process runs inside the package {package}");
+        return;
+    }
     let Some(um) = manager() else { return };
     let pending = PENDING.lock().unwrap().clone();
     rf_win::single_instance::send_to(&crate::look::ipc::app_name(), &crate::look::ipc::Msg::Quit.encode());
@@ -457,23 +614,82 @@ pub fn donate_answered(s: &mut crate::settings::Settings, donated: bool) {
     s.donate_seen = s.donate_seen.saturating_add(1);
 }
 
-/// Counted at each start of the app (not for test copies or a dialog-only start).
+/// Counted at each start of the app (not for test copies or a dialog-only start). The very first start of a new install also
+/// makes rustyfiles the file manager (`first_start_defaults`).
 pub fn count_start(cx: &mut gpui_kit::App) {
     if std::env::var_os("RUSTYFILES_CONFIG_DIR").is_some() {
         return;
     }
     let now = chrono::Utc::now().timestamp_millis();
+    let first = cx.global::<crate::settings::Settings>().first_start_ms == 0;
     crate::settings::update(cx, |s| {
         if s.first_start_ms == 0 {
             s.first_start_ms = now;
         }
         s.starts = s.starts.saturating_add(1);
     });
+    if first {
+        first_start_defaults(cx);
+    }
+}
+
+/// Whether the first start takes over folders: not for a portable copy (it leaves the registry alone) and not when another file
+/// manager already opens folders for this user (taking that over would be a surprise; Quick setup offers it instead).
+fn takes_over_at_first_start(portable: bool, other_handler: bool) -> bool {
+    !portable && !other_handler
+}
+
+/// A new install opens folders in rustyfiles from the start (the user, 2026-12-07: "otherwise why would they download it"):
+/// the default file manager (Win+E, folders on the desktop, other programs' "Show in folder") and the catch of the Explorer windows
+/// other programs open, which closes the gap the registration leaves. Existing installs keep what they chose; Quick setup on Home
+/// offers it. Both are undone by their switches in Settings and by uninstalling.
+fn first_start_defaults(cx: &mut gpui_kit::App) {
+    let portable = rf_win::portable::data_dir().is_some();
+    cx.spawn(async move |cx| {
+        let taken = cx
+            .background_executor()
+            .spawn(async move {
+                let classes = rf_win::default_fm::CLASSES;
+                let other = rf_win::default_fm::other_folder_handler(classes).is_some_and(|o| o.program_exists);
+                if !takes_over_at_first_start(portable, other) {
+                    return false;
+                }
+                let Ok(exe) = std::env::current_exe().map(|e| rf_win::package::launch_path(&e)) else { return false };
+                if let Err(e) = rf_win::default_fm::enable(&exe.display().to_string(), classes) {
+                    log::warn!("first start: default file manager: {e:#}");
+                    return false;
+                }
+                let on = rf_win::default_fm::is_enabled(classes);
+                crate::DEFAULT_FM.store(on, std::sync::atomic::Ordering::Relaxed);
+                on
+            })
+            .await;
+        if taken {
+            log::warn!("first start: rustyfiles is the file manager");
+            let _ = cx.update(|cx| crate::settings::update(cx, |s| s.catch_explorer_windows = true));
+        }
+    })
+    .detach();
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{DAY_MS, donate_answered, donate_due, is_beta, star_due, takes_betas};
+    use super::{DAY_MS, build_stamp, donate_answered, donate_due, is_beta, star_due, takes_betas, takes_over_at_first_start, within};
+
+    #[test]
+    fn the_build_stamp_reads_year_first() {
+        let when = chrono::DateTime::from_timestamp(1_793_000_000, 0).unwrap();
+        assert_eq!(build_stamp(&when), "2026.10.26 07:33");
+    }
+
+    /// A new install takes over folders, unless it is a portable copy or another file manager opens them already.
+    #[test]
+    fn the_first_start_takes_over_folders_only_when_nothing_else_does() {
+        assert!(takes_over_at_first_start(false, false));
+        assert!(!takes_over_at_first_start(true, false), "a portable copy leaves the registry alone");
+        assert!(!takes_over_at_first_start(false, true), "another file manager is kept");
+    }
+    use std::time::Duration;
 
     /// Manual, needs the network: the update source's TLS setup (vendor/velopack: Windows' certificate store, issue 121) reaches
     /// GitHub. `cargo test -p rf-app --lib installer::tests::github_answers_through_the_windows_store -- --ignored --nocapture`
@@ -497,6 +713,18 @@ mod tests {
         assert!(!is_beta("0.7.0"));
         assert!(!is_beta("0.7.0+with-a-hyphen-in-the-build-part"));
         assert!(!is_beta(""));
+    }
+
+    #[test]
+    fn a_check_that_does_not_come_back_is_given_up_on() {
+        assert_eq!(
+            within(Duration::from_millis(30), || {
+                std::thread::sleep(Duration::from_millis(400));
+                7
+            }),
+            None
+        );
+        assert_eq!(within(Duration::from_secs(5), || 7), Some(7));
     }
 
     #[test]
@@ -594,10 +822,15 @@ mod start_apply_tests {
     #[test]
     fn only_a_start_the_user_means_applies_a_waiting_update() {
         for open in [None, Some(r"C:\Users\x\Documents"), Some("D:\\"), Some("report.pdf"), Some("--settings=dock"), Some("--settings=speed")] {
-            assert!(applies_update_at_start(open), "{open:?}");
+            assert!(applies_update_at_start(open, false, Some("1.2.2"), None), "{open:?}");
+            assert!(!applies_update_at_start(open, true, Some("1.2.2"), None), "{open:?} inside a package: the new version would land in its private folder");
+            // Later on the card put this version off (issue 2076): it waits for the Restart button
+            assert!(!applies_update_at_start(open, false, Some("1.2.2"), Some("1.2.2")), "{open:?} put off with Later");
+            // a newer version than the one put off was never dismissed
+            assert!(applies_update_at_start(open, false, Some("1.2.3"), Some("1.2.2")), "{open:?} newer than the dismissed one");
         }
         for side in ["--pick", "--dock", "--shell", "--quick-search", "--no-window", "--update-splash", "--bar-preview", "--shell-probe", "--veloapp-updated", "--veloapp-obsolete", "--open-with-folder"] {
-            assert!(!applies_update_at_start(Some(side)), "{side}");
+            assert!(!applies_update_at_start(Some(side), false, Some("1.2.2"), None), "{side}");
         }
     }
 }
@@ -625,5 +858,28 @@ mod important_tests {
         assert!(!any_important(&list, "0.8.5", "0.8.6"), "the important one is after the target");
         assert!(!any_important(&[rel("v0.8.7", false)], "0.8.6", "0.8.7"));
         assert!(!any_important(&list, "x", "0.8.9"), "an unreadable version: ordinary");
+    }
+}
+
+#[cfg(test)]
+mod waiting_tests {
+    use super::newer_than_waiting;
+
+    /// A release that came out after an update was downloaded replaces it; the same or an older one does not (the user, 2026-12-08).
+    #[test]
+    fn a_newer_release_replaces_the_update_that_waits_for_the_restart() {
+        assert!(newer_than_waiting("1.1.6", "1.1.5"));
+        assert!(newer_than_waiting("1.2.0", "1.1.9"));
+        assert!(newer_than_waiting("2.0.0", "1.10.3"));
+        assert!(!newer_than_waiting("1.1.5", "1.1.5"));
+        assert!(!newer_than_waiting("1.1.4", "1.1.5"));
+        // a release beats its own pre-release, and pre-releases go by their numbers
+        assert!(newer_than_waiting("1.1.5", "1.1.5-beta.1"));
+        assert!(!newer_than_waiting("1.1.5-beta.1", "1.1.5"));
+        assert!(newer_than_waiting("1.1.5-beta.2", "1.1.5-beta.1"));
+        assert!(newer_than_waiting("1.1.6-beta.1", "1.1.5"));
+        // the local packages' names ("-local.N") and a leading v
+        assert!(newer_than_waiting("v1.1.6", "1.1.5-local.4"));
+        assert!(!newer_than_waiting("1.1.5-local.3", "1.1.5-local.4"));
     }
 }

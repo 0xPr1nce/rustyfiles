@@ -49,6 +49,8 @@ pub const UNFOLD_MS: f32 = 380.0;
 pub const UNFOLD_BOUNCE: f32 = 0.25;
 /// A click on the speaker is the "latest" state for this long, while the audio thread has not yet answered with a snapshot.
 pub const MUTE_PENDING_MS: u64 = 1_000;
+/// Minimum spacing between two volume-preview beeps during rapid wheel scrolling or held arrow keys.
+pub const VOLUME_CHIME_COOLDOWN_MS: u64 = 180;
 /// A slider's width in its card (the card's inner width less the buttons at its ends).
 pub const SLIDER_W: f32 = 240.0;
 
@@ -102,8 +104,9 @@ pub enum Detail {
     Outputs,
     /// The input devices: opens out UPWARDS from the microphone's card.
     Inputs,
-    /// The programs that play now, each with a slider for its own level: opens out UPWARDS from the sound card, by a button of its
-    /// own (issue 22: under the output devices it was two clicks and a scroll away).
+    /// Every output device in use with its own slider, and under it the programs that play there, each with a slider for its own
+    /// level: opens out UPWARDS from the sound card, by a button of its own (issue 22: under the output devices it was two clicks and
+    /// a scroll away).
     Mixer,
     /// A tile's own list: opens out DOWNWARDS from the tiles.
     Wifi,
@@ -384,10 +387,12 @@ pub fn detail_rows(d: Detail, audio: Option<&AudioSnapshot>, mic: Option<&AudioS
 
 /// The state a radio's button shows: what the last press asked for (`ask`: on or off, and how many ms ago) while Windows has not
 /// yet said so, for at most `RADIO_PENDING_MS`; else what Windows says. A radio that cannot be switched shows that, whatever was
-/// pressed.
+/// pressed - except in the moments right after a press: a button is only pressed while the radio is not `Disabled`, and an adapter
+/// that is coming up can say "disabled" (or leave the radio listing, which reads as disabled) for a moment before it answers, so
+/// that word must not take the pressed state back (issue 3228: Bluetooth turned on from the dock vanished or fell back to off until it
+/// had settled).
 pub fn shown_power(actual: Power, ask: Option<(bool, u64)>) -> Power {
     match (actual, ask) {
-        (Power::Disabled, _) => Power::Disabled,
         (_, Some((on, age))) if age < RADIO_PENDING_MS => {
             if on {
                 Power::On
@@ -454,13 +459,34 @@ pub fn swap_width(share: f32, open: f32) -> f32 {
     (HEAD + (open - HEAD) * share).max(0.0)
 }
 
-/// The width the open item of a row of `items` has, when the row is `room` wide: what the others, as round buttons, leave it.
-/// The rows of the mixer's detail for `apps` programs that play: one each, or one line that says there is none, and the way to
-/// Windows' own page.
-pub fn mixer_rows(apps: usize) -> usize {
-    apps.max(1) + 1
+/// The rows of the mixer's detail, for output devices with `apps[i]` programs playing on device `i`: each device is a section, as in
+/// EarTrumpet's flyout (its name, its own slider, then a row for each of its programs); no device at all is one line that says so.
+/// The way to Windows' own page is the last row.
+pub fn mixer_rows(apps: &[usize]) -> usize {
+    let sections: usize = apps.iter().map(|a| MIXER_DEVICE_ROWS + a).sum();
+    sections.max(1) + 1
 }
 
+/// The rows a device's section has before its programs': its name, and its own slider.
+pub const MIXER_DEVICE_ROWS: usize = 2;
+
+/// What the mixer's slider `slot` is (the sliders counted from the top, each device's own before its programs'), for devices with
+/// `apps[i]` programs each: the device, and the program on it (`None`: the device's own slider). `None` past the last one.
+pub fn mixer_slot(apps: &[usize], slot: usize) -> Option<(usize, Option<usize>)> {
+    let mut at = slot;
+    for (d, &n) in apps.iter().enumerate() {
+        if at == 0 {
+            return Some((d, None));
+        }
+        if at <= n {
+            return Some((d, Some(at - 1)));
+        }
+        at -= n + 1;
+    }
+    None
+}
+
+/// The width the open item of a row of `items` has, when the row is `room` wide: what the others, as round buttons, leave it.
 pub fn open_width(items: usize, room: f32) -> f32 {
     room - items.saturating_sub(1) as f32 * (HEAD + ROW_GAP)
 }
@@ -886,6 +912,7 @@ pub fn network_icon(g: NetworkGlyph) -> L {
         NetworkGlyph::WiFi(2) => L::WifiHigh,
         NetworkGlyph::WiFi(_) => L::Wifi,
         NetworkGlyph::Other => L::Network,
+        NetworkGlyph::NoInternet => L::GlobeOff,
     }
 }
 
@@ -933,6 +960,28 @@ pub fn battery_icon(s: &BatterySnapshot) -> L {
     }
 }
 
+/// What colour the battery button takes with "show the battery level" on: none while it has enough, green while it charges, orange
+/// and then red as it runs low on the battery (plugged in it is never low: it is filling or full).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BatteryTone {
+    Plain,
+    Charging,
+    Low,
+    Critical,
+}
+
+/// The battery's tone, from its last reading. 25 % and 15 % are where the orange and the red start.
+pub fn battery_tone(s: &BatterySnapshot) -> BatteryTone {
+    if s.charging {
+        return BatteryTone::Charging;
+    }
+    match s.percent {
+        Some(p) if !s.on_ac && p <= 15 => BatteryTone::Critical,
+        Some(p) if !s.on_ac && p <= 25 => BatteryTone::Low,
+        _ => BatteryTone::Plain,
+    }
+}
+
 // ------------------------------------------------------------------ the slider
 
 /// What a click on the speaker asks for. `pending` is what the previous click asked for and how many ms ago: until the audio thread
@@ -974,6 +1023,16 @@ pub fn slider_fraction_at(x: f32, left: f32, width: f32) -> f32 {
     let thumb = crate::liquid::SL_REST_W;
     let run = (width - thumb).max(1.0);
     ((x - left - thumb / 2.0) / run).clamp(0.0, 1.0)
+}
+
+/// What a keyboard or wheel step on the volume slider should do about the preview chime, given how many ms ago the last one played:
+/// `None` means play right away; `Some(wait_ms)` means wait `wait_ms` before playing a single trailing chime so rapid steps do not
+/// stutter over each other and the final volume is still heard.
+pub fn volume_chime_delay(since_last_ms: Option<u64>) -> Option<u64> {
+    match since_last_ms {
+        Some(elapsed) if elapsed < VOLUME_CHIME_COOLDOWN_MS => Some(VOLUME_CHIME_COOLDOWN_MS - elapsed),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -1465,7 +1524,10 @@ mod tests {
         // Windows never followed: back to what it says
         assert_eq!(shown_power(Power::Off, Some((true, RADIO_PENDING_MS))), Power::Off);
         // a radio that cannot be switched is not shown as switched
-        assert_eq!(shown_power(Power::Disabled, Some((true, 0))), Power::Disabled);
+        assert_eq!(shown_power(Power::Disabled, None), Power::Disabled);
+        assert_eq!(shown_power(Power::Disabled, Some((true, RADIO_PENDING_MS))), Power::Disabled);
+        // ...but an adapter coming up says "disabled" for a moment right after the press: the pressed state stays (issue 3228)
+        assert_eq!(shown_power(Power::Disabled, Some((true, 1_500))), Power::On);
     }
 
     #[test]
@@ -1566,6 +1628,7 @@ mod tests {
     fn every_symbol_follows_its_state() {
         assert_eq!(network_icon(NetworkGlyph::Off), L::WifiOff);
         assert_eq!(network_icon(NetworkGlyph::Ethernet), L::EthernetPort);
+        assert_eq!(network_icon(NetworkGlyph::NoInternet), L::GlobeOff, "issue 1325: Windows' globe for no internet");
         let steps: Vec<L> = (0..=3).map(|s| network_icon(NetworkGlyph::WiFi(s))).collect();
         assert_eq!(steps, vec![L::WifiZero, L::WifiLow, L::WifiHigh, L::Wifi]);
         assert_eq!(volume_icon(VolumeGlyph::Muted), L::VolumeX);
@@ -1647,6 +1710,16 @@ mod tests {
     }
 
     #[test]
+    fn volume_chime_plays_at_once_past_cooldown_and_defers_rapid_steps() {
+        assert_eq!(volume_chime_delay(None), None);
+        assert_eq!(volume_chime_delay(Some(0)), Some(VOLUME_CHIME_COOLDOWN_MS));
+        assert_eq!(volume_chime_delay(Some(50)), Some(VOLUME_CHIME_COOLDOWN_MS - 50));
+        assert_eq!(volume_chime_delay(Some(VOLUME_CHIME_COOLDOWN_MS - 1)), Some(1));
+        assert_eq!(volume_chime_delay(Some(VOLUME_CHIME_COOLDOWN_MS)), None);
+        assert_eq!(volume_chime_delay(Some(VOLUME_CHIME_COOLDOWN_MS + 500)), None);
+    }
+
+    #[test]
     fn every_turkish_text_the_model_uses_has_an_english_pair() {
         // (tr_en panics on a missing pair; this walks every state)
         for link in [Link::Disconnected, Link::Ethernet, Link::WiFi { name: "a".into(), bars: 4 }, Link::Cellular, Link::Other] {
@@ -1670,15 +1743,46 @@ mod tests {
 
 #[cfg(test)]
 mod mixer_tests {
-    use super::{Detail, detail_rows, mixer_rows};
+    use super::{Detail, detail_rows, mixer_rows, mixer_slot};
 
-    /// The mixer opens from the sound card like the lists of devices, and its rows are the programs that play.
+    /// The mixer opens from the sound card like the lists of devices, and its rows are the devices' sections.
     #[test]
     fn the_mixer_is_a_detail_of_its_own_above_the_sound_card() {
         assert!(Detail::Mixer.upwards());
         assert_eq!(detail_rows(Detail::Mixer, None, None, None, None, None), 0, "its rows are counted by the panel, which holds the programs");
-        assert_eq!(mixer_rows(0), 2, "nothing plays: a line that says so, and the way to Windows' page");
-        assert_eq!(mixer_rows(1), 2);
-        assert_eq!(mixer_rows(5), 6);
+        assert_eq!(mixer_rows(&[]), 2, "no device read yet: a line that says so, and the way to Windows' page");
+        assert_eq!(mixer_rows(&[0]), 3, "a device nothing plays on: its name and its own slider");
+        assert_eq!(mixer_rows(&[5]), 8);
+        assert_eq!(mixer_rows(&[2, 0, 1]), 4 + 2 + 3 + 1, "the heads of the sections are rows too, so the panel scrolls in time");
+    }
+
+    #[test]
+    fn a_mixer_slider_is_a_device_s_own_or_one_of_its_programs() {
+        let apps = [2, 0, 1];
+        let all: Vec<_> = (0..7).map(|s| mixer_slot(&apps, s)).collect();
+        assert_eq!(all, [Some((0, None)), Some((0, Some(0))), Some((0, Some(1))), Some((1, None)), Some((2, None)), Some((2, Some(0))), None]);
+        assert_eq!(mixer_slot(&[], 0), None);
+        assert_eq!(mixer_slot(&[0], 1), None);
+    }
+}
+
+#[cfg(test)]
+mod battery_tone_tests {
+    use super::{BatteryTone, battery_tone};
+    use rf_win::sysstatus::power::BatterySnapshot;
+
+    fn b(percent: u8, charging: bool, on_ac: bool) -> BatterySnapshot {
+        BatterySnapshot { present: true, percent: Some(percent), charging, on_ac, ..Default::default() }
+    }
+
+    /// A user on Discord (2026-12-05): the white icon gave no warning before the laptop ran out.
+    #[test]
+    fn the_battery_turns_orange_then_red_only_on_the_battery() {
+        assert_eq!(battery_tone(&b(80, false, false)), BatteryTone::Plain);
+        assert_eq!(battery_tone(&b(25, false, false)), BatteryTone::Low);
+        assert_eq!(battery_tone(&b(15, false, false)), BatteryTone::Critical);
+        assert_eq!(battery_tone(&b(10, true, true)), BatteryTone::Charging, "charging wins over low");
+        assert_eq!(battery_tone(&b(10, false, true)), BatteryTone::Plain, "plugged in but not charging: not a warning");
+        assert_eq!(battery_tone(&BatterySnapshot { present: true, ..Default::default() }), BatteryTone::Plain, "no reading");
     }
 }

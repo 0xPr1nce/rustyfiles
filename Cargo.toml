@@ -1,11 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["crates/rf-core", "crates/rf-win", "crates/rf-app", "crates/rf-nearby", "crates/rf-archive", "crates/rf-dialog", "crates/rf-shellguard", "crates/rf-player", "crates/rustdecoder", "crates/rf-jxl", "tools/gpustress"]
+members = ["crates/rf-core", "crates/rf-win", "crates/rf-glass", "crates/rf-linux", "crates/rf-app", "crates/rf-nearby", "crates/rf-archive", "crates/rf-dialog", "crates/rf-shellguard", "crates/rf-elevate", "crates/rf-launcher", "crates/rf-player", "crates/rustdecoder", "crates/rf-jxl", "crates/rf-convert", "tools/gpustress"]
 # The macOS app (Swift in macos/, its Rust bridge in crates/rf-mac) is built on the Mac only, as a workspace of its own.
 exclude = ["crates/rf-mac", "macos", "vendor/velopack"]
 
 [workspace.package]
-version = "1.1.0"
+version = "1.3.0-beta.1"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -13,6 +13,8 @@ publish = false
 [workspace.dependencies]
 rf-core = { path = "crates/rf-core" }
 rf-win = { path = "crates/rf-win" }
+rf-glass = { path = "crates/rf-glass" }
+libc = "0.2"
 rf-player = { path = "crates/rf-player" }
 rf-nearby = { path = "crates/rf-nearby" }
 rustdecoder = { path = "crates/rustdecoder" }
@@ -21,13 +23,14 @@ filmcraft-media = { git = "https://github.com/storytold/filmcraft", rev = "c2f65
 filmcraft-codecs = { git = "https://github.com/storytold/filmcraft", rev = "c2f65871e998cca4700a74dbcf9348cab51fb06b" }
 filmcraft-frame = { git = "https://github.com/storytold/filmcraft", rev = "c2f65871e998cca4700a74dbcf9348cab51fb06b" }
 filmcraft-color = { git = "https://github.com/storytold/filmcraft", rev = "c2f65871e998cca4700a74dbcf9348cab51fb06b" }
+filmcraft-opus = { git = "https://github.com/storytold/filmcraft", rev = "c2f65871e998cca4700a74dbcf9348cab51fb06b" }
 filmcraft-time = { git = "https://github.com/storytold/filmcraft", rev = "c2f65871e998cca4700a74dbcf9348cab51fb06b" }
-gpui-kit = "0.9.0"
+# (exactly this version: a newer one asks for a newer gpui-pre-windows, which our fork below would then no longer replace)
+gpui-kit = "=0.9.0"
 anyhow = "1"
 thiserror = "2"
 log = "0.4"
 parking_lot = "0.12"
-smallvec = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.9"
@@ -39,13 +42,13 @@ image = { version = "0.25", default-features = false }
 rayon = "1"
 dirs = "6"
 chrono = "0.4"
-natord = "1"
 md-5 = "0.10"
 sha1 = "0.10"
 sha2 = "0.10"
 crc32fast = "1"
 regex = "1"
 rf-archive = { path = "crates/rf-archive" }
+rf-convert = { path = "crates/rf-convert" }
 tar = { version = "0.4", default-features = false }
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 zstd = { version = "0.14", default-features = false, features = ["zstdmt"] }
@@ -59,8 +62,14 @@ hadris-storage = "3.0.0-rc.3"
 lzma-rust2 = { version = "0.25", default-features = false, features = ["std", "xz", "encoder"] }
 windows = { version = "0.62", features = [
     "Data_Pdf",
+    # Windows.Media.Ocr: the text in a picture, read on this PC in the user's installed languages (rf-win ocr.rs)
+    "Globalization",
+    "Graphics_Imaging",
+    "Media_Ocr",
     # Windows.Graphics.Capture: the glass's screen capture that leaves chosen windows out of one capture only (glass/wgc.rs)
     "Foundation_Collections",
+    # (the Store edition asks the Store for its own update: rf_win::package::store_update_available)
+    "Services_Store",
     "Graphics_Capture",
     "Graphics_DirectX",
     "Graphics_DirectX_Direct3D11",
@@ -109,7 +118,11 @@ windows = { version = "0.62", features = [
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_StationsAndDesktops",
     "Win32_Storage_EnhancedStorage",
+    # the pointer motion blur helper: Raw Input wakes it when the mouse moves (rf-win cursor_blur.rs)
+    "Win32_UI_Input",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Input_Ime",
+    "Win32_UI_TextServices",
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Security_WinTrust",
@@ -181,6 +194,10 @@ debug = false
 [profile.dev.package.rf-core]
 opt-level = 2
 
+# so do the decoders' (a 4K DNxHR frame unoptimized: 5 fps on a Ryzen 5 5600G, under the speed tests' limit)
+[profile.dev.package.rustdecoder]
+opt-level = 2
+
 [profile.release]
 opt-level = 3
 lto = "thin"
@@ -203,4 +220,4 @@ incremental = true
 # Velopack with one change: its downloads trust the Windows certificate store (issue 121), see vendor/velopack/VENDORED.md
 velopack = { path = "vendor/velopack" }
 # our fork of GPUI's Windows layer (GPU/CPU hot-swap renderer), see its FORK.md
-gpui-pre-windows = { git = "https://github.com/gelenmedya/gpui-pre-windows", rev = "1f11b7abb83158a67cc9b9a99053fd8896c979ea" }
+gpui-pre-windows = { git = "https://github.com/gelenmedya/gpui-pre-windows", rev = "6b0249034d0258d2485fef610ac188eb83737ffd" }

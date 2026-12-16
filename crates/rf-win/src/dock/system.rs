@@ -98,6 +98,9 @@ pub enum SystemEvent {
     ThemeChanged,
     /// A full-screen application came to the front on the primary monitor (`true`) or left it (`false`).
     Fullscreen(bool),
+    /// A window focus or size change arrived that may affect full-screen state on a secondary monitor
+    /// (sent only while [`watch_all_monitors`] is on and the primary monitor's own state did not change).
+    FullscreenHint,
     /// The system time or time zone changed, or the machine woke up: show the clock again.
     TimeChanged,
     /// The shell window came, went or is another one (Explorer closed, restarted or replaced), and the mode is now this. Sent from the
@@ -176,6 +179,25 @@ pub fn watch_all_monitors(on: bool) {
 
 /// The system window (0: there is none), so that the host's thread can wake it.
 static SYSTEM_WINDOW: AtomicIsize = AtomicIsize::new(0);
+/// Coalesces bursts of full-screen wake hints into at most one queued `WM_CHECK_FULLSCREEN`.
+static FS_CHECK_QUEUED: AtomicBool = AtomicBool::new(false);
+
+/// Asks the dock system thread to re-check full-screen state immediately (coalesced, non-blocking).
+pub fn check_fullscreen_now() {
+    request_fullscreen_check();
+}
+
+fn request_fullscreen_check() {
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+    let h = SYSTEM_WINDOW.load(Ordering::SeqCst);
+    if h != 0 && !FS_CHECK_QUEUED.swap(true, Ordering::AcqRel) {
+        // SAFETY: posting to a window of this process; if it is gone the post fails and nothing happens.
+        if unsafe { PostMessageW(Some(HWND(h as *mut _)), WM_CHECK_FULLSCREEN, WPARAM(0), LPARAM(0)) }.is_err() {
+            FS_CHECK_QUEUED.store(false, Ordering::Release);
+        }
+    }
+}
 
 fn edge_band() -> Option<Rect> {
     *EDGE.lock().unwrap_or_else(|p| p.into_inner())
@@ -271,6 +293,7 @@ fn other_bands_plan(held: &[String], want: &[(String, i32)], present: &[String])
     (go, come)
 }
 
+const WM_CHECK_FULLSCREEN: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 3;
 const WM_RESERVE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 2;
 /// The message the system sends the toolbar's window about toolbars (`uCallbackMessage`).
 const WM_BAR: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
@@ -278,9 +301,14 @@ const TIMER_POLL: usize = 1;
 const TIMER_DEBOUNCE: usize = 2;
 /// One shot: the toolbar registration is tried again after Explorer refused it right after its announcement.
 const TIMER_RETRY: usize = 3;
-const RETRY_MS: u32 = 1000;
+/// Delays before retrying a failed or timed-out toolbar registration (31 s total, covering a slow Explorer sign-in; issue 777).
+const RETRY_DELAYS_MS: [u32; 5] = [1_000, 2_000, 4_000, 8_000, 16_000];
 const POLL_MS: u32 = 500;
 const DEBOUNCE_MS: u32 = 150;
+
+fn retry_delay_ms(tries: u8) -> u32 {
+    RETRY_DELAYS_MS[usize::from(tries.saturating_sub(1)).min(RETRY_DELAYS_MS.len() - 1)]
+}
 
 struct Ctx {
     on_event: Box<dyn Fn(SystemEvent) + Send>,
@@ -290,6 +318,10 @@ struct Ctx {
     band: Band,
     /// Failed registrations since the last announcement or success.
     register_tries: u8,
+    /// Failed secondary-monitor registrations since the last success or announcement.
+    other_register_tries: u8,
+    /// Whether `TIMER_RETRY` is currently armed (issue 777: pairs with `PROBE_PAUSED` so one retry round probes at most once).
+    retry_armed: bool,
     /// Whether the shell window is still the one the host saw (see `shellhost/watch.rs`).
     shell: ModeWatch,
     started: std::time::Instant,
@@ -304,6 +336,8 @@ struct Ctx {
     edge_seen: (bool, Option<Rect>, Option<Rect>),
     /// The bands of the docks on the other monitors that are registered with Explorer (see [`set_other_bands`]).
     others: Vec<OtherBar>,
+    /// Whether `RegisterShellHookWindow` succeeded for this system window (deregistered on `WM_DESTROY`).
+    shell_hooked: bool,
 }
 
 impl Ctx {
@@ -333,6 +367,8 @@ impl DockSystem {
                 fullscreen: f2,
                 band: Band::new(),
                 register_tries: 0,
+                other_register_tries: 0,
+                retry_armed: false,
                 shell: ModeWatch::new(&SystemLook),
                 started: std::time::Instant::now(),
                 last_monitor: None,
@@ -342,6 +378,7 @@ impl DockSystem {
                 tray_at_registration: None,
                 edge_seen: (false, None, None),
                 others: Vec::new(),
+                shell_hooked: false,
             });
             run(ctx, tx);
             let _ = end_tx.send(());
@@ -445,13 +482,13 @@ fn remove_registered_bar() {
     let h = BAR_WINDOW.swap(0, Ordering::SeqCst);
     if h != 0 {
         let mut d = bar_data(windows::Win32::Foundation::HWND(h as *mut _));
-        unsafe { windows::Win32::UI::Shell::SHAppBarMessage(windows::Win32::UI::Shell::ABM_REMOVE, &mut d) };
+        unsafe { remove_bar_message(&mut d) };
     }
     // (try_lock: the hook may run on the thread that holds the list)
     let others = OTHER_BAR_WINDOWS.try_lock().map(|mut g| std::mem::take(&mut *g)).unwrap_or_default();
     for h in others {
         let mut d = bar_data(windows::Win32::Foundation::HWND(h as *mut _));
-        unsafe { windows::Win32::UI::Shell::SHAppBarMessage(windows::Win32::UI::Shell::ABM_REMOVE, &mut d) };
+        unsafe { remove_bar_message(&mut d) };
     }
 }
 
@@ -460,6 +497,12 @@ fn remove_registered_bar() {
 fn taskbar_created() -> u32 {
     static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *ID.get_or_init(|| unsafe { windows::Win32::UI::WindowsAndMessaging::RegisterWindowMessageW(windows::core::w!("TaskbarCreated")) })
+}
+
+/// The registered `"SHELLHOOK"` message delivered by `RegisterShellHookWindow` for top-level activation and full-screen changes.
+fn shellhook_msg() -> u32 {
+    static ID: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *ID.get_or_init(|| unsafe { windows::Win32::UI::WindowsAndMessaging::RegisterWindowMessageW(windows::core::w!("SHELLHOOK")) })
 }
 
 // ---------------------------------------------------------------- the toolbar messages, straight to Explorer
@@ -477,6 +520,17 @@ fn taskbar_created() -> u32 {
 thread_local! {
     /// Explorer's own taskbar window and its process, as last found (looked up again when the window is no longer that process's).
     static EXPLORER_TRAY: std::cell::Cell<Option<(isize, u32)>> = const { std::cell::Cell::new(None) };
+    /// Set on the dock system thread after a `DIRECT == 0` probe times out so the rest of the retry round skips probing until
+    /// `TIMER_RETRY` fires (issue 777: at most one `BAR_SEND_MS` wait per retry round across all monitors and messages).
+    static PROBE_PAUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn probe_paused() -> bool {
+    PROBE_PAUSED.with(std::cell::Cell::get)
+}
+
+fn set_probe_paused(paused: bool) {
+    PROBE_PAUSED.with(|c| c.set(paused));
 }
 
 /// How long one toolbar message may take. Explorer answers in a millisecond or two; one that hangs must not hold the dock's thread.
@@ -497,45 +551,139 @@ fn explorer_tray() -> Option<(isize, u32)> {
     found
 }
 
+/// Result of one direct `WM_COPYDATA` (`DW_APPBAR`) send to Explorer's taskbar window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SendOutcome {
+    /// Explorer received and answered the message (`SendMessageTimeoutW` returned non-zero).
+    Answered(usize),
+    /// Explorer did not take the message in time (busy at sign-in, hung, or shared memory could not be allocated).
+    TimedOut,
+}
+
+/// What [`bar_message`] should do with direct `DW_APPBAR` messaging on this Windows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DirectDecision {
+    UseDirect,
+    UseShell32,
+    RetryLater,
+}
+
 /// Whether Explorer on this Windows answers a request built here (0: not asked yet, 1: yes, 2: no). The layout of the request is read
 /// from Windows 11; a Windows that does not understand it must not lose the dock's band, so the first use asks a question that
 /// changes nothing (where the taskbar is) and looks at the answer.
+///
+/// WHY TIMEOUT DOES NOT SET 2 (issue 777): at Windows sign-in Explorer can take more than 4 s to finish starting, so the first
+/// `ABM_GETTASKBARPOS` probe times out (`TimedOut`). Marking direct messaging unsupported on a timeout permanently fell back to
+/// `SHAppBarMessage`, whose `ABM_QUERYPOS`/`ABM_SETPOS` replies are lost while the tray host owns the first `Shell_TrayWnd`,
+/// leaving every monitor without a reserved band for the whole session. Only a real answer from Explorer that did not fill a valid
+/// taskbar rectangle sets 2; a timeout keeps 0 so the next retry probes again once Explorer is ready.
 static DIRECT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Pure state transition for [`DIRECT`] and the dock thread's per-round probe pause: `(next_direct, next_paused, decision)`.
+fn decide_direct(current: u8, paused: bool, probe: Option<(SendOutcome, bool)>) -> (u8, bool, DirectDecision) {
+    match current {
+        1 => (1, false, DirectDecision::UseDirect),
+        2 => (2, false, DirectDecision::UseShell32),
+        _ if paused => (0, true, DirectDecision::RetryLater),
+        _ => match probe {
+            Some((SendOutcome::Answered(ans), sane)) if ans != 0 && sane => (1, false, DirectDecision::UseDirect),
+            Some((SendOutcome::Answered(_), _)) => (2, false, DirectDecision::UseShell32),
+            Some((SendOutcome::TimedOut, _)) | None => (0, true, DirectDecision::RetryLater),
+        },
+    }
+}
+
+/// Whether [`remove_registered_bar`] should try sending `ABM_REMOVE` directly to Explorer first (only when direct messaging is
+/// already confirmed and Explorer has a taskbar window); otherwise it falls back to `SHAppBarMessage` so closing never skips removal
+/// (issue 777).
+fn removal_tries_direct(direct_state: u8, has_explorer_tray: bool) -> bool {
+    direct_state == 1 && has_explorer_tray
+}
 
 /// A taskbar rectangle that can be one: not empty.
 fn sane_taskbar_rect(rc: &windows::Win32::Foundation::RECT) -> bool {
     rc.right > rc.left && rc.bottom > rc.top
 }
 
-fn direct_works(tray: isize, pid: u32) -> bool {
-    match DIRECT.load(Ordering::Relaxed) {
-        1 => return true,
-        2 => return false,
-        _ => {}
+fn direct_decision(tray: isize, pid: u32, use_pause: bool) -> DirectDecision {
+    let cur = DIRECT.load(Ordering::Relaxed);
+    let paused = use_pause && probe_paused();
+    if cur == 1 || cur == 2 || paused {
+        let (_, next_paused, decision) = decide_direct(cur, paused, None);
+        if use_pause {
+            set_probe_paused(next_paused);
+        }
+        return decision;
     }
     let mut d = windows::Win32::UI::Shell::APPBARDATA { cbSize: size_of::<windows::Win32::UI::Shell::APPBARDATA>() as u32, ..Default::default() };
     // SAFETY: a read-only question; `d` is ours.
-    let answer = unsafe { send_to_explorer(tray, pid, windows::Win32::UI::Shell::ABM_GETTASKBARPOS, &mut d) };
-    let ok = answer != 0 && sane_taskbar_rect(&d.rc);
-    if !ok {
-        log::warn!("dock: Explorer did not answer a toolbar message sent to it directly on this Windows; shell32's own call is used");
+    let outcome = unsafe { send_to_explorer(tray, pid, windows::Win32::UI::Shell::ABM_GETTASKBARPOS, &mut d) };
+    let (next, next_paused, decision) = decide_direct(cur, false, Some((outcome, sane_taskbar_rect(&d.rc))));
+    if next != cur {
+        if next == 2 {
+            log::warn!("dock: Explorer did not answer a toolbar message sent to it directly on this Windows; shell32's own call is used");
+        }
+        DIRECT.store(next, Ordering::Relaxed);
     }
-    DIRECT.store(if ok { 1 } else { 2 }, Ordering::Relaxed);
-    ok
+    if use_pause {
+        set_probe_paused(next_paused);
+    }
+    decision
 }
 
 /// One toolbar message for the window in `d`; `d` takes the answer of the messages that have one. The return value is Explorer's
 /// (0: refused, not delivered in time, or no answer could be read). Sent to Explorer's own taskbar window when there is one and this
-/// Windows answers such a request ([`direct_works`]); otherwise the call is shell32's own, as before.
+/// Windows answers such a request ([`direct_decision`]); on a transient timeout returns 0 and pauses further probes until
+/// `TIMER_RETRY` fires so one retry round waits at most `BAR_SEND_MS` once.
 unsafe fn bar_message(msg: u32, d: &mut windows::Win32::UI::Shell::APPBARDATA) -> usize {
     match explorer_tray() {
-        Some((tray, pid)) if direct_works(tray, pid) => unsafe { send_to_explorer(tray, pid, msg, d) },
-        _ => unsafe { windows::Win32::UI::Shell::SHAppBarMessage(msg, d) },
+        Some((tray, pid)) => match direct_decision(tray, pid, true) {
+            DirectDecision::UseDirect => match unsafe { send_to_explorer(tray, pid, msg, d) } {
+                SendOutcome::Answered(v) => v,
+                SendOutcome::TimedOut => 0,
+            },
+            DirectDecision::UseShell32 => unsafe { windows::Win32::UI::Shell::SHAppBarMessage(msg, d) },
+            DirectDecision::RetryLater => 0,
+        },
+        None => unsafe { windows::Win32::UI::Shell::SHAppBarMessage(msg, d) },
+    }
+}
+
+/// `ABM_REMOVE` on shutdown/panic: uses direct messaging only when already confirmed (`DIRECT == 1`), falling back to
+/// `SHAppBarMessage` whenever the direct path cannot be used or times out so a band is never left reserved on exit (issue 777).
+unsafe fn remove_bar_message(d: &mut windows::Win32::UI::Shell::APPBARDATA) {
+    let tray = explorer_tray();
+    if removal_tries_direct(DIRECT.load(Ordering::Relaxed), tray.is_some())
+        && let Some((tray, pid)) = tray
+        && matches!(unsafe { send_to_explorer(tray, pid, windows::Win32::UI::Shell::ABM_REMOVE, d) }, SendOutcome::Answered(_))
+    {
+        return;
+    }
+    unsafe { windows::Win32::UI::Shell::SHAppBarMessage(windows::Win32::UI::Shell::ABM_REMOVE, d) };
+}
+
+/// Sends a taskbar-state `ABM_*` message (`ABM_GETSTATE`, `ABM_SETSTATE`) directly to Explorer's real taskbar window (never our
+/// own tray host's `Shell_TrayWnd`, issue 777). Returns `None` when Explorer has no taskbar window or did not answer in time.
+pub(crate) fn explorer_state_message(msg: u32, lparam: isize) -> Option<usize> {
+    let (tray, pid) = explorer_tray()?;
+    let mut d = windows::Win32::UI::Shell::APPBARDATA {
+        cbSize: size_of::<windows::Win32::UI::Shell::APPBARDATA>() as u32,
+        hWnd: windows::Win32::Foundation::HWND(tray as *mut _),
+        lParam: windows::Win32::Foundation::LPARAM(lparam),
+        ..Default::default()
+    };
+    match direct_decision(tray, pid, false) {
+        DirectDecision::UseDirect => match unsafe { send_to_explorer(tray, pid, msg, &mut d) } {
+            SendOutcome::Answered(v) => Some(v),
+            SendOutcome::TimedOut => None,
+        },
+        DirectDecision::UseShell32 => Some(unsafe { windows::Win32::UI::Shell::SHAppBarMessage(msg, &mut d) }),
+        DirectDecision::RetryLater => None,
     }
 }
 
 /// The request as shell32 builds it, to the taskbar window `tray` of process `pid`.
-unsafe fn send_to_explorer(tray: isize, pid: u32, msg: u32, d: &mut windows::Win32::UI::Shell::APPBARDATA) -> usize {
+unsafe fn send_to_explorer(tray: isize, pid: u32, msg: u32, d: &mut windows::Win32::UI::Shell::APPBARDATA) -> SendOutcome {
     use crate::tray_wire::appbar::{ABD_LEN, AbMessage, AppBarLayout, AppBarRequest, reply};
     use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
     use windows::Win32::System::DataExchange::COPYDATASTRUCT;
@@ -561,7 +709,7 @@ unsafe fn send_to_explorer(tray: isize, pid: u32, msg: u32, d: &mut windows::Win
         // SAFETY: `abd` holds at least ABD_LEN bytes; the function copies them into a block of Explorer's.
         let h = unsafe { SHAllocShared(Some(abd.as_ptr() as *const _), ABD_LEN as u32, pid) };
         if h.is_invalid() {
-            return 0;
+            return SendOutcome::TimedOut;
         }
         req.shared_memory = h.0 as isize as i64;
         Some(h)
@@ -597,9 +745,9 @@ unsafe fn send_to_explorer(tray: isize, pid: u32, msg: u32, d: &mut windows::Win
     if sent.0 == 0 {
         log::warn!("dock: Explorer did not take a toolbar message ({}) in {BAR_SEND_MS} ms", AbMessage::from_u32(msg).name());
         EXPLORER_TRAY.with(|c| c.set(None));
-        return 0;
+        return SendOutcome::TimedOut;
     }
-    answer
+    SendOutcome::Answered(answer)
 }
 
 /// The toolbar message block of `SHAppBarMessage`, for this window.
@@ -675,6 +823,8 @@ impl AppBarCalls for RealBar {
 /// Brings the band in line with what the app wants (see `band.rs` for the rules) and tells the app when it changed.
 unsafe fn apply_reservation(hwnd: windows::Win32::Foundation::HWND, ctx: &mut Ctx) {
     use windows::Win32::UI::WindowsAndMessaging::SetTimer;
+    // If a previous probe already timed out and `TIMER_RETRY` is waiting, skip consuming extra retries on intervening events.
+    let paused_before = probe_paused() && ctx.retry_armed;
     // While the host owns the bottom edge no band is registered (the host sets the work area itself): the wish is "none".
     let (want, edge) = {
         let shared = ctx.shared();
@@ -692,6 +842,9 @@ unsafe fn apply_reservation(hwnd: windows::Win32::Foundation::HWND, ctx: &mut Ct
     }
     match applied {
         Applied::Set(granted) => {
+            if ctx.register_tries > 0 {
+                log::info!("dock: reserved {granted:?} after {} retry(s)", ctx.register_tries);
+            }
             ctx.register_tries = 0;
             if ctx.tray_at_registration.is_none() {
                 ctx.tray_at_registration = explorer_tray_id();
@@ -705,24 +858,35 @@ unsafe fn apply_reservation(hwnd: windows::Win32::Foundation::HWND, ctx: &mut Ct
             ctx.emit(SystemEvent::LayoutChanged);
         }
         Applied::RegisterFailed => {
-            ctx.register_tries += 1;
-            if ctx.register_tries < MAX_REGISTER_TRIES {
-                log::debug!("dock: the desktop toolbar was refused (try {}), again in {RETRY_MS} ms", ctx.register_tries);
-                unsafe { SetTimer(Some(hwnd), TIMER_RETRY, RETRY_MS, None) };
-            } else {
-                log::warn!("dock: the desktop toolbar could not be registered ({} tries); it is tried again at the next change of the screen or of the taskbar", ctx.register_tries);
-                ctx.register_tries = 0;
+            if !paused_before {
+                ctx.register_tries += 1;
+                if ctx.register_tries < MAX_REGISTER_TRIES {
+                    let delay = retry_delay_ms(ctx.register_tries);
+                    log::debug!("dock: the desktop toolbar was refused (try {}), again in {delay} ms", ctx.register_tries);
+                    if !ctx.retry_armed {
+                        unsafe { SetTimer(Some(hwnd), TIMER_RETRY, delay, None) };
+                        ctx.retry_armed = true;
+                    }
+                } else {
+                    log::warn!("dock: the desktop toolbar could not be registered ({} tries); it is tried again at the next change of the screen or of the taskbar", ctx.register_tries);
+                    ctx.register_tries = 0;
+                }
             }
         }
         Applied::Unchanged => {}
     }
-    unsafe { apply_other_bands(hwnd, ctx, edge) };
+    unsafe { apply_other_bands(hwnd, ctx, edge, paused_before) };
+    // Keep the probe paused only while `TIMER_RETRY` is armed to wake us; once retries finish (or succeed) a later screen or
+    // taskbar change may probe again.
+    if !ctx.retry_armed {
+        set_probe_paused(false);
+    }
 }
 
 /// Brings the bands of the docks on the other monitors in line with the wish ([`set_other_bands`]): a hidden window and a
 /// registration for each wanted monitor that is there, none for the others. Called wherever the home band is looked at (the wish
 /// changed, Explorer moved a toolbar, the screens changed, Explorer started again).
-unsafe fn apply_other_bands(system: windows::Win32::Foundation::HWND, ctx: &mut Ctx, edge: DockEdge) {
+unsafe fn apply_other_bands(system: windows::Win32::Foundation::HWND, ctx: &mut Ctx, edge: DockEdge, paused_before: bool) {
     use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, SetTimer};
     // While the host owns the edges it sets these monitors' work areas itself: no band is registered.
     let want = if APPBAR_SUPPRESSED.load(Ordering::SeqCst) { Vec::new() } else { other_want() };
@@ -733,11 +897,14 @@ unsafe fn apply_other_bands(system: windows::Win32::Foundation::HWND, ctx: &mut 
     let present: Vec<String> = displays.iter().filter(|d| !d.primary).map(|d| d.name.clone()).collect();
     let held: Vec<String> = ctx.others.iter().map(|o| o.monitor.clone()).collect();
     let (go, come) = other_bands_plan(&held, &want, &present);
+    let mut changed = false;
     for m in &go {
         if let Some(i) = ctx.others.iter().position(|o| o.monitor == *m) {
             let mut o = ctx.others.remove(i);
             let hwnd = windows::Win32::Foundation::HWND(o.hwnd as *mut _);
-            o.band.apply(&mut RealBar { hwnd, edge, other: true }, None, None);
+            if o.band.apply(&mut RealBar { hwnd, edge, other: true }, None, None) == Applied::Released {
+                changed = true;
+            }
             unsafe {
                 let _ = DestroyWindow(hwnd);
             }
@@ -756,13 +923,37 @@ unsafe fn apply_other_bands(system: windows::Win32::Foundation::HWND, ctx: &mut 
         let Some(d) = displays.iter().find(|d| d.name == o.monitor) else { continue };
         let hwnd = windows::Win32::Foundation::HWND(o.hwnd as *mut _);
         match o.band.apply_on(&mut RealBar { hwnd, edge, other: true }, Some(thickness), Some((d.info.rect, d.info.work)), edge) {
-            Applied::Set(granted) => log::debug!("dock: reserved {granted:?} on {}", o.monitor),
+            Applied::Set(granted) => {
+                log::debug!("dock: reserved {granted:?} on {}", o.monitor);
+                changed = true;
+            }
             Applied::RegisterFailed => refused = true,
-            Applied::Released | Applied::Unchanged => {}
+            Applied::Released => changed = true,
+            Applied::Unchanged => {}
         }
     }
+    if changed {
+        ctx.emit(SystemEvent::LayoutChanged);
+    }
     if refused {
-        unsafe { SetTimer(Some(system), TIMER_RETRY, RETRY_MS, None) };
+        if !paused_before {
+            ctx.other_register_tries += 1;
+            if ctx.other_register_tries < MAX_REGISTER_TRIES {
+                let delay = retry_delay_ms(ctx.other_register_tries);
+                if !ctx.retry_armed {
+                    unsafe { SetTimer(Some(system), TIMER_RETRY, delay, None) };
+                    ctx.retry_armed = true;
+                }
+            } else {
+                log::warn!("dock: a secondary monitor's toolbar could not be registered ({} tries); it is tried again at the next change of the screen or of the taskbar", ctx.other_register_tries);
+                ctx.other_register_tries = 0;
+            }
+        }
+    } else {
+        if ctx.other_register_tries > 0 && changed {
+            log::info!("dock: secondary monitor bands reserved after {} retry(s)", ctx.other_register_tries);
+        }
+        ctx.other_register_tries = 0;
     }
 }
 
@@ -815,14 +1006,61 @@ fn watch_shell(ctx: &mut Ctx, cause: Cause) {
         log::info!("shell host: the shell window changed, mode {}{}", mode.name(), if mode_changed { " (the mode changed)" } else { "" });
         ctx.emit(SystemEvent::ShellChanged(mode));
     }
+    if ctx.shell.mode() == crate::shellhost::ShellMode::Shell {
+        crate::shellhost::shellhook::ensure_taskman_if_missing();
+    }
+}
+
+const HSHELL_WINDOWDESTROYED: usize = 2;
+const HSHELL_WINDOWACTIVATED: usize = 4;
+const HSHELL_RUDEAPPACTIVATED: usize = 0x8004;
+/// Shell-hook notifications Windows sends when a top-level window enters (`0x35`) or leaves (`0x36`) full screen, including
+/// borderless resize-only transitions and secondary monitors (even in shell mode without Explorer).
+const HSHELL_FULLSCREEN_ENTER: usize = 0x0035;
+const HSHELL_FULLSCREEN_EXIT: usize = 0x0036;
+
+/// Pure filter for `"SHELLHOOK"` messages on the system window: wakes full-screen checking only on activation, destruction,
+/// or full-screen transitions (ignoring flashes, title redraws, and `HSHELL_GETMINRECT`).
+fn shellhook_may_toggle_fullscreen(code: usize) -> bool {
+    matches!(
+        code,
+        HSHELL_WINDOWDESTROYED
+            | HSHELL_WINDOWACTIVATED
+            | HSHELL_RUDEAPPACTIVATED
+            | HSHELL_FULLSCREEN_ENTER
+            | HSHELL_FULLSCREEN_EXIT
+    )
+}
+
+unsafe extern "system" fn on_fullscreen_event(
+    _hook: windows::Win32::UI::Accessibility::HWINEVENTHOOK,
+    event: u32,
+    hwnd: windows::Win32::Foundation::HWND,
+    id_object: i32,
+    id_child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    if id_object != 0 || id_child != 0 || hwnd.is_invalid() {
+        return;
+    }
+    // (the switcher lists windows by last use: issue 2152)
+    if event == windows::Win32::UI::WindowsAndMessaging::EVENT_SYSTEM_FOREGROUND {
+        crate::switcher::mru::used(hwnd.0 as isize);
+    }
+    request_fullscreen_check();
 }
 
 fn run(ctx: Box<Ctx>, tx: std::sync::mpsc::Sender<Result<isize, String>>) {
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent};
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DispatchMessageW, GetMessageW, MSG, RegisterClassExW, SetTimer, TranslateMessage, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+        CreateWindowExW, DispatchMessageW, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
+        EVENT_SYSTEM_MOVESIZEEND, GetMessageW, MSG, RegisterClassExW, RegisterShellHookWindow, SetTimer, TranslateMessage,
+        WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
     };
     use windows::core::w;
+    let _ = shellhook_msg();
     unsafe {
         let hinst = match GetModuleHandleW(None) {
             Ok(h) => h,
@@ -845,13 +1083,33 @@ fn run(ctx: Box<Ctx>, tx: std::sync::mpsc::Sender<Result<isize, String>>) {
                 return;
             }
         };
+        if RegisterShellHookWindow(hwnd).as_bool() {
+            (&mut *raw).shell_hooked = true;
+        }
         SetTimer(Some(hwnd), TIMER_POLL, POLL_MS, None);
         SYSTEM_WINDOW.store(hwnd.0 as isize, Ordering::SeqCst);
+        // Event-driven full-screen detection on this existing message loop (zero new threads, no `EVENT_OBJECT_LOCATIONCHANGE`
+        // so cursor/caret motion never wakes this thread): shell-hook full-screen notifications handle borderless F11/video
+        // resizes, while these low-frequency WinEvents cover focus switches, minimize/restore, and drag/snap resizes.
+        let fs_ranges = [
+            (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
+            (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
+            (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
+        ];
+        let fs_hooks: Vec<_> = fs_ranges
+            .iter()
+            .map(|&(a, b)| SetWinEventHook(a, b, None, Some(on_fullscreen_event), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS))
+            .collect();
         let _ = tx.send(Ok(hwnd.0 as isize));
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
+        }
+        for h in fs_hooks {
+            if !h.is_invalid() {
+                let _ = UnhookWinEvent(h);
+            }
         }
     }
 }
@@ -859,7 +1117,7 @@ fn run(ctx: Box<Ctx>, tx: std::sync::mpsc::Sender<Result<isize, String>>) {
 unsafe extern "system" fn wndproc(hwnd: windows::Win32::Foundation::HWND, msg: u32, wp: windows::Win32::Foundation::WPARAM, lp: windows::Win32::Foundation::LPARAM) -> windows::Win32::Foundation::LRESULT {
     use windows::Win32::Foundation::LRESULT;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CREATESTRUCTW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetWindowLongPtrW, KillTimer, PostQuitMessage, SetTimer, SetWindowLongPtrW, WM_CLOSE, WM_DESTROY,
+        CREATESTRUCTW, DefWindowProcW, DeregisterShellHookWindow, DestroyWindow, GWLP_USERDATA, GetWindowLongPtrW, KillTimer, PostQuitMessage, SetTimer, SetWindowLongPtrW, WM_CLOSE, WM_DESTROY,
         WM_DISPLAYCHANGE, WM_ENDSESSION, WM_NCCREATE, WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMECHANGE, WM_TIMER,
     };
     // WM_DWMCOLORIZATIONCOLORCHANGED
@@ -884,6 +1142,10 @@ unsafe extern "system" fn wndproc(hwnd: windows::Win32::Foundation::HWND, msg: u
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             // (the band is given back: want None)
             SYSTEM_WINDOW.store(0, Ordering::SeqCst);
+            FS_CHECK_QUEUED.store(false, Ordering::Release);
+            if ctx.shell_hooked {
+                let _ = DeregisterShellHookWindow(hwnd);
+            }
             ctx.band.apply(&mut RealBar::home(hwnd, DockEdge::Bottom), None, None);
             for mut o in std::mem::take(&mut ctx.others) {
                 let other = windows::Win32::Foundation::HWND(o.hwnd as *mut _);
@@ -919,7 +1181,11 @@ unsafe extern "system" fn wndproc(hwnd: windows::Win32::Foundation::HWND, msg: u
                     o.band.announced();
                 }
                 ctx.tray_at_registration = None;
+                let _ = KillTimer(Some(hwnd), TIMER_RETRY);
+                ctx.retry_armed = false;
+                set_probe_paused(false);
                 ctx.register_tries = 0;
+                ctx.other_register_tries = 0;
                 ctx.shared().band = None;
                 apply_reservation(hwnd, ctx);
                 schedule_layout(ctx);
@@ -930,7 +1196,21 @@ unsafe extern "system" fn wndproc(hwnd: windows::Win32::Foundation::HWND, msg: u
             watch_shell(ctx, Cause::Announced);
             return LRESULT(0);
         }
+        let sh = shellhook_msg();
+        if sh != 0 && msg == sh {
+            if shellhook_may_toggle_fullscreen(wp.0) {
+                request_fullscreen_check();
+            }
+            return LRESULT(0);
+        }
         match msg {
+            WM_CHECK_FULLSCREEN => {
+                FS_CHECK_QUEUED.store(false, Ordering::Release);
+                if !check_fullscreen(ctx) && WATCH_ALL.load(Ordering::Relaxed) {
+                    ctx.emit(SystemEvent::FullscreenHint);
+                }
+                LRESULT(0)
+            }
             WM_RESERVE => {
                 apply_reservation(hwnd, ctx);
                 // the host took or gave back the bottom edge (beside Explorer, or by itself with no shell: the own band): the islands are
@@ -950,7 +1230,9 @@ unsafe extern "system" fn wndproc(hwnd: windows::Win32::Foundation::HWND, msg: u
                         apply_reservation(hwnd, ctx);
                         schedule_layout(ctx);
                     }
-                    2 => check_fullscreen(ctx),
+                    2 => {
+                        let _ = check_fullscreen(ctx);
+                    }
                     _ => {}
                 }
                 LRESULT(0)
@@ -1000,10 +1282,12 @@ unsafe extern "system" fn wndproc(hwnd: windows::Win32::Foundation::HWND, msg: u
                     }
                     TIMER_RETRY => {
                         let _ = KillTimer(Some(hwnd), TIMER_RETRY);
+                        ctx.retry_armed = false;
+                        set_probe_paused(false);
                         apply_reservation(hwnd, ctx);
                     }
                     TIMER_POLL => {
-                        check_fullscreen(ctx);
+                        let _ = check_fullscreen(ctx);
                         ctx.ticks = ctx.ticks.wrapping_add(1);
                         // every 2 s: a DPI change does not always come with a message to a window that is not shown
                         if ctx.ticks.is_multiple_of(4) {
@@ -1054,11 +1338,13 @@ unsafe extern "system" fn wndproc(hwnd: windows::Win32::Foundation::HWND, msg: u
     }
 }
 
-fn check_fullscreen(ctx: &mut Ctx) {
+fn check_fullscreen(ctx: &mut Ctx) -> bool {
     let now = super::fullscreen::on_primary();
     if ctx.fullscreen.swap(now, Ordering::Relaxed) != now {
         ctx.emit(SystemEvent::Fullscreen(now));
+        return true;
     }
+    false
 }
 
 #[cfg(test)]
@@ -1097,6 +1383,33 @@ mod tests {
     }
 
     #[test]
+    fn a_direct_probe_timeout_keeps_the_state_unknown_and_only_a_bad_reply_falls_back() {
+        // Timeout while Explorer is still busy at sign-in (issue 777): stay 0, pause further probes until the retry timer, and do not poison to shell32
+        assert_eq!(decide_direct(0, false, Some((SendOutcome::TimedOut, false))), (0, true, DirectDecision::RetryLater));
+        assert_eq!(decide_direct(0, false, Some((SendOutcome::TimedOut, true))), (0, true, DirectDecision::RetryLater));
+        // Once paused, later messages in the same retry round skip probing immediately
+        assert_eq!(decide_direct(0, true, None), (0, true, DirectDecision::RetryLater));
+        // Real answer with a valid taskbar rectangle confirms direct messaging permanently and clears any pause
+        assert_eq!(decide_direct(0, false, Some((SendOutcome::Answered(1), true))), (1, false, DirectDecision::UseDirect));
+        assert_eq!(decide_direct(1, true, None), (1, false, DirectDecision::UseDirect));
+        // Real answer from Explorer with zero or an empty rectangle means this Windows did not understand our block
+        assert_eq!(decide_direct(0, false, Some((SendOutcome::Answered(0), true))), (2, false, DirectDecision::UseShell32));
+        assert_eq!(decide_direct(0, false, Some((SendOutcome::Answered(1), false))), (2, false, DirectDecision::UseShell32));
+        assert_eq!(decide_direct(2, true, None), (2, false, DirectDecision::UseShell32));
+        // Progressive retry schedule covers a slow sign-in without hammering Explorer
+        assert_eq!((1..=6).map(retry_delay_ms).collect::<Vec<_>>(), vec![1_000, 2_000, 4_000, 8_000, 16_000, 16_000]);
+    }
+
+    #[test]
+    fn removal_uses_direct_only_when_confirmed_and_falls_back_otherwise() {
+        // Only a confirmed direct path with a live Explorer tray tries direct ABM_REMOVE; otherwise shutdown falls back to SHAppBarMessage
+        assert!(removal_tries_direct(1, true));
+        assert!(!removal_tries_direct(0, true));
+        assert!(!removal_tries_direct(2, true));
+        assert!(!removal_tries_direct(1, false));
+    }
+
+    #[test]
     fn only_a_rectangle_that_is_one_counts_as_the_taskbars_answer() {
         use windows::Win32::Foundation::RECT;
         assert!(sane_taskbar_rect(&RECT { left: 0, top: 1392, right: 2560, bottom: 1440 }));
@@ -1128,6 +1441,22 @@ mod tests {
     fn events_are_comparable_and_small() {
         assert_eq!(SystemEvent::Fullscreen(true), SystemEvent::Fullscreen(true));
         assert_ne!(SystemEvent::Fullscreen(true), SystemEvent::Fullscreen(false));
+        assert_eq!(SystemEvent::FullscreenHint, SystemEvent::FullscreenHint);
         assert!(size_of::<SystemEvent>() <= 2);
+    }
+
+    #[test]
+    fn shellhook_filter_wakes_only_on_fullscreen_and_activation_codes() {
+        assert!(shellhook_may_toggle_fullscreen(HSHELL_FULLSCREEN_ENTER));
+        assert!(shellhook_may_toggle_fullscreen(HSHELL_FULLSCREEN_EXIT));
+        assert!(shellhook_may_toggle_fullscreen(HSHELL_RUDEAPPACTIVATED));
+        assert!(shellhook_may_toggle_fullscreen(HSHELL_WINDOWACTIVATED));
+        assert!(shellhook_may_toggle_fullscreen(HSHELL_WINDOWDESTROYED));
+
+        // Noise codes (flash, redraw, getminrect, appcommand) never wake full-screen checks.
+        assert!(!shellhook_may_toggle_fullscreen(5)); // HSHELL_GETMINRECT
+        assert!(!shellhook_may_toggle_fullscreen(6)); // HSHELL_REDRAW
+        assert!(!shellhook_may_toggle_fullscreen(12)); // HSHELL_APPCOMMAND
+        assert!(!shellhook_may_toggle_fullscreen(0x8006)); // HSHELL_FLASH
     }
 }

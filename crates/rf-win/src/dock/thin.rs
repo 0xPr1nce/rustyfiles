@@ -19,6 +19,8 @@
 //!    dock: [`docked_under`]).
 //! 5. [`Squeeze`]: the numbers of every moment between thin and full, and [`glass_height_px`] for the device pixels.
 
+use super::hover::Slot;
+use super::magnify::Frame;
 use super::layout::{ICON_REST, MARGIN_BOTTOM, MIDDLE_HEIGHT, MIDDLE_RESERVE, Rect, SIDE_HEIGHT, px};
 
 /// The thin dock's glass height: the side islands', so the three stand on one line and are one height.
@@ -92,6 +94,36 @@ impl Squeeze {
         Squeeze { grow: g, glass_h: lerp(THIN_HEIGHT, MIDDLE_HEIGHT, g), icon: lerp(THIN_ICON / ICON_REST, 1.0, g) }
     }
 
+    /// How much width the icons give back at this squeeze. Separators and gaps keep their existing widths.
+    pub fn removed_width(&self, slots: &[Slot], spans: &[(f32, f32)]) -> f32 {
+        slots.iter().zip(spans).filter(|(slot, _)| **slot == Slot::Icon).map(|(_, &(_, w))| w * (1.0 - self.icon)).sum()
+    }
+
+    /// Contract the row around its centre, preserving its gaps and edge padding even on a narrow display.
+    pub fn compact_frame(&self, frame: &Frame, slots: &[Slot]) -> Frame {
+        if self.is_full() {
+            return frame.clone();
+        }
+        let removed = self.removed_width(slots, &frame.spans);
+        let mut shift = removed / 2.0;
+        let spans = frame.spans.iter().zip(slots).map(|(&(x, w), slot)| {
+            let next_w = if *slot == Slot::Icon { w * self.icon } else { w };
+            let next_x = x + shift;
+            shift -= w - next_w;
+            (next_x, next_w)
+        }).collect();
+        Frame { spans, left: frame.left + removed / 2.0, width: frame.width - removed }
+    }
+
+    /// Map a cursor in the compact row back into the full resting row for the existing magnification bell.
+    pub fn rest_pointer_x(&self, x: f32, width: f32, slots: &[Slot], rest: &[(f32, f32)]) -> f32 {
+        if self.is_full() {
+            return x;
+        }
+        let compact = width - self.removed_width(slots, rest);
+        if compact > 0.0 { width / 2.0 + (x - width / 2.0) * width / compact } else { x }
+    }
+
     pub fn is_full(&self) -> bool {
         self.grow >= 1.0
     }
@@ -133,9 +165,19 @@ pub struct Zone {
     pub enter: Rect,
     pub left: Rect,
     pub right: Rect,
+    /// [`INTENT_SLACK`] in device px for this dock.
+    pub slack: i32,
 }
 
 impl Zone {
+    /// Restrict entry to the actual compact row while retaining the full-width region for a grown dock.
+    pub fn set_entry_width(&mut self, full: Rect, width: i32) {
+        let width = width.clamp(0, full.width().max(0));
+        let left = full.left + (full.width() - width) / 2;
+        self.enter.left = left;
+        self.enter.right = left + width;
+    }
+
     /// The pointer is in the area that keeps a grown dock grown.
     pub fn contains(&self, x: i32, y: i32) -> bool {
         self.near.contains(x, y) && !self.left.contains(x, y) && !self.right.contains(x, y)
@@ -165,7 +207,46 @@ pub fn zone(full: Rect, left: Rect, right: Rect, monitor: Rect, unit: f32) -> Zo
         bottom: monitor.bottom,
     };
     let enter = Rect { bottom: monitor.bottom, ..thin };
-    Zone { near, enter, left, right }
+    Zone { near, enter, left, right, slack: px(INTENT_SLACK, unit) }
+}
+
+// ---------------------------------------------------------------- the pointer that means it
+
+/// How far the pointer may drift (units at 100 %), and for how long it has to keep within that, before it counts as having come
+/// to the thin dock.
+///
+/// WHY. A thin dock grew the moment the pointer was over its glass, so it also grew for a pointer that was only on its way across
+/// the bottom of the screen (to a window's status bar, to the other monitor, to a corner): a flash of the full dock over the
+/// window each time. A pointer that MEANS the dock slows down on it. So the dock grows once the pointer has stayed within 5 units
+/// of one place for 50 ms, or at once for a press. Crossing at speed never does that: at a look every 16 ms a pointer faster
+/// than about 100 units a second leaves the 5 units before the 50 ms are over. Staying grown is not judged this way (the large
+/// area and no wait, as before): only the coming.
+pub const INTENT_SLACK: f32 = 5.0;
+pub const INTENT_MS: u64 = 50;
+
+/// Where the pointer has been resting, and since when.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Intent {
+    rest: Option<(i32, i32, u64)>,
+}
+
+impl Intent {
+    /// One look at the pointer at `now` (ms) while it is in the area that makes a thin dock grow. True once it has kept within
+    /// `slack` px of one place for [`INTENT_MS`].
+    pub fn inside(&mut self, now: u64, x: i32, y: i32, slack: i32) -> bool {
+        match self.rest {
+            Some((rx, ry, since)) if (x - rx).abs() <= slack && (y - ry).abs() <= slack => now.saturating_sub(since) >= INTENT_MS,
+            _ => {
+                self.rest = Some((x, y, now));
+                false
+            }
+        }
+    }
+
+    /// The pointer is not in that area (or the dock is grown already): the next coming is measured anew.
+    pub fn outside(&mut self) {
+        self.rest = None;
+    }
 }
 
 // ---------------------------------------------------------------- thin or full
@@ -175,9 +256,14 @@ pub fn zone(full: Rect, left: Rect, right: Rect, monitor: Rect, unit: f32) -> Zo
 pub struct Inputs {
     /// The setting "Pencere büyütüldüğünde dock'u incelt".
     pub enabled: bool,
+    /// Keep a maximised window's dock thin even when the pointer is over it.
+    pub keep_thin_on_hover: bool,
     /// A window the user can see stands on the band on the dock's monitor: a maximised one, or one docked to the band's edge under
     /// the dock ([`counts_as_maximized`]).
     pub maximized: bool,
+    /// A window the user can see is MAXIMISED on the dock's monitor (a window only docked to the band does not count): what the
+    /// backdrop's "hide when maximized" switch follows, so a snapped window does not hide the bar.
+    pub zoomed: bool,
     /// The pointer is in the [`Zone`] (or on the dock itself), or a mouse button is held near it.
     pub near: bool,
     /// A panel, a menu or a hover preview of the dock is open, or a press is on the dock.
@@ -221,8 +307,9 @@ impl Follower {
             return Verdict { thin: false, wake_at: None };
         }
         let seen = *self.seen_since.get_or_insert(now);
-        // near or something open: grown, and the wait starts again from the moment both are over
-        if i.near || i.open {
+        // near or something open: grown, and the wait starts again from the moment both are over. A user can keep the dock thin under
+        // the pointer while still using its own icon magnification.
+        if (i.near && !i.keep_thin_on_hover) || i.open {
             self.thin = false;
             self.away_since = None;
             return Verdict { thin: false, wake_at: None };
@@ -306,6 +393,7 @@ pub struct Model {
     pub inputs: Inputs,
     follower: Follower,
     band: BandRule,
+    intent: Intent,
 }
 
 /// What [`Model::look`] answers.
@@ -349,6 +437,7 @@ impl Model {
     /// whether `near` or `open` changed, which asks for a [`Model::look`].
     pub fn observe(&mut self, inside: Option<bool>, button: bool, open: bool) -> bool {
         let near = match inside {
+            _ if self.inputs.keep_thin_on_hover => false,
             _ if !self.inputs.maximized => false,
             // (a press that began on the dock and slipped out of the zone: still near)
             Some(inside) => inside || (button && self.inputs.near),
@@ -358,6 +447,33 @@ impl Model {
         self.inputs.near = near;
         self.inputs.open = open;
         changed
+    }
+
+    /// [`Model::observe`] for a look that knows where the pointer is: a pointer in the area that makes a thin dock grow counts as
+    /// near only once it has come to rest there ([`Intent`]) or a button is pressed. `at`: the pointer, `inside` as for `observe`,
+    /// `slack`: the zone's. Returns whether `near` or `open` changed, and whether a pointer is being waited on (the caller looks
+    /// again soon then: a pointer that has stopped sends no more events).
+    pub fn observe_pointer(&mut self, now: u64, at: Option<(i32, i32)>, inside: Option<bool>, button: bool, open: bool, slack: i32) -> (bool, bool) {
+        if self.inputs.keep_thin_on_hover {
+            self.intent.outside();
+            return (self.observe(Some(false), button, open), false);
+        }
+        let mut waiting = false;
+        let inside = match (inside, at) {
+            (Some(true), Some((x, y))) if self.inputs.maximized && !self.inputs.near => {
+                if button || self.intent.inside(now, x, y, slack) {
+                    Some(true)
+                } else {
+                    waiting = true;
+                    Some(false)
+                }
+            }
+            (other, _) => {
+                self.intent.outside();
+                other
+            }
+        };
+        (self.observe(inside, button, open), waiting)
     }
 
     /// The setting was switched off: the dock of today, at once, and the full band back. True: the band was the thin one, so it
@@ -427,7 +543,7 @@ mod tests {
     use super::super::layout::{self, Widths};
 
     fn on(maximized: bool, near: bool, open: bool) -> Inputs {
-        Inputs { enabled: true, maximized, near, open }
+        Inputs { enabled: true, maximized, near, open, ..Inputs::default() }
     }
 
     const W: Widths = Widths { left: 330.0, middle: 600.0, right: 280.0 };
@@ -438,8 +554,8 @@ mod tests {
     fn without_the_setting_or_a_maximised_window_the_dock_is_the_dock_of_today() {
         let mut f = Follower::new();
         for (now, i) in [
-            (0, Inputs { enabled: false, maximized: true, near: false, open: false }),
-            (10_000, Inputs { enabled: false, maximized: true, near: false, open: false }),
+            (0, Inputs { enabled: false, maximized: true, near: false, open: false, ..Inputs::default() }),
+            (10_000, Inputs { enabled: false, maximized: true, near: false, open: false, ..Inputs::default() }),
             (20_000, on(false, false, false)),
             (30_000, on(false, true, true)),
         ] {
@@ -455,6 +571,49 @@ mod tests {
         assert_eq!(f.step(1_000, on(true, false, false)), Verdict { thin: true, wake_at: None });
         // and it stays thin as long as nothing changes
         assert_eq!(f.step(60_000, on(true, false, false)), Verdict { thin: true, wake_at: None });
+    }
+
+    /// (the user, 2026-12-04: a wrong hover on the dock; "5 points and 50 ms")
+    #[test]
+    fn a_pointer_that_only_crosses_the_thin_dock_does_not_grow_it_and_one_that_rests_or_presses_does() {
+        let thin = || {
+            let mut m = Model::new();
+            m.inputs.enabled = true;
+            m.inputs.maximized = true;
+            m
+        };
+        // crossing: 12 px at every look, a look every 16 ms
+        let mut m = thin();
+        for k in 0..8u64 {
+            assert_eq!(m.observe_pointer(k * 16, Some((100 + 12 * k as i32, 500)), Some(true), false, false, 5), (false, true), "look {k}");
+        }
+        assert!(!m.inputs.near);
+        // a slow drift across (2 px a look, 125 px a second) leaves the 5 px before the 50 ms are over each time
+        for k in 0..20u64 {
+            m.observe_pointer(200 + k * 16, Some((100 + 2 * k as i32, 500)), Some(true), false, false, 5);
+        }
+        assert!(!m.inputs.near);
+        // it leaves, comes again and rests: within 5 px for 50 ms
+        assert_eq!(m.observe_pointer(900, Some((300, 100)), Some(false), false, false, 5), (false, false));
+        assert_eq!(m.observe_pointer(1_000, Some((100, 500)), Some(true), false, false, 5), (false, true));
+        assert_eq!(m.observe_pointer(1_016, Some((102, 501)), Some(true), false, false, 5), (false, true));
+        assert_eq!(m.observe_pointer(1_032, Some((103, 500)), Some(true), false, false, 5), (false, true));
+        assert_eq!(m.observe_pointer(1_050, Some((103, 500)), Some(true), false, false, 5), (true, false), "at rest for 50 ms: near");
+        assert!(m.inputs.near);
+        // once grown it stays near as before: anywhere in the large area, with no wait
+        assert_eq!(m.observe_pointer(1_066, Some((400, 440)), Some(true), false, false, 5), (false, false));
+        assert!(m.inputs.near);
+        // gone thin again, the next coming is measured anew
+        assert_eq!(m.observe_pointer(1_100, Some((400, 100)), Some(false), false, false, 5), (true, false));
+        assert_eq!(m.observe_pointer(1_116, Some((103, 500)), Some(true), false, false, 5), (false, true));
+        // a press on the thin dock is meant at once
+        let mut p = thin();
+        assert_eq!(p.observe_pointer(0, Some((100, 500)), Some(true), true, false, 5), (true, false));
+        assert!(p.inputs.near);
+        // with no window on the band nothing is near, as before
+        let mut off = Model::new();
+        off.inputs.enabled = true;
+        assert_eq!(off.observe_pointer(0, Some((100, 500)), Some(true), false, false, 5), (false, false));
     }
 
     #[test]
@@ -542,7 +701,7 @@ mod tests {
             if let Some(next) = story.iter().find(|s| s.at == now) {
                 fact = next;
             }
-            m.inputs = Inputs { enabled: true, maximized: fact.maximized, near: fact.near, open: fact.open };
+            m.inputs = Inputs { enabled: true, maximized: fact.maximized, near: fact.near, open: fact.open, ..Inputs::default() };
             let l = m.look(now);
             if l.band.changed {
                 band_changes.push((now, l.band.thin));
@@ -570,7 +729,7 @@ mod tests {
     fn the_band_is_the_thin_one_while_the_setting_is_on_whatever_the_windows_do() {
         let mut m = Model::new();
         // setting off: the full band, a maximised window or not
-        m.inputs = Inputs { enabled: false, maximized: true, near: false, open: false };
+        m.inputs = Inputs { enabled: false, maximized: true, near: false, open: false, ..Inputs::default() };
         assert_eq!(m.look(0).band, Band { thin: false, changed: false });
         // switched on with no window at all: the thin band at once (it is in force before a window is ever maximised)
         m.inputs = on(false, false, false);

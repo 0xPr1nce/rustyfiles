@@ -25,7 +25,12 @@ pub const CACHE_ENTRIES: usize = 6;
 /// The wallpaper as it applies to ONE monitor shown in a rectangle of `size` pixels: that monitor's picture alone, in a rectangle that
 /// starts at (0, 0).
 pub fn for_canvas(wp: &Wallpaper, canvas: usize, size: Size) -> Wallpaper {
-    let picture = wp.pictures().get(canvas).cloned().flatten();
+    for_canvas_with(wp, canvas, size, &|_| true)
+}
+
+/// [`for_canvas`] with the disk asked, as the drawing does (`Wallpaper::pictures_with`).
+fn for_canvas_with(wp: &Wallpaper, canvas: usize, size: Size, readable: &dyn Fn(&std::path::Path) -> bool) -> Wallpaper {
+    let picture = wp.pictures_with(readable).get(canvas).cloned().flatten();
     let device = wp.monitors.get(canvas).map(|m| m.device.clone()).unwrap_or_default();
     Wallpaper {
         // the picture is already resolved above (a virtual desktop's own value included), so the per-desktop logic must not run again
@@ -36,25 +41,57 @@ pub fn for_canvas(wp: &Wallpaper, canvas: usize, size: Size) -> Wallpaper {
     }
 }
 
+fn monitor_index(wp: &Wallpaper, target_rect: Rect, target_device: &str, fallback_canvas: usize) -> Option<usize> {
+    if wp.monitors.is_empty() {
+        return None;
+    }
+    wp.monitors
+        .iter()
+        .position(|m| m.rect == target_rect)
+        .or_else(|| (!target_device.is_empty()).then(|| wp.monitors.iter().position(|m| m.device.eq_ignore_ascii_case(target_device))).flatten())
+        .or_else(|| (fallback_canvas < wp.monitors.len()).then_some(fallback_canvas))
+}
+
+/// Whether `a` and `b` draw the same wallpaper for this monitor view (used to skip needless cover re-renders when another monitor or
+/// dock work area updates).
+pub fn same_for_monitor(a: &Wallpaper, b: &Wallpaper, target_rect: Rect, target_device: &str, fallback_canvas: usize, cover: bool) -> bool {
+    if a.position != b.position || a.background != b.background || a.kind != b.kind {
+        return false;
+    }
+    let idx_a = if cover { monitor_index(a, target_rect, target_device, fallback_canvas) } else { (fallback_canvas < a.monitors.len()).then_some(fallback_canvas) };
+    let idx_b = if cover { monitor_index(b, target_rect, target_device, fallback_canvas) } else { (fallback_canvas < b.monitors.len()).then_some(fallback_canvas) };
+    let pic_a = idx_a.and_then(|i| a.pictures().get(i).cloned().flatten());
+    let pic_b = idx_b.and_then(|i| b.pictures().get(i).cloned().flatten());
+    if pic_a != pic_b {
+        return false;
+    }
+    if cover && (a.position == rf_core::desktop::placement::Position::Span || a.position == rf_core::desktop::placement::Position::Tile) {
+        let mut ma: Vec<_> = a.monitors.iter().map(|m| (&m.device, m.rect)).collect();
+        let mut mb: Vec<_> = b.monitors.iter().map(|m| (&m.device, m.rect)).collect();
+        ma.sort_by_key(|m| (m.1.left, m.1.top, m.0));
+        mb.sort_by_key(|m| (m.1.left, m.1.top, m.0));
+        return ma == mb;
+    }
+    true
+}
+
 /// The wallpaper as it applies to all monitors in cover mode: pictures are resolved once across the virtual screen, and each
 /// monitor keeps its real virtual-screen rectangle so `Span` and `Tile` (`TileAnchor::VirtualScreen`) align across displays.
 /// Returns the resolved wallpaper and the matching index in `monitors` for the target monitor.
 pub fn for_cover(wp: &Wallpaper, target_rect: Rect, target_device: &str, fallback_canvas: usize) -> Option<(Wallpaper, usize)> {
-    if wp.monitors.is_empty() {
-        return None;
-    }
-    let pics = wp.pictures();
+    for_cover_with(wp, target_rect, target_device, fallback_canvas, &|_| true)
+}
+
+/// [`for_cover`] with the disk asked, as the drawing does (`Wallpaper::pictures_with`).
+fn for_cover_with(wp: &Wallpaper, target_rect: Rect, target_device: &str, fallback_canvas: usize, readable: &dyn Fn(&std::path::Path) -> bool) -> Option<(Wallpaper, usize)> {
+    let idx = monitor_index(wp, target_rect, target_device, fallback_canvas)?;
+    let pics = wp.pictures_with(readable);
     let monitors: Vec<MonitorWallpaper> = wp
         .monitors
         .iter()
         .enumerate()
         .map(|(i, m)| MonitorWallpaper { picture: pics.get(i).cloned().flatten(), ..m.clone() })
         .collect();
-    let idx = monitors
-        .iter()
-        .position(|m| m.rect == target_rect)
-        .or_else(|| (!target_device.is_empty()).then(|| monitors.iter().position(|m| m.device.eq_ignore_ascii_case(target_device))).flatten())
-        .or_else(|| (fallback_canvas < monitors.len()).then_some(fallback_canvas))?;
     let resolved = Wallpaper {
         source: Source::DesktopWallpaperCom,
         monitors,
@@ -73,7 +110,7 @@ pub struct Rendered {
 
 /// Blocking: decodes (or reads the disk cache). Run it off the UI thread.
 pub fn render(wp: &Wallpaper, canvas: usize, size: Size, cache_dir: Option<PathBuf>) -> Rendered {
-    let one = for_canvas(wp, canvas, size);
+    let one = for_canvas_with(wp, canvas, size, &|p| p.exists());
     let cache = cache_dir.map(|d| DiskCache::new(d, CACHE_ENTRIES));
     let mut out = render_all(&one, &RenderOptions { anchor: TileAnchor::Monitor, cache: cache.as_ref() }, &ImageDecoder, &DiskStamper);
     let m = out.pop().expect("one monitor, one bitmap");
@@ -83,7 +120,7 @@ pub fn render(wp: &Wallpaper, canvas: usize, size: Size, cache_dir: Option<PathB
 /// Cover mode rendering: uses the full multi-monitor virtual screen (`TileAnchor::VirtualScreen`) and selects the bitmap matching
 /// `target_rect` / `target_device`. Falls back to [`render`] if the monitor is missing or its rendered size does not match `size`.
 pub fn render_cover(wp: &Wallpaper, target_rect: Rect, target_device: &str, fallback_canvas: usize, size: Size, cache_dir: Option<PathBuf>) -> Rendered {
-    let Some((resolved, idx)) = for_cover(wp, target_rect, target_device, fallback_canvas) else {
+    let Some((resolved, idx)) = for_cover_with(wp, target_rect, target_device, fallback_canvas, &|p| p.exists()) else {
         return render(wp, fallback_canvas, size, cache_dir);
     };
     let cache = cache_dir.map(|d| DiskCache::new(d, CACHE_ENTRIES));
@@ -92,7 +129,7 @@ pub fn render_cover(wp: &Wallpaper, target_rect: Rect, target_device: &str, fall
         let m = out.swap_remove(idx);
         return Rendered { bitmap: m.bitmap, background: resolved.background, note: m.note };
     }
-    render(wp, fallback_canvas, size, None)
+    render(&resolved, idx, size, None)
 }
 
 #[cfg(test)]
@@ -143,7 +180,7 @@ mod tests {
     #[test]
     fn a_virtual_desktops_own_picture_is_resolved_once_and_not_again() {
         use rf_core::desktop::wallpaper::DesktopWallpaperValue;
-        let mut w = wp([Some(r"C:\transcoded"), Some(r"C:\transcoded")]);
+        let mut w = wp([Some(r"C:\Themes\TranscodedWallpaper"), Some(r"C:\Themes\TranscodedWallpaper")]);
         w.per_desktop = vec![DesktopWallpaperValue { desktop: "{x}".into(), current: true, picture: Some(PathBuf::from(r"C:\original.jpg")) }];
         let one = for_canvas(&w, 0, Size::new(10, 10));
         assert_eq!(one.monitors[0].picture, Some(PathBuf::from(r"C:\original.jpg")), "the original, not the transcoded copy");
@@ -226,5 +263,23 @@ mod tests {
         assert_eq!(&left.bitmap.data[..4], &[0, 0, 255, 255], "left half is red in BGRA");
         assert_eq!(&right.bitmap.data[..4], &[255, 0, 0, 255], "right half is blue in BGRA");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn same_for_monitor_handles_reordered_monitors_and_per_monitor_changes() {
+        let mut a = wp([Some(r"C:\a.png"), Some(r"C:\b.png")]);
+        a.position = Position::Fill;
+        let mut reordered = a.clone();
+        reordered.monitors.reverse();
+        let rect_b = Rect::new(2560, -618, 4000, 1942);
+        assert!(same_for_monitor(&a, &reordered, rect_b, "B", 1, true));
+
+        let mut changed_other = wp([Some(r"C:\changed_primary.png"), Some(r"C:\b.png")]);
+        changed_other.position = Position::Fill;
+        assert!(same_for_monitor(&a, &changed_other, rect_b, "B", 1, true), "unrelated monitor change leaves secondary fill intact");
+
+        let mut changed_self = wp([Some(r"C:\a.png"), Some(r"C:\new_b.png")]);
+        changed_self.position = Position::Fill;
+        assert!(!same_for_monitor(&a, &changed_self, rect_b, "B", 1, true));
     }
 }

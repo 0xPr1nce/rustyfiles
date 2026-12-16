@@ -13,8 +13,10 @@
 //!   (`hover_preview.rs`: live pictures, never activated).
 //! * RIGHT: network and volume symbols that show the real state and open our own control centre (`control_centre.rs`; Win+A when
 //!   "rustyfiles denetim merkezini kullan" is off), the time and date (our own calendar panel, `cal_view.rs`; Win+N when
-//!   "rustyfiles takvimi kullan" is off), a bell (our own notification panel, `notif_view.rs`, with a dot while there are notifications;
-//!   Win+N when "rustyfiles bildirim panelini kullan" is off). `right.rs`
+//!   "rustyfiles takvimi kullan" is off), a bell (our own notification panel, `notif_view.rs`, with a badge carrying the count of
+//!   notifications while there are any; Win+N when "rustyfiles bildirim panelini kullan" is off). `right.rs`
+//!   With "Dil değişince göster" on, a switch of the input language also shows the language's short name for a moment at the text
+//!   caret of the window the user types in (`lang_hint.rs`).
 //!
 //! A DOCK ON EVERY MONITOR (setting "Dock'u her ekranda göster", on by default; see docs/design/dock.md): `host.rs` keeps a list of docks,
 //! the home dock (the primary monitor's, the one above) and one for each other monitor, found by the monitor's device name
@@ -40,7 +42,10 @@
 pub mod actions;
 mod app_menu;
 mod backdrop;
+mod band_backdrop;
+mod snow_strip;
 mod bin_feed;
+mod cal_feed;
 mod cal_view;
 mod cc_model;
 pub mod control;
@@ -51,23 +56,30 @@ mod drop_hint;
 mod eject_view;
 mod empty;
 mod feedback;
+// the room between the islands opens the Dock's menu on a right click (a setting, off by default)
+mod gaps;
 mod grow_host;
 mod grow_head;
 mod grow_view;
 mod host;
+// HyperIsland: the middle island grows upwards for short alerts (a setting, off by default)
+pub(crate) mod hyperisland;
 pub(crate) use host::dock_edge;
 mod hover_preview;
 mod island_menu;
 mod icon_levels;
+mod icon_shadow;
 mod icons;
 mod jump_source;
+// the input language shown at the caret when it was switched (a setting, off by default)
+mod lang_hint;
 mod left;
 pub(crate) mod look;
 mod middle;
 mod notif_model;
 mod notif_state;
 mod notif_view;
-mod own_pins;
+pub(crate) mod own_pins;
 pub(crate) mod parts;
 pub(crate) mod parts_status;
 mod panel;
@@ -79,6 +91,7 @@ mod right;
 pub mod size_pref;
 pub mod cc_card;
 pub mod status_card;
+pub(crate) mod side_card;
 pub(crate) mod size_slider;
 mod search;
 mod start;
@@ -103,12 +116,28 @@ use gpui_kit::App;
 /// The command-line argument that makes this process the dock.
 pub const ARG: &str = "--dock";
 
+/// Whether the dock's host ended for a `restart` message (`rustyfiles --shell-restart`): `lib.rs` starts it again.
+pub fn restart_requested() -> bool {
+    host::restart_requested()
+}
+
 /// Takes the dock's single-instance place. `None`: a dock is already running (it has been greeted) and this process should end.
 /// The guard must be kept for the life of the process; the receiver carries the messages other processes send (`stop`, `reload`).
 pub fn acquire() -> Option<(rf_win::single_instance::InstanceGuard, UnboundedReceiver<String>)> {
     match rf_win::single_instance::acquire_app(control::APP, "hello") {
         rf_win::single_instance::Role::Forwarded => None,
         rf_win::single_instance::Role::Primary(guard) => {
+            // A dock that is alive but did not answer the greeting in time (the place is then taken anyway, for a dock that hung
+            // or is ending) still says it is there: two docks would stack two taskbars (issue 1459: a second one came up from an
+            // Open / Save window of another program). The sign is gone the moment its process is, so a dead dock never blocks this.
+            if rf_win::single_instance::is_announced(control::APP) {
+                log::warn!("dock: another dock is running (it did not answer in time); this process ends");
+                return None;
+            }
+            // (kept for the life of the process: the mutex belongs to this thread, the main one)
+            if let Some(here) = rf_win::single_instance::announce(control::APP) {
+                std::mem::forget(here);
+            }
             let (tx, rx) = futures::channel::mpsc::unbounded::<String>();
             rf_win::single_instance::serve_app(control::APP, move |m| {
                 let _ = tx.unbounded_send(m);
@@ -127,6 +156,35 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
 /// (`shell/keylayer.rs`) calls it for a tap of the Windows key. False: it could not open (see `panel::toggle_start_reported`).
 pub fn toggle_start(cx: &mut App) -> bool {
     panel::toggle_start_reported(cx)
+}
+
+/// Win+A and Win+N: the right island's control centre or notification panel, as a click on its symbol does, on the monitor that has
+/// the pointer (closed wherever it is when it is the open one). False: no right island to sit above.
+pub fn toggle_control_centre(cx: &mut App) -> bool {
+    panel::toggle_right_by_key(panel::CONTROL_CENTRE_ID, panel::toggle_control_centre_on, cx)
+}
+
+pub fn toggle_notifications(cx: &mut App) -> bool {
+    panel::toggle_right_by_key(panel::NOTIFICATIONS, panel::toggle_notifications_on, cx)
+}
+
+/// Win+X: the Start button's menu of system tools on the dock in use, as a right click on the logo opens it. False when no Dock runs.
+pub fn open_system_menu(cx: &mut App) -> bool {
+    let Some((mon, glass)) = host::active_left_glass(cx) else { return false };
+    sys_menu::open(mon, glass, cx);
+    true
+}
+
+/// Win+S or Win+Q (Settings: `dock_win_search`): what a click on the left island's search does, our Start panel with its search, or
+/// HyperSearch when the dock's search is set to open it (issue 41). False: Start could not open (see `toggle_start`).
+pub fn open_search(cx: &mut App) -> bool {
+    let s = cx.try_global::<crate::settings::Settings>();
+    if s.is_none_or(|s| s.dock_own_start) && !s.is_some_and(|s| s.dock_search_hypersearch) {
+        panel::toggle_start_reported(cx)
+    } else {
+        actions::open_quick_search();
+        true
+    }
 }
 
 /// Win+1 .. Win+9: the home dock's `n`-th app (0-based), as a click on its icon (issue 91).

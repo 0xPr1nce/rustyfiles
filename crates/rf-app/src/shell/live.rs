@@ -87,7 +87,7 @@ static MINIMIZED: Mutex<Option<MinimizedKeeper>> = Mutex::new(None);
 
 /// The host's start, after its windows exist: brings the parts in line with the mode it started in.
 pub fn start(cx: &mut App) {
-    sync_keys();
+    sync_keys(cx);
     sync_minimized();
     sync_work_area(cx);
 }
@@ -101,7 +101,7 @@ pub fn on_shell_changed(mode: ShellMode, cx: &mut App) {
     super::cover::shell_changed(cx);
     // Win+E and Win+D follow who owns the shell window
     super::keylayer::shell_changed(cx);
-    sync_keys();
+    sync_keys(cx);
     sync_minimized();
     sync_work_area(cx);
 }
@@ -156,11 +156,21 @@ pub fn stop(cx: &mut App) {
     rf_win::dock::system::set_own_band(None);
 }
 
+/// Whether the media and volume keys are ours to take now: the part is on ([`super::super::dock::parts::Part::VolumeKeys`]) and
+/// nobody owns the shell window. Pure, so the rule is tested without a window. Beside Explorer the keys stay Explorer's whatever
+/// the setting says (issue 2698: no second answer, no second bar); with nobody answering and the part held off they stay dead,
+/// as a troubleshooting override is meant to leave them (issue 2761). Until this part existed the keys were taken whenever
+/// nobody owned the shell window and the dock ran; holding the part off now leaves them dead, which is the override's point.
+fn keys_wanted(part_on: bool, shell: Shell) -> bool {
+    part_on && shell == Shell::Nobody
+}
+
 /// Starts or ends the shell-hook window by whether nobody owns the shell window NOW. On a worker thread: the window is made on a thread
 /// of its own and waited for, and dropping it joins that thread.
-fn sync_keys() {
-    let spawned = std::thread::Builder::new().name("rf-keys-sync".into()).spawn(|| {
-        let want = shell_now() == Shell::Nobody;
+fn sync_keys(cx: &mut App) {
+    let part_on = cx.try_global::<Settings>().is_some_and(|s| crate::dock::parts::runs(s, crate::dock::parts::Part::VolumeKeys));
+    let spawned = std::thread::Builder::new().name("rf-keys-sync".into()).spawn(move || {
+        let want = keys_wanted(part_on, shell_now());
         let mut g = HOOK.lock().unwrap_or_else(|p| p.into_inner());
         match (want, g.is_some()) {
             (true, false) => match ShellHook::start() {
@@ -233,7 +243,9 @@ fn band_thickness(cx: &App) -> Option<i32> {
     }
     let m = rf_win::dock::primary_monitor()?;
     let unit = rf_win::dock::size::unit(m.scale(), s.dock_size.factor());
-    Some(rf_win::dock::layout::reserved_thickness(unit))
+    let side_factor = rf_win::dock::size_live::factor(crate::dock::size_pref::side_permille(s.dock_side_same, s.dock_side_size, s.dock_size));
+    let side_unit = rf_win::dock::size::unit(m.scale(), side_factor);
+    Some(crate::dock::size_pref::band_thickness_for(unit, side_unit, s.dock_position == crate::settings::DockPosition::Right, false))
 }
 
 /// One monitor of [`work_plan`]: its device name, its rectangle, its work area now, and the band its dock keeps (device px).
@@ -366,6 +378,16 @@ mod tests {
         assert_eq!(work_plan(&d, Some(78), &[]).iter().map(|w| w.name.as_str()).collect::<Vec<_>>(), ["A"]);
         // the home dock reserves nothing: the primary is still kept (band 0), so the islands stand on the bottom edge
         assert_eq!(work_plan(&d, None, &[]).iter().map(|w| (w.name.as_str(), w.band)).collect::<Vec<_>>(), [("A", 0)]);
+    }
+
+    #[test]
+    fn the_volume_keys_are_taken_only_with_the_part_on_and_no_shell() {
+        // (issue 2761: with the shell's own keys gone the part gives the volume its visual back; issue 2698: beside Explorer
+        // nothing is taken, so no key is answered twice)
+        assert!(keys_wanted(true, Shell::Nobody));
+        assert!(!keys_wanted(true, Shell::Explorer), "Explorer answers beside itself");
+        assert!(!keys_wanted(true, Shell::Foreign), "another shell answers beside itself");
+        assert!(!keys_wanted(false, Shell::Nobody), "held off: the keys stay dead, as the override intends");
     }
 
     #[test]

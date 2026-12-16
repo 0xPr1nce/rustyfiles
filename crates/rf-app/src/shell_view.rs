@@ -14,6 +14,13 @@ pub fn read_only_notice(cx: &mut gpui_kit::App) {
     });
 }
 
+/// The same for an SFTP server, whose first version only browses (issue 1379): opening, copying and changing come with transfers.
+pub fn sftp_read_only_notice(cx: &mut gpui_kit::App) {
+    crate::status_center::start(cx, t!("This SFTP folder can only be browsed").to_string(), |_| {
+        Err(anyhow::anyhow!(t!("Opening, copying and changing files on an SFTP server come in a later version.")))
+    });
+}
+
 /// Ctrl+C on items of a shell folder: they are copied into a fresh temp folder with the shell's
 /// copy engine (Status Center shows it), then those copies go on the clipboard. The clipboard is
 /// emptied at once so a quick paste cannot paste what was there before, and what the user
@@ -252,7 +259,7 @@ mod tests {
         assert!(ok);
         let mut kids = Vec::new();
         rf_win::shellfolder::list(&zip.to_string_lossy(), &|| false, &mut |b| kids.extend(b)).unwrap();
-        let on_disk = ShellChild { name: "x".into(), parsing: src.to_string_lossy().into(), is_folder: false, fs_path: Some(src.clone()), size: None, modified_ms: None };
+        let on_disk = ShellChild { name: "x".into(), parsing: src.to_string_lossy().into(), is_folder: false, fs_path: Some(src.clone()), size: None, modified_ms: None, created_ms: None };
         kids.push(on_disk);
         let real = copy_to_temp(&kids).unwrap();
         assert_eq!(real.len(), 2, "{real:?}");

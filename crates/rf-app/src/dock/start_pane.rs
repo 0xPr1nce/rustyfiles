@@ -106,6 +106,7 @@ pub(super) fn kind_of(entry: &Entry) -> Kind {
             Target::Path { .. } => Kind::File,
             Target::Url { .. } => Kind::Link,
             Target::Web { .. } => Kind::Web,
+            Target::RecycleBin => Kind::Folder,
             // (a calculation's answer is the quick search's alone: it never comes here)
             Target::Setting { .. } | Target::Calc { .. } => Kind::Setting,
         },
@@ -138,6 +139,7 @@ fn web_engine_name(engine: crate::settings::WebSearch) -> &'static str {
         WebSearch::Google => "Google",
         WebSearch::Bing => "Bing",
         WebSearch::DuckDuckGo => "DuckDuckGo",
+        WebSearch::Brave => "Brave Search",
         WebSearch::Yandex => "Yandex",
     }
 }
@@ -375,6 +377,7 @@ impl StartView {
                     glyph(L::Search),
                     Some(web_engine_name(cx.global::<Settings>().web_search).to_string()),
                 ),
+                Target::RecycleBin => (item.title.clone().into(), glyph(L::Trash), (!item.detail.is_empty()).then(|| item.detail.clone())),
                 Target::Setting { .. } | Target::Calc { .. } => (item.title.clone().into(), glyph(L::Settings), (!item.detail.is_empty()).then(|| item.detail.clone())),
             },
         }

@@ -93,6 +93,26 @@ enum FileOps {
         return out
     }
 
+    /// As `trash`, but the items on a volume that has no Trash (an SMB share, say) are handed
+    /// back instead of failing the lot, so they can be offered for deleting for good, as Finder
+    /// does (issue 1312).
+    static func trashKeepingNoTrash(_ urls: [URL]) throws -> (moved: [(from: URL, to: URL)], noTrash: [URL]) {
+        var out: [(from: URL, to: URL)] = []
+        var noTrash: [URL] = []
+        for u in urls {
+            var result: NSURL?
+            do {
+                try FileManager.default.trashItem(at: u, resultingItemURL: &result)
+            } catch let e as NSError where e.domain == NSCocoaErrorDomain && e.code == NSFeatureUnsupportedError {
+                noTrash.append(u)
+                continue
+            }
+            if let r = result as URL? { out.append((from: r, to: u)) }
+        }
+        TrashBin.remember(out)
+        return (out, noTrash)
+    }
+
     static func rename(_ url: URL, to name: String) throws -> URL {
         guard !name.contains("/"), name != ".", name != ".." else {
             throw Failure(message: String(localized: "A name can’t contain “/”."))
@@ -105,6 +125,19 @@ enum FileOps {
         try FileManager.default.moveItem(at: url, to: dest)
         return dest
     }
+
+    /// Tells open windows that these folders' contents changed, so inactive panes,
+    /// other windows and volumes without kqueue events refresh at once.
+    @MainActor
+    static func notifyChanged(_ folders: [URL]) {
+        var paths: Set<String> = []
+        for u in folders where u.isFileURL {
+            paths.insert(u.standardizedFileURL.path)
+            paths.insert(u.resolvingSymlinksInPath().standardizedFileURL.path)
+        }
+        guard !paths.isEmpty else { return }
+        NotificationCenter.default.post(name: .rfFoldersChanged, object: paths)
+    }
 }
 
 /// The clipboard for files. macOS has no "cut" for files, so a cut is remembered here along
@@ -113,6 +146,8 @@ extension Notification.Name {
     static let rfCutChanged = Notification.Name("rustyfiles.cutChanged")
     /// A folder's size was worked out; the object is its path.
     static let rfFolderSized = Notification.Name("rustyfiles.folderSized")
+    /// Folders whose contents changed through an in-app operation; the object is `Set<String>` of folder paths.
+    static let rfFoldersChanged = Notification.Name("rustyfiles.foldersChanged")
 }
 
 @MainActor
