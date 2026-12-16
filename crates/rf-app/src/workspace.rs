@@ -5300,7 +5300,9 @@ impl Workspace {
             }
         }
         let w = if sidebar {
-            w.clamp(SIDEBAR_MIN, SIDEBAR_MAX)
+            // (the file list keeps its minimum width beside the sidebar, as it does beside the pane: 420 px used to be the end, a user
+            // asked for no limit, issue 3177)
+            w.clamp(SIDEBAR_MIN, sidebar_drag_max(self.viewport_w))
         } else {
             // (the list keeps its minimum width beside the pane and the sidebar)
             let side = if !self.sidebar_open { 0. } else if self.sidebar_rail { RAIL_W } else { self.sidebar_w };
@@ -6345,7 +6347,8 @@ impl Workspace {
 
         let tab = self.active_tab().read(cx);
         let in_folder = tab.location().path().is_some();
-        let (sel, _, _) = tab.selection_summary();
+        // only the count is wanted here: selection_summary walks every selected entry (100,000 after Ctrl+A) on every frame
+        let sel = tab.selected.len();
         let has_sel = sel > 0;
         // the Extract button (discussion 677) is for a selection of archives only; worked out only while the button is on, and only for a
         // selection a glance can take in
@@ -9114,7 +9117,12 @@ fn rail_peek_bg_color(glass_on: bool, sampled: Option<Hsla>, content_bg: Hsla) -
     }
 }
 const RAIL_SNAP: f32 = 120.;
-const SIDEBAR_MAX: f32 = 420.;
+/// The widest a saved sidebar width is taken; while it is dragged it may grow as far as the list keeps its minimum width.
+const SIDEBAR_MAX: f32 = 2400.;
+/// How wide the sidebar may be dragged in a window this wide: the list keeps its minimum width (issue 3177).
+fn sidebar_drag_max(viewport_w: f32) -> f32 {
+    (viewport_w - rf_core::previewpane::LIST_MIN_W).clamp(SIDEBAR_MIN, SIDEBAR_MAX)
+}
 const PREVIEW_MIN: f32 = 220.;
 /// The widest a saved preview width is taken. While it is dragged the pane may grow as far as the list keeps its own minimum width
 /// (720 px used to be the end: too narrow to read a whole PDF page, a user asked on Threads, 2026-11-18).
@@ -9737,8 +9745,8 @@ fn breadcrumbs(path: &Path, real: bool) -> Vec<(String, Location)> {
     if let Some(server) = rf_win::network::server_root(path) {
         return vec![(rf_core::history::redact_credentials(&server), Location::Path(path.to_path_buf()))];
     }
-    if rf_win::ftp::is_ftp(path) {
-        return ftp_breadcrumbs(path);
+    if rf_win::ftp::is_remote(path) {
+        return remote_breadcrumbs(path);
     }
     let mut out = Vec::new();
     let mut acc = PathBuf::new();
@@ -9762,10 +9770,12 @@ fn breadcrumbs(path: &Path, real: bool) -> Vec<(String, Location)> {
     out
 }
 
-/// An FTP folder's crumbs, made from its address: the server (its user, never its password, in the label), then each folder. Taken
-/// apart as a path, `ftp://` is no root: its two slashes were lost and every crumb, and a pin made from one, became `ftp:\...`
-/// (issue 1800).
-fn ftp_breadcrumbs(path: &Path) -> Vec<(String, Location)> {
+/// The crumbs of an ftp or sftp folder are made from its address.
+/// The server comes first and each folder follows it.
+/// The password never shows in a label.
+/// Taken apart as a path the address loses its two slashes.
+/// A pin made from such a crumb then kept a broken address (issue 1800).
+fn remote_breadcrumbs(path: &Path) -> Vec<(String, Location)> {
     let s = path.to_string_lossy().replace('\\', "/");
     let Some(i) = s.find("://") else { return Vec::new() };
     let (scheme, rest) = s.split_at(i + 3);
@@ -11179,6 +11189,15 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     #[test]
+    fn the_sidebar_may_be_dragged_wider_than_420_px_while_the_list_keeps_its_room() {
+        assert_eq!(super::sidebar_drag_max(1600.), 1600. - rf_core::previewpane::LIST_MIN_W);
+        assert!(super::sidebar_drag_max(1600.) > 420.);
+        // a narrow window never pushes the limit under the sidebar's own minimum
+        assert_eq!(super::sidebar_drag_max(300.), super::SIDEBAR_MIN);
+        assert_eq!(super::sidebar_drag_max(9000.), super::SIDEBAR_MAX);
+    }
+
+    #[test]
     fn space_compares_two_selected_files_only() {
         let (a, b, c) = (PathBuf::from(r"C:\x\a.txt"), PathBuf::from(r"C:\x\b.txt"), PathBuf::from(r"C:\x\c"));
         let none = |_: &Path| false;
@@ -11242,6 +11261,18 @@ mod tests {
         // the server alone, and a path that came back with backslashes
         assert_eq!(breadcrumbs(Path::new("ftp://host"), false), vec![("host".to_string(), Location::Path(PathBuf::from("ftp://host")))]);
         assert_eq!(breadcrumbs(Path::new(r"ftp://host\a"), false).last().map(|c| &c.1), Some(&Location::Path(PathBuf::from("ftp://host/a"))));
+        // the same address keeping for sftp (issue 1800)
+        let s = breadcrumbs(Path::new("sftp://u@host:2222/home/sub"), false);
+        let slocs: Vec<_> = s.iter().map(|(_, l)| l.clone()).collect();
+        assert_eq!(
+            slocs,
+            vec![
+                Location::Path(PathBuf::from("sftp://u@host:2222")),
+                Location::Path(PathBuf::from("sftp://u@host:2222/home")),
+                Location::Path(PathBuf::from("sftp://u@host:2222/home/sub")),
+            ]
+        );
+        assert_eq!(breadcrumbs(Path::new(r"sftp://host\a"), false).last().map(|c| &c.1), Some(&Location::Path(PathBuf::from("sftp://host/a"))));
     }
 
     #[test]
