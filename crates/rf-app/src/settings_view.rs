@@ -1430,9 +1430,12 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
                     ),
                 )
                 .child(
+                    // Always drawn while the page is longer than the window (issue 3175: "show a scroll bar at the right side"): the
+                    // lists show theirs only while scrolling, as Windows does, but a settings page that is only a wheel turn away
+                    // from more settings should show that there is more
                     gpui_kit::component::scroll::Scrollbar::vertical(scroll)
                         .id("settings-scrollbar")
-                        .mode(crate::folder_view::scrollbar_mode()),
+                        .mode(gpui_kit::component::scroll::ScrollbarMode::Always),
                 ),
         )
         .into_any_element()
