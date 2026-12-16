@@ -219,26 +219,26 @@ incremental = true
 [patch.crates-io]
 # rf-gpui: our fork of the official GPUI (github.com/gelenmedya/rf-gpui, branch `rf`; what it carries is in its FORK.md).
 # Every gpui crate comes from it, and gpui-component 1.0 with the one line the newer GPUI needs (its `compat` folder).
-gpui_bench_metrics = { git = "https://github.com/gelenmedya/rf-gpui", rev = "8759e12ad46aa34bd5421ebfc18793a47fe1d12d" }
-gpui_derive_refineable = { git = "https://github.com/gelenmedya/rf-gpui", rev = "8759e12ad46aa34bd5421ebfc18793a47fe1d12d" }
-gpui = { git = "https://github.com/gelenmedya/rf-gpui", rev = "8759e12ad46aa34bd5421ebfc18793a47fe1d12d" }
-gpui-macros = { git = "https://github.com/gelenmedya/rf-gpui", rev = "8759e12ad46aa34bd5421ebfc18793a47fe1d12d" }
-gpui_platform = { git = "https://github.com/gelenmedya/rf-gpui", rev = "8759e12ad46aa34bd5421ebfc18793a47fe1d12d" }
-gpui_platform_apple = { git = "https://github.com/gelenmedya/rf-gpui", rev = "8759e12ad46aa34bd5421ebfc18793a47fe1d12d" }
-gpui_platform_ios = { git = "https://github.com/gelenmedya/rf-gpui", rev = "8759e12ad46aa34bd5421ebfc18793a47fe1d12d" }
-gpui_platform_linux = { git = "https://github.com/gelenmedya/rf-gpui", rev = "8759e12ad46aa34bd5421ebfc18793a47fe1d12d" }
-gpui_platform_macos = { git = "https://github.com/gelenmedya/rf-gpui", rev = "8759e12ad46aa34bd5421ebfc18793a47fe1d12d" }
-gpui_platform_web = { git = "https://github.com/gelenmedya/rf-gpui", rev = "8759e12ad46aa34bd5421ebfc18793a47fe1d12d" }
-gpui_platform_windows = { git = "https://github.com/gelenmedya/rf-gpui", rev = "8759e12ad46aa34bd5421ebfc18793a47fe1d12d" }
-gpui_renderer_d3d11 = { git = "https://github.com/gelenmedya/rf-gpui", rev = "8759e12ad46aa34bd5421ebfc18793a47fe1d12d" }
-gpui_renderer_metal = { git = "https://github.com/gelenmedya/rf-gpui", rev = "8759e12ad46aa34bd5421ebfc18793a47fe1d12d" }
-gpui_renderer_wgpu = { git = "https://github.com/gelenmedya/rf-gpui", rev = "8759e12ad46aa34bd5421ebfc18793a47fe1d12d" }
-gpui_scheduler = { git = "https://github.com/gelenmedya/rf-gpui", rev = "8759e12ad46aa34bd5421ebfc18793a47fe1d12d" }
-gpui_shared_string = { git = "https://github.com/gelenmedya/rf-gpui", rev = "8759e12ad46aa34bd5421ebfc18793a47fe1d12d" }
-gpui_util = { git = "https://github.com/gelenmedya/rf-gpui", rev = "8759e12ad46aa34bd5421ebfc18793a47fe1d12d" }
-gpui_http_client = { git = "https://github.com/gelenmedya/rf-gpui", rev = "8759e12ad46aa34bd5421ebfc18793a47fe1d12d" }
-gpui_refineable = { git = "https://github.com/gelenmedya/rf-gpui", rev = "8759e12ad46aa34bd5421ebfc18793a47fe1d12d" }
-gpui_sum_tree = { git = "https://github.com/gelenmedya/rf-gpui", rev = "8759e12ad46aa34bd5421ebfc18793a47fe1d12d" }
-gpui-component = { git = "https://github.com/gelenmedya/rf-gpui", rev = "8759e12ad46aa34bd5421ebfc18793a47fe1d12d" }
+gpui_bench_metrics = { git = "https://github.com/gelenmedya/rf-gpui", rev = "c43296f3636e90dc6cd1d1123ff226e9770553fb" }
+gpui_derive_refineable = { git = "https://github.com/gelenmedya/rf-gpui", rev = "c43296f3636e90dc6cd1d1123ff226e9770553fb" }
+gpui = { git = "https://github.com/gelenmedya/rf-gpui", rev = "c43296f3636e90dc6cd1d1123ff226e9770553fb" }
+gpui-macros = { git = "https://github.com/gelenmedya/rf-gpui", rev = "c43296f3636e90dc6cd1d1123ff226e9770553fb" }
+gpui_platform = { git = "https://github.com/gelenmedya/rf-gpui", rev = "c43296f3636e90dc6cd1d1123ff226e9770553fb" }
+gpui_platform_apple = { git = "https://github.com/gelenmedya/rf-gpui", rev = "c43296f3636e90dc6cd1d1123ff226e9770553fb" }
+gpui_platform_ios = { git = "https://github.com/gelenmedya/rf-gpui", rev = "c43296f3636e90dc6cd1d1123ff226e9770553fb" }
+gpui_platform_linux = { git = "https://github.com/gelenmedya/rf-gpui", rev = "c43296f3636e90dc6cd1d1123ff226e9770553fb" }
+gpui_platform_macos = { git = "https://github.com/gelenmedya/rf-gpui", rev = "c43296f3636e90dc6cd1d1123ff226e9770553fb" }
+gpui_platform_web = { git = "https://github.com/gelenmedya/rf-gpui", rev = "c43296f3636e90dc6cd1d1123ff226e9770553fb" }
+gpui_platform_windows = { git = "https://github.com/gelenmedya/rf-gpui", rev = "c43296f3636e90dc6cd1d1123ff226e9770553fb" }
+gpui_renderer_d3d11 = { git = "https://github.com/gelenmedya/rf-gpui", rev = "c43296f3636e90dc6cd1d1123ff226e9770553fb" }
+gpui_renderer_metal = { git = "https://github.com/gelenmedya/rf-gpui", rev = "c43296f3636e90dc6cd1d1123ff226e9770553fb" }
+gpui_renderer_wgpu = { git = "https://github.com/gelenmedya/rf-gpui", rev = "c43296f3636e90dc6cd1d1123ff226e9770553fb" }
+gpui_scheduler = { git = "https://github.com/gelenmedya/rf-gpui", rev = "c43296f3636e90dc6cd1d1123ff226e9770553fb" }
+gpui_shared_string = { git = "https://github.com/gelenmedya/rf-gpui", rev = "c43296f3636e90dc6cd1d1123ff226e9770553fb" }
+gpui_util = { git = "https://github.com/gelenmedya/rf-gpui", rev = "c43296f3636e90dc6cd1d1123ff226e9770553fb" }
+gpui_http_client = { git = "https://github.com/gelenmedya/rf-gpui", rev = "c43296f3636e90dc6cd1d1123ff226e9770553fb" }
+gpui_refineable = { git = "https://github.com/gelenmedya/rf-gpui", rev = "c43296f3636e90dc6cd1d1123ff226e9770553fb" }
+gpui_sum_tree = { git = "https://github.com/gelenmedya/rf-gpui", rev = "c43296f3636e90dc6cd1d1123ff226e9770553fb" }
+gpui-component = { git = "https://github.com/gelenmedya/rf-gpui", rev = "c43296f3636e90dc6cd1d1123ff226e9770553fb" }
 # Velopack with one change: its downloads trust the Windows certificate store (issue 121), see vendor/velopack/VENDORED.md
 velopack = { path = "vendor/velopack" }
