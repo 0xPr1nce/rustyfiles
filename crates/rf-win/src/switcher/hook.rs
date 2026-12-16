@@ -292,6 +292,8 @@ unsafe extern "system" fn hook_proc(code: i32, wp: windows::Win32::Foundation::W
             t.set(tracker);
             raw
         });
+        // (HyperIsland's watch for the volume and media keys, which cannot use raw input beside this hook: issue 2918)
+        crate::sysstatus::hyperwatch::key_from_hook(raw.vk, raw.down);
         // A callback that sends a key makes the system call this function again, on this thread, while the callback is still running
         // (and so still borrowed): that event is our own, and is passed on untouched. A callback that panics must not unwind into the
         // system: the key passes and the hook stays.
@@ -355,6 +357,8 @@ impl KeyFeed for LowLevelHook {
                     return;
                 }
             };
+            // (raw keyboard input in this process would keep the hook from being called while a window of ours is in front: issue 2918)
+            let _up = crate::sysstatus::hyperwatch::HookUp::new();
             // the thread's queue exists before the id is handed out: a WM_QUIT posted at once is not lost
             let mut probe = MSG::default();
             unsafe {
