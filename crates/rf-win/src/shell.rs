@@ -50,10 +50,13 @@ fn exec_here(path: &Path, verb: Option<&str>, args: Option<&str>) -> anyhow::Res
     let file = wide(path);
     let verb_w = verb.map(wide);
     let args_w = args.map(wide);
-    let dir = path.parent().map(wide);
+    // An address (https://…, ms-windows-store://…) goes to its protocol handler, not to a shell item: it has no ID list to ask
+    // for, and its "folder" (`Path::parent`) is no folder to run in (issue 2203: the links in Settings did nothing).
+    let launch = rf_core::addrcmd::launch(path);
+    let dir = launch.dir.map(wide);
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_INVOKEIDLIST | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        fMask: if launch.address { SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI } else { SEE_MASK_INVOKEIDLIST | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI },
         lpVerb: verb_w.as_ref().map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr())),
         lpFile: PCWSTR(file.as_ptr()),
         lpParameters: args_w.as_ref().map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr())),
@@ -292,6 +295,18 @@ pub fn is_windows_terminal(program: &str) -> bool {
     matches!(name.as_str(), "wt" | "wt.exe" | "windowsterminal" | "windowsterminal.exe")
 }
 
+/// Whether a terminal program (its path or name) is the inalterm add-on.
+pub fn is_inalterm(program: &str) -> bool {
+    let name = Path::new(program.trim().trim_matches('"')).file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    matches!(name.as_str(), "inalterm" | "inalterm.exe")
+}
+
+/// Whether the currently configured terminal in Settings is inalterm.
+pub fn is_inalterm_selected() -> bool {
+    let chosen = &TERMINAL.lock().unwrap_or_else(|e| e.into_inner()).0;
+    is_inalterm(chosen)
+}
+
 /// `-p <profile>` for Windows Terminal, before its other arguments; nothing for the default profile. (`;` is escaped as in a folder:
 /// Windows Terminal splits its command line there.)
 fn wt_profile_args(profile: &str) -> Vec<String> {
@@ -308,6 +323,7 @@ fn terminal_dir_args(program: &str, dir: &str, wt_ps: bool) -> Vec<String> {
         "conemu.exe" | "conemu64.exe" => vec!["-Dir".into(), dir.into()],
         "wt.exe" | "windowsterminal.exe" => wt_start_args(dir, wt_ps),
         "wezterm.exe" | "wezterm-gui.exe" => vec!["start".into(), "--cwd".into(), dir.into()],
+        "inalterm.exe" => vec!["--cwd".into(), dir.into()],
         "alacritty.exe" => vec!["--working-directory".into(), dir.into()],
         // Rex ignores the folder it is started in and takes it as its argument (issue 2056)
         "rexapp.exe" => vec![dir.into()],
