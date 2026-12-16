@@ -400,6 +400,22 @@ mod dialog_copy_tests {
     }
 }
 
+/// Whether the Store edition has changed something in Windows that its uninstall would leave behind: the default file manager, the
+/// Open/Save dialogs, Start with Windows, Explorer's auto-hide turned on by the Dock, the helper for the jobs that need administrator
+/// rights, or add-ons. What the launcher outside the package undoes (crates/rf-launcher/src/open.rs).
+fn store_leaves_something() -> bool {
+    let helper = std::env::var_os("ProgramW6432")
+        .or_else(|| std::env::var_os("ProgramFiles"))
+        .is_some_and(|pf| std::path::Path::new(&pf).join(r"rustyfiles-helper\rustyfiles-elevated.exe").exists());
+    let autohide = crate::settings::path().and_then(|p| p.parent().map(|d| d.join(rf_win::taskbar_autohide::NOTE_FILE))).is_some_and(|n| n.exists());
+    rf_win::default_fm::is_enabled(rf_win::default_fm::CLASSES)
+        || rf_win::dialog_reg::any_ours(rf_win::dialog_reg::CLASSES)
+        || rf_win::dialogs::starts_with_windows()
+        || autohide
+        || helper
+        || crate::addons::root().is_some_and(|r| r.exists())
+}
+
 /// This build's copy of the dialog DLL under `root` (made when missing), with `rustyfiles-exe.txt` beside it.
 fn dialog_copy(root: &std::path::Path) -> Option<String> {
     let exe = std::env::current_exe().ok()?;
@@ -1353,6 +1369,12 @@ pub fn main() {
         );
         // the switch for the jobs that need administrator rights shows whether the helper's task is there
         crate::admin_helper::refresh_state();
+        // Store edition: while something here would outlive an uninstall (which runs none of our code), the launcher outside the
+        // package looks at each sign-in whether the package is still there, and puts it all back when it is not
+        // (rf_win::package::sync_uninstall_check, notes/design/2026-12-16-store-uninstall-safety.md)
+        if registers && rf_win::package::is_packaged() {
+            rf_win::package::sync_uninstall_check(store_leaves_something());
+        }
     });
 
     // more folders on the command line (`rustyfiles.exe "C:\My Pictures" "D:\My Videos"`): each one a tab of the same window, after the
