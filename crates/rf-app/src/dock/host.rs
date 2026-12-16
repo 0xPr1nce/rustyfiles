@@ -1979,6 +1979,17 @@ fn slide_offset(edge: DockEdge, screen: Rect, wins: &[(isize, Rect)], p: f32) ->
     if edge == DockEdge::Right { (d, 0) } else { (0, d) }
 }
 
+/// Whether sliding all the way would put an island on another monitor (`others`): past this dock's edge there is no void to
+/// slide into where monitors are stacked (or side by side) — the islands would travel across the neighbour's screen, and
+/// coming up they would start out standing on it. Then the dock goes at once instead (see `slide_tuck`).
+fn slide_enters_other(edge: DockEdge, screen: Rect, wins: &[(isize, Rect)], others: &[Rect]) -> bool {
+    let (dx, dy) = slide_offset(edge, screen, wins, 1.0);
+    wins.iter().any(|(_, r)| {
+        let moved = Rect::new(r.left + dx, r.top + dy, r.right + dx, r.bottom + dy);
+        others.iter().any(|o| moved.left < o.right && moved.right > o.left && moved.top < o.bottom && moved.bottom > o.top)
+    })
+}
+
 /// Where a slide is after `t` of its time (0..=1), 0 being up: going down it starts slowly and leaves fast; coming up it arrives
 /// slowly.
 fn slide_progress(down: bool, t: f32) -> f32 {
@@ -1999,7 +2010,8 @@ fn slide_time_at(down: bool, p: f32) -> f32 {
 
 /// Auto-hide puts `mon`'s dock away or brings it up by sliding its islands over the screen's edge (Pa.One1 on Discord, 2026-12-05:
 /// a fast slide instead of the islands vanishing). Only with `Settings::dock_autohide_slide`, and only while no full-screen program
-/// hides the dock anyway; otherwise, and when there is no layout yet, the islands go at once as before. `tucked` is already set.
+/// hides the dock anyway; otherwise, and when there is no layout yet, the islands go at once as before — and on a monitor
+/// with another past its edge, where the slide would cross the neighbour's screen (`slide_enters_other`). `tucked` is already set.
 /// The windows are moved from the message loop, frame by frame; a later slide, or any show or hide at once ([`apply_visibility`]),
 /// stops this one.
 fn slide_tuck(mon: MonId, cx: &mut App) {
@@ -2008,9 +2020,13 @@ fn slide_tuck(mon: MonId, cx: &mut App) {
     let Some(host) = host_mut(cx) else { return };
     let edge = host.prefs.position;
     let screen = host.dock(mon).map(|d| host.area_of(d).map_or(d.monitor.rect, |(m, _)| m.rect));
+    let wins = host.dock(mon).map(island_windows).unwrap_or_default();
+    // Past this monitor's edge may be another monitor's screen: there the islands would stand on the neighbour for the
+    // slide's length, so the dock goes at once, as without the slide.
+    let others: Vec<Rect> = if on { monitors::displays().iter().map(|d| d.info.rect).filter(|r| Some(*r) != screen).collect() } else { Vec::new() };
+    let blocked = on && screen.is_some_and(|s| slide_enters_other(edge, s, &wins, &others));
     let Some(dock) = host.dock_mut(mon) else { return };
-    let wins = island_windows(dock);
-    let (Some(screen), true, false, false) = (screen, on, wins.is_empty(), dock.fullscreen) else {
+    let (Some(screen), true, false, false, false) = (screen, on, wins.is_empty(), dock.fullscreen, blocked) else {
         apply_visibility(mon, cx);
         return;
     };
@@ -3107,7 +3123,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Changes, Geo, Kind, MonId, Prefs, Settings, changes, file_changed, lowered, lowered_rect, panel_is_hit, region_differs, side_drop, slide_offset, slide_progress, slide_time_at, switch_stops};
+    use super::{Changes, Geo, Kind, MonId, Prefs, Settings, changes, file_changed, lowered, lowered_rect, panel_is_hit, region_differs, side_drop, slide_enters_other, slide_offset, slide_progress, slide_time_at, switch_stops};
     use super::DockEdge;
 
     /// A dock hides for a full-screen program, except in the moment after it was brought up over one for the Start panel.
@@ -3178,6 +3194,26 @@ mod tests {
             }
         }
         assert!(slide_progress(true, 0.5) < 0.5 && slide_progress(false, 0.5) < 0.5);
+    }
+
+    #[test]
+    fn auto_hide_slide_does_not_cross_into_a_stacked_monitor() {
+        // the upper of two stacked monitors and its islands (device px, as placed)
+        let upper = Rect::new(0, -1440, 3440, 0);
+        let wins = [(1, Rect::new(1, -80, 661, 8)), (2, Rect::new(1408, -110, 2034, 8)), (3, Rect::new(3287, -80, 3441, 8))];
+        let below = Rect::new(0, 0, 3440, 1440);
+        // slid all the way down, the islands stand on the monitor below: no slide there
+        assert!(slide_enters_other(DockEdge::Bottom, upper, &wins, &[below]));
+        // nothing below: the slide into the void stands, as does one with a monitor only above
+        assert!(!slide_enters_other(DockEdge::Bottom, upper, &wins, &[]));
+        assert!(!slide_enters_other(DockEdge::Bottom, upper, &wins, &[Rect::new(0, -2880, 3440, -1440)]));
+        // a monitor below that the islands never reach does not block either
+        assert!(!slide_enters_other(DockEdge::Bottom, upper, &wins, &[Rect::new(5000, 0, 8000, 1440)]));
+        // the same at the right edge: a monitor to the right blocks, one below does not
+        let left = Rect::new(0, 0, 2560, 1440);
+        let side = [(1, Rect::new(2470, 10, 2552, 300))];
+        assert!(slide_enters_other(DockEdge::Right, left, &side, &[Rect::new(2560, 0, 5120, 1440)]));
+        assert!(!slide_enters_other(DockEdge::Right, left, &side, &[Rect::new(0, 1440, 2560, 2880)]));
     }
 
     #[test]
