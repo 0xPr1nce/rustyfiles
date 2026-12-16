@@ -496,7 +496,9 @@ fn finish_walk(slot: &Slot, fresh: Index) {
 }
 
 /// How often an unchanged index's journal position is saved (56 bytes in a file of its own, not the index file: issue 2145).
-const POSITION_EVERY: Duration = Duration::from_secs(60);
+/// Every five minutes: a crash then re-reads at most that much of the change journal, and a quiet drive is written twelve times
+/// an hour instead of sixty.
+const POSITION_EVERY: Duration = Duration::from_secs(5 * 60);
 
 /// How often a changed index is written whole (the whole file, MBs on a busy drive: issue 2145 saw it every ten minutes, about 860 MB
 /// a day for a 6 MB index). A start brings an index that is older than that up to date from the change journal ([`Index::catch_up`]),
@@ -606,7 +608,7 @@ fn follow(slot: Arc<Slot>, cancel: &Arc<AtomicBool>) {
                 s2.rescanning.store(false, Ordering::Relaxed);
             });
         }
-        // the position alone every minute (a crash or a shutdown then costs little re-reading),
+        // the position alone every few minutes (a crash or a shutdown then costs little re-reading),
         // the whole index at most every half hour when it changed
         if !slot.changed_since_save.load(Ordering::Relaxed) && last_save.elapsed() > POSITION_EVERY {
             save(slot.as_ref());
