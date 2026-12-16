@@ -594,11 +594,16 @@ pub fn dock_away_on(mon: MonId, cx: &App) -> bool {
 
 /// A side island's glass as it is DRAWN NOW on this monitor's dock (device px, screen coordinates): [`visible_glass_rect_on`] with its
 /// top where a thin dock's tall side island has it at the moment. For what is placed on the island's own content (the tray strip's
-/// cells, which are centred in the glass); a panel is placed by the glass at rest, because an open panel makes the dock full.
+/// cells, which are centred in the glass) and for the panels above it: an open panel leaves a thin dock thin (`thin::open_anything`).
 pub fn current_glass_rect_on(mon: MonId, kind: Kind, cx: &App) -> Option<Rect> {
     let dock = cx.try_global::<Host>()?.dock(mon)?;
     let glass = dock.geo?.glass(kind);
     Some(if kind == Kind::Middle { glass } else { layout::edge_axes(lowered_rect(layout::edge_axes(glass, dock_edge(cx)), dock.side_drop), dock_edge(cx)) })
+}
+
+/// [`current_glass_rect_on`] for the dock in use.
+pub fn current_glass_rect(kind: Kind, cx: &App) -> Option<Rect> {
+    current_glass_rect_on(active(cx), kind, cx)
 }
 
 /// The glass of this monitor's dock that is FULL height, as one rectangle: what a window docked to the band's edge is measured against
@@ -1020,6 +1025,8 @@ pub fn set_side_squeeze(mon: MonId, sq: &Squeeze, cx: &mut App) {
     .detach();
     // (the gaps beside a side island are as high as its glass)
     super::gaps::refresh(cx);
+    // (and an open panel stands on its glass: it follows the top edge)
+    super::panel::side_glass_moved(mon, cx);
 }
 
 /// Places the windows of every dock by the current work area, scale and widths. The rectangles are worked out now, the windows are moved
@@ -3323,6 +3330,30 @@ mod tests {
             assert_eq!(last, 0);
             for g in [0.0, 0.3, 1.0] {
                 assert_eq!(side_drop(false, thin_px, unit, &Squeeze::at(g)), 0, "the usual side islands stay where they are");
+            }
+        }
+    }
+
+    /// A panel above a tall side island stands on the glass as it is drawn: the line over the island's row is the glass's own top edge
+    /// at every size of the dock and of its side islands, thin, full and between, with no empty strip under it.
+    #[test]
+    fn a_panel_stands_on_the_glass_of_a_thin_dock_as_it_is_drawn() {
+        use rf_win::dock::panel::{self, Side};
+        use rf_win::dock::{grow, thin::Squeeze};
+        let work = Rect::new(0, 0, 2560, 1392);
+        for unit in [0.75f32, 0.85, 1.0, 1.25, 1.5, 2.0] {
+            for side_unit in [unit, unit * 1.25] {
+                let full = layout::px(layout::MIDDLE_HEIGHT, unit);
+                let rest = Rect::new(2200, 1386 - full, 2548, 1386);
+                for step in 0..=20 {
+                    let drop = super::side_drop_for(true, full, unit, side_unit, &Squeeze::at(step as f32 / 20.0));
+                    let glass = lowered_rect(rest, drop);
+                    let at = panel::place(glass, (232.0, 80.0), 1.0, Side::Right, work);
+                    let grown = grow::grown_rect(glass, at);
+                    assert_eq!(glass.top - at.bottom, layout::px(panel::GAP, 1.0), "only the usual gap, unit {unit} side {side_unit} step {step}");
+                    assert_eq!(grown.bottom, rest.bottom, "the bottom edge stays");
+                    assert_eq!(grown.bottom - glass.top, full - drop, "the row under the line is the glass's height");
+                }
             }
         }
     }
