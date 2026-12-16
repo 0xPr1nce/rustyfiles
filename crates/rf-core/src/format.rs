@@ -267,8 +267,35 @@ mod units_tests {
 
 /// A file time in the chosen [`DateStyle`].
 pub fn datetime(ms: i64) -> String {
-    let now = chrono::Local::now().timestamp_millis();
-    datetime_with(ms, date_style(), now, ENGLISH.load(Ordering::Relaxed))
+    // (the clock's UTC reading is the same number as the local one's timestamp, and costs a system time call: `Local::now` also asked
+    // Windows for the time zone of the year, for every cell of every frame)
+    let now = chrono::Utc::now().timestamp_millis();
+    let (style, en) = (date_style(), ENGLISH.load(Ordering::Relaxed));
+    // A list draws the same few dozen dates again at every frame of a scroll (300 a second on a fast screen), and each one cost
+    // three calls into Windows' regional-format code. The text is kept for a second: a "5 min ago" is at most a second old, a
+    // changed date format or language is seen at once because they are part of the key.
+    thread_local! {
+        static KEPT: std::cell::RefCell<Vec<Option<(i64, u8, bool, i64, String)>>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    let stamp = now.div_euclid(1000);
+    let slot = (((ms as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)) >> 54) as usize;
+    KEPT.with(|k| {
+        let mut k = k.borrow_mut();
+        if k.is_empty() {
+            k.resize(1024, None);
+        }
+        if let Some((m, s, e, st, text)) = &k[slot]
+            && *m == ms
+            && *s == style as u8
+            && *e == en
+            && *st == stamp
+        {
+            return text.clone();
+        }
+        let text = datetime_with(ms, style, now, en);
+        k[slot] = Some((ms, style as u8, en, stamp, text.clone()));
+        text
+    })
 }
 
 /// Always the full local date-time "05.11.2026 03:51" (details, tooltips).
@@ -406,6 +433,19 @@ mod tests {
         let oldest = datetime_with(-11_644_473_600_000, DateStyle::Universal, 0, false);
         assert!(oldest.starts_with("1601-01-01") || oldest.starts_with("1600-12-31"), "{oldest}");
         assert!(!date(-1_000_000_000_000).is_empty(), "a 1938 date is shown");
+    }
+
+    /// A list draws the same dates at every frame of a scroll: the second time a date is asked for, the kept text comes back, and it is
+    /// the text the formatter writes (a date that is not kept must still be right: the slot is shared by dates that hash alike).
+    #[test]
+    fn a_date_asked_for_twice_is_the_same_text_and_a_neighbour_does_not_get_it() {
+        let ms = chrono::Utc::now().timestamp_millis() - 40 * 86_400_000;
+        let first = datetime(ms);
+        assert_eq!(first, datetime(ms));
+        let other = ms - 123 * 86_400_000;
+        assert_ne!(datetime(other), first);
+        assert_eq!(datetime(ms), first, "the other date did not spoil this one");
+        assert_eq!(datetime(0), "", "no time stays empty");
     }
 
     #[test]
