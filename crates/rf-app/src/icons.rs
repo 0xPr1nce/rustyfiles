@@ -220,6 +220,13 @@ pub fn has_thumbnail(e: &Entry) -> bool {
     has_sure_thumbnail(e) || may_have_thumbnail(e)
 }
 
+/// Files whose icon is their own picture: a program's logo, a shortcut's target icon, a `.url`'s site icon (`has_unique_icon`). Windows
+/// draws it from the file itself, so there is no content thumbnail to ask for; its icon is what the list shows in its row, and the
+/// preview pane shows that same picture instead of the type's glyph (issue 3290).
+pub fn has_own_icon(e: &Entry) -> bool {
+    !e.is_dir() && !e.is_cloud_placeholder() && rf_win::thumbs::has_unique_icon(&e.ext)
+}
+
 /// The types that are pictured as a matter of course: pictures, videos, PDFs and a few more.
 pub fn has_sure_thumbnail(e: &Entry) -> bool {
     if e.is_dir() || e.is_cloud_placeholder() {
