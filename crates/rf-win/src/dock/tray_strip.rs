@@ -638,8 +638,14 @@ pub enum ClickKind {
     Middle,
     /// Enter or Space on the icon.
     KeySelect,
-    /// The context-menu key or Shift+F10 on the icon.
+    /// The context menu key or Shift+F10 on the icon.
     KeyContext,
+    /// The pointer entered the icon.
+    HoverIn,
+    /// The pointer moved inside the icon.
+    HoverMove,
+    /// The pointer left the icon.
+    HoverOut,
 }
 
 /// The click a press of `button` is, given the toolkit's `click_count` for it (1 for the first press, 2 for the second of a double click,

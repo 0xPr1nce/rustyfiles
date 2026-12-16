@@ -120,7 +120,7 @@ pub fn bgra_to_rgba(bgra: &[u8]) -> Vec<u8> {
     out
 }
 
-/// The wire event a click of the strip is. Hover is not here: the strip does not send it.
+/// The wire event a click or a hover of the strip is.
 pub fn host_event(kind: ClickKind) -> HostEvent {
     match kind {
         ClickKind::Left => HostEvent::LeftClick,
@@ -129,7 +129,16 @@ pub fn host_event(kind: ClickKind) -> HostEvent {
         ClickKind::Middle => HostEvent::MiddleClick,
         ClickKind::KeySelect => HostEvent::KeyboardSelect,
         ClickKind::KeyContext => HostEvent::ContextMenuKey,
+        ClickKind::HoverIn => HostEvent::HoverIn,
+        ClickKind::HoverMove => HostEvent::HoverMove,
+        ClickKind::HoverOut => HostEvent::HoverOut,
     }
+}
+
+/// The options a strip event is delivered with. A hover asks for the rich popup pair so a version 4 program can show its own
+/// hover list and take it away again on the way out. Issue 3084 is QQ and its unread list.
+pub fn click_options(kind: ClickKind) -> ClickOptions {
+    ClickOptions { rich_popups: matches!(kind, ClickKind::HoverIn | ClickKind::HoverMove | ClickKind::HoverOut) }
 }
 
 /// What a click's outcome means for [`Feed::deliver_click`]: false when the icon is not there (any more), or is another program's now.
@@ -604,7 +613,7 @@ impl Feed {
         let (Some(port), Some(owner)) = (port, owner) else { return false };
         let at = Point { x: click.at.0, y: click.at.1 };
         // (a click from the keyboard carries the icon's corner as `at`: the engine anchors those events at `icon_top_left`)
-        let req = ClickRequest { id, event: host_event(click.kind), cursor: at, icon_top_left: at, opts: ClickOptions::default() };
+        let req = ClickRequest { id, event: host_event(click.kind), cursor: at, icon_top_left: at, opts: click_options(click.kind) };
         let outcome = port.click(&req, owner);
         log::debug!("tray feed: click {:?} -> {:?}", click.kind, outcome);
         icon_was_there(outcome)
@@ -970,9 +979,15 @@ mod tests {
             (ClickKind::Middle, HostEvent::MiddleClick),
             (ClickKind::KeySelect, HostEvent::KeyboardSelect),
             (ClickKind::KeyContext, HostEvent::ContextMenuKey),
+            (ClickKind::HoverIn, HostEvent::HoverIn),
+            (ClickKind::HoverMove, HostEvent::HoverMove),
+            (ClickKind::HoverOut, HostEvent::HoverOut),
         ] {
             assert_eq!(host_event(k), e);
         }
+        assert!(click_options(ClickKind::HoverIn).rich_popups);
+        assert!(click_options(ClickKind::HoverOut).rich_popups);
+        assert!(!click_options(ClickKind::Left).rich_popups);
         assert!(icon_was_there(ClickOutcome::Sent(2)));
         assert!(icon_was_there(ClickOutcome::NoCallback));
         assert!(icon_was_there(ClickOutcome::Failed { sent: 0 }));

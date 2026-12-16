@@ -467,7 +467,9 @@ impl LookWindow {
     pub(crate) fn set_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.path = path;
         self.other = None;
-        self.reload_viewer(true, window, cx);
+        // Another picture in the same window keeps the window as it is: stepping through a folder resized (and re-centred) it on every
+        // file, so the full screen the user had shrank to the size of the next picture.
+        self.reload_viewer(false, window, cx);
     }
 
     /// Shows two files side by side; the next `set_path` goes back to one.

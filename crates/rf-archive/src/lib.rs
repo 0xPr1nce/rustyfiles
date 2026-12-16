@@ -9,7 +9,7 @@
 //! | Format | List / extract | Create | Add / delete | Password |
 //! |---|---|---|---|---|
 //! | zip | yes | yes (deflate / store) | yes (raw copy of untouched entries) | read ZipCrypto + AES; write AES-256 |
-//! | 7z | yes | yes (LZMA2 / copy) | yes (full re-encode) | read + write AES-256 (+ header encryption) |
+//! | 7z | yes | yes (LZMA2 / copy) | yes (raw copy of untouched blocks) | read + write AES-256 (+ header encryption) |
 //! | tar, tar.gz / tgz, tar.zst / tzst, tar.xz / txz, tar.bz2 / tbz2 | yes | tar.zst only | yes (same codec) | no |
 //! | gz, xz, zst, bz2 (single file) | yes | no | no | no |
 //! | rar 1.5 - 5 (incl. `.partN.rar`, `.r00` sets) | yes | no | no | read (RAR 3 - 5) |
@@ -28,8 +28,8 @@
 //!   as `x.rar.001` is not supported.
 //! * UDF 2.50+ (metadata / virtual partitions: Blu-ray, rewritable media) and multi-session ISOs.
 //! * Spanned zips in the `.z01` style (only 7-Zip style `.001` splits).
-//! * Editing: 7z loses its solid layout, tar entries other than files / dirs / links are
-//!   dropped, non-UTF-8 tar names are rewritten lossily; archives are rewritten as a whole.
+//! * Editing: tar entries other than files / dirs / links are dropped, non-UTF-8 tar names are
+//!   rewritten lossily; archives are rewritten as a whole.
 //!
 //! # Passwords
 //! [`list_with`], [`extract_with`], [`add`], [`delete`] take [`Options`]. A missing / wrong
@@ -38,15 +38,18 @@
 //!
 //! # Extraction policy
 //! * Entry names are validated before anything is written to disk (zip / 7z) or when reached
-//!   (tar streams): absolute paths, drive prefixes (`C:`), `..` components and alternate data
-//!   stream syntax (`:`) abort the whole extraction with an error (zip-slip protection).
-//! * **Existing files are never overwritten**: a colliding file is auto-renamed to
+//!   (tar streams): absolute paths and `..` components abort the whole extraction with an error
+//!   (zip-slip protection). Characters Windows does not allow in a name (`< > : " | ? *`, control
+//!   characters, a trailing dot or space) are written as `_`, as Explorer and 7-Zip do, which also
+//!   leaves no drive prefix (`C:`) or alternate data stream (`file:stream`) to be written.
+//! * **Existing files are never overwritten** unless [`Options::taken`] says so: a colliding file is auto-renamed to
 //!   `name (2).ext`, `name (3).ext`, ... Directories merge into existing directories.
 //! * Symbolic / hard links inside archives are skipped (counted in [`ExtractStats::skipped`]).
 //! * File modification times are restored; directory times are not.
 
 mod names;
 mod timeconv;
+mod convert;
 mod edit;
 mod iso;
 mod own;
@@ -64,7 +67,7 @@ pub use winrar::{compress_rar, rar_exe};
 use volume::{open_source, source_len};
 
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 #[cfg(windows)]
@@ -122,6 +125,43 @@ pub struct Options {
     /// extraction with an error, whatever the header claimed (a private security report: a small crafted archive selected for the
     /// preview could fill the temp folder). `None`: no limit (an extraction the user asked for, with its progress and its Cancel).
     pub max_bytes: Option<u64>,
+    /// Extraction only: what becomes of files whose names the destination has already, by their path in it. A file that is not in
+    /// here keeps both.
+    pub taken: HashMap<PathBuf, Taken>,
+}
+
+/// What an extraction does with a file whose name the destination has already.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Taken {
+    /// Both stay, the new one as `name (2).ext`.
+    KeepBoth,
+    /// Both stay, the new one under this name.
+    As(String),
+    Replace,
+    Skip,
+}
+
+/// A file of an archive whose name the destination has already.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Clash {
+    /// Its path in the archive, `/` separated.
+    pub name: String,
+    pub size: u64,
+    /// Unix milliseconds, 0 when unknown.
+    pub modified_ms: i64,
+    /// The file that is there.
+    pub there: PathBuf,
+}
+
+/// Where [`extract_asking`] puts what it extracts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// Into the folder given.
+    Folder,
+    /// Into a folder in it named after the archive.
+    Named,
+    /// Into one of the two, as [`smart_dest`] picks.
+    Smart,
 }
 
 thread_local! {
@@ -141,16 +181,25 @@ const LIST_DECODE_MAX: u64 = 1 << 30;
 /// The most members a tar listing reads.
 const LIST_TAR_MAX: usize = 2_000_000;
 
-/// The `Options::only` matcher.
+/// The `Options::only` matcher, with the answers of `Options::taken`.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Only(Vec<String>);
+pub(crate) struct Only(Vec<String>, HashMap<PathBuf, Taken>);
 
 impl Only {
-    pub(crate) fn new(list: &[String]) -> Only {
-        Only(list.iter().map(|s| only_norm(s)).filter(|s| !s.is_empty()).collect())
+    pub(crate) fn new(opts: &Options) -> Only {
+        Only(opts.only.iter().map(|s| only_norm(s)).filter(|s| !s.is_empty()).collect(), opts.taken.clone())
+    }
+
+    /// Where the file `rel` is written when `at` is its place, and whether it replaces the one there.
+    pub(crate) fn settle(&self, rel: &Path, at: PathBuf) -> (PathBuf, bool) {
+        let over = self.1.get(rel) == Some(&Taken::Replace);
+        (renamed_as(self.1.get(rel), at), over)
     }
 
     pub(crate) fn wants(&self, rel: &Path) -> bool {
+        if self.1.get(rel) == Some(&Taken::Skip) {
+            return false;
+        }
         if self.0.is_empty() {
             return true;
         }
@@ -539,10 +588,15 @@ pub fn smart_dest(archive: &Path, into: &Path, entries: &[ArchiveEntry]) -> (Pat
 
 /// A new folder in `into` named after the archive (`photos.tar.gz` -> `photos`, `photos (2)`).
 pub fn named_dir(archive: &Path, into: &Path) -> PathBuf {
+    unique_path(&own_dir(archive, into), false)
+}
+
+/// [`named_dir`] without the number, whether it is there or not.
+fn own_dir(archive: &Path, into: &Path) -> PathBuf {
     let name = archive.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let (stem, _) = split_name(&name);
     let stem = if stem.is_empty() { "Arşiv" } else { stem };
-    unique_path(&into.join(stem), false)
+    into.join(stem)
 }
 
 // ---------------------------------------------------------------- name sanitizing
@@ -563,6 +617,20 @@ fn windows_safe(comp: &str) -> String {
     }
 }
 
+/// A name part with the characters Windows does not allow replaced by `_` (`< > : " | ? *`, control characters, and a dot or space
+/// at the end, which Win32 would strip): Explorer and 7-Zip extract such members this way, where we stopped the whole extraction
+/// on them (Discord #general, 2026-12-16). The separators are not here: a `/` or `\\` has split the name into parts already.
+fn legal_chars(comp: &str) -> String {
+    let mut out: String = comp.chars().map(|c| if matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*') || c.is_control() { '_' } else { c }).collect();
+    let kept = out.trim_end_matches(['.', ' ']).len();
+    if kept < out.len() {
+        let tail = out.len() - kept;
+        out.truncate(kept);
+        out.push_str(&"_".repeat(tail));
+    }
+    out
+}
+
 /// Validates an archive member name and turns it into a relative path. `Ok(None)` for names
 /// that denote the archive root (`./`, empty). Errors on anything that could escape the target.
 fn sanitize(name: &str) -> Result<Option<PathBuf>> {
@@ -575,14 +643,14 @@ fn sanitize(name: &str) -> Result<Option<PathBuf>> {
         if comp.is_empty() || comp == "." {
             continue;
         }
-        if comp == ".." || comp.contains(':') || comp.contains('\0') {
+        if comp == ".." || comp.contains('\0') {
             bail!(crate::tr::tr("Güvensiz arşiv girdisi (yol geçişi): {name}").replace("{name}", &name));
         }
         // Win32 strips trailing dots/spaces, so ".. " would resolve to "..".
         if comp.trim_end_matches(['.', ' ']).is_empty() {
             bail!(crate::tr::tr("Güvensiz arşiv girdisi (geçersiz ad): {name}").replace("{name}", &name));
         }
-        out.push(windows_safe(comp));
+        out.push(windows_safe(&legal_chars(comp)));
     }
     Ok(if out.as_os_str().is_empty() { None } else { Some(out) })
 }
@@ -710,10 +778,16 @@ fn without_dot_root(entries: Vec<ArchiveEntry>) -> Vec<ArchiveEntry> {
 /// [`list_with`] with the names as the archive stores them.
 fn list_stored(path: &Path, opts: &Options) -> Result<Vec<ArchiveEntry>> {
     let kind = kind_of(path).with_context(|| crate::tr::tr("Desteklenmeyen arşiv türü: {path}").replace("{path}", &path.display().to_string()))?;
+    // opened once: each open reads the archive's whole directory
+    let opened = match kind {
+        Kind::Zip => rarchive::Archive::open(path).ok(),
+        Kind::SevenZ => own_archive(path, opts)?,
+        _ => None,
+    };
     match kind {
-        Kind::Zip if rarchive::Archive::open(path).is_ok() => {
+        Kind::Zip if opened.is_some() => {
             // our own reader lists anything with a readable directory (split sets too)
-            let a = rarchive::Archive::open(path).map_err(own::map_err)?;
+            let a = opened.unwrap();
             Ok(a.entries()
                 .iter()
                 .map(|e| ArchiveEntry {
@@ -742,7 +816,7 @@ fn list_stored(path: &Path, opts: &Options) -> Result<Vec<ArchiveEntry>> {
             }
             Ok(out)
         }
-        Kind::SevenZ if own_archive(path, opts)?.is_some() => Ok(own_entries(&own_archive(path, opts)?.unwrap())),
+        Kind::SevenZ if opened.is_some() => Ok(own_entries(&opened.unwrap())),
         Kind::SevenZ => {
             let ar = open_7z_archive(path, opts)?;
             Ok(ar
@@ -820,8 +894,9 @@ fn list_stored(path: &Path, opts: &Options) -> Result<Vec<ArchiveEntry>> {
 /// (central directory only); 7z: encrypted header or an AES coder. Other formats: `false`.
 pub fn needs_password(path: &Path) -> Result<bool> {
     let kind = kind_of(path).with_context(|| crate::tr::tr("Desteklenmeyen arşiv türü: {path}").replace("{path}", &path.display().to_string()))?;
+    let opened = if kind == Kind::Zip { own_zip(path, &Options::default()) } else { None };
     match kind {
-        Kind::Zip if own_zip(path, &Options::default()).is_some() => Ok(own_zip(path, &Options::default()).unwrap().needs_password()),
+        Kind::Zip if opened.is_some() => Ok(opened.unwrap().needs_password()),
         Kind::Zip => {
             let mut za = zip::ZipArchive::new(BufReader::new(open_source(path)?)).context(crate::tr::tr("Zip dosyası okunamadı"))?;
             for i in 0..za.len() {
@@ -831,14 +906,14 @@ pub fn needs_password(path: &Path) -> Result<bool> {
             }
             Ok(false)
         }
-        Kind::SevenZ if matches!(rarchive::Archive::open(path), Err(rarchive::Error::NeedPassword)) => Ok(true),
-        Kind::SevenZ if own_archive(path, &Options::default()).ok().flatten().is_some() => {
-            Ok(own_archive(path, &Options::default())?.unwrap().needs_password())
-        }
-        Kind::SevenZ => match open_7z_archive(path, &Options::default()) {
-            Ok(ar) => Ok(sz_is_encrypted(&ar)),
-            Err(e) if e.downcast_ref::<PasswordError>().is_some() => Ok(true),
-            Err(e) => Err(e),
+        Kind::SevenZ => match rarchive::Archive::open(path) {
+            Err(rarchive::Error::NeedPassword) => Ok(true),
+            Ok(a) if a.can_extract() => Ok(a.needs_password()),
+            _ => match open_7z_archive(path, &Options::default()) {
+                Ok(ar) => Ok(sz_is_encrypted(&ar)),
+                Err(e) if e.downcast_ref::<PasswordError>().is_some() => Ok(true),
+                Err(e) => Err(e),
+            },
         },
         Kind::Rar => rar::needs_password(path),
         _ => Ok(false),
@@ -999,7 +1074,8 @@ impl<'a> Extractor<'a> {
             }
             return Ok(());
         }
-        let wanted = self.dest.join(self.unlinked(rel, false)?);
+        let at = self.dest.join(self.unlinked(rel, false)?);
+        let (wanted, over) = self.only.settle(rel, at);
         if let Some(parent) = wanted.parent() {
             fs::create_dir_all(parent).with_context(|| crate::tr::tr("Klasör oluşturulamadı: {path}").replace("{path}", &parent.display().to_string()))?;
         }
@@ -1019,7 +1095,8 @@ impl<'a> Extractor<'a> {
                 Err(e) => return Err(e).with_context(|| crate::tr::tr("Dosya oluşturulamadı: {path}").replace("{path}", &target.display().to_string())),
             }
         };
-        if target != wanted {
+        let over = over && target != wanted;
+        if target != wanted && !over {
             self.stats.renamed += 1;
         }
         self.emit(display, true);
@@ -1054,7 +1131,7 @@ impl<'a> Extractor<'a> {
             Ok(n)
         })();
         drop(file);
-        match res {
+        match res.and_then(|n| if over { put_over(&target, &wanted).map(|_| n) } else { Ok(n) }) {
             Ok(n) => {
                 self.written_all = self.written_all.saturating_add(n);
                 self.stats.files += 1;
@@ -1120,29 +1197,170 @@ pub fn extract_smart_with(
     progress: &mut dyn FnMut(Progress),
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(ExtractStats, PathBuf)> {
-    let kind = kind_of(archive).with_context(|| crate::tr::tr("Desteklenmeyen arşiv türü: {path}").replace("{path}", &archive.display().to_string()))?;
-    let (dest, result) = match kind {
-        // a tar's listing decodes all of it: a second pass as long as the extraction, with no progress and no cancel
-        k if is_tar(k) => return extract_smart_tar(archive, into, opts, progress, cancelled),
-        // (one file whatever it holds: its listing decodes up to 1 GiB only to say so)
-        Kind::Gz | Kind::Xz | Kind::Zst | Kind::Bz2 => (into.to_path_buf(), into.to_path_buf()),
-        _ => match list_with(archive, opts) {
-            Ok(entries) => smart_dest(archive, into, &entries),
-            // (a wrong password and the like: the extraction below reports it)
-            Err(_) => {
-                let d = named_dir(archive, into);
-                (d.clone(), d)
-            }
-        },
-    };
-    Ok((extract_with(archive, &dest, opts, progress, cancelled)?, result))
+    extract_asking(archive, into, Place::Smart, opts, &mut keep_both, progress, cancelled)
 }
 
-/// [`extract_smart_with`] for a tar: extracted once into a work folder in `into` (same drive), then moved into place.
-fn extract_smart_tar(
+/// Asked about every file whose name is taken at once: an answer for each, or `None` to stop.
+type Ask<'a> = &'a mut dyn FnMut(&[Clash]) -> Option<Vec<Taken>>;
+
+fn keep_both(found: &[Clash]) -> Option<Vec<Taken>> {
+    Some(vec![Taken::KeepBoth; found.len()])
+}
+
+/// Extracts `archive` into `into` as `place` says, and asks about the files whose names are taken there before it touches any of
+/// them. Returns the stats and the folder that then holds the result.
+pub fn extract_asking(
     archive: &Path,
     into: &Path,
+    place: Place,
     opts: &Options,
+    ask: Ask,
+    progress: &mut dyn FnMut(Progress),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(ExtractStats, PathBuf)> {
+    let kind = kind_of(archive).with_context(|| crate::tr::tr("Desteklenmeyen arşiv türü: {path}").replace("{path}", &archive.display().to_string()))?;
+    let own = own_dir(archive, into);
+    let one_file = matches!(kind, Kind::Gz | Kind::Xz | Kind::Zst | Kind::Bz2);
+    // nothing there that could hold a name: no need to look into the archive first
+    let free = match place {
+        Place::Named => fs::symlink_metadata(&own).is_err(),
+        _ if one_file => fs::symlink_metadata(into.join(single_name(archive))).is_err(),
+        Place::Folder => fs::read_dir(into).map_or(true, |mut d| d.next().is_none()),
+        Place::Smart => false,
+    };
+    if free {
+        let dest = if place == Place::Named { own } else { into.to_path_buf() };
+        return Ok((extract_with(archive, &dest, opts, progress, cancelled)?, dest));
+    }
+    // a tar's listing decodes all of it: a second pass as long as the extraction, with no progress and no cancel
+    if is_tar(kind) || one_file {
+        return extract_aside(archive, into, place, opts, ask, progress, cancelled);
+    }
+    // (a wrong password and the like: the extraction below reports it)
+    let entries = list_with(archive, opts).unwrap_or_default();
+    let (dest, result) = match place {
+        Place::Folder => (into.to_path_buf(), into.to_path_buf()),
+        Place::Named => (own.clone(), own.clone()),
+        Place::Smart => match smart_dest(archive, into, &entries) {
+            (d, r) if d == into => (d, r),
+            _ => (own.clone(), own.clone()),
+        },
+    };
+    let found = if dest == own && !is_folder(&own) { Vec::new() } else { clashes(&dest, &entries, &Only::new(opts)) };
+    let taken = answers(found, ask)?;
+    if dest == own && taken.is_empty() {
+        let dest = named_dir(archive, into);
+        return Ok((extract_with(archive, &dest, opts, progress, cancelled)?, dest));
+    }
+    Ok((extract_with(archive, &dest, &Options { taken, ..opts.clone() }, progress, cancelled)?, result))
+}
+
+/// A real folder, not a link to one.
+fn is_folder(p: &Path) -> bool {
+    fs::symlink_metadata(p).is_ok_and(|m| m.is_dir())
+}
+
+/// What `ask` says about the files found, by their path in the destination; without the ones that keep both.
+fn answers(found: Vec<(PathBuf, Clash)>, ask: Ask) -> Result<HashMap<PathBuf, Taken>> {
+    if found.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let (paths, found): (Vec<PathBuf>, Vec<Clash>) = found.into_iter().unzip();
+    let given = ask(&found).ok_or(Cancelled)?;
+    Ok(paths.into_iter().zip(given).filter(|(_, a)| *a != Taken::KeepBoth).collect())
+}
+
+/// The files of a listing whose names `dest` has already, with their paths in it. What lies behind a link there is never written to
+/// (see [`unlinked`]), and a name the archive holds twice would replace its own file: neither is asked about.
+fn clashes(dest: &Path, entries: &[ArchiveEntry], only: &Only) -> Vec<(PathBuf, Clash)> {
+    fn real(dest: &Path, dir: &Path, seen: &mut HashMap<PathBuf, bool>) -> bool {
+        if dir.as_os_str().is_empty() {
+            return true;
+        }
+        if let Some(&r) = seen.get(dir) {
+            return r;
+        }
+        let r = real(dest, dir.parent().unwrap_or(Path::new("")), seen) && is_folder(&dest.join(dir));
+        seen.insert(dir.to_path_buf(), r);
+        r
+    }
+    let mut seen = HashMap::new();
+    let mut names: HashMap<String, usize> = HashMap::new();
+    for e in entries {
+        *names.entry(only_norm(&e.path)).or_default() += 1;
+    }
+    let mut found = Vec::new();
+    for e in entries.iter().filter(|e| !e.is_dir && names[&only_norm(&e.path)] == 1) {
+        let Ok(Some(rel)) = sanitize(&e.path) else { continue };
+        if !only.wants(&rel) || !real(dest, rel.parent().unwrap_or(Path::new("")), &mut seen) {
+            continue;
+        }
+        let there = dest.join(&rel);
+        if fs::symlink_metadata(&there).is_ok_and(|m| m.is_file()) {
+            found.push((rel, Clash { name: e.path.clone(), size: e.size, modified_ms: e.modified_ms, there }));
+        }
+    }
+    found
+}
+
+/// The files under `from` whose names `to` has already; `rel` is the way from the top to both.
+fn clashes_under(from: &Path, to: &Path, rel: &Path, found: &mut Vec<(PathBuf, Clash)>) -> Result<()> {
+    for (src, is_dir) in children(from)? {
+        let name = src.file_name().unwrap_or_default();
+        let (rel, there) = (rel.join(name), to.join(name));
+        let Ok(old) = fs::symlink_metadata(&there) else { continue };
+        if is_dir && old.is_dir() {
+            clashes_under(&src, &there, &rel, found)?;
+        } else if !is_dir && old.is_file() {
+            let new = fs::symlink_metadata(&src)?;
+            let name = rel.to_string_lossy().replace('\\', "/");
+            found.push((rel, Clash { name, size: new.len(), modified_ms: new.modified().map_or(0, mtime_ms), there }));
+        }
+    }
+    Ok(())
+}
+
+/// The path with the name an answer gives it. A name that would leave the folder is not taken.
+fn renamed_as(answer: Option<&Taken>, at: PathBuf) -> PathBuf {
+    match answer {
+        Some(Taken::As(name)) => match sanitize(name) {
+            Ok(Some(n)) if n.components().count() == 1 => at.with_file_name(n),
+            _ => at,
+        },
+        _ => at,
+    }
+}
+
+/// Puts the finished file `new` in the place of `old`; again for a moment while another program holds one of them.
+pub(crate) fn put_over(new: &Path, old: &Path) -> Result<()> {
+    // Windows does not replace a read-only file (a copy clears the attribute too)
+    #[cfg(windows)]
+    if let Ok(mut p) = fs::metadata(old).map(|m| m.permissions())
+        && p.readonly()
+    {
+        p.set_readonly(false);
+        let _ = fs::set_permissions(old, p);
+    }
+    let mut tries = 0;
+    loop {
+        match fs::rename(new, old) {
+            // (ERROR_SHARING_VIOLATION for the new one, ERROR_ACCESS_DENIED for the old one)
+            Err(e) if cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32)) && tries < 10 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            r => return r.with_context(|| crate::tr::tr("Yazılamadı: {path}").replace("{path}", &old.display().to_string())),
+        }
+    }
+}
+
+/// [`extract_asking`] for what has to be unpacked to be known: once into a work folder in `into` (same drive), then moved into place.
+fn extract_aside(
+    archive: &Path,
+    into: &Path,
+    place: Place,
+    opts: &Options,
+    ask: Ask,
     progress: &mut dyn FnMut(Progress),
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(ExtractStats, PathBuf)> {
@@ -1158,7 +1376,7 @@ fn extract_smart_tar(
         }
     };
     let res = extract_with(archive, &work, opts, progress, cancelled).and_then(|mut stats| {
-        let result = place_smart(&work, archive, into, &mut stats.renamed)?;
+        let result = place_work(&work, archive, into, place, ask, &mut stats.renamed)?;
         Ok((stats, result))
     });
     // stopped: where the result belongs is known only at the end, so what was written goes to the archive's own folder
@@ -1168,19 +1386,34 @@ fn extract_smart_tar(
     res
 }
 
-/// Moves what `work` holds to where [`smart_dest`] would have put it; returns the folder that holds the result.
-fn place_smart(work: &Path, archive: &Path, into: &Path, renamed: &mut u64) -> Result<PathBuf> {
+/// Moves what `work` holds to where `place` puts it, after the question about names that are taken; returns the folder that holds the
+/// result.
+fn place_work(work: &Path, archive: &Path, into: &Path, place: Place, ask: Ask, renamed: &mut u64) -> Result<PathBuf> {
     let top = children(work)?;
     let one_folder = top.len() == 1 && top[0].1;
     let one_file = top.iter().filter(|(_, dir)| !dir).count() == 1 && top.iter().all(|(p, dir)| !dir || children(p).is_ok_and(|c| c.is_empty()));
-    if !one_folder && !one_file {
-        return place_dir(work, &named_dir(archive, into), renamed);
+    let named = place == Place::Named || (place == Place::Smart && !one_folder && !one_file);
+    let dest = if named { own_dir(archive, into) } else { into.to_path_buf() };
+    let mut found = Vec::new();
+    if !named || is_folder(&dest) {
+        clashes_under(work, &dest, Path::new(""), &mut found)?;
     }
-    let placed = move_into(work, into, renamed)?;
+    let taken: HashMap<PathBuf, Taken> = match answers(found, ask) {
+        Ok(a) => a.into_iter().map(|(rel, a)| (dest.join(rel), a)).collect(),
+        // stopped at the question: nothing was put in place, and nothing stays behind
+        Err(e) => {
+            let _ = fs::remove_dir_all(work);
+            return Err(e);
+        }
+    };
+    if named && taken.is_empty() {
+        return place_dir(work, &dest, renamed);
+    }
+    let placed = move_into(work, &dest, &taken, renamed)?;
     let _ = fs::remove_dir(work);
     Ok(match placed.as_slice() {
-        [folder] if one_folder => folder.clone(),
-        _ => into.to_path_buf(),
+        [folder] if place == Place::Smart && one_folder => folder.clone(),
+        _ => dest,
     })
 }
 
@@ -1190,17 +1423,26 @@ fn children(dir: &Path) -> Result<Vec<(PathBuf, bool)>> {
     read().with_context(|| crate::tr::tr("Klasör okunamadı: {path}").replace("{path}", &dir.display().to_string()))
 }
 
-/// Moves everything in `from` into `to` as an extraction does: folders merge, a taken name gets a free one, no link is followed.
-fn move_into(from: &Path, to: &Path, renamed: &mut u64) -> Result<Vec<PathBuf>> {
+/// Moves everything in `from` into `to` as an extraction does: folders merge, a taken name gets a free one unless `taken` (by the
+/// path in `to`) says otherwise, no link is followed.
+fn move_into(from: &Path, to: &Path, taken: &HashMap<PathBuf, Taken>, renamed: &mut u64) -> Result<Vec<PathBuf>> {
     let mut placed = Vec::new();
     for (src, is_dir) in children(from)? {
         let dst = to.join(src.file_name().unwrap_or_default());
-        let at = if !is_dir {
+        let answer = taken.get(&dst);
+        let at = if answer == Some(&Taken::Skip) {
+            let _ = fs::remove_file(&src);
+            continue;
+        } else if answer == Some(&Taken::Replace) {
+            put_over(&src, &dst)?;
+            dst
+        } else if !is_dir {
+            let dst = renamed_as(answer, dst);
             let at = rename_free(&src, &dst, true).with_context(|| crate::tr::tr("Dosya oluşturulamadı: {path}").replace("{path}", &dst.display().to_string()))?;
             *renamed += u64::from(at != dst);
             at
         } else if fs::symlink_metadata(&dst).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink()) {
-            move_into(&src, &dst, renamed)?;
+            move_into(&src, &dst, taken, renamed)?;
             let _ = fs::remove_dir(&src);
             dst
         } else {
@@ -1219,7 +1461,7 @@ fn place_dir(from: &Path, to: &Path, renamed: &mut u64) -> Result<PathBuf> {
     }
     let at = unique_path(to, false);
     fs::create_dir(&at).with_context(|| crate::tr::tr("Klasör oluşturulamadı: {path}").replace("{path}", &at.display().to_string()))?;
-    move_into(from, &at, renamed)?;
+    move_into(from, &at, &HashMap::new(), renamed)?;
     let _ = fs::remove_dir(from);
     Ok(at)
 }
@@ -1297,7 +1539,7 @@ fn extract_zip(
         if a.needs_password() {
             a.verify_password().map_err(own::map_err)?;
         }
-        return own::extract(a, dest, &Only::new(&opts.only), progress, cancelled);
+        return own::extract(a, dest, &Only::new(opts), progress, cancelled);
     }
     let mut za = zip::ZipArchive::new(BufReader::new(open_source(archive)?)).context(crate::tr::tr("Zip dosyası okunamadı"))?;
     // Validate every name first so a hostile archive writes nothing at all.
@@ -1317,7 +1559,7 @@ fn extract_zip(
         let Some(pw) = pw else { return Err(PasswordError::Required.into()) };
         zip_open(&mut za, i, Some(pw))?;
     }
-    let mut ex = Extractor::new(dest, total, None, progress, cancelled).only(Only::new(&opts.only));
+    let mut ex = Extractor::new(dest, total, None, progress, cancelled).only(Only::new(opts));
     for i in 0..za.len() {
         let mut f = zip_open(&mut za, i, pw)?;
         let name = names::entry_name(f.name_raw(), f.name().context(crate::tr::tr("Zip girdi adı çözülemedi"))?).into_owned();
@@ -1402,7 +1644,7 @@ fn extract_7z(
         if a.needs_password() {
             a.verify_password().map_err(own::map_err)?;
         }
-        return own::extract(a, dest, &Only::new(&opts.only), progress, cancelled);
+        return own::extract(a, dest, &Only::new(opts), progress, cancelled);
     }
     let ar = open_7z_archive(archive, opts)?;
     let encrypted = sz_is_encrypted(&ar);
@@ -1417,7 +1659,7 @@ fn extract_7z(
             total += e.size;
         }
     }
-    let mut ex = Extractor::new(dest, total, None, progress, cancelled).only(Only::new(&opts.only));
+    let mut ex = Extractor::new(dest, total, None, progress, cancelled).only(Only::new(opts));
     let mut failure: Option<anyhow::Error> = None;
     let res = reader.for_each_entries(|e, r| {
         let mut step = || -> Result<()> {
@@ -1460,7 +1702,7 @@ fn extract_tar(
 ) -> Result<ExtractStats> {
     let total = source_len(archive)?;
     let counter = Rc::new(Cell::new(0u64));
-    let mut ex = Extractor::new(dest, total, Some(counter.clone()), progress, cancelled).only(Only::new(&opts.only));
+    let mut ex = Extractor::new(dest, total, Some(counter.clone()), progress, cancelled).only(Only::new(opts));
     let mut ar = tar::Archive::new(open_stream(kind, archive, counter)?);
     // small files are written by a pool while the stream keeps decoding (see parwrite)
     let pw = parwrite::ParWriter::new(parwrite::threads());
@@ -1484,7 +1726,8 @@ fn extract_tar(
                     // not selected: the tar reader skips its data
                     continue;
                 }
-                if size <= parwrite::SMALL {
+                // (one that replaces a file is written below: the pool only writes new ones)
+                if size <= parwrite::SMALL && !ex.only.settle(&rel, PathBuf::new()).1 {
                     ex.check_cancel()?;
                     let mut data = Vec::with_capacity(size as usize);
                     if let Err(err) = e.read_to_end(&mut data) {
@@ -1667,6 +1910,15 @@ fn zstd_level(level: u32) -> i32 {
     [1, 3, 5, 7, 9, 11, 13, 15, 17, 19][level.min(9) as usize]
 }
 
+/// The zstd encoder a tar.zst is written through, for `level` 0 to 9.
+fn zstd_encoder<W: Write>(out: W, level: u32) -> io::Result<zstd::Encoder<'static, W>> {
+    let mut enc = zstd::Encoder::new(out, zstd_level(level))?;
+    let _ = enc.long_distance_matching(level >= 7);
+    // zstd's own worker threads (it compresses jobs of ~a few MB in parallel)
+    let _ = enc.multithread(std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 16) as u32);
+    Ok(enc)
+}
+
 /// Creates `dest_archive` from files / folders. `level` is 0 (store / fastest) to 9 (smallest);
 /// 5 is a good default. Folders are added recursively under their own name; symlinks and
 /// junctions are skipped. If `dest_archive` already exists a free name (`x (2).zip`) is used —
@@ -1684,10 +1936,8 @@ pub fn compress(
 }
 
 /// Turns `archive` into a new archive of `format` beside it (the converter's step 1e: zip, 7z, tar.zst into one another), named after
-/// it (`photos.zip` -> `photos.7z`, `photos (2).7z` when that is taken: no file is ever replaced). Through a hidden folder next to it,
-/// on the same drive: everything is unpacked there, packed again, and the folder is removed however it ends (a failure, a
-/// cancel). `progress` runs from 0 to the archive's size twice over: the unpacking is its first half, the packing the second.
-/// An archive with a password fails as its extraction does ([`PasswordError`]): it is not converted.
+/// it (`photos.zip` -> `photos.7z`, `photos (2).7z` when that is taken: no file is ever replaced). Written to `<name>.part`, renamed
+/// at the end. An archive with a password fails as its extraction does ([`PasswordError`]): it is not converted.
 pub fn convert(
     archive: &Path,
     format: Format,
@@ -1695,27 +1945,7 @@ pub fn convert(
     progress: &mut dyn FnMut(Progress),
     cancelled: &dyn Fn() -> bool,
 ) -> Result<PathBuf> {
-    struct Gone(PathBuf);
-    impl Drop for Gone {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-    let dir = archive.parent().unwrap_or(Path::new("."));
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let work = Gone(dir.join(format!(".rf-convert-{}-{stamp}", std::process::id())));
-    let mut half = |p: Progress, second: bool| {
-        let total = p.total_bytes.max(1);
-        progress(Progress { done_bytes: if second { total + p.done_bytes } else { p.done_bytes }, total_bytes: total * 2, current: p.current });
-    };
-    extract(archive, &work.0, &mut |p| half(p, false), cancelled)?;
-    let sources: Vec<PathBuf> = fs::read_dir(&work.0)?.flatten().map(|e| e.path()).collect();
-    let name = archive.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let (stem, _) = split_name(&name);
-    let stem = if stem.is_empty() { "Arşiv" } else { stem };
-    let dest = unique_path(&dir.join(format!("{stem}.{}", format.extension())), true);
-    compress_with(&sources, &dest, format, level, &CompressOptions::default(), &mut |p| half(p, true), cancelled)?;
-    Ok(dest)
+    convert::convert(archive, format, level, progress, cancelled)
 }
 
 /// [`compress`] with options. With a password zip uses AES-256 and 7z uses AES-256 plus
@@ -2102,11 +2332,7 @@ fn tar_put<W: Write>(tb: &mut tar::Builder<W>, item: &Item, ctx: &mut CompressCt
 }
 
 fn write_tar_zst(items: &[Item], part: &mut Part, level: u32, ctx: &mut CompressCtx) -> Result<()> {
-    let mut enc = zstd::Encoder::new(BufWriter::with_capacity(CHUNK, part), zstd_level(level))?;
-    let _ = enc.long_distance_matching(level >= 7);
-    // zstd's own worker threads (it compresses jobs of ~a few MB in parallel)
-    let _ = enc.multithread(std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 16) as u32);
-    let mut tb = tar::Builder::new(enc);
+    let mut tb = tar::Builder::new(zstd_encoder(BufWriter::with_capacity(CHUNK, part), level)?);
     for item in items {
         tar_put(&mut tb, item, ctx)?;
     }
@@ -2374,6 +2600,116 @@ mod tests {
         let err = extract_smart_with(&cut, &into, &Options::default(), &mut |_| {}, &|| false).unwrap_err();
         assert!(err.downcast_ref::<Cancelled>().is_none(), "{err:#}");
         assert!(!work_left(&into));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// Files whose names are taken are asked about once, all together, and each answer holds; in every kind of archive.
+    #[test]
+    fn taken_names_are_asked_about_and_the_answers_hold() {
+        let base = tmp("asking");
+        let src = base.join("proje");
+        fs::create_dir_all(src.join("sub")).unwrap();
+        for f in ["a.txt", "b.txt", "c.txt", "sub/d.txt"] {
+            fs::write(src.join(f), format!("new {f}")).unwrap();
+        }
+        // three of the four are there
+        let there = |d: &Path| {
+            fs::create_dir_all(d.join("proje/sub")).unwrap();
+            for f in ["a.txt", "b.txt", "sub/d.txt"] {
+                fs::write(d.join("proje").join(f), "old").unwrap();
+            }
+        };
+        let files = |d: &Path| -> Vec<String> {
+            tree(d).into_iter().filter_map(|(p, data)| Some(format!("{p}={}", String::from_utf8(data?).unwrap()))).collect()
+        };
+        for (name, format) in [("x.zip", Format::Zip), ("x.7z", Format::SevenZ), ("x.tar.zst", Format::TarZst)] {
+            let arch = base.join(name);
+            compress(std::slice::from_ref(&src), &arch, format, 1, &mut |_| {}, &|| false).unwrap();
+            let run = |into: &Path, place: Place, ask: Ask| extract_asking(&arch, into, place, &Options::default(), ask, &mut |_| {}, &|| false);
+
+            let into = base.join(format!("{name}-each"));
+            there(&into);
+            let mut asked = Vec::new();
+            let mut each = |found: &[Clash]| {
+                asked.extend(found.iter().map(|c| (c.name.clone(), c.size, c.there.clone())));
+                Some(found.iter().map(|c| match &*c.name {
+                    "proje/a.txt" => Taken::Replace,
+                    "proje/b.txt" => Taken::Skip,
+                    _ => Taken::As("e.txt".into()),
+                }).collect())
+            };
+            let (_, at) = run(&into, Place::Smart, &mut each).unwrap();
+            asked.sort();
+            let want = |f: &str, size| (format!("proje/{f}"), size, into.join("proje").join(f));
+            assert_eq!(asked, [want("a.txt", 9), want("b.txt", 9), want("sub/d.txt", 13)], "{name}");
+            assert_eq!(at, into.join("proje"), "{name}");
+            let mut is = files(&into);
+            is.sort();
+            assert_eq!(is, ["proje/a.txt=new a.txt", "proje/b.txt=old", "proje/c.txt=new c.txt", "proje/sub/d.txt=old", "proje/sub/e.txt=new sub/d.txt"], "{name}");
+
+            // stopped at the question: as it was
+            let into = base.join(format!("{name}-stop"));
+            there(&into);
+            let before = tree(&into);
+            let err = run(&into, Place::Folder, &mut |_| None).unwrap_err();
+            assert!(err.downcast_ref::<Cancelled>().is_some(), "{name}: {err:#}");
+            assert_eq!(tree(&into), before, "{name}");
+
+            // both kept: the number the writers always gave
+            run(&into, Place::Folder, &mut keep_both).unwrap();
+            assert_eq!(fs::read(into.join("proje/a (2).txt")).unwrap(), b"new a.txt", "{name}");
+            assert_eq!(fs::read(into.join("proje/a.txt")).unwrap(), b"old", "{name}");
+
+            // a folder of its own: the one that is there is used only to replace or to leave out
+            let into = base.join(format!("{name}-named"));
+            there(&into.join("x"));
+            let (_, at) = run(&into, Place::Named, &mut keep_both).unwrap();
+            assert_eq!(at, into.join("x (2)"), "{name}");
+            assert_eq!(fs::read(into.join("x/proje/a.txt")).unwrap(), b"old", "{name}");
+            let (_, at) = run(&into, Place::Named, &mut |found| Some(vec![Taken::Replace; found.len()])).unwrap();
+            assert_eq!(at, into.join("x"), "{name}");
+            assert_eq!(files(&into.join("x")), files(&into.join("x (2)")), "{name}");
+            assert_eq!(fs::read_dir(&into).unwrap().count(), 2, "{name}: no work folder is left");
+
+            // behind a link nothing is asked about and nothing is written
+            let (into, outside) = (base.join(format!("{name}-link")), base.join(format!("{name}-outside")));
+            fs::create_dir_all(&into).unwrap();
+            there(&outside);
+            assert!(junction(&into.join("proje"), &outside.join("proje")), "the link could be made");
+            let before = tree(&outside);
+            run(&into, Place::Folder, &mut |_| panic!("{name}: asked")).unwrap();
+            assert_eq!(tree(&outside), before, "{name}");
+        }
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// A file that is to be replaced is there until the new one is whole: a damaged archive leaves it as it was.
+    #[test]
+    fn a_damaged_member_does_not_replace_the_file() {
+        let base = tmp("asking-damaged");
+        let file = base.join("a.txt");
+        let data = vec![b'n'; 200_000];
+        fs::write(&file, &data).unwrap();
+        let zip = base.join("z.zip");
+        compress(std::slice::from_ref(&file), &zip, Format::Zip, 0, &mut |_| {}, &|| false).unwrap();
+        let mut replace = |found: &[Clash]| Some(vec![Taken::Replace; found.len()]);
+        let into = base.join("into");
+        fs::create_dir_all(&into).unwrap();
+        fs::write(into.join("a.txt"), b"old").unwrap();
+        let bytes = fs::read(&zip).unwrap();
+        let mut bad = bytes.clone();
+        bad[100_000] ^= 1;
+        fs::write(&zip, &bad).unwrap();
+        assert!(extract_asking(&zip, &into, Place::Folder, &Options::default(), &mut replace, &mut |_| {}, &|| false).is_err());
+        assert_eq!(fs::read(into.join("a.txt")).unwrap(), b"old");
+        assert_eq!(fs::read_dir(&into).unwrap().count(), 1, "no part of the new one stays");
+        // the good one does, a read-only file too
+        fs::write(&zip, &bytes).unwrap();
+        let mut ro = fs::metadata(into.join("a.txt")).unwrap().permissions();
+        ro.set_readonly(true);
+        fs::set_permissions(into.join("a.txt"), ro).unwrap();
+        extract_asking(&zip, &into, Place::Folder, &Options::default(), &mut replace, &mut |_| {}, &|| false).unwrap();
+        assert_eq!(fs::read(into.join("a.txt")).unwrap(), data);
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -2729,6 +3065,70 @@ mod tests {
         let _ = fs::remove_dir_all(&out);
     }
 
+    /// Packs `files` into one solid 7z (its small members are written by the pool).
+    fn solid_7z(out: &Path, files: &[(String, Vec<u8>)]) -> PathBuf {
+        let src = out.join("src");
+        for (name, data) in files {
+            let p = src.join(name);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(&p, data).unwrap();
+            File::options().write(true).open(&p).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000)).unwrap();
+        }
+        let top: Vec<PathBuf> = fs::read_dir(&src).unwrap().map(|e| e.unwrap().path()).collect();
+        let arch = out.join("solid.7z");
+        compress(&top, &arch, Format::SevenZ, 1, &mut |_| {}, &|| false).unwrap();
+        assert!(rarchive::Archive::open(&arch).unwrap().is_solid());
+        arch
+    }
+
+    #[test]
+    fn a_solid_7z_gives_every_file_its_content_date_and_a_free_name() {
+        let out = tmp("solid-all");
+        let mut files: Vec<(String, Vec<u8>)> = (0..300).map(|i| (format!("d{}/f{i}.txt", i % 7), format!("file {i} ").repeat(i).into_bytes())).collect();
+        files.push(("d1/big.bin".into(), (0..5_000_000u32).map(|i| (i % 253) as u8).collect()));
+        let arch = solid_7z(&out, &files);
+        let dest = out.join("dest");
+        for old in ["d3/f10.txt", "d1/big.bin"] {
+            fs::create_dir_all(dest.join(old).parent().unwrap()).unwrap();
+            fs::write(dest.join(old), b"was here").unwrap();
+        }
+        let st = extract(&arch, &dest, &mut |_| {}, &|| false).unwrap();
+        assert_eq!((st.files, st.bytes, st.renamed), (301, files.iter().map(|f| f.1.len() as u64).sum(), 2));
+        for (name, data) in &files {
+            let got = match name.as_str() {
+                "d3/f10.txt" => dest.join("d3/f10 (2).txt"),
+                "d1/big.bin" => dest.join("d1/big (2).bin"),
+                n => dest.join(n),
+            };
+            assert!(fs::read(&got).unwrap() == *data, "{name}");
+            assert_eq!(fs::metadata(&got).unwrap().modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs(), 1_700_000_000, "{name}");
+        }
+        assert_eq!(fs::read(dest.join("d3/f10.txt")).unwrap(), b"was here");
+        assert_eq!(fs::read(dest.join("d1/big.bin")).unwrap(), b"was here");
+        let _ = fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn a_limit_a_failed_write_and_a_cancel_stop_a_solid_7z() {
+        let out = tmp("solid-stop");
+        let arch = solid_7z(&out, &[("a/one.bin".into(), vec![0; 3 << 20]), ("b/two.bin".into(), vec![1; 3 << 20])]);
+        let opts = Options { max_bytes: Some(4 << 20), ..Default::default() };
+        let err = extract_with(&arch, &out.join("capped"), &opts, &mut |_| {}, &|| false).unwrap_err();
+        assert!(format!("{err:#}").contains("büyük"), "{err:#}");
+        // a folder can't be made where a file is: the pool fails on the last member, after the decoder is done
+        let blocked = out.join("blocked");
+        fs::create_dir_all(&blocked).unwrap();
+        fs::write(blocked.join("b"), b"a file").unwrap();
+        let opts = Options { only: vec!["a/one.bin".into(), "b/two.bin".into()], ..Default::default() };
+        let err = extract_with(&arch, &blocked, &opts, &mut |_| {}, &|| false).unwrap_err();
+        assert!(format!("{err:#}").contains("Klasör oluşturulamadı"), "{err:#}");
+        let dest = out.join("cancelled");
+        let err = extract(&arch, &dest, &mut |_| {}, &|| true).unwrap_err();
+        assert!(err.downcast_ref::<Cancelled>().is_some(), "{err:#}");
+        assert_eq!(fs::read_dir(&dest).unwrap().count(), 0);
+        let _ = fs::remove_dir_all(&out);
+    }
+
     /// A private security report: a folder of the archive whose name a link already holds in the destination is
     /// made under a free name instead; nothing is written through the link. A junction on Windows (no Developer Mode needed), a
     /// symbolic link elsewhere.
@@ -2780,6 +3180,10 @@ mod tests {
         extract(&tgz, &dest, &mut |_| {}, &|| false).unwrap();
         assert_eq!(fs::read_dir(&outside).unwrap().count(), 0, "nothing was written through the link (tar)");
         assert!(dest.join("sub (3)").join("t.txt").is_file() || dest.join("sub (2)").join("t.txt").is_file(), "the tar's members are inside the destination");
+        // so do a solid 7z's
+        let sz = solid_7z(&out, &[("sub/s.txt".into(), b"7z1".to_vec()), ("sub/deep/v.txt".into(), b"7z2".to_vec())]);
+        extract(&sz, &dest, &mut |_| {}, &|| false).unwrap();
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0, "nothing was written through the link (7z)");
         let _ = fs::remove_dir(dest.join("sub"));
         let _ = fs::remove_dir_all(&out);
     }
@@ -2832,15 +3236,56 @@ mod tests {
         let _ = fs::remove_dir_all(&out);
     }
 
+    /// A zip whose members have names Windows does not allow is extracted with those characters written as `_`, as Explorer does,
+    /// not stopped on (Discord #general, 2026-12-16).
+    #[test]
+    fn a_zip_with_names_windows_does_not_allow_extracts_with_underscores() {
+        let out = tmp("badnames");
+        let arch = out.join("bad.zip");
+        {
+            let mut zw = zip::ZipWriter::new(File::create(&arch).unwrap());
+            let o = zip::write::SimpleFileOptions::default();
+            for (name, data) in [("a:b.txt", "1"), ("what?.txt", "2"), ("dir<x>/q|r*.txt", "3"), ("ends.", "4")] {
+                zw.start_file(name, o).unwrap();
+                zw.write_all(data.as_bytes()).unwrap();
+            }
+            zw.finish().unwrap();
+        }
+        let dest = out.join("dest");
+        extract(&arch, &dest, &mut |_| {}, &|| false).unwrap();
+        assert_eq!(fs::read(dest.join("a_b.txt")).unwrap(), b"1");
+        assert_eq!(fs::read(dest.join("what_.txt")).unwrap(), b"2");
+        assert_eq!(fs::read(dest.join("dir_x_").join("q_r_.txt")).unwrap(), b"3");
+        assert_eq!(fs::read(dest.join("ends_")).unwrap(), b"4");
+        let _ = fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn characters_windows_does_not_allow_are_written_as_underscores() {
+        assert_eq!(legal_chars("a<b>c:d\"e|f?g*h"), "a_b_c_d_e_f_g_h");
+        assert_eq!(legal_chars("ad\u{1}\u{1f}"), "ad__");
+        assert_eq!(legal_chars("son."), "son_");
+        assert_eq!(legal_chars("son . "), "son___");
+        assert_eq!(legal_chars("Şirket ürün.txt"), "Şirket ürün.txt", "nothing else is touched");
+        assert_eq!(sanitize("dir/ya: da?/ad*.txt.").unwrap().unwrap(), PathBuf::from("dir").join("ya_ da_").join("ad_.txt_"));
+        // (a device name stays handled after the characters)
+        assert_eq!(sanitize("a/NUL:x").unwrap().unwrap(), PathBuf::from("a").join("NUL_x"));
+        // (still refused: leaving the target, and parts of nothing but dots and spaces)
+        assert!(sanitize("a/../b").is_err());
+        assert!(sanitize("a/ . /b").is_err());
+        assert!(sanitize("a\0b").is_err());
+    }
+
     #[test]
     fn sanitize_cases() {
         assert!(sanitize("../x").is_err());
         assert!(sanitize("a/../../x").is_err());
         assert!(sanitize("/etc/passwd").is_err());
-        assert!(sanitize("C:/Windows/x").is_err());
         assert!(sanitize("a\\..\\b").is_err());
         assert!(sanitize(".. /x").is_err());
-        assert!(sanitize("file.txt:stream").is_err());
+        // (no drive prefix and no stream is written: the colon becomes an underscore, so both stay inside the target)
+        assert_eq!(sanitize("C:/Windows/x").unwrap().unwrap(), PathBuf::from("C_").join("Windows").join("x"));
+        assert_eq!(sanitize("file.txt:stream").unwrap().unwrap(), PathBuf::from("file.txt_stream"));
         assert_eq!(sanitize("./a//b/").unwrap().unwrap(), PathBuf::from("a").join("b"));
         assert_eq!(sanitize("./").unwrap(), None);
     }
@@ -2975,6 +3420,23 @@ mod tests {
     #[test]
     fn sevenz_password_roundtrip() {
         password_roundtrip(Format::SevenZ, "p.7z");
+    }
+
+    /// A 7z with only its content encrypted (7-Zip without "Encrypt file names"): the names list
+    /// without a password, marked encrypted, and the probe asks for one.
+    #[test]
+    fn sevenz_content_only_encrypted() {
+        let out = tmp("7zcontent");
+        let arch = out.join("c.7z");
+        let mut sw = sevenz_rust2::ArchiveWriter::create(&arch).unwrap();
+        sw.set_content_methods(sz_content_methods(5, Some("gizli")));
+        sw.set_encrypt_header(false);
+        sw.push_archive_entry(sevenz_rust2::ArchiveEntry::new_file("a.txt"), Some(&b"merhaba"[..])).unwrap();
+        sw.finish().unwrap();
+        assert!(needs_password(&arch).unwrap());
+        let l = list(&arch).unwrap();
+        assert!(l.iter().any(|e| e.path == "a.txt" && e.encrypted), "{l:?}");
+        let _ = fs::remove_dir_all(&out);
     }
 
     #[test]
