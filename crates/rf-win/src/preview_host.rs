@@ -361,11 +361,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             let ready = unsafe { mp.GetMediaItem() }.is_ok();
             let started = ready && {
-                if muted_for_tests() {
-                    unsafe {
-                        let _ = mp.SetMute(true);
-                    }
-                }
+                apply_sound(&mp);
                 // (the place it was left at, once: the position can only be set when the file is open)
                 let from = HOST.with(|h| h.try_borrow_mut().ok().and_then(|mut h| h.as_mut()?.player.as_mut()?.start_at.take()));
                 if let Some(secs) = from {
@@ -426,6 +422,47 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 /// Automated UI tests set this: a test must never make a sound.
 fn muted_for_tests() -> bool {
     std::env::var_os("RUSTYFILES_MUTE").is_some()
+}
+
+/// The volume (0..1, as f32 bits) and mute the look window asked for: kept here so a file that is still opening gets
+/// them when it starts (a heavy clip played by Windows had no volume control at all, Discord "volume slider" thread).
+static SOUND_VOLUME: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
+static SOUND_MUTE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The volume to give MFPlay for `volume` (0..1) and `muted`; a test run stays silent whatever was asked.
+fn sound_level(volume: f32, muted: bool, tests: bool) -> (f32, bool) {
+    (if volume.is_finite() { volume.clamp(0.0, 1.0) } else { 1.0 }, muted || tests)
+}
+
+fn apply_sound(mp: &windows::Win32::Media::MediaFoundation::IMFPMediaPlayer) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let (v, m) = sound_level(f32::from_bits(SOUND_VOLUME.load(Relaxed)), SOUND_MUTE.load(Relaxed), muted_for_tests());
+    unsafe {
+        let _ = mp.SetVolume(v);
+        let _ = mp.SetMute(m);
+    }
+}
+
+/// Sets the volume (0..1) and mute of the video Windows plays, now and for the file that opens next. STA thread.
+pub fn media_set_sound(volume: f32, muted: bool) {
+    use std::sync::atomic::Ordering::Relaxed;
+    SOUND_VOLUME.store(volume.to_bits(), Relaxed);
+    SOUND_MUTE.store(muted, Relaxed);
+    if let Some(mp) = current_player() {
+        apply_sound(&mp);
+    }
+}
+
+#[cfg(test)]
+mod sound_tests {
+    #[test]
+    fn level_is_clamped_and_tests_stay_silent() {
+        assert_eq!(super::sound_level(0.5, false, false), (0.5, false));
+        assert_eq!(super::sound_level(1.7, false, false), (1.0, false));
+        assert_eq!(super::sound_level(-1.0, true, false), (0.0, true));
+        assert_eq!(super::sound_level(f32::NAN, false, false), (1.0, false));
+        assert_eq!(super::sound_level(0.5, false, true), (0.5, true));
+    }
 }
 
 /// Whether `path` is audio / video our own player tries (Media Foundation decides in the end).
@@ -620,9 +657,7 @@ fn set_playing(want: Option<bool>) -> Option<bool> {
     })?;
     unsafe {
         if play && ready {
-            if muted_for_tests() {
-                let _ = mp.SetMute(true);
-            }
+            apply_sound(&mp);
             let _ = mp.Play();
             let _ = mp.UpdateVideo();
         } else if play {

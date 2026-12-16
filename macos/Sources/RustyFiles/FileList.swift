@@ -32,6 +32,8 @@ final class CommandBarView: FlippedView {
     let extensions = IconButton(icon: "file-type", size: NSSize(width: 36, height: 32), tooltip: String(localized: "File extensions"))
     let dualPane = IconButton(icon: "columns-2", size: NSSize(width: 36, height: 32), tooltip: String(localized: "Dual pane"))
     let shelf = IconButton(icon: "inbox", size: NSSize(width: 36, height: 32), tooltip: String(localized: "Shelf"))
+    let ferry = IconButton(icon: "send", size: NSSize(width: 36, height: 32), tooltip: String(localized: "Send with Ferry"))
+    let airdrop = IconButton(icon: "airdrop", size: NSSize(width: 36, height: 32), tooltip: "AirDrop")
     /// Folds every group or opens them all; only while the folder is shown in groups.
     let groups = IconButton(icon: "chevrons-down-up", size: NSSize(width: 36, height: 32), tooltip: String(localized: "Collapse all groups"))
     var showsGroups = false { didSet { if showsGroups != oldValue { needsLayout = true } } }
@@ -59,7 +61,7 @@ final class CommandBarView: FlippedView {
         new.chevron = true
         sort.chevron = true
         view.chevron = true
-        [new, sepLeft, newFolder, cut, copy, paste, rename, share, delete, properties, terminal, hiddenItems, refresh,
+        [new, sepLeft, newFolder, cut, copy, paste, rename, share, ferry, airdrop, delete, properties, terminal, hiddenItems, refresh,
          undo, redo, selectAll, selectNone, invertSelection, extensions, dualPane, shelf, groups, filter, sort, view, sepRight, preview]
             .forEach(addSubview)
     }
@@ -123,7 +125,7 @@ final class CommandBarView: FlippedView {
             x += 1 + 4 + 2
         }
         let left: [(T, IconButton)] = [
-            (.newFolder, newFolder), (.cut, cut), (.copy, copy), (.paste, paste), (.rename, rename), (.share, share), (.delete, delete),
+            (.newFolder, newFolder), (.cut, cut), (.copy, copy), (.paste, paste), (.rename, rename), (.share, share), (.ferry, ferry), (.airdrop, airdrop), (.delete, delete),
             (.properties, properties), (.terminal, terminal), (.hidden, hiddenItems), (.refresh, refresh),
             (.undo, undo), (.redo, redo), (.selectAll, selectAll), (.selectNone, selectNone), (.invertSelection, invertSelection),
             (.extensions, extensions), (.dualPane, dualPane), (.shelf, shelf),

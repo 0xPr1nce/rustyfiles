@@ -51,7 +51,7 @@ impl Render for StripView {
 
 /// Brings the strips in line with what the bar wants now (an empty list closes them all). Call it outside any window's update.
 pub(super) fn sync(wanted: Vec<Want>, cx: &mut App) {
-    let wanted: Vec<Want> = if crate::seasonal::on(cx) { wanted } else { Vec::new() };
+    let wanted: Vec<Want> = if crate::seasonal::on_dock(cx) { wanted } else { Vec::new() };
     let have: Vec<Strip> = if cx.has_global::<Strips>() { std::mem::take(&mut cx.global_mut::<Strips>().0) } else { Vec::new() };
     let had: Vec<MonId> = have.iter().map(|x| x.mon).collect();
     let rects: Vec<Option<Rect>> = wanted.iter().map(|w| strip_rect(w.band, scale_of(w.mon, cx))).collect();

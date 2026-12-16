@@ -28,6 +28,8 @@ use crate::theme::{self, Palette};
 
 /// Details columns that are as wide as what they show.
 mod auto_cols;
+/// The text of the heatmap's age column.
+mod file_age;
 /// Columns for any Windows property (the "Diğer sütunlar…" columns).
 pub(crate) mod prop_cols;
 /// The Photos layout: justified rows of pictures under month headers.
@@ -151,6 +153,98 @@ pub enum GridStyle {
 /// What the Photos layout was made for: the view's generation, the width and the target row height in px, the known shapes.
 type PhotoKey = (u64, i32, i32, u32);
 
+/// The Recent list on Home: which items its created-at filter keeps. The list itself is a feed, not a folder, so it has no
+/// column headers; these are the two filters the user asked for (created and size).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum RecentWhen {
+    #[default]
+    Any,
+    Day,
+    Week,
+    Month,
+}
+
+impl RecentWhen {
+    const ALL: [Self; 4] = [Self::Any, Self::Day, Self::Week, Self::Month];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Any => t!("Tümü"),
+            Self::Day => t!("Son 24 saat"),
+            Self::Week => t!("Son 7 gün"),
+            Self::Month => t!("Son 30 gün"),
+        }
+    }
+
+    /// Whether an item created at `created_ms` is kept; an unknown time is kept (nothing is hidden for a missing stamp).
+    fn keeps(self, created_ms: Option<i64>, now_ms: i64) -> bool {
+        let Some(at) = created_ms else { return true };
+        let age = now_ms.saturating_sub(at);
+        match self {
+            Self::Any => true,
+            Self::Day => age <= 86_400_000,
+            Self::Week => age <= 7 * 86_400_000,
+            Self::Month => age <= 30 * 86_400_000,
+        }
+    }
+}
+
+/// The Recent list's size filter. Folders and items whose size is unknown stay: the filter is about files it can judge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum RecentSize {
+    #[default]
+    Any,
+    Small,
+    Medium,
+    Large,
+}
+
+impl RecentSize {
+    const ALL: [Self; 4] = [Self::Any, Self::Small, Self::Medium, Self::Large];
+    const MB: u64 = 1024 * 1024;
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Any => t!("Tümü"),
+            Self::Small => t!("1 MB'tan küçük"),
+            Self::Medium => t!("1-100 MB"),
+            Self::Large => t!("100 MB'tan büyük"),
+        }
+    }
+
+    fn keeps(self, size: Option<u64>, is_dir: bool) -> bool {
+        if is_dir {
+            return true;
+        }
+        let Some(bytes) = size else { return true };
+        match self {
+            Self::Any => true,
+            Self::Small => bytes < Self::MB,
+            Self::Medium => (Self::MB..=100 * Self::MB).contains(&bytes),
+            Self::Large => bytes > 100 * Self::MB,
+        }
+    }
+}
+
+/// The order of Home's Recent feed: the way Windows keeps it (newest first), or by file size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum RecentSort {
+    #[default]
+    Opened,
+    SizeAsc,
+    SizeDesc,
+}
+
+/// Orders the Recent feed: `Opened` keeps the order the feed came in, the size orders put folders (no file size) with the
+/// smallest. Pure, so the feed's order can be checked without a window.
+fn sort_recent(items: &mut [places::Recent], sort: RecentSort) {
+    match sort {
+        RecentSort::Opened => {}
+        RecentSort::SizeAsc => items.sort_by_key(|r| r.size.unwrap_or(0)),
+        RecentSort::SizeDesc => items.sort_by_key(|r| std::cmp::Reverse(r.size.unwrap_or(0))),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GroupBy {
     None,
@@ -264,7 +358,9 @@ pub(crate) fn item_tip_card(
         let badge = div().px(px(5.)).rounded(px(3.)).bg(color.opacity(0.16)).text_color(color).font_weight(FontWeight::SEMIBOLD).child(letter);
         table = table.child(line("Git".into(), h_flex().gap_2().child(badge).child(git_label(state)).into_any_element()));
     }
-    v_flex().min_w(px(220.)).max_w(px(360.)).py(px(2.)).gap(px(8.)).child(title).child(div().h(px(1.)).bg(p.divider)).child(table).into_any_element()
+    // the card fills the hover window's content box, which is the window's width less its padding and border (22 px): with its own
+    // 220 px minimum it stood 22 px wider than a 220 px window and the window cut the end of a wrapped name off (issue 3121)
+    v_flex().w_full().py(px(2.)).gap(px(8.)).child(title).child(div().h(px(1.)).bg(p.divider)).child(table).into_any_element()
 }
 
 /// What a folder's hover card shows as its size, from where the folder's measurement stands: with Settings › "Calculate a folder's
@@ -286,45 +382,82 @@ fn hover_wants_size(size: Option<DirSize>) -> bool {
     size.is_none_or(|z| z == DirSize::Unknown)
 }
 
+/// What the day groups of a date compare a time with: worked out once for a whole list, not once per entry.
+struct DayCtx {
+    now: chrono::DateTime<chrono::Local>,
+    today: chrono::NaiveDate,
+    today_week: chrono::IsoWeek,
+    last_week: chrono::IsoWeek,
+    last_month: (i32, u32),
+}
+
+impl DayCtx {
+    fn new(now: chrono::DateTime<chrono::Local>) -> Self {
+        use chrono::Datelike;
+        let today = now.date_naive();
+        let last_month = if now.month() == 1 { (now.year() - 1, 12) } else { (now.year(), now.month() - 1) };
+        DayCtx { now, today, today_week: today.iso_week(), last_week: (today - chrono::Duration::days(7)).iso_week(), last_month }
+    }
+
+    /// A time as the local calendar shows it, or None for no time (0 or less).
+    fn local(&self, ms: i64) -> Option<chrono::NaiveDateTime> {
+        use chrono::TimeZone;
+        chrono::Local.timestamp_millis_opt(ms).single().filter(|_| ms > 0).map(|t| t.naive_local())
+    }
+}
+
 /// "Today / yesterday / this week / last week ..." of a time, newest first.
 ///
 /// (Discussion 1095: "when grouping by date, there are no these groups: in the future, last week, last month, last year", as
 /// Directory Opus has them; File Explorer has last week and last month too.)
-fn relative_day(ms: i64, now: chrono::DateTime<chrono::Local>) -> (u32, String) {
-    use chrono::{Datelike, TimeZone};
-    let Some(t) = chrono::Local.timestamp_millis_opt(ms).single().filter(|_| ms > 0) else {
-        return (10, "Bilinmiyor".into());
+#[cfg(test)]
+fn relative_day(ms: i64, now: chrono::DateTime<chrono::Local>) -> (u32, &'static str) {
+    relative_day_in(ms, &DayCtx::new(now))
+}
+
+fn relative_day_in(ms: i64, ctx: &DayCtx) -> (u32, &'static str) {
+    use chrono::Datelike;
+    let Some(t) = ctx.local(ms) else {
+        return (10, "Bilinmiyor");
     };
-    let (day, today) = (t.date_naive(), now.date_naive());
-    let days = (today - day).num_days();
-    let last_week = (today - chrono::Duration::days(7)).iso_week();
-    let (last_month_year, last_month) = if now.month() == 1 { (now.year() - 1, 12) } else { (now.year(), now.month() - 1) };
+    let (day, now) = (t.date(), &ctx.now);
+    let days = (ctx.today - day).num_days();
     match days {
-        d if d < 0 => (0, "Gelecekte".into()),
-        0 => (1, "Bugün".into()),
-        1 => (2, "Dün".into()),
-        d if d < 7 && day.iso_week() == today.iso_week() => (3, "Bu hafta".into()),
-        d if d < 14 && day.iso_week() == last_week => (4, "Geçen hafta".into()),
-        _ if t.year() == now.year() && t.month() == now.month() => (5, "Bu ay".into()),
-        _ if t.year() == last_month_year && t.month() == last_month => (6, "Geçen ay".into()),
-        _ if t.year() == now.year() => (7, "Bu yıl".into()),
-        _ if t.year() == now.year() - 1 => (8, "Geçen yıl".into()),
-        _ => (9, "Daha eski".into()),
+        d if d < 0 => (0, "Gelecekte"),
+        0 => (1, "Bugün"),
+        1 => (2, "Dün"),
+        d if d < 7 && day.iso_week() == ctx.today_week => (3, "Bu hafta"),
+        d if d < 14 && day.iso_week() == ctx.last_week => (4, "Geçen hafta"),
+        _ if t.year() == now.year() && t.month() == now.month() => (5, "Bu ay"),
+        _ if (t.year(), t.month()) == ctx.last_month => (6, "Geçen ay"),
+        _ if t.year() == now.year() => (7, "Bu yıl"),
+        _ if t.year() == now.year() - 1 => (8, "Geçen yıl"),
+        _ => (9, "Daha eski"),
     }
 }
 
-/// The calendar year, month or day of a time; the order puts the newest first.
-fn calendar_key(g: GroupBy, ms: i64) -> (u32, String) {
-    use chrono::{Datelike, TimeZone};
-    let Some(t) = chrono::Local.timestamp_millis_opt(ms).single().filter(|_| ms > 0) else {
-        return (u32::MAX, "Bilinmiyor".into());
-    };
-    let (y, m, d) = (t.year().clamp(0, 9999) as u32, t.month(), t.day());
+/// The calendar year, month and day of a time, for Group by Year, Month and Day.
+fn calendar_parts(ctx: &DayCtx, ms: i64) -> Option<(u32, u32, u32)> {
+    use chrono::Datelike;
+    let t = ctx.local(ms)?;
+    Some((t.year().clamp(0, 9999) as u32, t.month(), t.day()))
+}
+
+/// The order of a calendar group (the newest first). It tells the group apart, so its label is made once per group.
+fn calendar_rank(g: GroupBy, (y, m, d): (u32, u32, u32)) -> u32 {
     match g {
-        GroupBy::Year => (10_000 - y, y.to_string()),
-        GroupBy::Month => ((10_000 - y) * 12 + (12 - m), format!("{} {y}", crate::i18n::t(MONTHS[(m as usize - 1).min(11)]))),
+        GroupBy::Year => 10_000 - y,
+        GroupBy::Month => (10_000 - y) * 12 + (12 - m),
+        _ => (10_000 - y) * 372 + (12 - m) * 31 + (31 - d),
+    }
+}
+
+fn calendar_label(g: GroupBy, (y, m, _): (u32, u32, u32), ms: i64) -> String {
+    match g {
+        GroupBy::Year => y.to_string(),
+        GroupBy::Month => format!("{} {y}", crate::i18n::t(MONTHS[(m as usize - 1).min(11)])),
         // (the day alone, in the system's own short date: a split on the space of the full date-time would cut "17 Nov 2026" to "17")
-        _ => ((10_000 - y) * 372 + (12 - m) * 31 + (31 - d), format::date(ms)),
+        _ => format::date(ms),
     }
 }
 
@@ -376,6 +509,8 @@ struct GridCellCtx {
     compare_marks: Option<std::rc::Rc<rf_core::panecompare::Marks>>,
     /// The time of the frame with the "Recent changes heatmap" on (see `heat_fill`), None with it off.
     heat_now: Option<i64>,
+    /// A screen reader is connected: only then do the cells make what it announces after the name (see `a11y_item_description`).
+    a11y: bool,
 }
 
 /// The shaded box behind every other line of the List with Settings → "Alternating row colors", as high as the tiles of the line.
@@ -395,43 +530,81 @@ fn list_line(p: &Palette, alternating: bool, striped: bool) -> (bool, Hsla) {
     }
 }
 
-/// The "Recent changes heatmap" scale, One Commander's "Color File Age" legend read off its settings (1h 10', 2d, 20d, 6m, 1y, 5y):
-/// an item's age in minutes and the hue it gets there, in degrees. Between two marks the hue moves evenly on a logarithmic scale of
-/// the age; past the last one it stays violet.
-const HEAT_SCALE: [(f32, f32); 8] = [
-    (0., 0.),
-    (70., 21.),
-    (2. * 1440., 74.),
-    (20. * 1440., 92.),
-    (182. * 1440., 165.),
-    (365. * 1440., 200.),
-    (5. * 365. * 1440., 243.),
-    (10. * 365. * 1440., 268.),
+/// The "Recent changes heatmap" scale: an item's age in minutes and its colour there, as hue in degrees, saturation and lightness.
+/// Measured off One Commander 3.108's own "Color File Age" badges (its default saturation 200 and lightness 190 of 240): red
+/// now, yellow at a day, green by three weeks, turquoise at a month, blue at six months, lilac at a year, and from about eight
+/// months on paler and greyer the older it is. Between two marks the colour moves evenly on a logarithmic scale of the age; past
+/// the last one it stays. (The first version of this scale put twenty days at 92°, so everything from two days to three weeks
+/// was the same yellow-green.)
+const HEAT_SCALE: [(f32, f32, f32, f32); 15] = [
+    (0., 0., 0.83, 0.79),
+    (70., 20., 0.83, 0.79),
+    (1440., 52., 0.83, 0.79),
+    (3. * 1440., 70., 0.83, 0.79),
+    (20. * 1440., 162., 0.83, 0.79),
+    (31. * 1440., 181., 0.83, 0.79),
+    (60. * 1440., 190., 0.83, 0.79),
+    (90. * 1440., 198., 0.83, 0.79),
+    (180. * 1440., 225., 0.83, 0.79),
+    (245. * 1440., 236., 0.81, 0.84),
+    (300. * 1440., 244., 0.78, 0.87),
+    (365. * 1440., 254., 0.80, 0.91),
+    (2. * 365. * 1440., 264., 0.64, 0.91),
+    (3. * 365. * 1440., 269., 0.45, 0.92),
+    (10. * 365. * 1440., 275., 0.25, 0.92),
 ];
 
-/// The tint of an item's box with the "Recent changes heatmap" on, for an item last modified or created at `changed_ms` (`now_ms`
-/// is the time of the frame): One Commander's rainbow, red for what changed just now, through orange, yellow and green (days and
-/// weeks), turquoise and blue (months, a year), to violet for five years and more ([`HEAT_SCALE`]). Every age gets the same light
-/// strength, so the hue alone tells the age and the names and the selection read as before.
-pub(crate) fn heat_fill(changed_ms: i64, now_ms: i64, dark: bool) -> Option<Hsla> {
-    if changed_ms <= 0 {
-        return None;
-    }
-    let hue = heat_hue((now_ms - changed_ms).max(0) as f32 / 60_000.);
-    Some(hsla(hue / 360., 0.8, if dark { 0.6 } else { 0.55 }, if dark { 0.22 } else { 0.2 }))
-}
-
-/// The hue in degrees for an age in minutes (see [`HEAT_SCALE`]).
-fn heat_hue(minutes: f32) -> f32 {
+/// Hue (degrees), saturation and lightness for an age in minutes (see [`HEAT_SCALE`]).
+fn heat_color(minutes: f32) -> (f32, f32, f32) {
     let at = |m: f32| (1. + m).ln();
-    let x = at(minutes);
+    let x = at(minutes.max(0.));
     for w in HEAT_SCALE.windows(2) {
-        let ((m0, h0), (m1, h1)) = (w[0], w[1]);
+        let ((m0, h0, s0, l0), (m1, h1, s1, l1)) = (w[0], w[1]);
         if minutes <= m1 {
-            return h0 + (h1 - h0) * ((x - at(m0)) / (at(m1) - at(m0))).clamp(0., 1.);
+            let t = ((x - at(m0)) / (at(m1) - at(m0))).clamp(0., 1.);
+            return (h0 + (h1 - h0) * t, s0 + (s1 - s0) * t, l0 + (l1 - l0) * t);
         }
     }
-    HEAT_SCALE[HEAT_SCALE.len() - 1].1
+    let (_, h, s, l) = HEAT_SCALE[HEAT_SCALE.len() - 1];
+    (h, s, l)
+}
+
+/// The age in minutes of an item that changed at `changed_ms`, None for an unknown date; a date in the future (a clock that was
+/// ahead) counts as just now.
+fn heat_minutes(changed_ms: i64, now_ms: i64) -> Option<f32> {
+    (changed_ms > 0).then(|| (now_ms - changed_ms).max(0) as f32 / 60_000.)
+}
+
+/// The tint of an item's box with the "Recent changes heatmap" on, for an item last modified or created at `changed_ms` (`now_ms`
+/// is the time of the frame): the hue of [`HEAT_SCALE`], at one light strength for every age so that the names and the
+/// selection read as before; what is years old is greyer, as its badge is.
+pub(crate) fn heat_fill(changed_ms: i64, now_ms: i64, dark: bool) -> Option<Hsla> {
+    let (h, s, _) = heat_color(heat_minutes(changed_ms, now_ms)?);
+    Some(hsla(h / 360., s, if dark { 0.6 } else { 0.55 }, if dark { 0.22 } else { 0.2 }))
+}
+
+/// How the age column's badge is drawn: its fill, its text and, on glass, its edge.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct HeatBadge {
+    fill: Hsla,
+    text: Hsla,
+    edge: Option<Hsla>,
+}
+
+/// The age column's badge for an item that changed at `changed_ms`: the hue of [`HEAT_SCALE`] in every theme, as that is what
+/// tells the age, with its lightness made for the theme. Light: One Commander's own opaque pastel with dark text. Dark: the same
+/// hue deeper with light text, as a pastel badge stood out of a dark list like a sticker; what is years old gets darker and greyer
+/// there as it gets paler and greyer in light. Glass (`liquid`): see-through, with an edge of its own hue, as the other controls
+/// on glass are.
+fn heat_badge(changed_ms: i64, now_ms: i64, dark: bool, liquid: bool) -> Option<HeatBadge> {
+    let (h, s, l) = heat_color(heat_minutes(changed_ms, now_ms)?);
+    let (s, l) = if dark { (s * 0.78, 0.40 - (l - 0.79) * 0.8) } else { (s, l) };
+    let alpha = if liquid { 0.72 } else { 1. };
+    Some(HeatBadge {
+        fill: hsla(h / 360., s, l, alpha),
+        text: if dark { hsla(0., 0., 0.95, 1.) } else { rgb(0x1b2230).into() },
+        edge: liquid.then(|| hsla(h / 360., s, if dark { 0.6 } else { 0.55 }, 0.55)),
+    })
 }
 
 fn now_ms() -> i64 {
@@ -543,28 +716,68 @@ fn size_group(size: u64) -> (u32, &'static str) {
     }
 }
 
-fn group_key(g: GroupBy, e: &Entry, now: chrono::DateTime<chrono::Local>) -> (u32, String) {
-    match g {
-        GroupBy::None | GroupBy::Tag | GroupBy::Folder | GroupBy::Property => (0, String::new()),
-        GroupBy::Created => relative_day(e.created_ms, now),
-        GroupBy::Year | GroupBy::Month | GroupBy::Day => calendar_key(g, e.modified_ms),
-        GroupBy::Type => {
-            if e.is_dir() { (0, "Klasörler".into()) } else { (1, icons::type_label(e)) }
+/// The groups of a list, each once: a group is told apart by its order number and its label.
+struct GroupTable {
+    groups: Vec<(u32, std::borrow::Cow<'static, str>)>,
+    by_rank: std::collections::HashMap<u32, Vec<u32>>,
+}
+
+impl GroupTable {
+    /// The index of the group `(rank, label)`. When the rank alone tells the group (`unique`) the label is made only for the first
+    /// entry of it: a list of 100,000 files has a few dozen days, not 100,000 labels.
+    fn id(&mut self, rank: u32, unique: bool, label: impl FnOnce() -> std::borrow::Cow<'static, str>) -> u32 {
+        if let Some(ids) = self.by_rank.get(&rank) {
+            if unique {
+                return ids[0];
+            }
+            let label = label();
+            if let Some(&id) = ids.iter().find(|&&id| self.groups[id as usize].1 == label) {
+                return id;
+            }
+            return self.push(rank, label);
         }
-        GroupBy::Modified => relative_day(e.modified_ms, now),
+        self.push(rank, label())
+    }
+
+    fn push(&mut self, rank: u32, label: std::borrow::Cow<'static, str>) -> u32 {
+        let id = self.groups.len() as u32;
+        self.groups.push((rank, label));
+        self.by_rank.entry(rank).or_default().push(id);
+        id
+    }
+}
+
+/// The group (an index into `table`) of an entry for the keys the entry alone gives.
+fn group_id(g: GroupBy, e: &Entry, ctx: &DayCtx, table: &mut GroupTable) -> u32 {
+    use std::borrow::Cow::{Borrowed, Owned};
+    let day = |table: &mut GroupTable, ms| {
+        let (rank, label) = relative_day_in(ms, ctx);
+        table.id(rank, true, || Borrowed(label))
+    };
+    match g {
+        GroupBy::None | GroupBy::Tag | GroupBy::Folder | GroupBy::Property => table.id(0, true, || Borrowed("")),
+        GroupBy::Created => day(table, e.created_ms),
+        GroupBy::Modified => day(table, e.modified_ms),
+        GroupBy::Year | GroupBy::Month | GroupBy::Day => match calendar_parts(ctx, e.modified_ms) {
+            Some(parts) => table.id(calendar_rank(g, parts), true, || Owned(calendar_label(g, parts, e.modified_ms))),
+            None => table.id(u32::MAX, true, || Borrowed("Bilinmiyor")),
+        },
+        GroupBy::Type => {
+            if e.is_dir() { table.id(0, true, || Borrowed("Klasörler")) } else { table.id(1, false, || Owned(icons::type_label(e))) }
+        }
         GroupBy::Size => {
             if e.is_dir() {
-                return (0, "Klasörler".into());
+                return table.id(0, true, || Borrowed("Klasörler"));
             }
             let (rank, label) = size_group(e.size);
-            (rank, label.into())
+            table.id(rank, true, || Borrowed(label))
         }
         GroupBy::Name => {
             let c = e.name.chars().next().unwrap_or('#');
             if c.is_alphabetic() {
-                (1, name_initial(c, crate::i18n::is_tr()))
+                table.id(1, false, || Owned(name_initial(c, crate::i18n::is_tr())))
             } else {
-                (0, "#".into())
+                table.id(0, true, || Borrowed("#"))
             }
         }
     }
@@ -639,6 +852,8 @@ fn join_description(parts: &[Option<String>]) -> String {
 #[derive(Clone, Copy)]
 struct Cols {
     modified: bool,
+    /// The heatmap's age column (see `heat_column`).
+    modified_age: bool,
     created: bool,
     kind: bool,
     size: bool,
@@ -652,7 +867,7 @@ struct Cols {
 /// The widths the Details columns after Name are drawn at (see `FolderView::drawn_widths`).
 struct DrawnWidths {
     /// as `FolderView::col_widths`
-    cols: [f32; 11],
+    cols: [f32; 12],
     /// the Type column's (Location in results from several folders)
     kind: Pixels,
     /// the property columns', in their order
@@ -661,11 +876,20 @@ struct DrawnWidths {
     cut: Option<usize>,
 }
 
-/// The Name column's index for the column drag (the other columns are 0..11, see `col_widths`).
-const NAME_COL: usize = 11;
+/// The heatmap's age column's index for the column drag (see `col_widths`).
+const AGE_COL: usize = 11;
+/// The Name column's index for the column drag (the other columns are 0..12, see `col_widths`).
+const NAME_COL: usize = 12;
 /// The Location column's index for the column drag: in search results it stands where the Type column stands in a folder, but it
 /// keeps a width of its own (`ColumnPrefs::location_width`, issue 2417).
-const LOCATION_COL: usize = 12;
+const LOCATION_COL: usize = 13;
+
+/// With the heatmap on and its style "column", Details shows the age as a coloured badge in a column of its own instead of
+/// tinting every row (issue 352 asked for the date column coloured by age, as One Commander's "Color File Age"); the other
+/// views keep the tint, they have no columns to put it in.
+fn heat_column(s: &crate::settings::Settings) -> bool {
+    s.heatmap && s.heatmap_style == crate::settings::HeatStyle::Column
+}
 
 /// The Location column's width now: the drag in progress wins, then the width the user dragged it to, then the automatic share of
 /// the free width. Pure.
@@ -692,6 +916,7 @@ pub(crate) enum ColKey {
     GitAuthor,
     GitDate,
     GitHash,
+    ModifiedAge,
     Modified,
     Created,
     Kind,
@@ -700,7 +925,7 @@ pub(crate) enum ColKey {
 
 impl ColKey {
     /// The order they always stood in.
-    pub(crate) const DEFAULT: [ColKey; 11] = [
+    pub(crate) const DEFAULT: [ColKey; 12] = [
         ColKey::Tags,
         ColKey::Git,
         ColKey::Sync,
@@ -708,6 +933,7 @@ impl ColKey {
         ColKey::GitAuthor,
         ColKey::GitDate,
         ColKey::GitHash,
+        ColKey::ModifiedAge,
         ColKey::Modified,
         ColKey::Created,
         ColKey::Kind,
@@ -724,6 +950,7 @@ impl ColKey {
             ColKey::GitAuthor => "git_author",
             ColKey::GitDate => "git_date",
             ColKey::GitHash => "git_hash",
+            ColKey::ModifiedAge => "modified_age",
             ColKey::Modified => "modified",
             ColKey::Created => "created",
             ColKey::Kind => "type",
@@ -749,6 +976,10 @@ pub(crate) fn col_order(saved: &[String]) -> Vec<ColKey> {
         if !out.contains(&k) {
             out.push(k);
         }
+    }
+    // A saved layout from before the age column still keeps it next to the date.
+    if !out.contains(&ColKey::ModifiedAge) && let Some(i) = out.iter().position(|k| *k == ColKey::Modified) {
+        out.insert(i, ColKey::ModifiedAge);
     }
     for k in ColKey::DEFAULT {
         if !out.contains(&k) {
@@ -848,6 +1079,13 @@ mod col_order_tests {
     }
 
     #[test]
+    fn a_saved_layout_without_age_puts_it_before_the_modified_date() {
+        let saved = ["type".to_string(), "modified".to_string(), "size".to_string()];
+        let order = col_order(&saved);
+        assert_eq!(&order[..4], &[ColKey::Kind, ColKey::ModifiedAge, ColKey::Modified, ColKey::Size]);
+    }
+
+    #[test]
     fn a_dropped_header_takes_the_place_of_the_one_it_was_dropped_on() {
         let o = [ColKey::Modified, ColKey::Created, ColKey::Kind, ColKey::Size];
         // Name, Size, Type, Date modified (the Discord wish)
@@ -908,6 +1146,96 @@ fn compute_view_ranked(entries: &[Entry], filter: &Filter, sort: SortSpec, then:
     view_from_sorted(entries, Arc::new(all), filter, sort, then, group, extra)
 }
 
+/// A folder's entries after the watcher's changes (see `apply_patch`).
+struct EntryPatch {
+    /// The entries that stayed, in their old order, then the new and changed ones.
+    fresh: Vec<Entry>,
+    /// The new index of each old entry (`u32::MAX`: it is gone or changed).
+    remap: Vec<u32>,
+    /// How many of `fresh` are old entries.
+    kept: usize,
+    /// The rank each changed entry had, by its folded name (only when the old ranks are given).
+    gone_ranks: std::collections::HashMap<String, u32>,
+}
+
+/// `s` as Windows compares names: lower case. A name that has an upper case or a non-ASCII letter is made in `buf`, which the
+/// caller keeps, so a pass over 100,000 names allocates nothing for the ASCII ones.
+fn folded<'a>(s: &'a str, buf: &'a mut String) -> &'a str {
+    if s.bytes().all(|b| b.is_ascii() && !b.is_ascii_uppercase()) {
+        return s;
+    }
+    if s.is_ascii() {
+        buf.clear();
+        buf.push_str(s);
+        buf.make_ascii_lowercase();
+    } else {
+        *buf = s.to_lowercase();
+    }
+    buf
+}
+
+/// The entries of a folder with the watcher's `found` applied: each changed name with what is there now (None: gone).
+fn patch_entries(old: &[Entry], found: Vec<(String, Option<Entry>)>, old_ranks: Option<&[u32]>) -> EntryPatch {
+    let mut buf = String::new();
+    // (Windows names ignore case: a rename that only changes case reports the old spelling)
+    let mut gone: HashSet<String> = found.iter().map(|(n, _)| folded(n, &mut buf).to_string()).collect();
+    gone.extend(found.iter().filter_map(|(_, e)| e.as_ref()).map(|e| folded(&e.name, &mut buf).to_string()));
+    // A watcher burst changes a few names. Looking each of 100,000 names up in a hash set took more than comparing it with those few:
+    // an ASCII name is compared without case and without a copy; only a name with other letters is folded first.
+    let few: Option<Vec<&str>> = (gone.len() <= 8).then(|| gone.iter().map(String::as_str).collect());
+    let mut gone_ranks: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
+    let mut remap = vec![u32::MAX; old.len()];
+    let mut fresh = Vec::with_capacity(old.len() + found.len());
+    for (i, e) in old.iter().enumerate() {
+        let is_gone = match &few {
+            Some(few) if e.name.is_ascii() => few.iter().any(|g| g.eq_ignore_ascii_case(&e.name)),
+            Some(few) => {
+                let name = folded(&e.name, &mut buf);
+                few.iter().any(|&g| g == name)
+            }
+            None => gone.contains(folded(&e.name, &mut buf)),
+        };
+        if is_gone {
+            if let Some(r) = old_ranks {
+                gone_ranks.insert(folded(&e.name, &mut buf).to_string(), r[i]);
+            }
+            continue;
+        }
+        remap[i] = fresh.len() as u32;
+        fresh.push(e.clone());
+    }
+    let kept = fresh.len();
+    let mut added = HashSet::new();
+    for e in found.into_iter().filter_map(|(_, e)| e) {
+        if added.insert(e.name.clone()) {
+            fresh.push(e);
+        }
+    }
+    EntryPatch { fresh, remap, kept, gone_ranks }
+}
+
+/// Entries from which a new sort is made off the interface thread (the listing streams in and sorts at the end from the same
+/// count, see `apply`).
+const SORT_OFF_THREAD_FROM: usize = 20_000;
+
+/// Whether a sort of `len` entries is made on a background thread. Not when the order needs more than the entries (ranks of a tag or
+/// path sort, a grouping by tag, folder or property column): those are made with the view's own state.
+fn sorts_off_thread(len: usize, group: GroupBy, sort: SortSpec) -> bool {
+    len >= SORT_OFF_THREAD_FROM && !group.needs_extra() && !sort.key.needs_ranks()
+}
+
+/// [`sorts_off_thread`] for a click on a sort header: never while the listing still streams in. A batch that lands meanwhile changes
+/// the entry count, so the finished background order could not be installed and the same sort would be made again on the interface
+/// thread, after a wasted clone and a wasted sort. A sort during a load is made once, here, as before it moved off the thread.
+fn sort_click_off_thread(loading: bool, len: usize, group: GroupBy, sort: SortSpec) -> bool {
+    !loading && sorts_off_thread(len, group, sort)
+}
+
+/// Whether the order or the groups read the entries' sizes (which measured folder sizes change while the list stays).
+fn sort_reads_size(sort: SortSpec, then: SortThen, group: GroupBy) -> bool {
+    sort.key == SortKey::Size || group == GroupBy::Size || then.to_list().iter().any(|&(k, _)| k == SortKey::Size)
+}
+
 /// The group of an entry (by its index) for the keys the entry alone can't give: its tag, its
 /// folder. Without it such a grouping puts everything in one nameless group.
 type Extra<'a> = Option<&'a dyn Fn(u32) -> (u32, String)>;
@@ -919,34 +1247,64 @@ fn view_from_sorted(entries: &[Entry], sorted: Arc<Vec<u32>>, filter: &Filter, s
     let mut rows = Vec::new();
     let mut row_of_vi = Vec::new();
     if group != GroupBy::None {
-        let now = chrono::Local::now();
-        let keys: std::collections::HashMap<u32, (u32, String)> = v
+        let ctx = DayCtx::new(chrono::Local::now());
+        let mut table = GroupTable { groups: Vec::new(), by_rank: Default::default() };
+        // the group of every visible entry, in `v`'s order
+        let ids: Vec<u32> = v
             .iter()
             .map(|&i| match extra {
-                Some(f) if group.needs_extra() => (i, f(i)),
-                _ => (i, group_key(group, &entries[i as usize], now)),
+                Some(f) if group.needs_extra() => {
+                    let (rank, label) = f(i);
+                    table.id(rank, false, || label.into())
+                }
+                _ => group_id(group, &entries[i as usize], &ctx, &mut table),
             })
             .collect();
-        // stable: keeps the sort order inside each group
-        if group == GroupBy::Name {
-            // The headers follow the language's order (issue 1372): "É" sits by "E" and "Ñ" after
-            // "N", where the key's String would put every accented initial after "Z".
-            v.sort_by(|a, b| {
-                let (ka, kb) = (&keys[a], &keys[b]);
-                ka.0.cmp(&kb.0).then_with(|| rf_win::collate::compare_strs(&ka.1, &kb.1))
-            });
-        } else {
-            v.sort_by(|a, b| keys[a].cmp(&keys[b]));
+        // The groups in their order (sorting the few groups, not the entries); groups that compare equal take the same place.
+        let mut order: Vec<u32> = (0..table.groups.len() as u32).collect();
+        let cmp = |a: &(u32, std::borrow::Cow<'static, str>), b: &(u32, std::borrow::Cow<'static, str>)| {
+            if group == GroupBy::Name {
+                // The headers follow the language's order (issue 1372): "É" sits by "E" and "Ñ" after
+                // "N", where the key's String would put every accented initial after "Z".
+                a.0.cmp(&b.0).then_with(|| rf_win::collate::compare_strs(&a.1, &b.1))
+            } else {
+                a.cmp(b)
+            }
+        };
+        order.sort_by(|&a, &b| cmp(&table.groups[a as usize], &table.groups[b as usize]));
+        let mut place = vec![0usize; order.len()];
+        let mut places = 0;
+        for (k, &g) in order.iter().enumerate() {
+            if k > 0 && cmp(&table.groups[order[k - 1] as usize], &table.groups[g as usize]) != std::cmp::Ordering::Equal {
+                places += 1;
+            }
+            place[g as usize] = places;
         }
-        let mut current: Option<&(u32, String)> = None;
+        // stable (keeps the sort order inside each group): a counting sort by the group's place
+        let mut start = vec![0usize; places + 2];
+        for &g in &ids {
+            start[place[g as usize] + 1] += 1;
+        }
+        for k in 1..start.len() {
+            start[k] += start[k - 1];
+        }
+        let mut grouped = vec![0u32; v.len()];
+        let mut group_of = vec![0u32; v.len()];
+        for (&i, &g) in v.iter().zip(&ids) {
+            let at = &mut start[place[g as usize]];
+            grouped[*at] = i;
+            group_of[*at] = g;
+            *at += 1;
+        }
+        v = grouped;
+        let mut current: Option<u32> = None;
         let mut header_ix = 0;
         row_of_vi = Vec::with_capacity(v.len());
-        for (vi, i) in v.iter().enumerate() {
-            let k = &keys[i];
-            if current != Some(k) {
-                current = Some(k);
+        for (vi, &g) in group_of.iter().enumerate() {
+            if current != Some(g) {
+                current = Some(g);
                 header_ix = rows.len();
-                rows.push(Row::Header(k.1.clone().into(), 0));
+                rows.push(Row::Header(table.groups[g as usize].1.to_string().into(), 0));
             }
             if let Row::Header(_, n) = &mut rows[header_ix] {
                 *n += 1;
@@ -1213,7 +1571,9 @@ pub struct FolderView {
     row_size: u8,
     /// Column resize in progress: (column, mouse x at start, width at start), live widths.
     col_drag: Option<(usize, f32, f32)>,
-    col_live: Option<[f32; 11]>,
+    col_live: Option<[f32; 12]>,
+    /// While the heatmap's age column shows, a redraw every 30 seconds, so that "5 min" does not stay "5 min".
+    age_refresh: Option<Task<()>>,
     /// The grouped Grid's lines and, per visible index, the line its row of tiles starts at; with what they were made for (rows,
     /// visible items, columns, slices per row).
     grid_units: std::rc::Rc<(Vec<GridUnit>, Vec<usize>)>,
@@ -1275,6 +1635,10 @@ pub struct FolderView {
     sorted_cache: Option<(SortSpec, u64, Arc<Vec<u32>>)>,
     /// Changes whenever `entries` do (cache key of `sorted_cache`).
     entries_gen: u64,
+    /// The sort of a big folder made off the interface thread (see `rebuild_after_sort`) and the number it was started under: a
+    /// result is used only while nothing else has started or installed a view since.
+    view_task: Option<Task<()>>,
+    view_job: u64,
     /// Entries when the grouped view was last rebuilt during a listing (see `apply`).
     grouped_at: usize,
     /// Whether any entry is a cloud file, for the entries generation it was worked out for (the
@@ -1371,8 +1735,20 @@ pub struct FolderView {
     home_groups: Vec<HomeGroup>,
     /// Where the arrow keys left `home_selected` (group, tile): the same folder can be on Home twice (pinned and recent).
     home_at: Option<(usize, usize)>,
+    /// Home's Recent filters: created within (any / a day / a week / a month) and size bucket.
+    recent_when: RecentWhen,
+    recent_size: RecentSize,
+    /// The Recent feed's order: as Windows keeps it, or by size either way.
+    recent_sort: RecentSort,
+    /// The Recent rows ticked for "Remove from list" (only the list, never the file on disk).
+    recent_selected: HashSet<PathBuf>,
+    /// A checkbox took the press of this row: its click must not open the item under it.
+    recent_chk_at: Option<Instant>,
     /// Ctrl and the wheel turned so far toward the next size step (a touchpad turns in small pixel steps).
     zoom_acc: f32,
+    /// A touchpad pinch's scale turned so far toward the next size step (issue 2858); kept separate from `zoom_acc` so a
+    /// pinch does not inherit half a wheel step.
+    pinch_acc: f32,
     /// The mouse went down on an item's name (set by the name label, read by the row).
     name_hit: bool,
     /// The press was on an item's icon (set by the icon before the row hears the press).
@@ -1451,7 +1827,7 @@ pub struct FolderView {
     /// What the side columns were listed with (the Open/Save window's type patterns, folders only, the sort): the cache is
     /// emptied when it changes (see `ensure_column`).
     column_spec: Option<(String, bool, SortSpec)>,
-    column_pending: HashSet<PathBuf>,
+    column_reads: ColumnReads,
     /// Folder sizes for the Size column: clicked ("Boyutu hesapla") or all visible ones
     /// (Settings → "Calculate folder sizes").
     folder_sizes: std::collections::HashMap<PathBuf, DirSize>,
@@ -1641,6 +2017,13 @@ impl FolderView {
             let s = cx.global::<crate::settings::Settings>();
             (s.default_row_size, s.default_grid_size)
         };
+        // the folder order as this view last saw it: the switch in Settings reaches the folder
+        // already open and every remembered layout (issue 2949: turning Folders first off
+        // changed nothing, also after a restart, in a folder shown before)
+        let mut folder_order = {
+            let s = cx.global::<crate::settings::Settings>();
+            (s.folders_first, !s.folders_first && s.files_first)
+        };
         cx.observe_global::<crate::settings::Settings>(move |this, cx| {
             let s = cx.global::<crate::settings::Settings>();
             let sizes = (s.default_row_size, s.default_grid_size);
@@ -1649,13 +2032,18 @@ impl FolderView {
                 this.default_sizes_changed(before, sizes, cx);
             }
             let s = cx.global::<crate::settings::Settings>();
+            let order = (s.folders_first, !s.folders_first && s.files_first);
+            if std::mem::replace(&mut folder_order, order) != order {
+                this.folder_order_changed(order, cx);
+            }
+            let s = cx.global::<crate::settings::Settings>();
             let (hidden, system, dot) = (s.show_hidden, s.show_system_files, !s.show_dot_files);
             if (this.filter.show_hidden, this.filter.show_system, this.filter.dot_hidden) != (hidden, system, dot) {
                 this.filter.show_hidden = hidden;
                 this.filter.show_system = system;
                 this.filter.dot_hidden = dot;
                 // (the side columns were listed with the old rules)
-                this.column_cache.clear();
+                this.invalidate_columns();
                 this.rebuild_visible();
             }
             // folders show (and sort by) size on disk or the sum of their files, as set
@@ -1715,6 +2103,7 @@ impl FolderView {
             hbar_grab: std::rc::Rc::new(std::cell::Cell::new(0.)),
             drag_room: (0., 0.),
             col_live: None,
+            age_refresh: None,
             col_dragged: 0,
             col_save_gen: 0,
             auto_cols: Default::default(),
@@ -1729,6 +2118,8 @@ impl FolderView {
             entries: Vec::new(),
             sorted_cache: None,
             entries_gen: 0,
+            view_task: None,
+            view_job: 0,
             grouped_at: 0,
             cloud_cache: Default::default(),
             parents: Vec::new(),
@@ -1795,7 +2186,13 @@ impl FolderView {
             home_selected: None,
             home_groups: Vec::new(),
             home_at: None,
+            recent_when: RecentWhen::Any,
+            recent_size: RecentSize::Any,
+            recent_sort: RecentSort::Opened,
+            recent_selected: HashSet::new(),
+            recent_chk_at: None,
             zoom_acc: 0.0,
+            pinch_acc: 0.0,
             name_hit: false,
             icon_hit: false,
             text_hit: false,
@@ -1845,7 +2242,7 @@ impl FolderView {
             git_commits: None,
             column_cache: Default::default(),
             column_spec: None,
-            column_pending: HashSet::new(),
+            column_reads: ColumnReads::default(),
             folder_sizes: Default::default(),
             adaptive_pending: false,
             pending_layout_properties: None,
@@ -1931,6 +2328,7 @@ impl FolderView {
             Location::Search { .. } => L::Search,
             Location::Tag(_) => L::Tag,
             Location::Library { .. } => L::Library,
+            Location::Shell { parsing, .. } if parsing.eq_ignore_ascii_case(rf_win::shellfolder::THIS_PC) => L::Monitor,
             Location::Shell { .. } => L::Usb,
             Location::DiskUsage(_) => L::ChartPie,
             Location::Downloads => L::ArrowDownToLine,
@@ -2178,16 +2576,22 @@ impl FolderView {
         self.navigate(to, cx);
     }
 
+    fn invalidate_columns(&mut self) {
+        self.column_cache.clear();
+        self.column_reads.invalidate();
+    }
+
     fn ensure_column(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
         // (listed with other types or another order: everything is listed again)
         let now = (self.filter.patterns.clone(), self.filter.folders_only, self.sort);
         if self.column_spec.as_ref() != Some(&now) {
-            self.column_cache.clear();
+            self.invalidate_columns();
             self.column_spec = Some(now);
         }
-        if self.column_cache.contains_key(&dir) || !self.column_pending.insert(dir.clone()) {
+        if self.column_cache.contains_key(&dir) {
             return;
         }
+        let Some(generation) = self.column_reads.start(&dir) else { return };
         if self.column_cache.len() > 48 {
             self.column_cache.clear();
         }
@@ -2209,21 +2613,29 @@ impl FolderView {
         let d2 = dir.clone();
         let work = cx.background_spawn(async move {
             let mut v = Vec::new();
-            let _ = rf_win::list_dir(&d2, 4096, &|| false, &mut |b| v.extend(b));
+            // a folder inside an archive is not on disk: its column lists the archive entries as the main list does (issue 3006:
+            // switching to the Columns layout inside an archive left the side columns empty and the files seemed to disappear)
+            match crate::archive_view::split(&d2) {
+                Some((archive, inner)) => {
+                    if crate::archive_view::password_gate(&archive).is_none() {
+                        v = crate::archive_view::list_inside(&archive, &inner).unwrap_or_default();
+                    }
+                }
+                None => {
+                    let _ = rf_win::list_dir(&d2, 4096, &|| false, &mut |b| v.extend(b));
+                }
+            }
             v.retain(|e| shown.accepts(e));
             v.sort_by(|a, b| spec.compare(a, b));
             v
         });
-        let listed_with = self.column_spec.clone();
         cx.spawn(async move |this, cx| {
             let v = work.await;
             let _ = this.update(cx, |t, cx| {
-                t.column_pending.remove(&dir);
-                // (listed with types or an order that changed meanwhile: dropped, the next frame asks again)
-                if t.column_spec == listed_with {
+                if t.column_reads.finish(&dir, generation) {
                     t.column_cache.insert(dir, Arc::new(v));
+                    cx.notify();
                 }
-                cx.notify();
             });
         })
         .detach();
@@ -2237,6 +2649,8 @@ impl FolderView {
         let heat_now = cx.global::<crate::settings::Settings>().heatmap.then(now_ms);
         let p = Palette::for_window(window);
         let compare_marks = self.compare_marks(cx);
+        // (what a screen reader says after a name is made only while one is connected: it is a clock read and four strings a row)
+        let a11y = window.is_a11y_active();
         let mut out = Vec::with_capacity(range.len());
         for vi in range {
             let Some(&ei) = self.visible.get(vi) else { break };
@@ -2306,7 +2720,7 @@ impl FolderView {
                     // as a Details row (see `render_rows`)
                     .role(Role::ListBoxOption)
                     .aria_label(crate::rtl::display_text(&self.row_label(e, ext, self.renamed.as_ref())))
-                    .aria_description(a11y_item_description(e, None))
+                    .when(a11y, |d| d.aria_description(a11y_item_description(e, None)))
                     .aria_selected(selected)
                     .when(self.cursor == Some(vi), |d| d.aria_active_descendant())
                     .w_full()
@@ -2473,6 +2887,11 @@ impl FolderView {
         }
     }
 
+    /// The disk analysis made in this pane, if there is one.
+    pub(crate) fn analysis(&self) -> Option<Entity<crate::disk_usage::DiskUsageView>> {
+        self.disk_usage.clone()
+    }
+
     /// The Recycle Bin page reads the bin again; nothing anywhere else (issue 609: a tab showing the bin did not see what another
     /// tab had just recycled; the bin sends no change notice we watch).
     pub(crate) fn reload_bin(&mut self, cx: &mut Context<Self>) {
@@ -2519,7 +2938,7 @@ impl FolderView {
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         // (a customised folder's icon may have changed without its time or attributes: ask for those again)
         crate::image_cache::refresh_folder_icons();
-        self.column_cache.clear();
+        self.invalidate_columns();
         // F5 measures folder sizes afresh (deep changes don't move a folder's own date)
         if let Some(p) = self.location().path() {
             rf_win::foldersize::shared_cache().invalidate(p);
@@ -2893,7 +3312,7 @@ impl FolderView {
                     return;
                 }
                 v.parents = parents;
-                v.swap_in(entries, None, None, cx);
+                v.swap_in(entries, None, None, None, cx);
             });
         })
         .detach();
@@ -3312,6 +3731,7 @@ impl FolderView {
         } else if let Location::Search { root, query } = self.location().clone() {
             let include_hidden = self.filter.show_hidden;
             let use_index = cx.global::<crate::settings::Settings>().search_index;
+            let max_results = cx.global::<crate::settings::Settings>().search_max_results.max(1);
             // "tag:Kırmızı" / "etiket:kırmızı": tagged items under this folder (Files' tag: query)
             let tag_paths: Option<Vec<PathBuf>> = {
                 let lower = rf_core::entry::fold_case(&query);
@@ -3373,7 +3793,7 @@ impl FolderView {
                         let mut paths = Vec::new();
                         for (drive, state, _, _) in rf_win::indexer::status() {
                             if state == rf_win::indexer::State::Ready
-                                && let Some(found) = rf_win::indexer::search(&own, &drive, include_hidden, 50_000usize.saturating_sub(paths.len()))
+                                && let Some(found) = rf_win::indexer::search(&own, &drive, include_hidden, max_results.saturating_sub(paths.len()))
                             {
                                 paths.extend(found);
                             }
@@ -3385,7 +3805,7 @@ impl FolderView {
                     }
                     // (Windows Search gave up on: the walk keeps saying so)
                     let mut windows_silent = false;
-                    if let Some(paths) = rf_win::indexer::search(&own, &root, include_hidden, 50_000) {
+                    if let Some(paths) = rf_win::indexer::search(&own, &root, include_hidden, max_results) {
                         let looked_up = t_index.elapsed();
                         found = send_index_hits(&paths, &tx, &cancel);
                         log::info!("search: the index answered \"{query}\" in {} with {} hits ({looked_up:?} to find, {:?} with details)", root.display(), found, t_index.elapsed());
@@ -3415,7 +3835,7 @@ impl FolderView {
                         let (done_tx, done_rx) = std::sync::mpsc::channel();
                         let _ = std::thread::Builder::new().name("rf-wsearch".into()).spawn(move || {
                             let stop = || cancel2.load(Ordering::Relaxed) || given_up2.load(Ordering::Relaxed);
-                            let r = rf_win::wsearch::search(&root2, &query2, 50_000, &stop, &mut |hits| {
+                            let r = rf_win::wsearch::search(&root2, &query2, max_results, &stop, &mut |hits| {
                                 delivered2.fetch_add(hits.len().max(1), Ordering::Relaxed);
                                 let mut es = Vec::with_capacity(hits.len());
                                 let mut ps = Vec::with_capacity(hits.len());
@@ -3470,7 +3890,7 @@ impl FolderView {
                     if !windows_silent {
                         let _ = tx.unbounded_send(Msg::Stage(SearchStage::Walk));
                     }
-                    let q = rf_win::search::SearchQuery { root, pattern: own, include_hidden, max_results: 50_000 };
+                    let q = rf_win::search::SearchQuery { root, pattern: own, include_hidden, max_results };
                     let tx2 = tx.clone();
                     let r = rf_win::search::search(&q, &|| cancel.load(Ordering::Relaxed), &mut |hits| {
                         let mut es = Vec::with_capacity(hits.len());
@@ -3500,17 +3920,25 @@ impl FolderView {
                     // but every open/copy would fail later)
                     Some((archive, inner)) => match crate::archive_view::password_gate(&archive) {
                         Some(wrong) => Err(format!("{}{}{}", crate::archive_view::PASSWORD_MARK, wrong as u8, archive.display())),
-                        None => crate::archive_view::list_inside(&archive, &inner)
-                            .map(|es| {
-                                let n = es.len();
-                                all.extend(es.iter().cloned());
-                                let _ = tx2.unbounded_send(Msg::Batch(es));
-                                n
-                            })
-                            .map_err(|e| match crate::archive_view::password_problem(&e) {
-                                Some(wrong) => format!("{}{}{}", crate::archive_view::PASSWORD_MARK, wrong as u8, archive.display()),
-                                None => format!("{e:#}"),
-                            }),
+                        // an archive inside the archive is read from its copy (issue 2973) and
+                        // asks for its own password when it has one
+                        None => {
+                            let (archive, inner) = crate::archive_view::resolved(archive, inner);
+                            match crate::archive_view::password_gate(&archive) {
+                                Some(wrong) => Err(format!("{}{}{}", crate::archive_view::PASSWORD_MARK, wrong as u8, archive.display())),
+                                None => crate::archive_view::list_inside(&archive, &inner)
+                                    .map(|es| {
+                                        let n = es.len();
+                                        all.extend(es.iter().cloned());
+                                        let _ = tx2.unbounded_send(Msg::Batch(es));
+                                        n
+                                    })
+                                    .map_err(|e| match crate::archive_view::password_problem(&e) {
+                                        Some(wrong) => format!("{}{}{}", crate::archive_view::PASSWORD_MARK, wrong as u8, archive.display()),
+                                        None => format!("{e:#}"),
+                                    }),
+                            }
+                        }
                     },
                     None => match ahead {
                         Some((rx, ahead_cancel)) => crate::launch_prefetch::relay(rx, ahead_cancel, &|| cancel.load(Ordering::Relaxed), &mut |b| {
@@ -3832,45 +4260,20 @@ impl FolderView {
             return;
         }
         let Some(new_entries) = self.soft_pending.take() else { return };
-        self.swap_in(new_entries, view, None, cx);
+        self.swap_in(new_entries, view, None, None, cx);
     }
 
     /// Changed entries read from the disk (the folder watcher): `found` is each changed name
     /// with what is there now (None: gone). The rest of the listing is kept; the sort order is
     /// patched too (no relisting, no sort: a file added to a 100,000-file folder costs a pass).
     fn apply_patch(&mut self, found: Vec<(String, Option<Entry>)>, cx: &mut Context<Self>) {
-        fn fold(s: &str) -> std::borrow::Cow<'_, str> {
-            if s.bytes().all(|b| b.is_ascii() && !b.is_ascii_uppercase()) { s.into() } else { s.to_lowercase().into() }
-        }
         if self.git.is_some() {
             self.refresh_git_soon(cx);
         }
-        // (Windows names ignore case: a rename that only changes case reports the old spelling)
-        let mut gone: HashSet<String> = found.iter().map(|(n, _)| fold(n).into_owned()).collect();
-        gone.extend(found.iter().filter_map(|(_, e)| e.as_ref()).map(|e| fold(&e.name).into_owned()));
         // (a sort by tag keeps the ranks of the changed files, so that a modified tagged file stays where it was)
         let old_ranks = self.sortx_fresh_ranks();
-        let mut gone_ranks: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
         let old_n = self.entries.len();
-        let mut remap = vec![u32::MAX; old_n];
-        let mut fresh = Vec::with_capacity(old_n + found.len());
-        for (i, e) in self.entries.iter().enumerate() {
-            if gone.contains(fold(&e.name).as_ref()) {
-                if let Some(r) = &old_ranks {
-                    gone_ranks.insert(fold(&e.name).into_owned(), r[i]);
-                }
-                continue;
-            }
-            remap[i] = fresh.len() as u32;
-            fresh.push(e.clone());
-        }
-        let kept = fresh.len();
-        let mut added = HashSet::new();
-        for e in found.into_iter().filter_map(|(_, e)| e) {
-            if added.insert(e.name.clone()) {
-                fresh.push(e);
-            }
-        }
+        let EntryPatch { fresh, remap, kept, gone_ranks } = patch_entries(&self.entries, found, old_ranks.as_deref().map(|r| r.as_slice()));
         let sorted = match &self.sorted_cache {
             // (a sort by tag or path has its ranks by entry index: the order is made again, not patched)
             Some((sort, generation, s)) if *sort == self.sort && *generation == self.entries_gen && s.len() == old_n && !sort.key.needs_ranks() => {
@@ -3886,20 +4289,24 @@ impl FolderView {
             Some((sort, generation, s)) if *sort == self.sort && *generation == self.entries_gen && s.len() == old_n && sort.key.needs_ranks() => {
                 old_ranks.as_ref().map(|r| {
                     rf_core::sortkeys::patch_ranked(&self.sort, &fresh, kept, s, &remap, r, |e| {
-                        gone_ranks.get(fold(&e.name).as_ref()).copied().unwrap_or(rf_core::sortkeys::NO_RANK)
+                        gone_ranks.get(folded(&e.name, &mut String::new())).copied().unwrap_or(rf_core::sortkeys::NO_RANK)
                     })
                 })
             }
             _ => None,
         };
         self.soft_started = Instant::now();
-        self.swap_in(fresh, None, sorted, cx);
+        self.swap_in(fresh, None, sorted, Some((&remap, kept)), cx);
     }
 
     /// Puts a new listing of the same folder in place, keeping the selection, the cursor and a
     /// rename by name. `sorted`: the new entries' sort order when already known.
-    fn swap_in(&mut self, new_entries: Vec<Entry>, view: Option<View>, sorted: Option<Vec<u32>>, cx: &mut Context<Self>) {
+    ///
+    /// `patched`: how the new entries came from the old ones (`apply_patch`): the new index of each old one and how many of the new
+    /// ones are old ones, the rest being new or changed.
+    fn swap_in(&mut self, new_entries: Vec<Entry>, view: Option<View>, sorted: Option<Vec<u32>>, patched: Option<(&[u32], usize)>, cx: &mut Context<Self>) {
         let (was_selected, applying) = (self.selected.len(), Instant::now());
+        let old_selected: Vec<u32> = if patched.is_some() { self.selected.iter().copied().collect() } else { Vec::new() };
         let selected_names: HashSet<Arc<str>> =
             self.selected.iter().map(|&i| self.entries[i as usize].name.clone()).collect();
         let cursor_name = self.cursor.and_then(|c| self.visible.get(c)).map(|&i| self.entries[i as usize].name.clone());
@@ -3922,13 +4329,21 @@ impl FolderView {
         }
         // measured folder sizes go back into the fresh entries (before the cursor is placed)
         self.resort_for_sizes(cx);
-        self.selected = self
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| selected_names.contains(&e.name))
-            .map(|(i, _)| i as u32)
-            .collect();
+        self.selected = match patched {
+            // (no name of the whole list is hashed: the old items are followed by their index, only the new ones are looked up by name)
+            Some((remap, kept)) => old_selected
+                .iter()
+                .filter_map(|&i| remap.get(i as usize).copied().filter(|&j| j != u32::MAX))
+                .chain((kept..self.entries.len()).filter(|&j| selected_names.contains(&self.entries[j].name)).map(|j| j as u32))
+                .collect(),
+            None => self
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| selected_names.contains(&e.name))
+                .map(|(i, _)| i as u32)
+                .collect(),
+        };
         self.focus_walk = false;
         if trace_live() {
             log::info!(
@@ -3969,6 +4384,36 @@ impl FolderView {
         self.props_entries_changed(cx);
         self.sortx_ensure(cx);
         cx.notify();
+    }
+
+    /// [`Self::rebuild_visible`] for a change of the sort (a header click, the Sort menu, Folders first). A big folder's new order is
+    /// made on a background thread and the old order stays on the screen until it is ready: sorting 100,000 names took about 130 ms
+    /// of a frozen window. A result that comes after the user did anything that makes another view is dropped (`view_job`).
+    fn rebuild_after_sort(&mut self, cx: &mut Context<Self>) {
+        let cached = matches!(&self.sorted_cache, Some((sort, generation, s)) if *sort == self.sort && *generation == self.entries_gen && s.len() == self.entries.len());
+        if !sort_click_off_thread(self.loading, self.entries.len(), self.group, self.sort) || cached {
+            self.rebuild_visible();
+            return;
+        }
+        self.view_job += 1;
+        let (job, entries_gen) = (self.view_job, self.entries_gen);
+        let (entries, filter, sort, then, group) = (self.entries.clone(), self.filter.clone(), self.sort, self.sort_then, self.group);
+        self.view_task = Some(cx.spawn(async move |this, cx| {
+            let view = cx.background_spawn(async move { compute_view(&entries, &filter, sort, then, group, None) }).await;
+            let _ = this.update(cx, |v, cx| {
+                // (something newer made a view meanwhile: this one is old)
+                if v.view_job != job {
+                    return;
+                }
+                // The entries changed meanwhile only when a folder's size was measured (the count is checked with the view): an order
+                // that does not read sizes is still right. Otherwise it is made again here, as it was before it moved off the thread.
+                let same = v.entries_gen == entries_gen || !sort_reads_size(sort, then, group);
+                if !(same && v.try_install_view(Some(view))) {
+                    v.rebuild_visible();
+                }
+                cx.notify();
+            });
+        }));
     }
 
     fn rebuild_visible(&mut self) {
@@ -4148,6 +4593,9 @@ impl FolderView {
         let cursor_at = self.cursor.map(|c| (c, self.visible.get(c).copied()));
         let anchor_at = self.anchor.map(|a| (a, self.visible.get(a).copied()));
         self.sorted_cache = Some((view.spec.1, self.entries_gen, view.sorted));
+        // (a sort still being made off the thread is older than this view now)
+        self.view_job += 1;
+        self.view_task = None;
         self.view_gen += 1;
         self.rows = view.rows;
         self.row_of_vi = view.row_of_vi;
@@ -4283,6 +4731,29 @@ impl FolderView {
         }
         self.row_size = row;
         self.grid_size = grid;
+    }
+
+    /// Settings › Folders first was flipped: this folder takes the new order now and every
+    /// remembered layout takes it too (issue 2949). Unlike the default sizes above the switch
+    /// is not only for folders without a layout of their own: a remembered layout holds the
+    /// order as it stood when the folder was last touched, so the switch reached no folder the
+    /// user had ever shown and a restart read the old order back. The order chosen in one
+    /// folder from its Sort menu stands from then on, until the switch moves again.
+    fn folder_order_changed(&mut self, order: (bool, bool), cx: &mut Context<Self>) {
+        crate::layouts::set_order_everywhere(order.0, order.1, cx);
+        let spec = SortSpec { dirs_first: order.0, files_first: order.1, ..self.sort };
+        if spec == self.sort {
+            return;
+        }
+        // a list sorted by a property column follows the folder order, as from the Sort menu
+        if self.props_sort_spec_changed(spec, cx) {
+            return;
+        }
+        self.sort = spec;
+        self.sortx_ensure(cx);
+        if !self.sortx_must_wait() {
+            self.rebuild_after_sort(cx);
+        }
     }
 
     /// Per-folder memory: the user changed the view, sort or grouping of this folder.
@@ -4691,7 +5162,7 @@ impl FolderView {
         // and by the ranks a moment later would be two sorts and a flicker)
         self.sortx_ensure(cx);
         if !self.sortx_must_wait() {
-            self.rebuild_visible();
+            self.rebuild_after_sort(cx);
         }
         self.remember_layout(cx);
         cx.notify();
@@ -4723,7 +5194,7 @@ impl FolderView {
         self.measure_all_for_size_sort(cx);
         self.sortx_ensure(cx);
         if !self.sortx_must_wait() {
-            self.rebuild_visible();
+            self.rebuild_after_sort(cx);
         }
         self.remember_layout(cx);
         cx.notify();
@@ -4739,7 +5210,7 @@ impl FolderView {
         (self.sort, self.sort_then) = self.sort.shift_toggled(self.sort_then, key);
         self.sorted_cache = None;
         self.measure_all_for_size_sort(cx);
-        self.rebuild_visible();
+        self.rebuild_after_sort(cx);
         self.remember_layout(cx);
         cx.notify();
     }
@@ -5160,6 +5631,7 @@ impl FolderView {
             hover: Palette::for_window(window).hover,
             compare_marks: self.compare_marks(cx),
             heat_now: cx.global::<crate::settings::Settings>().heatmap.then(now_ms),
+            a11y: window.is_a11y_active(),
         };
         // Settings → "Alternating row colors": every other line across all the columns, under them, from the left padding to the
         // last column's end or the view's right edge
@@ -5405,6 +5877,7 @@ impl FolderView {
             hover: p.hover,
             compare_marks: self.compare_marks(cx),
             heat_now: cx.global::<crate::settings::Settings>().heatmap.then(now_ms),
+            a11y: window.is_a11y_active(),
         };
         for u in range {
             if u >= layout.total {
@@ -5472,7 +5945,7 @@ impl FolderView {
         let units = self.grid_grouped().then(|| self.grid_units_now());
         let (_, slice_h) = self.grid_slices();
         let compare_marks = self.compare_marks(cx);
-        let mut g = GridCellCtx { hover_select, p, tile_w, row_h, thumb_px, style, visual_px, ext, renamed, hover: p.hover, compare_marks, heat_now: cx.global::<crate::settings::Settings>().heatmap.then(now_ms) };
+        let mut g = GridCellCtx { hover_select, p, tile_w, row_h, thumb_px, style, visual_px, ext, renamed, hover: p.hover, compare_marks, heat_now: cx.global::<crate::settings::Settings>().heatmap.then(now_ms), a11y: window.is_a11y_active() };
         // the row of tiles (by its first tile) that the lines above have drawn already
         let mut drawn = None;
         for row in range {
@@ -5920,7 +6393,7 @@ impl FolderView {
                 .children(mark),
         }
         };
-        let a11y = (name_text.to_string(), a11y_item_description(e, card_dir_size.as_deref()));
+        let a11y = (name_text.to_string(), g.a11y.then(|| a11y_item_description(e, card_dir_size.as_deref())));
         Some(self.finish_cell(base, vi, ei, part, g, corner_check, false, renaming_here, a11y, cx))
     }
 
@@ -5996,14 +6469,14 @@ impl FolderView {
         let a11y = {
             let e = &self.entries[ei as usize];
             let ext = ExtDisplay::from_settings(cx.global::<crate::settings::Settings>());
-            (crate::rtl::display_text(&self.row_label(e, ext, self.renamed.as_ref())), a11y_item_description(e, None))
+            (crate::rtl::display_text(&self.row_label(e, ext, self.renamed.as_ref())), g.a11y.then(|| a11y_item_description(e, None)))
         };
         self.finish_cell(base, vi, ei, part, g, corner_check, true, renaming_here, a11y, cx).flex_shrink_0()
     }
 
     /// What every tile of the grid shares once its inside is made (`base`): its box, selection look, mouse and drag handling.
     #[allow(clippy::too_many_arguments)]
-    fn finish_cell(&self, base: Div, vi: usize, ei: u32, part: Option<usize>, g: &GridCellCtx, corner_check: Option<Stateful<Div>>, mark_in_corner: bool, renaming_here: bool, a11y: (String, String), cx: &mut Context<Self>) -> Stateful<Div> {
+    fn finish_cell(&self, base: Div, vi: usize, ei: u32, part: Option<usize>, g: &GridCellCtx, corner_check: Option<Stateful<Div>>, mark_in_corner: bool, renaming_here: bool, a11y: (String, Option<String>), cx: &mut Context<Self>) -> Stateful<Div> {
         let GridCellCtx { hover_select, p, tile_w, row_h, hover, .. } = *g;
         let e = &self.entries[ei as usize];
         let selected = self.selected.contains(&ei);
@@ -6016,7 +6489,7 @@ impl FolderView {
             // the same reading as a Details row (see `render_rows`): the name, then what the file is, its size and date
             .role(Role::ListBoxOption)
             .aria_label(a11y.0)
-            .aria_description(a11y.1)
+            .when_some(a11y.1, |d, description| d.aria_description(description))
             .aria_selected(selected)
             .when(is_cursor, |d| d.aria_active_descendant())
             .group("cellgrp")
@@ -6918,7 +7391,8 @@ impl FolderView {
                     cx.stop_propagation();
                     return;
                 }
-                if self.cursor_entry().is_some() || QUICK_LOOK_OPEN.load(Ordering::Relaxed) {
+                // Home keeps its selection in home_selected and has no folder cursor (issue 3024): ask what the preview would show instead.
+                if self.preview_target().is_some() || QUICK_LOOK_OPEN.load(Ordering::Relaxed) {
                     self.space_hold = (!QUICK_LOOK_OPEN.load(Ordering::Relaxed)).then_some(now);
                     cx.emit(FolderEvent::QuickLook);
                     cx.stop_propagation();
@@ -8084,12 +8558,12 @@ impl FolderView {
 
     /// Column widths (modified, created, type, size, tags, git, sync): the live drag, else Settings, with every column nobody has
     /// dragged at the width its content measures (`auto_cols.rs`).
-    /// …then the commit columns (message, author, date, hash) at 7..11.
-    fn col_widths(&self, cx: &App) -> [f32; 11] {
+    /// …then the commit columns at 7..11 and the modified age at 11.
+    fn col_widths(&self, cx: &App) -> [f32; 12] {
         self.col_live.unwrap_or_else(|| {
             let c = self.col_prefs(cx);
             let (a, b, g) = (c.widths, c.extra_widths, c.git_widths);
-            self.auto_cols.apply([a[0], a[1], a[2], a[3], b[0], b[1], b[2], g[0], g[1], g[2], g[3]].map(f32::from))
+            self.auto_cols.apply([a[0], a[1], a[2], a[3], b[0], b[1], b[2], g[0], g[1], g[2], g[3], c.modified_age_width].map(f32::from))
         })
     }
 
@@ -8150,7 +8624,8 @@ impl FolderView {
         let date = take(c.git_date && repo, w[9]);
         let author = take(c.git_author && repo, w[8]);
         let hash = take(c.git_hash && repo, w[10]);
-        Cols { modified, created, kind, size, tags, git, sync, commit: [message, author, date, hash] }
+        let modified_age = heat_column(cx.global::<crate::settings::Settings>()) && self.view_mode == ViewMode::Details;
+        Cols { modified, modified_age, created, kind, size, tags, git, sync, commit: [message, author, date, hash] }
     }
 
     /// The Details columns after Name, sideways: how wide they are together, and how much of that the pane shows beside the Name
@@ -8184,6 +8659,7 @@ impl FolderView {
                     ColKey::GitDate => (vis.commit[2], 9),
                     ColKey::GitHash => (vis.commit[3], 10),
                     ColKey::Modified => (vis.modified, 0),
+                    ColKey::ModifiedAge => (vis.modified_age, AGE_COL),
                     ColKey::Created => (vis.created, 1),
                     ColKey::Kind => (vis.kind, 2),
                     ColKey::Size => (vis.size, 3),
@@ -8228,7 +8704,7 @@ impl FolderView {
         let vis = self.visible_cols(cx);
         let w = self.col_widths(cx);
         let mut used = 0.;
-        for (on, width) in [(vis.modified, w[0]), (vis.created, w[1]), (vis.size, w[3]), (vis.tags, w[4]), (vis.git, w[5]), (vis.sync, w[6])] {
+        for (on, width) in [(vis.modified, w[0]), (vis.modified_age, w[AGE_COL]), (vis.created, w[1]), (vis.size, w[3]), (vis.tags, w[4]), (vis.git, w[5]), (vis.sync, w[6])] {
             if on {
                 used += width;
             }
@@ -8326,7 +8802,7 @@ impl FolderView {
         let vis = self.visible_cols(cx);
         let w = self.col_widths(cx);
         let mut used = 0.;
-        for (on, width) in [(vis.modified, w[0]), (vis.created, w[1]), (vis.size, w[3]), (vis.tags, w[4]), (vis.git, w[5]), (vis.sync, w[6])] {
+        for (on, width) in [(vis.modified, w[0]), (vis.modified_age, w[AGE_COL]), (vis.created, w[1]), (vis.size, w[3]), (vis.tags, w[4]), (vis.git, w[5]), (vis.sync, w[6])] {
             if on {
                 used += width;
             }
@@ -8496,6 +8972,9 @@ impl FolderView {
                         cells.push((ColKey::commit(i), plain(id, label, w[7 + i]).child(handle(7 + i, cx))));
                     }
                 }
+                if vis.modified_age {
+                    cells.push((ColKey::ModifiedAge, col("h-age", t!("Dosya yaşı"), SortKey::Modified, Some(px(w[AGE_COL])), false, cx).justify_center().relative().child(handle(AGE_COL, cx))));
+                }
                 if vis.modified {
                     cells.push((ColKey::Modified, col("h-mod", t!("Değiştirme tarihi"), SortKey::Modified, Some(px(w[0])), false, cx).relative().child(handle(0, cx))));
                 }
@@ -8566,6 +9045,7 @@ impl FolderView {
         match ix {
             0..=3 => c.widths[ix] = width,
             4..=6 => c.extra_widths[ix - 4] = width,
+            AGE_COL => c.modified_age_width = width,
             _ => c.git_widths[(ix - 7).min(3)] = width,
         }
     }
@@ -8607,6 +9087,7 @@ impl FolderView {
             c.extra_widths = d.extra_widths;
             c.git_widths = d.git_widths;
             c.location_width = d.location_width;
+            c.modified_age_width = d.modified_age_width;
         });
         self.fit_name_col(window, cx);
     }
@@ -8628,6 +9109,7 @@ impl FolderView {
         let stock = match ix {
             0..=3 => d.widths[ix],
             4..=6 => d.extra_widths[ix - 4],
+            AGE_COL => d.modified_age_width,
             _ => d.git_widths[(ix - 7).min(3)],
         };
         self.update_cols(cx, |c| Self::store_col_width(c, ix, stock));
@@ -8692,6 +9174,17 @@ impl FolderView {
     }
 
     fn render_rows(&mut self, range: std::ops::Range<usize>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        // `uniform_list` asks for the first row twice at every frame (in its layout and again in its prepaint) only to learn how tall a
+        // row is, and each time the row was built whole and laid out. Every row, and every group heading, is `row_h` high, so a bare
+        // box of that height answers the question. Only when the list is known to be tall enough for more than one row, so that a row
+        // asked for alone is never one that has to be seen.
+        let total = if self.grouped() { self.rows.len() } else { self.visible.len() };
+        if range.len() == 1 && range.start == 0 && total > 1 {
+            let row_h = self.row_h();
+            if self.scroll.0.borrow().base_handle.bounds().size.height >= row_h * 2. {
+                return vec![div().h(row_h).w_full().into_any_element()];
+            }
+        }
         let p = Palette::for_window(window);
         // the items a copy or a move is still writing here (a folder copied in shows up before its files are all in)
         let arriving = self.location().path().map(crate::status_center::arriving_names_in).unwrap_or_default();
@@ -8709,13 +9202,17 @@ impl FolderView {
         }
         let alternating = prefs.alternating_rows;
         let single_click = prefs.single_click;
-        let heat_now = prefs.heatmap.then(now_ms);
+        // (see render_col_rows)
+        let a11y = window.is_a11y_active();
+        // (with the style "column" the age has a column of its own and the rows stay plain)
+        let heat_now = (prefs.heatmap && !heat_column(prefs)).then(now_ms);
         // folders inside an archive have no size of their own to measure
         let measurable = !self.location().path().is_some_and(crate::archive_view::is_browsable_path);
         let folder_sizes = self.folder_sizes_here(cx) || prefs.folder_sizes_everything;
         let on_disk = prefs.folder_size_on_disk;
         let vis = self.visible_cols(cx);
         let show_date = vis.modified;
+        let age_now = vis.modified_age.then(now_ms);
         let show_created = vis.created;
         let show_type = vis.kind;
         let show_size = vis.size;
@@ -8725,6 +9222,11 @@ impl FolderView {
         let h_off = self.h_off;
         let grouped = self.grouped();
         let row_h = self.row_h();
+        // The age badge is a small box of one width for every age (as One Commander has it), a few pixels shorter than the row,
+        // wide enough for "10 min" with the edge it has on glass.
+        let age_badge_h = (f32::from(row_h) - 4.).min(22.);
+        let age_badge_text = px(f32::from(list_text).min(age_badge_h - 4.));
+        let age_badge_w = px((f32::from(age_badge_text) * 4.2).max(56.));
         let (col_tags, col_git, col_sync) = (vis.tags, vis.git, vis.sync);
         // columns for Windows properties: None (and nothing else below runs) when the user has added none
         let prop_ctx = self.props_row_ctx(cx);
@@ -9010,7 +9512,7 @@ impl FolderView {
                 // (A DataGrid would read every cell of the row on every move; the columns are only a layout of the same item.)
                 .role(Role::ListBoxOption)
                 .aria_label(name.clone())
-                .aria_description(a11y_item_description(e, dir_size.as_deref()))
+                .when(a11y, |d| d.aria_description(a11y_item_description(e, dir_size.as_deref())))
                 .aria_selected(selected)
                 .when(is_cursor, |d| d.aria_active_descendant())
                 .group("rowgrp")
@@ -9128,6 +9630,29 @@ impl FolderView {
                     cells.extend(git_cell.map(|c| (ColKey::Git, c.into_any_element())));
                     cells.extend(sync_cell.map(|c| (ColKey::Sync, c.into_any_element())));
                     cells.extend(commit_cells);
+                    cells.extend(age_now.map(|now| {
+                        // the later of modified and created, as the tint of the other views (a copied file keeps its source's date);
+                        // minutes rounded as Date modified's "22 min ago" is, so that the two agree
+                        let changed = e.modified_ms.max(e.created_ms);
+                        let badge = heat_minutes(changed, now).zip(heat_badge(changed, now, p.dark, p.liquid)).map(|(m, badge)| {
+                            h_flex()
+                                .w(age_badge_w)
+                                .max_w_full()
+                                .h(px(age_badge_h))
+                                .px(px(5.))
+                                .items_center()
+                                .justify_end()
+                                .rounded(theme::RADIUS_SM)
+                                .bg(badge.fill)
+                                .when_some(badge.edge, |d, edge| d.border_1().border_color(edge))
+                                .text_color(badge.text)
+                                .text_size(age_badge_text)
+                                .line_height(px(age_badge_h - 2.))
+                                .child(div().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().child(file_age::label(m.round() as u64)))
+                        });
+                        let cell = h_flex().w(px(cw[AGE_COL])).flex_shrink_0().px_2().items_center().justify_center().overflow_hidden().children(badge);
+                        (ColKey::ModifiedAge, cell.into_any_element())
+                    }));
                     cells.extend(show_date.then(|| (ColKey::Modified, {
                     div()
                         .w(px(cw[0]))
@@ -9219,6 +9744,20 @@ impl FolderView {
         let list_rows_before = std::mem::take(&mut self.list_rows);
         // (every group folded leaves no item but the groups' headers: that is not an empty folder)
         let shown = count.max(self.rows.len());
+        if self.view_mode == ViewMode::Details && heat_column(cx.global::<crate::settings::Settings>()) && count > 0 {
+            // Only a rendered Details pane arms the next tick. Hidden tabs stop after the pending tick.
+            if self.age_refresh.is_none() {
+                self.age_refresh = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_secs(30)).await;
+                    let _ = this.update(cx, |view, cx| {
+                        view.age_refresh = None;
+                        cx.notify();
+                    });
+                }));
+            }
+        } else {
+            self.age_refresh = None;
+        }
         let mut side_bar = false;
         // Details and Grid get a scrollbar over the list (Columns has one list per column).
         let mut list_body = false;
@@ -9461,6 +10000,28 @@ impl FolderView {
                                             cx.notify();
                                         }
                                     });
+                                });
+                                // A touchpad pinch over the list: the item size, as Ctrl+wheel does it (issue 2858; Settings:
+                                // "pinch_zoom", off by default). Windows' Direct Manipulation reports a pinch only when the scale
+                                // actually moved, and GPUI drops the event everywhere else, so a pinch that never reaches this
+                                // list changes nothing. The folders remember their size through the same `zoom` path Ctrl+wheel
+                                // and Ctrl+= use, so nothing about a pinch needs storing of its own.
+                                let pinch = me.clone();
+                                window.on_mouse_event(move |ev: &PinchEvent, phase, _, cx| {
+                                    if phase != DispatchPhase::Capture || !bounds.contains(&ev.position) {
+                                        return;
+                                    }
+                                    if !cx.global::<crate::settings::Settings>().pinch_zoom {
+                                        return;
+                                    }
+                                    let _ = pinch.update(cx, |v, cx| {
+                                        let (steps, rest) = pinch_steps(v.pinch_acc, ev.delta);
+                                        v.pinch_acc = rest;
+                                        for step in steps {
+                                            v.zoom(step, cx);
+                                        }
+                                    });
+                                    cx.stop_propagation();
                                 });
                                 // Shift and the wheel, or a sideways wheel (a touchpad): the Details columns after Name scroll sideways
                                 // (issues 342, 372), when there is somewhere to go
@@ -9791,9 +10352,28 @@ impl FolderView {
             (s.home_hidden.clone(), s.recent_cleared_ms, s.recent_removed.clone())
         };
         let shown = |k: &str| !hidden.iter().any(|h| h == k);
+        let hidden_recent = cx.global::<crate::settings::Settings>().recent_hidden.clone();
         // "Clear" (cleared) and an item taken off on its own (removed, issue 2360) both only hide here until the item is used
         // again: nothing of Windows' own recent items is touched.
-        let recent: Vec<places::Recent> = places::recent_without_pub(places.recent.iter().filter(|r| r.used_ms > cleared).cloned().collect(), &removed);
+        let mut all_recent = places::recent_without_pub(places.recent.iter().filter(|r| r.used_ms > cleared).cloned().collect(), &removed);
+        // items ticked out of the list: the same path used again later is newer and comes back
+        all_recent.retain(|r| {
+            let path = r.target.to_string_lossy();
+            !hidden_recent.iter().any(|h| h.hides(&path, r.used_ms))
+        });
+        let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+        let mut recent: Vec<places::Recent> = all_recent
+            .iter()
+            .filter(|r| self.recent_when.keeps(r.created_ms, now_ms) && self.recent_size.keeps(r.size, r.is_dir))
+            .cloned()
+            .collect();
+        sort_recent(&mut recent, self.recent_sort);
+        // the ticked rows as the removal will store them: path and the moment it was used
+        let selected_removals: Vec<(String, i64)> = all_recent
+            .iter()
+            .filter(|r| self.recent_selected.contains(&r.target))
+            .map(|r| (r.target.to_string_lossy().into_owned(), r.used_ms))
+            .collect();
         let recent_off = places.recent_off;
         // every tag with how many items carry it
         let tags: Vec<(u32, String, u32, usize)> = {
@@ -9871,7 +10451,7 @@ impl FolderView {
         }
         let mut pinned_grid = div().grid().grid_cols(tile_cols(avail, 140., 220., 12.)).gap_3();
         let labels = {
-            let named: Vec<(String, &std::path::Path)> = pinned.iter().map(|f| (crate::i18n::td(&f.title), f.path.as_path())).collect();
+            let named: Vec<(String, &std::path::Path)> = pinned.iter().map(|f| (crate::places::pin_title(f), f.path.as_path())).collect();
             crate::places::pin_labels(&named)
         };
         for (i, f) in pinned.into_iter().enumerate() {
@@ -10204,9 +10784,12 @@ impl FolderView {
             );
         }
 
+        let has_any_recent = !all_recent.is_empty() && shown("recent");
         let has_recent = !recent.is_empty() && shown("recent");
         // an empty list because Windows keeps none: said, with where to switch it on (issue 259)
-        let recent_off_note = recent.is_empty() && recent_off && shown("recent");
+        let recent_off_note = all_recent.is_empty() && recent_off && shown("recent");
+        // the list has items, the two filters hid them all: said, so the filters stay and can be cleared
+        let recent_filtered_out = has_any_recent && recent.is_empty();
         let has_devices = has_devices && shown("devices");
         if has_recent {
             nav.push(HomeGroup { cols: 1, items: recent.iter().map(|r| (r.target.clone(), r.is_dir)).collect() });
@@ -10232,7 +10815,8 @@ impl FolderView {
         };
         let windows_icons = cx.global::<crate::settings::Settings>().windows_placeholder_icons;
         for (i, (r, time)) in recent.into_iter().zip(recent_times).enumerate() {
-            let e = rf_core::Entry::new(&r.name, if r.is_dir { rf_core::EntryKind::Dir } else { rf_core::EntryKind::File }, 0, 0, 0, 0);
+            // the marks item_icon gives a folder: a known or customised folder keeps its own Windows picture (issue 3025)
+            let e = rf_core::Entry::new(&r.name, if r.is_dir { rf_core::EntryKind::Dir } else { rf_core::EntryKind::File }, 0, 0, 0, if r.is_dir { 0x10 | 0x1 } else { 0x20 });
             let cat = icons::category(&e);
             let parent = r.target.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
             let target = r.target.clone();
@@ -10249,26 +10833,58 @@ impl FolderView {
             };
             let picture = item_icon(cx, &r.target, &names, cat, ext, is_dir, 16.);
             let use_win = windows_icons.applies(is_dir);
+            // With the Windows icon theme the row asks for the same icon a folder row asks for (issue 3025). Home asked only for a
+            // pack picture here. The outline icons stayed for good while folders showed the Windows icons.
             // Settings › "Windows' icons while pictures load": Windows' own icon for the item's type, as the lists show, instead of ours
-            let picture = match (picture, use_win, r.target.parent()) {
-                (None, true, Some(dir)) => self.images.update(cx, |c, cx| c.windows_icon(dir, &e, crate::image_cache::row_icon_px(), cx)),
-                (picture, _, _) => picture,
+            let picture = match (picture, r.target.parent()) {
+                (None, Some(dir)) if !freedesktop || pack.is_empty() => self.images.update(cx, |c, cx| c.icon(dir, &e, cx)),
+                (None, Some(dir)) if use_win => self.images.update(cx, |c, cx| c.windows_icon(dir, &e, crate::image_cache::row_icon_px(), cx)),
+                (picture, _) => picture,
             };
             // folders under their Explorer name (Downloads → İndirilenler)
             let shown: String = if is_dir { rf_win::localized::label_if_known(&target).map_or_else(|| r.name.clone(), |l| l.to_string()) } else { r.name.clone() };
+            let size_text: String = if is_dir { "—".into() } else { r.size.map(format::size).unwrap_or_default() };
             let selected = self.home_selected.as_deref() == Some(target.as_path());
+            let checked = self.recent_selected.contains(&target);
             recent_list = recent_list.child(
                 h_flex()
                     .id(("recent", i))
+                    .group("rowgrp")
                     .h(theme::ROW_H)
                     .px_2()
                     .gap_3()
                     .items_center()
                     .rounded(theme::RADIUS_SM)
                     .text_sm()
-                    .when(selected, |d| d.bg(p.selection))
+                    .when(selected || checked, |d| d.bg(p.selection))
                     .hover(|s| s.bg(p.hover))
                     .cursor_pointer()
+                    .child(
+                        div()
+                            .id(("recent-chk", i))
+                            .size(px(16.))
+                            .flex_shrink_0()
+                            .occlude()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(4.))
+                            .border_1()
+                            .when(checked, |d| d.bg(p.accent).border_color(p.accent))
+                            .when(!checked, |d| d.border_color(p.text_tertiary))
+                            .when(checked, |d| d.child(Icon::new(L::Check).size(px(11.)).text_color(p.accent_text)))
+                            .on_mouse_down(MouseButton::Left, {
+                                let target = target.clone();
+                                cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    this.recent_chk_at = Some(Instant::now());
+                                    if !this.recent_selected.remove(&target) {
+                                        this.recent_selected.insert(target.clone());
+                                    }
+                                    cx.notify();
+                                })
+                            }),
+                    )
                     // (with Windows' icons, nothing of ours stands in for one still on its way)
                     .child(match picture {
                         None if use_win => div().size(px(16.)).flex_shrink_0().into_any_element(),
@@ -10284,6 +10900,17 @@ impl FolderView {
                             .whitespace_nowrap()
                             .text_color(p.text_tertiary)
                             .child(parent),
+                    )
+                    .child(
+                        div()
+                            .w(px(80.))
+                            .flex_shrink_0()
+                            .text_right()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .text_color(p.text_secondary)
+                            .child(size_text),
                     )
                     .child(
                         div()
@@ -10378,6 +11005,9 @@ impl FolderView {
                     })
                     .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                         this.home_press = None;
+                        if this.recent_chk_at.take().is_some_and(|t| t.elapsed() < Duration::from_millis(500)) {
+                            return;
+                        }
                         // as a row of the list (issue 440): a click selects, a double click opens, unless "Open items with a
                         // single click" says otherwise; the Open dialog keeps its own rules below
                         let single = match cx.global::<crate::settings::Settings>().single_click {
@@ -10407,6 +11037,90 @@ impl FolderView {
                     })),
             );
         }
+
+        // the two filters over the Recent feed: created within, and a size bucket. The feed is not a folder list, so these
+        // are chips rather than column headers; both stay while the list is empty because of them.
+        let mut when_chips = h_flex().gap_1().items_center().child(div().text_xs().text_color(p.text_secondary).child(t!("Tarih:")));
+        for (ix, when) in RecentWhen::ALL.into_iter().enumerate() {
+            let on = self.recent_when == when;
+            when_chips = when_chips.child(
+                div()
+                    .id(("recent-when", ix))
+                    .px_2()
+                    .py_0p5()
+                    .rounded_full()
+                    .text_xs()
+                    .cursor_pointer()
+                    .text_color(if on { p.text } else { p.text_secondary })
+                    .when(on, |d| d.bg(p.selection))
+                    .hover(|s| s.bg(p.hover))
+                    .child(when.label())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.recent_when = when;
+                        this.recent_selected.clear();
+                        cx.notify();
+                    })),
+            );
+        }
+        let mut size_chips = h_flex().gap_1().items_center().child(div().text_xs().text_color(p.text_secondary).child(t!("Boyut:")));
+        for (ix, size) in RecentSize::ALL.into_iter().enumerate() {
+            let on = self.recent_size == size;
+            size_chips = size_chips.child(
+                div()
+                    .id(("recent-size", ix))
+                    .px_2()
+                    .py_0p5()
+                    .rounded_full()
+                    .text_xs()
+                    .cursor_pointer()
+                    .text_color(if on { p.text } else { p.text_secondary })
+                    .when(on, |d| d.bg(p.selection))
+                    .hover(|s| s.bg(p.hover))
+                    .child(size.label())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.recent_size = size;
+                        this.recent_selected.clear();
+                        cx.notify();
+                    })),
+            );
+        }
+
+        // the column labels over the feed: only Size sorts, and a click cycles ascending, descending and the feed's own order
+        let size_label = match self.recent_sort {
+            RecentSort::SizeAsc => format!("{} \u{2191}", t!("Boyut")),
+            RecentSort::SizeDesc => format!("{} \u{2193}", t!("Boyut")),
+            RecentSort::Opened => t!("Boyut").to_string(),
+        };
+        let recent_header = h_flex()
+            .max_w(px(900.))
+            .px_2()
+            .gap_3()
+            .items_center()
+            .text_xs()
+            .text_color(p.text_secondary)
+            .child(div().w(px(16.)))
+            .child(div().w(px(16.)))
+            .child(div().w(px(260.)).child(t!("Ad")))
+            .child(div().flex_1().min_w_0().child(t!("Yol")))
+            .child(
+                div()
+                    .id("recent-size-sort")
+                    .w(px(80.))
+                    .flex_shrink_0()
+                    .text_right()
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(p.text))
+                    .child(size_label)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.recent_sort = match this.recent_sort {
+                            RecentSort::Opened => RecentSort::SizeAsc,
+                            RecentSort::SizeAsc => RecentSort::SizeDesc,
+                            RecentSort::SizeDesc => RecentSort::Opened,
+                        };
+                        cx.notify();
+                    })),
+            )
+            .child(div().w(px(time_w)).flex_shrink_0().child(t!("Açılma")));
 
         // the Home page measures its own width (the list's probe isn't drawn here)
         let this = cx.entity();
@@ -10460,12 +11174,24 @@ impl FolderView {
                             )),
                         )
                     })
-                    .when(has_recent, |d| {
+                    .when(has_any_recent, |d| {
                         d.child(div().h_2())
                             .child(
-                                h_flex().max_w(px(900.)).justify_between().items_center().child(section(t!("Son kullanılanlar"))).child(
+                                h_flex().max_w(px(900.)).items_center().gap_3().child(
+                                    h_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex_wrap()
+                                        .gap_3()
+                                        .items_center()
+                                        .child(section(t!("Son kullanılanlar")))
+                                        .child(when_chips)
+                                        .child(size_chips),
+                                )
+                                .child(
                                     div()
                                         .id("recent-clear")
+                                        .flex_shrink_0()
                                         .px_2()
                                         .py_0p5()
                                         .rounded(theme::RADIUS_SM)
@@ -10477,14 +11203,72 @@ impl FolderView {
                                             gpui_kit::component::tooltip::Tooltip::new(t!("Listeyi boşaltır; Windows'un kendi son kullanılanlar listesine dokunulmaz")).build(w, cx)
                                         })
                                         .child(t!("Temizle"))
-                                        .on_click(cx.listener(|_, _, _, cx| {
+                                        .on_click(cx.listener(|this, _, _, cx| {
                                             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
-                                            crate::settings::update(cx, |s| s.recent_cleared_ms = now);
+                                            crate::settings::update(cx, |s| {
+                                                s.recent_cleared_ms = now;
+                                                s.recent_hidden.clear();
+                                            });
+                                            this.recent_selected.clear();
                                             cx.notify();
                                         })),
                                 ),
                             )
-                            .child(recent_list)
+                            .when(!self.recent_selected.is_empty(), |d| {
+                                d.child(
+                                    h_flex().max_w(px(900.)).gap_3().items_center()
+                                        .child(
+                                            div()
+                                                .id("recent-remove")
+                                                .px_2()
+                                                .py_0p5()
+                                                .rounded(theme::RADIUS_SM)
+                                                .text_xs()
+                                                .bg(p.accent)
+                                                .text_color(p.accent_text)
+                                                .cursor_pointer()
+                                                .hover(|s| s.bg(p.hover).text_color(p.text))
+                                                .child(t!("Listeden kaldır"))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    let items = selected_removals.clone();
+                                                    crate::settings::update(cx, |s| {
+                                                        for (path, used_ms) in items {
+                                                            s.recent_hidden
+                                                                .retain(|h| !(h.path.eq_ignore_ascii_case(&path) && h.used_ms == used_ms));
+                                                            s.recent_hidden.push(crate::settings::HiddenRecent { path, used_ms });
+                                                        }
+                                                        if s.recent_hidden.len() > 2000 {
+                                                            let extra = s.recent_hidden.len() - 2000;
+                                                            s.recent_hidden.drain(0..extra);
+                                                        }
+                                                    });
+                                                    this.recent_selected.clear();
+                                                    cx.notify();
+                                                })),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("recent-sel-clear")
+                                                .px_2()
+                                                .py_0p5()
+                                                .rounded(theme::RADIUS_SM)
+                                                .text_xs()
+                                                .text_color(p.text_secondary)
+                                                .cursor_pointer()
+                                                .hover(|s| s.bg(p.hover).text_color(p.text))
+                                                .child(t!("Seçimi temizle"))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.recent_selected.clear();
+                                                    cx.notify();
+                                                })),
+                                        ),
+                                )
+                            })
+                            .child(recent_header)
+                            .when(recent_filtered_out, |d| {
+                                d.child(div().max_w(px(900.)).text_sm().text_color(p.text_secondary).child(t!("Filtreye uyan öğe yok.")))
+                            })
+                            .when(has_recent, |d| d.child(recent_list))
                     }),
             )
             .into_any_element()
@@ -11009,6 +11793,28 @@ fn marquee_scroll_speed(over: f32) -> f32 {
     (over.abs() * 12.).clamp(240., 3000.) * over.signum()
 }
 
+#[derive(Default)]
+struct ColumnReads {
+    pending: HashSet<PathBuf>,
+    generation: u64,
+}
+
+impl ColumnReads {
+    fn start(&mut self, dir: &Path) -> Option<u64> {
+        self.pending.insert(dir.to_path_buf()).then_some(self.generation)
+    }
+
+    fn invalidate(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.pending.clear();
+    }
+
+    fn finish(&mut self, dir: &Path, generation: u64) -> bool {
+        // A read started before F5 must neither fill the cache nor remove a newer read of the same folder.
+        generation == self.generation && self.pending.remove(dir)
+    }
+}
+
 const COL_W: Pixels = px(250.);
 /// The most columns left of the list's own.
 const COL_ANCESTORS_MOST: usize = 6;
@@ -11489,7 +12295,7 @@ impl Render for FolderView {
                     Some(dv) if dv.read(cx).root() == root => dv.clone(),
                     _ => {
                         let dv = cx.new(|cx| crate::disk_usage::DiskUsageView::new(root, cx));
-                        cx.subscribe(&dv, |this, _, ev: &crate::disk_usage::DiskEvent, cx| match ev {
+                        cx.subscribe_in(&dv, window, |this, _, ev: &crate::disk_usage::DiskEvent, window, cx| match ev {
                             crate::disk_usage::DiskEvent::ShowInFolder(path) => {
                                 if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
                                     this.set_reselect(name.to_string_lossy().into_owned());
@@ -11498,6 +12304,7 @@ impl Render for FolderView {
                             }
                             // (this tab stays on the analysis: the workspace opens the folder in a tab of its own)
                             crate::disk_usage::DiskEvent::OpenInNewTab(path) => cx.emit(FolderEvent::OpenInNewTab(Location::Path(path.clone()))),
+                            crate::disk_usage::DiskEvent::Delete(path) => this.delete_paths(vec![path.clone()], false, window, cx),
                         })
                         .detach();
                         self.disk_usage = Some(dv.clone());
@@ -11662,7 +12469,7 @@ impl Render for FolderView {
                 }
                 this.properties(cx)
             }))
-            .on_action(cx.listener(|this, _: &OpenWith, _, _| this.open_with()))
+            .on_action(cx.listener(|this, _: &OpenWith, _, cx| this.open_with(cx)))
             .on_action(cx.listener(|this, _: &CopyItems, window, cx| this.copy_to_clipboard(rf_win::fileops::Transfer::Copy, window, cx)))
             .on_action(cx.listener(|this, _: &CutItems, window, cx| this.copy_to_clipboard(rf_win::fileops::Transfer::Move, window, cx)))
             .on_action(cx.listener(|this, _: &PasteItems, window, cx| this.paste(window, cx)))
@@ -12300,6 +13107,42 @@ mod column_tests {
     }
 
     #[test]
+    fn refresh_discards_a_side_column_read_from_before_an_external_rename() {
+        let dir = std::env::temp_dir().join(format!("rf-column-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let old = dir.join("培训");
+        let new = dir.join("公众号推文");
+        let child = "20261209 思考深度和上下文怎么选";
+        let names = |path: &Path| {
+            let mut names = Vec::new();
+            rf_win::list_dir(path, 4096, &|| false, &mut |batch| {
+                names.extend(batch.into_iter().map(|e| e.name.to_string()));
+            }).unwrap();
+            names
+        };
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::create_dir(&old).unwrap();
+        let mut reads = super::ColumnReads::default();
+        let before = reads.start(&dir).unwrap();
+        let stale = names(&dir);
+        std::fs::rename(&old, &new).unwrap();
+        std::fs::create_dir(new.join(child)).unwrap();
+
+        // F5 while the old result is still on its way to the UI.
+        reads.invalidate();
+        let after = reads.start(&dir).unwrap();
+        assert_eq!(stale, ["培训"]);
+        assert!(!reads.finish(&dir, before));
+        assert!(reads.start(&dir).is_none(), "the new read is still pending");
+        assert!(reads.finish(&dir, after));
+        assert_eq!(names(&dir), ["公众号推文"]);
+        assert_eq!(names(&new), [child]);
+        std::fs::remove_dir(new.join(child)).unwrap();
+        std::fs::remove_dir(new).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
     fn two_folders_above_the_lists_own_where_no_column_stands_yet() {
         assert_eq!(dirs("C:/a/b/c/d", None), paths(&["C:/a/b", "C:/a/b/c"]));
         assert_eq!(dirs("C:/a", None), paths(&["C:/"]));
@@ -12678,7 +13521,13 @@ fn file_drop_target(row: Stateful<Div>, target: PathBuf, is_dir: bool, p: &Palet
     let (color, border) = (p.selection, p.accent);
     let hover_target = target.clone();
     row.drag_over::<ExternalPaths>(move |s, paths, _, cx| {
-        if valid_item_drop(paths.paths(), &hover_target, is_dir) { s.bg(crate::spring_load::cue(&hover_target, color, border, cx)).border_1().border_color(border) } else { s }
+        if valid_item_drop(paths.paths(), &hover_target, is_dir) {
+            s.bg(crate::spring_load::cue(&hover_target, color, border, cx)).border_1().border_color(border)
+        } else if is_dir && let Some(bg) = crate::spring_load::active_cue(&hover_target, border, cx) {
+            s.bg(bg).border_1().border_color(border)
+        } else {
+            s
+        }
     })
     .on_drag_move::<ExternalPaths>({
         let target = target.clone();
@@ -12770,6 +13619,74 @@ pub(crate) fn drop_effect_over(dir: PathBuf) -> impl Fn(&DragMoveEvent<ExternalP
 
 /// The wheel's travel (in pixels; one notch counts as this much) that makes one size step with Ctrl held.
 const ZOOM_STEP: f32 = 40.0;
+
+/// How much a touchpad pinch's relative scale change (Direct Manipulation reports the ratio to the previous update, minus 1)
+/// must add up to before it makes one size step (issue 2858). A real pinch moves the scale by a few percent per update and
+/// by a good deal over the gesture, so this is a small fraction of a full doubling.
+const PINCH_STEP: f32 = 0.12;
+
+/// One pinch's worth of steps: `acc` plus `delta` (the relative scale change, positive when spreading) turned into whole
+/// steps of [`PINCH_STEP`], and the remainder kept for the next update. The remainder is always under one step, so a pinch
+/// that runs past the largest (or smallest) size banks nothing: the extra steps are dropped by `zoom`'s own clamp, and the
+/// next pinch back starts from under a step. Pure, so it can be tested without a window (issue 2858).
+fn pinch_steps(acc: f32, delta: f32) -> (Vec<i32>, f32) {
+    let total = acc + delta;
+    let mut steps = Vec::new();
+    let mut rest = total;
+    while rest >= PINCH_STEP {
+        steps.push(1);
+        rest -= PINCH_STEP;
+    }
+    while rest <= -PINCH_STEP {
+        steps.push(-1);
+        rest += PINCH_STEP;
+    }
+    (steps, rest)
+}
+
+#[cfg(test)]
+mod pinch_tests {
+    use super::{PINCH_STEP, pinch_steps};
+
+    /// Issue 2858: a pinch that spreads by a step's worth or more zooms in by that many sizes; a small one banks.
+    #[test]
+    fn a_spread_of_one_step_makes_one_size_step_and_a_small_one_banks() {
+        let (steps, rest) = pinch_steps(0.0, PINCH_STEP);
+        assert_eq!(steps, vec![1]);
+        assert!(rest.abs() < 1e-6, "{rest}");
+        let (steps, rest) = pinch_steps(0.0, PINCH_STEP / 2.0);
+        assert!(steps.is_empty(), "{steps:?}");
+        assert!((rest - PINCH_STEP / 2.0).abs() < 1e-6, "{rest}");
+        // and the banked half plus another half makes the step
+        let (steps, rest) = pinch_steps(rest, PINCH_STEP / 2.0);
+        assert_eq!(steps, vec![1]);
+        assert!(rest.abs() < 1e-6, "{rest}");
+    }
+
+    /// Issue 2858: pinching in (toward a smaller size) is the mirror image.
+    #[test]
+    fn a_pinch_in_is_the_mirror_image() {
+        let (steps, rest) = pinch_steps(0.0, -PINCH_STEP * 2.5);
+        assert_eq!(steps, vec![-1, -1]);
+        assert!((rest + PINCH_STEP / 2.0).abs() < 1e-6, "{rest}");
+    }
+
+    /// Issue 2858: the remainder is always under one step, so a pinch that runs past the largest size banks no credit
+    /// the next pinch back has to work off: one step back in undoes one size step.
+    #[test]
+    fn the_remainder_stays_under_one_step() {
+        let (steps, rest) = pinch_steps(0.0, PINCH_STEP * 2.5);
+        assert_eq!(steps, vec![1, 1]);
+        assert!(rest.abs() < PINCH_STEP, "{rest}");
+        // +2.5 steps banked 0.06; pinching back by 0.6 of a step only crosses zero, so no size step yet --
+        // and one more step back crosses the threshold the other way.
+        let (steps, rest) = pinch_steps(rest, -PINCH_STEP * 0.6);
+        assert!(steps.is_empty(), "{steps:?}");
+        assert!((rest + PINCH_STEP * 0.1).abs() < 1e-6, "{rest}");
+        let (steps, _) = pinch_steps(rest, -PINCH_STEP);
+        assert_eq!(steps, vec![-1]);
+    }
+}
 
 /// The step the Up and Down keys take in the Photos layout, where a row holds any number of items: no other step (a page is 20 or
 /// so) is as big, so `next_index` knows it for "the picture below / above".
@@ -13002,6 +13919,38 @@ mod location_way_tests {
 }
 
 #[cfg(test)]
+mod recent_filter_tests {
+    use super::{RecentSize, RecentWhen};
+
+    #[test]
+    fn the_created_filter_keeps_the_window_and_unknown_stamps() {
+        let now = 1_000_000_000_000;
+        assert!(RecentWhen::Any.keeps(Some(0), now));
+        assert!(RecentWhen::Day.keeps(None, now), "no stamp: kept");
+        assert!(RecentWhen::Day.keeps(Some(now - 3_600_000), now));
+        assert!(!RecentWhen::Day.keeps(Some(now - 25 * 3_600_000), now));
+        assert!(RecentWhen::Week.keeps(Some(now - 6 * 86_400_000), now));
+        assert!(!RecentWhen::Week.keeps(Some(now - 8 * 86_400_000), now));
+        assert!(RecentWhen::Month.keeps(Some(now - 29 * 86_400_000), now));
+        assert!(!RecentWhen::Month.keeps(Some(now - 31 * 86_400_000), now));
+    }
+
+    #[test]
+    fn the_size_filter_buckets_files_and_keeps_folders_and_unknown_sizes() {
+        let mb = RecentSize::MB;
+        assert!(RecentSize::Any.keeps(Some(10), false));
+        assert!(RecentSize::Small.keeps(Some(mb - 1), false));
+        assert!(!RecentSize::Small.keeps(Some(mb), false));
+        assert!(RecentSize::Medium.keeps(Some(mb), false));
+        assert!(RecentSize::Medium.keeps(Some(10 * mb), false));
+        assert!(!RecentSize::Medium.keeps(Some(101 * mb), false));
+        assert!(RecentSize::Large.keeps(Some(101 * mb), false));
+        assert!(RecentSize::Small.keeps(Some(10 * mb), true), "a folder has no size to judge");
+        assert!(RecentSize::Small.keeps(None, false), "unknown: kept");
+    }
+}
+
+#[cfg(test)]
 mod drive_title_tests {
     use super::same_root;
     use std::path::Path;
@@ -13033,34 +13982,71 @@ mod a11y_description_tests {
 
 #[cfg(test)]
 mod heatmap_tests {
-    use super::{heat_fill, heat_hue};
+    use super::{heat_badge, heat_color, heat_fill};
 
-    /// The heatmap follows One Commander's legend: red now, yellow-green at two days, green at twenty, turquoise at six months,
-    /// blue at a year, violet from five years; the same strength for every age, none for an unknown date.
+    /// The heatmap follows One Commander's badges as measured: red now, yellow at a day, green by three weeks, turquoise at a
+    /// month, blue at six months, lilac at a year and paler after; the same strength of tint for every age, none for an unknown
+    /// date.
     #[test]
-    fn the_hue_follows_one_commanders_legend() {
+    fn the_colours_follow_one_commanders_badges() {
         let day = 1440.;
+        let hue = |m: f32| heat_color(m).0;
         let near = |a: f32, b: f32| (a - b).abs() < 0.5;
-        assert!(near(heat_hue(0.), 0.));
-        assert!(near(heat_hue(70.), 21.));
-        assert!(near(heat_hue(2. * day), 74.));
-        assert!(near(heat_hue(20. * day), 92.));
-        assert!(near(heat_hue(182. * day), 165.));
-        assert!(near(heat_hue(365. * day), 200.));
-        assert!(near(heat_hue(5. * 365. * day), 243.));
-        assert!(near(heat_hue(50. * 365. * day), 268.));
-        // older is always further along
-        let ages = [1., 30., 300., day, 5. * day, 60. * day, 300. * day, 3. * 365. * day, 8. * 365. * day];
-        assert!(ages.windows(2).all(|w| heat_hue(w[0]) < heat_hue(w[1])));
+        assert!(near(hue(0.), 0.));
+        assert!(near(hue(day), 52.));
+        assert!(near(hue(3. * day), 70.));
+        assert!(near(hue(20. * day), 162.));
+        assert!(near(hue(180. * day), 225.));
+        assert!(near(hue(365. * day), 254.));
+        assert!(near(hue(50. * 365. * day), 275.));
+        // two days and three weeks are told apart (the first scale had them 18° apart)
+        assert!(hue(20. * day) - hue(2. * day) > 80.);
+        // older is always further along, and from a year on paler
+        let ages = [1., 5., 30., 100., 300., 600., day, 1.5 * day, 5. * day, 60. * day, 300. * day, 3. * 365. * day, 8. * 365. * day];
+        assert!(ages.windows(2).all(|w| hue(w[0]) < hue(w[1])));
+        assert!(heat_color(3. * 365. * day).1 < heat_color(180. * day).1);
         let now = 1_800_000_000_000;
         let (fresh, old) = (heat_fill(now - 60_000, now, false).unwrap(), heat_fill(now - 400 * 24 * 3_600_000, now, false).unwrap());
         assert_eq!(fresh.a, old.a);
         assert_eq!(heat_fill(0, now, false), None);
+        assert_eq!(heat_badge(0, now, false, false), None);
+        // the badge keeps its hue in every theme; it is opaque but on glass, where it has an edge
+        let day_old = now - 24 * 3_600_000;
+        let (light, dark, glass) = (heat_badge(day_old, now, false, false).unwrap(), heat_badge(day_old, now, true, false).unwrap(), heat_badge(day_old, now, true, true).unwrap());
+        assert_eq!((light.fill.h, light.fill.a, light.edge), (dark.fill.h, 1., None));
+        assert!(dark.fill.l < 0.5 && light.fill.l > 0.7 && dark.text.l > light.text.l);
+        assert!(glass.fill.a < 1. && glass.edge.is_some());
         // a date in the future (a clock that was ahead) counts as just now
         assert_eq!(heat_fill(now + 3_600_000, now, true).map(|c| c.h), heat_fill(now, now, true).map(|c| c.h));
     }
 }
 
+#[cfg(test)]
+mod recent_sort_tests {
+    use super::{RecentSort, sort_recent};
+    use crate::places::Recent;
+    use std::path::PathBuf;
+
+    fn r(name: &str, size: Option<u64>) -> Recent {
+        Recent { name: name.into(), target: PathBuf::from(name), used_ms: 0, is_dir: size.is_none(), size, created_ms: None }
+    }
+
+    #[test]
+    fn the_size_orders_put_the_folders_with_the_smallest_files() {
+        let mut v = vec![r("big", Some(100)), r("folder", None), r("small", Some(1))];
+        sort_recent(&mut v, RecentSort::SizeAsc);
+        assert_eq!(v.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["folder", "small", "big"]);
+        sort_recent(&mut v, RecentSort::SizeDesc);
+        assert_eq!(v.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["big", "small", "folder"]);
+    }
+
+    #[test]
+    fn the_feeds_own_order_is_left_alone() {
+        let mut v = vec![r("b", Some(5)), r("a", Some(1))];
+        sort_recent(&mut v, RecentSort::Opened);
+        assert_eq!(v.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["b", "a"]);
+    }
+}
 #[cfg(test)]
 mod grid_rename_tests {
     use super::{grid_rename_max_rows_for, strip_rename_newlines};
@@ -13077,5 +14063,224 @@ mod grid_rename_tests {
         assert_eq!(strip_rename_newlines("hello\nworld"), "helloworld");
         assert_eq!(strip_rename_newlines("a\r\nb\nc\r"), "abc");
         assert_eq!(strip_rename_newlines("plain.txt"), "plain.txt");
+    }
+}
+
+/// Timing of the 100,000-entry paths of the list (perf review 2026-12-16). Machine-dependent, so they are ignored by default and
+/// only print: run one alone with `cargo test -p rf-app --lib view_cost -- --ignored --nocapture`.
+#[cfg(test)]
+mod view_cost_tests {
+    // (no `use super::*`: it brings gpui's own `test` attribute in and `#[test]` then recurses)
+    use super::{Entry, Filter, GroupBy, Instant, SortKey, SortSpec, SortThen, a11y_item_description, compute_view, sort_click_off_thread, sort_reads_size, sorts_off_thread, view_from_sorted};
+    use rf_core::EntryKind;
+
+    fn big(n: usize) -> Vec<Entry> {
+        let now = 1_800_000_000_000i64;
+        (0..n)
+            .map(|i| {
+                let name = match i % 5 {
+                    0 => format!("Rapor Şubat {i}.PDF"),
+                    1 => format!("IMG_{i:06}.JPG"),
+                    2 => format!("notes-{}-{i}.txt", i * 7 % 997),
+                    3 => format!("Çalışma_{i}.docx"),
+                    _ => format!("Photo {i}.png"),
+                };
+                let kind = if i % 400 == 0 { EntryKind::Dir } else { EntryKind::File };
+                Entry::new(&name, kind, (i as u64 * 2654435761) % 5_000_000, now - ((i as i64 * 40_503_977) % (5 * 365 * 86_400_000)), now - (i as i64 * 1_000_003 % 900_000_000), 0)
+            })
+            .collect()
+    }
+
+    /// What a view shows, as one number: the visible order and the headers with their counts.
+    fn fingerprint(v: &super::View) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        v.visible.hash(&mut h);
+        v.row_of_vi.hash(&mut h);
+        for r in &v.rows {
+            match r {
+                super::Row::Header(l, n) => (l.as_ref(), n).hash(&mut h),
+                super::Row::Item(i) => i.hash(&mut h),
+            }
+        }
+        h.finish()
+    }
+
+    fn time<R>(what: &str, f: impl FnOnce() -> R) -> R {
+        let t = Instant::now();
+        let r = f();
+        println!("{what}: {:?}", t.elapsed());
+        r
+    }
+
+    #[test]
+    #[ignore]
+    fn view_cost_sorts_and_groupings() {
+        let es = big(100_000);
+        let f = Filter { show_hidden: true, show_system: true, ..Filter::default() };
+        for key in [SortKey::Name, SortKey::Size, SortKey::Modified] {
+            let spec = SortSpec { key, ..SortSpec::default() };
+            time(&format!("sort {key:?}"), || compute_view(&es, &f, spec, SortThen::NONE, GroupBy::None, None));
+        }
+        // what a screen reader's description costs a row, which a frame of 40 rows paid whether or not one was connected
+        time("a11y description of 40,000 rows", || es.iter().take(40_000).map(|e| a11y_item_description(e, None).len()).sum::<usize>());
+        // what the click handler still pays on the interface thread when the sort runs in the background
+        time("clone of the entries", || es.clone());
+        let spec = SortSpec::default();
+        let sorted = compute_view(&es, &f, spec, SortThen::NONE, GroupBy::None, None).sorted;
+        for g in [GroupBy::Modified, GroupBy::Created, GroupBy::Day, GroupBy::Month, GroupBy::Year, GroupBy::Type, GroupBy::Size, GroupBy::Name] {
+            let v = time(&format!("group {g:?}"), || view_from_sorted(&es, sorted.clone(), &f, spec, SortThen::NONE, g, None));
+            println!("   rows {} fingerprint {}", v.rows.len(), fingerprint(&v));
+        }
+        for q in ["ş", "rapor", "çalış", "IMG_00"] {
+            let fq = Filter { query: q.into(), ..f.clone() };
+            let v = time(&format!("filter {q:?}"), || view_from_sorted(&es, sorted.clone(), &fq, spec, SortThen::NONE, GroupBy::None, None));
+            println!("   kept {}", v.visible.len());
+        }
+    }
+
+    #[test]
+    fn only_big_folders_sort_off_the_thread_and_only_when_the_entries_alone_decide_the_order() {
+        let by = |key| SortSpec { key, ..SortSpec::default() };
+        assert!(!sorts_off_thread(19_999, GroupBy::None, by(SortKey::Name)));
+        assert!(sorts_off_thread(20_000, GroupBy::None, by(SortKey::Name)));
+        assert!(sorts_off_thread(100_000, GroupBy::Modified, by(SortKey::Size)));
+        // a grouping that asks the tag store or the parents, and the sorts by rank, are made where that state is
+        assert!(!sorts_off_thread(100_000, GroupBy::Tag, by(SortKey::Name)));
+        assert!(!sorts_off_thread(100_000, GroupBy::Folder, by(SortKey::Name)));
+        assert!(!sorts_off_thread(100_000, GroupBy::None, by(SortKey::Tag)));
+        // while the listing streams in the sort is made once, on this thread (the background one could never be installed)
+        assert!(sort_click_off_thread(false, 100_000, GroupBy::None, by(SortKey::Name)));
+        assert!(!sort_click_off_thread(true, 100_000, GroupBy::None, by(SortKey::Name)));
+    }
+
+    #[test]
+    fn a_sort_that_reads_sizes_is_the_one_a_measured_folder_size_spoils() {
+        let by = |key| SortSpec { key, ..SortSpec::default() };
+        assert!(!sort_reads_size(by(SortKey::Name), SortThen::NONE, GroupBy::Modified));
+        assert!(sort_reads_size(by(SortKey::Size), SortThen::NONE, GroupBy::None));
+        assert!(sort_reads_size(by(SortKey::Name), SortThen::NONE, GroupBy::Size));
+        let then = SortThen::from_list(SortKey::Name, &[(SortKey::Size, rf_core::SortDir::Asc)]);
+        assert!(sort_reads_size(by(SortKey::Name), then, GroupBy::None));
+    }
+
+    /// The headers of a grouped view, in order, with how many items each holds.
+    fn headers(v: &super::View) -> Vec<(String, usize)> {
+        v.rows.iter().filter_map(|r| if let super::Row::Header(l, n) = r { Some((l.to_string(), *n)) } else { None }).collect()
+    }
+
+    #[test]
+    fn grouping_by_size_orders_the_groups_and_keeps_the_sort_inside_each() {
+        let f = Filter { show_hidden: true, show_system: true, ..Filter::default() };
+        let es = vec![
+            Entry::new("big.bin", EntryKind::File, 5_000_000, 1, 0, 0),
+            Entry::new("a-dir", EntryKind::Dir, 0, 1, 0, 0),
+            Entry::new("empty.txt", EntryKind::File, 0, 1, 0, 0),
+            Entry::new("big2.bin", EntryKind::File, 6_000_000, 1, 0, 0),
+            Entry::new("tiny.txt", EntryKind::File, 10, 1, 0, 0),
+        ];
+        let v = compute_view(&es, &f, SortSpec::default(), SortThen::NONE, GroupBy::Size, None);
+        assert_eq!(headers(&v), [("Klasörler".into(), 1), ("Boş".into(), 1), ("Çok küçük (< 16 KB)".into(), 1), ("Orta (≤ 128 MB)".into(), 2)]);
+        let names: Vec<&str> = v.visible.iter().map(|&i| &*es[i as usize].name).collect();
+        assert_eq!(names, ["a-dir", "empty.txt", "tiny.txt", "big.bin", "big2.bin"]);
+        // every item row points at its place in the visible list, after its header
+        assert_eq!(v.row_of_vi, [1, 3, 5, 7, 8]);
+    }
+
+    #[test]
+    fn grouping_by_year_puts_the_newest_first_and_unknown_dates_last() {
+        let f = Filter { show_hidden: true, show_system: true, ..Filter::default() };
+        let ms = |y: i32| chrono::TimeZone::with_ymd_and_hms(&chrono::Local, y, 6, 15, 12, 0, 0).unwrap().timestamp_millis();
+        let es = vec![
+            Entry::new("old.txt", EntryKind::File, 1, ms(2019), 0, 0),
+            Entry::new("none.txt", EntryKind::File, 1, 0, 0, 0),
+            Entry::new("new.txt", EntryKind::File, 1, ms(2024), 0, 0),
+            Entry::new("new2.txt", EntryKind::File, 1, ms(2024), 0, 0),
+        ];
+        let v = compute_view(&es, &f, SortSpec::default(), SortThen::NONE, GroupBy::Year, None);
+        assert_eq!(headers(&v), [("2024".into(), 2), ("2019".into(), 1), ("Bilinmiyor".into(), 1)]);
+    }
+
+    /// The patch as it was made before `patch_entries` took the allocations out (kept to compare with, and to time).
+    fn patch_before(old: &[Entry], found: &[(String, Option<Entry>)], old_ranks: Option<&[u32]>) -> (Vec<Entry>, Vec<u32>, usize, std::collections::HashMap<String, u32>) {
+        use std::collections::{HashMap, HashSet};
+        fn fold(s: &str) -> std::borrow::Cow<'_, str> {
+            if s.bytes().all(|b| b.is_ascii() && !b.is_ascii_uppercase()) { s.into() } else { s.to_lowercase().into() }
+        }
+        let mut gone: HashSet<String> = found.iter().map(|(n, _)| fold(n).into_owned()).collect();
+        gone.extend(found.iter().filter_map(|(_, e)| e.as_ref()).map(|e| fold(&e.name).into_owned()));
+        let mut gone_ranks: HashMap<String, u32> = HashMap::new();
+        let mut remap = vec![u32::MAX; old.len()];
+        let mut fresh = Vec::with_capacity(old.len() + found.len());
+        for (i, e) in old.iter().enumerate() {
+            if gone.contains(fold(&e.name).as_ref()) {
+                if let Some(r) = old_ranks {
+                    gone_ranks.insert(fold(&e.name).into_owned(), r[i]);
+                }
+                continue;
+            }
+            remap[i] = fresh.len() as u32;
+            fresh.push(e.clone());
+        }
+        let kept = fresh.len();
+        let mut added = HashSet::new();
+        for e in found.iter().filter_map(|(_, e)| e.clone()) {
+            if added.insert(e.name.clone()) {
+                fresh.push(e);
+            }
+        }
+        (fresh, remap, kept, gone_ranks)
+    }
+
+    fn file(name: &str) -> Entry {
+        Entry::new(name, EntryKind::File, 1, 1, 0, 0)
+    }
+
+    #[test]
+    fn a_patch_keeps_the_rest_in_order_and_follows_names_without_case() {
+        let old: Vec<Entry> = ["a.txt", "B.TXT", "İşlem.doc", "ΟΔΥΣΣΕΑΣ.txt", "keep.me", "gone.txt"].iter().map(|n| file(n)).collect();
+        let ranks: Vec<u32> = (10..16).collect();
+        let found = vec![
+            // a rename that only changes case reports the old spelling
+            ("A.TXT".to_string(), Some(file("A.txt"))),
+            ("b.txt".to_string(), None),
+            ("i̇şlem.doc".to_string(), Some(file("İşlem.doc"))),
+            ("οδυσσεασ.txt".to_string(), Some(file("οδυσσεας.txt"))),
+            ("gone.txt".to_string(), None),
+            // the Kelvin sign folds to an ASCII k
+            ("\u{212A}eep.me".to_string(), None),
+            ("new.txt".to_string(), Some(file("new.txt"))),
+            ("new.txt".to_string(), Some(file("new.txt"))),
+        ];
+        let p = super::patch_entries(&old, found.clone(), Some(&ranks));
+        let (fresh, remap, kept, gone_ranks) = patch_before(&old, &found, Some(&ranks));
+        let names = |v: &[Entry]| v.iter().map(|e| e.name.to_string()).collect::<Vec<_>>();
+        assert_eq!(names(&p.fresh), names(&fresh));
+        assert_eq!((p.remap.clone(), p.kept, p.gone_ranks.clone()), (remap, kept, gone_ranks));
+        assert_eq!(names(&p.fresh)[..p.kept], [] as [&str; 0]);
+        assert_eq!(p.remap, [u32::MAX; 6]);
+        assert_eq!(p.gone_ranks.get("a.txt"), Some(&10));
+        assert_eq!(p.fresh.len(), 4, "A.txt, İşlem.doc, οδυσσεας.txt and new.txt once");
+        // with more changed names than a few the lookup is a hash set: the same result
+        let many: Vec<(String, Option<Entry>)> = (0..20).map(|i| (format!("x{i}.dat"), None)).chain(found.clone()).collect();
+        let q = super::patch_entries(&old, many.clone(), Some(&ranks));
+        let (fresh, remap, kept, gone_ranks) = patch_before(&old, &many, Some(&ranks));
+        assert_eq!((names(&q.fresh), q.remap, q.kept, q.gone_ranks), (names(&fresh), remap, kept, gone_ranks));
+    }
+
+    #[test]
+    #[ignore]
+    fn view_cost_a_patch_of_100000_entries() {
+        let es = big(100_000);
+        let found = vec![("IMG_000001.JPG".to_string(), Some(file("IMG_000001.JPG"))), ("Photo 4.png".to_string(), None)];
+        time("clone loop alone", || es.iter().cloned().collect::<Vec<_>>());
+        for _ in 0..3 {
+            time("patch before", || patch_before(&es, &found, None));
+            time("patch after", || super::patch_entries(&es, found.clone(), None));
+        }
+        let before = patch_before(&es, &found, None);
+        let after = super::patch_entries(&es, found.clone(), None);
+        assert_eq!(before.2, after.kept);
+        assert_eq!(before.1, after.remap);
     }
 }

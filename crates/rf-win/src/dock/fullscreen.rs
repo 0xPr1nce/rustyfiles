@@ -84,8 +84,9 @@ pub struct Foreground {
 /// of every screenshot. Matched by the program's file name (the overlay's class, `XamlWindow`, is any WinUI 3 app's). Print Screen
 /// may belong to another program than Windows' own: Photoshop Express (`PSExpressCore.exe`, whose "ScreenshotWindow" is a
 /// borderless topmost window on every monitor, seen on a user's PC where Print Screen closed the open panel), and the capture tools
-/// people bind to it in its place.
-pub const CAPTURE_EXES: [&str; 8] = [
+/// people bind to it in its place (issue 2819: PixPin's shortcut took the foreground while its overlay was up, and the dock went out
+/// of the picture with the area the user was picking).
+pub const CAPTURE_EXES: [&str; 9] = [
     "SnippingTool.exe",
     "ScreenClippingHost.exe",
     "ScreenSketch.exe",
@@ -94,6 +95,7 @@ pub const CAPTURE_EXES: [&str; 8] = [
     "Greenshot.exe",
     "Lightshot.exe",
     "flameshot.exe",
+    "PixPin.exe",
 ];
 
 /// Whether `path` (a program's path or file name) is one of [`CAPTURE_EXES`].
@@ -592,6 +594,8 @@ mod tests {
         // (Print Screen bound to Photoshop Express)
         assert!(is_capture_exe(r"C:\Program Files\WindowsApps\AdobeSystemsIncorporated.AdobePhotoshopExpress_6.11.0.0_x64__mtcwf2zmmt10c\PSExpressCore.exe"));
         assert!(is_capture_exe("sharex.exe"));
+        // (issue 2819: PixPin's screenshot shortcut)
+        assert!(is_capture_exe(r"C:\Program Files\PixPin\PixPin.exe"));
         assert!(!is_capture_window(0));
     }
 
