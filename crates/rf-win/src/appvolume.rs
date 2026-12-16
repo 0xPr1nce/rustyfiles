@@ -136,7 +136,7 @@ fn parents() -> HashMap<u32, u32> {
 }
 
 /// When a process was created (the system's 100 ns count); 0 when it cannot be asked (a program with more rights, or gone).
-fn created_at(pid: u32) -> u64 {
+pub(crate) fn created_at(pid: u32) -> u64 {
     // SAFETY: the handle is closed here; the four times are plain out values.
     unsafe {
         let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return 0 };
