@@ -90,10 +90,15 @@ pub fn read_once(kind: Kind) -> Option<Power> {
 /// Switches the radio on the calling thread and waits for Windows' answer (an MTA thread; a second or two).
 pub fn set_blocking(kind: Kind, on: bool) -> Result<(), String> {
     let allowed = |s: RadioAccessStatus, what: &str| if s == RadioAccessStatus::Allowed { Ok(()) } else { Err(format!("{what}: Windows said no ({})", s.0)) };
-    // `RequestAccessAsync` asks for consent in a UI context, and from the switch thread it failed with
-    // RPC_E_CHANGED_MODE ("Cannot change thread mode after it is set", issue 3067) and made no switch.
-    // `SetStateAsync` answers with the same `RadioAccessStatus`, which `allowed` checks, so the switch asks
-    // nothing before it.
+    // `RequestAccessAsync` asks for consent in a UI context. From the switch thread it fails on some Windows versions with
+    // RPC_E_CHANGED_MODE ("Cannot change thread mode after it is set", issue 3067, seen on Windows 10 19044), and that error
+    // used to stop the switch. It is still asked where it answers, so a PC on which the switch worked takes the same steps
+    // as before; an ERROR from it is not a refusal, and `SetStateAsync` answers with the same `RadioAccessStatus`, which
+    // `allowed` checks.
+    match Radio::RequestAccessAsync().and_then(|op| op.join()) {
+        Ok(access) => allowed(access, "access to the radios")?,
+        Err(e) => log::debug!("radio: the access question was not answered ({e}); switching without it"),
+    }
     let radio = find(kind).ok_or("the machine has no such radio")?;
     let answer = radio.SetStateAsync(if on { RadioState::On } else { RadioState::Off }).and_then(|op| op.join()).map_err(|e| e.to_string())?;
     allowed(answer, "the switch")
