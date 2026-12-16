@@ -731,14 +731,27 @@ pub fn open_window(cx: &mut App) {
         window_background: crate::theme::cleartype_material(WindowBackgroundAppearance::MicaBackdrop),
         ..gpui_kit::component::TitleBar::window_options()
     };
-    match cx.open_window_sync(options, |window, cx| {
+    // (the window opens through a task, a tick later: a second ask in between must not make a second window)
+    static OPENING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if OPENING.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
+    let opened = cx.open_window(options, |window, cx| {
         window.set_window_title("HyperDownload");
         let view = cx.new(|cx| DownloadsView::new(true, cx));
         cx.new(|_| DownloadsWindow { view })
-    }) {
-        Ok(h) => cx.set_global(OpenWindow(Some(h))),
-        Err(e) => log::warn!("downloads window: {e:#}"),
-    }
+    });
+    cx.spawn(async move |cx| {
+        let result = opened.await;
+        OPENING.store(false, std::sync::atomic::Ordering::Release);
+        match result {
+            Ok(h) => {
+                let _ = cx.update(|cx| cx.set_global(OpenWindow(Some(h))));
+            }
+            Err(e) => log::warn!("downloads window: {e:#}"),
+        }
+    })
+    .detach();
 }
 
 struct OpenWindow(Option<WindowHandle<DownloadsWindow>>);

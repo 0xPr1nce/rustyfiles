@@ -704,30 +704,31 @@ fn select_arg(args: &[String]) -> Option<String> {
     (lower.starts_with("/select,") || lower.starts_with("-select,")).then(|| clean(&all[8..])).flatten()
 }
 
-/// The window layer the program is built with is our fork of gpui-pre-windows, and only it.
+/// The window layer the program is built with is rf-gpui, our fork of gpui-fast's, and only it.
 ///
-/// WHY. The fork takes the place of the registry's crate through `[patch.crates-io]`, and a patch only applies while its version is
-/// the one the dependency graph asks for. A `cargo update` that moves gpui-kit to a release wanting a newer gpui-pre-windows leaves
-/// the patch unused: cargo only warns, builds the registry's layer, and everything the fork adds (drawing on demand, the drag and
-/// drop fixes, the hybrid renderer) is gone without an error. That happened in a sibling project (rustyeq, 2026-12-04: a minimized
-/// window repainted for every screen refresh). gpui-kit is pinned in the root Cargo.toml for this; the test is the second lock.
-#[cfg(any())] // measurement branch: no fork
+/// WHY. The fork takes the place of the registry's crates through `[patch.crates-io]`, and a patch only applies while its version is
+/// the one the dependency graph asks for. A `cargo update` that moves gpui-kit to a release wanting a newer gpui-fast leaves the patch
+/// unused: cargo only warns, builds the registry's layer, and everything the fork adds (the drag and drop effects, the touch swipe, the
+/// smooth wheel, the hinter) is gone without an error. That happened in a sibling project (rustyeq, 2026-12-04: a minimized window
+/// repainted for every screen refresh). The patch is in the root Cargo.toml; this test is the lock on it.
+#[cfg(test)]
 mod fork_tests {
     #[test]
     fn the_lock_file_has_one_window_layer_and_it_is_our_fork() {
         let lock = include_str!("../../../Cargo.lock");
-        let mut sources = Vec::new();
-        let mut lines = lock.lines();
-        while let Some(line) = lines.next() {
-            if line.trim() == r#"name = "gpui-pre-windows""# {
-                // (name, version, then the source; a path patch, used while the fork is being changed, has no source line)
-                let source = lines.by_ref().take(2).find(|l| l.starts_with("source = ")).unwrap_or("source = (a local path)");
-                sources.push(source.to_string());
+        for name in ["gpui-fast-windows", "gpui-fast-d3d11", "gpui-fast"] {
+            let mut sources = Vec::new();
+            let mut lines = lock.lines();
+            while let Some(line) = lines.next() {
+                if line.trim() == format!("name = \"{name}\"") {
+                    // (name, version, then the source; a path patch has no source line)
+                    let source = lines.by_ref().take(2).find(|l| l.starts_with("source = ")).unwrap_or("source = (a local path)");
+                    sources.push(source.to_string());
+                }
             }
+            assert_eq!(sources.len(), 1, "exactly one {name} in Cargo.lock: {sources:?}");
+            assert!(!sources[0].contains("registry+"), "{name} comes from the registry, the fork's patch is not applied: {}", sources[0]);
         }
-        assert_eq!(sources.len(), 1, "exactly one gpui-pre-windows in Cargo.lock: {sources:?}");
-        assert!(!sources[0].contains("registry+"), "gpui-pre-windows comes from the registry, the fork's patch is not applied: {}", sources[0]);
-        assert!(sources[0].contains("gelenmedya/gpui-pre-windows") || sources[0].contains("a local path"), "{}", sources[0]);
     }
 }
 
