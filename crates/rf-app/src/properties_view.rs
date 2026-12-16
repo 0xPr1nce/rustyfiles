@@ -2310,7 +2310,12 @@ impl Render for PropsView {
             (_, Some(_)) => Icon::new(L::HardDrive).size(px(40.)).text_color(p.text_secondary).into_any_element(),
             (Some(e), None) => {
                 let dir = self.paths[0].parent().map(Path::to_path_buf).unwrap_or_default();
-                match self.images.update(cx, |c, cx| c.thumbnail(&dir, &e, 96, cx)) {
+                let pic = if e.is_dir() {
+                    self.images.update(cx, |c, cx| c.icon_sized(&dir, &e, 96, cx))
+                } else {
+                    self.images.update(cx, |c, cx| c.thumbnail(&dir, &e, 96, cx))
+                };
+                match pic {
                     Some(im) => img(im).size(px(48.)).object_fit(ObjectFit::Contain).into_any_element(),
                     None => {
                         let cat = crate::icons::category(&e);

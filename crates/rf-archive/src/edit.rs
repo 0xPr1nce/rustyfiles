@@ -17,7 +17,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
-use std::fs::{self, File};
+use std::fs;
 use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -826,6 +826,7 @@ fn tar_copy<W: Write, R: Read>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::File;
     use crate::{CompressOptions, Format, compress_with, extract_with, list_with};
     use std::sync::atomic::{AtomicU32, Ordering};
 
