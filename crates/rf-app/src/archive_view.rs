@@ -1207,6 +1207,57 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// Issue 3163 (could not be reproduced here, so this keeps what works): an archive inside an archive inside an archive, and a .tar.gz inside a .zip, open one level at a time.
+    #[test]
+    fn archives_nested_three_deep_and_a_tar_gz_in_a_zip_open() {
+        let base = std::env::temp_dir().join(format!("rf-av-deep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let names = |es: Vec<Entry>| es.into_iter().map(|e| e.name.to_string()).collect::<Vec<_>>();
+        let pack = |files: &[PathBuf], to: &Path, f: rf_archive::Format| rf_archive::compress(files, to, f, 5, &mut |_| {}, &|| false).unwrap();
+        let deep = base.join("deep.txt");
+        std::fs::write(&deep, b"deep").unwrap();
+        let c = base.join("C.zip");
+        pack(&[deep], &c, rf_archive::Format::Zip);
+        let mid = base.join("mid.txt");
+        std::fs::write(&mid, b"mid").unwrap();
+        let b = base.join("B.zip");
+        pack(&[c, mid], &b, rf_archive::Format::Zip);
+        let top = base.join("top.txt");
+        std::fs::write(&top, b"top").unwrap();
+        let a = base.join("A.zip");
+        pack(&[b, top], &a, rf_archive::Format::Zip);
+        let _ = std::fs::remove_file(base.join("C.zip"));
+        let _ = std::fs::remove_file(base.join("B.zip"));
+
+        // every level lists what it holds
+        let place = a.join("B.zip");
+        let (arc, inner) = split(&place).unwrap();
+        let (real, rest) = resolved(arc, inner);
+        assert_eq!(names(list_inside(&real, &rest).unwrap()), ["C.zip", "mid.txt"]);
+        let place = a.join("B.zip").join("C.zip");
+        let (arc, inner) = split(&place).unwrap();
+        let (real, rest) = resolved(arc, inner);
+        assert_eq!(names(list_inside(&real, &rest).unwrap()), ["deep.txt"]);
+        // and a file at the bottom copies out
+        let got = extract_items(&[a.join("B.zip").join("C.zip").join("deep.txt")], &|| false, &mut |_| {}).unwrap();
+        assert_eq!(std::fs::read(&got[0]).unwrap(), b"deep");
+
+        // a .tar.gz inside a .zip
+        let src = base.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("in_tar.txt"), b"t").unwrap();
+        let tgz = base.join("T.tar.gz");
+        pack(&[src.clone()], &tgz, rf_archive::Format::TarGz);
+        let z = base.join("Z.zip");
+        pack(&[tgz], &z, rf_archive::Format::Zip);
+        let place = z.join("T.tar.gz");
+        let (arc, inner) = split(&place).unwrap();
+        let (real, rest) = resolved(arc, inner);
+        assert_eq!(names(list_inside(&real, &rest).unwrap()), ["src"]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn extracts_just_the_items_asked_for() {
         let base = std::env::temp_dir().join(format!("rf-av-items-{}", std::process::id()));
