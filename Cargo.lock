@@ -3881,6 +3881,7 @@ dependencies = [
  "parking_lot",
  "rand 0.9.5",
  "raw-window-handle",
+ "skrifa 0.50.0",
  "smallvec",
  "unicode-bidi",
  "uuid",
@@ -3888,6 +3889,7 @@ dependencies = [
  "windows-core",
  "windows-numerics",
  "windows-registry",
+ "zeno",
 ]
 
 [[package]]
