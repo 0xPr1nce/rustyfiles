@@ -1067,6 +1067,16 @@ fn compute_view_ranked(entries: &[Entry], filter: &Filter, sort: SortSpec, then:
     view_from_sorted(entries, Arc::new(all), filter, sort, then, group, extra)
 }
 
+/// Entries from which a new sort is made off the interface thread (the listing streams in and sorts at the end from the same
+/// count, see `apply`).
+const SORT_OFF_THREAD_FROM: usize = 20_000;
+
+/// Whether a sort of `len` entries is made on a background thread. Not when the order needs more than the entries (ranks of a tag or
+/// path sort, a grouping by tag, folder or property column): those are made with the view's own state.
+fn sorts_off_thread(len: usize, group: GroupBy, sort: SortSpec) -> bool {
+    len >= SORT_OFF_THREAD_FROM && !group.needs_extra() && !sort.key.needs_ranks()
+}
+
 /// The group of an entry (by its index) for the keys the entry alone can't give: its tag, its
 /// folder. Without it such a grouping puts everything in one nameless group.
 type Extra<'a> = Option<&'a dyn Fn(u32) -> (u32, String)>;
@@ -1436,6 +1446,10 @@ pub struct FolderView {
     sorted_cache: Option<(SortSpec, u64, Arc<Vec<u32>>)>,
     /// Changes whenever `entries` do (cache key of `sorted_cache`).
     entries_gen: u64,
+    /// The sort of a big folder made off the interface thread (see `rebuild_after_sort`) and the number it was started under: a
+    /// result is used only while nothing else has started or installed a view since.
+    view_task: Option<Task<()>>,
+    view_job: u64,
     /// Entries when the grouped view was last rebuilt during a listing (see `apply`).
     grouped_at: usize,
     /// Whether any entry is a cloud file, for the entries generation it was worked out for (the
@@ -1915,6 +1929,8 @@ impl FolderView {
             entries: Vec::new(),
             sorted_cache: None,
             entries_gen: 0,
+            view_task: None,
+            view_job: 0,
             grouped_at: 0,
             cloud_cache: Default::default(),
             parents: Vec::new(),
@@ -4192,6 +4208,28 @@ impl FolderView {
         cx.notify();
     }
 
+    /// [`Self::rebuild_visible`] for a change of the sort (a header click, the Sort menu, Folders first). A big folder's new order is
+    /// made on a background thread and the old order stays on the screen until it is ready: sorting 100,000 names took about 130 ms
+    /// of a frozen window. A result that comes after the user did anything that makes another view is dropped (`view_job`).
+    fn rebuild_after_sort(&mut self, cx: &mut Context<Self>) {
+        let cached = matches!(&self.sorted_cache, Some((sort, generation, s)) if *sort == self.sort && *generation == self.entries_gen && s.len() == self.entries.len());
+        if !sorts_off_thread(self.entries.len(), self.group, self.sort) || cached {
+            self.rebuild_visible();
+            return;
+        }
+        self.view_job += 1;
+        let (job, entries_gen) = (self.view_job, self.entries_gen);
+        let (entries, filter, sort, then, group) = (self.entries.clone(), self.filter.clone(), self.sort, self.sort_then, self.group);
+        self.view_task = Some(cx.spawn(async move |this, cx| {
+            let view = cx.background_spawn(async move { compute_view(&entries, &filter, sort, then, group, None) }).await;
+            let _ = this.update(cx, |v, cx| {
+                if v.view_job == job && v.entries_gen == entries_gen && v.try_install_view(Some(view)) {
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
     fn rebuild_visible(&mut self) {
         let view = {
             let tags = self.tag_snap.clone();
@@ -4369,6 +4407,9 @@ impl FolderView {
         let cursor_at = self.cursor.map(|c| (c, self.visible.get(c).copied()));
         let anchor_at = self.anchor.map(|a| (a, self.visible.get(a).copied()));
         self.sorted_cache = Some((view.spec.1, self.entries_gen, view.sorted));
+        // (a sort still being made off the thread is older than this view now)
+        self.view_job += 1;
+        self.view_task = None;
         self.view_gen += 1;
         self.rows = view.rows;
         self.row_of_vi = view.row_of_vi;
@@ -4525,7 +4566,7 @@ impl FolderView {
         self.sort = spec;
         self.sortx_ensure(cx);
         if !self.sortx_must_wait() {
-            self.rebuild_visible();
+            self.rebuild_after_sort(cx);
         }
     }
 
@@ -4935,7 +4976,7 @@ impl FolderView {
         // and by the ranks a moment later would be two sorts and a flicker)
         self.sortx_ensure(cx);
         if !self.sortx_must_wait() {
-            self.rebuild_visible();
+            self.rebuild_after_sort(cx);
         }
         self.remember_layout(cx);
         cx.notify();
@@ -4967,7 +5008,7 @@ impl FolderView {
         self.measure_all_for_size_sort(cx);
         self.sortx_ensure(cx);
         if !self.sortx_must_wait() {
-            self.rebuild_visible();
+            self.rebuild_after_sort(cx);
         }
         self.remember_layout(cx);
         cx.notify();
@@ -4983,7 +5024,7 @@ impl FolderView {
         (self.sort, self.sort_then) = self.sort.shift_toggled(self.sort_then, key);
         self.sorted_cache = None;
         self.measure_all_for_size_sort(cx);
-        self.rebuild_visible();
+        self.rebuild_after_sort(cx);
         self.remember_layout(cx);
         cx.notify();
     }
@@ -13821,5 +13862,74 @@ mod grid_rename_tests {
         assert_eq!(strip_rename_newlines("hello\nworld"), "helloworld");
         assert_eq!(strip_rename_newlines("a\r\nb\nc\r"), "abc");
         assert_eq!(strip_rename_newlines("plain.txt"), "plain.txt");
+    }
+}
+
+/// Timing of the 100,000-entry paths of the list (perf review 2026-12-16). Machine-dependent, so they are ignored by default and
+/// only print: run one alone with `cargo test -p rf-app --lib view_cost -- --ignored --nocapture`.
+#[cfg(test)]
+mod view_cost_tests {
+    // (no `use super::*`: it brings gpui's own `test` attribute in and `#[test]` then recurses)
+    use super::{Entry, Filter, GroupBy, Instant, SortKey, SortSpec, SortThen, compute_view, sorts_off_thread, view_from_sorted};
+    use rf_core::EntryKind;
+
+    fn big(n: usize) -> Vec<Entry> {
+        let now = 1_800_000_000_000i64;
+        (0..n)
+            .map(|i| {
+                let name = match i % 5 {
+                    0 => format!("Rapor Şubat {i}.PDF"),
+                    1 => format!("IMG_{i:06}.JPG"),
+                    2 => format!("notes-{}-{i}.txt", i * 7 % 997),
+                    3 => format!("Çalışma_{i}.docx"),
+                    _ => format!("Photo {i}.png"),
+                };
+                let kind = if i % 400 == 0 { EntryKind::Dir } else { EntryKind::File };
+                Entry::new(&name, kind, (i as u64 * 2654435761) % 5_000_000, now - ((i as i64 * 40_503_977) % (5 * 365 * 86_400_000)), now - (i as i64 * 1_000_003 % 900_000_000), 0)
+            })
+            .collect()
+    }
+
+    fn time<R>(what: &str, f: impl FnOnce() -> R) -> R {
+        let t = Instant::now();
+        let r = f();
+        println!("{what}: {:?}", t.elapsed());
+        r
+    }
+
+    #[test]
+    #[ignore]
+    fn view_cost_sorts_and_groupings() {
+        let es = big(100_000);
+        let f = Filter { show_hidden: true, show_system: true, ..Filter::default() };
+        for key in [SortKey::Name, SortKey::Size, SortKey::Modified] {
+            let spec = SortSpec { key, ..SortSpec::default() };
+            time(&format!("sort {key:?}"), || compute_view(&es, &f, spec, SortThen::NONE, GroupBy::None, None));
+        }
+        // what the click handler still pays on the interface thread when the sort runs in the background
+        time("clone of the entries", || es.clone());
+        let spec = SortSpec::default();
+        let sorted = compute_view(&es, &f, spec, SortThen::NONE, GroupBy::None, None).sorted;
+        for g in [GroupBy::Modified, GroupBy::Created, GroupBy::Day, GroupBy::Month, GroupBy::Year, GroupBy::Type, GroupBy::Size, GroupBy::Name] {
+            let v = time(&format!("group {g:?}"), || view_from_sorted(&es, sorted.clone(), &f, spec, SortThen::NONE, g, None));
+            println!("   rows {}", v.rows.len());
+        }
+        for q in ["ş", "rapor", "çalış", "IMG_00"] {
+            let fq = Filter { query: q.into(), ..f.clone() };
+            let v = time(&format!("filter {q:?}"), || view_from_sorted(&es, sorted.clone(), &fq, spec, SortThen::NONE, GroupBy::None, None));
+            println!("   kept {}", v.visible.len());
+        }
+    }
+
+    #[test]
+    fn only_big_folders_sort_off_the_thread_and_only_when_the_entries_alone_decide_the_order() {
+        let by = |key| SortSpec { key, ..SortSpec::default() };
+        assert!(!sorts_off_thread(19_999, GroupBy::None, by(SortKey::Name)));
+        assert!(sorts_off_thread(20_000, GroupBy::None, by(SortKey::Name)));
+        assert!(sorts_off_thread(100_000, GroupBy::Modified, by(SortKey::Size)));
+        // a grouping that asks the tag store or the parents, and the sorts by rank, are made where that state is
+        assert!(!sorts_off_thread(100_000, GroupBy::Tag, by(SortKey::Name)));
+        assert!(!sorts_off_thread(100_000, GroupBy::Folder, by(SortKey::Name)));
+        assert!(!sorts_off_thread(100_000, GroupBy::None, by(SortKey::Tag)));
     }
 }
