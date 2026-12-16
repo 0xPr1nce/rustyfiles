@@ -1906,14 +1906,19 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
     var onOpenInBackgroundTab: ((URL) -> Void)?
 
     /// A middle click on an item: a folder (or an archive or smart folder shown as one) opens in
-    /// a new tab, as Cmd-click's "Open in new tab" does (issue 325).
-    func middleClicked(row: Int) {
-        guard let folder, row >= 0, let item = folder.item(row: UInt32(row)), let p = folder.childPath(row: UInt32(row)) else { return }
+    /// a new tab, as Cmd-click's "Open in new tab" does (issue 325). Ctrl+double-click on a folder
+    /// takes the same path (issue 3256), so this reports whether a tab was opened: a caller that
+    /// only acts on folders lets a file fall through to its normal double-click open.
+    @discardableResult
+    func middleClicked(row: Int) -> Bool {
+        guard let folder, row >= 0, let item = folder.item(row: UInt32(row)), let p = folder.childPath(row: UInt32(row)) else { return false }
         let u = URL(fileURLWithPath: p)
-        if SmartFolder.isSmartFolder(u) { onOpenInNewTab?(SmartFolder.url(u)); return }
+        if SmartFolder.isSmartFolder(u) { onOpenInNewTab?(SmartFolder.url(u)); return true }
         if (item.isDir && !display.isPackage(item)) || (archive == nil && AppSettings.archivesAsFolders && isArchive(path: p)) {
             onOpenInNewTab?(u)
+            return true
         }
+        return false
     }
     var onOpenInNewWindow: ((URL) -> Void)?
     var onRefresh: (() -> Void)?

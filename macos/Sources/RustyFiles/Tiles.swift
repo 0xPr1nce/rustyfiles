@@ -342,11 +342,15 @@ final class TileCollectionView: NSCollectionView, NSServicesMenuRequestor {
             }
             return
         }
+        // Ctrl+double-click on a folder: a new tab, as a middle click does (issue 3256);
+        // a file falls through to the normal double-click open below.
+        if event.clickCount >= 2, event.modifierFlags.contains(.control), let at = downItem, let list,
+           list.middleClicked(row: list.gridRow(at)) { return }
         super.mouseDown(with: event)
         if event.clickCount == 2 {
             if indexPathForItem(at: convert(event.locationInWindow, from: nil)) != nil {
                 list?.openSelected()
-            } else {
+            } else if !event.modifierFlags.contains(.control) {
                 // Files › Double-click empty space to go up (issue 439)
                 list?.emptySpaceDoubleClicked()
             }
@@ -369,6 +373,11 @@ final class TileCollectionView: NSCollectionView, NSServicesMenuRequestor {
 
     /// Right button on a tile: a drag with it asks Move / Copy / Alias on the drop (RightDrag).
     override func rightMouseDown(with event: NSEvent) {
+        // A Ctrl+double-click may arrive as a right click instead of a left one: on a folder
+        // it is the new-tab gesture, not the menu (issue 3256).
+        if event.clickCount >= 2, event.modifierFlags.contains(.control),
+           let at = indexPathForItem(at: convert(event.locationInWindow, from: nil)), let list,
+           list.middleClicked(row: list.gridRow(at)) { return }
         guard let at = indexPathForItem(at: convert(event.locationInWindow, from: nil)), let list, list.archiveIsNil else {
             return super.rightMouseDown(with: event)
         }

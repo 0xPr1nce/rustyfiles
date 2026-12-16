@@ -64,6 +64,24 @@ enum SelfTest {
             check(false, "directory loading regression fixture opens: \(error)")
         }
 
+        do {
+            let gestureList = FileListController()
+            var tabs: [URL] = []
+            gestureList.onOpenInNewTab = { tabs.append($0) }
+            let listing = try Folder.open(path: a.path, column: .name, ascending: true, foldersFirst: true, showHidden: false)
+            gestureList.show(listing, at: a, selecting: [])
+            let folderRow = listing.rowOf(name: "folder").map(Int.init) ?? -1
+            let fileRow = listing.rowOf(name: "big.bin").map(Int.init) ?? -1
+            check(gestureList.middleClicked(row: folderRow) && tabs.first?.path == a.appendingPathComponent("folder").path,
+                  "Ctrl+double-click takes the middle-click path: a folder opens in a new tab (issue 3256)")
+            check(!gestureList.middleClicked(row: fileRow) && tabs.count == 1,
+                  "Ctrl+double-click on a file opens no tab (issue 3256)")
+            check(!gestureList.middleClicked(row: -1) && tabs.count == 1,
+                  "Ctrl+double-click on empty space opens no tab (issue 3256)")
+        } catch {
+            check(false, "the Ctrl+double-click gesture fixture opens: \(error)")
+        }
+
         let permissionList = FileListController()
         let permissionHost = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
         permissionList.card.frame = permissionHost.bounds

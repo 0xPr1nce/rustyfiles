@@ -661,6 +661,11 @@ final class FileTableView: NSTableView, NSServicesMenuRequestor {
             selectRowIndexes(IndexSet(integer: r), byExtendingSelection: false)
             return
         }
+        // Ctrl+double-click on a folder: a new tab, as a middle click does (issue 3256);
+        // a file falls through to the normal double-click open.
+        if r >= 0, event.clickCount >= 2, event.modifierFlags.contains(.control), list?.middleClicked(row: r) == true {
+            return
+        }
         if r < 0, event.clickCount == 2, !event.modifierFlags.contains(.control) {
             list?.emptySpaceDoubleClicked()
             return
@@ -704,6 +709,9 @@ final class FileTableView: NSTableView, NSServicesMenuRequestor {
     override func rightMouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
         let r = row(at: p)
+        // A Ctrl+double-click may arrive as a right click instead of a left one: on a folder
+        // it is the new-tab gesture, not the menu (issue 3256).
+        if event.clickCount >= 2, event.modifierFlags.contains(.control), r >= 0, list?.middleClicked(row: r) == true { return }
         guard r >= 0, !isBesideName(p, row: r), let list, list.archiveIsNil else { return super.rightMouseDown(with: event) }
         if !selectedRowIndexes.contains(r) { selectRowIndexes([r], byExtendingSelection: false) }
         if RightDrag.track(event, in: self, urls: { list.selectedURLs }) { return }
