@@ -257,6 +257,8 @@ impl Default for LowLevelHook {
 
 thread_local! {
     static CALLBACK: std::cell::RefCell<Option<OnRaw>> = const { std::cell::RefCell::new(None) };
+    /// Windows-key and Alt events that came in while the callback was busy on this thread (see `hook_proc`), to be told to the layer after it.
+    static DEFERRED: std::cell::RefCell<Vec<RawKey>> = const { std::cell::RefCell::new(Vec::new()) };
     static TRACKER: std::cell::Cell<RawTracker> = const { std::cell::Cell::new(RawTracker { mods: Mods { lshift: false, rshift: false, lctrl: false, rctrl: false } }) };
 }
 
@@ -264,6 +266,13 @@ thread_local! {
 fn async_down(vk: u32) -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     (unsafe { GetAsyncKeyState(vk as i32) } as u16 & 0x8000) != 0
+}
+
+/// Whether an event that arrived while the callback was busy must be told to the layer afterwards: the Windows keys and Alt, whose
+/// state the watchdog compares with the keyboard's. Our own mask key (injected 0xE8) never is.
+pub(crate) fn is_tracked_late(vk: u32, flags: u32) -> bool {
+    let own_mask = vk == 0xE8 && flags & LLKHF_INJECTED != 0;
+    !own_mask && matches!(vk, VK_LMENU | VK_RMENU | VK_MENU | 0x5B | 0x5C)
 }
 
 unsafe extern "system" fn hook_proc(code: i32, wp: windows::Win32::Foundation::WPARAM, lp: windows::Win32::Foundation::LPARAM) -> windows::Win32::Foundation::LRESULT {
@@ -284,8 +293,33 @@ unsafe extern "system" fn hook_proc(code: i32, wp: windows::Win32::Foundation::W
         // (and so still borrowed): that event is our own, and is passed on untouched. A callback that panics must not unwind into the
         // system: the key passes and the hook stays.
         let swallow = CALLBACK.with(|c| match c.try_borrow_mut() {
-            Ok(mut slot) => slot.as_mut().is_some_and(|f| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&raw))).unwrap_or(false)),
-            Err(_) => false,
+            Ok(mut slot) => {
+                let swallow = slot.as_mut().is_some_and(|f| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&raw))).unwrap_or(false));
+                // the events that came in meanwhile have passed already: the layer only brings its belief up to date
+                loop {
+                    let late = DEFERRED.with(|d| {
+                        let mut d = d.borrow_mut();
+                        if d.is_empty() { None } else { Some(d.remove(0)) }
+                    });
+                    let Some(late) = late else { break };
+                    if let Some(f) = slot.as_mut() {
+                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&late)));
+                    }
+                }
+                swallow
+            }
+            Err(_) => {
+                // While the callback waits inside its own SendInput (the mask key goes through every other program's hook first, and a
+                // slow one, a macro or RGB program, holds it up) the system delivers the user's NEXT keys to this function on this
+                // thread. Passing them unseen left the layer's belief about the Windows key and Alt stale (a release it never heard),
+                // the watchdog read that as a lost hook and installed it again, five times in a minute, and the layer was off for five
+                // minutes (Discord, 1.3.0-beta.1). Our own mask key still passes untouched; a Windows key or Alt event is kept and
+                // told to the layer when the callback is done.
+                if is_tracked_late(raw.vk, raw.flags) {
+                    DEFERRED.with(|d| d.borrow_mut().push(raw));
+                }
+                false
+            }
         });
         if swallow {
             return LRESULT(1);
@@ -572,6 +606,16 @@ mod tests {
     use super::super::chord::Effect;
     use super::*;
     use std::sync::Mutex;
+
+    #[test]
+    fn a_windows_key_or_alt_that_came_in_during_the_callback_is_kept_but_our_mask_key_is_not() {
+        for vk in [VK_LMENU, VK_RMENU, VK_MENU, 0x5B, 0x5C] {
+            assert!(is_tracked_late(vk, 0), "{vk:#x}");
+            assert!(is_tracked_late(vk, LLKHF_INJECTED), "an injected Windows key or Alt counts too: {vk:#x}");
+        }
+        assert!(!is_tracked_late(0xE8, LLKHF_INJECTED), "the mask key is ours");
+        assert!(!is_tracked_late(VK_TAB, 0));
+    }
 
     #[test]
     fn virtual_keys_map_to_the_chords_keys() {
