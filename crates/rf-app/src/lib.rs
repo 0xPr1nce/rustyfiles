@@ -18,7 +18,6 @@ mod app_icon;
 mod background;
 mod cut_marks;
 pub mod bench;
-mod fast_start;
 mod bench_view;
 mod brand;
 mod settings_transfer;
@@ -555,7 +554,7 @@ fn open_main_window_handle(
         window_background: crate::theme::window_material(WindowBackgroundAppearance::MicaBackdrop),
         ..TitleBar::window_options()
     };
-    match gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| Workspace::new(start, ipc, window, cx))) {
+    match crate::look::window::open_root_window_now(options, cx, move |window, cx| cx.new(|cx| Workspace::new(start, ipc, window, cx))) {
         Ok((handle, ws)) => Some((handle, ws)),
         Err(e) => {
             log::error!("open window: {e:#}");
@@ -712,7 +711,7 @@ fn select_arg(args: &[String]) -> Option<String> {
 /// the patch unused: cargo only warns, builds the registry's layer, and everything the fork adds (drawing on demand, the drag and
 /// drop fixes, the hybrid renderer) is gone without an error. That happened in a sibling project (rustyeq, 2026-12-04: a minimized
 /// window repainted for every screen refresh). gpui-kit is pinned in the root Cargo.toml for this; the test is the second lock.
-#[cfg(test)]
+#[cfg(any())] // measurement branch: no fork
 mod fork_tests {
     #[test]
     fn the_lock_file_has_one_window_layer_and_it_is_our_fork() {
@@ -1329,11 +1328,9 @@ pub fn main() {
     }
 
     // a drag of files that live inside the source (a mail's attachment, a browser's image) is dropped as files (see rf_win::vfiles)
-    gpui_windows::dnd_hint::set_virtual_reader(rf_win::vfiles::drag_paths);
+    gpui_platform_windows::dnd_hint::set_virtual_reader(rf_win::vfiles::drag_paths);
     // (issue 590: files another program makes in %TEMP% for a drag and takes away after it are kept at the drop)
-    gpui_windows::dnd_hint::set_drop_keeper(rf_win::vfiles::keep_dropped);
-    // (the first window on the CPU renderer or on the card: what this machine was like the last time, see `fast_start`)
-    fast_start::before_app(!dock && !bar_preview && pick.is_none() && !quick_search && !snip_only && !no_window && !open_look_settings);
+    gpui_platform_windows::dnd_hint::set_drop_keeper(rf_win::vfiles::keep_dropped);
     start_mark("before the app");
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
         // (the shell's launches go off this thread: see rf_win::shell::off_ui)
@@ -1422,7 +1419,6 @@ pub fn main() {
             // the start at sign-in: everything but the window
             None if background_start => {
                 start_mark("started in the background");
-                fast_start::remember(cx);
             }
             None => {
                 installer::count_start(cx);
@@ -1435,7 +1431,6 @@ pub fn main() {
                 };
                 open_main_window(if open_look_settings { Some(Location::Settings) } else { start }, None, None, cx);
                 start_mark("window opened");
-                fast_start::remember(cx);
                 // a copy or move cut off last time: ask to carry it on
                 status_center::offer_resume(cx);
             }

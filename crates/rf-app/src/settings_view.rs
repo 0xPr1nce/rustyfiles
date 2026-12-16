@@ -10,14 +10,13 @@ use gpui_kit::assets::IconName as L;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use gpui_windows::hybrid;
 
 use crate::fluent_menu::{self, Item, Menu, MenuIcon};
 use crate::select_box::{Choice, select_box};
 use crate::i18n::Lang;
 use crate::settings::{
     self, AnimPref, BackdropPref, ClickPref, DatePref, DefaultView, DeletePref, DialogPlacement, FolderAnimPref, IconThemePref, IdePref, PlaceholderIconsPref,
-    ProgramCommands, RendererPref, Settings, StartupPref, ThemePref,
+    ProgramCommands, Settings, StartupPref, ThemePref,
 };
 use crate::settings_nav::{self as nav, Cat, Place, Sub};
 use crate::t;
@@ -5954,21 +5953,6 @@ mod ext_tests {
 
 fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     let start_on = rf_win::dialogs::starts_with_windows();
-    let load = hybrid::load_snapshot();
-    let pct = |v: Option<f32>| v.map(crate::i18n::pct).unwrap_or_else(|| "—".into());
-    let live = format!(
-        "{} {} · {} {} · {} {} · {} {:.1} ms · {} {}",
-        t!("Şu an:"),
-        hybrid::current_backend_label(),
-        t!("GPU yükü"),
-        pct(load.gpu_percent),
-        t!("CPU yükü"),
-        pct(load.cpu_percent),
-        t!("son kare"),
-        load.last_frame_ms,
-        hybrid::switch_count(),
-        t!("geçiş")
-    );
     let dfm_on = crate::DEFAULT_FM.load(std::sync::atomic::Ordering::Relaxed);
     let dialogs_on = crate::FILE_DIALOGS.load(std::sync::atomic::Ordering::Relaxed);
     // (only looks: the copy is made when the switch is turned on)
@@ -6153,25 +6137,9 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             p,
             L::Activity,
             t!("Durum çubuğunda performans bilgisi"),
-            Some(t!("Klasörün listelenme süresi ve çizim yöntemi (GPU / CPU)")),
+            Some(t!("Klasörün listelenme süresi")),
             sw("perf-info", p, s.show_perf_info, |s, v| s.show_perf_info = v),
         ),
-        shell(p)
-            .child(card_body(
-                p,
-                L::Activity,
-                t!("Çizim yöntemi").into(),
-                Some(t!("Otomatik: açılışta ekran kartı denetlenir, sorun yoksa arayüz GPU ile çizilir. GPU doluyken (oyun, render) CPU'ya geçer, boşalınca geri döner. Geçiş fark edilmez.").into()),
-                Some(dropdown(
-                    "renderer",
-                    p,
-                    s.renderer,
-                    vec![(RendererPref::Auto, t!("Otomatik").into()), (RendererPref::Gpu, "GPU".into()), (RendererPref::Cpu, "CPU".into())],
-                    |s, v| s.renderer = v,
-                )),
-            ))
-            .child(div().pl(px(56.)).pr_4().pb_3().text_xs().text_color(p.text_tertiary).child(live))
-            .into_any_element(),
     ]);
     part_at(out.len(), Sub::Integration);
     out.extend(vec![

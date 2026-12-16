@@ -665,7 +665,7 @@ fn open_window(cx: &mut App) {
         Some((liquid, _, _)) => liquid,
         None => glassy(cx),
     };
-    match cx.open_window(opts, move |window, cx| {
+    match cx.open_window_sync(opts, move |window, cx| {
         let hwnd = crate::look::window::hwnd_of(window);
         rf_win::window::set_dark_mode(hwnd, Palette::for_window(window).dark);
         cx.new(|cx| QuestionView::new(glass, window, cx))

@@ -907,29 +907,6 @@ pub enum WebSearch {
     Yandex,
 }
 
-/// The renderer mode a process runs in. The dock (a process of its own, three small windows) is kept on the graphics card when the
-/// setting is Auto: under Auto a card that another program keeps busy (a video render) makes the renderer build a software device and
-/// move the islands to it, which costs seconds of CPU for windows that are a few hundred pixels wide. A user who chose the software
-/// renderer on purpose keeps it.
-pub(crate) fn renderer_mode(pref: RendererPref, dock: bool) -> gpui_windows::hybrid::RendererMode {
-    use gpui_windows::hybrid::RendererMode;
-    match pref {
-        RendererPref::Auto if dock => RendererMode::Gpu,
-        RendererPref::Auto => RendererMode::Auto,
-        RendererPref::Gpu => RendererMode::Gpu,
-        RendererPref::Cpu => RendererMode::Cpu,
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum RendererPref {
-    #[default]
-    Auto,
-    Gpu,
-    Cpu,
-}
-
 fn is_true(b: &bool) -> bool {
     *b
 }
@@ -1115,7 +1092,6 @@ pub struct Settings {
     pub preview_details: bool,
     pub preview_autoplay_video: bool,
     pub preview_narrow_mode: NarrowPreviewMode,
-    pub renderer: RendererPref,
     pub restore_session: bool,
     /// Last session's tab locations ("" = Home).
     pub session_tabs: Vec<String>,
@@ -2143,7 +2119,6 @@ impl Default for Settings {
             preview_width: 300.,
             preview_position: rf_core::previewpane::PreviewPos::Right,
             preview_height: rf_core::previewpane::BOTTOM_DEFAULT_H,
-            renderer: RendererPref::Auto,
             restore_session: true,
             session_tabs: Vec::new(),
             session_panes: Vec::new(),
@@ -3119,7 +3094,7 @@ impl Settings {
             rf_win::glass::set_tint_opacity_override(self.dock_opacity.map(|v| f32::from(v.min(100)) / 100.0));
         }
         rf_win::glass::set_freeze_when_behind(self.hg_freeze_behind);
-        gpui_windows::SMOOTH_SCROLL.store(self.smooth_scroll, Ordering::Relaxed);
+        gpui_platform_windows::SMOOTH_SCROLL.store(self.smooth_scroll, Ordering::Relaxed);
         WINDOWS_FILE_EXPLORER_THEME.store(self.windows_file_explorer_theme, Ordering::Relaxed);
         COMPACT_WINDOW.store(self.compact_window, Ordering::Relaxed);
         COMPACT_ITEMS.store(self.compact_items, Ordering::Relaxed);
@@ -3141,7 +3116,7 @@ impl Settings {
         rf_win::menu_theme::set_wanted(wanted_dark);
         // every GPUI window's frame and material from its first frame: a light app on a dark Windows opened its menus black and kept
         // them dark-tinted
-        gpui_windows::set_frame_dark(wanted_dark);
+        gpui_platform_windows::set_frame_dark(wanted_dark);
         THEME.store(
             match self.theme {
                 ThemePref::System => 0,
@@ -3157,10 +3132,6 @@ impl Settings {
             IconThemePref::Windows | IconThemePref::Legacy => 0,
         }, Ordering::Relaxed);
         *ICON_PACK.get_or_init(|| parking_lot::RwLock::new(String::new())).write() = self.icon_theme_pack.clone();
-        // An explicit RUSTYFILES_RENDERER env var wins (debugging).
-        if std::env::var_os("RUSTYFILES_RENDERER").is_none() {
-            gpui_windows::hybrid::set_mode(renderer_mode(self.renderer, crate::background::DOCK_PROCESS.load(Ordering::Relaxed)));
-        }
     }
 
     /// Writes the settings file: only what THIS process changed since it read the file, on top of what the file holds now (a change
@@ -3412,18 +3383,6 @@ mod tests {
         let text = toml::to_string_pretty(&s).unwrap();
         let back = super::Settings::parse_migrated(&text).unwrap();
         assert_eq!(back.pinned, Some(vec![url]), "{text}");
-    }
-
-    #[test]
-    fn the_dock_stays_on_the_graphics_card_unless_the_user_chose_the_software_renderer() {
-        use super::{RendererPref as P, renderer_mode};
-        use gpui_windows::hybrid::RendererMode as M;
-        assert_eq!(renderer_mode(P::Auto, false), M::Auto, "the file manager keeps the automatic switch");
-        assert_eq!(renderer_mode(P::Auto, true), M::Gpu, "the dock never builds a software device on its own");
-        assert_eq!(renderer_mode(P::Cpu, true), M::Cpu, "a choice made on purpose is kept");
-        assert_eq!(renderer_mode(P::Gpu, true), M::Gpu);
-        assert_eq!(renderer_mode(P::Gpu, false), M::Gpu);
-        assert_eq!(renderer_mode(P::Cpu, false), M::Cpu);
     }
 
     #[test]

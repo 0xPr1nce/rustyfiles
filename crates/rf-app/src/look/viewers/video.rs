@@ -1034,6 +1034,8 @@ impl Render for MediaView {
                 let dy = match ev.delta {
                     ScrollDelta::Pixels(p) => f32::from(p.y) / 100.0,
                     ScrollDelta::Lines(l) => l.y / 3.0,
+                    // (a wheel set to one screen at a time: a page is one notch of volume)
+                    ScrollDelta::Pages(p) => p.y,
                 };
                 v.set_volume(v.volume + 0.04 * dy, cx);
                 v.show_controls(cx);

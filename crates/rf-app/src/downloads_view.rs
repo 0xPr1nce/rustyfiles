@@ -724,14 +724,14 @@ pub fn open_window(cx: &mut App) {
     {
         return;
     }
-    let bounds = WindowBounds::centered(size(px(820.), px(600.)), cx);
+    let bounds = WindowBounds::centered(None, size(px(820.), px(600.)), cx);
     let options = WindowOptions {
         window_bounds: Some(bounds),
         window_min_size: Some(size(px(560.), px(360.))),
         window_background: crate::theme::cleartype_material(WindowBackgroundAppearance::MicaBackdrop),
         ..gpui_kit::component::TitleBar::window_options()
     };
-    match cx.open_window(options, |window, cx| {
+    match cx.open_window_sync(options, |window, cx| {
         window.set_window_title("HyperDownload");
         let view = cx.new(|cx| DownloadsView::new(true, cx));
         cx.new(|_| DownloadsWindow { view })

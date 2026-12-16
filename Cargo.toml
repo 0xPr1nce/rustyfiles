@@ -25,8 +25,8 @@ filmcraft-frame = { git = "https://github.com/storytold/filmcraft", rev = "c2f65
 filmcraft-color = { git = "https://github.com/storytold/filmcraft", rev = "c2f65871e998cca4700a74dbcf9348cab51fb06b" }
 filmcraft-opus = { git = "https://github.com/storytold/filmcraft", rev = "c2f65871e998cca4700a74dbcf9348cab51fb06b" }
 filmcraft-time = { git = "https://github.com/storytold/filmcraft", rev = "c2f65871e998cca4700a74dbcf9348cab51fb06b" }
-# (exactly this version: a newer one asks for a newer gpui-pre-windows, which our fork below would then no longer replace)
-gpui-kit = "=0.9.0"
+# the GPUI kit, with its gpui-fast backend (the window layer is our fork, rf-gpui, patched in below)
+gpui-kit = { version = "1.0.0", features = ["gpui-fast"] }
 anyhow = "1"
 thiserror = "2"
 log = "0.4"
@@ -217,7 +217,9 @@ codegen-units = 16
 incremental = true
 
 [patch.crates-io]
+# rf-gpui: our changes on gpui-fast's Windows layer (a local checkout for now, see its FORK.md)
+gpui-fast = { path = "C:/Users/ozero/Masaüstü/yazilim/rf-gpui/gpui-fast" }
+gpui-fast-windows = { path = "C:/Users/ozero/Masaüstü/yazilim/rf-gpui/gpui-fast-windows" }
+gpui-fast-d3d11 = { path = "C:/Users/ozero/Masaüstü/yazilim/rf-gpui/gpui-fast-d3d11" }
 # Velopack with one change: its downloads trust the Windows certificate store (issue 121), see vendor/velopack/VENDORED.md
 velopack = { path = "vendor/velopack" }
-# our fork of GPUI's Windows layer (GPU/CPU hot-swap renderer), see its FORK.md
-gpui-pre-windows = { git = "https://github.com/gelenmedya/gpui-pre-windows", rev = "6b0249034d0258d2485fef610ac188eb83737ffd" }

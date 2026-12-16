@@ -359,12 +359,12 @@ fn show_tab_drag_popup(
                 ..Default::default()
             };
             let handle = cx
-                .open_window(make_opts(display_id), move |_, cx| {
+                .open_window_sync(make_opts(display_id), move |_, cx| {
                     cx.new(|_| TabDragPopupView { title: SharedString::default(), icon: L::Folder, windows_home: false, pinned: false })
                 })
                 .or_else(|e| {
                     log::warn!("tab_drag_popup: open_window failed ({e:#}), retrying without display_id");
-                    cx.open_window(make_opts(None), move |_, cx| {
+                    cx.open_window_sync(make_opts(None), move |_, cx| {
                         cx.new(|_| TabDragPopupView { title: SharedString::default(), icon: L::Folder, windows_home: false, pinned: false })
                     })
                 })
@@ -2018,22 +2018,6 @@ impl Workspace {
                 }
             }
         }));
-
-        // Repaint the status-bar renderer badge when the hybrid renderer switches devices.
-        cx.spawn(async move |this, cx| {
-            let mut last = (gpui_windows::hybrid::switch_count(), gpui_windows::hybrid::mode());
-            loop {
-                cx.background_executor().timer(std::time::Duration::from_millis(800)).await;
-                let now = (gpui_windows::hybrid::switch_count(), gpui_windows::hybrid::mode());
-                if now != last {
-                    last = now;
-                    if this.update(cx, |_, cx| cx.notify()).is_err() {
-                        break;
-                    }
-                }
-            }
-        })
-        .detach();
 
         cx.observe_global::<crate::settings::Settings>(|this, cx| {
             // the language may have changed: the jump list follows
@@ -5820,7 +5804,7 @@ impl Workspace {
         if ev.bounds.contains(&at) && self.drag_has_dir(ev.drag(cx).paths()) {
             want = pin_insert_zone(f32::from(ev.bounds.top()), f32::from(ev.bounds.bottom()), f32::from(at.y)).map(|after| (row.to_path_buf(), after));
             if want.is_some() {
-                gpui_windows::dnd_hint::set(gpui_windows::dnd_hint::LINK);
+                gpui_platform_windows::dnd_hint::set(gpui_platform_windows::dnd_hint::LINK);
             }
         }
         // (each row changes only its own place: the row the pointer is over sets it, the one it left clears it)
@@ -7595,7 +7579,7 @@ impl Workspace {
                 d.drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(drop_bg).border_1().border_color(drop_border))
                     .on_drag_move::<ExternalPaths>(|ev, _, _| {
                         if ev.bounds.contains(&ev.event.position) {
-                            gpui_windows::dnd_hint::set(gpui_windows::dnd_hint::MOVE);
+                            gpui_platform_windows::dnd_hint::set(gpui_platform_windows::dnd_hint::MOVE);
                         }
                     })
                     .on_drop(|paths: &ExternalPaths, _, cx| {
@@ -7783,7 +7767,7 @@ impl Workspace {
                 .on_drag_move::<ExternalPaths>(cx.listener(move |this, ev: &DragMoveEvent<ExternalPaths>, _, cx| {
                     let over = ev.bounds.contains(&ev.event.position) && this.drag_has_dir(ev.drag(cx).paths());
                     if over {
-                        gpui_windows::dnd_hint::set(gpui_windows::dnd_hint::LINK);
+                        gpui_platform_windows::dnd_hint::set(gpui_platform_windows::dnd_hint::LINK);
                     }
                     let want = if over { first_pin.clone() } else { None };
                     if this.pin_header_drop != want {
@@ -8676,8 +8660,7 @@ impl Workspace {
                             .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Eklentinin yeni sürümünü kur")).build(w, cx))
                             .on_click(|_, _, cx| crate::addons_page::update_waiting_now(cx))
                     }))
-                    .children(ms.filter(|_| in_folder && perf).map(|ms| format!("{ms} ms")))
-                    .children(perf.then(|| render_backend_badge(p))),
+                    .children(ms.filter(|_| in_folder && perf).map(|ms| format!("{ms} ms"))),
             )
     }
 }
@@ -9299,7 +9282,7 @@ pub(crate) fn drop_files_then(paths: &ExternalPaths, dest: PathBuf, cx: &mut App
     }
     // dragged with the right button: asked first, as File Explorer asks (discussion 528)
     #[cfg(windows)]
-    if gpui_windows::dnd_hint::right_button() {
+    if gpui_platform_windows::dnd_hint::right_button() {
         ask_drop(sources, dest, Box::new(after), cx);
         return;
     }
@@ -9318,7 +9301,7 @@ pub(crate) fn drop_files_then(paths: &ExternalPaths, dest: PathBuf, cx: &mut App
 #[cfg(windows)]
 fn ask_drop(sources: Vec<PathBuf>, dest: PathBuf, after: Box<dyn FnOnce(&mut App)>, cx: &mut App) {
     use crate::fluent_menu::{self, MenuIcon};
-    let allowed = gpui_windows::dnd_hint::allowed();
+    let allowed = gpui_platform_windows::dnd_hint::allowed();
     let Some((handle, at)) = window_under_cursor(cx) else { return };
     let after = std::rc::Rc::new(std::cell::RefCell::new(Some(after)));
     let item = |label: &'static str, icon: L, keys: (bool, bool, bool)| {
@@ -9330,10 +9313,10 @@ fn ask_drop(sources: Vec<PathBuf>, dest: PathBuf, after: Box<dyn FnOnce(&mut App
         })
     };
     let mut items = vec![item(t!("Buraya kopyala"), L::Copy, (true, false, false))];
-    if allowed & gpui_windows::dnd_hint::MOVE != 0 {
+    if allowed & gpui_platform_windows::dnd_hint::MOVE != 0 {
         items.push(item(t!("Buraya taşı"), L::Scissors, (false, true, false)));
     }
-    if allowed & gpui_windows::dnd_hint::LINK != 0 && !rf_win::ftp::is_ftp(&dest) {
+    if allowed & gpui_platform_windows::dnd_hint::LINK != 0 && !rf_win::ftp::is_ftp(&dest) {
         items.push(item(t!("Kısayolları burada oluştur"), L::Link, (false, false, true)));
     }
     items.push(fluent_menu::Item::Separator);
@@ -9381,7 +9364,7 @@ fn window_under_cursor(cx: &mut App) -> Option<(AnyWindowHandle, Point<Pixels>)>
 /// [`drop_files_then`] with the keys decided: Ctrl copies, Shift moves, Alt (or Ctrl+Shift) makes shortcuts, none: the usual rule.
 fn drop_with_keys(sources: Vec<PathBuf>, dest: PathBuf, ctrl: bool, shift: bool, alt: bool, after: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     // Alt or Ctrl+Shift: shortcuts to the items, made in the folder (a phone's or an FTP folder takes no shortcut: the items go as usual)
-    if crate::ops::drop_makes_links(ctrl, shift, alt, gpui_windows::dnd_hint::allowed()) && !rf_win::ftp::is_ftp(&dest) && dest.is_dir() {
+    if crate::ops::drop_makes_links(ctrl, shift, alt, gpui_platform_windows::dnd_hint::allowed()) && !rf_win::ftp::is_ftp(&dest) && dest.is_dir() {
         cx.spawn(async move |cx| {
             cx.background_spawn(async move { crate::ops::make_shortcuts(&sources, &dest) }).await;
             cx.update(after);
@@ -9662,40 +9645,6 @@ mod archiver_drop_tests {
         assert!(new.exists(), "today's stays");
         let _ = std::fs::remove_dir_all(&temp);
     }
-}
-
-/// Shows which device draws the window (hybrid renderer) and cycles Auto → GPU → CPU on click.
-fn render_backend_badge(p: &Palette) -> impl IntoElement + use<> {
-    use gpui_windows::hybrid::{self, RendererMode};
-    let mode = hybrid::mode();
-    let backend = hybrid::current_backend_label();
-    let mode_label = match mode {
-        RendererMode::Auto => t!("Oto"),
-        RendererMode::Gpu => t!("Sabit"),
-        RendererMode::Cpu => t!("Sabit"),
-    };
-    let is_cpu = backend == "CPU";
-    h_flex()
-        .id("renderer-badge")
-        .px_2()
-        .py_0p5()
-        .gap_1()
-        .items_center()
-        .rounded_full()
-        .bg(p.hover)
-        .hover(|s| s.bg(p.pressed))
-        .cursor_pointer()
-        .child(Icon::new(if is_cpu { L::Cpu } else { L::Gauge }).size(px(12.)).text_color(if is_cpu { p.danger } else { p.accent }))
-        .child(format!("{backend} · {mode_label}"))
-        .on_click(|_, _, cx| {
-            use crate::settings::RendererPref;
-            let next = match hybrid::mode() {
-                RendererMode::Auto => RendererPref::Gpu,
-                RendererMode::Gpu => RendererPref::Cpu,
-                RendererMode::Cpu => RendererPref::Auto,
-            };
-            crate::settings::update(cx, |s| s.renderer = next);
-        })
 }
 
 /// "C:\Users\x" → [("C:", C:\), ("Users", C:\Users), ("x", C:\Users\x)]

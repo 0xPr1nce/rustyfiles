@@ -2756,7 +2756,7 @@ fn open_island<V: Render + 'static>(
     // the view the caller asked for; for a framed island it is the frame's child, not the window's root
     let inner: Rc<RefCell<Option<Entity<V>>>> = Rc::new(RefCell::new(None));
     let slot = inner.clone();
-    let handle = match cx.open_window(opts, move |window, cx| {
+    let handle = match cx.open_window_sync(opts, move |window, cx| {
         let view = cx.new(|cx| build(window, cx));
         *slot.borrow_mut() = Some(view.clone());
         cx.new(|_| Frame { inner: view, mon, kind, inset: framed })
