@@ -2017,13 +2017,26 @@ pub mod foldersize {
 
 pub mod git {
     use std::collections::HashMap;
+    use std::io::Read;
     use std::path::{Path, PathBuf};
-    use anyhow::Result;
+    use std::process::{Command, Output, Stdio};
+
+    use anyhow::{Result, bail};
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub enum FileState { Modified, Added, Deleted, Renamed, Untracked, Ignored, Conflicted }
 
     impl FileState {
+        /// Priority when folding several descendants into one folder state.
+        fn rank(self) -> u8 {
+            match self {
+                FileState::Conflicted => 4,
+                FileState::Modified | FileState::Added | FileState::Deleted | FileState::Renamed => 3,
+                FileState::Untracked => 2,
+                FileState::Ignored => 1,
+            }
+        }
+
         pub fn label(self) -> &'static str {
             match self {
                 Self::Modified => "M",
@@ -2048,9 +2061,303 @@ pub mod git {
     }
 
     impl GitStatus {
-        pub fn reindex(&mut self) {}
-        pub fn is_clean(&self) -> bool { self.files.is_empty() }
+        /// Rebuilds `dirs` from `files`: a folder takes the strongest state of what is under it, ignored files not counting.
+        pub fn reindex(&mut self) {
+            let mut dirs: HashMap<PathBuf, FileState> = HashMap::new();
+            for (p, &st) in &self.files {
+                if st == FileState::Ignored {
+                    continue;
+                }
+                let folded = match st {
+                    FileState::Conflicted => FileState::Conflicted,
+                    FileState::Untracked => FileState::Untracked,
+                    _ => FileState::Modified,
+                };
+                for a in p.ancestors().skip(1) {
+                    if a.as_os_str().is_empty() {
+                        break;
+                    }
+                    dirs.entry(a.to_path_buf())
+                        .and_modify(|cur| {
+                            if folded.rank() > cur.rank() || (folded.rank() == cur.rank() && folded == FileState::Modified) {
+                                *cur = folded;
+                            }
+                        })
+                        .or_insert(folded);
+                }
+            }
+            self.dirs = dirs;
+        }
+
+        pub fn is_clean(&self) -> bool { self.files.values().all(|&s| s == FileState::Ignored) }
     }
+
+    /// Walks up from `dir` looking for a `.git` entry (directory, or file for worktrees and submodules).
+    pub fn repo_root(dir: &Path) -> Option<PathBuf> {
+        dir.ancestors().find(|a| a.join(".git").exists()).map(Path::to_path_buf)
+    }
+
+    // --------------------------------------------------------------------------------------------------------------
+    // Running git
+    // --------------------------------------------------------------------------------------------------------------
+
+    /// A git command in `root`, without the file monitor or the untracked cache a repository may name, and with no
+    /// terminal to ask a password on.
+    fn git_base(root: &Path) -> Command {
+        let mut c = Command::new("git");
+        c.args(["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "--no-optional-locks"])
+            .args(["-c", "status.submoduleSummary=false", "-c", "submodule.recurse=false", "-c", "diff.ignoreSubmodules=all"])
+            .current_dir(root)
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env_remove("GIT_CONFIG")
+            .stdin(Stdio::null());
+        c
+    }
+
+    fn output(c: &mut Command) -> std::io::Result<Output> { c.output() }
+
+    fn spawn_err(e: std::io::Error) -> anyhow::Error { anyhow::Error::new(e).context("git could not be started") }
+
+    /// [`git_base`] for reading while browsing: a partial clone is not fetched from, and no commit signature is checked
+    /// (that would run the repository's gpg program).
+    fn git_read(root: &Path) -> Command {
+        let mut c = git_base(root);
+        c.args(["-c", "log.showSignature=false", "-c", "protocol.allow=never"]);
+        for p in ["file", "ssh", "git", "http", "https", "ext", "fd"] {
+            c.args(["-c", &format!("protocol.{p}.allow=never")]);
+        }
+        c.env("GIT_NO_LAZY_FETCH", "1").env("GIT_ALLOW_PROTOCOL", "none");
+        c
+    }
+
+    /// The `-c` arguments that switch off the filters the repository itself defines. A clean / smudge / process filter
+    /// is a program, and git runs it to compare files: a downloaded project could start anything just by being browsed.
+    /// The user's own filters (the global ones, such as Git LFS) stay.
+    fn repo_filter_args(root: &Path) -> Result<Vec<String>> {
+        let scoped = git_base(root).args(["config", "--list", "-z", "--name-only", "--show-scope"]).output().map_err(spawn_err)?;
+        let (out, scoped) = if scoped.status.success() {
+            (scoped, true)
+        } else {
+            // git before 2.26 has no --show-scope
+            (git_base(root).args(["config", "--list", "-z", "--name-only"]).output().map_err(spawn_err)?, false)
+        };
+        if !out.status.success() {
+            // not a repository (yet): there is nothing of the repository's to switch off
+            return Ok(Vec::new());
+        }
+        if out.stdout.last() != Some(&0) {
+            bail!("git config output was incomplete");
+        }
+        let mut fields: Vec<&[u8]> = out.stdout.split(|&b| b == 0).collect();
+        fields.pop();
+        if scoped && fields.len() % 2 != 0 {
+            bail!("git config output was not understood");
+        }
+        let entries: Vec<(bool, &[u8])> = if scoped {
+            fields.chunks_exact(2).map(|e| (!matches!(e[0], b"system" | b"global" | b"command"), e[1])).collect()
+        } else {
+            fields.into_iter().map(|k| (true, k)).collect()
+        };
+        let mut names = std::collections::BTreeSet::new();
+        for (repo, key) in entries {
+            if !repo {
+                continue;
+            }
+            let Some(rest) = key.strip_prefix(b"filter.") else { continue };
+            let Some(dot) = rest.iter().rposition(|&b| b == b'.') else { continue };
+            let name = &rest[..dot];
+            if !name.iter().all(|b| b.is_ascii_alphanumeric() || b"-_. ".contains(b)) {
+                bail!("a filter in the repository settings cannot be switched off safely: {}", String::from_utf8_lossy(name));
+            }
+            names.insert(String::from_utf8_lossy(name).into_owned());
+        }
+        let mut args = Vec::new();
+        for n in names {
+            for s in ["clean=", "smudge=", "process=", "required=false"] {
+                args.push("-c".to_string());
+                args.push(format!("filter.{n}.{s}"));
+            }
+        }
+        Ok(args)
+    }
+
+    fn git_cmd(root: &Path) -> Result<Command> {
+        let mut c = git_base(root);
+        c.args(repo_filter_args(root)?);
+        Ok(c)
+    }
+
+    fn run_git(root: &Path, args: &[&str]) -> Result<Output> {
+        let mut c = git_base(root);
+        c.args(args);
+        output(&mut c).map_err(spawn_err)
+    }
+
+    fn text_of(out: Output, what: &str) -> Result<String> {
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            let err = if err.trim().is_empty() { String::from_utf8_lossy(&out.stdout).into_owned() } else { err.into_owned() };
+            bail!("{what}: {}", err.trim());
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    fn git_text(root: &Path, args: &[&str], what: &str) -> Result<String> { text_of(run_git(root, args)?, what) }
+
+    // --------------------------------------------------------------------------------------------------------------
+    // Status
+    // --------------------------------------------------------------------------------------------------------------
+
+    const STATUS: [&str; 7] =
+        ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal", "--ignored=matching", "--ignore-submodules=dirty"];
+
+    pub fn status(repo_root: &Path) -> Result<GitStatus> {
+        let overrides = repo_filter_args(repo_root)?;
+        let mut c = git_read(repo_root);
+        c.args(overrides).args(STATUS);
+        let out = output(&mut c).map_err(spawn_err)?;
+        if !out.status.success() {
+            bail!("git status failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+        }
+        Ok(parse_porcelain_v2(repo_root, &out.stdout))
+    }
+
+    fn map_xy(kind: char, x: char, y: char) -> FileState {
+        if kind == '2' {
+            FileState::Renamed
+        } else if x == 'D' || y == 'D' {
+            FileState::Deleted
+        } else if x == 'A' || y == 'A' {
+            FileState::Added
+        } else {
+            FileState::Modified
+        }
+    }
+
+    /// Parses `git status --porcelain=v2 --branch -z`. Tolerant: unknown or malformed records are skipped.
+    pub fn parse_porcelain_v2(root: &Path, raw: &[u8]) -> GitStatus {
+        let text = String::from_utf8_lossy(raw);
+        let mut st = GitStatus { root: root.to_path_buf(), ..Default::default() };
+        let mut oid = String::new();
+        let mut recs = text.split('\0');
+        while let Some(rec) = recs.next() {
+            if rec.is_empty() {
+                continue;
+            }
+            if let Some(h) = rec.strip_prefix("# ") {
+                if let Some(v) = h.strip_prefix("branch.oid ") {
+                    oid = v.to_string();
+                } else if let Some(v) = h.strip_prefix("branch.head ") {
+                    st.branch = v.to_string();
+                } else if let Some(v) = h.strip_prefix("branch.ab ") {
+                    for tok in v.split_whitespace() {
+                        if let Some(n) = tok.strip_prefix('+') {
+                            st.ahead = n.parse().unwrap_or(0);
+                        } else if let Some(n) = tok.strip_prefix('-') {
+                            st.behind = n.parse().unwrap_or(0);
+                        }
+                    }
+                }
+                continue;
+            }
+            let mut chars = rec.chars();
+            let kind = chars.next().unwrap_or(' ');
+            let (state, path) = match kind {
+                '1' => {
+                    // 1 XY sub mH mI mW hH hI path  (the path may contain spaces)
+                    let f: Vec<&str> = rec.splitn(9, ' ').collect();
+                    if f.len() < 9 {
+                        continue;
+                    }
+                    let mut xy = f[1].chars();
+                    (map_xy('1', xy.next().unwrap_or('.'), xy.next().unwrap_or('.')), f[8])
+                }
+                '2' => {
+                    // 2 XY sub mH mI mW hH hI Xscore path \0 origPath
+                    let f: Vec<&str> = rec.splitn(10, ' ').collect();
+                    let _orig = recs.next(); // the old path is not a record of its own
+                    if f.len() < 10 {
+                        continue;
+                    }
+                    (FileState::Renamed, f[9])
+                }
+                'u' => {
+                    // u XY sub m1 m2 m3 mW h1 h2 h3 path
+                    let f: Vec<&str> = rec.splitn(11, ' ').collect();
+                    if f.len() < 11 {
+                        continue;
+                    }
+                    (FileState::Conflicted, f[10])
+                }
+                '?' => match rec.get(2..) {
+                    Some(p) => (FileState::Untracked, p),
+                    None => continue,
+                },
+                '!' => match rec.get(2..) {
+                    Some(p) => (FileState::Ignored, p),
+                    None => continue,
+                },
+                _ => continue,
+            };
+            let p = path.trim_end_matches('/');
+            if !p.is_empty() {
+                st.files.insert(PathBuf::from(p), state);
+            }
+        }
+        if st.branch == "(detached)" {
+            let short: String = oid.chars().take(7).collect();
+            st.branch = if short.is_empty() { "HEAD".into() } else { format!("HEAD ({short})") };
+        }
+        st.reindex();
+        st
+    }
+
+    /// `path` relative to `root` (Linux paths are compared exactly).
+    fn rel_to(root: &Path, path: &Path) -> Option<PathBuf> { path.strip_prefix(root).ok().map(Path::to_path_buf) }
+
+    /// State of the entry `name` inside `dir`: a file its own, a folder the aggregate of its descendants.
+    pub fn state_for_child(status: &GitStatus, dir: &Path, name: &str) -> Option<FileState> {
+        let child = rel_to(&status.root, dir)?.join(name);
+        if let Some(&s) = status.files.get(&child) {
+            return Some(s);
+        }
+        for a in child.ancestors().skip(1) {
+            if a.as_os_str().is_empty() {
+                break;
+            }
+            if let Some(&s @ (FileState::Untracked | FileState::Ignored)) = status.files.get(a) {
+                return Some(s);
+            }
+        }
+        status.dirs.get(&child).copied()
+    }
+
+    /// The different states the direct children of `dir` show, found from the status alone.
+    pub fn states_in(status: &GitStatus, dir: &Path) -> Vec<FileState> {
+        let Some(rel) = rel_to(&status.root, dir) else { return Vec::new() };
+        let mut out: Vec<FileState> = Vec::new();
+        let mut add = |s: FileState| {
+            if !out.contains(&s) {
+                out.push(s);
+            }
+        };
+        for a in rel.ancestors().take_while(|a| !a.as_os_str().is_empty()) {
+            if let Some(&s @ (FileState::Untracked | FileState::Ignored)) = status.files.get(a) {
+                add(s);
+            }
+        }
+        for (p, s) in status.files.iter().chain(status.dirs.iter()) {
+            if p.parent() == Some(rel.as_path()) {
+                add(*s);
+            }
+        }
+        out
+    }
+
+    // --------------------------------------------------------------------------------------------------------------
+    // Branches
+    // --------------------------------------------------------------------------------------------------------------
 
     #[derive(Debug, Clone)]
     pub struct Branch {
@@ -2062,10 +2369,399 @@ pub mod git {
         pub behind: u32,
     }
 
+    pub fn branches(root: &Path) -> Result<Vec<Branch>> {
+        let text = git_text(
+            root,
+            &[
+                "for-each-ref",
+                "--format=%(HEAD)%00%(refname)%00%(upstream:short)%00%(upstream:track,nobracket)",
+                "refs/heads",
+                "refs/remotes",
+            ],
+            "branches could not be listed",
+        )?;
+        let mut local = Vec::new();
+        let mut remote = Vec::new();
+        for line in text.lines() {
+            let f: Vec<&str> = line.split('\0').collect();
+            if f.len() < 4 {
+                continue;
+            }
+            let (is_head, refname, upstream, track) = (f[0].trim() == "*", f[1], f[2], f[3]);
+            if let Some(n) = refname.strip_prefix("refs/heads/") {
+                let (mut ahead, mut behind) = (0, 0);
+                for part in track.split(',') {
+                    let part = part.trim();
+                    if let Some(v) = part.strip_prefix("ahead ") {
+                        ahead = v.trim().parse().unwrap_or(0);
+                    } else if let Some(v) = part.strip_prefix("behind ") {
+                        behind = v.trim().parse().unwrap_or(0);
+                    }
+                }
+                local.push(Branch {
+                    name: n.to_string(),
+                    is_remote: false,
+                    is_head,
+                    upstream: (!upstream.is_empty()).then(|| upstream.to_string()),
+                    ahead,
+                    behind,
+                });
+            } else if let Some(n) = refname.strip_prefix("refs/remotes/") {
+                if n.ends_with("/HEAD") || !n.contains('/') {
+                    continue;
+                }
+                remote.push(Branch { name: n.to_string(), is_remote: true, is_head: false, upstream: None, ahead: 0, behind: 0 });
+            }
+        }
+        local.sort_by(|a, b| b.is_head.cmp(&a.is_head).then_with(|| a.name.cmp(&b.name)));
+        remote.sort_by(|a, b| a.name.cmp(&b.name));
+        local.extend(remote);
+        Ok(local)
+    }
+
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum CheckoutMode { Normal, Stash, Discard }
 
-    #[derive(Debug, Clone)]
+    enum Target {
+        Local(String),
+        Track(String),
+    }
+
+    fn ref_exists(root: &Path, full_ref: &str) -> bool {
+        run_git(root, &["show-ref", "--verify", "--quiet", full_ref]).map(|o| o.status.success()).unwrap_or(false)
+    }
+
+    fn resolve_target(root: &Path, branch: &str) -> Result<Target> {
+        if branch.starts_with('-') || branch.is_empty() {
+            bail!("invalid branch name: {branch}");
+        }
+        if ref_exists(root, &format!("refs/heads/{branch}")) {
+            return Ok(Target::Local(branch.to_string()));
+        }
+        if ref_exists(root, &format!("refs/remotes/{branch}")) {
+            let local = branch.split_once('/').map(|(_, n)| n).unwrap_or(branch);
+            if ref_exists(root, &format!("refs/heads/{local}")) {
+                return Ok(Target::Local(local.to_string()));
+            }
+            return Ok(Target::Track(branch.to_string()));
+        }
+        bail!("branch not found: {branch}")
+    }
+
+    fn switch_to(root: &Path, target: &Target, force: bool) -> Result<()> {
+        let mut args: Vec<&str> = vec!["switch"];
+        if force {
+            args.push("--force");
+        }
+        match target {
+            Target::Local(n) => args.push(n),
+            Target::Track(r) => {
+                args.push("--track");
+                args.push(r);
+            }
+        }
+        let out = run_git(root, &args)?;
+        if out.status.success() {
+            return Ok(());
+        }
+        let err = String::from_utf8_lossy(&out.stderr);
+        let err = err.trim();
+        if err.contains("overwritten") || err.contains("would be lost") {
+            bail!("could not switch branch: local changes conflict. Stash or discard them.\n{err}");
+        }
+        bail!("could not switch branch: {err}")
+    }
+
+    /// Switches to `branch`. A remote-tracking name (`origin/foo`) creates and tracks local `foo` (or switches to it
+    /// when it already exists).
+    pub fn checkout(root: &Path, branch: &str, mode: CheckoutMode) -> Result<()> {
+        let target = resolve_target(root, branch)?;
+        match mode {
+            CheckoutMode::Normal => switch_to(root, &target, false),
+            CheckoutMode::Discard => switch_to(root, &target, true),
+            CheckoutMode::Stash => {
+                let dirty = !git_text(root, &["status", "--porcelain"], "git status failed")?.trim().is_empty();
+                if dirty {
+                    git_text(root, &["stash", "push", "--include-untracked", "-m", "rustyfiles checkout"], "changes could not be stashed")?;
+                }
+                if let Err(e) = switch_to(root, &target, false) {
+                    if dirty {
+                        let _ = run_git(root, &["stash", "pop"]);
+                    }
+                    return Err(e);
+                }
+                if dirty {
+                    git_text(root, &["stash", "pop"], "the branch switched but the stashed changes could not be put back (they are in the stash list)")?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Local check mirroring `git check-ref-format --branch` (without starting git).
+    pub fn is_valid_branch_name(name: &str) -> bool {
+        if name.is_empty() || name == "@" || name.starts_with('-') || name.starts_with('/') {
+            return false;
+        }
+        if name.ends_with('/') || name.ends_with(".lock") || name.ends_with('.') {
+            return false;
+        }
+        if name.contains("..") || name.contains("@{") || name.contains("//") {
+            return false;
+        }
+        if name.chars().any(|c| c.is_whitespace() || c.is_control() || "~^:?*[\\".contains(c)) {
+            return false;
+        }
+        name.split('/').all(|c| !c.starts_with('.') && !c.ends_with(".lock"))
+    }
+
+    /// Creates branch `name` (from `from`, default HEAD); optionally switches to it.
+    pub fn create_branch(root: &Path, name: &str, from: Option<&str>, checkout: bool) -> Result<()> {
+        if !is_valid_branch_name(name) {
+            bail!("invalid branch name: {name}");
+        }
+        if let Some(f) = from
+            && (f.is_empty() || f.starts_with('-'))
+        {
+            bail!("invalid starting point: {f}");
+        }
+        let mut args: Vec<&str> = if checkout { vec!["switch", "-c", name] } else { vec!["branch", name] };
+        if let Some(f) = from {
+            args.push(f);
+        }
+        git_text(root, &args, "the branch could not be created").map(|_| ())
+    }
+
+    /// Deletes a local branch (`force` allows unmerged branches).
+    pub fn delete_branch(root: &Path, name: &str, force: bool) -> Result<()> {
+        if name.is_empty() || name.starts_with('-') {
+            bail!("invalid branch name: {name}");
+        }
+        let flag = if force { "-D" } else { "-d" };
+        git_text(root, &["branch", flag, name], "the branch could not be deleted").map(|_| ())
+    }
+
+    // --------------------------------------------------------------------------------------------------------------
+    // Remotes and the operations the menu runs
+    // --------------------------------------------------------------------------------------------------------------
+
+    fn flush_line(cur: &mut Vec<u8>, kept: &mut Vec<String>, cb: &mut dyn FnMut(&str)) {
+        if cur.is_empty() {
+            return;
+        }
+        let line = String::from_utf8_lossy(cur).trim().to_string();
+        cur.clear();
+        if line.is_empty() {
+            return;
+        }
+        cb(&line);
+        if !is_progress_line(&line) {
+            kept.push(line);
+        }
+    }
+
+    fn is_progress_line(line: &str) -> bool {
+        let l = line.strip_prefix("remote: ").unwrap_or(line);
+        l.contains('%')
+            && ["Receiving objects", "Resolving deltas", "Counting objects", "Compressing objects", "Writing objects", "Enumerating objects", "Updating files"]
+                .iter()
+                .any(|p| l.starts_with(p))
+    }
+
+    /// Runs `cmd`, feeding every stderr line (split on `\r` and `\n`, so progress arrives live) to `on_progress`.
+    fn run_streaming(mut cmd: Command, what: &str, on_progress: &mut dyn FnMut(&str)) -> Result<()> {
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = cmd.spawn().map_err(spawn_err)?;
+        let mut stdout = child.stdout.take().expect("stdout piped");
+        let out_thread = std::thread::spawn(move || {
+            let mut v = Vec::new();
+            let _ = stdout.read_to_end(&mut v);
+            v
+        });
+        let mut stderr = child.stderr.take().expect("stderr piped");
+        let mut kept: Vec<String> = Vec::new();
+        let mut cur: Vec<u8> = Vec::new();
+        let mut buf = [0u8; 4096];
+        loop {
+            match stderr.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    for &b in &buf[..n] {
+                        if b == b'\r' || b == b'\n' {
+                            flush_line(&mut cur, &mut kept, on_progress);
+                        } else {
+                            cur.push(b);
+                        }
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
+        }
+        flush_line(&mut cur, &mut kept, on_progress);
+        let status = child.wait().map_err(spawn_err)?;
+        let out_bytes = out_thread.join().unwrap_or_default();
+        if status.success() {
+            return Ok(());
+        }
+        let tail = |lines: Vec<String>| -> String {
+            let skip = lines.len().saturating_sub(6);
+            lines[skip..].join("\n")
+        };
+        let mut msg = tail(kept);
+        if msg.is_empty() {
+            let stdout_lines: Vec<String> =
+                String::from_utf8_lossy(&out_bytes).lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
+            msg = tail(stdout_lines);
+        }
+        if msg.is_empty() {
+            msg = format!("exit code {}", status.code().unwrap_or(-1));
+        }
+        bail!("{what} failed: {msg}")
+    }
+
+    fn remotes(root: &Path) -> Result<Vec<String>> {
+        let t = git_text(root, &["remote"], "the remotes could not be read")?;
+        Ok(t.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect())
+    }
+
+    fn require_remote(root: &Path) -> Result<Vec<String>> {
+        let r = remotes(root)?;
+        if r.is_empty() {
+            bail!("no remote is set");
+        }
+        Ok(r)
+    }
+
+    fn current_branch(root: &Path) -> Option<String> {
+        let out = run_git(root, &["symbolic-ref", "--short", "-q", "HEAD"]).ok()?;
+        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (out.status.success() && !s.is_empty()).then_some(s)
+    }
+
+    fn upstream_of(root: &Path, branch: &str) -> Option<String> {
+        let out = run_git(root, &["for-each-ref", "--format=%(upstream:short)", &format!("refs/heads/{branch}")]).ok()?;
+        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (!s.is_empty()).then_some(s)
+    }
+
+    /// `git fetch --all --prune` with live progress lines.
+    pub fn fetch(root: &Path, on_progress: &mut dyn FnMut(&str)) -> Result<()> {
+        require_remote(root)?;
+        let mut c = git_cmd(root)?;
+        c.args(["fetch", "--all", "--prune", "--progress"]);
+        run_streaming(c, "git fetch", on_progress)
+    }
+
+    /// `git pull --no-edit` (the user's `pull.rebase` is kept).
+    pub fn pull(root: &Path, on_progress: &mut dyn FnMut(&str)) -> Result<()> {
+        require_remote(root)?;
+        let Some(branch) = current_branch(root) else { bail!("cannot pull on a detached HEAD") };
+        if upstream_of(root, &branch).is_none() {
+            bail!("branch '{branch}' has no upstream");
+        }
+        let mut c = git_cmd(root)?;
+        let has_rebase_cfg = run_git(root, &["config", "--get", "pull.rebase"]).map(|o| o.status.success()).unwrap_or(false);
+        if !has_rebase_cfg {
+            c.args(["-c", "pull.rebase=false"]);
+        }
+        c.args(["pull", "--no-edit", "--progress"]);
+        run_streaming(c, "git pull", on_progress)
+    }
+
+    /// `git push`; a branch without an upstream is pushed with `-u <remote> <branch>`.
+    pub fn push(root: &Path, on_progress: &mut dyn FnMut(&str)) -> Result<()> {
+        let remotes = require_remote(root)?;
+        let Some(branch) = current_branch(root) else { bail!("cannot push on a detached HEAD") };
+        let mut c = git_cmd(root)?;
+        c.args(["push", "--progress"]);
+        if upstream_of(root, &branch).is_none() {
+            let remote = remotes.iter().find(|r| *r == "origin").unwrap_or(&remotes[0]);
+            c.args(["-u", remote, &branch]);
+        }
+        run_streaming(c, "git push", on_progress)
+    }
+
+    /// Pull (when the branch has an upstream) then push.
+    pub fn sync(root: &Path, on_progress: &mut dyn FnMut(&str)) -> Result<()> {
+        require_remote(root)?;
+        if let Some(b) = current_branch(root)
+            && upstream_of(root, &b).is_some()
+        {
+            pull(root, on_progress)?;
+        }
+        push(root, on_progress)
+    }
+
+    /// URL of `origin` (or the first remote); `None` when there is no remote.
+    pub fn remote_url(root: &Path) -> Option<String> {
+        let r = remotes(root).ok()?;
+        let name = r.iter().find(|n| *n == "origin").or_else(|| r.first())?;
+        let out = run_git(root, &["remote", "get-url", name]).ok()?;
+        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (out.status.success() && !s.is_empty()).then_some(s)
+    }
+
+    /// Points `origin` at `url` (adds it, or changes its address).
+    pub fn connect_remote(root: &Path, url: &str) -> Result<()> {
+        let url = url.trim();
+        if url.is_empty() {
+            bail!("the repository address is empty");
+        }
+        if url.starts_with('-') {
+            bail!("the repository address is invalid");
+        }
+        let verb = if remotes(root)?.iter().any(|r| r == "origin") { "set-url" } else { "add" };
+        git_text(root, &["remote", verb, "--", "origin", url], "the remote could not be connected").map(|_| ())
+    }
+
+    /// Whether there is anything to commit (changed, added, deleted or untracked files).
+    pub fn has_changes(root: &Path) -> bool {
+        let Ok(mut c) = git_cmd(root) else { return false };
+        c.args(["status", "--porcelain"]);
+        output(&mut c).is_ok_and(|o| o.status.success() && !String::from_utf8_lossy(&o.stdout).trim().is_empty())
+    }
+
+    /// Stages everything and commits it with `message`.
+    pub fn commit_all(root: &Path, message: &str) -> Result<()> {
+        let message = message.trim();
+        if message.is_empty() {
+            bail!("the commit message is empty");
+        }
+        if !has_changes(root) {
+            bail!("there is nothing to commit");
+        }
+        let mut c = git_cmd(root)?;
+        c.args(["add", "-A"]);
+        text_of(output(&mut c).map_err(spawn_err)?, "the changes could not be staged")?;
+        let mut c = git_cmd(root)?;
+        c.args(["commit", "-q", "-m", message]);
+        text_of(output(&mut c).map_err(spawn_err)?, "the commit failed").map(|_| ())
+    }
+
+    /// `git init` in `dir` (created when missing).
+    pub fn init(dir: &Path) -> Result<()> {
+        std::fs::create_dir_all(dir).map_err(|e| anyhow::Error::new(e).context("the folder could not be created"))?;
+        text_of(git_base(dir).args(["init", "-q"]).output().map_err(spawn_err)?, "the repository could not be started").map(|_| ())
+    }
+
+    /// Clones `url` into a new folder under `dest_parent` (named after the repository) and returns that folder.
+    pub fn clone(url: &str, dest_parent: &Path, on_progress: &mut dyn FnMut(&str)) -> Result<PathBuf> {
+        let url = url.trim();
+        if url.is_empty() {
+            bail!("the repository address is empty");
+        }
+        let last = url.trim_end_matches(['/', '\\']).rsplit(['/', '\\', ':']).next().unwrap_or("");
+        let name = last.strip_suffix(".git").unwrap_or(last);
+        let name = if name.is_empty() { "repo" } else { name };
+        std::fs::create_dir_all(dest_parent).map_err(|e| anyhow::Error::new(e).context("the destination folder could not be created"))?;
+        let mut c = git_base(dest_parent);
+        c.args(["clone", "--progress", "--", url, name]);
+        run_streaming(c, "git clone", on_progress)?;
+        Ok(dest_parent.join(name))
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct Commit {
         pub sha: String,
         pub message: String,
@@ -2073,31 +2769,216 @@ pub mod git {
         pub time_ms: i64,
     }
 
-    pub fn repo_root(_dir: &Path) -> Option<PathBuf> { None }
-    pub fn status(_repo_root: &Path) -> Result<GitStatus> { anyhow::bail!("git not wired on Linux yet") }
-    pub fn parse_porcelain_v2(root: &Path, _raw: &[u8]) -> GitStatus {
-        GitStatus { root: root.to_path_buf(), ..Default::default() }
+    /// `git log -1` for `path` (or HEAD when `None`). `None` when there is no such commit.
+    pub fn last_commit(root: &Path, path: Option<&Path>) -> Option<Commit> {
+        let mut c = git_read(root);
+        c.args(["log", "-1", "--format=%h%x00%s%x00%an%x00%ct"]);
+        if let Some(p) = path {
+            c.arg("--").arg(p);
+        }
+        let out = output(&mut c).ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        let f: Vec<&str> = text.trim_end_matches(['\r', '\n']).split('\0').collect();
+        if f.len() < 4 || f[0].is_empty() {
+            return None;
+        }
+        Some(Commit { sha: f[0].into(), message: f[1].into(), author: f[2].into(), time_ms: f[3].trim().parse::<i64>().ok()?.saturating_mul(1000) })
     }
-    pub fn state_for_child(_status: &GitStatus, _dir: &Path, _name: &str) -> Option<FileState> { None }
-    pub fn states_in(_status: &GitStatus, _dir: &Path) -> Vec<FileState> { Vec::new() }
-    pub fn branches(_root: &Path) -> Result<Vec<Branch>> { Ok(Vec::new()) }
-    pub fn checkout(_root: &Path, _branch: &str, _mode: CheckoutMode) -> Result<()> { anyhow::bail!("not implemented") }
-    pub fn is_valid_branch_name(name: &str) -> bool { !name.is_empty() && !name.contains(' ') }
-    pub fn create_branch(_root: &Path, _name: &str, _from: Option<&str>, _checkout: bool) -> Result<()> { anyhow::bail!("not implemented") }
-    pub fn delete_branch(_root: &Path, _name: &str, _force: bool) -> Result<()> { anyhow::bail!("not implemented") }
-    pub fn fetch(_root: &Path, _on_progress: &mut dyn FnMut(&str)) -> Result<()> { anyhow::bail!("not implemented") }
-    pub fn pull(_root: &Path, _on_progress: &mut dyn FnMut(&str)) -> Result<()> { anyhow::bail!("not implemented") }
-    pub fn push(_root: &Path, _on_progress: &mut dyn FnMut(&str)) -> Result<()> { anyhow::bail!("not implemented") }
-    pub fn sync(_root: &Path, _on_progress: &mut dyn FnMut(&str)) -> Result<()> { anyhow::bail!("not implemented") }
-    pub fn remote_url(_root: &Path) -> Option<String> { None }
-    pub fn connect_remote(_root: &Path, _url: &str) -> Result<()> { anyhow::bail!("not implemented") }
-    pub fn has_changes(_root: &Path) -> bool { false }
-    pub fn commit_all(_root: &Path, _message: &str) -> Result<()> { anyhow::bail!("not implemented") }
-    pub fn init(_dir: &Path) -> Result<()> { anyhow::bail!("not implemented") }
-    pub fn clone(_url: &str, _dest_parent: &Path, _on_progress: &mut dyn FnMut(&str)) -> Result<PathBuf> { anyhow::bail!("not implemented") }
-    pub fn last_commit(_root: &Path, _path: Option<&Path>) -> Option<Commit> { None }
-    pub fn last_commits_of_children(_root: &Path, _dir: &Path, _names: &[String], _max_commits: usize) -> HashMap<String, Commit> {
-        HashMap::new()
+
+    /// `dir` relative to `root` with `/` separators ("" for the root itself); `None` outside it.
+    fn rel_inside(root: &Path, dir: &Path) -> Option<String> {
+        let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+        let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+        let rel = dir.strip_prefix(&root).ok()?;
+        let mut s = String::new();
+        for c in rel.components() {
+            if !s.is_empty() {
+                s.push('/');
+            }
+            s.push_str(&c.as_os_str().to_string_lossy());
+        }
+        Some(s)
+    }
+
+    /// The latest commit touching each of `names` (children of `dir`), newest first and stopped once every name is found.
+    pub fn last_commits_of_children(root: &Path, dir: &Path, names: &[String], max_commits: usize) -> HashMap<String, Commit> {
+        use std::io::BufRead;
+        let mut out = HashMap::new();
+        let Some(rel) = rel_inside(root, dir) else { return out };
+        let prefix = if rel.is_empty() { String::new() } else { format!("{rel}/") };
+        let wanted: HashMap<String, &String> = names.iter().map(|n| (n.clone(), n)).collect();
+        if wanted.is_empty() {
+            return out;
+        }
+        let mut c = git_read(root);
+        c.args(["-c", "core.quotepath=false", "log", "--no-renames", "--name-only", "--format=%x01%h%x1f%s%x1f%an%x1f%ct", "--"])
+            .arg(if rel.is_empty() { ".".to_string() } else { rel.clone() })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let Ok(mut child) = c.spawn() else { return out };
+        let Some(stdout) = child.stdout.take() else { return out };
+        let mut current: Option<Commit> = None;
+        let mut commits = 0usize;
+        for line in std::io::BufReader::new(stdout).split(b'\n') {
+            let Ok(line) = line else { break };
+            let line = String::from_utf8_lossy(&line);
+            let line = line.trim_end_matches('\r');
+            if let Some(h) = line.strip_prefix('\u{1}') {
+                commits += 1;
+                if commits > max_commits {
+                    break;
+                }
+                let f: Vec<&str> = h.split('\u{1f}').collect();
+                current = (f.len() >= 4).then(|| Commit {
+                    sha: f[0].into(),
+                    message: f[1].into(),
+                    author: f[2].into(),
+                    time_ms: f[3].trim().parse::<i64>().unwrap_or(0).saturating_mul(1000),
+                });
+                continue;
+            }
+            let (Some(cm), Some(rest)) = (&current, line.strip_prefix(prefix.as_str())) else { continue };
+            let first = rest.split('/').next().unwrap_or("");
+            if first.is_empty() {
+                continue;
+            }
+            if let Some(name) = wanted.get(first) {
+                out.entry((*name).clone()).or_insert_with(|| cm.clone());
+                if out.len() == wanted.len() {
+                    break;
+                }
+            }
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        out
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::process::Command;
+
+        fn tmp(tag: &str) -> PathBuf {
+            let p = std::env::temp_dir().join(format!("rf-linux-git-{}-{tag}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&p);
+            std::fs::create_dir_all(&p).unwrap();
+            p
+        }
+
+        fn sh(dir: &Path, args: &[&str]) -> String {
+            let out = Command::new("git")
+                .current_dir(dir)
+                .args(args)
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .env("GIT_AUTHOR_NAME", "Test")
+                .env("GIT_AUTHOR_EMAIL", "test@example.com")
+                .env("GIT_COMMITTER_NAME", "Test")
+                .env("GIT_COMMITTER_EMAIL", "test@example.com")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        }
+
+        fn repo(tag: &str) -> PathBuf {
+            let d = tmp(tag);
+            sh(&d, &["init", "-q"]);
+            sh(&d, &["config", "user.email", "test@example.com"]);
+            sh(&d, &["config", "user.name", "Test"]);
+            d
+        }
+
+        #[test]
+        fn a_branch_name_is_checked() {
+            for ok in ["main", "feature/x", "a-b_c", "v1.0"] {
+                assert!(is_valid_branch_name(ok), "{ok}");
+            }
+            for bad in ["", "-x", "a b", "a..b", "a.lock", "a/", "/a", "a@{b", "a~b", "a^b", "a:b", "a?b", "a*b", "a[b", "a\\b", "a//b", ".a", "a/.b", "@"] {
+                assert!(!is_valid_branch_name(bad), "{bad}");
+            }
+        }
+
+        #[test]
+        fn porcelain_v2_becomes_files_and_folders() {
+            let raw = b"# branch.oid abc123\0# branch.head main\0# branch.ab +2 -1\0\
+1 .M N... 100644 100644 100644 abc abc src/a.txt\0\
+1 A. N... 100644 000000 100644 abc abc new.txt\0\
+2 R. N... 100644 100644 100644 abc abc R100 renamed.txt\0old.txt\0\
+? untracked/\0\
+! ignored.log\0\
+u UU N... 100644 100644 100644 100644 a b c conflict.txt\0";
+            let st = parse_porcelain_v2(Path::new("/repo"), raw);
+            assert_eq!(st.branch, "main");
+            assert_eq!((st.ahead, st.behind), (2, 1));
+            assert_eq!(st.files.get(Path::new("src/a.txt")), Some(&FileState::Modified));
+            assert_eq!(st.files.get(Path::new("new.txt")), Some(&FileState::Added));
+            assert_eq!(st.files.get(Path::new("renamed.txt")), Some(&FileState::Renamed));
+            assert_eq!(st.files.get(Path::new("untracked")), Some(&FileState::Untracked));
+            assert_eq!(st.files.get(Path::new("ignored.log")), Some(&FileState::Ignored));
+            assert_eq!(st.files.get(Path::new("conflict.txt")), Some(&FileState::Conflicted));
+            assert_eq!(st.dirs.get(Path::new("src")), Some(&FileState::Modified));
+            assert!(!st.is_clean());
+        }
+
+        #[test]
+        fn a_new_repository_is_committed_and_read() {
+            let d = tmp("commit");
+            init(&d).unwrap();
+            sh(&d, &["config", "user.email", "test@example.com"]);
+            sh(&d, &["config", "user.name", "Test"]);
+            assert_eq!(repo_root(&d), Some(d.clone()));
+            std::fs::write(d.join("a.txt"), b"a").unwrap();
+            assert!(has_changes(&d));
+            commit_all(&d, "first commit").unwrap();
+            assert!(!has_changes(&d));
+            let st = status(&d).unwrap();
+            assert!(st.is_clean(), "{st:?}");
+            assert_eq!(last_commit(&d, None).map(|c| c.message), Some("first commit".into()));
+            std::fs::remove_dir_all(&d).unwrap();
+        }
+
+        #[test]
+        fn branches_are_listed_created_switched_and_deleted() {
+            let d = repo("branches");
+            std::fs::write(d.join("a"), b"a").unwrap();
+            commit_all(&d, "first").unwrap();
+            let head = branches(&d).unwrap().into_iter().find(|b| b.is_head).expect("a head branch").name;
+            create_branch(&d, "feature/x", None, false).unwrap();
+            let list = branches(&d).unwrap();
+            assert!(list.iter().any(|b| b.name == "feature/x" && !b.is_head), "{list:?}");
+            checkout(&d, "feature/x", CheckoutMode::Normal).unwrap();
+            assert!(branches(&d).unwrap().iter().any(|b| b.name == "feature/x" && b.is_head));
+            checkout(&d, &head, CheckoutMode::Normal).unwrap();
+            delete_branch(&d, "feature/x", false).unwrap();
+            assert!(!branches(&d).unwrap().iter().any(|b| b.name == "feature/x"));
+            std::fs::remove_dir_all(&d).unwrap();
+        }
+
+        #[test]
+        fn a_remote_is_connected_and_a_repository_cloned() {
+            let d = repo("remote");
+            std::fs::write(d.join("a"), b"a").unwrap();
+            commit_all(&d, "first").unwrap();
+            let head = branches(&d).unwrap().into_iter().find(|b| b.is_head).expect("a head branch").name;
+            let bare = tmp("origin.git");
+            sh(&bare, &["init", "--bare", "-q"]);
+            let url = bare.to_string_lossy().into_owned();
+            connect_remote(&d, &url).unwrap();
+            assert_eq!(remote_url(&d), Some(url.clone()));
+            push(&d, &mut |_| {}).unwrap();
+            sh(&bare, &["symbolic-ref", "HEAD", &format!("refs/heads/{head}")]);
+            let parent = tmp("clone-parent");
+            let c = clone(&url, &parent, &mut |_| {}).unwrap();
+            assert_eq!(repo_root(&c), Some(c.clone()));
+            assert!(c.join("a").exists(), "the cloned file is there");
+            std::fs::remove_dir_all(&d).unwrap();
+            std::fs::remove_dir_all(&bare).unwrap();
+            std::fs::remove_dir_all(&parent).unwrap();
+        }
     }
 }
 
