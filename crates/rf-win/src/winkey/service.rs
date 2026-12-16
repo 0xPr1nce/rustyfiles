@@ -838,6 +838,8 @@ mod tests {
         r.probe.set(VK_LMENU, true);
         assert!(r.svc.feed_mut().push_raw(VK_TAB, 0x0F, LLKHF_ALTDOWN, true), "opens");
         r.svc.feed_mut().push_raw(VK_TAB, 0x0F, LLKHF_ALTDOWN, false);
+        // Wait for the dispatcher thread to deliver the opening Chord before watch_chord posts Lost on the main thread.
+        assert_eq!(wait_for(&r.got, 1).len(), 1);
         // Alt is released where the hook does not see it.
         r.probe.set(VK_LMENU, false);
         for t in [1_300u64, 1_550, 1_800, 2_050] {
