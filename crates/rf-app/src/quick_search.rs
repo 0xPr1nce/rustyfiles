@@ -934,10 +934,39 @@ fn direct_web_url(query: &str) -> Option<String> {
     Some(url)
 }
 
+/// Resolve a complete drive path directly, even when it has not been indexed.
+fn direct_file_path(query: &str) -> Option<Item> {
+    let query = query.trim();
+    // Explorer copies paths in double quotes, and PowerShell can quote them either way.
+    let query = query.strip_prefix('"').and_then(|path| path.strip_suffix('"'))
+        .or_else(|| query.strip_prefix('\'').and_then(|path| path.strip_suffix('\'')))
+        .unwrap_or(query);
+    let path = Path::new(query);
+    // A popup has no current folder to resolve relative paths against. A pasted network share
+    // can stall on an offline server, so only drive paths are looked up here.
+    if !path.is_absolute() || !matches!(path.components().next(), Some(std::path::Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::Disk(_))) {
+        return None;
+    }
+    let metadata = std::fs::metadata(path).ok()?;
+    if !metadata.is_file() && !metadata.is_dir() {
+        return None;
+    }
+    Some(Item {
+        title: file_name(path),
+        detail: path.parent().map(|parent| parent.display().to_string()).unwrap_or_default(),
+        target: Target::Path { path: path.to_path_buf(), dir: metadata.is_dir() },
+        section: Section::Files,
+        score: 0,
+    })
+}
+
 /// Searches every source for `query` (blocks: run off the UI thread).
 fn search(query: &str, engine: WebSearch, with_bookmarks: bool, index_on: bool, show_recent: bool) -> Found {
     if let Some(url) = direct_web_url(query) {
         let item = Item { title: url.clone(), detail: t!("Tarayıcıda aç").to_string(), target: Target::Url { url }, section: Section::Web, score: 0 };
+        return Found { items: vec![item], index_building: false, index_off: false };
+    }
+    if let Some(item) = direct_file_path(query) {
         return Found { items: vec![item], index_building: false, index_off: false };
     }
     if fold(query.trim()).is_empty() {
@@ -2085,6 +2114,36 @@ mod tests {
             "other":{"type":"folder","children":[]},"synced":{"type":"folder","children":[]}},"version":1}"#;
         let b = parse_bookmarks(json);
         assert_eq!(b, vec![Bookmark { name: "GitHub".into(), url: "https://github.com/".into() }, Bookmark { name: "https://docs.rs/".into(), url: "https://docs.rs/".into() }]);
+    }
+
+    #[test]
+    fn pasted_file_and_folder_paths_find_the_exact_target_without_an_index() {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let folder = std::env::temp_dir().join(format!("rustyfiles path test {} {stamp}", std::process::id()));
+        let file = folder.join("sample image.png");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(&file, []).unwrap();
+
+        let look_up = |path: &std::path::Path, dir| {
+            let path_text = path.display();
+            [path_text.to_string(), format!("  \"{path_text}\"  "), format!("'{path_text}'")]
+                .map(|query| (search(&query, WebSearch::Google, false, false, false), path.to_path_buf(), dir))
+        };
+        let results = look_up(&file, false).into_iter().chain(look_up(&folder, true));
+        let missing = super::direct_file_path(&folder.join("missing.png").display().to_string());
+
+        std::fs::remove_file(&file).unwrap();
+        std::fs::remove_dir(&folder).unwrap();
+
+        for (found, path, dir) in results {
+            assert_eq!(found.items.len(), 1);
+            assert_eq!(found.items[0].section, Section::Files);
+            assert_eq!(found.items[0].target, Target::Path { path, dir });
+            assert!(!found.index_building && !found.index_off);
+        }
+        assert!(missing.is_none());
+        assert!(super::direct_file_path(r"sample image.png").is_none());
+        assert!(super::direct_file_path(r"C:sample image.png").is_none());
     }
 
     #[test]
