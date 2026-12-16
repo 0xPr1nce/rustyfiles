@@ -316,6 +316,42 @@ impl Drop for DiskSink<'_> {
     }
 }
 
+/// Free bytes on the drive holding `dir` that this user may write (`None` where unknown: the check is then skipped).
+#[cfg(windows)]
+fn free_bytes(dir: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    let w: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut free = 0u64;
+    unsafe { windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(windows::core::PCWSTR(w.as_ptr()), Some(&mut free), None, None) }.ok()?;
+    Some(free)
+}
+
+#[cfg(not(windows))]
+fn free_bytes(_: &Path) -> Option<u64> {
+    None
+}
+
+/// `Err` with what is needed and what there is when the unpacked size is known to be more than the free space.
+fn room(need: u64, free: Option<u64>) -> Result<()> {
+    let Some(free) = free.filter(|&f| need > f) else { return Ok(()) };
+    let gb = |n: u64| format!("{:.2} GB", n as f64 / (1u64 << 30) as f64);
+    Err(anyhow::anyhow!(crate::tr::tr("Yeterli yer yok: arşiv {need} olarak açılıyor, hedefte {free} boş yer var.").replace("{need}", &gb(need)).replace("{free}", &gb(free))))
+}
+
+#[cfg(test)]
+mod room_tests {
+    use super::room;
+
+    #[test]
+    fn refuses_only_when_it_is_known_not_to_fit() {
+        assert!(room(10, Some(9)).is_err());
+        assert!(room(10, Some(10)).is_ok());
+        assert!(room(10, None).is_ok(), "unknown free space: go ahead as before");
+        let e = room(9 << 30, Some(8 << 30)).unwrap_err().to_string();
+        assert!(e.contains("9.00 GB") && e.contains("8.00 GB"), "{e}");
+    }
+}
+
 /// Extracts with rarchive: members decode in parallel (low priority, so the machine stays
 /// responsive) and go straight to their files; this thread reports progress and relays
 /// cancellation.
@@ -336,6 +372,8 @@ pub(crate) fn extract(
         }
     }
     std::fs::create_dir_all(dest).with_context(|| crate::tr::tr("Klasör oluşturulamadı: {path}").replace("{path}", &dest.display().to_string()))?;
+    // (issue 3236) a RAR that unpacks to more than the drive holds failed half way with "could not write"; say it before the first byte
+    room(total, free_bytes(dest))?;
     let sh = Shared {
         dest,
         only,

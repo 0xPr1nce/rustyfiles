@@ -3056,6 +3056,7 @@ pub const EN: &[(&str, &str)] = &[
     ("7z sıkıştırma yöntemi ya da başlık biçimi", "7z compression method or header format"),
     ("Bu arşiv henüz desteklenmeyen bir özellik kullanıyor: {feature}.", "This archive uses a feature that is not supported yet: {feature}."),
     ("Yazılamadı: {target}", "Could not write: {target}"),
+    ("Yeterli yer yok: arşiv {need} olarak açılıyor, hedefte {free} boş yer var.", "Not enough space: the archive unpacks to {need} and the destination has {free} free."),
     ("RAR oluşturulamadı (ölümcül hata)", "Could not create the RAR (fatal error)"),
     ("RAR oluşturulamadı (CRC hatası)", "Could not create the RAR (CRC error)"),
     ("RAR arşivi kilitli", "The RAR archive is locked"),
