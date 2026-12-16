@@ -926,6 +926,27 @@ impl FolderView {
         self.create_new_here(folder, cx);
     }
 
+    /// "New › Folders from a list…": a box for names, one per line, and a folder of each in this folder (issue 2428). Not inside an
+    /// archive, on an FTP server or on a device, where New folder works another way.
+    pub fn create_many_folders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shell_read_only(cx) {
+            return;
+        }
+        let Some(dir) = self.current_dir() else { return };
+        if crate::archive_view::split(&dir).is_some() || rf_win::ftp::is_remote(&dir) {
+            return;
+        }
+        let me = cx.entity().downgrade();
+        crate::new_folders::show(
+            dir,
+            std::rc::Rc::new(move |cx| {
+                let _ = me.update(cx, |v, cx| v.refresh(cx));
+            }),
+            window,
+            cx,
+        );
+    }
+
     /// "New folder" on a device: its name is asked, then the shell's engine makes it and the list is read again.
     fn ask_device_folder(&mut self, parsing: String, window: &mut Window, cx: &mut Context<Self>) {
         let taken: Vec<String> = self.entries.iter().map(|e| e.name.to_lowercase()).collect();
