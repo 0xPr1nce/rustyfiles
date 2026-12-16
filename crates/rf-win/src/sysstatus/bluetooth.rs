@@ -122,12 +122,42 @@ enum Msg {
 
 const BURST: Duration = Duration::from_millis(200);
 
-/// How often the list is read again while it is followed (only while the control centre is open).
+/// How often the list is read again while it is followed with the panel open.
 const REFRESH: Duration = Duration::from_secs(3);
+
+/// How long after the start or after a word from Windows the quick reading goes on for a follower that is not a panel, and how often
+/// it looks when that time has passed.
+const SETTLE: Duration = Duration::from_secs(20);
+const IDLE: Duration = Duration::from_secs(120);
+
+/// Who follows. A panel that is open shows the list, so it looks every few seconds. HyperIsland follows all day with nothing open
+/// (issue 3184: a reading is four device queries, a walk over the sound endpoints and the batteries' SetupAPI properties, every 3 s
+/// for as long as the PC is on): it reads when Windows says something changed, looks quickly for a while after that (a headset's
+/// music and voice come a few seconds after its connection), and otherwise only rarely.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pace {
+    Panel,
+    Background,
+}
+
+/// How long the thread waits before it reads again when nothing was said: `quiet` is the time since the start or since the last word
+/// from Windows.
+fn wait_for(pace: Pace, quiet: Duration) -> Duration {
+    match pace {
+        Pace::Panel => REFRESH,
+        Pace::Background if quiet < SETTLE => REFRESH,
+        Pace::Background => IDLE,
+    }
+}
+
+/// Follows Bluetooth with a panel open (see [`Pace::Panel`]).
+pub fn subscribe(callback: impl Fn(&BluetoothSnapshot) + Send + Sync + 'static) -> Subscription {
+    subscribe_paced(Pace::Panel, callback)
+}
 
 /// Follows Bluetooth (see the module docs): `callback` is called from the thread of its own, at once with the first reading and at
 /// every change after it.
-pub fn subscribe(callback: impl Fn(&BluetoothSnapshot) + Send + Sync + 'static) -> Subscription {
+pub fn subscribe_paced(pace: Pace, callback: impl Fn(&BluetoothSnapshot) + Send + Sync + 'static) -> Subscription {
     let (tx, rx) = channel::<Msg>();
     let wake = tx.clone();
     let spawned = std::thread::Builder::new().name("rf-bluetooth".into()).spawn(move || {
@@ -144,8 +174,9 @@ pub fn subscribe(callback: impl Fn(&BluetoothSnapshot) + Send + Sync + 'static) 
             }
         };
         tell(read());
+        let mut heard = std::time::Instant::now();
         loop {
-            let msg = match rx.recv_timeout(REFRESH) {
+            let msg = match rx.recv_timeout(wait_for(pace, heard.elapsed())) {
                 Ok(msg) => msg,
                 // (music or voice can come or go with no word from the connection watchers: look again; the same reading is not told)
                 Err(RecvTimeoutError::Timeout) => {
@@ -157,6 +188,7 @@ pub fn subscribe(callback: impl Fn(&BluetoothSnapshot) + Send + Sync + 'static) 
             if matches!(msg, Msg::Quit) {
                 break;
             }
+            heard = std::time::Instant::now();
             loop {
                 match rx.recv_timeout(BURST) {
                     Ok(Msg::Quit) => {
@@ -420,6 +452,18 @@ mod tests {
         assert!(s.connected.is_empty() && s.devices.is_empty());
         // no adapter at all: no tile
         assert_eq!(without_radio(false, None), BluetoothSnapshot::default());
+    }
+
+    /// Issue 3184: the follower that runs all day (HyperIsland) must not read every 3 s for ever.
+    #[test]
+    fn a_background_follower_looks_often_only_just_after_a_word_from_windows() {
+        let s = Duration::from_secs;
+        assert_eq!(wait_for(Pace::Panel, s(0)), REFRESH);
+        assert_eq!(wait_for(Pace::Panel, s(3600)), REFRESH, "an open panel keeps its pace");
+        assert_eq!(wait_for(Pace::Background, s(0)), REFRESH);
+        assert_eq!(wait_for(Pace::Background, SETTLE - Duration::from_millis(1)), REFRESH);
+        assert_eq!(wait_for(Pace::Background, SETTLE), IDLE);
+        assert_eq!(wait_for(Pace::Background, s(3600)), IDLE);
     }
 
     #[test]
