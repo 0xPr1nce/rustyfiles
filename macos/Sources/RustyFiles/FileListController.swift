@@ -1171,6 +1171,10 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         commandBar.trashMode = inTrash
         commandBar.new.isEnabled = inTrash ? (folder?.count() ?? 0) > 0 : here
         commandBar.share.isEnabled = any && writable && !inTrash
+        // what is inside an archive is no file on disk yet, and the Trash's items are on their way out
+        let sendable = any && archive == nil && !inTrash
+        commandBar.ferry.isEnabled = sendable
+        commandBar.airdrop.isEnabled = sendable
         commandBar.properties.isEnabled = writable
         commandBar.preview.isEnabled = !pageShown
         commandBar.preview.isOn = previewShown
@@ -1211,6 +1215,26 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         b.extensions.action = { _ in AppSettings.showExtensions.toggle() }
         b.dualPane.action = { [weak self] _ in self?.onToggleDualPane?() }
         b.shelf.action = { [weak self] _ in self?.shelfShown.toggle() }
+        // the context menu's "Send with Ferry" submenu, under the button, without AirDrop: that
+        // is the button beside it (else this would be the Share button again)
+        b.ferry.action = { [weak self] btn in
+            guard let self, !self.selectedURLs.isEmpty else { return }
+            let item = FerryMenu.make(for: self.selectedURLs, airdrop: false)
+            guard let menu = item.submenu else { return }
+            // a menu pops up on its own only once it is no item's submenu
+            item.submenu = nil
+            btn.pop(menu)
+        }
+        // the system's AirDrop window, which picks the device, as Finder's AirDrop button
+        b.airdrop.action = { [weak self] _ in
+            guard let self else { return }
+            let urls = self.selectedURLs
+            guard !urls.isEmpty, let airdrop = NSSharingService(named: .sendViaAirDrop), airdrop.canPerform(withItems: urls) else {
+                NSSound.beep()
+                return
+            }
+            airdrop.perform(withItems: urls)
+        }
         b.groups.action = { [weak self] _ in self?.toggleAllGroups() }
         b.new.action = { [weak self] btn in
             if self?.commandBar.trashMode == true { return self?.emptyTrash() ?? () }

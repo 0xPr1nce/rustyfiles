@@ -759,10 +759,14 @@ fn release(cx: &mut App) {
     let hwnd = g.hwnd;
     // (the tasks go with the state)
     drop(g);
-    later(cx, move || {
-        grow::clear_region(hwnd);
-        grow::set_frameless(hwnd, false);
-    });
+    cx.spawn(async move |cx| {
+        let reopened = cx.update(|cx| grow_ref(cx).is_some_and(|g| g.hwnd == hwnd));
+        if !reopened {
+            grow::clear_region(hwnd);
+            grow::set_frameless(hwnd, false);
+        }
+    })
+    .detach();
     nudge_views(cx);
 }
 

@@ -3,12 +3,12 @@
 //! (the order is in `rf_win::weather_location`).
 //!
 //! ON A SECONDARY MONITOR (`mon` is not the home dock) the island has the logo and the search and no weather (that is the primary
-//! monitor's); on a narrow monitor the search field is a button as big as the logo (`rf_win::dock::monitors::content`).
+//! monitor's); on a narrow monitor the search field is a button as big as the logo (`rf_win::dock::monitors::content`). The pinned
+//! apps that are not running stand at its right end on every monitor when the setting says so (issue 3072).
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName as L;
 use gpui_kit::component::{Icon, h_flex, v_flex};
@@ -45,12 +45,13 @@ pub struct LeftIsland {
     /// The Start button's states and motion (`start_button.rs`), and the clock its events are timed on.
     button: StartButton,
     t0: Instant,
-    /// How many launchers stand at the island's right end: the pinned apps that are not running, with `Settings::dock_pins_left` (the
-    /// home dock's middle island holds them and tells this one, `MiddleIsland::set_left_pins`).
+    /// How many launchers stand at the island's right end: the pinned apps that are not running, with `Settings::dock_pins_left` (this
+    /// dock's middle island holds them and tells this one, `MiddleIsland::set_left_pins`).
     pins_n: usize,
     custom_icon_key: (String, u32),
     custom_icon_gen: u64,
-    custom_icon: Option<Arc<RenderImage>>,
+    custom_icon: Option<start_button::CustomIcon>,
+    icon_timer_armed: bool,
 }
 
 /// A launcher's square, the space between two, and the space before the first (dock units).
@@ -61,6 +62,19 @@ const PIN_START_GAP: f32 = plan::WEATHER_GAP;
 /// What `n` launchers add to the island's width.
 pub(super) fn pins_extra(n: usize) -> f32 {
     if n == 0 { 0.0 } else { PIN_START_GAP + n as f32 * PIN + (n - 1) as f32 * PIN_GAP }
+}
+
+/// The island's width with `pins` launchers at its right end, on the home dock and on the others alike (issue 3072).
+fn island_width(base: f32, pins: usize) -> f32 {
+    base + pins_extra(pins)
+}
+
+/// The launchers' boxes after a row `base` wide: the first stands where the row's trailing padding was, with the start gap before it,
+/// and the last ends one padding before the island's edge.
+fn pin_boxes_from(base: f32, pins: usize) -> Vec<[f32; 4]> {
+    let x0 = base - plan::SIDE_PAD + PIN_START_GAP;
+    let y = (rf_win::dock::layout::SIDE_HEIGHT - PIN) / 2.0;
+    (0..pins).map(|i| [x0 + i as f32 * (PIN + PIN_GAP), y, PIN, PIN]).collect()
 }
 
 impl LeftIsland {
@@ -81,17 +95,14 @@ impl LeftIsland {
             custom_icon_key: (String::new(), 0),
             custom_icon_gen: 0,
             custom_icon: None,
+            icon_timer_armed: false,
         };
         me.set_weather_source(city, location, cx);
         me
     }
 
     pub fn width(&self) -> f32 {
-        if !self.mon.is_home() {
-            // (no weather here: it is the primary monitor's)
-            return plan::left_width_secondary(self.search);
-        }
-        self.base_width() + pins_extra(self.pins_n)
+        island_width(self.base_width(), self.pins_n)
     }
 
     /// How many launchers stand at the island's right end (the pinned apps that are not running, with `dock_pins_left`).
@@ -99,8 +110,12 @@ impl LeftIsland {
         self.pins_n
     }
 
-    /// The width without the launchers: the padding, the logo, the search, the weather, the padding.
+    /// The width without the launchers: the padding, the logo, the search, the weather on the home dock, the padding.
     fn base_width(&self) -> f32 {
+        if !self.mon.is_home() {
+            // (no weather here: it is the primary monitor's)
+            return plan::left_width_secondary(self.search);
+        }
         let temp = self.weather.map(|o| o.text());
         plan::left_width_lines(temp.as_deref(), self.condition_text())
     }
@@ -116,9 +131,7 @@ impl LeftIsland {
 
     /// The launchers' boxes (dock units from the glass's top left corner), after the rest of the row.
     fn pin_boxes(&self) -> Vec<[f32; 4]> {
-        let x0 = self.base_width() - plan::SIDE_PAD + PIN_START_GAP;
-        let y = (rf_win::dock::layout::SIDE_HEIGHT - PIN) / 2.0;
-        (0..self.pins_n).map(|i| [x0 + i as f32 * (PIN + PIN_GAP), y, PIN, PIN]).collect()
+        pin_boxes_from(self.base_width(), self.pins_n)
     }
 
     /// The condition in words, when there is weather and the display has room for the line.
@@ -243,12 +256,10 @@ impl LeftIsland {
             let start = self.wanted_length(cx) - plan::SIDE_PAD - pins_extra(self.pins_n) + PIN_START_GAP;
             c.extend((0..self.pins_n).map(|i| [start + i as f32 * (PIN + PIN_GAP), (rf_win::dock::layout::SIDE_HEIGHT - PIN) / 2.0, PIN, PIN]));
             c
-        } else if self.mon.is_home() {
-            let mut c = super::empty::left_controls();
+        } else {
+            let mut c = if self.mon.is_home() { super::empty::left_controls() } else { super::empty::left_controls_secondary(self.search) };
             c.extend(self.pin_boxes());
             c
-        } else {
-            super::empty::left_controls_secondary(self.search)
         };
         super::empty::side_is_empty(self.wanted_length(cx), super::host::side_height_on(self.mon, cx), &controls, point)
     }
@@ -272,6 +283,9 @@ impl LeftIsland {
     }
 
     fn report_width(&mut self, cx: &mut Context<Self>) {
+        // (the host counts the launchers in what this island wants, so on a narrow monitor the search gives way before the middle
+        // island is squeezed: issue 3072)
+        super::host::set_left_pins(self.mon, self.pins_n, cx);
         self.sync_room(cx);
         let wanted = self.wanted_length(cx);
         if let Some(w) = width_to_report(self.reported, wanted) {
@@ -416,12 +430,13 @@ fn text_14<E: Styled>(el: E, k: f32) -> E {
 impl LeftIsland {
     fn sync_custom_icon(&mut self, path: &str, px_size: u32, cx: &mut Context<Self>) {
         let trimmed = path.trim();
-        let px_size = px_size.clamp(24, 256);
-        if self.custom_icon_key.0 == trimmed && self.custom_icon_key.1 == px_size {
+        let is_svg = std::path::Path::new(trimmed).extension().is_some_and(|e| e.eq_ignore_ascii_case("svg"));
+        let key_px = if is_svg { px_size.clamp(24, 256) } else { 0 };
+        if self.custom_icon_key.0 == trimmed && self.custom_icon_key.1 == key_px {
             return;
         }
         let path_changed = self.custom_icon_key.0 != trimmed;
-        self.custom_icon_key = (trimmed.to_string(), px_size);
+        self.custom_icon_key = (trimmed.to_string(), key_px);
         self.custom_icon_gen = self.custom_icon_gen.wrapping_add(1);
         let seq = self.custom_icon_gen;
         if trimmed.is_empty() {
@@ -432,11 +447,12 @@ impl LeftIsland {
             self.custom_icon = None;
         }
         let path_owned = trimmed.to_string();
+        let decode_px = px_size.clamp(24, 256);
         cx.spawn(async move |this, cx| {
-            let img = cx.background_executor().spawn(async move { start_button::load_custom_icon(&path_owned, px_size) }).await;
+            let media = cx.background_executor().spawn(async move { start_button::load_custom_icon_media(&path_owned, decode_px) }).await;
             let _ = this.update(cx, |me, cx| {
                 if me.custom_icon_gen == seq {
-                    me.custom_icon = img;
+                    me.custom_icon = media;
                     cx.notify();
                 }
             });
@@ -490,10 +506,28 @@ impl Render for LeftIsland {
         let start_icon_path = cx.try_global::<crate::settings::Settings>().map(|s| s.dock_start_icon.clone()).unwrap_or_default();
         let icon_px = ((plan::LOGO * k * scale_factor * start_button::OVERSHOOT).ceil() as u32).clamp(24, 256);
         self.sync_custom_icon(&start_icon_path, icon_px, cx);
-        let logo_el = if let Some(img) = self.custom_icon.clone() {
-            start_button::custom_logo(img, frames, k, scale_factor).into_any_element()
+        let logo_el = if let Some(media) = self.custom_icon.as_ref() {
+            let (img, next_ms) = if crate::settings::animations() {
+                media.frame_at(now)
+            } else {
+                (&media.frames[0].image, None)
+            };
+            if let Some(wait_ms) = next_ms
+                && !self.icon_timer_armed
+            {
+                self.icon_timer_armed = true;
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_millis(wait_ms.clamp(16, 2000))).await;
+                    let _ = this.update(cx, |me, cx| {
+                        me.icon_timer_armed = false;
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            start_button::custom_logo(img.clone(), frames, k, scale_factor).into_any_element()
         } else {
-            start_button::logo(frames, k, scale_factor, pal.mix, crate::seasonal::on(cx)).into_any_element()
+            start_button::logo(frames, k, scale_factor, pal.mix, crate::seasonal::on_dock(cx)).into_any_element()
         };
         let logo = div()
             .id("dock-logo")
@@ -539,7 +573,7 @@ impl Render for LeftIsland {
             .bg(pal.field_fill().hsla())
             .relative()
             // the New Year's frost (seasonal.rs)
-            .when(crate::seasonal::on(cx), |d| d.child(crate::seasonal::frost(if button { plan::SEARCH_BUTTON } else { plan::SEARCH_H } * k / 2.0, pal.mix < 0.5)))
+            .when(crate::seasonal::on_dock(cx), |d| d.child(crate::seasonal::frost(if button { plan::SEARCH_BUTTON } else { plan::SEARCH_H } * k / 2.0, pal.mix < 0.5)))
             // (away: the panel's field stands in its place, same size, same look, with the keyboard; this one keeps its room, so the
             // weather does not move, and takes the press for the panel's field, which lies under this window: the text cursor over it,
             // and a press gives the keyboard to the panel's field and does not close the panel)
@@ -617,7 +651,7 @@ impl Render for LeftIsland {
 
         // the pinned apps that are not running, as launchers at the island's right end (issue 137): a click starts the app, a right
         // click opens its menu, as on the middle island
-        let launchers = (self.mon.is_home() && self.pins_n > 0)
+        let launchers = (self.pins_n > 0)
             .then(|| super::host::middle_island_on(self.mon, cx).map(|m| m.read(cx).left_pins(24.0 * k * scale_factor)))
             .flatten()
             .filter(|p| !p.is_empty())
@@ -660,7 +694,7 @@ impl Render for LeftIsland {
             });
 
         // the New Year's snow on the island's glass (seasonal.rs; the box is exactly the glass), none while the merged bar has it
-        let snow = (crate::seasonal::on(cx) && !self.glass.borrow().merged() && !super::snow_strip::covers(self.mon, cx)).then(|| crate::seasonal::snow_cap(None, rf_win::dock::layout::radius() * k, pal.mix < 0.5));
+        let snow = (crate::seasonal::on_dock(cx) && !self.glass.borrow().merged() && !super::snow_strip::covers(self.mon, cx)).then(|| crate::seasonal::snow_cap(None, rf_win::dock::layout::radius() * k, pal.mix < 0.5));
         super::host::island_box(pal, fallback, k)
             .children(snow)
             // a right click on the glass between and around the controls (or Shift+Right-click anywhere on the island): dock menu
@@ -675,7 +709,7 @@ impl Render for LeftIsland {
 
 #[cfg(test)]
 mod tests {
-    use super::{WeatherPicture, picture_icon, width_to_report};
+    use super::{WeatherPicture, island_width, pin_boxes_from, picture_icon, width_to_report};
 
     /// The width is told whenever the content needs a different one, also while the Start panel is grown out of the island: the row stays
     /// as it is and nothing of the panel stands under the island's window any more (the gear and the power button moved to the header).
@@ -684,6 +718,21 @@ mod tests {
         assert_eq!(width_to_report(330.0, 372.0), Some(372.0));
         assert_eq!(width_to_report(330.0, 330.2), None, "a change below half a pixel is no change");
         assert_eq!(width_to_report(372.0, 330.0), Some(330.0));
+    }
+
+    #[test]
+    fn a_secondary_island_holds_its_launchers_inside_its_width() {
+        use rf_win::dock::monitors::Search;
+        // issue 3072: the launchers stand on the other monitors too, after the logo and the search and inside the island's width
+        for search in [Search::Field, Search::Button] {
+            let base = super::plan::left_width_secondary(search);
+            let boxes = pin_boxes_from(base, 2);
+            assert_eq!(boxes.len(), 2);
+            assert!(boxes[0][0] > base - super::plan::SIDE_PAD, "{search:?}: the first launcher stands after the search");
+            let last = boxes.last().unwrap();
+            assert_eq!(last[0] + last[2] + super::plan::SIDE_PAD, island_width(base, 2), "{search:?}: the last launcher ends one padding before the edge");
+            assert_eq!(island_width(base, 0), base, "{search:?}: no launchers, no extra width");
+        }
     }
 
     #[test]
