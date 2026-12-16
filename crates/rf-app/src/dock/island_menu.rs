@@ -216,7 +216,7 @@ pub fn items(spot: Spot, right: bool, home: bool, offered: &[Status], tray: bool
             v.extend([Row::AutoHide, Row::LockIcons, Row::Labels].map(Item::Row));
             v.push(Item::Separator);
             v.push(Item::Header(Head::Magnify));
-            v.extend([DockMagnify::Off, DockMagnify::Subtle, DockMagnify::Full].map(|m| Item::Row(Row::Magnify(m))));
+            v.extend([DockMagnify::Off, DockMagnify::Highlight, DockMagnify::Subtle, DockMagnify::Full].map(|m| Item::Row(Row::Magnify(m))));
             if right && home && !offered.is_empty() {
                 v.push(Item::Separator);
                 v.push(Item::Header(Head::Symbols));
@@ -845,6 +845,7 @@ fn label(row: Row) -> (Option<L>, String, Option<&'static str>) {
         Row::LockIcons => (None, t!("Simgeleri kilitle").to_string(), None),
         Row::Labels => (None, t!("İkonların altında adlar").to_string(), None),
         Row::Magnify(DockMagnify::Off) => (None, t!("Kapalı").to_string(), None),
+        Row::Magnify(DockMagnify::Highlight) => (None, t!("Highlight").to_string(), None),
         Row::Magnify(DockMagnify::Subtle) => (None, t!("Hafif").to_string(), None),
         Row::Magnify(DockMagnify::Full) => (None, t!("Tam").to_string(), None),
         Row::DockSettings => (Some(L::Settings), t!("Dock ayarları").to_string(), None),
@@ -1069,7 +1070,7 @@ mod tests {
         assert_eq!(m.last(), Some(&Row::DockSettings));
         assert!(!super::offered(false, true).contains(&Status::Language), "one keyboard layout: no language symbol to offer");
         // a secondary monitor's right island has no symbols, tray or strip, only the dock's switches
-        let quick = [Row::AutoHide, Row::LockIcons, Row::Labels, Row::Magnify(DockMagnify::Off), Row::Magnify(DockMagnify::Subtle), Row::Magnify(DockMagnify::Full)];
+        let quick = [Row::AutoHide, Row::LockIcons, Row::Labels, Row::Magnify(DockMagnify::Off), Row::Magnify(DockMagnify::Highlight), Row::Magnify(DockMagnify::Subtle), Row::Magnify(DockMagnify::Full)];
         let plain: Vec<Row> = [Row::TaskManager, Row::ShowDesktop].into_iter().chain(quick).chain([Row::DockSettings]).collect();
         assert_eq!(rows(&items(Spot::Glass, true, false, &offered, true)), plain);
         assert!(!rows(&items(Spot::Glass, true, true, &offered, false)).contains(&Row::TrayCompact), "no tray strip: no tray rows");

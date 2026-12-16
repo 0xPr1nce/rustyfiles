@@ -347,6 +347,9 @@ struct Dock {
     geo: Option<Geo>,
     /// What the islands hold at this width (see `rf_win::dock::monitors::content`).
     content: Content,
+    /// How many launchers stand at the left island's right end (the pinned apps that are not running, with `dock_pins_left`): what the
+    /// island wants is that much wider, on every dock (issue 3072).
+    left_pins: usize,
     /// A full-screen program is in front on this monitor: the islands are hidden.
     fullscreen: bool,
     /// The dock was brought up over a full-screen program for the Start panel ([`peek_over_fullscreen`]): until then it stays up
@@ -485,6 +488,10 @@ impl Host {
         let vertical = self.prefs.position == DockEdge::Right;
         let (left_field, right_with_bell) = plan::secondary_lengths(vertical, Search::Field, self.clock_width, true);
         let (left_button, _) = plan::secondary_lengths(vertical, Search::Button, self.clock_width, true);
+        // (the launchers at the left island's right end are part of what it wants, so the search field gives way before the middle
+        // island is squeezed: issue 3072)
+        let pins = super::left::pins_extra(dock.left_pins);
+        let (left_field, left_button) = (left_field + pins, left_button + pins);
         monitors::content(
             false,
             &Wants {
@@ -543,6 +550,11 @@ fn fitted_side_factor(prefs: &Prefs, mon: &MonitorInfo) -> f32 {
 /// Whether a size slider is at work: the islands follow it but the deferred work (the band, the icons) has not been done yet.
 pub fn dock_edge(cx: &App) -> DockEdge {
     cx.try_global::<Host>().map_or_else(|| cx.try_global::<Settings>().map_or(DockEdge::Bottom, |s| s.dock_position.edge()), |h| h.prefs.position)
+}
+
+/// Start and search stand in the middle with the apps ("Start and search in the middle"): on a bottom dock, apps not on the left.
+pub fn start_in_middle(cx: &App) -> bool {
+    cx.try_global::<Host>().is_some_and(|h| h.prefs.left_centre.is_some() && !h.prefs.apps_left && h.prefs.position == DockEdge::Bottom)
 }
 
 pub fn vertical(cx: &App) -> bool {
@@ -892,6 +904,20 @@ pub fn set_width(mon: MonId, kind: Kind, width: f32, cx: &mut App) -> bool {
         return true;
     }
     *slot = width;
+    request_layout(cx);
+    true
+}
+
+/// The left island of `mon`'s dock has `n` launchers at its right end now (issue 3072): the dock is placed again, because what the
+/// island holds at this width may change with them. False when the host has no dock for it yet; the island tells it again with its
+/// next width.
+pub fn set_left_pins(mon: MonId, n: usize, cx: &mut App) -> bool {
+    let Some(host) = host_mut(cx) else { return false };
+    let Some(dock) = host.dock_mut(mon) else { return false };
+    if dock.left_pins == n {
+        return true;
+    }
+    dock.left_pins = n;
     request_layout(cx);
     true
 }
@@ -1662,6 +1688,7 @@ fn open_dock(d: &monitors::Display, cx: &mut App) {
         widths,
         geo: None,
         content: Content { primary: false, search: Search::Field, bell: true },
+        left_pins: 0,
         fullscreen: rf_win::dock::fullscreen::on_monitor(d.info.rect),
         peek_until: None,
         tucked: false,
@@ -2089,7 +2116,11 @@ fn autohide_step(cx: &mut App) -> bool {
     }
     let Some((x, y)) = cursor_px() else { return true };
     let active = host.active_dock().id;
-    let busy = super::panel::is_open(cx) || super::app_menu::is_open(cx) || super::island_menu::is_open(cx) || super::sys_menu::is_open(cx);
+    let busy = super::panel::is_open(cx)
+        || super::app_menu::is_open(cx)
+        || super::island_menu::is_open(cx)
+        || super::sys_menu::is_open(cx)
+        || super::hover_preview::is_shown(cx);
     let for_windows = cx.try_global::<Settings>().is_some_and(|s| s.dock_autohide_windows);
     let after = cx.try_global::<Settings>().map_or(AUTOHIDE_AFTER, |s| Duration::from_millis(u64::from(s.dock_autohide_delay) * 100));
     let reveal_after = Duration::from_millis(cx.try_global::<Settings>().map_or(0, |s| s.dock_reveal_delay as u64 * 10));
@@ -2796,6 +2827,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         widths,
         geo: Some(geo),
         content: Content::HOME,
+        left_pins: 0,
         fullscreen: false,
         peek_until: None,
         tucked: false,
