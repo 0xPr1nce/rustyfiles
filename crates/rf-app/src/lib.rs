@@ -688,6 +688,104 @@ fn wait_for_the_old_one() {
     }
 }
 
+/// What an argument list asks for when it is nothing but one folder written in full (`D:\Photos`, `\\nas\share`): the text a running
+/// instance is sent for it. Anything else (options, Explorer's `/select,`, shell names, several folders, a relative path) is
+/// `None`, and the whole start-up decides. Pure.
+fn plain_folder_launch(args: &[String]) -> Option<String> {
+    let [arg] = args else { return None };
+    let path = arg.trim().trim_matches('"');
+    let b = path.as_bytes();
+    let in_full = (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')) || path.starts_with(r"\\");
+    // (`\\?\` and `\\.\` name devices and namespaces, not folders to open from here)
+    let device = path.starts_with(r"\\?\") || path.starts_with(r"\\.\");
+    (in_full && !device).then(|| path.to_string())
+}
+
+/// Whether a plain folder launch is handed to the running instance before the rest of the start-up: the settings, logging, the
+/// registry upkeep and the other things this process would do only to end a moment later. Not when a copy is started for a test
+/// (`RUSTYFILES_MULTI_INSTANCE`), when rustyfiles is the default file manager (the shell then names a file to select a moment after
+/// the folder, and this process waits for that: see `shell_select` in `main`), or when the path is a file (it goes to Explorer or
+/// opens as an archive: the full start-up decides). A path that did not answer in time counts as a folder, as it does there. Pure.
+fn hands_over_early(multi_instance: bool, default_file_manager: bool, is_dir: Option<bool>) -> bool {
+    !multi_instance && !default_file_manager && is_dir != Some(false)
+}
+
+/// The early hand-over of a launch that is one plain folder: true when the running instance has it and this process is done. False
+/// leaves everything to the rest of `main`, which asks again in the same way (nobody ran: this process becomes the first instance
+/// there, with its guard).
+fn early_handover() -> bool {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some(message) = plain_folder_launch(&args) else { return false };
+    let multi = std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_some();
+    let default_file_manager = !multi && rf_win::default_fm::is_enabled(rf_win::default_fm::CLASSES);
+    let is_dir = if multi || default_file_manager { None } else { is_dir_bounded(PathBuf::from(&message), std::time::Duration::from_secs(2)) };
+    if !hands_over_early(multi, default_file_manager, is_dir) {
+        return false;
+    }
+    // (a running copy that cannot be reached from here is dealt with where it always was)
+    if rf_win::single_instance::runs_elevated_elsewhere(&rf_win::single_instance::instance_name()) {
+        return false;
+    }
+    matches!(rf_win::handover::acquire(&message), rf_win::single_instance::Role::Forwarded)
+}
+
+#[cfg(test)]
+mod early_handover_tests {
+    use super::{hands_over_early, plain_folder_launch};
+
+    fn one(a: &str) -> Vec<String> {
+        vec![a.to_string()]
+    }
+
+    #[test]
+    fn only_one_folder_in_full_is_a_plain_launch() {
+        assert_eq!(plain_folder_launch(&one(r"D:\Photos")).as_deref(), Some(r"D:\Photos"));
+        assert_eq!(plain_folder_launch(&one(r#""D:\My Photos\""#)).as_deref(), Some(r"D:\My Photos\"));
+        assert_eq!(plain_folder_launch(&one("E:/")).as_deref(), Some("E:/"));
+        assert_eq!(plain_folder_launch(&one(r"\\nas\share")).as_deref(), Some(r"\\nas\share"));
+    }
+
+    #[test]
+    fn everything_else_goes_the_long_way() {
+        for a in [
+            "",
+            "Photos",
+            r"..\Photos",
+            "--new-window",
+            "--background",
+            "--pick",
+            r"/select,D:\a.txt",
+            r"-select,D:\a.txt",
+            "shell:Downloads",
+            "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}",
+            "ftp://host/dir",
+            r"search-ms:query=a&crumb=location:D:\x",
+            r"\\?\D:\x",
+            r"\\.\pipe\x",
+            "D:",
+            "D:x",
+        ] {
+            assert_eq!(plain_folder_launch(&one(a)), None, "{a:?}");
+        }
+        assert_eq!(plain_folder_launch(&[]), None);
+        assert_eq!(plain_folder_launch(&[r"D:\a".to_string(), r"D:\b".to_string()]), None, "two folders are two tabs: the full start-up opens the rest");
+        assert_eq!(plain_folder_launch(&[r"D:\a".to_string(), "--new-window".to_string()]), None);
+    }
+
+    #[test]
+    fn the_early_hand_over_leaves_the_special_launches_alone() {
+        assert!(hands_over_early(false, false, Some(true)));
+        // a share that did not answer in time is a folder, as in the full start-up
+        assert!(hands_over_early(false, false, None));
+        // a file: Explorer or the archive view decides
+        assert!(!hands_over_early(false, false, Some(false)));
+        // a copy started for a test never hands over
+        assert!(!hands_over_early(true, false, Some(true)));
+        // the shell names the file to select a moment after the folder: this process has to stay for it
+        assert!(!hands_over_early(false, true, Some(true)));
+    }
+}
+
 /// Whether a non-elevated launch beside an already running elevated instance should open a
 /// one-shot window instead of showing the "already running as administrator" dialog (issue 2591).
 ///
@@ -942,6 +1040,10 @@ pub fn main() {
     }
     // Velopack (installer / updater): first, it may run an install hook and exit
     installer::startup();
+    // A folder opened while rustyfiles already runs: handed over before anything else of the start is done (see `early_handover`)
+    if early_handover() {
+        return;
+    }
     // the id Velopack gives the Start menu / taskbar shortcuts: a pin survives updates
     rf_win::window::set_app_id(installer::window_app_id());
     install_panic_log();
@@ -1161,7 +1263,7 @@ pub fn main() {
     let portable_beside_installed = rf_win::portable::data_dir().is_some()
         && std::env::var_os("LOCALAPPDATA").is_some_and(|d| std::path::Path::new(&d).join(r"rustyfiles\current\rustyfiles.exe").is_file());
     let registers = pick.is_none() && !dock && !switcher_preview && std::env::var_os("RUSTYFILES_CONFIG_DIR").is_none() && !portable_beside_installed;
-    std::thread::spawn(move || {
+    let _ = std::thread::Builder::new().name("rf-start-checks".into()).spawn(move || {
         // copies opened/copied out of archives days ago, and drops from archivers a transfer never finished with
         if !dock {
             crate::archive_view::clean_temp();
@@ -1350,7 +1452,7 @@ pub fn main() {
     }
     {
         let tx = ipc_tx.clone();
-        std::thread::spawn(move || {
+        let _ = std::thread::Builder::new().name("rf-more-folders".into()).spawn(move || {
             more_folders.each_folder(|folder| {
                 let _ = tx.unbounded_send(folder);
             })
