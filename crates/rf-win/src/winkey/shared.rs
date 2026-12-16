@@ -280,10 +280,12 @@ impl Shared {
         beat == 0 || self.clock.now_ms().saturating_add(1).saturating_sub(beat) > STALE_AFTER_MS
     }
 
-    /// True when the SWITCHER's part must pass every key: [`stale`](Self::stale), or a full-screen program is in front (a game keeps
-    /// Windows' own Alt+Tab, which knows how to take it out of full screen; the host reports one only while Explorer is there to
-    /// run that Alt+Tab, because as the shell Alt+Tab would otherwise show nothing at all). The Windows key does NOT stand down for a full-screen
-    /// program: the user who chose our Start means it in a game too, and the dock brings its Start panel up over the program (`dock::host::peek_over_fullscreen`).
+    /// True when the SWITCHER's part must pass every key: [`stale`](Self::stale), or an exclusive full-screen program is in front.
+    /// The host now reports only exclusive full-screen, where nothing can be drawn over the program, so Windows keeps Alt+Tab there
+    /// (it knows how to take the program out of full screen, and the host reports it only while Explorer is there to run that Alt+Tab,
+    /// because as the shell Alt+Tab would otherwise show nothing at all). Over a borderless full-screen window our switcher opens.
+    /// The Windows key does NOT stand down for a full-screen program: the user who chose our Start means it in a game too, and the
+    /// dock brings its Start panel up over the program (`dock::host::peek_over_fullscreen`).
     pub fn standing_down(&self) -> bool {
         self.fullscreen.load(Ordering::Relaxed) || self.stale()
     }

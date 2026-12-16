@@ -12,8 +12,10 @@
 //! dock's shutdown) and when the global is dropped, all of it is removed.
 //!
 //! FAIL OPEN. The beat is what proves this thread is alive: when it stops (this thread stuck for a second) the hook passes every key
-//! (`rf_win::winkey::shared`). A full-screen program in front stands the switcher down too (`dock::is_fullscreen`, stamped with the
-//! beat), but only while Explorer is there to answer Alt+Tab: as the shell there is no other switcher (`windows_switcher_takes_full_screen`).
+//! (`rf_win::winkey::shared`). An exclusive full-screen program in front stands the switcher down too (`dock::is_fullscreen` plus
+//! exclusive Direct3D, stamped with the beat), but only while Explorer is there to answer Alt+Tab: as the shell there is no other
+//! switcher (`windows_switcher_takes_full_screen`). A borderless full-screen window does not stand it down, because our switcher can
+//! open over one, and choosing a window in it takes the game out of focus.
 //!
 //! WIN+E, WIN+D AND WIN+SHIFT+S (same switch as the Windows key, `shell_win_key`): Explorer answers these chords, and without it they are
 //! dead. While the shell host runs with NO Explorer owning the shell window (`live::current()` is `Shell`), Win+E opens a rustyfiles
@@ -64,8 +66,8 @@ pub fn combos_wanted(win_key: bool, mode: Option<ShellMode>) -> bool {
     win_key && mode == Some(ShellMode::Shell)
 }
 
-fn windows_switcher_takes_full_screen(fullscreen: bool, mode: Option<ShellMode>) -> bool {
-    fullscreen && mode != Some(ShellMode::Shell)
+fn windows_switcher_takes_full_screen(exclusive_fullscreen: bool, mode: Option<ShellMode>) -> bool {
+    exclusive_fullscreen && mode != Some(ShellMode::Shell)
 }
 
 /// The one line the host writes when the layer is ready (or its state changed): what each key now does. Never names a key code.
@@ -670,8 +672,13 @@ fn beat_once(cx: &mut App) -> bool {
     if !cx.has_global::<KeysHost>() {
         return false;
     }
-    let fullscreen = windows_switcher_takes_full_screen(crate::dock::is_fullscreen(cx), super::live::current());
-    if matches!(cx.global_mut::<KeysHost>().service.heartbeat(fullscreen), Beat::GaveUp) {
+    // Only exclusive full-screen stands the switcher down: nothing can be drawn over such a program, while over a borderless
+    // full-screen window our switcher can open (and choosing a window there takes the game out of focus).
+    let exclusive_fullscreen = windows_switcher_takes_full_screen(
+        crate::dock::is_fullscreen(cx) && rf_win::dock::fullscreen::exclusive_d3d(),
+        super::live::current(),
+    );
+    if matches!(cx.global_mut::<KeysHost>().service.heartbeat(exclusive_fullscreen), Beat::GaveUp) {
         log::debug!("keys: the layer has given up");
     }
     true
@@ -1123,12 +1130,12 @@ mod tests {
     }
 
     #[test]
-    fn a_full_screen_program_keeps_alt_tab_for_windows_only_while_explorer_is_there() {
+    fn an_exclusive_full_screen_program_keeps_alt_tab_for_windows_only_while_explorer_is_there() {
         use rf_win::shellhost::ShellMode::{Beside, Shell};
-        assert!(windows_switcher_takes_full_screen(true, Some(Beside)), "Explorer's switcher takes a game out of full screen");
+        assert!(windows_switcher_takes_full_screen(true, Some(Beside)), "Explorer's switcher takes an exclusive full-screen program out of full screen");
         assert!(windows_switcher_takes_full_screen(true, None), "the host has not looked yet: left to Windows, as before");
         assert!(!windows_switcher_takes_full_screen(true, Some(Shell)), "as the shell nothing else answers Alt+Tab: ours opens");
-        assert!(!windows_switcher_takes_full_screen(false, Some(Beside)) && !windows_switcher_takes_full_screen(false, Some(Shell)));
+        assert!(!windows_switcher_takes_full_screen(false, Some(Beside)) && !windows_switcher_takes_full_screen(false, Some(Shell)), "a borderless full-screen window (not exclusive) never takes Alt+Tab for Windows");
     }
 
     #[test]

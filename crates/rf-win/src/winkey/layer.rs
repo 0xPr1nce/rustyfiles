@@ -110,7 +110,7 @@ impl KeyLayer {
                 self.given_up = true;
             }
         }
-        // (the switcher stands down for a stale beat and for a full-screen program; the Windows key only for a stale beat)
+        // (the switcher stands down for a stale beat and for an exclusive full-screen program; the Windows key only for a stale beat)
         let stand_down = self.shared.standing_down();
         let stale = self.shared.stale();
         let log_only = self.shared.log_only();
