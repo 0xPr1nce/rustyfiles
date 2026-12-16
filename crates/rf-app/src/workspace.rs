@@ -5286,7 +5286,9 @@ impl Workspace {
             }
         }
         let w = if sidebar {
-            w.clamp(SIDEBAR_MIN, SIDEBAR_MAX)
+            // (the file list keeps its minimum width beside the sidebar, as it does beside the pane: 420 px used to be the end, a user
+            // asked for no limit, issue 3177)
+            w.clamp(SIDEBAR_MIN, sidebar_drag_max(self.viewport_w))
         } else {
             // (the list keeps its minimum width beside the pane and the sidebar)
             let side = if !self.sidebar_open { 0. } else if self.sidebar_rail { RAIL_W } else { self.sidebar_w };
@@ -9101,7 +9103,12 @@ fn rail_peek_bg_color(glass_on: bool, sampled: Option<Hsla>, content_bg: Hsla) -
     }
 }
 const RAIL_SNAP: f32 = 120.;
-const SIDEBAR_MAX: f32 = 420.;
+/// The widest a saved sidebar width is taken; while it is dragged it may grow as far as the list keeps its minimum width.
+const SIDEBAR_MAX: f32 = 2400.;
+/// How wide the sidebar may be dragged in a window this wide: the list keeps its minimum width (issue 3177).
+fn sidebar_drag_max(viewport_w: f32) -> f32 {
+    (viewport_w - rf_core::previewpane::LIST_MIN_W).clamp(SIDEBAR_MIN, SIDEBAR_MAX)
+}
 const PREVIEW_MIN: f32 = 220.;
 /// The widest a saved preview width is taken. While it is dragged the pane may grow as far as the list keeps its own minimum width
 /// (720 px used to be the end: too narrow to read a whole PDF page, a user asked on Threads, 2026-11-18).
@@ -11166,6 +11173,15 @@ mod tests {
     use crate::workspace::tab_terminal_dir;
     use rf_core::Location;
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn the_sidebar_may_be_dragged_wider_than_420_px_while_the_list_keeps_its_room() {
+        assert_eq!(super::sidebar_drag_max(1600.), 1600. - rf_core::previewpane::LIST_MIN_W);
+        assert!(super::sidebar_drag_max(1600.) > 420.);
+        // a narrow window never pushes the limit under the sidebar's own minimum
+        assert_eq!(super::sidebar_drag_max(300.), super::SIDEBAR_MIN);
+        assert_eq!(super::sidebar_drag_max(9000.), super::SIDEBAR_MAX);
+    }
 
     #[test]
     fn space_compares_two_selected_files_only() {
