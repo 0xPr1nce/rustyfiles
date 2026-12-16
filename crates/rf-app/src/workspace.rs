@@ -3255,6 +3255,8 @@ impl Workspace {
         // the tab's folder in a terminal, as the tab's own small button does (a Discord request, 2026-12-04: with that button
         // switched off in Settings there was no way to it from the tab)
         if let Some(dir) = self.tabs.get(ix).and_then(|t| tab_terminal_dir(t.view().read(cx).location())) {
+            #[cfg(windows)]
+            let in_explorer = dir.clone();
             let open = move |_: &mut Window, cx: &mut App| {
                 let dir = dir.clone();
                 cx.background_spawn(async move {
@@ -3263,6 +3265,21 @@ impl Workspace {
                 .detach();
             };
             items.insert(5, Item::action(t!("Terminalde aç"), MenuIcon::Lucide(L::SquareTerminal), open));
+            // the tab's folder in Windows' own File Explorer, for what only Explorer's menus carry, such as an encryption
+            // program's right-click entries (issue 2845). Explorer's own "open in new window" verb, so it is not handed back to us
+            // when rustyfiles is the default; its window is left alone by the catch of Explorer windows
+            #[cfg(windows)]
+            items.insert(
+                6,
+                Item::action(t!("Dosya Gezgini'nde aç"), MenuIcon::Lucide(L::FolderOpen), move |_, cx| {
+                    let dir = in_explorer.clone();
+                    cx.background_spawn(async move {
+                        rf_win::explorer_catch::quiet_for(std::time::Duration::from_secs(5));
+                        rf_win::default_fm::open_place_in_explorer(&dir.to_string_lossy());
+                    })
+                    .detach();
+                }),
+            );
         }
         if !saved.is_empty() {
             let open: Vec<Item> = saved
@@ -6314,7 +6331,8 @@ impl Workspace {
 
         let tab = self.active_tab().read(cx);
         let in_folder = tab.location().path().is_some();
-        let (sel, _, _) = tab.selection_summary();
+        // only the count is wanted here: selection_summary walks every selected entry (100,000 after Ctrl+A) on every frame
+        let sel = tab.selected.len();
         let has_sel = sel > 0;
         // the Extract button (discussion 677) is for a selection of archives only; worked out only while the button is on, and only for a
         // selection a glance can take in
@@ -9706,8 +9724,8 @@ fn breadcrumbs(path: &Path, real: bool) -> Vec<(String, Location)> {
     if let Some(server) = rf_win::network::server_root(path) {
         return vec![(rf_core::history::redact_credentials(&server), Location::Path(path.to_path_buf()))];
     }
-    if rf_win::ftp::is_ftp(path) {
-        return ftp_breadcrumbs(path);
+    if rf_win::ftp::is_remote(path) {
+        return remote_breadcrumbs(path);
     }
     let mut out = Vec::new();
     let mut acc = PathBuf::new();
@@ -9731,10 +9749,12 @@ fn breadcrumbs(path: &Path, real: bool) -> Vec<(String, Location)> {
     out
 }
 
-/// An FTP folder's crumbs, made from its address: the server (its user, never its password, in the label), then each folder. Taken
-/// apart as a path, `ftp://` is no root: its two slashes were lost and every crumb, and a pin made from one, became `ftp:\...`
-/// (issue 1800).
-fn ftp_breadcrumbs(path: &Path) -> Vec<(String, Location)> {
+/// The crumbs of an ftp or sftp folder are made from its address.
+/// The server comes first and each folder follows it.
+/// The password never shows in a label.
+/// Taken apart as a path the address loses its two slashes.
+/// A pin made from such a crumb then kept a broken address (issue 1800).
+fn remote_breadcrumbs(path: &Path) -> Vec<(String, Location)> {
     let s = path.to_string_lossy().replace('\\', "/");
     let Some(i) = s.find("://") else { return Vec::new() };
     let (scheme, rest) = s.split_at(i + 3);
@@ -11211,6 +11231,18 @@ mod tests {
         // the server alone, and a path that came back with backslashes
         assert_eq!(breadcrumbs(Path::new("ftp://host"), false), vec![("host".to_string(), Location::Path(PathBuf::from("ftp://host")))]);
         assert_eq!(breadcrumbs(Path::new(r"ftp://host\a"), false).last().map(|c| &c.1), Some(&Location::Path(PathBuf::from("ftp://host/a"))));
+        // the same address keeping for sftp (issue 1800)
+        let s = breadcrumbs(Path::new("sftp://u@host:2222/home/sub"), false);
+        let slocs: Vec<_> = s.iter().map(|(_, l)| l.clone()).collect();
+        assert_eq!(
+            slocs,
+            vec![
+                Location::Path(PathBuf::from("sftp://u@host:2222")),
+                Location::Path(PathBuf::from("sftp://u@host:2222/home")),
+                Location::Path(PathBuf::from("sftp://u@host:2222/home/sub")),
+            ]
+        );
+        assert_eq!(breadcrumbs(Path::new(r"sftp://host\a"), false).last().map(|c| &c.1), Some(&Location::Path(PathBuf::from("sftp://host/a"))));
     }
 
     #[test]
