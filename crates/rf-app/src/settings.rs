@@ -1481,6 +1481,10 @@ pub struct Settings {
     pub fix_name_characters: bool,
     /// F2 on several items edits their names in place, all at once (issue 435); off: the bulk rename window opens.
     pub rename_several_in_place: bool,
+    /// A new file or folder opens its inline rename box as soon as it is listed, its name selected, so the name can be typed
+    /// right away (discussion 2907). Off by default: the new item is only selected.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub rename_new_item: bool,
     pub select_on_hover: bool,
     /// Each tab as wide as its name (within the usual limits) instead of all tabs equally wide. Issue 119.
     pub tabs_fit_names: bool,
@@ -2303,6 +2307,7 @@ impl Default for Settings {
             warn_extension_change: true,
             fix_name_characters: true,
             rename_several_in_place: false,
+            rename_new_item: false,
             select_on_hover: false,
             tabs_fit_names: false,
             vertical_tabs: false,
@@ -3348,8 +3353,39 @@ pub fn update_live(cx: &mut App, f: impl FnOnce(&mut Settings)) {
     .detach();
 }
 
+/// Whether creating a file or folder starts its inline rename box at once (discussion 2907). A named rule so the Settings
+/// switch has one meaning everywhere and can be tested without a window.
+pub fn starts_rename_after_create(s: &Settings) -> bool {
+    s.rename_new_item
+}
+
 #[cfg(test)]
 mod tests {
+    /// Discussion 2907: renaming a new item right away is off until asked for, stays off in a file that never named it, and
+    /// survives a save and load once turned on.
+    #[test]
+    fn renaming_a_new_item_is_off_by_default_and_survives_save_and_load() {
+        let def = Settings::default();
+        assert!(!def.rename_new_item, "discussion 2907: off by default");
+        assert!(!super::starts_rename_after_create(&def), "a new item is only selected by default");
+        let default_toml = toml::to_string_pretty(&def).unwrap();
+        assert!(!default_toml.contains("rename_new_item"), "default settings must not gain a rename_new_item key");
+
+        let mut settings = Settings::parse_lenient("").unwrap();
+        assert!(!settings.rename_new_item);
+        settings.rename_new_item = true;
+        assert!(super::starts_rename_after_create(&settings));
+        let text = toml::to_string_pretty(&settings).unwrap();
+        assert!(text.contains("rename_new_item = true"), "{text}");
+        let restored = Settings::parse_migrated(&text).unwrap();
+        assert!(restored.rename_new_item);
+        assert!(super::starts_rename_after_create(&restored));
+
+        let explicit_off = Settings::parse_migrated("rename_new_item = false\n").unwrap();
+        assert!(!explicit_off.rename_new_item);
+        assert!(!super::starts_rename_after_create(&explicit_off));
+    }
+
     #[test]
     fn hypersearch_file_result_limit_defaults_and_survives_save_and_load() {
         let mut settings = super::Settings::parse_lenient("quick_search = true\n").unwrap();

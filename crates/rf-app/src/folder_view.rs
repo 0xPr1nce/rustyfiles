@@ -7780,20 +7780,21 @@ impl FolderView {
         self.pending_rename = true;
     }
 
-    /// A new item was created; select it and start rename as soon as the watcher lists it.
-    pub(crate) fn expect_new_item(&mut self, name: Option<String>, cx: &mut Context<Self>) {
+    /// A new item was created; select it and, when `open_rename` is set (Settings › "Rename a new item right away"), start its
+    /// rename box as soon as the watcher lists it (discussion 2907). Off, the new item is only selected.
+    pub(crate) fn expect_new_item(&mut self, name: Option<String>, open_rename: bool, cx: &mut Context<Self>) {
         if let Some(n) = name {
             self.reselect = Some(n);
-            self.rename_after_load = true;
+            self.rename_after_load = open_rename;
             self.soft_reload(cx);
         }
     }
 
     /// [`expect_new_item`] for a listing that is already on its way, so no reload of our own: inside an archive, the write
-    /// rereads the archive when it finishes, and that listing selects the new item and opens its rename box, as anywhere.
-    pub(crate) fn expect_new_item_listed(&mut self, name: String) {
+    /// rereads the archive when it finishes, and that listing selects the new item and, with `open_rename`, opens its rename box.
+    pub(crate) fn expect_new_item_listed(&mut self, name: String, open_rename: bool) {
         self.set_reselect(name);
-        self.rename_after_load = true;
+        self.rename_after_load = open_rename;
     }
 
     /// A middle click on a folder opens it in a new tab, in every view (issue 245: only Details did).

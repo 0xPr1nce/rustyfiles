@@ -3446,5 +3446,8 @@ pub const EN: &[(&str, &str)] = &[
     ("USB sürücüsünü zorla durdur / yeniden bağla", "Force-stop the USB drive / reconnect it"),
     ("Kısayol ilk çıkarılabilir USB sürücüsünü zorla durdurur; durdurulmuş bir sürücü varsa onu yeniden bağlar. Zorla durdurma yönetici yardımcısını ister", "The shortcut force-stops the first removable USB drive; if a drive is stopped it reconnects it instead. Force-stopping needs the administrator helper"),
     ("Kısayol seçin", "Choose a shortcut"),
+    // Discussion 2907: rename a new item right away. English in both places (Turkish left for the maintainer)
+    ("Rename a new item right away", "Rename a new item right away"),
+    ("After creating a new file or folder, open its name for editing at once with the name selected. Off: the new item is only selected.", "After creating a new file or folder, open its name for editing at once with the name selected. Off: the new item is only selected."),
 ];
 

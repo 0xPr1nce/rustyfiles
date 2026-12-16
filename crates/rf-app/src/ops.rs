@@ -796,7 +796,7 @@ impl FolderView {
                     return;
                 }
                 if names.len() == 1 {
-                    v.expect_new_item(names.pop(), cx);
+                    v.expect_new_item(names.pop(), true, cx);
                 } else {
                     v.select_when_listed(names, cx);
                 }
@@ -968,6 +968,8 @@ impl FolderView {
             return;
         }
         let Some(dir) = self.current_dir() else { return };
+        // discussion 2907: the Settings switch decides whether the new file or folder opens its rename box at once
+        let open_rename = crate::settings::starts_rename_after_create(&cx.global::<crate::settings::Settings>());
         // inside an archive: a folder entry, or an empty text file added to it
         if let Some((archive, inner)) = crate::archive_view::split(&dir) {
             let taken: Vec<String> = self.entries.iter().map(|e| e.name.to_string()).collect();
@@ -975,14 +977,14 @@ impl FolderView {
             if folder {
                 let name = crate::archive_view::unique_name(t!("Yeni klasör"), "", &taken);
                 crate::archive_view::mkdir_inside(cx, archive, inner, name.clone());
-                self.expect_new_item_listed(name);
+                self.expect_new_item_listed(name, open_rename);
             } else {
                 let name = crate::archive_view::unique_name(t!("Yeni metin belgesi"), ".txt", &taken);
                 let tmp = std::env::temp_dir().join(format!("rustyfiles-new-{}", std::process::id()));
                 let file = tmp.join(&name);
                 if std::fs::create_dir_all(&tmp).and_then(|_| std::fs::write(&file, b"")).is_ok() {
                     crate::archive_view::add_into(cx, archive, std::path::PathBuf::from(inner), vec![file]);
-                    self.expect_new_item_listed(name);
+                    self.expect_new_item_listed(name, open_rename);
                 }
             }
             return;
@@ -1017,7 +1019,7 @@ impl FolderView {
                     log::warn!("ftp: new item: {e}");
                     return;
                 }
-                let _ = this.update(cx, |v, cx| v.expect_new_item(Some(pick), cx));
+                let _ = this.update(cx, |v, cx| v.expect_new_item(Some(pick), open_rename, cx));
             })
             .detach();
             return;
@@ -1031,7 +1033,7 @@ impl FolderView {
                     crate::undo::push(crate::undo::UndoOp::Created { path: path.clone() });
                     let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
                     let _ = this.update(cx, |v, cx| {
-                        v.expect_new_item(name, cx);
+                        v.expect_new_item(name, open_rename, cx);
                     });
                 }
                 // (issue 1858: a failure said nothing at all, so the click looked dead)
@@ -1056,7 +1058,7 @@ impl FolderView {
                     let name = folder.file_name().map(|n| n.to_string_lossy().into_owned());
                     let _ = this.update(cx, |v, cx| {
                         crate::status_center::transfer(cx, Transfer::Move, items, folder.clone());
-                        v.expect_new_item(name, cx);
+                        v.expect_new_item(name, true, cx);
                     });
                 }
                 Err(e) => tell_new_item_failed(e, cx),
@@ -1692,7 +1694,7 @@ fn paste_as_file(what: Pasted, dir: PathBuf, view: WeakEntity<FolderView>, cx: &
         Ok(path) => {
             crate::undo::push(crate::undo::UndoOp::Created { path: path.clone() });
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
-            let _ = view.update(cx, |v, cx| v.expect_new_item(name, cx));
+            let _ = view.update(cx, |v, cx| v.expect_new_item(name, true, cx));
         }
         Err(e) => log::warn!("paste as a file: {e:#}"),
     })
