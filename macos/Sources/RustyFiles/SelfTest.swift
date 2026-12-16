@@ -99,6 +99,45 @@ enum SelfTest {
         tileItem.prepareForReuse()
         check(!tileItem.tile.hovered && tileItem.tile.hoverPoint == nil, "a reused grid tile forgets the old item's hover")
 
+        // Folder previews in Tiles (issue 3249): the collage the tile gate asks for, and the
+        // signals the gate itself reads (a package, a custom icon) where they live.
+        do {
+            func pngData(_ color: NSColor) -> Data {
+                let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 32, bitsPerSample: 8, samplesPerPixel: 4,
+                                           hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+                color.setFill()
+                NSRect(x: 0, y: 0, width: 32, height: 32).fill()
+                NSGraphicsContext.restoreGraphicsState()
+                return rep.representation(using: .png, properties: [:])!
+            }
+            let pics = root.appendingPathComponent("folder-preview")
+            try? fm.createDirectory(at: pics, withIntermediateDirectories: true)
+            try? pngData(.blue).write(to: pics.appendingPathComponent("a.png"))
+            try? pngData(.red).write(to: pics.appendingPathComponent("b.png"))
+            try? "text".write(to: pics.appendingPathComponent("c.txt"), atomically: true, encoding: .utf8)
+            let preview = ThumbnailCache.folderCollage(pics.path, side: 96, scale: 2)
+            check(preview != nil && preview!.width == 192 && preview!.height == 192,
+                  "a folder with pictures gets a preview collage (issue 3249)")
+            let empty = root.appendingPathComponent("folder-preview-empty")
+            try? fm.createDirectory(at: empty, withIntermediateDirectories: true)
+            check(ThumbnailCache.folderCollage(empty.path, side: 96, scale: 2) == nil,
+                  "an empty folder gets no preview and keeps the folder icon (issue 3249)")
+            let plain = root.appendingPathComponent("folder-preview-plain")
+            try? fm.createDirectory(at: plain, withIntermediateDirectories: true)
+            try? "text".write(to: plain.appendingPathComponent("only.txt"), atomically: true, encoding: .utf8)
+            check(ThumbnailCache.folderCollage(plain.path, side: 96, scale: 2) == nil,
+                  "a folder with no picturable children gets no preview (issue 3249)")
+            check(ItemDisplay.isPackageDirectory(named: "Demo.app", extraExtensions: [])
+                    && !ItemDisplay.isPackageDirectory(named: "Demo", extraExtensions: []),
+                  "a package is detected as one, so its tile keeps the package icon (issue 3249)")
+            let icon = NSImage(size: NSSize(width: 32, height: 32), flipped: false) { r in NSColor.systemPink.setFill(); r.fill(); return true }
+            let set = NSWorkspace.shared.setIcon(icon, forFile: pics.path, options: [])
+            check(set && ItemDisplay.hasOwnIcon(pics.path),
+                  "a folder with an icon of its own is detected, so its tile keeps that icon (issue 3249)")
+        }
+
         var crc = CRC32()
         crc.update(Data("123456789".utf8))
         check(crc.value == 0xCBF4_3926, "CRC32 gives the standard check value")

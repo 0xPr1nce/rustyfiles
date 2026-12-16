@@ -2895,6 +2895,16 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
                     item.tile.picture.image = image
                     item.tile.isThumbnail = true
                 }
+            } else if entry.isDir && AppSettings.showThumbnails && archive == nil && !display.isPackage(entry)
+                && !ItemDisplay.hasOwnIcon(path) {
+                // a plain folder previews its contents (issue 3249); a package or a folder with an
+                // icon of its own keeps that icon, already set above
+                let scale = collectionView.window?.backingScaleFactor ?? 2
+                ThumbnailCache.shared.requestFolderPreview(path, key: thumbKey, scale: scale) { [weak item] image in
+                    guard let item, item.thumbKey == thumbKey else { return }
+                    item.tile.picture.image = image
+                    item.tile.isThumbnail = true
+                }
             }
         }
         return item
