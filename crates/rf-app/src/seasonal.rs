@@ -40,6 +40,16 @@ pub fn on(cx: &App) -> bool {
     cx.try_global::<Settings>().is_some_and(|s| s.seasonal_decor) && season_now().is_some()
 }
 
+/// Whether the Dock is decorated by these settings: the decorations are on and not kept off the Dock (`seasonal_decor_no_dock`).
+pub fn dock_decorated(s: &Settings) -> bool {
+    s.seasonal_decor && !s.seasonal_decor_no_dock
+}
+
+/// [`on`] for the Dock and its Start menu: the snow and the frost there can be turned off on their own, while the windows keep theirs.
+pub fn on_dock(cx: &App) -> bool {
+    cx.try_global::<Settings>().is_some_and(dock_decorated) && season_now().is_some()
+}
+
 // ------------------------------------------------------------------------------------------------ snow on the Dock
 
 /// A cap of snow on the top edge of a glass. `glass`: the glass in the element's own coordinates (logical px: x, y, width, height);
@@ -337,6 +347,23 @@ fn in_field(x: f32, y: f32, w: f32, h: f32, top: f32, bottom: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{Season, snow_outline};
+
+    #[test]
+    fn the_dock_can_be_left_undecorated_while_the_windows_keep_their_frost() {
+        // as before the switch: the Dock is decorated whenever the decorations are on
+        let mut s = crate::settings::Settings { seasonal_decor: true, ..Default::default() };
+        assert!(!s.seasonal_decor_no_dock);
+        assert!(super::dock_decorated(&s));
+        // "Not on the Dock": the Dock goes plain, the switch for the windows stays as it is
+        s.seasonal_decor_no_dock = true;
+        assert!(!super::dock_decorated(&s));
+        assert!(s.seasonal_decor);
+        // with the decorations off nothing is decorated, whatever the Dock's switch says
+        s.seasonal_decor = false;
+        assert!(!super::dock_decorated(&s));
+        s.seasonal_decor_no_dock = false;
+        assert!(!super::dock_decorated(&s));
+    }
 
     #[test]
     fn a_field_narrower_than_two_radii_does_not_panic() {
