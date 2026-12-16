@@ -55,6 +55,17 @@ pub fn pin_labels(pins: &[(String, &std::path::Path)]) -> Vec<String> {
         .collect()
 }
 
+/// The name a pinned folder is shown with. A pin named after its folder keeps that name as it is (issue 2934: a folder
+/// named Test was shown with the Chinese word for test because the name went through the interface translation). Only a
+/// built in folder title is translated. A folder with a name of its own in desktop.ini shows that name.
+pub fn pin_title(pin: &Pinned) -> String {
+    if pin.title == rf_core::history::pin_name(&pin.path) {
+        rf_win::localized::label_if_known(&pin.path).map_or_else(|| pin.title.clone(), |l| l.to_string())
+    } else {
+        crate::i18n::td(&pin.title)
+    }
+}
+
 #[cfg(test)]
 mod pin_label_tests {
     use std::path::Path;
@@ -66,6 +77,12 @@ mod pin_label_tests {
         // a drive's root has no parent to name
         let roots = [("D:".to_string(), Path::new(r"D:\")), ("D:".to_string(), Path::new(r"D:\"))];
         assert_eq!(super::pin_labels(&roots), ["D:", "D:"]);
+    }
+
+    #[test]
+    fn a_pin_named_after_its_folder_keeps_that_name() {
+        let pin = super::Pinned { title: "Test".to_string(), path: std::path::PathBuf::from(r"C:\work\Test"), icon: super::L::Folder, shell_icon: None };
+        assert_eq!(super::pin_title(&pin), "Test");
     }
 
     /// The sidebar's user folders section lists them in the alphabetical order of their names, as "This PC" did (accents aside).
@@ -119,6 +136,10 @@ pub struct Recent {
     pub target: PathBuf,
     pub used_ms: i64,
     pub is_dir: bool,
+    /// The file's size, when it is a file and the metadata could be read (folders and dead paths keep `None`).
+    pub size: Option<u64>,
+    /// When the file was created, when Windows keeps that stamp (Home's Recent can filter by it).
+    pub created_ms: Option<i64>,
 }
 
 /// Adds `path` to the sidebar's Drives section, or takes it out when it is there (issue 408).
@@ -192,10 +213,20 @@ fn ms_of(t: std::time::SystemTime) -> i64 {
     t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
+/// Whether the recent list may ask the disk about `p` on its own. A path inside a WSL distribution is left alone: the
+/// asking itself starts a stopped distribution and its virtual machine although nobody opened anything there (issue 3056).
+/// The sidebar icon probe learned the same lesson in issue 2087.
+fn recent_probe_allowed(p: &std::path::Path) -> bool {
+    !rf_win::fastcopy::on_wsl(p)
+}
+
 /// The files that came into Downloads in the last [`ARRIVAL_DAYS`] days (by when they were made there), newest first. A download
 /// still being written (.crdownload, .part, .tmp) is left out.
 fn recent_downloads(limit: usize) -> Vec<Recent> {
     let Some(dir) = rf_win::known::KnownFolder::Downloads.path() else { return Vec::new() };
+    if !recent_probe_allowed(&dir) {
+        return Vec::new();
+    }
     let since = ms_of(std::time::SystemTime::now()) - ARRIVAL_DAYS * 86_400_000;
     let mut out = arrived_in(&dir, since);
     out.sort_by(|a, b| b.used_ms.cmp(&a.used_ms));
@@ -250,11 +281,28 @@ fn arrived_file(e: &std::fs::DirEntry, meta: &std::fs::Metadata, since: i64) -> 
         return None;
     }
     let at = ms_of(meta.created().or_else(|_| meta.modified()).ok()?);
-    (at >= since).then(|| Recent { name, target: e.path(), used_ms: at, is_dir: false })
+    (at >= since).then(|| Recent {
+        name,
+        target: e.path(),
+        used_ms: at,
+        is_dir: false,
+        size: Some(meta.len()),
+        created_ms: meta.created().ok().map(ms_of),
+    })
 }
 
 #[cfg(test)]
 mod arrived_tests {
+    #[test]
+    fn the_recent_list_never_probes_a_wsl_path_on_its_own() {
+        use std::path::Path;
+        assert!(!super::recent_probe_allowed(Path::new(r"\\wsl.localhost\Debian\home\me\a.kmz")));
+        assert!(!super::recent_probe_allowed(Path::new(r"\\wsl$\Debian\home")));
+        assert!(!super::recent_probe_allowed(Path::new(r"\\?\UNC\wsl.localhost\Debian\x")));
+        assert!(super::recent_probe_allowed(Path::new(r"C:\Users\me\Downloads\a.pdf")));
+        assert!(super::recent_probe_allowed(Path::new(r"\\nas\share\a.pdf")));
+    }
+
     #[test]
     fn files_in_downloads_and_in_its_folders_one_level_down_count_and_deeper_ones_do_not() {
         let root = std::env::temp_dir().join(format!("rf-arrived-{}", std::process::id()));
@@ -315,11 +363,69 @@ fn arrivals() -> Vec<Recent> {
     let list = with_arrivals(|l| l.clone());
     list.into_iter()
         .filter(|(_, at)| *at >= since)
+        .filter(|(p, _)| recent_probe_allowed(p))
         .filter_map(|(p, at)| {
             let meta = std::fs::metadata(&p).ok()?;
-            Some(Recent { name: p.file_name()?.to_string_lossy().into_owned(), target: p, used_ms: at, is_dir: meta.is_dir() })
+            Some(Recent {
+                name: p.file_name()?.to_string_lossy().into_owned(),
+                target: p,
+                used_ms: at,
+                is_dir: meta.is_dir(),
+                size: (!meta.is_dir()).then(|| meta.len()),
+                created_ms: meta.created().ok().map(ms_of),
+            })
         })
         .collect()
+}
+
+/// What each recent-items link pointed at when it was last read, with the link's own time: a link is read through COM (a shell link
+/// object each), which was done again for up to 90 links in every new window although the Recent folder had not changed. A link
+/// that was written again has a new time and is read again.
+static LINK_TARGETS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<PathBuf, (std::time::SystemTime, Option<PathBuf>)>>> = std::sync::LazyLock::new(Default::default);
+
+/// The target of `link` (written at `written`): the remembered one when the link has not been written since, else `read` asks the
+/// link and the answer, a missing one too, is remembered. Pure but for `read`.
+fn cached_target(
+    cache: &mut std::collections::HashMap<PathBuf, (std::time::SystemTime, Option<PathBuf>)>,
+    link: &std::path::Path,
+    written: std::time::SystemTime,
+    read: impl FnOnce(&std::path::Path) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    if let Some((at, target)) = cache.get(link)
+        && *at == written
+    {
+        return target.clone();
+    }
+    let target = read(link);
+    cache.insert(link.to_path_buf(), (written, target.clone()));
+    target
+}
+
+#[cfg(test)]
+mod link_cache_tests {
+    use super::cached_target;
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn a_link_is_read_once_until_it_is_written_again() {
+        let mut cache = Default::default();
+        let t0 = SystemTime::UNIX_EPOCH + Duration::from_secs(100);
+        let link = Path::new(r"C:\r\a.lnk");
+        let mut reads = 0;
+        let mut ask = |cache: &mut _, at, answer: Option<&str>| {
+            cached_target(cache, link, at, |_| {
+                reads += 1;
+                answer.map(PathBuf::from)
+            })
+        };
+        assert_eq!(ask(&mut cache, t0, Some(r"D:\x")), Some(PathBuf::from(r"D:\x")));
+        assert_eq!(ask(&mut cache, t0, Some(r"D:\other")), Some(PathBuf::from(r"D:\x")), "not asked again");
+        assert_eq!(ask(&mut cache, t0 + Duration::from_secs(1), Some(r"D:\y")), Some(PathBuf::from(r"D:\y")), "written again");
+        assert_eq!(ask(&mut cache, t0 + Duration::from_secs(2), None), None);
+        assert_eq!(ask(&mut cache, t0 + Duration::from_secs(2), Some(r"D:\z")), None, "a link that named nothing is not asked again either");
+        assert_eq!(reads, 3);
+    }
 }
 
 /// Windows' own "recent items" (%APPDATA%\Microsoft\Windows\Recent\*.lnk), newest first.
@@ -334,20 +440,26 @@ fn windows_recent(limit: usize) -> Vec<Recent> {
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .collect();
     links.sort_by(|a, b| b.0.cmp(&a.0));
+    links.truncate(limit * 3);
+    let mut cache = LINK_TARGETS.lock().unwrap_or_else(|p| p.into_inner());
+    // (only the links of this reading stay: the folder's old ones are gone)
+    cache.retain(|k, _| links.iter().any(|(_, l)| l == k));
     let mut out: Vec<Recent> = Vec::new();
-    for (t, link) in links.into_iter().take(limit * 3) {
-        let Ok(info) = rf_win::shortcut::resolve(&link) else { continue };
-        if info.target.as_os_str().is_empty() || out.iter().any(|r| r.target == info.target) {
+    for (t, link) in links {
+        let Some(target) = cached_target(&mut cache, &link, t, |l| rf_win::shortcut::resolve(l).ok().map(|i| i.target)) else { continue };
+        if target.as_os_str().is_empty() || !recent_probe_allowed(&target) || out.iter().any(|r| r.target == target) {
             continue;
         }
-        let Ok(meta) = std::fs::metadata(&info.target) else { continue };
+        let Ok(meta) = std::fs::metadata(&target) else { continue };
         out.push(Recent {
             // a drive's root has no file name (a terminal or a program opened on "D:\" puts it here): it is shown by its path, not
             // as an empty row (issue 623)
-            name: info.target.file_name().map_or_else(|| info.target.display().to_string(), |n| n.to_string_lossy().into_owned()),
-            target: info.target,
+            name: target.file_name().map_or_else(|| target.display().to_string(), |n| n.to_string_lossy().into_owned()),
+            target,
             used_ms: t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0),
             is_dir: meta.is_dir(),
+            size: (!meta.is_dir()).then(|| meta.len()),
+            created_ms: meta.created().ok().map(ms_of),
         });
         if out.len() >= limit {
             break;
@@ -358,7 +470,10 @@ fn windows_recent(limit: usize) -> Vec<Recent> {
 
 /// The two lists show the same files at the same times: nothing to draw again.
 fn same_recent(a: &[Recent], b: &[Recent]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.target == y.target && x.used_ms == y.used_ms && x.is_dir == y.is_dir)
+    a.len() == b.len()
+        && a.iter()
+            .zip(b)
+            .all(|(x, y)| x.target == y.target && x.used_ms == y.used_ms && x.is_dir == y.is_dir && x.size == y.size && x.created_ms == y.created_ms)
 }
 
 /// Whether two paths name the same folder, whatever the letters' case and a trailing separator. Pure.
@@ -470,6 +585,12 @@ pub struct Places {
     recent_read: Option<std::time::Instant>,
     /// The watch on Windows' Recent folder (see `watch_recent`).
     _recent_watch: Option<rf_win::watch::DirWatch>,
+    /// The cloud / WSL entries have been read (the other half of `extras_loaded`).
+    cloud_done: bool,
+    /// The first reading of the recent items (see `first_recent`): waiting its moment, or reading.
+    _first_recent: Option<Task<()>>,
+    /// The first reading has been asked for now (Home is shown), not for later.
+    first_recent_now: bool,
 }
 
 impl Places {
@@ -500,6 +621,9 @@ impl Places {
                 _recent_task: None,
                 recent_read: None,
                 _recent_watch: None,
+                cloud_done: false,
+                _first_recent: None,
+                first_recent_now: false,
             };
         this.refresh(cx);
         this.watch_recent(cx);
@@ -508,18 +632,21 @@ impl Places {
         // and the pins, when they change anywhere (a pinned folder deleted or renamed: `pins_follow`)
         let mut pins = cx.global::<crate::settings::Settings>().pinned.clone();
         let mut recycle_theme = cx.global::<crate::settings::Settings>().windows_file_explorer_theme;
+        let mut show_libraries = cx.global::<crate::settings::Settings>().show_libraries;
         cx.observe_global::<crate::settings::Settings>(move |p, cx| {
             let now = rf_win::drives::hidden();
             let settings = cx.global::<crate::settings::Settings>();
             let now_pins = settings.pinned.clone();
+            let now_libraries = settings.show_libraries;
             let now_recycle_theme = settings.windows_file_explorer_theme;
             if recycle_theme && !now_recycle_theme {
                 p.set_recycle_icon_hovered(false, cx);
             }
             recycle_theme = now_recycle_theme;
-            if now != hidden || now_pins != pins {
+            if now != hidden || now_pins != pins || now_libraries != show_libraries {
                 hidden = now;
                 pins = now_pins;
+                show_libraries = now_libraries;
                 p.refresh(cx);
             }
         })
@@ -705,8 +832,48 @@ impl Places {
         }));
     }
 
+    /// Home is shown: the recent items it lists are read now, not at the moment `refresh` set for them.
+    pub fn ensure_recent(&mut self, cx: &mut Context<Self>) {
+        if self.recent_read.is_none() && !self.first_recent_now {
+            self.first_recent(None, cx);
+        }
+    }
+
+    /// The first reading of the recent items, `delay` after it was asked for (`None`: at once; it also takes the place of one that
+    /// is still waiting). WHY LATER: the list is shown by Home and by the jump list only, and its reading (a shortcut file resolved
+    /// for each item) took 60 to 100 ms of CPU in the first seconds of a start that opens a folder, which the first window does not wait for.
+    fn first_recent(&mut self, delay: Option<std::time::Duration>, cx: &mut Context<Self>) {
+        self.first_recent_now = delay.is_none();
+        self._first_recent = Some(cx.spawn(async move |this, cx| {
+            if let Some(d) = delay {
+                cx.background_executor().timer(d).await;
+            }
+            let began = std::time::Instant::now();
+            let removed: Vec<(std::path::PathBuf, i64)> = cx.try_read_global::<crate::settings::Settings, _>(|s, _| s.recent_removed.clone()).unwrap_or_default();
+            let (recent, tracking) = cx
+                .background_spawn(async move {
+                    let recent = recent_without(load_recent(RECENT_SHOWN), &removed);
+                    rf_win::localized::warm(recent.iter().filter(|r| r.is_dir).flat_map(|r| crate::nav_touch::label_paths(&r.target)));
+                    (recent, rf_win::dock::startrecent::recent_tracking_on())
+                })
+                .await;
+            let _ = this.update(cx, |p, cx| {
+                if p.recent_read.is_none_or(|at| at <= began) {
+                    p.recent = recent;
+                    p.recent_off = !tracking;
+                    p.recent_read = Some(began);
+                }
+                p.extras_loaded = p.cloud_done;
+                cx.notify();
+            });
+        }));
+    }
+
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let user_pins = cx.try_global::<crate::settings::Settings>().and_then(|s| s.pinned.clone());
+        // (the libraries are listed in the sidebar only when the setting is on; reading them costs 30 to 50 ms of CPU at a start, and a
+        // library that is opened some other way is read by its own listing: `Msg::LibrarySave`)
+        let want_libraries = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.show_libraries);
         // Two pieces of work, so that the sidebar does not wait for the slow one. The recent items ask the disk about the place each
         // one names (a stat each), and so do the cloud entries (OneDrive, Dropbox, Google Drive...); a place that has to wake up first
         // (an offline share, a sleeping disk, a WSL folder opened lately) answers after seconds. The WSL distributions are read from
@@ -741,30 +908,59 @@ impl Places {
             };
             // (less the drives the user hides and the ones Explorer hides)
             let drives = rf_win::drives::visible_drives();
-            let libraries = rf_win::libraries::list();
+            let libraries = if want_libraries { rf_win::libraries::list() } else { Vec::new() };
             let network = rf_win::network::network_shortcuts();
             log::debug!("places: pins, drives, libraries and network read in {} ms", t.elapsed().as_millis());
             (pinned, user_folders, drives, libraries, network)
         });
         let began = std::time::Instant::now();
+        // The first reading of the recent items waits (see `first_recent`): only Home and the jump list show them, and reading them
+        // costs 60 to 100 ms of CPU in the first seconds of a start that opens a folder. The cloud entries go on now: the sidebar has them.
+        let first = self.recent_read.is_none();
+        if first && self._first_recent.is_none() {
+            self.first_recent(Some(std::time::Duration::from_secs(3)), cx);
+        }
         // "Remove from recent items" (issue 2360): read the removals here, on the UI thread, before the background read
         let removed: Vec<(std::path::PathBuf, i64)> = cx.try_global::<crate::settings::Settings>().map(|s| s.recent_removed.clone()).unwrap_or_default();
         let extras = cx.background_spawn(async move {
-            let recent = recent_without(load_recent(RECENT_SHOWN), &removed);
-            // the localized names the jump list and the Home view show for these folders are read here, on this thread: the
-            // drawing only looks in the cache (see rf_win::localized::label_if_known)
-            rf_win::localized::warm(recent.iter().filter(|r| r.is_dir).flat_map(|r| crate::nav_touch::label_paths(&r.target)));
-            let r = (recent, rf_win::dock::startrecent::recent_tracking_on(), load_cloud_and_wsl());
+            let recent = if first {
+                None
+            } else {
+                let recent = recent_without(load_recent(RECENT_SHOWN), &removed);
+                // the localized names the jump list and the Home view show for these folders are read here, on this thread: the
+                // drawing only looks in the cache (see rf_win::localized::label_if_known)
+                rf_win::localized::warm(recent.iter().filter(|r| r.is_dir).flat_map(|r| crate::nav_touch::label_paths(&r.target)));
+                Some((recent, rf_win::dock::startrecent::recent_tracking_on()))
+            };
+            let r = (recent, load_cloud_and_wsl());
             log::debug!("places: recent, cloud and WSL read in {} ms", began.elapsed().as_millis());
             r
         });
         self._task = Some(cx.spawn(async move |this, cx| {
-            let (pinned, user_folders, drives, libraries, network) = work.await;
+            let (pinned, user_folders, mut drives, libraries, network) = work.await;
             // the names of the pinned folders and of the folders above them (the breadcrumb of a click on a pin), read off the UI
             // thread and not in the piece the sidebar waits for
             let pin_paths: Vec<PathBuf> = pinned.iter().chain(user_folders.iter().map(|(_, f)| f)).flat_map(|p| crate::nav_touch::label_paths(&p.path)).collect();
             let pin_names = cx.background_spawn(async move { rf_win::localized::warm(pin_paths) });
             let _ = this.update(cx, |p, cx| {
+                // Demo hook (#3065): with RUSTYFILES_EJECT_FAKE=1 a made-up removable Z: drive is listed until it is force-stopped,
+                // and comes back once it is reconnected (the same switch the Dock's eject panel uses).
+                if std::env::var_os("RUSTYFILES_EJECT_FAKE").is_some() {
+                    drives.retain(|d| d.letter != 'Z');
+                    if !crate::stopped_drives::is_stopped('Z', cx) {
+                        drives.push(Drive {
+                            root: PathBuf::from("Z:\\"),
+                            letter: 'Z',
+                            label: "DENEME".to_string(),
+                            kind: DriveKind::Removable,
+                            total: 0,
+                            free: 0,
+                            fs: String::new(),
+                            external: false,
+                            no_media: false,
+                        });
+                    }
+                }
                 // A drive that is gone from the system (unplugged, ejected elsewhere) takes the panes on it Home, as our own eject does
                 // (issue 764: Explorer closes such tabs; going Home keeps the window's tabs as they were). A drive only hidden from the
                 // list is still there and is left alone.
@@ -781,22 +977,27 @@ impl Places {
                 p.pinned = pinned;
                 p.user_folders = user_folders;
                 p.drives = drives;
+                // a drive that is back in the active list (replugged or reconnected) leaves the disconnected rows
+                crate::stopped_drives::retain_present(&p.drives, cx);
                 p.libraries = libraries;
                 p.network = network;
                 p.loaded = true;
                 p.remember_read();
                 cx.notify();
             });
-            let (recent, tracking, cloud) = extras.await;
+            let (recent, cloud) = extras.await;
             let _ = this.update(cx, |p, cx| {
                 // (the cloud entries can take seconds: the watch may have read the recent items again meanwhile)
-                if p.recent_read.is_none_or(|at| at <= began) {
+                if let Some((recent, tracking)) = recent
+                    && p.recent_read.is_none_or(|at| at <= began)
+                {
                     p.recent = recent;
                     p.recent_off = !tracking;
                     p.recent_read = Some(began);
                 }
                 p.cloud = cloud;
-                p.extras_loaded = true;
+                p.cloud_done = true;
+                p.extras_loaded = p.recent_read.is_some();
                 p.remember_read();
                 cx.notify();
             });
@@ -865,6 +1066,8 @@ pub fn pins_after(pins: &[std::path::PathBuf], from: &std::path::Path, to: Optio
 /// Applies [`pins_after`] to the user's own pin list (the default pins, when the user never changed them, are the known folders and
 /// stay as they are).
 pub fn pins_follow(cx: &mut App, from: &std::path::Path, to: Option<&std::path::Path>) {
+    // (the sidebar's folder groups follow it too)
+    crate::sidebar_groups::follow(cx, from, to);
     let Some(list) = cx.global::<crate::settings::Settings>().pinned.clone() else { return };
     if let Some(next) = pins_after(&list, from, to) {
         crate::settings::update(cx, move |s| s.pinned = Some(next));
@@ -979,7 +1182,7 @@ mod recent_merge_tests {
     use std::path::PathBuf;
 
     fn r(p: &str, at: i64) -> Recent {
-        Recent { name: p.into(), target: PathBuf::from(p), used_ms: at, is_dir: false }
+        Recent { name: p.into(), target: PathBuf::from(p), used_ms: at, is_dir: false, size: None, created_ms: None }
     }
 
     /// Issue 421: downloads and copies join Windows' recent items: newest first, each place once, at most the limit.

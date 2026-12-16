@@ -207,7 +207,8 @@ pub fn start(cx: &mut App) -> Sources {
     });
     let bt_tx = tx.clone();
     let last_devices = std::sync::Mutex::new(None::<Vec<Device>>);
-    let bt_sub = bluetooth::subscribe(move |snap| {
+    // (issue 3184: this one runs with nothing open, so it is not read every few seconds like the panel's)
+    let bt_sub = bluetooth::subscribe_paced(bluetooth::Pace::Background, move |snap| {
         let mut prev = last_devices.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(before) = prev.as_ref() {
             for d in headset_connected(before, &snap.devices) {
