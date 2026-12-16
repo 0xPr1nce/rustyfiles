@@ -735,6 +735,9 @@ mod win {
             if want {
                 // the marker first: if the process dies between the swap and the marker, nobody would know to put them back
                 if std::fs::write(marker(), b"1").is_err() {
+                    // Nothing changed, so the wait above returns at once: without a pause this loop took a whole core for as
+                    // long as the temp folder could not be written.
+                    std::thread::sleep(std::time::Duration::from_millis(500));
                     continue;
                 }
                 for id in IDS {
