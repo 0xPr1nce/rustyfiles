@@ -778,6 +778,8 @@ struct Cols {
     created: bool,
     kind: bool,
     size: bool,
+    /// Media duration (discussion 3039), shown in local folders only.
+    duration: bool,
     tags: bool,
     git: bool,
     sync: bool,
@@ -788,7 +790,7 @@ struct Cols {
 /// The widths the Details columns after Name are drawn at (see `FolderView::drawn_widths`).
 struct DrawnWidths {
     /// as `FolderView::col_widths`
-    cols: [f32; 12],
+    cols: [f32; 13],
     /// the Type column's (Location in results from several folders)
     kind: Pixels,
     /// the property columns', in their order
@@ -799,11 +801,13 @@ struct DrawnWidths {
 
 /// The heatmap's age column's index for the column drag (see `col_widths`).
 const AGE_COL: usize = 11;
-/// The Name column's index for the column drag (the other columns are 0..12, see `col_widths`).
-const NAME_COL: usize = 12;
+/// The Duration column's index for the column drag (see `col_widths`).
+const DURATION_COL: usize = 12;
+/// The Name column's index for the column drag (the other columns are 0..13, see `col_widths`).
+const NAME_COL: usize = 13;
 /// The Location column's index for the column drag: in search results it stands where the Type column stands in a folder, but it
 /// keeps a width of its own (`ColumnPrefs::location_width`, issue 2417).
-const LOCATION_COL: usize = 13;
+const LOCATION_COL: usize = 14;
 
 /// With the heatmap on and its style "column", Details shows the age as a coloured badge in a column of its own instead of
 /// tinting every row (issue 352 asked for the date column coloured by age, as One Commander's "Color File Age"); the other
@@ -842,11 +846,12 @@ pub(crate) enum ColKey {
     Created,
     Kind,
     Size,
+    Duration,
 }
 
 impl ColKey {
     /// The order they always stood in.
-    pub(crate) const DEFAULT: [ColKey; 12] = [
+    pub(crate) const DEFAULT: [ColKey; 13] = [
         ColKey::Tags,
         ColKey::Git,
         ColKey::Sync,
@@ -859,6 +864,7 @@ impl ColKey {
         ColKey::Created,
         ColKey::Kind,
         ColKey::Size,
+        ColKey::Duration,
     ];
 
     /// The name the order is saved under.
@@ -876,6 +882,7 @@ impl ColKey {
             ColKey::Created => "created",
             ColKey::Kind => "type",
             ColKey::Size => "size",
+            ColKey::Duration => "duration",
         }
     }
 
@@ -1004,6 +1011,20 @@ mod col_order_tests {
         let saved = ["type".to_string(), "modified".to_string(), "size".to_string()];
         let order = col_order(&saved);
         assert_eq!(&order[..4], &[ColKey::Kind, ColKey::ModifiedAge, ColKey::Modified, ColKey::Size]);
+    }
+
+    #[test]
+    fn the_duration_column_has_its_name_and_takes_part_in_order_and_drag() {
+        assert!(ColKey::DEFAULT.contains(&ColKey::Duration));
+        assert_eq!(ColKey::Duration.name(), "duration");
+        assert_eq!(ColKey::of_name("duration"), Some(ColKey::Duration));
+        let saved = vec!["duration".to_string(), "size".to_string()];
+        let o = col_order(&saved);
+        assert_eq!(&o[..2], &[ColKey::Duration, ColKey::Size]);
+        assert_eq!(o.len(), ColKey::DEFAULT.len(), "every column once");
+        let moved = col_moved(&ColKey::DEFAULT, ColKey::Duration, ColKey::Modified);
+        assert_eq!(moved.iter().position(|k| *k == ColKey::Duration), ColKey::DEFAULT.iter().position(|k| *k == ColKey::Modified));
+        assert_eq!(moved.len(), ColKey::DEFAULT.len());
     }
 
     #[test]
@@ -1372,7 +1393,7 @@ pub struct FolderView {
     row_size: u8,
     /// Column resize in progress: (column, mouse x at start, width at start), live widths.
     col_drag: Option<(usize, f32, f32)>,
-    col_live: Option<[f32; 12]>,
+    col_live: Option<[f32; 13]>,
     /// While the heatmap's age column shows, a redraw every 30 seconds, so that "5 min" does not stay "5 min".
     age_refresh: Option<Task<()>>,
     /// The grouped Grid's lines and, per visible index, the line its row of tiles starts at; with what they were made for (rows,
@@ -8329,12 +8350,13 @@ impl FolderView {
 
     /// Column widths (modified, created, type, size, tags, git, sync): the live drag, else Settings, with every column nobody has
     /// dragged at the width its content measures (`auto_cols.rs`).
-    /// …then the commit columns at 7..11 and the modified age at 11.
-    fn col_widths(&self, cx: &App) -> [f32; 12] {
+    /// …then the commit columns at 7..11, the modified age at 11 and the duration at 12.
+    fn col_widths(&self, cx: &App) -> [f32; 13] {
         self.col_live.unwrap_or_else(|| {
             let c = self.col_prefs(cx);
             let (a, b, g) = (c.widths, c.extra_widths, c.git_widths);
-            self.auto_cols.apply([a[0], a[1], a[2], a[3], b[0], b[1], b[2], g[0], g[1], g[2], g[3], c.modified_age_width].map(f32::from))
+            self.auto_cols
+                .apply([a[0], a[1], a[2], a[3], b[0], b[1], b[2], g[0], g[1], g[2], g[3], c.modified_age_width, c.duration_width].map(f32::from))
         })
     }
 
@@ -8396,7 +8418,9 @@ impl FolderView {
         let author = take(c.git_author && repo, w[8]);
         let hash = take(c.git_hash && repo, w[10]);
         let modified_age = heat_column(cx.global::<crate::settings::Settings>()) && self.view_mode == ViewMode::Details;
-        Cols { modified, modified_age, created, kind, size, tags, git, sync, commit: [message, author, date, hash] }
+        // (durations come from Windows property handlers, so the column is offered only where they run)
+        let duration = take(c.duration && self.view_mode == ViewMode::Details && self.props_local(), w[DURATION_COL]);
+        Cols { modified, modified_age, created, kind, size, duration, tags, git, sync, commit: [message, author, date, hash] }
     }
 
     /// The Details columns after Name, sideways: how wide they are together, and how much of that the pane shows beside the Name
@@ -8434,6 +8458,7 @@ impl FolderView {
                     ColKey::Created => (vis.created, 1),
                     ColKey::Kind => (vis.kind, 2),
                     ColKey::Size => (vis.size, 3),
+                    ColKey::Duration => (vis.duration, DURATION_COL),
                 };
                 on.then_some(i)
             })
@@ -8475,7 +8500,7 @@ impl FolderView {
         let vis = self.visible_cols(cx);
         let w = self.col_widths(cx);
         let mut used = 0.;
-        for (on, width) in [(vis.modified, w[0]), (vis.modified_age, w[AGE_COL]), (vis.created, w[1]), (vis.size, w[3]), (vis.tags, w[4]), (vis.git, w[5]), (vis.sync, w[6])] {
+        for (on, width) in [(vis.modified, w[0]), (vis.modified_age, w[AGE_COL]), (vis.created, w[1]), (vis.size, w[3]), (vis.duration, w[DURATION_COL]), (vis.tags, w[4]), (vis.git, w[5]), (vis.sync, w[6])] {
             if on {
                 used += width;
             }
@@ -8573,7 +8598,7 @@ impl FolderView {
         let vis = self.visible_cols(cx);
         let w = self.col_widths(cx);
         let mut used = 0.;
-        for (on, width) in [(vis.modified, w[0]), (vis.modified_age, w[AGE_COL]), (vis.created, w[1]), (vis.size, w[3]), (vis.tags, w[4]), (vis.git, w[5]), (vis.sync, w[6])] {
+        for (on, width) in [(vis.modified, w[0]), (vis.modified_age, w[AGE_COL]), (vis.created, w[1]), (vis.size, w[3]), (vis.duration, w[DURATION_COL]), (vis.tags, w[4]), (vis.git, w[5]), (vis.sync, w[6])] {
             if on {
                 used += width;
             }
@@ -8762,6 +8787,9 @@ impl FolderView {
                     let right = !cx.global::<crate::settings::Settings>().windows_file_explorer_theme;
                     cells.push((ColKey::Size, col("h-size", t!("Boyut"), SortKey::Size, Some(px(w[3])), right, cx).relative().child(handle(3, cx))));
                 }
+                if vis.duration {
+                    cells.push((ColKey::Duration, plain("h-duration", t!("Süre"), w[DURATION_COL]).child(handle(DURATION_COL, cx))));
+                }
                 let accent = p.accent;
                 let cells: Vec<(ColKey, AnyElement)> = cells
                     .into_iter()
@@ -8817,6 +8845,7 @@ impl FolderView {
             0..=3 => c.widths[ix] = width,
             4..=6 => c.extra_widths[ix - 4] = width,
             AGE_COL => c.modified_age_width = width,
+            DURATION_COL => c.duration_width = width,
             _ => c.git_widths[(ix - 7).min(3)] = width,
         }
     }
@@ -8859,6 +8888,7 @@ impl FolderView {
             c.git_widths = d.git_widths;
             c.location_width = d.location_width;
             c.modified_age_width = d.modified_age_width;
+            c.duration_width = d.duration_width;
         });
         self.fit_name_col(window, cx);
     }
@@ -8881,6 +8911,7 @@ impl FolderView {
             0..=3 => d.widths[ix],
             4..=6 => d.extra_widths[ix - 4],
             AGE_COL => d.modified_age_width,
+            DURATION_COL => d.duration_width,
             _ => d.git_widths[(ix - 7).min(3)],
         };
         self.update_cols(cx, |c| Self::store_col_width(c, ix, stock));
@@ -8974,6 +9005,7 @@ impl FolderView {
         let show_created = vis.created;
         let show_type = vis.kind;
         let show_size = vis.size;
+        let show_duration = vis.duration;
         let drawn = self.drawn_widths(cx);
         let (type_w, cw) = (drawn.kind, drawn.cols);
         let name_w = self.name_fixed(cx);
@@ -9028,11 +9060,12 @@ impl FolderView {
                 r
             };
             let Some(&ei) = self.visible.get(vi) else { break };
+            // (the Duration column rides the same property reader as the chosen property columns)
+            if prop_ctx.is_some() || show_duration {
+                shown = Some(shown.map_or((vi, vi), |(a, b)| (a.min(vi), b.max(vi))));
+            }
             let prop_cells = match &prop_ctx {
-                Some(c) => {
-                    shown = Some(shown.map_or((vi, vi), |(a, b)| (a.min(vi), b.max(vi))));
-                    self.props_cells(c, ei, &p, cx)
-                }
+                Some(c) => self.props_cells(c, ei, &p, cx),
                 None => Vec::new(),
             };
             // Folder sizes: every visible one with Settings → "Calculate folder sizes", otherwise
@@ -9482,6 +9515,7 @@ impl FolderView {
                     };
                     cells.push((ColKey::Size, cell.into_any_element()));
                     }
+                    cells.extend(show_duration.then(|| (ColKey::Duration, self.duration_cell(ei, cw[DURATION_COL], &p, cx))));
                     in_col_order(&col_order(&self.col_prefs(cx).order), cells)
                 })
                 .children(prop_cells)))
@@ -9493,7 +9527,7 @@ impl FolderView {
                 }));
             out.push(row.into_any_element());
         }
-        self.props_after_rows(shown, prop_ctx.is_some(), cx);
+        self.props_after_rows(shown, prop_ctx.is_some() || show_duration, cx);
         out
     }
 

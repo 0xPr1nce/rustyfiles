@@ -813,8 +813,12 @@ pub struct ColumnPrefs {
     pub created: bool,
     pub kind: bool,
     pub size: bool,
+    /// Media duration (discussion 3039): opt-in, read like a Windows property and shown as a player clock.
+    pub duration: bool,
     /// Widths (px) of modified, created, type, size; dragged in the header.
     pub widths: [u16; 4],
+    /// Width (px) of the Duration column, dragged in the header.
+    pub duration_width: u16,
     /// Files' "File tag", "Git status" and "Sync status" columns. Git shows only inside a
     /// repository, sync only in folders with cloud files.
     pub tags: bool,
@@ -877,7 +881,9 @@ impl Default for ColumnPrefs {
             created: false,
             kind: true,
             size: true,
+            duration: false,
             widths: [150, 150, 150, 100],
+            duration_width: 90,
             tags: true,
             git: true,
             sync: true,
@@ -3589,6 +3595,28 @@ mod tests {
 
         let explicit_off = Settings::parse_migrated("hide_tray_icon = false\n").unwrap();
         assert!(!explicit_off.hide_tray_icon);
+    }
+
+    #[test]
+    fn duration_column_defaults_off_and_roundtrips_in_settings() {
+        let def = Settings::default();
+        assert!(!def.columns.duration, "the Duration column is opt-in");
+        assert_eq!(def.columns.duration_width, 90);
+        // a file written before the column existed reads as hidden at the stock width
+        let older = Settings::parse_lenient("[columns]\nmodified = true\n").unwrap();
+        assert!(!older.columns.duration && older.columns.duration_width == 90);
+        // shown and resized: both survive the settings file
+        let mut s = Settings::default();
+        s.columns.duration = true;
+        s.columns.duration_width = 124;
+        let text = toml::to_string_pretty(&s).unwrap();
+        let back: Settings = toml::from_str(&text).unwrap();
+        assert!(back.columns.duration);
+        assert_eq!(back.columns.duration_width, 124);
+        // reset all puts the column away again
+        let mut reset = s;
+        crate::settings_reset::reset_all_fields(&mut reset);
+        assert!(!reset.columns.duration && reset.columns.duration_width == 90);
     }
 
     #[test]
