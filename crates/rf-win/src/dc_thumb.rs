@@ -69,8 +69,18 @@ pub fn thumbnail(path: &Path, size: u32) -> Option<Bgra> {
     }
     // (the place is held while the file is in memory: read, decode, drop)
     let _place = Place::take(IN_FLIGHT);
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = read_limited(path, crate::thumb_limit::LIMIT, |p| std::fs::read(p).ok())?;
     from_bytes(&bytes, size, threads_for(len))
+}
+
+/// The file's bytes, read on a thread of its own that is given up on after `wait`. The read used to run on the worker itself while
+/// it held one of the [`IN_FLIGHT`] places: two files on a share that does not answer (or a OneDrive placeholder being downloaded)
+/// kept both places for as long as those reads blocked, and every other big JPEG, the open preview's included, waited behind them.
+/// Now a read that is too slow gives its place back after `wait` and the picture goes to the shell, as for any `None`; the thread
+/// and its buffer are let go when the read finally returns (`thumb_limit` keeps the threads that never end few per drive).
+fn read_limited(path: &Path, wait: std::time::Duration, read: impl FnOnce(std::path::PathBuf) -> Option<Vec<u8>> + Send + 'static) -> Option<Vec<u8>> {
+    let p = path.to_path_buf();
+    crate::thumb_limit::run_within(wait, path, move || read(p)).ok().flatten()
 }
 
 /// The same from the bytes of the file (the part that is tested).
@@ -345,5 +355,33 @@ mod tests {
         // both places are free again: two more can be taken without waiting
         let _a = Place::take(2);
         let _b = Place::take(2);
+    }
+
+    /// Two reads that never come back must not keep both places for good: after the wait they are given up on and a third file is
+    /// let in at once (the old code held the places for as long as the reads blocked).
+    #[test]
+    fn reads_that_never_come_back_give_their_places_back() {
+        let wait = std::time::Duration::from_millis(100);
+        let hung: Vec<_> = (0..2)
+            .map(|i| {
+                std::thread::spawn(move || {
+                    let _place = Place::take(2);
+                    // (each on a drive of its own, so that no root is left alone)
+                    let path = std::path::PathBuf::from(format!("{}:\\hung-{}.jpg", ['X', 'Y'][i], std::process::id()));
+                    read_limited(&path, wait, |_| {
+                        std::thread::sleep(std::time::Duration::from_secs(3));
+                        Some(vec![1])
+                    })
+                })
+            })
+            .collect();
+        for h in hung {
+            assert_eq!(h.join().unwrap(), None, "a read that is too slow is none");
+        }
+        let started = std::time::Instant::now();
+        let _third = Place::take(2);
+        assert!(started.elapsed() < std::time::Duration::from_secs(1), "a place was free again: {:?}", started.elapsed());
+        let path = std::path::PathBuf::from("Z:\\ok.jpg");
+        assert_eq!(read_limited(&path, std::time::Duration::from_secs(5), |_| Some(vec![7])), Some(vec![7]), "a quick read is returned");
     }
 }

@@ -68,6 +68,11 @@ pub fn run<T: Send + 'static>(path: &Path, job: impl FnOnce() -> T + Send + 'sta
     run_with(LIMIT, &root_of(path), job)
 }
 
+/// [`run`] with a wait of the caller's own.
+pub fn run_within<T: Send + 'static>(wait: Duration, path: &Path, job: impl FnOnce() -> T + Send + 'static) -> Result<T, NoAnswer> {
+    run_with(wait, &root_of(path), job)
+}
+
 fn run_with<T: Send + 'static>(wait: Duration, root: &Path, job: impl FnOnce() -> T + Send + 'static) -> Result<T, NoAnswer> {
     if with_stuck(|stuck| stuck.get(root).is_some_and(|&out| out >= STUCK_LIMIT)) {
         return Err(NoAnswer::RootLeft);
