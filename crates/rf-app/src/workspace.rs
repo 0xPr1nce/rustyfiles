@@ -6336,9 +6336,12 @@ impl Workspace {
         // only the count is wanted here: selection_summary walks every selected entry (100,000 after Ctrl+A) on every frame
         let sel = tab.selected.len();
         let has_sel = sel > 0;
+        // inside an archive opened like a folder the Extract button stands on the bar even when it is not turned on, and extracts that
+        // archive whatever is selected in it: a ZIP opened by a double click had no way out but the right click on the file outside it
+        let in_archive = tab.location().path().is_some_and(|p| crate::archive_view::open_archive_by_name(p).is_some());
         // the Extract button (discussion 677) is for a selection of archives only; worked out only while the button is on, and only for a
         // selection a glance can take in
-        let archives_sel = has_sel
+        let archives_sel = in_archive || has_sel
             && sel <= 200
             && cx.global::<crate::settings::Settings>().toolbar_extra.iter().any(|k| k == "extract")
             && tab.selection_paths().iter().all(|p| rf_archive::is_supported(p));
@@ -6600,7 +6603,7 @@ impl Workspace {
                 // (with nothing to offer, no button: issue 443)
                 // (off unless asked for: discussion 677) the archive submenus of the right-click menu, for the selection
                 "compress" => extra("compress").then(|| drop("cb-compress", L::Archive, None, "Sıkıştır", has_sel && in_folder, look("compress"), cx, |_, _| crate::ctx_menu::BarMenu::Compress).into_any_element()),
-                "extract" => extra("extract").then(|| drop("cb-extract", L::FolderOutput, None, "Çıkar", archives_sel, look("extract"), cx, |_, _| crate::ctx_menu::BarMenu::Extract).into_any_element()),
+                "extract" => (extra("extract") || in_archive).then(|| drop("cb-extract", L::FolderOutput, None, "Çıkar", archives_sel, look("extract"), cx, |_, _| crate::ctx_menu::BarMenu::Extract).into_any_element()),
                 "more" => (on("more") && {
                     let (undo, redo) = crate::undo::next_labels();
                     !crate::ctx_menu::more_all_disabled(cx.global::<crate::settings::Settings>(), undo.is_some(), redo.is_some(), has_sel)

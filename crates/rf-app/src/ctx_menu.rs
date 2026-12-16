@@ -1243,11 +1243,16 @@ impl FolderView {
                 compress_menu(&sel)
             }
             BarMenu::Extract => {
-                let sel = self.selection_paths();
-                if sel.is_empty() || !sel.iter().all(|p| rf_archive::is_supported(p)) {
-                    return;
+                // inside an archive: the archive that is open (its members are not files to extract one by one)
+                if let Some(archive) = self.location().path().and_then(crate::archive_view::open_archive_by_name) {
+                    extract_menu(&[archive])
+                } else {
+                    let sel = self.selection_paths();
+                    if sel.is_empty() || !sel.iter().all(|p| rf_archive::is_supported(p)) {
+                        return;
+                    }
+                    extract_menu(&sel)
                 }
-                extract_menu(&sel)
             }
             BarMenu::Ferry => {
                 let sel = self.selection_paths();
