@@ -581,8 +581,12 @@ impl FolderView {
         });
         cx.spawn(async move |this, cx| {
             let Ok(Some((paths, kind))) = rx.await else { return };
+            let cut = paths.clone();
             let _ = cx.update(|cx| {
-                crate::status_center::transfer_then(cx, kind, paths, dest, move |_, cx| {
+                crate::status_center::transfer_then(cx, kind, paths, dest, move |arrived, cx| {
+                    if !arrived.is_empty() {
+                        crate::cut_marks::pasted(kind, &cut);
+                    }
                     let _ = this.update(cx, |v, cx| v.refresh(cx));
                 })
             });
@@ -765,7 +769,15 @@ impl FolderView {
                             }
                         });
                     }
-                    Some((paths, kind)) => crate::status_center::transfer_then(cx, kind, paths, dir, select),
+                    Some((paths, kind)) => {
+                        let cut = paths.clone();
+                        crate::status_center::transfer_then(cx, kind, paths, dir, move |arrived, cx| {
+                            if !arrived.is_empty() {
+                                crate::cut_marks::pasted(kind, &cut);
+                            }
+                            select(arrived, cx)
+                        })
+                    }
                     None => crate::status_center::paste_virtual(cx, dir, select),
                 }
             });

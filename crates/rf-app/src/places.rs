@@ -482,6 +482,41 @@ fn same_folder(a: &std::path::Path, b: &std::path::Path) -> bool {
     plain(a) == plain(b)
 }
 
+/// Where Google Drive for desktop may keep its folder, most likely first: the "My Drive" folder of a virtual drive (any letter, as
+/// "stream files" mounts it), and, when the app is installed (`installed`), the folder a "mirror files" setup uses: under the user
+/// profile or at the root of a drive (`D:\\Google Drive`). Only drives in `present` are tried; the caller keeps the ones that exist.
+fn google_drive_candidates(present: &[char], home: Option<&std::path::Path>, installed: bool) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = present.iter().map(|l| PathBuf::from(format!("{l}:\\My Drive"))).collect();
+    if installed {
+        for name in ["My Drive", "Google Drive"] {
+            out.extend(home.map(|h| h.join(name)));
+            out.extend(present.iter().map(|l| PathBuf::from(format!("{l}:\\{name}"))));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod google_drive_tests {
+    use super::google_drive_candidates;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn a_folder_on_another_drive_and_a_virtual_drive_of_any_letter_are_candidates() {
+        let c = google_drive_candidates(&['C', 'D', 'P'], Some(Path::new("C:\\Users\\u")), true);
+        assert!(c.contains(&PathBuf::from("D:\\Google Drive")), "{c:?}");
+        assert!(c.contains(&PathBuf::from("P:\\My Drive")), "a stream drive is not always G:");
+        assert!(c.contains(&PathBuf::from("C:\\Users\\u\\Google Drive")));
+        assert!(!c.contains(&PathBuf::from("E:\\Google Drive")), "a drive that is not there is not tried");
+    }
+
+    #[test]
+    fn without_the_app_only_the_virtual_drive_folder_is_looked_for() {
+        let c = google_drive_candidates(&['C', 'D'], Some(Path::new("C:\\Users\\u")), false);
+        assert_eq!(c, vec![PathBuf::from("C:\\My Drive"), PathBuf::from("D:\\My Drive")]);
+    }
+}
+
 /// Cloud folders (OneDrive, Dropbox, iCloud, Google Drive) and WSL distributions.
 fn load_cloud_and_wsl() -> Vec<Pinned> {
     let mut out = Vec::new();
@@ -524,8 +559,12 @@ fn load_cloud_and_wsl() -> Vec<Pinned> {
             }
         }
     }
-    for letter in ['G', 'H'] {
-        add("Google Drive".into(), PathBuf::from(format!("{letter}:\\My Drive")), L::Cloud, None);
+    // (issue 3259: only G: and H: were looked at, so a folder on D:, or a virtual drive with another letter, was never listed)
+    let installed = windows_registry::CURRENT_USER.open(r"Software\Google\DriveFS").is_ok();
+    let network: Vec<char> = rf_win::drives::mapped_drives().into_iter().map(|(l, _)| l).collect();
+    let present: Vec<char> = ('A'..='Z').filter(|&l| !network.contains(&l) && rf_win::drives::letter_present(l)).collect();
+    for path in google_drive_candidates(&present, dirs::home_dir().as_deref(), installed) {
+        add("Google Drive".into(), path, L::Cloud, None);
     }
     // every other sync root Windows knows (issue 141: Proton Drive, pCloud, Nextcloud, Box, MEGA ...), as Explorer lists them; one
     // that is already in the list above (OneDrive) stays as it is. Each with its navigation-pane item's picture, as in Explorer.

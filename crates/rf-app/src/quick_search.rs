@@ -819,6 +819,9 @@ pub enum Target {
     Setting { launch: String, name: String },
     /// The answer to a typed calculation (`calc.rs`): copied, never opened or remembered.
     Calc { result: String },
+    /// The Recycle Bin (issue 3208): none of the search's sources stands for it, so it is offered
+    /// by its own name and opens in rustyfiles.
+    RecycleBin,
 }
 
 impl Target {
@@ -830,6 +833,7 @@ impl Target {
             Target::Web { query } => format!("web:{query}"),
             Target::Setting { launch, name } => format!("setting:{launch}:{}", name.to_lowercase()),
             Target::Calc { result } => format!("calc:{result}"),
+            Target::RecycleBin => "recycle-bin".to_string(),
         }
     }
 }
@@ -930,10 +934,39 @@ fn direct_web_url(query: &str) -> Option<String> {
     Some(url)
 }
 
+/// Resolve a complete drive path directly, even when it has not been indexed.
+fn direct_file_path(query: &str) -> Option<Item> {
+    let query = query.trim();
+    // Explorer copies paths in double quotes, and PowerShell can quote them either way.
+    let query = query.strip_prefix('"').and_then(|path| path.strip_suffix('"'))
+        .or_else(|| query.strip_prefix('\'').and_then(|path| path.strip_suffix('\'')))
+        .unwrap_or(query);
+    let path = Path::new(query);
+    // A popup has no current folder to resolve relative paths against. A pasted network share
+    // can stall on an offline server, so only drive paths are looked up here.
+    if !path.is_absolute() || !matches!(path.components().next(), Some(std::path::Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::Disk(_))) {
+        return None;
+    }
+    let metadata = std::fs::metadata(path).ok()?;
+    if !metadata.is_file() && !metadata.is_dir() {
+        return None;
+    }
+    Some(Item {
+        title: file_name(path),
+        detail: path.parent().map(|parent| parent.display().to_string()).unwrap_or_default(),
+        target: Target::Path { path: path.to_path_buf(), dir: metadata.is_dir() },
+        section: Section::Files,
+        score: 0,
+    })
+}
+
 /// Searches every source for `query` (blocks: run off the UI thread).
 fn search(query: &str, engine: WebSearch, with_bookmarks: bool, index_on: bool, show_recent: bool) -> Found {
     if let Some(url) = direct_web_url(query) {
         let item = Item { title: url.clone(), detail: t!("Tarayıcıda aç").to_string(), target: Target::Url { url }, section: Section::Web, score: 0 };
+        return Found { items: vec![item], index_building: false, index_off: false };
+    }
+    if let Some(item) = direct_file_path(query) {
         return Found { items: vec![item], index_building: false, index_off: false };
     }
     if fold(query.trim()).is_empty() {
@@ -978,6 +1011,16 @@ pub(crate) fn recent() -> Vec<Item> {
         .collect()
 }
 
+/// The Recycle Bin as a search result when the query matches its name: the interface language's
+/// name, and the English and Turkish names beside it, so "recycle" finds it in any language.
+/// `q` is folded, as in [`search_local`].
+fn recycle_bin_item(q: &str, lift: &impl Fn(&Target) -> i32) -> Option<Item> {
+    let title = t!("Geri dönüşüm kutusu");
+    let s = [title, "Recycle Bin", "Geri dönüşüm kutusu"].iter().filter_map(|name| score_with(name, q, true)).max()?;
+    let target = Target::RecycleBin;
+    Some(Item { score: s + lift(&target), title: title.to_string(), detail: t!("Klasör").to_string(), section: Section::Apps, target })
+}
+
 /// The sources that need no file index and answer at once: installed apps, bookmarks (when asked for) and the web search, in that
 /// order. The dock's search shows these on every keystroke and the files when they arrive. `query` must not be blank.
 pub(crate) fn search_local(query: &str, engine: WebSearch, with_bookmarks: bool) -> Vec<Item> {
@@ -1010,6 +1053,11 @@ pub(crate) fn search_local(query: &str, engine: WebSearch, with_bookmarks: bool)
     }
     a.sort_by_key(|i| std::cmp::Reverse(i.score));
     items.extend(a.into_iter().take(MAX_APPS));
+    // the Recycle Bin by its name (issue 3208): it is no app, setting, bookmark or file, so no
+    // source above offers it and Start search could not find it at all
+    if let Some(item) = recycle_bin_item(&q, &lift) {
+        items.push(item);
+    }
     // Windows' settings and tools, from Windows' own catalogue (read in the background the first time: no rows until it is there)
     items.extend(crate::settings_rows::find(&q, &lift));
     // bookmarks
@@ -1488,6 +1536,10 @@ impl QuickSearch {
                 });
             }
             (Target::Calc { result }, _) => cx.write_to_clipboard(ClipboardItem::new_string(result.clone())),
+            (Target::RecycleBin, _) => {
+                let msg = "shell:RecycleBinFolder".to_string();
+                cx.defer(move |cx| crate::workspace::route_ipc(msg, cx));
+            }
         }
         // (an answer has nothing to preview: every way of choosing it copies and closes)
         if !matches!(how, How::Preview) || matches!(item.target, Target::Calc { .. }) {
@@ -1671,6 +1723,7 @@ impl QuickSearch {
             Target::Web { .. } => L::Search,
             Target::Setting { .. } => L::Settings,
             Target::Calc { .. } => L::Copy,
+            Target::RecycleBin => L::Trash,
         };
         div()
             .size(px(28.))
@@ -2008,7 +2061,7 @@ mod tests {
     }
 
     // (not `super::*`: gpui's own `test` attribute would come with it)
-    use super::{Bookmark, Section, Target, WebSearch, direct_web_url, fold, parse_bookmarks, score, score_with, search, web_url};
+    use super::{Bookmark, Section, Target, WebSearch, direct_web_url, drag_path, fold, parse_bookmarks, recycle_bin_item, score, score_with, search, web_url};
 
     #[test]
     fn forgetting_one_item_takes_its_use_and_its_choices_and_nothing_else() {
@@ -2064,6 +2117,36 @@ mod tests {
     }
 
     #[test]
+    fn pasted_file_and_folder_paths_find_the_exact_target_without_an_index() {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let folder = std::env::temp_dir().join(format!("rustyfiles path test {} {stamp}", std::process::id()));
+        let file = folder.join("sample image.png");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(&file, []).unwrap();
+
+        let look_up = |path: &std::path::Path, dir| {
+            let path_text = path.display();
+            [path_text.to_string(), format!("  \"{path_text}\"  "), format!("'{path_text}'")]
+                .map(|query| (search(&query, WebSearch::Google, false, false, false), path.to_path_buf(), dir))
+        };
+        let results = look_up(&file, false).into_iter().chain(look_up(&folder, true));
+        let missing = super::direct_file_path(&folder.join("missing.png").display().to_string());
+
+        std::fs::remove_file(&file).unwrap();
+        std::fs::remove_dir(&folder).unwrap();
+
+        for (found, path, dir) in results {
+            assert_eq!(found.items.len(), 1);
+            assert_eq!(found.items[0].section, Section::Files);
+            assert_eq!(found.items[0].target, Target::Path { path, dir });
+            assert!(!found.index_building && !found.index_off);
+        }
+        assert!(missing.is_none());
+        assert!(super::direct_file_path(r"sample image.png").is_none());
+        assert!(super::direct_file_path(r"C:sample image.png").is_none());
+    }
+
+    #[test]
     fn a_pasted_web_address_is_the_direct_result() {
         for (query, url) in [
             (" https://example.com/path?q=a%20b&key=2#part \r\n", "https://example.com/path?q=a%20b&key=2#part"),
@@ -2090,6 +2173,18 @@ mod tests {
         ] {
             assert_eq!(direct_web_url(query), None, "{query}");
         }
+    }
+
+    #[test]
+    fn the_recycle_bin_is_found_by_its_name_in_any_language() {
+        // issue 3208: Start search offered no Recycle Bin, because no source stands for it
+        for q in ["recycle", "recycle bin", "geri", "geri donusum"] {
+            let item = recycle_bin_item(&fold(q), &|_| 0).unwrap_or_else(|| panic!("{q} finds the Recycle Bin"));
+            assert_eq!(item.target, Target::RecycleBin);
+            assert_eq!(item.target.key(), "recycle-bin");
+        }
+        assert!(recycle_bin_item(&fold("notepad"), &|_| 0).is_none());
+        assert_eq!(drag_path(&Target::RecycleBin), None);
     }
 
     #[test]

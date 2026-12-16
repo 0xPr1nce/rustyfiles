@@ -592,7 +592,7 @@ fn addon_settings(id: &str, info: Option<&AddonInfo>, p: &Palette, cx: &mut App)
     let mut out = Vec::new();
     match id {
         crate::hyperdownload::ID => {
-            out.push(heading(p, t!("HyperDownload ayarları"), None));
+            out.push(settings_heading(p, t!("HyperDownload ayarları")));
             out.push(download_folder_card(p, cx));
             let own = cx.global::<crate::settings::Settings>().hd_own_window;
             out.push(card(
@@ -607,7 +607,7 @@ fn addon_settings(id: &str, info: Option<&AddonInfo>, p: &Palette, cx: &mut App)
             }
         }
         "hypertask" => {
-            out.push(heading(p, t!("HyperTask ayarları"), None));
+            out.push(settings_heading(p, t!("HyperTask ayarları")));
             let on = cx.global::<crate::settings::Settings>().dock_hypertask;
             out.push(card(
                 p,
@@ -620,6 +620,23 @@ fn addon_settings(id: &str, info: Option<&AddonInfo>, p: &Palette, cx: &mut App)
         _ => {}
     }
     out
+}
+
+/// The heading of an add-on's settings, which the page scrolls to when the card's "Settings" button opens them.
+///
+/// WHY (Discord, 2026-12-16: "hyperdownload settings button goes nowhere"). The settings are drawn below the grid of all the cards;
+/// with four add-ons in one column that is a screen further down, so the button lit up and nothing else on the screen changed.
+fn settings_heading(p: &Palette, title: &str) -> AnyElement {
+    crate::settings_view::found_mark(title, p, div().child(heading(p, title, None))).into_any_element()
+}
+
+/// What [`settings_heading`] is found by: the heading's own text.
+fn settings_title(id: &str) -> Option<String> {
+    match id {
+        crate::hyperdownload::ID => Some(t!("HyperDownload ayarları").to_string()),
+        "hypertask" => Some(t!("HyperTask ayarları").to_string()),
+        _ => None,
+    }
 }
 
 fn symbol(id: &str) -> L {
@@ -902,9 +919,14 @@ fn addon_card(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
             if has_settings(&id) {
                 let open = state(cx).open_settings.as_deref() == Some(id.as_str());
                 let sid = id.clone();
-                row = row.child(action(SharedString::from(format!("addon-settings-{id}")), p, t!("Ayarlar"), open, move |_, cx| {
+                row = row.child(action(SharedString::from(format!("addon-settings-{id}")), p, t!("Ayarlar"), open, move |window, cx| {
                     let st = state(cx);
-                    st.open_settings = if st.open_settings.as_deref() == Some(sid.as_str()) { None } else { Some(sid.clone()) };
+                    let opens = st.open_settings.as_deref() != Some(sid.as_str());
+                    st.open_settings = opens.then(|| sid.clone());
+                    // (they open below every card: the page goes there, see `settings_heading`)
+                    if let Some(title) = settings_title(&sid).filter(|_| opens) {
+                        crate::settings_view::mark_found(title, window, cx);
+                    }
                     cx.refresh_windows();
                 }));
             }
