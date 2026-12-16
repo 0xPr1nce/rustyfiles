@@ -48,9 +48,19 @@ pub static DIRECTLOOK_PROCESS: AtomicBool = AtomicBool::new(false);
 /// hotkey, and does not start or stop the dock itself.
 pub static DOCK_PROCESS: AtomicBool = AtomicBool::new(false);
 
+/// This process is a one-shot window opened beside an already running elevated instance (issue 2591):
+/// it owns no tray icon, does not stay in the background when closed, and leaves machine-wide
+/// services (Dock, DirectLook, Explorer catch, handover/search pipes) to the elevated instance.
+pub static ONE_SHOT_PROCESS: AtomicBool = AtomicBool::new(false);
+
 /// A process that only helps the main rustyfiles (DirectLook, the dock) and must leave the machine-wide things to it.
 pub fn side_process() -> bool {
     DIRECTLOOK_PROCESS.load(Ordering::Relaxed) || DOCK_PROCESS.load(Ordering::Relaxed)
+}
+
+/// True when this process is a one-shot window opened beside an elevated instance.
+pub fn one_shot() -> bool {
+    ONE_SHOT_PROCESS.load(Ordering::Relaxed)
 }
 
 /// Records whether this process owns the main single-instance lock and can activate main-process services.
@@ -79,7 +89,7 @@ pub(crate) fn should_activate_main_services_at_start(is_pick: bool, quick_search
 /// becomes the primary background/main instance, `MAIN_SERVICES_ACTIVE` lifts the skip so Explorer catch turns on too.
 pub fn sync_explorer_catch(on: bool) {
     let is_pick = std::env::args().nth(1).as_deref() == Some("--pick");
-    if !explorer_catch_allowed(side_process(), is_pick, MAIN_SERVICES_ACTIVE.load(Ordering::Relaxed)) {
+    if !explorer_catch_allowed(side_process() || one_shot(), is_pick, MAIN_SERVICES_ACTIVE.load(Ordering::Relaxed)) {
         return;
     }
     rf_win::explorer_catch::set(on, |c| {
@@ -100,7 +110,7 @@ pub(crate) fn tray_icon_visible(run_in_background: bool, hide_tray_icon: bool, s
 
 /// Settings changed: the tray icon is there while background mode is on and "Hide system tray icon" is off (issue 2504).
 pub fn sync_tray(run_in_background: bool, hide_tray_icon: bool) {
-    if side_process() {
+    if side_process() || one_shot() {
         return;
     }
     let on = tray_icon_visible(run_in_background, hide_tray_icon, false);
@@ -161,7 +171,10 @@ fn on_tray(e: rf_win::tray::TrayEvent, cx: &mut App) {
                 None => crate::open_main_window(None, None, None, cx),
             }
         }
-        TrayEvent::NewWindow => crate::open_main_window(Some(rf_core::Location::Home), None, None, cx),
+        TrayEvent::NewWindow => {
+            let start = crate::workspace::untargeted_launch_tab(cx.global::<crate::settings::Settings>());
+            crate::open_main_window(Some(start), None, None, cx);
+        }
         TrayEvent::Settings => {
             crate::workspace::show_settings(cx);
         }

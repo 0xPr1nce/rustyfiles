@@ -630,6 +630,7 @@ fn refresh_kept_icons(stack: &Mutex<Vec<Request>>, foreground: bool) {
         unsafe {
             let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
         }
+        thumb_limit::set_background(true);
     }
     while stack.lock().is_empty() {
         let Some(req) = REFRESH.lock().pop() else { break };
@@ -643,6 +644,7 @@ fn refresh_kept_icons(stack: &Mutex<Vec<Request>>, foreground: bool) {
         unsafe {
             let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END);
         }
+        thumb_limit::set_background(false);
     }
 }
 
@@ -771,6 +773,8 @@ impl ThumbPool {
                             let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
                             let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
                         }
+                        // (the shell calls this worker makes run on threads of their own: they start in background mode too)
+                        thumb_limit::set_background(true);
                     }
                     ensure_com();
                     while rx.recv().is_ok() {

@@ -55,6 +55,17 @@ pub fn pin_labels(pins: &[(String, &std::path::Path)]) -> Vec<String> {
         .collect()
 }
 
+/// The name a pinned folder is shown with. A pin named after its folder keeps that name as it is (issue 2934: a folder
+/// named Test was shown with the Chinese word for test because the name went through the interface translation). Only a
+/// built in folder title is translated. A folder with a name of its own in desktop.ini shows that name.
+pub fn pin_title(pin: &Pinned) -> String {
+    if pin.title == rf_core::history::pin_name(&pin.path) {
+        rf_win::localized::label_if_known(&pin.path).map_or_else(|| pin.title.clone(), |l| l.to_string())
+    } else {
+        crate::i18n::td(&pin.title)
+    }
+}
+
 #[cfg(test)]
 mod pin_label_tests {
     use std::path::Path;
@@ -66,6 +77,12 @@ mod pin_label_tests {
         // a drive's root has no parent to name
         let roots = [("D:".to_string(), Path::new(r"D:\")), ("D:".to_string(), Path::new(r"D:\"))];
         assert_eq!(super::pin_labels(&roots), ["D:", "D:"]);
+    }
+
+    #[test]
+    fn a_pin_named_after_its_folder_keeps_that_name() {
+        let pin = super::Pinned { title: "Test".to_string(), path: std::path::PathBuf::from(r"C:\work\Test"), icon: super::L::Folder, shell_icon: None };
+        assert_eq!(super::pin_title(&pin), "Test");
     }
 
     /// The sidebar's user folders section lists them in the alphabetical order of their names, as "This PC" did (accents aside).
@@ -119,6 +136,10 @@ pub struct Recent {
     pub target: PathBuf,
     pub used_ms: i64,
     pub is_dir: bool,
+    /// The file's size, when it is a file and the metadata could be read (folders and dead paths keep `None`).
+    pub size: Option<u64>,
+    /// When the file was created, when Windows keeps that stamp (Home's Recent can filter by it).
+    pub created_ms: Option<i64>,
 }
 
 /// Adds `path` to the sidebar's Drives section, or takes it out when it is there (issue 408).
@@ -192,10 +213,20 @@ fn ms_of(t: std::time::SystemTime) -> i64 {
     t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
+/// Whether the recent list may ask the disk about `p` on its own. A path inside a WSL distribution is left alone: the
+/// asking itself starts a stopped distribution and its virtual machine although nobody opened anything there (issue 3056).
+/// The sidebar icon probe learned the same lesson in issue 2087.
+fn recent_probe_allowed(p: &std::path::Path) -> bool {
+    !rf_win::fastcopy::on_wsl(p)
+}
+
 /// The files that came into Downloads in the last [`ARRIVAL_DAYS`] days (by when they were made there), newest first. A download
 /// still being written (.crdownload, .part, .tmp) is left out.
 fn recent_downloads(limit: usize) -> Vec<Recent> {
     let Some(dir) = rf_win::known::KnownFolder::Downloads.path() else { return Vec::new() };
+    if !recent_probe_allowed(&dir) {
+        return Vec::new();
+    }
     let since = ms_of(std::time::SystemTime::now()) - ARRIVAL_DAYS * 86_400_000;
     let mut out = arrived_in(&dir, since);
     out.sort_by(|a, b| b.used_ms.cmp(&a.used_ms));
@@ -250,11 +281,28 @@ fn arrived_file(e: &std::fs::DirEntry, meta: &std::fs::Metadata, since: i64) -> 
         return None;
     }
     let at = ms_of(meta.created().or_else(|_| meta.modified()).ok()?);
-    (at >= since).then(|| Recent { name, target: e.path(), used_ms: at, is_dir: false })
+    (at >= since).then(|| Recent {
+        name,
+        target: e.path(),
+        used_ms: at,
+        is_dir: false,
+        size: Some(meta.len()),
+        created_ms: meta.created().ok().map(ms_of),
+    })
 }
 
 #[cfg(test)]
 mod arrived_tests {
+    #[test]
+    fn the_recent_list_never_probes_a_wsl_path_on_its_own() {
+        use std::path::Path;
+        assert!(!super::recent_probe_allowed(Path::new(r"\\wsl.localhost\Debian\home\me\a.kmz")));
+        assert!(!super::recent_probe_allowed(Path::new(r"\\wsl$\Debian\home")));
+        assert!(!super::recent_probe_allowed(Path::new(r"\\?\UNC\wsl.localhost\Debian\x")));
+        assert!(super::recent_probe_allowed(Path::new(r"C:\Users\me\Downloads\a.pdf")));
+        assert!(super::recent_probe_allowed(Path::new(r"\\nas\share\a.pdf")));
+    }
+
     #[test]
     fn files_in_downloads_and_in_its_folders_one_level_down_count_and_deeper_ones_do_not() {
         let root = std::env::temp_dir().join(format!("rf-arrived-{}", std::process::id()));
@@ -315,9 +363,17 @@ fn arrivals() -> Vec<Recent> {
     let list = with_arrivals(|l| l.clone());
     list.into_iter()
         .filter(|(_, at)| *at >= since)
+        .filter(|(p, _)| recent_probe_allowed(p))
         .filter_map(|(p, at)| {
             let meta = std::fs::metadata(&p).ok()?;
-            Some(Recent { name: p.file_name()?.to_string_lossy().into_owned(), target: p, used_ms: at, is_dir: meta.is_dir() })
+            Some(Recent {
+                name: p.file_name()?.to_string_lossy().into_owned(),
+                target: p,
+                used_ms: at,
+                is_dir: meta.is_dir(),
+                size: (!meta.is_dir()).then(|| meta.len()),
+                created_ms: meta.created().ok().map(ms_of),
+            })
         })
         .collect()
 }
@@ -337,7 +393,7 @@ fn windows_recent(limit: usize) -> Vec<Recent> {
     let mut out: Vec<Recent> = Vec::new();
     for (t, link) in links.into_iter().take(limit * 3) {
         let Ok(info) = rf_win::shortcut::resolve(&link) else { continue };
-        if info.target.as_os_str().is_empty() || out.iter().any(|r| r.target == info.target) {
+        if info.target.as_os_str().is_empty() || !recent_probe_allowed(&info.target) || out.iter().any(|r| r.target == info.target) {
             continue;
         }
         let Ok(meta) = std::fs::metadata(&info.target) else { continue };
@@ -348,6 +404,8 @@ fn windows_recent(limit: usize) -> Vec<Recent> {
             target: info.target,
             used_ms: t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0),
             is_dir: meta.is_dir(),
+            size: (!meta.is_dir()).then(|| meta.len()),
+            created_ms: meta.created().ok().map(ms_of),
         });
         if out.len() >= limit {
             break;
@@ -358,7 +416,10 @@ fn windows_recent(limit: usize) -> Vec<Recent> {
 
 /// The two lists show the same files at the same times: nothing to draw again.
 fn same_recent(a: &[Recent], b: &[Recent]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.target == y.target && x.used_ms == y.used_ms && x.is_dir == y.is_dir)
+    a.len() == b.len()
+        && a.iter()
+            .zip(b)
+            .all(|(x, y)| x.target == y.target && x.used_ms == y.used_ms && x.is_dir == y.is_dir && x.size == y.size && x.created_ms == y.created_ms)
 }
 
 /// Whether two paths name the same folder, whatever the letters' case and a trailing separator. Pure.
@@ -759,12 +820,30 @@ impl Places {
             r
         });
         self._task = Some(cx.spawn(async move |this, cx| {
-            let (pinned, user_folders, drives, libraries, network) = work.await;
+            let (pinned, user_folders, mut drives, libraries, network) = work.await;
             // the names of the pinned folders and of the folders above them (the breadcrumb of a click on a pin), read off the UI
             // thread and not in the piece the sidebar waits for
             let pin_paths: Vec<PathBuf> = pinned.iter().chain(user_folders.iter().map(|(_, f)| f)).flat_map(|p| crate::nav_touch::label_paths(&p.path)).collect();
             let pin_names = cx.background_spawn(async move { rf_win::localized::warm(pin_paths) });
             let _ = this.update(cx, |p, cx| {
+                // Demo hook (#3065): with RUSTYFILES_EJECT_FAKE=1 a made-up removable Z: drive is listed until it is force-stopped,
+                // and comes back once it is reconnected (the same switch the Dock's eject panel uses).
+                if std::env::var_os("RUSTYFILES_EJECT_FAKE").is_some() {
+                    drives.retain(|d| d.letter != 'Z');
+                    if !crate::stopped_drives::is_stopped('Z', cx) {
+                        drives.push(Drive {
+                            root: PathBuf::from("Z:\\"),
+                            letter: 'Z',
+                            label: "DENEME".to_string(),
+                            kind: DriveKind::Removable,
+                            total: 0,
+                            free: 0,
+                            fs: String::new(),
+                            external: false,
+                            no_media: false,
+                        });
+                    }
+                }
                 // A drive that is gone from the system (unplugged, ejected elsewhere) takes the panes on it Home, as our own eject does
                 // (issue 764: Explorer closes such tabs; going Home keeps the window's tabs as they were). A drive only hidden from the
                 // list is still there and is left alone.
@@ -781,6 +860,8 @@ impl Places {
                 p.pinned = pinned;
                 p.user_folders = user_folders;
                 p.drives = drives;
+                // a drive that is back in the active list (replugged or reconnected) leaves the disconnected rows
+                crate::stopped_drives::retain_present(&p.drives, cx);
                 p.libraries = libraries;
                 p.network = network;
                 p.loaded = true;
@@ -865,6 +946,8 @@ pub fn pins_after(pins: &[std::path::PathBuf], from: &std::path::Path, to: Optio
 /// Applies [`pins_after`] to the user's own pin list (the default pins, when the user never changed them, are the known folders and
 /// stay as they are).
 pub fn pins_follow(cx: &mut App, from: &std::path::Path, to: Option<&std::path::Path>) {
+    // (the sidebar's folder groups follow it too)
+    crate::sidebar_groups::follow(cx, from, to);
     let Some(list) = cx.global::<crate::settings::Settings>().pinned.clone() else { return };
     if let Some(next) = pins_after(&list, from, to) {
         crate::settings::update(cx, move |s| s.pinned = Some(next));
@@ -979,7 +1062,7 @@ mod recent_merge_tests {
     use std::path::PathBuf;
 
     fn r(p: &str, at: i64) -> Recent {
-        Recent { name: p.into(), target: PathBuf::from(p), used_ms: at, is_dir: false }
+        Recent { name: p.into(), target: PathBuf::from(p), used_ms: at, is_dir: false, size: None, created_ms: None }
     }
 
     /// Issue 421: downloads and copies join Windows' recent items: newest first, each place once, at most the limit.

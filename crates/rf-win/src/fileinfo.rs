@@ -38,6 +38,16 @@ fn ms(t: std::io::Result<std::time::SystemTime>) -> i64 {
 }
 
 pub fn info(path: &Path) -> std::io::Result<Info> {
+    let mut info = info_for_totals(path)?;
+    if !info.is_dir {
+        info.opens_with = opens_with(path);
+        info.type_name = type_name(path);
+    }
+    Ok(info)
+}
+
+/// [`info`] without the default app's and the type's names: about 2 ms each, and totals show neither.
+pub fn info_for_totals(path: &Path) -> std::io::Result<Info> {
     let m = std::fs::metadata(path)?;
     let is_dir = m.is_dir();
     Ok(Info {
@@ -48,8 +58,8 @@ pub fn info(path: &Path) -> std::io::Result<Info> {
         modified_ms: ms(m.modified()),
         accessed_ms: ms(m.accessed()),
         attrs: m.file_attributes(),
-        opens_with: if is_dir { None } else { opens_with(path) },
-        type_name: if is_dir { None } else { type_name(path) },
+        opens_with: None,
+        type_name: None,
     })
 }
 
@@ -449,6 +459,26 @@ mod tests {
         set_flags(&f, Some(false), Some(false)).unwrap();
         let a = info(&f).unwrap().attrs;
         assert!(a & FILE_ATTRIBUTE_READONLY.0 == 0 && a & FILE_ATTRIBUTE_HIDDEN.0 == 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The totals get what [`info`] gives a file or a folder, without the two names.
+    #[test]
+    fn totals_info_is_info_without_the_names() {
+        let dir = std::env::temp_dir().join(format!("rf-totals-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("a.txt");
+        std::fs::write(&f, vec![b'x'; 5000]).unwrap();
+        for p in [&f, &dir] {
+            let (full, light) = (info(p).unwrap(), info_for_totals(p).unwrap());
+            assert_eq!(
+                (light.is_dir, light.size, light.size_on_disk, light.attrs, light.created_ms, light.modified_ms),
+                (full.is_dir, full.size, full.size_on_disk, full.attrs, full.created_ms, full.modified_ms)
+            );
+            assert_eq!((light.opens_with, light.type_name), (None, None));
+        }
+        let full = info(&f).unwrap();
+        assert_eq!((full.opens_with, full.type_name), (opens_with(&f), type_name(&f)));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
