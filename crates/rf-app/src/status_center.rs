@@ -1573,11 +1573,15 @@ fn extract_now(cx: &mut App, archive: std::path::PathBuf, to: ExtractTo) {
         let mut parent = archive.parent().map(|p| p.to_path_buf()).unwrap_or_default();
         if !archive.exists() {
             if let Some((outer, _)) = crate::archive_view::split_inside(&archive) {
-                if let Some(real) = crate::archive_view::member_file(&archive) {
+                if let Some(real) = crate::archive_view::member_file_with(&archive, &|| t.cancel.load(Ordering::Relaxed)) {
                     parent = outer.parent().map(|p| p.to_path_buf()).unwrap_or_default();
                     archive = real;
                 }
             }
+        }
+        // (stopped while the inner archive was being taken out: nothing to extract, and not a failure)
+        if t.cancel.load(Ordering::Relaxed) {
+            return Ok(false);
         }
         let opts = crate::archive_view::options(&archive);
         let (into, place) = match &to {

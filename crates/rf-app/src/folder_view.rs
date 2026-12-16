@@ -9174,6 +9174,17 @@ impl FolderView {
     }
 
     fn render_rows(&mut self, range: std::ops::Range<usize>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        // `uniform_list` asks for the first row twice at every frame (in its layout and again in its prepaint) only to learn how tall a
+        // row is, and each time the row was built whole and laid out. Every row, and every group heading, is `row_h` high, so a bare
+        // box of that height answers the question. Only when the list is known to be tall enough for more than one row, so that a row
+        // asked for alone is never one that has to be seen.
+        let total = if self.grouped() { self.rows.len() } else { self.visible.len() };
+        if range.len() == 1 && range.start == 0 && total > 1 {
+            let row_h = self.row_h();
+            if self.scroll.0.borrow().base_handle.bounds().size.height >= row_h * 2. {
+                return vec![div().h(row_h).w_full().into_any_element()];
+            }
+        }
         let p = Palette::for_window(window);
         // the items a copy or a move is still writing here (a folder copied in shows up before its files are all in)
         let arriving = self.location().path().map(crate::status_center::arriving_names_in).unwrap_or_default();

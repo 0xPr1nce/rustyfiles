@@ -1325,17 +1325,42 @@ impl Index {
             f.write_all(as_bytes(&nodes))?;
             f.flush()?;
         }
+        // the position file beside it belongs to the file being replaced: gone before the new one lands, so the two never disagree
+        // (issue 2145)
+        let _ = std::fs::remove_file(Self::position_file(path));
         std::fs::rename(&tmp, path)
     }
 
-    /// Writes only the change journal position into `path`, saved earlier from this same index
-    /// with no change since (an index whose folders didn't change is current with the journal
-    /// up to wherever it is now: the changes went elsewhere on the volume). `Ok(false)` when the
-    /// file doesn't match this index (then save it whole). An index with no journal (a FAT or exFAT drive) has nothing to move on:
-    /// a file that matches it is left as it is (issue 2145: it was written whole every minute, 6 MB a minute, for an unchanged index).
+    /// The small file beside an index file that holds the change journal position between two whole saves.
+    pub fn position_file(path: &Path) -> PathBuf {
+        path.with_extension("rfpos")
+    }
+
+    const POS_MAGIC: &'static [u8; 8] = b"RFPOS\0\0\x01";
+
+    /// The position file's bytes: the three counts that tie it to its index file, the journal's id and next record, a checksum.
+    fn position_bytes(&self) -> Vec<u8> {
+        let (jid, jnext) = self.journal.unwrap_or((0, -1));
+        let mut b = Vec::with_capacity(56);
+        b.extend_from_slice(Self::POS_MAGIC);
+        for v in [self.parent.len() as u64, self.names.len() as u64, self.names.pool.len() as u64, jid] {
+            b.extend_from_slice(&v.to_le_bytes());
+        }
+        b.extend_from_slice(&jnext.to_le_bytes());
+        let sum = pos_checksum(&b);
+        b.extend_from_slice(&sum.to_le_bytes());
+        b
+    }
+
+    /// Writes the change journal position into the position file beside `path` (the index file, saved earlier from this same index
+    /// with no change since: an index whose folders didn't change is current with the journal up to wherever it is now, the changes
+    /// went elsewhere on the volume). `Ok(false)` when the index file doesn't match this index (then save it whole). The index
+    /// file itself is only read here, never written: issue 2145 (its date changed every minute, and the reporter read that as 6 MB
+    /// written a minute). The 56 bytes go to a temp name and are renamed over, so a crash leaves the old position or the new one.
+    /// An index with no journal (a FAT or exFAT drive) has nothing to move on: a file that matches it is left as it is.
     pub fn save_position(&self, path: &Path) -> std::io::Result<bool> {
         use std::io::{Seek, SeekFrom};
-        let mut f = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
+        let mut f = std::fs::File::open(path)?;
         let mut magic = [0u8; 8];
         f.read_exact(&mut magic)?;
         let rl = read_u32(&mut f)? as u64;
@@ -1344,19 +1369,38 @@ impl Index {
         if &magic != Self::MAGIC || n != self.parent.len() as u64 || k != self.names.len() as u64 || pl != self.names.pool.len() as u64 {
             return Ok(false);
         }
-        let Some((jid, jnext)) = self.journal else { return Ok(true) };
+        let Some((jid, _)) = self.journal else { return Ok(true) };
         let at = 8 + 4 + rl + 24 + 9 * n + 4 * (k + 1) + pl;
         f.seek(SeekFrom::Start(at))?;
         let saved_id = read_u64(&mut f)?;
         if saved_id != jid && saved_id != 0 {
             return Ok(false);
         }
-        f.seek(SeekFrom::Start(at))?;
-        let mut b = [0u8; 16];
-        b[..8].copy_from_slice(&jid.to_le_bytes());
-        b[8..].copy_from_slice(&jnext.to_le_bytes());
-        f.write_all(&b)?;
+        drop(f);
+        let pos = Self::position_file(path);
+        let tmp = pos.with_extension("rfpos.tmp");
+        std::fs::write(&tmp, self.position_bytes())?;
+        std::fs::rename(&tmp, &pos)?;
         Ok(true)
+    }
+
+    /// The journal position the position file beside `path` holds, when it belongs to this index (same counts, same journal) and was
+    /// written after the index file; `None` for a missing, torn, other or older one (the position inside the index file stands).
+    fn read_position(&self, path: &Path) -> Option<(u64, i64)> {
+        let pos = Self::position_file(path);
+        let b = std::fs::read(&pos).ok()?;
+        if b.len() != 56 || &b[..8] != Self::POS_MAGIC || pos_checksum(&b[..48]).to_le_bytes() != b[48..] {
+            return None;
+        }
+        let u = |i: usize| u64::from_le_bytes(b[i..i + 8].try_into().unwrap());
+        let (jid, jnext) = (u(32), u(40) as i64);
+        let (id, _) = self.journal?;
+        if u(8) != self.parent.len() as u64 || u(16) != self.names.len() as u64 || u(24) != self.names.pool.len() as u64 || (jid != id && id != 0) || jnext < 0 {
+            return None;
+        }
+        // older than the index file: that was saved whole after it, and its own position is the newer one
+        let (written, saved) = (std::fs::metadata(&pos).ok()?.modified().ok()?, std::fs::metadata(path).ok()?.modified().ok()?);
+        (written >= saved).then_some((jid, jnext))
     }
 
     /// Reads an index file straight into its arrays (no second copy of the file in memory).
@@ -1428,6 +1472,9 @@ impl Index {
         let journal = (jnext >= 0).then_some((jid, jnext));
         let mut ix = Index { root, parent, name_id, flags, names, dirs: IdTable::new(), removed, frn: frns.into_iter().zip(nodes).collect(), journal, generation: 0 };
         ix.index_dirs();
+        if let Some(p) = ix.read_position(path) {
+            ix.journal = Some(p);
+        }
         Ok(ix)
     }
 
@@ -1461,6 +1508,11 @@ impl Index {
         ix.shrink();
         Ok(ix)
     }
+}
+
+/// FNV-1a over the position file's first 48 bytes: a torn write fails it.
+fn pos_checksum(b: &[u8]) -> u64 {
+    b.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &x| (h ^ x as u64).wrapping_mul(0x0100_0000_01b3))
 }
 
 fn read_u32(r: &mut impl Read) -> std::io::Result<u32> {
@@ -1884,6 +1936,95 @@ mod tests {
         // a file of another shape is refused
         back.push(0, "başka", 0);
         assert!(!back.save_position(&file).unwrap());
+        let _ = std::fs::remove_file(Index::position_file(&file));
+        std::fs::remove_file(&file).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Issue 2145: the big index file is touched only when the index itself is saved. Position saves of an unchanged index leave
+    /// its bytes and its modified time alone (they were rewritten in place every minute, which showed as a new date on a 6 MB file).
+    #[test]
+    fn position_saves_leave_the_index_file_untouched() {
+        let root = tree("pos-untouched");
+        let mut ix = Index::build(&root, &AtomicBool::new(false));
+        ix.journal = Some((7, 100));
+        let file = root.with_extension("pu.rfidx");
+        ix.save(&file).unwrap();
+        let (bytes, stamp) = (std::fs::read(&file).unwrap(), std::fs::metadata(&file).unwrap().modified().unwrap());
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        for step in 1..=5 {
+            ix.set_journal_next(100 + step);
+            assert!(ix.save_position(&file).unwrap());
+        }
+        assert_eq!(std::fs::read(&file).unwrap(), bytes, "the index file's bytes");
+        assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), stamp, "the index file's modified time");
+        // a start reads the position from the file beside it
+        assert_eq!(Index::load(&file).unwrap().journal(), Some((7, 105)));
+        let _ = std::fs::remove_file(Index::position_file(&file));
+        std::fs::remove_file(&file).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A position file that is torn, of another index, or older than the index file is ignored: the position inside the index file stands.
+    #[test]
+    fn a_bad_position_file_is_ignored() {
+        let root = tree("pos-bad");
+        let mut ix = Index::build(&root, &AtomicBool::new(false));
+        ix.journal = Some((7, 100));
+        let file = root.with_extension("pb.rfidx");
+        let pos = Index::position_file(&file);
+        ix.save(&file).unwrap();
+        ix.set_journal_next(200);
+        assert!(ix.save_position(&file).unwrap());
+        let good = std::fs::read(&pos).unwrap();
+        assert_eq!(Index::load(&file).unwrap().journal(), Some((7, 200)));
+        // torn: cut short, or a byte flipped
+        std::fs::write(&pos, &good[..good.len() - 5]).unwrap();
+        assert_eq!(Index::load(&file).unwrap().journal(), Some((7, 100)));
+        let mut flipped = good.clone();
+        flipped[good.len() - 12] ^= 1;
+        std::fs::write(&pos, &flipped).unwrap();
+        assert_eq!(Index::load(&file).unwrap().journal(), Some((7, 100)));
+        // another journal's position, or the counts of another index
+        let mut other = Index::build(&root, &AtomicBool::new(false));
+        other.journal = Some((8, 300));
+        std::fs::write(&pos, other.position_bytes()).unwrap();
+        assert_eq!(Index::load(&file).unwrap().journal(), Some((7, 100)));
+        other.journal = Some((7, 300));
+        other.push(0, "başka", 0);
+        std::fs::write(&pos, other.position_bytes()).unwrap();
+        assert_eq!(Index::load(&file).unwrap().journal(), Some((7, 100)));
+        // the right one, but written before the index file was
+        std::fs::write(&pos, &good).unwrap();
+        assert_eq!(Index::load(&file).unwrap().journal(), Some((7, 200)));
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let again = std::fs::read(&file).unwrap();
+        std::fs::write(&file, &again).unwrap();
+        assert_eq!(Index::load(&file).unwrap().journal(), Some((7, 100)));
+        std::fs::remove_file(&pos).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A whole save after a position save leaves the two consistent: the position file is gone and the index file holds the position.
+    #[test]
+    fn a_whole_save_replaces_the_position_file() {
+        let root = tree("pos-whole");
+        let mut ix = Index::build(&root, &AtomicBool::new(false));
+        ix.journal = Some((7, 100));
+        let file = root.with_extension("pw.rfidx");
+        ix.save(&file).unwrap();
+        ix.set_journal_next(150);
+        assert!(ix.save_position(&file).unwrap());
+        assert!(Index::position_file(&file).exists());
+        ix.push(0, "yeni", 0);
+        ix.set_journal_next(180);
+        ix.save(&file).unwrap();
+        assert!(!Index::position_file(&file).exists());
+        assert_eq!(Index::load(&file).unwrap().journal(), Some((7, 180)));
+        // the shape changed since the file was written: not a position save's business
+        ix.push(0, "daha yeni", 0);
+        assert!(!ix.save_position(&file).unwrap());
         std::fs::remove_file(&file).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
     }
