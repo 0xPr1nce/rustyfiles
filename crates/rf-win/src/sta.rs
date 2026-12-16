@@ -223,9 +223,58 @@ pub fn call<R: Send + 'static>(limit: std::time::Duration, f: impl FnOnce() -> R
     rx.recv_timeout(limit).ok()
 }
 
+/// [`call`], with `limit` counted from the moment the job starts on the shell thread, not from when it was asked for: the time it
+/// waits behind other jobs is no failure. A caller still gives up after `wait_cap` in all, and a job whose caller gave up before it
+/// started is skipped rather than run for nobody.
+///
+/// WHY (Discord, 2026-12-16, "Start menu, some icons are missing", even after a restart): Start's "All apps" asks for hundreds of
+/// icons at once, and they all go to this one thread. With the limit counted from the ask, every icon deeper in the queue than four
+/// seconds of work failed before it was even tried, its answer (made later anyway) was dropped, and after a few such tries it stayed
+/// a letter for the rest of the session. A shell call that hangs is still caught: once it starts, it has `limit`.
+pub fn call_from_start<R: Send + 'static>(limit: std::time::Duration, wait_cap: std::time::Duration, f: impl FnOnce() -> R + Send + 'static) -> Option<R> {
+    if ON_SHELL_THREAD.with(|c| c.get()) {
+        return Some(f());
+    }
+    let given_up = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let job_given_up = given_up.clone();
+    let (started_tx, started_rx) = std::sync::mpsc::sync_channel::<()>(1);
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let asked = std::time::Instant::now();
+    run(move |_| {
+        if job_given_up.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
+        let _ = started_tx.send(());
+        let _ = tx.send(f());
+    });
+    if started_rx.recv_timeout(wait_cap).is_err() {
+        given_up.store(true, std::sync::atomic::Ordering::Release);
+        return None;
+    }
+    let left = wait_cap.saturating_sub(asked.elapsed());
+    rx.recv_timeout(limit.min(left.max(std::time::Duration::from_millis(1)))).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
+    #[test]
+    fn a_job_that_waits_behind_others_is_not_timed_out_by_the_wait() {
+        // Start's "All apps" asked for hundreds of icons at once: the ones deep in the queue failed before they were tried
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        super::run(move |_| {
+            let _ = held.recv_timeout(Duration::from_millis(900));
+        });
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(700));
+            let _ = release.send(());
+        });
+        assert_eq!(super::call_from_start(Duration::from_millis(300), Duration::from_secs(10), || 7), Some(7), "the wait in the queue is not the job's time");
+        releaser.join().unwrap();
+        // a job that itself runs past its limit is still given up on
+        assert_eq!(super::call_from_start(Duration::from_millis(100), Duration::from_secs(10), || { std::thread::sleep(Duration::from_millis(400)); 1 }), None);
+    }
+
 
     #[test]
     fn a_clipboard_job_does_not_wait_for_the_work_of_the_shell_thread() {

@@ -83,11 +83,13 @@ fn shell_icon(p: &Path, size: u32) -> anyhow::Result<Bgra> {
 
 /// How long the shell may take for one icon before the dock gives up on this ask (it asks again later).
 const SHELL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
+/// How long an icon may wait for the shell thread in all, its queue included (`sta::call_from_start`): Start asks for every app's icon at once.
+const SHELL_QUEUE_CAP: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The shell's icon for `p`, asked on the shell thread and waited for here, with a limit (see [`crate::sta::call`] for what happened
 /// when the dock's worker threads asked the shell themselves).
 fn on_shell_thread(p: std::path::PathBuf, size: u32) -> anyhow::Result<Bgra> {
-    match crate::sta::call(SHELL_TIMEOUT, move || shell_icon(&p, size)) {
+    match crate::sta::call_from_start(SHELL_TIMEOUT, SHELL_QUEUE_CAP, move || shell_icon(&p, size)) {
         Some(r) => r,
         None => anyhow::bail!("the shell did not give the icon in {SHELL_TIMEOUT:?}"),
     }
