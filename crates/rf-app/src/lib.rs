@@ -1434,8 +1434,16 @@ pub fn main() {
                 } else {
                     start.filter(|l| !(*l == Location::Home && workspace::startup_folder(cx.global::<settings::Settings>()).is_some()))
                 };
-                open_main_window(if open_look_settings { Some(Location::Settings) } else { start }, None, None, cx);
-                start_mark("window opened");
+                // (the window is made from a task, as the window layer wants: made inside this start-up callback its first frame stayed
+                // on the screen while the app went on, the sidebar and the list never drawn, until something else made the window paint)
+                let first = if open_look_settings { Some(Location::Settings) } else { start };
+                cx.spawn(async move |cx| {
+                    let _ = cx.update(|cx| {
+                        open_main_window(first, None, None, cx);
+                        start_mark("window opened");
+                    });
+                })
+                .detach();
                 // a copy or move cut off last time: ask to carry it on
                 status_center::offer_resume(cx);
             }
