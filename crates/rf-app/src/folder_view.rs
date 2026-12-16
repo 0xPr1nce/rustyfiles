@@ -1333,6 +1333,9 @@ enum Msg {
     ShellTrail(Vec<(String, String)>),
     /// What a search is doing now, shown while it runs (issue 67: the steps are shown, so a slow search is understood).
     Stage(SearchStage),
+    /// Where new items of the library being listed go (its file, the folder): known once the library is read, which the places do not
+    /// do for a sidebar that shows no libraries.
+    LibrarySave(PathBuf, PathBuf),
     Done(Result<usize, String>),
 }
 
@@ -3527,6 +3530,9 @@ impl FolderView {
                         let _ = tx.unbounded_send(Msg::Done(Err("Kütüphane açılamadı".into())));
                         return;
                     };
+                    if let Some(dir) = lib.default_save.clone().or_else(|| lib.folders.first().cloned()) {
+                        let _ = tx.unbounded_send(Msg::LibrarySave(file.clone(), dir));
+                    }
                     let mut total = 0usize;
                     let mut last_err = None;
                     for dir in &lib.folders {
@@ -4040,6 +4046,7 @@ impl FolderView {
                 Msg::ShellName(n) => self.shell_title = Some(n),
                 Msg::ShellTrail(t) => self.shell_trail = t,
                 Msg::Stage(s) => self.search_stage = Some(s),
+                Msg::LibrarySave(file, dir) => self.library_save = Some((file, dir)),
                 Msg::Done(r) => {
                     done = true;
                     self.loading = false;
@@ -4248,7 +4255,7 @@ impl FolderView {
                         p.extend(b)
                     }
                 }
-                Msg::Hits(..) | Msg::Shell(..) | Msg::ShellKept(..) | Msg::ShellName(_) | Msg::ShellTrail(_) | Msg::Stage(_) => {}
+                Msg::Hits(..) | Msg::Shell(..) | Msg::ShellKept(..) | Msg::ShellName(_) | Msg::ShellTrail(_) | Msg::Stage(_) | Msg::LibrarySave(..) => {}
                 Msg::Done(Err(e)) if e.contains("bulunamadı") => {
                     // The folder we are showing was deleted/renamed away: step up.
                     self.soft_pending = None;
