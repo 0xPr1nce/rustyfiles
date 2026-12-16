@@ -509,6 +509,8 @@ struct GridCellCtx {
     compare_marks: Option<std::rc::Rc<rf_core::panecompare::Marks>>,
     /// The time of the frame with the "Recent changes heatmap" on (see `heat_fill`), None with it off.
     heat_now: Option<i64>,
+    /// A screen reader is connected: only then do the cells make what it announces after the name (see `a11y_item_description`).
+    a11y: bool,
 }
 
 /// The shaded box behind every other line of the List with Settings → "Alternating row colors", as high as the tiles of the line.
@@ -2640,6 +2642,8 @@ impl FolderView {
         let heat_now = cx.global::<crate::settings::Settings>().heatmap.then(now_ms);
         let p = Palette::for_window(window);
         let compare_marks = self.compare_marks(cx);
+        // (what a screen reader says after a name is made only while one is connected: it is a clock read and four strings a row)
+        let a11y = window.is_a11y_active();
         let mut out = Vec::with_capacity(range.len());
         for vi in range {
             let Some(&ei) = self.visible.get(vi) else { break };
@@ -2709,7 +2713,7 @@ impl FolderView {
                     // as a Details row (see `render_rows`)
                     .role(Role::ListBoxOption)
                     .aria_label(crate::rtl::display_text(&self.row_label(e, ext, self.renamed.as_ref())))
-                    .aria_description(a11y_item_description(e, None))
+                    .when(a11y, |d| d.aria_description(a11y_item_description(e, None)))
                     .aria_selected(selected)
                     .when(self.cursor == Some(vi), |d| d.aria_active_descendant())
                     .w_full()
@@ -5620,6 +5624,7 @@ impl FolderView {
             hover: Palette::for_window(window).hover,
             compare_marks: self.compare_marks(cx),
             heat_now: cx.global::<crate::settings::Settings>().heatmap.then(now_ms),
+            a11y: window.is_a11y_active(),
         };
         // Settings → "Alternating row colors": every other line across all the columns, under them, from the left padding to the
         // last column's end or the view's right edge
@@ -5865,6 +5870,7 @@ impl FolderView {
             hover: p.hover,
             compare_marks: self.compare_marks(cx),
             heat_now: cx.global::<crate::settings::Settings>().heatmap.then(now_ms),
+            a11y: window.is_a11y_active(),
         };
         for u in range {
             if u >= layout.total {
@@ -5932,7 +5938,7 @@ impl FolderView {
         let units = self.grid_grouped().then(|| self.grid_units_now());
         let (_, slice_h) = self.grid_slices();
         let compare_marks = self.compare_marks(cx);
-        let mut g = GridCellCtx { hover_select, p, tile_w, row_h, thumb_px, style, visual_px, ext, renamed, hover: p.hover, compare_marks, heat_now: cx.global::<crate::settings::Settings>().heatmap.then(now_ms) };
+        let mut g = GridCellCtx { hover_select, p, tile_w, row_h, thumb_px, style, visual_px, ext, renamed, hover: p.hover, compare_marks, heat_now: cx.global::<crate::settings::Settings>().heatmap.then(now_ms), a11y: window.is_a11y_active() };
         // the row of tiles (by its first tile) that the lines above have drawn already
         let mut drawn = None;
         for row in range {
@@ -6380,7 +6386,7 @@ impl FolderView {
                 .children(mark),
         }
         };
-        let a11y = (name_text.to_string(), a11y_item_description(e, card_dir_size.as_deref()));
+        let a11y = (name_text.to_string(), g.a11y.then(|| a11y_item_description(e, card_dir_size.as_deref())));
         Some(self.finish_cell(base, vi, ei, part, g, corner_check, false, renaming_here, a11y, cx))
     }
 
@@ -6456,14 +6462,14 @@ impl FolderView {
         let a11y = {
             let e = &self.entries[ei as usize];
             let ext = ExtDisplay::from_settings(cx.global::<crate::settings::Settings>());
-            (crate::rtl::display_text(&self.row_label(e, ext, self.renamed.as_ref())), a11y_item_description(e, None))
+            (crate::rtl::display_text(&self.row_label(e, ext, self.renamed.as_ref())), g.a11y.then(|| a11y_item_description(e, None)))
         };
         self.finish_cell(base, vi, ei, part, g, corner_check, true, renaming_here, a11y, cx).flex_shrink_0()
     }
 
     /// What every tile of the grid shares once its inside is made (`base`): its box, selection look, mouse and drag handling.
     #[allow(clippy::too_many_arguments)]
-    fn finish_cell(&self, base: Div, vi: usize, ei: u32, part: Option<usize>, g: &GridCellCtx, corner_check: Option<Stateful<Div>>, mark_in_corner: bool, renaming_here: bool, a11y: (String, String), cx: &mut Context<Self>) -> Stateful<Div> {
+    fn finish_cell(&self, base: Div, vi: usize, ei: u32, part: Option<usize>, g: &GridCellCtx, corner_check: Option<Stateful<Div>>, mark_in_corner: bool, renaming_here: bool, a11y: (String, Option<String>), cx: &mut Context<Self>) -> Stateful<Div> {
         let GridCellCtx { hover_select, p, tile_w, row_h, hover, .. } = *g;
         let e = &self.entries[ei as usize];
         let selected = self.selected.contains(&ei);
@@ -6476,7 +6482,7 @@ impl FolderView {
             // the same reading as a Details row (see `render_rows`): the name, then what the file is, its size and date
             .role(Role::ListBoxOption)
             .aria_label(a11y.0)
-            .aria_description(a11y.1)
+            .when_some(a11y.1, |d, description| d.aria_description(description))
             .aria_selected(selected)
             .when(is_cursor, |d| d.aria_active_descendant())
             .group("cellgrp")
@@ -9178,6 +9184,8 @@ impl FolderView {
         }
         let alternating = prefs.alternating_rows;
         let single_click = prefs.single_click;
+        // (see render_col_rows)
+        let a11y = window.is_a11y_active();
         // (with the style "column" the age has a column of its own and the rows stay plain)
         let heat_now = (prefs.heatmap && !heat_column(prefs)).then(now_ms);
         // folders inside an archive have no size of their own to measure
@@ -9486,7 +9494,7 @@ impl FolderView {
                 // (A DataGrid would read every cell of the row on every move; the columns are only a layout of the same item.)
                 .role(Role::ListBoxOption)
                 .aria_label(name.clone())
-                .aria_description(a11y_item_description(e, dir_size.as_deref()))
+                .when(a11y, |d| d.aria_description(a11y_item_description(e, dir_size.as_deref())))
                 .aria_selected(selected)
                 .when(is_cursor, |d| d.aria_active_descendant())
                 .group("rowgrp")
@@ -14045,7 +14053,7 @@ mod grid_rename_tests {
 #[cfg(test)]
 mod view_cost_tests {
     // (no `use super::*`: it brings gpui's own `test` attribute in and `#[test]` then recurses)
-    use super::{Entry, Filter, GroupBy, Instant, SortKey, SortSpec, SortThen, compute_view, sort_reads_size, sorts_off_thread, view_from_sorted};
+    use super::{Entry, Filter, GroupBy, Instant, SortKey, SortSpec, SortThen, a11y_item_description, compute_view, sort_reads_size, sorts_off_thread, view_from_sorted};
     use rf_core::EntryKind;
 
     fn big(n: usize) -> Vec<Entry> {
@@ -14096,6 +14104,8 @@ mod view_cost_tests {
             let spec = SortSpec { key, ..SortSpec::default() };
             time(&format!("sort {key:?}"), || compute_view(&es, &f, spec, SortThen::NONE, GroupBy::None, None));
         }
+        // what a screen reader's description costs a row, which a frame of 40 rows paid whether or not one was connected
+        time("a11y description of 40,000 rows", || es.iter().take(40_000).map(|e| a11y_item_description(e, None).len()).sum::<usize>());
         // what the click handler still pays on the interface thread when the sort runs in the background
         time("clone of the entries", || es.clone());
         let spec = SortSpec::default();
