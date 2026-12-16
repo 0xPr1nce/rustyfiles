@@ -16,7 +16,7 @@ use crate::select_box::{Choice, select_box};
 use crate::i18n::Lang;
 use crate::settings::{
     self, AnimPref, BackdropPref, ClickPref, DatePref, DefaultView, DeletePref, DialogPlacement, FolderAnimPref, IconThemePref, IdePref, PlaceholderIconsPref,
-    ProgramCommands, Settings, StartupPref, ThemePref,
+    ProgramCommands, RendererPref, Settings, StartupPref, ThemePref,
 };
 use crate::settings_nav::{self as nav, Cat, Place, Sub};
 use crate::t;
@@ -6139,6 +6139,19 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             t!("Durum çubuğunda performans bilgisi"),
             Some(t!("Klasörün listelenme süresi")),
             sw("perf-info", p, s.show_perf_info, |s, v| s.show_perf_info = v),
+        ),
+        card(
+            p,
+            L::Cpu,
+            t!("Çizim yöntemi"),
+            Some(t!("Otomatik ve GPU: arayüz ekran kartıyla çizilir; kart çalışmıyorsa (sanal makine, uzak oturum) işlemciyle çizilir. CPU: her zaman işlemciyle. Değişiklik bir sonraki açılışta geçerli olur.")),
+            dropdown(
+                "renderer",
+                p,
+                s.renderer,
+                vec![(RendererPref::Auto, t!("Otomatik").into()), (RendererPref::Gpu, "GPU".into()), (RendererPref::Cpu, "CPU".into())],
+                |s, v| s.renderer = v,
+            ),
         ),
     ]);
     part_at(out.len(), Sub::Integration);

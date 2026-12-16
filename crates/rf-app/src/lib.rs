@@ -1331,6 +1331,10 @@ pub fn main() {
     gpui_platform_windows::dnd_hint::set_virtual_reader(rf_win::vfiles::drag_paths);
     // (issue 590: files another program makes in %TEMP% for a drag and takes away after it are kept at the drop)
     gpui_platform_windows::dnd_hint::set_drop_keeper(rf_win::vfiles::keep_dropped);
+    // (the interface is drawn with the CPU when the user chose that: read before the window layer makes its devices)
+    if settings::cpu_renderer_wanted() {
+        gpui_platform_windows::set_software_rendering(true);
+    }
     start_mark("before the app");
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
         // (the shell's launches go off this thread: see rf_win::shell::off_ui)

@@ -268,6 +268,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Etkinleştir", "Enable"),
     ("Performans", "Performance"),
     ("Çizim yöntemi", "Rendering mode"),
+    ("Otomatik ve GPU: arayüz ekran kartıyla çizilir; kart çalışmıyorsa (sanal makine, uzak oturum) işlemciyle çizilir. CPU: her zaman işlemciyle. Değişiklik bir sonraki açılışta geçerli olur.", "Auto and GPU: the interface is drawn with the graphics card, and with the CPU where the card does not work (a virtual machine, a remote session). CPU: always with the CPU. A change applies at the next start."),
     ("Otomatik: açılışta ekran kartı denetlenir, sorun yoksa arayüz GPU ile çizilir. GPU doluyken (oyun, render) CPU'ya geçer, boşalınca geri döner. Geçiş fark edilmez.", "Automatic: the graphics card is checked at start and, if it works, the interface is drawn on the GPU. While the GPU is busy (games, rendering) it moves to the CPU and back when the GPU is free. You won't notice the switch."),
     ("Otomatik", "Automatic"),
     ("Klavye kısayolları", "Keyboard shortcuts"),

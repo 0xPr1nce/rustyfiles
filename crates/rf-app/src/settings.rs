@@ -907,6 +907,31 @@ pub enum WebSearch {
     Yandex,
 }
 
+/// How the interface is drawn. Auto and Gpu draw on the graphics card, and fall back to the CPU (WARP) by themselves where the card
+/// makes no Direct3D 11 device; Cpu draws with the CPU always. Read before the window layer starts, so a change applies at the next start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum RendererPref {
+    #[default]
+    Auto,
+    Gpu,
+    Cpu,
+}
+
+/// Whether the settings file text asks for the CPU renderer (`renderer = "cpu"`).
+fn text_asks_for_cpu(text: &str) -> bool {
+    toml::from_str::<toml::Table>(text).ok().and_then(|t| t.get("renderer").and_then(|v| v.as_str()).map(|v| v == "cpu")).unwrap_or(false)
+}
+
+/// Whether the window layer is to draw with the CPU: `RUSTYFILES_RENDERER=cpu` (a try), or the setting. Asked before the platform
+/// starts, so it reads the file itself, and only for that one key.
+pub fn cpu_renderer_wanted() -> bool {
+    if let Some(v) = std::env::var_os("RUSTYFILES_RENDERER") {
+        return v.to_string_lossy().trim().eq_ignore_ascii_case("cpu");
+    }
+    path().and_then(|p| std::fs::read_to_string(p).ok()).is_some_and(|t| text_asks_for_cpu(&t))
+}
+
 fn is_true(b: &bool) -> bool {
     *b
 }
@@ -1092,6 +1117,7 @@ pub struct Settings {
     pub preview_details: bool,
     pub preview_autoplay_video: bool,
     pub preview_narrow_mode: NarrowPreviewMode,
+    pub renderer: RendererPref,
     pub restore_session: bool,
     /// Last session's tab locations ("" = Home).
     pub session_tabs: Vec<String>,
@@ -2295,6 +2321,7 @@ impl Default for Settings {
             preview_details: true,
             preview_autoplay_video: false,
             preview_narrow_mode: NarrowPreviewMode::Hide,
+            renderer: RendererPref::Auto,
             type_to_filter: false,
             filter_arrow_navigation: false,
             type_to_search: false,
@@ -3383,6 +3410,15 @@ mod tests {
         let text = toml::to_string_pretty(&s).unwrap();
         let back = super::Settings::parse_migrated(&text).unwrap();
         assert_eq!(back.pinned, Some(vec![url]), "{text}");
+    }
+
+    #[test]
+    fn the_cpu_renderer_is_asked_for_by_the_setting_only() {
+        assert!(super::text_asks_for_cpu("renderer = \"cpu\"\nlanguage = \"tr\"\n"));
+        assert!(!super::text_asks_for_cpu("renderer = \"gpu\"\n"));
+        assert!(!super::text_asks_for_cpu("renderer = \"auto\"\n"));
+        assert!(!super::text_asks_for_cpu("language = \"tr\"\n"));
+        assert!(!super::text_asks_for_cpu("not toml {{{"));
     }
 
     #[test]
