@@ -1222,6 +1222,11 @@ fn sorts_off_thread(len: usize, group: GroupBy, sort: SortSpec) -> bool {
     len >= SORT_OFF_THREAD_FROM && !group.needs_extra() && !sort.key.needs_ranks()
 }
 
+/// Whether the order or the groups read the entries' sizes (which measured folder sizes change while the list stays).
+fn sort_reads_size(sort: SortSpec, then: SortThen, group: GroupBy) -> bool {
+    sort.key == SortKey::Size || group == GroupBy::Size || then.to_list().iter().any(|&(k, _)| k == SortKey::Size)
+}
+
 /// The group of an entry (by its index) for the keys the entry alone can't give: its tag, its
 /// folder. Without it such a grouping puts everything in one nameless group.
 type Extra<'a> = Option<&'a dyn Fn(u32) -> (u32, String)>;
@@ -4385,9 +4390,17 @@ impl FolderView {
         self.view_task = Some(cx.spawn(async move |this, cx| {
             let view = cx.background_spawn(async move { compute_view(&entries, &filter, sort, then, group, None) }).await;
             let _ = this.update(cx, |v, cx| {
-                if v.view_job == job && v.entries_gen == entries_gen && v.try_install_view(Some(view)) {
-                    cx.notify();
+                // (something newer made a view meanwhile: this one is old)
+                if v.view_job != job {
+                    return;
                 }
+                // The entries changed meanwhile only when a folder's size was measured (the count is checked with the view): an order
+                // that does not read sizes is still right. Otherwise it is made again here, as it was before it moved off the thread.
+                let same = v.entries_gen == entries_gen || !sort_reads_size(sort, then, group);
+                if !(same && v.try_install_view(Some(view))) {
+                    v.rebuild_visible();
+                }
+                cx.notify();
             });
         }));
     }
@@ -14032,7 +14045,7 @@ mod grid_rename_tests {
 #[cfg(test)]
 mod view_cost_tests {
     // (no `use super::*`: it brings gpui's own `test` attribute in and `#[test]` then recurses)
-    use super::{Entry, Filter, GroupBy, Instant, SortKey, SortSpec, SortThen, compute_view, sorts_off_thread, view_from_sorted};
+    use super::{Entry, Filter, GroupBy, Instant, SortKey, SortSpec, SortThen, compute_view, sort_reads_size, sorts_off_thread, view_from_sorted};
     use rf_core::EntryKind;
 
     fn big(n: usize) -> Vec<Entry> {
@@ -14108,6 +14121,16 @@ mod view_cost_tests {
         assert!(!sorts_off_thread(100_000, GroupBy::Tag, by(SortKey::Name)));
         assert!(!sorts_off_thread(100_000, GroupBy::Folder, by(SortKey::Name)));
         assert!(!sorts_off_thread(100_000, GroupBy::None, by(SortKey::Tag)));
+    }
+
+    #[test]
+    fn a_sort_that_reads_sizes_is_the_one_a_measured_folder_size_spoils() {
+        let by = |key| SortSpec { key, ..SortSpec::default() };
+        assert!(!sort_reads_size(by(SortKey::Name), SortThen::NONE, GroupBy::Modified));
+        assert!(sort_reads_size(by(SortKey::Size), SortThen::NONE, GroupBy::None));
+        assert!(sort_reads_size(by(SortKey::Name), SortThen::NONE, GroupBy::Size));
+        let then = SortThen::from_list(SortKey::Name, &[(SortKey::Size, rf_core::SortDir::Asc)]);
+        assert!(sort_reads_size(by(SortKey::Name), then, GroupBy::None));
     }
 
     /// The headers of a grouped view, in order, with how many items each holds.
