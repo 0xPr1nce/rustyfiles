@@ -819,6 +819,9 @@ pub enum Target {
     Setting { launch: String, name: String },
     /// The answer to a typed calculation (`calc.rs`): copied, never opened or remembered.
     Calc { result: String },
+    /// The Recycle Bin (issue 3208): none of the search's sources stands for it, so it is offered
+    /// by its own name and opens in rustyfiles.
+    RecycleBin,
 }
 
 impl Target {
@@ -830,6 +833,7 @@ impl Target {
             Target::Web { query } => format!("web:{query}"),
             Target::Setting { launch, name } => format!("setting:{launch}:{}", name.to_lowercase()),
             Target::Calc { result } => format!("calc:{result}"),
+            Target::RecycleBin => "recycle-bin".to_string(),
         }
     }
 }
@@ -978,6 +982,16 @@ pub(crate) fn recent() -> Vec<Item> {
         .collect()
 }
 
+/// The Recycle Bin as a search result when the query matches its name: the interface language's
+/// name, and the English and Turkish names beside it, so "recycle" finds it in any language.
+/// `q` is folded, as in [`search_local`].
+fn recycle_bin_item(q: &str, lift: &impl Fn(&Target) -> i32) -> Option<Item> {
+    let title = t!("Geri dönüşüm kutusu");
+    let s = [title, "Recycle Bin", "Geri dönüşüm kutusu"].iter().filter_map(|name| score_with(name, q, true)).max()?;
+    let target = Target::RecycleBin;
+    Some(Item { score: s + lift(&target), title: title.to_string(), detail: t!("Klasör").to_string(), section: Section::Apps, target })
+}
+
 /// The sources that need no file index and answer at once: installed apps, bookmarks (when asked for) and the web search, in that
 /// order. The dock's search shows these on every keystroke and the files when they arrive. `query` must not be blank.
 pub(crate) fn search_local(query: &str, engine: WebSearch, with_bookmarks: bool) -> Vec<Item> {
@@ -1010,6 +1024,11 @@ pub(crate) fn search_local(query: &str, engine: WebSearch, with_bookmarks: bool)
     }
     a.sort_by_key(|i| std::cmp::Reverse(i.score));
     items.extend(a.into_iter().take(MAX_APPS));
+    // the Recycle Bin by its name (issue 3208): it is no app, setting, bookmark or file, so no
+    // source above offers it and Start search could not find it at all
+    if let Some(item) = recycle_bin_item(&q, &lift) {
+        items.push(item);
+    }
     // Windows' settings and tools, from Windows' own catalogue (read in the background the first time: no rows until it is there)
     items.extend(crate::settings_rows::find(&q, &lift));
     // bookmarks
@@ -1488,6 +1507,10 @@ impl QuickSearch {
                 });
             }
             (Target::Calc { result }, _) => cx.write_to_clipboard(ClipboardItem::new_string(result.clone())),
+            (Target::RecycleBin, _) => {
+                let msg = "shell:RecycleBinFolder".to_string();
+                cx.defer(move |cx| crate::workspace::route_ipc(msg, cx));
+            }
         }
         // (an answer has nothing to preview: every way of choosing it copies and closes)
         if !matches!(how, How::Preview) || matches!(item.target, Target::Calc { .. }) {
@@ -1671,6 +1694,7 @@ impl QuickSearch {
             Target::Web { .. } => L::Search,
             Target::Setting { .. } => L::Settings,
             Target::Calc { .. } => L::Copy,
+            Target::RecycleBin => L::Trash,
         };
         div()
             .size(px(28.))
@@ -2090,6 +2114,18 @@ mod tests {
         ] {
             assert_eq!(direct_web_url(query), None, "{query}");
         }
+    }
+
+    #[test]
+    fn the_recycle_bin_is_found_by_its_name_in_any_language() {
+        // issue 3208: Start search offered no Recycle Bin, because no source stands for it
+        for q in ["recycle", "recycle bin", "geri", "geri donusum"] {
+            let item = recycle_bin_item(&fold(q), &|_| 0).unwrap_or_else(|| panic!("{q} finds the Recycle Bin"));
+            assert_eq!(item.target, Target::RecycleBin);
+            assert_eq!(item.target.key(), "recycle-bin");
+        }
+        assert!(recycle_bin_item(&fold("notepad"), &|_| 0).is_none());
+        assert_eq!(drag_path(&Target::RecycleBin), None);
     }
 
     #[test]
