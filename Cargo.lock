@@ -2134,16 +2134,6 @@ dependencies = [
 
 [[package]]
 name = "etagere"
-version = "0.2.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fc89bf99e5dc15954a60f707c1e09d7540e5cd9af85fa75caa0b510bc08c5342"
-dependencies = [
- "euclid",
- "svg_fmt",
-]
-
-[[package]]
-name = "etagere"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "482e9b9608874cd691324c61fcc7cc796cf3f7d309b4a6ba4291e240e158fc6f"
@@ -3057,6 +3047,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
+source = "git+https://github.com/gelenmedya/rf-gpui?rev=82bdcaa8722fdd7a1f42d10b088005af8a48402d#82bdcaa8722fdd7a1f42d10b088005af8a48402d"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -3065,7 +3056,7 @@ dependencies = [
  "backtrace",
  "bitflags 2.13.2",
  "derive_more",
- "etagere 0.3.1",
+ "etagere",
  "futures",
  "getrandom 0.3.4",
  "gpui-macros",
@@ -3160,6 +3151,7 @@ dependencies = [
 [[package]]
 name = "gpui-component"
 version = "1.0.0"
+source = "git+https://github.com/gelenmedya/rf-gpui?rev=82bdcaa8722fdd7a1f42d10b088005af8a48402d#82bdcaa8722fdd7a1f42d10b088005af8a48402d"
 dependencies = [
  "anyhow",
  "core-text",
@@ -3228,7 +3220,7 @@ dependencies = [
  "backtrace",
  "bitflags 2.13.2",
  "derive_more",
- "etagere 0.3.1",
+ "etagere",
  "futures",
  "getrandom 0.3.4",
  "gpui-fast-macros",
@@ -3294,7 +3286,7 @@ dependencies = [
  "core-graphics",
  "core-text",
  "dispatch2",
- "etagere 0.3.1",
+ "etagere",
  "futures",
  "gpui-fast",
  "gpui_util",
@@ -3325,7 +3317,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9bc27ced73eaaed02d6285aac2e3790e2d190fa40281aacc0e128707df40bdf7"
 dependencies = [
  "anyhow",
- "etagere 0.3.1",
+ "etagere",
  "find-msvc-tools",
  "gpui-fast",
  "gpui_util",
@@ -3526,7 +3518,7 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "cosmic-text",
- "etagere 0.3.1",
+ "etagere",
  "gpui-fast",
  "gpui_util",
  "itertools 0.14.0",
@@ -3591,7 +3583,7 @@ dependencies = [
  "gpui-kit-assets",
  "gpui-pre-macros",
  "gpui_platform",
- "gpui_platform_web 0.3.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "gpui_platform_web",
 ]
 
 [[package]]
@@ -3612,6 +3604,7 @@ dependencies = [
 [[package]]
 name = "gpui-macros"
 version = "0.3.0"
+source = "git+https://github.com/gelenmedya/rf-gpui?rev=82bdcaa8722fdd7a1f42d10b088005af8a48402d#82bdcaa8722fdd7a1f42d10b088005af8a48402d"
 dependencies = [
  "heck",
  "proc-macro2",
@@ -3635,6 +3628,7 @@ dependencies = [
 [[package]]
 name = "gpui_derive_refineable"
 version = "0.3.0"
+source = "git+https://github.com/gelenmedya/rf-gpui?rev=82bdcaa8722fdd7a1f42d10b088005af8a48402d#82bdcaa8722fdd7a1f42d10b088005af8a48402d"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3644,6 +3638,7 @@ dependencies = [
 [[package]]
 name = "gpui_http_client"
 version = "0.3.0"
+source = "git+https://github.com/gelenmedya/rf-gpui?rev=82bdcaa8722fdd7a1f42d10b088005af8a48402d#82bdcaa8722fdd7a1f42d10b088005af8a48402d"
 dependencies = [
  "anyhow",
  "bytes",
@@ -3660,6 +3655,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform"
 version = "0.3.0"
+source = "git+https://github.com/gelenmedya/rf-gpui?rev=82bdcaa8722fdd7a1f42d10b088005af8a48402d#82bdcaa8722fdd7a1f42d10b088005af8a48402d"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -3667,13 +3663,14 @@ dependencies = [
  "gpui_platform_ios",
  "gpui_platform_linux",
  "gpui_platform_macos",
- "gpui_platform_web 0.3.0",
+ "gpui_platform_web",
  "gpui_platform_windows",
 ]
 
 [[package]]
 name = "gpui_platform_apple"
 version = "0.3.0"
+source = "git+https://github.com/gelenmedya/rf-gpui?rev=82bdcaa8722fdd7a1f42d10b088005af8a48402d#82bdcaa8722fdd7a1f42d10b088005af8a48402d"
 dependencies = [
  "anyhow",
  "async-task",
@@ -3705,6 +3702,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_ios"
 version = "0.3.0"
+source = "git+https://github.com/gelenmedya/rf-gpui?rev=82bdcaa8722fdd7a1f42d10b088005af8a48402d#82bdcaa8722fdd7a1f42d10b088005af8a48402d"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -3726,6 +3724,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_linux"
 version = "0.3.0"
+source = "git+https://github.com/gelenmedya/rf-gpui?rev=82bdcaa8722fdd7a1f42d10b088005af8a48402d#82bdcaa8722fdd7a1f42d10b088005af8a48402d"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -3740,7 +3739,7 @@ dependencies = [
  "futures",
  "gpui",
  "gpui_http_client",
- "gpui_renderer_wgpu 0.3.0",
+ "gpui_renderer_wgpu",
  "gpui_util",
  "libc",
  "log",
@@ -3767,6 +3766,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_macos"
 version = "0.3.0"
+source = "git+https://github.com/gelenmedya/rf-gpui?rev=82bdcaa8722fdd7a1f42d10b088005af8a48402d#82bdcaa8722fdd7a1f42d10b088005af8a48402d"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -3805,6 +3805,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_web"
 version = "0.3.0"
+source = "git+https://github.com/gelenmedya/rf-gpui?rev=82bdcaa8722fdd7a1f42d10b088005af8a48402d#82bdcaa8722fdd7a1f42d10b088005af8a48402d"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -3812,7 +3813,7 @@ dependencies = [
  "futures",
  "gpui",
  "gpui_http_client",
- "gpui_renderer_wgpu 0.3.0",
+ "gpui_renderer_wgpu",
  "gpui_scheduler",
  "gpui_util",
  "js-sys",
@@ -3832,39 +3833,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "gpui_platform_web"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2d7d976cfb355527f06b3b5733649b0f0403dbf4187b8fb4c28bd2ce835cf5fa"
-dependencies = [
- "anyhow",
- "async-channel",
- "console_error_panic_hook",
- "futures",
- "gpui",
- "gpui_http_client",
- "gpui_renderer_wgpu 0.3.0 (registry+https://github.com/rust-lang/crates.io-index)",
- "gpui_scheduler",
- "gpui_util",
- "js-sys",
- "log",
- "parking_lot",
- "raw-window-handle",
- "smallvec",
- "unicode-properties",
- "unicode-script",
- "unicode-segmentation",
- "uuid",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "wasm_thread 0.3.3 (registry+https://github.com/rust-lang/crates.io-index)",
- "web-sys",
- "web-time",
-]
-
-[[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
+source = "git+https://github.com/gelenmedya/rf-gpui?rev=82bdcaa8722fdd7a1f42d10b088005af8a48402d#82bdcaa8722fdd7a1f42d10b088005af8a48402d"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -3895,6 +3866,7 @@ dependencies = [
 [[package]]
 name = "gpui_refineable"
 version = "0.3.0"
+source = "git+https://github.com/gelenmedya/rf-gpui?rev=82bdcaa8722fdd7a1f42d10b088005af8a48402d#82bdcaa8722fdd7a1f42d10b088005af8a48402d"
 dependencies = [
  "gpui_derive_refineable",
 ]
@@ -3902,9 +3874,10 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
+source = "git+https://github.com/gelenmedya/rf-gpui?rev=82bdcaa8722fdd7a1f42d10b088005af8a48402d#82bdcaa8722fdd7a1f42d10b088005af8a48402d"
 dependencies = [
  "anyhow",
- "etagere 0.3.1",
+ "etagere",
  "find-msvc-tools",
  "gpui",
  "gpui_util",
@@ -3917,12 +3890,13 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_metal"
 version = "0.3.0"
+source = "git+https://github.com/gelenmedya/rf-gpui?rev=82bdcaa8722fdd7a1f42d10b088005af8a48402d#82bdcaa8722fdd7a1f42d10b088005af8a48402d"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
  "cbindgen",
  "dispatch2",
- "etagere 0.3.1",
+ "etagere",
  "gpui",
  "log",
  "objc2 0.6.5",
@@ -3938,11 +3912,12 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
+source = "git+https://github.com/gelenmedya/rf-gpui?rev=82bdcaa8722fdd7a1f42d10b088005af8a48402d#82bdcaa8722fdd7a1f42d10b088005af8a48402d"
 dependencies = [
  "anyhow",
  "bytemuck",
  "cosmic-text",
- "etagere 0.3.1",
+ "etagere",
  "gpui",
  "gpui_util",
  "itertools 0.14.0",
@@ -3962,35 +3937,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "gpui_renderer_wgpu"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4e18c61ed6fc8c58788a14d847138a601f80e35298c7a51c03e5063624ab1a60"
-dependencies = [
- "anyhow",
- "bytemuck",
- "cosmic-text",
- "etagere 0.2.15",
- "gpui",
- "gpui_util",
- "itertools 0.14.0",
- "js-sys",
- "log",
- "parking_lot",
- "profiling",
- "raw-window-handle",
- "smallvec",
- "swash",
- "ttf-parser",
- "unicode-bidi",
- "unicode-segmentation",
- "web-sys",
- "wgpu",
-]
-
-[[package]]
 name = "gpui_scheduler"
 version = "0.3.0"
+source = "git+https://github.com/gelenmedya/rf-gpui?rev=82bdcaa8722fdd7a1f42d10b088005af8a48402d#82bdcaa8722fdd7a1f42d10b088005af8a48402d"
 dependencies = [
  "async-task",
  "backtrace",
@@ -4005,6 +3954,7 @@ dependencies = [
 [[package]]
 name = "gpui_shared_string"
 version = "0.3.0"
+source = "git+https://github.com/gelenmedya/rf-gpui?rev=82bdcaa8722fdd7a1f42d10b088005af8a48402d#82bdcaa8722fdd7a1f42d10b088005af8a48402d"
 dependencies = [
  "schemars",
  "serde",
@@ -4014,6 +3964,7 @@ dependencies = [
 [[package]]
 name = "gpui_sum_tree"
 version = "0.3.0"
+source = "git+https://github.com/gelenmedya/rf-gpui?rev=82bdcaa8722fdd7a1f42d10b088005af8a48402d#82bdcaa8722fdd7a1f42d10b088005af8a48402d"
 dependencies = [
  "heapless 0.9.4",
  "rayon",
@@ -4022,6 +3973,7 @@ dependencies = [
 [[package]]
 name = "gpui_util"
 version = "0.3.0"
+source = "git+https://github.com/gelenmedya/rf-gpui?rev=82bdcaa8722fdd7a1f42d10b088005af8a48402d#82bdcaa8722fdd7a1f42d10b088005af8a48402d"
 dependencies = [
  "anyhow",
  "log",
@@ -9172,12 +9124,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
-name = "svg_fmt"
-version = "0.4.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0193cc4331cfd2f3d2011ef287590868599a2f33c3e69bc22c1a3d3acf9e02fb"
-
-[[package]]
 name = "svgtypes"
 version = "0.16.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11994,3 +11940,8 @@ dependencies = [
  "syn 3.0.10",
  "winnow 1.0.5",
 ]
+
+[[patch.unused]]
+name = "gpui_bench_metrics"
+version = "0.3.0"
+source = "git+https://github.com/gelenmedya/rf-gpui?rev=82bdcaa8722fdd7a1f42d10b088005af8a48402d#82bdcaa8722fdd7a1f42d10b088005af8a48402d"
