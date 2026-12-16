@@ -2997,6 +2997,8 @@ pub mod psd_thumb {
 pub mod recycle {
     use std::path::{Path, PathBuf};
 
+    use rf_core::freedesktop_trash::{Trash, TrashItem};
+
     #[derive(Debug, Clone)]
     pub struct RecycleItem {
         pub name: String,
@@ -3014,6 +3016,35 @@ pub mod recycle {
         pub taken: Vec<(PathBuf, PathBuf)>,
     }
 
+    /// The trash the bin works with: the home trash (`$XDG_DATA_HOME/Trash`, else
+    /// `~/.local/share/Trash`). `None` when neither variable names a folder: listing and emptying
+    /// then find an empty bin, and a delete of items says there is nothing to delete.
+    fn trash() -> Option<Trash> {
+        Trash::from_env()
+    }
+
+    /// One trash record in the shape the bin's page shows, the same as `rf_win::recycle::RecycleItem`.
+    /// `parsing_path` is where the trash keeps the item (`<trash>/files/<name>`): the key every
+    /// command on the page uses, as the `$R` path is on Windows.
+    fn item_of(t: TrashItem) -> RecycleItem {
+        // (the name the user knows: a trash entry of a name that was taken reads "report 1.txt", the original is "report.txt")
+        let name = t.original_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| t.name.clone());
+        RecycleItem {
+            original_location: t.original_location(),
+            name,
+            deleted_ms: t.deleted_ms,
+            size: t.size,
+            parsing_path: t.trashed_path.to_string_lossy().into_owned(),
+            is_dir: t.is_dir,
+        }
+    }
+
+    /// Whether `path` is one of the trash's own items (or its record): what `in_bin` asks.
+    fn in_bin_into(trash: Option<&Trash>, path: &Path) -> bool {
+        let Some(t) = trash else { return false };
+        path.starts_with(t.files_dir()) || path.starts_with(t.info_dir())
+    }
+
     pub struct ShellBin;
     impl crate::organize::Recycler for ShellBin {
         fn can_recycle(&self, _path: &Path) -> bool { false }
@@ -3022,14 +3053,109 @@ pub mod recycle {
         }
     }
     impl rf_core::recycle_bin::BinBackend for ShellBin {
-        fn list_keys(&self) -> anyhow::Result<Vec<String>> { Ok(Vec::new()) }
-        fn delete_keys(&self, _keys: &[String]) -> anyhow::Result<()> { Ok(()) }
+        fn list_keys(&self) -> anyhow::Result<Vec<String>> { list_keys_only() }
+        fn delete_keys(&self, keys: &[String]) -> anyhow::Result<()> { delete_by_keys(keys) }
     }
 
-    pub fn attribute_survey() -> anyhow::Result<(usize, usize, usize, usize, usize)> { Ok((0, 0, 0, 0, 0)) }
-    pub fn list_keys_only() -> anyhow::Result<Vec<String>> { Ok(Vec::new()) }
-    pub fn list() -> anyhow::Result<Vec<RecycleItem>> { Ok(Vec::new()) }
-    pub fn restore(_items: &[RecycleItem]) -> anyhow::Result<()> { Ok(()) }
+    fn list_in(trash: Option<&Trash>) -> anyhow::Result<Vec<RecycleItem>> {
+        let Some(t) = trash else { return Ok(Vec::new()) };
+        Ok(t.list()?.into_iter().map(item_of).collect())
+    }
+
+    pub fn list() -> anyhow::Result<Vec<RecycleItem>> {
+        list_in(trash().as_ref())
+    }
+
+    fn list_keys_only_in(trash: Option<&Trash>) -> anyhow::Result<Vec<String>> {
+        Ok(list_in(trash)?.into_iter().map(|i| rf_core::recycle_bin::key_of(&i.parsing_path)).collect())
+    }
+
+    pub fn list_keys_only() -> anyhow::Result<Vec<String>> {
+        list_keys_only_in(trash().as_ref())
+    }
+
+    fn attribute_survey_in(trash: Option<&Trash>) -> anyhow::Result<(usize, usize, usize, usize, usize)> {
+        let items = list_in(trash)?;
+        let folders = items.iter().filter(|i| i.is_dir).count();
+        // (what the trash says an item is comes from the item itself: there is no shell attribute that could disagree)
+        Ok((items.len(), folders, 0, folders, 0))
+    }
+
+    pub fn attribute_survey() -> anyhow::Result<(usize, usize, usize, usize, usize)> {
+        attribute_survey_in(trash().as_ref())
+    }
+
+    fn restore_in(trash: Option<&Trash>, items: &[RecycleItem]) -> anyhow::Result<()> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        let Some(t) = trash else { anyhow::bail!("no trash folder") };
+        let known = t.list()?;
+        let wanted: Vec<TrashItem> = items
+            .iter()
+            .map(|i| {
+                known
+                    .iter()
+                    .find(|k| k.trashed_path.to_string_lossy() == i.parsing_path)
+                    .cloned()
+                    .ok_or_else(|| anyhow::anyhow!("{} is not in the bin", i.parsing_path))
+            })
+            .collect::<anyhow::Result<_>>()?;
+        for (_, r) in t.restore(&wanted) {
+            if let Err(e) = r {
+                return Err(e.into());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn restore(items: &[RecycleItem]) -> anyhow::Result<()> {
+        restore_in(trash().as_ref(), items)
+    }
+
+    fn delete_by_keys_in(trash: Option<&Trash>, keys: &[String]) -> anyhow::Result<()> {
+        anyhow::ensure!(!keys.is_empty(), "no items to delete");
+        let Some(t) = trash else { anyhow::bail!("no trash folder") };
+        let wanted: Vec<TrashItem> = t
+            .list()?
+            .into_iter()
+            .filter(|k| keys.iter().any(|key| rf_core::recycle_bin::key_of(&k.trashed_path.to_string_lossy()) == rf_core::recycle_bin::key_of(key)))
+            .collect();
+        anyhow::ensure!(!wanted.is_empty(), "no item of the bin has that key");
+        t.delete(&wanted)?;
+        Ok(())
+    }
+
+    pub fn delete_by_keys(keys: &[String]) -> anyhow::Result<()> {
+        delete_by_keys_in(trash().as_ref(), keys)
+    }
+
+    fn empty_in(trash: Option<&Trash>) -> anyhow::Result<()> {
+        match trash {
+            Some(t) => {
+                t.empty()?;
+                Ok(())
+            }
+            None => Ok(()),
+        }
+    }
+
+    pub fn empty(_confirm: bool) -> anyhow::Result<()> {
+        empty_in(trash().as_ref())
+    }
+
+    fn info_in(trash: Option<&Trash>) -> anyhow::Result<(u64, u64)> {
+        let items = list_in(trash)?;
+        Ok((items.len() as u64, items.iter().map(|i| i.size).sum()))
+    }
+
+    pub fn info() -> anyhow::Result<(u64, u64)> {
+        info_in(trash().as_ref())
+    }
+
+    pub fn in_bin(path: &Path) -> bool {
+        in_bin_into(trash().as_ref(), path)
+    }
 
     /// Puts back what a delete moved to the trash (the undo of a delete): each pair is (where it
     /// was, where the trash keeps it now). A file whose old place is taken again is left in the
@@ -3082,10 +3208,6 @@ pub mod recycle {
     }
 
     pub fn cut(_items: &[RecycleItem]) -> anyhow::Result<()> { Ok(()) }
-    pub fn in_bin(_path: &Path) -> bool { false }
-    pub fn delete_by_keys(_keys: &[String]) -> anyhow::Result<()> { Ok(()) }
-    pub fn empty(_confirm: bool) -> anyhow::Result<()> { Ok(()) }
-    pub fn info() -> anyhow::Result<(u64, u64)> { Ok((0, 0)) }
     pub fn drag_out(_owner: isize, _ui_thread: u32, _keys: &[String]) -> anyhow::Result<crate::dnd::DropEffect> {
         Ok(crate::dnd::DropEffect(0))
     }
@@ -3100,6 +3222,74 @@ pub mod recycle {
             let _ = std::fs::remove_dir_all(&d);
             std::fs::create_dir_all(&d).unwrap();
             d
+        }
+
+        /// Issue 3183: the bin's page listed nothing and its delete did nothing on Linux, although
+        /// the freedesktop trash was already there. The page now lists, deletes and empties it.
+        #[test]
+        fn the_bin_lists_deletes_and_empties_what_the_trash_holds() {
+            let d = scratch("bin-page");
+            let trash = Trash::new(d.join("Trash"));
+            let (a, b) = (d.join("a.txt"), d.join("b.txt"));
+            std::fs::write(&a, b"aaa").unwrap();
+            std::fs::write(&b, b"bb").unwrap();
+            let ad = trash.trash(std::slice::from_ref(&a)).pop().unwrap().1.unwrap();
+            let bd = trash.trash(std::slice::from_ref(&b)).pop().unwrap().1.unwrap();
+
+            let listed = list_in(Some(&trash)).unwrap();
+            assert_eq!(listed.len(), 2);
+            assert!(listed.iter().any(|i| i.parsing_path == ad.to_string_lossy()), "the trash path is the item's key");
+            let a_row = listed.iter().find(|i| i.parsing_path == ad.to_string_lossy()).unwrap();
+            assert_eq!(a_row.original_location, d.to_string_lossy());
+            assert_eq!(a_row.name, "a.txt", "the name shown is the original one, not the trash entry's");
+            assert_eq!(list_keys_only_in(Some(&trash)).unwrap().len(), 2);
+            assert_eq!(attribute_survey_in(Some(&trash)).unwrap(), (2, 0, 0, 0, 0));
+            assert_eq!(info_in(Some(&trash)).unwrap(), (2, 5));
+            assert!(in_bin_into(Some(&trash), &ad));
+            assert!(!in_bin_into(Some(&trash), &d));
+
+            delete_by_keys_in(Some(&trash), &[ad.to_string_lossy().into_owned()]).unwrap();
+            assert!(!ad.exists(), "the deleted item is gone from the trash");
+            assert_eq!(list_in(Some(&trash)).unwrap().len(), 1);
+
+            empty_in(Some(&trash)).unwrap();
+            assert!(list_in(Some(&trash)).unwrap().is_empty());
+            assert!(!bd.exists());
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        /// The page's Restore puts the item back where it came from and drops its record.
+        #[test]
+        fn restoring_from_the_bin_puts_the_item_back() {
+            let d = scratch("bin-restore");
+            let trash = Trash::new(d.join("Trash"));
+            let f = d.join("notes.txt");
+            std::fs::write(&f, b"hello").unwrap();
+            trash.trash(std::slice::from_ref(&f)).pop().unwrap().1.unwrap();
+            let listed = list_in(Some(&trash)).unwrap();
+            restore_in(Some(&trash), &listed).unwrap();
+            assert_eq!(std::fs::read(&f).unwrap(), b"hello");
+            assert!(trash.list().unwrap().is_empty(), "the record goes with it");
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn a_key_that_is_not_in_the_bin_is_an_error() {
+            let d = scratch("bin-missing");
+            let trash = Trash::new(d.join("Trash"));
+            assert!(delete_by_keys_in(Some(&trash), &["/no/such/item".into()]).is_err());
+            assert!(delete_by_keys_in(Some(&trash), &[]).is_err(), "nothing to delete is not a silent success");
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn no_trash_folder_is_a_quiet_empty_bin() {
+            assert!(list_in(None).unwrap().is_empty());
+            assert_eq!(info_in(None).unwrap(), (0, 0));
+            assert_eq!(attribute_survey_in(None).unwrap(), (0, 0, 0, 0, 0));
+            assert!(!in_bin_into(None, Path::new("/x")));
+            empty_in(None).unwrap();
+            restore_in(None, &[]).unwrap();
         }
 
         #[test]
