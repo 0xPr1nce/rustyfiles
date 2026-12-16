@@ -50,6 +50,11 @@ pub enum Combo {
     SystemMenu,
     /// Win+S or Win+Q: the dock's search (taken only when Settings asks for it: `Shared::search_on`).
     Search,
+    /// Win+A: Windows' Quick Settings, which the dock's control centre stands in for (taken only when Settings has our own control
+    /// centre: `Shared::panels_on`).
+    ControlCentre,
+    /// Win+N: Windows' notification panel, which the dock's notifications stand in for (taken like Win+A).
+    Notifications,
     /// Win+Tab: Explorer's Task View, which nothing answers with no Explorer (issue 2731): our window switcher, opened to stay. Taken
     /// only while no Explorer is the shell.
     TaskView,
@@ -65,6 +70,8 @@ pub const VK_V: u32 = 0x56;
 pub const VK_OEM_PERIOD: u32 = 0xBE;
 pub const VK_SPACE: u32 = 0x20;
 pub const VK_Q: u32 = 0x51;
+pub const VK_A: u32 = 0x41;
+pub const VK_N: u32 = 0x4E;
 pub const VK_TAB: u32 = 0x09;
 pub const VK_SHIFT: u32 = 0x10;
 pub const VK_LSHIFT: u32 = 0xA0;
@@ -90,6 +97,8 @@ const fn combo_of(vk: u32, input_panels: bool) -> Option<Combo> {
         VK_TAB if input_panels => Some(Combo::TaskView),
         // (Win+Shift+S is the snip: a held Shift keeps it out of here)
         VK_S | VK_Q => Some(Combo::Search),
+        VK_A => Some(Combo::ControlCentre),
+        VK_N => Some(Combo::Notifications),
         0x31..=0x39 => Some(Combo::App((vk - 0x31) as u8)),
         // (Win+0: the tenth app, as on Windows' taskbar; issue 2701)
         0x30 => Some(Combo::App(9)),
@@ -278,7 +287,8 @@ impl WinMachine {
 mod tests {
     use super::*;
 
-    const A: u32 = 0x41;
+    // (B: any key that is not one of ours; A is Win+A now)
+    const A: u32 = 0x42;
     const E8: u32 = 0xE8;
 
     fn run(m: &mut WinMachine, events: &[(u32, bool)]) -> Vec<WinOutcome> {
@@ -538,6 +548,17 @@ mod tests {
             let mut m = WinMachine::new();
             let r = feed_snip(&mut m, &[(win, true), (shift, true), (KEY_S, true)]);
             assert_eq!(r[2], WinOutcome::Combo(Combo::Snip), "{win:#x} {shift:#x}");
+        }
+    }
+
+    #[test]
+    fn win_and_a_or_n_are_the_dock_panels_chords() {
+        // (whether they are taken or left to Windows is the layer's decision: `Shared::panels_on`)
+        for (key, combo) in [(VK_A, Combo::ControlCentre), (VK_N, Combo::Notifications)] {
+            let mut m = WinMachine::new();
+            let r = m.feed(VK_LWIN, true, false, false);
+            assert_eq!(r, WinOutcome::Nothing);
+            assert_eq!(m.feed(key, true, false, false), WinOutcome::Combo(combo), "{key:#x}");
         }
     }
 

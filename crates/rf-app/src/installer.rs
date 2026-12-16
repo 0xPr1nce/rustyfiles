@@ -55,8 +55,8 @@ pub fn applies_update_at_start(first_arg: Option<&str>, packaged: bool, pending:
 /// First thing in `main`: Velopack's install / update / uninstall hooks run here and exit.
 pub fn startup() {
     let first = std::env::args().nth(1);
-    // read only: the settings are loaded properly later, with their side effects
-    let dismissed = crate::settings::Settings::load_readonly().and_then(|s| s.dismissed_update);
+    // one value only: the settings are loaded properly later, with their side effects (a full parse here also delayed every forwarded launch)
+    let dismissed = crate::settings::Settings::dismissed_update_only();
     let pending = dismissed.as_ref().and_then(|_| manager()).and_then(|um| um.get_update_pending_restart()).map(|asset| asset.Version);
     VelopackApp::build()
         .set_auto_apply_on_startup(applies_update_at_start(first.as_deref(), rf_win::package::is_packaged(), pending.as_deref(), dismissed.as_deref()))
@@ -123,6 +123,12 @@ fn before_uninstall() {
     std::thread::sleep(Duration::from_millis(500));
     // and so does a running dock (a process of its own that outlives rustyfiles' window)
     crate::dock::control::stop_for_update();
+    // The add-ons live beside rustyfiles' folder, so the uninstall would leave them (see `addons::root`): HyperDownload's browser
+    // and "Open with" entries go first, while its program is there, then the folder (what a running add-on holds stays).
+    crate::hyperdownload::unregister_host();
+    if let Some(root) = crate::addons::root().filter(|r| !r.starts_with(crate::settings::local_data_dir().unwrap_or_default())) {
+        let _ = std::fs::remove_dir_all(root);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
