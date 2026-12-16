@@ -70,7 +70,7 @@ pub(crate) fn classic_extra_shown(id: u32, background: bool, mp: &crate::setting
 /// name is typed in the box that follows. The window has to be brought back to the front for all three, or the box opens
 /// in an inactive window with no selection and no caret.
 fn classic_outcome_opens_rename(outcome: &MenuOutcome) -> bool {
-    matches!(outcome, MenuOutcome::Rename | MenuOutcome::Custom(MENU_NEW_FOLDER | MENU_NEW_TEXT))
+    matches!(outcome, MenuOutcome::Rename | MenuOutcome::NewFolder | MenuOutcome::Custom(MENU_NEW_FOLDER | MENU_NEW_TEXT))
 }
 
 /// Our "in use" window, for `path` that another program holds (the shell showed its own "File In Use" / "Folder In Use"): it names
@@ -139,6 +139,26 @@ pub(crate) async fn settle_in_use(paths: Vec<PathBuf>, why: &'static str, skip: 
             return true;
         }
         force = true;
+    }
+}
+
+/// The question before a copy into `folder` that does not fit on its disk.
+pub(crate) async fn ask_no_room(folder: PathBuf, need: u64, free: u64, handle: AnyWindowHandle, cx: &mut AsyncApp) -> fileops::NoRoom {
+    use crate::prompt::{Kind, Rich};
+    use fileops::NoRoom;
+    use gpui_kit::assets::IconName as L;
+    let disk = folder.components().next().map(|c| c.as_os_str().to_string_lossy().into_owned()).unwrap_or_default();
+    let name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| folder.display().to_string());
+    let place = folder.parent().map(|d| SharedString::from(d.display().to_string()));
+    let title = t!("{disk} üzerinde yeterli yer yok").replace("{disk}", &disk);
+    let msg = t!("{need} gerekiyor, {free} boş.").replace("{need}", &rf_core::format::size(need)).replace("{free}", &rf_core::format::size(free));
+    let rich = Rich { symbol: L::HardDrive, item: (L::Folder, name.into(), place), list: None };
+    let labels = vec![(t!("Yeniden dene").into(), Kind::Primary), (t!("Yine de devam et").into(), Kind::Normal), (t!("İptal").into(), Kind::Normal)];
+    let Ok(rx) = handle.update(cx, |_, window, cx| crate::prompt::pick_rich(title, msg, Some(rich), labels, window, cx)) else { return NoRoom::Cancel };
+    match rx.await {
+        Ok(0) => NoRoom::Retry,
+        Ok(1) => NoRoom::Anyway,
+        _ => NoRoom::Cancel,
     }
 }
 
@@ -804,7 +824,10 @@ impl FolderView {
             self.delete_in_shell(window, cx);
             return;
         }
-        let paths = self.selection_paths();
+        let paths = match (self.location(), self.analysis()) {
+            (rf_core::Location::DiskUsage(_), Some(dv)) => dv.read(cx).selected_path().into_iter().collect(),
+            _ => self.selection_paths(),
+        };
         self.delete_paths(paths, permanent, window, cx);
     }
 
@@ -1472,7 +1495,7 @@ impl FolderView {
                     cx.notify();
                 }
                 MenuOutcome::OpenLocation(target) => v.show_location(&target, cx),
-                MenuOutcome::Custom(MENU_NEW_FOLDER) => v.create_new_here(true, cx),
+                MenuOutcome::Custom(MENU_NEW_FOLDER) | MenuOutcome::NewFolder => v.create_new_here(true, cx),
                 MenuOutcome::Custom(MENU_NEW_TEXT) => v.create_new_here(false, cx),
                 MenuOutcome::Custom(MENU_COPY_PATH) => v.copy_path(cx),
                 MenuOutcome::Custom(MENU_COPY_NAME) if background => copy_folder_name(&paste_dir_ui, cx),
@@ -1619,18 +1642,45 @@ fn pasted_stem(what: &str, now: chrono::NaiveDateTime) -> String {
     format!("{what} {}", now.format("%Y-%m-%d %H%M%S"))
 }
 
+/// Encodes a pasted picture in the format Settings names (issue 2795): PNG as before, JPG (RGB8: JPEG has no alpha) and
+/// lossless WebP. A picture the clipboard already held as a PNG is decoded first when another format is asked.
+fn encode_pasted_image(img: &image::RgbaImage, format: crate::settings::PasteImageFormat) -> anyhow::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    match format {
+        crate::settings::PasteImageFormat::Png => img.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)?,
+        crate::settings::PasteImageFormat::Jpeg => {
+            // a JPEG has no transparency: the picture is laid on white, as Paint does (to_rgb8 alone would keep the colour hidden under
+            // a clear pixel)
+            let mut flat = image::DynamicImage::ImageRgba8(img.clone()).to_rgb8();
+            for (p, src) in flat.pixels_mut().zip(img.pixels()) {
+                for c in 0..3 {
+                    let a = u16::from(src.0[3]);
+                    p.0[c] = ((u16::from(src.0[c]) * a + 255 * (255 - a)) / 255) as u8;
+                }
+            }
+            flat.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Jpeg)?
+        }
+        crate::settings::PasteImageFormat::Webp => img.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::WebP)?,
+    }
+    Ok(bytes)
+}
+
 /// Writes the clipboard's text or picture into `dir` as a new file ("Yapıştırılan metin ....txt", "Yapıştırılan resim ....png"; a
-/// picture that came as a bitmap is saved as PNG), then selects it with its rename box open, as a new file is.
+/// picture is saved in the format Settings names, PNG unless it says otherwise), then selects it with its rename box open, as a new
+/// file is.
 fn paste_as_file(what: Pasted, dir: PathBuf, view: WeakEntity<FolderView>, cx: &mut App) {
+    let format = cx.global::<crate::settings::Settings>().paste_image_format;
     let task = cx.background_spawn(async move {
         let (label, ext, bytes) = match what {
             Pasted::Text(t) => (t!("Yapıştırılan metin"), ".txt", t.into_bytes()),
-            Pasted::Png(png) => (t!("Yapıştırılan resim"), ".png", png),
+            Pasted::Png(png) if format == crate::settings::PasteImageFormat::Png => (t!("Yapıştırılan resim"), ".png", png),
+            Pasted::Png(png) => {
+                let img = image::load_from_memory(&png)?.into_rgba8();
+                (t!("Yapıştırılan resim"), format.ext(), encode_pasted_image(&img, format)?)
+            }
             Pasted::Rgba { w, h, rgba } => {
                 let img = image::RgbaImage::from_raw(w, h, rgba).ok_or_else(|| anyhow::anyhow!("picture size"))?;
-                let mut png = Vec::new();
-                img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)?;
-                (t!("Yapıştırılan resim"), ".png", png)
+                (t!("Yapıştırılan resim"), format.ext(), encode_pasted_image(&img, format)?)
             }
         };
         let stem = pasted_stem(label, chrono::Local::now().naive_local());
@@ -1829,16 +1879,21 @@ impl FolderView {
         }
         let (tx, rx) = oneshot::channel::<Option<String>>();
         let started = program.clone();
-        std::thread::spawn(move || {
-            let mut failed = None;
-            for f in &files {
-                if let Err(e) = rf_win::openrules::open_in(&started, f) {
-                    log::warn!("open with {started:?}: {e:#}");
-                    failed = Some(format!("{e:#}"));
-                    break;
+        // an item inside an archive is extracted first (issue 2995). When extraction fails the
+        // sender is dropped with the action and the Status Center shows why.
+        crate::archive_view::with_real_items(cx, files, move |real| {
+            std::thread::spawn(move || {
+                let mut failed = None;
+                for f in &real {
+                    if let Err(e) = rf_win::openrules::open_in(&started, f) {
+                        log::warn!("open with {started:?}: {e:#}");
+                        failed = Some(format!("{e:#}"));
+                        break;
+                    }
                 }
-            }
-            let _ = tx.send(failed);
+                let _ = tx.send(failed);
+            });
+            Ok(())
         });
         cx.spawn_in(window, async move |_, cx| {
             if let Ok(Some(why)) = rx.await {
@@ -1857,10 +1912,17 @@ impl FolderView {
         .detach();
     }
 
-    pub fn open_with(&self) {
+    /// Windows' own chooser for the selected file. An item inside an archive is extracted
+    /// first so the chooser is given a real file (issue 2995).
+    pub fn open_with(&self, cx: &mut App) {
         if let Some(p) = self.selection_paths().into_iter().next() {
-            rf_win::sta::run(move |_| {
-                let _ = rf_win::shell::open_with(&p);
+            crate::archive_view::with_real_items(cx, vec![p], move |real| {
+                if let Some(p) = real.into_iter().next() {
+                    rf_win::sta::run(move |_| {
+                        let _ = rf_win::shell::open_with(&p);
+                    });
+                }
+                Ok(())
             });
         }
     }
@@ -1916,6 +1978,20 @@ mod tests {
         let second = fileops::unique_name(&dir, &stem, ".png");
         assert_eq!(second.file_name().unwrap().to_string_lossy(), "Pasted image 2026-12-08 143005 (2).png");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Issue 2795: the format Settings names decides the bytes of a pasted picture; PNG as before, JPG and WebP by their
+    /// well-known signatures.
+    #[test]
+    fn pasted_picture_is_encoded_in_the_format_settings_names() {
+        let img = image::RgbaImage::from_pixel(4, 4, image::Rgba([10, 20, 30, 255]));
+        let png = super::encode_pasted_image(&img, crate::settings::PasteImageFormat::Png).unwrap();
+        assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+        let jpg = super::encode_pasted_image(&img, crate::settings::PasteImageFormat::Jpeg).unwrap();
+        assert_eq!(&jpg[..2], &[0xFF, 0xD8]);
+        let webp = super::encode_pasted_image(&img, crate::settings::PasteImageFormat::Webp).unwrap();
+        assert_eq!(&webp[..4], b"RIFF");
+        assert_eq!(&webp[8..12], b"WEBP");
     }
 
     /// Issue 862: the keys whose cursor says "link" make shortcuts; Ctrl alone still copies and Shift alone moves.
@@ -2026,6 +2102,7 @@ mod tests {
         use rf_win::ctxmenu::MenuOutcome;
         assert!(classic_outcome_opens_rename(&MenuOutcome::Rename));
         assert!(classic_outcome_opens_rename(&MenuOutcome::Custom(MENU_NEW_FOLDER)));
+        assert!(classic_outcome_opens_rename(&MenuOutcome::NewFolder));
         assert!(classic_outcome_opens_rename(&MenuOutcome::Custom(MENU_NEW_TEXT)));
         assert!(!classic_outcome_opens_rename(&MenuOutcome::Custom(MENU_PASTE)));
         assert!(!classic_outcome_opens_rename(&MenuOutcome::Custom(MENU_TERMINAL)));

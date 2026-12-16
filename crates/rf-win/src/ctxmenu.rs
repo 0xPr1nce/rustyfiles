@@ -35,6 +35,10 @@ pub enum MenuOutcome {
     /// The shell's own command was NOT run: it opens File Explorer itself, which the Explorer catch then closes, so File Explorer
     /// flashed up for a moment before rustyfiles (Discord, 2026-12-07).
     OpenLocation(PathBuf),
+    /// "New > Folder" of the shell's own New menu, chosen in a folder's menu that the app has its own rows for. The shell's command
+    /// was NOT run: it makes the folder but has no list of ours to open a rename box in, so the app makes it (issue 2544: with the
+    /// classic Windows menu, a new folder from the right-click New menu came without its name box).
+    NewFolder,
 }
 
 /// App-provided entries shown above the shell's items. `id` is returned in `MenuOutcome::Custom`.
@@ -710,7 +714,7 @@ pub fn invoke(owner: HWND, session: u64, id: u32, screen: (i32, i32)) -> anyhow:
     let Some(s) = take_session(session) else {
         anyhow::bail!("menu session expired");
     };
-    let r = invoke_offset(owner, &s.cm, s.dir.as_deref(), &s.items, id - 1, screen);
+    let r = invoke_offset(owner, &s.cm, s.dir.as_deref(), &s.items, id - 1, screen, false);
     drop(s);
     crate::extpin::pin_loaded();
     r
@@ -768,7 +772,7 @@ pub fn invoke_default(owner: HWND, target: &ShellTarget) -> anyhow::Result<()> {
         let r = if id == u32::MAX || id == 0 {
             Err(anyhow::anyhow!("the shell menu has no default command"))
         } else {
-            invoke_offset(owner, &cm, dir.as_deref(), &[], id - 1, (0, 0)).map(|_| ())
+            invoke_offset(owner, &cm, dir.as_deref(), &[], id - 1, (0, 0), false).map(|_| ())
         };
         let _ = DestroyMenu(hmenu);
         crate::extpin::pin_loaded();
@@ -819,10 +823,18 @@ fn is_shortcut(path: &Path) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
 }
 
-fn invoke_offset(owner: HWND, cm: &IContextMenu, dir: Option<&Path>, items: &[PathBuf], offset: u32, (x, y): (i32, i32)) -> anyhow::Result<MenuOutcome> {
+/// Whether the shell's own "New > Folder" is the app's to carry out: a folder's menu (no items) that the app added its own rows to.
+fn new_folder_is_ours(verb: &str, items: &[PathBuf], own_rows: bool) -> bool {
+    own_rows && items.is_empty() && verb.eq_ignore_ascii_case("NewFolder")
+}
+
+fn invoke_offset(owner: HWND, cm: &IContextMenu, dir: Option<&Path>, items: &[PathBuf], offset: u32, (x, y): (i32, i32), own_rows: bool) -> anyhow::Result<MenuOutcome> {
     let verb = verb_of(cm, offset as usize);
     if verb.eq_ignore_ascii_case("rename") {
         return Ok(MenuOutcome::Rename);
+    }
+    if dir.is_some() && new_folder_is_ours(&verb, items, own_rows) {
+        return Ok(MenuOutcome::NewFolder);
     }
     // ("opencontaining" is the verb Windows gives a shortcut's "Open file location", measured on Windows 11 26300)
     if verb.eq_ignore_ascii_case("opencontaining")
@@ -1140,7 +1152,7 @@ fn run_menu(
         } else if id >= EXTRA_BASE {
             Ok(MenuOutcome::Custom(id - EXTRA_BASE))
         } else {
-            invoke_offset(owner, cm, dir, items, id - 1, (x, y))
+            invoke_offset(owner, cm, dir, items, id - 1, (x, y), !extra.is_empty())
         };
         let _ = DestroyMenu(hmenu);
         // (submenus filled while it was open and the command itself may have loaded more)
@@ -1260,6 +1272,17 @@ pub fn show_simple(owner: HWND, screen: (i32, i32), items: &[ExtraItem]) -> Opti
 
 #[cfg(test)]
 mod tests {
+
+    /// Issue 2544: the shell's New > Folder is the app's only in a folder's menu (no items) where the app has rows of its own.
+    #[test]
+    fn the_shells_new_folder_is_ours_only_in_a_folders_own_menu() {
+        let none: [std::path::PathBuf; 0] = [];
+        assert!(super::new_folder_is_ours("NewFolder", &none, true));
+        assert!(super::new_folder_is_ours("newfolder", &none, true));
+        assert!(!super::new_folder_is_ours("NewFolder", &none, false), "a menu with no rows of the app's: the shell's stays");
+        assert!(!super::new_folder_is_ours("NewFolder", &[std::path::PathBuf::from("C:/a")], true), "an item's menu has no New");
+        assert!(!super::new_folder_is_ours("NewLink", &none, true));
+    }
 
     fn leaf(id: u32, verb: &str, enabled: bool) -> ShellItem {
         ShellItem { id, label: format!("row{id}"), hint: None, mnemonic: None, verb: verb.into(), icon: None, enabled, separator: false, children: Vec::new(), deferred: None }

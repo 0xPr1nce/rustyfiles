@@ -122,6 +122,10 @@ pub trait Actions {
     fn dock_app(&mut self, n: u8);
     /// Win+S or Win+Q: the dock's search, as a click on it. False when it could not be opened.
     fn open_search(&mut self) -> bool;
+    /// Win+A: the dock's control centre, as a click on its network or volume symbol. False when it could not be opened.
+    fn toggle_control_centre(&mut self) -> bool;
+    /// Win+N: the dock's notification panel, as a click on the bell. False when it could not be opened.
+    fn toggle_notifications(&mut self) -> bool;
     /// An effect of the chord, for the open switcher.
     fn apply(&mut self, effect: Effect);
     /// Closes the switcher if one is open and says whether there was one.
@@ -240,6 +244,24 @@ pub fn handle(p: Posted, log_only: bool, shared: &Shared, a: &mut dyn Actions) {
                 a.log("win+s: the dock's search");
             } else {
                 a.log("win+s: the dock's search could not be opened");
+            }
+        }
+        Posted::WinCombo(Combo::ControlCentre) => {
+            if log_only {
+                a.log("win+a: would open the dock's control centre (log only)");
+            } else if a.toggle_control_centre() {
+                a.log("win+a: the dock's control centre");
+            } else {
+                a.log("win+a: the dock's control centre could not be opened");
+            }
+        }
+        Posted::WinCombo(Combo::Notifications) => {
+            if log_only {
+                a.log("win+n: would open the dock's notifications (log only)");
+            } else if a.toggle_notifications() {
+                a.log("win+n: the dock's notifications");
+            } else {
+                a.log("win+n: the dock's notifications could not be opened");
             }
         }
         Posted::WinCombo(Combo::Snip) => {
@@ -402,6 +424,14 @@ impl Actions for GpuiActions<'_> {
         crate::dock::open_search(self.cx)
     }
 
+    fn toggle_control_centre(&mut self) -> bool {
+        crate::dock::toggle_control_centre(self.cx)
+    }
+
+    fn toggle_notifications(&mut self) -> bool {
+        crate::dock::toggle_notifications(self.cx)
+    }
+
     fn apply(&mut self, effect: Effect) {
         switcher::apply_effect(effect, self.cx);
     }
@@ -549,6 +579,11 @@ fn apply(cx: &mut App, role: Role) {
     host.service.set_digits(role == Role::Dock && win && dock_enabled);
     // (Win+S and Win+Q only when asked for: Windows' search is what they always opened)
     host.service.set_search(role == Role::Dock && win && dock_enabled && win_search);
+    // (Win+A and Win+N, beside Explorer too: its Quick Settings and notification panel are not the dock's. Each only while the dock's
+    // own panel is on, as the dock's own buttons open it only then)
+    let (own_cc, own_notes) = cx.try_global::<Settings>().map_or((false, false), |s| (s.dock_own_control_centre, s.dock_own_notifications));
+    let host = cx.global_mut::<KeysHost>();
+    host.service.set_panels(role == Role::Dock && win && dock_enabled && own_cc, role == Role::Dock && win && dock_enabled && own_notes);
     match host.service.set_wanted(win, alt) {
         Ok(()) => {
             // the one line that says the layer is ready and what it does now (again when that changes, e.g. Explorer came back)
@@ -757,6 +792,12 @@ mod tests {
         }
         fn open_search(&mut self) -> bool {
             self.searches += 1;
+            true
+        }
+        fn toggle_control_centre(&mut self) -> bool {
+            true
+        }
+        fn toggle_notifications(&mut self) -> bool {
             true
         }
         fn apply(&mut self, effect: Effect) {
@@ -1047,6 +1088,18 @@ mod tests {
         let mut f = Fake::default();
         handle(Posted::WinCombo(rf_win::winkey::Combo::Search), true, &shared(), &mut f);
         assert_eq!(f.searches, 0, "log only: nothing opens");
+    }
+
+    #[test]
+    fn win_a_and_win_n_open_the_docks_panels_and_say_so() {
+        let mut f = Fake::default();
+        handle(Posted::WinCombo(rf_win::winkey::Combo::ControlCentre), false, &shared(), &mut f);
+        handle(Posted::WinCombo(rf_win::winkey::Combo::Notifications), false, &shared(), &mut f);
+        assert_eq!(f.lines, vec!["win+a: the dock's control centre", "win+n: the dock's notifications"]);
+        let mut f = Fake::default();
+        handle(Posted::WinCombo(rf_win::winkey::Combo::ControlCentre), true, &shared(), &mut f);
+        handle(Posted::WinCombo(rf_win::winkey::Combo::Notifications), true, &shared(), &mut f);
+        assert_eq!(f.lines, vec!["win+a: would open the dock's control centre (log only)", "win+n: would open the dock's notifications (log only)"]);
     }
 
     #[test]
