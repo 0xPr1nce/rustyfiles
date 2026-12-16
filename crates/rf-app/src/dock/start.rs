@@ -1222,6 +1222,11 @@ impl StartView {
                         cx.write_to_clipboard(ClipboardItem::new_string(result.clone()));
                         self.finish(cx);
                     }
+                    (Target::RecycleBin, _) => {
+                        Self::let_it_come_forward();
+                        super::actions::run_rustyfiles(vec!["shell:RecycleBinFolder".to_string()]);
+                        self.finish(cx);
+                    }
                 }
                 quick_search::remember_for(&self.query, &item);
             }
@@ -1895,6 +1900,7 @@ impl StartView {
                         Target::Web { .. } => Icon::new(L::Search).size(px(20.)).text_color(secondary).into_any_element(),
                         Target::Setting { .. } => Icon::new(L::Settings).size(px(20.)).text_color(secondary).into_any_element(),
                         Target::Calc { .. } => Icon::new(L::Copy).size(px(20.)).text_color(secondary).into_any_element(),
+                        Target::RecycleBin => Icon::new(L::Trash).size(px(20.)).text_color(secondary).into_any_element(),
                     };
                     (title, item.detail.clone(), icon)
                 }
