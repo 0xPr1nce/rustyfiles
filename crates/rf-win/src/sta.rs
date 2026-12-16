@@ -195,7 +195,16 @@ fn is_stuck(since: Option<std::time::Instant>, now: std::time::Instant, limit: s
 }
 
 fn post(t: &ShellThread, job: Job) {
-    t.queue.lock().push_back(job);
+    post_at(t, job, false);
+}
+
+/// `first`: the job goes to the front of the queue, before every job that is waiting (not before the one that runs).
+fn post_at(t: &ShellThread, job: Job, first: bool) {
+    if first {
+        t.queue.lock().push_front(job);
+    } else {
+        t.queue.lock().push_back(job);
+    }
     unsafe {
         let _ = PostMessageW(Some(HWND(t.hwnd as *mut _)), WM_RUN, WPARAM(0), LPARAM(0));
     }
@@ -220,6 +229,25 @@ pub fn call<R: Send + 'static>(limit: std::time::Duration, f: impl FnOnce() -> R
     run(move |_| {
         let _ = tx.send(f());
     });
+    rx.recv_timeout(limit).ok()
+}
+
+/// [`call`] for something the user just asked for (starting an app): the job goes before every job that waits on the shell thread.
+///
+/// WHY (Discord, 2026-12-16: "when i try to open an app with a missing icon, it takes about 1min or 2 to open"): Start's "All apps"
+/// puts hundreds of icon jobs on this one thread at once, and a click on an app waited behind all of them.
+pub fn call_first<R: Send + 'static>(limit: std::time::Duration, f: impl FnOnce() -> R + Send + 'static) -> Option<R> {
+    if ON_SHELL_THREAD.with(|c| c.get()) {
+        return Some(f());
+    }
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    post_at(
+        THREAD.get_or_init(|| start("rf-shell-sta", true)),
+        Box::new(move |_| {
+            let _ = tx.send(f());
+        }),
+        true,
+    );
     rx.recv_timeout(limit).ok()
 }
 
@@ -258,6 +286,25 @@ pub fn call_from_start<R: Send + 'static>(limit: std::time::Duration, wait_cap: 
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
+    #[test]
+    fn a_job_asked_first_runs_before_the_jobs_that_wait() {
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        super::run(move |_| {
+            let _ = held.recv_timeout(Duration::from_secs(5));
+        });
+        let order = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
+        for i in 0..20 {
+            let o = order.clone();
+            super::run(move |_| o.lock().push(i));
+        }
+        let o = order.clone();
+        let urgent = std::thread::spawn(move || super::call_first(Duration::from_secs(5), move || o.lock().push(99)));
+        std::thread::sleep(Duration::from_millis(100));
+        let _ = release.send(());
+        assert_eq!(urgent.join().unwrap(), Some(()));
+        assert_eq!(order.lock().first(), Some(&99), "the urgent job ran before the twenty that waited");
+    }
+
     #[test]
     fn a_job_that_waits_behind_others_is_not_timed_out_by_the_wait() {
         // Start's "All apps" asked for hundreds of icons at once: the ones deep in the queue failed before they were tried
