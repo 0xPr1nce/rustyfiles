@@ -1,4 +1,4 @@
-# Velopack 1.2.161, vendored with three changes
+# Velopack 1.2.161, vendored with four changes
 
 This is the `velopack` crate 1.2.161 from crates.io (MIT, https://github.com/velopack/velopack), used through
 `[patch.crates-io]` in the workspace's Cargo.toml.
@@ -16,3 +16,5 @@ passed on into the overall progress (0-70 %) instead of `None`. A single delta s
 line (a Discord report: "stuck at 0% for ~10 minutes, then suddenly ready").
 
 The third change is also in `src/download.rs`. Requests say rustyfiles in the User-Agent header. A refused answer keeps the reason from its body instead of showing only the status code (rustyfiles issue 2240).
+
+The fourth change is in `Cargo.toml`: `zip` 8.6 became 9.9, the version rf-archive uses, because 8.6 has eight security advisories (RUSTSEC-2026-0367, 0368, 0369, 0429, 0545, 0546, 0547, 0548; fixed from 9.0.5). Velopack only reads with `ZipArchive::by_index` and writes with `ZipWriter` in its tests; it never calls `extract`. Same `deflate` feature, and `src/bundle.rs` changed in three places because zip 9 returns `ZipFile::name()` as a `Result` (an entry whose name is not valid text is skipped when searching, and an error in the file list).
