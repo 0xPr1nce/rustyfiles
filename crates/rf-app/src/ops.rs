@@ -909,9 +909,6 @@ impl FolderView {
         if !self.dual || self.renaming.is_some() {
             return;
         }
-        if self.current_dir().is_some_and(|d| crate::archive_view::split(&d).is_some()) {
-            return;
-        }
         let paths = self.selection_paths();
         if !paths.is_empty() {
             cx.emit(crate::folder_view::FolderEvent::ToOtherPane(kind, paths));
