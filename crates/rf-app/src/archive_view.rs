@@ -484,7 +484,7 @@ fn nested_place(archive: &Path, place: &Path) -> bool {
 
 /// The real file a nested archive member was taken out to. It is kept while the outer
 /// archive is unchanged. None when it cannot be taken out for example without its password.
-fn nested_copy(archive: &Path, inner: &Path) -> Option<PathBuf> {
+fn nested_copy(archive: &Path, inner: &Path, cancelled: &dyn Fn() -> bool) -> Option<PathBuf> {
     let key = (archive.to_path_buf(), mtime_ms(archive), inner.to_path_buf());
     if let Some(p) = NESTED_COPIES.lock().unwrap().as_ref().and_then(|m| m.get(&key).cloned()).filter(|p| p.exists()) {
         return Some(p);
@@ -497,7 +497,9 @@ fn nested_copy(archive: &Path, inner: &Path) -> Option<PathBuf> {
     let dir = temp_root().join(format!("{stem}-nested-{stamp:x}{n}"));
     let mut opts = options(archive);
     opts.only = vec![inner.to_string_lossy().replace('\\', "/")];
-    if rf_archive::extract_with(archive, &dir, &opts, &mut |_| {}, &|| false).is_err() {
+    // WHY (issue 3173): this copy was made with no way to stop it, so a Cancel pressed while a big archive inside an archive was
+    // being taken out did nothing until the whole copy was done. A stopped copy is removed, never kept for the next time.
+    if rf_archive::extract_with(archive, &dir, &opts, &mut |_| {}, cancelled).is_err() {
         let _ = std::fs::remove_dir_all(&dir);
         return None;
     }
@@ -519,9 +521,14 @@ fn nested_copy(archive: &Path, inner: &Path) -> Option<PathBuf> {
 /// nested archive member with the rest of the place inside it. Nested archives inside nested
 /// archives resolve the same way one level at a time. Disk access: call it off the UI thread.
 pub(crate) fn resolved(archive: PathBuf, inner: PathBuf) -> (PathBuf, PathBuf) {
+    resolved_with(archive, inner, &|| false)
+}
+
+/// [`resolved`] that stops taking a nested archive out when `cancelled` says so (the place is then left as it was given).
+pub(crate) fn resolved_with(archive: PathBuf, inner: PathBuf, cancelled: &dyn Fn() -> bool) -> (PathBuf, PathBuf) {
     match nested_at(&archive, &inner) {
-        Some((member, rest)) => match nested_copy(&archive, &member) {
-            Some(real) => resolved(real, rest),
+        Some((member, rest)) => match nested_copy(&archive, &member, cancelled) {
+            Some(real) => resolved_with(real, rest, cancelled),
             None => (archive, inner),
         },
         None => (archive, inner),
@@ -531,8 +538,13 @@ pub(crate) fn resolved(archive: PathBuf, inner: PathBuf) -> (PathBuf, PathBuf) {
 /// The real file for a path that is itself an archive inside another archive (`A.zip\B.zip`)
 /// so that a command on it works on a file. None for anything else. Disk access.
 pub fn member_file(path: &Path) -> Option<PathBuf> {
+    member_file_with(path, &|| false)
+}
+
+/// [`member_file`] that can be stopped (issue 3173): None then, like for a copy that cannot be made.
+pub fn member_file_with(path: &Path, cancelled: &dyn Fn() -> bool) -> Option<PathBuf> {
     let (archive, inner) = split_inside(path)?;
-    let (real, rest) = resolved(archive.clone(), inner);
+    let (real, rest) = resolved_with(archive.clone(), inner, cancelled);
     (real != archive && rest.as_os_str().is_empty()).then_some(real)
 }
 
@@ -674,7 +686,10 @@ pub fn extract_items_max(paths: &[PathBuf], max_bytes: Option<u64>, cancelled: &
         let Some((a, inner)) = split(p) else { continue };
         // an item inside a nested archive comes out of the nested archive copy (issue 2973).
         // The nested archive itself still comes out of the outer one as the file it is.
-        let (ra, rinner) = resolved(a.clone(), inner.clone());
+        let (ra, rinner) = resolved_with(a.clone(), inner.clone(), cancelled);
+        if cancelled() {
+            return Err(rf_archive::Cancelled.into());
+        }
         let (a, inner) = if rinner.as_os_str().is_empty() { (a, inner) } else { (ra, rinner) };
         match groups.iter_mut().find(|g| g.0 == a) {
             Some(g) => {
@@ -787,6 +802,40 @@ pub fn open_items(cx: &mut gpui_kit::App, paths: Vec<PathBuf>) {
         for p in real {
             rf_win::openrules::open(&p)?;
         }
+        Ok(true)
+    });
+}
+
+/// Whether any of `paths` is an item inside an archive with no file of its own on disk.
+fn needs_extract(paths: &[PathBuf]) -> bool {
+    paths.iter().any(|p| !p.exists() && split_inside(p).is_some())
+}
+
+/// Runs `action` on real files for `paths`: an item inside an archive is extracted first with
+/// progress in the Status Center and the copy is handed over. A double click already did this
+/// through [`open_items`]. Open with gave the chosen program the path inside the archive and no
+/// such file exists on disk (issue 2995). Paths already on disk go to `action` at once on this
+/// thread so `action` must not block there.
+pub fn with_real_items(cx: &mut gpui_kit::App, paths: Vec<PathBuf>, action: impl FnOnce(Vec<PathBuf>) -> anyhow::Result<()> + Send + 'static) {
+    if paths.is_empty() {
+        return;
+    }
+    if !needs_extract(&paths) {
+        if let Err(e) = action(paths) {
+            log::warn!("open: {e:#}");
+        }
+        return;
+    }
+    let title = format!("{} {}", t!("Arşivden açılıyor:"), names(&paths));
+    crate::status_center::start(cx, title, move |t| {
+        let cancel = t.cancel.clone();
+        let mut prog = crate::status_center::archive_progress_pub(&t);
+        let real = match extract_items(&paths, &|| cancel.load(std::sync::atomic::Ordering::Relaxed), &mut prog) {
+            Ok(r) => r,
+            Err(e) if e.downcast_ref::<rf_archive::Cancelled>().is_some() => return Ok(false),
+            Err(e) => return Err(e),
+        };
+        action(real)?;
         Ok(true)
     });
 }
@@ -1082,6 +1131,27 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Open with must extract an item inside an archive first (issue 2995). The archive itself
+    /// and a real file need no extraction.
+    #[test]
+    fn only_an_item_inside_an_archive_needs_extracting_before_it_opens() {
+        let dir = std::env::temp_dir().join(format!("rf-av-openwith-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let zip = dir.join("paket.zip");
+        let mut eocd = b"PK\x05\x06".to_vec();
+        eocd.resize(22, 0);
+        std::fs::write(&zip, eocd).unwrap();
+        let real = dir.join("a.txt");
+        std::fs::write(&real, b"a").unwrap();
+        assert!(needs_extract(&[zip.join("a.txt")]));
+        assert!(needs_extract(&[real.clone(), zip.join("alt").join("b.txt")]));
+        assert!(!needs_extract(&[zip]));
+        assert!(!needs_extract(&[real]));
+        assert!(!needs_extract(&[dir.join("yok.txt")]));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn a_drag_out_of_an_archive_dropped_back_where_it_came_from_is_known_by_its_members() {
         let zip = PathBuf::from(r"C:\a\paket.zip");
@@ -1149,6 +1219,87 @@ mod tests {
         assert_eq!(names(list_inside(&outer2, Path::new("x.zip")).unwrap()), ["a.txt"]);
         assert!(!nested_place(&outer2, Path::new("x.zip")));
         assert_eq!(member_file(&outer2.join("x.zip")), None);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Issue 3173: Cancel while an archive inside an archive is being taken out stops the copy, keeps no copy and no folder.
+    #[test]
+    fn cancel_stops_taking_a_nested_archive_out() {
+        let base = std::env::temp_dir().join(format!("rf-av-nested-cancel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let data = base.join("data.bin");
+        std::fs::write(&data, vec![7u8; 3 << 20]).unwrap();
+        let inner = base.join("Cn.zip");
+        rf_archive::compress(&[data], &inner, rf_archive::Format::Zip, 0, &mut |_| {}, &|| false).unwrap();
+        let outer = base.join("An.zip");
+        rf_archive::compress(&[inner], &outer, rf_archive::Format::Zip, 0, &mut |_| {}, &|| false).unwrap();
+        // (a copy an earlier run of this test took out stays in TEMP for the session: it is not this run's)
+        let ours = || std::fs::read_dir(temp_root()).into_iter().flatten().filter_map(|e| e.ok()).filter(|e| e.file_name().to_string_lossy().starts_with("An-nested-")).map(|e| e.path()).collect::<Vec<_>>();
+        for old in ours() {
+            let _ = std::fs::remove_dir_all(old);
+        }
+        assert_eq!(member_file_with(&outer.join("Cn.zip"), &|| true), None);
+        let err = extract_items(&[outer.join("Cn.zip").join("data.bin")], &|| true, &mut |_| {}).unwrap_err();
+        assert!(err.downcast_ref::<rf_archive::Cancelled>().is_some());
+        // (no folder of a stopped copy stays in TEMP; "An-nested-" is only ours)
+        assert_eq!(ours().len(), 0);
+        // the same call without a cancel works: the stopped one left nothing in the way
+        assert!(member_file_with(&outer.join("Cn.zip"), &|| false).is_some());
+        for made in ours() {
+            let _ = std::fs::remove_dir_all(made);
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Issue 3163 (could not be reproduced here, so this keeps what works): an archive inside an archive inside an archive, and a .tar.gz inside a .zip, open one level at a time.
+    #[test]
+    fn archives_nested_three_deep_and_a_tar_gz_in_a_zip_open() {
+        let base = std::env::temp_dir().join(format!("rf-av-deep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let names = |es: Vec<Entry>| es.into_iter().map(|e| e.name.to_string()).collect::<Vec<_>>();
+        let pack = |files: &[PathBuf], to: &Path, f: rf_archive::Format| rf_archive::compress(files, to, f, 5, &mut |_| {}, &|| false).unwrap();
+        let deep = base.join("deep.txt");
+        std::fs::write(&deep, b"deep").unwrap();
+        let c = base.join("C.zip");
+        pack(&[deep], &c, rf_archive::Format::Zip);
+        let mid = base.join("mid.txt");
+        std::fs::write(&mid, b"mid").unwrap();
+        let b = base.join("B.zip");
+        pack(&[c, mid], &b, rf_archive::Format::Zip);
+        let top = base.join("top.txt");
+        std::fs::write(&top, b"top").unwrap();
+        let a = base.join("A.zip");
+        pack(&[b, top], &a, rf_archive::Format::Zip);
+        let _ = std::fs::remove_file(base.join("C.zip"));
+        let _ = std::fs::remove_file(base.join("B.zip"));
+
+        // every level lists what it holds
+        let place = a.join("B.zip");
+        let (arc, inner) = split(&place).unwrap();
+        let (real, rest) = resolved(arc, inner);
+        assert_eq!(names(list_inside(&real, &rest).unwrap()), ["C.zip", "mid.txt"]);
+        let place = a.join("B.zip").join("C.zip");
+        let (arc, inner) = split(&place).unwrap();
+        let (real, rest) = resolved(arc, inner);
+        assert_eq!(names(list_inside(&real, &rest).unwrap()), ["deep.txt"]);
+        // and a file at the bottom copies out
+        let got = extract_items(&[a.join("B.zip").join("C.zip").join("deep.txt")], &|| false, &mut |_| {}).unwrap();
+        assert_eq!(std::fs::read(&got[0]).unwrap(), b"deep");
+
+        // a .tar.gz inside a .zip
+        let src = base.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("in_tar.txt"), b"t").unwrap();
+        let tgz = base.join("T.tar.gz");
+        pack(&[src.clone()], &tgz, rf_archive::Format::TarGz);
+        let z = base.join("Z.zip");
+        pack(&[tgz], &z, rf_archive::Format::Zip);
+        let place = z.join("T.tar.gz");
+        let (arc, inner) = split(&place).unwrap();
+        let (real, rest) = resolved(arc, inner);
+        assert_eq!(names(list_inside(&real, &rest).unwrap()), ["src"]);
         let _ = std::fs::remove_dir_all(&base);
     }
 
