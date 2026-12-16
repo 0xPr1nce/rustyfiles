@@ -85,6 +85,38 @@ fn provider_of(ext: &str) -> Option<String> {
     })
 }
 
+/// Whether the thumbnail provider the shell would load for a picture type is a DLL from outside Windows (a NAS vendor's, a codec
+/// pack's), looked up once per extension. Only then are the pictures of that type decoded here first (see `get_image`).
+///
+/// WHY (issue 3004): the shell loads a provider into this process, and one such DLL (registered by a NAS manager) crashed the whole
+/// program while thousands of JPEGs were scrolled and their thumbnails made. Windows' own provider is trusted and keeps its cache.
+fn foreign_picture_provider(ext: &str) -> bool {
+    static KNOWN: Mutex<Option<std::collections::HashMap<String, bool>>> = Mutex::new(None);
+    let ext = ext.to_ascii_lowercase();
+    if let Some(&known) = KNOWN.lock().get_or_insert_with(Default::default).get(&ext) {
+        return known;
+    }
+    let found = provider_of(&ext).is_some_and(|clsid| {
+        use windows::Win32::System::Registry::HKEY_CLASSES_ROOT;
+        let dll = crate::bench::reg_string(HKEY_CLASSES_ROOT, &format!("CLSID\\{clsid}\\InprocServer32"), "");
+        let windir = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+        dll.is_some_and(|d| dll_is_outside_windows(&d, &windir))
+    });
+    KNOWN.lock().get_or_insert_with(Default::default).insert(ext, found);
+    found
+}
+
+/// Whether a provider's `InprocServer32` value names a DLL outside the Windows folder. A bare file name (`thumbcache.dll`) is looked
+/// up in the system folder, so it is Windows'; a value with no name at all is not a foreign DLL. Pure.
+fn dll_is_outside_windows(dll: &str, windir: &str) -> bool {
+    let dll = dll.trim().trim_matches('"').replace('/', "\\").to_ascii_lowercase();
+    let windir = windir.trim_end_matches('\\').to_ascii_lowercase();
+    if dll.is_empty() || !dll.contains('\\') {
+        return false;
+    }
+    !(dll == windir || dll.starts_with(&format!("{windir}\\")))
+}
+
 /// Starts GDI+ once and never shuts it down.
 ///
 /// The shell starts and stops GDI+ around icon extraction. When the last user stops it,
@@ -225,6 +257,16 @@ pub fn get_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
         if let Some(b) = crate::dock::icons::extract_resource(&file, index, size) {
             return Ok(b);
         }
+    }
+    // A picture type whose thumbnail provider is a DLL from outside Windows is decoded here first, so that DLL is not loaded into this
+    // process for a picture we can read ourselves (issue 3004: a NAS manager's provider crashed the program while a big folder of
+    // JPEGs was scrolled). A file our decoders cannot read still goes to the shell, as before.
+    if matches!(kind, Kind::Thumbnail)
+        && is_common_picture(path)
+        && path.extension().and_then(|e| e.to_str()).is_some_and(foreign_picture_provider)
+        && let Some(b) = crate::look::decode::own_picture_thumbnail(path, size)
+    {
+        return Ok(b);
     }
     keep_gdiplus_alive();
     // A provider that never answers must not hold a worker for good (issue 2193): the shell call is made on a thread of its own,
@@ -914,6 +956,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert!(super::is_common_picture(Path::new("a.JPG")) && super::is_common_picture(Path::new("b.png")));
         assert!(!super::is_common_picture(Path::new("c.mp4")) && !super::is_common_picture(Path::new("d")));
+    }
+
+    #[test]
+    fn a_provider_dll_outside_windows_is_foreign() {
+        let win = r"C:\Windows";
+        assert!(dll_is_outside_windows(r#""D:\Synology\Thumb\thumb.dll""#, win));
+        assert!(dll_is_outside_windows(r"C:\Program Files\Pack\codec.dll", win));
+        assert!(!dll_is_outside_windows(r"C:\Windows\System32\windowscodecs.dll", win));
+        assert!(!dll_is_outside_windows(r"c:\windows\system32\x.dll", r"C:\Windows\"));
+        assert!(!dll_is_outside_windows("thumbcache.dll", win));
+        assert!(!dll_is_outside_windows("", win));
+        assert!(dll_is_outside_windows(r"C:\WindowsPack\x.dll", win));
     }
 
     #[test]
