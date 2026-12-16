@@ -39,6 +39,18 @@ const RUNNING: u8 = 0;
 const GIVEN_UP: u8 = 1;
 const BACK: u8 = 2;
 
+thread_local! {
+    /// Whether the calling thread is in background mode (a pool worker, see `thumbs.rs`). Windows does not hand that to a thread
+    /// the thread creates, so the call's own thread has to be told, or the shell's decode (the costly part) ran at normal CPU and
+    /// disk priority beside the user's work, whatever the worker was.
+    static BACKGROUND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The calling thread is (or is no longer) in background mode: the shell calls it makes through [`run`] follow.
+pub fn set_background(on: bool) {
+    BACKGROUND.with(|b| b.set(on));
+}
+
 fn with_stuck<R>(f: impl FnOnce(&mut HashMap<PathBuf, usize>) -> R) -> R {
     let mut stuck = STUCK.lock().unwrap_or_else(|e| e.into_inner());
     f(stuck.get_or_insert_with(HashMap::new))
@@ -63,7 +75,15 @@ fn run_with<T: Send + 'static>(wait: Duration, root: &Path, job: impl FnOnce() -
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     let state = Arc::new(AtomicU8::new(RUNNING));
     let (thread_root, thread_state) = (root.to_path_buf(), state.clone());
+    let background = BACKGROUND.with(|b| b.get());
     let spawned = std::thread::Builder::new().name("rf-thumb-shell".into()).spawn(move || {
+        if background {
+            use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN, THREAD_PRIORITY_BELOW_NORMAL};
+            unsafe {
+                let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+                let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            }
+        }
         let answer = job();
         // (a call that was given up on frees its root for the next try once it comes back)
         with_stuck(|stuck| {
