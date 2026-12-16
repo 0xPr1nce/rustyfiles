@@ -378,6 +378,56 @@ fn arrivals() -> Vec<Recent> {
         .collect()
 }
 
+/// What each recent-items link pointed at when it was last read, with the link's own time: a link is read through COM (a shell link
+/// object each), which was done again for up to 90 links in every new window although the Recent folder had not changed. A link
+/// that was written again has a new time and is read again.
+static LINK_TARGETS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<PathBuf, (std::time::SystemTime, Option<PathBuf>)>>> = std::sync::LazyLock::new(Default::default);
+
+/// The target of `link` (written at `written`): the remembered one when the link has not been written since, else `read` asks the
+/// link and the answer, a missing one too, is remembered. Pure but for `read`.
+fn cached_target(
+    cache: &mut std::collections::HashMap<PathBuf, (std::time::SystemTime, Option<PathBuf>)>,
+    link: &std::path::Path,
+    written: std::time::SystemTime,
+    read: impl FnOnce(&std::path::Path) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    if let Some((at, target)) = cache.get(link)
+        && *at == written
+    {
+        return target.clone();
+    }
+    let target = read(link);
+    cache.insert(link.to_path_buf(), (written, target.clone()));
+    target
+}
+
+#[cfg(test)]
+mod link_cache_tests {
+    use super::cached_target;
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn a_link_is_read_once_until_it_is_written_again() {
+        let mut cache = Default::default();
+        let t0 = SystemTime::UNIX_EPOCH + Duration::from_secs(100);
+        let link = Path::new(r"C:\r\a.lnk");
+        let mut reads = 0;
+        let mut ask = |cache: &mut _, at, answer: Option<&str>| {
+            cached_target(cache, link, at, |_| {
+                reads += 1;
+                answer.map(PathBuf::from)
+            })
+        };
+        assert_eq!(ask(&mut cache, t0, Some(r"D:\x")), Some(PathBuf::from(r"D:\x")));
+        assert_eq!(ask(&mut cache, t0, Some(r"D:\other")), Some(PathBuf::from(r"D:\x")), "not asked again");
+        assert_eq!(ask(&mut cache, t0 + Duration::from_secs(1), Some(r"D:\y")), Some(PathBuf::from(r"D:\y")), "written again");
+        assert_eq!(ask(&mut cache, t0 + Duration::from_secs(2), None), None);
+        assert_eq!(ask(&mut cache, t0 + Duration::from_secs(2), Some(r"D:\z")), None, "a link that named nothing is not asked again either");
+        assert_eq!(reads, 3);
+    }
+}
+
 /// Windows' own "recent items" (%APPDATA%\Microsoft\Windows\Recent\*.lnk), newest first.
 fn windows_recent(limit: usize) -> Vec<Recent> {
     let Some(dir) = dirs::data_dir().map(|d| d.join("Microsoft").join("Windows").join("Recent")) else {
@@ -390,18 +440,22 @@ fn windows_recent(limit: usize) -> Vec<Recent> {
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .collect();
     links.sort_by(|a, b| b.0.cmp(&a.0));
+    links.truncate(limit * 3);
+    let mut cache = LINK_TARGETS.lock().unwrap_or_else(|p| p.into_inner());
+    // (only the links of this reading stay: the folder's old ones are gone)
+    cache.retain(|k, _| links.iter().any(|(_, l)| l == k));
     let mut out: Vec<Recent> = Vec::new();
-    for (t, link) in links.into_iter().take(limit * 3) {
-        let Ok(info) = rf_win::shortcut::resolve(&link) else { continue };
-        if info.target.as_os_str().is_empty() || !recent_probe_allowed(&info.target) || out.iter().any(|r| r.target == info.target) {
+    for (t, link) in links {
+        let Some(target) = cached_target(&mut cache, &link, t, |l| rf_win::shortcut::resolve(l).ok().map(|i| i.target)) else { continue };
+        if target.as_os_str().is_empty() || !recent_probe_allowed(&target) || out.iter().any(|r| r.target == target) {
             continue;
         }
-        let Ok(meta) = std::fs::metadata(&info.target) else { continue };
+        let Ok(meta) = std::fs::metadata(&target) else { continue };
         out.push(Recent {
             // a drive's root has no file name (a terminal or a program opened on "D:\" puts it here): it is shown by its path, not
             // as an empty row (issue 623)
-            name: info.target.file_name().map_or_else(|| info.target.display().to_string(), |n| n.to_string_lossy().into_owned()),
-            target: info.target,
+            name: target.file_name().map_or_else(|| target.display().to_string(), |n| n.to_string_lossy().into_owned()),
+            target,
             used_ms: t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0),
             is_dir: meta.is_dir(),
             size: (!meta.is_dir()).then(|| meta.len()),
