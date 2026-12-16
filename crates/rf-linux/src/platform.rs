@@ -375,18 +375,40 @@ pub mod apps {
     fn exec_argv(exec: &str, icon: &str, name: &str, desktop_file: &str) -> Option<Vec<String>> {
         let mut out = Vec::new();
         for w in crate::thumbnails::split_args(exec) {
-            match w.as_str() {
-                "%f" | "%F" | "%u" | "%U" => {}
-                "%i" => {
-                    if !icon.is_empty() {
-                        out.push("--icon".into());
-                        out.push(icon.into());
-                    }
+            // A field code may stand inside an argument ("--title=%c"), so each argument is rebuilt with its
+            // codes expanded, and one left empty is dropped (issue 1362, the Desktop Entry spec).
+            let mut word = String::new();
+            let mut chars = w.chars();
+            while let Some(c) = chars.next() {
+                if c != '%' {
+                    word.push(c);
+                    continue;
                 }
-                "%c" => out.push(name.into()),
-                "%k" => out.push(desktop_file.into()),
-                "%%" => out.push("%".into()),
-                _ => out.push(w),
+                match chars.next() {
+                    // no file: the app list starts a program, not a file
+                    Some('f' | 'F' | 'u' | 'U') => {}
+                    // %i stands for two arguments, so it is only expanded where it is the whole one
+                    Some('i') if w == "%i" => {
+                        if !icon.is_empty() {
+                            out.push("--icon".into());
+                            out.push(icon.into());
+                        }
+                    }
+                    Some('c') => word.push_str(name),
+                    Some('k') => word.push_str(desktop_file),
+                    Some('%') => word.push('%'),
+                    // deprecated by the spec: removed
+                    Some('d' | 'D' | 'n' | 'N' | 'v' | 'm') => {}
+                    // an unknown code stays as it was typed
+                    Some(other) => {
+                        word.push('%');
+                        word.push(other);
+                    }
+                    None => word.push('%'),
+                }
+            }
+            if !word.is_empty() {
+                out.push(word);
             }
         }
         (!out.is_empty()).then_some(out)
@@ -489,6 +511,20 @@ pub mod apps {
             assert_eq!(exec_argv("%f", "", "", ""), None, "nothing to start");
         }
 
+        /// The Desktop Entry spec expands a field code wherever it stands in an argument ("--title=%c"), and
+        /// the deprecated ones (%d %D %n %N %v %m) are removed. %i stands for two arguments, so it is only
+        /// expanded where it is the whole one.
+        #[test]
+        fn field_codes_inside_an_argument_are_expanded() {
+            let argv = |exec, icon, name, file| exec_argv(exec, icon, name, file).unwrap();
+            assert_eq!(
+                argv("app --title=%c --icon=%k %d", "appicon", "My App", "/x/a.desktop"),
+                ["app", "--title=My App", "--icon=/x/a.desktop"]
+            );
+            assert_eq!(argv("app %%f", "", "", ""), ["app", "%f"], "%% is a percent, not a code");
+            assert_eq!(argv("app --icon=%i", "appicon", "", ""), ["app", "--icon=%i"], "a two-argument code only whole");
+        }
+
         /// A program of the list really starts, detached, with the arguments its entry asks for.
         #[test]
         fn an_application_starts_from_its_entry() {
@@ -539,7 +575,8 @@ pub mod complete {
     /// Folder completions for `input`: the folders whose name starts with what was typed after
     /// the last separator, in any case, sorted the way the file list sorts names and at most
     /// `limit` of them. `~` at the start is the user's folder; hidden folders are left out unless
-    /// `include_hidden`. Only folders, and only for an absolute place (what `completable` takes).
+    /// `include_hidden`, or the typed name itself starts with a dot. Only folders, and only for an
+    /// absolute place (what `completable` takes).
     pub fn complete_dirs(input: &str, limit: usize, include_hidden: bool) -> Vec<PathBuf> {
         if limit == 0 {
             return Vec::new();
@@ -557,7 +594,8 @@ pub mod complete {
         for entry in entries.flatten() {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if !include_hidden && name.starts_with('.') {
+            // A typed dot asks for the hidden ones (issue 2909): the rest stay out unless asked for.
+            if !include_hidden && name.starts_with('.') && !prefix.starts_with('.') {
                 continue;
             }
             if !name.to_lowercase().starts_with(&prefix) {
@@ -623,6 +661,21 @@ pub mod complete {
             assert!(complete_dirs("relative/Al", 5, false).is_empty());
             assert!(complete_dirs(&format!("{}/missing/", base.display()), 5, false).is_empty());
             assert!(complete_dirs(&format!("{}/Al", base.display()), 0, false).is_empty(), "no limit, nothing");
+            std::fs::remove_dir_all(&base).unwrap();
+        }
+
+        /// Issue 2909: a typed dot means the hidden folders are what is asked for. With
+        /// hidden items off the rest stay out, but ".con" completes ".config".
+        #[test]
+        fn a_typed_dot_completes_hidden_folders() {
+            let base = scratch("hidden-prefix");
+            std::fs::create_dir_all(base.join(".config")).unwrap();
+            std::fs::create_dir_all(base.join("config")).unwrap();
+            let names = |input: &str| -> Vec<String> {
+                complete_dirs(input, 10, false).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect()
+            };
+            assert_eq!(names(&format!("{}/.con", base.display())), [".config"], "the dot asks for the hidden one");
+            assert_eq!(names(&format!("{}/con", base.display())), ["config"], "without it hidden folders stay out");
             std::fs::remove_dir_all(&base).unwrap();
         }
 
@@ -734,6 +787,7 @@ pub mod diskusage {
         pub bytes: AtomicU64,
     }
 
+    #[derive(Clone)]
     pub struct DiskTree {
         root: PathBuf,
     }
@@ -755,7 +809,9 @@ pub mod diskusage {
         pub fn allocated(&self, _i: u32) -> u64 { 0 }
         pub fn weight(&self, _i: u32, _m: Metric) -> u64 { 0 }
         pub fn files(&self, _i: u32) -> u32 { 0 }
-        pub fn children(&self, _i: u32) -> std::ops::Range<u32> { 0..0 }
+        pub fn children(&self, _i: u32) -> impl Iterator<Item = u32> + '_ { 0..0 }
+        pub fn remove(&mut self, _i: u32) {}
+        pub fn lies_in(&self, _i: u32, _dir: u32) -> bool { false }
         pub fn sorted_children(&self, _i: u32, _m: Metric) -> Vec<u32> { Vec::new() }
         pub fn path(&self, _i: u32) -> PathBuf { self.root.clone() }
         pub fn find(&self, _path: &Path) -> Option<u32> { None }
@@ -1098,8 +1154,205 @@ pub mod fileactions {
     }
     pub fn has_verb(_p: &Path, _verb: &str) -> bool { false }
     pub fn has_drop_handler(_p: &Path) -> bool { false }
-    pub fn set_wallpaper(_path: &Path) -> anyhow::Result<()> { anyhow::bail!("not implemented on Linux yet") }
+
+    /// One program that puts a picture on the background, with its arguments.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct WallpaperCommand {
+        pub program: String,
+        pub args: Vec<String>,
+    }
+
+    /// The desktops the session names, lower case, each once, in the order they are named: `XDG_CURRENT_DESKTOP` is a
+    /// colon-separated list ("ubuntu:GNOME"), `XDG_SESSION_DESKTOP` and `DESKTOP_SESSION` name one each ("plasma", "xfce").
+    /// A full path in `DESKTOP_SESSION` ("/usr/share/xsessions/plasma") gives its last part. Pure.
+    pub fn desktop_names(current: Option<&str>, session: Option<&str>, desktop_session: Option<&str>) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for text in [current, session, desktop_session].into_iter().flatten() {
+            for name in text.split([':', ';']) {
+                let name = name.rsplit('/').next().unwrap_or(name).trim().to_lowercase();
+                if !name.is_empty() && !out.contains(&name) {
+                    out.push(name);
+                }
+            }
+        }
+        out
+    }
+
+    /// `path` as a `file://` URI, the form the GSettings schemas take: everything outside the unreserved characters is
+    /// percent-encoded (`%20` for a space, the UTF-8 bytes of a Turkish letter), so a picture whose name has spaces or non-ASCII
+    /// letters still reaches the desktop. Pure.
+    pub fn file_uri(path: &Path) -> String {
+        let mut out = String::from("file://");
+        for &b in path.as_os_str().as_encoded_bytes() {
+            if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~') {
+                out.push(b as char);
+            } else {
+                out.push_str(&format!("%{b:02X}"));
+            }
+        }
+        out
+    }
+
+    /// The programs to run to put `path` on the background, in order: the desktop's own tool, else a generic X11 one. `has` says
+    /// whether a program is in $PATH. Empty when nothing here can do it. Pure: nothing runs.
+    pub fn wallpaper_commands(path: &Path, desktops: &[String], has: &dyn Fn(&str) -> bool) -> Vec<WallpaperCommand> {
+        let plain = path.display().to_string();
+        let uri = file_uri(path);
+        let named = |names: &[&str]| desktops.iter().any(|d| names.contains(&d.as_str()));
+        let cmd = |program: &str, args: &[&str]| WallpaperCommand {
+            program: program.into(),
+            args: args.iter().map(|a| a.to_string()).collect(),
+        };
+        let mut out: Vec<WallpaperCommand> = Vec::new();
+        if named(&["gnome", "ubuntu", "unity", "budgie", "pantheon", "pop"]) && has("gsettings") {
+            // both the light and the dark picture: without the second, a desktop in dark mode keeps its old one
+            out.push(cmd("gsettings", &["set", "org.gnome.desktop.background", "picture-uri", &uri]));
+            out.push(cmd("gsettings", &["set", "org.gnome.desktop.background", "picture-uri-dark", &uri]));
+        } else if named(&["cinnamon"]) && has("gsettings") {
+            out.push(cmd("gsettings", &["set", "org.cinnamon.desktop.background", "picture-uri", &uri]));
+        } else if named(&["mate"]) && has("gsettings") {
+            out.push(cmd("gsettings", &["set", "org.mate.background", "picture-filename", &plain]));
+        } else if named(&["kde", "plasma"]) && has("qdbus") {
+            // each desktop's background is its own plasma item: a script asks every one for its configuration.
+            // The URI is percent-encoded, so no quote of the user's file name can end the script's string.
+            let script = format!(
+                concat!(
+                    "var ds = desktops(); ",
+                    "for (i = 0; i < ds.length; i++) {{ ",
+                    "d = ds[i]; d.wallpaperPlugin = \"org.kde.image\"; ",
+                    "d.currentConfigGroup = Array(\"Wallpaper\", \"org.kde.image\", \"General\"); ",
+                    "d.writeConfig(\"Image\", \"{}\"); }}"
+                ),
+                uri
+            );
+            out.push(cmd("qdbus", &["org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell.evaluateScript", &script]));
+        } else if named(&["xfce", "xfce5"]) && has("xfconf-query") {
+            out.push(cmd("xfconf-query", &["-c", "xfce4-desktop", "-p", "/backdrop/screen0/monitor0/workspace0/last-image", "-s", &plain]));
+        } else if named(&["sway"]) && has("swaymsg") {
+            out.push(cmd("swaymsg", &["output", "*", "bg", &plain, "fill"]));
+        } else if named(&["hyprland"]) && has("hyprctl") {
+            out.push(cmd("hyprctl", &["hyprpaper", "wallpaper", &format!(",{plain}")]));
+        } else if named(&["lxde", "lxqt"]) && has("pcmanfm") {
+            out.push(cmd("pcmanfm", &["--set-wallpaper", &plain]));
+        }
+        if out.is_empty() {
+            // a desktop with no tool of its own (or an unknown one): the X11 tools that set the root picture
+            if has("feh") {
+                out.push(cmd("feh", &["--bg-fill", &plain]));
+            } else if has("hsetroot") {
+                out.push(cmd("hsetroot", &["-fill", &plain]));
+            } else if has("xwallpaper") {
+                out.push(cmd("xwallpaper", &["--zoom", &plain]));
+            }
+        }
+        out
+    }
+
+    /// Puts `path` on the background with the first tool that works ([`wallpaper_commands`]). The picture must be a file of its
+    /// own: a picture inside an archive is extracted by the app before this is called.
+    pub fn set_wallpaper(path: &Path) -> anyhow::Result<()> {
+        if !path.is_file() {
+            anyhow::bail!("the picture {} is not a file", path.display());
+        }
+        let desktops = desktop_names(
+            std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref(),
+            std::env::var("XDG_SESSION_DESKTOP").ok().as_deref(),
+            std::env::var("DESKTOP_SESSION").ok().as_deref(),
+        );
+        let commands = wallpaper_commands(path, &desktops, &crate::on_path);
+        if commands.is_empty() {
+            anyhow::bail!(
+                "no program here sets the wallpaper (desktop: {})",
+                if desktops.is_empty() { "unknown".to_string() } else { desktops.join(", ") }
+            );
+        }
+        // every command is tried (GNOME's dark picture may not exist on an old desktop) and one that worked is enough;
+        // the first error is kept for when none did
+        let mut first_error: Option<anyhow::Error> = None;
+        let mut worked = false;
+        for c in &commands {
+            match std::process::Command::new(&c.program).args(&c.args).status() {
+                Ok(s) if s.success() => worked = true,
+                Ok(s) => {
+                    first_error.get_or_insert(anyhow::anyhow!("{} exited with {s}", c.program));
+                }
+                Err(e) => {
+                    first_error.get_or_insert(anyhow::anyhow!("{}: {e}", c.program));
+                }
+            };
+        }
+        if worked { Ok(()) } else { Err(first_error.unwrap_or_else(|| anyhow::anyhow!("the wallpaper was not set"))) }
+    }
+
     pub fn install_font_for_user(_path: &Path) -> anyhow::Result<PathBuf> { anyhow::bail!("not implemented on Linux yet") }
+
+    #[cfg(test)]
+    mod wallpaper_tests {
+        use super::*;
+
+        fn tools(names: &'static [&'static str]) -> impl Fn(&str) -> bool {
+            move |p| names.contains(&p)
+        }
+
+        fn argv(c: &WallpaperCommand) -> Vec<&str> {
+            c.args.iter().map(String::as_str).collect()
+        }
+
+        #[test]
+        fn the_session_names_its_desktops_once_each_in_order() {
+            assert_eq!(desktop_names(Some("ubuntu:GNOME"), Some("ubuntu"), None), ["ubuntu", "gnome"]);
+            assert_eq!(desktop_names(None, None, Some("/usr/share/xsessions/plasma")), ["plasma"]);
+            assert_eq!(desktop_names(Some("KDE"), None, Some("plasma")), ["kde", "plasma"]);
+            assert!(desktop_names(None, None, None).is_empty());
+        }
+
+        #[test]
+        fn a_file_uri_encodes_what_a_shell_would_not_take() {
+            assert_eq!(file_uri(Path::new("/home/ali/Pictures/cat.jpg")), "file:///home/ali/Pictures/cat.jpg");
+            assert_eq!(file_uri(Path::new("/home/ali/My Pictures/cat 1.jpg")), "file:///home/ali/My%20Pictures/cat%201.jpg");
+            assert_eq!(file_uri(Path::new("/tmp/göl.jpg")), "file:///tmp/g%C3%B6l.jpg");
+        }
+
+        #[test]
+        fn gnome_takes_the_picture_for_both_modes() {
+            let cmds = wallpaper_commands(Path::new("/tmp/a.png"), &["gnome".into()], &tools(&["gsettings"]));
+            assert_eq!(cmds.len(), 2);
+            assert_eq!(cmds[0].program, "gsettings");
+            assert_eq!(argv(&cmds[0])[..3], ["set", "org.gnome.desktop.background", "picture-uri"]);
+            assert_eq!(argv(&cmds[0])[3], "file:///tmp/a.png");
+            assert_eq!(argv(&cmds[1])[2], "picture-uri-dark");
+        }
+
+        #[test]
+        fn kde_gets_a_script_that_sets_every_desktops_picture() {
+            let cmds = wallpaper_commands(Path::new("/tmp/a b.png"), &["kde".into()], &tools(&["qdbus"]));
+            assert_eq!(cmds.len(), 1);
+            assert_eq!(cmds[0].program, "qdbus");
+            let script = cmds[0].args.last().unwrap();
+            assert!(script.contains("org.kde.image") && script.contains("file:///tmp/a%20b.png"), "{script}");
+        }
+
+        #[test]
+        fn the_desktops_own_tool_wins_and_a_missing_one_falls_back() {
+            let p = Path::new("/tmp/a.png");
+            let own = wallpaper_commands(p, &["sway".into()], &tools(&["swaymsg", "feh"]));
+            assert_eq!(own.len(), 1);
+            assert_eq!(own[0].program, "swaymsg");
+            assert_eq!(argv(&own[0])[..3], ["output", "*", "bg"]);
+            let fallback = wallpaper_commands(p, &["sway".into()], &tools(&["feh"]));
+            assert_eq!(fallback[0].program, "feh");
+        }
+
+        #[test]
+        fn the_generic_x11_tools_are_tried_in_order() {
+            let p = Path::new("/tmp/a.png");
+            assert_eq!(wallpaper_commands(p, &[], &tools(&["hsetroot", "feh"]))[0].program, "feh");
+            assert_eq!(wallpaper_commands(p, &[], &tools(&["hsetroot"]))[0].program, "hsetroot");
+            assert_eq!(wallpaper_commands(p, &[], &tools(&["xwallpaper"]))[0].program, "xwallpaper");
+            assert!(wallpaper_commands(p, &[], &tools(&[])).is_empty());
+            assert!(wallpaper_commands(p, &["unknown-desktop".into()], &tools(&[])).is_empty());
+        }
+    }
 }
 
 pub mod fileinfo {
@@ -1158,6 +1411,9 @@ pub mod fileops {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum Held { Delete, Move }
 
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum NoRoom { Retry, Anyway, Cancel }
+
     #[derive(Debug)]
     pub struct InUse;
     impl std::fmt::Display for InUse {
@@ -1175,11 +1431,14 @@ pub mod fileops {
 
     impl ByteProgress {
         pub fn set(&self, done: u64, total: u64) {
-            self.done.store(done, Ordering::Relaxed);
+            // total first: a reader that sees the new `done` never pairs it with an older, smaller total
             self.total.store(total, Ordering::Relaxed);
+            self.done.store(done.min(total), Ordering::Relaxed);
         }
         pub fn get(&self) -> (u64, u64) {
-            (self.done.load(Ordering::Relaxed), self.total.load(Ordering::Relaxed))
+            let done = self.done.load(Ordering::Relaxed);
+            let total = self.total.load(Ordering::Relaxed);
+            (done.min(total), total)
         }
     }
 
@@ -1194,6 +1453,7 @@ pub mod fileops {
         pub ask: Option<Box<dyn Fn(&[crate::fastcopy::Conflict]) -> Option<Vec<crate::fastcopy::Resolve>> + Send + Sync>>,
         pub failures: Mutex<Vec<(i32, Option<PathBuf>)>>,
         pub in_use: Option<Box<dyn Fn(&[PathBuf], Held) -> bool + Send + Sync>>,
+        pub no_room: Option<Box<dyn Fn(&Path, u64, u64) -> NoRoom + Send + Sync>>,
         pub retitle: Option<Box<dyn Fn(String) + Send + Sync>>,
     }
 
@@ -1225,6 +1485,7 @@ pub mod fileops {
                 ask: None,
                 failures: Mutex::new(Vec::new()),
                 in_use: None,
+                no_room: None,
                 retitle: None,
             }
         }
@@ -1300,11 +1561,34 @@ pub mod fileops {
         std::fs::write(&p, b"")?;
         Ok(p)
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::ByteProgress;
+
+        /// The interface reads the counters while the copy thread writes them. A `done` read
+        /// beside an older, smaller `total` must not read as past the end, or the bar shows the
+        /// whole of it while the copy still runs (issue 1408). The Windows tracker clamps the same way.
+        #[test]
+        fn done_never_reads_past_the_total() {
+            let p = ByteProgress::default();
+            p.set(150, 100);
+            assert_eq!(p.get(), (100, 100));
+            p.set(40, 100);
+            assert_eq!(p.get(), (40, 100));
+        }
+    }
 }
 
 pub mod foldersize {
+    use std::collections::HashMap;
+    use std::ffi::OsString;
+    use std::io::Read;
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
     use std::path::{Path, PathBuf};
-    use std::sync::{Arc, OnceLock};
+    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex, OnceLock};
+    use std::time::{Duration, Instant};
 
     pub use crate::hash::Cancelled;
     pub const PERSIST_LIMIT: usize = 20_000;
@@ -1324,54 +1608,410 @@ pub mod foldersize {
         Done(FolderSize),
     }
 
+    /// Everything under one folder, counted without following links: a symbolic link is neither
+    /// counted nor entered (Windows leaves its reparse points out the same way), an unreadable
+    /// sub-folder is skipped silently. `stop` is asked before every entry, `progress` gets the
+    /// running totals once a folder has been listed.
+    fn walk(root: &Path, stop: &dyn Fn() -> bool, progress: &mut dyn FnMut(&FolderSize)) -> FolderSize {
+        use std::os::unix::fs::MetadataExt as _;
+        let (mut bytes, mut files, mut dirs) = (0u64, 0u64, 0u64);
+        let (mut allocated, mut any_alloc) = (0u64, false);
+        let mut todo = vec![root.to_path_buf()];
+        while let Some(dir) = todo.pop() {
+            if stop() {
+                break;
+            }
+            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+            for entry in entries.flatten() {
+                if stop() {
+                    break;
+                }
+                let Ok(kind) = entry.file_type() else { continue };
+                if kind.is_symlink() {
+                    continue;
+                }
+                if kind.is_dir() {
+                    dirs += 1;
+                    todo.push(entry.path());
+                } else if kind.is_file() {
+                    let Ok(md) = entry.metadata() else { continue };
+                    bytes = bytes.saturating_add(md.len());
+                    files += 1;
+                    allocated = allocated.saturating_add(md.blocks().saturating_mul(512));
+                    any_alloc = true;
+                }
+            }
+            progress(&FolderSize { bytes, files, dirs, allocated: any_alloc.then_some(allocated) });
+        }
+        FolderSize { bytes, files, dirs, allocated: any_alloc.then_some(allocated) }
+    }
+
+    #[derive(Default)]
+    struct Slot {
+        bytes: AtomicU64,
+        files: AtomicU64,
+        dirs: AtomicU64,
+        allocated: AtomicU64,
+        any_alloc: AtomicBool,
+        done: AtomicBool,
+        /// A value remembered from an earlier run: shown until the fresh one ends.
+        seed: Option<FolderSize>,
+    }
+
+    impl Slot {
+        fn snapshot(&self) -> FolderSize {
+            FolderSize {
+                bytes: self.bytes.load(Ordering::Relaxed),
+                files: self.files.load(Ordering::Relaxed),
+                dirs: self.dirs.load(Ordering::Relaxed),
+                allocated: self.any_alloc.load(Ordering::Relaxed).then(|| self.allocated.load(Ordering::Relaxed)),
+            }
+        }
+
+        fn fill(&self, s: FolderSize) {
+            self.bytes.store(s.bytes, Ordering::Relaxed);
+            self.files.store(s.files, Ordering::Relaxed);
+            self.dirs.store(s.dirs, Ordering::Relaxed);
+            if let Some(a) = s.allocated {
+                self.allocated.store(a, Ordering::Relaxed);
+                self.any_alloc.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// Sizes of several folders, measured together by a few threads. Each folder finishes on its
+    /// own; a folder already measured and unchanged comes from [`shared_cache`].
     pub struct SizeBatch {
-        count: usize,
+        slots: Vec<Slot>,
+        roots: Vec<PathBuf>,
+        next: AtomicUsize,
+        stop: AtomicBool,
     }
 
     impl SizeBatch {
-        pub fn start(dirs: Vec<PathBuf>) -> Arc<Self> { Arc::new(Self { count: dirs.len() }) }
-        pub fn len(&self) -> usize { self.count }
-        pub fn is_empty(&self) -> bool { self.count == 0 }
-        pub fn state(&self, _i: usize) -> SizeState { SizeState::Done(FolderSize::default()) }
-        pub fn totals(&self, _i: usize) -> FolderSize { FolderSize::default() }
-        pub fn finished(&self) -> bool { true }
-        pub fn cancel(&self) {}
+        /// Starts at once and returns immediately: nothing touches the disk on the calling thread.
+        pub fn start(dirs: Vec<PathBuf>) -> Arc<Self> {
+            let b = Arc::new(SizeBatch {
+                slots: dirs.iter().map(|d| Slot { seed: shared_cache().provisional(d), ..Default::default() }).collect(),
+                roots: dirs,
+                next: AtomicUsize::new(0),
+                stop: AtomicBool::new(false),
+            });
+            let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).min(4).min(b.roots.len().max(1));
+            for _ in 0..workers {
+                let b = b.clone();
+                let _ = std::thread::Builder::new().name("rf-foldersize".into()).spawn(move || {
+                    loop {
+                        let i = b.next.fetch_add(1, Ordering::Relaxed);
+                        let Some(root) = b.roots.get(i) else { break };
+                        let slot = &b.slots[i];
+                        let stop = || b.stop.load(Ordering::Relaxed);
+                        slot.fill(walk(root, &stop, &mut |_| {}));
+                        slot.done.store(true, Ordering::Release);
+                    }
+                });
+            }
+            b
+        }
+
+        pub fn len(&self) -> usize {
+            self.slots.len()
+        }
+
+        pub fn is_empty(&self) -> bool {
+            self.slots.is_empty()
+        }
+
+        pub fn state(&self, i: usize) -> SizeState {
+            let s = &self.slots[i];
+            if s.done.load(Ordering::Acquire) {
+                SizeState::Done(s.snapshot())
+            } else if let Some(seed) = s.seed {
+                SizeState::Provisional(seed)
+            } else {
+                SizeState::Partial(s.bytes.load(Ordering::Relaxed))
+            }
+        }
+
+        /// Running totals (final once [`finished`](Self::finished)).
+        pub fn totals(&self, i: usize) -> FolderSize {
+            self.slots[i].snapshot()
+        }
+
+        pub fn finished(&self) -> bool {
+            self.slots.iter().all(|s| s.done.load(Ordering::Acquire))
+        }
+
+        /// Stops all walks soon; a stopped result is not put in the cache.
+        pub fn cancel(&self) {
+            self.stop.store(true, Ordering::Relaxed);
+        }
     }
 
-    pub fn folder_size(
-        _dir: &Path,
-        _cancel: &dyn Fn() -> bool,
-        _on_progress: &mut dyn FnMut(&FolderSize),
-    ) -> anyhow::Result<FolderSize> {
-        Ok(FolderSize::default())
+    /// Totals for everything under `dir` (blocking: call it off the UI thread). `on_progress` gets
+    /// the running totals about every 100 ms, `cancel` is asked at the same pace; on cancel the
+    /// error downcasts to [`Cancelled`].
+    pub fn folder_size(dir: &Path, cancel: &dyn Fn() -> bool, on_progress: &mut dyn FnMut(&FolderSize)) -> anyhow::Result<FolderSize> {
+        anyhow::ensure!(dir.is_dir(), rf_core::tr::tr("Klasör bulunamadı: {path}").replace("{path}", &dir.display().to_string()));
+        let mut since = Instant::now();
+        let size = walk(dir, cancel, &mut |s| {
+            if since.elapsed() >= Duration::from_millis(100) {
+                since = Instant::now();
+                on_progress(s);
+            }
+        });
+        anyhow::ensure!(!cancel(), Cancelled);
+        on_progress(&size);
+        Ok(size)
     }
 
-    pub struct FolderSizeCache;
+    struct CacheEntry {
+        size: FolderSize,
+        seq: u64,
+        /// Read from the cache file, not measured in this run: good for showing, not for trusting.
+        provisional: bool,
+    }
+
+    #[derive(Default)]
+    struct Inner {
+        map: HashMap<PathBuf, CacheEntry>,
+        seq: u64,
+    }
+
+    /// Folder sizes shared by the Size column, the preview pane and Properties. Sizes keep
+    /// least-recently inserted first out; a value read from the file is provisional until the
+    /// folder is measured again.
+    pub struct FolderSizeCache {
+        capacity: usize,
+        inner: Mutex<Inner>,
+    }
 
     impl FolderSizeCache {
-        pub fn new(_capacity: usize) -> Self { Self }
-        pub fn get(&self, _dir: &Path) -> Option<FolderSize> { None }
-        pub fn provisional(&self, _dir: &Path) -> Option<FolderSize> { None }
-        pub fn insert(&self, _dir: &Path, _size: FolderSize) {}
-        pub fn invalidate(&self, _dir: &Path) {}
-        pub fn invalidate_up(&self, _dir: &Path) {}
-        pub fn clear(&self) {}
-        pub fn get_or_compute(
-            &self,
-            _dir: &Path,
-            _cancel: &dyn Fn() -> bool,
-            _on_progress: &mut dyn FnMut(&FolderSize),
-        ) -> anyhow::Result<FolderSize> {
-            Ok(FolderSize::default())
+        pub fn new(capacity: usize) -> Self {
+            Self { capacity: capacity.max(1), inner: Mutex::new(Inner::default()) }
         }
-        pub fn save_to(&self, _path: &Path, _limit: usize) -> std::io::Result<()> { Ok(()) }
-        pub fn load_from(&self, _path: &Path) -> usize { 0 }
-        pub fn persist(&'static self, _path: PathBuf) {}
+
+        fn trim(g: &mut Inner, capacity: usize) {
+            while g.map.len() > capacity {
+                let Some(oldest) = g.map.iter().min_by_key(|(_, e)| e.seq).map(|(k, _)| k.clone()) else { break };
+                g.map.remove(&oldest);
+            }
+        }
+
+        pub fn get(&self, dir: &Path) -> Option<FolderSize> {
+            let g = self.inner.lock().ok()?;
+            g.map.get(dir).filter(|e| !e.provisional).map(|e| e.size)
+        }
+
+        pub fn provisional(&self, dir: &Path) -> Option<FolderSize> {
+            let g = self.inner.lock().ok()?;
+            g.map.get(dir).filter(|e| e.provisional).map(|e| e.size)
+        }
+
+        pub fn insert(&self, dir: &Path, size: FolderSize) {
+            let Ok(mut g) = self.inner.lock() else { return };
+            g.seq += 1;
+            let seq = g.seq;
+            g.map.insert(dir.to_path_buf(), CacheEntry { size, seq, provisional: false });
+            Self::trim(&mut g, self.capacity);
+        }
+
+        pub fn invalidate(&self, dir: &Path) {
+            if let Ok(mut g) = self.inner.lock() {
+                g.map.remove(dir);
+            }
+        }
+
+        /// Forgets `dir` and every folder above it (a change inside one moves all their sizes), not the ones beside them.
+        pub fn invalidate_up(&self, dir: &Path) {
+            let Ok(mut g) = self.inner.lock() else { return };
+            for a in dir.ancestors() {
+                g.map.remove(a);
+            }
+        }
+
+        pub fn clear(&self) {
+            if let Ok(mut g) = self.inner.lock() {
+                g.map.clear();
+            }
+        }
+
+        pub fn get_or_compute(&self, dir: &Path, cancel: &dyn Fn() -> bool, on_progress: &mut dyn FnMut(&FolderSize)) -> anyhow::Result<FolderSize> {
+            if let Some(size) = self.get(dir) {
+                return Ok(size);
+            }
+            let size = folder_size(dir, cancel, on_progress)?;
+            self.insert(dir, size);
+            Ok(size)
+        }
+
+        pub fn save_to(&self, path: &Path, limit: usize) -> std::io::Result<()> {
+            let entries: Vec<(PathBuf, FolderSize)> = {
+                let Ok(g) = self.inner.lock() else { return Ok(()) };
+                let mut entries: Vec<(&PathBuf, &CacheEntry)> = g.map.iter().collect();
+                entries.sort_by_key(|(_, e)| std::cmp::Reverse(e.seq));
+                entries.into_iter().take(limit).map(|(p, e)| (p.clone(), e.size)).collect()
+            };
+            let mut out = Vec::new();
+            out.extend_from_slice(b"RFFS1");
+            out.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+            for (p, s) in entries {
+                out.extend_from_slice(&s.bytes.to_le_bytes());
+                out.extend_from_slice(&s.files.to_le_bytes());
+                out.extend_from_slice(&s.dirs.to_le_bytes());
+                out.extend_from_slice(&s.allocated.unwrap_or(u64::MAX).to_le_bytes());
+                let p = p.as_os_str().as_bytes();
+                out.extend_from_slice(&(p.len() as u32).to_le_bytes());
+                out.extend_from_slice(p);
+            }
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            std::fs::write(path, out)
+        }
+
+        pub fn load_from(&self, path: &Path) -> usize {
+            let Ok(bytes) = std::fs::File::open(path).and_then(|mut f| {
+                let mut b = Vec::new();
+                f.read_to_end(&mut b).map(|_| b)
+            }) else {
+                return 0;
+            };
+            if bytes.get(..5) != Some(b"RFFS1") {
+                return 0;
+            }
+            let mut at = 5;
+            let mut take = |n: usize| -> Option<&[u8]> {
+                let out = bytes.get(at..at + n)?;
+                at += n;
+                Some(out)
+            };
+            let Some(n) = take(4).and_then(|b| b.try_into().ok()).map(u32::from_le_bytes) else { return 0 };
+            let Ok(mut g) = self.inner.lock() else { return 0 };
+            let mut loaded = 0;
+            for _ in 0..n {
+                let Some(num) = take(32) else { break };
+                let word = |i: usize| u64::from_le_bytes(num[i * 8..i * 8 + 8].try_into().unwrap());
+                let size = FolderSize {
+                    bytes: word(0),
+                    files: word(1),
+                    dirs: word(2),
+                    allocated: (word(3) != u64::MAX).then(|| word(3)),
+                };
+                let Some(len) = take(4).and_then(|b| b.try_into().ok()).map(u32::from_le_bytes) else { break };
+                let Some(p) = take(len as usize) else { break };
+                let p = PathBuf::from(OsString::from_vec(p.to_vec()));
+                g.seq += 1;
+                let seq = g.seq;
+                g.map.entry(p).and_modify(|e| {
+                    if e.provisional {
+                        e.size = size;
+                        e.seq = seq;
+                    }
+                }).or_insert(CacheEntry { size, seq, provisional: true });
+                loaded += 1;
+            }
+            Self::trim(&mut g, self.capacity);
+            loaded
+        }
+
+        /// Writes the cache in the background (called when the app ends).
+        pub fn persist(&'static self, path: PathBuf) {
+            std::thread::spawn(move || {
+                let _ = self.save_to(&path, PERSIST_LIMIT);
+            });
+        }
     }
 
     pub fn shared_cache() -> &'static FolderSizeCache {
         static CACHE: OnceLock<FolderSizeCache> = OnceLock::new();
-        CACHE.get_or_init(|| FolderSizeCache)
+        CACHE.get_or_init(|| FolderSizeCache::new(PERSIST_LIMIT))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn tree(tag: &str) -> PathBuf {
+            let root = std::env::temp_dir().join(format!("rf-linux-fsize-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(root.join("a/b")).unwrap();
+            std::fs::create_dir_all(root.join("empty")).unwrap();
+            std::fs::write(root.join("x.bin"), vec![1u8; 1000]).unwrap();
+            std::fs::write(root.join("a/y.bin"), vec![2u8; 5000]).unwrap();
+            std::fs::write(root.join("a/b/z.bin"), vec![3u8; 70_000]).unwrap();
+            root
+        }
+
+        #[test]
+        fn sums_a_tree_and_counts_its_folders() {
+            let root = tree("sum");
+            let s = folder_size(&root, &|| false, &mut |_| {}).unwrap();
+            assert_eq!((s.bytes, s.files, s.dirs), (76_000, 3, 3));
+            assert!(s.allocated.is_some_and(|a| a >= s.bytes), "block sizes: {s:?}");
+            std::fs::remove_dir_all(&root).unwrap();
+        }
+
+        #[test]
+        fn cancel_and_missing() {
+            let root = tree("cancel");
+            let e = folder_size(&root, &|| true, &mut |_| {}).unwrap_err();
+            assert!(e.downcast_ref::<Cancelled>().is_some(), "{e}");
+            assert!(folder_size(Path::new("/definitely/not/here/rf"), &|| false, &mut |_| {}).is_err());
+            std::fs::remove_dir_all(&root).unwrap();
+        }
+
+        fn wait(b: &SizeBatch) {
+            let t = Instant::now();
+            while !b.finished() {
+                assert!(t.elapsed() < Duration::from_secs(10), "batch did not finish");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+
+        #[test]
+        fn a_batch_sizes_each_folder() {
+            let (r1, r2) = (tree("batch1"), tree("batch2"));
+            std::fs::write(r2.join("extra.bin"), vec![0u8; 24_000]).unwrap();
+            let missing = PathBuf::from("/definitely/not/here/rf");
+            let b = SizeBatch::start(vec![r1.clone(), r2.clone(), r1.join("empty"), missing]);
+            wait(&b);
+            let got = |i| match b.state(i) {
+                SizeState::Done(s) => (s.bytes, s.files, s.dirs),
+                s => panic!("{s:?}"),
+            };
+            assert_eq!(got(0), (76_000, 3, 3));
+            assert_eq!(got(1), (100_000, 4, 3));
+            assert_eq!(got(2), (0, 0, 0));
+            assert_eq!(got(3), (0, 0, 0), "unreadable: empty, but finished");
+            std::fs::remove_dir_all(&r1).unwrap();
+            std::fs::remove_dir_all(&r2).unwrap();
+        }
+
+        #[test]
+        fn the_cache_remembers_forgets_upwards_and_reads_back_provisional() {
+            let root = tree("cache");
+            let c = FolderSizeCache::new(10);
+            let s = c.get_or_compute(&root, &|| false, &mut |_| {}).unwrap();
+            assert_eq!(c.get(&root), Some(s));
+            assert_eq!(c.provisional(&root), None);
+            // a change deep inside forgets every folder above, not the ones beside
+            let beside = root.join("empty");
+            c.insert(&beside, FolderSize::default());
+            c.invalidate_up(&root.join("a/b"));
+            assert_eq!(c.get(&root), None);
+            assert_eq!(c.get(&root.join("a")), None);
+            assert_eq!(c.get(&beside), Some(FolderSize::default()));
+            // what the file holds is shown, but measured again when asked for
+            let file = root.join("foldersizes.bin");
+            c.insert(&root, s);
+            c.save_to(&file, 100).unwrap();
+            let d = FolderSizeCache::new(10);
+            assert!(d.load_from(&file) >= 1);
+            assert_eq!(d.get(&root), None);
+            assert_eq!(d.provisional(&root), Some(s));
+            std::fs::remove_dir_all(&root).unwrap();
+        }
     }
 }
 
@@ -1700,23 +2340,122 @@ pub mod hash {
     }
     impl std::error::Error for Cancelled {}
 
+    const BUF: usize = 1 << 20;
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
     pub fn compute(
-        _path: &Path,
-        _on_progress: &mut dyn FnMut(u64, u64),
-        _cancel: &dyn Fn() -> bool,
+        path: &Path,
+        on_progress: &mut dyn FnMut(u64, u64),
+        cancel: &dyn Fn() -> bool,
     ) -> anyhow::Result<Hashes> {
-        anyhow::bail!("hash not implemented on Linux yet")
+        let mut f = std::fs::File::open(path)?;
+        let total = f.metadata()?.len();
+        compute_reader(&mut f, total, on_progress, cancel)
     }
 
     pub fn compute_reader(
-        _reader: &mut dyn Read,
-        _total: u64,
-        _on_progress: &mut dyn FnMut(u64, u64),
-        _cancel: &dyn Fn() -> bool,
+        reader: &mut dyn Read,
+        total: u64,
+        on_progress: &mut dyn FnMut(u64, u64),
+        cancel: &dyn Fn() -> bool,
     ) -> anyhow::Result<Hashes> {
-        anyhow::bail!("hash not implemented on Linux yet")
+        use md5::Md5;
+        use sha1::Sha1;
+        use sha2::{Digest, Sha256, Sha384, Sha512};
+        let (mut md5, mut sha1, mut sha256, mut sha384, mut sha512) =
+            (Md5::new(), Sha1::new(), Sha256::new(), Sha384::new(), Sha512::new());
+        let mut crc = crc32fast::Hasher::new();
+        let mut buf = vec![0u8; BUF];
+        let mut done = 0u64;
+        loop {
+            if cancel() {
+                return Err(Cancelled.into());
+            }
+            // Read a whole chunk where the reader has it, so progress is reported per MiB and not per pipe read.
+            let mut n = 0;
+            while n < BUF {
+                let k = reader.read(&mut buf[n..])?;
+                if k == 0 {
+                    break;
+                }
+                n += k;
+            }
+            if n == 0 {
+                break;
+            }
+            let chunk = &buf[..n];
+            // one pass over the file fills all six
+            md5.update(chunk);
+            sha1.update(chunk);
+            sha256.update(chunk);
+            sha384.update(chunk);
+            sha512.update(chunk);
+            crc.update(chunk);
+            done += n as u64;
+            on_progress(done, total.max(done));
+            if n < BUF {
+                break;
+            }
+        }
+        Ok(Hashes {
+            md5: hex(&md5.finalize()),
+            sha1: hex(&sha1.finalize()),
+            sha256: hex(&sha256.finalize()),
+            sha384: hex(&sha384.finalize()),
+            sha512: hex(&sha512.finalize()),
+            crc32: format!("{:08x}", crc.finalize()),
+            size: done,
+        })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn known_vectors() {
+            let mut data: &[u8] = b"abc";
+            let h = compute_reader(&mut data, 3, &mut |_, _| {}, &|| false).unwrap();
+            assert_eq!(h.md5, "900150983cd24fb0d6963f7d28e17f72");
+            assert_eq!(h.sha1, "a9993e364706816aba3e25717850c26c9cd0d89d");
+            assert_eq!(h.sha256, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+            assert_eq!(h.sha384, "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7");
+            assert_eq!(h.sha512, "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f");
+            assert_eq!(h.crc32, "352441c2");
+            assert_eq!(h.size, 3);
+        }
+
+        #[test]
+        fn an_empty_reader_hashes_the_empty_string() {
+            let mut data: &[u8] = b"";
+            let h = compute_reader(&mut data, 0, &mut |_, _| {}, &|| false).unwrap();
+            assert_eq!(h.md5, "d41d8cd98f00b204e9800998ecf8427e");
+            assert_eq!(h.sha1, "da39a3ee5e6b4b0d3255bfef95601890afd80709");
+            assert_eq!(h.sha256, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+            assert_eq!(h.sha384, "38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b");
+            assert_eq!(h.sha512, "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e");
+            assert_eq!(h.crc32, "00000000");
+            assert_eq!(h.size, 0);
+        }
+
+        #[test]
+        fn progress_is_reported_per_chunk_and_a_cancel_stops() {
+            let p = std::env::temp_dir().join(format!("rf-linux-hash-{}.bin", std::process::id()));
+            std::fs::write(&p, vec![7u8; (1 << 20) * 2 + (1 << 19)]).unwrap();
+            let mut calls = Vec::new();
+            compute(&p, &mut |d, t| calls.push((d, t)), &|| false).unwrap();
+            assert_eq!(calls.len(), 3);
+            assert_eq!(calls.last().unwrap().0, (1 << 20) * 2 + (1 << 19));
+            let e = compute(&p, &mut |_, _| {}, &|| true).unwrap_err();
+            assert!(e.downcast_ref::<Cancelled>().is_some());
+            let _ = std::fs::remove_file(&p);
+        }
     }
 }
+
 
 pub mod known {
     use std::path::PathBuf;
@@ -2507,11 +3246,130 @@ pub mod shell {
     pub fn run_program(_program: &Path, _args: &str, _dir: Option<&Path>) -> anyhow::Result<()> {
         anyhow::bail!("run_program not implemented on Linux yet")
     }
-    pub fn open_terminal(_dir: &Path) -> anyhow::Result<()> { anyhow::bail!("open_terminal not implemented on Linux yet") }
+    /// The terminal programs tried when `$TERMINAL` names none, in the order they are preferred: the desktop's own first,
+    /// then the common ones.
+    const TERMINALS: &[&str] = &["x-terminal-emulator", "gnome-terminal", "konsole", "xfce4-terminal", "alacritty", "kitty", "wezterm", "foot", "xterm"];
+
+    /// The terminal to start: `$TERMINAL` when it is set and installed (the user's own choice), else the first of
+    /// [`TERMINALS`] that is. `installed` says whether a program is there (the tests give their own answer).
+    pub fn terminal_program(wanted: Option<&str>, installed: &dyn Fn(&str) -> bool) -> Option<String> {
+        let wanted = wanted.map(str::trim).filter(|w| !w.is_empty());
+        if let Some(w) = wanted
+            && installed(w)
+        {
+            return Some(w.to_string());
+        }
+        TERMINALS.iter().find(|t| installed(t)).map(|t| t.to_string())
+    }
+
+    /// How a terminal is told to open in `dir`: the arguments that name the folder, for the ones that do not keep the
+    /// working directory they are started in (a running GNOME Terminal or Konsole reuses its own window and ignores it).
+    /// A program we know nothing special about gets none: it is started in the folder and opens there.
+    pub fn terminal_args(program: &str, dir: &Path) -> Vec<String> {
+        let d = dir.to_string_lossy().into_owned();
+        match Path::new(program).file_name().and_then(|n| n.to_str()).unwrap_or(program) {
+            "gnome-terminal" | "xfce4-terminal" => vec!["--working-directory".into(), d],
+            "konsole" => vec!["--workdir".into(), d],
+            "wezterm" => vec!["start".into(), "--cwd".into(), d],
+            "kitty" => vec!["--directory".into(), d],
+            "alacritty" => vec!["--working-directory".into(), d],
+            "foot" => vec!["--working-directory".into(), d],
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn open_terminal(dir: &Path) -> anyhow::Result<()> {
+        let wanted = std::env::var("TERMINAL").ok();
+        let installed = |p: &str| if p.contains('/') { Path::new(p).is_file() } else { crate::on_path(p) };
+        let program = terminal_program(wanted.as_deref(), &installed).ok_or_else(|| anyhow::anyhow!("no terminal found (set $TERMINAL)"))?;
+        let mut child = std::process::Command::new(&program)
+            .args(terminal_args(&program, dir))
+            .current_dir(dir)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| anyhow::anyhow!("{program}: {e}"))?;
+        // reaped on a thread of its own, so a terminal that stays open is no zombie of this window
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
+    }
     pub fn open_terminal_admin(_dir: &Path) -> anyhow::Result<()> {
         anyhow::bail!("open_terminal_admin not implemented on Linux yet")
     }
     pub fn resolve_shell_path(_s: &str) -> Option<PathBuf> { None }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::os::unix::fs::PermissionsExt;
+
+        fn scratch(name: &str) -> PathBuf {
+            let d = std::env::temp_dir().join(format!("rf-shell-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            d
+        }
+
+        #[test]
+        fn the_users_terminal_wins_and_then_the_desktops() {
+            let there = |p: &str| ["my-term", "konsole", "xterm"].contains(&p);
+            assert_eq!(terminal_program(Some("my-term"), &there).as_deref(), Some("my-term"));
+            // one that is not installed is passed over
+            assert_eq!(terminal_program(Some("gone"), &there).as_deref(), Some("konsole"));
+            assert_eq!(terminal_program(Some("  "), &there).as_deref(), Some("konsole"));
+            assert_eq!(terminal_program(None, &there).as_deref(), Some("konsole"));
+            // the desktop's own comes before the rest of the list
+            assert_eq!(terminal_program(None, &|p| p == "xterm" || p == "x-terminal-emulator").as_deref(), Some("x-terminal-emulator"));
+            assert_eq!(terminal_program(Some("konsole"), &|_| false), None);
+        }
+
+        #[test]
+        fn the_folder_is_named_the_way_each_terminal_takes_it() {
+            let d = Path::new("/tmp/a folder");
+            assert_eq!(terminal_args("gnome-terminal", d), ["--working-directory", "/tmp/a folder"]);
+            assert_eq!(terminal_args("/usr/bin/konsole", d), ["--workdir", "/tmp/a folder"]);
+            assert_eq!(terminal_args("wezterm", d), ["start", "--cwd", "/tmp/a folder"]);
+            assert_eq!(terminal_args("alacritty", d), ["--working-directory", "/tmp/a folder"]);
+            // a terminal we know nothing special about opens where it is started
+            assert_eq!(terminal_args("xterm", d), Vec::<String>::new());
+        }
+
+        #[test]
+        fn open_terminal_starts_it_in_the_folder() {
+            let d = scratch("terminal");
+            let dir = d.join("work");
+            std::fs::create_dir_all(&dir).unwrap();
+            let mark = d.join("mark");
+            let script = d.join("gnome-terminal");
+            std::fs::write(&script, format!("#!/bin/sh\nprintf \"%s|%s\\n\" \"$PWD\" \"$*\" > {}\n", mark.display())).unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let old = std::env::var_os("TERMINAL");
+            // SAFETY: this test is the only one that sets TERMINAL, and it puts back what was there before it ends
+            unsafe { std::env::set_var("TERMINAL", &script) };
+            open_terminal(&dir).unwrap();
+            let mut text = String::new();
+            for _ in 0..200 {
+                if let Ok(t) = std::fs::read_to_string(&mark) {
+                    text = t;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            unsafe {
+                match old {
+                    Some(v) => std::env::set_var("TERMINAL", v),
+                    None => std::env::remove_var("TERMINAL"),
+                }
+            }
+            let (pwd, args) = text.trim().split_once('|').unwrap();
+            assert_eq!(std::fs::canonicalize(pwd).unwrap(), std::fs::canonicalize(&dir).unwrap());
+            assert_eq!(args, format!("--working-directory {}", dir.display()));
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
 }
 
 pub mod single_instance {
