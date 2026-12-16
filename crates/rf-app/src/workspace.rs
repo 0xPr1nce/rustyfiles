@@ -9723,8 +9723,8 @@ fn breadcrumbs(path: &Path, real: bool) -> Vec<(String, Location)> {
     if let Some(server) = rf_win::network::server_root(path) {
         return vec![(rf_core::history::redact_credentials(&server), Location::Path(path.to_path_buf()))];
     }
-    if rf_win::ftp::is_ftp(path) {
-        return ftp_breadcrumbs(path);
+    if rf_win::ftp::is_remote(path) {
+        return remote_breadcrumbs(path);
     }
     let mut out = Vec::new();
     let mut acc = PathBuf::new();
@@ -9748,10 +9748,12 @@ fn breadcrumbs(path: &Path, real: bool) -> Vec<(String, Location)> {
     out
 }
 
-/// An FTP folder's crumbs, made from its address: the server (its user, never its password, in the label), then each folder. Taken
-/// apart as a path, `ftp://` is no root: its two slashes were lost and every crumb, and a pin made from one, became `ftp:\...`
-/// (issue 1800).
-fn ftp_breadcrumbs(path: &Path) -> Vec<(String, Location)> {
+/// The crumbs of an ftp or sftp folder are made from its address.
+/// The server comes first and each folder follows it.
+/// The password never shows in a label.
+/// Taken apart as a path the address loses its two slashes.
+/// A pin made from such a crumb then kept a broken address (issue 1800).
+fn remote_breadcrumbs(path: &Path) -> Vec<(String, Location)> {
     let s = path.to_string_lossy().replace('\\', "/");
     let Some(i) = s.find("://") else { return Vec::new() };
     let (scheme, rest) = s.split_at(i + 3);
@@ -11228,6 +11230,18 @@ mod tests {
         // the server alone, and a path that came back with backslashes
         assert_eq!(breadcrumbs(Path::new("ftp://host"), false), vec![("host".to_string(), Location::Path(PathBuf::from("ftp://host")))]);
         assert_eq!(breadcrumbs(Path::new(r"ftp://host\a"), false).last().map(|c| &c.1), Some(&Location::Path(PathBuf::from("ftp://host/a"))));
+        // the same address keeping for sftp (issue 1800)
+        let s = breadcrumbs(Path::new("sftp://u@host:2222/home/sub"), false);
+        let slocs: Vec<_> = s.iter().map(|(_, l)| l.clone()).collect();
+        assert_eq!(
+            slocs,
+            vec![
+                Location::Path(PathBuf::from("sftp://u@host:2222")),
+                Location::Path(PathBuf::from("sftp://u@host:2222/home")),
+                Location::Path(PathBuf::from("sftp://u@host:2222/home/sub")),
+            ]
+        );
+        assert_eq!(breadcrumbs(Path::new(r"sftp://host\a"), false).last().map(|c| &c.1), Some(&Location::Path(PathBuf::from("sftp://host/a"))));
     }
 
     #[test]
