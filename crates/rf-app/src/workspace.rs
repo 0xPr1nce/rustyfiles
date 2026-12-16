@@ -2019,6 +2019,22 @@ impl Workspace {
             }
         }));
 
+        // Repaint the status-bar renderer badge when the hybrid renderer switches devices.
+        cx.spawn(async move |this, cx| {
+            let mut last = (gpui_platform_windows::hybrid::switch_count(), gpui_platform_windows::hybrid::mode());
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(800)).await;
+                let now = (gpui_platform_windows::hybrid::switch_count(), gpui_platform_windows::hybrid::mode());
+                if now != last {
+                    last = now;
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        break;
+                    }
+                }
+            }
+        })
+        .detach();
+
         cx.observe_global::<crate::settings::Settings>(|this, cx| {
             // the language may have changed: the jump list follows
             update_jump_list(this.places.read(cx));
@@ -8678,7 +8694,8 @@ impl Workspace {
                             .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Eklentinin yeni sürümünü kur")).build(w, cx))
                             .on_click(|_, _, cx| crate::addons_page::update_waiting_now(cx))
                     }))
-                    .children(ms.filter(|_| in_folder && perf).map(|ms| format!("{ms} ms"))),
+                    .children(ms.filter(|_| in_folder && perf).map(|ms| format!("{ms} ms")))
+                    .children(perf.then(|| render_backend_badge(p))),
             )
     }
 }
@@ -9663,6 +9680,40 @@ mod archiver_drop_tests {
         assert!(new.exists(), "today's stays");
         let _ = std::fs::remove_dir_all(&temp);
     }
+}
+
+/// Shows which device draws the window (hybrid renderer) and cycles Auto → GPU → CPU on click.
+fn render_backend_badge(p: &Palette) -> impl IntoElement + use<> {
+    use gpui_platform_windows::hybrid::{self, RendererMode};
+    let mode = hybrid::mode();
+    let backend = hybrid::current_backend_label();
+    let mode_label = match mode {
+        RendererMode::Auto => t!("Oto"),
+        RendererMode::Gpu => t!("Sabit"),
+        RendererMode::Cpu => t!("Sabit"),
+    };
+    let is_cpu = backend == "CPU";
+    h_flex()
+        .id("renderer-badge")
+        .px_2()
+        .py_0p5()
+        .gap_1()
+        .items_center()
+        .rounded_full()
+        .bg(p.hover)
+        .hover(|s| s.bg(p.pressed))
+        .cursor_pointer()
+        .child(Icon::new(if is_cpu { L::Cpu } else { L::Gauge }).size(px(12.)).text_color(if is_cpu { p.danger } else { p.accent }))
+        .child(format!("{backend} · {mode_label}"))
+        .on_click(|_, _, cx| {
+            use crate::settings::RendererPref;
+            let next = match hybrid::mode() {
+                RendererMode::Auto => RendererPref::Gpu,
+                RendererMode::Gpu => RendererPref::Cpu,
+                RendererMode::Cpu => RendererPref::Auto,
+            };
+            crate::settings::update(cx, |s| s.renderer = next);
+        })
 }
 
 /// "C:\Users\x" → [("C:", C:\), ("Users", C:\Users), ("x", C:\Users\x)]

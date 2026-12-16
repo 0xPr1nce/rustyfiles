@@ -10,6 +10,7 @@ use gpui_kit::assets::IconName as L;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use gpui_platform_windows::hybrid;
 
 use crate::fluent_menu::{self, Item, Menu, MenuIcon};
 use crate::select_box::{Choice, select_box};
@@ -5960,6 +5961,7 @@ mod ext_tests {
 
 fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     let start_on = rf_win::dialogs::starts_with_windows();
+    let live = format!("{} {} · {} {}", t!("Şu an:"), hybrid::current_backend_label(), hybrid::switch_count(), t!("geçiş"));
     let dfm_on = crate::DEFAULT_FM.load(std::sync::atomic::Ordering::Relaxed);
     let dialogs_on = crate::FILE_DIALOGS.load(std::sync::atomic::Ordering::Relaxed);
     // (only looks: the copy is made when the switch is turned on)
@@ -6144,22 +6146,25 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             p,
             L::Activity,
             t!("Durum çubuğunda performans bilgisi"),
-            Some(t!("Klasörün listelenme süresi")),
+            Some(t!("Klasörün listelenme süresi ve çizim yöntemi (GPU / CPU)")),
             sw("perf-info", p, s.show_perf_info, |s, v| s.show_perf_info = v),
         ),
-        card(
-            p,
-            L::Cpu,
-            t!("Çizim yöntemi"),
-            Some(t!("Otomatik ve GPU: arayüz ekran kartıyla çizilir; kart çalışmıyorsa (sanal makine, uzak oturum) işlemciyle çizilir. CPU: her zaman işlemciyle. Değişiklik bir sonraki açılışta geçerli olur.")),
-            dropdown(
-                "renderer",
+        shell(p)
+            .child(card_body(
                 p,
-                s.renderer,
-                vec![(RendererPref::Auto, t!("Otomatik").into()), (RendererPref::Gpu, "GPU".into()), (RendererPref::Cpu, "CPU".into())],
-                |s, v| s.renderer = v,
-            ),
-        ),
+                L::Activity,
+                t!("Çizim yöntemi").into(),
+                Some(t!("Otomatik: açılışta ekran kartı denetlenir, sorun yoksa arayüz GPU ile çizilir. GPU doluyken (oyun, render) CPU'ya geçer, boşalınca geri döner. Geçiş fark edilmez.").into()),
+                Some(dropdown(
+                    "renderer",
+                    p,
+                    s.renderer,
+                    vec![(RendererPref::Auto, t!("Otomatik").into()), (RendererPref::Gpu, "GPU".into()), (RendererPref::Cpu, "CPU".into())],
+                    |s, v| s.renderer = v,
+                )),
+            ))
+            .child(div().pl(px(56.)).pr_4().pb_3().text_xs().text_color(p.text_tertiary).child(live))
+            .into_any_element(),
     ]);
     part_at(out.len(), Sub::Integration);
     out.extend(vec![

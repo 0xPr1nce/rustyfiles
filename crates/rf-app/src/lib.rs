@@ -19,6 +19,7 @@ mod background;
 mod cut_marks;
 pub mod bench;
 mod bench_view;
+mod fast_start;
 mod brand;
 mod settings_transfer;
 mod donate;
@@ -730,19 +731,19 @@ fn select_arg(args: &[String]) -> Option<String> {
     (lower.starts_with("/select,") || lower.starts_with("-select,")).then(|| clean(&all[8..])).flatten()
 }
 
-/// The window layer the program is built with is rf-gpui, our fork of gpui-fast's, and only it.
+/// The window layer the program is built with is rf-gpui, our fork of the official GPUI, and only it.
 ///
-/// WHY. The fork takes the place of the registry's crates through `[patch.crates-io]`, and a patch only applies while its version is
-/// the one the dependency graph asks for. A `cargo update` that moves gpui-kit to a release wanting a newer gpui-fast leaves the patch
-/// unused: cargo only warns, builds the registry's layer, and everything the fork adds (the drag and drop effects, the touch swipe, the
-/// smooth wheel, the hinter) is gone without an error. That happened in a sibling project (rustyeq, 2026-12-04: a minimized window
-/// repainted for every screen refresh). The patch is in the root Cargo.toml; this test is the lock on it.
+/// WHY. Every gpui crate is taken from the fork through `[patch.crates-io]`, and a patch only applies while its version is the one
+/// the dependency graph asks for. A `cargo update` that moves gpui-kit to a release wanting a newer gpui leaves the patch unused:
+/// cargo only warns, builds the registry's layer, and everything the fork adds (drawing on demand, the drag and drop effects, the
+/// hybrid renderer and the fast start) is gone without an error. That happened in a sibling project (rustyeq, 2026-12-04: a
+/// minimized window repainted for every screen refresh). The patch is in the root Cargo.toml; this test is the lock on it.
 #[cfg(test)]
 mod fork_tests {
     #[test]
     fn the_lock_file_has_one_window_layer_and_it_is_our_fork() {
         let lock = include_str!("../../../Cargo.lock");
-        for name in ["gpui-fast-windows", "gpui-fast-d3d11", "gpui-fast"] {
+        for name in ["gpui", "gpui_platform", "gpui_platform_windows", "gpui_renderer_d3d11"] {
             let mut sources = Vec::new();
             let mut lines = lock.lines();
             while let Some(line) = lines.next() {
@@ -1379,10 +1380,10 @@ pub fn main() {
     gpui_platform_windows::dnd_hint::set_virtual_reader(rf_win::vfiles::drag_paths);
     // (issue 590: files another program makes in %TEMP% for a drag and takes away after it are kept at the drop)
     gpui_platform_windows::dnd_hint::set_drop_keeper(rf_win::vfiles::keep_dropped);
-    // (the interface is drawn with the CPU when the user chose that: read before the window layer makes its devices)
-    if settings::cpu_renderer_wanted() {
-        gpui_platform_windows::set_software_rendering(true);
-    }
+    // (what draws the first window, the card or the CPU: asked before the window layer makes its devices)
+    gpui_platform_windows::hybrid::set_mode(settings::start_renderer_mode(dock));
+    // (the first window on the CPU renderer or on the card: what this machine was like the last time, see `fast_start`)
+    fast_start::before_app(!dock && !bar_preview && pick.is_none() && !quick_search && !snip_only && !no_window && !open_look_settings);
     start_mark("before the app");
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
         // (the shell's launches go off this thread: see rf_win::shell::off_ui)
@@ -1471,6 +1472,7 @@ pub fn main() {
             // the start at sign-in: everything but the window
             None if background_start => {
                 start_mark("started in the background");
+                fast_start::remember(cx);
             }
             None => {
                 installer::count_start(cx);
@@ -1488,6 +1490,7 @@ pub fn main() {
                     let _ = cx.update(|cx| {
                         open_main_window(first, None, None, cx);
                         start_mark("window opened");
+                fast_start::remember(cx);
                     });
                 })
                 .detach();
