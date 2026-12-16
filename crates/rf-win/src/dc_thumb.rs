@@ -33,12 +33,42 @@ fn threads_for(len: u64) -> usize {
     cores.min(8).min((len / (512 << 10)).max(1) as usize)
 }
 
+/// How many files may be held in memory (and decoded) at once. Each of the pool's workers read a whole file (10 to 25 MB for a camera
+/// JPEG, up to `MAX_BYTES`) and started up to eight threads of its own, so a folder filling in held five files and some forty
+/// threads at once. A decode is already spread over the machine's cores, so two side by side keep them busy and the rest wait.
+const IN_FLIGHT: usize = 2;
+
+/// Counting gate for [`IN_FLIGHT`]; a guard gives the place back when dropped, panic or not.
+static GATE: (std::sync::Mutex<usize>, std::sync::Condvar) = (std::sync::Mutex::new(0), std::sync::Condvar::new());
+
+struct Place;
+
+impl Place {
+    fn take(limit: usize) -> Place {
+        let mut n = GATE.0.lock().unwrap_or_else(|e| e.into_inner());
+        while *n >= limit {
+            n = GATE.1.wait(n).unwrap_or_else(|e| e.into_inner());
+        }
+        *n += 1;
+        Place
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        *GATE.0.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+        GATE.1.notify_one();
+    }
+}
+
 /// The file's thumbnail, its long side at most `size`, turned upright; `None` when this does not apply (see the module's notes).
 pub fn thumbnail(path: &Path, size: u32) -> Option<Bgra> {
     let len = std::fs::metadata(path).ok()?.len();
     if !handles(path, len) {
         return None;
     }
+    // (the place is held while the file is in memory: read, decode, drop)
+    let _place = Place::take(IN_FLIGHT);
     let bytes = std::fs::read(path).ok()?;
     from_bytes(&bytes, size, threads_for(len))
 }
@@ -284,5 +314,36 @@ mod tests {
         assert!(!handles(Path::new("a.png"), big));
         assert!(!handles(Path::new("a.arw"), big));
         assert!(!handles(Path::new("jpg"), big));
+    }
+
+    /// Never more than the limit of files at once, and a place comes back even when the holder panics.
+    #[test]
+    fn the_gate_lets_in_no_more_than_the_limit_and_gives_places_back() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (inside, peak) = (std::sync::Arc::new(AtomicUsize::new(0)), std::sync::Arc::new(AtomicUsize::new(0)));
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                let (inside, peak) = (inside.clone(), peak.clone());
+                std::thread::spawn(move || {
+                    let _p = Place::take(2);
+                    let now = inside.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak.fetch_max(now, Ordering::SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    inside.fetch_sub(1, Ordering::SeqCst);
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        assert_eq!(peak.load(Ordering::SeqCst), 2);
+        let _ = std::thread::spawn(|| {
+            let _p = Place::take(2);
+            panic!("a decode that panics");
+        })
+        .join();
+        // both places are free again: two more can be taken without waiting
+        let _a = Place::take(2);
+        let _b = Place::take(2);
     }
 }
