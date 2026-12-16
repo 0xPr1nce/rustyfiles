@@ -1543,6 +1543,9 @@ pub struct FolderView {
     recent_chk_at: Option<Instant>,
     /// Ctrl and the wheel turned so far toward the next size step (a touchpad turns in small pixel steps).
     zoom_acc: f32,
+    /// A touchpad pinch's scale turned so far toward the next size step (issue 2858); kept separate from `zoom_acc` so a
+    /// pinch does not inherit half a wheel step.
+    pinch_acc: f32,
     /// The mouse went down on an item's name (set by the name label, read by the row).
     name_hit: bool,
     /// The press was on an item's icon (set by the icon before the row hears the press).
@@ -1984,6 +1987,7 @@ impl FolderView {
             recent_selected: HashSet::new(),
             recent_chk_at: None,
             zoom_acc: 0.0,
+            pinch_acc: 0.0,
             name_hit: false,
             icon_hit: false,
             text_hit: false,
@@ -9755,6 +9759,28 @@ impl FolderView {
                                         }
                                     });
                                 });
+                                // A touchpad pinch over the list: the item size, as Ctrl+wheel does it (issue 2858; Settings:
+                                // "pinch_zoom", off by default). Windows' Direct Manipulation reports a pinch only when the scale
+                                // actually moved, and GPUI drops the event everywhere else, so a pinch that never reaches this
+                                // list changes nothing. The folders remember their size through the same `zoom` path Ctrl+wheel
+                                // and Ctrl+= use, so nothing about a pinch needs storing of its own.
+                                let pinch = me.clone();
+                                window.on_mouse_event(move |ev: &PinchEvent, phase, _, cx| {
+                                    if phase != DispatchPhase::Capture || !bounds.contains(&ev.position) {
+                                        return;
+                                    }
+                                    if !cx.global::<crate::settings::Settings>().pinch_zoom {
+                                        return;
+                                    }
+                                    let _ = pinch.update(cx, |v, cx| {
+                                        let (steps, rest) = pinch_steps(v.pinch_acc, ev.delta);
+                                        v.pinch_acc = rest;
+                                        for step in steps {
+                                            v.zoom(step, cx);
+                                        }
+                                    });
+                                    cx.stop_propagation();
+                                });
                                 // Shift and the wheel, or a sideways wheel (a touchpad): the Details columns after Name scroll sideways
                                 // (issues 342, 372), when there is somewhere to go
                                 let side = me.clone();
@@ -13351,6 +13377,74 @@ pub(crate) fn drop_effect_over(dir: PathBuf) -> impl Fn(&DragMoveEvent<ExternalP
 
 /// The wheel's travel (in pixels; one notch counts as this much) that makes one size step with Ctrl held.
 const ZOOM_STEP: f32 = 40.0;
+
+/// How much a touchpad pinch's relative scale change (Direct Manipulation reports the ratio to the previous update, minus 1)
+/// must add up to before it makes one size step (issue 2858). A real pinch moves the scale by a few percent per update and
+/// by a good deal over the gesture, so this is a small fraction of a full doubling.
+const PINCH_STEP: f32 = 0.12;
+
+/// One pinch's worth of steps: `acc` plus `delta` (the relative scale change, positive when spreading) turned into whole
+/// steps of [`PINCH_STEP`], and the remainder kept for the next update. The remainder is always under one step, so a pinch
+/// that runs past the largest (or smallest) size banks nothing: the extra steps are dropped by `zoom`'s own clamp, and the
+/// next pinch back starts from under a step. Pure, so it can be tested without a window (issue 2858).
+fn pinch_steps(acc: f32, delta: f32) -> (Vec<i32>, f32) {
+    let total = acc + delta;
+    let mut steps = Vec::new();
+    let mut rest = total;
+    while rest >= PINCH_STEP {
+        steps.push(1);
+        rest -= PINCH_STEP;
+    }
+    while rest <= -PINCH_STEP {
+        steps.push(-1);
+        rest += PINCH_STEP;
+    }
+    (steps, rest)
+}
+
+#[cfg(test)]
+mod pinch_tests {
+    use super::{PINCH_STEP, pinch_steps};
+
+    /// Issue 2858: a pinch that spreads by a step's worth or more zooms in by that many sizes; a small one banks.
+    #[test]
+    fn a_spread_of_one_step_makes_one_size_step_and_a_small_one_banks() {
+        let (steps, rest) = pinch_steps(0.0, PINCH_STEP);
+        assert_eq!(steps, vec![1]);
+        assert!(rest.abs() < 1e-6, "{rest}");
+        let (steps, rest) = pinch_steps(0.0, PINCH_STEP / 2.0);
+        assert!(steps.is_empty(), "{steps:?}");
+        assert!((rest - PINCH_STEP / 2.0).abs() < 1e-6, "{rest}");
+        // and the banked half plus another half makes the step
+        let (steps, rest) = pinch_steps(rest, PINCH_STEP / 2.0);
+        assert_eq!(steps, vec![1]);
+        assert!(rest.abs() < 1e-6, "{rest}");
+    }
+
+    /// Issue 2858: pinching in (toward a smaller size) is the mirror image.
+    #[test]
+    fn a_pinch_in_is_the_mirror_image() {
+        let (steps, rest) = pinch_steps(0.0, -PINCH_STEP * 2.5);
+        assert_eq!(steps, vec![-1, -1]);
+        assert!((rest + PINCH_STEP / 2.0).abs() < 1e-6, "{rest}");
+    }
+
+    /// Issue 2858: the remainder is always under one step, so a pinch that runs past the largest size banks no credit
+    /// the next pinch back has to work off: one step back in undoes one size step.
+    #[test]
+    fn the_remainder_stays_under_one_step() {
+        let (steps, rest) = pinch_steps(0.0, PINCH_STEP * 2.5);
+        assert_eq!(steps, vec![1, 1]);
+        assert!(rest.abs() < PINCH_STEP, "{rest}");
+        // +2.5 steps banked 0.06; pinching back by 0.6 of a step only crosses zero, so no size step yet --
+        // and one more step back crosses the threshold the other way.
+        let (steps, rest) = pinch_steps(rest, -PINCH_STEP * 0.6);
+        assert!(steps.is_empty(), "{steps:?}");
+        assert!((rest + PINCH_STEP * 0.1).abs() < 1e-6, "{rest}");
+        let (steps, _) = pinch_steps(rest, -PINCH_STEP);
+        assert_eq!(steps, vec![-1]);
+    }
+}
 
 /// The step the Up and Down keys take in the Photos layout, where a row holds any number of items: no other step (a page is 20 or
 /// so) is as big, so `next_index` knows it for "the picture below / above".

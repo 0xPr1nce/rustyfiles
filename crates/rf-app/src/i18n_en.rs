@@ -3354,6 +3354,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Bu bağlantı açılsın mı?", "Open this link?"),
     ("Bu bağlantı bir web sayfası değil. Açılınca bir program başlayabilir ya da başka bir bilgisayardaki bir klasöre bağlanılabilir:", "This link is not a web page. Opening it can start a program or connect to a folder on another computer:"),
     ("Ctrl+tekerlek yalnızca kaydırsın", "Ctrl+wheel only scrolls"),
+    ("Dokunmatik yüzeyle sıkıştırınca boyut değişsin", "Pinching a touchpad changes the size"),
+    ("Açıkken iki parmakla sıkıştırmak veya açmak öğe boyutunu değiştirir (Ctrl+tekerlek gibi). Kapalıyken hareket yoksayılır.", "When on, pinching or spreading two fingers changes the item size (like Ctrl+wheel). When off, the gesture is ignored."),
     ("Açıkken Ctrl basılıyken de tekerlek ve dokunmatik yüzey listeyi kaydırır; Ctrl+tıklamayla seçerken görünüm değişmez.", "On: with Ctrl held the wheel and the touchpad still scroll the list, so selecting with Ctrl+click does not change the view."),
     ("Git alt menüsü (depo başlat, klonla)", "Git submenu (initialize, clone a repository)"),
     ("rustyfiles nasıl çalışsın", "How rustyfiles runs"),

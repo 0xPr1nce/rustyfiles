@@ -1503,6 +1503,9 @@ pub struct Settings {
     /// Ctrl+wheel does nothing of its own: the list scrolls as without Ctrl (issue 2174: Ctrl held for Ctrl+click on a touchpad
     /// zoomed the list while scrolling). Off: Ctrl+wheel zooms or steps the layouts, as `ctrl_wheel_layouts` says.
     pub ctrl_wheel_scrolls: bool,
+    /// A touchpad pinch over the list changes the item size, as Ctrl+wheel does (issue 2858). Off by default: a new input gesture
+    /// its own switch. Explorer does this with a pinch too.
+    pub pinch_zoom: bool,
     /// Home's recent list also shows the files that arrived lately: new in Downloads, or copied onto this PC (issue 421); off, only
     /// what was opened (issue 563).
     pub recent_arrivals: bool,
@@ -2312,6 +2315,7 @@ impl Default for Settings {
             list_item_width: 1,
             ctrl_wheel_layouts: false,
             ctrl_wheel_scrolls: false,
+            pinch_zoom: false,
             recent_arrivals: true,
             tab_shows_path: false,
             catch_explorer_windows: false,
