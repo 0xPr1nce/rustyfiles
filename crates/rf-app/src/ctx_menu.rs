@@ -245,14 +245,20 @@ impl FolderView {
         .detach();
         // "Send to" on its own thread (issue 2756): its entries are read from the SendTo folder,
         // not from the shell menu, so a stuck menu job must not hold it either.
+        // The names of our "Send to" entries, for telling Windows' own "Send to" submenu in the shell's menu and leaving it out
+        // (issue 3144: since "Send to" moved to its own thread the split got no names and Windows' submenu was listed as well).
+        let send_names: std::sync::Arc<parking_lot::Mutex<Option<Vec<String>>>> = std::sync::Arc::new(parking_lot::Mutex::new(None));
         if send_to {
             let st_weak = menu_weak.clone();
             let st_drives = drives.clone();
             let st_items = send_items.clone();
+            let st_names = send_names.clone();
             cx.spawn(async move |_, cx| {
                 let (tx, rx) = oneshot::channel::<Vec<SendTarget>>();
                 std::thread::spawn(move || {
-                    let _ = tx.send(send_to_targets());
+                    let targets = send_to_targets();
+                    *st_names.lock() = Some(targets.iter().map(|(t, _)| t.name.clone()).collect());
+                    let _ = tx.send(targets);
                 });
                 let targets = rx.await.unwrap_or_default();
                 let _ = cx.update(|cx| {
@@ -266,6 +272,17 @@ impl FolderView {
         }
         cx.spawn(async move |_, cx| {
             let (result, packaged) = rx.await.unwrap_or_else(|_| (Err("cancelled".into()), Vec::new()));
+            // the SendTo folder is read from a cache in a few ms, long before the shell's menu is done; a short wait covers a first,
+            // slow read, and after it the shell's submenu stays rather than the menu waiting on "Send to"
+            if send_to {
+                for _ in 0..25 {
+                    if send_names.lock().is_some() {
+                        break;
+                    }
+                    cx.background_executor().timer(std::time::Duration::from_millis(8)).await;
+                }
+            }
+            let send_names: Vec<String> = send_names.lock().clone().unwrap_or_default();
             let session = result.as_ref().ok().map(|(s, _)| *s);
             cx.update(|cx| {
                 let (more, _open_with, new) = match result {
@@ -276,7 +293,7 @@ impl FolderView {
                         if own_wallpaper {
                             shell.retain(|it| !it.verb.eq_ignore_ascii_case("setdesktopwallpaper"));
                         }
-                        split_shell_items(&me, session, shell, background, &[], cx)
+                        split_shell_items(&me, session, shell, background, &send_names, cx)
                     }
                     Err(e) => {
                         log::warn!("shell menu: {e}");
