@@ -384,6 +384,8 @@ mod tests {
         assert_eq!(place_from_arg("shell"), Place::cat(Cat::Shell));
         // DirectLook's own "Settings" (its tray menu) opens its page, as it always did (review)
         assert_eq!(place_from_arg("directlook"), Place::sub(Sub::LookWindow));
+        // Edit panel in the control centre opens the page that holds its card (issue 3067)
+        assert_eq!(place_from_arg("shell/dockright"), Place::sub(Sub::DockRight));
         // a sub-page of the old page's category holds what the old page had
         for page in [Page::General, Page::Appearance, Page::Advanced] {
             let old = from_old(page);

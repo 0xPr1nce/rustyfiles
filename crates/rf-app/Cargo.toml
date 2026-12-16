@@ -45,7 +45,7 @@ toml.workspace = true
 dirs.workspace = true
 crossbeam-channel.workspace = true
 futures.workspace = true
-image.workspace = true
+image = { workspace = true, features = ["png", "jpeg", "webp"] }
 raw-window-handle.workspace = true
 chrono.workspace = true
 unicode-bidi = "0.3"
