@@ -373,7 +373,23 @@ pub(crate) fn extract(
     }
     std::fs::create_dir_all(dest).with_context(|| crate::tr::tr("Klasör oluşturulamadı: {path}").replace("{path}", &dest.display().to_string()))?;
     // (issue 3236) a RAR that unpacks to more than the drive holds failed half way with "could not write"; say it before the first byte
-    room(total, free_bytes(dest))?;
+    let free = free_bytes(dest);
+    if room(total, free).is_err() {
+        // Files already in the destination are written over, and their room comes back: an archive unpacked a second time
+        // over its first copy fits where the plain sum says it does not. They are only looked for when the sum says no, so
+        // an ordinary extraction asks the disk nothing more.
+        let mut taken = 0u64;
+        for e in a.entries() {
+            if let Ok(Some(rel)) = sanitize(&display_name(e))
+                && !e.is_dir
+                && only.wants(&rel)
+                && let Ok(m) = std::fs::metadata(dest.join(&rel))
+            {
+                taken = taken.saturating_add(m.len());
+            }
+        }
+        room(total, free.map(|f| f.saturating_add(taken)))?;
+    }
     let sh = Shared {
         dest,
         only,
