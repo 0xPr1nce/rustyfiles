@@ -2147,7 +2147,7 @@ impl FolderView {
                 dirs_first: prefs.folders_first,
                 files_first: !prefs.folders_first && prefs.files_first,
             },
-            sort_then: SortThen::NONE,
+            sort_then: SortThen::from_list(prefs.default_sort, &prefs.default_sort_then),
             group: GroupBy::None,
             collapsed: HashSet::new(),
             tag_snap: Default::default(),
@@ -4712,6 +4712,9 @@ impl FolderView {
             if !l.sort.is_extra() {
                 s.default_sort = l.sort;
                 s.default_sort_desc = l.desc;
+                // the whole ordered list of columns, not only the first (issue 3226); a single
+                // column layout clears any extra columns an earlier default held
+                s.default_sort_then = l.then.to_list();
             }
             s.folders_first = l.dirs_first;
             s.files_first = l.files_first;
@@ -4951,7 +4954,7 @@ fn folder_layout_for(p: &Path, s: &crate::settings::Settings, cx: &mut App) -> (
                         row_size: s.default_row_size.min(ROW_SIZES.len() as u8 - 1),
                         grid_size: s.default_grid_size.min(GRID_SIZES.len() as u8 - 1),
                         group: if grid { crate::settings_view::group_ix(&s.default_group) as u8 } else { 3 },
-                        then: SortThen::NONE,
+                        then: if grid { SortThen::from_list(s.default_sort, &s.default_sort_then) } else { SortThen::NONE },
                         sort_property: None,
                         group_property: None,
                     },
@@ -4974,7 +4977,7 @@ fn folder_layout_for(p: &Path, s: &crate::settings::Settings, cx: &mut App) -> (
                     row_size: s.default_row_size.min(ROW_SIZES.len() as u8 - 1),
                     grid_size: s.default_grid_size.min(GRID_SIZES.len() as u8 - 1),
                     group: crate::settings_view::group_ix(&s.default_group) as u8,
-                    then: SortThen::NONE,
+                    then: SortThen::from_list(s.default_sort, &s.default_sort_then),
                     sort_property: None,
                     group_property: None,
                 },
