@@ -1144,6 +1144,74 @@ fn compute_view_ranked(entries: &[Entry], filter: &Filter, sort: SortSpec, then:
     view_from_sorted(entries, Arc::new(all), filter, sort, then, group, extra)
 }
 
+/// A folder's entries after the watcher's changes (see `apply_patch`).
+struct EntryPatch {
+    /// The entries that stayed, in their old order, then the new and changed ones.
+    fresh: Vec<Entry>,
+    /// The new index of each old entry (`u32::MAX`: it is gone or changed).
+    remap: Vec<u32>,
+    /// How many of `fresh` are old entries.
+    kept: usize,
+    /// The rank each changed entry had, by its folded name (only when the old ranks are given).
+    gone_ranks: std::collections::HashMap<String, u32>,
+}
+
+/// `s` as Windows compares names: lower case. A name that has an upper case or a non-ASCII letter is made in `buf`, which the
+/// caller keeps, so a pass over 100,000 names allocates nothing for the ASCII ones.
+fn folded<'a>(s: &'a str, buf: &'a mut String) -> &'a str {
+    if s.bytes().all(|b| b.is_ascii() && !b.is_ascii_uppercase()) {
+        return s;
+    }
+    if s.is_ascii() {
+        buf.clear();
+        buf.push_str(s);
+        buf.make_ascii_lowercase();
+    } else {
+        *buf = s.to_lowercase();
+    }
+    buf
+}
+
+/// The entries of a folder with the watcher's `found` applied: each changed name with what is there now (None: gone).
+fn patch_entries(old: &[Entry], found: Vec<(String, Option<Entry>)>, old_ranks: Option<&[u32]>) -> EntryPatch {
+    let mut buf = String::new();
+    // (Windows names ignore case: a rename that only changes case reports the old spelling)
+    let mut gone: HashSet<String> = found.iter().map(|(n, _)| folded(n, &mut buf).to_string()).collect();
+    gone.extend(found.iter().filter_map(|(_, e)| e.as_ref()).map(|e| folded(&e.name, &mut buf).to_string()));
+    // A watcher burst changes a few names. Looking each of 100,000 names up in a hash set took more than comparing it with those few:
+    // an ASCII name is compared without case and without a copy; only a name with other letters is folded first.
+    let few: Option<Vec<&str>> = (gone.len() <= 8).then(|| gone.iter().map(String::as_str).collect());
+    let mut gone_ranks: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
+    let mut remap = vec![u32::MAX; old.len()];
+    let mut fresh = Vec::with_capacity(old.len() + found.len());
+    for (i, e) in old.iter().enumerate() {
+        let is_gone = match &few {
+            Some(few) if e.name.is_ascii() => few.iter().any(|g| g.eq_ignore_ascii_case(&e.name)),
+            Some(few) => {
+                let name = folded(&e.name, &mut buf);
+                few.iter().any(|&g| g == name)
+            }
+            None => gone.contains(folded(&e.name, &mut buf)),
+        };
+        if is_gone {
+            if let Some(r) = old_ranks {
+                gone_ranks.insert(folded(&e.name, &mut buf).to_string(), r[i]);
+            }
+            continue;
+        }
+        remap[i] = fresh.len() as u32;
+        fresh.push(e.clone());
+    }
+    let kept = fresh.len();
+    let mut added = HashSet::new();
+    for e in found.into_iter().filter_map(|(_, e)| e) {
+        if added.insert(e.name.clone()) {
+            fresh.push(e);
+        }
+    }
+    EntryPatch { fresh, remap, kept, gone_ranks }
+}
+
 /// Entries from which a new sort is made off the interface thread (the listing streams in and sorts at the end from the same
 /// count, see `apply`).
 const SORT_OFF_THREAD_FROM: usize = 20_000;
@@ -3228,7 +3296,7 @@ impl FolderView {
                     return;
                 }
                 v.parents = parents;
-                v.swap_in(entries, None, None, cx);
+                v.swap_in(entries, None, None, None, cx);
             });
         })
         .detach();
@@ -4176,45 +4244,20 @@ impl FolderView {
             return;
         }
         let Some(new_entries) = self.soft_pending.take() else { return };
-        self.swap_in(new_entries, view, None, cx);
+        self.swap_in(new_entries, view, None, None, cx);
     }
 
     /// Changed entries read from the disk (the folder watcher): `found` is each changed name
     /// with what is there now (None: gone). The rest of the listing is kept; the sort order is
     /// patched too (no relisting, no sort: a file added to a 100,000-file folder costs a pass).
     fn apply_patch(&mut self, found: Vec<(String, Option<Entry>)>, cx: &mut Context<Self>) {
-        fn fold(s: &str) -> std::borrow::Cow<'_, str> {
-            if s.bytes().all(|b| b.is_ascii() && !b.is_ascii_uppercase()) { s.into() } else { s.to_lowercase().into() }
-        }
         if self.git.is_some() {
             self.refresh_git_soon(cx);
         }
-        // (Windows names ignore case: a rename that only changes case reports the old spelling)
-        let mut gone: HashSet<String> = found.iter().map(|(n, _)| fold(n).into_owned()).collect();
-        gone.extend(found.iter().filter_map(|(_, e)| e.as_ref()).map(|e| fold(&e.name).into_owned()));
         // (a sort by tag keeps the ranks of the changed files, so that a modified tagged file stays where it was)
         let old_ranks = self.sortx_fresh_ranks();
-        let mut gone_ranks: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
         let old_n = self.entries.len();
-        let mut remap = vec![u32::MAX; old_n];
-        let mut fresh = Vec::with_capacity(old_n + found.len());
-        for (i, e) in self.entries.iter().enumerate() {
-            if gone.contains(fold(&e.name).as_ref()) {
-                if let Some(r) = &old_ranks {
-                    gone_ranks.insert(fold(&e.name).into_owned(), r[i]);
-                }
-                continue;
-            }
-            remap[i] = fresh.len() as u32;
-            fresh.push(e.clone());
-        }
-        let kept = fresh.len();
-        let mut added = HashSet::new();
-        for e in found.into_iter().filter_map(|(_, e)| e) {
-            if added.insert(e.name.clone()) {
-                fresh.push(e);
-            }
-        }
+        let EntryPatch { fresh, remap, kept, gone_ranks } = patch_entries(&self.entries, found, old_ranks.as_deref().map(|r| r.as_slice()));
         let sorted = match &self.sorted_cache {
             // (a sort by tag or path has its ranks by entry index: the order is made again, not patched)
             Some((sort, generation, s)) if *sort == self.sort && *generation == self.entries_gen && s.len() == old_n && !sort.key.needs_ranks() => {
@@ -4230,20 +4273,24 @@ impl FolderView {
             Some((sort, generation, s)) if *sort == self.sort && *generation == self.entries_gen && s.len() == old_n && sort.key.needs_ranks() => {
                 old_ranks.as_ref().map(|r| {
                     rf_core::sortkeys::patch_ranked(&self.sort, &fresh, kept, s, &remap, r, |e| {
-                        gone_ranks.get(fold(&e.name).as_ref()).copied().unwrap_or(rf_core::sortkeys::NO_RANK)
+                        gone_ranks.get(folded(&e.name, &mut String::new())).copied().unwrap_or(rf_core::sortkeys::NO_RANK)
                     })
                 })
             }
             _ => None,
         };
         self.soft_started = Instant::now();
-        self.swap_in(fresh, None, sorted, cx);
+        self.swap_in(fresh, None, sorted, Some((&remap, kept)), cx);
     }
 
     /// Puts a new listing of the same folder in place, keeping the selection, the cursor and a
     /// rename by name. `sorted`: the new entries' sort order when already known.
-    fn swap_in(&mut self, new_entries: Vec<Entry>, view: Option<View>, sorted: Option<Vec<u32>>, cx: &mut Context<Self>) {
+    ///
+    /// `patched`: how the new entries came from the old ones (`apply_patch`): the new index of each old one and how many of the new
+    /// ones are old ones, the rest being new or changed.
+    fn swap_in(&mut self, new_entries: Vec<Entry>, view: Option<View>, sorted: Option<Vec<u32>>, patched: Option<(&[u32], usize)>, cx: &mut Context<Self>) {
         let (was_selected, applying) = (self.selected.len(), Instant::now());
+        let old_selected: Vec<u32> = if patched.is_some() { self.selected.iter().copied().collect() } else { Vec::new() };
         let selected_names: HashSet<Arc<str>> =
             self.selected.iter().map(|&i| self.entries[i as usize].name.clone()).collect();
         let cursor_name = self.cursor.and_then(|c| self.visible.get(c)).map(|&i| self.entries[i as usize].name.clone());
@@ -4266,13 +4313,21 @@ impl FolderView {
         }
         // measured folder sizes go back into the fresh entries (before the cursor is placed)
         self.resort_for_sizes(cx);
-        self.selected = self
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| selected_names.contains(&e.name))
-            .map(|(i, _)| i as u32)
-            .collect();
+        self.selected = match patched {
+            // (no name of the whole list is hashed: the old items are followed by their index, only the new ones are looked up by name)
+            Some((remap, kept)) => old_selected
+                .iter()
+                .filter_map(|&i| remap.get(i as usize).copied().filter(|&j| j != u32::MAX))
+                .chain((kept..self.entries.len()).filter(|&j| selected_names.contains(&self.entries[j].name)).map(|j| j as u32))
+                .collect(),
+            None => self
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| selected_names.contains(&e.name))
+                .map(|(i, _)| i as u32)
+                .collect(),
+        };
         self.focus_walk = false;
         if trace_live() {
             log::info!(
@@ -14090,5 +14145,88 @@ mod view_cost_tests {
         ];
         let v = compute_view(&es, &f, SortSpec::default(), SortThen::NONE, GroupBy::Year, None);
         assert_eq!(headers(&v), [("2024".into(), 2), ("2019".into(), 1), ("Bilinmiyor".into(), 1)]);
+    }
+
+    /// The patch as it was made before `patch_entries` took the allocations out (kept to compare with, and to time).
+    fn patch_before(old: &[Entry], found: &[(String, Option<Entry>)], old_ranks: Option<&[u32]>) -> (Vec<Entry>, Vec<u32>, usize, std::collections::HashMap<String, u32>) {
+        use std::collections::{HashMap, HashSet};
+        fn fold(s: &str) -> std::borrow::Cow<'_, str> {
+            if s.bytes().all(|b| b.is_ascii() && !b.is_ascii_uppercase()) { s.into() } else { s.to_lowercase().into() }
+        }
+        let mut gone: HashSet<String> = found.iter().map(|(n, _)| fold(n).into_owned()).collect();
+        gone.extend(found.iter().filter_map(|(_, e)| e.as_ref()).map(|e| fold(&e.name).into_owned()));
+        let mut gone_ranks: HashMap<String, u32> = HashMap::new();
+        let mut remap = vec![u32::MAX; old.len()];
+        let mut fresh = Vec::with_capacity(old.len() + found.len());
+        for (i, e) in old.iter().enumerate() {
+            if gone.contains(fold(&e.name).as_ref()) {
+                if let Some(r) = old_ranks {
+                    gone_ranks.insert(fold(&e.name).into_owned(), r[i]);
+                }
+                continue;
+            }
+            remap[i] = fresh.len() as u32;
+            fresh.push(e.clone());
+        }
+        let kept = fresh.len();
+        let mut added = HashSet::new();
+        for e in found.iter().filter_map(|(_, e)| e.clone()) {
+            if added.insert(e.name.clone()) {
+                fresh.push(e);
+            }
+        }
+        (fresh, remap, kept, gone_ranks)
+    }
+
+    fn file(name: &str) -> Entry {
+        Entry::new(name, EntryKind::File, 1, 1, 0, 0)
+    }
+
+    #[test]
+    fn a_patch_keeps_the_rest_in_order_and_follows_names_without_case() {
+        let old: Vec<Entry> = ["a.txt", "B.TXT", "İşlem.doc", "ΟΔΥΣΣΕΑΣ.txt", "keep.me", "gone.txt"].iter().map(|n| file(n)).collect();
+        let ranks: Vec<u32> = (10..16).collect();
+        let found = vec![
+            // a rename that only changes case reports the old spelling
+            ("A.TXT".to_string(), Some(file("A.txt"))),
+            ("b.txt".to_string(), None),
+            ("i̇şlem.doc".to_string(), Some(file("İşlem.doc"))),
+            ("οδυσσεασ.txt".to_string(), Some(file("οδυσσεας.txt"))),
+            ("gone.txt".to_string(), None),
+            // the Kelvin sign folds to an ASCII k
+            ("\u{212A}eep.me".to_string(), None),
+            ("new.txt".to_string(), Some(file("new.txt"))),
+            ("new.txt".to_string(), Some(file("new.txt"))),
+        ];
+        let p = super::patch_entries(&old, found.clone(), Some(&ranks));
+        let (fresh, remap, kept, gone_ranks) = patch_before(&old, &found, Some(&ranks));
+        let names = |v: &[Entry]| v.iter().map(|e| e.name.to_string()).collect::<Vec<_>>();
+        assert_eq!(names(&p.fresh), names(&fresh));
+        assert_eq!((p.remap.clone(), p.kept, p.gone_ranks.clone()), (remap, kept, gone_ranks));
+        assert_eq!(names(&p.fresh)[..p.kept], [] as [&str; 0]);
+        assert_eq!(p.remap, [u32::MAX; 6]);
+        assert_eq!(p.gone_ranks.get("a.txt"), Some(&10));
+        assert_eq!(p.fresh.len(), 4, "A.txt, İşlem.doc, οδυσσεας.txt and new.txt once");
+        // with more changed names than a few the lookup is a hash set: the same result
+        let many: Vec<(String, Option<Entry>)> = (0..20).map(|i| (format!("x{i}.dat"), None)).chain(found.clone()).collect();
+        let q = super::patch_entries(&old, many.clone(), Some(&ranks));
+        let (fresh, remap, kept, gone_ranks) = patch_before(&old, &many, Some(&ranks));
+        assert_eq!((names(&q.fresh), q.remap, q.kept, q.gone_ranks), (names(&fresh), remap, kept, gone_ranks));
+    }
+
+    #[test]
+    #[ignore]
+    fn view_cost_a_patch_of_100000_entries() {
+        let es = big(100_000);
+        let found = vec![("IMG_000001.JPG".to_string(), Some(file("IMG_000001.JPG"))), ("Photo 4.png".to_string(), None)];
+        time("clone loop alone", || es.iter().cloned().collect::<Vec<_>>());
+        for _ in 0..3 {
+            time("patch before", || patch_before(&es, &found, None));
+            time("patch after", || super::patch_entries(&es, found.clone(), None));
+        }
+        let before = patch_before(&es, &found, None);
+        let after = super::patch_entries(&es, found.clone(), None);
+        assert_eq!(before.2, after.kept);
+        assert_eq!(before.1, after.remap);
     }
 }
