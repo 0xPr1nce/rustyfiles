@@ -57,7 +57,7 @@ rf-elevate = { path = "../rf-elevate" }
 velopack = "=1.2.161"
 
 # rf-gpui's Windows layer: the program's own entry points into it (drag and drop effects, smooth wheel, frame light/dark)
-gpui-fast-windows = "0.1.23"
+gpui_platform_windows = "=0.3.0"
 windows-registry = "0.6"
 windows.workspace = true
 

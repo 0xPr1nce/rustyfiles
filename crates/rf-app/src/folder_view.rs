@@ -9792,7 +9792,6 @@ impl FolderView {
                                         ScrollDelta::Lines(p) => (p.x * 40., p.y * 40.),
                                         ScrollDelta::Pixels(p) => (f32::from(p.x), f32::from(p.y)),
                                         // (a wheel set to one screen at a time: a page is the width and the height of the list)
-                                        ScrollDelta::Pages(p) => (p.x * f32::from(bounds.size.width), p.y * f32::from(bounds.size.height)),
                                     };
                                     let dx = if x != 0. { x } else if ev.modifiers.shift { y } else { 0. };
                                     if dx == 0. {
@@ -9830,7 +9829,6 @@ impl FolderView {
                                         }
                                         ScrollDelta::Pixels(p) => f32::from(if p.y != px(0.) { p.y } else { p.x }),
                                         // (a wheel set to one screen at a time: a page is one notch, one step of zoom)
-                                        ScrollDelta::Pages(p) => (if p.y != 0. { p.y } else { p.x }) * ZOOM_STEP,
                                     };
                                     let shift = ev.modifiers.shift;
                                     let _ = me.update(cx, |v, cx| {
