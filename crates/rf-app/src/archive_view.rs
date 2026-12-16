@@ -1234,14 +1234,21 @@ mod tests {
         rf_archive::compress(&[data], &inner, rf_archive::Format::Zip, 0, &mut |_| {}, &|| false).unwrap();
         let outer = base.join("An.zip");
         rf_archive::compress(&[inner], &outer, rf_archive::Format::Zip, 0, &mut |_| {}, &|| false).unwrap();
+        // (a copy an earlier run of this test took out stays in TEMP for the session: it is not this run's)
+        let ours = || std::fs::read_dir(temp_root()).into_iter().flatten().filter_map(|e| e.ok()).filter(|e| e.file_name().to_string_lossy().starts_with("An-nested-")).map(|e| e.path()).collect::<Vec<_>>();
+        for old in ours() {
+            let _ = std::fs::remove_dir_all(old);
+        }
         assert_eq!(member_file_with(&outer.join("Cn.zip"), &|| true), None);
         let err = extract_items(&[outer.join("Cn.zip").join("data.bin")], &|| true, &mut |_| {}).unwrap_err();
         assert!(err.downcast_ref::<rf_archive::Cancelled>().is_some());
         // (no folder of a stopped copy stays in TEMP; "An-nested-" is only ours)
-        let left = std::fs::read_dir(temp_root()).map_or(0, |d| d.filter_map(|e| e.ok()).filter(|e| e.file_name().to_string_lossy().starts_with("An-nested-")).count());
-        assert_eq!(left, 0);
+        assert_eq!(ours().len(), 0);
         // the same call without a cancel works: the stopped one left nothing in the way
         assert!(member_file_with(&outer.join("Cn.zip"), &|| false).is_some());
+        for made in ours() {
+            let _ = std::fs::remove_dir_all(made);
+        }
         let _ = std::fs::remove_dir_all(&base);
     }
 
