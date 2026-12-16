@@ -5982,7 +5982,23 @@ mod ext_tests {
 
 fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     let start_on = rf_win::dialogs::starts_with_windows();
-    let live = format!("{} {} · {} {}", t!("Şu an:"), hybrid::current_backend_label(), hybrid::switch_count(), t!("geçiş"));
+    // (the fork samples the two loads only while asked, and the ask lasts 30 s: every look at this page renews it)
+    hybrid::watch_load(true);
+    let load = hybrid::load_snapshot();
+    let pct = |v: Option<f32>| v.map(crate::i18n::pct).unwrap_or_else(|| "—".into());
+    let live = format!(
+        "{} {} · {} {} · {} {} · {} {:.1} ms · {} {}",
+        t!("Şu an:"),
+        hybrid::current_backend_label(),
+        t!("GPU yükü"),
+        pct(load.gpu_percent),
+        t!("CPU yükü"),
+        pct(load.cpu_percent),
+        t!("son kare"),
+        load.last_frame_ms,
+        hybrid::switch_count(),
+        t!("geçiş")
+    );
     let dfm_on = crate::DEFAULT_FM.load(std::sync::atomic::Ordering::Relaxed);
     let dialogs_on = crate::FILE_DIALOGS.load(std::sync::atomic::Ordering::Relaxed);
     // (only looks: the copy is made when the switch is turned on)
