@@ -700,6 +700,16 @@ impl FolderView {
                         }
                     });
                 }));
+            } else if rf_win::fileactions::is_inf(&p) && !in_archive && rf_win::fileactions::has_verb(&p, "install") {
+                // a setup information file: the Install verb Windows gives it which was only under Show more options (issue 3375)
+                v.push(Item::action(t!("Kur"), icon(L::Package), move |_, _| {
+                    let p = p.clone();
+                    rf_win::sta::run(move |owner| {
+                        if let Err(e) = rf_win::ctxmenu::invoke_verb(owner, &ShellTarget::One(p), "install", cursor()) {
+                            log::warn!("inf install: {e:#}");
+                        }
+                    });
+                }));
             } else if rf_win::fileactions::is_runnable(&p) && !in_archive {
                 let run = move |_: &mut Window, _: &mut App| {
                     let p = p.clone();
