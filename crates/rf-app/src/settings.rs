@@ -1287,6 +1287,10 @@ pub struct Settings {
     pub new_tab_address: bool,
     /// Backspace opens the parent folder instead of going back in history (PR 1248). Off.
     pub backspace_to_parent: bool,
+    /// Going to This PC (the shell's folder of the drives: the sidebar, the address, Up from a drive's root, Back, a typed
+    /// "This PC") opens Home instead, which shows the drives too. No This PC is put in the history, so Back never lands on it.
+    /// Off: This PC opens, as before.
+    pub this_pc_opens_home: bool,
     /// Switch to tabs 1–9 with Ctrl+1..9 (like Firefox). On by default.
     pub ctrl_number_tabs: bool,
     /// When `ctrl_number_tabs` is on, Ctrl+9 jumps to the last tab (like Firefox); off: jumps to the 9th tab.
@@ -2252,6 +2256,7 @@ impl Default for Settings {
             menu_show_all: false,
             new_tab_address: false,
             backspace_to_parent: false,
+            this_pc_opens_home: false,
             ctrl_number_tabs: true,
             ctrl_9_last_tab: true,
             pages_in_new_tab: false,
@@ -4511,6 +4516,16 @@ dock_own_notifications = 3
         let custom = Settings { backspace_to_parent: true, ..Default::default() };
         let text = toml::to_string_pretty(&custom).unwrap();
         assert!(Settings::parse_lenient(&text).unwrap().backspace_to_parent);
+    }
+
+    /// Opening Home instead of This PC is a new way of the program: off until the user turns it on, and kept once on.
+    #[test]
+    fn this_pc_opens_home_defaults_off_and_round_trips() {
+        assert!(!Settings::default().this_pc_opens_home);
+        let older = Settings::parse_lenient("theme = \"dark\"\n").unwrap();
+        assert!(!older.this_pc_opens_home);
+        let custom = Settings { this_pc_opens_home: true, ..Default::default() };
+        assert!(Settings::parse_lenient(&toml::to_string_pretty(&custom).unwrap()).unwrap().this_pc_opens_home);
     }
 
     #[test]

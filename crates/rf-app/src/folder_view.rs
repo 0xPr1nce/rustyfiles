@@ -2452,6 +2452,8 @@ impl FolderView {
     }
 
     pub fn navigate(&mut self, to: Location, cx: &mut Context<Self>) {
+        // Settings → "This PC opens Home": the drives are on Home too (and This PC is never put in the history)
+        let to = if this_pc_to_home(cx.global::<crate::settings::Settings>().this_pc_opens_home, &to) { Location::Home } else { to };
         let anim_kind = crate::nav_anim::classify_navigation(self.location(), &to);
         self.remember_scroll();
         if to == Location::RecycleBin {
@@ -3178,6 +3180,11 @@ impl FolderView {
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
+        // This PC reached by Back, Forward, a saved session or a pane made on it (not by `navigate`): Home takes its place in the
+        // history, so Back does not land on it again and again
+        if this_pc_to_home(cx.global::<crate::settings::Settings>().this_pc_opens_home, self.location()) {
+            self.history.replace_current(Location::Home);
+        }
         // (another listing: a click made before it is not the first click of a double click in it)
         self.load_serial += 1;
         // the letters typed to select an item belong to the folder that goes: kept for their 900 ms, "s" (Enter) "d" looked for "sd" in
@@ -11709,6 +11716,12 @@ fn columns_walk_continues(was: Option<&Path>, now: Option<&Path>) -> bool {
     }
 }
 
+/// Settings → `this_pc_opens_home`: is `to` a place that goes to Home instead (This PC itself; a phone or other folder under it
+/// stays)? Pure; Home is not This PC, so a redirect cannot loop.
+fn this_pc_to_home(setting: bool, to: &Location) -> bool {
+    setting && to.is_this_pc()
+}
+
 fn up_reselect_name(cur: &Location, parent: &Location, shell_title: Option<&str>) -> Option<String> {
     if let Some(p) = cur.path() {
         return p.file_name().map(|n| n.to_string_lossy().into_owned());
@@ -11739,6 +11752,29 @@ fn shell_items_have_paths(items: &[rf_win::shellfolder::ShellChild]) -> bool {
 /// `dir.is_none()` in `auto_cols`, which left `tags_any` true and exposed a dead Tag column header on phones and Network; issue 1084).
 fn tags_col_shown(pref_on: bool, is_search: bool, has_path: bool, tags_any: bool) -> bool {
     pref_on && !is_search && has_path && tags_any
+}
+
+#[cfg(test)]
+mod this_pc_home_tests {
+    use super::this_pc_to_home;
+    use rf_core::Location;
+
+    #[test]
+    fn only_this_pc_itself_goes_home_and_only_when_asked() {
+        assert!(this_pc_to_home(true, &Location::this_pc()));
+        assert!(!this_pc_to_home(false, &Location::this_pc()), "off by default");
+        let phone = Location::Shell { parsing: r"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\\?\usb#phone".into(), name: "Phone".into() };
+        assert!(!this_pc_to_home(true, &phone), "a phone under This PC stays");
+        assert!(!this_pc_to_home(true, &Location::Home), "Home is not redirected: no loop");
+        assert!(!this_pc_to_home(true, &Location::Path(r"C:\".into())));
+    }
+
+    #[test]
+    fn up_from_a_drive_root_is_a_redirect_to_home_that_ends_there() {
+        let up = Location::Path(r"C:\".into()).parent().unwrap();
+        assert!(this_pc_to_home(true, &up));
+        assert_eq!(Location::Home.parent(), None, "Up on Home goes nowhere");
+    }
 }
 
 #[cfg(test)]
