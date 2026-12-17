@@ -366,6 +366,9 @@ pub enum DockSearch {
     Hidden,
 }
 
+/// The task buttons' title size in the One bar unless the user chose another (`Settings::dock_window_title_size`).
+pub const DOCK_WINDOW_TITLE_SIZE: u8 = 12;
+
 /// The edge on which the dock is placed. Older settings keep the bottom dock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -2008,6 +2011,9 @@ pub struct Settings {
     /// In the One bar style at the bottom the middle island is a row of task buttons, a running app's with its window's title, that
     /// stays as thin as the bar. Off: the icons, as always.
     pub dock_window_titles: bool,
+    /// The text size of those task buttons' titles, in the dock's own units (12, the size they always had). A user wanted them a
+    /// size larger to read them at a glance on a 1440p screen; the button keeps its width, so a larger title shows fewer letters.
+    pub dock_window_title_size: u8,
     /// The Start panel shows "Önerilenler" (the documents opened most recently) under the pinned apps (on). Off: the section is not
     /// drawn and the pinned grid takes its room.
     pub dock_start_recommended: bool,
@@ -2564,6 +2570,7 @@ impl Default for Settings {
             dock_keep_thin_on_hover: false,
             dock_compact_when_thin: false,
             dock_window_titles: false,
+            dock_window_title_size: DOCK_WINDOW_TITLE_SIZE,
             dock_start_recommended: true,
             dock_power_skip_confirmation: false,
             dock_start_app_overview: false,
