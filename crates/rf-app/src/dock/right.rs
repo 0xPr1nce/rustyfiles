@@ -569,7 +569,7 @@ impl RightIsland {
         }
     }
 
-    /// What is at `at` (the window's logical px): the empty glass (the "Show desktop" strip counts as glass, and for a right click
+    /// What is at `at` (the window's logical px): the empty glass (the "Show desktop" strip counts as glass only for menus, and for a right click
     /// `for_menu = true` the tray overflow chevron counts as glass too), one of the island's own symbols, the clock or the bell.
     /// `None` off the glass and on a tray icon (and on the chevron for a left double click, so double-clicking it never minimizes windows).
     fn spot_at(&self, at: Point<Pixels>, for_menu: bool, cx: &App) -> Option<super::island_menu::Spot> {
@@ -604,7 +604,7 @@ impl RightIsland {
             if show_desktop_on(cx)
                 && let Some(bell) = c.last().copied()
             {
-                c.push([bell[0] + bell[2] + plan::RIGHT_GAP, 0.0, plan::SHOW_DESKTOP_W, super::host::side_height_on(self.mon, cx)]);
+                c.push([bell[0] + bell[2] + plan::RIGHT_GAP, 0.0, plan::SHOW_DESKTOP_W + plan::SIDE_PAD, super::host::side_height_on(self.mon, cx)]);
             }
             c
         } else {
@@ -673,7 +673,7 @@ impl RightIsland {
             // (the "Show desktop" strip is not among the controls: it stands after the bell, the island's full height)
             (OwnTip::ShowDesktop, None) => {
                 let bell = controls.last().copied()?;
-                [bell[0] + bell[2] + plan::RIGHT_GAP, 0.0, plan::SHOW_DESKTOP_W, super::host::side_height_on(self.mon, cx)]
+                [bell[0] + bell[2] + plan::RIGHT_GAP, 0.0, plan::SHOW_DESKTOP_W + plan::SIDE_PAD, super::host::side_height_on(self.mon, cx)]
             }
             _ => return None,
         };
@@ -895,8 +895,8 @@ fn show_desktop_on(cx: &App) -> bool {
 fn show_desktop_strip(pal: Palette, k: f32, vertical: bool) -> impl IntoElement {
     div()
         .id("dock-show-desktop")
-        .when(!vertical, |d| d.ml(px(plan::RIGHT_GAP * k)).w(px(plan::SHOW_DESKTOP_W * k)).h(px(plan::BUTTON * k)))
-        .when(vertical, |d| d.mt(px(plan::RIGHT_GAP * k)).h(px(plan::SHOW_DESKTOP_W * k)).w(px(plan::BUTTON * k)))
+        .when(!vertical, |d| d.ml(px(plan::RIGHT_GAP * k)).w(px((plan::SHOW_DESKTOP_W + plan::SIDE_PAD) * k)).mr(px(-plan::SIDE_PAD * k)).h(px(plan::BUTTON * k)))
+        .when(vertical, |d| d.mt(px(plan::RIGHT_GAP * k)).h(px((plan::SHOW_DESKTOP_W + plan::SIDE_PAD) * k)).mb(px(-plan::SIDE_PAD * k)).w(px(plan::BUTTON * k)))
         .flex_shrink_0()
         .rounded(px(3. * k))
         .border_l_1()
@@ -1258,7 +1258,10 @@ impl Render for RightIsland {
                         div()
                             .id("dock-show-desktop-tip")
                             .on_hover(cx.listener(|me, on: &bool, _, cx| me.own_hover(OwnTip::ShowDesktop, *on, cx)))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| super::tray_tip::press(cx))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                super::tray_tip::press(cx);
+                                cx.stop_propagation();
+                            })
                             .child(show_desktop_strip(pal, k, vertical)),
                     )
                 }),
@@ -1278,7 +1281,7 @@ fn classify_home_hit(hit: usize, visible_tray: usize, has_chevron: bool, buttons
         Some(i) if i == buttons.len() => Some(Spot::Clock),
         Some(i) if i == buttons.len() + 1 => Some(Spot::Bell),
         // (the "Show desktop" strip)
-        Some(_) => Some(Spot::Glass),
+        Some(_) => for_menu.then_some(Spot::Glass),
     }
 }
 
@@ -1317,6 +1320,7 @@ mod tests {
         assert_eq!(super::classify_home_hit(5, 2, true, &buttons, true), Some(Spot::Clock));
         assert_eq!(super::classify_home_hit(6, 2, true, &buttons, true), Some(Spot::Bell));
         assert_eq!(super::classify_home_hit(7, 2, true, &buttons, true), Some(Spot::Glass), "show desktop strip");
+        assert_eq!(super::classify_home_hit(7, 2, true, &buttons, false), None, "the strip already toggles on click");
     }
 
     #[test]
