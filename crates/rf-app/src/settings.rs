@@ -1562,6 +1562,9 @@ pub struct Settings {
     /// Wins over `type_to_filter`; Settings shows the typing modes as one choice.
     pub type_to_search: bool,
     pub double_click_up: bool,
+    /// A ".." row first in the file list, the folder above, as in Total Commander: a double click or Enter on it goes up. It is no
+    /// item (nothing selects, counts, drags or deletes it). Off.
+    pub parent_row: bool,
     /// In the Details and Columns views a press on the empty space of a row starts a selection box, as in Explorer (issue 239). Off:
     /// the item is dragged from anywhere on its row, as before 0.9.9 (asked for on Discord, 2026-11-24: "It feels off").
     pub row_selection_box: bool,
@@ -2373,6 +2376,7 @@ impl Default for Settings {
             filter_arrow_navigation: false,
             type_to_search: false,
             double_click_up: true,
+            parent_row: false,
             row_selection_box: true,
             details_name_only: false,
             select_previous_on_up: true,
@@ -4511,6 +4515,17 @@ dock_own_notifications = 3
         let custom = Settings { backspace_to_parent: true, ..Default::default() };
         let text = toml::to_string_pretty(&custom).unwrap();
         assert!(Settings::parse_lenient(&text).unwrap().backspace_to_parent);
+    }
+
+    /// The ".." row is a new way of the list: off until the user turns it on, and kept once on.
+    #[test]
+    fn parent_row_defaults_off_and_round_trips() {
+        assert!(!Settings::default().parent_row);
+        let older = Settings::parse_lenient("theme = \"dark\"
+").unwrap();
+        assert!(!older.parent_row);
+        let custom = Settings { parent_row: true, ..Default::default() };
+        assert!(Settings::parse_lenient(&toml::to_string_pretty(&custom).unwrap()).unwrap().parent_row);
     }
 
     #[test]

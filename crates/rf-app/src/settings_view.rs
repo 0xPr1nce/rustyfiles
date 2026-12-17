@@ -4681,6 +4681,14 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         sw("overlays", p, s.show_overlays, |s, v| s.show_overlays = v),
     ));
     v.push(card(p, L::SquareCheck, t!("Seçerken onay kutularını göster"), None, sw("checkboxes", p, s.show_checkboxes, |s, v| s.show_checkboxes = v)));
+    // (Total Commander's ".." row, off by default)
+    v.push(card(
+        p,
+        L::FolderUp,
+        t!("Listenin başında üst klasör (..) satırı"),
+        Some(t!("Ayrıntılar ve Izgara görünümünde. Çift tıklamak ya da üzerindeyken Enter üst klasöre çıkar; seçilmez, sayılmaz, sürüklenmez.")),
+        sw("parent-row", p, s.parent_row, |s, v| s.parent_row = v),
+    ));
 
     part_at(v.len(), Sub::FilesBehaviour);
     v.push(section(p, t!("Davranışlar")));

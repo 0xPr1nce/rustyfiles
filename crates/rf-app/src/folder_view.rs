@@ -1699,6 +1699,12 @@ pub struct FolderView {
     /// The cursor was moved with Ctrl+arrows and no selection change has happened since: the focus outline may rest on an
     /// unselected item and `cursor_entry()` follows it (see `move_focus`). Cleared by every other selection change.
     focus_walk: bool,
+    /// The keyboard is on the ".." row (Settings → `parent_row`): Up from the first item, or a click on it, put it there. It counts
+    /// only while no item is selected or has the cursor (see `parent_row_focused`), so any click or move onto an item ends it.
+    parent_focus: bool,
+    /// The height of the ".." row drawn above the list in this frame (zero without it): the selection box is drawn that much lower,
+    /// where the list's own rows begin (`render_marquee`).
+    parent_row_h: Pixels,
     pub loading: bool,
     pub error: Option<String>,
     pub load_ms: Option<u128>,
@@ -2181,6 +2187,8 @@ impl FolderView {
             cursor: None,
             anchor: None,
             focus_walk: false,
+            parent_focus: false,
+            parent_row_h: px(0.),
             loading: false,
             error: None,
             load_ms: None,
@@ -2584,6 +2592,25 @@ impl FolderView {
             self.return_to_place(&parent);
             self.navigate(parent, cx);
         }
+    }
+
+    /// Whether the list shows the ".." row now (Settings → `parent_row`; the Details and Grid layouts, Columns has its own parents).
+    pub(crate) fn has_parent_row(&self, cx: &App) -> bool {
+        self.view_mode != ViewMode::Columns && shows_parent_row(cx.global::<crate::settings::Settings>().parent_row, self.location())
+    }
+
+    /// The keyboard is on the ".." row: put there by Up or a click, and no item has been selected or given the cursor since.
+    fn parent_row_focused(&self, cx: &App) -> bool {
+        self.parent_focus && self.cursor.is_none() && self.selected.is_empty() && self.renaming.is_none() && self.has_parent_row(cx)
+    }
+
+    /// The keyboard goes onto the ".." row (Up from the first item, a click on the row). It is never selected: the items are let go.
+    fn focus_parent_row(&mut self, cx: &mut Context<Self>) {
+        self.selected.clear();
+        self.cursor = None;
+        self.focus_walk = false;
+        self.parent_focus = true;
+        cx.notify();
     }
 
     /// Goes to `to`; when it is a folder above the one shown (a click on a folder of the address bar), as Up does it, any number of
@@ -3180,6 +3207,8 @@ impl FolderView {
     fn load(&mut self, cx: &mut Context<Self>) {
         // (another listing: a click made before it is not the first click of a double click in it)
         self.load_serial += 1;
+        // (the ".." row of the folder that goes does not keep the keyboard in the next one)
+        self.parent_focus = false;
         // the letters typed to select an item belong to the folder that goes: kept for their 900 ms, "s" (Enter) "d" looked for "sd" in
         // the new folder and found nothing, so keyboard users going down three folders by first letters lost a key at each step
         // (issue 1753)
@@ -7354,8 +7383,9 @@ impl FolderView {
             let st = self.scroll.0.borrow();
             (st.base_handle.offset(), st.base_handle.bounds().origin)
         };
-        // the Column view's list is the current column, right of the others: the band is drawn where that column is (issue 263)
-        let shift = if self.view_mode == ViewMode::Columns { list_origin - self.content_origin } else { Point::default() };
+        // the Column view's list is the current column, right of the others: the band is drawn where that column is (issue 263); over
+        // the ".." row the list's rows begin that much lower
+        let shift = if self.view_mode == ViewMode::Columns { list_origin - self.content_origin } else { point(px(0.), self.parent_row_h) };
         let x0 = m.start.x.min(m.cur.x) + off.x + shift.x;
         let y0 = m.start.y.min(m.cur.y) + off.y + shift.y;
         let w = (m.start.x - m.cur.x).abs();
@@ -7372,6 +7402,60 @@ impl FolderView {
                 .size_full()
                 .overflow_hidden()
                 .child(div().absolute().left(x0).top(y0).w(w).h(h).bg(p.selection).border_1().border_color(p.selection_border))
+                .into_any_element(),
+        )
+    }
+
+    /// The ".." row of Total Commander (Settings → `parent_row`, off by default): the folder above, over the list's items and outside
+    /// their order, so it stays first whatever the sort. It is no item: Select All, the item count, a drag, a copy and the item menus
+    /// never see it. A double click on it (one click with "open with a single click"), or Enter while the keyboard is on it, is Up.
+    /// `None` where it is not shown; sets `parent_row_h` for the selection box either way.
+    fn render_parent_row(&mut self, p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.has_parent_row(cx) {
+            self.parent_row_h = px(0.);
+            return None;
+        }
+        let h = if self.view_mode == ViewMode::Details { self.row_h() } else { px(28.) };
+        self.parent_row_h = h;
+        let focused = self.parent_row_focused(cx);
+        Some(
+            h_flex()
+                .id("parent-row")
+                .flex_shrink_0()
+                .h(h)
+                .mx(px(6.))
+                .px(px(4.))
+                .gap_2()
+                .items_center()
+                .rounded(theme::RADIUS_SM)
+                .text_size(crate::settings::list_text_px(window))
+                .text_color(p.text)
+                .cursor_pointer()
+                .aria_label("..")
+                .when(focused, |d| d.bg(p.selection).border_1().border_color(p.selection_border))
+                .when(!focused, |d| d.hover(|s| s.bg(p.hover)))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                        // (the list's own press would clear the selection and start a selection box)
+                        cx.stop_propagation();
+                        window.focus(&this.focus, cx);
+                        this.commit_rename_if_open(window, cx);
+                        let second = is_second_click(ev.click_count);
+                        let double = second && completes_double(this.first_click.as_ref(), this.load_serial, Some(".."));
+                        this.first_click = (!second).then(|| FirstClick { load: this.load_serial, name: Some(Arc::from("..")) });
+                        // (".." is a folder: "open with a single click" for folders opens it with one click, as it opens them)
+                        if double || (!second && hand_cursor(cx.global::<crate::settings::Settings>().single_click, true)) {
+                            this.up(cx);
+                        } else {
+                            this.focus_parent_row(cx);
+                        }
+                    }),
+                )
+                // (no item menu: the row is no file; nor the folder's own menu, which a right click on the list's empty space opens)
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .child(Icon::new(L::FolderUp).size(px(16.)).text_color(p.accent).flex_shrink_0())
+                .child("..")
                 .into_any_element(),
         )
     }
@@ -9919,6 +10003,7 @@ impl FolderView {
         self.h_off = if details { self.h_off.clamp(0., self.sideways_most(cx)) } else { 0. };
         let sideways = if details { self.sideways_bar(p, cx) } else { None };
         let header = (self.view_mode == ViewMode::Details).then(|| self.render_header(p, cx));
+        let parent_row = self.render_parent_row(p, window, cx);
         v_flex()
             .size_full()
             .relative()
@@ -10201,6 +10286,7 @@ impl FolderView {
                             });
                         }
                     }))
+                    .children(parent_row)
                     .child(body)
                     .children(photo_pill)
                     // the convert ring, over the list: it takes the drop (a folder's row under it must not), see `ring_drag_move`
@@ -12407,11 +12493,22 @@ impl Render for FolderView {
             }))
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
                 if !this.home_arrow(HomeMove::Down, cx) {
+                    // (from the ".." row the keyboard comes down onto the first item: with no cursor a move down goes there)
+                    this.parent_focus = false;
                     this.move_cursor(this.row_step(), false, cx)
                 }
             }))
             .on_action(cx.listener(|this, _: &SelectPrev, _, cx| {
                 if !this.home_arrow(HomeMove::Up, cx) {
+                    // Settings → "parent_row": Up from the first row goes onto the ".." row, as in Total Commander, and Up there
+                    // stays there (with no cursor a move up would go to the last item)
+                    if this.parent_row_focused(cx) {
+                        return;
+                    }
+                    if this.renaming.is_none() && this.has_parent_row(cx) && this.cursor.is_some_and(|c| (c as isize) < this.row_step().max(1)) {
+                        this.focus_parent_row(cx);
+                        return;
+                    }
                     this.move_cursor(-this.row_step(), false, cx)
                 }
             }))
@@ -12505,6 +12602,9 @@ impl Render for FolderView {
             .on_action(cx.listener(|this, _: &OpenSelected, window, cx| {
                 if this.renaming.is_some() {
                     this.commit_rename(window, cx)
+                } else if this.parent_row_focused(cx) {
+                    // Enter on the ".." row is Up
+                    this.up(cx)
                 } else {
                     this.open_selected(cx)
                 }
@@ -13664,6 +13764,33 @@ fn valid_item_drop(sources: &[PathBuf], target: &std::path::Path, is_dir: bool) 
         !rf_win::dnd::is_invalid_drop(sources, target)
     } else {
         !sources.iter().any(|p| p.as_os_str().eq_ignore_ascii_case(target.as_os_str()))
+    }
+}
+
+/// Whether a list shows the ".." row (Settings → `parent_row`, a Total Commander habit): in a real folder, whose Up goes somewhere
+/// (the drive's root goes to This PC, a share to its server, an archive's top to the folder it is in). Not in search results, the
+/// Recycle Bin, a shell place (a phone, This PC) or Home, where Up is no step to a folder above.
+fn shows_parent_row(on: bool, loc: &Location) -> bool {
+    on && matches!(loc, Location::Path(_)) && loc.parent().is_some()
+}
+
+#[cfg(test)]
+mod parent_row_tests {
+    use super::shows_parent_row;
+    use rf_core::Location;
+    use std::path::PathBuf;
+
+    #[test]
+    fn the_parent_row_is_shown_only_in_a_folder_with_somewhere_to_go_up_to() {
+        let folder = Location::Path(PathBuf::from(r"C:\Users\me\Documents"));
+        assert!(shows_parent_row(true, &folder));
+        assert!(!shows_parent_row(false, &folder), "off by default: the setting decides");
+        // a drive's root goes up to This PC, as the Up button does
+        assert!(shows_parent_row(true, &Location::Path(PathBuf::from(r"C:\"))));
+        assert!(!shows_parent_row(true, &Location::Home));
+        assert!(!shows_parent_row(true, &Location::RecycleBin));
+        let search = Location::Search { root: PathBuf::from(r"C:\Users"), query: "x".into() };
+        assert!(!shows_parent_row(true, &search), "search results are no folder");
     }
 }
 
