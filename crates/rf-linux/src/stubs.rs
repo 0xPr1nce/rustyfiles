@@ -2022,27 +2022,6 @@ pub mod fp_guard {
     pub fn taken_away() -> u32 { 0 }
 }
 
-pub mod openwith {
-    use std::path::PathBuf;
-    use crate::ctxmenu::ShellIcon;
-
-    #[derive(Clone)]
-    pub struct App {
-        pub name: String,
-        /// (as on Windows, where a row is opened by the handler's identity: `rf_win::openwith::App::id`)
-        pub id: String,
-        pub icon_location: String,
-        pub icon_index: i32,
-        pub icon: Option<ShellIcon>,
-    }
-
-    pub fn handlers(_ext: &str) -> Vec<App> { Vec::new() }
-    pub fn ext_for_items(_items: &[PathBuf]) -> Option<String> { None }
-    pub fn invoke(_ext: &str, _name: &str, _items: &[PathBuf]) -> anyhow::Result<()> {
-        anyhow::bail!("Open With is not implemented on Linux yet")
-    }
-}
-
 pub mod remote {
     use std::path::{Path, PathBuf};
 
