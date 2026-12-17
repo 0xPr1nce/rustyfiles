@@ -4841,7 +4841,7 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Kapalıyken Backspace dosya listesinde geçmişte geri gider. Açıkken filtre boşsa üst klasöre gider.")),
         sw("backspace-to-parent", p, s.backspace_to_parent, |s, v| s.backspace_to_parent = v),
     ));
-    // (This PC opens Home, which lists the drives too; off by default)
+    // (This PC opens Home, which lists the drives too; on by default since 1.3.1, the switch brings This PC back)
     v.push(card(
         p,
         L::House,

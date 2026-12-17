@@ -1293,7 +1293,8 @@ pub struct Settings {
     pub backspace_to_parent: bool,
     /// Going to This PC (the shell's folder of the drives: the sidebar, the address, Up from a drive's root, Back, a typed
     /// "This PC") opens Home instead, which shows the drives too. No This PC is put in the history, so Back never lands on it.
-    /// Off: This PC opens, as before.
+    /// On since 1.3.1 (the owner's choice, 2026-12-18: Home holds the drives, the phones and the pins in one place); off: This PC
+    /// opens, as before.
     pub this_pc_opens_home: bool,
     /// Total Commander's keys in the file list: F5 copies and F6 moves the selection to the other pane, F7 makes a folder, Insert
     /// marks the item under the keyboard and steps on. Off: F5 refreshes and F6 switches panes, as before.
@@ -2279,7 +2280,7 @@ impl Default for Settings {
             menu_show_all: false,
             new_tab_address: false,
             backspace_to_parent: false,
-            this_pc_opens_home: false,
+            this_pc_opens_home: true,
             tc_keys: false,
             ctrl_number_tabs: true,
             ctrl_9_last_tab: true,
@@ -4562,14 +4563,15 @@ dock_own_notifications = 3
         assert!(Settings::parse_lenient(&text).unwrap().backspace_to_parent);
     }
 
-    /// Opening Home instead of This PC is a new way of the program: off until the user turns it on, and kept once on.
+    /// Opening Home instead of This PC is the default (also for a settings file written before the switch existed), and a user
+    /// who turned it off keeps This PC.
     #[test]
-    fn this_pc_opens_home_defaults_off_and_round_trips() {
-        assert!(!Settings::default().this_pc_opens_home);
+    fn this_pc_opens_home_defaults_on_and_round_trips() {
+        assert!(Settings::default().this_pc_opens_home);
         let older = Settings::parse_lenient("theme = \"dark\"\n").unwrap();
-        assert!(!older.this_pc_opens_home);
-        let custom = Settings { this_pc_opens_home: true, ..Default::default() };
-        assert!(Settings::parse_lenient(&toml::to_string_pretty(&custom).unwrap()).unwrap().this_pc_opens_home);
+        assert!(older.this_pc_opens_home);
+        let custom = Settings { this_pc_opens_home: false, ..Default::default() };
+        assert!(!Settings::parse_lenient(&toml::to_string_pretty(&custom).unwrap()).unwrap().this_pc_opens_home);
     }
 
     /// The panes' own Back and Up buttons are a new way of the strip: off until the user turns them on, and kept once on.
