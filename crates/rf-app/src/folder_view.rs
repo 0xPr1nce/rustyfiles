@@ -8644,13 +8644,12 @@ impl FolderView {
     /// in priority order — the name column keeps at least 180 px.
     fn visible_cols(&self, cx: &App) -> Cols {
         let c = self.col_prefs(cx);
-        const PINNED: u32 = 0x80000;
         let cloud = c.sync && self.location().path().is_some() && {
             match self.cloud_cache.get() {
                 Some((g, any)) if g == self.entries_gen => any,
                 _ => {
-                    // (or a folder marked only by its Cloud Files tag, issue 1719)
-                    let any = self.entries.iter().any(|e| e.is_cloud_placeholder() || e.cloud || e.attrs & PINNED != 0);
+                    // (or a folder marked only by its Cloud Files tag, issue 1719; the pinned attribute alone is no sync, issue 3437)
+                    let any = self.entries.iter().any(|e| rf_core::sortkeys::sync_rank(e) != rf_core::sortkeys::SYNC_NONE);
                     self.cloud_cache.set(Some((self.entries_gen, any)));
                     any
                 }
@@ -9441,15 +9440,14 @@ impl FolderView {
             // (issue 2613). Only an item the listing marked with the Cloud Files tag counts as
             // available here (issue 1719).
             let sync_cell = col_sync.then(|| {
-                const PINNED: u32 = 0x80000;
-                let state = if e.is_cloud_placeholder() {
-                    Some((L::Cloud, p.accent, t!("Yalnızca çevrimiçi")))
-                } else if e.attrs & PINNED != 0 {
-                    Some((L::CircleCheck, gpui_kit::rgb(0x2EA043).into(), t!("Her zaman bu cihazda")))
-                } else if e.cloud {
-                    Some((L::CircleCheck, p.text_tertiary, t!("Bu cihazda kullanılabilir")))
-                } else {
-                    None
+                // (the same states as the sort by this column: the pinned attribute counts only on an item with the Cloud Files tag,
+                // issue 3437)
+                use rf_core::sortkeys::{SYNC_ALWAYS_HERE, SYNC_AVAILABLE, SYNC_ONLINE_ONLY, sync_rank};
+                let state = match sync_rank(e) {
+                    SYNC_ONLINE_ONLY => Some((L::Cloud, p.accent, t!("Yalnızca çevrimiçi"))),
+                    SYNC_ALWAYS_HERE => Some((L::CircleCheck, gpui_kit::rgb(0x2EA043).into(), t!("Her zaman bu cihazda"))),
+                    SYNC_AVAILABLE => Some((L::CircleCheck, p.text_tertiary, t!("Bu cihazda kullanılabilir"))),
+                    _ => None,
                 };
                 h_flex()
                     .w(px(cw[6]))
@@ -9463,13 +9461,11 @@ impl FolderView {
                     .children(state.map(|(_, _, label)| Self::held_text(label, cx)))
             });
             let cloud_badge = if col_sync { None } else {
-                const PINNED: u32 = 0x80000;
-                let (icon, color, tip) = if e.is_cloud_placeholder() {
-                    (Some(L::Cloud), p.accent, t!("Yalnızca çevrimiçi"))
-                } else if e.attrs & PINNED != 0 {
-                    (Some(L::CircleCheck), gpui_kit::rgb(0x2EA043).into(), t!("Her zaman bu cihazda"))
-                } else {
-                    (None, p.text, "")
+                use rf_core::sortkeys::{SYNC_ALWAYS_HERE, SYNC_ONLINE_ONLY, sync_rank};
+                let (icon, color, tip) = match sync_rank(e) {
+                    SYNC_ONLINE_ONLY => (Some(L::Cloud), p.accent, t!("Yalnızca çevrimiçi")),
+                    SYNC_ALWAYS_HERE => (Some(L::CircleCheck), gpui_kit::rgb(0x2EA043).into(), t!("Her zaman bu cihazda")),
+                    _ => (None, p.text, ""),
                 };
                 icon.map(|ic| {
                     div()
