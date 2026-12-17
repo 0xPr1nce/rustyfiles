@@ -6671,7 +6671,6 @@ impl FolderView {
         // the mark of a compared split tab (Shift+F2) on a Photos picture: in the top right corner, as the checkbox is in the top left
         // one (the picture is the whole cell; the other tiles have it beside the name)
         let compare_mark = mark_in_corner.then(|| g.compare_marks.as_ref().and_then(|m| self.compare_mark_of(m, ei)).map(|m| compare::badge(m, vi))).flatten();
-        let (fw_bg, fw_border) = focus_walk_colors(&p);
         let cell = base
             .id(("cell", vi))
             // the same reading as a Details row (see `render_rows`): the name, then what the file is, its size and date
@@ -6692,9 +6691,10 @@ impl FolderView {
             .when(selected && !renaming_here, |d| d.bg(p.selection).border_1().border_color(p.selection_border))
             .when(selected && renaming_here, |d| d.bg(p.selection).border_1().border_color(transparent_black()))
             .when(!selected, |d| d.border_1().border_color(transparent_black()))
-            // keyboard focus during a Ctrl+arrow walk: amber translucent fill + border when selected, amber outline when unselected
+            // the keyboard cursor during a Ctrl+arrow walk: an inner accent ring, and a stronger accent wash on a selected item (see
+            // `focus_ring`); laid inside the tile, so nothing in it moves
             .when(is_cursor && self.focus_walk && !renaming_here, |d| {
-                d.when(selected, |d| d.bg(fw_bg)).border_1().border_color(fw_border)
+                d.when(selected, |d| d.bg(focus_walk_fill(&p))).relative().child(focus_ring(&p, theme::RADIUS))
             })
             // the "Recent changes heatmap" (Sort and group menu): the tile's whole box, under the hover
             .when_some(g.heat_now.filter(|_| !selected).and_then(|now| entry_heat(e, now, p.dark)), |d, h| d.bg(h))
@@ -9838,22 +9838,13 @@ impl FolderView {
                 // the "Recent changes heatmap" (Sort and group menu): over the stripe, under the hover
                 .when_some(heat.filter(|_| !selected), |d, h| d.bg(h))
                 .when(!selected, |d| d.hover(|s| s.bg(if alternating { p.stripe_hover() } else { p.hover })))
-                // keyboard focus during a Ctrl+arrow walk: amber translucent fill + border when selected, amber outline when unselected
-                // (laid over the row with `absolute().inset_0()` so it never shifts the row's content or pill, issue 276)
+                // the keyboard cursor during a Ctrl+arrow walk: an inner accent ring laid over the row, so it never shifts the row's
+                // content or pill (issue 276), and a stronger accent wash on a selected row (see `focus_ring`)
                 .when(is_cursor && self.focus_walk, |d| {
-                    let (fw_bg, fw_border) = focus_walk_colors(&p);
-                    d.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .rounded(theme::RADIUS_SM)
-                            .when(selected, |d| d.bg(fw_bg))
-                            .border_1()
-                            .border_color(fw_border),
-                    )
+                    d.when(selected, |d| d.bg(focus_walk_fill(&p))).child(focus_ring(&p, theme::RADIUS_SM))
                 })
                 // the focused one of several outside a focus walk: quiet accent outline, an overlay as above (issue 276)
-                // (with Total Commander's keys the arrows walk too, so the amber one above covers its cursor)
+                // (with Total Commander's keys the arrows walk too, so the ring above covers its cursor)
                 .when(!self.focus_walk && cursor_outline(is_cursor, selected, self.selected.len(), false, self.tc_on), |d| {
                     d.child(div().absolute().inset_0().rounded(theme::RADIUS_SM).border_1().border_color(p.selection_border))
                 })
@@ -12479,14 +12470,17 @@ fn empty_state(p: &Palette, icon: L, title: String, sub: &'static str) -> impl I
         .when(!sub.is_empty(), |d| d.child(div().text_xs().text_color(p.text_tertiary).child(sub)))
 }
 
-/// Translucent amber fill and border for the keyboard focus during a Ctrl+arrow walk:
-/// contrasts clearly against both selected and unselected items in light and dark themes.
-fn focus_walk_colors(p: &Palette) -> (Hsla, Hsla) {
-    let mut fill: Hsla = gpui_kit::rgb(if p.dark { 0xFFB900 } else { 0xF59E0B }).into();
-    fill.a = if p.dark { 0.22 } else { 0.24 };
-    let mut border: Hsla = gpui_kit::rgb(if p.dark { 0xFFB900 } else { 0xD97706 }).into();
-    border.a = 0.90;
-    (fill, border)
+/// The keyboard cursor of a Ctrl+arrow walk: a 2 px ring in the accent, 2 px inside the item's edge, so after Ctrl+A it reads apart
+/// from the selection's own thin outline (and from a Photos picture's 2 px selection ring at the edge), and it follows the user's
+/// accent and the light and dark themes. Absolutely placed: the item's content does not move.
+fn focus_ring(p: &Palette, radius: Pixels) -> Div {
+    div().absolute().top(px(2.)).bottom(px(2.)).left(px(2.)).right(px(2.)).rounded(radius - px(2.)).border_2().border_color(p.accent)
+}
+
+/// A selected item under the walking cursor: the selection's fill with a little more of the accent, a step above its selected
+/// neighbours (a little more in the dark theme, where a pale wash disappears, as in `theme::accent_wash_amount`).
+fn focus_walk_fill(p: &Palette) -> Hsla {
+    theme::wash(p.selection, p.accent, if p.dark { 0.16 } else { 0.12 })
 }
 
 /// Inline rename: how far the edit box reaches left and right of the name (its border plus
