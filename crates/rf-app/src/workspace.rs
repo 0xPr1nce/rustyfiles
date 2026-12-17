@@ -628,7 +628,96 @@ struct CompactRestore {
 /// Compact overlay size and minimum (logical px).
 const COMPACT_W: f32 = 420.;
 const COMPACT_H: f32 = 560.;
+const SHELF_W: f32 = 260.;
+const SHELF_MIN_W: f32 = 160.;
+const NARROW_PREVIEW_LIST_MIN_W: f32 = 220.;
+const STATUS_CENTER_BUTTON_W: f32 = 32.;
+const CONTENT_BORDER_W: f32 = 1.;
+const CONTENT_CARD_RIGHT_MARGIN_W: f32 = 8.;
+#[cfg(target_os = "windows")]
+const COMPACT_MIN: (u16, u16) = (crate::MAIN_WINDOW_MIN_SIZE.0 as u16, 300);
+#[cfg(not(target_os = "windows"))]
 const COMPACT_MIN: (u16, u16) = (340, 300);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ToolbarChrome {
+    compact: bool,
+    pad_x_px: f32,
+    gap_px: f32,
+    nav_button_px: f32,
+    mode_button_px: f32,
+    omnibar_margin_x_px: f32,
+    omnibar_min_w_px: f32,
+}
+
+fn toolbar_chrome(available_width: f32, explorer_look: bool, has_settings_button: bool) -> ToolbarChrome {
+    let nav_count = 4. + if has_settings_button { 1. } else { 0. };
+    let gap_count = nav_count + 1.;
+    let full_gap_px = if explorer_look { 16. } else { 4. };
+    let full_required_w = 16. + nav_count * 32. + STATUS_CENTER_BUTTON_W + gap_count * full_gap_px + 8. + 160.;
+    if available_width >= full_required_w {
+        ToolbarChrome {
+            compact: false,
+            pad_x_px: 8.,
+            gap_px: full_gap_px,
+            nav_button_px: 32.,
+            mode_button_px: 28.,
+            omnibar_margin_x_px: 4.,
+            omnibar_min_w_px: 160.,
+        }
+    } else {
+        ToolbarChrome {
+            compact: true,
+            pad_x_px: 4.,
+            gap_px: 2.,
+            nav_button_px: 24.,
+            mode_button_px: 24.,
+            omnibar_margin_x_px: 0.,
+            omnibar_min_w_px: 0.,
+        }
+    }
+}
+
+fn main_sidebar_visible(sidebar_open: bool, compact_mode: bool, viewport_width: f32, sidebar_width: f32, vertical_tabs_width: f32) -> bool {
+    sidebar_open && !compact_mode && viewport_width >= sidebar_width + vertical_tabs_width + rf_core::previewpane::LIST_MIN_W
+}
+
+fn vertical_tabs_layout(setting_width: f32, setting_collapsed: bool, viewport_width: f32) -> (f32, bool, bool) {
+    let full_width = vertical_tabs_width(setting_width, false);
+    let room_for_full = viewport_width >= full_width + rf_core::previewpane::LIST_MIN_W;
+    let collapsed = setting_collapsed || !room_for_full;
+    (vertical_tabs_width(setting_width, collapsed), collapsed, room_for_full)
+}
+
+fn normal_narrow_preview_fits(preview_bottom: bool, room_for_preview: bool, main_row_width: f32) -> bool {
+    !preview_bottom && !room_for_preview && main_row_width >= NARROW_PREVIEW_LIST_MIN_W + PREVIEW_MIN
+}
+
+fn docked_right_preview_width(
+    pane_shown: bool,
+    preview_bottom: bool,
+    floating_preview: bool,
+    force_normal_preview: bool,
+    preview_width: f32,
+    main_row_width: f32,
+) -> f32 {
+    if !pane_shown || preview_bottom || floating_preview {
+        0.
+    } else if force_normal_preview {
+        preview_width.min((main_row_width - NARROW_PREVIEW_LIST_MIN_W).max(PREVIEW_MIN))
+    } else {
+        preview_width
+    }
+}
+
+fn shelf_width(shelf_open: bool, main_row_width: f32, right_preview_width: f32) -> Option<f32> {
+    if !shelf_open {
+        return None;
+    }
+    let remaining_width = main_row_width - right_preview_width - rf_core::previewpane::LIST_MIN_W;
+    let width = remaining_width.min(SHELF_W);
+    (width >= SHELF_MIN_W).then_some(width)
+}
 
 /// A tab holds one folder view, or two side by side (dual pane).
 #[derive(Clone)]
@@ -657,6 +746,30 @@ impl Tab {
             _ => &self.left,
         }
     }
+}
+
+struct SessionLabelCache {
+    name: String,
+    font: Font,
+    font_size: Pixels,
+    text_width: f32,
+}
+
+fn session_text_width(
+    cache: &mut Option<SessionLabelCache>,
+    name: &str,
+    font: &Font,
+    font_size: Pixels,
+    measure: impl FnOnce() -> f32,
+) -> f32 {
+    if let Some(previous) = cache
+        && previous.name == name && previous.font == *font && previous.font_size == font_size
+    {
+        return previous.text_width;
+    }
+    let text_width = measure();
+    *cache = Some(SessionLabelCache { name: name.to_owned(), font: font.clone(), font_size, text_width });
+    text_width
 }
 
 pub struct Workspace {
@@ -759,6 +872,7 @@ pub struct Workspace {
     /// The saved session this window holds (opened from it, or saved under it): its name stands at the far left of the tabs, so the
     /// workspace is known at a glance (a Reddit suggestion, 2026-11-18). Shown only while a session of that name is saved.
     session_name: Option<String>,
+    session_label_cache: Option<SessionLabelCache>,
     palette: Option<Entity<crate::command_palette::CommandPalette>>,
     quick_jump: Option<Entity<crate::quick_jump::QuickJump>>,
     quick_jump_return_to_name: bool,
@@ -779,6 +893,7 @@ pub struct Workspace {
     tab_widths: Vec<f32>,
     /// True while a tab dragged from another RustyFiles window is hovering over this window's body.
     ext_tab_drag_over: bool,
+    tab_strip_w: f32,
     /// Tab being opened with an animation: (its view, a serial so each opening animates anew).
     tab_anim: Option<(Entity<FolderView>, u64)>,
     tab_anim_serial: u64,
@@ -2194,6 +2309,7 @@ impl Workspace {
             preview_dock: preview_dock::Dock::new(prefs.preview_height),
             _width_save: None,
             session_name: None,
+            session_label_cache: None,
             palette: None,
             quick_jump: None,
             quick_jump_return_to_name: false,
@@ -2207,6 +2323,7 @@ impl Workspace {
             tabs_vertical: false,
             tab_widths: Vec::new(),
             ext_tab_drag_over: false,
+            tab_strip_w: 0.,
             tab_anim: None,
             tab_anim_serial: 0,
             drag_hover_tab: None,
@@ -4415,7 +4532,14 @@ impl Workspace {
     }
 
     /// The strip of tabs across the title bar (issue 1790: not built while the tabs stand in the column at the left).
-    fn render_top_tab_strip(&mut self, p: &Palette, window: &Window, cx: &mut Context<Self>) -> (AnyElement, AnyElement) {
+    fn render_top_tab_strip(
+        &mut self,
+        p: &Palette,
+        tab_strip_w: f32,
+        control_margin: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, AnyElement) {
         let popups_open = self.popups_open(cx);
         let mut tabs = h_flex()
             .id("tabs")
@@ -4427,17 +4551,17 @@ impl Workspace {
             .min_w_0()
             .h_full()
             .items_end()
-            .gap_1()
-            .pl_1()
+            .gap(px(control_margin))
+            .pl(px(control_margin))
             .overflow_x_scroll()
             .track_scroll(&self.tab_scroll)
             // Keep TitleBar's WindowControlArea::Drag from making tabs HTCAPTION on Windows (which skips SetCapture and breaks tab drag-out).
             .occlude();
-        if self.tab_scrolled_to != Some(self.active) {
-            // only when the active tab changes, so manual scrolling is not fought every frame
+        if should_scroll_active_tab(self.tab_scrolled_to, self.active, self.tab_strip_w, tab_strip_w) {
             self.tab_scrolled_to = Some(self.active);
             self.tab_scroll.scroll_to_item(self.active);
         }
+        self.tab_strip_w = tab_strip_w;
         // Equal-width tabs that share the strip (like Files / WinUI TabView "Equal"): wide
         // while there are few, shrinking as more open, scrolling only below the minimum.
         // (pinned tabs are narrow and take their own width off the strip first)
@@ -4456,10 +4580,8 @@ impl Workspace {
                 None => TAB_PINNED_W,
             })
             .collect();
-        let pinned_total: f32 = self.tabs.iter().zip(&pinned_ws).filter(|(t, _)| t.pinned).map(|(_, w)| w + 4.).sum();
-        let strip = (self.viewport_w - 150. - TITLEBAR_LEAD - 40. - pinned_total).max(120.);
-        let n = (self.tabs.len() - pinned_n).max(1) as f32;
-        let tab_w = ((strip - 4.) / n - 4.).clamp(TAB_MIN_W, TAB_MAX_W);
+        let pinned_total: f32 = self.tabs.iter().zip(&pinned_ws).filter(|(t, _)| t.pinned).map(|(_, w)| w + control_margin).sum();
+        let tab_w = equal_tab_width((tab_strip_w - pinned_total).max(0.), self.tabs.len().saturating_sub(pinned_n), control_margin);
         // Settings > Appearance > "Tabs as wide as their names" (issue 119): each tab its measured name plus its icon and buttons, within
         // the same limits; the buttons are in that width, so they always show
         let fit_names = cx.global::<crate::settings::Settings>().tabs_fit_names;
@@ -4821,9 +4943,9 @@ impl Workspace {
             .role(Role::Button)
             .aria_label(t!("Yeni sekme"))
             .flex_shrink_0()
-            .ml_1()
+            .ml(px(control_margin))
             .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Yeni sekme  (Ctrl+T) · sağ tık: tüm sekmeler")).build(w, cx))
-            .size(px(28.))
+            .size(px(TITLEBAR_NEW_TAB_SIZE))
             // (level with the tabs and the tab actions button in both looks: issue 168)
             .mb(px(2.))
             .flex()
@@ -4877,42 +4999,58 @@ impl Workspace {
 
     fn render_titlebar(&mut self, p: &Palette, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let popups_open = self.popups_open(cx);
-        // the saved session this window holds, at the far left of the tabs
-        let session_label = self.session_name.clone().filter(|n| cx.global::<crate::settings::Settings>().saved_sessions.iter().any(|s| &s.name == n)).map(|name| {
-            h_flex()
-                .id("session-name")
-                .flex_shrink_0()
-                .max_w(px(180.))
-                .h(px(26.))
-                .mb(px(3.))
-                .ml_1()
-                .px_2()
-                .gap_1p5()
-                .items_center()
-                .rounded(theme::RADIUS_SM)
-                .bg(p.hover)
-                .border_1()
-                .border_color(p.border)
-                .text_xs()
-                .text_color(p.text_secondary)
-                .when(!popups_open, |d| d.tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Kayıtlı oturum")).build(w, cx)))
-                .child(Icon::new(L::Layers).size(px(13.)).text_color(p.accent))
-                .child(div().min_w_0().truncate().child(name))
-        });
-
-        // The tabs at the top are not built while they stand in the column at the left (issue 1790): its own column is drawn
-        // beside the toolbar and the file list, and nothing of the strip claims the glass lenses.
         let vertical_tabs = cx.global::<crate::settings::Settings>().vertical_tabs && self.compact.is_none() && self.picker.is_none();
         let vtab_w = if vertical_tabs {
             let s = cx.global::<crate::settings::Settings>();
-            vertical_tabs_width(s.vertical_tabs_width, s.vertical_tabs_collapsed)
+            vertical_tabs_layout(s.vertical_tabs_width, s.vertical_tabs_collapsed, self.viewport_w).0
         } else {
             0.
         };
+        let session_label_name = self
+            .session_name
+            .clone()
+            .filter(|name| cx.global::<crate::settings::Settings>().saved_sessions.iter().any(|session| &session.name == name));
+        let control_margin = f32::from(rems(0.25).to_pixels(window.rem_size()));
+        let label_padding = rems(0.5).to_pixels(window.rem_size());
+        let label_gap = rems(0.375).to_pixels(window.rem_size());
+        let session_label_max_w = titlebar_session_label_max_width(self.viewport_w, vtab_w, vertical_tabs, control_margin);
+        let session_label_width = session_label_name.as_ref().map(|name| {
+            let font_size = rems(0.75).to_pixels(window.rem_size());
+            let run = window.text_style().to_run(name.len());
+            let width = session_text_width(&mut self.session_label_cache, name, &run.font, font_size, || {
+                f32::from(window.text_system().layout_line(name, font_size, std::slice::from_ref(&run), None).width)
+            });
+            session_label_natural_width(width, f32::from(label_padding), f32::from(label_gap)).min(session_label_max_w)
+        });
+        let session_label = (session_label_max_w > 0.).then(|| {
+            session_label_name.map(|name| {
+                h_flex()
+                    .id("session-name")
+                    .flex_shrink_0()
+                    .max_w(px(session_label_max_w))
+                    .overflow_hidden()
+                    .h(px(26.))
+                    .mb(px(3.))
+                    .ml(px(control_margin))
+                    .px(label_padding)
+                    .gap(label_gap)
+                    .items_center()
+                    .rounded(theme::RADIUS_SM)
+                    .bg(p.hover)
+                    .border_1()
+                    .border_color(p.border)
+                    .text_xs()
+                    .text_color(p.text_secondary)
+                    .when(!popups_open, |d| d.tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Kayıtlı oturum")).build(w, cx)))
+                    .child(Icon::new(L::Layers).size(px(SESSION_ICON_SIZE)).text_color(p.accent))
+                    .child(div().min_w_0().truncate().child(name))
+            })
+        }).flatten();
         let (tabs, new_tab): (Option<AnyElement>, Option<AnyElement>) = if vertical_tabs {
             (None, None)
         } else {
-            let (tabs, plus) = self.render_top_tab_strip(p, window, cx);
+            let tab_strip_w = titlebar_tabs_width(self.viewport_w, session_label_width, control_margin);
+            let (tabs, plus) = self.render_top_tab_strip(p, tab_strip_w, control_margin, window, cx);
             (Some(tabs), Some(plus))
         };
 
@@ -4923,9 +5061,7 @@ impl Workspace {
             .child(
                 h_flex()
                     .h_full()
-                    // explicit width: the component's title bar never shrinks its content, so
-                    // many tabs would push the window buttons off-screen (min/max/close ~140 px)
-                    .w(px((self.viewport_w - vtab_w - 150.).max(200.)))
+                    .w(px(titlebar_content_width(self.viewport_w, vtab_w)))
                     .min_w_0()
                     .overflow_hidden()
                     .items_end()
@@ -4963,11 +5099,11 @@ impl Workspace {
     /// edge is dragged to widen it; collapsed, it is a narrow strip of icons.
     fn render_vertical_tabs(&mut self, p: &Palette, _window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let popups_open = self.popups_open(cx);
-        let (setting_w, collapsed) = {
+        let (setting_w, setting_collapsed) = {
             let s = cx.global::<crate::settings::Settings>();
             (s.vertical_tabs_width, s.vertical_tabs_collapsed)
         };
-        let width = vertical_tabs_width(setting_w, collapsed);
+        let (width, collapsed, room_for_full) = vertical_tabs_layout(setting_w, setting_collapsed, self.viewport_w);
         self.tab_lens = false;
         if self.tab_scrolled_to != Some(self.active) {
             // only when the active tab changes, so manual scrolling is not fought every frame
@@ -5011,15 +5147,26 @@ impl Workspace {
         };
         let search = icon_button("vtab-search", L::Search, t!("Sekmelerde ara"))
             .on_click(cx.listener(|this, _, window, cx| this.toggle_palette(crate::command_palette::PaletteMode::Tabs, window, cx)));
-        let collapse = icon_button(
-            "vtab-collapse",
-            if collapsed { L::PanelLeftOpen } else { L::PanelLeftClose },
-            if collapsed { t!("Sekme sütununu aç") } else { t!("Sekme sütununu daralt") },
-        )
-        .on_click(cx.listener(move |_, _, _, cx| {
-            crate::settings::update(cx, |s| s.vertical_tabs_collapsed = !collapsed);
-        }));
-        let header = h_flex().flex_shrink_0().h(theme::titlebar_h()).px_1().gap_1().items_center().child(search).child(div().flex_1()).child(collapse);
+        let collapse = room_for_full.then(|| {
+            icon_button(
+                "vtab-collapse",
+                if collapsed { L::PanelLeftOpen } else { L::PanelLeftClose },
+                if collapsed { t!("Sekme sütununu aç") } else { t!("Sekme sütununu daralt") },
+            )
+            .on_click(cx.listener(move |_, _, _, cx| {
+                crate::settings::update(cx, |s| s.vertical_tabs_collapsed = !setting_collapsed);
+            }))
+        });
+        let header = h_flex()
+            .flex_shrink_0()
+            .h(theme::titlebar_h())
+            .px_1()
+            .gap_1()
+            .items_center()
+            .when(!room_for_full, |d| d.justify_center())
+            .child(search)
+            .when(room_for_full, |d| d.child(div().flex_1()))
+            .children(collapse);
         let new_tab = h_flex()
             .id("vtab-new")
             .role(Role::Button)
@@ -5063,7 +5210,9 @@ impl Workspace {
             .child(header)
             .child(new_tab)
             .child(list)
-            .child(resize_handle("vtab-resize", ResizeVtabs, false))
+            .when(self.viewport_w >= VTAB_MIN_W + rf_core::previewpane::LIST_MIN_W, |d| {
+                d.child(resize_handle("vtab-resize", ResizeVtabs, false))
+            })
             .into_any_element()
     }
 
@@ -5275,7 +5424,8 @@ impl Workspace {
 
     /// Live drag of the tabs column's edge (issue 1790); the width is kept in settings, written once the drag settles.
     fn set_vertical_tabs_width(&mut self, w: f32, cx: &mut Context<Self>) {
-        let w = w.clamp(VTAB_MIN_W, VTAB_MAX_W);
+        let max_w = (self.viewport_w - rf_core::previewpane::LIST_MIN_W).clamp(VTAB_MIN_W, VTAB_MAX_W);
+        let w = w.clamp(VTAB_MIN_W, max_w);
         let (width, collapsed) = {
             let s = cx.global::<crate::settings::Settings>();
             (s.vertical_tabs_width, s.vertical_tabs_collapsed)
@@ -6076,6 +6226,7 @@ impl Workspace {
         &self,
         id: &'static str,
         icon: L,
+        button_px: f32,
         enabled: bool,
         p: &Palette,
         cx: &mut Context<Self>,
@@ -6095,7 +6246,7 @@ impl Workspace {
             .role(Role::Button)
             .aria_label(accessible_name(tooltip_text(id)))
             .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tooltip_text(id)).build(w, cx))
-            .size(px(32.))
+            .size(px(button_px))
             .flex_shrink_0()
             .flex()
             .items_center()
@@ -6113,9 +6264,11 @@ impl Workspace {
 
     /// Navigation row: back / forward / up / refresh, the Omnibar (one box for path, search and
     /// commands, like Files) and the Status Center button.
-    fn render_toolbar(&mut self, p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_toolbar(&mut self, available_width: f32, p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let popups_open = self.popups_open(cx);
         let explorer_look = cx.global::<crate::settings::Settings>().windows_file_explorer_theme;
+        let has_settings_button = cx.global::<crate::settings::Settings>().toolbar_extra.iter().any(|k| k == "settings");
+        let chrome = toolbar_chrome(available_width, explorer_look, has_settings_button);
         let tab = self.active_tab().read(cx);
         let can_back = tab.history.can_back();
         let can_fwd = tab.history.can_forward();
@@ -6143,7 +6296,8 @@ impl Workspace {
         let chip = active_query.filter(|_| !searching).map(|q| {
             h_flex()
                 .id("search-chip")
-                .flex_shrink_0()
+                .when(!chrome.compact, |d| d.flex_shrink_0())
+                .when(chrome.compact, |d| d.flex_shrink(1.).min_w(px(44.)))
                 .max_w(px(220.))
                 .h(px(24.))
                 .pl_2()
@@ -6172,13 +6326,14 @@ impl Workspace {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(|this, _, window, cx| this.enter_search(window, cx)))
         });
+        let mode_btn_px = chrome.mode_button_px;
         let mode_btn = |id: &'static str, icon: L, on: bool, tip: &'static str, cx: &mut Context<Self>, f: fn(&mut Self, &mut Window, &mut Context<Self>)| {
             div()
                 .id(id)
                 .role(Role::Button)
                 .aria_label(accessible_name(&crate::i18n::t_tip(tip)))
                 .aria_toggled(if on { Toggled::True } else { Toggled::False })
-                .size(px(28.))
+                .size(px(mode_btn_px))
                 .flex_shrink_0()
                 .flex()
                 .items_center()
@@ -6208,10 +6363,10 @@ impl Workspace {
             .aria_label(if searching { accessible_name(t!("Ara  (Ctrl+F)")) } else { t!("Adres").into() })
             .when(!searching, |d| d.aria_description(loc.path().map(|p| p.display().to_string()).unwrap_or_else(|| crate::i18n::td(&loc.title()).to_string())))
             .flex_1()
-            .min_w(px(160.))
+            .min_w(px(chrome.omnibar_min_w_px))
             .h(px(if explorer_look { 40. } else { 36. }))
-            .mx_1()
-            .pl_2()
+            .mx(px(chrome.omnibar_margin_x_px))
+            .pl(px(if chrome.compact { 6. } else { 8. }))
             .pr_1()
             .gap_1()
             .items_center()
@@ -6247,11 +6402,11 @@ impl Workspace {
                     cx.propagate();
                 }
             }))
-            .when(searching, |d| d.child(Icon::new(L::Search).size(px(14.)).text_color(p.text_secondary)))
+            .when(searching && !chrome.compact, |d| d.child(Icon::new(L::Search).size(px(14.)).text_color(p.text_secondary)))
             .child(div().flex_1().min_w_0().overflow_hidden().child(field))
             .children(suggestions)
             .children(chip)
-            .child(div().w(px(1.)).h(px(18.)).mx_1().bg(p.divider))
+            .when(!chrome.compact, |d| d.child(div().w(px(1.)).h(px(18.)).mx_1().bg(p.divider)))
             // (issue 736: while searching, the globe widens the scope to every indexed drive —
             // the scope a search on Home already has; the chip of a live everywhere-search is the same thing)
             .when(searching, |d| {
@@ -6264,42 +6419,49 @@ impl Workspace {
                     cx.notify();
                 }))
             })
-            .child(mode_btn("omni-cmd", L::SquareChevronRight, self.palette.is_some(), "Komut paleti  (Ctrl+Shift+P)", cx, |this, window, cx| {
-                this.toggle_command_palette(window, cx)
-            }))
-            .child(mode_btn("omni-search", L::Search, searching, "Ara  (Ctrl+F)", cx, |this, window, cx| this.enter_search(window, cx)))
+            .when(!chrome.compact, |d| {
+                d.child(mode_btn("omni-cmd", L::SquareChevronRight, self.palette.is_some(), "Komut paleti  (Ctrl+Shift+P)", cx, |this, window, cx| {
+                    this.toggle_command_palette(window, cx)
+                }))
+            })
+            .when(!chrome.compact || !searching, |d| {
+                d.child(mode_btn("omni-search", L::Search, searching, "Ara  (Ctrl+F)", cx, |this, window, cx| this.enter_search(window, cx)))
+            })
             .on_click(cx.listener(|this, _, window, cx| {
                 if !this.editing_address && !this.search_mode {
                     this.begin_address_edit(window, cx);
                 }
             }));
 
+        let nav_px = chrome.nav_button_px;
         h_flex()
+            .w_full()
+            .min_w_0()
             .h(px(theme::address_row_h(explorer_look)))
             .when(explorer_look, |d| d.bg(p.address_bg))
-            .px_2()
-            .gap(if explorer_look { px(16.) } else { px(4.) })
+            .px(px(chrome.pad_x_px))
+            .gap(px(chrome.gap_px))
             .items_center()
             .child(
                 div()
                     .flex_shrink_0()
                     .on_mouse_down(MouseButton::Right, cx.listener(|this, _, window, cx| this.show_history_menu(true, window, cx)))
-                    .child(self.nav_button("back", L::ArrowLeft, can_back, p, cx, |this, window, cx| this.nav_history(window, cx, |v, cx| v.back(cx)))),
+                    .child(self.nav_button("back", L::ArrowLeft, nav_px, can_back, p, cx, |this, window, cx| this.nav_history(window, cx, |v, cx| v.back(cx)))),
             )
             .child(
                 div()
                     .flex_shrink_0()
                     .on_mouse_down(MouseButton::Right, cx.listener(|this, _, window, cx| this.show_history_menu(false, window, cx)))
-                    .child(self.nav_button("fwd", L::ArrowRight, can_fwd, p, cx, |this, window, cx| this.nav_history(window, cx, |v, cx| v.forward(cx)))),
+                    .child(self.nav_button("fwd", L::ArrowRight, nav_px, can_fwd, p, cx, |this, window, cx| this.nav_history(window, cx, |v, cx| v.forward(cx)))),
             )
-            .child(self.nav_button("up", L::ArrowUp, can_up, p, cx, |this, window, cx| this.nav_history(window, cx, |v, cx| v.up(cx))))
-            .child(self.nav_button("refresh", L::RotateCw, true, p, cx, |this, _, cx| this.with_tab(cx, |v, cx| v.refresh(cx))))
+            .child(self.nav_button("up", L::ArrowUp, nav_px, can_up, p, cx, |this, window, cx| this.nav_history(window, cx, |v, cx| v.up(cx))))
+            .child(self.nav_button("refresh", L::RotateCw, nav_px, true, p, cx, |this, _, cx| this.with_tab(cx, |v, cx| v.refresh(cx))))
             .child(omnibar)
             .child(crate::status_center::render_button(&self.ops, p, cx))
             // Settings as a button of its own (in place of the sidebar's row, when asked for): beside the Status Center, in the row
             // that every page has. On the command bar it was gone wherever the bar is not drawn (Home, the Recycle Bin, Settings
             // itself) and with the bar switched off, and the sidebar's row was gone too (issue 399).
-            .when(cx.global::<crate::settings::Settings>().toolbar_extra.iter().any(|k| k == "settings"), |d| {
+            .when(has_settings_button, |d| {
                 // (a middle click opens it in a tab of its own, as the sidebar's row and a folder do: issue 1286)
                 d.child(
                     div()
@@ -6308,7 +6470,7 @@ impl Workspace {
                             MouseButton::Middle,
                             cx.listener(|this, ev: &MouseDownEvent, window, cx| this.open_tab_as_set(Location::Settings, ev.modifiers.shift, window, cx)),
                         )
-                        .child(self.nav_button("settings", L::Settings, true, p, cx, |this, w, cx| this.navigate(Location::Settings, w, cx))),
+                        .child(self.nav_button("settings", L::Settings, nav_px, true, p, cx, |this, w, cx| this.navigate(Location::Settings, w, cx))),
                 )
             })
     }
@@ -8774,6 +8936,10 @@ fn format_selection_status(
 
 /// Title bar: width of the leading corner button, tab width range.
 const TITLEBAR_LEAD: f32 = 32.;
+const TITLEBAR_WINDOW_BUTTONS_W: f32 = 150.;
+const TITLEBAR_NEW_TAB_SIZE: f32 = 28.;
+const SESSION_LABEL_MAX_W: f32 = 180.;
+const SESSION_ICON_SIZE: f32 = 13.;
 /// New tab: the "+" box grows to a tab, then the next "+" slides out from behind it.
 const TAB_ANIM_MS: u64 = 200;
 const PLUS_ANIM_MS: u64 = 160;
@@ -8804,7 +8970,6 @@ const TAB_CLOSE_W: f32 = 22. + 8.;
 /// The terminal button and its gap, on a tab that has one.
 const TAB_TERMINAL_W: f32 = 22. + 8.;
 const SIDEBAR_MIN: f32 = 160.;
-
 /// Where a drag over a pinned place's row (`top`..`bottom`, pointer at `y`) would pin: before it in the top quarter (`false`),
 /// after it in the bottom quarter (`true`), nowhere in between (there the drop goes into the folder).
 fn pin_insert_zone(top: f32, bottom: f32, y: f32) -> Option<bool> {
@@ -9075,6 +9240,45 @@ const RAIL_W: f32 = 56.;
 const RAIL_OUT_MS: u64 = 240;
 const RAIL_BOUNCE: f32 = 0.18;
 const RAIL_IN_MS: u64 = 130;
+
+fn titlebar_content_width(viewport_width: f32, vertical_tabs_width: f32) -> f32 {
+    (viewport_width - vertical_tabs_width - TITLEBAR_WINDOW_BUTTONS_W).max(0.)
+}
+
+fn session_label_max_width(viewport_width: f32, control_margin: f32) -> f32 {
+    (titlebar_tabs_width(viewport_width, None, control_margin) - TAB_MIN_W - control_margin).clamp(0., SESSION_LABEL_MAX_W)
+}
+
+fn titlebar_session_label_max_width(
+    viewport_width: f32,
+    vertical_tabs_width: f32,
+    vertical_tabs: bool,
+    control_margin: f32,
+) -> f32 {
+    if vertical_tabs {
+        (titlebar_content_width(viewport_width, vertical_tabs_width) - TITLEBAR_LEAD - control_margin).clamp(0., SESSION_LABEL_MAX_W)
+    } else {
+        session_label_max_width(viewport_width, control_margin)
+    }
+}
+
+fn session_label_natural_width(text_width: f32, padding: f32, gap: f32) -> f32 {
+    text_width + SESSION_ICON_SIZE + gap + 2. * padding + 2.
+}
+
+fn equal_tab_width(strip_width: f32, tabs: usize, gap: f32) -> f32 {
+    (strip_width / tabs.max(1) as f32 - gap).clamp(TAB_MIN_W, TAB_MAX_W)
+}
+
+fn titlebar_tabs_width(viewport_width: f32, session_label_width: Option<f32>, control_margin: f32) -> f32 {
+    let titlebar_width = titlebar_content_width(viewport_width, 0.);
+    let session_label_width = session_label_width.map_or(0., |width| width + control_margin);
+    (titlebar_width - TITLEBAR_LEAD - TITLEBAR_NEW_TAB_SIZE - control_margin - session_label_width).max(0.)
+}
+
+fn should_scroll_active_tab(last_scrolled_tab: Option<usize>, active_tab: usize, last_strip_width: f32, strip_width: f32) -> bool {
+    last_scrolled_tab != Some(active_tab) || strip_width < last_strip_width
+}
 
 /// The width of the sidebar that is coming out of the rail, for how far out it is (0: the rail's own width, 1: the full width;
 /// past 1 while the spring swings, by a few px). Never narrower than the rail.
@@ -10153,6 +10357,12 @@ impl Render for Workspace {
             self.tab_scrolled_to = None;
             self.tab_scroll = ScrollHandle::new();
         }
+        let vtab_w = if vertical_tabs {
+            let s = cx.global::<crate::settings::Settings>();
+            vertical_tabs_layout(s.vertical_tabs_width, s.vertical_tabs_collapsed, self.viewport_w).0
+        } else {
+            0.
+        };
         // the accent wash of the selected tab (Settings › Appearance › Theme): only that colour changes, so the rest of the title bar is
         // drawn as before
         let titlebar = {
@@ -10168,7 +10378,7 @@ impl Render for Workspace {
             tab_claimed: self.tab_lens_claimed,
             plus_claimed: self.plus_lens_claimed,
         };
-        let toolbar = self.render_toolbar(&p, window, cx);
+        let toolbar = self.render_toolbar((self.viewport_w - vtab_w).max(0.), &p, window, cx);
         let bookmarks_bar = self.render_bookmarks_bar(&p, window, cx);
         // the command bar acts on the tab's list: not in Settings, nor on Home's shelves…
         // (the Windows look keeps it on Home too by default, greyed out as Explorer's is: it went away and the page jumped up,
@@ -10187,14 +10397,8 @@ impl Render for Workspace {
         let filter_strip = self.render_filter_bar(&p, window, cx);
         // Adaptive layout (as Files does): a narrow window gives the list its room first by
         // hiding the preview, then the sidebar. The settings themselves are not changed.
-        const LIST_MIN: f32 = 380.;
         let side_w = if self.sidebar_rail { RAIL_W } else { self.sidebar_w };
-        let vtab_w = if vertical_tabs {
-            vertical_tabs_width(cx.global::<crate::settings::Settings>().vertical_tabs_width, cx.global::<crate::settings::Settings>().vertical_tabs_collapsed)
-        } else {
-            0.
-        };
-        let show_sidebar = self.sidebar_open && self.compact.is_none() && self.viewport_w >= side_w + vtab_w + LIST_MIN;
+        let show_sidebar = main_sidebar_visible(self.sidebar_open, self.compact.is_some(), self.viewport_w, side_w, vtab_w);
         // (at the right this is the old rule, `viewport_w >= preview_w + LIST_MIN + sidebar`; at the bottom the height decides)
         let preview_bottom = self.preview_at_bottom(cx);
         let side_used = if show_sidebar { side_w } else { 0. };
@@ -10555,26 +10759,39 @@ impl Render for Workspace {
                 }
             }
         };
-        let shelf = self.shelf_open.then(|| {
+        // (a search started on Home has no folder (`Location::path` is None, issue 377), but its results are files like any other:
+        // the pane shows them too, issue 2351)
+        let previewable = {
+            let loc = self.active_tab().read(cx).location();
+            loc.path().is_some() || matches!(loc, Location::Search { .. })
+        };
+        let content_left_border_w = if windows_theme { 0. } else { CONTENT_BORDER_W };
+        let content_right_inset_w = if !windows_theme && !compact { CONTENT_BORDER_W + CONTENT_CARD_RIGHT_MARGIN_W } else { 0. };
+        let main_row_width = (self.viewport_w - content_side_used - content_left_border_w - content_right_inset_w).max(0.);
+        let narrow_mode = cx.global::<crate::settings::Settings>().preview_narrow_mode;
+        let floating_preview = !preview_bottom && !room_for_preview && narrow_mode == crate::settings::NarrowPreviewMode::Float;
+        let force_normal_preview = narrow_mode == crate::settings::NarrowPreviewMode::Normal
+            && normal_narrow_preview_fits(preview_bottom, room_for_preview, main_row_width);
+        let has_room = room_for_preview || floating_preview || force_normal_preview;
+        let pane_shown = self.preview_open && self.compact.is_none() && has_room && previewable;
+        let right_preview_width = docked_right_preview_width(
+            pane_shown,
+            preview_bottom,
+            floating_preview,
+            force_normal_preview,
+            self.preview_w,
+            main_row_width,
+        );
+        let shelf_w = shelf_width(self.shelf_open, main_row_width, right_preview_width);
+        let shelf = shelf_w.map(|width| {
             div()
-                .w(px(260.))
+                .w(px(width))
                 .flex_shrink_0()
                 .h_full()
                 .border_l_1()
                 .border_color(p.divider)
                 .child(self.shelf.clone())
         });
-// (a search started on Home has no folder (`Location::path` is None, issue 377), but its results are files like any other:
-        // the pane shows them too, issue 2351)
-        let previewable = {
-            let loc = self.active_tab().read(cx).location();
-            loc.path().is_some() || matches!(loc, Location::Search { .. })
-        };
-        let narrow_mode = cx.global::<crate::settings::Settings>().preview_narrow_mode;
-        let floating_preview = !preview_bottom && !room_for_preview && narrow_mode == crate::settings::NarrowPreviewMode::Float;
-        let force_normal_preview = !room_for_preview && narrow_mode == crate::settings::NarrowPreviewMode::Normal;
-        let has_room = room_for_preview || floating_preview || force_normal_preview;
-        let pane_shown = self.preview_open && self.compact.is_none() && has_room && previewable;
         // the tabs in their column at the left (issue 1790), beside the toolbar and the file list
         let vertical_rail = vertical_tabs.then(|| self.render_vertical_tabs(&p, window, cx));
         // (the toolbar is drawn before this: a change of room draws once more, so its button follows)
@@ -10665,7 +10882,7 @@ impl Render for Workspace {
             let pair = self.preview_pair(cx);
             self.preview.update(cx, |pv, cx| pv.set_pair(pair, cx));
             if floating_preview {
-                let pw = self.preview_w.min((self.viewport_w - content_side_used - 40.).max(PREVIEW_MIN));
+                let pw = self.preview_w.min((main_row_width - 40.).max(PREVIEW_MIN)).min(main_row_width);
                 Some(
                     div()
                         .w(px(pw))
@@ -10681,14 +10898,9 @@ impl Render for Workspace {
                         .child(resize_handle("preview-resize", ResizePreview, true)),
                 )
             } else {
-                let pw = if force_normal_preview {
-                    self.preview_w.min((self.viewport_w - content_side_used - 220.).max(PREVIEW_MIN))
-                } else {
-                    self.preview_w
-                };
                 Some(
                     div()
-                        .w(px(pw))
+                        .w(px(right_preview_width))
                         .flex_shrink_0()
                         .h_full()
                         .relative()
@@ -11694,6 +11906,170 @@ mod pane_tests {
         assert_eq!(next_pane(Pane::Name, false, true, true), Pane::List);
         assert_eq!(next_pane(Pane::Name, true, false, true), Pane::Address, "the box is the last stop: it goes round");
         assert_eq!(next_pane(Pane::Address, false, true, true), Pane::Name);
+    }
+}
+
+#[cfg(test)]
+mod sidebar_width_tests {
+    use super::{VTAB_COLLAPSED_W, main_sidebar_visible, vertical_tabs_layout};
+    use rf_core::previewpane::LIST_MIN_W;
+
+    #[test]
+    fn narrow_main_window_hides_sidebar_and_restores_it_when_widened() {
+        let saved_sidebar_width = 232.;
+        let minimum_test_width = 320.;
+
+        assert!(!main_sidebar_visible(true, false, minimum_test_width, saved_sidebar_width, 0.));
+        assert!(main_sidebar_visible(true, false, saved_sidebar_width + LIST_MIN_W, saved_sidebar_width, 0.));
+        assert!(!main_sidebar_visible(true, false, saved_sidebar_width + LIST_MIN_W, saved_sidebar_width, VTAB_COLLAPSED_W));
+        assert!(main_sidebar_visible(
+            true,
+            false,
+            saved_sidebar_width + VTAB_COLLAPSED_W + LIST_MIN_W,
+            saved_sidebar_width,
+            VTAB_COLLAPSED_W,
+        ));
+    }
+
+    #[test]
+    fn compact_mode_keeps_the_sidebar_hidden_at_wide_sizes() {
+        let saved_sidebar_width = 232.;
+        let expanded_width = saved_sidebar_width + LIST_MIN_W;
+
+        assert!(!main_sidebar_visible(true, true, expanded_width, saved_sidebar_width, 0.));
+    }
+
+    #[test]
+    fn vertical_tabs_auto_collapse_in_narrow_snap_windows_and_restore_when_widened() {
+        assert_eq!(vertical_tabs_layout(360., false, 320.), (VTAB_COLLAPSED_W, true, false));
+        assert_eq!(vertical_tabs_layout(200., false, 320.), (VTAB_COLLAPSED_W, true, false));
+        assert_eq!(vertical_tabs_layout(200., false, 200. + LIST_MIN_W), (200., false, true));
+        assert_eq!(vertical_tabs_layout(200., true, 200. + LIST_MIN_W), (VTAB_COLLAPSED_W, true, true));
+    }
+}
+
+#[cfg(test)]
+mod responsive_chrome_tests {
+    use super::{
+        CONTENT_BORDER_W, CONTENT_CARD_RIGHT_MARGIN_W, NARROW_PREVIEW_LIST_MIN_W, SESSION_LABEL_MAX_W, SHELF_MIN_W,
+        SHELF_W, STATUS_CENTER_BUTTON_W, TAB_MIN_W, TITLEBAR_LEAD, TITLEBAR_NEW_TAB_SIZE, TITLEBAR_WINDOW_BUTTONS_W, VTAB_COLLAPSED_W,
+        docked_right_preview_width, normal_narrow_preview_fits, session_label_max_width, session_text_width, shelf_width,
+        should_scroll_active_tab, titlebar_content_width, titlebar_session_label_max_width, titlebar_tabs_width, toolbar_chrome,
+    };
+
+    #[test]
+    fn shelf_leaves_the_minimum_list_width_and_returns_when_the_window_expands() {
+        let content_row_at_320 = 320. - 8. - CONTENT_BORDER_W - CONTENT_CARD_RIGHT_MARGIN_W - CONTENT_BORDER_W;
+        let content_row_at_min_shelf = 558. - 8. - CONTENT_BORDER_W - CONTENT_CARD_RIGHT_MARGIN_W - CONTENT_BORDER_W;
+        let content_row_at_full_shelf = 658. - 8. - CONTENT_BORDER_W - CONTENT_CARD_RIGHT_MARGIN_W - CONTENT_BORDER_W;
+
+        assert_eq!(shelf_width(true, content_row_at_320, 0.), None);
+        assert_eq!(shelf_width(true, content_row_at_min_shelf, 0.), Some(SHELF_MIN_W));
+        assert_eq!(shelf_width(true, content_row_at_full_shelf, 0.), Some(SHELF_W));
+        assert_eq!(shelf_width(false, content_row_at_full_shelf, 0.), None);
+    }
+
+    #[test]
+    fn shelf_accounts_for_docked_and_floating_narrow_preview_modes() {
+        assert_eq!(shelf_width(true, 640., 100.), Some(SHELF_MIN_W));
+        assert_eq!(shelf_width(true, 639., 100.), None);
+        assert_eq!(docked_right_preview_width(true, false, true, false, 300., 560.), 0.);
+        assert_eq!(shelf_width(true, 560., docked_right_preview_width(true, false, true, false, 300., 560.)), Some(180.));
+        assert!(normal_narrow_preview_fits(false, false, 560.));
+        let forced_preview_w = docked_right_preview_width(true, false, false, true, 300., 560.);
+        assert_eq!(forced_preview_w, 300.);
+        assert!(560. - forced_preview_w >= NARROW_PREVIEW_LIST_MIN_W);
+        assert_eq!(shelf_width(true, 560., forced_preview_w), None);
+        let narrow_row_at_320_vtabs = 320. - VTAB_COLLAPSED_W - 2. * CONTENT_BORDER_W - CONTENT_CARD_RIGHT_MARGIN_W;
+        assert!(!normal_narrow_preview_fits(false, false, narrow_row_at_320_vtabs));
+        assert_eq!(docked_right_preview_width(false, false, false, false, 300., narrow_row_at_320_vtabs), 0.);
+    }
+
+    #[test]
+    fn toolbar_fits_at_320_with_vertical_tabs_and_explorer_theme() {
+        for explorer_look in [false, true] {
+            for has_settings in [false, true] {
+                for vtab_w in [0., VTAB_COLLAPSED_W] {
+                    let available = 320. - vtab_w;
+                    let chrome = toolbar_chrome(available, explorer_look, has_settings);
+                    let nav_count = 4. + if has_settings { 1. } else { 0. };
+                    let gap_count = nav_count + 1.;
+                    let outer = 2. * chrome.pad_x_px
+                        + nav_count * chrome.nav_button_px
+                        + STATUS_CENTER_BUTTON_W
+                        + gap_count * chrome.gap_px
+                        + 2. * chrome.omnibar_margin_x_px;
+                    let omnibar_room = available - outer;
+                    assert!(omnibar_room >= 92., "omnibar room {omnibar_room} at available={available}");
+                    assert!(omnibar_room >= chrome.omnibar_min_w_px);
+                }
+                let wide = toolbar_chrome(700., explorer_look, has_settings);
+                assert!(!wide.compact);
+                assert_eq!(wide.nav_button_px, 32.);
+                assert_eq!(wide.omnibar_min_w_px, 160.);
+            }
+        }
+    }
+
+    #[test]
+    fn narrower_tab_strip_scrolls_the_same_active_tab_and_widening_keeps_manual_position() {
+        assert!(should_scroll_active_tab(Some(2), 2, 112., 72.));
+        assert!(!should_scroll_active_tab(Some(2), 2, 72., 112.));
+        assert!(!should_scroll_active_tab(Some(2), 2, 72., 72.));
+        assert!(should_scroll_active_tab(Some(1), 2, 72., 72.));
+    }
+
+    #[test]
+    fn long_session_label_keeps_the_plus_and_minimum_tab_viewport_at_320_pixels() {
+        let label_max_width = session_label_max_width(320., 4.);
+        assert_eq!(label_max_width, 30.);
+        assert_eq!(session_label_max_width(1000., 4.), SESSION_LABEL_MAX_W);
+        assert_eq!(titlebar_tabs_width(320., Some(label_max_width), 4.), TAB_MIN_W);
+        assert_eq!(titlebar_content_width(320., VTAB_COLLAPSED_W), 320. - VTAB_COLLAPSED_W - TITLEBAR_WINDOW_BUTTONS_W);
+        assert_eq!(
+            titlebar_session_label_max_width(320., VTAB_COLLAPSED_W, true, 4.),
+            320. - VTAB_COLLAPSED_W - TITLEBAR_WINDOW_BUTTONS_W - TITLEBAR_LEAD - 4.,
+        );
+    }
+
+    #[test]
+    fn titlebar_tab_width_accounts_for_the_new_tab_button_with_its_padding() {
+        for margin in [3., 4., 6.] {
+            let tabs = titlebar_tabs_width(1000., None, margin);
+            assert_eq!(tabs + TITLEBAR_LEAD + TITLEBAR_NEW_TAB_SIZE + margin + TITLEBAR_WINDOW_BUTTONS_W, 1000.);
+        }
+    }
+
+    #[test]
+    fn two_equal_tabs_and_a_measured_session_label_fit_at_both_text_sizes() {
+        for (margin, padding, gap, expected_label) in [(4., 8., 6., 117.), (5., 10., 7.5, 122.5)] {
+            let label = super::session_label_natural_width(80., padding, gap);
+            assert_eq!(label, expected_label);
+            let strip = titlebar_tabs_width(600., Some(label), margin);
+            let tabs = 2. * (super::equal_tab_width(strip, 2, margin) + margin);
+            assert_eq!(tabs + margin + label + TITLEBAR_LEAD + margin + TITLEBAR_NEW_TAB_SIZE + TITLEBAR_WINDOW_BUTTONS_W, 600.);
+        }
+    }
+
+    #[test]
+    fn session_text_is_measured_only_when_shaping_inputs_change() {
+        use gpui_kit::{font, px, FontWeight};
+        let regular = font("Segoe UI");
+        let mut bold = regular.clone();
+        bold.weight = FontWeight::BOLD;
+        let mut cached = None;
+        let mut measurements = 0;
+        for (name, font, size, expected) in [
+            ("One", &regular, 12., 1), ("One", &regular, 12., 1), ("Two", &regular, 12., 2),
+            ("Two", &regular, 14., 3), ("Two", &bold, 14., 4), ("Two", &bold, 14., 4),
+        ] {
+            let width = session_text_width(&mut cached, name, font, px(size), || {
+                measurements += 1;
+                measurements as f32
+            });
+            assert_eq!(width, expected as f32);
+        }
+        assert_eq!(measurements, 4);
     }
 }
 
