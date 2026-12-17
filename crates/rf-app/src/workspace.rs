@@ -897,6 +897,11 @@ pub struct Workspace {
     /// Tab being opened with an animation: (its view, a serial so each opening animates anew).
     tab_anim: Option<(Entity<FolderView>, u64)>,
     tab_anim_serial: u64,
+    /// Settings → "dual_pane_tab_card": the card under a dual-pane tab that names its other pane's folder (see `tab_hovered`), the
+    /// tab the pointer rests on while the card waits to open, and a serial so each opening or closing animates anew.
+    tab_pane_card: Option<PaneCard>,
+    tab_card_wait: Option<u64>,
+    tab_card_serial: u64,
     /// Files dragged over an inactive tab: (tab, serial). Held still there, the tab opens.
     drag_hover_tab: Option<(usize, u64)>,
     /// Files are being dragged over the window: the sidebar shows its "drop here to pin" row.
@@ -1927,6 +1932,94 @@ fn duplicate_tabs<K: PartialEq>(keys: &[K], active: usize) -> Vec<usize> {
     gone
 }
 
+/// How long the card under a dual-pane tab takes to fold out or away, how long the pointer rests on the tab before it does, and its
+/// height (one line of small text).
+const PANE_CARD_MS: u64 = 180;
+const PANE_CARD_DELAY_MS: u64 = 250;
+const PANE_CARD_H: f32 = 26.;
+
+/// The card under a dual-pane tab (Settings → "dual_pane_tab_card"): the tab it is for (its left pane's entity), whether it is open
+/// or folding away, whether it folds out (it does not when it moves over from the tab beside), and a serial for its animation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PaneCard {
+    tab: u64,
+    open: bool,
+    grow: bool,
+    serial: u64,
+}
+
+/// The card after the pointer came onto (`on`) or left `tab`. A card that is showing, or still folding away, moves to the tab the
+/// pointer came onto as it is, without folding out again; leaving the tab whose card is open folds it away; anything else leaves it.
+fn pane_card_on_hover(card: Option<PaneCard>, tab: u64, on: bool, serial: u64) -> Option<PaneCard> {
+    match (card, on) {
+        (Some(_), true) => Some(PaneCard { tab, open: true, grow: false, serial }),
+        (None, true) => Some(PaneCard { tab, open: true, grow: true, serial }),
+        (Some(c), false) if c.tab == tab && c.open => Some(PaneCard { tab, open: false, grow: false, serial }),
+        (c, false) => c,
+    }
+}
+
+/// The card itself: the other pane's folder with the dual-pane icon, under the tab (`tab_w` wide at least, `tab_h` the tab's
+/// height). It is drawn over everything, deferred, so it moves neither the other tabs nor the list below, in the theme's card
+/// colours; it folds out and away by its height and opacity (at once with animations off).
+fn tab_pane_card(card: PaneCard, name: SharedString, tab_w: f32, tab_h: f32, p: &Palette) -> impl IntoElement {
+    let body = h_flex()
+        .id(("tab-pane-card", card.tab))
+        .w(px(tab_w.max(140.)))
+        .h(px(PANE_CARD_H))
+        .px_2()
+        .gap_2()
+        .items_center()
+        .overflow_hidden()
+        .rounded(theme::RADIUS_SM)
+        .bg(p.card_bg)
+        .border_1()
+        .border_color(p.border)
+        .shadow_md()
+        .text_xs()
+        .text_color(p.text_secondary)
+        .child(Icon::new(L::Columns2).size(px(12.)).flex_shrink_0().text_color(p.accent))
+        .child(div().min_w_0().flex_1().overflow_hidden().whitespace_nowrap().text_ellipsis().child(name));
+    let animate = crate::settings::animations();
+    let ms = std::time::Duration::from_millis(PANE_CARD_MS);
+    let body: AnyElement = match (card.open, animate) {
+        (true, true) if card.grow => body
+            .with_animation(("tab-pane-card-in", card.serial), Animation::new(ms).with_easing(ease_out_quint()), |el, t| {
+                el.h(px(PANE_CARD_H * t)).opacity(t)
+            })
+            .into_any_element(),
+        (true, _) => body.into_any_element(),
+        (false, true) => body
+            .with_animation(("tab-pane-card-out", card.serial), Animation::new(ms).with_easing(ease_out_quint()), |el, t| {
+                el.h(px(PANE_CARD_H * (1. - t))).opacity(1. - t)
+            })
+            .into_any_element(),
+        (false, false) => div().into_any_element(),
+    };
+    div().absolute().top(px(tab_h + 2.)).left_0().child(deferred(anchored().snap_to_window().child(body)))
+}
+
+#[cfg(test)]
+mod pane_card_tests {
+    use super::{PaneCard, pane_card_on_hover};
+
+    #[test]
+    fn the_card_folds_out_once_and_follows_the_pointer_along_the_tabs() {
+        let a = pane_card_on_hover(None, 1, true, 1);
+        assert_eq!(a, Some(PaneCard { tab: 1, open: true, grow: true, serial: 1 }), "from outside: it folds out");
+        // onto the tab beside it: the same card moves over without folding out again (no flicker)
+        let b = pane_card_on_hover(a, 2, true, 2);
+        assert_eq!(b, Some(PaneCard { tab: 2, open: true, grow: false, serial: 2 }));
+        // the late "left" of the first tab changes nothing
+        assert_eq!(pane_card_on_hover(b, 1, false, 3), b);
+        // leaving the tab whose card is open folds it away; coming back while it folds takes it up again at once
+        let closing = pane_card_on_hover(b, 2, false, 4);
+        assert_eq!(closing, Some(PaneCard { tab: 2, open: false, grow: false, serial: 4 }));
+        assert_eq!(pane_card_on_hover(closing, 3, true, 5), Some(PaneCard { tab: 3, open: true, grow: false, serial: 5 }));
+        assert_eq!(pane_card_on_hover(None, 3, false, 6), None, "no card: leaving opens none");
+    }
+}
+
 #[cfg(test)]
 mod duplicate_tab_tests {
     use super::duplicate_tabs;
@@ -2326,6 +2419,9 @@ impl Workspace {
             tab_strip_w: 0.,
             tab_anim: None,
             tab_anim_serial: 0,
+            tab_pane_card: None,
+            tab_card_wait: None,
+            tab_card_serial: 0,
             drag_hover_tab: None,
             sidebar_ext_drag: false,
             pin_insert: None,
@@ -2489,6 +2585,57 @@ impl Workspace {
 
     pub(crate) fn active_view(&self) -> Entity<FolderView> {
         self.active_tab().clone()
+    }
+
+    /// Settings → "dual_pane_tab_card": the pointer came onto (`on`) or left a dual-pane tab (`key`: its left pane). Coming from
+    /// outside the tabs the card opens after a moment, so a pointer on its way past the tab bar opens none; from another tab's card it
+    /// is there at once, without folding out again, so moving along the tabs does not make it flicker. Leaving, it folds away.
+    fn tab_hovered(&mut self, key: u64, on: bool, cx: &mut Context<Self>) {
+        if on {
+            self.tab_card_wait = Some(key);
+            if self.tab_pane_card.is_some() {
+                self.show_pane_card(key, cx);
+            } else {
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(std::time::Duration::from_millis(PANE_CARD_DELAY_MS)).await;
+                    let _ = this.update(cx, |this, cx| {
+                        if this.tab_card_wait == Some(key) {
+                            this.show_pane_card(key, cx);
+                        }
+                    });
+                })
+                .detach();
+            }
+            return;
+        }
+        if self.tab_card_wait == Some(key) {
+            self.tab_card_wait = None;
+        }
+        self.tab_card_serial += 1;
+        let next = pane_card_on_hover(self.tab_pane_card, key, false, self.tab_card_serial);
+        if next == self.tab_pane_card {
+            return;
+        }
+        self.tab_pane_card = next;
+        // (gone once it has folded away, unless the pointer came back to a tab meanwhile)
+        let serial = self.tab_card_serial;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(PANE_CARD_MS + 40)).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.tab_pane_card.is_some_and(|c| !c.open && c.serial == serial) {
+                    this.tab_pane_card = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn show_pane_card(&mut self, key: u64, cx: &mut Context<Self>) {
+        self.tab_card_serial += 1;
+        self.tab_pane_card = pane_card_on_hover(self.tab_pane_card, key, true, self.tab_card_serial);
+        cx.notify();
     }
 
     /// Open/Save dialog: another file type chosen (1-based).
@@ -4591,6 +4738,8 @@ impl Workspace {
         let tab_path = cx.global::<crate::settings::Settings>().tab_shows_path;
         // Settings > Appearance > "Dual pane: both panes' folders on the tab" (issue 915)
         let dual_tab_titles = cx.global::<crate::settings::Settings>().dual_pane_tab_titles;
+        // Settings > Dual pane > "Other pane's folder when pointing at a dual-pane tab"
+        let pane_card_on = cx.global::<crate::settings::Settings>().dual_pane_tab_card;
         let roomy = fit_names || tab_w >= 110.;
         let close_buttons = cx.global::<crate::settings::Settings>().tab_close_buttons;
         let mut tab_claimed = false;
@@ -4639,6 +4788,13 @@ impl Workspace {
                 (pane_title(tab.left.read(cx)), pane_title(right.read(cx)), tab.right_active)
             });
             let hint: Option<SharedString> = hints.get(i).cloned().flatten().filter(|_| path_title.is_none() && dual_parts.is_none() && custom.is_none()).map(|h| format!("@{h}").into());
+            // A dual-pane tab whose title names one pane only: the other pane's folder, for the card under the tab (see `tab_hovered`)
+            let other_pane: Option<SharedString> = tab.right.as_ref().filter(|_| pane_card_on && dual_parts.is_none()).map(|right| {
+                let other = if tab.right_active { &tab.left } else { right };
+                other.read(cx).title(cx).into()
+            });
+            let card_key = tab.left.entity_id().as_u64();
+            let pane_card = self.tab_pane_card.filter(|c| c.tab == card_key && other_pane.is_some());
             let shown: SharedString = match &dual_parts {
                 Some((l, r, _)) => format!("{l} | {r}").into(),
                 None => path_title.clone().unwrap_or_else(|| title.clone().into()),
@@ -4764,9 +4920,12 @@ impl Workspace {
                     )
                     // the folder's whole path on hover (issue 162: "I am unable to see a way to see the full path on tabs")
                     // (a pinned tab shows no name, so its tooltip is the name, and the folder when the name is not the folder's)
-                    .when_some(tab_tip.filter(|_| !popups_open), |d, tip| {
+                    // (the card under a dual-pane tab takes the place of the tooltip, which would stand over it)
+                    .when_some(tab_tip.filter(|_| !popups_open && other_pane.is_none()), |d, tip| {
                         d.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
                     })
+                    .when(other_pane.is_some(), |d| d.on_hover(cx.listener(move |this, on: &bool, _, cx| this.tab_hovered(card_key, *on, cx))))
+                    .when_some(pane_card.zip(other_pane.clone()), |d, (card, name)| d.child(tab_pane_card(card, name, tab_w, tab_h, &p)))
                     .when_some(term_dir, |d, dir| {
                         d.child(
                             div()

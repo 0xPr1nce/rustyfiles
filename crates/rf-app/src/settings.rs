@@ -1323,6 +1323,9 @@ pub struct Settings {
     /// focused pane's (issue 915). Works together with `tab_shows_path`: then both panes' paths are shown, cut at the end.
     /// The focused pane's part is highlighted, so the title still tells which pane is active.
     pub dual_pane_tab_titles: bool,
+    /// The pointer on a dual-pane tab whose title names only the active pane: a card folds out under the tab with the other pane's
+    /// folder, so the second pane of a tab can be told without switching to it. Off.
+    pub dual_pane_tab_card: bool,
     /// The share of the tab the first pane takes (the left one, or the upper one when stacked): the divider between the two panes is
     /// dragged (issue 284: "I kept trying to drag the middle divider, but I cannot"). 0.5 is the middle.
     pub dual_pane_split: f32,
@@ -2271,6 +2274,7 @@ impl Default for Settings {
             dual_pane_vertical: true,
             dual_pane_paths: true,
             dual_pane_tab_titles: false,
+            dual_pane_tab_card: false,
             dual_pane_split: 0.5,
             menu: MenuPrefs::default(),
             convert_defaults: Default::default(),
@@ -4560,6 +4564,17 @@ dock_own_notifications = 3
         assert!(parsed.vertical_tabs);
         assert_eq!(parsed.vertical_tabs_width, 240.0);
         assert!(parsed.vertical_tabs_collapsed);
+    }
+
+    /// The card under a dual-pane tab is a new way of the tab bar: off until the user turns it on, and kept once on.
+    #[test]
+    fn dual_pane_tab_card_defaults_off_and_round_trips() {
+        assert!(!Settings::default().dual_pane_tab_card);
+        let older = Settings::parse_lenient("theme = \"dark\"
+").unwrap();
+        assert!(!older.dual_pane_tab_card);
+        let custom = Settings { dual_pane_tab_card: true, ..Default::default() };
+        assert!(Settings::parse_lenient(&toml::to_string_pretty(&custom).unwrap()).unwrap().dual_pane_tab_card);
     }
 
     #[test]
