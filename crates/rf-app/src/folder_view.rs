@@ -1717,7 +1717,7 @@ pub struct FolderView {
     parent_row_h: Pixels,
     /// Settings → `tc_keys` is on (set at every paint): with no item marked, the commands act on the item under the cursor, as in
     /// Total Commander, and the arrow keys move the cursor and leave the marks alone.
-    tc_on: bool,
+    pub(crate) tc_on: bool,
     pub loading: bool,
     pub error: Option<String>,
     pub load_ms: Option<u128>,
