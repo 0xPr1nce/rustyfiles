@@ -3298,6 +3298,13 @@ impl FolderView {
         if this_pc_to_home(cx.global::<crate::settings::Settings>().this_pc_opens_home, self.location()) {
             self.history.replace_current(Location::Home);
         }
+        // The Downloads page is let go when the tab leaves it: it asks the add-on every 600 ms for
+        // as long as it exists. Coming back makes it again and asks at once, as the Recycle Bin
+        // page already does. The disk usage page stays: going from the analysis into a folder and
+        // back must not scan the drive again.
+        if !downloads_kept(self.location()) {
+            self.downloads = None;
+        }
         // (another listing: a click made before it is not the first click of a double click in it)
         self.load_serial += 1;
         // (the ".." row of the folder that goes does not keep the keyboard in the next one)
@@ -13145,6 +13152,13 @@ pub(crate) fn autoscroll_frame_step(dy: f32, dt: Duration) -> f32 {
     autoscroll_speed(dy) * dt.as_secs_f32().clamp(0.001, 0.05)
 }
 
+/// Whether the place the tab is on keeps its Downloads page: it is made when the page is first
+/// shown and let go when the tab leaves it, so a tab that once showed Downloads does not ask the
+/// add-on every 600 ms for the rest of its life. Pure.
+fn downloads_kept(at: &Location) -> bool {
+    matches!(at, Location::Downloads)
+}
+
 /// Over the view while the auto-scroll runs: the mark at the spot of the wheel click, and a layer that takes the next press (any
 /// button) to end it, so that press does nothing else. A wheel held and moved ends it on its release.
 fn autoscroll_layer(anchor: Point<Pixels>, p: &Palette, cx: &mut Context<FolderView>) -> AnyElement {
@@ -14556,6 +14570,15 @@ mod autoscroll_tests {
         assert!((at_60 - at_144).abs() < 1., "{at_60} {at_144} pixels a second");
         // a frame that took half a second waits no longer than a 50 ms one
         assert_eq!(super::autoscroll_frame_step(200., Duration::from_millis(50)), super::autoscroll_frame_step(200., Duration::from_millis(500)));
+    }
+
+    #[test]
+    fn downloads_are_kept_only_on_their_own_page() {
+        use std::path::PathBuf;
+        assert!(super::downloads_kept(&super::Location::Downloads));
+        assert!(!super::downloads_kept(&super::Location::DiskUsage(PathBuf::from("C:\\"))));
+        assert!(!super::downloads_kept(&super::Location::Home));
+        assert!(!super::downloads_kept(&super::Location::Path(PathBuf::from("C:\\"))));
     }
 
     /// Discord, 2026-12-04: a drag near the list's top or bottom edge scrolls it, faster nearer the edge; the middle stays still.
