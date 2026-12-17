@@ -1326,6 +1326,7 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
                 if at.cat == nav::Cat::General {
                     cards.insert(0, run_mode_card(p, &s));
                     cards.insert(1, launch_window_card(p, &s));
+                    cards.insert(2, reuse_window_card(p, &s));
                 }
                 (cat_name.to_string(), cards)
             }
@@ -1858,6 +1859,17 @@ fn launch_window_card(p: &Palette, s: &Settings) -> AnyElement {
             vec![(false, t!("Yeni sekmede").to_string()), (true, t!("Yeni pencerede").to_string())],
             |s, v| s.launch_in_new_window = v,
         ),
+    )
+}
+
+/// Starting rustyfiles again with no folder (`reuse_window_on_launch`): the open window comes to the front instead of getting a Home tab.
+fn reuse_window_card(p: &Palette, s: &Settings) -> AnyElement {
+    card(
+        p,
+        L::AppWindow,
+        t!("rustyfiles'ı yeniden başlatmak açık pencereyi öne getirsin"),
+        Some(t!("Başlat menüsünden, bir kısayoldan ya da rustyfiles.exe ile klasör vermeden yeniden açınca, açık pencere (küçültülmüşse geri yüklenerek) öne gelir ve yeni sekme eklenmez. Yeni pencere Ctrl+N ile ya da menüden açılır.")),
+        sw("reuse-window", p, s.reuse_window_on_launch, |s, v| s.reuse_window_on_launch = v),
     )
 }
 
@@ -6214,6 +6226,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         // (also at the top of General's own page, above its sub-pages; here the search finds it)
         run_mode_card(p, s),
         launch_window_card(p, s),
+        reuse_window_card(p, s),
         card(
             p,
             L::Power,

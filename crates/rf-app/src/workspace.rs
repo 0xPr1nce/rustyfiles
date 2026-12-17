@@ -1860,6 +1860,11 @@ pub fn route_ipc_shown(msg: String, cx: &mut App) -> bool {
         Some(file) => (format!("{SELECT_PREFIX}{file}"), true),
         None => (msg, false),
     };
+    // Settings → `reuse_window_on_launch`: a start with no folder only brings the open window forward, no new tab
+    if msg.trim().is_empty() && !ours && cx.global::<crate::settings::Settings>().reuse_window_on_launch && bring_forward_open_window(cx) {
+        crate::shell::desktop::open::mark("main: the open window was brought forward, no tab");
+        return true;
+    }
     let (loc, select) = if msg.trim().is_empty() {
         (untargeted_launch_tab(cx.global::<crate::settings::Settings>()), None)
     } else {
@@ -1913,6 +1918,31 @@ pub fn route_ipc_shown(msg: String, cx: &mut App) -> bool {
     let made = crate::open_main_window_in_front_with_start(start, None, cx).is_some();
     crate::shell::desktop::open::mark("main: a new window was made for the place");
     made
+}
+
+/// The newest main window (not an Open/Save picker) comes to the front, restored if it was minimised, as a launch from another program
+/// brings one (see `route_ipc_shown`). False when there is none.
+pub(crate) fn bring_forward_open_window(cx: &mut App) -> bool {
+    let list = cx.try_global::<OpenWorkspaces>().map(|g| g.0.clone()).unwrap_or_default();
+    for (handle, ws) in list.into_iter().rev() {
+        let Some(ws) = ws.upgrade() else { continue };
+        if ws.read(cx).picker.is_some() {
+            continue;
+        }
+        let ok = handle
+            .update(cx, |_, window, _| {
+                let hwnd = crate::look::window::hwnd_of(window);
+                rf_win::window::reveal_workspace(hwnd);
+                if hwnd == 0 || rf_win::switcher::activate::activate(&mut rf_win::switcher::activate::Win32Ops, hwnd) == rf_win::switcher::activate::Outcome::Gone {
+                    window.activate_window();
+                }
+            })
+            .is_ok();
+        if ok {
+            return true;
+        }
+    }
+    false
 }
 
 /// A file shown in its folder, selected, in a new tab of the window the request came from (`from`). When that window is no file
