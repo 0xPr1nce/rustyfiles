@@ -1725,6 +1725,8 @@ pub struct FolderView {
     reselect: Option<String>,
     /// `reselect` names an item just renamed: it is given up if the user has gone on to another item meanwhile (`apply_reselect`).
     reselect_renamed: bool,
+    /// A file typed into the address field (Explorer opens it): selected and opened once its folder is listed (`apply_reselect`).
+    open_after_load: Option<PathBuf>,
     /// The List filled column by column scrolls sideways to this item once its columns are laid out for the folder now shown: a
     /// Back put back only the up-and-down place, and in a folder wider than the window it landed at the first column (issue 1276).
     list_reveal: Option<String>,
@@ -2197,6 +2199,7 @@ impl FolderView {
             own_cols: None,
             focus: cx.focus_handle(),
             reselect: None,
+            open_after_load: None,
             reselect_renamed: false,
             list_reveal: None,
             menu_after_load: None,
@@ -4252,6 +4255,22 @@ impl FolderView {
                 let mut o = base.offset();
                 o.y = y;
                 base.set_offset(o);
+            }
+        }
+        if let Some(file) = self.open_after_load.take() {
+            let name = file.file_name().map(|n| n.to_string_lossy().into_owned());
+            if self.location().path() == file.parent() && let Some(name) = name {
+                match self.visible.iter().position(|&i| *self.entries[i as usize].name == *name) {
+                    Some(vi) => {
+                        self.select_only(vi);
+                        let line = self.scroll_line(vi);
+                        self.scroll.scroll_to_item(line, ScrollStrategy::Center);
+                        let ei = self.visible[vi];
+                        self.open_entry(ei, cx);
+                    }
+                    // not listed (a hidden file with hidden files off): it is still the file that was typed
+                    None => open_in_background(file, cx),
+                }
             }
         }
         // in the columns layout a folder is entered on its first item, as in yazi (issue 51: "When entering a folder, you first have
@@ -8431,6 +8450,12 @@ impl FolderView {
         }
         let target = self.parent_of(ei)?.join(&**new);
         (!target.exists()).then_some(target)
+    }
+
+    /// The address field was given the path of a FILE (`workspace/address_cmd.rs`): the caller has navigated to its folder; once
+    /// that is listed the file is selected and opened as a double-click would (`apply_reselect`).
+    pub(crate) fn open_file_after_load(&mut self, file: PathBuf, _cx: &mut Context<Self>) {
+        self.open_after_load = Some(file);
     }
 
     fn open_entry(&mut self, ei: u32, cx: &mut Context<Self>) {
