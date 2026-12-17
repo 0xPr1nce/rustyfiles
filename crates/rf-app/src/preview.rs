@@ -237,6 +237,30 @@ fn pane_ask_px(e: &Entry, want: u32) -> u32 {
     if icons::has_own_icon(e) { want.min(256) } else { want }
 }
 
+/// What [`Preview::set_target`] does with the item the workspace now points at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TargetDecision {
+    /// Nothing changed in a way the pane shows: keep the stored entry and its picture.
+    Same,
+    /// The same path, size and time, but the entry's name or localized label changed (a rename's
+    /// listing just landed, issue 3526): keep the picture and text open and refresh the stored
+    /// entry only, so the name line follows. A reload here would flash the pane for no reason.
+    Renamed,
+    /// A different item, or the same path with new contents: the full reload below.
+    New,
+}
+
+/// Whether the pane keeps, refreshes or reloads for `next` beside the entry it already shows.
+fn target_decision(shown: &Option<(PathBuf, Entry)>, next: &Option<(PathBuf, Entry)>) -> TargetDecision {
+    match (shown, next) {
+        (Some((a, ea)), Some((b, eb))) if a == b && ea.modified_ms == eb.modified_ms && ea.size == eb.size => {
+            if ea.shown() == eb.shown() { TargetDecision::Same } else { TargetDecision::Renamed }
+        }
+        (None, None) => TargetDecision::Same,
+        _ => TargetDecision::New,
+    }
+}
+
 impl Preview {
     pub fn new(images: Entity<ImageCache>, cx: &mut Context<Self>) -> Self {
         cx.observe(&images, |_, _, cx| cx.notify()).detach();
@@ -937,13 +961,21 @@ impl Preview {
 
     /// Called by the workspace whenever the focused item may have changed.
     pub fn set_target(&mut self, target: Option<(PathBuf, Entry)>, cx: &mut Context<Self>) {
-        let same = match (&self.target, &target) {
-            (Some((a, ea)), Some((b, eb))) => a == b && ea.modified_ms == eb.modified_ms && ea.size == eb.size,
-            (None, None) => true,
-            _ => false,
-        };
-        if same {
-            return;
+        match target_decision(&self.target, &target) {
+            TargetDecision::Same => return,
+            TargetDecision::Renamed => {
+                // The same file, but the name it is drawn under has changed: a rename whose listing has
+                // just landed (issue 3526), or a folder's localized label arriving. The picture and the
+                // text already open belong to this path and stay; only the stored entry is refreshed, so
+                // the name line shows the new name instead of the one from before the rename. Comparing
+                // only path, size and time used to drop this update, leaving the pane one rename behind.
+                if let (Some((_, eb)), Some((_, stored))) = (&target, &mut self.target) {
+                    *stored = eb.clone();
+                }
+                cx.notify();
+                return;
+            }
+            TargetDecision::New => {}
         }
         self.target = target;
         self.changed_at = std::time::Instant::now();
@@ -1899,5 +1931,40 @@ mod tests {
             assert!(!has_picture_to_ask(&e), "{}", e.name);
             assert_eq!(pane_ask_px(&e, 384), 384, "{}", e.name);
         }
+    }
+
+    /// Issue 3526: after a rename the listing arrives under the new name at the same path, size and time.
+    /// The pane must refresh its stored entry there instead of dropping it, or its name line stays one
+    /// rename behind (the old comparison ignored the name); the picture and text stay, so no reload.
+    #[test]
+    fn a_renamed_entry_at_the_same_path_refreshes_instead_of_reloading() {
+        use super::{TargetDecision, target_decision};
+        use std::path::PathBuf;
+        let path = PathBuf::from(r"C:\media\name1.mp4");
+        let shown = Some((path.clone(), Entry::new("name0.mp4", EntryKind::File, 4096, 100, 0, 0)));
+        let renamed = Some((path.clone(), Entry::new("name1.mp4", EntryKind::File, 4096, 100, 0, 0)));
+        assert_eq!(target_decision(&shown, &renamed), TargetDecision::Renamed);
+        // and the refresh `set_target` runs on that decision stores the new name
+        let mut stored = shown.clone();
+        if let (Some((_, eb)), Some((_, slot))) = (&renamed, &mut stored) {
+            *slot = eb.clone();
+        }
+        assert_eq!(stored.unwrap().1.name.as_ref(), "name1.mp4");
+        // a second rename brings the next name, never the previous one back
+        let again = Some((path.clone(), Entry::new("name2.mp4", EntryKind::File, 4096, 100, 0, 0)));
+        let mut stored = Some((path.clone(), Entry::new("name1.mp4", EntryKind::File, 4096, 100, 0, 0)));
+        assert_eq!(target_decision(&stored, &again), TargetDecision::Renamed);
+        if let (Some((_, eb)), Some((_, slot))) = (&again, &mut stored) {
+            *slot = eb.clone();
+        }
+        assert_eq!(stored.unwrap().1.name.as_ref(), "name2.mp4");
+        // the same entry again is no change, and new contents still reload
+        let same = Some((path.clone(), Entry::new("name1.mp4", EntryKind::File, 4096, 100, 0, 0)));
+        assert_eq!(target_decision(&same, &same), TargetDecision::Same);
+        let grown = Some((path.clone(), Entry::new("name1.mp4", EntryKind::File, 8192, 100, 0, 0)));
+        assert_eq!(target_decision(&same, &grown), TargetDecision::New);
+        let other = Some((PathBuf::from(r"C:\media\other.mp4"), Entry::new("other.mp4", EntryKind::File, 4096, 100, 0, 0)));
+        assert_eq!(target_decision(&same, &other), TargetDecision::New);
+        assert_eq!(target_decision(&None, &None), TargetDecision::Same);
     }
 }

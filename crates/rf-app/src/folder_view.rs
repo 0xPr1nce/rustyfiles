@@ -8147,7 +8147,15 @@ impl FolderView {
         }
         let ei = self.cursor_entry()?;
         let e = self.entries.get(ei as usize)?;
-        Some((self.path_of(ei)?, e.clone()))
+        // (a rename that has landed on the disk but not yet in the listing: the row already shows
+        // the new name, so the pane carries it too instead of Entry.name's old one — issue 3526)
+        let mut e = e.clone();
+        if let Some((old, new)) = &self.renamed
+            && *e.name == **old
+        {
+            e.name = new.clone();
+        }
+        Some((self.path_of(ei)?, e))
     }
 
     pub(crate) fn entry(&self, ei: u32) -> &Entry {
