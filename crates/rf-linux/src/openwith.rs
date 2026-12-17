@@ -37,6 +37,70 @@ pub fn handlers(ext: &str) -> Vec<App> {
         .collect()
 }
 
+/// "Choose another app": every program that opens files and is shown in the desktop's app list, by name, but the ones
+/// `handlers(ext)` offers already. Linux has no chooser of its own to hand this to (the portal's needs a window of the
+/// desktop's toolkit to sit on), so the menu lists them.
+pub fn other_apps(ext: &str) -> Vec<App> {
+    let dirs = Dirs::from_env();
+    let offered: Vec<String> = apps_for(ext, &dirs).into_iter().map(|e| e.name).collect();
+    others(&offered, all_apps(&dirs))
+        .into_iter()
+        .map(|e| {
+            let icon = find_icon(&e.icon, &dirs.data);
+            App { name: e.name, id: e.id, icon_location: e.icon, icon_index: 0, icon }
+        })
+        .collect()
+}
+
+/// The programs of `all` that open files and are not in `offered`, by name.
+fn others(offered: &[String], all: Vec<Entry>) -> Vec<Entry> {
+    let mut out: Vec<Entry> = all.into_iter().filter(|e| !e.no_display && takes_files(&e.exec) && !offered.contains(&e.name)).collect();
+    out.sort_by_key(|e| e.name.to_lowercase());
+    out.dedup_by(|a, b| a.name == b.name);
+    out
+}
+
+/// Whether an `Exec` line has a place for files (a program without one would start without the file).
+fn takes_files(exec: &str) -> bool {
+    split_exec(exec).iter().any(|w| ["%f", "%F", "%u", "%U"].iter().any(|c| w.contains(c)))
+}
+
+/// Every application of the data folders, each desktop id once (the first folder's wins; `a/b.desktop` is `a-b.desktop`).
+fn all_apps(dirs: &Dirs) -> Vec<Entry> {
+    let lang = std::env::var("LC_ALL").or_else(|_| std::env::var("LC_MESSAGES")).or_else(|_| std::env::var("LANG")).unwrap_or_default();
+    let mut seen: Vec<String> = Vec::new();
+    let mut out = Vec::new();
+    for d in &dirs.data {
+        let apps = d.join("applications");
+        let mut stack = vec![apps.clone()];
+        while let Some(dir) = stack.pop() {
+            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            for e in rd.flatten() {
+                let path = e.path();
+                if e.file_type().is_ok_and(|t| t.is_dir()) {
+                    stack.push(path);
+                    continue;
+                }
+                if path.extension().is_none_or(|x| x != "desktop") {
+                    continue;
+                }
+                let Ok(rel) = path.strip_prefix(&apps) else { continue };
+                let id = rel.to_string_lossy().replace('/', "-");
+                if seen.contains(&id) {
+                    continue;
+                }
+                seen.push(id.clone());
+                if let Ok(text) = std::fs::read_to_string(&path)
+                    && let Some(entry) = parse_entry(&id, &path, &text, &lang)
+                {
+                    out.push(entry);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The extension (".glb") "Open with" lists programs for: the items' own, when they all have the same one.
 pub fn ext_for_items(items: &[PathBuf]) -> Option<String> {
     let ext = |p: &Path| p.extension().map(|e| format!(".{}", e.to_string_lossy().to_lowercase()));
@@ -47,7 +111,12 @@ pub fn ext_for_items(items: &[PathBuf]) -> Option<String> {
 /// Opens `items` with the program `id` (its `.desktop` file id, [`App::id`]) among those offered for `ext`.
 pub fn invoke(ext: &str, id: &str, items: &[PathBuf]) -> anyhow::Result<()> {
     let dirs = Dirs::from_env();
-    let entry = apps_for(ext, &dirs).into_iter().find(|e| e.id == id).ok_or_else(|| anyhow::anyhow!("no program {id:?} for {ext}"))?;
+    // (a program of "Choose another app" is not one of the type's: it is looked for among all of them)
+    let entry = apps_for(ext, &dirs)
+        .into_iter()
+        .find(|e| e.id == id)
+        .or_else(|| all_apps(&dirs).into_iter().find(|e| e.id == id))
+        .ok_or_else(|| anyhow::anyhow!("no program {id:?} for {ext}"))?;
     let dir = items.first().and_then(|p| p.parent()).map(Path::to_path_buf);
     for argv in command_lines(&entry, items) {
         let (program, args) = argv.split_first().ok_or_else(|| anyhow::anyhow!("{}: empty Exec line", entry.id))?;
@@ -87,6 +156,8 @@ pub(crate) struct Entry {
     pub name: String,
     pub exec: String,
     pub icon: String,
+    /// `NoDisplay=true`: a program that opens files but is not in the app list (offered for its types, not among all)
+    pub no_display: bool,
 }
 
 /// The programs for `ext`, in the order they are offered.
@@ -309,7 +380,7 @@ pub(crate) fn parse_entry(id: &str, path: &Path, text: &str, lang: &str) -> Opti
         .iter()
         .filter(|k| k.as_str() != "Name[]")
         .find_map(|k| keys.get(k).filter(|v| !v.is_empty()).cloned())?;
-    Some(Entry { id: id.to_string(), path: path.to_path_buf(), name, exec, icon: keys.get("Icon").cloned().unwrap_or_default() })
+    Some(Entry { id: id.to_string(), path: path.to_path_buf(), name, exec, icon: keys.get("Icon").cloned().unwrap_or_default(), no_display: yes("NoDisplay") })
 }
 
 /// The command lines that open `items` with `entry`: one when its `Exec` takes a list (`%F`, `%U`), else one per item.
@@ -444,7 +515,7 @@ mod tests {
     }
 
     fn entry(exec: &str) -> Entry {
-        Entry { id: "t.desktop".into(), path: "/usr/share/applications/t.desktop".into(), name: "Tool".into(), exec: exec.into(), icon: "tool".into() }
+        Entry { id: "t.desktop".into(), path: "/usr/share/applications/t.desktop".into(), name: "Tool".into(), exec: exec.into(), icon: "tool".into(), no_display: false }
     }
 
     fn files(names: &[&str]) -> Vec<PathBuf> {
@@ -523,6 +594,25 @@ mod tests {
         std::fs::write(root.join("mime/globs2"), "#comment\n40:text/x-generic:*.c\n50:text/x-csrc:*.c\n50:text/x-c++src:*.C:cs\n").unwrap();
         assert_eq!(mime_of("c", std::slice::from_ref(&root)).as_deref(), Some("text/x-csrc"));
         assert_eq!(mime_of("C", std::slice::from_ref(&root)).as_deref(), Some("text/x-c++src"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn another_app_is_any_listed_program_that_opens_files_but_the_offered_ones() {
+        let root = scratch("others");
+        let apps = root.join("applications");
+        std::fs::create_dir_all(apps.join("sub")).unwrap();
+        let w = |p: &str, body: &str| std::fs::write(apps.join(p), format!("[Desktop Entry]\nType=Application\n{body}\n")).unwrap();
+        w("ed.desktop", "Name=Editor\nExec=ed %f");
+        w("paint.desktop", "Name=paint\nExec=paint %U");
+        w("sub/viewer.desktop", "Name=Viewer\nExec=viewer %F");
+        w("clock.desktop", "Name=Clock\nExec=clock");
+        w("helper.desktop", "Name=Helper\nExec=helper %f\nNoDisplay=true");
+        let dirs = Dirs { config: vec![], data: vec![root.clone()] };
+        let all = all_apps(&dirs);
+        assert!(all.iter().any(|e| e.id == "sub-viewer.desktop"), "a program in a subfolder has the folder in its id");
+        let names: Vec<String> = others(&["Editor".to_string()], all).into_iter().map(|e| e.name).collect();
+        assert_eq!(names, ["paint", "Viewer"]);
         let _ = std::fs::remove_dir_all(&root);
     }
 
