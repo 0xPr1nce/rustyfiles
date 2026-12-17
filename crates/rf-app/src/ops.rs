@@ -602,8 +602,11 @@ impl FolderView {
             vec![
                 crate::prompt::Button::new(t!("Sil"), crate::prompt::Kind::Danger, move |_, _, cx| {
                     let view = view.clone();
-                    crate::status_center::delete_in_shell(cx, paths.clone(), move |cx| {
-                        let _ = view.update(cx, |v, cx| v.refresh(cx));
+                    let gone: std::collections::HashSet<String> = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+                    crate::status_center::delete_in_shell(cx, paths.clone(), move |ok, cx| {
+                        // done: the items leave the list as it stands, nothing is read again; not done (stopped, an item the device
+                        // kept): the folder is read again in the background and merged (see `folder_view::shell_merge`)
+                        let _ = view.update(cx, |v, cx| if ok { v.remove_shell_items(&gone, cx) } else { v.refresh(cx) });
                     });
                     Ok(())
                 }),

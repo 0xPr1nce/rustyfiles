@@ -41,6 +41,8 @@ pub(crate) use sel_duration::SelectionDuration;
 pub(crate) mod sort_ext;
 /// The marks of a compared split tab ("Panelleri karşılaştır").
 pub(crate) mod compare;
+// (a phone's folder read again by a merge, not from nothing)
+mod shell_merge;
 
 #[derive(Clone)]
 pub(crate) enum RenameInput {
@@ -1649,6 +1651,13 @@ pub struct FolderView {
     pub(crate) shell_items: Vec<rf_win::shellfolder::ShellChild>,
     /// Parsing names of the items shown from a kept list that the listing now running has not found again (Msg::ShellKept).
     shell_kept: std::collections::HashSet<String>,
+    /// Where each item shown from a kept list stands (`shell_items`), so the listing's fresher reading of it replaces it there.
+    shell_kept_ix: HashMap<String, usize>,
+    /// A phone's folder read again by a merge (`shell_merge`): the wait that gathers the asks, the reading under way, and how many
+    /// merges this view made (for the log).
+    shell_merge_wait: Option<Task<()>>,
+    shell_merge_task: Option<Task<()>>,
+    shell_merges: u64,
     /// Shell folders only: the shell's name for the folder (when the location carries none).
     shell_title: Option<String>,
     /// [`Msg::ShellTrail`]: the folders above a shell folder (a phone's storage, DCIM...) for the address bar's segments.
@@ -2151,6 +2160,10 @@ impl FolderView {
             tag_paths: Vec::new(),
             shell_items: Vec::new(),
             shell_kept: std::collections::HashSet::new(),
+            shell_kept_ix: HashMap::new(),
+            shell_merge_wait: None,
+            shell_merge_task: None,
+            shell_merges: 0,
             shell_title: None,
             shell_trail: Vec::new(),
             search_stage: None,
@@ -2961,8 +2974,16 @@ impl FolderView {
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        // (a customised folder's icon may have changed without its time or attributes: ask for those again)
+        // A phone's folder (any shell folder that is listed): read again in the background and merged, the list and its pictures
+        // staying on the screen; asks close together are one reading (see `shell_merge`). Read from nothing, every picture was
+        // asked of the phone again after deleting one photo.
+        // (a customised folder's icon may have changed without its time or attributes: ask for those again; a phone's pictures
+        // are kept by keys of their own, which this does not move)
         crate::image_cache::refresh_folder_icons();
+        if self.shell_merge_applies() {
+            self.shell_merge_soon(cx);
+            return;
+        }
         self.invalidate_columns();
         // F5 measures folder sizes afresh (deep changes don't move a folder's own date)
         if let Some(p) = self.location().path() {
@@ -3507,6 +3528,9 @@ impl FolderView {
             self.parents.clear();
             self.shell_items.clear();
             self.shell_kept.clear();
+            self.shell_kept_ix.clear();
+            self.shell_merge_wait = None;
+            self.shell_merge_task = None;
             self.shell_title = None;
             self.shell_trail.clear();
             self.search_stage = None;
@@ -3623,6 +3647,13 @@ impl FolderView {
                     if let Some(kept) = kept_file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).map(|t| sf::from_lines(&t)).filter(|k| !k.is_empty()) {
                         let _ = tx.unbounded_send(Msg::ShellKept(entries_of(&kept), kept));
                     }
+                    // a folder read before in this process (a phone's, coming back to it): its last listing at once, with the pictures
+                    // the cache kept for it, while it is read again (see `shell_merge`)
+                    if kept_file.is_none() && let Some(kept) = shell_merge::kept_listing(&parsing).filter(|k| !k.is_empty()) {
+                        log::debug!("shell list: {} items of {parsing} shown from the last listing while it is read again", kept.len());
+                        let _ = tx.unbounded_send(Msg::ShellKept(kept.iter().map(shell_merge::entry_of).collect(), kept.to_vec()));
+                    }
+                    log::debug!("shell list: reading {parsing} (a full listing)");
                     let mut found = Vec::new();
                     let r = sf::list(&parsing, &|| cancel.load(Ordering::Relaxed), &mut |batch| {
                         if kept_file.is_some() {
@@ -4050,8 +4081,16 @@ impl FolderView {
                 }
                 Msg::Shell(es, items) => {
                     for (e, item) in es.into_iter().zip(items) {
-                        // (already shown from the kept list: now it is found again)
+                        // (already shown from the kept list: now it is found again, and the fresher reading takes its place when
+                        // the item changed meanwhile)
                         if self.shell_kept.remove(&item.parsing) {
+                            if let Some(&i) = self.shell_kept_ix.get(&item.parsing)
+                                && self.shell_items.get(i).is_some_and(|old| *old != item)
+                                && i < self.entries.len()
+                            {
+                                self.entries[i] = e;
+                                self.shell_items[i] = item;
+                            }
                             continue;
                         }
                         self.entries.push(e);
@@ -4061,6 +4100,8 @@ impl FolderView {
                 }
                 Msg::ShellKept(es, items) => {
                     self.shell_kept.extend(items.iter().map(|c| c.parsing.clone()));
+                    let at = self.shell_items.len();
+                    self.shell_kept_ix.extend(items.iter().enumerate().map(|(i, c)| (c.parsing.clone(), at + i)));
                     self.entries.extend(es);
                     self.entries_gen += 1;
                     self.shell_items.extend(items);
@@ -4083,6 +4124,11 @@ impl FolderView {
                         let mut k = keep.iter();
                         self.entries.retain(|_| *k.next().unwrap_or(&true));
                         self.entries_gen += 1;
+                    }
+                    self.shell_kept_ix.clear();
+                    // a shell folder's listing, kept for coming back to it (see `shell_merge`)
+                    if r.is_ok() && !self.cancel.load(Ordering::Relaxed) && let Location::Shell { parsing, .. } = self.location() {
+                        shell_merge::remember_listing(parsing, &self.shell_items);
                     }
                     self.measure_all_for_size_sort(cx);
                     self.search_stage = None;
@@ -6077,8 +6123,9 @@ impl FolderView {
                 return None;
             }
             let item = self.shell_items.get(ei as usize).filter(|it| it.fs_path.is_none())?;
-            let parsing = item.parsing.clone();
-            self.images.update(cx, |c, cx| c.shell_icon_ui(&parsing, thumb_px, cx))
+            let (parsing, size, modified) = (item.parsing.clone(), item.size.unwrap_or(0), item.modified_ms.unwrap_or(0));
+            // (kept by the item's object id, size and time: a refresh of the folder keeps it, see `image_cache::device_thumb_key`)
+            self.images.update(cx, |c, cx| c.device_thumb(&parsing, size, modified, crate::image_cache::ui_px(thumb_px), cx))
         });
         // Settings › "Windows' icons while pictures load": until the tile's own picture comes, Windows' icon for the type (one for
         // every plain folder, one per file type) instead of ours
