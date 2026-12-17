@@ -1072,6 +1072,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Bu ayar listeden veya kenar çubuğundan yeni sekmede açılan klasörler içindir. Ctrl+T veya artı düğmesi veya sekme menüsüyle açılan sekme her zaman öne gelir.", "This covers a folder opened in a new tab from the list or the sidebar. A tab asked for with Ctrl+T or the plus button or the tab menu always comes forward."),
     ("Yeni sekmeler geçerli sekmenin yanında açılsın", "New tabs open beside the current one"),
     ("Yeni sekmede açılan klasör, Ctrl+T ve artı düğmesi: sekme en sona değil, öndeki sekmenin hemen ardına eklenir", "A folder opened in a new tab, Ctrl+T and the plus button: the tab goes right after the one in front, not to the end"),
+    ("Switch to the tab that already shows a folder instead of opening another", "Switch to the tab that already shows a folder instead of opening another"),
     ("Çift bölme", "Dual pane"),
     ("Yeni sekmeleri çift bölmeyle aç", "Open new tabs in dual pane"),
     ("Çift bölme yönü", "Dual pane orientation"),

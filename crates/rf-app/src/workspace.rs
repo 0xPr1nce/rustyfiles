@@ -2025,6 +2025,10 @@ fn one_tab_per_window(loc: &Location) -> bool {
     matches!(loc, Location::Settings | Location::RecycleBin | Location::Downloads)
 }
 
+fn should_reuse_tab(loc: &Location, reuse_existing_tab: bool) -> bool {
+    one_tab_per_window(loc) || (!matches!(loc, Location::Home) && reuse_existing_tab)
+}
+
 /// Where a new tab asked for by the user starts: Home, or the place of the tab in front when the setting says "the current
 /// folder". Settings and the Recycle Bin are one tab per window, so "the same place again" would only go back to that tab and
 /// no tab would open (issue 358): from them a new tab starts at Home. A search place is not copied either: opening it would
@@ -3247,12 +3251,13 @@ impl Workspace {
         let openers: Vec<Option<EntityId>> = self.tabs.iter().map(|t| t.opener).collect();
         self.open_tab_selecting(loc, select, window, cx);
         // (a page that is open once per window may have come to the front instead)
-        let beside = me.filter(|_| self.tabs.len() > count && cx.global::<crate::settings::Settings>().new_tabs_beside);
+        let added = self.tabs.len() > count;
+        let beside = me.filter(|_| added && cx.global::<crate::settings::Settings>().new_tabs_beside);
         if let Some(me) = beside {
             self.move_tab(count, beside_slot(&self.pinned_flags(), &openers, from, &me), window, cx);
         }
         let opened = self.active;
-        if !front {
+        if added && !front {
             self.activate(from, window, cx);
             if let Some(t) = self.tabs.get_mut(opened).filter(|_| opened != from) {
                 t.opener = beside;
@@ -3263,7 +3268,8 @@ impl Workspace {
     pub fn open_tab(&mut self, loc: Location, window: &mut Window, cx: &mut Context<Self>) {
         // Settings, the Recycle Bin and HyperDownload's page are one tab per window: a second request goes to the tab that is there
         // (issues 281, 300, 1412). Home is not in this rule: a new tab IS a Home tab.
-        if one_tab_per_window(&loc)
+        let reuse = should_reuse_tab(&loc, cx.global::<crate::settings::Settings>().reuse_existing_tab);
+        if reuse
             && let Some(ix) = self.tab_showing(&loc, cx)
         {
             self.activate(ix, window, cx);
@@ -13085,5 +13091,18 @@ mod picker_single_pane_tests {
         assert_eq!(super::next_click_pref(ClickPref::Always), ClickPref::Never);
         assert_eq!(super::next_click_pref(ClickPref::Folders), ClickPref::Never);
         assert_eq!(super::next_click_pref(ClickPref::Home), ClickPref::Never);
+    }
+
+    #[test]
+    fn should_reuse_tab_respects_setting_and_keeps_one_tab_pages() {
+        let folder = Location::Path(PathBuf::from(r"C:\Users"));
+        assert!(!super::should_reuse_tab(&folder, false));
+        assert!(super::should_reuse_tab(&folder, true));
+        assert!(!super::should_reuse_tab(&Location::Home, false));
+        assert!(!super::should_reuse_tab(&Location::Home, true));
+        for page in [Location::Settings, Location::RecycleBin, Location::Downloads] {
+            assert!(super::should_reuse_tab(&page, false));
+            assert!(super::should_reuse_tab(&page, true));
+        }
     }
 }
