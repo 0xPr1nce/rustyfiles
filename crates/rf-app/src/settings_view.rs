@@ -915,7 +915,9 @@ pub(crate) fn card_body_marked(p: &Palette, icon: L, title: SharedString, experi
                             h_flex()
                                 .gap_2()
                                 .items_center()
-                                .child(div().text_sm().child(title.clone()))
+                                // (the title wraps inside the words' room: a long one, as the dock's ignored-apps row has, otherwise
+                                // stands on one line under the control and off the card, issue 3554)
+                                .child(div().flex_1().min_w_0().whitespace_normal().text_sm().child(title.clone()))
                                 .when(experimental, |r| r.child(experimental_pill(p))),
                         )
                         .children(desc.map(|d| desc_view(p, &title, d))),
@@ -1101,7 +1103,7 @@ pub(crate) fn sub(p: &Palette, title: &str, desc: Option<&str>, control: AnyElem
             v_flex()
                 .flex_1()
                 .min_w(px(WORDS_MIN))
-                .child(div().text_sm().child(title.to_string()))
+                .child(div().min_w_0().whitespace_normal().text_sm().child(title.to_string()))
                 .children(desc.map(|d| desc_view(p, title, d.to_string().into()))),
         )
         .child(beside(control));
@@ -1126,7 +1128,7 @@ fn sub_icon(p: &Palette, icon: L, title: &str, desc: Option<&str>, control: AnyE
             v_flex()
                 .flex_1()
                 .min_w(px(WORDS_MIN))
-                .child(div().text_sm().child(title.to_string()))
+                .child(div().min_w_0().whitespace_normal().text_sm().child(title.to_string()))
                 .children(desc.map(|d| desc_view(p, title, d.to_string().into()))),
         )
         .child(beside(control));
@@ -1376,8 +1378,8 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
                                     .flex_1()
                                     .min_w_0()
                                     .gap_0p5()
-                                    .child(div().text_sm().child(f.title))
-                                    .children(f.desc.map(|d| div().text_xs().text_color(p.text_secondary).child(d))),
+                                    .child(div().min_w_0().whitespace_normal().text_sm().child(f.title))
+                                    .children(f.desc.map(|d| div().min_w_0().whitespace_normal().text_xs().text_color(p.text_secondary).child(d))),
                             )
                             .child(div().flex_shrink_0().text_xs().text_color(p.text_secondary).child(page_label))
                             .child(Icon::new(L::ChevronRight).size(px(14.)).flex_shrink_0().text_color(p.text_secondary)),
