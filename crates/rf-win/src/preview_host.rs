@@ -390,6 +390,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     Some(p.pending_play == 0)
                 })
             });
+            if give_up == Some(true) && !started {
+                // issue 3378: the file never opened in time, so Play was never reached.
+                log::info!("media player: gave up waiting for the media item to open (black preview)");
+            }
             if started || give_up != Some(false) {
                 HOST.with(|h| {
                     if let Ok(mut h) = h.try_borrow_mut() {
@@ -559,7 +563,7 @@ pub fn media_play(owner: isize, path: &Path, rect: Option<RECT>) {
 /// [`media_play`] that starts a file that is not open yet at `start` seconds instead of at its beginning (the preview pane's "go
 /// on where it was left"). A file that is already open goes on from where it is, whatever `start` says.
 pub fn media_play_from(owner: isize, path: &Path, rect: Option<RECT>, start: Option<f64>) {
-    use windows::Win32::Media::MediaFoundation::{IMFPMediaPlayer, MFP_OPTION_NONE};
+    use windows::Win32::Media::MediaFoundation::{IMFPMediaPlayer, MFP_OPTION_NO_REMOTE_DESKTOP_OPTIMIZATION};
     use windows::Win32::UI::WindowsAndMessaging::SetTimer;
     use windows_core::Interface;
     let Some(hwnd) = ensure_host_window() else { return };
@@ -582,7 +586,12 @@ pub fn media_play_from(owner: isize, path: &Path, rect: Option<RECT>, start: Opt
         let w = wide(path);
         let mut raw: *mut core::ffi::c_void = std::ptr::null_mut();
         // SAFETY: the documented MFPCreateMediaPlayer signature; `raw` receives an owned reference
-        let hr = unsafe { create(PCWSTR(w.as_ptr()), windows_core::BOOL(0), MFP_OPTION_NONE, std::ptr::null_mut(), hwnd, &mut raw) };
+        // WHY (issue 3378): MFPlay's remote-desktop optimization redirects video straight to the RDP
+        // client. In an RDP session it only initializes once per process: after the first player is
+        // Shutdown, every player re-created on this host renders black and never starts (the
+        // timeline stays put). Opting out keeps MFPlay rendering into our own window on every play.
+        // The flag is a no-op outside Remote Desktop Services.
+        let hr = unsafe { create(PCWSTR(w.as_ptr()), windows_core::BOOL(0), MFP_OPTION_NO_REMOTE_DESKTOP_OPTIMIZATION, std::ptr::null_mut(), hwnd, &mut raw) };
         if hr.is_err() || raw.is_null() {
             log::info!("media player: can't open {} ({hr:?})", path.display());
             return;
