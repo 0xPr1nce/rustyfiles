@@ -1488,6 +1488,12 @@ fn session_key(left: &[String], panes: &[crate::settings::SessionPane], marks: &
         .collect()
 }
 
+/// A folder of a portable device (a phone over MTP) or another shell namespace extension, named by a parsing name: what F5 and F6
+/// copy to and from. Not This PC, whose items are the drives.
+fn is_device_folder(loc: &Location) -> bool {
+    matches!(loc, Location::Shell { parsing, .. } if parsing.starts_with("::") && !loc.is_this_pc())
+}
+
 /// What a launch message opens: a folder (or Home), and maybe a name to select there.
 pub fn parse_launch(msg: &str) -> (Location, Option<String>) {
     let m = msg.trim();
@@ -1997,6 +2003,11 @@ mod tc_key_tests {
         assert_eq!(k("f5"), Some(TcKey::Copy));
         assert_eq!(k("f6"), Some(TcKey::Move));
         assert_eq!(k("f7"), Some(TcKey::NewFolder));
+        // (the places F5 and F6 copy to and from: a phone's folder is one, This PC and Home are not)
+        let phone = rf_core::Location::Shell { parsing: r"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\\?\usb#vid_04e8\SID-{10001,,242114080768}".into(), name: String::new() };
+        assert!(super::is_device_folder(&phone));
+        assert!(!super::is_device_folder(&rf_core::Location::this_pc()));
+        assert!(!super::is_device_folder(&rf_core::Location::Home));
         assert_eq!(k("insert"), Some(TcKey::Mark));
         // the chords keep their own bindings: Shift+F5 / Shift+F6 to the other pane, Ctrl+Insert copy, Shift+Insert paste
         assert_eq!(k("shift-f5"), None);
@@ -3102,6 +3113,8 @@ impl Workspace {
                 if let Some(other) = this.other_pane(emitter) {
                     let dest = match other.read(cx).location() {
                         Location::Path(p) if !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() => Some(p.clone()),
+                        // a phone's (portable device's) folder: Windows' engine copies into it by its parsing name, as a paste does
+                        loc @ Location::Shell { parsing, .. } if is_device_folder(loc) => Some(PathBuf::from(parsing)),
                         _ => None,
                     };
                     if let Some(dest) = dest {
@@ -4208,7 +4221,7 @@ impl Workspace {
         let (focused, renaming, dual, folder) = {
             let v = view.read(cx);
             // (a folder, or search results: not Home, the Recycle Bin or a shell place, whose items are no files to copy or move)
-            let folder = matches!(v.location(), Location::Path(_) | Location::Search { .. });
+            let folder = matches!(v.location(), Location::Path(_) | Location::Search { .. }) || (v.dual && is_device_folder(v.location()));
             (v.focus.is_focused(window), v.renaming.is_some(), v.dual, folder)
         };
         if !focused || renaming || !folder {
