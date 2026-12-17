@@ -606,7 +606,7 @@ impl MenuView {
         if !self.live() {
             return;
         }
-        let (menu, step) = self.power.choose(action);
+        let (menu, step) = self.power.choose(action, super::skip_power_confirmation(cx));
         self.set_power(menu, window, cx);
         self.run_power(step, cx);
     }
