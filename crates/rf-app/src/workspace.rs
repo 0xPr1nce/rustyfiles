@@ -12316,7 +12316,7 @@ fn can_sort_or_filter(loc: &Location) -> bool {
 fn next_click_pref(now: crate::settings::ClickPref) -> crate::settings::ClickPref {
     match now {
         crate::settings::ClickPref::Never => crate::settings::ClickPref::Always,
-        crate::settings::ClickPref::Folders | crate::settings::ClickPref::Always => crate::settings::ClickPref::Never,
+        crate::settings::ClickPref::Home | crate::settings::ClickPref::Folders | crate::settings::ClickPref::Always => crate::settings::ClickPref::Never,
     }
 }
 
@@ -12422,5 +12422,6 @@ mod picker_single_pane_tests {
         assert_eq!(super::next_click_pref(ClickPref::Never), ClickPref::Always);
         assert_eq!(super::next_click_pref(ClickPref::Always), ClickPref::Never);
         assert_eq!(super::next_click_pref(ClickPref::Folders), ClickPref::Never);
+        assert_eq!(super::next_click_pref(ClickPref::Home), ClickPref::Never);
     }
 }

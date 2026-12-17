@@ -1214,6 +1214,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Davranışlar", "Behaviors"),
     ("Öğeleri tek tıklamayla aç", "Open items with a single click"),
     ("Asla", "Never"),
+    ("Yalnızca ana sayfa", "Home only"),
     ("Yalnızca klasörler", "Folders only"),
     ("Yalnızca dosyalar", "Files only"),
     ("Yukarıdakiyle aynı", "Same as above"),
