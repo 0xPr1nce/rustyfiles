@@ -203,9 +203,15 @@ fn quietly(
     }
 }
 
+/// The flags of a delete to the Recycle Bin. The confirmation is answered here: whether the app asks before a delete is
+/// its own setting, so the question Explorer asks when its recycle confirmation is on must not appear as well (issue 2875).
+fn recycle_flags() -> u32 {
+    FOF_ALLOWUNDO.0 as u32 | FOFX_RECYCLEONDELETE.0 | FOFX_ADDUNDORECORD.0 | FOF_NOCONFIRMATION.0 as u32
+}
+
 /// Delete to the recycle bin (`permanent = false`) or permanently (Windows asks for confirmation).
 pub fn delete(paths: &[PathBuf], permanent: bool) -> anyhow::Result<bool> {
-    let flags = if permanent { 0 } else { FOF_ALLOWUNDO.0 as u32 | FOFX_RECYCLEONDELETE.0 | FOFX_ADDUNDORECORD.0 };
+    let flags = if permanent { 0 } else { recycle_flags() };
     delete_through_engine(paths, permanent, flags, quiet_tracker())
 }
 
@@ -754,7 +760,7 @@ pub fn transfer_tracked(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tr
 /// so Windows' "Are you sure?" is answered here: the user saw both, ours and then Windows' (issue 1498, after 1.1.6 had answered it
 /// only in the pass for items that need administrator rights).
 pub fn delete_tracked(paths: &[PathBuf], permanent: bool, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
-    let mut flags = if permanent { FOF_NOCONFIRMATION.0 as u32 } else { FOF_ALLOWUNDO.0 as u32 | FOFX_RECYCLEONDELETE.0 | FOFX_ADDUNDORECORD.0 };
+    let mut flags = if permanent { FOF_NOCONFIRMATION.0 as u32 } else { recycle_flags() };
     flags |= FOF_SILENT.0 as u32;
     delete_through_engine(paths, permanent, flags, tracker)
 }
@@ -893,6 +899,13 @@ mod tests {
         assert!(declined(COPYENGINE_E_USER_CANCELLED));
         assert!(!declined(HRESULT(0x80070020_u32 as i32))); // a sharing violation: another program has the item
         assert!(!declined(HRESULT(0x80070005_u32 as i32))); // access denied: the elevation prompt is for it
+    }
+
+    #[test]
+    fn a_recycle_delete_asks_no_second_question() {
+        // issue 2875: the confirmation Explorer asks for must stay answered here
+        assert_ne!(recycle_flags() & FOF_NOCONFIRMATION.0 as u32, 0);
+        assert_ne!(recycle_flags() & FOF_ALLOWUNDO.0 as u32, 0);
     }
 
     #[test]
