@@ -986,24 +986,16 @@ impl RightIsland {
             // (a wheel set to one screen at a time: a page is one notch)
         };
         let notches = rf_win::appvolume::take_notches(&mut self.vol_rest, rf_win::appvolume::notches_of_lines(lines, rf_win::appvolume::wheel_lines()));
-        let Some(now) = rf_win::sysstatus::audio::snapshot().filter(|s| s.available) else { return };
         if notches == 0 {
             return;
         }
-        let after = volume_after_notches(now.volume, notches);
-        let unmute = wheel_unmutes(now.muted, notches, after);
-        // (the user's own change: HyperIsland shows it, as it does for the volume keys)
-        super::hyperisland::sources::note_user_change();
-        rf_win::sysstatus::audio::set_volume(after);
-        if unmute {
-            rf_win::sysstatus::audio::set_muted(false);
-        }
+        let Some((after, muted)) = turn_system_volume(notches) else { return };
         cx.stop_propagation();
         // the tip above the symbol says the new level at once (the snapshot may not have it yet)
         if self.tip_on == Some(OwnTip::Status(Status::Volume))
             && let Some(mut anchor) = self.own_anchor(OwnTip::Status(Status::Volume), cx)
         {
-            anchor.text = volume_tip(Some((after, now.muted && !unmute)));
+            anchor.text = volume_tip(Some((after, muted)));
             // After this update, not inside it (issue 193, the dock crashed on a wheel turn over the volume): showing the tip reads
             // this island (its glass), and the toolkit stops the process for a read of an island that is being updated.
             cx.defer(move |cx| {
@@ -1012,6 +1004,23 @@ impl RightIsland {
             });
         }
     }
+}
+
+/// Turns the system's volume by `notches` of the wheel: 2 % a notch from the level Windows reports, and an upward turn lifts the mute
+/// so the level can grow (issue 3420). The new level and whether it is muted come back for the tip or the icon to show at once (the
+/// snapshot may not have it yet); `None` when there is no sound device to turn. The volume symbol of the right island and, with
+/// `dock_scroll_volume_overall`, the wheel over a dock icon both turn the system by this one rule (issue 3604).
+pub(super) fn turn_system_volume(notches: i32) -> Option<(f32, bool)> {
+    let now = rf_win::sysstatus::audio::snapshot().filter(|s| s.available)?;
+    let after = volume_after_notches(now.volume, notches);
+    let unmute = wheel_unmutes(now.muted, notches, after);
+    // (the user's own change: HyperIsland shows it, as it does for the volume keys)
+    super::hyperisland::sources::note_user_change();
+    rf_win::sysstatus::audio::set_volume(after);
+    if unmute {
+        rf_win::sysstatus::audio::set_muted(false);
+    }
+    Some((after, now.muted && !unmute))
 }
 
 /// The volume symbol's tip: its name and the level ("Ses: 42 %"), or that it is muted.
