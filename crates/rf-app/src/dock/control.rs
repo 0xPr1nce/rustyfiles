@@ -195,6 +195,8 @@ pub struct Keys {
     pub app_theme: Option<(crate::settings::ThemePref, String, String, crate::settings::BackdropPref)>,
     /// The Start panel's "Önerilenler" section: read from the settings when the panel opens.
     pub start_recommended: bool,
+    /// Restart and Shut down skip the confirmation question in the Start panel and Dock menu (issue 3196): read when an item is chosen.
+    pub power_skip_confirmation: bool,
     pub start_app_overview: bool,
     /// The Start panel grows out of the left island: read from the settings when the panel opens.
     pub start_grow: bool,
@@ -266,6 +268,7 @@ impl Keys {
             backdrop_always: s.dock_backdrop_always,
             app_theme: crate::dock::host::follows_app_theme(s).then(|| (s.theme, s.theme_folder.clone(), s.accent_color.clone(), s.backdrop)),
             start_recommended: s.dock_start_recommended,
+            power_skip_confirmation: s.dock_power_skip_confirmation,
             start_app_overview: s.dock_start_app_overview,
             start_grow: s.dock_start_grow,
             size: s.dock_size,
@@ -332,7 +335,7 @@ pub fn sync_process(s: &Settings) {
     match plan(s.dock_enabled, running) {
         // rustyfiles is this session's shell: its guard's host runs the dock. A dock started here would be met by that host, which
         // leaves to it, and the guard would count that as a crash (2026-12-11, after an update had ended the guard).
-        Step::Start if shell_owns_the_dock(shell_switch_on(), rf_win::shell_switch::explorer_is_shell()) => {
+        Step::Start if shell_session_owns_the_dock() => {
             log::info!("dock: rustyfiles is this session's shell: its guard starts the dock, not this process");
         }
         Step::Start => match start_process() {
@@ -345,6 +348,13 @@ pub fn sync_process(s: &Settings) {
             }
             Err(e) => log::warn!("dock: cannot start: {e}"),
         },
+        Step::Stop if shell_session_owns_the_dock() => {
+            // The guard owns this host and would start it again. The switch is held on in Settings for this session.
+            log::info!("dock: rustyfiles is this session's shell: the Dock stays on so the session keeps a taskbar");
+            let mut told = TOLD.lock().unwrap_or_else(|p| p.into_inner());
+            told.started = None;
+            told.keys = None;
+        }
         Step::Stop => {
             if tell_to_stop() {
                 log::info!("dock: asked to stop");
@@ -423,7 +433,7 @@ pub fn start_early(s: &Settings) -> bool {
     if !s.dock_enabled || crate::background::side_process() || disabled_by_environment() {
         return false;
     }
-    if shell_owns_the_dock(shell_switch_on(), rf_win::shell_switch::explorer_is_shell()) {
+    if shell_session_owns_the_dock() {
         log::info!("dock: rustyfiles is this session's shell: its guard starts the dock, not the sign-in start");
         return false;
     }
@@ -461,6 +471,22 @@ fn shell_switch_on() -> bool {
 /// counts from the next sign-in) the dock is started as before.
 fn shell_owns_the_dock(switch_on: bool, explorer_is_shell: bool) -> bool {
     switch_on && !explorer_is_shell
+}
+
+/// Whether the guard owns the Dock in this session. The Winlogon switch may already have been turned off for the next sign-in
+/// while this session still has no Explorer shell. A running guard proves that case. Pure part: [`shell_session`].
+pub fn shell_session_owns_the_dock() -> bool {
+    // (beside Explorer, which is nearly every session, the answer is no at once: the process list `guard_running` may read is only
+    // looked at in the one case it decides, since the Settings page asks this on the interface thread, once)
+    if rf_win::shellhost::mode::detect() != rf_win::shellhost::ShellMode::Shell {
+        return false;
+    }
+    let switch_on = shell_switch_on();
+    shell_session(switch_on, true, switch_on || rf_win::shell_switch::guard_running())
+}
+
+fn shell_session(switch_on: bool, running_as_shell: bool, guard_running: bool) -> bool {
+    running_as_shell && (switch_on || guard_running)
 }
 
 /// The message the dock sends the main rustyfiles after a row of its right-click menu changed a setting: this, then
@@ -563,6 +589,9 @@ mod tests {
         assert!(shell_owns_the_dock(true, false), "shell mode: the guard's host owns the dock");
         assert!(!shell_owns_the_dock(true, true), "switched on during an Explorer session: started as before");
         assert!(!shell_owns_the_dock(false, false) && !shell_owns_the_dock(false, true), "no shell mode: as before");
+        assert!(shell_session(false, true, true), "shell mode was turned off for the next sign-in: this session still belongs to the guard");
+        assert!(!shell_session(true, false, true), "Explorer is the shell: the Dock switch works as before");
+        assert!(!shell_session(false, true, false), "another shell and no guard of ours: the Dock switch works as before");
     }
 
     /// Issue 2717: what the dock's menu set reaches the main app's settings whole, and nothing else of them changes.
@@ -622,7 +651,7 @@ mod tests {
     }
 
     fn keys(reserve: bool, city: &str) -> Keys {
-        Keys { reserve, position: crate::settings::DockPosition::Bottom, city: city.into(), weather_location: false, look: [52, 50, 67, 62], magnify: crate::settings::DockMagnify::Full, animations: crate::settings::AnimPref::System, own_start: true, own_control_centre: true, volume_mixer: false, own_calendar: true, own_notifications: true, status: Default::default(), side_tall: false, side_same: true, side_size: 100, tray_compact: false, tray_two_rows: false, tray_all_icons: false, show_desktop: false, clock_seconds: false, battery_level: false, labels: false, pins_left: false, apps_left: false, left_centre: None, seasonal: false, hover_previews: true, hyperisland: false, app_menu: true, gap_menu: false, thin_when_maximized: true, compact_when_thin: false, window_titles: false, maximized_backdrop: crate::settings::DockMaximizedBackdrop::Off, backdrop_always: false, app_theme: None, start_recommended: true, start_app_overview: false, start_grow: true, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, middle_shape: (false, false, false, String::new(), false), shell: [false; 6], corner_radius: 24, preview_size: 100, desktop_live_wallpaper: false, cursor_blur: (false, rf_win::cursor_blur::Params::default().opacity, rf_win::cursor_blur::Params::default().length, rf_win::cursor_blur::Params::default().min_speed, rf_win::cursor_blur::Params::default().hide, false), icon_shadow: false, keep_thin_on_hover: false }
+        Keys { reserve, position: crate::settings::DockPosition::Bottom, city: city.into(), weather_location: false, look: [52, 50, 67, 62], magnify: crate::settings::DockMagnify::Full, animations: crate::settings::AnimPref::System, own_start: true, own_control_centre: true, volume_mixer: false, own_calendar: true, own_notifications: true, status: Default::default(), side_tall: false, side_same: true, side_size: 100, tray_compact: false, tray_two_rows: false, tray_all_icons: false, show_desktop: false, clock_seconds: false, battery_level: false, labels: false, pins_left: false, apps_left: false, left_centre: None, seasonal: false, hover_previews: true, hyperisland: false, app_menu: true, gap_menu: false, thin_when_maximized: true, compact_when_thin: false, window_titles: false, maximized_backdrop: crate::settings::DockMaximizedBackdrop::Off, backdrop_always: false, app_theme: None, start_recommended: true, power_skip_confirmation: false, start_app_overview: false, start_grow: true, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, middle_shape: (false, false, false, String::new(), false), shell: [false; 6], corner_radius: 24, preview_size: 100, desktop_live_wallpaper: false, cursor_blur: (false, rf_win::cursor_blur::Params::default().opacity, rf_win::cursor_blur::Params::default().length, rf_win::cursor_blur::Params::default().min_speed, rf_win::cursor_blur::Params::default().hide, false), icon_shadow: false, keep_thin_on_hover: false }
     }
 
     #[test]
@@ -665,6 +694,7 @@ mod tests {
             Settings { dock_maximized_backdrop: crate::settings::DockMaximizedBackdrop::Blur, ..base.clone() },
             Settings { dock_backdrop_always: true, ..base.clone() },
             Settings { dock_start_recommended: false, ..base.clone() },
+            Settings { dock_power_skip_confirmation: true, ..base.clone() },
             Settings { dock_start_app_overview: true, ..base.clone() },
             Settings { dock_start_grow: false, ..base.clone() },
             Settings { dock_size: crate::dock::size_pref::DockSizePref::from_permille(1400), ..base.clone() },
