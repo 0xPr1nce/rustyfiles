@@ -1724,6 +1724,8 @@ pub struct Settings {
     /// The Windows Terminal profile "Open in Terminal" opens (its GUID, or its name for one without), when `terminal_path` is
     /// Windows Terminal; empty: Windows Terminal's own default profile.
     pub terminal_profile: String,
+    /// Windows Terminal's arguments written by hand ("Custom…" in its menu), in place of a profile; empty: none.
+    pub terminal_arguments: String,
     /// The program "Edit" (F4) opens files with: empty is Notepad (Discord, 2026-11-23: "select an alternative editor (e.g. Sublime
     /// Text, Notepad++, VS Code)").
     pub text_editor_path: String,
@@ -2430,6 +2432,7 @@ impl Default for Settings {
             ide_path: String::new(),
             terminal_path: String::new(),
             terminal_profile: String::new(),
+            terminal_arguments: String::new(),
             text_editor_path: String::new(),
             git_path: String::new(),
             git_integration: true,
@@ -3127,6 +3130,13 @@ impl Settings {
         Self::parse_lenient(text)
     }
 
+    /// Chooses the terminal. The profile and the arguments of the one chosen before go with it.
+    pub(crate) fn choose_terminal(&mut self, program: String) {
+        self.terminal_path = program;
+        self.terminal_profile.clear();
+        self.terminal_arguments.clear();
+    }
+
     pub(crate) fn apply_side_effects(&self) {
         rf_win::dock::layout::set_radius(self.dock_corner_radius as f32);
         rf_win::dock::preview::set_size(self.dock_preview_size.max(1) as f32 / 100.0);
@@ -3137,7 +3147,7 @@ impl Settings {
         crate::quick_search::set_file_search_options(self.show_hidden, self.quick_search_file_limit());
         rf_win::openrules::set(self.open_rules.clone());
         rf_win::openrules::set_open_alone(self.open_packaged_alone);
-        rf_win::shell::set_terminal(&self.terminal_path, &self.terminal_profile);
+        rf_win::shell::set_terminal(&self.terminal_path, &self.terminal_profile, argument_list(&self.terminal_arguments));
         rf_win::git_program::set(&self.git_path);
         rf_win::drives::set_hidden(rf_win::drives::mask_of_letters(&self.hidden_drives));
         // (a text that is no colour is no colour: Windows' accent)
@@ -3852,6 +3862,17 @@ pub fn app_dir() -> Option<std::path::PathBuf> {
         return Some(d);
     }
     dirs::config_dir().map(|d| d.join("rustyfiles"))
+}
+
+/// Arguments typed as one text, as the list a program gets (the toolbar commands' reading). An empty list for a text Windows cannot read.
+pub(crate) fn argument_list(text: &str) -> Vec<String> {
+    match crate::program_launch::split_arguments(text) {
+        Ok(args) => args.into_iter().map(|arg| arg.to_string_lossy().into_owned()).collect(),
+        Err(e) => {
+            log::warn!("arguments {text:?}: {e:#}");
+            Vec::new()
+        }
+    }
 }
 
 #[cfg(test)]

@@ -20,6 +20,7 @@ pub const PROGRAM_KEYS: &[&str] = &[
     "git_path",
     "ide_path",
     "terminal_path",
+    "terminal_arguments",
     "text_editor_path",
     "quicklook_path",
     "open_rules",
@@ -177,6 +178,7 @@ s.recent_hidden = old.recent_hidden.clone();
                     s.terminal_path = old.terminal_path.clone();
                     // (the profile goes with its terminal)
                     s.terminal_profile = old.terminal_profile.clone();
+                    s.terminal_arguments = old.terminal_arguments.clone();
                     s.text_editor_path = old.text_editor_path.clone();
                     s.quicklook_path = old.quicklook_path.clone();
                     s.open_rules = old.open_rules.clone();
@@ -266,6 +268,16 @@ show_hidden = true",
         assert!(!text.contains("private-token"));
         let (back, _) = import_text("dock_calendar_url = \"https://x.example/t.ics\"\n", r"C:\Users\Me").unwrap();
         assert!(!back.contains("x.example"));
+    }
+
+    #[test]
+    fn other_terminal_arguments_require_import_confirmation() {
+        let imported: toml::Table = toml::from_str("terminal_arguments = '-d . some-program'").unwrap();
+        assert_eq!(changed_programs(&imported, &toml::Table::new()), ["terminal_arguments"]);
+        let current = toml::Table::try_from(crate::settings::Settings::default()).unwrap();
+        assert_eq!(changed_programs(&imported, &current), ["terminal_arguments"]);
+        // "Keep mine" keeps them
+        assert!(include_str!("settings_transfer.rs").lines().any(|l| l.trim() == "s.terminal_arguments = old.terminal_arguments.clone();"));
     }
 
     #[test]

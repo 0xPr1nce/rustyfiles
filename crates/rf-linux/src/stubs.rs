@@ -1801,6 +1801,7 @@ pub mod wt_profiles {
     pub struct Profile {
         pub name: String,
         pub id: String,
+        pub unique_name: bool,
         pub icon: Option<Bgra>,
     }
     pub fn profiles(_px: u32) -> Vec<Profile> { Vec::new() }
