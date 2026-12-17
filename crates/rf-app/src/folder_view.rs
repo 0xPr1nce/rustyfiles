@@ -2730,7 +2730,9 @@ impl FolderView {
             let heat = heat_now.and_then(|now| entry_heat(e, now, p.dark));
             let parent = self.parent_of(ei).map(|d| d.to_path_buf());
             let cat = parent.as_deref().map_or_else(|| icons::category(e), |d| self.images.update(cx, |c, cx| c.entry_category(d, e, cx)));
-            let shell_icon = parent.and_then(|d| self.images.update(cx, |c, cx| c.icon(&d, e, cx)));
+            // (a folder shows what is in it, as in Details)
+            let previews = cx.global::<crate::settings::Settings>().show_thumbnails;
+            let shell_icon = parent.and_then(|d| self.images.update(cx, |c, cx| c.row_picture(&d, e, previews, cx)));
             let overlay = self.overlay_of(ei, px(16.), cx);
             let e = &self.entries[ei as usize];
             let is_dir = e.is_dir();
@@ -9597,7 +9599,9 @@ impl FolderView {
             // (hidden, a cloud file not on this PC, or cut: issue 201)
             let dim = e.is_hidden() || e.is_cloud_placeholder() || (crate::cut_marks::any() && self.path_of(ei).is_some_and(|p| crate::cut_marks::is_cut(&p)));
             let name: SharedString = crate::rtl::display_text(&self.row_label(e, ext, renamed.as_ref())).into();
-            let shell_icon = parent.and_then(|d| self.images.update(cx, |c, cx| c.icon(&d, e, cx)));
+            // a folder's row shows what is in it (Settings › "Show thumbnails"), a file's its icon
+            let previews = cx.global::<crate::settings::Settings>().show_thumbnails;
+            let shell_icon = parent.and_then(|d| self.images.update(cx, |c, cx| c.row_picture(&d, e, previews, cx)));
             let overlay = self.overlay_of(ei, px(16.), cx);
             let e = &self.entries[ei as usize];
             let git_state = self.git.as_ref().and_then(|g| rf_win::git::state_for_child(g, self.parent_of(ei)?, &e.name));
@@ -12206,10 +12210,12 @@ fn static_column(
                 let alternating = cx.global::<crate::settings::Settings>().alternating_rows;
                 let single_click = cx.global::<crate::settings::Settings>().single_click;
                 let hover = if alternating { pal.stripe_hover() } else { pal.hover };
+                // (a folder shows what is in it, as in Details)
+                let previews = cx.global::<crate::settings::Settings>().show_thumbnails;
                 range
                     .map(|i| {
                         let e = &list[i];
-                        let shell_icon = view.update(cx, |v, cx| v.images.update(cx, |c, cx| c.icon(&dir, e, cx)));
+                        let shell_icon = view.update(cx, |v, cx| v.images.update(cx, |c, cx| c.row_picture(&dir, e, previews, cx)));
                         let on = highlight.as_deref() == Some(&*e.name);
                         let cat = view.update(cx, |v, cx| v.images.update(cx, |c, cx| c.entry_category(&dir, e, cx)));
                         let target = dir.join(&*e.name);

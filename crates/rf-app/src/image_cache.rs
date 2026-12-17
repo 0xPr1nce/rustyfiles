@@ -106,9 +106,10 @@ fn forget_pending(thumb_use: &mut HashMap<u64, (u64, usize)>, thumb_cost: &mut u
     }
 }
 
-/// The smallest picture size at which a folder shows what is in it (Explorer: from its medium icons up; the Grid's smallest tiles are
-/// 64 px and the Cards' 96 px, the lists' rows far less).
-const FOLDER_PREVIEW_MIN: u32 = 64;
+/// The smallest picture size at which a folder shows what is in it. Explorer starts at its medium icons; here the list rows
+/// (Details, Columns: `row_picture`, asked at `ICON_PX`) show it too, so that a full folder and an empty one look different in every
+/// layout. The Grid's smallest tiles are 64 px and the Cards' 96 px.
+const FOLDER_PREVIEW_MIN: u32 = ICON_PX;
 
 /// The key of a file's picture. The preview pane's picture (made by the pool's urgent lane) has a key space of its own:
 /// were it the list's key, a tile the list had already queued at the same size would answer the pane's request
@@ -489,6 +490,23 @@ impl ImageCache {
     /// a folder that can have an icon of its own (`folder_has_own_icon`) is asked per folder.
     pub fn icon(&mut self, dir: &Path, e: &Entry, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
         self.icon_sized(dir, e, row_icon_px(), cx)
+    }
+
+    /// A list row's picture (Details, Columns): a folder shows what is in it, as Explorer's medium icons do, brought to the row
+    /// icon's size on the worker; files, and a folder until its preview has come (or when `previews` is off: Settings › "Show
+    /// thumbnails"), get `icon` as before. A folder Windows gives no preview for (an empty one, a customised one) keeps its icon.
+    pub fn row_picture(&mut self, dir: &Path, e: &Entry, previews: bool, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+        if previews
+            && e.is_dir()
+            && let Some(p) = {
+                // (at least 32 px: Windows draws a folder's contents only from its medium size up)
+                let px = ICON_PX.max(row_icon_px());
+                self.thumbnail_fit(dir, e, px, px, cx)
+            }
+        {
+            return Some(p);
+        }
+        self.icon(dir, e, cx)
     }
 
     /// Icon at an explicit pixel size (e.g. Grid/Cards/Desktop tiles when content thumbnails are off).
