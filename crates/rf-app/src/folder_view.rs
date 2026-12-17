@@ -13955,7 +13955,7 @@ fn link_marked(icon: AnyElement, size: Pixels, link: bool, overlay: Option<Arc<g
         // (in the corner of a big tile at most a 48 px icon's overlay: drawn the tile's size, a mark meant for a small corner covered
         // half the folder)
         .when_some(overlay, |d, im| d.child(img(im).absolute().left_0().bottom_0().size(overlay_box(size))))
-        .when(link, |d| d.child(
+        .when(link && !crate::settings::shortcut_arrows_hidden(), |d| d.child(
             div()
                 .absolute()
                 .left(px(-1.))
