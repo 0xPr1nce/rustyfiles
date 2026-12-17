@@ -272,7 +272,15 @@ impl DesktopView {
                 return;
             }
             cx.update(|cx| match clip {
-                Some((paths, kind)) => crate::status_center::transfer_then(cx, kind, paths, dir, move |arrived, cx| select_arrived(&this, arrived, at, cx)),
+                Some((paths, kind)) => {
+                    let cut = paths.clone();
+                    crate::status_center::transfer_then(cx, kind, paths, dir, move |arrived, cx| {
+                        if !arrived.is_empty() {
+                            crate::cut_marks::pasted(kind, &cut);
+                        }
+                        select_arrived(&this, arrived, at, cx)
+                    })
+                }
                 None => crate::status_center::paste_virtual(cx, dir, move |arrived, cx| select_arrived(&this, arrived, at, cx)),
             });
         })
