@@ -1319,6 +1319,9 @@ pub struct Settings {
     /// In dual pane, each pane shows its own folder's path above it (on): the address bar shows only the active pane's, and to see
     /// where the other one is one had to switch to it (Discussion 732).
     pub dual_pane_paths: bool,
+    /// In dual pane, the strip above each pane also has that pane's own Back and Up buttons (they act on that pane, whichever is
+    /// in front). Off by default.
+    pub pane_nav_buttons: bool,
     /// A dual-pane tab shows both panes' folders in its title, left pane first ("ebooks | Children of Time"), instead of only the
     /// focused pane's (issue 915). Works together with `tab_shows_path`: then both panes' paths are shown, cut at the end.
     /// The focused pane's part is highlighted, so the title still tells which pane is active.
@@ -2277,6 +2280,7 @@ impl Default for Settings {
             dual_pane_close: DualPaneClose::Right,
             dual_pane_vertical: true,
             dual_pane_paths: true,
+            pane_nav_buttons: false,
             dual_pane_tab_titles: false,
             dual_pane_tab_card: false,
             dual_pane_split: 0.5,
@@ -4548,6 +4552,16 @@ dock_own_notifications = 3
         assert!(!older.this_pc_opens_home);
         let custom = Settings { this_pc_opens_home: true, ..Default::default() };
         assert!(Settings::parse_lenient(&toml::to_string_pretty(&custom).unwrap()).unwrap().this_pc_opens_home);
+    }
+
+    /// The panes' own Back and Up buttons are a new way of the strip: off until the user turns them on, and kept once on.
+    #[test]
+    fn pane_nav_buttons_default_off_and_round_trip() {
+        assert!(!Settings::default().pane_nav_buttons);
+        let older = Settings::parse_lenient("theme = \"dark\"\n").unwrap();
+        assert!(!older.pane_nav_buttons);
+        let custom = Settings { pane_nav_buttons: true, ..Default::default() };
+        assert!(Settings::parse_lenient(&toml::to_string_pretty(&custom).unwrap()).unwrap().pane_nav_buttons);
     }
 
     #[test]

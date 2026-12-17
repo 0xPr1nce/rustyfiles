@@ -10978,9 +10978,13 @@ impl Render for Workspace {
                     // the pane's own folder above it (Discussion 732): the address bar shows only the active pane's
                     // Each folder of the path is a step to click, as in the address bar (issue 1619): a folder above the one shown is
                     // gone up to as Up goes (`go_up_to`, keeping one's place in it). A place without a path is its name alone.
-                    let path_strip = show_paths.then(|| {
+                    // Settings → `pane_nav_buttons`: the strip also has this pane's own Back and Up buttons (it is drawn then even
+                    // with the paths off).
+                    let pane_buttons = cx.global::<crate::settings::Settings>().pane_nav_buttons;
+                    let path_strip = (show_paths || pane_buttons).then(|| {
                         let v = view.read(cx);
-                        let steps: Vec<(String, PathBuf)> = match v.location().path() {
+                        let (can_back, can_up) = (v.history.can_back(), v.location().parent().is_some());
+                        let steps: Vec<(String, PathBuf)> = match v.location().path().filter(|_| show_paths) {
                             Some(path) => {
                                 let mut steps: Vec<(String, PathBuf)> = path.ancestors().map(|a| (rf_core::history::display_name(a), a.to_path_buf())).collect();
                                 steps.reverse();
@@ -11001,6 +11005,40 @@ impl Render for Workspace {
                         };
                         let last = steps.len().saturating_sub(1);
                         let color = if active { p.text } else { p.text_secondary };
+                        // this pane's own Back and Up (the buttons of the toolbar act on the pane in front): small, greyed out when
+                        // there is nowhere to go
+                        let nav_button = |id: &'static str, icon: L, enabled: bool, tip: &'static str, go: fn(&mut FolderView, &mut Context<FolderView>), cx: &mut Context<Self>| {
+                            let view = view.clone();
+                            div()
+                                .id((id, usize::from(is_right)))
+                                .role(Role::Button)
+                                .aria_label(accessible_name(tip))
+                                .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip).build(w, cx))
+                                .size(px(20.))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(3.))
+                                .text_color(if enabled { p.text } else { p.text_tertiary })
+                                .when(enabled, |d| {
+                                    d.cursor_pointer().hover(|s| s.bg(p.hover)).active(|s| s.bg(p.pressed)).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        // (the pane the button is on is the one in front from now on: its list gets the keyboard too)
+                                        this.set_active_pane(is_right, cx);
+                                        view.update(cx, |v, cx| go(v, cx));
+                                    }))
+                                })
+                                .child(Icon::new(icon).size(px(14.)))
+                        };
+                        let buttons = pane_buttons.then(|| {
+                            h_flex()
+                                .flex_none()
+                                .gap_0p5()
+                                .mr_1()
+                                .child(nav_button("pane-back", L::ArrowLeft, can_back, t!("Geri"), |v, cx| v.back(cx), cx))
+                                .child(nav_button("pane-up", L::ArrowUp, can_up, t!("Yukarı"), |v, cx| v.up(cx), cx))
+                        });
                         div()
                             .flex_none()
                             .h(px(24.))
@@ -11013,6 +11051,7 @@ impl Render for Workspace {
                             .text_color(color)
                             .overflow_hidden()
                             .whitespace_nowrap()
+                            .children(buttons)
                             .when_some(title, |d, t| d.px_3().text_ellipsis().child(t))
                             .children(steps.into_iter().enumerate().map(|(i, (name, dir))| {
                                 let view = view.clone();
@@ -11036,6 +11075,7 @@ impl Render for Workspace {
                                     )
                             }))
                     });
+                    let has_strip = path_strip.is_some();
                     div()
                         // the first pane has its share, the second what is left
                         .map(|d| match (is_right, side_by_side) {
@@ -11056,7 +11096,7 @@ impl Render for Workspace {
                             this.set_active_pane(is_right, cx)
                         }))
                         .when_some(path_strip, |d, strip| d.flex().flex_col().child(strip).child(div().flex_1().min_h_0().child(view.clone())))
-                        .when(!show_paths, |d| d.child(view.clone()))
+                        .when(!has_strip, |d| d.child(view.clone()))
                         .when(active, |d| {
                             d.child(div().absolute().top_0().left_0().right_0().h(px(2.)).bg(p.accent))
                         })
