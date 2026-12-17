@@ -2931,7 +2931,13 @@ impl FolderView {
             let handle = self.col_scrolls.entry(nd.clone()).or_insert_with(UniformListScrollHandle::new).clone();
             strip = strip.child(static_column("col-next".into(), nd, list, None, Some(handle), p, entity));
         }
-        strip.into_any_element()
+        // the columns pass the window's width with no bar to scroll through them (issue 3572)
+        div()
+            .relative()
+            .size_full()
+            .child(strip)
+            .child(Scrollbar::horizontal(&self.col_scroll).id("columns-hscrollbar").mode(scrollbar_mode()))
+            .into_any_element()
     }
 
     /// The bin page of this tab, made now if this tab has not shown it yet: the page draws through it, and the command bar over the page
