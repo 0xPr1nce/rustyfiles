@@ -2908,6 +2908,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Her bölmenin üstünde kendi klasörünün yolu durur; adres çubuğu yalnızca etkin bölmeninkini gösterir", "Each pane shows its own folder's path above it; the address bar shows only the active pane's"),
     ("Çift bölmede sekmede iki bölmenin klasörü", "Dual pane: both panes' folders on the tab"),
     ("Çift bölmeli sekme başlığında her iki bölmenin klasörünü gösterir (sol bölme önce); etkin bölmenin kısmı vurgulanır", "A dual-pane tab shows both panes' folders in its title, left pane first; the focused pane's part is highlighted"),
+    ("Çift bölmeli sekmenin üzerine gelince öbür bölmenin klasörü", "Other pane's folder when pointing at a dual-pane tab"),
+    ("İşaretçi çift bölmeli bir sekmenin üzerindeyken, başlıkta görünmeyen bölmenin klasörü sekmenin altında açılan bir kartta yazar", "While the pointer is on a dual-pane tab, a card that folds out under it names the folder of the pane its title does not show"),
     ("Bu sürücü BitLocker ile kilitli. Kilidini açmak için Windows'un parola penceresi açıldı.", "This drive is locked by BitLocker. Windows' password window opened to unlock it."),
     ("Git durumunu göster", "Show Git status"),
     ("Depoların içinde dosyaların Git durumu, adın yanındaki işaret ve commit sütunları; kapalıyken liste için Git hiç çalıştırılmaz", "Files' Git status inside repositories, the mark after a name and the commit columns; when off, Git is never run for the list"),
