@@ -870,6 +870,28 @@ impl ImageCache {
         self.shell_icon_state(parsing, ui_px(px), state, cx)
     }
 
+    /// The preview pane's picture of a shell item that has no file on disk (a photo on a phone over USB), by its parsing name: the
+    /// shell's thumbnail of it, made by the pool's urgent lane as [`pane_picture`](Self::pane_picture) makes a file's.
+    ///
+    /// WHY: a phone's items are named by the phone's object ids (`…\{88C035FA-0000-…}`), not by their file names, so the folder and
+    /// the name `pane_picture` puts together name nothing the shell can find; the pane showed no picture of a phone's photo.
+    pub fn shell_pane_picture(&mut self, parsing: &str, px: u32, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+        let key = key_of(&[&"shell-pane", &parsing, &px]);
+        let path = std::path::PathBuf::from(parsing);
+        let r = self.lookup(
+            key,
+            || {
+                let mut req = Request::new(key, path, px, Kind::Thumbnail);
+                req.urgent = true;
+                req
+            },
+            true,
+        );
+        self.evict_over_budget();
+        self.release_evicted(cx);
+        r
+    }
+
     /// [`shell_icon`](Self::shell_icon) for a place whose picture depends on a state the shell keeps (the Recycle Bin: full or empty).
     /// The state is part of the key, so a picture made for one state is never shown for the other and a change of state asks the
     /// shell again; `shell_icon` itself keeps one picture for ever.
@@ -991,8 +1013,10 @@ impl ImageCache {
     /// What a tile shows until its own picture comes, and the preview pane for what has none.
     pub fn windows_icon(&mut self, dir: &Path, e: &Entry, size: u32, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
         let key_size = (size, None::<u32>);
-        // (an SFTP item: its type's, from a local stand-in, as in `native_icon`)
-        let sftp = rf_win::sftp::is_sftp(dir);
+        // (an SFTP item: its type's, from a local stand-in, as in `native_icon`; a phone's item in the preview pane too, whose folder
+        // and name name nothing the shell can find: asked for under them, the shell would walk the phone's folder for a name that is
+        // not in it, and the failure would stay in the slot that every file of the type shares)
+        let sftp = rf_win::sftp::is_sftp(dir) || dir.to_string_lossy().starts_with("::");
         let own = shell_own_picture(e) && !sftp;
         let key = if own {
             key_of(&[&"winIconOwn", &dir, &&*e.name, &e.modified_ms, &e.attrs, &key_size])

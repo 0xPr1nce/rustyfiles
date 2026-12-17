@@ -425,6 +425,17 @@ pub fn copy_out(sources: &[String], dest: &Path) -> anyhow::Result<bool> {
     }
 }
 
+/// The device part of the name of a portable device's item (a phone or a camera below This PC): `::{20D04FE0-…}\\\?\usb#vid_…#{…}`
+/// for one over USB (its own name holds backslashes: `\\?\`), `::{20D04FE0-…}\uuid:…` for one over the network. `None` for any
+/// other name: This PC itself, a drive below it (whose name is its path, `C:\`), the Recycle Bin, an app. Pure.
+pub(crate) fn device_of(name: &str) -> Option<&str> {
+    let head = name.get(..THIS_PC.len()).filter(|h| h.eq_ignore_ascii_case(THIS_PC))?;
+    let rest = name[head.len()..].strip_prefix('\\')?;
+    let own = if rest.starts_with(r"\\?\") { 4 } else { 0 };
+    let end = rest[own..].find('\\').map_or(rest.len(), |i| own + i);
+    (end > own).then(|| &name[..head.len() + 1 + end])
+}
+
 /// Whether `s` is a name in the shell's namespace (`::{CLSID}\...`: a phone, This PC's devices) rather than a path on a disk.
 pub(crate) fn is_namespace_name(s: &str) -> bool {
     s.trim_start().starts_with("::")
@@ -641,6 +652,21 @@ mod walk_tests {
         let found = super::walk_to(&target).and_then(|i| super::display(&i, super::SIGDN_DESKTOPABSOLUTEPARSING));
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(found.map(|s| s.to_lowercase()), Some(target.to_lowercase()));
+    }
+
+    /// A phone's or a camera's items are told by their device, the part of their name up to the device's own (which holds `\\?\`).
+    #[test]
+    fn a_devices_items_are_known_by_their_device() {
+        let phone = r"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\\\?\usb#vid_04e8&pid_6860&ms_comp_mtp&samsung_android#8&35eb5018&0&0000#{6ac27878-a6fa-4155-ba85-f98f491d4f33}";
+        let photo = format!(r"{phone}\SID-{{10001,,114154254336}}\{{EC5B07D7-FFFF-FFFF-0000-000000000000}}\{{88C035FA-0000-0000-0000-000000000000}}");
+        assert_eq!(super::device_of(&photo), Some(phone));
+        assert_eq!(super::device_of(phone), Some(phone), "the device itself");
+        assert_eq!(super::device_of(&photo.to_lowercase()), Some(phone.to_lowercase().as_str()), "letters' case does not matter");
+        let net = r"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\uuid:7d5896dc-d2be-4a2a-919d-0355b639a99d";
+        assert_eq!(super::device_of(&format!(r"{net}\Music")), Some(net));
+        for other in [super::THIS_PC, r"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\", r"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\\\?\", r"::{645FF040-5081-101B-9F08-00AA002F954E}", r"C:\DCIM\a.jpg", "shell:AppsFolder\\x", "::", ""] {
+            assert_eq!(super::device_of(other), None, "{other}");
+        }
     }
 
     #[test]

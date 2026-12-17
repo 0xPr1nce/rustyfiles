@@ -232,6 +232,12 @@ fn has_picture_to_ask(e: &Entry) -> bool {
     icons::has_thumbnail(e) || icons::has_own_icon(e)
 }
 
+/// Whether the pane's target is a shell item with no file on disk (a photo on a phone over USB, see `FolderView::pane_target`): it is
+/// named by its parsing name (`::{…}\…`), which no program and no preview handler can open as a file. Pure.
+pub(crate) fn is_shell_item(path: &Path) -> bool {
+    path.to_string_lossy().starts_with("::")
+}
+
 /// The pixel size the pane asks the picture for: a file's own icon comes at 256 px at most (Windows' largest), whatever the box.
 fn pane_ask_px(e: &Entry, want: u32) -> u32 {
     if icons::has_own_icon(e) { want.min(256) } else { want }
@@ -306,8 +312,14 @@ impl Preview {
         if wants {
             self.trace.asked(want, true, self.last_thumb.is_some());
         }
+        // a phone's photo is asked for by its parsing name, the shell's thumbnail of it: the folder and the name do not name it
+        let shell_item = self.target.as_ref().map(|(p, _)| p).filter(|p| is_shell_item(p)).map(|p| p.to_string_lossy().into_owned());
         // (the pane's picture is what the user waits for: it is not made behind the list's own tiles)
-        let thumb = if wants { self.images.update(cx, |c, cx| c.pane_picture(dir, e, want, cx)) } else { None };
+        let thumb = match shell_item {
+            Some(parsing) if wants => self.images.update(cx, |c, cx| c.shell_pane_picture(&parsing, want, cx)),
+            _ if wants => self.images.update(cx, |c, cx| c.pane_picture(dir, e, want, cx)),
+            _ => None,
+        };
         match thumb {
             Some(im) => {
                 self.trace.shown();
@@ -540,6 +552,10 @@ impl Preview {
     /// WHY (rustyfiles Discord, 2026-11-24: "MP3 & MP4 files inside archives" showed in DirectLook and not in the pane): a Windows
     /// preview handler and our player were both handed the path inside the archive, which no program can open.
     fn real_of(&self, path: &Path) -> Option<PathBuf> {
+        // (a phone's item has no file at all: no preview handler and no player is given its name, only its picture is shown)
+        if is_shell_item(path) {
+            return None;
+        }
         if !self.in_archive {
             return Some(path.to_path_buf());
         }
@@ -1499,8 +1515,9 @@ impl Preview {
                     .on_click(cx.listener(move |this, _, _, cx| this.start_folder_size(path2.clone(), cx)))
                     .into_any_element()
             })
-        } else if rf_win::sftp::is_sftp(&path) {
-            // (no hashes for a file on an SFTP server: hashing reads the file, which is on the server, issue 1379)
+        } else if rf_win::sftp::is_sftp(&path) || is_shell_item(&path) {
+            // (no hashes for a file on an SFTP server: hashing reads the file, which is on the server, issue 1379; nor for a phone's
+            // item, which has no file here to read)
             None
         } else {
             let path2 = path.clone();
@@ -1786,6 +1803,18 @@ mod tests {
         assert_eq!(left_at(239.0, 240.0), None, "it was at its end");
         assert_eq!(left_at(240.0, 240.0), None);
         assert_eq!(left_at(30.0, 0.0), None, "a length that is not known yet");
+    }
+
+    /// A phone's photo reaches the pane under its parsing name: no preview handler, player or hash is given that name, only the
+    /// picture is asked for by it. A file on a disk, a share or an SFTP server is no shell item.
+    #[test]
+    fn a_phones_item_is_told_from_a_file() {
+        use super::is_shell_item;
+        let photo = r"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\\\?\usb#vid_04e8&pid_6860&ms_comp_mtp&samsung_android#8&35eb5018&0&0000#{6ac27878-a6fa-4155-ba85-f98f491d4f33}\SID-{10001,,114154254336}\{88C035FA-0000-0000-0000-000000000000}";
+        assert!(is_shell_item(Path::new(photo)));
+        for file in [r"C:\DCIM\Camera\20250504_224025.jpg", r"\\nas\photos\a.jpg", "sftp://host/home/a.jpg", ""] {
+            assert!(!is_shell_item(Path::new(file)), "{file}");
+        }
     }
 
     #[test]

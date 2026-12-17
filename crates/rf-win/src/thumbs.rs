@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crossbeam_channel::{Receiver, Sender};
 use parking_lot::Mutex;
@@ -278,7 +279,9 @@ pub fn get_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
         Kind::Icon => shell_image(path, size, kind),
         Kind::Thumbnail | Kind::ThumbnailOnly => {
             let p = path.to_path_buf();
-            match thumb_limit::run(path, move || shell_image(&p, size, kind)) {
+            // (a phone's picture comes over USB, one request at a time, and slowly while the PC is busy: see `DEVICE_LIMIT`)
+            let wait = if on_device(path) { DEVICE_LIMIT } else { thumb_limit::LIMIT };
+            match thumb_limit::run_within(wait, path, move || shell_image(&p, size, kind)) {
                 Ok(answer) => answer,
                 Err(why) => {
                     log::warn!("thumbnail: the shell gave no answer for {} ({why:?})", path.display());
@@ -739,12 +742,42 @@ impl Lane {
 /// Requests made within this long of the newest one belong to the same frame of the same view.
 const ONE_FRAME: std::time::Duration = std::time::Duration::from_millis(12);
 
+/// How many pictures of a portable device ([`on_device`]: a phone over USB) the workers make at once.
+///
+/// WHY: the phone hands its files over one request at a time (MTP), so a worker more that asks it mostly waits in the phone's
+/// queue, and while it waits it is not making the tiles of another folder or another tab. Measured on a Galaxy A52s over USB, the
+/// same 40 photos of its Camera folder at 256 px through a pool, twice each: 4 at once 1.35 and 1.37 s, 2 at once 1.54 and 1.62 s,
+/// 1 at a time 1.86 and 2.0 s. Two make the phone's pictures nearly as fast as four, and leave the other workers free.
+const DEVICE_AT_ONCE: usize = 2;
+
+/// How long a portable device's picture may take before the worker gives up waiting for it (`thumb_limit::LIMIT`, 8 s, for the
+/// others). WHY: the phone answers over USB one request at a time, and while the PC is busy its videos' thumbnails take seconds,
+/// though at rest they came in 0.1 to 0.3 s (Galaxy A52s). With two builds running and the 8 s limit, 20 of 35 videos got no
+/// picture: two were given up on, which was enough for `thumb_limit` to leave the device alone, and every picture of it asked
+/// meanwhile stayed an icon. With one build running and this limit, 18 of 18 came, the slowest in 8.2 s. Only [`DEVICE_AT_ONCE`]
+/// workers wait on the device, so the others go on with the pictures of other places meanwhile.
+const DEVICE_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Whether `path` is an item of a portable device (a phone or a camera below This PC, see `shellfolder::device_of`). Pure.
+fn on_device(path: &Path) -> bool {
+    path.to_str().is_some_and(|s| crate::shellfolder::device_of(s).is_some())
+}
+
 /// The request to serve next: the newest frame's first. Newest first across frames keeps what was
 /// scrolled to ahead of what was scrolled past, but a frame asks for its tiles top to bottom, and
 /// taken newest first they filled a freshly opened folder from the bottom row up (#2396).
-fn take_next(stack: &mut Vec<Request>, quick_only: bool) -> Option<Request> {
-    let i = next_index(stack, |r| r.queued, |r| !quick_only || is_quick(r))?;
-    Some(stack.remove(i))
+///
+/// A portable device's item is taken only while fewer than [`DEVICE_AT_ONCE`] of them are being made (`device_busy`, counted up
+/// here under the stack's lock and down by the worker when its picture is made): past that the worker takes another place's
+/// picture, or waits.
+fn take_next(stack: &mut Vec<Request>, quick_only: bool, device_busy: &AtomicUsize) -> Option<Request> {
+    let device_full = device_busy.load(Ordering::SeqCst) >= DEVICE_AT_ONCE;
+    let i = next_index(stack, |r| r.queued, |r| (!quick_only || is_quick(r)) && !(device_full && on_device(&r.path)))?;
+    let req = stack.remove(i);
+    if on_device(&req.path) {
+        device_busy.fetch_add(1, Ordering::SeqCst);
+    }
+    Some(req)
 }
 
 /// Whether a request is made here or by a picture type Windows reads quickly, rather than by a
@@ -811,10 +844,13 @@ impl ThumbPool {
         let (wake, rx): (Sender<()>, Receiver<()>) = crossbeam_channel::unbounded();
         let (wake_quick, rx_quick): (Sender<()>, Receiver<()>) = crossbeam_channel::unbounded();
         let on_done: Arc<dyn Fn(Response) + Send + Sync> = Arc::new(on_done);
+        // (the pictures of a portable device being made by the workers right now: see `DEVICE_AT_ONCE`)
+        let device_busy = Arc::new(AtomicUsize::new(0));
         keep_gdiplus_alive();
         for i in 0..=workers {
             let quick_only = i == workers;
             let stack = stack.clone();
+            let device_busy = device_busy.clone();
             let rx = if quick_only { rx_quick.clone() } else { rx.clone() };
             let on_done = on_done.clone();
             std::thread::Builder::new()
@@ -832,10 +868,13 @@ impl ThumbPool {
                     ensure_com();
                     while rx.recv().is_ok() {
                         loop {
-                            let req = take_next(&mut stack.lock(), quick_only);
+                            let req = take_next(&mut stack.lock(), quick_only, &device_busy);
                             let Some(req) = req else { break };
                             let started = std::time::Instant::now();
                             let image = make_or_read(&req);
+                            if on_device(&req.path) {
+                                device_busy.fetch_sub(1, Ordering::SeqCst);
+                            }
                             on_done(Response { key: req.key, image, dropped: false, waited: started - req.queued, took: started.elapsed(), urgent: false });
                         }
                         // (not the quick worker: refreshing a kept icon can hold it as a slow handler would)
@@ -1295,5 +1334,41 @@ mod tests {
         assert!(img.data.chunks_exact(4).any(|p| p[3] > 0));
         let dir = get_image(Path::new(r"C:\Windows"), 32, Kind::Icon).unwrap();
         assert!(dir.width > 0);
+    }
+
+    /// Which shell names are a portable device's items (a phone's photos over USB): below This PC, and not This PC itself.
+    #[test]
+    fn a_phones_items_are_told_from_other_names() {
+        let phone = r"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\\\?\usb#vid_04e8&pid_6860&ms_comp_mtp&samsung_android#8&35eb5018&0&0000#{6ac27878-a6fa-4155-ba85-f98f491d4f33}\SID-{10001,,114154254336}\{88C035FA-0000-0000-0000-000000000000}";
+        assert!(on_device(Path::new(phone)));
+        assert!(on_device(Path::new(&phone.to_lowercase())), "letters' case does not matter");
+        assert!(on_device(Path::new(r"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\uuid:7d5896dc-d2be-4a2a-919d-0355b639a99d")));
+        for other in [
+            r"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}",
+            r"::{645FF040-5081-101B-9F08-00AA002F954E}",
+            r"C:\DCIM\Camera\a.jpg",
+            r"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App",
+            "",
+        ] {
+            assert!(!on_device(Path::new(other)), "{other}");
+        }
+    }
+
+    /// A phone hands its files over one request at a time: its pictures are made `DEVICE_AT_ONCE` at a time, and a worker that
+    /// would be one more takes another place's picture instead, or nothing, until one of the phone's is made.
+    #[test]
+    fn a_phones_pictures_are_made_two_at_a_time() {
+        let phone = |n: u64| PathBuf::from(format!(r"::{{20D04FE0-3AEA-1069-A2D8-08002B30309D}}\\\?\usb#vid_04e8&pid_6860#{{6ac27878}}\SID-{{10001,,1}}\{{{n:08X}-0000-0000-0000-000000000000}}"));
+        let mut stack: Vec<Request> = (1..=3).map(|n| Request::new(n, phone(n), 96, Kind::Thumbnail)).collect();
+        stack.push(Request::new(9, std::env::temp_dir().join("a.jpg"), 96, Kind::Thumbnail));
+        let busy = AtomicUsize::new(0);
+        let take = |stack: &mut Vec<Request>| take_next(stack, false, &busy).map(|r| r.key);
+        assert_eq!(take(&mut stack), Some(1));
+        assert_eq!(take(&mut stack), Some(2));
+        assert_eq!(take(&mut stack), Some(9), "a third of the phone's waits: the disk's picture goes first");
+        assert_eq!(take(&mut stack), None, "only the phone's is left, and two of its are being made");
+        busy.fetch_sub(1, Ordering::SeqCst);
+        assert_eq!(take(&mut stack), Some(3), "one of the phone's was made: the next one is taken");
+        assert_eq!(busy.load(Ordering::SeqCst), DEVICE_AT_ONCE);
     }
 }

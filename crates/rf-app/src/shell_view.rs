@@ -97,6 +97,25 @@ pub fn copy_items(cx: &mut gpui_kit::App, items: Vec<ShellChild>, cut: bool) {
 }
 
 impl crate::folder_view::FolderView {
+    /// What the preview pane shows: [`preview_target`](Self::preview_target), or in a shell folder the item under the cursor that
+    /// has no file on disk (a photo on a phone over USB), named by its parsing name, which the pane asks the shell for its picture
+    /// by (`Preview::thumb_or_hold`). A folder of the phone is left out: the pane would walk it for its size.
+    ///
+    /// WHY: a phone's items have no path, so `preview_target` has nothing for them and the pane said "select an item" over a
+    /// selected photo, while Explorer's pane shows it. It is kept apart from `preview_target`, whose other askers (Space's
+    /// QuickLook, Seer and DirectLook) are programs of their own that open files only.
+    pub fn pane_target(&self) -> Option<(PathBuf, rf_core::Entry)> {
+        if let Some(t) = self.preview_target() {
+            return Some(t);
+        }
+        if !matches!(self.location(), rf_core::history::Location::Shell { .. }) {
+            return None;
+        }
+        let ei = self.cursor_entry()?;
+        let item = self.shell_items.get(ei as usize).filter(|c| c.fs_path.is_none() && !c.is_folder)?;
+        Some((PathBuf::from(&item.parsing), self.entries.get(ei as usize)?.clone()))
+    }
+
     /// Right-click in a shell folder (a phone, Libraries…): the shell's own menu for the selected
     /// items, found by their parsing names (they have no path), or for the folder's background.
     /// The shell carries out what is chosen (copy, delete on the device, properties…); the
