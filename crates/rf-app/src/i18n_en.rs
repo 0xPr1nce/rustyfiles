@@ -2747,6 +2747,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Görev Yöneticisi'ni dock'ta göster", "Show Task Manager in the Dock"),
     ("Orta adanın sonuna bir Görev Yöneticisi simgesi eklenir.", "A Task Manager icon is added to the end of the middle island."),
     ("Sabitlenenlerle çalışanlar arasında ayırıcı", "Divider between pinned and running apps"),
+    ("Son kullanılan uygulamalar", "Recent apps"),
+    ("Son kullanılıp kapatılan en çok üç uygulama, çalışan uygulamalardan sonra kendi çizgisinin ardında durur; bir tıkla yeniden açılır. Sabitlenmiş ya da çalışan uygulamalar burada tekrarlanmaz. Hangi uygulamaların çalıştığı yalnızca bu bilgisayarda, bu anahtar açıkken tutulur.", "Up to three apps you used last and closed stand after the running apps, behind a line of their own; one click opens them again. Pinned and running apps are not repeated there. Which apps ran is kept on this PC only, and only while this is on."),
     // (issue 705: the Turkish is the maintainer's to give; until then the key is the English)
     ("Show the badges apps put on their taskbar buttons", "Show the badges apps put on their taskbar buttons"),
     ("rustyfiles bu oturumda Windows kabuğu. Dock açık kalır, çünkü kapatılırsa görev çubuğu kalmaz. Explorer'a dönmek için kabuk modunu kapatıp yeniden oturum açın.", "rustyfiles is the Windows shell in this session. The Dock stays on because turning it off would leave no taskbar. Turn shell mode off and sign in again to use Explorer instead."),

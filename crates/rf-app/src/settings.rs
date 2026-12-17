@@ -1908,6 +1908,9 @@ pub struct Settings {
     pub dock_show_task_manager: bool,
     /// A line between the pinned apps and the running ones that are not pinned (off; the same request).
     pub dock_running_divider: bool,
+    /// The apps used last, when they are neither pinned nor running, stand after the running apps behind a line of their own, as the
+    /// macOS Dock keeps them (off; `rf_win::dock::recents`). Which apps ran is kept in `dock-recents.json` only while this is on.
+    pub dock_recent_apps: bool,
     /// In our Alt+Tab switcher the card under the pointer becomes the selection, and letting go of Alt goes to it (off: the pointer
     /// only lights a card, the keys keep the selection). Both ways were asked for on Discord: a hand resting on the mouse took the
     /// selection from the keys (2026-12-04, 2026-12-06), and pointing at a card was how others chose (2026-12-07).
@@ -2500,6 +2503,7 @@ impl Default for Settings {
             dock_hide_downloads: false,
             dock_show_task_manager: false,
             dock_running_divider: false,
+            dock_recent_apps: false,
             dock_switcher_hover_selects: false,
             dock_switcher_glass: true,
             dock_app_badges: false,
