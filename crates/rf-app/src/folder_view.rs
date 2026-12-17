@@ -461,6 +461,12 @@ fn calendar_label(g: GroupBy, (y, m, _): (u32, u32, u32), ms: i64) -> String {
     }
 }
 
+/// Where opening an entry goes: a folder always opens here, as it did, and an archive goes wherever Settings says (a tab, a
+/// window, the other pane, or here). Pure.
+fn archive_destination(choice: crate::settings::ArchiveOpen, is_dir: bool) -> crate::settings::ArchiveOpen {
+    if is_dir { crate::settings::ArchiveOpen::Here } else { choice }
+}
+
 /// A name split where an ellipsis may cut it: the part before the extension and the extension (with its dot), which stays whole.
 /// A folder, a name without an extension, a name that is only an extension, a long "extension" (a dot in a sentence) and a
 /// right-to-left name are not split. Pure.
@@ -817,6 +823,8 @@ pub enum FolderEvent {
     ToOtherPane(rf_win::fileops::Transfer, Vec<PathBuf>),
     /// Dual pane: show a folder in the other pane.
     OpenInOtherPane(Location),
+    /// Dual pane: show an archive in the second pane, splitting the tab for it when it has one pane (discussion 3003).
+    OpenArchiveInOtherPane(Location),
     OpenInNewWindow(Location),
     /// Space toggles the user's chosen previewer for the focused item.
     QuickLook,
@@ -8118,7 +8126,7 @@ impl FolderView {
                         ring.hot_since = Instant::now();
                     }
                     // a format: a copy is made; the middle: nothing happens
-                    gpui_windows::dnd_hint::set(if h.is_some() { gpui_windows::dnd_hint::COPY } else { gpui_windows::dnd_hint::NONE });
+                    gpui_platform_windows::dnd_hint::set(if h.is_some() { gpui_platform_windows::dnd_hint::COPY } else { gpui_platform_windows::dnd_hint::NONE });
                     return (true, changed, None);
                 }
             }
@@ -8158,7 +8166,7 @@ impl FolderView {
         let center = cr::fit_center(center + self.content_origin, self.viewport, targets.len()) - self.content_origin;
         let r = &mut self.ring;
         r.show(cr::Ring::new(center, targets, serial, cr::Mode::Drag));
-        gpui_windows::dnd_hint::set(gpui_windows::dnd_hint::NONE);
+        gpui_platform_windows::dnd_hint::set(gpui_platform_windows::dnd_hint::NONE);
         cx.notify();
         // (Esc, or the drag left the window: no drop comes, the drag events stop)
         cx.spawn(async move |this, cx| {
@@ -8454,12 +8462,14 @@ impl FolderView {
             && crate::archive_view::is_browsable(first.as_deref().unwrap_or(&path))
             && !crate::archive_view::runs_as_program(&path);
         let path = if browse { first.unwrap_or(path) } else { path };
-        // an archive goes where the setting says (its own tab or window, or here as a folder)
-        let archive_to = if e.is_dir() { crate::settings::ArchiveOpen::Here } else { cx.global::<crate::settings::Settings>().archives_open_in };
+        // an archive goes where the setting says (its own tab or window, the other pane, or here as a folder)
+        let archive_to = archive_destination(cx.global::<crate::settings::Settings>().archives_open_in, e.is_dir());
         if browse && archive_to == crate::settings::ArchiveOpen::NewWindow {
             cx.emit(FolderEvent::OpenInNewWindow(Location::Path(path)));
         } else if browse && archive_to == crate::settings::ArchiveOpen::NewTab {
             cx.emit(FolderEvent::OpenInNewTab(Location::Path(path)));
+        } else if browse && archive_to == crate::settings::ArchiveOpen::OtherPane {
+            cx.emit(FolderEvent::OpenArchiveInOtherPane(Location::Path(path)));
         } else if e.is_dir() || browse {
             if cx.global::<crate::settings::Settings>().open_folders_in_new_tab {
                 cx.emit(FolderEvent::OpenInNewTab(Location::Path(path)));
@@ -9086,7 +9096,7 @@ impl FolderView {
         let widest = names
             .iter()
             .take(400)
-            .map(|n| f32::from(window.text_system().layout_line(n, size, &[style.to_run(n.len())], None).width))
+            .map(|n| f32::from(window.text_system().layout_line(*n, size, &[style.to_run(n.len())], None).width))
             .fold(0., f32::max);
         let checkbox = if cx.global::<crate::settings::Settings>().show_checkboxes { 24. } else { 0. };
         // icon 16 + gap 8 + the cell's padding 16, and a little air
@@ -10057,6 +10067,7 @@ impl FolderView {
                                     let (x, y) = match ev.delta {
                                         ScrollDelta::Lines(p) => (p.x * 40., p.y * 40.),
                                         ScrollDelta::Pixels(p) => (f32::from(p.x), f32::from(p.y)),
+                                        // (a wheel set to one screen at a time: a page is the width and the height of the list)
                                     };
                                     let dx = if x != 0. { x } else if ev.modifiers.shift { y } else { 0. };
                                     if dx == 0. {
@@ -10093,6 +10104,7 @@ impl FolderView {
                                             rf_win::appvolume::notches_of_lines(if p.y != 0. { p.y } else { p.x }, rf_win::appvolume::wheel_lines()) * ZOOM_STEP
                                         }
                                         ScrollDelta::Pixels(p) => f32::from(if p.y != px(0.) { p.y } else { p.x }),
+                                        // (a wheel set to one screen at a time: a page is one notch, one step of zoom)
                                     };
                                     let shift = ev.modifiers.shift;
                                     let _ = me.update(cx, |v, cx| {
@@ -12744,11 +12756,11 @@ pub(crate) fn scrollbar_mode() -> ScrollbarMode {
     if always { ScrollbarMode::Always } else { ScrollbarMode::Scrolling }
 }
 
-/// The grid's name of a right-to-left name in at most two lines (issue 115): GPUI wraps such a run after every letter, so the name is
-/// split here, at a space, by measured width; each line is then drawn unwrapped (the last one ends in "…" when it is still too long).
-/// One line when it fits or has no space to split at. A last line that is still too long is cut here too, with the "…" at the END
-/// of its text: drawn right to left, that is its LEFT side, where a right-to-left reader expects it (issue 115: the text renderer's own
-/// cut put it on the right).
+/// The grid's name of a right-to-left name in as many lines as the grid gives a name (issue 115): GPUI wraps such a run after every
+/// letter, so the name is split here, at its spaces, by measured width; each line is then drawn unwrapped (the last one ends in "…"
+/// when it is still too long). One line when it fits or has no space to split at. A last line that is still too long is cut here
+/// too, with the "…" at the END of its text: drawn right to left, that is its LEFT side, where a right-to-left reader expects it
+/// (issue 115: the text renderer's own cut put it on the right).
 fn rtl_grid_lines(name: &str, avail: Pixels, window: &Window) -> Vec<String> {
     let style = window.text_style();
     let size = crate::settings::list_text_px(window);
@@ -12757,21 +12769,37 @@ fn rtl_grid_lines(name: &str, avail: Pixels, window: &Window) -> Vec<String> {
         let run = style.to_run(text.len());
         window.text_system().shape_line(text, size, &[run], None).width
     };
+    rtl_lines(name, avail, 2 + extra_name_lines(), &width)
+}
+
+/// [`rtl_grid_lines`] with the measuring handed in: at most `max` lines, each as many whole words as fit.
+///
+/// WHY `max` (issue 3315). The split was written for the two lines a tile had; with "Name lines in the grid" set to 3 or 4 an Arabic
+/// name still stopped after two, while a Latin one beside it used all four.
+fn rtl_lines(name: &str, avail: Pixels, max: usize, width: &dyn Fn(&str) -> Pixels) -> Vec<String> {
     if width(name) <= avail {
         return vec![name.to_string()];
     }
     let words: Vec<&str> = name.split(' ').collect();
-    let mut take = 0;
-    for i in 1..words.len() {
-        if width(&words[..i].join(" ")) > avail {
+    let mut rest = &words[..];
+    let mut lines = Vec::new();
+    while lines.len() + 1 < max.max(1) && width(&rest.join(" ")) > avail {
+        let mut take = 0;
+        for i in 1..rest.len() {
+            if width(&rest[..i].join(" ")) > avail {
+                break;
+            }
+            take = i;
+        }
+        // (a first word wider than the tile: it and what follows are the last line, cut)
+        if take == 0 {
             break;
         }
-        take = i;
+        lines.push(rest[..take].join(" "));
+        rest = &rest[take..];
     }
-    if take == 0 {
-        return vec![cut_to_width(name, avail, &width)];
-    }
-    vec![words[..take].join(" "), cut_to_width(&words[take..].join(" "), avail, &width)]
+    lines.push(cut_to_width(&rest.join(" "), avail, width));
+    lines
 }
 
 /// `text` as it is when it fits in `avail`, else shortened at its end (in reading order) to what fits with "…" after it.
@@ -13580,7 +13608,7 @@ fn file_drop_target(row: Stateful<Div>, target: PathBuf, is_dir: bool, p: &Palet
             if is_dir {
                 show_drop_effect(ev.drag(cx).paths(), &target);
             } else {
-                gpui_windows::dnd_hint::set(gpui_windows::dnd_hint::COPY);
+                gpui_platform_windows::dnd_hint::set(gpui_platform_windows::dnd_hint::COPY);
             }
         }
     })
@@ -13634,9 +13662,9 @@ pub(crate) fn show_drop_effect(paths: &[PathBuf], dir: &std::path::Path) {
     }
     let t = rf_win::dnd::default_transfer(paths, dir, false, false);
     log::debug!("drag over {}: {t:?} ({} item(s), the first {:?})", dir.display(), paths.len(), paths.first());
-    gpui_windows::dnd_hint::set(match t {
-        rf_win::fileops::Transfer::Move => gpui_windows::dnd_hint::MOVE,
-        rf_win::fileops::Transfer::Copy => gpui_windows::dnd_hint::COPY,
+    gpui_platform_windows::dnd_hint::set(match t {
+        rf_win::fileops::Transfer::Move => gpui_platform_windows::dnd_hint::MOVE,
+        rf_win::fileops::Transfer::Copy => gpui_platform_windows::dnd_hint::COPY,
     });
 }
 
@@ -14081,7 +14109,7 @@ mod recent_sort_tests {
 }
 #[cfg(test)]
 mod grid_rename_tests {
-    use super::{grid_rename_max_rows_for, strip_rename_newlines};
+    use super::{archive_destination, grid_rename_max_rows_for, strip_rename_newlines};
 
     #[test]
     fn grid_rename_grows_to_at_least_three_lines_or_tile_setting() {
@@ -14095,6 +14123,15 @@ mod grid_rename_tests {
         assert_eq!(strip_rename_newlines("hello\nworld"), "helloworld");
         assert_eq!(strip_rename_newlines("a\r\nb\nc\r"), "abc");
         assert_eq!(strip_rename_newlines("plain.txt"), "plain.txt");
+    }
+
+    #[test]
+    fn archives_follow_the_setting_and_folders_stay_here() {
+        use crate::settings::ArchiveOpen as A;
+        for choice in [A::Here, A::NewTab, A::NewWindow, A::OtherPane] {
+            assert_eq!(archive_destination(choice, false), choice);
+            assert_eq!(archive_destination(choice, true), A::Here);
+        }
     }
 }
 
@@ -14330,5 +14367,36 @@ mod library_file_tests {
         assert!(is_library_file(Path::new("Pictures.LIBRARY-MS")));
         assert!(!is_library_file(Path::new("Documents.library-ms.txt")));
         assert!(!is_library_file(Path::new("library-ms")));
+    }
+}
+
+#[cfg(test)]
+mod rtl_lines_tests {
+    // (no `use super::*`: it brings gpui's own `test` attribute in and `#[test]` then recurses)
+    use super::rtl_lines;
+    use gpui_kit::px;
+
+    /// Issue 3315: a right-to-left name takes as many lines as the grid gives a name, not two whatever the setting says.
+    #[test]
+    fn a_right_to_left_name_uses_every_line_the_grid_gives() {
+        // every character 10 px wide, a tile 100 px wide: ten characters a line
+        let width = |s: &str| px(10. * s.chars().count() as f32);
+        let name = "اب جد هوز حطي كلمن سعفص قرشت ثخذ ضظغ";
+        let two = rtl_lines(name, px(100.), 2, &width);
+        assert_eq!(two.len(), 2, "{two:?}");
+        assert_eq!(two[0], "اب جد هوز");
+        assert!(two[1].contains('…'), "what is left does not fit the second line: {two:?}");
+        let four = rtl_lines(name, px(100.), 4, &width);
+        assert_eq!(four, ["اب جد هوز", "حطي كلمن", "سعفص قرشت", "ثخذ ضظغ"]);
+        assert!(four.iter().all(|l| width(l) <= px(100.)));
+        // a name that fits is one line, and so is one with no space to split at (cut)
+        assert_eq!(rtl_lines("اب جد", px(100.), 4, &width), ["اب جد"]);
+        let unbroken = rtl_lines("ابجدهوزحطيكلمنسعفص", px(100.), 4, &width);
+        assert_eq!(unbroken.len(), 1);
+        assert!(unbroken[0].contains('…'));
+        // a word wider than the tile in the middle ends the splitting there: it and the rest are the last line
+        let stuck = rtl_lines("اب ابجدهوزحطيكلمنسعفص جد", px(100.), 4, &width);
+        assert_eq!(stuck.len(), 2, "{stuck:?}");
+        assert_eq!(stuck[0], "اب");
     }
 }

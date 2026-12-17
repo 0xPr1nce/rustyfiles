@@ -459,6 +459,14 @@ pub const EN: &[(&str, &str)] = &[
     // context menu / command bar / omnibar
     ("Aç", "Open"),
     ("Ayrıntılar", "Details"),
+    ("Nasıl kullanılır", "How to use"),
+    ("Ekran görüntüleri", "Screenshots"),
+    ("Tarayıcının indirmelerini devralan indirme yöneticisi. Bir dosyayı birçok bağlantıya bölerek indirir; duraklatılan ya da kesilen indirme kaldığı yerden sürer. Torrent dosyalarını ve magnet bağlantılarını da indirir. İndirilenler rustyfiles'ın içinde, kendi sayfasında listelenir.", "A download manager that takes over the browser's downloads. It fetches a file over many connections at once; a paused or interrupted download goes on where it stopped. It downloads torrent files and magnet links too. The downloads are listed inside rustyfiles, on a page of their own."),
+    ("Windows Görev Yöneticisi'nin yerine geçebilen görev yöneticisi: çalışan işlemleri ve hizmetleri listeler; işlemci, bellek, disk, ağ ve ekran kartı kullanımını gösterir.", "A task manager that can stand in for Windows' Task Manager: it lists the running processes and services, and shows processor, memory, disk, network and graphics card use."),
+    ("Bir terminal: panelleri bölünebilir, yanında bir dosya ağacı vardır; HyperGlass zeminini ve Zed temalarını kullanır.", "A terminal: its panes can be split, it has a file tree at its side, and it uses the HyperGlass backdrop and Zed themes."),
+    ("Kurulunca kenar çubuğuna HyperDownload satırı gelir; indirmeler orada görünür. Tarayıcıdan indirme alması için aşağıdaki tarayıcı uzantısını tarayıcınıza yükleyin. İndirme klasörünü ve sayfanın sekmede mi ayrı pencerede mi açılacağını aşağıdaki ayarlardan seçersiniz.", "Once installed, a HyperDownload row comes to the sidebar; the downloads show there. For it to take downloads from the browser, load the browser extension below into your browser. The download folder, and whether the page opens in a tab or in a window of its own, are chosen in the settings below."),
+    ("Aç düğmesiyle ya da Başlat menüsünden başlatılır; isterseniz masaüstüne kısayolu konur. Aşağıdaki ayar açıkken Dock'un sağ tık menüsündeki ve Başlat'taki Görev Yöneticisi de HyperTask'ı açar.", "It is started with the Open button or from the Start menu; a desktop shortcut is made if you ask for one. With the setting below on, Task Manager in the Dock's right-click menu and in Start opens HyperTask too."),
+    ("Aç düğmesiyle ya da Başlat menüsünden başlatılır. Kuruluyken rustyfiles'ın terminal seçiminde de yer alır: \"Terminalde aç\" komutu klasörü inalterm'de açabilir.", "It is started with the Open button or from the Start menu. While installed it is also among rustyfiles' terminal choices: \"Open in terminal\" can open the folder in inalterm."),
     ("Nasıl çalışır?", "How it works"),
     ("Gizlenmeden önce bekleme", "Wait before hiding"),
     ("Başlat yalnızca ana ekranda", "Start on the main screen only"),
@@ -2728,6 +2736,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Sabitlenenlerle çalışanlar arasında ayırıcı", "Divider between pinned and running apps"),
     // (issue 705: the Turkish is the maintainer's to give; until then the key is the English)
     ("Show the badges apps put on their taskbar buttons", "Show the badges apps put on their taskbar buttons"),
+    ("rustyfiles bu oturumda Windows kabuğu. Dock açık kalır, çünkü kapatılırsa görev çubuğu kalmaz. Explorer'a dönmek için kabuk modunu kapatıp yeniden oturum açın.", "rustyfiles is the Windows shell in this session. The Dock stays on because turning it off would leave no taskbar. Turn shell mode off and sign in again to use Explorer instead."),
     (
         "A chat's unread count, for example, shows on its icon in the dock. Needs the tray icons; an app that was already running shows its badge after it is restarted.",
         "A chat's unread count, for example, shows on its icon in the dock. Needs the tray icons; an app that was already running shows its badge after it is restarted.",
@@ -3452,5 +3461,8 @@ pub const EN: &[(&str, &str)] = &[
     ("USB sürücüsünü zorla durdur / yeniden bağla", "Force-stop the USB drive / reconnect it"),
     ("Kısayol ilk çıkarılabilir USB sürücüsünü zorla durdurur; durdurulmuş bir sürücü varsa onu yeniden bağlar. Zorla durdurma yönetici yardımcısını ister", "The shortcut force-stops the first removable USB drive; if a drive is stopped it reconnects it instead. Force-stopping needs the administrator helper"),
     ("Kısayol seçin", "Choose a shortcut"),
+    // Restart and shut down without asking first (issue 3196)
+    ("Yeniden başlat ve kapat sormadan çalışsın", "Restart and shut down without asking first"),
+    ("Başlat panelinin ya da Dock menüsünün güç menüsünde Yeniden başlat ya da Kapat seçilince onay adımı atlanır", "Skip the confirmation step when choosing Restart or Shut down in the power menu of the Start panel or Dock menu"),
 ];
 
