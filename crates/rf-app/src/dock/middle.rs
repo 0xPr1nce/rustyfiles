@@ -1601,6 +1601,10 @@ impl Render for MiddleIsland {
         };
         // with the names under the icons the icons stand a line higher (issue 137)
         let labels = !titles && cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_labels);
+        // the task buttons' titles at the size the user chose (12 unless chosen), kept within what the 32 high button holds
+        let title_size = f32::from(
+            cx.try_global::<crate::settings::Settings>().map_or(crate::settings::DOCK_WINDOW_TITLE_SIZE, |s| s.dock_window_title_size).clamp(10, 16),
+        );
         let baseline = BASELINE + if labels { LABEL_H } else { 0.0 };
         let pic = if titles {
             // (the thin glass, as `thin::picture` lays it at the thin end, with the buttons where the layout put them)
@@ -1826,7 +1830,7 @@ impl Render for MiddleIsland {
                                     .whitespace_nowrap()
                                     .overflow_hidden()
                                     .text_ellipsis()
-                                    .text_size(u(12.0))
+                                    .text_size(u(title_size))
                                     .text_color(if in_front { pal.text().hsla() } else { pal.text_secondary().hsla() })
                                     .when(in_front, |d| d.font_weight(gpui::FontWeight::MEDIUM))
                                     .child(task_button_title(item, &self.last_groups, self.last_foreground)),
