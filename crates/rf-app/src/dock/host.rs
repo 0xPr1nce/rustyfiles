@@ -1690,7 +1690,7 @@ fn panel_is_hit(panel_on: MonId, home_moved: bool, moved: &[MonId]) -> bool {
 fn open_dock(d: &monitors::Display, cx: &mut App) {
     let Some(host) = cx.try_global::<Host>() else { return };
     let id = MonId(host.next_id);
-    let lines = rf_win::dock::clock::system_lines(super::right::clock_seconds_on(cx));
+    let lines = super::right::clock_lines(super::right::clock_seconds_on(cx), cx);
     let widths = Widths { left: plan::left_width_secondary(Search::Field), middle: plan::middle_width_at_rest(2, 0), right: plan::right_width_secondary(plan::clock_width(&lines), true) };
     let mut dock = Dock {
         id,
@@ -2846,7 +2846,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     let env = Env::read_sized(scale, size);
     cx.set_global(env);
 
-    let lines = rf_win::dock::clock::system_lines(super::right::clock_seconds_on(cx));
+    let lines = super::right::clock_lines(super::right::clock_seconds_on(cx), cx);
     let widths = Widths { left: plan::left_width(None), middle: plan::middle_width_at_rest(2, 0), right: plan::right_width(&lines) };
     let geo = geo_for(&monitor, area, widths, size, side_size, prefs.side_tall, prefs.apps_left, prefs.left_centre, prefs.position);
 
