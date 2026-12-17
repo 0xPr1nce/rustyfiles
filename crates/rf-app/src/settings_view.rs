@@ -386,7 +386,9 @@ fn search_words(title: &str) -> &'static str {
     SEARCH_WORDS.iter().find(|(t, _)| *t == title || crate::i18n::t(t) == title).map_or("", |(_, w)| w)
 }
 
-/// The settings whose title, description or [`SEARCH_WORDS`] have every word of `query` (case-insensitive).
+/// The settings whose title, description or [`SEARCH_WORDS`] have every word of `query` (case-insensitive). The name and blurb of
+/// the sub-page a setting lives on count too (issue 3448): "HyperMouse" and "hyper mouse" find that page's settings although
+/// neither setting spells the page's name, and "Scrolling and mouse" finds the one setting on that page.
 fn matching(all: Vec<Found>, query: &str) -> Vec<Found> {
     let words: Vec<String> = query.split_whitespace().map(rf_core::entry::fold_case).collect();
     let mut seen = HashSet::new();
@@ -394,8 +396,10 @@ fn matching(all: Vec<Found>, query: &str) -> Vec<Found> {
         .filter(|f| {
             // (the English name too, in any other language: issue 381, a setting known from an English issue or changelog)
             let desc = f.desc.as_deref().unwrap_or("");
-            let english = [crate::i18n::english_of(&f.title), crate::i18n::english_of(desc)];
-            let text = rf_core::entry::fold_case(&format!("{} {} {} {}", f.title, desc, english.iter().flatten().copied().collect::<Vec<_>>().join(" "), search_words(&f.title)));
+            let info = nav::info(f.sub);
+            let page = [info.name, info.shown_name(), crate::i18n::t(info.shown_name()), info.blurb, crate::i18n::t(info.blurb)];
+            let english = [crate::i18n::english_of(&f.title), crate::i18n::english_of(desc), crate::i18n::english_of(info.name), crate::i18n::english_of(info.shown_name()), crate::i18n::english_of(info.blurb)];
+            let text = rf_core::entry::fold_case(&format!("{} {} {} {} {}", f.title, desc, page.join(" "), english.iter().flatten().copied().collect::<Vec<_>>().join(" "), search_words(&f.title)));
             !words.is_empty() && words.iter().all(|w| text.contains(w.as_str()))
         })
         // (a setting drawn twice on a page is one result)
@@ -2548,6 +2552,8 @@ fn more_hidden_row(p: &Palette, bar_hidden: &[String]) -> AnyElement {
     ];
     let mut row = h_flex().flex_wrap().gap_2().items_center().justify_end();
     for (i, (key, label)) in MORE.into_iter().enumerate() {
+        // the chips are drawn by hand, so the card builders never note them: note each command for the search (issue 3448)
+        note_setting(crate::i18n::t(label), None);
         let name = format!("{}{key}", crate::ctx_menu::MORE_HIDE_PREFIX);
         let off = bar_hidden.iter().any(|h| *h == name);
         row = row.child(
@@ -3267,6 +3273,14 @@ fn cursor_blur_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
     let desc = t!("Fare hızlı hareket ederken imlecin arkasında, kendi resminin soluklaşan kopyalarından bir iz. Bütün ekranlarda ve her programda. Tam ekran oyunlarda ve sunumlarda çizilmez.");
     let toggle = sw("cursor-blur", p, s.cursor_blur, |s, v| s.cursor_blur = v);
     if !s.cursor_blur {
+        // the sliders and the hide row below only draw while the switch is on: note them for the search all the same, so
+        // "trail length" finds its row before the feature is ever turned on (issue 3448)
+        if collecting() {
+            for knob in BlurKnob::ALL {
+                note_setting(knob.title(), Some(knob.desc()));
+            }
+            note_setting(t!("Hızlıyken gerçek imleci gizle"), Some(t!("Fare çok hızlı giderken imleç gizlenir, yalnızca bulanıklık görünür; yavaşlayınca ya da durunca hemen geri gelir.")));
+        }
         return card(p, L::MousePointer, title, Some(desc), toggle);
     }
     let mut rows: Vec<AnyElement> = Vec::new();
@@ -7262,6 +7276,24 @@ mod search_tests {
         assert_eq!(titles("zoom"), vec!["Simge büyütme"]);
         assert_eq!(titles("folder size"), vec!["Klasör boyutlarını hesapla"]);
         assert_eq!(titles("şeffaf"), vec!["Düz arka plan"]);
+    }
+
+    /// Issue 3448: a setting is found by the name of the sub-page it lives on, although its own title and description never
+    /// spell that name ("HyperMouse" found nothing), and by the page's blurb words too.
+    #[test]
+    fn settings_are_found_by_the_name_of_their_page() {
+        let f = |title: &str, sub: Sub| Found { title: title.into(), desc: None, sub, expander: None };
+        let all = vec![f("İmleç hareket bulanıklığı", Sub::HyperMouse), f("Sallayınca imleci büyüt", Sub::HyperMouse), f("Akıcı kaydırma", Sub::Scrolling), f("Kısayollar", Sub::Shortcuts)];
+        let titles = |q: &str| matching(all.clone(), q).into_iter().map(|f| f.title).collect::<Vec<_>>();
+        assert_eq!(titles("HyperMouse"), vec!["İmleç hareket bulanıklığı", "Sallayınca imleci büyüt"]);
+        assert_eq!(titles("hyper mouse"), vec!["İmleç hareket bulanıklığı", "Sallayınca imleci büyüt"]);
+        // the blurb of the page counts: its words find the page's settings
+        assert!(titles("sallayınca büyüyen").contains(&"İmleç hareket bulanıklığı".to_string()));
+        // "Scrolling and mouse" is the page's English name: the one setting on it is found by it and by "fare" in Turkish
+        assert_eq!(titles("kaydırma ve fare"), vec!["Akıcı kaydırma"]);
+        assert!(titles("mouse").contains(&"Akıcı kaydırma".to_string()));
+        // a page name does not pull in settings from other pages
+        assert!(!titles("HyperMouse").contains(&"Kısayollar".to_string()));
     }
 
     /// Pull request 1103: "Klasöre taşı" is a new row of the item menu, so its switch is off by default, and the search finds it by
