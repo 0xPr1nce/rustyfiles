@@ -33,6 +33,11 @@ fn is_shell_target(p: &Path) -> bool {
     p.to_string_lossy().starts_with("::") || rf_win::ftp::is_remote(p)
 }
 
+/// Whether a typed target says where it is by itself: a whole path of a disk or a share, or a shell place. Pure.
+pub(crate) fn is_whole_target(p: &Path) -> bool {
+    p.is_absolute() || is_shell_target(p)
+}
+
 /// The dialog's own controls: the target box (copy and move) and the list of items.
 struct Confirm {
     target: Option<Entity<InputState>>,
@@ -123,6 +128,10 @@ pub(crate) fn show_transfer(kind: Transfer, paths: Vec<PathBuf>, target: String,
         let Some(input) = made.borrow().clone() else { return Ok(()) };
         let text = input.read(cx).value().to_string();
         let Some(dest) = target_from_text(&text) else { return Err(t!("Hedef klasörü yazın.").to_string()) };
+        // (a bare name would be made in whatever folder the program was started from: the box wants a whole path)
+        if !is_whole_target(&dest) {
+            return Err(t!("Hedef klasörü yazın.").to_string());
+        }
         start_transfer(kind, paths.clone(), dest, cx);
         Ok(())
     });
@@ -168,7 +177,7 @@ pub(crate) fn show_delete(paths: &[PathBuf], permanent: bool, run: impl Fn(&mut 
 
 #[cfg(test)]
 mod tests {
-    use super::{item_names, target_from_text};
+    use super::{is_whole_target, item_names, target_from_text};
     use std::path::PathBuf;
 
     #[test]
@@ -177,6 +186,15 @@ mod tests {
         assert_eq!(target_from_text(r"C:\x"), Some(PathBuf::from(r"C:\x")));
         assert_eq!(target_from_text("   "), None);
         assert_eq!(target_from_text(""), None);
+    }
+
+    #[test]
+    fn a_bare_name_is_no_target() {
+        use std::path::Path;
+        assert!(is_whole_target(Path::new(r"D:\Backup\new")));
+        assert!(is_whole_target(Path::new(r"\\server\share\x")));
+        assert!(!is_whole_target(Path::new("new folder")));
+        assert!(!is_whole_target(Path::new(r"sub\folder")));
     }
 
     #[test]

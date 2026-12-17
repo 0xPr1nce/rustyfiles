@@ -4270,8 +4270,12 @@ impl Workspace {
                     Location::Path(p) if !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() => Some(p.to_string_lossy().into_owned()),
                     _ => None,
                 });
-                if let (false, false, Some(target)) = (paths.is_empty(), renaming, target) {
-                    crate::tc_confirm::show_transfer(kind, paths, target, window, cx);
+                match target {
+                    Some(target) if !paths.is_empty() && !renaming => crate::tc_confirm::show_transfer(kind, paths, target, window, cx),
+                    // (a phone's folder or a server in the other pane has no path for the box: copied or moved at once, as without
+                    // the question, where F5 and F6 did nothing with the question on)
+                    None if !renaming => view.update(cx, |v, cx| v.to_other_pane(kind, cx)),
+                    _ => {}
                 }
             }
             TcKey::Copy if dual => view.update(cx, |v, cx| v.to_other_pane(rf_win::fileops::Transfer::Copy, cx)),
