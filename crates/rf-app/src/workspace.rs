@@ -1,6 +1,8 @@
 //! Window chrome: title bar with tabs, toolbar (nav + breadcrumb/address + search),
 //! sidebar, active tab content, status bar.
 
+#[cfg(target_os = "linux")]
+use crate::gpui_platform_windows;
 use crate::t;
 use std::path::{Path, PathBuf};
 
@@ -1319,7 +1321,10 @@ pub(crate) const WIN_E_PLACE: &str = "shell:MyComputerFolder";
 
 /// Where Win+E opens: the place File Explorer's own "Open File Explorer to" names (`Explorer\Advanced\LaunchTo`).
 pub(crate) fn win_e_place() -> &'static str {
+    #[cfg(windows)]
     let launch_to = windows_registry::CURRENT_USER.open(rf_core::desktop::virtuals::KEY_ADVANCED).and_then(|k| k.get_u32("LaunchTo")).ok();
+    #[cfg(not(windows))]
+    let launch_to = None;
     win_e_place_for(launch_to)
 }
 
