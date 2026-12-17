@@ -449,6 +449,11 @@ impl DesktopView {
         let at = Where { over: over.as_ref(), cell };
         match drop::decide_icons(&d.ids, &at, d.files, self.read_only()) {
             DropAction::MoveIcons { .. } => {
+                // Alt or Ctrl+Shift: shortcuts to the items where they were let go, the icons stay (issue 862)
+                let paths = if d.files { self.paths_of(&d.ids) } else { Vec::new() };
+                if self.links_on_desktop(paths, d.cur, cx) {
+                    return;
+                }
                 let delta = (d.cur.0 - d.start.0, d.cur.1 - d.start.1);
                 self.move_icons(&d.ids, delta, cx);
             }
@@ -547,6 +552,10 @@ impl DesktopView {
         let (action, ids, _) = self.plan_external(&paths, over, pt);
         match action {
             DropAction::MoveIcons { .. } => {
+                // Alt or Ctrl+Shift: shortcuts to them where they were let go, the icons stay (issue 862)
+                if self.links_on_desktop(paths, pt, cx) {
+                    return cx.notify();
+                }
                 // the item that was grabbed is not known to the drop: the first one stands for the others, which keep their distance
                 let first = ids.first().cloned();
                 if let Some((_, r)) = first.as_ref().and_then(|f| self.cell_rect_on(f)) {

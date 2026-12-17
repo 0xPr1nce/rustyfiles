@@ -2250,6 +2250,21 @@ pub(crate) fn drop_makes_links(ctrl: bool, shift: bool, alt: bool, allowed: u32)
     (alt || (ctrl && shift)) && allowed & gpui_platform_windows::dnd_hint::LINK != 0
 }
 
+/// Ctrl, Shift and Alt as they are held at a drop, read from the keyboard itself (`GetAsyncKeyState`), as `workspace::drop_files_then`
+/// reads them. WHY: the window that takes a drop often does not have the keyboard (the desktop is never activated by a press, and a
+/// drag from another program keeps the keyboard there), and `window.modifiers()` reads that window thread's own key state
+/// (`GetKeyState`), which then can still say the keys are up: Alt held at a drop on the desktop moved or copied the files instead
+/// of making shortcuts (issue 862).
+pub(crate) fn drop_keys() -> (bool, bool, bool) {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
+        (GetAsyncKeyState(VK_CONTROL.0 as i32) < 0, GetAsyncKeyState(VK_SHIFT.0 as i32) < 0, GetAsyncKeyState(VK_MENU.0 as i32) < 0)
+    }
+    #[cfg(not(windows))]
+    (false, false, false)
+}
+
 /// Copy or move for files dropped from another program (or another of our processes): [`rf_win::dnd::default_transfer`], but a
 /// copy when the drag's source does not allow moving (an archive's files extracted for the drag, a phone, a mail's attachment).
 /// Moving them anyway took the source's own files away, and Windows refused the drop outright before the GPUI fork chose an effect
@@ -2276,16 +2291,11 @@ pub(crate) fn drop_on_handler(target: PathBuf, files: Vec<PathBuf>, window: &mut
 }
 
 pub(crate) fn drop_on_program(program: PathBuf, files: Vec<PathBuf>, window: &mut Window, cx: &mut App) {
-    #[cfg(windows)]
-    let (ctrl, shift) = {
-        use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_SHIFT};
-        (
-            unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) < 0 } || gpui_platform_windows::dnd_hint::allowed() & gpui_platform_windows::dnd_hint::MOVE == 0,
-            unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) < 0 },
-        )
-    };
-    #[cfg(not(windows))]
-    let (ctrl, shift) = (false, false);
+    // (the keys and the source's allowed effects are read now, at the drop: `dnd_hint::allowed` is cleared once the drop returns)
+    let (ctrl, shift, alt) = drop_keys();
+    // a shortcut to a folder takes the files as that folder does: Alt or Ctrl+Shift makes shortcuts there (issue 862)
+    let links = drop_makes_links(ctrl, shift, alt, gpui_platform_windows::dnd_hint::allowed());
+    let ctrl = ctrl || gpui_platform_windows::dnd_hint::allowed() & gpui_platform_windows::dnd_hint::MOVE == 0;
     let window = window.window_handle();
     let (tx, rx) = futures::channel::oneshot::channel();
     // COM work must not queue behind the shell STA's own modal drag.
@@ -2297,6 +2307,9 @@ pub(crate) fn drop_on_program(program: PathBuf, files: Vec<PathBuf>, window: &mu
     cx.spawn(async move |cx| {
         let Ok((files, result)) = rx.await else { return };
         match result {
+            Ok(Some(dest)) if links && !rf_win::ftp::is_ftp(&dest) => {
+                cx.background_spawn(async move { make_shortcuts(&files, &dest) }).await;
+            }
             Ok(Some(dest)) if !rf_win::dnd::is_invalid_drop(&files, &dest) => {
                 let kind = rf_win::dnd::default_transfer(&files, &dest, ctrl, shift);
                 cx.update(|cx| crate::status_center::transfer(cx, kind, files, dest));
