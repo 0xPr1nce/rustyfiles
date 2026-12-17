@@ -1916,6 +1916,10 @@ pub struct Settings {
     pub dock_battery_level: bool,
     /// The app's name under each icon of the middle island (off). Issue 137: "would really like to see app names under the icon".
     pub dock_labels: bool,
+    /// One colour for the Dock's text, `#RRGGBB` (empty: the look's own, light on dark glass and dark on light glass). A user wanted
+    /// the window titles and the clock full white: the look draws them at 70 to 94 % white, and a theme folder's colours reach the
+    /// Dock only in the One bar that follows the app's theme.
+    pub dock_text_color: String,
     /// Pinned apps that are not running stand in the left island, as launchers; the middle one holds the running apps (off). Issue 137:
     /// "I would like to see apps pinned appearing on the left dock when they are not open".
     pub dock_pins_left: bool,
@@ -2538,6 +2542,7 @@ impl Default for Settings {
             dock_clock_hide_date: false,
             dock_battery_level: false,
             dock_labels: false,
+            dock_text_color: String::new(),
             dock_pins_left: false,
             dock_apps_left: false,
             dock_left_centre: false,

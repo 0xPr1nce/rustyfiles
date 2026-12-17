@@ -627,6 +627,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Tepsi simgelerinin tümü adada", "All tray icons on the island"),
     ("Sağ adadaki tepsi simgelerinin tümü, sığmayan bir simge kalmadan, adada her zaman görünür: ne bir sınıra takılırlar ne de ^ panelinde beklerler. Şerit, simgeler gerektirdiği kadar sola doğru büyür ve ada bununla genişler. Kapalıyken simgeler adaya sığdıkları kadar yerde durur, sığmayanın hepsi ^ panelindedir.", "Every tray icon of the right island is always on the island, with none left over: they are not held at a cap and none waits in the ^ panel. The strip grows to the left as far as its icons need and the island grows with it. With it off, the icons stand as many as fit the island and the rest are all in the ^ panel."),
     ("İkonların altında adlar", "Names under the icons"),
+    ("Dock'un yazı rengi", "The Dock's text color"),
+    ("Pencere başlıkları, saat ve adlar bu renkte, tam opak yazılır. Varsayılan: Dock'un kendi rengi.", "Window titles, the clock and names are written in this color, fully opaque. Default: the Dock's own color."),
     ("Yazı boyutu", "Text size"),
     ("Klasörden çıkar", "Take out of the folder"),
     ("Yalnızca menüyü aç", "Only open the menu"),
