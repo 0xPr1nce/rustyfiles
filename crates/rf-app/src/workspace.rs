@@ -6395,6 +6395,11 @@ impl Workspace {
                 cx.write_to_clipboard(ClipboardItem::new_string(p.display().to_string()))
             })),
         ]);
+        // Linux: a network place GVfs connected (the sidebar's Network section) is disconnected from here
+        #[cfg(target_os = "linux")]
+        if rf_win::gvfs::mount_label(&path).is_some() {
+            items.push(Item::action(t!("Disconnect"), MenuIcon::Lucide(L::Eject), with(|ws, p, w, cx| ws.disconnect_network_place(p, w, cx))));
+        }
         // (a folder pinned from inside an archive, a pinned FTP folder: no terminal can start there)
         if crate::ctx_menu::can_open_terminal(&path) {
             items.extend([

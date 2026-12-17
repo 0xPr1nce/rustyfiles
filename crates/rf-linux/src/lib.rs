@@ -11,6 +11,10 @@ pub mod collate;
 mod devices;
 mod inotify;
 pub mod lockers;
+pub mod gvfs;
+// SFTP (issue 1379): the Windows build's own client, which is plain Rust
+#[path = "../../rf-win/src/sftp.rs"]
+pub mod sftp;
 pub mod platform;
 mod stubs;
 mod thumbnails;

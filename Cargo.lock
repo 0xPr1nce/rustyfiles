@@ -7793,10 +7793,13 @@ dependencies = [
  "png 0.18.1",
  "rf-convert",
  "rf-core",
+ "russh",
+ "russh-sftp",
  "serde",
  "serde_json",
  "sha1 0.10.7",
  "sha2 0.10.9",
+ "tokio",
 ]
 
 [[package]]
