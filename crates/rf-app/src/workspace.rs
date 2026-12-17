@@ -1202,6 +1202,20 @@ pub fn any_main_window(cx: &App) -> bool {
 pub(crate) const WIN_E_ARG: &str = "--win-e";
 pub(crate) const WIN_E_PLACE: &str = "shell:MyComputerFolder";
 
+/// Where Win+E opens: the place File Explorer's own "Open File Explorer to" names (`Explorer\Advanced\LaunchTo`).
+pub(crate) fn win_e_place() -> &'static str {
+    let launch_to = windows_registry::CURRENT_USER.open(rf_core::desktop::virtuals::KEY_ADVANCED).and_then(|k| k.get_u32("LaunchTo")).ok();
+    win_e_place_for(launch_to)
+}
+
+/// `LaunchTo` 2 is Home; 1, other values and no value keep This PC, the place Win+E opened before it was read.
+fn win_e_place_for(launch_to: Option<u32>) -> &'static str {
+    match launch_to {
+        Some(2) => rf_core::history::HOME_SHELL_PARSING,
+        _ => WIN_E_PLACE,
+    }
+}
+
 /// A second launch's message that asks for a file to be shown selected in its folder
 /// (`rustyfiles /select,<file>`, like Explorer).
 pub const SELECT_PREFIX: &str = "\u{1}select:";
@@ -1326,7 +1340,7 @@ fn session_key(left: &[String], panes: &[crate::settings::SessionPane], marks: &
 /// What a launch message opens: a folder (or Home), and maybe a name to select there.
 pub fn parse_launch(msg: &str) -> (Location, Option<String>) {
     let m = msg.trim();
-    let m = if m == WIN_E_ARG { WIN_E_PLACE } else { m };
+    let m = if m == WIN_E_ARG { win_e_place() } else { m };
     if let Some(rest) = m.strip_prefix(SHELL_PREFIX) {
         let (parsing, name) = rest.split_once('\t').unwrap_or((rest, ""));
         return (Location::Shell { parsing: parsing.to_string(), name: name.to_string() }, None);
@@ -11444,9 +11458,9 @@ mod launch_tests {
         use super::{WIN_E_ARG, WIN_E_PLACE, WindowStart, launch_window_start};
         use crate::settings::{Settings, StartupPref};
 
-        let (target, select) = parse_launch(WIN_E_ARG);
-        assert_eq!(target, Location::from_shell_name(WIN_E_PLACE).unwrap());
+        let (_, select) = parse_launch(WIN_E_ARG);
         assert_eq!(select, None);
+        let target = Location::from_shell_name(WIN_E_PLACE).unwrap();
         let mut prefs = Settings::default();
         prefs.run_in_background = true;
         prefs.session_tabs.push(r"C:\Saved".into());
@@ -11469,6 +11483,19 @@ mod launch_tests {
         prefs.run_in_background = true;
         prefs.session_tabs.clear();
         assert_eq!(launch_window_start(WIN_E_ARG, false, target.clone(), &prefs), WindowStart::At(target));
+    }
+
+    #[test]
+    fn win_e_opens_where_file_explorer_is_set_to_open() {
+        use super::{WIN_E_ARG, WIN_E_PLACE, win_e_place, win_e_place_for};
+
+        assert_eq!(Location::from_shell_name(win_e_place_for(Some(2))), Some(Location::Home));
+        let this_pc = Location::from_shell_name(WIN_E_PLACE);
+        assert_eq!(Location::from_shell_name(win_e_place_for(Some(1))), this_pc);
+        assert_eq!(Location::from_shell_name(win_e_place_for(None)), this_pc, "no value: This PC, as before");
+        assert_eq!(Location::from_shell_name(win_e_place_for(Some(3))), this_pc, "Downloads and other values are not followed");
+        // the launch message and a fresh start read the same setting
+        assert_eq!(Some(parse_launch(WIN_E_ARG).0), Location::from_shell_name(win_e_place()));
     }
 
     /// Issue 20: a window split in two panes at different folders came back with one pane. The second pane of a tab is kept with its
