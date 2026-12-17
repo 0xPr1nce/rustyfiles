@@ -1265,6 +1265,8 @@ pub struct Settings {
     pub startup_pages: Vec<String>,
     /// Switch to tabs opened with Ctrl+click / middle click / "Open in new tab".
     pub focus_new_tab: bool,
+    /// Switch to an existing tab showing the folder instead of opening a duplicate (issue 1825).
+    pub reuse_existing_tab: bool,
     /// A new tab stands right after the one in front instead of at the end of the row (#1783).
     pub new_tabs_beside: bool,
     /// What a new tab opens (Ctrl+T, the "+" button, the tab menu): Home (the default) or the folder of the tab in front (a Reddit
@@ -2265,6 +2267,7 @@ impl Default for Settings {
             startup: StartupPref::Continue,
             startup_pages: Vec::new(),
             focus_new_tab: false,
+            reuse_existing_tab: false,
             new_tabs_beside: false,
             new_tab_opens: NewTabOpens::Home,
             new_tab_folder: String::new(),
