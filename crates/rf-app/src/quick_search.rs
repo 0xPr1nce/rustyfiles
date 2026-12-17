@@ -1,6 +1,7 @@
 //! Quick search (Alt+Space by default): a small window over whatever app is in front that finds
 //! installed apps, files and folders (rustyfiles' name index), Chrome / Edge bookmarks, and
 //! offers a web search. A web address opens directly in the browser.
+//! Right-click or Right Arrow opens the selected result’s actions (#2066).
 //! A typed calculation is answered first (`calc.rs`; Enter copies). Enter
 //! opens, Ctrl+Enter shows the item in its folder, Shift+Enter previews it with DirectLook, Esc
 //! closes. What is opened often comes first, and what was chosen
@@ -26,6 +27,7 @@ use crate::t;
 use crate::theme::{self, Palette};
 
 mod bar_look;
+mod result_menu;
 
 /// The shortcut editor records into the quick-search hotkey under this name (keymap_editor).
 pub const CAPTURE_ACTION: &str = "@quick-search";
@@ -85,12 +87,27 @@ pub fn launching() -> usize {
     LAUNCHING.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Runs `f` on a thread of its own, counted in `launching`.
-fn launch(f: impl FnOnce() + Send + 'static) {
-    LAUNCHING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    std::thread::spawn(move || {
-        f();
+/// A shell action may outlive the search window, including in a one-shot launch.
+struct LaunchGuard;
+
+impl LaunchGuard {
+    fn new() -> Self {
+        LAUNCHING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self
+    }
+}
+
+impl Drop for LaunchGuard {
+    fn drop(&mut self) {
         LAUNCHING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+fn launch(f: impl FnOnce() + Send + 'static) {
+    let guard = LaunchGuard::new();
+    std::thread::spawn(move || {
+        let _guard = guard;
+        f();
     });
 }
 
@@ -1332,6 +1349,10 @@ fn host(cx: &mut App) -> &mut Host {
     cx.global_mut::<Host>()
 }
 
+pub(crate) fn window_open(cx: &App) -> bool {
+    cx.try_global::<Host>().and_then(|h| h.window).is_some_and(|h| cx.windows().iter().any(|w| w.window_id() == h.window_id()))
+}
+
 pub fn close(cx: &mut App) {
     if let Some(w) = host(cx).window.take() {
         let moved = w.update(cx, |this, window, cx| {
@@ -1461,7 +1482,8 @@ pub fn toggle(cx: &mut App) {
 }
 
 struct DragPress {
-    path: PathBuf,
+    ix: usize,
+    child: usize,
     item: Item,
     origin: Point<Pixels>,
     button: MouseButton,
@@ -1479,6 +1501,7 @@ pub struct QuickSearch {
     /// for them (it would open the previous query's result).
     items_generation: u64,
     pending: Option<How>,
+    menu_requested: bool,
     /// The window's tallest size (from its top to the screen's bottom): the list scrolls past it.
     max_h: f32,
     scroll: ScrollHandle,
@@ -1573,6 +1596,7 @@ impl QuickSearch {
             generation: 0,
             items_generation: 0,
             pending: None,
+            menu_requested: false,
             max_h,
             scroll: ScrollHandle::new(),
             reveal: false,
@@ -1640,6 +1664,8 @@ impl QuickSearch {
 
     fn run_search(&mut self, cx: &mut Context<Self>) {
         self.generation += 1;
+        self.menu_requested = false;
+        self.drag_press = None;
         let generation = self.generation;
         let query = self.input.read(cx).value().to_string();
         let s = cx.global::<Settings>();
@@ -1778,9 +1804,15 @@ impl QuickSearch {
         self.drag_press = None;
     }
 
-    fn drag_up(&mut self, ev: &MouseUpEvent) {
+    fn drag_up(&mut self, ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.drag_press.as_ref().is_some_and(|p| p.button == ev.button) {
-            self.drag_press = None;
+            let press = self.drag_press.take().unwrap();
+            // Right-drag still starts a shell drag. Only a click opens the menu.
+            if press.button == MouseButton::Right && !self.dragging && !moved_past_drag_threshold(press.origin, ev.position)
+                && self.items.get(press.ix) == Some(&press.item)
+            {
+                self.show_result_menu(press.ix, press.child, window, cx);
+            }
         }
     }
 
@@ -1797,10 +1829,12 @@ impl QuickSearch {
             return;
         }
         let press = self.drag_press.take().unwrap();
-        self.start_drag(press, window, cx);
+        if let Some(path) = drag_path(&press.item.target) {
+            self.start_drag(press, path, window, cx);
+        }
     }
 
-    fn start_drag(&mut self, press: DragPress, window: &mut Window, cx: &mut Context<Self>) {
+    fn start_drag(&mut self, press: DragPress, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.dragging = true;
         self.suppress_click = true;
         let wid = window.window_handle().window_id();
@@ -1817,7 +1851,6 @@ impl QuickSearch {
         let ui_thread = 0u32;
         rf_win::dnd::drag_asked();
         let (tx, rx) = futures::channel::oneshot::channel::<Result<u32, String>>();
-        let path = press.path;
         rf_win::sta::run_drag(move |owner| {
             let done = rf_win::dnd::drag_out(owner, ui_thread, &[path]).map(|effect| effect.0).map_err(|e| format!("{e:#}"));
             let _ = tx.send(done);
@@ -2060,8 +2093,9 @@ impl Render for QuickSearch {
                     child += 1;
                 }
             }
+            let row = child;
             if ix == self.selected {
-                selected_child = child;
+                selected_child = row;
             }
             child += 1;
             let sel = ix == self.selected;
@@ -2137,34 +2171,40 @@ impl Render for QuickSearch {
                                 })),
                         )
                     })
-                    .when_some(drag_path(&item.target), |d, path| {
-                        let path_r = path.clone();
-                        let item_r = item.clone();
+                    .child(
+                        div()
+                            .id(("qs-actions", ix))
+                            .flex_shrink_0()
+                            .p_1()
+                            .rounded(theme::RADIUS_SM)
+                            .cursor_pointer()
+                            .when(!sel, |d| d.opacity(0.).group_hover("qs-row", |s| s.opacity(1.)))
+                            .hover(|s| s.bg(p.hover))
+                            .child(Icon::new(L::ChevronRight).size(px(14.)).text_color(p.text_secondary))
+                            .tooltip(|_, cx| rf_ui::tooltip::text(format!("{}  →", t!("Eylemler")), cx))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.show_result_menu(ix, row, window, cx);
+                            })),
+                    )
+                    .when(drag_path(&item.target).is_some(), |d| {
+                        // (Linux: GPUI drags the pressed result itself, see `result_drag_files`)
                         #[cfg(target_os = "linux")]
                         let d = d.when_some(result_drag_files(&item.target), |row, files| {
                             row.on_drag(files, |_, _, _, cx| cx.new(|_| Empty))
                                 .external_drag_payload(|files: &FileDragPaths, _, _| Some(ExternalDragPayload::Files(files.clone())))
                         });
                         #[cfg(not(target_os = "linux"))]
-                        let item_l = item.clone();
-                        #[cfg(not(target_os = "linux"))]
-                        let d = d.on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, ev: &MouseDownEvent, _, _| {
-                                if !this.dragging {
-                                    this.drag_press = Some(DragPress { path: path.clone(), item: item_l.clone(), origin: ev.position, button: MouseButton::Left });
-                                }
-                            }),
-                        );
-                        d.on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(move |this, ev: &MouseDownEvent, _, _| {
-                                if !this.dragging {
-                                    this.drag_press = Some(DragPress { path: path_r.clone(), item: item_r.clone(), origin: ev.position, button: MouseButton::Right });
-                                }
-                            }),
-                        )
+                        let d = d.on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, _, _| {
+                            this.press_result(ix, row, ev);
+                        }));
+                        d
                     })
+                    .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                        this.press_result(ix, row, ev);
+                        cx.notify();
+                    }))
                     .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                         if this.dragging || std::mem::take(&mut this.suppress_click) {
                             return;
@@ -2174,6 +2214,18 @@ impl Render for QuickSearch {
                         this.activate(if m.control { How::ShowInFolder } else if m.shift { How::Preview } else { How::Open }, cx);
                     })),
             );
+        }
+        // Let the list lay out the current results and scroll to the selection before anchoring the popup.
+        if self.menu_requested && self.generation == self.items_generation {
+            self.menu_requested = false;
+            let (me, ix, generation) = (cx.entity().downgrade(), self.selected, self.generation);
+            window.on_next_frame(move |window, cx| {
+                let _ = me.update(cx, |this, cx| {
+                    if this.generation == generation && this.selected == ix {
+                        this.show_result_menu(ix, selected_child, window, cx);
+                    }
+                });
+            });
         }
         // the section titles are list children too: the height they take is not a result row's
         let titles = child - n;
@@ -2224,8 +2276,18 @@ impl Render for QuickSearch {
                     cx.stop_propagation();
                     return;
                 }
+                if crate::fluent_menu::current(window, cx).is_some() {
+                    return;
+                }
                 let m = &ev.keystroke.modifiers;
-                match ev.keystroke.key.as_str() {
+                let key = ev.keystroke.key.as_str();
+                if result_menu::menu_key(key, m) && (n > 0 || this.items_generation != this.generation) {
+                    cx.stop_propagation();
+                    this.menu_requested = true;
+                    cx.notify();
+                    return;
+                }
+                match key {
                     "down" if n > 0 => {
                         this.selected = (this.selected + 1) % n;
                         this.reveal = true;
@@ -2381,9 +2443,9 @@ impl Render for QuickSearch {
                                 }
                             });
                             let v = me.clone();
-                            window.on_mouse_event(move |ev: &MouseUpEvent, phase, _, cx| {
+                            window.on_mouse_event(move |ev: &MouseUpEvent, phase, window, cx| {
                                 if phase == DispatchPhase::Capture {
-                                    let _ = v.update(cx, |this, _| this.drag_up(ev));
+                                    let _ = v.update(cx, |this, cx| this.drag_up(ev, window, cx));
                                 }
                             });
                         },
@@ -2393,6 +2455,7 @@ impl Render for QuickSearch {
                 });
                 if bar { bar_look::card(shape, &p, content.into_any_element()) } else { content }
             })
+            .children(crate::fluent_menu::current(window, cx))
     }
 }
 
