@@ -4807,6 +4807,14 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Kapalıyken Backspace dosya listesinde geçmişte geri gider. Açıkken filtre boşsa üst klasöre gider.")),
         sw("backspace-to-parent", p, s.backspace_to_parent, |s, v| s.backspace_to_parent = v),
     ));
+    // (a click on the drive in the address bar opens the drive list, off by default)
+    v.push(card(
+        p,
+        L::HardDrive,
+        t!("Yol çubuğunda sürücüye tıklayınca sürücü listesini aç"),
+        Some(t!("Adres çubuğunun başındaki sürücü harfine (C:) tıklamak, Alt+F1 / Alt+F2 listesini o panel için açar. Sürücünün kökü için listede mevcut sürücüyü seçin.")),
+        sw("drive-menu-on-path-click", p, s.drive_menu_on_path_click, |s, v| s.drive_menu_on_path_click = v),
+    ));
     v.push(card(p, L::ArrowUp, t!("Boş alana çift tıklayınca üst klasöre çık"), None, sw("dbl-up", p, s.double_click_up, |s, v| s.double_click_up = v)));
     v.push(card(
         p,

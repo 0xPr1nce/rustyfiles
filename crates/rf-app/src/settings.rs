@@ -1287,6 +1287,9 @@ pub struct Settings {
     pub new_tab_address: bool,
     /// Backspace opens the parent folder instead of going back in history (PR 1248). Off.
     pub backspace_to_parent: bool,
+    /// A click on the drive at the start of the address bar opens the list of drives (the one of Alt+F1 / Alt+F2) under it, for
+    /// the pane the bar shows. Off: the click opens the drive's root, as before.
+    pub drive_menu_on_path_click: bool,
     /// Switch to tabs 1–9 with Ctrl+1..9 (like Firefox). On by default.
     pub ctrl_number_tabs: bool,
     /// When `ctrl_number_tabs` is on, Ctrl+9 jumps to the last tab (like Firefox); off: jumps to the 9th tab.
@@ -2252,6 +2255,7 @@ impl Default for Settings {
             menu_show_all: false,
             new_tab_address: false,
             backspace_to_parent: false,
+            drive_menu_on_path_click: false,
             ctrl_number_tabs: true,
             ctrl_9_last_tab: true,
             pages_in_new_tab: false,
