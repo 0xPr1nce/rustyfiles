@@ -203,9 +203,15 @@ fn quietly(
     }
 }
 
+/// The flags of a delete to the Recycle Bin. The confirmation is answered here: whether the app asks before a delete is
+/// its own setting, so the question Explorer asks when its recycle confirmation is on must not appear as well (issue 2875).
+fn recycle_flags() -> u32 {
+    FOF_ALLOWUNDO.0 as u32 | FOFX_RECYCLEONDELETE.0 | FOFX_ADDUNDORECORD.0 | FOF_NOCONFIRMATION.0 as u32
+}
+
 /// Delete to the recycle bin (`permanent = false`) or permanently (Windows asks for confirmation).
 pub fn delete(paths: &[PathBuf], permanent: bool) -> anyhow::Result<bool> {
-    let flags = if permanent { 0 } else { FOF_ALLOWUNDO.0 as u32 | FOFX_RECYCLEONDELETE.0 | FOFX_ADDUNDORECORD.0 };
+    let flags = if permanent { 0 } else { recycle_flags() };
     delete_through_engine(paths, permanent, flags, quiet_tracker())
 }
 
@@ -662,8 +668,83 @@ fn perform_tracked(op: &IFileOperation, tracker: Arc<Tracker>, life: Arc<Life>) 
     r
 }
 
+/// A folder was asked to go into itself or into one of its own subfolders. Refused before anything is touched (issue 3283: an endless
+/// copy loop): the walk of such a copy meets what it has just written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IntoOwnFolder {
+    pub folder: PathBuf,
+}
+
+impl std::fmt::Display for IntoOwnFolder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "The destination folder is a subfolder of the source folder ({}). Nothing was changed.", self.folder.display())
+    }
+}
+
+impl std::error::Error for IntoOwnFolder {}
+
+/// `p` as Windows reads it, for comparing: no `\\?\` or `\\?\UNC\` prefix, one kind of separator, no trailing separator, lower case.
+fn plain_key(p: &Path) -> String {
+    let s = p.to_string_lossy().replace('/', "\\");
+    let s = if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else {
+        s.strip_prefix(r"\\?\").map(str::to_string).unwrap_or(s)
+    };
+    s.trim_end_matches('\\').to_lowercase()
+}
+
+/// `inner` is `outer` or lies inside it, by name alone (no disk): the prefix has to end at a separator, so `C:\ab` is not in `C:\a`.
+pub fn name_inside(inner: &Path, outer: &Path) -> bool {
+    let (i, o) = (plain_key(inner), plain_key(outer));
+    i == o || i.strip_prefix(&o).is_some_and(|rest| rest.starts_with('\\'))
+}
+
+/// `p` with every link, junction, `subst` drive, 8.3 name, `..` and case settled by the disk: the real path of the longest part that
+/// exists, with the rest (a folder not made yet) put behind it.
+fn resolved(p: &Path) -> PathBuf {
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    let mut cur = p.to_path_buf();
+    loop {
+        if let Ok(real) = std::fs::canonicalize(&cur) {
+            return tail.iter().rev().fold(real, |acc, n| acc.join(n));
+        }
+        match (cur.file_name().map(|n| n.to_os_string()), cur.parent().map(|d| d.to_path_buf())) {
+            (Some(n), Some(d)) if !d.as_os_str().is_empty() => {
+                tail.push(n);
+                cur = d;
+            }
+            _ => return p.to_path_buf(),
+        }
+    }
+}
+
+/// Whether `dest_dir` is `src` or inside it, by its name as given and by the real folders both name.
+pub fn lands_inside(dest_dir: &Path, src: &Path) -> bool {
+    if name_inside(dest_dir, src) {
+        return true;
+    }
+    // a link or junction at the destination (or `subst`, a mapped drive against its share, an 8.3 name) leading back into the source
+    match std::fs::symlink_metadata(src) {
+        Ok(m) if m.is_dir() && !crate::fastcopy::is_reparse(&m) => name_inside(&resolved(dest_dir), &resolved(src)),
+        _ => false,
+    }
+}
+
+/// The refusal for a copy or move of folders into themselves, before the first byte of either engine.
+pub fn refuse_into_own_folder(sources: &[PathBuf], dest_dir: &Path) -> anyhow::Result<()> {
+    for s in sources {
+        let is_dir = std::fs::symlink_metadata(s).map(|m| m.is_dir()).unwrap_or(false);
+        if is_dir && lands_inside(dest_dir, s) {
+            return Err(IntoOwnFolder { folder: s.clone() }.into());
+        }
+    }
+    Ok(())
+}
+
 /// `transfer` with in-app progress (no shell progress window).
 pub fn transfer_tracked(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
+    refuse_into_own_folder(sources, dest_dir)?;
     let same_dir = sources.iter().all(|s| s.parent() == Some(dest_dir));
     if kind == Transfer::Move && same_dir {
         return Ok(true);
@@ -679,7 +760,7 @@ pub fn transfer_tracked(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tr
 /// so Windows' "Are you sure?" is answered here: the user saw both, ours and then Windows' (issue 1498, after 1.1.6 had answered it
 /// only in the pass for items that need administrator rights).
 pub fn delete_tracked(paths: &[PathBuf], permanent: bool, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
-    let mut flags = if permanent { FOF_NOCONFIRMATION.0 as u32 } else { FOF_ALLOWUNDO.0 as u32 | FOFX_RECYCLEONDELETE.0 | FOFX_ADDUNDORECORD.0 };
+    let mut flags = if permanent { FOF_NOCONFIRMATION.0 as u32 } else { recycle_flags() };
     flags |= FOF_SILENT.0 as u32;
     delete_through_engine(paths, permanent, flags, tracker)
 }
@@ -752,6 +833,64 @@ mod tests {
     use super::*;
     use windows_core::HRESULT;
 
+    /// Issue 3283: a folder into itself or below itself is told by its name in every spelling Windows reads the same.
+    #[test]
+    fn a_folder_inside_itself_is_known_by_name() {
+        let p = Path::new;
+        assert!(name_inside(p(r"C:\a"), p(r"C:\a")), "the same folder");
+        assert!(name_inside(p(r"C:\a\b\c"), p(r"C:\a")), "a child");
+        assert!(!name_inside(p(r"C:\ab"), p(r"C:\a")), "a sibling whose name starts the same");
+        assert!(!name_inside(p(r"C:\a"), p(r"C:\a\b")), "the parent is not inside");
+        assert!(name_inside(p(r"c:\A\b"), p(r"C:\a")), "another case");
+        assert!(name_inside(p(r"C:\a\b"), p(r"C:\a\")), "a trailing separator on the source");
+        assert!(name_inside(p(r"C:\a\b\"), p(r"C:\a")), "a trailing separator on the destination");
+        assert!(name_inside(p("C:/a/b"), p(r"C:\a")), "forward slashes");
+        assert!(name_inside(p(r"\\?\C:\a\b"), p(r"C:\a")), "a long-path prefix on the destination");
+        assert!(name_inside(p(r"C:\a\b"), p(r"\\?\C:\a")), "a long-path prefix on the source");
+        assert!(name_inside(p(r"\\?\UNC\nas\share\a\b"), p(r"\\NAS\share\a")), "a share in its long-path spelling");
+        assert!(!name_inside(p(r"D:\a\b"), p(r"C:\a")), "another drive");
+    }
+
+    /// Issue 3283: what names alone cannot see (`..`, a junction back into the source, a destination not made yet) is settled by the
+    /// disk, and both engines refuse before they touch anything.
+    #[test]
+    fn a_folder_into_itself_is_refused_before_anything_is_made() {
+        let base = std::env::temp_dir().join(format!("rf-intoself-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("a").join("sub")).unwrap();
+        std::fs::create_dir_all(base.join("other")).unwrap();
+        std::fs::write(base.join("a").join("f.txt"), "x").unwrap();
+        let a = base.join("a");
+        // `..` in the destination, and a destination that does not exist yet
+        assert!(lands_inside(&a.join("sub").join("..").join("sub"), &a));
+        assert!(lands_inside(&a.join("sub").join("new").join("deeper"), &a));
+        assert!(!lands_inside(&base.join("other"), &a));
+        assert!(!lands_inside(&base, &a), "the parent folder is where a copy of it is made beside it");
+        // a junction in another folder that leads into the source
+        let link = base.join("other").join("jump");
+        let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&link).arg(a.join("sub")).output().map(|o| o.status.success()).unwrap_or(false);
+        if made {
+            assert!(lands_inside(&link, &a), "through a junction");
+            assert!(lands_inside(&link.join("x"), &a), "below a junction");
+        }
+        let err = refuse_into_own_folder(&[a.clone()], &a.join("sub")).unwrap_err();
+        assert!(err.downcast_ref::<IntoOwnFolder>().is_some());
+        // a file is not a folder: it can be copied to any folder, its own included
+        assert!(refuse_into_own_folder(&[a.join("f.txt")], &a).is_ok());
+        assert!(refuse_into_own_folder(&[a.clone()], &base.join("other")).is_ok());
+        // the engines say no with nothing written
+        let t = Arc::new(Tracker::new(Box::new(|_, _, _| {}), Arc::new(std::sync::atomic::AtomicBool::new(false))));
+        let r = transfer_tracked(Transfer::Copy, &[a.clone()], &a.join("sub"), t.clone());
+        assert!(r.unwrap_err().downcast_ref::<IntoOwnFolder>().is_some());
+        let r = crate::fastcopy::transfer(Transfer::Copy, &[a.clone()], &a.join("sub").join("new"), t);
+        assert!(r.unwrap_err().downcast_ref::<IntoOwnFolder>().is_some());
+        assert!(!a.join("sub").join("new").exists() && !a.join("sub").join("a").exists());
+        if made {
+            let _ = std::process::Command::new("cmd").args(["/C", "rmdir"]).arg(&link).output();
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// Issue 2832: the engine's "permanently delete?" answered "No" must be known from a failure worth retrying (an item another
     /// program holds, one that needs administrator rights), or the retry deleted the file for good.
     #[test]
@@ -760,6 +899,13 @@ mod tests {
         assert!(declined(COPYENGINE_E_USER_CANCELLED));
         assert!(!declined(HRESULT(0x80070020_u32 as i32))); // a sharing violation: another program has the item
         assert!(!declined(HRESULT(0x80070005_u32 as i32))); // access denied: the elevation prompt is for it
+    }
+
+    #[test]
+    fn a_recycle_delete_asks_no_second_question() {
+        // issue 2875: the confirmation Explorer asks for must stay answered here
+        assert_ne!(recycle_flags() & FOF_NOCONFIRMATION.0 as u32, 0);
+        assert_ne!(recycle_flags() & FOF_ALLOWUNDO.0 as u32, 0);
     }
 
     #[test]
