@@ -107,14 +107,28 @@ const SL_APP: usize = 100;
 /// A row of the mixer under a device's name, as in EarTrumpet's flyout: a picture (the program's icon, or the device's speaker),
 /// the slider, the level in per cent. The program's name is the picture's tooltip.
 const MIXER_ICON: f32 = 18.0;
+#[cfg(test)]
 const MIXER_SLIDER_W: f32 = cc_model::SLIDER_W;
 const MIXER_VALUE_W: f32 = 30.0;
+const MIXER_ROW_PAD: f32 = 8.0;
+const MIXER_ROW_GAP: f32 = 8.0;
+const MIXER_MIN_SLIDER_W: f32 = crate::liquid::SL_REST_W + 2.0 * crate::liquid::SL_BORDER;
 /// How often the line about the microphone and the camera is read again while the panel is open.
 const IN_USE_POLL: Duration = Duration::from_secs(3);
 /// The corner radius of a card, logical px (the window's own corners are the system's 8; a card sits 12 px inside them).
 const CARD_R: f32 = 12.0;
 /// How often the Wi-Fi bars are read again while the panel is open (Windows has no event for a signal that only changes).
 const WIFI_POLL: Duration = Duration::from_secs(5);
+
+fn mixer_slider_width(panel_width: f32) -> f32 {
+    let chrome_width = 2.0 * cc_model::PAD
+        + 2.0 * cc_model::DETAIL_PAD
+        + 2.0 * MIXER_ROW_PAD
+        + 2.0 * MIXER_ROW_GAP
+        + MIXER_ICON
+        + MIXER_VALUE_W;
+    (panel_width - chrome_width).max(MIXER_MIN_SLIDER_W)
+}
 
 /// A developer's switch, for a look at the panel of a machine that lacks something on a machine that has everything: the parts
 /// named in `RUSTYFILES_CC_WITHOUT` (a comma list of media, sound, brightness, wifi, bluetooth, network) are treated as not there.
@@ -1582,6 +1596,7 @@ impl CcView {
 
     /// A slider `width` wide (the cards' are `SLIDER_W`; a mixer row's is narrower).
     fn slider_of(&self, which: usize, frac: f32, width: f32, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let width = width.max(crate::liquid::SL_REST_W + 2.0 * crate::liquid::SL_BORDER);
         let group: SharedString = format!("cc-slider-{which}").into();
         let dragging = self.drag == Some(which);
         let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
@@ -1664,7 +1679,13 @@ impl CcView {
         }
     }
 
-    fn render_sound(&self, look: &Look, words: Words, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_sound(
+        &self,
+        panel_width: f32,
+        look: &Look,
+        words: Words,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let sides = self.sound_sides(cx);
         let open = self.sound_open(cx)?;
         let now = self.now_ms();
@@ -1676,8 +1697,9 @@ impl CcView {
         // (the row ends with the chevron of the devices, and before it the mixer's button where there is a speaker)
         let has_mixer = sides.contains(&0);
         let ends = if has_mixer { 2.0 } else { 1.0 } * (cc_model::HEAD + cc_model::ROW_GAP);
-        let open_w = cc_model::open_width(sides.len(), cc_model::CARD_INNER - ends);
-        let slider_w = cc_model::open_slider(open_w);
+        let inner_width = cc_model::card_inner_width(panel_width);
+        let open_w = cc_model::open_width(sides.len(), inner_width - ends);
+        let slider_w = cc_model::open_slider(open_w, inner_width);
         let moving = self.sound_swap.open() == open;
         let mut row = h_flex().h(px(cc_model::HEAD)).gap(px(cc_model::ROW_GAP)).items_center();
         for side in sides.iter().copied() {
@@ -1853,8 +1875,14 @@ impl CcView {
     /// program that plays on that device with a slider for its own level there (Windows' volume mixer, here), then Windows' own page
     /// for it. It has a button of its own on the sound card: under the output devices, where it first stood, it was two clicks and a
     /// scroll away (issue 22: "Is it possible to make selection of sound apps more comfortable? with one click").
-    fn detail_mixer(&self, look: &Look, cx: &mut Context<Self>) -> (AnyElement, Vec<AnyElement>) {
+    fn detail_mixer(
+        &self,
+        panel_width: f32,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, Vec<AnyElement>) {
         let mut rows = Vec::new();
+        let slider_width = mixer_slider_width(panel_width);
         if self.mixer.is_empty() {
             rows.push(self.detail_line(t!("Şu an ses çalan uygulama yok"), look));
         }
@@ -1866,8 +1894,8 @@ impl CcView {
                 h_flex()
                     .h(px(cc_model::DETAIL_ROW_H))
                     .flex_shrink_0()
-                    .px(px(8.))
-                    .gap(px(8.))
+                    .px(px(MIXER_ROW_PAD))
+                    .gap(px(MIXER_ROW_GAP))
                     .items_center()
                     .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).child(dev.name.clone()))
                     .children(dev.default.then(|| div().flex_shrink_0().text_xs().text_color(secondary).child(t!("Varsayılan"))))
@@ -1878,14 +1906,14 @@ impl CcView {
             let glyph = audio::glyph(&audio::AudioSnapshot { available: true, volume: frac, muted, ..Default::default() });
             let speaker = Icon::new(cc_model::volume_icon(glyph)).size(px(MIXER_ICON * 0.85)).text_color(look.pal.text().hsla());
             let tip: SharedString = dev.name.clone().into();
-            rows.push(self.mixer_row(slot, ("cc-mixer-device", i), speaker.into_any_element(), tip, frac, muted, look, cx));
+            rows.push(self.mixer_row(slot, ("cc-mixer-device", i), speaker.into_any_element(), tip, frac, muted, slider_width, look, cx));
             slot += 1;
             // then every program that plays on it
             for app in &dev.apps {
                 let (frac, muted) = (self.mixer_level(dev, Some(app), cx), self.mixer_muted(dev, Some(app), cx));
                 let tip: SharedString = if app.system { t!("Sistem sesleri").into() } else { app.name.clone().into() };
                 let picture = self.mixer_picture(app, look, cx);
-                rows.push(self.mixer_row(slot, ("cc-mixer-app", slot), picture, tip, frac, muted, look, cx));
+                rows.push(self.mixer_row(slot, ("cc-mixer-app", slot), picture, tip, frac, muted, slider_width, look, cx));
                 slot += 1;
             }
         }
@@ -1896,7 +1924,7 @@ impl CcView {
     /// One slider's row of the mixer: its picture (named by its tooltip), the slider, the level in per cent (a crossed speaker while
     /// it is muted).
     #[allow(clippy::too_many_arguments)]
-    fn mixer_row(&self, slot: usize, id: (&'static str, usize), picture: AnyElement, tip: SharedString, frac: f32, muted: bool, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+    fn mixer_row(&self, slot: usize, id: (&'static str, usize), picture: AnyElement, tip: SharedString, frac: f32, muted: bool, slider_width: f32, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let secondary = look.pal.text_secondary().hsla();
         let value = if muted {
             Icon::new(L::VolumeX).size(px(12.)).text_color(secondary).into_any_element()
@@ -1906,8 +1934,8 @@ impl CcView {
         h_flex()
             .h(px(cc_model::DETAIL_ROW_H))
             .flex_shrink_0()
-            .px(px(8.))
-            .gap(px(8.))
+            .px(px(MIXER_ROW_PAD))
+            .gap(px(MIXER_ROW_GAP))
             .items_center()
             .child(
                 div()
@@ -1920,7 +1948,7 @@ impl CcView {
                     .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
                     .child(picture),
             )
-            .child(self.slider_of(SL_APP + slot, frac, MIXER_SLIDER_W, look, cx))
+            .child(self.slider_of(SL_APP + slot, frac, slider_width, look, cx))
             .child(h_flex().w(px(MIXER_VALUE_W)).flex_shrink_0().justify_end().child(value))
             .into_any_element()
     }
@@ -2142,21 +2170,28 @@ impl CcView {
     }
 
     /// The elements of one section (a detail's card is not one of them: `render_area`).
-    fn section(&self, s: Section, look: &Look, words: Words, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn section(
+        &self,
+        s: Section,
+        panel_width: f32,
+        look: &Look,
+        words: Words,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         match s {
             Section::InUse => vec![self.render_in_use(look, words)],
             Section::Tiles(_) => self.render_tiles(look, words, cx),
             Section::Media => self.render_media(look, words, cx).into_iter().collect(),
-            Section::Sound => self.render_sound(look, words, cx).into_iter().collect(),
-            Section::Brightness(_) => self.render_brightness(look, cx).into_iter().collect(),
-            Section::Bottom => vec![self.render_bottom(look, words, cx)],
+            Section::Sound => self.render_sound(panel_width, look, words, cx).into_iter().collect(),
+            Section::Brightness(_) => self.render_brightness(panel_width, look, cx).into_iter().collect(),
+            Section::Bottom => vec![self.render_bottom(panel_width, look, words, cx)],
             Section::Detail(..) => Vec::new(),
         }
     }
 
     /// The place a detail opens out in at `now` ms (0 folded, 1 open, a little past either while the spring swings): the
     /// cards it takes the place of, fading, and over them its card, growing out of the edge that stays.
-    fn render_area(&self, area: &Area, now: u64, look: &Look, words: Words, cx: &mut Context<Self>) -> AnyElement {
+    fn render_area(&self, area: &Area, now: u64, panel_width: f32, look: &Look, words: Words, cx: &mut Context<Self>) -> AnyElement {
         let t = self.unfold.value(now);
         let (place_h, card_h) = (area.place(t), area.card(t));
         // (a place that takes the place of nothing brings its gap with it as it opens: `Area::spare_gap`)
@@ -2167,7 +2202,7 @@ impl CcView {
             let mut under = v_flex().absolute().left_0().right_0().gap(px(cc_model::GAP)).opacity((1.0 - t).clamp(0.0, 1.0));
             under = if area.upwards { under.top_0() } else { under.bottom_0() };
             for s in &area.covered {
-                under = under.children(self.section(*s, look, words, cx));
+                under = under.children(self.section(*s, panel_width, look, words, cx));
             }
             let mut seen = div().absolute().left_0().right_0().h(px((area.room - card_h).max(0.0))).overflow_hidden();
             seen = if area.upwards { seen.top_0() } else { seen.bottom_0() };
@@ -2178,15 +2213,23 @@ impl CcView {
         // (the card takes the pointer: what is under it is not pressed through it)
         let mut card = div().absolute().left_0().right_0().occlude().opacity((t * 2.5).clamp(0.0, 1.0));
         card = if area.upwards { card.bottom_0() } else { card.top_0() };
-        place.child(card.child(self.render_detail(area.kind, area.card(t), look, words, cx))).into_any_element()
+        place.child(card.child(self.render_detail(area.kind, area.card(t), panel_width, look, words, cx))).into_any_element()
     }
 
     /// What is opened out, as one card of `height`: its head, and its rows, which scroll when they are more than fit.
-    fn render_detail(&self, kind: Detail, height: f32, look: &Look, words: Words, cx: &mut Context<Self>) -> AnyElement {
+    fn render_detail(
+        &self,
+        kind: Detail,
+        height: f32,
+        panel_width: f32,
+        look: &Look,
+        words: Words,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let (head, rows) = match kind {
             Detail::Outputs => self.detail_outputs(look, cx),
             Detail::Inputs => self.detail_inputs(look, cx),
-            Detail::Mixer => self.detail_mixer(look, cx),
+            Detail::Mixer => self.detail_mixer(panel_width, look, cx),
             Detail::Wifi => self.detail_wifi(look, cx),
             Detail::Bluetooth => self.detail_bluetooth(look, words, cx),
             Detail::Network => self.detail_network(look, words, cx),
@@ -2203,7 +2246,12 @@ impl CcView {
             .into_any_element()
     }
 
-    fn render_brightness(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_brightness(
+        &self,
+        panel_width: f32,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let screens: Vec<(usize, BrightnessSnapshot)> = self.brightness.iter().copied().enumerate().filter(|(_, b)| b.available).collect();
         if screens.is_empty() {
             return None;
@@ -2214,8 +2262,9 @@ impl CcView {
         // the display that has the slider: the one last pressed while it answers, else the first
         let open = if screens.iter().any(|(i, _)| *i == self.bright_swap.open()) { self.bright_swap.open() } else { screens[0].0 };
         let moving = self.bright_swap.open() == open;
-        let open_w = cc_model::open_width(screens.len(), cc_model::CARD_INNER);
-        let slider_w = cc_model::open_slider(open_w);
+        let inner_width = cc_model::card_inner_width(panel_width);
+        let open_w = cc_model::open_width(screens.len(), inner_width);
+        let slider_w = cc_model::open_slider(open_w, inner_width);
         let mut row = h_flex().h(px(cc_model::HEAD)).gap(px(cc_model::ROW_GAP)).items_center();
         for (i, b) in screens {
             let is_open = i == open;
@@ -2259,9 +2308,15 @@ impl CcView {
 
     /// The bottom row: the quick buttons at the left (lit while the thing is on, each with its name under the pointer), the panel's
     /// own three at the right. All of one size, which gets smaller when the user shows more buttons than fit at the full one.
-    fn render_bottom(&self, look: &Look, words: Words, cx: &mut Context<Self>) -> AnyElement {
+    fn render_bottom(
+        &self,
+        panel_width: f32,
+        look: &Look,
+        words: Words,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let (state, quick) = (self.quick_state(), self.quick_now(cx));
-        let (size, gap) = cc_model::bottom_buttons(quick.len() + 3, cc_model::WIDTH - 2.0 * cc_model::PAD);
+        let (size, gap) = cc_model::bottom_buttons(quick.len() + 3, (panel_width - 2.0 * cc_model::PAD).max(0.0));
         let mut left = h_flex().gap(px(gap)).items_center();
         for q in quick {
             let stop = self.stop("cc-quick", q as usize, cx);
@@ -2330,6 +2385,7 @@ impl Render for CcView {
         // The island's glass is growing into this panel (the setting "Paneller adalardan büyüyerek açılsın"): the motion decides what is
         // seen (the glass's shape, the content's opacity) and the panel's own 120 ms easing stays out of it (`grow_host.rs`).
         let grown = super::grow_host::view_frame(PanelId::CONTROL_CENTRE, cx);
+        let panel_width = grown.map_or(f32::from(window.viewport_size().width), |frame| frame.area[2]).max(0.0);
         let fill = glass_watch::dock_panel_fill(dark, grown.map_or_else(|| self.popup.as_ref().is_none_or(|g| g.fallback()), |g| g.plain));
         let frame = match (self.anim, grown) {
             (_, Some(_)) | (None, None) => geo::Frame { opacity: 1.0, drop_px: 0.0, done: true },
@@ -2352,13 +2408,13 @@ impl Render for CcView {
             body = body.justify_end();
         }
         for s in layout.before {
-            body = body.children(self.section(s, &look, words, cx));
+            body = body.children(self.section(s, panel_width, &look, words, cx));
         }
         if let Some(area) = &layout.area {
-            body = body.child(self.render_area(area, now, &look, words, cx));
+            body = body.child(self.render_area(area, now, panel_width, &look, words, cx));
         }
         for s in layout.after {
-            body = body.children(self.section(s, &look, words, cx));
+            body = body.children(self.section(s, panel_width, &look, words, cx));
         }
         div()
             .id("control-centre")
@@ -2397,4 +2453,17 @@ impl Render for CcView {
 /// Settings › Dock › "Play a sound when the volume changes" (off: Windows 11's own slider is silent; PR 1435).
 fn volume_preview_wanted(cx: &App) -> bool {
     cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_volume_preview_sound)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MIXER_MIN_SLIDER_W, MIXER_SLIDER_W, cc_model, mixer_slider_width};
+
+    #[test]
+    fn mixer_slider_width_tracks_the_current_panel_width_between_icon_and_value() {
+        assert_eq!(mixer_slider_width(cc_model::WIDTH), MIXER_SLIDER_W);
+        assert_eq!(mixer_slider_width(544.0), 424.0);
+        assert_eq!(mixer_slider_width(656.0), 536.0);
+        assert_eq!(mixer_slider_width(120.0), MIXER_MIN_SLIDER_W);
+    }
 }
