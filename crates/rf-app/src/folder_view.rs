@@ -1550,13 +1550,20 @@ fn filter_enter_target(visible: &[u32], selected: &HashSet<u32>, arrow_used: boo
     Some(if opens_on_single_click(first) { FilterEnter::OpenFirst(first) } else { FilterEnter::SelectFirst })
 }
 
-/// Issue 2180: the hand shows only where one click opens the item.
+/// Issue 2180: the hand shows only where one click opens the item. Home only (issue 3544) is
+/// double click in folder views, so no hand there.
 fn hand_cursor(pref: crate::settings::ClickPref, is_dir: bool) -> bool {
     match pref {
-        crate::settings::ClickPref::Never => false,
+        crate::settings::ClickPref::Never | crate::settings::ClickPref::Home => false,
         crate::settings::ClickPref::Folders => is_dir,
         crate::settings::ClickPref::Always => true,
     }
+}
+
+/// Whether a folder tile on Home opens on one click (issue 3544): every choice but Never,
+/// Home included, while folder views follow `hand_cursor`.
+fn home_tile_opens_on_single_click(pref: crate::settings::ClickPref) -> bool {
+    !matches!(pref, crate::settings::ClickPref::Never)
 }
 
 pub struct FolderView {
@@ -7057,7 +7064,7 @@ impl FolderView {
     fn column_row_click(&mut self, dir: PathBuf, name: String, is_dir: bool, second: bool, cx: &mut Context<Self>) {
         if second {
             self.finish_col_pick(cx);
-        } else if is_dir && cx.global::<crate::settings::Settings>().single_click != crate::settings::ClickPref::Never {
+        } else if hand_cursor(cx.global::<crate::settings::Settings>().single_click, is_dir) {
             // Settings → "Open items with a single click": a folder opens, as it does in the list
             self.col_pick = None;
             self.navigate(Location::Path(dir.join(name)), cx);
@@ -10271,8 +10278,9 @@ impl FolderView {
 
     /// A click on a folder's tile on Home (Quick Access, a drive, a network place): as a folder in the list (issue 1240, as #440 did for
     /// the recent files): with "Open items with a single click" at Never, a click selects the tile and a double click opens it.
+    /// At Home only (issue 3544) the tile opens on one click while folder views stay double click.
     fn home_tile_click(&mut self, path: PathBuf, ev: &ClickEvent, cx: &mut Context<Self>) {
-        let single = !matches!(cx.global::<crate::settings::Settings>().single_click, crate::settings::ClickPref::Never);
+        let single = home_tile_opens_on_single_click(cx.global::<crate::settings::Settings>().single_click);
         if !self.picking && !single && ev.click_count() < 2 {
             self.home_selected = Some(path);
             cx.notify();
@@ -11065,7 +11073,7 @@ impl FolderView {
                         // as a row of the list (issue 440): a click selects, a double click opens, unless "Open items with a
                         // single click" says otherwise; the Open dialog keeps its own rules below
                         let single = match cx.global::<crate::settings::Settings>().single_click {
-                            crate::settings::ClickPref::Never => false,
+                            crate::settings::ClickPref::Never | crate::settings::ClickPref::Home => false,
                             crate::settings::ClickPref::Folders => is_dir,
                             crate::settings::ClickPref::Always => true,
                         };
@@ -11947,7 +11955,7 @@ fn static_column(
                             .gap_2()
                             .items_center()
                             .rounded(theme::RADIUS_SM)
-                            .when(is_dir && single_click != crate::settings::ClickPref::Never, |d| d.cursor_pointer())
+                            .when(hand_cursor(single_click, is_dir), |d| d.cursor_pointer())
                             // (with Explorer's measures the other columns write as the current one does: 12 px, the folder on the path not
                             // heavier)
                             .map(|d| if crate::settings::explorer_metrics() { d.text_size(px(12.)) } else { d.text_sm() })
@@ -13005,7 +13013,7 @@ mod row_press_tests {
 
 #[cfg(test)]
 mod filter_enter_tests {
-    use super::{FilterEnter, filter_enter_target, hand_cursor};
+    use super::{FilterEnter, filter_enter_target, hand_cursor, home_tile_opens_on_single_click};
     use crate::settings::ClickPref;
     use std::collections::HashSet;
 
@@ -13058,6 +13066,13 @@ mod filter_enter_tests {
         assert!(!hand_cursor(ClickPref::Folders, false));
         assert!(hand_cursor(ClickPref::Always, true));
         assert!(hand_cursor(ClickPref::Always, false));
+        // Home only (issue 3544): folder views stay double click, Home tiles open on one click.
+        assert!(!hand_cursor(ClickPref::Home, true));
+        assert!(!hand_cursor(ClickPref::Home, false));
+        assert!(home_tile_opens_on_single_click(ClickPref::Home));
+        assert!(home_tile_opens_on_single_click(ClickPref::Folders));
+        assert!(home_tile_opens_on_single_click(ClickPref::Always));
+        assert!(!home_tile_opens_on_single_click(ClickPref::Never));
     }
 
     #[test]
