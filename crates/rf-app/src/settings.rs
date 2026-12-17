@@ -518,6 +518,8 @@ pub enum DeletePref {
 pub enum ClickPref {
     #[default]
     Never,
+    /// Only the folder tiles on Home open on one click; folder views keep the double click (issue 3544).
+    Home,
     Folders,
     Always,
 }
@@ -1287,6 +1289,13 @@ pub struct Settings {
     pub new_tab_address: bool,
     /// Backspace opens the parent folder instead of going back in history (PR 1248). Off.
     pub backspace_to_parent: bool,
+    /// Going to This PC (the shell's folder of the drives: the sidebar, the address, Up from a drive's root, Back, a typed
+    /// "This PC") opens Home instead, which shows the drives too. No This PC is put in the history, so Back never lands on it.
+    /// Off: This PC opens, as before.
+    pub this_pc_opens_home: bool,
+    /// Total Commander's keys in the file list: F5 copies and F6 moves the selection to the other pane, F7 makes a folder, Insert
+    /// marks the item under the keyboard and steps on. Off: F5 refreshes and F6 switches panes, as before.
+    pub tc_keys: bool,
     /// Switch to tabs 1–9 with Ctrl+1..9 (like Firefox). On by default.
     pub ctrl_number_tabs: bool,
     /// When `ctrl_number_tabs` is on, Ctrl+9 jumps to the last tab (like Firefox); off: jumps to the 9th tab.
@@ -1313,10 +1322,16 @@ pub struct Settings {
     /// In dual pane, each pane shows its own folder's path above it (on): the address bar shows only the active pane's, and to see
     /// where the other one is one had to switch to it (Discussion 732).
     pub dual_pane_paths: bool,
+    /// In dual pane, the strip above each pane also has that pane's own Back and Up buttons (they act on that pane, whichever is
+    /// in front). Off by default.
+    pub pane_nav_buttons: bool,
     /// A dual-pane tab shows both panes' folders in its title, left pane first ("ebooks | Children of Time"), instead of only the
     /// focused pane's (issue 915). Works together with `tab_shows_path`: then both panes' paths are shown, cut at the end.
     /// The focused pane's part is highlighted, so the title still tells which pane is active.
     pub dual_pane_tab_titles: bool,
+    /// The pointer on a dual-pane tab whose title names only the active pane: a card folds out under the tab with the other pane's
+    /// folder, so the second pane of a tab can be told without switching to it. Off.
+    pub dual_pane_tab_card: bool,
     /// The share of the tab the first pane takes (the left one, or the upper one when stacked): the divider between the two panes is
     /// dragged (issue 284: "I kept trying to drag the middle divider, but I cannot"). 0.5 is the middle.
     pub dual_pane_split: f32,
@@ -1562,6 +1577,9 @@ pub struct Settings {
     /// Wins over `type_to_filter`; Settings shows the typing modes as one choice.
     pub type_to_search: bool,
     pub double_click_up: bool,
+    /// A ".." row first in the file list, the folder above, as in Total Commander: a double click or Enter on it goes up. It is no
+    /// item (nothing selects, counts, drags or deletes it). Off.
+    pub parent_row: bool,
     /// In the Details and Columns views a press on the empty space of a row starts a selection box, as in Explorer (issue 239). Off:
     /// the item is dragged from anywhere on its row, as before 0.9.9 (asked for on Discord, 2026-11-24: "It feels off").
     pub row_selection_box: bool,
@@ -1767,6 +1785,10 @@ pub struct Settings {
     /// The command palette (Ctrl+Shift+P) lists past folders among the commands once something is typed (`folder_history`). Off:
     /// commands only; Ctrl+P still searches past folders.
     pub palette_folder_history: bool,
+    /// Tab and Shift+Tab go round the window's parts: the tab bar (Left and Right pick a tab, Enter brings it forward), the folder
+    /// tree when it is shown (its own keys), the left pane and the right one of a split tab. Off: Tab walks the address bar, the tree
+    /// and the list, as before.
+    pub tab_focus_cycle: bool,
     /// A global shortcut force-stops the first removable USB drive, or reconnects a stopped one when there is one (#3065,
     /// `usb_hotkey.rs`). Off by default: stopping a drive can lose unsaved data, so nobody gets it without asking for it.
     pub usb_stop_hotkey: bool,
@@ -2252,6 +2274,8 @@ impl Default for Settings {
             menu_show_all: false,
             new_tab_address: false,
             backspace_to_parent: false,
+            this_pc_opens_home: false,
+            tc_keys: false,
             ctrl_number_tabs: true,
             ctrl_9_last_tab: true,
             pages_in_new_tab: false,
@@ -2263,7 +2287,9 @@ impl Default for Settings {
             dual_pane_close: DualPaneClose::Right,
             dual_pane_vertical: true,
             dual_pane_paths: true,
+            pane_nav_buttons: false,
             dual_pane_tab_titles: false,
+            dual_pane_tab_card: false,
             dual_pane_split: 0.5,
             menu: MenuPrefs::default(),
             convert_defaults: Default::default(),
@@ -2373,6 +2399,7 @@ impl Default for Settings {
             filter_arrow_navigation: false,
             type_to_search: false,
             double_click_up: true,
+            parent_row: false,
             row_selection_box: true,
             details_name_only: false,
             select_previous_on_up: true,
@@ -2452,6 +2479,7 @@ impl Default for Settings {
             quick_search_file_limit: crate::quick_search::DEFAULT_FILE_RESULT_LIMIT,
             quick_search_recent: true,
             palette_folder_history: true,
+            tab_focus_cycle: false,
             usb_stop_hotkey: false,
             usb_stop_hotkey_keys: String::new(),
             dock_enabled: false,
@@ -4502,6 +4530,17 @@ dock_own_notifications = 3
         assert!(s.show_hidden);
     }
 
+    /// The round of Tab over the tab bar, the tree and the panes changes what Tab does: off until the user turns it on.
+    #[test]
+    fn tab_focus_cycle_defaults_off_and_round_trips() {
+        assert!(!Settings::default().tab_focus_cycle);
+        let older = Settings::parse_lenient("theme = \"dark\"
+").unwrap();
+        assert!(!older.tab_focus_cycle);
+        let custom = Settings { tab_focus_cycle: true, ..Default::default() };
+        assert!(Settings::parse_lenient(&toml::to_string_pretty(&custom).unwrap()).unwrap().tab_focus_cycle);
+    }
+
     #[test]
     fn backspace_defaults_to_history_and_parent_mode_round_trips() {
         assert!(!Settings::default().backspace_to_parent);
@@ -4511,6 +4550,37 @@ dock_own_notifications = 3
         let custom = Settings { backspace_to_parent: true, ..Default::default() };
         let text = toml::to_string_pretty(&custom).unwrap();
         assert!(Settings::parse_lenient(&text).unwrap().backspace_to_parent);
+    }
+
+    /// Opening Home instead of This PC is a new way of the program: off until the user turns it on, and kept once on.
+    #[test]
+    fn this_pc_opens_home_defaults_off_and_round_trips() {
+        assert!(!Settings::default().this_pc_opens_home);
+        let older = Settings::parse_lenient("theme = \"dark\"\n").unwrap();
+        assert!(!older.this_pc_opens_home);
+        let custom = Settings { this_pc_opens_home: true, ..Default::default() };
+        assert!(Settings::parse_lenient(&toml::to_string_pretty(&custom).unwrap()).unwrap().this_pc_opens_home);
+    }
+
+    /// The panes' own Back and Up buttons are a new way of the strip: off until the user turns them on, and kept once on.
+    #[test]
+    fn pane_nav_buttons_default_off_and_round_trip() {
+        assert!(!Settings::default().pane_nav_buttons);
+        let older = Settings::parse_lenient("theme = \"dark\"\n").unwrap();
+        assert!(!older.pane_nav_buttons);
+        let custom = Settings { pane_nav_buttons: true, ..Default::default() };
+        assert!(Settings::parse_lenient(&toml::to_string_pretty(&custom).unwrap()).unwrap().pane_nav_buttons);
+    }
+
+    /// The ".." row is a new way of the list: off until the user turns it on, and kept once on.
+    #[test]
+    fn parent_row_defaults_off_and_round_trips() {
+        assert!(!Settings::default().parent_row);
+        let older = Settings::parse_lenient("theme = \"dark\"
+").unwrap();
+        assert!(!older.parent_row);
+        let custom = Settings { parent_row: true, ..Default::default() };
+        assert!(Settings::parse_lenient(&toml::to_string_pretty(&custom).unwrap()).unwrap().parent_row);
     }
 
     #[test]
@@ -4530,6 +4600,17 @@ dock_own_notifications = 3
         assert!(!parsed.ctrl_9_last_tab);
     }
 
+    /// Total Commander's keys change what F5 and F6 do: off until the user turns them on, and kept once on.
+    #[test]
+    fn tc_keys_default_off_and_round_trip() {
+        assert!(!Settings::default().tc_keys);
+        let older = Settings::parse_lenient("theme = \"dark\"
+").unwrap();
+        assert!(!older.tc_keys);
+        let custom = Settings { tc_keys: true, ..Default::default() };
+        assert!(Settings::parse_lenient(&toml::to_string_pretty(&custom).unwrap()).unwrap().tc_keys);
+    }
+
     #[test]
     fn vertical_tabs_default_off_and_round_trip() {
         assert!(!Settings::default().vertical_tabs);
@@ -4543,6 +4624,17 @@ dock_own_notifications = 3
         assert!(parsed.vertical_tabs);
         assert_eq!(parsed.vertical_tabs_width, 240.0);
         assert!(parsed.vertical_tabs_collapsed);
+    }
+
+    /// The card under a dual-pane tab is a new way of the tab bar: off until the user turns it on, and kept once on.
+    #[test]
+    fn dual_pane_tab_card_defaults_off_and_round_trips() {
+        assert!(!Settings::default().dual_pane_tab_card);
+        let older = Settings::parse_lenient("theme = \"dark\"
+").unwrap();
+        assert!(!older.dual_pane_tab_card);
+        let custom = Settings { dual_pane_tab_card: true, ..Default::default() };
+        assert!(Settings::parse_lenient(&toml::to_string_pretty(&custom).unwrap()).unwrap().dual_pane_tab_card);
     }
 
     #[test]
