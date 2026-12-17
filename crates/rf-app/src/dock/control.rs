@@ -332,7 +332,7 @@ pub fn sync_process(s: &Settings) {
     match plan(s.dock_enabled, running) {
         // rustyfiles is this session's shell: its guard's host runs the dock. A dock started here would be met by that host, which
         // leaves to it, and the guard would count that as a crash (2026-12-11, after an update had ended the guard).
-        Step::Start if shell_owns_the_dock(shell_switch_on(), rf_win::shell_switch::explorer_is_shell()) => {
+        Step::Start if shell_session_owns_the_dock() => {
             log::info!("dock: rustyfiles is this session's shell: its guard starts the dock, not this process");
         }
         Step::Start => match start_process() {
@@ -345,6 +345,13 @@ pub fn sync_process(s: &Settings) {
             }
             Err(e) => log::warn!("dock: cannot start: {e}"),
         },
+        Step::Stop if shell_session_owns_the_dock() => {
+            // The guard owns this host and would start it again. The switch is held on in Settings for this session.
+            log::info!("dock: rustyfiles is this session's shell: the Dock stays on so the session keeps a taskbar");
+            let mut told = TOLD.lock().unwrap_or_else(|p| p.into_inner());
+            told.started = None;
+            told.keys = None;
+        }
         Step::Stop => {
             if tell_to_stop() {
                 log::info!("dock: asked to stop");
@@ -423,7 +430,7 @@ pub fn start_early(s: &Settings) -> bool {
     if !s.dock_enabled || crate::background::side_process() || disabled_by_environment() {
         return false;
     }
-    if shell_owns_the_dock(shell_switch_on(), rf_win::shell_switch::explorer_is_shell()) {
+    if shell_session_owns_the_dock() {
         log::info!("dock: rustyfiles is this session's shell: its guard starts the dock, not the sign-in start");
         return false;
     }
@@ -461,6 +468,16 @@ fn shell_switch_on() -> bool {
 /// counts from the next sign-in) the dock is started as before.
 fn shell_owns_the_dock(switch_on: bool, explorer_is_shell: bool) -> bool {
     switch_on && !explorer_is_shell
+}
+
+/// Whether the guard owns the Dock in this session. The Winlogon switch may already have been turned off for the next sign-in
+/// while this session still has no Explorer shell. A running guard proves that case. Pure part: [`shell_session`].
+pub fn shell_session_owns_the_dock() -> bool {
+    shell_session(shell_switch_on(), rf_win::shellhost::mode::detect() == rf_win::shellhost::ShellMode::Shell, rf_win::shell_switch::guard_running())
+}
+
+fn shell_session(switch_on: bool, running_as_shell: bool, guard_running: bool) -> bool {
+    running_as_shell && (switch_on || guard_running)
 }
 
 /// The message the dock sends the main rustyfiles after a row of its right-click menu changed a setting: this, then
@@ -563,6 +580,9 @@ mod tests {
         assert!(shell_owns_the_dock(true, false), "shell mode: the guard's host owns the dock");
         assert!(!shell_owns_the_dock(true, true), "switched on during an Explorer session: started as before");
         assert!(!shell_owns_the_dock(false, false) && !shell_owns_the_dock(false, true), "no shell mode: as before");
+        assert!(shell_session(false, true, true), "shell mode was turned off for the next sign-in: this session still belongs to the guard");
+        assert!(!shell_session(true, false, true), "Explorer is the shell: the Dock switch works as before");
+        assert!(!shell_session(false, true, false), "another shell and no guard of ours: the Dock switch works as before");
     }
 
     /// Issue 2717: what the dock's menu set reaches the main app's settings whole, and nothing else of them changes.

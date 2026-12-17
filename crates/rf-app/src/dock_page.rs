@@ -1017,6 +1017,14 @@ pub(crate) fn opacity_slider(p: &Palette, s: &Settings, cx: &mut App) -> AnyElem
 /// it is never left out, so it is found by the search and the user sees where it is. `size_slider` is the size row's slider, built by
 /// the caller (it needs the app's focus handles); without one the row shows the value.
 pub(crate) fn page(p: &Palette, s: &Settings, size_slider: Option<AnyElement>, side_card: Option<AnyElement>, opacity_slider: Option<AnyElement>) -> Vec<AnyElement> {
+    let shell_holds_dock = shell_holds_dock_on();
+    let effective;
+    let s = if shell_holds_dock && !s.dock_enabled {
+        effective = Settings { dock_enabled: true, ..s.clone() };
+        &effective
+    } else {
+        s
+    };
     let mut out: Vec<AnyElement> = vec![div().pb_1().text_sm().text_color(p.text_secondary).child(intro()).into_any_element()];
     let mut size_slider = size_slider;
     let mut side_card = side_card;
@@ -1036,7 +1044,7 @@ pub(crate) fn page(p: &Palette, s: &Settings, size_slider: Option<AnyElement>, s
             } else {
                 None
             };
-            out.push(row(p, s, &e, slider));
+            out.push(row(p, s, &e, slider, shell_holds_dock));
             if e.field == "dock_size"
                 && let Some(card) = side_card.take()
             {
@@ -1069,8 +1077,18 @@ pub(crate) fn page(p: &Palette, s: &Settings, size_slider: Option<AnyElement>, s
     out
 }
 
-fn row(p: &Palette, s: &Settings, e: &Entry, slider: Option<AnyElement>) -> AnyElement {
-    let state = e.state(s);
+/// The shell session does not change before sign-out. Cache the answer so drawing Settings does not scan processes each time.
+fn shell_holds_dock_on() -> bool {
+    static HELD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *HELD.get_or_init(crate::dock::control::shell_session_owns_the_dock)
+}
+
+fn row_state(e: &Entry, s: &Settings, shell_holds_dock: bool) -> RowState {
+    if shell_holds_dock && e.field == "dock_enabled" { RowState::Inert } else { e.state(s) }
+}
+
+fn row(p: &Palette, s: &Settings, e: &Entry, slider: Option<AnyElement>, shell_holds_dock: bool) -> AnyElement {
+    let state = row_state(e, s, shell_holds_dock);
     let desc: Option<String> = match e.control {
         Control::City(get, _) => Some(city_line(get(s))),
         Control::Apps(get, _) => Some(get(s).trim().to_string()).filter(|v| !v.is_empty()),
@@ -1101,7 +1119,11 @@ fn row(p: &Palette, s: &Settings, e: &Entry, slider: Option<AnyElement>) -> AnyE
         .child(body)
         // (tokume_, Discord 2026-12-07: switched on to make a 4K screen's dock bigger, which is the size slider's job)
         .when(e.id == "dock-side-tall", |d| d.child(note_line(p, t!("Dock'un tamamını büyütmek için Dock boyutu'nu kullanın."), false)))
-        .when(state == RowState::Inert, |d| d.child(note_line(p, e.needs.reason(), false)))
+        .when(state == RowState::Inert && !(shell_holds_dock && e.field == "dock_enabled"), |d| d.child(note_line(p, e.needs.reason(), false)))
+        .when(shell_holds_dock && e.field == "dock_enabled", |d| {
+            // English until the maintainer gives the Turkish.
+            d.child(note_line(p, t!("rustyfiles is the Windows shell in this session. The Dock stays on because turning it off would leave no taskbar. Turn shell mode off and sign in again to use Explorer instead."), false))
+        })
         // under the one switch: what the risky parts do and how they end, then a part that could not start (the others go on)
         // (the two long notes wait behind "How it works": always open, they made the first card three paragraphs long, the user,
         // 2026-12-06. A part that could not start is always shown.)
@@ -1428,7 +1450,7 @@ mod tests {
     use std::collections::HashSet;
 
     // (not `super::*`: the glob of gpui_kit up there brings a `test` of its own that would shadow `#[test]`)
-    use super::{Control, Entry, Needs, RowState, Section, apps_where_choices, city_line, entries, grouped, intro, magnify_choices, maximized_backdrop_choices, page, search_choices, while_turkish};
+    use super::{Control, Entry, Needs, RowState, Section, apps_where_choices, city_line, entries, grouped, intro, magnify_choices, maximized_backdrop_choices, page, row_state, search_choices, while_turkish};
     use crate::dock::parts::{self, Part};
     use crate::dock::size_pref::DockSizePref;
     use crate::settings::Settings;
@@ -1701,6 +1723,17 @@ mod tests {
         assert!(matches!(apps.control, Control::Apps(..)), "the row must not use the weather city's control");
         let city = all.iter().find(|e| e.field == "dock_weather_city").expect("the weather city row");
         assert!(matches!(city.control, Control::City(..)));
+    }
+
+    #[test]
+    fn the_dock_switch_is_inert_while_rustyfiles_is_the_shell() {
+        let all = entries();
+        let dock = all.iter().find(|e| e.field == "dock_enabled").unwrap();
+        let reserve = all.iter().find(|e| e.field == "dock_reserve").unwrap();
+        let on = Settings { dock_enabled: true, ..Default::default() };
+        assert_eq!(row_state(dock, &on, true), RowState::Inert);
+        assert_eq!(row_state(reserve, &on, true), RowState::Live);
+        assert_eq!(row_state(dock, &on, false), RowState::Live);
     }
 
     #[test]
