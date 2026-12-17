@@ -28,7 +28,7 @@ pub fn all_pdf(items: &[PathBuf]) -> bool {
 pub const PAGE_FORMATS: [PictureFormat; 2] = [PictureFormat::Png, PictureFormat::Jpeg];
 
 /// The dots an inch the options dialog offers for PDF pages (150 is the usual).
-const DPIS: [u32; 5] = [72, 96, 150, 200, 300];
+const DPIS: [u32; 6] = [72, 96, 150, 200, 300, 600];
 const QUALITIES: [u8; 6] = [60, 75, 85, 90, 95, 100];
 
 /// The name of a job's files as the card shows it: the first and how many more.
