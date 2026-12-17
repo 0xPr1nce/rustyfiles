@@ -3017,6 +3017,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Ctrl+9 son sekmeye geçsin", "Ctrl+9 switches to the last tab"),
     ("Kapalıyken Ctrl+9, 9. sekmeye geçer.", "When off, Ctrl+9 switches to the 9th tab."),
     ("Saatte saniyeleri göster", "Show seconds in the clock"),
+    ("Saatin altında tarihi gösterme", "Leave the date out of the clock"),
+    ("Dock'un saati tek satırdır, yalnızca saat. Tarih, saatin üzerine gelince ve takvimde görünür.", "The Dock's clock is one line, the time alone. The date shows when you point at the clock, and in the calendar."),
     ("Dock'un saati saniyeleri de gösterir; saat o zaman dakikada bir değil, saniyede bir yeniden çizilir.", "The Dock's clock shows the seconds too; it is then drawn again every second instead of once a minute."),
     ("Windows masaüstünün yerleşimini kopyala", "Copy the Windows desktop layout"),
     ("rustyfiles masaüstü bir sonraki açılışında, simgelerin Windows masaüstündeki yerlerini yeniden alır; böylece simgeleriniz karışmaz. Windows'un masaüstü kullanılırken bu anahtarı açıp \"Windows'un kendi masaüstünü kullan\"ı kapatın. Kopyalanınca kendiliğinden kapanır; rustyfiles masaüstündeki mevcut yerleşimin yerini alır.", "The next time the rustyfiles desktop starts, it takes the icon positions from the Windows desktop again, so your icons are not mixed up. While Windows' desktop is in use, turn this on and turn off \"Use Windows' own desktop\". It turns itself off once copied, and replaces the layout the rustyfiles desktop has now."),
