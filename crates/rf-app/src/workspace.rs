@@ -1487,32 +1487,64 @@ pub fn parse_launch(msg: &str) -> (Location, Option<String>) {
     if m.is_empty() { (Location::Home, None) } else { (Location::Path(PathBuf::from(m)), None) }
 }
 
-/// DirectLook asked for the next or the previous item (an arrow key in its window): the list of the newest window moves its
+/// The list that owns the picture DirectLook shows: the one whose shown item is `showing`. None when no list holds it
+/// (opened from Explorer, or the list was closed since) or when nothing is followed yet.
+fn look_owner_index(showing: Option<&std::path::Path>, targets: &[Option<PathBuf>]) -> Option<usize> {
+    let showing = showing?;
+    targets.iter().position(|t| t.as_deref() == Some(showing))
+}
+
+/// DirectLook asked for the next or the previous item (an arrow key in its window): the list it shows the picture of moves its
 /// selection by one and DirectLook is sent the item now selected. Only while DirectLook was opened from our list.
 fn step_quick_look(forward: bool, cx: &mut App) {
     if !crate::folder_view::QUICK_LOOK_OPEN.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
+    let showing = LOOK_FOLLOWED.lock().unwrap().clone();
     let list = cx.try_global::<OpenWorkspaces>().map(|g| g.0.clone()).unwrap_or_default();
+    // Every list that could be the one the picture came from: each window's tabs, the tab in front first, and in a dual pane the
+    // pane that has the focus first.
+    let mut lists: Vec<(AnyWindowHandle, Entity<FolderView>)> = Vec::new();
     for (handle, ws) in list.into_iter().rev() {
         let Some(ws) = ws.upgrade() else { continue };
-        if ws.read(cx).picker.is_some() {
+        let ws = ws.read(cx);
+        // an Open/Save picker is another program's dialog: never its list
+        if ws.picker().is_some() {
             continue;
         }
-        let done = handle
-            .update(cx, |_, _, cx| {
-                let view = ws.read(cx).active_tab().clone();
-                view.update(cx, |v, cx| v.step_selection(forward, cx));
-                view.read(cx).preview_target()
-            })
-            .ok();
-        if let Some(target) = done {
-            if let Some((path, e)) = target {
-                *LOOK_FOLLOWED.lock().unwrap() = Some(path.clone());
-                crate::archive_view::look_send(path, e.size, true);
+        let active = ws.active_tab_index();
+        let (mut front, mut rest) = (Vec::new(), Vec::new());
+        for (ix, (view, other)) in ws.tab_panes().into_iter().enumerate() {
+            let side = if ix == active { &mut front } else { &mut rest };
+            side.push(view);
+            if let Some(other) = other {
+                side.push(other);
             }
-            return;
         }
+        // so that a picture no list claims steps from the list it used to step from: the tab in front of the newest window
+        for view in front.into_iter().chain(rest) {
+            lists.push((handle, view));
+        }
+    }
+    // The list the picture belongs to is the one holding that file. WHY: the step used to go to the front tab of the newest
+    // window, so with a second tab or window opened since (or looked at) it moved that one's selection instead — and when
+    // nothing was selected there, nothing happened at all and the picture stayed however many times an arrow was pressed.
+    let targets: Vec<Option<PathBuf>> =
+        lists.iter().map(|(_, v)| v.read(cx).preview_target().map(|(p, _)| p)).collect();
+    if let Some(ix) = look_owner_index(showing.as_deref(), &targets) {
+        let owner = lists.remove(ix);
+        lists.insert(0, owner);
+    }
+    let Some((handle, view)) = lists.into_iter().next() else { return };
+    let done = handle
+        .update(cx, |_, _, cx| {
+            view.update(cx, |v, cx| v.step_selection(forward, cx));
+            view.read(cx).preview_target()
+        })
+        .ok();
+    if let Some((path, e)) = done.flatten() {
+        *LOOK_FOLLOWED.lock().unwrap() = Some(path.clone());
+        crate::archive_view::look_send(path, e.size, true);
     }
 }
 
@@ -11926,6 +11958,19 @@ mod tests {
         assert_eq!(look_pair(&[(a.clone(), false), (c.clone(), true)], none), None);
         // an item inside an archive has no path to open
         assert_eq!(look_pair(&[(a.clone(), false), (b.clone(), false)], |p: &Path| p == b.as_path()), None);
+    }
+
+    #[test]
+    fn the_picture_steps_the_list_that_shows_it_not_the_newest_one() {
+        let (a, b) = (PathBuf::from(r"C:\x\a.png"), PathBuf::from(r"C:\x\b.png"));
+        // the newest list shows another file: the owner is the later one, so the step goes there
+        let targets = vec![Some(b.clone()), None, Some(a.clone())];
+        assert_eq!(super::look_owner_index(Some(a.as_path()), &targets), Some(2));
+        assert_eq!(super::look_owner_index(Some(b.as_path()), &targets), Some(0));
+        // no list holds the picture (opened from Explorer, or its list was closed): no owner
+        assert_eq!(super::look_owner_index(Some(Path::new(r"C:\x\gone.png")), &targets), None);
+        assert_eq!(super::look_owner_index(None, &targets), None);
+        assert_eq!(super::look_owner_index(Some(a.as_path()), &[]), None);
     }
 
     #[test]
