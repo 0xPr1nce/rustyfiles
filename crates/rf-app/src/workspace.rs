@@ -1499,6 +1499,10 @@ pub fn parse_launch(msg: &str) -> (Location, Option<String>) {
     if let Some(loc) = Location::from_shell_name(m) {
         return (loc, None);
     }
+    // a shell folder named by its parsing name (a phone's folder, as the Status Center's "Open destination" hands it): not a path
+    if m.starts_with("::") {
+        return (Location::Shell { parsing: m.to_string(), name: String::new() }, None);
+    }
     if let Some(file) = m.strip_prefix(SELECT_PREFIX) {
         let p = PathBuf::from(file);
         if let (Some(dir), Some(name)) = (p.parent(), p.file_name()) {
@@ -12210,6 +12214,10 @@ mod launch_tests {
         assert_eq!(sel.as_deref(), Some("rapor ü.txt"));
         assert_eq!(parse_launch(r"C:\Windows"), (Location::Path(PathBuf::from(r"C:\Windows")), None));
         assert_eq!(parse_launch("  "), (Location::Home, None));
+        // a phone's folder named by its parsing name (the Status Center's "Open destination"): a shell place, never a disk path
+        let phone = r"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\\?\usb#vid_04e8\SID-{10001,,242114080768}";
+        assert_eq!(parse_launch(phone).0, Location::Shell { parsing: phone.into(), name: String::new() });
+        assert_eq!(parse_launch(r"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}").0, Location::this_pc());
     }
 
     #[test]
