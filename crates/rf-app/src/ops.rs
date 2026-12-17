@@ -831,7 +831,7 @@ impl FolderView {
         if !self.dual || self.renaming.is_some() {
             return;
         }
-        let paths = self.selection_paths();
+        let paths = self.transfer_sources();
         if !paths.is_empty() {
             cx.emit(crate::folder_view::FolderEvent::ToOtherPane(kind, paths));
         }

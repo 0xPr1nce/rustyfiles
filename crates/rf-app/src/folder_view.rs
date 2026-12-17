@@ -7726,6 +7726,20 @@ impl FolderView {
         self.acted_on().into_iter().filter_map(|i| self.path_of(i)).collect()
     }
 
+    /// What F5, F6 and "to the other pane" copy or move: the selection's paths, or in a shell folder (a phone) the items' parsing
+    /// names, which Windows' engine takes (such items have no file-system path).
+    pub fn transfer_sources(&self) -> Vec<PathBuf> {
+        if matches!(self.location(), Location::Shell { .. }) {
+            return self
+                .acted_on()
+                .into_iter()
+                .filter_map(|i| self.shell_items.get(i as usize))
+                .map(|c| c.fs_path.clone().unwrap_or_else(|| PathBuf::from(&c.parsing)))
+                .collect();
+        }
+        self.selection_paths()
+    }
+
     /// The marked items' paths only (what the script interface tells: no item under the cursor stands in for them).
     pub fn marked_paths(&self) -> Vec<PathBuf> {
         let mut v: Vec<u32> = self.selected.iter().copied().collect();
