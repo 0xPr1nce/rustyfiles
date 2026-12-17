@@ -552,6 +552,14 @@ pub fn dock_edge(cx: &App) -> DockEdge {
     cx.try_global::<Host>().map_or_else(|| cx.try_global::<Settings>().map_or(DockEdge::Bottom, |s| s.dock_position.edge()), |h| h.prefs.position)
 }
 
+/// The device names of the secondary monitors that have a dock right now: the host keeps their work areas itself when no shell window
+/// exists, so a secondary dock whose monitor still carries an old taskbar band stops floating inside it.
+pub(crate) fn secondary_dock_monitors(cx: &App) -> Vec<String> {
+    cx.try_global::<Host>()
+        .map(|h| h.docks.iter().filter_map(|d| d.name.clone()).collect())
+        .unwrap_or_default()
+}
+
 /// Start and search stand in the middle with the apps ("Start and search in the middle"): on a bottom dock, apps not on the left.
 pub fn start_in_middle(cx: &App) -> bool {
     cx.try_global::<Host>().is_some_and(|h| h.prefs.left_centre.is_some() && !h.prefs.apps_left && h.prefs.position == DockEdge::Bottom)
