@@ -93,10 +93,20 @@ fn after_install_or_update() {
 
 /// A fresh install turns on rustyfiles' Open/Save dialogs (per user, no admin rights; Settings →
 /// Advanced turns them off). Updates don't, so someone who turned them off keeps them off.
+///
+/// Running Setup again over an installed copy is an update done by hand, and it comes here as an install. The settings file stays
+/// through an uninstall, so one that is already there says rustyfiles was used on this account before: the switch is left as it is
+/// (issue 3007: it came back on with every update made with the Setup file).
 fn dialogs_on_by_default() {
-    if !rf_win::dialog_reg::is_enabled(rf_win::dialog_reg::CLASSES) {
+    let used_before = crate::settings::path().is_some_and(|p| p.exists());
+    if turns_dialogs_on(rf_win::dialog_reg::is_enabled(rf_win::dialog_reg::CLASSES), used_before) {
         let _ = crate::dialog_registration(crate::DialogReg::Enable);
     }
+}
+
+/// Whether an install turns the Open/Save dialogs on: only the first one on this account, and only when they are off.
+fn turns_dialogs_on(already_on: bool, used_before: bool) -> bool {
+    !already_on && !used_before
 }
 
 /// Everything rustyfiles changed in Windows goes back (settings in %APPDATA% stay).
@@ -674,7 +684,15 @@ fn first_start_defaults(cx: &mut gpui_kit::App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{DAY_MS, build_stamp, donate_answered, donate_due, is_beta, star_due, takes_betas, takes_over_at_first_start, within};
+    use super::{DAY_MS, build_stamp, donate_answered, donate_due, is_beta, star_due, takes_betas, takes_over_at_first_start, turns_dialogs_on, within};
+
+    #[test]
+    fn only_a_first_install_turns_the_open_save_dialogs_on() {
+        assert!(turns_dialogs_on(false, false), "a first install");
+        assert!(!turns_dialogs_on(false, true), "Setup run again by someone who turned them off (issue 3007)");
+        assert!(!turns_dialogs_on(true, false));
+        assert!(!turns_dialogs_on(true, true));
+    }
 
     #[test]
     fn the_build_stamp_reads_year_first() {
