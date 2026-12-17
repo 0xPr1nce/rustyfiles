@@ -3189,6 +3189,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Menüdeki komutlar ve menünün davranışı", "The menu's commands and how it behaves"),
     ("Kısayollar", "Shortcuts"),
     ("Klavye kısayolları, komut paleti", "Keyboard shortcuts, the command palette"),
+    ("Tab ile sekmeler, kenar çubuğu ve paneller arasında dolaş", "Tab moves between the tabs, the sidebar and the panes"),
+    ("Tab ve Shift+Tab sırayla sekme çubuğuna (Sol/Sağ sekme seçer, Enter getirir), kenar çubuğuna (klasör ağacı ya da yerler; oklar gezinir, Enter açar), sol ve sağ panele geçer. Odaklanan yer bir çerçeveyle gösterilir.", "Tab and Shift+Tab go in turn to the tab bar (Left/Right pick a tab, Enter brings it forward), the sidebar (the folder tree or the places; the arrows move, Enter opens), and the left and right panes. The focused part is outlined."),
     ("Kaydırma ve fare", "Scrolling and mouse"),
     ("HyperSearch", "HyperSearch"),
     ("HyperMouse", "HyperMouse"),
