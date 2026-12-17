@@ -358,9 +358,23 @@ impl Unfold {
         self.to == 1.0
     }
 
+    /// Grown panels animate their glass on a spring inside a fixed window, so the host only needs the endpoint; plain pop-ups follow `value(now_ms)` (issue 3295).
+    pub fn host_height(&self, shown: &Shown, growing: bool, now_ms: u64) -> f32 {
+        let t = if growing {
+            if self.opening() { 1.0 } else { 0.0 }
+        } else {
+            self.value(now_ms)
+        };
+        height_at(shown, t)
+    }
+
+    pub fn remaining_ms(&self, now_ms: u64) -> u64 {
+        u64::from(self.settle_ms).saturating_sub(now_ms.saturating_sub(self.started_ms))
+    }
+
     /// It has come to rest.
     pub fn settled(&self, now_ms: u64) -> bool {
-        now_ms.saturating_sub(self.started_ms) >= u64::from(self.settle_ms)
+        self.remaining_ms(now_ms) == 0
     }
 }
 
@@ -1251,6 +1265,33 @@ mod tests {
         assert_eq!((a.room, a.spare_gap(0.0), a.spare_gap(0.5), a.spare_gap(1.0)), (0.0, GAP, GAP / 2.0, 0.0));
         let roomy = layout(&Shown { tiles: 2, ..bare }).area.unwrap();
         assert_eq!(roomy.spare_gap(0.0), 0.0);
+    }
+
+    #[test]
+    fn the_output_list_reports_endpoint_heights_when_grown_and_follows_spring_when_plain() {
+        let base = Shown { tiles: 2, media: true, sound: true, ..Default::default() };
+        let list = Shown { detail: Some((Detail::Outputs, 4)), ..base };
+        assert!(height(&list) > height(&base));
+        let mut u = Unfold::folded();
+        u.go(true, 0, true);
+        assert_eq!(u.host_height(&list, true, 0), height(&list));
+        assert_eq!(u.host_height(&list, true, 45), height(&list));
+        let mid_open = u.host_height(&list, false, 60);
+        assert!(mid_open > height(&base) && mid_open < height(&list));
+        u.go(false, 90, true);
+        let end = 90 + u.remaining_ms(90);
+        for ms in [90, 140, 220, end.saturating_sub(1)] {
+            assert_eq!(u.host_height(&list, true, ms), height(&base));
+        }
+        let mid_close = u.host_height(&list, false, 140);
+        assert!(mid_close > height(&base) && mid_close < height(&list));
+        assert_eq!(u.host_height(&list, false, end), height(&base));
+        u.go(true, end, false);
+        assert_eq!(u.host_height(&list, true, end), height(&list));
+        assert_eq!(u.host_height(&list, false, end), height(&list));
+        u.go(false, end, false);
+        assert_eq!(u.host_height(&list, true, end), height(&base));
+        assert_eq!(u.host_height(&list, false, end), height(&base));
     }
 
     #[test]
