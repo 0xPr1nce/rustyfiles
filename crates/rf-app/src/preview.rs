@@ -226,6 +226,17 @@ fn table_preview(id: &'static str, text: &str, ext: &str, p: &Palette) -> AnyEle
     div().id(id).w_full().overflow_x_scroll().child(table).into_any_element()
 }
 
+/// Whether the preview asks the cache for `e`'s own picture: a content thumbnail, or the icon a program, a shortcut or a `.url` draws
+/// for itself (`icons::has_own_icon`, issue 3290). Anything else has no picture to ask for and shows the type's glyph.
+fn has_picture_to_ask(e: &Entry) -> bool {
+    icons::has_thumbnail(e) || icons::has_own_icon(e)
+}
+
+/// The pixel size the pane asks the picture for: a file's own icon comes at 256 px at most (Windows' largest), whatever the box.
+fn pane_ask_px(e: &Entry, want: u32) -> u32 {
+    if icons::has_own_icon(e) { want.min(256) } else { want }
+}
+
 impl Preview {
     pub fn new(images: Entity<ImageCache>, cx: &mut Context<Self>) -> Self {
         cx.observe(&images, |_, _, cx| cx.notify()).detach();
@@ -290,12 +301,13 @@ impl Preview {
             .filter(|(p, _)| p.parent() == Some(dir) && p.file_name().is_some_and(|n| n.to_string_lossy() == *e.name))
             .and_then(|(_, real)| real.parent().map(Path::to_path_buf));
         let dir = copy_dir.as_deref().unwrap_or(dir);
-        let wants = icons::has_thumbnail(e);
+        let wants = has_picture_to_ask(e);
+        let want = pane_ask_px(e, size);
         if wants {
-            self.trace.asked(size, true, self.last_thumb.is_some());
+            self.trace.asked(want, true, self.last_thumb.is_some());
         }
         // (the pane's picture is what the user waits for: it is not made behind the list's own tiles)
-        let thumb = if wants { self.images.update(cx, |c, cx| c.pane_picture(dir, e, size, cx)) } else { None };
+        let thumb = if wants { self.images.update(cx, |c, cx| c.pane_picture(dir, e, want, cx)) } else { None };
         match thumb {
             Some(im) => {
                 self.trace.shown();
@@ -376,6 +388,9 @@ impl Preview {
                     let (iw, ih) = ((s.width.0 as f32).max(1.), (s.height.0 as f32).max(1.));
                     let (bw, bh) = self.ql_box.get();
                     let k = (bw / iw).min(bh / ih);
+                    // (a program's or a shortcut's own icon is a 256 px picture of the file, not a photo to stretch over the window:
+                    //  drawn at one image pixel per screen pixel at most — issue 3290)
+                    let k = if icons::has_own_icon(&e) { k.min(window.scale_factor()) } else { k };
                     let me = cx.entity().downgrade();
                     div()
                         .size_full()
@@ -1398,7 +1413,9 @@ impl Preview {
             // Settings › "Windows' icons while pictures load" › "Preview pane": what has no picture shows Windows' own big icon for its
             // type (a folder's, a program's own), as Explorer's preview pane does, instead of ours
             let preview_win_icons = cx.global::<crate::settings::Settings>().effective_windows_preview_icons().applies(e.is_dir());
-            let windows_icon = if thumb.is_none() && preview_win_icons {
+            // (a program's, a shortcut's or a `.url`'s own icon is the file's own picture, not a placeholder for one still loading: it comes
+            //  from `thumb_or_hold` whatever this setting says, so it is not asked for twice — issue 3290)
+            let windows_icon = if thumb.is_none() && preview_win_icons && !icons::has_own_icon(&e) {
                 self.images.update(cx, |c, cx| c.windows_icon(&dir, &e, 256, cx))
             } else {
                 None
@@ -1860,5 +1877,27 @@ mod tests {
         let ts_vid = (stream_path.to_path_buf(), true);
         assert_eq!(super::category_for_ts(stream_path, &stream, Some(&ts_vid)), super::Category::Video);
         assert!(super::is_playable_entry(stream_path, &stream, Some(&ts_vid)));
+    }
+
+    /// Issue 3290: a program's, a shortcut's or a `.url`'s icon is its own picture, so the pane asks for it as it asks for a photo's —
+    /// at 256 px at most, Windows' largest icon — while a type whose icon is only its type's keeps the glyph.
+    #[test]
+    fn the_pane_asks_for_a_programs_and_shortcuts_own_icon_at_256_px() {
+        use super::{has_picture_to_ask, pane_ask_px};
+        let file = |name: &str| Entry::new(name, EntryKind::File, 0, 0, 0, 0);
+        for name in ["setup.exe", "tool.scr", "Game.lnk", "docs.url"] {
+            let e = file(name);
+            assert!(has_picture_to_ask(&e), "{name}: its icon is its own picture");
+            assert_eq!(pane_ask_px(&e, 1280), 256, "{name}: asked at Windows' largest icon, not at the box");
+        }
+        // a content thumbnail is still asked at the pane's own size
+        let photo = file("photo.jpg");
+        assert!(has_picture_to_ask(&photo));
+        assert_eq!(pane_ask_px(&photo, 384), 384);
+        // a type icon is no picture to ask for, and neither is a folder named like a program
+        for e in [file("lib.dll"), file("data.msi"), file("notes.txt"), Entry::new("setup.exe", EntryKind::Dir, 0, 0, 0, 0x10)] {
+            assert!(!has_picture_to_ask(&e), "{}", e.name);
+            assert_eq!(pane_ask_px(&e, 384), 384, "{}", e.name);
+        }
     }
 }

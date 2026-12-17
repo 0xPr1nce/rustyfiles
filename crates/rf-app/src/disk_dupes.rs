@@ -83,8 +83,7 @@ impl DupesView {
                         v.state = State::Idle;
                         v.note = Some(t!("Arama durduruldu.").to_string());
                     } else {
-                        let roots = system_roots();
-                        v.ticks = out.groups.iter().map(|g| spare_system(&g.files, keep_newest(&g.files), &roots)).collect();
+                        v.ticks = out.groups.iter().map(|g| spare_system(&g.files, keep_newest(&g.files))).collect();
                         v.state = State::Done { folder, out };
                         v.rebuild_rows();
                     }
@@ -139,11 +138,10 @@ impl DupesView {
 
     fn keep_all(&mut self, newest: bool, cx: &mut Context<Self>) {
         if let State::Done { out, .. } = &self.state {
-            let roots = system_roots();
             self.ticks = out
                 .groups
                 .iter()
-                .map(|g| spare_system(&g.files, if newest { keep_newest(&g.files) } else { keep_oldest(&g.files) }, &roots))
+                .map(|g| spare_system(&g.files, if newest { keep_newest(&g.files) } else { keep_oldest(&g.files) }))
                 .collect();
             self.note = None;
             cx.notify();
@@ -153,10 +151,9 @@ impl DupesView {
     /// Ticks, in every group with a copy in `folder`, all the copies outside it.
     fn keep_in_folder(&mut self, folder: &Path, cx: &mut Context<Self>) {
         if let State::Done { out, .. } = &self.state {
-            let roots = system_roots();
             for (g, t) in out.groups.iter().zip(self.ticks.iter_mut()) {
                 if let Some(k) = keep_in(&g.files, folder) {
-                    *t = spare_system(&g.files, k, &roots);
+                    *t = spare_system(&g.files, k);
                 }
             }
             self.note = None;
@@ -315,23 +312,14 @@ pub(crate) fn keep_in(files: &[Dup], folder: &Path) -> Option<Vec<bool>> {
     inside.iter().any(|&i| i).then(|| inside.iter().map(|&i| !i).collect())
 }
 
-/// The folders of Windows and of installed programs (Windows, Program Files, ProgramData), lower case with a trailing backslash.
-fn system_roots() -> Vec<String> {
-    ["windir", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData"]
-        .iter()
-        .filter_map(|v| std::env::var(v).ok())
-        .filter(|r| !r.is_empty())
-        .map(|r| format!("{}\\", r.trim_end_matches('\\').to_lowercase()))
-        .collect()
-}
-
-/// The ticks with every copy under a system folder left unticked: Windows and programs keep the same file in several places on
-/// purpose (System32 and WinSxS, each program its own runtime), and a search of C: ticked them for the Recycle Bin (Discord,
-/// 2026-12-14: "i see a lot of system32 files selected"). They can still be ticked by hand. Pure.
-pub(crate) fn spare_system(files: &[Dup], mut ticks: Vec<bool>, roots: &[String]) -> Vec<bool> {
+/// The ticks with every protected copy left unticked ([`Dup::protected`]: under Windows, Program Files or ProgramData, in the bin,
+/// or marked System): Windows and programs keep the same file in several places on purpose (System32 and WinSxS, driver store and
+/// the vendor's update cache, each program its own runtime), and a search of C: ticked them for the Recycle Bin (Discord,
+/// 2026-12-14: "i see a lot of system32 files selected"; #3251). A group whose copies are all protected has no tick at all, so it
+/// is listed and nothing in it goes unless the person ticks it (the last copy still cannot be ticked). Pure.
+pub(crate) fn spare_system(files: &[Dup], mut ticks: Vec<bool>) -> Vec<bool> {
     for (d, t) in files.iter().zip(ticks.iter_mut()) {
-        let p = format!("{}\\", d.path.to_string_lossy().to_lowercase());
-        if roots.iter().any(|r| p.starts_with(r.as_str())) {
+        if d.protected {
             *t = false;
         }
     }
@@ -568,17 +556,24 @@ mod tests {
     use std::path::Path;
 
     fn dup(path: &str, modified: u64) -> Dup {
-        Dup { path: path.into(), modified, links: Vec::new() }
+        Dup { path: path.into(), modified, links: Vec::new(), protected: false }
+    }
+
+    fn guarded(path: &str, modified: u64) -> Dup {
+        Dup { protected: true, ..dup(path, modified) }
     }
 
     #[test]
-    fn copies_in_windows_or_program_folders_are_never_ticked_by_themselves() {
-        let roots = vec![r"c:\windows\".to_string(), r"c:\program files\".to_string()];
-        let g = vec![dup(r"C:\Windows\System32\a.dll", 1), dup(r"C:\Windows\WinSxS\x\a.dll", 3), dup(r"C:\Users\me\a.dll", 2)];
-        assert_eq!(spare_system(&g, keep_newest(&g), &roots), vec![false, false, true]);
-        let g = vec![dup(r"C:\Program Files\App\b.dll", 1), dup(r"C:\Program Files Old\b.dll", 2)];
-        assert_eq!(spare_system(&g, vec![true, true], &roots), vec![false, true], "a folder whose name only starts the same is not one");
-        assert_eq!(spare_system(&g, vec![true, false], &[]), vec![true, false]);
+    fn protected_copies_are_never_ticked_by_themselves() {
+        let g = vec![guarded(r"C:\Windows\System32\a.dll", 1), guarded(r"C:\Windows\WinSxS\x\a.dll", 3), dup(r"C:\Users\me\a.dll", 2)];
+        assert_eq!(spare_system(&g, keep_newest(&g)), vec![false, false, true]);
+        // every copy protected: nothing ticked, the group is only listed (#3251)
+        let all = vec![guarded(r"C:\Windows\a", 1), guarded(r"C:\ProgramData\a", 2)];
+        assert_eq!(spare_system(&all, keep_newest(&all)), vec![false, false]);
+        assert_eq!(spare_system(&all, keep_oldest(&all)), vec![false, false]);
+        // a protected copy kept as the newest one leaves the plain copy ticked
+        let mixed = vec![dup(r"C:\Users\me\a", 1), guarded(r"C:\Program Files\App\a", 2)];
+        assert_eq!(spare_system(&mixed, keep_newest(&mixed)), vec![true, false]);
     }
 
     #[test]
