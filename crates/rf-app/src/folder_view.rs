@@ -1713,6 +1713,9 @@ pub struct FolderView {
     /// The height of the ".." row drawn above the list in this frame (zero without it): the selection box is drawn that much lower,
     /// where the list's own rows begin (`render_marquee`).
     parent_row_h: Pixels,
+    /// Settings → `tc_keys` is on (set at every paint): with no item marked, the commands act on the item under the cursor, as in
+    /// Total Commander, and the arrow keys move the cursor and leave the marks alone.
+    tc_on: bool,
     pub loading: bool,
     pub error: Option<String>,
     pub load_ms: Option<u128>,
@@ -2199,6 +2202,7 @@ impl FolderView {
             focus_walk: false,
             parent_focus: false,
             parent_row_h: px(0.),
+            tc_on: false,
             loading: false,
             error: None,
             load_ms: None,
@@ -5475,6 +5479,68 @@ impl FolderView {
         cx.notify();
     }
 
+    /// A move of the keyboard by an arrow, Page or Home / End key. In Total Commander's keys (Settings → `tc_keys`) it moves the
+    /// cursor only and the marks stay (they are what Insert, Space and * made); otherwise the selection follows the keyboard.
+    fn key_move(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if self.tc_on && self.view_mode != ViewMode::Columns {
+            self.move_focus(delta, cx);
+        } else {
+            self.move_cursor(delta, false, cx);
+        }
+    }
+
+    /// Space in Total Commander's keys: the item under the cursor is marked, or unmarked, and the cursor stays (a list just opened:
+    /// the first item). False when the key is not ours: a name being typed ahead, a rename, an empty list.
+    pub(crate) fn tc_space(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.renaming.is_some() || self.visible.is_empty() {
+            return false;
+        }
+        if !self.typeahead.0.is_empty() && self.typeahead.1.elapsed() <= std::time::Duration::from_millis(900) {
+            return false;
+        }
+        let Some(vi) = space_target(self.cursor, self.visible.len()) else { return false };
+        toggle_mark(&mut self.selected, self.visible[vi]);
+        self.cursor = Some(vi);
+        self.anchor = Some(vi);
+        self.focus_walk = true;
+        self.reveal_item(vi);
+        cx.notify();
+        true
+    }
+
+    /// * in Total Commander's keys: every item marked when one is not, else every mark taken off. The cursor stays where it is.
+    pub(crate) fn tc_mark_all(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.renaming.is_some() || self.visible.is_empty() {
+            return false;
+        }
+        toggle_all(&self.visible, &mut self.selected);
+        self.focus_walk = true;
+        cx.notify();
+        true
+    }
+
+    /// F3 in Total Commander's keys: the preview (Space's in the upstream keys) of the item under the cursor.
+    pub(crate) fn tc_preview(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.renaming.is_some() {
+            return false;
+        }
+        if self.preview_target().is_some() || QUICK_LOOK_OPEN.load(Ordering::Relaxed) {
+            cx.emit(FolderEvent::QuickLook);
+            return true;
+        }
+        false
+    }
+
+    /// Items a command acts on: the marked ones, else (Total Commander's keys) the one under the cursor. Entry numbers, in order.
+    fn acted_on(&self) -> Vec<u32> {
+        let mut v: Vec<u32> = self.selected.iter().copied().collect();
+        if v.is_empty() && self.tc_on {
+            v.extend(self.cursor.and_then(|c| self.visible.get(c)).copied());
+        }
+        v.sort_unstable();
+        v
+    }
+
     /// Moves the keyboard focus (the outline) without touching the selection: the Explorer walk with Ctrl+arrows, whose
     /// items are then marked or unmarked with Ctrl+Space.
     fn move_focus(&mut self, delta: isize, cx: &mut Context<Self>) {
@@ -5483,6 +5549,24 @@ impl FolderView {
         }
         let Some(next) = self.next_index(delta) else { return };
         self.cursor = Some(next);
+        self.focus_walk = true;
+        self.reveal_item(next);
+        cx.notify();
+    }
+
+    /// Insert in Total Commander's keys (Settings → `tc_keys`): the item under the keyboard cursor is marked, or unmarked, and the
+    /// others stay as they are; then the cursor goes to the next item ([`insert_step`]).
+    pub(crate) fn mark_and_step(&mut self, cx: &mut Context<Self>) {
+        if self.renaming.is_some() {
+            return;
+        }
+        let Some((mark, next)) = insert_step(self.cursor, self.visible.len()) else { return };
+        if let Some(&ei) = mark.and_then(|vi| self.visible.get(vi)) {
+            toggle_mark(&mut self.selected, ei);
+        }
+        self.cursor = Some(next);
+        self.anchor = Some(next);
+        // (the outline shows where the keyboard is, on a marked item or not, as after Ctrl+arrows)
         self.focus_walk = true;
         self.reveal_item(next);
         cx.notify();
@@ -7537,8 +7621,31 @@ impl FolderView {
             return;
         }
         let now = Instant::now();
+        // Settings → "tc_keys", Total Commander's keys: Space marks or unmarks the item under the cursor (it stays), * marks all or
+        // none, F3 is the preview (Space's, upstream). The list has the keyboard here, so a text box never gets these; a name being
+        // typed ahead keeps its Space.
+        let tc_list = self.tc_on && !matches!(self.location(), Location::Home | Location::Settings | Location::DiskUsage(_) | Location::Downloads);
+        if tc_list && self.renaming.is_none() && !m.control && !m.alt && !m.platform {
+            let typing = !self.typeahead.0.is_empty() && now.duration_since(self.typeahead.1) <= std::time::Duration::from_millis(900);
+            let star = ev.keystroke.key_char.as_deref() == Some("*");
+            if !typing && (star || (ev.keystroke.key == "space" && !m.shift) || (ev.keystroke.key == "f3" && !m.shift)) {
+                // (holding the key repeats it: one action per press)
+                let done = ev.is_held
+                    || if star {
+                        self.tc_mark_all(cx)
+                    } else if ev.keystroke.key == "space" {
+                        self.tc_space(cx)
+                    } else {
+                        self.tc_preview(cx)
+                    };
+                if done {
+                    cx.stop_propagation();
+                    return;
+                }
+            }
+        }
         // Space: Quick Look — unless a type-ahead name is being typed ("my file")
-        if ev.keystroke.key == "space" && !m.shift {
+        if ev.keystroke.key == "space" && !m.shift && !tc_list {
             let typing = !self.typeahead.0.is_empty() && now.duration_since(self.typeahead.1) <= std::time::Duration::from_millis(900);
             if !typing {
                 // holding Space repeats the key: one toggle per press
@@ -7606,16 +7713,24 @@ impl FolderView {
         if let Some(p) = self.home_target() {
             return vec![p];
         }
+        self.acted_on().into_iter().filter_map(|i| self.path_of(i)).collect()
+    }
+
+    /// The marked items' paths only (what the script interface tells: no item under the cursor stands in for them).
+    pub fn marked_paths(&self) -> Vec<PathBuf> {
         let mut v: Vec<u32> = self.selected.iter().copied().collect();
         v.sort_unstable();
         v.into_iter().filter_map(|i| self.path_of(i)).collect()
     }
 
+    /// The path of the item under the cursor, when there is one.
+    pub fn cursor_path(&self) -> Option<PathBuf> {
+        self.cursor.and_then(|c| self.visible.get(c)).and_then(|&ei| self.path_of(ei))
+    }
+
     /// The selection, each with whether it is a folder (no disk access).
     pub fn selection_with_kind(&self) -> Vec<(PathBuf, bool)> {
-        let mut v: Vec<u32> = self.selected.iter().copied().collect();
-        v.sort_unstable();
-        v.into_iter().filter_map(|i| self.path_of(i).map(|p| (p, self.entries[i as usize].is_dir()))).collect()
+        self.acted_on().into_iter().filter_map(|i| self.path_of(i).map(|p| (p, self.entries[i as usize].is_dir()))).collect()
     }
 
     /// Home has no listing. Its selection is a recent item or a folder tile (issue 1737).
@@ -9708,7 +9823,7 @@ impl FolderView {
                 .when(!selected, |d| d.hover(|s| s.bg(if alternating { p.stripe_hover() } else { p.hover })))
                 // the focused one of several: an outline laid over the row, not a border of it, which moved the row's content and its
                 // pill a pixel (issue 276)
-                .when(is_cursor && ((selected && self.selected.len() > 1) || (self.focus_walk && !selected)), |d| {
+                .when(cursor_outline(is_cursor, selected, self.selected.len(), self.focus_walk, self.tc_on), |d| {
                     d.child(div().absolute().inset_0().rounded(theme::RADIUS_SM).border_1().border_color(p.selection_border))
                 })
                 .on_mouse_down(
@@ -12463,6 +12578,7 @@ pub(crate) fn open_in_background_sorted(path: PathBuf, key: SortKey, ascending: 
 
 impl Render for FolderView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.tc_on = cx.global::<crate::settings::Settings>().tc_keys;
         // (the tiles' height follows the names' lines, which follow the text size: issue 841)
         self.name_line = tile_name_line(f32::from(crate::settings::list_text_px(window)));
         // an unfinished download's progress on its icon moves on: drawn again in a moment while one is shown
@@ -12561,7 +12677,7 @@ impl Render for FolderView {
                 if !this.home_arrow(HomeMove::Down, cx) {
                     // (from the ".." row the keyboard comes down onto the first item: with no cursor a move down goes there)
                     this.parent_focus = false;
-                    this.move_cursor(this.row_step(), false, cx)
+                    this.key_move(this.row_step(), cx)
                 }
             }))
             .on_action(cx.listener(|this, _: &SelectPrev, _, cx| {
@@ -12575,7 +12691,7 @@ impl Render for FolderView {
                         this.focus_parent_row(cx);
                         return;
                     }
-                    this.move_cursor(-this.row_step(), false, cx)
+                    this.key_move(-this.row_step(), cx)
                 }
             }))
             .on_action(cx.listener(|this, _: &ExtendNext, _, cx| this.move_cursor(this.row_step(), true, cx)))
@@ -12585,7 +12701,7 @@ impl Render for FolderView {
                 _ if matches!(this.location(), Location::Home) => {
                     this.home_arrow(HomeMove::Left, cx);
                 }
-                ViewMode::Grid => this.move_cursor(-this.side_step(), false, cx),
+                ViewMode::Grid => this.key_move(-this.side_step(), cx),
                 ViewMode::Columns => this.up(cx),
                 ViewMode::Details => {}
             }))
@@ -12594,7 +12710,7 @@ impl Render for FolderView {
                 _ if matches!(this.location(), Location::Home) => {
                     this.home_arrow(HomeMove::Right, cx);
                 }
-                ViewMode::Grid => this.move_cursor(this.side_step(), false, cx),
+                ViewMode::Grid => this.key_move(this.side_step(), cx),
                 ViewMode::Columns => {
                     if let Some(ei) = this.cursor_entry().filter(|&ei| this.entries[ei as usize].is_dir()) {
                         this.open_entry(ei, cx);
@@ -12612,12 +12728,12 @@ impl Render for FolderView {
                     this.move_cursor(this.side_step(), true, cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &PageDown, _, cx| this.move_cursor(PAGE_STEP, false, cx)))
-            .on_action(cx.listener(|this, _: &PageUp, _, cx| this.move_cursor(-PAGE_STEP, false, cx)))
+            .on_action(cx.listener(|this, _: &PageDown, _, cx| this.key_move(PAGE_STEP, cx)))
+            .on_action(cx.listener(|this, _: &PageUp, _, cx| this.key_move(-PAGE_STEP, cx)))
             .on_action(cx.listener(|this, _: &ExtendPageDown, _, cx| this.move_cursor(PAGE_STEP, true, cx)))
             .on_action(cx.listener(|this, _: &ExtendPageUp, _, cx| this.move_cursor(-PAGE_STEP, true, cx)))
-            .on_action(cx.listener(|this, _: &SelectFirst, _, cx| this.move_cursor(isize::MIN / 2, false, cx)))
-            .on_action(cx.listener(|this, _: &SelectLast, _, cx| this.move_cursor(isize::MAX / 2, false, cx)))
+            .on_action(cx.listener(|this, _: &SelectFirst, _, cx| this.key_move(isize::MIN / 2, cx)))
+            .on_action(cx.listener(|this, _: &SelectLast, _, cx| this.key_move(isize::MAX / 2, cx)))
             .on_action(cx.listener(|this, _: &ExtendFirst, _, cx| this.move_cursor(isize::MIN / 2, true, cx)))
             .on_action(cx.listener(|this, _: &ExtendLast, _, cx| this.move_cursor(isize::MAX / 2, true, cx)))
             .on_action(cx.listener(|this, _: &SelectAll, _, cx| {
@@ -13322,6 +13438,114 @@ fn is_second_click(click_count: usize) -> bool {
 
 fn completes_double(first: Option<&FirstClick>, load: u64, name: Option<&str>) -> bool {
     first.is_some_and(|f| f.load == load && f.name.as_deref() == name)
+}
+
+/// What Insert does in Total Commander's keys, for a list of `len` items whose keyboard cursor is `cursor`: which item to mark or
+/// unmark and where the cursor goes, one item on (it stays on the last one). With nothing under the keyboard yet (a folder just
+/// opened) nothing is marked: the cursor comes onto the first item, where the next Insert marks it. `None` for an empty list.
+fn insert_step(cursor: Option<usize>, len: usize) -> Option<(Option<usize>, usize)> {
+    let last = len.checked_sub(1)?;
+    Some(match cursor {
+        None => (None, 0),
+        Some(c) => {
+            let here = c.min(last);
+            (Some(here), (here + 1).min(last))
+        }
+    })
+}
+
+/// The item Space marks in Total Commander's keys: the one under the cursor (a cursor left past the end by a shorter listing is the
+/// last item), the first when nothing is under the keyboard yet; `None` for an empty list. Pure.
+fn space_target(cursor: Option<usize>, len: usize) -> Option<usize> {
+    let last = len.checked_sub(1)?;
+    Some(cursor.map_or(0, |c| c.min(last)))
+}
+
+/// Marks `ei`, or takes its mark off; the other marks stay. Pure.
+fn toggle_mark(selected: &mut HashSet<u32>, ei: u32) {
+    if !selected.remove(&ei) {
+        selected.insert(ei);
+    }
+}
+
+/// * in Total Commander's keys: when any shown item is not marked, all of them are; when all are, no item is. Marks of items a filter
+/// hides are dropped with the rest. Pure.
+fn toggle_all(visible: &[u32], selected: &mut HashSet<u32>) {
+    if !visible.is_empty() && visible.iter().all(|ei| selected.contains(ei)) {
+        selected.clear();
+    } else {
+        *selected = visible.iter().copied().collect();
+    }
+}
+
+/// Whether a row has the cursor's outline: the cursor on an item of several marked, or on one that is not marked after a walk; with
+/// Total Commander's keys also on a marked one (the cursor and the mark are two things there). Pure.
+fn cursor_outline(is_cursor: bool, marked: bool, marks: usize, walking: bool, tc: bool) -> bool {
+    is_cursor && ((marked && marks > 1) || (walking && (!marked || tc)))
+}
+
+#[cfg(test)]
+mod tc_marks_tests {
+    use super::{cursor_outline, space_target, toggle_all, toggle_mark};
+    use std::collections::HashSet;
+
+    #[test]
+    fn star_marks_all_then_all_off() {
+        let visible = [3u32, 5, 8];
+        let mut s: HashSet<u32> = HashSet::new();
+        toggle_all(&visible, &mut s);
+        assert_eq!(s.len(), 3, "nothing marked: all");
+        toggle_all(&visible, &mut s);
+        assert!(s.is_empty(), "all marked: none");
+        s.insert(5);
+        toggle_all(&visible, &mut s);
+        assert_eq!(s.len(), 3, "some marked: all");
+        // a mark of an item the filter hides does not count; the result is the shown ones
+        let mut s: HashSet<u32> = [3, 5, 8, 99].into_iter().collect();
+        toggle_all(&visible, &mut s);
+        assert!(s.is_empty());
+        let mut s: HashSet<u32> = HashSet::new();
+        toggle_all(&[], &mut s);
+        assert!(s.is_empty(), "an empty list stays empty");
+    }
+
+    #[test]
+    fn space_toggles_only_the_item_under_the_cursor() {
+        let mut s: HashSet<u32> = [1, 2].into_iter().collect();
+        toggle_mark(&mut s, 2);
+        assert_eq!(s, [1].into_iter().collect(), "the one is unmarked, the other stays");
+        toggle_mark(&mut s, 4);
+        assert_eq!(s.len(), 2);
+        assert_eq!(space_target(Some(2), 5), Some(2));
+        assert_eq!(space_target(None, 5), Some(0), "nothing under the keyboard: the first");
+        assert_eq!(space_target(Some(9), 3), Some(2));
+        assert_eq!(space_target(None, 0), None);
+    }
+
+    #[test]
+    fn the_cursor_has_an_outline_on_a_marked_row_only_in_total_commanders_keys() {
+        assert!(cursor_outline(true, true, 1, true, true), "TC: the cursor on the one marked item");
+        assert!(!cursor_outline(true, true, 1, true, false), "upstream: one item selected, no outline");
+        assert!(cursor_outline(true, true, 3, false, false), "several marked: as always");
+        assert!(cursor_outline(true, false, 2, true, false), "a walk onto an unmarked item");
+        assert!(!cursor_outline(false, true, 3, true, true), "not the cursor's row");
+    }
+}
+
+#[cfg(test)]
+mod insert_key_tests {
+    use super::insert_step;
+
+    #[test]
+    fn insert_marks_the_item_under_the_cursor_and_steps_on() {
+        assert_eq!(insert_step(Some(2), 5), Some((Some(2), 3)));
+        assert_eq!(insert_step(Some(4), 5), Some((Some(4), 4)), "the last item keeps the cursor");
+        assert_eq!(insert_step(None, 5), Some((None, 0)), "nothing under the keyboard yet: it comes onto the first item, unmarked");
+        // a cursor left past the end by a shorter listing is taken as the last item
+        assert_eq!(insert_step(Some(9), 3), Some((Some(2), 2)));
+        assert_eq!(insert_step(Some(0), 1), Some((Some(0), 0)));
+        assert_eq!(insert_step(None, 0), None, "an empty list has nothing to mark");
+    }
 }
 
 #[cfg(test)]

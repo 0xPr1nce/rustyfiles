@@ -1894,6 +1894,56 @@ fn search_history_step(sel: Option<usize>, rows: usize, down: bool) -> Option<us
     })
 }
 
+/// A key of Total Commander's that Settings → "tc_keys" gives the file list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TcKey {
+    /// F5: the selection copied into the other pane.
+    Copy,
+    /// F6: the selection moved into the other pane.
+    Move,
+    /// F7: a new folder.
+    NewFolder,
+    /// Insert: the item under the keyboard marked or unmarked, then the next one.
+    Mark,
+}
+
+/// The Total Commander key `key` is, pressed alone: F5, F6 or F7 with Shift are Copy/Move to the other pane and a modified Insert
+/// is Ctrl+Insert's copy or Shift+Insert's paste, which keep their own bindings.
+fn tc_key(key: &Keystroke) -> Option<TcKey> {
+    let m = &key.modifiers;
+    if m.control || m.alt || m.shift || m.platform {
+        return None;
+    }
+    match key.key.as_str() {
+        "f5" => Some(TcKey::Copy),
+        "f6" => Some(TcKey::Move),
+        "f7" => Some(TcKey::NewFolder),
+        "insert" => Some(TcKey::Mark),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tc_key_tests {
+    use super::{TcKey, tc_key};
+    use gpui_kit::{Keystroke, OperatingSystem};
+
+    #[test]
+    fn only_the_bare_keys_are_total_commanders() {
+        let k = |s: &str| tc_key(&Keystroke::parse_with_os(s, OperatingSystem::Windows).unwrap());
+        assert_eq!(k("f5"), Some(TcKey::Copy));
+        assert_eq!(k("f6"), Some(TcKey::Move));
+        assert_eq!(k("f7"), Some(TcKey::NewFolder));
+        assert_eq!(k("insert"), Some(TcKey::Mark));
+        // the chords keep their own bindings: Shift+F5 / Shift+F6 to the other pane, Ctrl+Insert copy, Shift+Insert paste
+        assert_eq!(k("shift-f5"), None);
+        assert_eq!(k("ctrl-insert"), None);
+        assert_eq!(k("shift-insert"), None);
+        assert_eq!(k("alt-f7"), None);
+        assert_eq!(k("f8"), None);
+    }
+}
+
 #[cfg(test)]
 mod search_history_tests {
     use super::search_history_step;
@@ -2158,6 +2208,17 @@ impl Workspace {
                         this.sidebar_key(&ev.keystroke, window, cx);
                     }
                 });
+            }
+        }));
+        // Settings → "tc_keys": F5, F6, F7 and Insert of Total Commander, taken before the bindings (F5 is Refresh, F6 the pane switch)
+        // only while the setting is on and the file list has the keyboard; off, nothing changes
+        let ws = cx.entity().downgrade();
+        subs.push(cx.intercept_keystrokes(move |ev, window, cx| {
+            if window.window_handle().window_id() != window_id || tc_key(&ev.keystroke).is_none() {
+                return;
+            }
+            if let Some(ws) = ws.upgrade() {
+                ws.update(cx, |this, cx| this.handle_tc_key(&ev.keystroke, window, cx));
             }
         }));
         subs.push(cx.subscribe_in(&address, window, |this, input, ev: &InputEvent, window, cx| match ev {
@@ -4062,6 +4123,52 @@ impl Workspace {
                 cx.stop_propagation();
                 self.with_tab(cx, |v, cx| v.up(cx));
             }
+        }
+    }
+
+    /// Settings → "tc_keys", Total Commander's keys: F5 copies and F6 moves the selection into the other pane of a split tab, F7
+    /// makes a folder, Insert marks the item under the keyboard and steps on. Only while the file list itself has the keyboard (not
+    /// a text box, a rename or a shortcut being recorded, nor the Open / Save dialog); otherwise the key goes on to its binding.
+    /// In a tab that is not split, F5 and F6 ask for a folder to copy or move to (Windows' folder dialog), as Total Commander asks.
+    fn handle_tc_key(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(k) = tc_key(key) else { return };
+        if !cx.global::<crate::settings::Settings>().tc_keys || self.picker.is_some() || crate::keymap_editor::capturing(cx).is_some() {
+            return;
+        }
+        let view = self.active_tab().clone();
+        let (focused, renaming, dual, folder) = {
+            let v = view.read(cx);
+            // (a folder, or search results: not Home, the Recycle Bin or a shell place, whose items are no files to copy or move)
+            let folder = matches!(v.location(), Location::Path(_) | Location::Search { .. });
+            (v.focus.is_focused(window), v.renaming.is_some(), v.dual, folder)
+        };
+        if !focused || renaming || !folder {
+            return;
+        }
+        cx.stop_propagation();
+        match k {
+            TcKey::Copy if dual => view.update(cx, |v, cx| v.to_other_pane(rf_win::fileops::Transfer::Copy, cx)),
+            TcKey::Move if dual => view.update(cx, |v, cx| v.to_other_pane(rf_win::fileops::Transfer::Move, cx)),
+            TcKey::Copy | TcKey::Move => {
+                // (where "Move to a folder" is offered: a plain folder, not an archive's inside or an FTP server; told from the names
+                // alone, nothing here waits on the disk)
+                let (paths, dir) = {
+                    let v = view.read(cx);
+                    (v.selection_paths(), v.location().path().map(|p| p.to_path_buf()).filter(|_| matches!(v.location(), Location::Path(_))))
+                };
+                let Some(dir) = dir else { return };
+                if paths.is_empty() || rf_win::ftp::is_ftp(&dir) || crate::archive_view::is_browsable_path_by_name(&dir) {
+                    return;
+                }
+                // (one pane: Total Commander's F5 / F6 ask where to; Windows' folder dialog does)
+                if k == TcKey::Copy {
+                    crate::status_center::copy_pick(cx, paths);
+                } else {
+                    crate::status_center::move_pick(cx, paths);
+                }
+            }
+            TcKey::NewFolder => view.update(cx, |v, cx| v.create_new(true, window, cx)),
+            TcKey::Mark => view.update(cx, |v, cx| v.mark_and_step(cx)),
         }
     }
 

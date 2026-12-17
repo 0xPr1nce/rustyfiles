@@ -86,7 +86,7 @@ pub fn json(cx: &mut App) -> String {
             let v = v.read(cx);
             let loc = v.location();
             let path = loc.path().map(|p| p.to_string_lossy().into_owned());
-            let selection: Vec<String> = v.selection_paths().into_iter().take(SELECTION_MOST).map(|p| p.to_string_lossy().into_owned()).collect();
+            let selection: Vec<String> = v.marked_paths().into_iter().take(SELECTION_MOST).map(|p| p.to_string_lossy().into_owned()).collect();
             (path, kind_of(loc), selection)
         };
         let tabs: Vec<Value> = w
@@ -95,6 +95,8 @@ pub fn json(cx: &mut App) -> String {
             .map(|(active, other)| {
                 let (path, kind, selection) = pane(&active, cx);
                 let mut t = json!({ "path": path, "kind": kind, "selection": selection });
+                // (the item under the keyboard cursor, apart from what is marked: Total Commander's keys keep the two apart)
+                t["cursor"] = json!(active.read(cx).cursor_path().map(|p| p.to_string_lossy().into_owned()));
                 if let Some(o) = other {
                     let (op, ok, os) = pane(&o, cx);
                     t["other_path"] = json!(op);
