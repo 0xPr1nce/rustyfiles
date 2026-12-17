@@ -1048,6 +1048,8 @@ pub fn main() {
     // the id Velopack gives the Start menu / taskbar shortcuts: a pin survives updates
     rf_win::window::set_app_id(installer::window_app_id());
     install_panic_log();
+    // (before any shell code is loaded: see the module)
+    rf_win::fp_guard::install();
     rf_win::shell::suppress_critical_error_dialogs();
     // before any shell icon/thumbnail work: see keep_gdiplus_alive (loader-lock deadlock)
     rf_win::thumbs::keep_gdiplus_alive();
