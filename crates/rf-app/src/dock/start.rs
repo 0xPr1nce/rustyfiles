@@ -1326,7 +1326,7 @@ impl StartView {
         if !self.live() {
             return;
         }
-        let (menu, step) = self.power.choose(action);
+        let (menu, step) = self.power.choose(action, super::skip_power_confirmation(cx));
         self.quiet();
         self.set_power(menu, cx);
         self.run_power(step, cx);

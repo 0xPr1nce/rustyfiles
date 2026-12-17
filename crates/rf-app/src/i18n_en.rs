@@ -2736,6 +2736,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Sabitlenenlerle çalışanlar arasında ayırıcı", "Divider between pinned and running apps"),
     // (issue 705: the Turkish is the maintainer's to give; until then the key is the English)
     ("Show the badges apps put on their taskbar buttons", "Show the badges apps put on their taskbar buttons"),
+    ("rustyfiles bu oturumda Windows kabuğu. Dock açık kalır, çünkü kapatılırsa görev çubuğu kalmaz. Explorer'a dönmek için kabuk modunu kapatıp yeniden oturum açın.", "rustyfiles is the Windows shell in this session. The Dock stays on because turning it off would leave no taskbar. Turn shell mode off and sign in again to use Explorer instead."),
     (
         "A chat's unread count, for example, shows on its icon in the dock. Needs the tray icons; an app that was already running shows its badge after it is restarted.",
         "A chat's unread count, for example, shows on its icon in the dock. Needs the tray icons; an app that was already running shows its badge after it is restarted.",
@@ -3460,5 +3461,8 @@ pub const EN: &[(&str, &str)] = &[
     ("USB sürücüsünü zorla durdur / yeniden bağla", "Force-stop the USB drive / reconnect it"),
     ("Kısayol ilk çıkarılabilir USB sürücüsünü zorla durdurur; durdurulmuş bir sürücü varsa onu yeniden bağlar. Zorla durdurma yönetici yardımcısını ister", "The shortcut force-stops the first removable USB drive; if a drive is stopped it reconnects it instead. Force-stopping needs the administrator helper"),
     ("Kısayol seçin", "Choose a shortcut"),
+    // Restart and shut down without asking first (issue 3196)
+    ("Yeniden başlat ve kapat sormadan çalışsın", "Restart and shut down without asking first"),
+    ("Başlat panelinin ya da Dock menüsünün güç menüsünde Yeniden başlat ya da Kapat seçilince onay adımı atlanır", "Skip the confirmation step when choosing Restart or Shut down in the power menu of the Start panel or Dock menu"),
 ];
 

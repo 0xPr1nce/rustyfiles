@@ -624,6 +624,8 @@ pub enum ArchiveOpen {
     Here,
     NewTab,
     NewWindow,
+    /// In the second pane of the split view (discussion 3003): the archive on the right, the folder the user was in on the left.
+    OtherPane,
 }
 
 /// What a drag without Ctrl or Shift does to files (issue 466).
@@ -1976,6 +1978,10 @@ pub struct Settings {
     /// The Start panel shows "Önerilenler" (the documents opened most recently) under the pinned apps (on). Off: the section is not
     /// drawn and the pinned grid takes its room.
     pub dock_start_recommended: bool,
+    /// Skip the confirmation step when choosing Restart or Shut down from the Start panel or Dock power menu (issue 3196). Off by
+    /// default so nobody loses unsaved work by accident.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dock_power_skip_confirmation: bool,
     /// Show pinned apps and the alphabetical list together when Start opens.
     pub dock_start_app_overview: bool,
     /// The Start panel grows out of the left island: the island's glass widens upwards into the panel and shrinks back into the island
@@ -2517,6 +2523,7 @@ impl Default for Settings {
             dock_compact_when_thin: false,
             dock_window_titles: false,
             dock_start_recommended: true,
+            dock_power_skip_confirmation: false,
             dock_start_app_overview: false,
             // on: the Start panel grows out of the island; the switch on the Dock page turns it off
             dock_start_grow: true,
@@ -3589,7 +3596,7 @@ mod tests {
         assert_eq!(s.default_view, super::DefaultView::Grid);
     }
 
-    use super::{Settings, SidebarRecyclePlace, ThemePref};
+    use super::{ArchiveOpen, Settings, SidebarRecyclePlace, ThemePref};
 
     #[test]
     fn dock_hide_places_migrates_and_independent_switches_roundtrip() {
@@ -3679,6 +3686,24 @@ mod tests {
 
         let explicit_off = Settings::parse_migrated("hide_tray_icon = false\n").unwrap();
         assert!(!explicit_off.hide_tray_icon);
+    }
+
+    #[test]
+    fn dock_power_skip_confirmation_defaults_off_and_persists_across_roundtrip() {
+        let def = Settings::default();
+        assert!(!def.dock_power_skip_confirmation);
+        let default_toml = toml::to_string_pretty(&def).unwrap();
+        assert!(!default_toml.contains("dock_power_skip_confirmation"), "default settings must not gain dock_power_skip_confirmation key");
+
+        let skipped = Settings { dock_power_skip_confirmation: true, ..def };
+        let text = toml::to_string_pretty(&skipped).unwrap();
+        assert!(text.contains("dock_power_skip_confirmation = true"), "{text}");
+        let back = Settings::parse_migrated(&text).unwrap();
+        assert!(back.dock_power_skip_confirmation);
+
+        let explicit_off = Settings::parse_migrated("dock_power_skip_confirmation = false\n").unwrap();
+        assert!(!explicit_off.dock_power_skip_confirmation);
+        assert!(!Settings::parse_lenient("dock_power_skip_confirmation = \"yes\"\n").unwrap().dock_power_skip_confirmation, "a wrong value falls back to off");
     }
 
     #[test]
@@ -3785,6 +3810,21 @@ show_hidden = true").unwrap();
         // a settings file written before the switch existed reads as off
         let old: Settings = serde_json::from_str("{}").unwrap();
         assert!(!old.double_click_closes_tab);
+    }
+
+    #[test]
+    fn archives_open_here_unless_the_user_chose_otherwise() {
+        assert_eq!(Settings::default().archives_open_in, ArchiveOpen::Here, "a settings file written before the other pane existed opens archives as it did");
+        // every choice survives the file, and the new one reads back from a name an older build never wrote
+        for (json, choice) in [
+            ("\"here\"", ArchiveOpen::Here),
+            ("\"new_tab\"", ArchiveOpen::NewTab),
+            ("\"new_window\"", ArchiveOpen::NewWindow),
+            ("\"other_pane\"", ArchiveOpen::OtherPane),
+        ] {
+            assert_eq!(serde_json::from_str::<ArchiveOpen>(json).unwrap(), choice);
+            assert_eq!(serde_json::to_string(&choice).unwrap(), json);
+        }
     }
 }
 

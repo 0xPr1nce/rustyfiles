@@ -1048,6 +1048,8 @@ pub fn main() {
     // the id Velopack gives the Start menu / taskbar shortcuts: a pin survives updates
     rf_win::window::set_app_id(installer::window_app_id());
     install_panic_log();
+    // (before any shell code is loaded: see the module)
+    rf_win::fp_guard::install();
     rf_win::shell::suppress_critical_error_dialogs();
     // before any shell icon/thumbnail work: see keep_gdiplus_alive (loader-lock deadlock)
     rf_win::thumbs::keep_gdiplus_alive();
@@ -1146,8 +1148,8 @@ pub fn main() {
     let arg = arg.filter(|_| !new_window && !downloads_window && hd_follow.is_none());
     let win_e = arg.as_deref() == Some(workspace::WIN_E_ARG);
     let explicit_this_pc = win_e || arg.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(workspace::WIN_E_PLACE));
-    // Keep the existing This PC target when Win+E starts a fresh process.
-    let arg = if win_e { Some(workspace::WIN_E_PLACE.to_string()) } else { arg };
+    // Win+E starting a fresh process opens where File Explorer is set to open (This PC or Home).
+    let arg = if win_e { Some(workspace::win_e_place().to_string()) } else { arg };
     // several folders on the command line (issue 125): a first one that is gone (moved, renamed) is passed over, not handed to Explorer
     // with its error, and the first one that is there opens instead; `first_taken` is how many arguments that used up
     let mut first_taken = 1;

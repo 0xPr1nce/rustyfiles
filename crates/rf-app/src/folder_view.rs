@@ -461,6 +461,12 @@ fn calendar_label(g: GroupBy, (y, m, _): (u32, u32, u32), ms: i64) -> String {
     }
 }
 
+/// Where opening an entry goes: a folder always opens here, as it did, and an archive goes wherever Settings says (a tab, a
+/// window, the other pane, or here). Pure.
+fn archive_destination(choice: crate::settings::ArchiveOpen, is_dir: bool) -> crate::settings::ArchiveOpen {
+    if is_dir { crate::settings::ArchiveOpen::Here } else { choice }
+}
+
 /// A name split where an ellipsis may cut it: the part before the extension and the extension (with its dot), which stays whole.
 /// A folder, a name without an extension, a name that is only an extension, a long "extension" (a dot in a sentence) and a
 /// right-to-left name are not split. Pure.
@@ -817,6 +823,8 @@ pub enum FolderEvent {
     ToOtherPane(rf_win::fileops::Transfer, Vec<PathBuf>),
     /// Dual pane: show a folder in the other pane.
     OpenInOtherPane(Location),
+    /// Dual pane: show an archive in the second pane, splitting the tab for it when it has one pane (discussion 3003).
+    OpenArchiveInOtherPane(Location),
     OpenInNewWindow(Location),
     /// Space toggles the user's chosen previewer for the focused item.
     QuickLook,
@@ -8454,12 +8462,14 @@ impl FolderView {
             && crate::archive_view::is_browsable(first.as_deref().unwrap_or(&path))
             && !crate::archive_view::runs_as_program(&path);
         let path = if browse { first.unwrap_or(path) } else { path };
-        // an archive goes where the setting says (its own tab or window, or here as a folder)
-        let archive_to = if e.is_dir() { crate::settings::ArchiveOpen::Here } else { cx.global::<crate::settings::Settings>().archives_open_in };
+        // an archive goes where the setting says (its own tab or window, the other pane, or here as a folder)
+        let archive_to = archive_destination(cx.global::<crate::settings::Settings>().archives_open_in, e.is_dir());
         if browse && archive_to == crate::settings::ArchiveOpen::NewWindow {
             cx.emit(FolderEvent::OpenInNewWindow(Location::Path(path)));
         } else if browse && archive_to == crate::settings::ArchiveOpen::NewTab {
             cx.emit(FolderEvent::OpenInNewTab(Location::Path(path)));
+        } else if browse && archive_to == crate::settings::ArchiveOpen::OtherPane {
+            cx.emit(FolderEvent::OpenArchiveInOtherPane(Location::Path(path)));
         } else if e.is_dir() || browse {
             if cx.global::<crate::settings::Settings>().open_folders_in_new_tab {
                 cx.emit(FolderEvent::OpenInNewTab(Location::Path(path)));
@@ -14099,7 +14109,7 @@ mod recent_sort_tests {
 }
 #[cfg(test)]
 mod grid_rename_tests {
-    use super::{grid_rename_max_rows_for, strip_rename_newlines};
+    use super::{archive_destination, grid_rename_max_rows_for, strip_rename_newlines};
 
     #[test]
     fn grid_rename_grows_to_at_least_three_lines_or_tile_setting() {
@@ -14113,6 +14123,15 @@ mod grid_rename_tests {
         assert_eq!(strip_rename_newlines("hello\nworld"), "helloworld");
         assert_eq!(strip_rename_newlines("a\r\nb\nc\r"), "abc");
         assert_eq!(strip_rename_newlines("plain.txt"), "plain.txt");
+    }
+
+    #[test]
+    fn archives_follow_the_setting_and_folders_stay_here() {
+        use crate::settings::ArchiveOpen as A;
+        for choice in [A::Here, A::NewTab, A::NewWindow, A::OtherPane] {
+            assert_eq!(archive_destination(choice, false), choice);
+            assert_eq!(archive_destination(choice, true), A::Here);
+        }
     }
 }
 
