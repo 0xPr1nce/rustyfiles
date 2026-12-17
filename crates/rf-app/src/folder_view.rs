@@ -744,6 +744,20 @@ fn group_span(rows: &[Row], label: &str) -> Option<(usize, usize)> {
     }
 }
 
+/// Whether the row at `r` in the drawn details list is a selected item. Group headings are rows of their own (and a folded group
+/// leaves only its heading), so they break a run of selected rows: neither the fill nor the pill joins across one.
+fn display_row_selected(rows: &[Row], visible: &[u32], selected: &std::collections::HashSet<u32>, grouped: bool, r: usize) -> bool {
+    let vi = if grouped {
+        match rows.get(r) {
+            Some(Row::Item(vi)) => *vi,
+            _ => return false,
+        }
+    } else {
+        r
+    };
+    visible.get(vi).is_some_and(|e| selected.contains(e))
+}
+
 /// A name's group under Group by › Name: its first letter as a capital. "i" is "İ" only in Turkish, where "ı" is "I" (issue 1372:
 /// "india.vhdx" went under "İ" in every language). Pure.
 fn name_initial(c: char, turkish: bool) -> String {
@@ -9953,9 +9967,9 @@ impl FolderView {
             let e = &self.entries[ei as usize];
             let selected = self.selected.contains(&ei);
             let heat = heat_now.and_then(|now| entry_heat(e, now, p.dark));
-            // (the rows next to it that are selected too: the pill joins them)
-            let sel_above = selected && vi > 0 && self.visible.get(vi - 1).is_some_and(|e| self.selected.contains(e));
-            let sel_below = selected && self.visible.get(vi + 1).is_some_and(|e| self.selected.contains(e));
+            // (the rows next to it that are selected too: the fill and the pill join them; a group heading breaks the run)
+            let sel_above = selected && r > 0 && display_row_selected(&self.rows, &self.visible, &self.selected, grouped, r - 1);
+            let sel_below = selected && display_row_selected(&self.rows, &self.visible, &self.selected, grouped, r + 1);
             let is_cursor = self.cursor == Some(vi);
             let parent = self.parent_of(ei).map(|d| d.to_path_buf());
             let cat = parent.as_deref().map_or_else(|| icons::category(e), |d| self.images.update(cx, |c, cx| c.entry_category(d, e, cx)));
@@ -10184,7 +10198,10 @@ impl FolderView {
                 // to press (issue 239).
                 .map(|d| if name_w.is_some() { d.self_start().max_w_full() } else { d.w_full() })
                 .px(px(4.))
-                .rounded(theme::RADIUS_SM)
+                // only the ends of a run of selected rows are rounded; the rows between them are square so the fill is one block
+                // (a row that is not selected keeps its rounded hover and stripes)
+                .when(!selected || !sel_above, |d| d.rounded_tl(theme::RADIUS_SM).rounded_tr(theme::RADIUS_SM))
+                .when(!selected || !sel_below, |d| d.rounded_bl(theme::RADIUS_SM).rounded_br(theme::RADIUS_SM))
                 .items_center()
                 .text_size(list_text)
                 .relative()
@@ -15147,6 +15164,40 @@ mod grid_units_tests {
         assert_eq!(units.len(), 1 + 3 + 1);
         assert_eq!(units[4], GridUnit::Header("Folded".into(), 4));
         assert_eq!(first, [1, 1]);
+    }
+}
+
+#[cfg(test)]
+mod selection_run_tests {
+    use super::{Row, display_row_selected};
+
+    #[test]
+    fn a_header_breaks_a_run_of_selected_rows() {
+        // "Today": two items, then "Earlier": one item (all three selected)
+        let rows = vec![
+            Row::Header("Today".into(), 2),
+            Row::Item(0),
+            Row::Item(1),
+            Row::Header("Earlier".into(), 1),
+            Row::Item(2),
+        ];
+        let visible = [10, 11, 12];
+        let selected: std::collections::HashSet<u32> = [10, 11, 12].into_iter().collect();
+        assert!(!display_row_selected(&rows, &visible, &selected, true, 0), "the heading is not a selected item");
+        assert!(display_row_selected(&rows, &visible, &selected, true, 1));
+        assert!(display_row_selected(&rows, &visible, &selected, true, 2));
+        assert!(!display_row_selected(&rows, &visible, &selected, true, 3), "the next group's heading breaks the run");
+        assert!(display_row_selected(&rows, &visible, &selected, true, 4));
+    }
+
+    #[test]
+    fn ungrouped_rows_are_adjacent_by_visible_index() {
+        let visible = [3, 7, 9];
+        let selected: std::collections::HashSet<u32> = [3, 7].into_iter().collect();
+        assert!(display_row_selected(&[], &visible, &selected, false, 0));
+        assert!(display_row_selected(&[], &visible, &selected, false, 1));
+        assert!(!display_row_selected(&[], &visible, &selected, false, 2));
+        assert!(!display_row_selected(&[], &visible, &selected, false, 3));
     }
 }
 

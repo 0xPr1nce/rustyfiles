@@ -1147,21 +1147,26 @@ impl Render for RecycleView {
                         .map(|(row, i)| {
                             let it = &this.items[i];
                             let sel = this.selected.contains(&i);
+                            // (the selected rows right above and below in the drawn order: the fill joins them into one block)
+                            let sel_above = sel && row > 0 && this.order.get(row - 1).is_some_and(|j| this.selected.contains(j));
+                            let sel_below = sel && this.order.get(row + 1).is_some_and(|j| this.selected.contains(j));
                             let shell_icon = bin_icon(&images, it, cx);
                             let thumb = bin_thumb(&images, it, cx);
                             let tip = picture_tip(&images, it, cx);
                             h_flex()
                                 .id(("rb", i))
                                 .group("rbrow")
+                                .relative()
                                 .when_some(tip, |d, tip| d.tooltip(tip))
                                 .w_full()
                                 .h(theme::ROW_H)
                                 .px_3()
                                 .gap_2()
                                 .items_center()
-                                .rounded(theme::RADIUS_SM)
+                                .when(!sel || !sel_above, |d| d.rounded_tl(theme::RADIUS_SM).rounded_tr(theme::RADIUS_SM))
+                                .when(!sel || !sel_below, |d| d.rounded_bl(theme::RADIUS_SM).rounded_br(theme::RADIUS_SM))
                                 .text_sm()
-                                .when(sel, |d| d.bg(p.selection))
+                                .when(sel, |d| d.bg(p.selection).child(theme::selection_pill_joined(&p, sel_above, sel_below)))
                                 .when(!sel, |d| d.hover(|s| s.bg(p.hover)))
                                 .when(checkboxes, |d| d.child(this.selection_check(i, sel, &p, cx)))
                                 .child(
