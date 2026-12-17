@@ -5917,12 +5917,9 @@ impl Workspace {
     /// Renames a folder of the sidebar or the folder tree (its menu's Rename, issue 53): asks the new name, renames it off the
     /// interface's thread, and keeps what pointed at it (a pin, its tags, a tab inside it) pointing at it.
     fn rename_place(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        // (an SFTP pin is only browsed: handed to Windows' rename, its address was taken for a web page and Windows answered with
-        // its own "a file with the same name" dialog, Discord 2026-12-13)
-        if rf_win::sftp::is_sftp(&path) {
-            crate::shell_view::sftp_read_only_notice(cx);
-            return;
-        }
+        // (a pin on a server is renamed by the server, as F2 in its list does: handed to Windows' rename, an SFTP address was taken
+        // for a web page and Windows answered with its own "a file with the same name" dialog, Discord 2026-12-13)
+        let remote = rf_win::ftp::is_remote(&path);
         let Some(old) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else { return };
         let me = cx.entity().downgrade();
         crate::prompt::show(
@@ -5949,12 +5946,21 @@ impl Workspace {
                     let (from, me) = (path.clone(), me.clone());
                     let done = cx.background_spawn({
                         let (from, name) = (from.clone(), name.clone());
-                        async move { rf_win::fileops::rename(&from, &name) }
+                        async move {
+                            if remote {
+                                rf_win::remote::rename(&from.to_string_lossy(), &name).map(|()| true).map_err(Into::into)
+                            } else {
+                                rf_win::fileops::rename(&from, &name)
+                            }
+                        }
                     });
                     cx.spawn(async move |cx| match done.await {
                         Ok(true) => {
                             let _ = cx.update(|cx| {
-                                crate::undo::push(crate::undo::UndoOp::Renamed { from: from.clone(), to: to.clone() });
+                                // (Ctrl+Z renames on this PC: a server's rename is not undone, as F2 in its list)
+                                if !remote {
+                                    crate::undo::push(crate::undo::UndoOp::Renamed { from: from.clone(), to: to.clone() });
+                                }
                                 crate::tags::update(cx, |t| t.moved(&from, &to));
                                 let _ = me.update(cx, |ws, cx| ws.place_renamed(&from, &to, cx));
                             });
@@ -9595,7 +9601,7 @@ fn ask_drop(sources: Vec<PathBuf>, dest: PathBuf, after: Box<dyn FnOnce(&mut App
     if allowed & gpui_platform_windows::dnd_hint::MOVE != 0 {
         items.push(item(t!("Buraya taşı"), L::Scissors, (false, true, false)));
     }
-    if allowed & gpui_platform_windows::dnd_hint::LINK != 0 && !rf_win::ftp::is_ftp(&dest) {
+    if allowed & gpui_platform_windows::dnd_hint::LINK != 0 && !rf_win::ftp::is_remote(&dest) {
         items.push(item(t!("Kısayolları burada oluştur"), L::Link, (false, false, true)));
     }
     items.push(fluent_menu::Item::Separator);
@@ -9643,7 +9649,7 @@ fn window_under_cursor(cx: &mut App) -> Option<(AnyWindowHandle, Point<Pixels>)>
 /// [`drop_files_then`] with the keys decided: Ctrl copies, Shift moves, Alt (or Ctrl+Shift) makes shortcuts, none: the usual rule.
 fn drop_with_keys(sources: Vec<PathBuf>, dest: PathBuf, ctrl: bool, shift: bool, alt: bool, after: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     // Alt or Ctrl+Shift: shortcuts to the items, made in the folder (a phone's or an FTP folder takes no shortcut: the items go as usual)
-    if crate::ops::drop_makes_links(ctrl, shift, alt, gpui_platform_windows::dnd_hint::allowed()) && !rf_win::ftp::is_ftp(&dest) && dest.is_dir() {
+    if crate::ops::drop_makes_links(ctrl, shift, alt, gpui_platform_windows::dnd_hint::allowed()) && !rf_win::ftp::is_remote(&dest) && dest.is_dir() {
         cx.spawn(async move |cx| {
             cx.background_spawn(async move { crate::ops::make_shortcuts(&sources, &dest) }).await;
             cx.update(after);

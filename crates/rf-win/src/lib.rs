@@ -65,6 +65,7 @@ pub mod inputlang;
 pub mod known;
 pub mod libraries;
 pub mod ftp;
+pub mod remote;
 pub mod sftp;
 pub mod keys;
 pub mod explorer_catch;
