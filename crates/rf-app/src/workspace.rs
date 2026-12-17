@@ -1090,23 +1090,39 @@ fn update_jump_list(places: &crate::places::Places) {
 const JUMP_LIST_SETTLE: std::time::Duration = std::time::Duration::from_millis(400);
 
 /// Settings, asked for from outside a window (DirectLook's tray icon, the tray menu, a start with `--settings=<page>`): the window
-/// that has Settings open comes forward, on that tab; a new window is opened only when none has. WHY (issue 33: "... opens the
-/// Settings window multiple times (up to 5)"): every such request opened another window, so the five messages a tray sends for a
-/// double click made five windows. 0.8.2 made those five one request; with this a second request is harmless whoever sends it.
-/// Says whether the request is taken care of (see `route_ipc_shown`).
+/// that has Settings open comes forward on that tab; otherwise a Settings tab is opened in an existing window (issue 3376), and
+/// a new window is opened only when none is open. Says whether the request is taken care of (see `route_ipc_shown`).
 pub fn show_settings(cx: &mut App) -> bool {
     let list = cx.try_global::<OpenWorkspaces>().map(|g| g.0.clone()).unwrap_or_default();
+    let mut fallback: Option<(AnyWindowHandle, Entity<Workspace>)> = None;
     for (handle, ws) in list.into_iter().rev() {
         let Some(ws) = ws.upgrade() else { continue };
-        let tab = {
+        let (is_picker, tab) = {
             let w = ws.read(cx);
             // (an Open/Save picker is another app's dialog, as in `route_ipc_shown`)
-            if w.picker.is_some() { None } else { w.tabs.iter().position(|t| matches!(t.view().read(cx).location(), Location::Settings)) }
+            (w.picker.is_some(), w.tabs.iter().position(|t| matches!(t.view().read(cx).location(), Location::Settings)))
         };
+        if is_picker {
+            continue;
+        }
+        if fallback.is_none() {
+            fallback = Some((handle, ws.clone()));
+        }
         let Some(tab) = tab else { continue };
         let shown = handle
             .update(cx, |_, window, cx| {
                 ws.update(cx, |w, cx| w.activate(tab, window, cx));
+                window.activate_window();
+            })
+            .is_ok();
+        if shown {
+            return true;
+        }
+    }
+    if let Some((handle, ws)) = fallback {
+        let shown = handle
+            .update(cx, |_, window, cx| {
+                ws.update(cx, |w, cx| w.open_tab(Location::Settings, window, cx));
                 window.activate_window();
             })
             .is_ok();
