@@ -624,6 +624,8 @@ pub enum ArchiveOpen {
     Here,
     NewTab,
     NewWindow,
+    /// In the second pane of the split view (discussion 3003): the archive on the right, the folder the user was in on the left.
+    OtherPane,
 }
 
 /// What a drag without Ctrl or Shift does to files (issue 466).
@@ -3589,7 +3591,7 @@ mod tests {
         assert_eq!(s.default_view, super::DefaultView::Grid);
     }
 
-    use super::{Settings, SidebarRecyclePlace, ThemePref};
+    use super::{ArchiveOpen, Settings, SidebarRecyclePlace, ThemePref};
 
     #[test]
     fn dock_hide_places_migrates_and_independent_switches_roundtrip() {
@@ -3785,6 +3787,21 @@ show_hidden = true").unwrap();
         // a settings file written before the switch existed reads as off
         let old: Settings = serde_json::from_str("{}").unwrap();
         assert!(!old.double_click_closes_tab);
+    }
+
+    #[test]
+    fn archives_open_here_unless_the_user_chose_otherwise() {
+        assert_eq!(Settings::default().archives_open_in, ArchiveOpen::Here, "a settings file written before the other pane existed opens archives as it did");
+        // every choice survives the file, and the new one reads back from a name an older build never wrote
+        for (json, choice) in [
+            ("\"here\"", ArchiveOpen::Here),
+            ("\"new_tab\"", ArchiveOpen::NewTab),
+            ("\"new_window\"", ArchiveOpen::NewWindow),
+            ("\"other_pane\"", ArchiveOpen::OtherPane),
+        ] {
+            assert_eq!(serde_json::from_str::<ArchiveOpen>(json).unwrap(), choice);
+            assert_eq!(serde_json::to_string(&choice).unwrap(), json);
+        }
     }
 }
 
