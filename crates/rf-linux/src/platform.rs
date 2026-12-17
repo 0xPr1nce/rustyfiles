@@ -3735,8 +3735,10 @@ pub mod openrules {
     pub fn open_in_order(path: &Path, _key: rf_core::sort::SortKey, _ascending: bool) -> anyhow::Result<Opened> {
         open(path)
     }
-    pub fn open_in(_program: &str, _file: &Path) -> anyhow::Result<()> {
-        anyhow::bail!("open_in not implemented on Linux yet")
+    /// Starts `program` with the file as its argument, in the file's folder (what "Open with" does for a program the user chose).
+    /// The file goes over as one argument of its own, not through a quoted command line: a name may hold a quote.
+    pub fn open_in(program: &str, file: &Path) -> anyhow::Result<()> {
+        crate::shell::spawn_detached(Path::new(program), [file.as_os_str()], file.parent())
     }
 }
 
@@ -4555,14 +4557,55 @@ pub mod shell {
     pub fn wt_arguments_for(_profile: &str) -> String { String::new() }
     pub fn wt_folder_misplaced(_args: &[String]) -> bool { false }
     pub fn is_windows_terminal(_program: &str) -> bool { false }
-    pub fn open(_path: &Path) -> anyhow::Result<()> { anyhow::bail!("open not implemented on Linux yet") }
+    /// The commands that hand a file, a folder or an address to the program the desktop chose for it, in the order tried:
+    /// xdg-open on every desktop (it asks GNOME, KDE, Xfce and the others in their own way), GNOME's gio when xdg-utils is missing.
+    const OPENERS: &[&[&str]] = &[&["xdg-open"], &["gio", "open"]];
+
+    /// Opens a file, a folder or an address with what the desktop opens it with, as a double click in its own file manager does.
+    /// Answers at once (many callers are on the interface thread): the opener runs on its own, and a failure it reports goes to the log.
+    pub fn open(path: &Path) -> anyhow::Result<()> {
+        let opener = OPENERS
+            .iter()
+            .find(|o| crate::on_path(o[0]))
+            .ok_or_else(|| anyhow::anyhow!("nothing opens files here: neither xdg-open nor gio is installed (install xdg-utils)"))?;
+        let args = opener[1..].iter().map(std::ffi::OsStr::new).chain(std::iter::once(path.as_os_str()));
+        spawn_detached(Path::new(opener[0]), args, None)
+    }
     pub fn open_with(_path: &Path) -> anyhow::Result<()> { anyhow::bail!("open_with not implemented on Linux yet") }
     pub fn open_with_dialog(_owner: isize, _path: &Path) -> anyhow::Result<()> {
         anyhow::bail!("open_with_dialog not implemented on Linux yet")
     }
     pub fn properties(_path: &Path) -> anyhow::Result<()> { Ok(()) }
-    pub fn run_program(_program: &Path, _args: &str, _dir: Option<&Path>) -> anyhow::Result<()> {
-        anyhow::bail!("run_program not implemented on Linux yet")
+    /// Starts a program with a command line of its own (split as a shell would, quotes kept together) in `dir`.
+    pub fn run_program(program: &Path, args: &str, dir: Option<&Path>) -> anyhow::Result<()> {
+        spawn_detached(program, crate::thumbnails::split_args(args), dir)
+    }
+
+    /// Starts `program` with `args` and answers at once. The child gets a process group of its own, so a Ctrl+C in the terminal
+    /// rustyfiles was started from does not close what it opened, and no handle to our terminal; a thread waits for it, so an
+    /// ended program is no zombie, and logs an exit that says it failed.
+    pub(crate) fn spawn_detached<I, S>(program: &Path, args: I, dir: Option<&Path>) -> anyhow::Result<()>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<std::ffi::OsStr>,
+    {
+        use std::os::unix::process::CommandExt as _;
+        use std::process::Stdio;
+        let mut cmd = std::process::Command::new(program);
+        cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
+        if let Some(d) = dir.filter(|d| !d.as_os_str().is_empty()) {
+            cmd.current_dir(d);
+        }
+        let mut child = cmd.spawn().map_err(|e| anyhow::anyhow!("{}: {e}", program.display()))?;
+        let name = program.display().to_string();
+        std::thread::spawn(move || {
+            if let Ok(status) = child.wait()
+                && !status.success()
+            {
+                log::warn!("{name} ended with {status}");
+            }
+        });
+        Ok(())
     }
     /// The terminal programs tried when `$TERMINAL` names none, in the order they are preferred: the desktop's own first,
     /// then the common ones.
@@ -4630,6 +4673,61 @@ pub mod shell {
             std::fs::create_dir_all(&d).unwrap();
             d
         }
+
+        /// A script that writes its arguments, one per line, and the folder it runs in to `out`.
+        fn recorder(dir: &Path, out: &Path) -> PathBuf {
+            let p = dir.join("recorder");
+            std::fs::write(&p, format!("#!/bin/sh\npwd > '{}'\nfor a in \"$@\"; do printf '%s\\n' \"$a\" >> '{}'; done\n", out.display(), out.display())).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        }
+
+        fn wait_for(p: &Path) -> String {
+            for _ in 0..250 {
+                if let Ok(s) = std::fs::read_to_string(p)
+                    && s.lines().count() > 1
+                {
+                    return s;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            panic!("{} was not written", p.display());
+        }
+
+        #[test]
+        fn a_program_runs_with_its_quoted_arguments_in_the_folder() {
+            let d = scratch("run");
+            let out = d.join("out.txt");
+            let prog = recorder(&d, &out);
+            let work = d.join("work dir");
+            std::fs::create_dir_all(&work).unwrap();
+            run_program(&prog, r#"one "two words" 'three'"#, Some(&work)).unwrap();
+            let got = wait_for(&out);
+            let lines: Vec<&str> = got.lines().collect();
+            assert_eq!(lines, [work.to_str().unwrap(), "one", "two words", "three"]);
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn a_file_with_quotes_in_its_name_reaches_the_program_whole() {
+            let d = scratch("openin");
+            let out = d.join("out.txt");
+            let prog = recorder(&d, &out);
+            let file = d.join(r#"a "quoted" name's.txt"#);
+            std::fs::write(&file, b"x").unwrap();
+            crate::openrules::open_in(prog.to_str().unwrap(), &file).unwrap();
+            let got = wait_for(&out);
+            let lines: Vec<&str> = got.lines().collect();
+            assert_eq!(lines, [d.to_str().unwrap(), file.to_str().unwrap()]);
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn a_missing_program_is_an_error_at_once() {
+            let err = run_program(Path::new("/nonexistent/rf-no-such-program"), "", None).unwrap_err();
+            assert!(err.to_string().contains("rf-no-such-program"), "{err}");
+        }
+
 
         #[test]
         fn the_users_terminal_wins_and_then_the_desktops() {
