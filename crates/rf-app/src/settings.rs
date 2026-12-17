@@ -1319,6 +1319,10 @@ pub struct Settings {
     /// A folder opened from outside (Win+E, the desktop, another program) gets a window of its own instead of a tab in the newest
     /// window (issue 77). Off by default.
     pub launch_in_new_window: bool,
+    /// Starting rustyfiles again with no folder to open (the Start menu, a shortcut, rustyfiles.exe) only brings the window that is
+    /// already open to the front, restored if it was minimised, instead of adding a Home tab to it. A new window is made by New
+    /// window (Ctrl+N, the menu, the tray). Off by default.
+    pub reuse_window_on_launch: bool,
     /// A saved session opened from the tab menu takes the place of this window's tabs (they can be reopened, Ctrl+Shift+T) instead of
     /// opening a new window (issue 41). Off by default.
     pub sessions_in_this_window: bool,
@@ -2308,6 +2312,7 @@ impl Default for Settings {
             pages_in_new_tab: false,
             item_hover_details: true,
             launch_in_new_window: false,
+            reuse_window_on_launch: false,
             sessions_in_this_window: false,
             dual_pane_new_tabs: false,
             reveal_single_pane: false,
@@ -4645,6 +4650,15 @@ dock_own_notifications = 3
     }
 
     /// Total Commander's keys change what F5 and F6 do: off until the user turns them on, and kept once on.
+    #[test]
+    fn reuse_window_on_launch_default_off_and_round_trips() {
+        assert!(!Settings::default().reuse_window_on_launch);
+        let older = Settings::parse_lenient("theme = \"dark\"\n").unwrap();
+        assert!(!older.reuse_window_on_launch);
+        let custom = Settings { reuse_window_on_launch: true, ..Default::default() };
+        assert!(Settings::parse_lenient(&toml::to_string_pretty(&custom).unwrap()).unwrap().reuse_window_on_launch);
+    }
+
     #[test]
     fn tc_keys_default_off_and_round_trip() {
         assert!(!Settings::default().tc_keys);
