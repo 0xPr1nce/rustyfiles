@@ -285,6 +285,37 @@ pub(crate) enum DialogReg {
     Enable,
 }
 
+/// The Open / Save switch as the user sets it (Settings, the quick setup, a settings import): the registration, and beside the
+/// settings file a mark of a switch turned OFF by hand. Only that mark keeps a later Setup from turning the dialogs on again
+/// (`installer::dialogs_on_by_default`, issue 3007). An uninstall takes the registration away without it, so installing again
+/// starts with the dialogs on.
+pub(crate) fn set_file_dialogs(on: bool) -> anyhow::Result<()> {
+    let r = if on { dialog_registration(DialogReg::Enable).map(|_| ()) } else { rf_win::dialog_reg::disable(rf_win::dialog_reg::CLASSES) };
+    if r.is_ok() {
+        mark_file_dialogs_off(!on);
+    }
+    r
+}
+
+fn file_dialogs_off_mark() -> Option<std::path::PathBuf> {
+    settings::path().and_then(|p| p.parent().map(|dir| dir.join("open-save-off")))
+}
+
+/// Writes or removes the mark of [`set_file_dialogs`] (an empty file; a failure only means the next Setup turns the dialogs on).
+pub(crate) fn mark_file_dialogs_off(off: bool) {
+    let Some(mark) = file_dialogs_off_mark() else { return };
+    if off {
+        let _ = std::fs::write(&mark, b"");
+    } else {
+        let _ = std::fs::remove_file(&mark);
+    }
+}
+
+/// Whether the user turned the Open / Save dialogs off by hand (see [`set_file_dialogs`]).
+pub(crate) fn file_dialogs_turned_off_by_hand() -> bool {
+    file_dialogs_off_mark().is_some_and(|mark| mark.exists())
+}
+
 /// Brings the Open/Save dialog registration in line with this build. The registered DLL is a copy of the one next to this exe,
 /// outside the install folder (`%LocalAppData%\rustyfiles\dialog\<build>\`): apps keep it loaded, and an update can't replace an
 /// install folder with a loaded DLL in it. Next to the copy, `rustyfiles-exe.txt` tells the DLL which rustyfiles to start.

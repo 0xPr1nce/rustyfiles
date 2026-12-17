@@ -64,7 +64,10 @@ pub fn startup() {
             after_install_or_update();
             dialogs_on_by_default();
         })
-        .on_after_update_fast_callback(|_| after_install_or_update())
+        .on_after_update_fast_callback(|_| {
+            after_install_or_update();
+            remember_dialogs_turned_off();
+        })
         .on_before_uninstall_fast_callback(|_| before_uninstall())
         .run();
 }
@@ -94,19 +97,27 @@ fn after_install_or_update() {
 /// A fresh install turns on rustyfiles' Open/Save dialogs (per user, no admin rights; Settings →
 /// Advanced turns them off). Updates don't, so someone who turned them off keeps them off.
 ///
-/// Running Setup again over an installed copy is an update done by hand, and it comes here as an install. The settings file stays
-/// through an uninstall, so one that is already there says rustyfiles was used on this account before: the switch is left as it is
-/// (issue 3007: it came back on with every update made with the Setup file).
+/// Running Setup again over an installed copy is an update done by hand, and it comes here as an install (issue 3007: the switch
+/// came back on with every such update). What keeps it off is the mark of a switch turned off by hand (`crate::set_file_dialogs`),
+/// not the presence of old settings: an uninstall takes the registration away and leaves no mark, so installing again turns the
+/// dialogs on as a first install does, and so does an install after the portable copy.
 fn dialogs_on_by_default() {
-    let used_before = crate::settings::path().is_some_and(|p| p.exists());
-    if turns_dialogs_on(rf_win::dialog_reg::is_enabled(rf_win::dialog_reg::CLASSES), used_before) {
+    if turns_dialogs_on(rf_win::dialog_reg::is_enabled(rf_win::dialog_reg::CLASSES), crate::file_dialogs_turned_off_by_hand()) {
         let _ = crate::dialog_registration(crate::DialogReg::Enable);
     }
 }
 
-/// Whether an install turns the Open/Save dialogs on: only the first one on this account, and only when they are off.
-fn turns_dialogs_on(already_on: bool, used_before: bool) -> bool {
-    !already_on && !used_before
+/// Whether an install turns the Open/Save dialogs on: when they are off and it was not the user who turned them off.
+fn turns_dialogs_on(already_on: bool, turned_off_by_hand: bool) -> bool {
+    !already_on && !turned_off_by_hand
+}
+
+/// An update of an installed copy that finds the dialogs off: the install had turned them on, so the user turned them off, in a
+/// version that left no mark of that yet. The mark is written now, for the next Setup run by hand (issue 3007).
+fn remember_dialogs_turned_off() {
+    if !rf_win::dialog_reg::is_enabled(rf_win::dialog_reg::CLASSES) {
+        crate::mark_file_dialogs_off(true);
+    }
 }
 
 /// Everything rustyfiles changed in Windows goes back (settings in %APPDATA% stay).
@@ -687,8 +698,8 @@ mod tests {
     use super::{DAY_MS, build_stamp, donate_answered, donate_due, is_beta, star_due, takes_betas, takes_over_at_first_start, turns_dialogs_on, within};
 
     #[test]
-    fn only_a_first_install_turns_the_open_save_dialogs_on() {
-        assert!(turns_dialogs_on(false, false), "a first install");
+    fn an_install_turns_the_open_save_dialogs_on_unless_the_user_turned_them_off() {
+        assert!(turns_dialogs_on(false, false), "a first install, and an install after an uninstall or after the portable copy");
         assert!(!turns_dialogs_on(false, true), "Setup run again by someone who turned them off (issue 3007)");
         assert!(!turns_dialogs_on(true, false));
         assert!(!turns_dialogs_on(true, true));

@@ -6438,7 +6438,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             }
             std::thread::spawn(move || {
                 let classes = rf_win::dialog_reg::CLASSES;
-                let r = if dialogs_on { rf_win::dialog_reg::disable(classes) } else { crate::dialog_registration(crate::DialogReg::Enable).map(|_| ()) };
+                let r = crate::set_file_dialogs(!dialogs_on);
                 if let Err(e) = r {
                     log::warn!("file dialogs: {e:#}");
                 }

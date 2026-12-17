@@ -140,7 +140,7 @@ pub fn apply_import(text: String, dialogs: Option<bool>, take_programs: bool, cx
         && want != rf_win::dialog_reg::is_enabled(classes)
         && (!want || take_programs)
     {
-        let r = if want { crate::dialog_registration(crate::DialogReg::Enable).map(|_| ()) } else { rf_win::dialog_reg::disable(classes) };
+        let r = crate::set_file_dialogs(want);
         if let Err(e) = r {
             log::warn!("import: Open / Save dialogs: {e:#}");
         }
