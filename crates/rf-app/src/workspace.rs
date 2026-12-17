@@ -1824,6 +1824,12 @@ pub fn route_ipc_shown(msg: String, cx: &mut App) -> bool {
         if ws.read(cx).picker.is_some() {
             continue;
         }
+        let on_current = handle
+            .update(cx, |_, window, _| rf_win::switcher::source::is_on_current_virtual_desktop(crate::look::window::hwnd_of(window)))
+            .unwrap_or(false);
+        if !on_current {
+            continue;
+        }
         let (target, sel) = (loc.clone(), select.clone());
         let ok = handle
             .update(cx, |_, window, cx| {
