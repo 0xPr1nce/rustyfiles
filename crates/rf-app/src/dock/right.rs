@@ -978,7 +978,7 @@ fn badge_text(count: usize) -> String {
 
 impl RightIsland {
     /// The wheel was turned over the volume symbol: the system's volume goes 2 % up or down a notch, as over Windows' own symbol (issue
-    /// 136). Muting is not touched (Windows does not either).
+    /// 136). An upward turn lifts the mute so the level can grow (issue 3420). A downward turn leaves the mute as it is.
     fn volume_scrolled(&mut self, ev: &ScrollEvent, cx: &mut Context<Self>) {
         let lines = match ev.delta {
             ScrollDelta::Lines(p) => if p.y != 0.0 { p.y } else { p.x },
@@ -991,15 +991,19 @@ impl RightIsland {
             return;
         }
         let after = volume_after_notches(now.volume, notches);
+        let unmute = wheel_unmutes(now.muted, notches, after);
         // (the user's own change: HyperIsland shows it, as it does for the volume keys)
         super::hyperisland::sources::note_user_change();
         rf_win::sysstatus::audio::set_volume(after);
+        if unmute {
+            rf_win::sysstatus::audio::set_muted(false);
+        }
         cx.stop_propagation();
         // the tip above the symbol says the new level at once (the snapshot may not have it yet)
         if self.tip_on == Some(OwnTip::Status(Status::Volume))
             && let Some(mut anchor) = self.own_anchor(OwnTip::Status(Status::Volume), cx)
         {
-            anchor.text = volume_tip(Some((after, now.muted)));
+            anchor.text = volume_tip(Some((after, now.muted && !unmute)));
             // After this update, not inside it (issue 193, the dock crashed on a wheel turn over the volume): showing the tip reads
             // this island (its glass), and the toolkit stops the process for a read of an island that is being updated.
             cx.defer(move |cx| {
@@ -1018,6 +1022,11 @@ fn volume_tip(level: Option<(f32, bool)>) -> String {
         Some((v, false)) => format!("{name}: {} %", (v * 100.0).round() as u32),
         None => name.to_string(),
     }
+}
+
+/// Whether a wheel turn over the volume symbol lifts the mute: only upward to a level above nothing (issue 3420).
+fn wheel_unmutes(muted: bool, notches: i32, after: f32) -> bool {
+    muted && notches > 0 && after > 0.0
 }
 
 /// The volume after `notches` wheel notches from `volume` (0.0 to 1.0): 2 % a notch, as Windows' own symbol does.
@@ -1272,6 +1281,14 @@ mod tests {
         assert_eq!(super::volume_after_notches(0.01, -1), 0.0);
         // a level between steps comes to the nearest step first
         assert_eq!(super::volume_after_notches(0.411, 1), 0.44, "0.411 is taken as the step 0.42, one notch up");
+    }
+
+    #[test]
+    fn an_upward_wheel_turn_lifts_the_mute() {
+        assert!(super::wheel_unmutes(true, 1, 0.42));
+        assert!(!super::wheel_unmutes(true, -1, 0.38), "a downward turn leaves the mute as it is");
+        assert!(!super::wheel_unmutes(true, 1, 0.0));
+        assert!(!super::wheel_unmutes(false, 1, 0.42));
     }
 
     #[test]
