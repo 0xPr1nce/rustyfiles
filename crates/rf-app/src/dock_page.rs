@@ -919,7 +919,7 @@ pub(crate) fn entries() -> Vec<Entry> {
             Right,
             dock,
             L::CalendarDays,
-            t!("Takvim adresi (iCal)"),
+            t!("Takvim adresleri (iCal)"),
             None,
             Control::Calendar(|s| s.dock_calendar_url.as_str(), |s, v| s.dock_calendar_url = v),
         ),
@@ -1103,7 +1103,16 @@ fn row(p: &Palette, s: &Settings, e: &Entry, slider: Option<AnyElement>, shell_h
     let desc: Option<String> = match e.control {
         Control::City(get, _) => Some(city_line(get(s))),
         Control::Apps(get, _) => Some(get(s).trim().to_string()).filter(|v| !v.is_empty()),
-        Control::Calendar(get, _) => Some(if get(s).trim().is_empty() { t!("Ayarlanmadı: takvimde etkinlik gösterilmez") } else { t!("Ayarlandı: etkinlikleri saatin panelinde") }.to_string()),
+        Control::Calendar(get, _) => {
+            let feeds = crate::dock::cal_feed::parse_urls(get(s)).len();
+            Some(if feeds == 0 {
+                t!("Ayarlanmadı: takvimde etkinlik gösterilmez").to_string()
+            } else if feeds == 1 {
+                t!("Ayarlandı: etkinlikleri saatin panelinde").to_string()
+            } else {
+                t!("Ayarlandı: {n} takvim, etkinlikleri saatin panelinde").replace("{n}", &feeds.to_string())
+            })
+        }
         Control::StartIcon(get, _) => {
             let p = get(s).trim();
             if p.is_empty() {
@@ -1320,12 +1329,13 @@ fn live_control(p: &Palette, s: &Settings, e: &Entry) -> AnyElement {
             t!("Hava durumu şehri"),
             Some(t!("Dock'un sol adasında sıcaklık gösterilir (Open-Meteo). Boş bırakırsanız hava durumu gösterilmez ve ağa hiç istek gitmez.").to_string()),
             t!("Şehir adı, örneğin: Erzincan").to_string(),
+            false,
         ),
         // (the window is titled with the row's own title, which holds the example: the list needs no text of its own)
         Control::Apps(get, set) => {
             // (two rows use this control: each has a clear button and an example of its own)
             let (clear_id, example) = if e.id == "dock-fullscreen-ignored-apps" { ("dock-fullscreen-ignored-apps-clear", "FL64.exe, Lightshot.exe") } else { ("dock-ignored-apps-clear", "chrome.exe, Spotify") };
-            text_editor(e.id, p, get(s), set, clear_id, e.title, None, example.to_string())
+            text_editor(e.id, p, get(s), set, clear_id, e.title, None, example.to_string(), false)
         }
         Control::Calendar(get, set) => text_editor(
             e.id,
@@ -1334,8 +1344,9 @@ fn live_control(p: &Palette, s: &Settings, e: &Entry) -> AnyElement {
             set,
             "dock-calendar-clear",
             e.title,
-            Some(t!("Google Takvim'de: takvimin ayarları › \"iCal biçimindeki gizli adres\". Outlook ve Apple takvimlerinin yayımlanmış bağlantıları da olur. Etkinlikler yalnızca okunur, oturum açılmaz; adres bu bilgisayarda kalır.").to_string()),
+            Some(t!("Google Takvim'de: takvimin ayarları › \"iCal biçimindeki gizli adres\". Outlook ve Apple takvimlerinin yayımlanmış bağlantıları da olur. Etkinlikler yalnızca okunur, oturum açılmaz; adres bu bilgisayarda kalır. Birden fazla takvim için her satıra bir adres yazın; etkinlikler aynı panelde birleştirilir.").to_string()),
             "https://calendar.google.com/calendar/ical/…/basic.ics".to_string(),
+            true,
         ),
         Control::StartIcon(get, set) => {
             let has = !get(s).trim().is_empty();
@@ -1377,6 +1388,7 @@ fn text_editor(
     title: &'static str,
     message: Option<String>,
     hint: String,
+    multiline: bool,
 ) -> AnyElement {
     let current = current.trim().to_string();
     h_flex()
@@ -1389,7 +1401,13 @@ fn text_editor(
                     settings::update(cx, |s| set(s, text));
                     Ok(())
                 });
-                crate::prompt::show(title, message.clone(), Some((current.clone(), hint.clone())), vec![ok, crate::prompt::Button::cancel()], window, cx);
+                let buttons = vec![ok, crate::prompt::Button::cancel()];
+                let input = Some((current.clone(), hint.clone()));
+                if multiline {
+                    crate::prompt::show_multiline(title, message.clone(), input, buttons, window, cx);
+                } else {
+                    crate::prompt::show(title, message.clone(), input, buttons, window, cx);
+                }
             }
         }))
         .children((!current.is_empty()).then(|| button(clear_id, p, t!("Temizle"), move |_, cx| settings::update(cx, |s| set(s, String::new())))))
