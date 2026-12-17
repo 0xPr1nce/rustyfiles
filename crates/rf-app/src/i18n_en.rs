@@ -1091,6 +1091,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Bir dosyaya orta tıklayınca ya da dosyaları sürüklerken geldikleri klasörde bir an durunca biçimler imlecin çevresinde açılır. Bir biçimde uzun durunca dönüştürme ayarları açılır.", "Middle-click a file, or pause for a moment while dragging files over the folder they came from, and their formats open around the pointer. Stay on a format to open its conversion settings."),
     ("Yeni sekmede adres çubuğuna yaz", "Type in the address bar of a new tab"),
     ("Backspace ile üst klasöre git", "Go to the parent folder with Backspace"),
+    ("Bu bilgisayar yerine Ana Sayfayı aç", "Open Home instead of This PC"),
+    ("Kenar çubuğundan, adres çubuğundan ya da bir sürücünün kökünden üst klasöre çıkınca Bu bilgisayar yerine sürücüleri de gösteren Ana Sayfa açılır. Geri düğmesi Bu bilgisayara dönmez.", "Going to This PC from the sidebar, the address bar or Up from a drive's root opens Home, which shows the drives too. Back never returns to This PC."),
     ("Kapalıyken Backspace dosya listesinde geçmişte geri gider. Açıkken filtre boşsa üst klasöre gider.", "When off, Backspace in the file list goes back in history. When on, it goes to the parent folder if the filter is empty."),
     ("Ctrl+T ve + düğmesi: bir yolu hemen yazabilir ya da yapıştırabilirsiniz", "Ctrl+T and the + button: type or paste a path at once"),
     ("Üzerine gelince ayrıntıları göster", "Show details on hover"),
