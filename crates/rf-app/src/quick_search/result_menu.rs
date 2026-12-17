@@ -6,6 +6,11 @@ use crate::fluent_menu::{self, Item as Row, Menu, MenuIcon};
 use rf_win::ctxmenu::{self, MenuOutcome, ShellTarget};
 use std::rc::Rc;
 
+#[cfg(windows)]
+use windows::Win32::Foundation::HWND as MenuOwner;
+#[cfg(not(windows))]
+type MenuOwner = isize;
+
 pub(super) fn menu_key(key: &str, m: &Modifiers) -> bool {
     !m.control && !m.alt && !m.platform && matches!((key, m.shift), ("right" | "menu", false) | ("f10", true))
 }
@@ -197,7 +202,7 @@ impl QuickSearch {
     }
 }
 
-fn shell_command(run: impl FnOnce(windows::Win32::Foundation::HWND) -> anyhow::Result<MenuOutcome> + Send + 'static, cx: &mut App) {
+fn shell_command(run: impl FnOnce(MenuOwner) -> anyhow::Result<MenuOutcome> + Send + 'static, cx: &mut App) {
     let guard = LaunchGuard::new();
     let (tx, rx) = futures::channel::oneshot::channel();
     rf_win::sta::run_menu(move |owner| {
