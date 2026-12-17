@@ -205,3 +205,26 @@ pub fn focus_tray_strip(cx: &mut App) -> bool {
 pub fn is_fullscreen(cx: &App) -> bool {
     host::any_fullscreen(cx)
 }
+
+/// Whether Restart and Shut down run without asking first (issue 3196); defaults to asking if settings are unavailable.
+pub(super) fn skip_power_confirmation_for(s: Option<&crate::settings::Settings>) -> bool {
+    s.is_some_and(|s| s.dock_power_skip_confirmation)
+}
+
+pub(super) fn skip_power_confirmation(cx: &App) -> bool {
+    skip_power_confirmation_for(cx.try_global::<crate::settings::Settings>())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::skip_power_confirmation_for;
+    use crate::settings::Settings;
+
+    #[test]
+    fn power_confirmation_asks_when_settings_are_unavailable_or_off() {
+        assert!(!skip_power_confirmation_for(None));
+        assert!(!skip_power_confirmation_for(Some(&Settings::default())));
+        let skipped = Settings { dock_power_skip_confirmation: true, ..Default::default() };
+        assert!(skip_power_confirmation_for(Some(&skipped)));
+    }
+}
