@@ -11423,6 +11423,11 @@ impl Render for Workspace {
             .capture_key_up(cx.listener(|this, ev: &KeyUpEvent, _, _| this.parent_backspace.release(&ev.keystroke)))
             // (and on any click in the window: issue 80)
             .capture_any_mouse_down(|_, _, _| rf_win::dnd::sweep_drag_images())
+            // The mouse side buttons step through the history from anywhere in the window. They were heard only on the file
+            // list so a press over the sidebar or the status bar did nothing (issue 3588). The list stops its own press so
+            // one press there still steps once.
+            .on_mouse_down(MouseButton::Navigate(NavigationDirection::Back), cx.listener(|this, _: &MouseDownEvent, window, cx| this.nav_history(window, cx, |v, cx| v.back(cx))))
+            .on_mouse_down(MouseButton::Navigate(NavigationDirection::Forward), cx.listener(|this, _: &MouseDownEvent, window, cx| this.nav_history(window, cx, |v, cx| v.forward(cx))))
             // A press on the title bar starts a text selection (the toolkit's selection listens to every press of the window), and
             // Windows' own move loop then takes the release, so the selection went on with the button up: moving over Settings' text
             // selected it until the next click (a Discord report, 2026-12-10). A move with no button held ends such a selection; with
