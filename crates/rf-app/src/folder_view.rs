@@ -3,6 +3,8 @@
 //! Listing runs on a dedicated thread and streams batches back; the UI thread only
 //! merges batches and paints. Navigating away cancels the in-flight listing.
 
+#[cfg(target_os = "linux")]
+use crate::gpui_platform_windows;
 use crate::t;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
