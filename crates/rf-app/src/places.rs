@@ -98,6 +98,12 @@ mod pin_label_tests {
 }
 
 pub fn drive_name(d: &Drive) -> String {
+    // Linux has no drive letters: the root file system ("/") has no label, and "Local Disk (C:)" named a drive that is not
+    // there. It is called what the desktop's own file managers call it.
+    #[cfg(target_os = "linux")]
+    if d.label.is_empty() && d.root == std::path::Path::new("/") {
+        return crate::t!("Dosya sistemi").to_string();
+    }
     if d.label.is_empty() {
         let kind = match d.kind {
             DriveKind::Removable => crate::t!("USB Sürücü"),
