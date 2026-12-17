@@ -278,6 +278,68 @@ pub fn active_wallpaper_rects() -> Vec<Rect> {
     out
 }
 
+/// What a live wallpaper app attached to the desktop layer, for the log: one text per window (class, program, parent, styles,
+/// rectangle, shown or not), after one text for the host itself. Read-only.
+///
+/// WHY (Discord, 2026-12-17): with "Live wallpaper apps" on and Wallpaper Engine running, one reporter's desktop as the shell was
+/// black, while the same setup drew here (Windows 11 build 26300: a layered `WPEDesktopDX11Window` inside our `WorkerW`). The log
+/// held nothing about what was attached, where and in which layout, so the two could not be told apart.
+pub fn describe_attached() -> Vec<String> {
+    use windows::Win32::UI::WindowsAndMessaging::{GA_PARENT, GWL_STYLE, GetAncestor};
+    struct Ctx {
+        my_pid: u32,
+        seen: Vec<isize>,
+        out: Vec<String>,
+    }
+    unsafe extern "system" fn each(h: HWND, lp: LPARAM) -> BOOL {
+        // SAFETY: `lp` points to `Ctx` for the duration of `EnumChildWindows`.
+        let ctx = unsafe { &mut *(lp.0 as *mut Ctx) };
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+        if pid == ctx.my_pid || ctx.seen.contains(&(h.0 as isize)) || ctx.out.len() >= 12 {
+            return BOOL(1);
+        }
+        ctx.seen.push(h.0 as isize);
+        let own = crate::shellhost::mode::owner_of(h.0 as isize);
+        let parent = unsafe { GetAncestor(h, GA_PARENT) };
+        let parent_class = crate::shellhost::mode::owner_of(parent.0 as isize).class;
+        let mut r = RECT::default();
+        let _ = unsafe { GetWindowRect(h, &mut r) };
+        let style = unsafe { GetWindowLongPtrW(h, GWL_STYLE) } as u32;
+        let ex = unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) } as u32;
+        let shown = unsafe { IsWindowVisible(h) }.as_bool();
+        ctx.out.push(format!(
+            "{} of {} in {parent_class}: style {style:#x} ex {ex:#x}, {},{} {}x{}, {}",
+            own.class,
+            own.program,
+            r.left,
+            r.top,
+            r.right - r.left,
+            r.bottom - r.top,
+            if shown { "shown" } else { "hidden" }
+        ));
+        BOOL(1)
+    }
+    let mut ctx = Ctx { my_pid: unsafe { GetCurrentProcessId() }, seen: Vec::new(), out: Vec::new() };
+    let (parents, host) = if is_running() {
+        let layout = HostLayout::from_code(LAYOUT_CODE.load(Ordering::Acquire));
+        (vec![PROGMAN_HWND.load(Ordering::Acquire), WORKER_HWND.load(Ordering::Acquire)], format!("our host ({layout:?})"))
+    } else {
+        let shell = unsafe { GetShellWindow() };
+        (vec![shell.0 as isize, explorer_worker_hwnd().map_or(0, |w| w.0 as isize)], "Explorer's desktop".to_string())
+    };
+    ctx.out.push(host);
+    for p in parents {
+        let ph = HWND(p as *mut _);
+        if p != 0 && unsafe { IsWindow(Some(ph)) }.as_bool() {
+            unsafe {
+                let _ = EnumChildWindows(Some(ph), Some(each), LPARAM(&mut ctx as *mut Ctx as isize));
+            }
+        }
+    }
+    ctx.out
+}
+
 fn explorer_worker_hwnd() -> Option<HWND> {
     let shell = unsafe { GetShellWindow() };
     if shell.0.is_null() {

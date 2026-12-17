@@ -357,6 +357,12 @@ fn sync_live_monitors(cx: &mut App) -> bool {
         }
     }
     if !updates.is_empty() {
+        // (what the wallpaper app attached and where, once per change: a black desktop behind a see-through cover could not be told
+        // from a working one in a reporter's log, see `describe_attached`; the info level is off unless log-filter.txt asks for it)
+        if log::log_enabled!(log::Level::Info) {
+            let live = updates.iter().filter(|u| u.2).count();
+            log::info!("desktop cover: {} cover(s) changed, {live} now see-through for a live wallpaper; {}", updates.len(), rf_win::desktop::wallhost::describe_attached().join(" | "));
+        }
         for (handle, view, active) in updates {
             let bg = cover_background(active);
             let _ = handle.update(cx, |_, window, _| {
