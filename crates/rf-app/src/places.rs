@@ -166,6 +166,8 @@ const RECENT_SHOWN: usize = 30;
 /// PC (issue 421: "show also files you've recently downloaded or copied to the PC, like many Android file managers do"), newest first.
 fn load_recent(limit: usize) -> Vec<Recent> {
     let mut all = windows_recent(limit);
+    #[cfg(target_os = "linux")]
+    all.extend(desktop_recent(limit));
     if RECENT_ARRIVALS.load(std::sync::atomic::Ordering::Relaxed) {
         all.extend(recent_downloads(limit));
         all.extend(arrivals());
@@ -463,6 +465,31 @@ fn windows_recent(limit: usize) -> Vec<Recent> {
             name: target.file_name().map_or_else(|| target.display().to_string(), |n| n.to_string_lossy().into_owned()),
             target,
             used_ms: t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0),
+            is_dir: meta.is_dir(),
+            size: (!meta.is_dir()).then(|| meta.len()),
+            created_ms: meta.created().ok().map(ms_of),
+        });
+        if out.len() >= limit {
+            break;
+        }
+    }
+    out
+}
+
+/// Linux: the desktop's recent items (`recently-used.xbel`, written by the programs that open files), as Windows' Recent
+/// folder is read above; only the places that still exist.
+#[cfg(target_os = "linux")]
+fn desktop_recent(limit: usize) -> Vec<Recent> {
+    let mut out = Vec::new();
+    for (target, used_ms) in rf_win::recent::items(limit * 3) {
+        if !recent_probe_allowed(&target) {
+            continue;
+        }
+        let Ok(meta) = std::fs::metadata(&target) else { continue };
+        out.push(Recent {
+            name: target.file_name().map_or_else(|| target.display().to_string(), |n| n.to_string_lossy().into_owned()),
+            target,
+            used_ms,
             is_dir: meta.is_dir(),
             size: (!meta.is_dir()).then(|| meta.len()),
             created_ms: meta.created().ok().map(ms_of),

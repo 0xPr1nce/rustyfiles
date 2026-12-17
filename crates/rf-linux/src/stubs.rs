@@ -508,7 +508,8 @@ pub mod dock {
     }
     pub mod startrecent {
         use std::path::PathBuf;
-        pub fn recent_dir() -> Option<PathBuf> { None }
+        // (Linux: the folder of the desktop's recently-used.xbel, watched so Home's Recent follows it)
+        pub fn recent_dir() -> Option<PathBuf> { crate::recent::dir() }
         pub fn recent_tracking_on() -> bool { false }
     }
     pub mod startuser {
