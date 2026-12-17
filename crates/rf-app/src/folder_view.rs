@@ -2620,12 +2620,16 @@ impl FolderView {
 
     /// The keyboard is on the ".." row: put there by Up or a click, and no item has been selected or given the cursor since.
     fn parent_row_focused(&self, cx: &App) -> bool {
-        self.parent_focus && self.cursor.is_none() && self.selected.is_empty() && self.renaming.is_none() && self.has_parent_row(cx)
+        parent_row_holds_keyboard(self.parent_focus, self.cursor.is_none(), self.selected.is_empty(), self.tc_on, self.renaming.is_none())
+            && self.has_parent_row(cx)
     }
 
-    /// The keyboard goes onto the ".." row (Up from the first item, a click on the row). It is never selected: the items are let go.
+    /// The keyboard goes onto the ".." row (Up from the first item, a click on the row). It is never selected: the items are let go,
+    /// except the marks of Total Commander's keys (Settings → `tc_keys`), which the arrows never take off.
     fn focus_parent_row(&mut self, cx: &mut Context<Self>) {
-        self.selected.clear();
+        if !self.tc_on {
+            self.selected.clear();
+        }
         self.cursor = None;
         self.focus_walk = false;
         self.parent_focus = true;
@@ -14094,6 +14098,12 @@ fn valid_item_drop(sources: &[PathBuf], target: &std::path::Path, is_dir: bool) 
     }
 }
 
+/// Whether the keyboard is on the ".." row: it was put there and no item has the cursor since. Marked items let it stay only in
+/// Total Commander's keys (`tc_keys`), where the cursor moves over the marks; otherwise a selection means the keyboard is on items.
+fn parent_row_holds_keyboard(put_there: bool, no_cursor: bool, no_marks: bool, tc_keys: bool, not_renaming: bool) -> bool {
+    put_there && no_cursor && (no_marks || tc_keys) && not_renaming
+}
+
 /// Whether a list shows the ".." row (Settings → `parent_row`, a Total Commander habit): in a real folder, whose Up goes somewhere
 /// (the drive's root goes to This PC, a share to its server, an archive's top to the folder it is in). Not in search results, the
 /// Recycle Bin, a shell place (a phone, This PC) or Home, where Up is no step to a folder above.
@@ -14103,7 +14113,7 @@ fn shows_parent_row(on: bool, loc: &Location) -> bool {
 
 #[cfg(test)]
 mod parent_row_tests {
-    use super::shows_parent_row;
+    use super::{parent_row_holds_keyboard, shows_parent_row};
     use rf_core::Location;
     use std::path::PathBuf;
 
@@ -14118,6 +14128,22 @@ mod parent_row_tests {
         assert!(!shows_parent_row(true, &Location::RecycleBin));
         let search = Location::Search { root: PathBuf::from(r"C:\Users"), query: "x".into() };
         assert!(!shows_parent_row(true, &search), "search results are no folder");
+    }
+
+    /// With Total Commander's keys, Up from the first item puts the keyboard on ".." although items are marked (the marks stay);
+    /// without them a selection still means the keyboard is on items.
+    #[test]
+    fn the_parent_row_keeps_the_keyboard_over_marks_only_in_total_commanders_keys() {
+        // put there, no cursor, nothing marked: held with or without the keys
+        assert!(parent_row_holds_keyboard(true, true, true, false, true));
+        assert!(parent_row_holds_keyboard(true, true, true, true, true));
+        // items marked: held in Total Commander's keys, not otherwise
+        assert!(parent_row_holds_keyboard(true, true, false, true, true));
+        assert!(!parent_row_holds_keyboard(true, true, false, false, true));
+        // an item with the cursor, a rename, or never put there: not held
+        assert!(!parent_row_holds_keyboard(true, false, false, true, true));
+        assert!(!parent_row_holds_keyboard(true, true, true, true, false));
+        assert!(!parent_row_holds_keyboard(false, true, true, true, true));
     }
 }
 
