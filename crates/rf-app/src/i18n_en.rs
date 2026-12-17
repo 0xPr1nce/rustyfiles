@@ -268,6 +268,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Etkin · kaldır", "Enabled · remove"),
     ("Etkinleştir", "Enable"),
     ("Performans", "Performance"),
+    // the Performance page's line in the Settings list (issue 3460: it stayed Turkish in every language)
+    ("Performans bilgisi", "Performance information"),
     ("Çizim yöntemi", "Rendering mode"),
     ("Otomatik: açılışta ekran kartı denetlenir, sorun yoksa arayüz GPU ile çizilir. GPU doluyken (oyun, render) CPU'ya geçer, boşalınca geri döner. Geçiş fark edilmez.", "Automatic: the graphics card is checked at start and, if it works, the interface is drawn on the GPU. While the GPU is busy (games, rendering) it moves to the CPU and back when the GPU is free. You won't notice the switch."),
     ("Otomatik", "Automatic"),
