@@ -1962,6 +1962,8 @@ enum TcKey {
     Move,
     /// F7: a new folder.
     NewFolder,
+    /// F8: the selection deleted (Settings → `tc_confirm_ops` asks first).
+    Delete,
     /// Insert: the item under the keyboard marked or unmarked, then the next one.
     Mark,
 }
@@ -1977,6 +1979,7 @@ fn tc_key(key: &Keystroke) -> Option<TcKey> {
         "f5" => Some(TcKey::Copy),
         "f6" => Some(TcKey::Move),
         "f7" => Some(TcKey::NewFolder),
+        "f8" => Some(TcKey::Delete),
         "insert" => Some(TcKey::Mark),
         _ => None,
     }
@@ -1993,13 +1996,14 @@ mod tc_key_tests {
         assert_eq!(k("f5"), Some(TcKey::Copy));
         assert_eq!(k("f6"), Some(TcKey::Move));
         assert_eq!(k("f7"), Some(TcKey::NewFolder));
+        assert_eq!(k("f8"), Some(TcKey::Delete));
         assert_eq!(k("insert"), Some(TcKey::Mark));
         // the chords keep their own bindings: Shift+F5 / Shift+F6 to the other pane, Ctrl+Insert copy, Shift+Insert paste
         assert_eq!(k("shift-f5"), None);
         assert_eq!(k("ctrl-insert"), None);
         assert_eq!(k("shift-insert"), None);
         assert_eq!(k("alt-f7"), None);
-        assert_eq!(k("f8"), None);
+        assert_eq!(k("f9"), None);
     }
 }
 
@@ -4212,6 +4216,17 @@ impl Workspace {
         }
         cx.stop_propagation();
         match k {
+            TcKey::Copy | TcKey::Move if dual && cx.global::<crate::settings::Settings>().tc_confirm_ops => {
+                let kind = if k == TcKey::Copy { rf_win::fileops::Transfer::Copy } else { rf_win::fileops::Transfer::Move };
+                let (paths, renaming) = view.update(cx, |v, _| (v.selection_paths(), v.renaming.is_some()));
+                let target = self.other_pane(&view).and_then(|o| match o.read(cx).location() {
+                    Location::Path(p) if !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() => Some(p.to_string_lossy().into_owned()),
+                    _ => None,
+                });
+                if let (false, false, Some(target)) = (paths.is_empty(), renaming, target) {
+                    crate::tc_confirm::show_transfer(kind, paths, target, window, cx);
+                }
+            }
             TcKey::Copy if dual => view.update(cx, |v, cx| v.to_other_pane(rf_win::fileops::Transfer::Copy, cx)),
             TcKey::Move if dual => view.update(cx, |v, cx| v.to_other_pane(rf_win::fileops::Transfer::Move, cx)),
             TcKey::Copy | TcKey::Move => {
@@ -4233,6 +4248,7 @@ impl Workspace {
                 }
             }
             TcKey::NewFolder => view.update(cx, |v, cx| v.create_new(true, window, cx)),
+            TcKey::Delete => view.update(cx, |v, cx| v.delete_selected(false, window, cx)),
             TcKey::Mark => view.update(cx, |v, cx| v.mark_and_step(cx)),
         }
     }

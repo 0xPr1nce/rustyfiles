@@ -1308,6 +1308,9 @@ pub struct Settings {
     /// Total Commander's keys in the file list: F5 copies and F6 moves the selection to the other pane, F7 makes a folder, Insert
     /// marks the item under the keyboard and steps on. Off: F5 refreshes and F6 switches panes, as before.
     pub tc_keys: bool,
+    /// With `tc_keys`: F5, F6 and F8 (Delete) first show Total Commander's question: the items, and for a copy or a move the target
+    /// folder in a box that can be edited. Off: they act at once, as before.
+    pub tc_confirm_ops: bool,
     /// Switch to tabs 1–9 with Ctrl+1..9 (like Firefox). On by default.
     pub ctrl_number_tabs: bool,
     /// When `ctrl_number_tabs` is on, Ctrl+9 jumps to the last tab (like Firefox); off: jumps to the 9th tab.
@@ -2303,6 +2306,7 @@ impl Default for Settings {
             backspace_to_parent: false,
             this_pc_opens_home: true,
             tc_keys: false,
+            tc_confirm_ops: false,
             ctrl_number_tabs: true,
             ctrl_9_last_tab: true,
             pages_in_new_tab: false,
@@ -4645,6 +4649,15 @@ dock_own_notifications = 3
     }
 
     /// Total Commander's keys change what F5 and F6 do: off until the user turns them on, and kept once on.
+    #[test]
+    fn tc_confirm_ops_default_off_and_round_trips() {
+        assert!(!Settings::default().tc_confirm_ops);
+        let older = Settings::parse_lenient("theme = \"dark\"\n").unwrap();
+        assert!(!older.tc_confirm_ops);
+        let custom = Settings { tc_confirm_ops: true, ..Default::default() };
+        assert!(Settings::parse_lenient(&toml::to_string_pretty(&custom).unwrap()).unwrap().tc_confirm_ops);
+    }
+
     #[test]
     fn tc_keys_default_off_and_round_trip() {
         assert!(!Settings::default().tc_keys);

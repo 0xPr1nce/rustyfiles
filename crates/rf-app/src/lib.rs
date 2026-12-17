@@ -51,6 +51,7 @@ mod hd_history;
 mod downloads_view;
 mod archive_dialog;
 mod new_folders;
+mod tc_confirm;
 mod archive_view;
 mod bookmarks;
 mod bulk_rename;

@@ -899,6 +899,12 @@ impl FolderView {
             DeletePref::PermanentOnly => permanent,
             DeletePref::Never => false,
         };
+        // Total Commander's question (Settings → `tc_confirm_ops`) stands in for the app's own: the items listed, and where they go
+        if self.tc_on && cx.global::<crate::settings::Settings>().tc_confirm_ops {
+            let listed = paths.clone();
+            crate::tc_confirm::show_delete(&listed, permanent, move |cx| crate::status_center::delete(cx, paths.clone(), permanent), window, cx);
+            return;
+        }
         if !ask {
             crate::status_center::delete(cx, paths, permanent);
             return;
