@@ -677,15 +677,15 @@ pub(crate) fn entries() -> Vec<Entry> {
             Some(t!("Başlat panelinde sabitlenmiş uygulamaların altında en son açtığınız belgeler (ne zaman açıldığıyla birlikte) görünür. Kapalıyken bölüm çizilmez ve sabitlenenler o yeri kullanır.")),
             Control::Switch(|s| s.dock_start_recommended, |s, v| s.dock_start_recommended = v),
         ),
-        // (English until the maintainer gives the Turkish; issue 3196: only Restart and Shut down ask for confirmation)
+        // (issue 3196: only Restart and Shut down ask for confirmation)
         e(
             "dock-power-skip-confirmation",
             "dock_power_skip_confirmation",
             Left,
             dock,
             L::Power,
-            t!("Restart and shut down without asking first"),
-            Some(t!("Skip the confirmation step when choosing Restart or Shut down in the power menu of the Start panel or Dock menu")),
+            t!("Yeniden başlat ve kapat sormadan çalışsın"),
+            Some(t!("Başlat panelinin ya da Dock menüsünün güç menüsünde Yeniden başlat ya da Kapat seçilince onay adımı atlanır")),
             Control::Switch(|s| s.dock_power_skip_confirmation, |s, v| s.dock_power_skip_confirmation = v),
         ),
         e(
