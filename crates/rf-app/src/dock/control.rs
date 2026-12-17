@@ -473,7 +473,13 @@ fn shell_owns_the_dock(switch_on: bool, explorer_is_shell: bool) -> bool {
 /// Whether the guard owns the Dock in this session. The Winlogon switch may already have been turned off for the next sign-in
 /// while this session still has no Explorer shell. A running guard proves that case. Pure part: [`shell_session`].
 pub fn shell_session_owns_the_dock() -> bool {
-    shell_session(shell_switch_on(), rf_win::shellhost::mode::detect() == rf_win::shellhost::ShellMode::Shell, rf_win::shell_switch::guard_running())
+    // (beside Explorer, which is nearly every session, the answer is no at once: the process list `guard_running` may read is only
+    // looked at in the one case it decides, since the Settings page asks this on the interface thread, once)
+    if rf_win::shellhost::mode::detect() != rf_win::shellhost::ShellMode::Shell {
+        return false;
+    }
+    let switch_on = shell_switch_on();
+    shell_session(switch_on, true, switch_on || rf_win::shell_switch::guard_running())
 }
 
 fn shell_session(switch_on: bool, running_as_shell: bool, guard_running: bool) -> bool {
