@@ -208,7 +208,7 @@ fn key(p: &Path) -> String {
     p.to_string_lossy().to_lowercase()
 }
 
-fn is_reparse(m: &std::fs::Metadata) -> bool {
+pub(crate) fn is_reparse(m: &std::fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
 }
@@ -933,6 +933,9 @@ pub fn copy(sources: &[PathBuf], dest_dir: &Path, tracker: &Tracker, threads: us
 /// `fileops::transfer_tracked`; undo pairs land in `tracker.results`. A verification failure
 /// is an `Err` (the copies stay).
 pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
+    // A folder into itself or one of its own subfolders is refused here, before the destination is made or a byte is read (issue 3283):
+    // the plan below only compared names, and what it let through reached an engine that walks what it has just written.
+    crate::fileops::refuse_into_own_folder(sources, dest_dir)?;
     // A destination that is gone is made again: Undo of a move that merged folders moves files back into the source folder the
     // merge removed once it was empty (issue 1632: "Undo fails after a folder-merge Move"). Nothing else asks for a folder that
     // does not exist; one the user cannot write to still fails below, as before.
