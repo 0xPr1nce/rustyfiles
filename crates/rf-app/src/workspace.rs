@@ -31,6 +31,10 @@ mod address_cmd;
 #[path = "sidebar_groups_view.rs"]
 mod sidebar_groups_view;
 
+// Alt+F1 / Alt+F2: the list of drives for the left or the right pane
+#[path = "drive_picker.rs"]
+mod drive_picker;
+
 // the bookmarks bar under the address bar (setting `bookmarks_bar`, issue 694)
 #[path = "bookmarks_bar.rs"]
 mod bookmarks_bar;
@@ -11104,6 +11108,9 @@ impl Render for Workspace {
             .on_action(cx.listener(|_, _: &ToggleFullscreen, window, _| window.toggle_fullscreen()))
             .on_action(cx.listener(|this, _: &ToggleAlwaysOnTop, window, _| this.toggle_always_on_top(window)))
             .on_action(cx.listener(|this, _: &ToggleCompactOverlay, window, cx| this.toggle_compact(window, cx)))
+            // Alt+F1 / Alt+F2: the list of drives for the left / right pane (see `drive_picker`)
+            .on_action(cx.listener(|this, _: &DrivePickerLeft, window, cx| this.open_drive_picker(false, window, cx)))
+            .on_action(cx.listener(|this, _: &DrivePickerRight, window, cx| this.open_drive_picker(true, window, cx)))
             .on_action(cx.listener(|_, _: &ToggleSingleClick, _, cx| {
                 crate::settings::update(cx, |s| s.single_click = next_click_pref(s.single_click));
             }))

@@ -81,6 +81,10 @@ gpui_kit::actions!(
         SwitchPane,
         /// The two panes' folders compared: what one lacks, what is newer, what differs (Shift+F2, as in Total Commander).
         ComparePanes,
+        /// The list of drives for the left pane (Alt+F1, as in Total Commander; with one pane, for it).
+        DrivePickerLeft,
+        /// The list of drives for the right pane (Alt+F2, as in Total Commander; with one pane, for it).
+        DrivePickerRight,
         /// The files of the same name, size and time in the two compared panes read and compared byte by byte.
         CompareContents,
         /// The active pane of a compared tab selects what is worth copying to the other one (missing there, newer, or not the same).
@@ -396,6 +400,8 @@ fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-alt-t", ToggleTheme, None),
         KeyBinding::new("ctrl-shift-d", ToggleDualPane, None),
         KeyBinding::new("shift-f2", ComparePanes, None),
+        KeyBinding::new("alt-f1", DrivePickerLeft, None),
+        KeyBinding::new("alt-f2", DrivePickerRight, None),
         KeyBinding::new("f6", SwitchPane, None),
         KeyBinding::new("ctrl-shift-p", ToggleCommandPalette, None),
         KeyBinding::new("ctrl-alt-shift-r", RestartApp, None),

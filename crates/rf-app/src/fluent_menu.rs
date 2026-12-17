@@ -518,6 +518,16 @@ pub fn on_dismiss_for(window: WindowId, f: impl FnOnce(&mut App) + 'static, cx: 
     }
 }
 
+/// Puts the keyboard's highlight on row `ix` of the menu's first level (the drive list of Alt+F1 opens on the pane's own drive).
+pub fn highlight(view: &Entity<MenuView>, ix: usize, cx: &mut App) {
+    view.update(cx, |m, cx| {
+        if ix < m.root.len() {
+            m.hl = Some((0, ix));
+            cx.notify();
+        }
+    });
+}
+
 /// The open in-window menu, if it belongs to `window` (the workspace paints it as its top layer).
 pub fn current(window: &Window, cx: &App) -> Option<Entity<MenuView>> {
     let h = host(cx)?;

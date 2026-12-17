@@ -2586,6 +2586,11 @@ impl FolderView {
         }
     }
 
+    /// Where the list's content starts in the window (the drive list of Alt+F1 / Alt+F2 opens there).
+    pub(crate) fn content_origin(&self) -> Point<Pixels> {
+        self.content_origin
+    }
+
     /// Goes to `to`; when it is a folder above the one shown (a click on a folder of the address bar), as Up does it, any number of
     /// levels at once: the list comes back where it stood in that folder and the folder one came down through is selected, under the
     /// same setting (issue 1003: back to the top of the list instead). Anything else is an ordinary visit.
@@ -11181,6 +11186,8 @@ impl FolderView {
         let width_probe = canvas(
             move |bounds, window, cx| {
                 let changed = this.update(cx, |v, cx| {
+                    // (where this pane starts: the drive list of Alt+F2 opens over the right pane's Home too, not at the window's corner)
+                    v.content_origin = bounds.origin;
                     let changed = v.content_width != bounds.size.width;
                     if changed {
                         v.content_width = bounds.size.width;

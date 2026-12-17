@@ -111,6 +111,30 @@ pub fn drive_name(d: &Drive) -> String {
     }
 }
 
+/// A drive as one line with its letter first, "C:  System" (or by its kind when it has no label: "E:  USB Sürücü"): the drive list of
+/// Alt+F1 and the single column of drives on Home.
+pub fn drive_name_letter_first(d: &Drive) -> String {
+    let name = if d.label.trim().is_empty() {
+        match d.kind {
+            DriveKind::Removable => crate::t!("USB Sürücü"),
+            DriveKind::Network => crate::t!("Ağ Sürücüsü"),
+            DriveKind::Optical => crate::t!("DVD Sürücü"),
+            _ => crate::t!("Yerel Disk"),
+        }
+        .to_string()
+    } else {
+        d.label.trim().to_string()
+    };
+    format!("{}:  {name}", d.letter.to_ascii_uppercase())
+}
+
+/// The drives in the order of their letters, A to Z (a stable sort: drives of one letter keep their order). Pure.
+pub fn sorted_by_letter(drives: &[Drive]) -> Vec<&Drive> {
+    let mut v: Vec<&Drive> = drives.iter().collect();
+    v.sort_by_key(|d| d.letter.to_ascii_uppercase());
+    v
+}
+
 /// Freedesktop icon names for a drive, tried in order. Drives are locations, not folders.
 pub fn drive_icon_names(kind: DriveKind) -> &'static [&'static str] {
     match kind {
@@ -1352,5 +1376,21 @@ mod steady_device_tests {
         assert!(!super::apply_recycle_full(&mut full, true));
         assert!(super::apply_recycle_full(&mut full, false));
         assert_eq!(super::recycle_icon_state(full), 1);
+    }
+}
+
+#[cfg(test)]
+mod drive_name_tests {
+    use rf_win::{Drive, DriveKind};
+
+    fn drive(letter: char, label: &str, kind: DriveKind) -> Drive {
+        Drive { root: format!("{letter}:\\").into(), letter, label: label.into(), kind, total: 1, free: 1, fs: "NTFS".into(), external: false, no_media: false }
+    }
+
+    #[test]
+    fn a_drive_is_named_letter_first_and_listed_by_letter() {
+        let drives = [drive('l', "Видео разное", DriveKind::Fixed), drive('K', " DOC PROJECTS ", DriveKind::Fixed), drive('C', "SYSTEMA", DriveKind::Fixed), drive('A', "", DriveKind::Network)];
+        let names: Vec<String> = super::sorted_by_letter(&drives).into_iter().map(super::drive_name_letter_first).collect();
+        assert_eq!(names, ["A:  Ağ Sürücüsü", "C:  SYSTEMA", "K:  DOC PROJECTS", "L:  Видео разное"]);
     }
 }
