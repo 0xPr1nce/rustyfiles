@@ -299,9 +299,23 @@ const MONTHS: [&str; 12] = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Hazira
 
 type HoverMedia = Vec<(&'static str, String)>;
 
-fn hover_media_cache() -> &'static parking_lot::Mutex<HashMap<PathBuf, Arc<HoverMedia>>> {
-    static CACHE: std::sync::OnceLock<parking_lot::Mutex<HashMap<PathBuf, Arc<HoverMedia>>>> = std::sync::OnceLock::new();
+/// The date and the size a file had when its details were read. A file written again under the same name has another stamp.
+type HoverStamp = (i64, u64);
+type HoverMediaMap = HashMap<PathBuf, (HoverStamp, Arc<HoverMedia>)>;
+
+fn hover_media_cache() -> &'static parking_lot::Mutex<HoverMediaMap> {
+    static CACHE: std::sync::OnceLock<parking_lot::Mutex<HoverMediaMap>> = std::sync::OnceLock::new();
     CACHE.get_or_init(Default::default)
+}
+
+/// The details kept for `path`, if they were read from the file as it is now (`stamp`). Pure.
+///
+/// WHY (issue 3413, 1.2.2: five PNGs of 16 to 512 px exported again from Illustrator under the same names showed each other's
+/// sizes in the hover card, with the right names). The details were kept by the path alone and never read again, so a file
+/// replaced under its name showed the picture size, the duration or the page count of the file that had been there before,
+/// until rustyfiles was restarted.
+fn hover_media_kept(map: &HoverMediaMap, path: &Path, stamp: HoverStamp) -> Option<Arc<HoverMedia>> {
+    map.get(path).filter(|(read_for, _)| *read_for == stamp).map(|(_, media)| media.clone())
 }
 
 fn hover_media_pending() -> &'static parking_lot::Mutex<HashSet<PathBuf>> {
@@ -6753,7 +6767,7 @@ impl FolderView {
             let folder_size = path.as_ref().filter(|_| entry.is_dir()).and_then(|p| self.hover_size_text(p, cx));
             let media: HoverMedia = path
                 .as_ref()
-                .and_then(|p| hover_media_cache().lock().get(p).cloned())
+                .and_then(|p| hover_media_kept(&hover_media_cache().lock(), p, (entry.modified_ms, entry.size)))
                 .map(|m| (*m).clone())
                 .unwrap_or_default();
             let git = self.git_state_of(ei);
@@ -6806,12 +6820,13 @@ impl FolderView {
             return;
         }
         let entry = &self.entries[ei as usize];
+        let stamp: HoverStamp = (entry.modified_ms, entry.size);
         if entry.is_cloud_placeholder()
             || !matches!(
                 icons::category(entry),
                 Category::Image | Category::Video | Category::Audio | Category::Pdf | Category::Document | Category::Spreadsheet
             )
-            || hover_media_cache().lock().contains_key(&path)
+            || hover_media_kept(&hover_media_cache().lock(), &path, stamp).is_some()
         {
             return;
         }
@@ -6838,7 +6853,7 @@ impl FolderView {
                 if cache.len() >= 512 {
                     cache.clear();
                 }
-                cache.insert(path.clone(), Arc::new(media));
+                cache.insert(path.clone(), (stamp, Arc::new(media)));
             }
             hover_media_pending().lock().remove(&path);
             let _ = this.update(cx, |view, cx| {
@@ -12887,6 +12902,24 @@ fn hover_select_action(already_selected: bool, busy: bool, ctrl: bool, shift: bo
         HoverSelect::None
     } else {
         HoverSelect::SelectOnly
+    }
+}
+
+#[cfg(test)]
+mod hover_media_tests {
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+
+    /// Issue 3413: details read for a file are not shown for another file written under its name.
+    #[test]
+    fn details_of_a_replaced_file_are_not_kept() {
+        let mut map = super::HoverMediaMap::new();
+        let path = PathBuf::from(r"C:\x\icon.png");
+        map.insert(path.clone(), ((1000, 300), Arc::new(vec![("Boyutlar", "16 x 16".to_string())])));
+        assert_eq!(super::hover_media_kept(&map, &path, (1000, 300)).unwrap()[0].1, "16 x 16");
+        assert!(super::hover_media_kept(&map, &path, (2000, 300)).is_none(), "written again: another date");
+        assert!(super::hover_media_kept(&map, &path, (1000, 9000)).is_none(), "the same date and another size");
+        assert!(super::hover_media_kept(&map, Path::new(r"C:\x\other.png"), (1000, 300)).is_none());
     }
 }
 
