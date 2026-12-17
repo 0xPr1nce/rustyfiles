@@ -381,6 +381,7 @@ fn note_setting(title: &str, desc: Option<&str>) {
 /// do not hold: the search finds the setting by them too, in English and in Turkish. Keyed by the setting's title (its Turkish
 /// source text, as drawn); a test checks that every title still exists.
 const SEARCH_WORDS: &[(&str, &str)] = &[
+    ("Güncelleme kanalı", "update channel stable canary nightly beta test builds prerelease güncelleme kanal beta test"),
     ("Arka plan malzemesi", "glass transparent see-through blur acrylic mica solid screenshot screen sharing cam şeffaf saydam bulanık ekran görüntüsü paylaşım"),
     ("Açılır menü malzemesi", "glass transparent blur right-click context menu cam şeffaf saydam sağ tık"),
     ("Düz arka plan", "glass transparent see-through blur opaque taskbar screenshot screen sharing cam şeffaf saydam bulanık görev çubuğu ekran görüntüsü"),
@@ -6861,7 +6862,7 @@ pub(crate) const STORE_PAGE: &str = "ms-windows-store://pdp/?ProductId=9N240DPGL
 
 pub(crate) fn check_updates_now(cx: &mut App) {
     // (the beta switch as it is now: the check itself runs off this thread)
-    crate::installer::set_beta_updates(cx.global::<Settings>().beta_updates);
+    crate::installer::set_update_channel(cx.global::<Settings>().beta_updates);
     let download = cx.global::<Settings>().auto_update;
     cx.spawn(async move |cx| {
         let run = cx.background_executor().spawn(async move { crate::installer::check(download) });
@@ -6934,13 +6935,23 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
         card(
             p,
             L::Sparkles,
-            t!("Beta sürümlerini de al"),
-            Some(if crate::installer::is_beta(env!("CARGO_PKG_VERSION")) && !s.beta_updates {
-                t!("Bu kopya bir beta sürümüdür: anahtar kapalıyken de sonraki betaları alır, kararlı sürüm çıkınca ona geçer.")
+            t!("Güncelleme kanalı"),
+            Some(if crate::installer::is_beta(env!("CARGO_PKG_VERSION")) && s.beta_updates == crate::settings::UpdateChannel::Stable {
+                t!("Bu kopya bir test sürümüdür: kanal Kararlı olsa da kendi kanalının sonraki sürümlerini alır, kararlı sürüm çıkınca ona geçer.")
             } else {
-                t!("Yayınlanmadan önce denenen sürümler: yenilikler erken gelir, hatalar da olabilir. Kapalıyken yalnızca kararlı sürümler indirilir.")
+                t!("Kararlı yalnızca yayınlanan sürümleri alır. Canary yayın öncesi betaları da alır. Nightly ana daldan günlük yapıları da alır, bozulabilir.")
             }),
-            sw("beta-upd", p, s.beta_updates, |s, v| s.beta_updates = v),
+            dropdown(
+                "update-channel",
+                p,
+                s.beta_updates,
+                vec![
+                    (crate::settings::UpdateChannel::Stable, t!("Kararlı (Stable)").into()),
+                    (crate::settings::UpdateChannel::Canary, "Canary".into()),
+                    (crate::settings::UpdateChannel::Nightly, "Nightly".into()),
+                ],
+                |s, v| s.beta_updates = v,
+            ),
         ),
         ]
     };

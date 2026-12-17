@@ -373,9 +373,8 @@ pub mod installer {
     pub fn version() -> String { env!("CARGO_PKG_VERSION").to_string() }
     pub fn version_full() -> String { format!("{}-linux", env!("CARGO_PKG_VERSION")) }
     pub fn state() -> State { State::NotInstalled }
-    pub fn set_beta_updates(_on: bool) {}
+    pub fn set_update_channel(_channel: crate::settings::UpdateChannel) {}
     pub fn is_beta(_version: &str) -> bool { false }
-    pub fn takes_betas(_switch_on: bool, _this_version: &str) -> bool { false }
     pub fn is_important(_version: &str) -> bool { false }
     pub fn ready_since() -> Option<std::time::Instant> { None }
     pub fn busy() -> bool { false }

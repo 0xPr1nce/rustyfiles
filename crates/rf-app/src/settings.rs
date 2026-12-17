@@ -529,6 +529,85 @@ pub enum ClickPref {
     Always,
 }
 
+/// Which releases the updater takes (Settings, About, "Update channel"): Stable takes full releases only, Canary also takes
+/// the betas published before a release, Nightly also takes the daily builds from main when they exist. Backwards-compatible
+/// with the old beta switch: `false` loads as Stable and `true` as Canary, and those two save back as booleans so older
+/// builds keep reading the file unchanged; only Nightly saves as a word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UpdateChannel {
+    #[default]
+    Stable,
+    Canary,
+    Nightly,
+}
+
+impl UpdateChannel {
+    /// Whether a release version belongs to this channel: Stable is a full release, Canary adds the betas, Nightly adds
+    /// everything, the nightly builds included. A pre-release that is neither beta nor nightly (an alpha, say) is Nightly's
+    /// alone, so a new kind of test build never reaches Canary by surprise. Pure.
+    pub fn accepts(self, version: &str) -> bool {
+        let v = version.trim().trim_start_matches('v').split('+').next().unwrap_or("");
+        let Some((_, pre)) = v.split_once('-') else { return true };
+        match self {
+            Self::Stable => false,
+            Self::Canary => pre.starts_with("beta"),
+            Self::Nightly => true,
+        }
+    }
+
+    /// The channel a copy effectively follows: a copy that IS a beta or a nightly build follows at least its own channel
+    /// whatever the setting says, or whoever installed one by hand would stay on it with no way on until a release newer
+    /// than it. Pure.
+    pub fn effective(self, this_version: &str) -> Self {
+        let v = this_version.trim().trim_start_matches('v').split('+').next().unwrap_or("");
+        let own = match v.split_once('-') {
+            None => Self::Stable,
+            Some((_, pre)) if pre.starts_with("beta") => Self::Canary,
+            Some(_) => Self::Nightly,
+        };
+        // Stable < Canary < Nightly by declaration order of the match below, not by discriminant tricks
+        match (self, own) {
+            (Self::Nightly, _) | (_, Self::Nightly) => Self::Nightly,
+            (Self::Canary, _) | (_, Self::Canary) => Self::Canary,
+            _ => Self::Stable,
+        }
+    }
+}
+
+impl Serialize for UpdateChannel {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Stable => serializer.serialize_bool(false),
+            Self::Canary => serializer.serialize_bool(true),
+            Self::Nightly => serializer.serialize_str("nightly"),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for UpdateChannel {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl serde::de::Visitor<'_> for Visitor {
+            type Value = UpdateChannel;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a boolean or one of \"stable\", \"canary\", \"nightly\"")
+            }
+            fn visit_bool<E: serde::de::Error>(self, v: bool) -> Result<Self::Value, E> {
+                Ok(if v { UpdateChannel::Canary } else { UpdateChannel::Stable })
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                match v.trim().to_ascii_lowercase().as_str() {
+                    "stable" | "public" | "false" => Ok(UpdateChannel::Stable),
+                    "canary" | "beta" | "tester" | "true" => Ok(UpdateChannel::Canary),
+                    "nightly" | "dev" | "development" => Ok(UpdateChannel::Nightly),
+                    _ => Err(E::invalid_value(serde::de::Unexpected::Str(v), &self)),
+                }
+            }
+        }
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
 /// Settings › Files & folders › "Windows' icons while pictures load": which items show Windows' icon for their type (a folder's, a
 /// file type's, a custom one) until their own picture comes, and in the preview pane when they have none (issue 695).
 ///
@@ -1207,10 +1286,11 @@ pub struct Settings {
     pub sound_long_ops: bool,
     /// Updates (GitHub Releases) are looked for and downloaded in the background.
     pub auto_update: bool,
-    /// Beta versions (GitHub pre-releases) are taken as updates too. Off by default: a copy never moves to a beta by itself. A copy
-    /// that IS a beta takes the next betas whatever this says (`installer::takes_betas`): whoever installed one by hand is in the
-    /// beta program until a release arrives, which is newer than its betas.
-    pub beta_updates: bool,
+    /// Which releases the updater takes: Stable by default, so a copy never moves to a test build by itself. A copy that IS a
+    /// beta or a nightly build follows at least its own channel whatever this says (`UpdateChannel::effective`). Stored under
+    /// the old switch's key, which the channel reads and, for Stable and Canary, writes back as the same boolean.
+    #[serde(alias = "update_channel")]
+    pub beta_updates: UpdateChannel,
     /// The downloaded update version the user put off with Later on its card (issue 2076): it waits for the Restart button
     /// instead of being applied by itself at the next start. A newer version is offered again.
     pub dismissed_update: Option<String>,
@@ -2283,7 +2363,7 @@ impl Default for Settings {
             notify_long_ops: true,
             sound_long_ops: false,
             auto_update: true,
-            beta_updates: false,
+            beta_updates: UpdateChannel::Stable,
             dismissed_update: None,
             first_start_ms: 0,
             starts: 0,
