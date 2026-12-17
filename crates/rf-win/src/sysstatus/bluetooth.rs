@@ -142,8 +142,15 @@ fn steady(last: Option<&BluetoothSnapshot>, now: BluetoothSnapshot, transient: b
         *held += 1;
         return last.clone();
     }
-    *held = if transient { *held } else { 0 };
+    *held = if transient { (*held).max(1) } else { 0 };
     now
+}
+
+/// Whether a reading is in doubt: the reading itself was (`transient`: no radio, or one that does not know its state yet), or
+/// it says the radio cannot be switched while the last good reading had it on (issue 3228: a connected radio that turns into
+/// "unavailable" for a moment must not take the tile's connected state with it).
+fn doubtful(last: Option<&BluetoothSnapshot>, now: &BluetoothSnapshot, transient: bool) -> bool {
+    transient || (now.power == Power::Disabled && last.is_some_and(|l| l.available && l.power == Power::On))
 }
 
 /// How long after the start or after a word from Windows the quick reading goes on for a follower that is not a panel, and how often
@@ -184,23 +191,28 @@ pub fn subscribe_paced(pace: Pace, callback: impl Fn(&BluetoothSnapshot) + Send 
     let spawned = std::thread::Builder::new().name("rf-bluetooth".into()).spawn(move || {
         init_mta();
         let mut keep = Follow::new(&wake);
-        let mut last: Option<BluetoothSnapshot> = None;
-        let tell = |last: &mut Option<BluetoothSnapshot>, s: BluetoothSnapshot| {
-            if last.as_ref() != Some(&s) {
+        let mut shown: Option<BluetoothSnapshot> = None;
+        let mut good: Option<BluetoothSnapshot> = cached();
+        let tell = |shown: &mut Option<BluetoothSnapshot>, s: BluetoothSnapshot| {
+            if shown.as_ref() != Some(&s) {
                 // (counts only: no name and no address goes into the log)
                 let count = |has: fn(&Device) -> bool| s.devices.iter().filter(|d| has(d)).count();
                 log::info!("bluetooth: {} connected, {} with music, {} with voice, {} with a battery", s.connected.len(), count(|d| d.music), count(|d| d.voice), count(|d| d.battery.is_some()));
                 callback(&s);
-                *last = Some(s);
+                *shown = Some(s);
             }
         };
         let mut held = 0u32;
-        let read_steady = |last: &Option<BluetoothSnapshot>, held: &mut u32| {
+        let mut read_and_tell = |shown: &mut Option<BluetoothSnapshot>, good: &mut Option<BluetoothSnapshot>, held: &mut u32| {
             let (now, transient) = read_with_doubt();
-            steady(last.as_ref(), now, transient, held)
+            let transient = doubtful(good.as_ref(), &now, transient);
+            let s = steady(good.as_ref(), now, transient, held);
+            if !transient {
+                *good = Some(s.clone());
+            }
+            tell(shown, s);
         };
-        let first = read_steady(&last, &mut held);
-        tell(&mut last, first);
+        read_and_tell(&mut shown, &mut good, &mut held);
         let mut heard = std::time::Instant::now();
         loop {
             // (a reading that was not believed is looked at again soon)
@@ -209,8 +221,7 @@ pub fn subscribe_paced(pace: Pace, callback: impl Fn(&BluetoothSnapshot) + Send 
                 Ok(msg) => msg,
                 // (music or voice can come or go with no word from the connection watchers: look again; the same reading is not told)
                 Err(RecvTimeoutError::Timeout) => {
-                    let s = read_steady(&last, &mut held);
-                    tell(&mut last, s);
+                    read_and_tell(&mut shown, &mut good, &mut held);
                     continue;
                 }
                 Err(RecvTimeoutError::Disconnected) => break,
@@ -231,8 +242,7 @@ pub fn subscribe_paced(pace: Pace, callback: impl Fn(&BluetoothSnapshot) + Send 
             }
             // the radio may have appeared or gone since the handlers were put on it
             keep.refresh_radio(&wake);
-            let s = read_steady(&last, &mut held);
-            tell(&mut last, s);
+            read_and_tell(&mut shown, &mut good, &mut held);
         }
         keep.stop();
     });
@@ -252,6 +262,20 @@ pub fn read_once() -> BluetoothSnapshot {
 
 fn radio() -> Option<Radio> {
     super::radio::find(super::radio::Kind::Bluetooth)
+}
+
+/// The last real reading that saw the radio, kept across follower threads: a new panel's thread starts from it, so a
+/// listing that misses the radio on its first reading does not show the tile as unavailable while the connection is still there.
+static LAST: std::sync::Mutex<Option<BluetoothSnapshot>> = std::sync::Mutex::new(None);
+
+fn cached() -> Option<BluetoothSnapshot> {
+    LAST.lock().ok().and_then(|slot| slot.clone())
+}
+
+fn remember(snapshot: &BluetoothSnapshot) {
+    if let Ok(mut slot) = LAST.lock() {
+        *slot = Some(snapshot.clone());
+    }
 }
 
 /// The reading when the radio listing has no Bluetooth radio in it. The tile stays while the machine has an adapter
@@ -274,7 +298,11 @@ fn read() -> BluetoothSnapshot {
 fn read_with_doubt() -> (BluetoothSnapshot, bool) {
     let Some(radio) = radio() else { return (without_radio(super::btaudio::adapter_present(), adapter_version()), true) };
     let doubt = radio.State().map_or(true, |s| s == RadioState::Unknown);
-    (read_radio(&radio), doubt)
+    let snapshot = read_radio(&radio);
+    if !doubt && snapshot.power != Power::Disabled {
+        remember(&snapshot);
+    }
+    (snapshot, doubt)
 }
 
 fn read_radio(radio: &Radio) -> BluetoothSnapshot {
@@ -529,7 +557,21 @@ mod tests {
         // nothing told before, or a machine with no adapter: nothing to hold
         let mut fresh = 0;
         assert_eq!(steady(None, gone.clone(), true, &mut fresh), gone);
+        assert_eq!(fresh, 1, "a first reading that saw no radio is asked again after a second, not after the full refresh");
         assert_eq!(steady(Some(&BluetoothSnapshot::default()), BluetoothSnapshot::default(), true, &mut fresh), BluetoothSnapshot::default());
+    }
+
+    /// Issue 3228: a connected radio that reads "disabled" for a moment must not turn the tile unavailable.
+    #[test]
+    fn a_disabled_reading_does_not_take_back_a_radio_that_was_on() {
+        let on = BluetoothSnapshot { available: true, power: Power::On, connected: vec!["Fare".into()], ..Default::default() };
+        let off = BluetoothSnapshot { available: true, power: Power::Off, ..Default::default() };
+        let disabled = BluetoothSnapshot { available: true, power: Power::Disabled, ..Default::default() };
+        assert!(doubtful(Some(&on), &disabled, false));
+        assert!(doubtful(Some(&on), &disabled, true));
+        assert!(!doubtful(Some(&off), &disabled, false));
+        assert!(!doubtful(None, &disabled, false));
+        assert!(!doubtful(Some(&on), &off, false));
     }
 
     #[test]
