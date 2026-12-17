@@ -359,12 +359,12 @@ fn show_tab_drag_popup(
                 ..Default::default()
             };
             let handle = cx
-                .open_window(make_opts(display_id), move |_, cx| {
+                .open_window_sync(make_opts(display_id), move |_, cx| {
                     cx.new(|_| TabDragPopupView { title: SharedString::default(), icon: L::Folder, windows_home: false, pinned: false })
                 })
                 .or_else(|e| {
                     log::warn!("tab_drag_popup: open_window failed ({e:#}), retrying without display_id");
-                    cx.open_window(make_opts(None), move |_, cx| {
+                    cx.open_window_sync(make_opts(None), move |_, cx| {
                         cx.new(|_| TabDragPopupView { title: SharedString::default(), icon: L::Folder, windows_home: false, pinned: false })
                     })
                 })
@@ -1202,6 +1202,20 @@ pub fn any_main_window(cx: &App) -> bool {
 pub(crate) const WIN_E_ARG: &str = "--win-e";
 pub(crate) const WIN_E_PLACE: &str = "shell:MyComputerFolder";
 
+/// Where Win+E opens: the place File Explorer's own "Open File Explorer to" names (`Explorer\Advanced\LaunchTo`).
+pub(crate) fn win_e_place() -> &'static str {
+    let launch_to = windows_registry::CURRENT_USER.open(rf_core::desktop::virtuals::KEY_ADVANCED).and_then(|k| k.get_u32("LaunchTo")).ok();
+    win_e_place_for(launch_to)
+}
+
+/// `LaunchTo` 2 is Home; 1, other values and no value keep This PC, the place Win+E opened before it was read.
+fn win_e_place_for(launch_to: Option<u32>) -> &'static str {
+    match launch_to {
+        Some(2) => rf_core::history::HOME_SHELL_PARSING,
+        _ => WIN_E_PLACE,
+    }
+}
+
 /// A second launch's message that asks for a file to be shown selected in its folder
 /// (`rustyfiles /select,<file>`, like Explorer).
 pub const SELECT_PREFIX: &str = "\u{1}select:";
@@ -1326,7 +1340,7 @@ fn session_key(left: &[String], panes: &[crate::settings::SessionPane], marks: &
 /// What a launch message opens: a folder (or Home), and maybe a name to select there.
 pub fn parse_launch(msg: &str) -> (Location, Option<String>) {
     let m = msg.trim();
-    let m = if m == WIN_E_ARG { WIN_E_PLACE } else { m };
+    let m = if m == WIN_E_ARG { win_e_place() } else { m };
     if let Some(rest) = m.strip_prefix(SHELL_PREFIX) {
         let (parsing, name) = rest.split_once('\t').unwrap_or((rest, ""));
         return (Location::Shell { parsing: parsing.to_string(), name: name.to_string() }, None);
@@ -1564,7 +1578,9 @@ fn launch_window_start(msg: &str, has_browser_window: bool, loc: Location, prefs
             return WindowStart::Default;
         }
         // A Win+E that names a place must not replace the saved tabs when reopening from the background (issue 1516).
-        if msg.trim() == WIN_E_ARG && can_restore_win_e_session(prefs) {
+        // Clicking This PC asks for the same place by another name (issue 3333): the saved tabs come back and the
+        // clicked place is the tab in front, instead of the last tab standing in for it.
+        if (msg.trim() == WIN_E_ARG || loc == Location::this_pc()) && can_restore_win_e_session(prefs) {
             return WindowStart::RestoreAndAdd(loc);
         }
     }
@@ -2021,10 +2037,10 @@ impl Workspace {
 
         // Repaint the status-bar renderer badge when the hybrid renderer switches devices.
         cx.spawn(async move |this, cx| {
-            let mut last = (gpui_windows::hybrid::switch_count(), gpui_windows::hybrid::mode());
+            let mut last = (gpui_platform_windows::hybrid::switch_count(), gpui_platform_windows::hybrid::mode());
             loop {
                 cx.background_executor().timer(std::time::Duration::from_millis(800)).await;
-                let now = (gpui_windows::hybrid::switch_count(), gpui_windows::hybrid::mode());
+                let now = (gpui_platform_windows::hybrid::switch_count(), gpui_platform_windows::hybrid::mode());
                 if now != last {
                     last = now;
                     if this.update(cx, |_, cx| cx.notify()).is_err() {
@@ -2554,6 +2570,20 @@ impl Workspace {
                 if let Some(other) = this.other_pane(emitter) {
                     other.update(cx, |v, cx| v.navigate(loc.clone(), cx));
                 }
+            }
+            // Discussion 3003: the archive opens in the second pane, the folder the user was in stays in the first. A tab with one
+            // pane is split for it, so a single double-click gives the side-by-side view the setting promises.
+            FolderEvent::OpenArchiveInOtherPane(loc) => {
+                let ix = this.active;
+                if this.tabs[ix].right.is_none() {
+                    this.toggle_dual_pane(window, cx);
+                }
+                if let Some(right) = this.tabs[ix].right.clone() {
+                    this.tabs[ix].right_active = true;
+                    right.update(cx, |v, cx| v.navigate(loc.clone(), cx));
+                    this.focus_active(window, cx);
+                }
+                cx.notify();
             }
             FolderEvent::OpenInNewTab(loc) => {
                 // a view asked for by name (disk usage) is what the user wants to see now
@@ -5839,7 +5869,7 @@ impl Workspace {
         if ev.bounds.contains(&at) && self.drag_has_dir(ev.drag(cx).paths()) {
             want = pin_insert_zone(f32::from(ev.bounds.top()), f32::from(ev.bounds.bottom()), f32::from(at.y)).map(|after| (row.to_path_buf(), after));
             if want.is_some() {
-                gpui_windows::dnd_hint::set(gpui_windows::dnd_hint::LINK);
+                gpui_platform_windows::dnd_hint::set(gpui_platform_windows::dnd_hint::LINK);
             }
         }
         // (each row changes only its own place: the row the pointer is over sets it, the one it left clears it)
@@ -7615,7 +7645,7 @@ impl Workspace {
                 d.drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(drop_bg).border_1().border_color(drop_border))
                     .on_drag_move::<ExternalPaths>(|ev, _, _| {
                         if ev.bounds.contains(&ev.event.position) {
-                            gpui_windows::dnd_hint::set(gpui_windows::dnd_hint::MOVE);
+                            gpui_platform_windows::dnd_hint::set(gpui_platform_windows::dnd_hint::MOVE);
                         }
                     })
                     .on_drop(|paths: &ExternalPaths, _, cx| {
@@ -7803,7 +7833,7 @@ impl Workspace {
                 .on_drag_move::<ExternalPaths>(cx.listener(move |this, ev: &DragMoveEvent<ExternalPaths>, _, cx| {
                     let over = ev.bounds.contains(&ev.event.position) && this.drag_has_dir(ev.drag(cx).paths());
                     if over {
-                        gpui_windows::dnd_hint::set(gpui_windows::dnd_hint::LINK);
+                        gpui_platform_windows::dnd_hint::set(gpui_platform_windows::dnd_hint::LINK);
                     }
                     let want = if over { first_pin.clone() } else { None };
                     if this.pin_header_drop != want {
@@ -9324,7 +9354,7 @@ pub(crate) fn drop_files_then(paths: &ExternalPaths, dest: PathBuf, cx: &mut App
     }
     // dragged with the right button: asked first, as File Explorer asks (discussion 528)
     #[cfg(windows)]
-    if gpui_windows::dnd_hint::right_button() {
+    if gpui_platform_windows::dnd_hint::right_button() {
         ask_drop(sources, dest, Box::new(after), cx);
         return;
     }
@@ -9343,7 +9373,7 @@ pub(crate) fn drop_files_then(paths: &ExternalPaths, dest: PathBuf, cx: &mut App
 #[cfg(windows)]
 fn ask_drop(sources: Vec<PathBuf>, dest: PathBuf, after: Box<dyn FnOnce(&mut App)>, cx: &mut App) {
     use crate::fluent_menu::{self, MenuIcon};
-    let allowed = gpui_windows::dnd_hint::allowed();
+    let allowed = gpui_platform_windows::dnd_hint::allowed();
     let Some((handle, at)) = window_under_cursor(cx) else { return };
     let after = std::rc::Rc::new(std::cell::RefCell::new(Some(after)));
     let item = |label: &'static str, icon: L, keys: (bool, bool, bool)| {
@@ -9355,10 +9385,10 @@ fn ask_drop(sources: Vec<PathBuf>, dest: PathBuf, after: Box<dyn FnOnce(&mut App
         })
     };
     let mut items = vec![item(t!("Buraya kopyala"), L::Copy, (true, false, false))];
-    if allowed & gpui_windows::dnd_hint::MOVE != 0 {
+    if allowed & gpui_platform_windows::dnd_hint::MOVE != 0 {
         items.push(item(t!("Buraya taşı"), L::Scissors, (false, true, false)));
     }
-    if allowed & gpui_windows::dnd_hint::LINK != 0 && !rf_win::ftp::is_ftp(&dest) {
+    if allowed & gpui_platform_windows::dnd_hint::LINK != 0 && !rf_win::ftp::is_ftp(&dest) {
         items.push(item(t!("Kısayolları burada oluştur"), L::Link, (false, false, true)));
     }
     items.push(fluent_menu::Item::Separator);
@@ -9406,7 +9436,7 @@ fn window_under_cursor(cx: &mut App) -> Option<(AnyWindowHandle, Point<Pixels>)>
 /// [`drop_files_then`] with the keys decided: Ctrl copies, Shift moves, Alt (or Ctrl+Shift) makes shortcuts, none: the usual rule.
 fn drop_with_keys(sources: Vec<PathBuf>, dest: PathBuf, ctrl: bool, shift: bool, alt: bool, after: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     // Alt or Ctrl+Shift: shortcuts to the items, made in the folder (a phone's or an FTP folder takes no shortcut: the items go as usual)
-    if crate::ops::drop_makes_links(ctrl, shift, alt, gpui_windows::dnd_hint::allowed()) && !rf_win::ftp::is_ftp(&dest) && dest.is_dir() {
+    if crate::ops::drop_makes_links(ctrl, shift, alt, gpui_platform_windows::dnd_hint::allowed()) && !rf_win::ftp::is_ftp(&dest) && dest.is_dir() {
         cx.spawn(async move |cx| {
             cx.background_spawn(async move { crate::ops::make_shortcuts(&sources, &dest) }).await;
             cx.update(after);
@@ -9691,7 +9721,7 @@ mod archiver_drop_tests {
 
 /// Shows which device draws the window (hybrid renderer) and cycles Auto → GPU → CPU on click.
 fn render_backend_badge(p: &Palette) -> impl IntoElement + use<> {
-    use gpui_windows::hybrid::{self, RendererMode};
+    use gpui_platform_windows::hybrid::{self, RendererMode};
     let mode = hybrid::mode();
     let backend = hybrid::current_backend_label();
     let mode_label = match mode {
@@ -11428,15 +11458,20 @@ mod launch_tests {
         use super::{WIN_E_ARG, WIN_E_PLACE, WindowStart, launch_window_start};
         use crate::settings::{Settings, StartupPref};
 
-        let (target, select) = parse_launch(WIN_E_ARG);
-        assert_eq!(target, Location::from_shell_name(WIN_E_PLACE).unwrap());
+        let (_, select) = parse_launch(WIN_E_ARG);
         assert_eq!(select, None);
+        let target = Location::from_shell_name(WIN_E_PLACE).unwrap();
         let mut prefs = Settings::default();
         prefs.run_in_background = true;
         prefs.session_tabs.push(r"C:\Saved".into());
         assert_eq!(launch_window_start(WIN_E_ARG, false, target.clone(), &prefs), WindowStart::RestoreAndAdd(target.clone()));
         assert_eq!(launch_window_start(WIN_E_ARG, true, target.clone(), &prefs), WindowStart::At(target.clone()));
-        assert_eq!(launch_window_start(WIN_E_PLACE, false, target.clone(), &prefs), WindowStart::At(target.clone()));
+        // This PC clicked by its own name (issue 3333): the same place Win+E asks for, so the saved tabs come
+        // back with it in front, by the shell name and by the desktop pipe line alike
+        assert_eq!(launch_window_start(WIN_E_PLACE, false, target.clone(), &prefs), WindowStart::RestoreAndAdd(target.clone()));
+        let pipe = format!("{}::{{20d04fe0-3aea-1069-a2d8-08002b30309d}}", super::SHELL_PREFIX);
+        assert_eq!(launch_window_start(&pipe, false, parse_launch(&pipe).0, &prefs), WindowStart::RestoreAndAdd(target.clone()));
+        assert_eq!(launch_window_start(WIN_E_PLACE, true, target.clone(), &prefs), WindowStart::At(target.clone()));
         let docs = Location::Path(PathBuf::from(r"C:\Docs"));
         assert_eq!(launch_window_start(r"C:\Docs", false, docs.clone(), &prefs), WindowStart::At(docs));
 
@@ -11448,6 +11483,19 @@ mod launch_tests {
         prefs.run_in_background = true;
         prefs.session_tabs.clear();
         assert_eq!(launch_window_start(WIN_E_ARG, false, target.clone(), &prefs), WindowStart::At(target));
+    }
+
+    #[test]
+    fn win_e_opens_where_file_explorer_is_set_to_open() {
+        use super::{WIN_E_ARG, WIN_E_PLACE, win_e_place, win_e_place_for};
+
+        assert_eq!(Location::from_shell_name(win_e_place_for(Some(2))), Some(Location::Home));
+        let this_pc = Location::from_shell_name(WIN_E_PLACE);
+        assert_eq!(Location::from_shell_name(win_e_place_for(Some(1))), this_pc);
+        assert_eq!(Location::from_shell_name(win_e_place_for(None)), this_pc, "no value: This PC, as before");
+        assert_eq!(Location::from_shell_name(win_e_place_for(Some(3))), this_pc, "Downloads and other values are not followed");
+        // the launch message and a fresh start read the same setting
+        assert_eq!(Some(parse_launch(WIN_E_ARG).0), Location::from_shell_name(win_e_place()));
     }
 
     /// Issue 20: a window split in two panes at different folders came back with one pane. The second pane of a tab is kept with its
