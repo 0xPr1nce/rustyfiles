@@ -2236,7 +2236,7 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     v.push(card(
         p,
         L::ArrowRight,
-        t!("Switch to the tab that already shows a folder instead of opening another"),
+        t!("Klasör zaten bir sekmede açıksa yenisini açmak yerine o sekmeye geç"),
         None,
         sw("reuse-tab", p, s.reuse_existing_tab, |s, v| s.reuse_existing_tab = v),
     ));
