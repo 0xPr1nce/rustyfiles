@@ -172,6 +172,9 @@ pub struct RawKey {
     pub flags: u32,
     pub down: bool,
     pub mods: Mods,
+    /// The event came in while the callback was busy and is told to the layer afterwards (see `hook_proc`): it passed to the system
+    /// long ago, so the layer may learn from it but must not act on it (issue 3238).
+    pub late: bool,
 }
 
 impl RawKey {
@@ -195,7 +198,7 @@ impl RawTracker {
 
     pub fn observe(&mut self, vk: u32, scan: u32, flags: u32, down: bool) -> RawKey {
         self.mods.observe(vk, down);
-        RawKey { vk, scan, flags, down, mods: self.mods }
+        RawKey { vk, scan, flags, down, mods: self.mods, late: false }
     }
 }
 
@@ -289,6 +292,8 @@ unsafe extern "system" fn hook_proc(code: i32, wp: windows::Win32::Foundation::W
             t.set(tracker);
             raw
         });
+        // (HyperIsland's watch for the volume and media keys, which cannot use raw input beside this hook: issue 2918)
+        crate::sysstatus::hyperwatch::key_from_hook(raw.vk, raw.down);
         // A callback that sends a key makes the system call this function again, on this thread, while the callback is still running
         // (and so still borrowed): that event is our own, and is passed on untouched. A callback that panics must not unwind into the
         // system: the key passes and the hook stays.
@@ -301,7 +306,8 @@ unsafe extern "system" fn hook_proc(code: i32, wp: windows::Win32::Foundation::W
                         let mut d = d.borrow_mut();
                         if d.is_empty() { None } else { Some(d.remove(0)) }
                     });
-                    let Some(late) = late else { break };
+                    let Some(mut late) = late else { break };
+                    late.late = true;
                     if let Some(f) = slot.as_mut() {
                         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&late)));
                     }
@@ -351,6 +357,8 @@ impl KeyFeed for LowLevelHook {
                     return;
                 }
             };
+            // (raw keyboard input in this process would keep the hook from being called while a window of ours is in front: issue 2918)
+            let _up = crate::sysstatus::hyperwatch::HookUp::new();
             // the thread's queue exists before the id is handed out: a WM_QUIT posted at once is not lost
             let mut probe = MSG::default();
             unsafe {
@@ -579,6 +587,13 @@ impl FakeFeed {
     /// whether the key would be swallowed. False when not started.
     pub fn push_raw(&mut self, vk: u32, scan: u32, flags: u32, down: bool) -> bool {
         let raw = self.tracker.observe(vk, scan, flags, down);
+        self.on_raw.as_mut().is_some_and(|f| f(&raw))
+    }
+
+    /// [`push_raw`](Self::push_raw) for an event the real hook would have kept until its callback was done (`RawKey::late`).
+    pub fn push_raw_late(&mut self, vk: u32, scan: u32, flags: u32, down: bool) -> bool {
+        let mut raw = self.tracker.observe(vk, scan, flags, down);
+        raw.late = true;
         self.on_raw.as_mut().is_some_and(|f| f(&raw))
     }
 }

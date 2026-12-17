@@ -624,13 +624,25 @@ fn follow(slot: Arc<Slot>, cancel: &Arc<AtomicBool>) {
 /// it far too long: the search then answers `None` (the disk is searched instead) rather than hang the search box with it.
 const SEARCH_WAIT: Duration = Duration::from_secs(2);
 
+/// Which of `roots` holds `under`, the most specific one (the longest) winning: a cloud folder's own index (`D:\Cloud`) answers
+/// for what is inside it, not the drive's (`D:\`), which may have been built while that folder was left out and so lacks it
+/// (issue 3245: `.find` took the first root that matched, and the drives come before the cloud folders in the list).
+fn most_specific_root<'a>(roots: impl Iterator<Item = &'a Path>, under: &Path) -> Option<usize> {
+    let lower = under.to_string_lossy().to_lowercase();
+    roots
+        .enumerate()
+        .filter(|(_, root)| under.starts_with(root) || lower.starts_with(&root.to_string_lossy().to_lowercase()))
+        .max_by_key(|(_, root)| root.as_os_str().len())
+        .map(|(i, _)| i)
+}
+
 /// Searches the index whose root holds `under`: `None` when no ready index covers it (search
 /// the disk then).
 pub fn search(pattern: &str, under: &Path, include_hidden: bool, max: usize) -> Option<Vec<PathBuf>> {
     let slot = {
         let g = service().lock();
         let s = g.as_ref()?;
-        s.slots.iter().find(|s| under.starts_with(&s.root) || under.to_string_lossy().to_lowercase().starts_with(&s.root.to_string_lossy().to_lowercase())).cloned()?
+        s.slots.get(most_specific_root(s.slots.iter().map(|s| s.root.as_path()), under)?)?.clone()
     };
     if slot.state.load(Ordering::Relaxed) != State::Ready as u8 {
         return None;
@@ -644,7 +656,7 @@ pub fn search_ranked(pattern: &str, under: &Path, include_hidden: bool, max: usi
     let slot = {
         let g = service().lock();
         let s = g.as_ref()?;
-        s.slots.iter().find(|s| under.starts_with(&s.root) || under.to_string_lossy().to_lowercase().starts_with(&s.root.to_string_lossy().to_lowercase())).cloned()?
+        s.slots.get(most_specific_root(s.slots.iter().map(|s| s.root.as_path()), under)?)?.clone()
     };
     if slot.state.load(Ordering::Relaxed) != State::Ready as u8 {
         return None;
@@ -665,7 +677,7 @@ pub fn search_ranked_entries(
     let slot = {
         let g = service().lock();
         let s = g.as_ref()?;
-        s.slots.iter().find(|s| under.starts_with(&s.root) || under.to_string_lossy().to_lowercase().starts_with(&s.root.to_string_lossy().to_lowercase())).cloned()?
+        s.slots.get(most_specific_root(s.slots.iter().map(|s| s.root.as_path()), under)?)?.clone()
     };
     if slot.state.load(Ordering::Relaxed) != State::Ready as u8 {
         return None;
@@ -816,6 +828,22 @@ fn follow_journal(slot: &Slot, cancel: &AtomicBool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_most_specific_root_answers_for_a_path() {
+        // issue 3245: the drive is listed before the cloud folder on it
+        let roots = [Path::new(r"C:\"), Path::new(r"D:\"), Path::new(r"D:\Dmitry Novikov")];
+        let pick = |under: &str| most_specific_root(roots.iter().copied(), Path::new(under));
+        assert_eq!(pick(r"D:\Dmitry Novikov\Docs\a.txt"), Some(2));
+        assert_eq!(pick(r"D:\Dmitry Novikov"), Some(2));
+        assert_eq!(pick(r"d:\dmitry novikov\x"), Some(2));
+        assert_eq!(pick(r"D:\Other\a.txt"), Some(1));
+        assert_eq!(pick(r"C:\Users"), Some(0));
+        assert_eq!(pick(r"E:\none"), None);
+        // the order of the list does not matter
+        let reversed = [Path::new(r"D:\Dmitry Novikov"), Path::new(r"D:\")];
+        assert_eq!(most_specific_root(reversed.iter().copied(), Path::new(r"D:\Dmitry Novikov\x")), Some(0));
+    }
 
     /// Issue 2839 truth table for a non-journaled root's walk quota: a walk that has run past
     /// [`STUCK_WALK_LIMIT`] without finishing is given up, and a root given up as stuck is

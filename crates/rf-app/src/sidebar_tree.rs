@@ -223,6 +223,10 @@ impl EventEmitter<TreeEvent> for SidebarTree {}
 pub struct Holder {
     view: Option<Entity<SidebarTree>>,
     scroll: ScrollHandle,
+    /// The rail's hover peek has a handle of its own (issue 3054): the rail and the peek are both painted, and one handle shared by
+    /// two lists of different heights (the peek's rows, headings and drive bars are taller than the rail's icons) took the height of
+    /// whichever was laid out last, so the wide list could not be scrolled to its end.
+    peek_scroll: ScrollHandle,
     /// The rail's hover peek draws a second sidebar; the rail itself shows no tree and neither does its peek.
     in_peek: bool,
     sub: Option<gpui_kit::Subscription>,
@@ -238,7 +242,7 @@ struct TreeBarDrag;
 
 impl Holder {
     pub(super) fn scroll_handle(&self) -> &ScrollHandle {
-        &self.scroll
+        if self.in_peek { &self.peek_scroll } else { &self.scroll }
     }
 
     pub(super) fn view(&self) -> Option<Entity<SidebarTree>> {
@@ -1182,6 +1186,7 @@ impl Render for SidebarTree {
                     ScrollDelta::Pixels(d) => f32::from(d.x),
                     // (a line of the wheel is one level: a notch, three lines here, moved the tree 144 px at 48 a line, most of its way)
                     ScrollDelta::Lines(l) => l.x * INDENT,
+                    // (a wheel set to one screen at a time: a page is one notch, three levels)
                 };
                 // (taken here, or the sidebar would scroll up or down by it as well: seen in a test copy)
                 if dx.abs() > 0.01 && this.slide_by(-dx, cx) {
