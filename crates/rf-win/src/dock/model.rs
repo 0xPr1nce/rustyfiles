@@ -172,6 +172,15 @@ pub enum ClickAction {
     Minimize(isize),
 }
 
+/// What a middle click on an app's icon does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IconMiddleClick {
+    /// Ask the window used last to close.
+    CloseLast,
+    /// Start another instance.
+    NewInstance,
+}
+
 /// The decision for a click on an app whose task windows are `windows` (last used first) while `foreground` is in front.
 /// `foreground_minimized` is whether that window is minimised: a minimised window can still be the foreground one, so being in front
 /// alone does not make a click a minimise. (Measured on WPS Office: its document window stays the foreground window after another
@@ -196,6 +205,16 @@ pub fn click_action(windows: &[isize], foreground: isize, foreground_minimized: 
 /// A middle click: another instance, whether or not one is running.
 pub fn middle_click_action() -> ClickAction {
     ClickAction::Start
+}
+
+/// The decision for a middle click on an app's icon: `close` is Settings › Dock's switch, `running` whether the app has a window
+/// now. With nothing running there is nothing to close, so another instance starts as before.
+pub fn icon_middle_click(running: bool, close: bool) -> IconMiddleClick {
+    if running && close {
+        IconMiddleClick::CloseLast
+    } else {
+        IconMiddleClick::NewInstance
+    }
 }
 
 /// Whether a pinned app is the same app as a running group. `group` is [`Task::group`] (lower case AppUserModelID, else the
@@ -1026,6 +1045,14 @@ mod tests {
         assert_eq!(click_action(&[3, 4], 3, false), ClickAction::Minimize(3));
         assert_eq!(click_action(&[3], 0, false), ClickAction::Raise(3), "nothing in front at all");
         assert_eq!(middle_click_action(), ClickAction::Start, "middle click: another instance");
+    }
+
+    #[test]
+    fn middle_click_decision() {
+        use IconMiddleClick::*;
+        assert_eq!(icon_middle_click(true, true), CloseLast);
+        assert_eq!(icon_middle_click(true, false), NewInstance, "the switch off: another instance, as before");
+        assert_eq!(icon_middle_click(false, true), NewInstance, "nothing runs: nothing to close");
     }
 
     /// WPS Office's document window stays the foreground window while minimised; a click must restore it, not minimise it again.
