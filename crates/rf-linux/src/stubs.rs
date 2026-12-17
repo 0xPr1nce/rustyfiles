@@ -1420,6 +1420,7 @@ pub mod duplicates {
         pub path: PathBuf,
         pub modified: u64,
         pub links: Vec<PathBuf>,
+        pub protected: bool,
     }
 
     #[derive(Debug, Clone, PartialEq, Eq)]

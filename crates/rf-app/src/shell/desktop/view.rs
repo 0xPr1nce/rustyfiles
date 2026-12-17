@@ -790,7 +790,8 @@ impl DesktopView {
                 v.wall_busy = false;
                 if v.wall_gen == gen_now && v.wall_asked == Some(want) {
                     if let Some(note) = &rendered.note {
-                        log::info!("desktop wallpaper: {note}");
+                        // (a warning: a reporter's log keeps warnings only, and this line is the whole answer to "my desktop is black")
+                        log::warn!("desktop wallpaper: {note}");
                     }
                     if let Some(image) = to_render_image(&rendered.bitmap)
                         && let Some(old) = v.wall.replace(WallImage { image, size: want })
