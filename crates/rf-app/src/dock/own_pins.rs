@@ -265,14 +265,40 @@ fn apply_with(edit: impl FnOnce(&mut ownpins::PinFile) -> bool) -> Result<Change
     ownpins::change(&path, read_taskbar_for_seed, copy_links, edit)
 }
 
+/// How many times [`read_taskbar_for_seed`] asks the shell for the taskbar's pins before giving up (issue 3459).
+const SEED_ATTEMPTS: usize = 3;
+/// Pause between shell read attempts when the shell did not answer in time (issue 3459).
+const SEED_RETRY_PAUSE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Calls `attempt` up to `attempts` times, running `pause` with the 1-based failed attempt number between tries, and returns the
+/// first `Some` or `None` once every attempt gives `None`.
+fn retry_attempts<T>(attempts: usize, mut attempt: impl FnMut() -> Option<T>, mut pause: impl FnMut(usize)) -> Option<T> {
+    for n in 1..=attempts {
+        if let Some(value) = attempt() {
+            return Some(value);
+        }
+        if n < attempts {
+            pause(n);
+        }
+    }
+    None
+}
+
 /// The taskbar's pins for the seeding, `None` when the read cannot be believed: the shell did not answer, or it answered "no pins" while
 /// the pin folder could not be listed or held shortcuts that could not be read (an empty answer like that would make an empty list the
 /// dock's list for good).
 fn read_taskbar_for_seed() -> Option<Vec<PinnedApp>> {
     use rf_win::dock::pins;
     // (each outcome leaves a line: issue 1336, a Dock that began with only the Recycle Bin and Downloads left nothing in the log to
-    // tell why)
-    let Some(reports) = rf_win::sta::call(std::time::Duration::from_secs(15), || pins::inspect_pins(&pins::RealDisk)) else {
+    // tell why; issue 3459, a single 15 s STA timeout left dock-pins.json unseeded until the user pinned again, so retry briefly)
+    let Some(reports) = retry_attempts(
+        SEED_ATTEMPTS,
+        || rf_win::sta::call(std::time::Duration::from_secs(15), || pins::inspect_pins(&pins::RealDisk)),
+        |attempt| {
+            log::warn!("dock: the shell did not answer with the taskbar's pins in time (attempt {attempt}/{SEED_ATTEMPTS}); retrying");
+            std::thread::sleep(SEED_RETRY_PAUSE);
+        },
+    ) else {
         log::warn!("dock: the shell did not answer with the taskbar's pins in time; nothing is seeded now");
         return None;
     };
@@ -311,7 +337,7 @@ fn copy_shortcut(from: &std::path::Path, dir: &std::path::Path) -> Option<PathBu
 
 #[cfg(test)]
 mod tests {
-    use super::copy_shortcut;
+    use super::{copy_shortcut, retry_attempts};
 
     #[test]
     fn a_shortcut_is_copied_beside_the_pin_file_and_the_original_is_left_alone() {
@@ -327,5 +353,64 @@ mod tests {
         assert_eq!(std::fs::read(&original).unwrap(), b"link bytes", "the original is untouched");
         assert!(copy_shortcut(&dir.join("missing.lnk"), &copies).is_none(), "a shortcut that is not there gives no copy");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn retry_attempts_stops_on_success_and_only_pauses_between_failures() {
+        let mut calls = 0usize;
+        let mut pauses = Vec::new();
+        let got = retry_attempts(
+            3,
+            || {
+                calls += 1;
+                Some(42)
+            },
+            |n| pauses.push(n),
+        );
+        assert_eq!(got, Some(42));
+        assert_eq!(calls, 1, "a first-try answer does not retry");
+        assert!(pauses.is_empty(), "a first-try answer does not pause");
+
+        let mut calls = 0usize;
+        let mut pauses = Vec::new();
+        let got = retry_attempts(
+            3,
+            || {
+                calls += 1;
+                (calls == 2).then_some(7)
+            },
+            |n| pauses.push(n),
+        );
+        assert_eq!(got, Some(7));
+        assert_eq!(calls, 2, "stops as soon as an attempt answers");
+        assert_eq!(pauses, vec![1], "pauses once after the timed-out first attempt");
+
+        let mut calls = 0usize;
+        let mut pauses = Vec::new();
+        let got: Option<i32> = retry_attempts(
+            3,
+            || {
+                calls += 1;
+                None
+            },
+            |n| pauses.push(n),
+        );
+        assert_eq!(got, None);
+        assert_eq!(calls, 3, "tries up to the limit before giving up");
+        assert_eq!(pauses, vec![1, 2], "does not pause after the last failed attempt");
+
+        let mut calls = 0usize;
+        let mut pauses = Vec::new();
+        let got: Option<i32> = retry_attempts(
+            0,
+            || {
+                calls += 1;
+                Some(1)
+            },
+            |n| pauses.push(n),
+        );
+        assert_eq!(got, None);
+        assert_eq!(calls, 0);
+        assert!(pauses.is_empty());
     }
 }

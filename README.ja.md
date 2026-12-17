@@ -283,7 +283,7 @@ rustyfiles 独自のダウンロードマネージャーで、アドオンです
 
 ## アドオン
 
-設定 › アドオンには、同じ方法でインストールできる自作のアドオンがあと2つあります（MIT）。ウィンドウが固まらないタスクマネージャー **HyperTask**（[ソース](https://github.com/gelenmedya/hypertask)）は、Dock から Windows のタスクマネージャーの代わりに開けます。もう1つは Windows 用の GPU ターミナル **inalterm**（実験的、[ソース](https://github.com/gelenmedya/inalterm)）です。今のところ main のみで、次のリリースから: このページは、rustyfiles か Community の印が付いたカードのストアになり、カラーテーマをインストールして適用するテーマの部分が加わります。
+設定 › アドオンには、同じ方法でインストールできる自作のアドオンがあと2つあります（MIT）。ウィンドウが固まらないタスクマネージャー **HyperTask**（[ソース](https://github.com/gelenmedya/hypertask)）は、Dock から Windows のタスクマネージャーの代わりに開けます。もう1つは Windows 用の GPU ターミナル **inalterm**（実験的、[ソース](https://github.com/gelenmedya/inalterm)）です。このページはストアです。行を開くと詳細が表示される一覧で、各アドオンには rustyfiles か Community の印が付き、カラーテーマをインストールして適用するテーマの部分もあります。
 
 ## Windows での実験的機能: HyperGlass、Dock、デスクトップ
 
@@ -302,7 +302,7 @@ rustyfiles 独自のダウンロードマネージャーで、アドオンです
 - **Dock のスタイル**（設定 › Dock）: 別々の島か1本のバーか。アプリをスタートと検索のすぐ隣に置くこともできます。
 - **HyperIsland**（設定 › Dock › HyperIsland、既定ではオフ）: 真ん中の島が上へ伸びて、いま変わったことを見せます。音量、明るさ、始まった曲、ヘッドセット、充電器、キーボードの言語、安全に取り外せる USB ドライブです。
 - **シェルとして。** Explorer がなくても <kbd>Win</kbd>+<kbd>R</kbd>、<kbd>Win</kbd>+<kbd>I</kbd>、<kbd>Win</kbd>+<kbd>Space</kbd> が動き、Windows の設定が開き、スクリーンショットは <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>、コントロールセンターのボタン、または `rustyfiles --snip` で撮れます。その通知は、Windows 自身の OCR で読み取った画像内の文字をコピーできます。
-- **HyperMouse**（今のところ main のみ、既定ではオフ）: ポインターの動きがぼやけ、マウスを振るとポインターが大きくなります。
+- **HyperMouse**（既定ではオフ）: ポインターの動きがぼやけ、マウスを振るとポインターが大きくなります。
 - **すべてのモニターの明るさ。** Windows は、ノートPCの画面にしかスライダーを持っていません。Dock のコントロールセンターは、モニターごとにスライダーを持ちます。外部モニターは DDC/CI で設定します。過去15年のほとんどのデスクトップモニターは、DisplayPort、HDMI、DVI 上でこれを話します。モニターにスライダーがない場合は、そのモニター自身のメニューで DDC/CI がオンかを確認してください。一部のドックや KVM スイッチ、アダプターはこれを通しません。
 
 </details>

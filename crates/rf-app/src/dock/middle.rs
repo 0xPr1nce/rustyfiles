@@ -98,6 +98,35 @@ fn vol_hud_look(level: Option<rf_win::appvolume::Level>) -> (L, String, f32) {
     }
 }
 
+/// What the wheel over a dock app's icon turns (issue 3604).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WheelTarget {
+    /// Nothing: the wheel turns no volume here.
+    None,
+    /// The app's own level, as Windows' volume mixer shows it (issue 21).
+    App,
+    /// The system's overall volume, as over the volume symbol of the right island.
+    Overall,
+}
+
+/// What the wheel over an app's icon turns with these settings: the overall volume when `dock_scroll_volume_overall` is on (it wins
+/// when the app's own switch is on too), the app's own level when `dock_scroll_volume` is on and the app is running (an app that has
+/// played nothing has no level to turn, and the icon says so), and nothing otherwise. The overall volume is no app's: it turns over a
+/// pinned app's icon too. Without a Settings global the wheel turns the app's level, as it always did.
+fn wheel_target(s: Option<&Settings>, running: bool) -> WheelTarget {
+    let (app, overall) = match s {
+        Some(s) => (s.dock_scroll_volume, s.dock_scroll_volume_overall),
+        None => (true, false),
+    };
+    if overall {
+        WheelTarget::Overall
+    } else if app && running {
+        WheelTarget::App
+    } else {
+        WheelTarget::None
+    }
+}
+
 pub struct MiddleIsland {
     glass: Rc<RefCell<IslandGlass>>,
     /// The monitor whose dock this island is on: its scale and size, its apps (`rf_win::dock::monitors`) and its thin state are its own.
@@ -176,7 +205,10 @@ pub struct MiddleIsland {
     /// the order.
     last_groups: Vec<(String, Vec<Task>)>,
     /// The Settings › Dock choices the items were last shaped with (see `model::shape`).
-    last_shape: Option<(bool, bool, bool, String, bool)>,
+    last_shape: Option<(bool, bool, bool, String, bool, bool)>,
+    /// The keys of every running app, on whichever monitor (this island may show only its own monitor's): what the recent apps
+    /// leave out (`recent_apps::with_recents`).
+    running_everywhere: Vec<String>,
     last_foreground: isize,
     /// The item a button went down on and where (window units): it becomes a drag when the pointer moves sideways far enough.
     press_at: Option<(usize, f32, f32)>,
@@ -274,6 +306,7 @@ impl MiddleIsland {
             feel_keys: Vec::new(),
             last_groups: Vec::new(),
             last_shape: None,
+            running_everywhere: Vec::new(),
             last_foreground: 0,
             press_at: None,
             drag: None,
@@ -290,7 +323,7 @@ impl MiddleIsland {
         super::own_pins::register(cx.entity().downgrade(), cx);
         // the island's shape follows Settings › Dock (places, ignored apps, the line) at once, not at the next change of the windows
         cx.observe_global::<Settings>(|me: &mut Self, cx| {
-            let shape = cx.try_global::<Settings>().map(|s| (s.dock_hide_recycle_bin, s.dock_hide_downloads, s.dock_running_divider, s.dock_ignored_apps.clone(), s.dock_show_task_manager));
+            let shape = cx.try_global::<Settings>().map(|s| (s.dock_hide_recycle_bin, s.dock_hide_downloads, s.dock_running_divider, s.dock_ignored_apps.clone(), s.dock_show_task_manager, s.dock_recent_apps));
             if shape != me.last_shape {
                 me.last_shape = shape;
                 let (groups, foreground) = (me.last_groups.clone(), me.last_foreground);
@@ -350,23 +383,32 @@ impl MiddleIsland {
             loop {
                 // which apps this monitor's dock shows (every app, unless apps are shown where their windows are: then only the windows
                 // on this monitor count, and the question is asked here, off the UI thread, of each window)
-                let (rule, this_monitor, shared) = this
+                let (rule, this_monitor, shared, recent) = this
                     .update(cx, |me, cx| {
                         let (rule, monitor) = host::apps_rule(me.mon, cx);
-                        (rule, monitor, host::dock_count(cx) > 1)
+                        (rule, monitor, host::dock_count(cx) > 1, cx.try_global::<Settings>().is_some_and(|s| s.dock_recent_apps))
                     })
-                    .unwrap_or((rf_win::dock::monitors::AppsWhere::Everywhere, 0, false));
+                    .unwrap_or((rf_win::dock::monitors::AppsWhere::Everywhere, 0, false, false));
                 // the windows of a packaged app are given their process's package id first, so they meet the app's pin; the listing is the
                 // docks' one (`task_feed.rs`), this island only applies its own monitor's rule to it
-                let groups = cx
+                let (groups, everywhere) = cx
                     .background_executor()
                     .spawn(async move {
                         let groups = super::task_feed::running_groups(shared);
-                        rf_win::dock::monitors::filter_groups(rule, this_monitor, groups, |t: &Task| rf_win::dock::monitors::monitor_of_window(t.hwnd))
+                        // the recent apps: their file is read here the first time, and every running app's key is kept before this
+                        // monitor's rule leaves some out (an app running on another dock is not a recent one)
+                        let everywhere: Vec<String> = if recent {
+                            super::recent_apps::ensure_loaded();
+                            groups.iter().map(|(key, _)| key.clone()).collect()
+                        } else {
+                            Vec::new()
+                        };
+                        (rf_win::dock::monitors::filter_groups(rule, this_monitor, groups, |t: &Task| rf_win::dock::monitors::monitor_of_window(t.hwnd)), everywhere)
                     })
                     .await;
                 let foreground = rf_win::dock::foreground_root();
                 let again = this.update(cx, |me, cx| {
+                    me.running_everywhere = everywhere;
                     me.apply(groups, foreground, cx);
                     let again = me.dirty;
                     me.dirty = false;
@@ -392,6 +434,10 @@ impl MiddleIsland {
         if let Some(s) = cx.try_global::<Settings>() {
             let hidden = model::HiddenPlaces { recycle_bin: s.dock_hide_recycle_bin, downloads: s.dock_hide_downloads };
             items = model::shape(items, hidden, &s.dock_ignored_apps, s.dock_running_divider, s.dock_show_task_manager);
+        }
+        // the apps used last that are neither pinned nor running, behind a line of their own (Settings › Dock, off by default)
+        if cx.try_global::<Settings>().is_some_and(|s| s.dock_recent_apps) {
+            items = super::recent_apps::with_recents(items, &self.running_everywhere, cx);
         }
         // the pinned apps that are not running go to the left island when the setting says so, on every dock (issue 3072: the other
         // docks kept them in the middle island, so the setting worked on the main monitor only)
@@ -829,18 +875,22 @@ impl MiddleIsland {
     /// The wheel was turned over item `ix`: a running app's own sound level goes a step up or down for each notch (issue 21: "control
     /// volume level per app by scrolling over app icon"), and the icon shows the level for a moment. The level is the app's own, the one
     /// Windows' volume mixer shows; the system's level is not touched. An app that has played nothing has no level: the icon says so and
-    /// nothing is changed. The audio service is asked on a worker (`rf_win::appvolume`: a few milliseconds).
+    /// nothing is changed. The audio service is asked on a worker (`rf_win::appvolume`: a few milliseconds). With
+    /// `dock_scroll_volume_overall` on, the wheel turns the system's overall volume instead, by the rule the volume symbol of the right
+    /// island follows, and the icon shows the system's new level (issue 3604).
     fn item_scrolled(&mut self, ix: usize, ev: &ScrollEvent, cx: &mut Context<Self>) {
-        if self.drag.is_some() || !cx.try_global::<Settings>().is_none_or(|s| s.dock_scroll_volume) {
+        if self.drag.is_some() {
             return;
         }
         let Some(DockItem::App(a)) = self.items.get(ix) else { return };
-        if !a.running() {
+        let target = wheel_target(cx.try_global::<Settings>(), a.running());
+        if target == WheelTarget::None {
             return;
         }
         let lines = match ev.delta {
             ScrollDelta::Lines(p) => if p.y != 0.0 { p.y } else { p.x },
             ScrollDelta::Pixels(p) => f32::from(p.y) / WHEEL_PX_PER_LINE,
+            // (a wheel set to one screen at a time: a page is one notch)
         };
         if self.vol_rest.0 != a.key {
             self.vol_rest = (a.key.clone(), 0.0);
@@ -849,7 +899,14 @@ impl MiddleIsland {
         if notches == 0 {
             return;
         }
-        let (key, mine) = (a.key.clone(), a.windows.clone());
+        let key = a.key.clone();
+        if target == WheelTarget::Overall {
+            if let Some((volume, muted)) = super::right::turn_system_volume(notches) {
+                self.volume_shown(key, Some(rf_win::appvolume::Level { volume, muted }), cx);
+            }
+            return;
+        }
+        let (key, mine) = (key, a.windows.clone());
         // every window that has an icon on a dock (all monitors'): a sound belongs to the NEAREST process with a window
         let mut all: Vec<isize> = self.last_groups.iter().flat_map(|(_, tasks)| tasks.iter().map(|t| t.hwnd)).collect();
         all.extend(self.items.iter().filter_map(|i| if let DockItem::App(a) = i { Some(a.windows.iter().copied()) } else { None }).flatten());
@@ -860,7 +917,8 @@ impl MiddleIsland {
         .detach();
     }
 
-    /// An app's level was turned (or found to be none): its icon shows it until [`VOL_HUD_FOR`] after the last turn.
+    /// A sound level (the app's own, or the system's with `dock_scroll_volume_overall`) was turned (or found to be none): its icon
+    /// shows it until [`VOL_HUD_FOR`] after the last turn.
     fn volume_shown(&mut self, key: String, level: Option<rf_win::appvolume::Level>, cx: &mut Context<Self>) {
         self.vol_serial += 1;
         let serial = self.vol_serial;
@@ -2327,6 +2385,25 @@ mod tests {
         let (glyph, text, fill) = vol_hud_look(None);
         assert!(matches!(glyph, L::VolumeOff) && text == "\u{2013}" && fill == 0.0);
         assert_eq!(look(1.0, false).1, "100");
+    }
+
+    /// Which volume the wheel over an app's icon turns: the overall volume when `dock_scroll_volume_overall` is on (it wins beside
+    /// the app's own switch), the app's own level otherwise when the app is running, and nothing without a Settings or with both
+    /// switches off (issue 3604).
+    #[test]
+    fn the_wheel_turns_the_overall_volume_when_its_switch_is_on_and_the_apps_otherwise() {
+        use super::{WheelTarget, wheel_target};
+        use crate::settings::Settings;
+        let s = |app: bool, overall: bool| Settings { dock_scroll_volume: app, dock_scroll_volume_overall: overall, ..Default::default() };
+        assert_eq!(wheel_target(None, true), WheelTarget::App, "without settings the wheel turns the app's own level, as it always did");
+        assert_eq!(wheel_target(Some(&s(true, false)), true), WheelTarget::App);
+        assert_eq!(wheel_target(Some(&s(true, false)), false), WheelTarget::None, "a pinned app that plays nothing has no level of its own");
+        assert_eq!(wheel_target(Some(&s(true, true)), true), WheelTarget::Overall, "the overall switch wins beside the app's own");
+        assert_eq!(wheel_target(Some(&s(false, true)), true), WheelTarget::Overall, "the overall volume is no app's: its switch alone turns it");
+        assert_eq!(wheel_target(Some(&s(false, true)), false), WheelTarget::Overall, "and it turns over a pinned app's icon too");
+        assert_eq!(wheel_target(Some(&s(false, false)), true), WheelTarget::None, "both off: nothing turns");
+        assert_eq!(wheel_target(Some(&s(false, false)), false), WheelTarget::None);
+        assert_eq!(Settings::default().dock_scroll_volume_overall, false, "the new switch is off until asked for");
     }
 
     #[test]

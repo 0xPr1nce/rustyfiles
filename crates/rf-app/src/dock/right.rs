@@ -978,27 +978,24 @@ fn badge_text(count: usize) -> String {
 
 impl RightIsland {
     /// The wheel was turned over the volume symbol: the system's volume goes 2 % up or down a notch, as over Windows' own symbol (issue
-    /// 136). Muting is not touched (Windows does not either).
+    /// 136). An upward turn lifts the mute so the level can grow (issue 3420). A downward turn leaves the mute as it is.
     fn volume_scrolled(&mut self, ev: &ScrollEvent, cx: &mut Context<Self>) {
         let lines = match ev.delta {
             ScrollDelta::Lines(p) => if p.y != 0.0 { p.y } else { p.x },
             ScrollDelta::Pixels(p) => f32::from(p.y) / 16.0,
+            // (a wheel set to one screen at a time: a page is one notch)
         };
         let notches = rf_win::appvolume::take_notches(&mut self.vol_rest, rf_win::appvolume::notches_of_lines(lines, rf_win::appvolume::wheel_lines()));
-        let Some(now) = rf_win::sysstatus::audio::snapshot().filter(|s| s.available) else { return };
         if notches == 0 {
             return;
         }
-        let after = volume_after_notches(now.volume, notches);
-        // (the user's own change: HyperIsland shows it, as it does for the volume keys)
-        super::hyperisland::sources::note_user_change();
-        rf_win::sysstatus::audio::set_volume(after);
+        let Some((after, muted)) = turn_system_volume(notches) else { return };
         cx.stop_propagation();
         // the tip above the symbol says the new level at once (the snapshot may not have it yet)
         if self.tip_on == Some(OwnTip::Status(Status::Volume))
             && let Some(mut anchor) = self.own_anchor(OwnTip::Status(Status::Volume), cx)
         {
-            anchor.text = volume_tip(Some((after, now.muted)));
+            anchor.text = volume_tip(Some((after, muted)));
             // After this update, not inside it (issue 193, the dock crashed on a wheel turn over the volume): showing the tip reads
             // this island (its glass), and the toolkit stops the process for a read of an island that is being updated.
             cx.defer(move |cx| {
@@ -1009,6 +1006,23 @@ impl RightIsland {
     }
 }
 
+/// Turns the system's volume by `notches` of the wheel: 2 % a notch from the level Windows reports, and an upward turn lifts the mute
+/// so the level can grow (issue 3420). The new level and whether it is muted come back for the tip or the icon to show at once (the
+/// snapshot may not have it yet); `None` when there is no sound device to turn. The volume symbol of the right island and, with
+/// `dock_scroll_volume_overall`, the wheel over a dock icon both turn the system by this one rule (issue 3604).
+pub(super) fn turn_system_volume(notches: i32) -> Option<(f32, bool)> {
+    let now = rf_win::sysstatus::audio::snapshot().filter(|s| s.available)?;
+    let after = volume_after_notches(now.volume, notches);
+    let unmute = wheel_unmutes(now.muted, notches, after);
+    // (the user's own change: HyperIsland shows it, as it does for the volume keys)
+    super::hyperisland::sources::note_user_change();
+    rf_win::sysstatus::audio::set_volume(after);
+    if unmute {
+        rf_win::sysstatus::audio::set_muted(false);
+    }
+    Some((after, now.muted && !unmute))
+}
+
 /// The volume symbol's tip: its name and the level ("Ses: 42 %"), or that it is muted.
 fn volume_tip(level: Option<(f32, bool)>) -> String {
     let name = super::status_card::name(Status::Volume);
@@ -1017,6 +1031,11 @@ fn volume_tip(level: Option<(f32, bool)>) -> String {
         Some((v, false)) => format!("{name}: {} %", (v * 100.0).round() as u32),
         None => name.to_string(),
     }
+}
+
+/// Whether a wheel turn over the volume symbol lifts the mute: only upward to a level above nothing (issue 3420).
+fn wheel_unmutes(muted: bool, notches: i32, after: f32) -> bool {
+    muted && notches > 0 && after > 0.0
 }
 
 /// The volume after `notches` wheel notches from `volume` (0.0 to 1.0): 2 % a notch, as Windows' own symbol does.
@@ -1065,7 +1084,8 @@ impl Render for RightIsland {
         let (pal, fallback) = super::host::frame_palette(&self.glass, window);
         // While a panel's glass has grown out of this island (grow_host.rs) the island's own glass is put away and the whole row stays on
         // the panel's glass: the island paints no fill of its own over it (nothing of the row fades, so no frames are asked for).
-        let fallback = fallback && super::grow_host::island_fade(self.mon, Kind::Right, cx).is_none();
+        let grown = super::grow_host::island_fade(self.mon, Kind::Right, cx);
+        let fallback = fallback && grown.is_none();
         let (hover, pressed) = (pal.hover_fill().hsla(), pal.press_plate().hsla());
         // every length below is a dock unit (the default size's logical px) times the side islands' size factor
         let k = super::host::side_size_on(self.mon, cx);
@@ -1194,7 +1214,8 @@ impl Render for RightIsland {
         // (keys are listened to, and focus tracked, only while a strip is drawn)
         let focus = tray.is_some().then(|| self.focus.get_or_insert_with(|| cx.focus_handle()).clone());
         // the New Year's snow on the island's glass (seasonal.rs; the box is exactly the glass), none while the merged bar has it
-        let snow = (crate::seasonal::on_dock(cx) && !self.glass.borrow().merged() && !super::snow_strip::covers(self.mon, cx)).then(|| crate::seasonal::snow_cap(None, rf_win::dock::layout::radius() * k, pal.mix < 0.5));
+        let snow = (grown.is_none() && crate::seasonal::on_dock(cx) && !self.glass.borrow().merged() && !super::snow_strip::covers(self.mon, cx))
+            .then(|| crate::seasonal::snow_cap(None, rf_win::dock::layout::radius() * k, pal.mix < 0.5));
         super::host::island_box(pal, fallback, k)
             .children(snow)
             // a right click: the island's menu for what is under the pointer (`island_menu`; Shift+Right-click always opens the full
@@ -1271,6 +1292,14 @@ mod tests {
         assert_eq!(super::volume_after_notches(0.01, -1), 0.0);
         // a level between steps comes to the nearest step first
         assert_eq!(super::volume_after_notches(0.411, 1), 0.44, "0.411 is taken as the step 0.42, one notch up");
+    }
+
+    #[test]
+    fn an_upward_wheel_turn_lifts_the_mute() {
+        assert!(super::wheel_unmutes(true, 1, 0.42));
+        assert!(!super::wheel_unmutes(true, -1, 0.38), "a downward turn leaves the mute as it is");
+        assert!(!super::wheel_unmutes(true, 1, 0.0));
+        assert!(!super::wheel_unmutes(false, 1, 0.42));
     }
 
     #[test]

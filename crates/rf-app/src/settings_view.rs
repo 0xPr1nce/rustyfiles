@@ -10,7 +10,10 @@ use gpui_kit::assets::IconName as L;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use gpui_windows::hybrid;
+#[cfg(windows)]
+use gpui_platform_windows::hybrid;
+#[cfg(target_os = "linux")]
+use crate::gpui_platform_windows::hybrid;
 
 use crate::fluent_menu::{self, Item, Menu, MenuIcon};
 use crate::select_box::{Choice, select_box};
@@ -378,6 +381,7 @@ const SEARCH_WORDS: &[(&str, &str)] = &[
     ("Windows kabuğu olarak rustyfiles (deneysel)", "shell explorer.exe replace explorer desktop taskbar start menu kabuk masaüstü görev çubuğu başlat"),
     ("Pencere kapatılınca arka planda çalışmaya devam et", "background tray fast start win+e speed arka plan tepsi hızlı açılış"),
     ("Windows başladığında rustyfiles'ı aç", "startup autostart boot sign in başlangıç otomatik başlat açılış"),
+    ("Yeniden başlat ve kapat sormadan çalışsın", "shutdown power confirm confirmation restart yeniden başlat kapat onay"),
 ];
 
 /// [`SEARCH_WORDS`] of a setting by its title as drawn, in whatever language is active ("" when it has none).
@@ -385,7 +389,9 @@ fn search_words(title: &str) -> &'static str {
     SEARCH_WORDS.iter().find(|(t, _)| *t == title || crate::i18n::t(t) == title).map_or("", |(_, w)| w)
 }
 
-/// The settings whose title, description or [`SEARCH_WORDS`] have every word of `query` (case-insensitive).
+/// The settings whose title, description or [`SEARCH_WORDS`] have every word of `query` (case-insensitive). The name and blurb of
+/// the sub-page a setting lives on count too (issue 3448): "HyperMouse" and "hyper mouse" find that page's settings although
+/// neither setting spells the page's name, and "Scrolling and mouse" finds the one setting on that page.
 fn matching(all: Vec<Found>, query: &str) -> Vec<Found> {
     let words: Vec<String> = query.split_whitespace().map(rf_core::entry::fold_case).collect();
     let mut seen = HashSet::new();
@@ -393,8 +399,10 @@ fn matching(all: Vec<Found>, query: &str) -> Vec<Found> {
         .filter(|f| {
             // (the English name too, in any other language: issue 381, a setting known from an English issue or changelog)
             let desc = f.desc.as_deref().unwrap_or("");
-            let english = [crate::i18n::english_of(&f.title), crate::i18n::english_of(desc)];
-            let text = rf_core::entry::fold_case(&format!("{} {} {} {}", f.title, desc, english.iter().flatten().copied().collect::<Vec<_>>().join(" "), search_words(&f.title)));
+            let info = nav::info(f.sub);
+            let page = [info.name, info.shown_name(), crate::i18n::t(info.shown_name()), info.blurb, crate::i18n::t(info.blurb)];
+            let english = [crate::i18n::english_of(&f.title), crate::i18n::english_of(desc), crate::i18n::english_of(info.name), crate::i18n::english_of(info.shown_name()), crate::i18n::english_of(info.blurb)];
+            let text = rf_core::entry::fold_case(&format!("{} {} {} {} {}", f.title, desc, page.join(" "), english.iter().flatten().copied().collect::<Vec<_>>().join(" "), search_words(&f.title)));
             !words.is_empty() && words.iter().all(|w| text.contains(w.as_str()))
         })
         // (a setting drawn twice on a page is one result)
@@ -910,7 +918,9 @@ pub(crate) fn card_body_marked(p: &Palette, icon: L, title: SharedString, experi
                             h_flex()
                                 .gap_2()
                                 .items_center()
-                                .child(div().text_sm().child(title.clone()))
+                                // (the title wraps inside the words' room: a long one, as the dock's ignored-apps row has, otherwise
+                                // stands on one line under the control and off the card, issue 3554)
+                                .child(div().flex_1().min_w_0().whitespace_normal().text_sm().child(title.clone()))
                                 .when(experimental, |r| r.child(experimental_pill(p))),
                         )
                         .children(desc.map(|d| desc_view(p, &title, d))),
@@ -1096,7 +1106,7 @@ pub(crate) fn sub(p: &Palette, title: &str, desc: Option<&str>, control: AnyElem
             v_flex()
                 .flex_1()
                 .min_w(px(WORDS_MIN))
-                .child(div().text_sm().child(title.to_string()))
+                .child(div().min_w_0().whitespace_normal().text_sm().child(title.to_string()))
                 .children(desc.map(|d| desc_view(p, title, d.to_string().into()))),
         )
         .child(beside(control));
@@ -1121,7 +1131,7 @@ fn sub_icon(p: &Palette, icon: L, title: &str, desc: Option<&str>, control: AnyE
             v_flex()
                 .flex_1()
                 .min_w(px(WORDS_MIN))
-                .child(div().text_sm().child(title.to_string()))
+                .child(div().min_w_0().whitespace_normal().text_sm().child(title.to_string()))
                 .children(desc.map(|d| desc_view(p, title, d.to_string().into()))),
         )
         .child(beside(control));
@@ -1371,8 +1381,8 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
                                     .flex_1()
                                     .min_w_0()
                                     .gap_0p5()
-                                    .child(div().text_sm().child(f.title))
-                                    .children(f.desc.map(|d| div().text_xs().text_color(p.text_secondary).child(d))),
+                                    .child(div().min_w_0().whitespace_normal().text_sm().child(f.title))
+                                    .children(f.desc.map(|d| div().min_w_0().whitespace_normal().text_xs().text_color(p.text_secondary).child(d))),
                             )
                             .child(div().flex_shrink_0().text_xs().text_color(p.text_secondary).child(page_label))
                             .child(Icon::new(L::ChevronRight).size(px(14.)).flex_shrink_0().text_color(p.text_secondary)),
@@ -1430,9 +1440,12 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
                     ),
                 )
                 .child(
+                    // Always drawn while the page is longer than the window (issue 3175: "show a scroll bar at the right side"): the
+                    // lists show theirs only while scrolling, as Windows does, but a settings page that is only a wheel turn away
+                    // from more settings should show that there is more
                     gpui_kit::component::scroll::Scrollbar::vertical(scroll)
                         .id("settings-scrollbar")
-                        .mode(crate::folder_view::scrollbar_mode()),
+                        .mode(gpui_kit::component::scroll::ScrollbarMode::Always),
                 ),
         )
         .into_any_element()
@@ -2258,10 +2271,24 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     ));
     v.push(card(
         p,
+        L::ArrowLeft,
+        t!("Çift bölmede her bölmenin Geri ve Yukarı düğmeleri"),
+        Some(t!("Her bölmenin üstündeki şeritte yalnızca o bölmeyi yöneten küçük Geri ve Yukarı düğmeleri durur; bölme yolları kapalı olsa da şerit görünür.")),
+        sw("pane-nav-buttons", p, s.pane_nav_buttons, |s, v| s.pane_nav_buttons = v),
+    ));
+    v.push(card(
+        p,
         L::Columns2,
         t!("Çift bölmede sekmede iki bölmenin klasörü"),
         Some(t!("Çift bölmeli sekme başlığında her iki bölmenin klasörünü gösterir (sol bölme önce); etkin bölmenin kısmı vurgulanır")),
         sw("dual-tab-titles", p, s.dual_pane_tab_titles, |s, v| s.dual_pane_tab_titles = v),
+    ));
+    v.push(card(
+        p,
+        L::Columns2,
+        t!("Çift bölmeli sekmenin üzerine gelince öbür bölmenin klasörü"),
+        Some(t!("İşaretçi çift bölmeli bir sekmenin üzerindeyken, başlıkta görünmeyen bölmenin klasörü sekmenin altında açılan bir kartta yazar")),
+        sw("dual-tab-card", p, s.dual_pane_tab_card, |s, v| s.dual_pane_tab_card = v),
     ));
     v.push(card(
         p,
@@ -2425,6 +2452,13 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         sw("cursor-shake", p, s.cursor_shake, |s, v| s.cursor_shake = v),
     ));
     part_at(v.len(), Sub::Shortcuts);
+    v.push(card(
+        p,
+        L::Keyboard,
+        t!("Tab ile sekmeler, kenar çubuğu ve paneller arasında dolaş"),
+        Some(t!("Tab ve Shift+Tab sırayla sekme çubuğuna (Sol/Sağ sekme seçer, Enter getirir), kenar çubuğuna (klasör ağacı ya da yerler; oklar gezinir, Enter açar), sol ve sağ panele geçer. Odaklanan yer bir çerçeveyle gösterilir.")),
+        sw("tab-focus-cycle", p, s.tab_focus_cycle, |s, v| s.tab_focus_cycle = v),
+    ));
     v.extend(crate::snip::settings_cards(p, s));
     // the season's decorations (seasonal.rs): the switch is always here; what it says follows the season an update turned on
     part_at(v.len(), Sub::GeneralSeasonal);
@@ -2547,6 +2581,8 @@ fn more_hidden_row(p: &Palette, bar_hidden: &[String]) -> AnyElement {
     ];
     let mut row = h_flex().flex_wrap().gap_2().items_center().justify_end();
     for (i, (key, label)) in MORE.into_iter().enumerate() {
+        // the chips are drawn by hand, so the card builders never note them: note each command for the search (issue 3448)
+        note_setting(crate::i18n::t(label), None);
         let name = format!("{}{key}", crate::ctx_menu::MORE_HIDE_PREFIX);
         let off = bar_hidden.iter().any(|h| *h == name);
         row = row.child(
@@ -3266,6 +3302,14 @@ fn cursor_blur_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
     let desc = t!("Fare hızlı hareket ederken imlecin arkasında, kendi resminin soluklaşan kopyalarından bir iz. Bütün ekranlarda ve her programda. Tam ekran oyunlarda ve sunumlarda çizilmez.");
     let toggle = sw("cursor-blur", p, s.cursor_blur, |s, v| s.cursor_blur = v);
     if !s.cursor_blur {
+        // the sliders and the hide row below only draw while the switch is on: note them for the search all the same, so
+        // "trail length" finds its row before the feature is ever turned on (issue 3448)
+        if collecting() {
+            for knob in BlurKnob::ALL {
+                note_setting(knob.title(), Some(knob.desc()));
+            }
+            note_setting(t!("Hızlıyken gerçek imleci gizle"), Some(t!("Fare çok hızlı giderken imleç gizlenir, yalnızca bulanıklık görünür; yavaşlayınca ya da durunca hemen geri gelir.")));
+        }
         return card(p, L::MousePointer, title, Some(desc), toggle);
     }
     let mut rows: Vec<AnyElement> = Vec::new();
@@ -4663,6 +4707,14 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         sw("overlays", p, s.show_overlays, |s, v| s.show_overlays = v),
     ));
     v.push(card(p, L::SquareCheck, t!("Seçerken onay kutularını göster"), None, sw("checkboxes", p, s.show_checkboxes, |s, v| s.show_checkboxes = v)));
+    // (Total Commander's ".." row, off by default)
+    v.push(card(
+        p,
+        L::FolderUp,
+        t!("Listenin başında üst klasör (..) satırı"),
+        Some(t!("Ayrıntılar ve Izgara görünümünde. Çift tıklamak ya da üzerindeyken Enter üst klasöre çıkar; seçilmez, sayılmaz, sürüklenmez.")),
+        sw("parent-row", p, s.parent_row, |s, v| s.parent_row = v),
+    ));
 
     part_at(v.len(), Sub::FilesBehaviour);
     v.push(section(p, t!("Davranışlar")));
@@ -4675,7 +4727,7 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             "single-click",
             p,
             s.single_click,
-            vec![(ClickPref::Never, t!("Asla").into()), (ClickPref::Folders, t!("Yalnızca klasörler").into()), (ClickPref::Always, t!("Her zaman").into())],
+            vec![(ClickPref::Never, t!("Asla").into()), (ClickPref::Home, t!("Yalnızca ana sayfa").into()), (ClickPref::Folders, t!("Yalnızca klasörler").into()), (ClickPref::Always, t!("Her zaman").into())],
             |s, v| s.single_click = v,
         ),
     ));
@@ -4789,6 +4841,22 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Kapalıyken Backspace dosya listesinde geçmişte geri gider. Açıkken filtre boşsa üst klasöre gider.")),
         sw("backspace-to-parent", p, s.backspace_to_parent, |s, v| s.backspace_to_parent = v),
     ));
+    // (This PC opens Home, which lists the drives too; off by default)
+    v.push(card(
+        p,
+        L::House,
+        t!("Bu bilgisayar yerine Ana Sayfayı aç"),
+        Some(t!("Kenar çubuğundan, adres çubuğundan ya da bir sürücünün kökünden üst klasöre çıkınca Bu bilgisayar yerine sürücüleri de gösteren Ana Sayfa açılır. Geri düğmesi Bu bilgisayara dönmez.")),
+        sw("this-pc-home", p, s.this_pc_opens_home, |s, v| s.this_pc_opens_home = v),
+    ));
+    // (Total Commander's function keys in the file list, off by default)
+    v.push(card(
+        p,
+        L::Keyboard,
+        t!("Total Commander tuşları (F5 kopyala, F6 taşı, F7 yeni klasör, Insert işaretle)"),
+        Some(t!("Dosya listesinde F5 ve F6 seçimi diğer panele kopyalar ve taşır (tek panelde bir klasör sorarlar), F7 yeni klasör açar, Insert imleçteki öğeyi işaretleyip bir alta geçer. Yenileme Ctrl+R ile yapılır; paneller arasında Tab ya da komut paletiyle geçilir.")),
+        sw("tc-keys", p, s.tc_keys, |s, v| s.tc_keys = v),
+    ));
     v.push(card(p, L::ArrowUp, t!("Boş alana çift tıklayınca üst klasöre çık"), None, sw("dbl-up", p, s.double_click_up, |s, v| s.double_click_up = v)));
     v.push(card(
         p,
@@ -4834,7 +4902,7 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             L::AppWindow,
             t!("Arşivler nerede açılsın"),
             None,
-            dropdown("archives-open-in", p, s.archives_open_in, vec![(A::Here, t!("Aynı sekmede").to_string()), (A::NewTab, t!("Yeni sekmede").to_string()), (A::NewWindow, t!("Yeni pencerede").to_string())], |s, v| {
+            dropdown("archives-open-in", p, s.archives_open_in, vec![(A::Here, t!("Aynı sekmede").to_string()), (A::NewTab, t!("Yeni sekmede").to_string()), (A::NewWindow, t!("Yeni pencerede").to_string()), (A::OtherPane, t!("Diğer panelde aç").to_string())], |s, v| {
                 s.archives_open_in = v
             }),
         ));
@@ -5502,7 +5570,8 @@ fn text_editor_card(p: &Palette, s: &Settings, code_editors: &[rf_win::editors::
 }
 
 /// "Open in Terminal" starts this program (issue 224): the usual ones as buttons, any other one through "Browse". Windows Terminal's
-/// button opens a menu of its profiles, each with its own picture as Windows Terminal's new-tab menu shows it, and "Default profile".
+/// button opens a menu of its profiles, each with its own picture as Windows Terminal's new-tab menu shows it, "Default profile", and
+/// "Custom…" for arguments written by hand.
 fn terminal_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
     const KNOWN: &[(&str, &str)] = &[("pwsh.exe", "PowerShell 7"), ("powershell.exe", "Windows PowerShell"), ("cmd.exe", "cmd")];
     let wt = rf_win::shell::is_windows_terminal(&s.terminal_path);
@@ -5513,6 +5582,8 @@ fn terminal_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
         t!("Otomatik: Windows Terminal, yoksa PowerShell").to_string()
     } else if inalterm {
         "inalterm".to_string()
+    } else if wt && !s.terminal_arguments.is_empty() {
+        format!("Windows Terminal · {}", s.terminal_arguments)
     } else if wt {
         let profile = &s.terminal_profile;
         let name = profiles.iter().find(|p| p.id.eq_ignore_ascii_case(profile)).map(|p| p.name.clone());
@@ -5528,13 +5599,10 @@ fn terminal_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
         let exe = exe.to_string();
         button(("terminal-pick", i), p, *name, move |_, cx| {
             let exe = exe.clone();
-            settings::update(cx, move |s| {
-                s.terminal_path = exe;
-                s.terminal_profile.clear();
-            })
+            settings::update(cx, move |s| s.choose_terminal(exe))
         })
     });
-    let chosen = wt.then(|| s.terminal_profile.clone());
+    let chosen = wt.then(|| WtChoice::of(s));
     card(
         p,
         L::SquareTerminal,
@@ -5544,22 +5612,16 @@ fn terminal_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
             .gap_2()
             .flex_wrap()
             .justify_end()
-            .child(menu_button("terminal-wt", p, "Windows Terminal", move |cx| wt_profile_menu(chosen.as_deref(), cx)))
+            .child(menu_button("terminal-wt", p, "Windows Terminal", move |cx| wt_profile_menu(chosen.as_ref(), cx)))
             .when(has_inalterm, |el| {
                 el.child(button("terminal-inalterm", p, "inalterm", |_, cx| {
-                    settings::update(cx, |s| {
-                        s.terminal_path = crate::ctx_menu::INALTERM.to_string();
-                        s.terminal_profile.clear();
-                    })
+                    settings::update(cx, |s| s.choose_terminal(crate::ctx_menu::INALTERM.to_string()))
                 }))
             })
             .children(choices)
             .child(button("terminal-browse", p, t!("Gözat"), |window, cx| pick_into(window, cx, t!("Terminal seç"), PickTarget::Terminal)))
             .child(button("terminal-reset", p, t!("Otomatik"), |_, cx| {
-                settings::update(cx, |s| {
-                    s.terminal_path.clear();
-                    s.terminal_profile.clear();
-                })
+                settings::update(cx, |s| s.choose_terminal(String::new()))
             }))
             .into_any_element(),
     )
@@ -5599,20 +5661,78 @@ fn wt_profiles(cx: &mut App) -> std::rc::Rc<Vec<rf_win::wt_profiles::Profile>> {
     cx.default_global::<WtProfiles>().list.clone()
 }
 
-/// The menu of Windows Terminal's button: its default profile, then every profile with its picture. `chosen`: the profile chosen
-/// now (`Some("")` for the default one), when Windows Terminal is the terminal; it is checked as menus check their chosen row (the
-/// tick in the picture's place, or before it in the liquid look).
-fn wt_profile_menu(chosen: Option<&str>, cx: &mut App) -> Vec<Item> {
+/// What Windows Terminal is started with: a profile (empty for the default one), or arguments written by hand.
+#[derive(Debug, PartialEq)]
+enum WtChoice {
+    Profile(String),
+    Custom(String),
+}
+
+impl WtChoice {
+    fn of(s: &Settings) -> Self {
+        if s.terminal_arguments.is_empty() { Self::Profile(s.terminal_profile.clone()) } else { Self::Custom(s.terminal_arguments.clone()) }
+    }
+
+    /// What "Custom…" starts from: the arguments as written, or the ones that do what the profile chosen does. The profile by its name
+    /// where the name finds it, as a GUID says nothing to who reads it.
+    fn text(&self, profiles: &[rf_win::wt_profiles::Profile]) -> String {
+        match self {
+            Self::Custom(text) => text.clone(),
+            Self::Profile(id) => {
+                let named = profiles.iter().find(|p| p.id.eq_ignore_ascii_case(id)).filter(|p| p.unique_name).map(|p| p.name.as_str());
+                rf_win::shell::wt_arguments_for(named.unwrap_or(id))
+            }
+        }
+    }
+}
+
+/// The grey example in the empty box of "Custom…" (a profile that needs nothing installed).
+const WT_ARGUMENTS_EXAMPLE: &str = r#"-d {folder} ; split-pane -p "Command Prompt" -d {folder}"#;
+
+/// What "Custom…" saves for the text typed; empty is the default profile.
+fn wt_arguments_answer(text: &str) -> Result<String, String> {
+    let text = text.trim();
+    if rf_win::shell::wt_folder_misplaced(&settings::argument_list(text)) {
+        return Err(t!("{folder} yalnızca çalıştırılacak programdan önce, -d ya da --startingDirectory değeri olarak kullanılabilir. O program klasör için . kullanabilir.").to_string());
+    }
+    Ok(text.to_string())
+}
+
+fn wt_arguments_dialog(initial: String, window: &mut Window, cx: &mut App) {
+    crate::prompt::show(
+        t!("Windows Terminal bağımsız değişkenleri"),
+        Some(t!("{folder}, açılacak klasördür. Sekmeleri ve bölmeleri \";\" ile ayırın. Boş bırakırsanız varsayılan profil kullanılır.").to_string()),
+        Some((initial, WT_ARGUMENTS_EXAMPLE.to_string())),
+        vec![
+            crate::prompt::Button::new(t!("Kaydet"), crate::prompt::Kind::Primary, |text, _, cx| {
+                let args = wt_arguments_answer(&text.unwrap_or_default())?;
+                settings::update(cx, move |s| {
+                    s.choose_terminal("wt.exe".to_string());
+                    s.terminal_arguments = args;
+                });
+                Ok(())
+            }),
+            crate::prompt::Button::cancel(),
+        ],
+        window,
+        cx,
+    );
+}
+
+/// The menu of Windows Terminal's button: its default profile, then every profile with its picture, then "Custom…". `chosen`: what is
+/// chosen now, when Windows Terminal is the terminal; it is checked as menus check their chosen row (the tick in the picture's place,
+/// or before it in the liquid look).
+fn wt_profile_menu(chosen: Option<&WtChoice>, cx: &mut App) -> Vec<Item> {
     let pick = |id: String| {
         move |_: &mut Window, cx: &mut App| {
             let id = id.clone();
             settings::update(cx, move |s| {
-                s.terminal_path = "wt.exe".to_string();
+                s.choose_terminal("wt.exe".to_string());
                 s.terminal_profile = id;
             })
         }
     };
-    let mut items = vec![Item::action(t!("Varsayılan profil"), MenuIcon::Lucide(L::SquareTerminal), pick(String::new())).checked(chosen == Some(""))];
+    let mut items = vec![Item::action(t!("Varsayılan profil"), MenuIcon::Lucide(L::SquareTerminal), pick(String::new())).checked(matches!(chosen, Some(WtChoice::Profile(id)) if id.is_empty()))];
     let profiles = wt_profiles(cx);
     if !profiles.is_empty() {
         items.push(Item::Separator);
@@ -5625,9 +5745,15 @@ fn wt_profile_menu(chosen: Option<&str>, cx: &mut App) -> Vec<Item> {
             }
             None => MenuIcon::Lucide(L::SquareTerminal),
         };
-        let on = chosen.is_some_and(|c| c.eq_ignore_ascii_case(&profile.id));
+        let on = matches!(chosen, Some(WtChoice::Profile(id)) if id.eq_ignore_ascii_case(&profile.id));
         items.push(Item::action(profile.name.clone(), icon, pick(profile.id.clone())).checked(on));
     }
+    items.push(Item::Separator);
+    let initial = chosen.unwrap_or(&WtChoice::Profile(String::new())).text(&profiles);
+    items.push(
+        Item::action(t!("Özel…"), MenuIcon::Lucide(L::SlidersHorizontal), move |window, cx| wt_arguments_dialog(initial.clone(), window, cx))
+            .checked(matches!(chosen, Some(WtChoice::Custom(_)))),
+    );
     items
 }
 
@@ -5956,6 +6082,42 @@ fn normalize_exts(text: &str) -> String {
 }
 
 #[cfg(test)]
+mod wt_choice_tests {
+    use super::{Settings, WT_ARGUMENTS_EXAMPLE, WtChoice, wt_arguments_answer};
+    use rf_win::wt_profiles::Profile;
+
+    #[test]
+    fn custom_starts_from_what_is_chosen() {
+        let profile = |name: &str, id: &str, unique_name| Profile { name: name.into(), id: id.into(), unique_name, icon: None };
+        let list = [profile("Git Bash", "{aa}", true), profile("Same", "{bb}", false)];
+        let text = |id: &str| WtChoice::Profile(id.into()).text(&list);
+        assert_eq!(text(""), "-d {folder}");
+        assert_eq!(text("{AA}"), r#"-p "Git Bash" -d {folder}"#);
+        assert_eq!(text("{bb}"), "-p {bb} -d {folder}", "a name two profiles have does not name one");
+        assert_eq!(text("{gone}"), "-p {gone} -d {folder}");
+        assert_eq!(WtChoice::Custom("-M".into()).text(&list), "-M");
+    }
+
+    #[test]
+    fn choosing_a_terminal_discards_the_arguments_and_the_profile() {
+        let mut s = Settings::default();
+        s.terminal_arguments = "-M".into();
+        assert_eq!(WtChoice::of(&s), WtChoice::Custom("-M".into()));
+        s.terminal_profile = "{aa}".into();
+        s.choose_terminal("wt.exe".into());
+        assert_eq!(WtChoice::of(&s), WtChoice::Profile(String::new()));
+    }
+
+    #[test]
+    fn what_custom_saves() {
+        assert_eq!(wt_arguments_answer("   "), Ok(String::new()));
+        assert_eq!(wt_arguments_answer(" -d {folder} "), Ok("-d {folder}".to_string()));
+        assert!(wt_arguments_answer(WT_ARGUMENTS_EXAMPLE).is_ok(), "the example can be saved as it is");
+        assert!(wt_arguments_answer("tool --open {folder}").is_err());
+    }
+}
+
+#[cfg(test)]
 mod ext_tests {
     /// A description is shown as written: a path's backslashes, a list-like start and an asterisk are not read as Markdown.
     #[test]
@@ -5982,6 +6144,8 @@ mod ext_tests {
 
 fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     let start_on = rf_win::dialogs::starts_with_windows();
+    // (the fork samples the two loads only while asked, and the ask lasts 30 s: every look at this page renews it)
+    hybrid::watch_load(true);
     let load = hybrid::load_snapshot();
     let pct = |v: Option<f32>| v.map(crate::i18n::pct).unwrap_or_else(|| "—".into());
     let live = format!(
@@ -6324,7 +6488,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             }
             std::thread::spawn(move || {
                 let classes = rf_win::dialog_reg::CLASSES;
-                let r = if dialogs_on { rf_win::dialog_reg::disable(classes) } else { crate::dialog_registration(crate::DialogReg::Enable).map(|_| ()) };
+                let r = crate::set_file_dialogs(!dialogs_on);
                 if let Err(e) = r {
                     log::warn!("file dialogs: {e:#}");
                 }
@@ -6638,6 +6802,7 @@ fn download_update_now(cx: &mut App) {
 const REPO_URL: &str = "https://github.com/gelenmedya/rustyfiles";
 const SITE_URL: &str = "https://rustyfiles.com";
 const DISCORD_URL: &str = "https://discord.gg/rustyfiles";
+const REDDIT_URL: &str = "https://www.reddit.com/r/rustyfilesapp/";
 const ISSUES_URL: &str = "https://github.com/gelenmedya/rustyfiles/issues/new";
 const RELEASES_URL: &str = "https://github.com/gelenmedya/rustyfiles/releases";
 
@@ -6713,6 +6878,7 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
         section(p, t!("Topluluk")),
         link_row(p, "site", L::Globe, t!("Web sitesi"), Some("rustyfiles.com"), |_, _| open_url(SITE_URL)),
         link_row(p, "discord", L::Users, t!("Discord sunucusu"), Some(t!("Soru sor, fikir paylaş, yeni sürümlerden haberdar ol.")), |_, _| open_url(DISCORD_URL)),
+        link_row(p, "reddit", L::MessageCircle, "Reddit", Some("r/rustyfilesapp"), |_, _| open_url(REDDIT_URL)),
         div()
             .px_1()
             .text_xs()
@@ -6847,10 +7013,7 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
         let _ = cx.update(|cx| match kind {
             0 => settings::update(cx, |s| s.background_image = Some(path)),
             1 => settings::update(cx, |s| s.ide_path = path.display().to_string()),
-            4 => settings::update(cx, |s| {
-                s.terminal_path = path.display().to_string();
-                s.terminal_profile.clear();
-            }),
+            4 => settings::update(cx, |s| s.choose_terminal(path.display().to_string())),
             5 => settings::update(cx, |s| s.text_editor_path = path.display().to_string()),
             7 => {
                 if crate::quicklook::valid_override(&path) {
@@ -6969,6 +7132,7 @@ fn program_key_name(key: &str) -> &'static str {
         "git_path" => t!("Git programı"),
         "ide_path" => t!("Kod düzenleyici"),
         "terminal_path" => t!("Terminal"),
+        "terminal_arguments" => t!("Windows Terminal bağımsız değişkenleri"),
         "quicklook_path" => t!("QuickLook program yolu"),
         "text_editor_path" => t!("Metin düzenleyici"),
         "open_rules" => t!("Dosya türlerinin açıldığı programlar"),
@@ -7259,6 +7423,24 @@ mod search_tests {
         assert_eq!(titles("zoom"), vec!["Simge büyütme"]);
         assert_eq!(titles("folder size"), vec!["Klasör boyutlarını hesapla"]);
         assert_eq!(titles("şeffaf"), vec!["Düz arka plan"]);
+    }
+
+    /// Issue 3448: a setting is found by the name of the sub-page it lives on, although its own title and description never
+    /// spell that name ("HyperMouse" found nothing), and by the page's blurb words too.
+    #[test]
+    fn settings_are_found_by_the_name_of_their_page() {
+        let f = |title: &str, sub: Sub| Found { title: title.into(), desc: None, sub, expander: None };
+        let all = vec![f("İmleç hareket bulanıklığı", Sub::HyperMouse), f("Sallayınca imleci büyüt", Sub::HyperMouse), f("Akıcı kaydırma", Sub::Scrolling), f("Kısayollar", Sub::Shortcuts)];
+        let titles = |q: &str| matching(all.clone(), q).into_iter().map(|f| f.title).collect::<Vec<_>>();
+        assert_eq!(titles("HyperMouse"), vec!["İmleç hareket bulanıklığı", "Sallayınca imleci büyüt"]);
+        assert_eq!(titles("hyper mouse"), vec!["İmleç hareket bulanıklığı", "Sallayınca imleci büyüt"]);
+        // the blurb of the page counts: its words find the page's settings
+        assert!(titles("sallayınca büyüyen").contains(&"İmleç hareket bulanıklığı".to_string()));
+        // "Scrolling and mouse" is the page's English name: the one setting on it is found by it and by "fare" in Turkish
+        assert_eq!(titles("kaydırma ve fare"), vec!["Akıcı kaydırma"]);
+        assert!(titles("mouse").contains(&"Akıcı kaydırma".to_string()));
+        // a page name does not pull in settings from other pages
+        assert!(!titles("HyperMouse").contains(&"Kısayollar".to_string()));
     }
 
     /// Pull request 1103: "Klasöre taşı" is a new row of the item menu, so its switch is off by default, and the search finds it by

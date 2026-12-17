@@ -810,19 +810,41 @@ fn sync_corner_patches(cx: &mut App) {
     // The same when the shell window is not Explorer's: with rustyfiles as the shell, ShellAppRuntime (which rf-shellguard starts for
     // the Store apps, issue 771) owns a `Progman` that draws no wallpaper, only the solid "Background" colour of Control Panel, and the
     // row was a pink line along every monitor's bottom edge (the user's PC, 2026-12-11: 195 0 82).
-    let bare = rf_win::desktop::bare::state_now() == rf_core::desktop::cover::bare::State::Bare
-        || rf_win::shellhost::mode::detect() == rf_win::shellhost::ShellMode::Shell;
+    let shell = rf_win::shellhost::mode::detect() == rf_win::shellhost::ShellMode::Shell;
+    let bare = rf_win::desktop::bare::state_now() == rf_core::desktop::cover::bare::State::Bare || shell;
     let Some(host) = cx.try_global::<CoverHost>() else { return };
     for w in &host.windows {
-        let rects = if w.live_active {
-            // While a live wallpaper app draws behind this transparent cover, leave the bottom row unobstructed.
-            Vec::new()
-        } else {
-            let px = (radius as f32 * w.seen.scale_percent as f32 / 100.0).round() as i32;
-            if bare { corners::bottom_rows(w.seen.rect, TRIMMED_ROWS) } else { corners::bottom_patches(w.seen.rect, px, TRIMMED_ROWS) }
+        let rects = match row_patch(w.live_active, shell, bare) {
+            RowPatch::None => Vec::new(),
+            RowPatch::WholeRow => corners::bottom_rows(w.seen.rect, TRIMMED_ROWS),
+            RowPatch::Corners => {
+                let px = (radius as f32 * w.seen.scale_percent as f32 / 100.0).round() as i32;
+                corners::bottom_patches(w.seen.rect, px, TRIMMED_ROWS)
+            }
         };
         rf_win::desktop::cornerpatch::set(w.hwnd, &rects);
     }
+}
+
+/// What a cover window gets in the pixel row it leaves out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RowPatch {
+    None,
+    WholeRow,
+    Corners,
+}
+
+/// Which patch a cover gets, pure. `live`: a live wallpaper app draws behind this cover. `shell`: rustyfiles is the shell.
+/// `bare`: no Explorer's wallpaper is under the cover (always so with rustyfiles as the shell).
+fn row_patch(live: bool, shell: bool, bare: bool) -> RowPatch {
+    // With rustyfiles as the shell the work area is the monitor less at least this row (`shell::live`, also with the dock hidden
+    // automatically), so a maximised window ends above it and the row shows under every maximised window. Beside Explorer a live
+    // wallpaper fills the row and is left alone; as the shell it was a line of the moving wallpaper under the window (the user's PC,
+    // 2026-12-17, Wallpaper Engine), so the row is patched as it is with a still picture.
+    if live && !shell {
+        return RowPatch::None;
+    }
+    if bare { RowPatch::WholeRow } else { RowPatch::Corners }
 }
 
 /// The toolkit's display for a monitor, if it reports one that matches.
@@ -883,7 +905,7 @@ fn create(infos: &[MonitorInfo], index: usize, cx: &mut App) {
         window_background: cover_background(live_active),
         ..Default::default()
     };
-    let handle = match cx.open_window(opts, move |_, cx| {
+    let handle = match cx.open_window_sync(opts, move |_, cx| {
         cx.new(|cx| {
             let mut v = DesktopView::hosted(hosted, cx);
             v.set_live_active(live_active, cx);
@@ -965,7 +987,7 @@ pub fn stop(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     // (explicit names: `use super::*` would bring in the toolkit's own `test` attribute through its glob and break `#[test]`)
-    use super::{ImportOutcome, MonitorInfo, MonitorSpec, Rect, RawPosition, RawView, ImportFailure, Spacing, Store, Settings, import_once, import_view_once, is_same_display, logical_bounds};
+    use super::{ImportOutcome, MonitorInfo, MonitorSpec, Rect, RawPosition, RawView, ImportFailure, RowPatch, Spacing, Store, Settings, import_once, import_view_once, is_same_display, logical_bounds, row_patch};
     use super::source::Mode;
     use rf_core::desktop::geom::Size;
     use rf_core::desktop::items::ItemId;
@@ -1232,5 +1254,18 @@ mod tests {
         let on = Settings { desktop_live_wallpaper: true, ..Default::default() };
         let back = Settings::parse_lenient_pub(&toml::to_string_pretty(&on).unwrap()).unwrap();
         assert!(back.desktop_live_wallpaper);
+    }
+
+    #[test]
+    fn as_the_shell_the_left_out_row_is_patched_under_a_live_wallpaper_too() {
+        // as the shell (always bare): the whole row, with a still picture and with a live one
+        assert_eq!(row_patch(false, true, true), RowPatch::WholeRow);
+        assert_eq!(row_patch(true, true, true), RowPatch::WholeRow, "or a line of the moving wallpaper under every maximised window");
+        // beside Explorer a live wallpaper fills the row and is left alone, bare or not
+        assert_eq!(row_patch(true, false, true), RowPatch::None);
+        assert_eq!(row_patch(true, false, false), RowPatch::None);
+        // beside Explorer with a still picture: as before
+        assert_eq!(row_patch(false, false, true), RowPatch::WholeRow);
+        assert_eq!(row_patch(false, false, false), RowPatch::Corners);
     }
 }

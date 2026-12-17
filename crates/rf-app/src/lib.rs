@@ -1,6 +1,23 @@
 //! rustyfiles ve DirectLook'un ortak kodu; iki program da bu kütüphaneyi kullanır.
 
+#[cfg(target_os = "linux")]
+extern crate rf_linux as rf_win;
+#[cfg(target_os = "linux")]
+#[path = "shell/desktop/typeahead.rs"]
+pub mod desktop_typeahead;
+#[cfg(target_os = "linux")]
+mod linux_stubs;
+#[cfg(target_os = "linux")]
+pub use linux_stubs::{dock, shell, video_thumb};
+#[cfg(target_os = "linux")]
+pub(crate) use linux_stubs::{
+    admin_helper, convert_video_helper, cursor_blur, desktop_page, dock_page, fast_start, glass,
+    glass_watch, gpui_platform_windows, installer, picker, seer, shell_view, shellless, snip,
+    taskbar_preview, update_splash, video_thumb_helper,
+};
+
 mod actions;
+#[cfg(windows)]
 mod admin_helper;
 mod torrent_choice;
 mod state_api;
@@ -10,7 +27,9 @@ mod convert_defaults;
 mod convert_ring;
 mod convert_table;
 mod convert_video;
+#[cfg(windows)]
 mod convert_video_helper;
+#[cfg(windows)]
 mod cursor_blur;
 mod convert_documents;
 mod aliases;
@@ -18,8 +37,9 @@ mod app_icon;
 mod background;
 mod cut_marks;
 pub mod bench;
-mod fast_start;
 mod bench_view;
+#[cfg(windows)]
+mod fast_start;
 mod brand;
 mod settings_transfer;
 mod donate;
@@ -30,6 +50,7 @@ mod hyperdownload;
 mod hd_history;
 mod downloads_view;
 mod archive_dialog;
+mod new_folders;
 mod archive_view;
 mod bookmarks;
 mod bulk_rename;
@@ -40,12 +61,17 @@ mod ctx_menu;
 mod nav_anim;
 mod disk_dupes;
 mod disk_usage;
+#[cfg(windows)]
 pub mod dock;
+#[cfg(windows)]
 mod desktop_page;
+#[cfg(windows)]
 mod dock_page;
 mod fluent_menu;
 mod flyout;
+#[cfg(windows)]
 mod glass;
+#[cfg(windows)]
 mod glass_watch;
 mod liquid;
 mod layout_panel;
@@ -68,13 +94,17 @@ mod logfile;
 mod layouts;
 pub mod look;
 mod image_cache;
+#[cfg(windows)]
 pub mod video_thumb;
+#[cfg(windows)]
 mod video_thumb_helper;
+#[cfg(windows)]
 mod installer;
 mod open_rules_page;
 mod ops;
 mod multi_rename;
 mod organizer;
+#[cfg(windows)]
 mod picker;
 mod nav_touch;
 mod ui_stall;
@@ -82,10 +112,14 @@ mod places;
 mod settings;
 mod settings_merge;
 mod sidebar_groups;
+#[cfg(windows)]
 mod shellless;
+#[cfg(windows)]
 pub mod shell;
+#[cfg(windows)]
 mod snip;
 mod sftp_ask;
+#[cfg(windows)]
 mod shell_view;
 mod select_box;
 mod seasonal;
@@ -97,7 +131,9 @@ mod suggest;
 mod notices;
 mod settings_view;
 mod share;
+#[cfg(windows)]
 mod taskbar_preview;
+#[cfg(windows)]
 mod update_splash;
 mod shelf_view;
 mod status_center;
@@ -115,6 +151,7 @@ mod quick_jump;
 mod quick_search;
 mod quicklook;
 mod run_mode;
+#[cfg(windows)]
 mod seer;
 mod run_names;
 mod settings_rows;
@@ -284,6 +321,37 @@ pub(crate) enum DialogReg {
     Enable,
 }
 
+/// The Open / Save switch as the user sets it (Settings, the quick setup, a settings import): the registration, and beside the
+/// settings file a mark of a switch turned OFF by hand. Only that mark keeps a later Setup from turning the dialogs on again
+/// (`installer::dialogs_on_by_default`, issue 3007). An uninstall takes the registration away without it, so installing again
+/// starts with the dialogs on.
+pub(crate) fn set_file_dialogs(on: bool) -> anyhow::Result<()> {
+    let r = if on { dialog_registration(DialogReg::Enable).map(|_| ()) } else { rf_win::dialog_reg::disable(rf_win::dialog_reg::CLASSES) };
+    if r.is_ok() {
+        mark_file_dialogs_off(!on);
+    }
+    r
+}
+
+fn file_dialogs_off_mark() -> Option<std::path::PathBuf> {
+    settings::path().and_then(|p| p.parent().map(|dir| dir.join("open-save-off")))
+}
+
+/// Writes or removes the mark of [`set_file_dialogs`] (an empty file; a failure only means the next Setup turns the dialogs on).
+pub(crate) fn mark_file_dialogs_off(off: bool) {
+    let Some(mark) = file_dialogs_off_mark() else { return };
+    if off {
+        let _ = std::fs::write(&mark, b"");
+    } else {
+        let _ = std::fs::remove_file(&mark);
+    }
+}
+
+/// Whether the user turned the Open / Save dialogs off by hand (see [`set_file_dialogs`]).
+pub(crate) fn file_dialogs_turned_off_by_hand() -> bool {
+    file_dialogs_off_mark().is_some_and(|mark| mark.exists())
+}
+
 /// Brings the Open/Save dialog registration in line with this build. The registered DLL is a copy of the one next to this exe,
 /// outside the install folder (`%LocalAppData%\rustyfiles\dialog\<build>\`): apps keep it loaded, and an update can't replace an
 /// install folder with a loaded DLL in it. Next to the copy, `rustyfiles-exe.txt` tells the DLL which rustyfiles to start.
@@ -339,7 +407,7 @@ fn delete_old_copies(root: &std::path::Path, keep: &[PathBuf]) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod dialog_copy_tests {
     use std::os::windows::fs::OpenOptionsExt as _;
 
@@ -368,6 +436,22 @@ mod dialog_copy_tests {
     }
 }
 
+/// Whether the Store edition has changed something in Windows that its uninstall would leave behind: the default file manager, the
+/// Open/Save dialogs, Start with Windows, Explorer's auto-hide turned on by the Dock, the helper for the jobs that need administrator
+/// rights, or add-ons. What the launcher outside the package undoes (crates/rf-launcher/src/open.rs).
+fn store_leaves_something() -> bool {
+    let helper = std::env::var_os("ProgramW6432")
+        .or_else(|| std::env::var_os("ProgramFiles"))
+        .is_some_and(|pf| std::path::Path::new(&pf).join(r"rustyfiles-helper\rustyfiles-elevated.exe").exists());
+    let autohide = crate::settings::path().and_then(|p| p.parent().map(|d| d.join(rf_win::taskbar_autohide::NOTE_FILE))).is_some_and(|n| n.exists());
+    rf_win::default_fm::is_enabled(rf_win::default_fm::CLASSES)
+        || rf_win::dialog_reg::any_ours(rf_win::dialog_reg::CLASSES)
+        || rf_win::dialogs::starts_with_windows()
+        || autohide
+        || helper
+        || crate::addons::root().is_some_and(|r| r.exists())
+}
+
 /// This build's copy of the dialog DLL under `root` (made when missing), with `rustyfiles-exe.txt` beside it.
 fn dialog_copy(root: &std::path::Path) -> Option<String> {
     let exe = std::env::current_exe().ok()?;
@@ -392,6 +476,7 @@ fn dialog_copy(root: &std::path::Path) -> Option<String> {
 struct FileLock(#[allow(dead_code)] Option<std::fs::File>);
 
 impl FileLock {
+    #[cfg(windows)]
     fn take(path: &std::path::Path) -> FileLock {
         use std::os::windows::fs::OpenOptionsExt as _;
         for _ in 0..60 {
@@ -402,12 +487,18 @@ impl FileLock {
         }
         FileLock(None)
     }
+
+    #[cfg(not(windows))]
+    fn take(_path: &std::path::Path) -> FileLock {
+        FileLock(None)
+    }
 }
 
 /// Packaged apps' file pickers run in PickerHost.exe, which can only load the registered DLL if
 /// app packages may read it; LocalAppData gives them no access, and the failed load makes the
 /// picker fail (Snipping Tool crashed on Save as). Read and execute for ALL APPLICATION PACKAGES
 /// and ALL RESTRICTED APPLICATION PACKAGES, inherited by the files copied in after.
+#[cfg(windows)]
 fn grant_app_packages(dir: &std::path::Path) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -420,7 +511,10 @@ fn grant_app_packages(dir: &std::path::Path) {
         .status();
 }
 
-#[cfg(test)]
+#[cfg(not(windows))]
+fn grant_app_packages(_dir: &std::path::Path) {}
+
+#[cfg(all(test, windows))]
 mod grant_tests {
     #[test]
     fn app_packages_can_read_the_dialog_folder() {
@@ -551,16 +645,39 @@ fn open_main_window_handle(
     let options = WindowOptions {
         window_bounds: Some(bounds),
         display_id,
-        window_min_size: Some(size(px(720.), px(420.))),
+        window_min_size: Some(size(px(MAIN_WINDOW_MIN_SIZE.0), px(MAIN_WINDOW_MIN_SIZE.1))),
         window_background: crate::theme::window_material(WindowBackgroundAppearance::MicaBackdrop),
+        #[cfg(target_os = "linux")]
+        app_id: Some(installer::window_app_id().into()),
         ..TitleBar::window_options()
     };
-    match gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| Workspace::new(start, ipc, window, cx))) {
+    match crate::look::window::open_root_window_now(options, cx, move |window, cx| cx.new(|cx| Workspace::new(start, ipc, window, cx))) {
         Ok((handle, ws)) => Some((handle, ws)),
         Err(e) => {
             log::error!("open window: {e:#}");
             rf_win::handover::trace("open window: failed");
             None
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+const MAIN_WINDOW_MIN_SIZE: (f32, f32) = (320., 240.);
+
+#[cfg(not(target_os = "windows"))]
+const MAIN_WINDOW_MIN_SIZE: (f32, f32) = (720., 420.);
+
+#[cfg(all(test, target_os = "windows"))]
+mod main_window_min_size_tests {
+    use super::MAIN_WINDOW_MIN_SIZE;
+
+    #[test]
+    fn narrow_columns_and_half_height_zones_fit_at_both_monitor_scales() {
+        let (minimum_width, minimum_height) = MAIN_WINDOW_MIN_SIZE;
+        assert!(minimum_width <= 330.);
+        for (width_px, height_px, dpi_scale) in [(3200., 1840., 2.), (1920., 980., 1.25)] {
+            assert!(minimum_width * dpi_scale <= width_px / 4.);
+            assert!(minimum_height * dpi_scale <= height_px / 2.);
         }
     }
 }
@@ -678,13 +795,21 @@ fn wait_for_the_old_one() {
     let Some(pid) = std::env::var(AFTER_EXIT_ENV).ok().and_then(|p| p.trim().parse::<u32>().ok()) else { return };
     // (not inherited by what this process starts)
     unsafe { std::env::remove_var(AFTER_EXIT_ENV) };
-    use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
-    // SAFETY: a handle to wait on, closed right after
-    unsafe {
-        if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
-            let _ = WaitForSingleObject(h, 10_000);
-            let _ = windows::Win32::Foundation::CloseHandle(h);
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+        // SAFETY: a handle to wait on, closed right after
+        unsafe {
+            if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+                let _ = WaitForSingleObject(h, 10_000);
+                let _ = windows::Win32::Foundation::CloseHandle(h);
+            }
         }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        std::thread::sleep(std::time::Duration::from_millis(400));
     }
 }
 
@@ -829,30 +954,31 @@ fn select_arg(args: &[String]) -> Option<String> {
     (lower.starts_with("/select,") || lower.starts_with("-select,")).then(|| clean(&all[8..])).flatten()
 }
 
-/// The window layer the program is built with is our fork of gpui-pre-windows, and only it.
+/// The window layer the program is built with is rf-gpui, our fork of the official GPUI, and only it.
 ///
-/// WHY. The fork takes the place of the registry's crate through `[patch.crates-io]`, and a patch only applies while its version is
-/// the one the dependency graph asks for. A `cargo update` that moves gpui-kit to a release wanting a newer gpui-pre-windows leaves
-/// the patch unused: cargo only warns, builds the registry's layer, and everything the fork adds (drawing on demand, the drag and
-/// drop fixes, the hybrid renderer) is gone without an error. That happened in a sibling project (rustyeq, 2026-12-04: a minimized
-/// window repainted for every screen refresh). gpui-kit is pinned in the root Cargo.toml for this; the test is the second lock.
+/// WHY. Every gpui crate is taken from the fork through `[patch.crates-io]`, and a patch only applies while its version is the one
+/// the dependency graph asks for. A `cargo update` that moves gpui-kit to a release wanting a newer gpui leaves the patch unused:
+/// cargo only warns, builds the registry's layer, and everything the fork adds (drawing on demand, the drag and drop effects, the
+/// hybrid renderer and the fast start) is gone without an error. That happened in a sibling project (rustyeq, 2026-12-04: a
+/// minimized window repainted for every screen refresh). The patch is in the root Cargo.toml; this test is the lock on it.
 #[cfg(test)]
 mod fork_tests {
     #[test]
     fn the_lock_file_has_one_window_layer_and_it_is_our_fork() {
         let lock = include_str!("../../../Cargo.lock");
-        let mut sources = Vec::new();
-        let mut lines = lock.lines();
-        while let Some(line) = lines.next() {
-            if line.trim() == r#"name = "gpui-pre-windows""# {
-                // (name, version, then the source; a path patch, used while the fork is being changed, has no source line)
-                let source = lines.by_ref().take(2).find(|l| l.starts_with("source = ")).unwrap_or("source = (a local path)");
-                sources.push(source.to_string());
+        for name in ["gpui", "gpui_platform", "gpui_platform_windows", "gpui_renderer_d3d11"] {
+            let mut sources = Vec::new();
+            let mut lines = lock.lines();
+            while let Some(line) = lines.next() {
+                if line.trim() == format!("name = \"{name}\"") {
+                    // (name, version, then the source; a path patch has no source line)
+                    let source = lines.by_ref().take(2).find(|l| l.starts_with("source = ")).unwrap_or("source = (a local path)");
+                    sources.push(source.to_string());
+                }
             }
+            assert_eq!(sources.len(), 1, "exactly one {name} in Cargo.lock: {sources:?}");
+            assert!(!sources[0].contains("registry+"), "{name} comes from the registry, the fork's patch is not applied: {}", sources[0]);
         }
-        assert_eq!(sources.len(), 1, "exactly one gpui-pre-windows in Cargo.lock: {sources:?}");
-        assert!(!sources[0].contains("registry+"), "gpui-pre-windows comes from the registry, the fork's patch is not applied: {}", sources[0]);
-        assert!(sources[0].contains("gelenmedya/gpui-pre-windows") || sources[0].contains("a local path"), "{}", sources[0]);
     }
 }
 
@@ -1047,13 +1173,15 @@ pub fn main() {
     // the id Velopack gives the Start menu / taskbar shortcuts: a pin survives updates
     rf_win::window::set_app_id(installer::window_app_id());
     install_panic_log();
+    // (before any shell code is loaded: see the module)
+    rf_win::fp_guard::install();
     rf_win::shell::suppress_critical_error_dialogs();
     // before any shell icon/thumbnail work: see keep_gdiplus_alive (loader-lock deadlock)
     rf_win::thumbs::keep_gdiplus_alive();
     // Logs go to stderr and to rustyfiles.log in the settings folder; override the level with
     // RUST_LOG, or with log-filter.txt in the settings folder (`logfile::filter_override`: the shell host the guard starts gets no
-    // RUST_LOG of ours). The hybrid renderer (gpui_windows) logs its GPU/CPU switches at info level.
-    let filter = std::env::var("RUST_LOG").ok().filter(|f| !f.trim().is_empty()).or_else(logfile::filter_override).unwrap_or_else(|| "warn,gpui_windows=info,rustyfiles::start=info".to_string());
+    // RUST_LOG of ours). The hybrid renderer (gpui_platform_windows and gpui_renderer_d3d11 in the new fork, gpui_windows before) logs its GPU/CPU switches at info level.
+    let filter = std::env::var("RUST_LOG").ok().filter(|f| !f.trim().is_empty()).or_else(logfile::filter_override).unwrap_or_else(|| "warn,gpui_windows=info,gpui_platform_windows=info,gpui_renderer_d3d11=info,rustyfiles::start=info".to_string());
     env_logger::Builder::new()
         .parse_filters(&filter)
         .target(env_logger::Target::Pipe(Box::new(logfile::Tee::new())))
@@ -1145,8 +1273,8 @@ pub fn main() {
     let arg = arg.filter(|_| !new_window && !downloads_window && hd_follow.is_none());
     let win_e = arg.as_deref() == Some(workspace::WIN_E_ARG);
     let explicit_this_pc = win_e || arg.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(workspace::WIN_E_PLACE));
-    // Keep the existing This PC target when Win+E starts a fresh process.
-    let arg = if win_e { Some(workspace::WIN_E_PLACE.to_string()) } else { arg };
+    // Win+E starting a fresh process opens where File Explorer is set to open (This PC or Home).
+    let arg = if win_e { Some(workspace::win_e_place().to_string()) } else { arg };
     // several folders on the command line (issue 125): a first one that is gone (moved, renamed) is passed over, not handed to Explorer
     // with its error, and the first one that is there opens instead; `first_taken` is how many arguments that used up
     let mut first_taken = 1;
@@ -1297,6 +1425,12 @@ pub fn main() {
         );
         // the switch for the jobs that need administrator rights shows whether the helper's task is there
         crate::admin_helper::refresh_state();
+        // Store edition: while something here would outlive an uninstall (which runs none of our code), the launcher outside the
+        // package looks at each sign-in whether the package is still there, and puts it all back when it is not
+        // (rf_win::package::sync_uninstall_check, notes/design/2026-12-16-store-uninstall-safety.md)
+        if registers && rf_win::package::is_packaged() {
+            rf_win::package::sync_uninstall_check(store_leaves_something());
+        }
     });
 
     // more folders on the command line (`rustyfiles.exe "C:\My Pictures" "D:\My Videos"`): each one a tab of the same window, after the
@@ -1478,9 +1612,11 @@ pub fn main() {
     }
 
     // a drag of files that live inside the source (a mail's attachment, a browser's image) is dropped as files (see rf_win::vfiles)
-    gpui_windows::dnd_hint::set_virtual_reader(rf_win::vfiles::drag_paths);
+    gpui_platform_windows::dnd_hint::set_virtual_reader(rf_win::vfiles::drag_paths);
     // (issue 590: files another program makes in %TEMP% for a drag and takes away after it are kept at the drop)
-    gpui_windows::dnd_hint::set_drop_keeper(rf_win::vfiles::keep_dropped);
+    gpui_platform_windows::dnd_hint::set_drop_keeper(rf_win::vfiles::keep_dropped);
+    // (what draws the first window, the card or the CPU: asked before the window layer makes its devices)
+    gpui_platform_windows::hybrid::set_mode(settings::start_renderer_mode(dock));
     // (the first window on the CPU renderer or on the card: what this machine was like the last time, see `fast_start`)
     fast_start::before_app(!dock && !bar_preview && pick.is_none() && !quick_search && !snip_only && !no_window && !open_look_settings);
     start_mark("before the app");
@@ -1582,9 +1718,17 @@ pub fn main() {
                 } else {
                     start.filter(|l| !(*l == Location::Home && workspace::startup_folder(cx.global::<settings::Settings>()).is_some()))
                 };
-                open_main_window(if open_look_settings { Some(Location::Settings) } else { start }, None, None, cx);
-                start_mark("window opened");
+                // (the window is made from a task, as the window layer wants: made inside this start-up callback its first frame stayed
+                // on the screen while the app went on, the sidebar and the list never drawn, until something else made the window paint)
+                let first = if open_look_settings { Some(Location::Settings) } else { start };
+                cx.spawn(async move |cx| {
+                    let _ = cx.update(|cx| {
+                        open_main_window(first, None, None, cx);
+                        start_mark("window opened");
                 fast_start::remember(cx);
+                    });
+                })
+                .detach();
                 // a copy or move cut off last time: ask to carry it on
                 status_center::offer_resume(cx);
             }

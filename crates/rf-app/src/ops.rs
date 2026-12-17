@@ -1,6 +1,8 @@
 ﻿//! File operations, clipboard, inline rename and the native context menu for a FolderView.
 //! Everything that can block runs on worker threads or the shell STA thread.
 
+#[cfg(target_os = "linux")]
+use crate::gpui_platform_windows;
 use crate::t;
 use std::path::PathBuf;
 
@@ -85,7 +87,8 @@ pub(crate) async fn settle_in_use(paths: Vec<PathBuf>, why: &'static str, skip: 
     let mut force = false;
     loop {
         let held = paths.clone();
-        let holders = cx.background_spawn(async move { lockers::who_holds(&held) }).await.unwrap_or_default();
+        // (waited for a few seconds at most: the window must come even when Windows does not name the programs)
+        let holders = cx.background_spawn(async move { lockers::who_holds_within(&held, std::time::Duration::from_secs(4)) }).await;
         let closable: Vec<u32> = holders.iter().filter(|l| lockers::can_close(l)).map(|l| l.pid).collect();
         let rich = in_use_rich(&paths, &holders);
         let msg = if holders.is_empty() { format!("{why}\n\n{}", t!("Onu kullanan programı ya da pencereyi kapatıp yeniden deneyin.")) } else { why.to_string() };
@@ -372,19 +375,10 @@ impl FolderView {
         if shell {
             crate::shell_view::read_only_notice(cx);
         }
-        let sftp = self.location().path().is_some_and(rf_win::sftp::is_sftp);
-        if sftp {
-            crate::shell_view::sftp_read_only_notice(cx);
-        }
-        shell || sftp
+        shell
     }
 
     pub fn copy_to_clipboard(&mut self, kind: Transfer, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.location().path().is_some_and(rf_win::sftp::is_sftp) {
-            // (an SFTP item on the clipboard would be pasted as a local path: transfers come later, issue 1379)
-            crate::shell_view::sftp_read_only_notice(cx);
-            return;
-        }
         if matches!(self.location(), rf_core::Location::Shell { .. }) {
             // items of a phone: copied out with the shell's engine; a cut deletes them from the device once they were pasted
             crate::shell_view::copy_items(cx, self.selection_shell(), kind == rf_win::fileops::Transfer::Move);
@@ -396,7 +390,7 @@ impl FolderView {
         }
         // items of an FTP server: as a phone's, fetched by Windows' engine into a temp folder and those copies put on the clipboard
         // (issue 223: the clipboard got the `ftp://` addresses, which no paste can use)
-        if paths.first().is_some_and(|p| rf_win::ftp::is_ftp(p)) {
+        if paths.first().is_some_and(|p| rf_win::ftp::is_remote(p)) {
             crate::shell_view::copy_ftp(cx, self.ftp_items(&paths), kind == Transfer::Move);
             return;
         }
@@ -547,7 +541,7 @@ impl FolderView {
                         title,
                         move |_| {
                             for (url, is_dir) in &items {
-                                rf_win::ftp::delete(url, *is_dir)?;
+                                rf_win::remote::delete(url, *is_dir)?;
                             }
                             Ok(true)
                         },
@@ -652,7 +646,7 @@ impl FolderView {
             return;
         }
         let Some(dir) = self.current_dir() else { return };
-        if rf_win::ftp::is_ftp(&dir) {
+        if rf_win::ftp::is_remote(&dir) {
             return;
         }
         let (tx, rx) = oneshot::channel();
@@ -689,21 +683,37 @@ impl FolderView {
         rf_win::sta::run_clipboard(move |owner| {
             let _ = tx.send(rf_win::clipboard::get_files(owner).map_err(|e| log::warn!("paste: {e:#}")).ok().flatten());
         });
-        if rf_win::ftp::is_ftp(&dir) {
-            // FTP: upload the clipboard files (folders are skipped), then refresh
+        if rf_win::ftp::is_remote(&dir) {
+            // FTP or SFTP: upload the clipboard files, folders with all they hold, then refresh
             let url = dir.to_string_lossy().into_owned();
             cx.spawn(async move |this, cx| {
-                if let Ok(Some((paths, _))) = rx.await {
-                    let work = cx.background_spawn(async move {
-                        // (folders with all they hold)
-                        for p in &paths {
-                            if let Err(e) = rf_win::ftp::upload_tree(p, &url) {
-                                log::warn!("ftp upload {p:?}: {e}");
-                            }
-                        }
+                if let Ok(Some((paths, kind))) = rx.await {
+                    // items cut on this same SFTP server: moved there by a rename on the server, nothing goes down and back up
+                    if let Some(urls) = crate::shell_view::take_server_cut(&paths, &url) {
+                        let (tx, done) = oneshot::channel();
+                        let _ = cx.update(|cx| {
+                            crate::status_center::start(cx, t!("Moving on the SFTP server").to_string(), move |_| {
+                                let r = rf_win::sftp::move_into(&urls, &url);
+                                // (the copies on the clipboard have done their part: the items are where they were moved, or stayed)
+                                for p in &paths {
+                                    let _ = if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) };
+                                }
+                                let _ = tx.send(());
+                                r.map(|()| true).map_err(Into::into)
+                            });
+                        });
+                        let _ = done.await;
+                        let _ = this.update(cx, |v, cx| v.refresh(cx));
+                        return;
+                    }
+                    // The upload a drop makes, with the clipboard's own verb (#1716: a cut pasted onto the server was only copied
+                    // there and stayed on this PC); a move deletes the items here once they are all up, and a failure shows in the
+                    // Status Center instead of only in the log.
+                    let _ = cx.update(|cx| {
+                        crate::status_center::transfer_then(cx, kind, paths, dir, move |_, cx| {
+                            let _ = this.update(cx, |v, cx| v.refresh(cx));
+                        })
                     });
-                    work.await;
-                    let _ = this.update(cx, |v, cx| v.refresh(cx));
                 }
             })
             .detach();
@@ -792,7 +802,7 @@ impl FolderView {
             return;
         }
         let Some(dir) = self.current_dir() else { return };
-        if rf_win::ftp::is_ftp(&dir) || crate::archive_view::split(&dir).is_some() {
+        if rf_win::ftp::is_remote(&dir) || crate::archive_view::split(&dir).is_some() {
             return;
         }
         let paths = self.selection_paths();
@@ -847,12 +857,8 @@ impl FolderView {
         if paths.is_empty() {
             return;
         }
-        if rf_win::ftp::is_ftp(&paths[0]) {
+        if rf_win::ftp::is_remote(&paths[0]) {
             self.delete_on_ftp(paths, window, cx);
-            return;
-        }
-        if rf_win::sftp::is_sftp(&paths[0]) {
-            crate::shell_view::sftp_read_only_notice(cx);
             return;
         }
         // inside an archive: remove the entries from it (always asks: there is no recycle bin).
@@ -938,6 +944,27 @@ impl FolderView {
         self.create_new_here(folder, cx);
     }
 
+    /// "New › Folders from a list…": a box for names, one per line, and a folder of each in this folder (issue 2428). Not inside an
+    /// archive, on an FTP server or on a device, where New folder works another way.
+    pub fn create_many_folders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shell_read_only(cx) {
+            return;
+        }
+        let Some(dir) = self.current_dir() else { return };
+        if crate::archive_view::split(&dir).is_some() || rf_win::ftp::is_remote(&dir) {
+            return;
+        }
+        let me = cx.entity().downgrade();
+        crate::new_folders::show(
+            dir,
+            std::rc::Rc::new(move |cx| {
+                let _ = me.update(cx, |v, cx| v.refresh(cx));
+            }),
+            window,
+            cx,
+        );
+    }
+
     /// "New folder" on a device: its name is asked, then the shell's engine makes it and the list is read again.
     fn ask_device_folder(&mut self, parsing: String, window: &mut Window, cx: &mut Context<Self>) {
         let taken: Vec<String> = self.entries.iter().map(|e| e.name.to_lowercase()).collect();
@@ -998,7 +1025,7 @@ impl FolderView {
         }
         let name = if folder { t!("Yeni klasör") } else { t!("Yeni metin belgesi") }.to_string();
         // on an FTP server: the server makes the folder, an empty file is uploaded (issue 223); then the rename box, as anywhere
-        if rf_win::ftp::is_ftp(&dir) {
+        if rf_win::ftp::is_remote(&dir) {
             let taken: Vec<String> = self.entries.iter().map(|e| e.name.to_lowercase()).collect();
             let ext = if folder { "" } else { ".txt" };
             let mut pick = format!("{name}{ext}");
@@ -1008,25 +1035,29 @@ impl FolderView {
                 n += 1;
             }
             let url = dir.to_string_lossy().replace('\\', "/");
-            let made = pick.clone();
             let task = cx.background_spawn(async move {
                 if folder {
-                    return rf_win::ftp::make_dir(&url, &made);
+                    return rf_win::remote::make_dir(&url, &pick).map(|()| pick);
                 }
-                let tmp = std::env::temp_dir().join(format!("rustyfiles-new-{}", std::process::id()));
-                std::fs::create_dir_all(&tmp)?;
-                let file = tmp.join(&made);
-                std::fs::write(&file, b"")?;
-                let r = rf_win::ftp::upload(&file, &url);
-                let _ = std::fs::remove_file(&file);
-                r
+                // (the listing may be older than the server: a name taken since is passed over, not written over, #1716)
+                let mut pick = pick;
+                loop {
+                    match rf_win::remote::new_file(&url, &pick) {
+                        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 100 => {
+                            pick = format!("{name} ({n}){ext}");
+                            n += 1;
+                        }
+                        r => return r.map(|()| pick),
+                    }
+                }
             });
             cx.spawn(async move |this, cx| {
-                if let Err(e) = task.await {
-                    log::warn!("ftp: new item: {e}");
-                    return;
+                match task.await {
+                    Ok(pick) => {
+                        let _ = this.update(cx, |v, cx| v.expect_new_item(Some(pick), cx));
+                    }
+                    Err(e) => log::warn!("ftp: new item: {e}"),
                 }
-                let _ = this.update(cx, |v, cx| v.expect_new_item(Some(pick), cx));
             })
             .detach();
             return;
@@ -1285,13 +1316,13 @@ impl FolderView {
                     }
                     // a folder that is renamed: nothing of ours may hold one under it (issue 1236; see `workspace::release_paths`)
                     let _ = cx.update(|cx| crate::workspace::release_paths(std::slice::from_ref(&f2), cx));
-                    let ftp = rf_win::ftp::is_ftp(&f2);
+                    let ftp = rf_win::ftp::is_remote(&f2);
                     let result = loop {
                         let (tx, rx) = oneshot::channel::<anyhow::Result<bool>>();
                         let (f3, n3) = (f2.clone(), n2.clone());
                         bg("rename", move || {
                             // (an FTP server's item: the server renames it, issue 223)
-                            let r = if ftp { rf_win::ftp::rename(&f3.to_string_lossy(), &n3).map(|()| true).map_err(Into::into) } else { fileops::rename(&f3, &n3) };
+                            let r = if ftp { rf_win::remote::rename(&f3.to_string_lossy(), &n3).map(|()| true).map_err(Into::into) } else { fileops::rename(&f3, &n3) };
                             let _ = tx.send(r);
                             Ok(true)
                         });
@@ -1594,7 +1625,7 @@ impl FolderView {
         }
         // An FTP server's items: Windows' FTP folder hands them over as virtual files too (and our own windows take none), so up to
         // the same size they are downloaded first and dragged as real files that may only be copied (issue 223).
-        if items.first().is_some_and(|p| rf_win::ftp::is_ftp(p)) {
+        if items.first().is_some_and(|p| rf_win::ftp::is_remote(p)) {
             let bytes: u64 = self.selected.iter().filter_map(|&i| self.entries.get(i as usize)).map(|e| e.size).sum();
             if bytes <= DRAG_EXTRACT_MAX {
                 drag_ftp_items_out(self.ftp_items(&items));
@@ -1619,8 +1650,19 @@ fn drag_ftp_items_out(items: Vec<(String, bool)>) {
     std::thread::spawn(move || {
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         let dest = crate::archive_view::temp_root().join(format!("ftp-{stamp:x}"));
-        let real: std::io::Result<Vec<PathBuf>> =
-            std::fs::create_dir_all(&dest).and_then(|()| items.iter().map(|(url, is_dir)| rf_win::ftp::download_into(url, *is_dir, &dest)).collect());
+        // (an item whose name Windows cannot use, or that differs from another only in case, is left out of the drag, #1716)
+        let real: std::io::Result<Vec<PathBuf>> = std::fs::create_dir_all(&dest).and_then(|()| {
+            items
+                .iter()
+                .filter_map(|(url, is_dir)| match rf_win::remote::download_into(url, *is_dir, &dest) {
+                    Err(e) if matches!(e.kind(), std::io::ErrorKind::InvalidInput | std::io::ErrorKind::AlreadyExists) => {
+                        log::info!("drag: left out: {e}");
+                        None
+                    }
+                    r => Some(r),
+                })
+                .collect()
+        });
         let real = match real {
             Ok(r) => r,
             Err(e) => {
@@ -2006,7 +2048,7 @@ mod tests {
     /// Issue 862: the keys whose cursor says "link" make shortcuts; Ctrl alone still copies and Shift alone moves.
     #[test]
     fn alt_or_ctrl_shift_at_the_drop_makes_shortcuts_when_the_source_allows_links() {
-        use gpui_windows::dnd_hint::{COPY, LINK, MOVE};
+        use gpui_platform_windows::dnd_hint::{COPY, LINK, MOVE};
         let all = COPY | MOVE | LINK;
         assert!(super::drop_makes_links(false, false, true, all), "Alt");
         assert!(super::drop_makes_links(true, true, false, all), "Ctrl+Shift");
@@ -2205,9 +2247,9 @@ pub(crate) fn make_shortcuts(paths: &[std::path::PathBuf], dir: &std::path::Path
 }
 
 /// Whether a drop makes shortcuts instead of moving or copying (issue 862): Alt, or Ctrl+Shift, held at the drop, as in Explorer and as
-/// the drag's cursor already says (`gpui_windows::dnd_hint`), when the drag's source allows links (`allowed`, `dnd_hint` bits).
+/// the drag's cursor already says (`gpui_platform_windows::dnd_hint`), when the drag's source allows links (`allowed`, `dnd_hint` bits).
 pub(crate) fn drop_makes_links(ctrl: bool, shift: bool, alt: bool, allowed: u32) -> bool {
-    (alt || (ctrl && shift)) && allowed & gpui_windows::dnd_hint::LINK != 0
+    (alt || (ctrl && shift)) && allowed & gpui_platform_windows::dnd_hint::LINK != 0
 }
 
 /// Copy or move for files dropped from another program (or another of our processes): [`rf_win::dnd::default_transfer`], but a
@@ -2215,7 +2257,7 @@ pub(crate) fn drop_makes_links(ctrl: bool, shift: bool, alt: bool, allowed: u32)
 /// Moving them anyway took the source's own files away, and Windows refused the drop outright before the GPUI fork chose an effect
 /// the source allows: a file dragged from an archive onto the desktop did nothing (2026-11-18).
 pub(crate) fn drop_transfer(sources: &[std::path::PathBuf], dest: &std::path::Path, ctrl: bool, shift: bool) -> rf_win::fileops::Transfer {
-    use gpui_windows::dnd_hint;
+    use gpui_platform_windows::dnd_hint;
     let kind = rf_win::dnd::default_transfer(sources, dest, ctrl, shift);
     if kind == rf_win::fileops::Transfer::Move && dnd_hint::allowed() & dnd_hint::MOVE == 0 { rf_win::fileops::Transfer::Copy } else { kind }
 }
@@ -2240,7 +2282,7 @@ pub(crate) fn drop_on_program(program: PathBuf, files: Vec<PathBuf>, window: &mu
     let (ctrl, shift) = {
         use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_SHIFT};
         (
-            unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) < 0 } || gpui_windows::dnd_hint::allowed() & gpui_windows::dnd_hint::MOVE == 0,
+            unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) < 0 } || gpui_platform_windows::dnd_hint::allowed() & gpui_platform_windows::dnd_hint::MOVE == 0,
             unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) < 0 },
         )
     };

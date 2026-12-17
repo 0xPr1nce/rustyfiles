@@ -1186,6 +1186,7 @@ impl Render for SidebarTree {
                     ScrollDelta::Pixels(d) => f32::from(d.x),
                     // (a line of the wheel is one level: a notch, three lines here, moved the tree 144 px at 48 a line, most of its way)
                     ScrollDelta::Lines(l) => l.x * INDENT,
+                    // (a wheel set to one screen at a time: a page is one notch, three levels)
                 };
                 // (taken here, or the sidebar would scroll up or down by it as well: seen in a test copy)
                 if dx.abs() > 0.01 && this.slide_by(-dx, cx) {
@@ -1262,6 +1263,10 @@ impl Workspace {
             // from the keyboard: not the physical Shift key's classic menu, and next to the row, not at the mouse
             TreeEvent::KeyMenu(path, at) => self.sidebar_menu_at(path.clone(), false, *at, window, cx),
             TreeEvent::Leave => {
+                // (Settings → "tab_focus_cycle": the round goes on from the tree to the left pane)
+                if cx.global::<crate::settings::Settings>().tab_focus_cycle {
+                    self.set_active_pane(false, cx);
+                }
                 self.focus_active(window, cx);
                 self.active_tab().clone().update(cx, |v, cx| v.keyboard_entered(cx));
             }
