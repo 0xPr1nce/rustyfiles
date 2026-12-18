@@ -2976,12 +2976,19 @@ impl FolderView {
             let handle = self.col_scrolls.entry(nd.clone()).or_insert_with(UniformListScrollHandle::new).clone();
             strip = strip.child(static_column("col-next".into(), nd, list, None, Some(handle), p, entity));
         }
-        // the columns pass the window's width with no bar to scroll through them (issue 3572)
+        // the columns pass the window's width with no bar to scroll through them (issue 3572). Hover reveals it as well as scrolling:
+        // clicking a file in the last column keeps the same columns and offset, so no scroll shows the bar again, and after it faded
+        // there was nothing to drag back to the parent columns (reported on 1.3.1-beta.1).
         div()
             .relative()
             .size_full()
             .child(strip)
-            .child(Scrollbar::horizontal(&self.col_scroll).id("columns-hscrollbar").mode(scrollbar_mode()))
+            .child(
+                Scrollbar::horizontal(&self.col_scroll).id("columns-hscrollbar").mode(match scrollbar_mode() {
+                    ScrollbarMode::Always => ScrollbarMode::Always,
+                    _ => ScrollbarMode::Hover,
+                }),
+            )
             .into_any_element()
     }
 
