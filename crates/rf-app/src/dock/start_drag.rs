@@ -320,7 +320,7 @@ impl StartView {
     fn drag_scene(&self, window: &Window, cx: &App) -> Scene {
         let size = window.viewport_size();
         let grid = if self.page == Page::Home && self.query.trim().is_empty() { self.grid_box() } else { None };
-        Scene { viewport: (f32::from(size.width), f32::from(size.height)), grid, island: host::visible_glass_rect(Kind::Middle, cx) }
+        Scene { viewport: (f32::from(size.width), f32::from(size.height)), grid, island: host::visible_glass_rect(Kind::Middle, cx), left: host::visible_glass_rect(Kind::Left, cx) }
     }
 
     // ------------------------------------------------------------------ drawing: the probes
@@ -637,6 +637,14 @@ impl StartView {
                 if let Some(app) = c.picked.app().cloned() {
                     crate::dock::own_pins::pin_start_app(app, cx);
                     // a drop outside the panel: the panel closes
+                    self.finish(cx);
+                }
+            }
+            // let go over the left island (a packaged app, which never becomes a file drag: a classic app's shortcut is a real file
+            // by then, and that island takes it as any dropped file, `left.rs`)
+            rules::Drop::PinToLeft => {
+                if let Some(app) = c.picked.app().cloned() {
+                    crate::dock::own_pins::pin_left_start_app(app, cx);
                     self.finish(cx);
                 }
             }

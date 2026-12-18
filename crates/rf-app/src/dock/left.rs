@@ -54,6 +54,16 @@ pub struct LeftIsland {
     icon_timer_armed: bool,
 }
 
+/// Whether a screen point (device px) is on a dock's left island: inside its glass, and the window under the pointer is the island's
+/// own (where another program's window covers the island, that window is what the pointer is on). What an icon dragged out of the
+/// middle island is let go over.
+pub(super) fn at_screen(at: Option<(i32, i32)>, cx: &App) -> bool {
+    super::host::dock_monitors(cx).into_iter().any(|(mon, _)| {
+        let Some((_, hwnd)) = super::host::island_window_on(mon, Kind::Left, cx) else { return false };
+        rf_win::dock::startdrag::dropped_on_island(at, super::host::visible_glass_rect_on(mon, Kind::Left, cx)) && !rf_win::window::other_window_at_cursor(hwnd)
+    })
+}
+
 /// A launcher's square, the space between two, and the space before the first (dock units).
 const PIN: f32 = plan::BUTTON;
 const PIN_GAP: f32 = 4.0;
@@ -491,6 +501,7 @@ impl Render for LeftIsland {
         let pressed = pal.pressed_fill().hsla();
         // (a button held down on the search field: a plate stronger than the hover's, so that the press can be seen)
         let plate = pal.press_plate().hsla();
+        let drop_fill = pal.hover_fill().hsla();
         let secondary = pal.text_secondary().hsla();
 
         // the Start button: the plate, the logo's size and whether more frames are needed all come from its states at this moment
@@ -680,8 +691,9 @@ impl Render for LeftIsland {
                 .child(text)
         });
 
-        // the pinned apps that are not running, as launchers at the island's right end (issue 137): a click starts the app, a right
-        // click opens its menu, as on the middle island
+        // The launchers at the island's right end: the island's own (apps dropped on it, which stand here whether they run or not)
+        // and, with the setting, the middle island's pinned apps that are not running (issue 137). A click starts the app or brings
+        // its window, a right click opens its menu, as on the middle island; a running one has the middle island's mark under it.
         let launchers = (self.pins_n > 0)
             .then(|| super::host::middle_island_on(self.mon, cx).map(|m| m.read(cx).left_pins(24.0 * k * scale_factor)))
             .flatten()
@@ -694,6 +706,9 @@ impl Render for LeftIsland {
                 for (i, (app, picture)) in pins.into_iter().enumerate() {
                     let glass = self.glass.clone();
                     let (for_click, for_menu, menu_pic) = (app.clone(), app.clone(), picture.clone());
+                    let (running, in_front) = (app.running(), app.active);
+                    let (dw, dh) = super::look::running_dot_size(in_front);
+                    let dot = pal.running_dot(in_front).hsla();
                     let face: AnyElement = match picture {
                         Some(im) => gpui_kit::img(im).size(px(24. * k)).into_any_element(),
                         None => text_14(div(), k).child(plan::initial(&app.name)).into_any_element(),
@@ -709,7 +724,18 @@ impl Render for LeftIsland {
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover))
                             .active(move |s| s.bg(plate))
+                            .relative()
                             .child(face)
+                            .when(running, |d| {
+                                d.child(
+                                    div()
+                                        .absolute()
+                                        .when(!vertical, |d| d.bottom(px(1. * k)).left(px((PIN - dw) / 2. * k)).w(px(dw * k)).h(px(dh * k)))
+                                        .when(vertical, |d| d.right(px(1. * k)).top(px((PIN - dw) / 2. * k)).w(px(dh * k)).h(px(dw * k)))
+                                        .rounded_full()
+                                        .bg(dot),
+                                )
+                            })
                             .on_click(move |_, _, _| super::actions::click_app_reporting(&for_click, rf_win::dock::foreground_root(), |_| {}))
                             .on_mouse_up(MouseButton::Right, move |ev: &MouseUpEvent, window, cx| {
                                 if ev.modifiers.shift {
@@ -735,6 +761,10 @@ impl Render for LeftIsland {
             .on_mouse_up(MouseButton::Right, cx.listener(|me, ev: &MouseUpEvent, _, cx| me.right_click(ev.position, ev.modifiers.shift, cx)))
             // a double click on the same glass shows the desktop (again: brings the windows back), as the island's menu says
             .on_mouse_down(MouseButton::Left, cx.listener(|me, ev: &MouseDownEvent, _, cx| me.left_down(ev.position, ev.click_count, cx)))
+            // A shortcut, a program or a folder dropped anywhere on the island becomes one of its own launchers (from a file list,
+            // the desktop, or the Start panel, whose classic apps are dragged as their shortcut files). The island lights up under it.
+            .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(drop_fill).rounded(px(rf_win::dock::layout::radius() * k)))
+            .on_drop(cx.listener(|_, paths: &ExternalPaths, _, cx| super::own_pins::pin_left_paths(paths.paths().to_vec(), cx)))
             .child(h_flex().size_full().when(!vertical, |d| d.px(px(plan::SIDE_PAD * k))).when(vertical, |d| d.flex_col().py(px(plan::SIDE_PAD * k))).items_center().when(show_logo, |d| d.child(logo)).children(search).children(weather).children(launchers))
     }
 }

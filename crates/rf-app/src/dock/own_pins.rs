@@ -4,6 +4,10 @@
 //! WHICH LIST THE ISLAND SHOWS. Until the user pins or unpins from the dock's own menu, the apps pinned to the Windows taskbar (read
 //! only, as always). The first such change copies the taskbar's pins into `dock-pins.json` and applies the change; from then on that
 //! file is the list and the taskbar's pins are not read for the island. Windows' stores are never written, by this or by anything.
+//!
+//! THE LEFT ISLAND'S OWN LAUNCHERS. An app dropped on the left island (a file, an app of the Start panel, an icon dragged out of the
+//! middle island) goes on a second list in the same file (`PinFile::left`). Those apps stand on the left island whether they run or
+//! not and are not among the middle island's; an app is on one of the two lists. "Unpin" in a launcher's menu takes it off.
 
 use std::path::PathBuf;
 
@@ -42,6 +46,21 @@ pub fn effective_pins() -> Vec<PinnedApp> {
             rf_win::dock::pins::read_pins()
         }
     }
+}
+
+/// The left island's own launchers (apps dropped on that island, `PinFile::left`), as it shows them. They are a list of their own,
+/// in force whether the middle island follows the taskbar or its own file. Blocks (disk): a worker thread.
+pub fn left_launchers() -> Vec<PinnedApp> {
+    // (the list shown last stays while the file cannot be read for a moment, as the middle island's does)
+    static LAST: std::sync::Mutex<Vec<PinnedApp>> = std::sync::Mutex::new(Vec::new());
+    let Some(p) = path() else { return Vec::new() };
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    match ownpins::load_checked(&p) {
+        ownpins::Loaded::Found(f) => *last = f.left_alive(|f| f.exists()),
+        ownpins::Loaded::Absent => last.clear(),
+        ownpins::Loaded::Unreadable => {}
+    }
+    last.clone()
 }
 
 /// The middle islands (one for each monitor's dock), so that a change of the list shows at once instead of at the island's next look
@@ -120,6 +139,113 @@ pub fn pin_start_app(app: rf_win::apps::App, cx: &mut App) {
     .detach();
 }
 
+/// An app of the middle island was dragged onto the left island: it becomes one of that island's own launchers (its pin moves there,
+/// or one is made for a running app). On a worker thread; the islands read the lists when the file is written.
+pub fn pin_left_app(app: DockApp, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let done = cx.background_executor().spawn(async move { apply_with(|f| f.pin_left_app(&app)) }).await;
+        left_done(done, cx);
+    })
+    .detach();
+}
+
+/// Files were dropped on the left island: every shortcut, program and folder among them becomes a launcher there (other files are
+/// not launchers and are left out). On a worker thread.
+pub fn pin_left_paths(paths: Vec<PathBuf>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let done = cx
+            .background_executor()
+            .spawn(async move {
+                let mut last = Ok(Changed::Same);
+                for path in paths {
+                    let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                    let is_dir = path.is_dir();
+                    match add_left_path(&path, is_dir, name) {
+                        Ok(Changed::Written) => last = Ok(Changed::Written),
+                        Ok(Changed::Same) => {}
+                        Err(e) => {
+                            if !matches!(last, Ok(Changed::Written)) {
+                                last = Err(e);
+                            }
+                        }
+                    }
+                }
+                last
+            })
+            .await;
+        left_done(done, cx);
+    })
+    .detach();
+}
+
+/// An app of the Start panel was let go over the left island (a packaged app; a classic app arrives as its shortcut file,
+/// [`pin_left_paths`]). On a worker thread.
+pub fn pin_left_start_app(app: rf_win::apps::App, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let done = cx
+            .background_executor()
+            .spawn(async move {
+                use rf_win::dock::startdrag;
+                let shortcut = startdrag::shortcut_of(&app);
+                let Some(pin) = startdrag::dock_pin_of(&app, shortcut.as_deref()) else { return Ok(Changed::Same) };
+                left_pin_added(pin)
+            })
+            .await;
+        left_done(done, cx);
+    })
+    .detach();
+}
+
+fn left_done(done: Result<Changed, ownpins::ChangeError>, cx: &mut gpui_kit::AsyncApp) {
+    match done {
+        Ok(Changed::Written) => {
+            log::info!("dock: the left island got a launcher of its own");
+            let _ = cx.update(reload_islands);
+        }
+        Ok(Changed::Same) => log::info!("dock: what was dropped on the left island is there already, or is nothing that can be started"),
+        Err(e) => log::warn!("dock: cannot add what was dropped on the left island: {e:?}"),
+    }
+}
+
+/// Adds a pin read from a shortcut or an app to the left island's list. Its shortcut is copied into the dock's own folder only when
+/// the launcher is new to the dock (a pin the middle island holds moves over with the copy it already has).
+fn left_pin_added(pin: PinnedApp) -> Result<Changed, ownpins::ChangeError> {
+    let folder = path().and_then(|p| p.parent().map(|d| d.join(COPIES)));
+    apply_with(move |f| {
+        let mut tried = f.clone();
+        if !tried.pin_left(ownpins::OwnPin::from_pinned(&pin)) {
+            return false;
+        }
+        if tried.pins.len() < f.pins.len() {
+            *f = tried;
+            return true;
+        }
+        let own = match &folder {
+            Some(dir) => rf_win::dock::startdrag::localized(pin, dir),
+            None => pin,
+        };
+        f.pin_left(ownpins::OwnPin::from_pinned(&own))
+    })
+}
+
+/// Makes a launcher of the left island from a dropped file: a shortcut as the taskbar's pins are read (its program and
+/// AppUserModelID are what a running window is matched by, so the launcher shows that its app runs and a click brings the window
+/// instead of starting a second copy), a program, or a folder (opened in rustyfiles). Any other file changes nothing.
+fn add_left_path(path: &std::path::Path, is_dir: bool, name: String) -> Result<Changed, ownpins::ChangeError> {
+    let is_link = !is_dir && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
+    if is_link {
+        let (link, shown) = (path.to_path_buf(), name.clone());
+        let read = rf_win::sta::call(std::time::Duration::from_secs(15), move || rf_win::dock::pins::pinned_from_shortcut(&link, &shown)).flatten();
+        if let Some(pin) = read {
+            return left_pin_added(pin);
+        }
+    }
+    match desktop_path_pin(path, is_dir, name)? {
+        Some(pin) => apply_with(|f| f.pin_left(pin)),
+        None => Ok(Changed::Same),
+    }
+}
+
 /// Pins a desktop virtual icon (e.g. This PC, Recycle Bin, User Files, Control Panel, Network) to the dock's pin list.
 pub fn pin_desktop_virtual(kind: rf_core::desktop::virtuals::VirtualKind, name: String, cx: &mut App) {
     cx.spawn(async move |cx| {
@@ -186,6 +312,15 @@ fn apply_desktop_virtual(kind: rf_core::desktop::virtuals::VirtualKind, name: St
 }
 
 fn apply_desktop_path(path: &std::path::Path, is_dir: bool, name: String) -> Result<Changed, ownpins::ChangeError> {
+    match desktop_path_pin(path, is_dir, name)? {
+        Some(pin) => apply_with(|f| f.pin_custom(pin)),
+        None => Ok(Changed::Same),
+    }
+}
+
+/// The pin a shortcut (`.lnk`), a program (`.exe`) or a folder makes; `None` for any other file. A shortcut is copied into the dock's
+/// own folder here.
+fn desktop_path_pin(path: &std::path::Path, is_dir: bool, name: String) -> Result<Option<ownpins::OwnPin>, ownpins::ChangeError> {
     use ownpins::{IconRec, LaunchRec, OwnPin};
     if is_dir {
         let exe = std::env::current_exe().map_err(|e| ownpins::ChangeError::Disk(e.to_string()))?;
@@ -196,7 +331,7 @@ fn apply_desktop_path(path: &std::path::Path, is_dir: bool, name: String) -> Res
             launch: LaunchRec::Exe { path: exe, args: format!("\"{}\"", path.display()) },
             icon: IconRec::File { path: path.to_path_buf() },
         };
-        return apply_with(|f| f.pin_custom(pin));
+        return Ok(Some(pin));
     }
     let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     if ext == "lnk" {
@@ -210,7 +345,7 @@ fn apply_desktop_path(path: &std::path::Path, is_dir: bool, name: String) -> Res
             launch: LaunchRec::Link { path: target.clone() },
             icon: IconRec::File { path: target },
         };
-        return apply_with(|f| f.pin_custom(pin));
+        return Ok(Some(pin));
     }
     if ext == "exe" {
         let pin = OwnPin {
@@ -220,9 +355,9 @@ fn apply_desktop_path(path: &std::path::Path, is_dir: bool, name: String) -> Res
             launch: LaunchRec::Exe { path: path.to_path_buf(), args: String::new() },
             icon: IconRec::File { path: path.to_path_buf() },
         };
-        return apply_with(|f| f.pin_custom(pin));
+        return Ok(Some(pin));
     }
-    Ok(Changed::Same)
+    Ok(None)
 }
 
 fn apply_start_app(app: &rf_win::apps::App) -> Result<Changed, ownpins::ChangeError> {

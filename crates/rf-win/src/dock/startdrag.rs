@@ -168,6 +168,8 @@ pub enum Where {
     Panel,
     /// Over the dock's middle island.
     Island,
+    /// Over the dock's left island (Start, search): an app let go there becomes one of that island's own launchers.
+    LeftIsland,
     /// Anywhere else.
     Outside,
 }
@@ -181,6 +183,8 @@ pub struct Scene {
     pub grid: Option<Grid>,
     /// The dock's middle island, screen device px.
     pub island: Option<Rect>,
+    /// The dock's left island, screen device px.
+    pub left: Option<Rect>,
 }
 
 /// Where the pointer is. `panel` is the pointer in panel pixels (they run on outside the window while the window holds the mouse),
@@ -193,6 +197,9 @@ pub fn where_is(panel: (f32, f32), screen: (i32, i32), scene: &Scene) -> Where {
     if scene.island.is_some_and(|r| r.contains(screen.0, screen.1)) {
         return Where::Island;
     }
+    if scene.left.is_some_and(|r| r.contains(screen.0, screen.1)) {
+        return Where::LeftIsland;
+    }
     Where::Outside
 }
 
@@ -203,6 +210,8 @@ pub enum Drop {
     Reorder { to: usize },
     /// The app is added to the dock's own pins (at the end of the pinned part).
     PinToDock,
+    /// The app becomes a launcher of the dock's left island (at the end of that island's own list).
+    PinToLeft,
     /// A real file drag starts (an app's shortcut, a recommended file): the target decides.
     HandToSystem,
     /// Everything stays as it was.
@@ -218,9 +227,10 @@ pub fn drop_for(item: Item, at: Where, from: Option<usize>, system_ok: bool) -> 
         // a file is a real drag from the first moment
         (Item::Recommended, _) => Drop::HandToSystem,
         (Item::Pinned | Item::Folder, Where::Grid(slot)) => if from == Some(slot) { Drop::Nothing } else { Drop::Reorder { to: slot } },
-        (Item::Folder, Where::Island | Where::Outside) => Drop::NotAllowed,
+        (Item::Folder, Where::Island | Where::LeftIsland | Where::Outside) => Drop::NotAllowed,
         (Item::Listed, Where::Grid(_)) | (_, Where::Panel) => Drop::Nothing,
         (_, Where::Island) => Drop::PinToDock,
+        (_, Where::LeftIsland) => Drop::PinToLeft,
         (_, Where::Outside) => if system_ok { Drop::HandToSystem } else { Drop::NotAllowed },
     }
 }
@@ -1061,13 +1071,19 @@ mod tests {
 
     #[test]
     fn where_the_pointer_is_comes_from_the_rectangles() {
-        let scene = Scene { viewport: (642.0, 720.0), grid: Some(grid()), island: Some(Rect::new(800, 1300, 1700, 1380)) };
+        let scene = Scene { viewport: (642.0, 720.0), grid: Some(grid()), island: Some(Rect::new(800, 1300, 1700, 1380)), left: Some(Rect::new(20, 1300, 400, 1380)) };
         // inside the panel: over a cell, or elsewhere in the panel
         assert_eq!(where_is((40.0, 70.0), (40, 70), &scene), Where::Grid(18));
         assert_eq!(where_is((40.0, 400.0), (40, 400), &scene), Where::Panel);
         // outside the panel: over the island's rectangle (screen px), or anywhere else
         assert_eq!(where_is((900.0, 600.0), (1000, 1340), &scene), Where::Island);
         assert_eq!(where_is((900.0, 600.0), (1000, 1200), &scene), Where::Outside);
+        // over the left island's rectangle: an app let go there is that island's launcher; a folder of pins cannot go there
+        assert_eq!(where_is((-600.0, 600.0), (100, 1340), &scene), Where::LeftIsland);
+        assert_eq!(drop_for(Item::Pinned, Where::LeftIsland, Some(2), false), Drop::PinToLeft);
+        assert_eq!(drop_for(Item::Listed, Where::LeftIsland, None, true), Drop::PinToLeft);
+        assert_eq!(drop_for(Item::Folder, Where::LeftIsland, Some(1), true), Drop::NotAllowed);
+        assert_eq!(where_is((-600.0, 600.0), (100, 1340), &Scene { left: None, ..scene }), Where::Outside);
         assert_eq!(where_is((-5.0, 100.0), (-5, 100), &scene), Where::Outside, "left of the window");
         assert_eq!(where_is((300.0, 720.0), (300, 720), &scene), Where::Outside, "the window's bottom edge is outside it");
         // the all-apps page has no grid
