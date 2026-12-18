@@ -41,6 +41,8 @@ struct State {
     /// The themes of the store (`themes.json`), read when the page is first shown.
     themes: Option<Result<ThemeList, String>>,
     themes_loading: bool,
+    /// The search box over the add-ons (made by [`ensure_search`] too): the list is short today and will not stay so.
+    addon_search: Option<Entity<InputState>>,
     /// The search box over the themes (made by [`ensure_search`]: an input needs a window) and what it was last read as.
     theme_search: Option<Entity<InputState>>,
     theme_query: String,
@@ -92,8 +94,40 @@ fn matching_themes(list: &[ThemeInfo], hay: &[String], query: &str, filter: Them
         .collect()
 }
 
-/// The search box of the themes, made on first need (called by the settings page, which has the window).
+/// The indexes (into the list) of the add-ons that match the typed words: every word has to be somewhere in what the page says
+/// about the add-on (`words_of`: its name, its maker, what it is and what it does, in the user's language and in the list's own).
+/// Nothing typed: all of them.
+fn matching_addons(list: &[AddonInfo], query: &str, words_of: impl Fn(&AddonInfo) -> String) -> Vec<usize> {
+    let words: Vec<String> = query.split_whitespace().map(rf_core::entry::fold_case).collect();
+    if words.is_empty() {
+        return (0..list.len()).collect();
+    }
+    (0..list.len())
+        .filter(|&i| {
+            let hay = rf_core::entry::fold_case(&words_of(&list[i]));
+            words.iter().all(|w| hay.contains(w.as_str()))
+        })
+        .collect()
+}
+
+/// Everything the page says about an add-on, as one text for the search.
+fn addon_words(info: &AddonInfo) -> String {
+    let mut text = format!("{} {} {}", info.name, info.id, info.author.as_deref().unwrap_or(""));
+    for part in [Some(summary(info)), details(info), info.summary.clone(), info.description.clone()].into_iter().flatten() {
+        text.push(' ');
+        text.push_str(&part);
+    }
+    text
+}
+
+/// The search boxes of the add-ons and of the themes, made on first need (called by the settings page, which has the window).
 pub fn ensure_search(window: &mut Window, cx: &mut App) {
+    if state(cx).addon_search.is_none() {
+        let e = cx.new(|cx| InputState::new(window, cx).placeholder(t!("Eklenti ara")));
+        // typing redraws the page (the box is not part of a view of its own)
+        cx.observe(&e, |_, cx| cx.refresh_windows()).detach();
+        state(cx).addon_search = Some(e);
+    }
     if state(cx).theme_search.is_some() {
         return;
     }
@@ -1489,8 +1523,33 @@ pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
     if manifest.addons.is_empty() {
         out.push(notice(p, L::Package, t!("Şu an kurulabilecek bir eklenti yok."), Some(t!("Yeni eklentiler çıkınca burada görünür.")), None));
     }
+    // the search over them (the user, 2026-12-18: "there are not many now, there will be"): the same box as the themes' below
+    let search = state(cx).addon_search.clone();
+    let query = search.as_ref().map(|e| e.read(cx).value().trim().to_string()).unwrap_or_default();
+    if let (Some(e), false) = (&search, manifest.addons.is_empty()) {
+        out.push(
+            h_flex()
+                .h(px(32.))
+                .w(px(280.))
+                .max_w_full()
+                .px_2()
+                .gap_1()
+                .items_center()
+                .rounded(crate::theme::RADIUS_SM)
+                .bg(p.hover)
+                .border_1()
+                .border_color(p.border)
+                .child(Icon::new(L::Search).size(px(14.)).flex_shrink_0().text_color(p.text_secondary))
+                .child(crate::text_menu::input(e).appearance(false).cleanable(true))
+                .into_any_element(),
+        );
+    }
+    let shown = matching_addons(&manifest.addons, &query, addon_words);
+    if shown.is_empty() && !manifest.addons.is_empty() {
+        out.push(notice(p, L::SearchX, t!("Eşleşen eklenti yok"), Some(t!("Başka bir ad ya da başka bir sözcük yazın.")), None));
+    }
     // a list: each add-on one row, opened in place for the rest of it (`addon_row`)
-    let rows: Vec<AnyElement> = manifest.addons.iter().map(|info| addon_row(info, p, cx)).collect();
+    let rows: Vec<AnyElement> = shown.iter().map(|&i| addon_row(&manifest.addons[i], p, cx)).collect();
     if !rows.is_empty() {
         out.push(v_flex().w_full().gap_2().children(rows).into_any_element());
     }
@@ -1502,7 +1561,7 @@ pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ThemeFilter, ThemeInfo, decode_logo, downloading, has_settings, matching_themes};
+    use super::{ThemeFilter, ThemeInfo, decode_logo, downloading, has_settings, matching_addons, matching_themes};
     use serde_json::json;
 
     #[test]
@@ -1538,6 +1597,21 @@ mod tests {
         assert_eq!(matching_themes(&list, &hay, "", ThemeFilter::Light), vec![1, 2]);
         assert_eq!(matching_themes(&list, &hay, "NORD lee", ThemeFilter::All), vec![0]);
         assert!(matching_themes(&list, &hay, "nord", ThemeFilter::Light).is_empty());
+    }
+
+    /// The add-ons' search: every typed word has to be in what the page says about the add-on, in any case; nothing typed shows all.
+    #[test]
+    fn the_add_on_search_finds_by_name_maker_and_what_it_does() {
+        let list: crate::addons::Manifest = serde_json::from_slice(&std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../addons.json")).unwrap()).unwrap();
+        let words = |a: &crate::addons::AddonInfo| format!("{} {} {} {}", a.name, a.id, a.author.as_deref().unwrap_or(""), a.summary.as_deref().unwrap_or(""));
+        let ids = |q: &str| matching_addons(&list.addons, q, words).into_iter().map(|i| list.addons[i].id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids("").len(), list.addons.len());
+        assert_eq!(ids("   ").len(), list.addons.len());
+        assert_eq!(ids("HYPERTASK"), ["hypertask"]);
+        assert_eq!(ids("hyper"), ["hyperdownload", "hypertask"]);
+        assert!(ids("hyper task download").is_empty(), "every word has to match");
+        assert_eq!(ids("task hyper"), ["hypertask"], "in any order");
+        assert!(ids("no such add-on anywhere").is_empty());
     }
 
     /// An automatic update waits while something downloads, not while a finished torrent seeds.
