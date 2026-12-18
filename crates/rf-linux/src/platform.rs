@@ -3884,6 +3884,8 @@ pub mod portable {
     pub fn mark_window(_hwnd: isize, _app_id: &str) {}
 }
 
+pub mod props;
+
 pub mod psd_thumb {
     use std::path::Path;
     use crate::thumbs::Bgra;
