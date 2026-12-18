@@ -1526,8 +1526,45 @@ pub mod fileops {
     }
     /// (Windows only: there a name such as `nul` is a device's; here it is a file like any other)
     pub fn device_named(_p: &Path) -> bool { false }
-    pub fn rename(_path: &Path, _new_name: &str) -> anyhow::Result<bool> {
-        anyhow::bail!("not implemented on Linux yet")
+    /// Gives `path` the name `new_name` in its own folder, as Windows' rename does without a shell window: an item that already
+    /// has the name is not replaced (the app asks before; on Linux a change of case only is another name), and a name that would
+    /// put the item into another folder is refused. Renaming in a folder, Undo of a rename and the desktop's rename all come here.
+    pub fn rename(path: &Path, new_name: &str) -> anyhow::Result<bool> {
+        anyhow::ensure!(
+            !new_name.is_empty() && new_name != "." && new_name != ".." && !new_name.contains(['/', '\0']),
+            "invalid name: {new_name:?}"
+        );
+        let to = path.with_file_name(new_name);
+        match rename_no_replace(path, &to) {
+            Ok(()) => {}
+            // a file system without RENAME_NOREPLACE (some FUSE ones): the plain rename, when nothing has that name yet
+            Err(e) if matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)) => {
+                if std::fs::symlink_metadata(&to).is_ok() {
+                    return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists).into());
+                }
+                std::fs::rename(path, &to)?;
+            }
+            // FAT and exFAT (USB sticks) take a.txt and A.txt for the same name: a change of case only finds "itself" there, and
+            // goes through a passing name
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && same_file(path, &to) => {
+                let passing = unique_name(path.parent().unwrap_or(Path::new(".")), &format!(".rf-rename-{}", std::process::id()), "");
+                std::fs::rename(path, &passing)?;
+                if let Err(e) = std::fs::rename(&passing, &to) {
+                    let _ = std::fs::rename(&passing, path);
+                    return Err(e.into());
+                }
+            }
+            Err(e) => return Err(e.into()),
+        }
+        Ok(true)
+    }
+    /// Whether two paths name the very same item (the same device and inode).
+    fn same_file(a: &Path, b: &Path) -> bool {
+        use std::os::unix::fs::MetadataExt as _;
+        match (std::fs::symlink_metadata(a), std::fs::symlink_metadata(b)) {
+            (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
+            _ => false,
+        }
     }
     pub fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
         use std::ffi::CString;
@@ -1580,7 +1617,53 @@ pub mod fileops {
 
     #[cfg(test)]
     mod tests {
-        use super::ByteProgress;
+        use super::{ByteProgress, rename};
+
+        fn folder(tag: &str) -> std::path::PathBuf {
+            let d = std::env::temp_dir().join(format!("rf-rename-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            d
+        }
+
+        #[test]
+        fn a_file_and_a_folder_take_the_new_name_in_their_own_folder() {
+            let d = folder("plain");
+            std::fs::write(d.join("a.txt"), b"x").unwrap();
+            std::fs::create_dir(d.join("sub")).unwrap();
+            assert!(rename(&d.join("a.txt"), "b.txt").unwrap());
+            assert!(rename(&d.join("sub"), "Sub 2").unwrap());
+            assert!(!d.join("a.txt").exists() && std::fs::read(d.join("b.txt")).unwrap() == b"x");
+            assert!(d.join("Sub 2").is_dir());
+            // a change of case only is another name on Linux
+            assert!(rename(&d.join("b.txt"), "B.txt").unwrap());
+            assert!(d.join("B.txt").exists());
+            std::fs::remove_dir_all(&d).unwrap();
+        }
+
+        #[test]
+        fn an_item_with_the_new_name_is_not_replaced() {
+            let d = folder("clash");
+            std::fs::write(d.join("a.txt"), b"a").unwrap();
+            std::fs::write(d.join("b.txt"), b"b").unwrap();
+            let e = rename(&d.join("a.txt"), "b.txt").unwrap_err();
+            assert_eq!(e.downcast_ref::<std::io::Error>().map(|e| e.kind()), Some(std::io::ErrorKind::AlreadyExists));
+            assert_eq!(std::fs::read(d.join("b.txt")).unwrap(), b"b");
+            assert!(d.join("a.txt").exists());
+            std::fs::remove_dir_all(&d).unwrap();
+        }
+
+        #[test]
+        fn a_name_that_leads_into_another_folder_is_refused() {
+            let d = folder("bad");
+            std::fs::write(d.join("a.txt"), b"a").unwrap();
+            std::fs::create_dir(d.join("sub")).unwrap();
+            for bad in ["", ".", "..", "sub/a.txt", "../a.txt", "a\0b"] {
+                assert!(rename(&d.join("a.txt"), bad).is_err(), "{bad:?}");
+            }
+            assert!(d.join("a.txt").exists() && !d.join("sub/a.txt").exists());
+            std::fs::remove_dir_all(&d).unwrap();
+        }
 
         /// The interface reads the counters while the copy thread writes them. A `done` read
         /// beside an older, smaller `total` must not read as past the end, or the bar shows the
