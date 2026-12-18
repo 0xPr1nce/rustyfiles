@@ -1784,6 +1784,14 @@ fn launch_window_start(msg: &str, has_browser_window: bool, loc: Location, prefs
     WindowStart::At(loc)
 }
 
+/// A request that names no folder: a plain start (empty), Win+E and an explicit Home. With `reuse_window_on_launch` such a request
+/// only brings the open window forward: it has nothing to show that the window does not show already. (A plain start was covered
+/// already; Win+E, which the Dock and the key layer hand over as `--win-e`, and an explicit Home still got a Home tab each time.)
+pub(crate) fn names_no_folder(msg: &str) -> bool {
+    let t = msg.trim();
+    t.is_empty() || t == WIN_E_ARG || t == rf_core::history::HOME_SHELL_PARSING
+}
+
 pub fn route_ipc(msg: String, cx: &mut App) {
     route_ipc_shown(msg, cx);
 }
@@ -1861,7 +1869,7 @@ pub fn route_ipc_shown(msg: String, cx: &mut App) -> bool {
         None => (msg, false),
     };
     // Settings → `reuse_window_on_launch`: a start with no folder only brings the open window forward, no new tab
-    if msg.trim().is_empty() && !ours && cx.global::<crate::settings::Settings>().reuse_window_on_launch && bring_forward_open_window(cx) {
+    if names_no_folder(&msg) && !ours && cx.global::<crate::settings::Settings>().reuse_window_on_launch && bring_forward_open_window(cx) {
         crate::shell::desktop::open::mark("main: the open window was brought forward, no tab");
         return true;
     }
@@ -13273,6 +13281,21 @@ mod picker_single_pane_tests {
         for page in [Location::Settings, Location::RecycleBin, Location::Downloads] {
             assert!(super::should_reuse_tab(&page, false));
             assert!(super::should_reuse_tab(&page, true));
+        }
+    }
+}
+
+#[cfg(test)]
+mod launch_reuse_tests {
+    use super::{WIN_E_ARG, names_no_folder};
+
+    #[test]
+    fn a_request_without_a_folder_is_a_plain_start_win_e_or_home() {
+        for m in ["", "  ", "\n", WIN_E_ARG, rf_core::history::HOME_SHELL_PARSING] {
+            assert!(names_no_folder(m), "{m:?}");
+        }
+        for m in [r"C:\Users", "shell:RecycleBinFolder", "--quick-search", "\u{1}select:C:/a.txt"] {
+            assert!(!names_no_folder(m), "{m:?}");
         }
     }
 }
