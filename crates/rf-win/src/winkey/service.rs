@@ -424,6 +424,7 @@ impl<F: KeyFeed> KeyService<F> {
         if self.chord_strikes == 2 {
             log::warn!("keys: Alt was let go where the hook could not see it; the switcher is closed");
             shared.close_current_chord();
+            self.watchdog.clear();
             (self.deliver)(Posted::Lost);
         }
     }
@@ -473,6 +474,7 @@ impl<F: KeyFeed> KeyService<F> {
         let mut layer = KeyLayer::new(shared.clone(), self.mask.clone(), l, r).with_alt_held(lalt, ralt).with_probe(self.probe.clone());
         shared.set_chord_held(false);
         let _ = shared.take_reset();
+        let _ = shared.take_forget_alt();
         shared.set_believed(Tracked { win: l || r, alt: lalt || ralt });
         // every event the hook is called for is counted in the shared state, against the canary's count at the beats
         let counted = shared.clone();
@@ -847,6 +849,36 @@ mod tests {
         assert_eq!(got.last(), Some(&Posted::Lost), "{got:?}");
         // the chord is over without waiting for the interface: the arrow now passes
         assert!(!r.svc.feed_mut().push_raw(0x25, 0x4B, LLKHF_ALTDOWN, true));
+    }
+
+    #[test]
+    fn closing_a_held_chord_after_a_missed_alt_release_resyncs_believed_alt_without_reinstalling() {
+        let mut r = rig();
+        r.svc.set_wanted(false, true).unwrap();
+        r.svc.heartbeat(false);
+        r.svc.feed_mut().push_raw(VK_LMENU, 0x38, LLKHF_ALTDOWN, true);
+        r.probe.set(VK_LMENU, true);
+        assert!(r.svc.feed_mut().push_raw(VK_TAB, 0x0F, LLKHF_ALTDOWN, true), "opens");
+        r.svc.feed_mut().push_raw(VK_TAB, 0x0F, LLKHF_ALTDOWN, false);
+        // Wait for the dispatcher thread to deliver the opening Chord before watch_chord posts Lost on the main thread.
+        assert_eq!(wait_for(&r.got, 1).len(), 1);
+        // Alt is released where the hook does not see it.
+        r.probe.set(VK_LMENU, false);
+        for t in [1_300u64, 1_550, 1_800, 2_050] {
+            r.clock.set(t);
+            assert_eq!(r.svc.heartbeat(false), Beat::Fine, "at {t}");
+        }
+        assert!(!r.svc.shared().unwrap().believed().alt);
+        let got = wait_for(&r.got, 2);
+        assert_eq!(got.last(), Some(&Posted::Lost), "{got:?}");
+        // A later Alt press must still be tracked by the layer so holding it does not trigger Disagreement.
+        r.svc.feed_mut().push_raw(VK_LMENU, 0x38, LLKHF_ALTDOWN, true);
+        r.probe.set(VK_LMENU, true);
+        assert!(r.svc.shared().unwrap().believed().alt);
+        for t in [2_300u64, 2_550, 2_800] {
+            r.clock.set(t);
+            assert_eq!(r.svc.heartbeat(false), Beat::Fine, "at {t}");
+        }
     }
 
     #[test]

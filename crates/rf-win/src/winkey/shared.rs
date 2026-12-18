@@ -114,6 +114,8 @@ pub struct Shared {
     open_seq: AtomicU32,
     /// What the hook last saw of the tracked keys that reached the system.
     believed: AtomicU8,
+    /// Set when the interface closes a held chord after seeing Alt up on the keyboard: the callback clears its held Alt flags on its next event.
+    forget_alt: AtomicBool,
     /// The chord is open as a HELD one (the layer believes Alt is down and a switcher is up): written by the callback after each
     /// event, read at the beats, which compare it with the keyboard's own state of Alt.
     chord_held: AtomicBool,
@@ -145,6 +147,7 @@ impl Shared {
             chord_reset: AtomicU32::new(0),
             open_seq: AtomicU32::new(0),
             believed: AtomicU8::new(0),
+            forget_alt: AtomicBool::new(false),
             chord_held: AtomicBool::new(false),
             mask_failed: AtomicU32::new(0),
             hook_events: AtomicU64::new(0),
@@ -204,6 +207,8 @@ impl Shared {
     pub fn close_current_chord(&self) {
         let n = self.open_seq.load(Ordering::Relaxed);
         self.chord_held.store(false, Ordering::Relaxed);
+        self.believed.fetch_and(!2, Ordering::Relaxed);
+        self.forget_alt.store(true, Ordering::Release);
         self.chord_closed(((n & 0xFFFF) as u16).max(1));
     }
 
@@ -333,6 +338,10 @@ impl Shared {
             return None;
         }
         Some(Reset { seq: (v >> 1) as u16, give_up: v & 1 != 0 })
+    }
+
+    pub fn take_forget_alt(&self) -> bool {
+        self.forget_alt.swap(false, Ordering::AcqRel)
     }
 
     pub fn set_chord_held(&self, held: bool) {

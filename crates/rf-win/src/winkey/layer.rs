@@ -117,6 +117,10 @@ impl KeyLayer {
 
     /// One key event. True: the key is swallowed.
     pub fn on_event(&mut self, k: &RawKey) -> bool {
+        if self.shared.take_forget_alt() {
+            self.held.lalt = false;
+            self.held.ralt = false;
+        }
         // the switcher closed by itself, or could not be opened: the chord of that opening is over
         if let Some(r) = self.shared.take_reset()
             && r.seq == self.seq
