@@ -23,12 +23,17 @@
 //!    alone down before it (or of S, with Shift also down and nothing else), is swallowed and posted; its auto-repeats are swallowed; its release is swallowed because its press was (also after the
 //!    layer stood down); ONE mask key is sent for the hold, so that Windows' own Start does not open when the Windows key comes up
 //!    (the system never saw a key between the press and the release). The Windows key itself is still never swallowed.
+//! 9. While the clipboard panel is open (`Shared::clip_open`, a lease the interface renews at each beat): Up, Down, Home, End, PageUp,
+//!    PageDown, Enter, Esc and Delete, pressed with no Ctrl, Shift, Alt or Windows key held, are swallowed and posted as `ClipKey`
+//!    (Enter, Esc and Delete once per press; the moves repeat). Every other key passes, so typing goes to the program in front.
+//!    A release of a taken key is swallowed because its press was, also after the panel closed or the layer stood down; injected
+//!    events and events told late pass.
 
 use std::sync::Arc;
 
 use super::machine::{VK_D, VK_E, VK_I, VK_LWIN, VK_X, VK_OEM_PERIOD, VK_R, VK_RWIN, VK_S, VK_SPACE, VK_V, WinMachine, WinOutcome};
 use super::mask::MaskSender;
-use super::queue::Posted;
+use super::queue::{ClipKey, Posted};
 use super::service::KeyProbe;
 use super::shared::{Shared, Tracked};
 use crate::switcher::chord::{Chord, Effect, Key};
@@ -67,6 +72,8 @@ pub struct KeyLayer {
     combo_down: [bool; 23],
     /// The mask key was sent for the current Windows-key hold because a chord of ours took a key.
     combo_masked: bool,
+    /// The clipboard panel's keys whose press was swallowed and whose release is still to come, indexed by `ClipKey::index`.
+    clip_down: [bool; 9],
     /// The keyboard's own state, asked once at the press of E or D (see `on_event`); `None` in the layer's unit tests that do not need it.
     probe: Option<Arc<dyn KeyProbe>>,
 }
@@ -86,6 +93,7 @@ impl KeyLayer {
             remote_keys: [None; 2],
             combo_down: [false; 23],
             combo_masked: false,
+            clip_down: [false; 9],
             probe: None,
         }
     }
@@ -261,12 +269,48 @@ impl KeyLayer {
             return !log_only;
         }
 
+        // ---- the clipboard panel's keys
+        if let Some(taken) = self.clip_step(k, stale, log_only) {
+            return taken;
+        }
+
         // ---- Alt+Tab
         let swallow = self.chord_step(k, stand_down, log_only);
         let swallow = swallow && !log_only;
         self.note(k, swallow);
         self.shared.set_chord_held(self.chord.is_open_held());
         swallow
+    }
+
+    /// The clipboard panel's keys (rule 9). `Some(swallow)` when the event is one of its keys and was decided here, `None` otherwise.
+    fn clip_step(&mut self, k: &RawKey, stale: bool, log_only: bool) -> Option<bool> {
+        let key = ClipKey::from_vk(k.vk)?;
+        let slot = key.index();
+        if !k.down {
+            // a release follows its press, whatever state the layer is in
+            if self.clip_down[slot] && !k.injected() {
+                self.clip_down[slot] = false;
+                return Some(!log_only);
+            }
+            return None;
+        }
+        if k.injected() || k.late {
+            return None;
+        }
+        if self.clip_down[slot] {
+            // an auto-repeat of a key we took: the moves repeat, the rest is swallowed quietly
+            if key.repeats() {
+                self.shared.post(Posted::ClipKey(key));
+            }
+            return Some(!log_only);
+        }
+        let alt = k.flags & LLKHF_ALTDOWN != 0;
+        if stale || !self.shared.clip_open() || k.mods.shift() || k.mods.ctrl() || alt || self.win.any_down() {
+            return None;
+        }
+        self.clip_down[slot] = true;
+        self.shared.post(Posted::ClipKey(key));
+        Some(!log_only)
     }
 
     fn chord_step(&mut self, k: &RawKey, stand_down: bool, log_only: bool) -> bool {
@@ -1718,5 +1762,130 @@ mod tests {
         assert!(!r.win_up(VK_LWIN));
         assert!(r.posted().is_empty());
         assert_eq!(r.mask.sent(), 0);
+    }
+
+    // ---------------------------------------------------------------- the clipboard panel's keys (rule 9)
+
+    const UP: u32 = 0x26;
+    const DOWN: u32 = 0x28;
+    const ENTER: u32 = 0x0D;
+    const DELETE: u32 = 0x2E;
+
+    fn open_panel(r: &Rig) {
+        r.shared.set_clip_open(true, r.clock.now_ms() + 100_000);
+    }
+
+    #[test]
+    fn clip_keys_are_swallowed_only_while_open() {
+        let mut r = rig();
+        assert!(!r.feed.push_raw(DOWN, 0x50, 0, true), "closed: the key passes");
+        r.feed.push_raw(DOWN, 0x50, 0, false);
+        assert_eq!(r.posted(), vec![]);
+        open_panel(&r);
+        for (key, k) in [(UP, ClipKey::Up), (DOWN, ClipKey::Down), (ENTER, ClipKey::Enter), (ESC, ClipKey::Esc), (DELETE, ClipKey::Delete)] {
+            assert!(r.feed.push_raw(key, 0x50, 0, true), "open: the press is swallowed");
+            assert!(r.feed.push_raw(key, 0x50, 0, false), "and so is the release");
+            assert_eq!(r.posted(), vec![Posted::ClipKey(k)]);
+        }
+    }
+
+    #[test]
+    fn clip_open_never_swallows_with_ctrl_alt_shift_or_win_held() {
+        let mut r = rig();
+        open_panel(&r);
+        r.feed.push_raw(VK_LCONTROL, 0x1D, 0, true);
+        assert!(!r.feed.push_raw(DOWN, 0x50, 0, true));
+        r.feed.push_raw(DOWN, 0x50, 0, false);
+        r.feed.push_raw(VK_LCONTROL, 0x1D, 0, false);
+        r.feed.push_raw(VK_LSHIFT, 0x2A, 0, true);
+        assert!(!r.feed.push_raw(DOWN, 0x50, 0, true));
+        r.feed.push_raw(DOWN, 0x50, 0, false);
+        r.feed.push_raw(VK_LSHIFT, 0x2A, 0, false);
+        assert!(!r.feed.push_raw(DOWN, 0x50, ALT_DOWN, true), "Alt held");
+        r.feed.push_raw(DOWN, 0x50, ALT_DOWN, false);
+        r.win_down(VK_LWIN);
+        assert!(!r.feed.push_raw(DOWN, 0x50, 0, true), "Windows key held");
+        r.feed.push_raw(DOWN, 0x50, 0, false);
+        r.win_up(VK_LWIN);
+        assert_eq!(r.posted().iter().filter(|p| matches!(p, Posted::ClipKey(_))).count(), 0);
+    }
+
+    #[test]
+    fn clip_key_up_follows_its_down_after_the_panel_closed() {
+        let mut r = rig();
+        open_panel(&r);
+        assert!(r.feed.push_raw(ENTER, 0x1C, 0, true));
+        r.shared.set_clip_open(false, 0);
+        assert!(r.feed.push_raw(ENTER, 0x1C, 0, false), "the release of a taken press is swallowed though the panel is closed");
+        assert!(!r.feed.push_raw(ENTER, 0x1C, 0, false), "and only once");
+        assert!(!r.feed.push_raw(ENTER, 0x1C, 0, true), "a new press passes now");
+        r.feed.push_raw(ENTER, 0x1C, 0, false);
+    }
+
+    #[test]
+    fn clip_open_fails_open_on_a_stale_heartbeat() {
+        let mut r = rig();
+        open_panel(&r);
+        r.clock.set(r.clock.now_ms() + STALE_AFTER_MS + 1);
+        assert!(!r.feed.push_raw(DOWN, 0x50, 0, true), "no beat for a second: every key passes");
+        r.feed.push_raw(DOWN, 0x50, 0, false);
+        assert_eq!(r.posted().iter().filter(|p| matches!(p, Posted::ClipKey(_))).count(), 0);
+    }
+
+    #[test]
+    fn clip_open_expires_at_its_deadline() {
+        let mut r = rig();
+        let now = r.clock.now_ms();
+        r.shared.set_clip_open(true, now + 500);
+        r.clock.set(now + 499);
+        assert!(r.shared.clip_open());
+        assert!(r.feed.push_raw(DOWN, 0x50, 0, true), "before the deadline the key is ours");
+        r.feed.push_raw(DOWN, 0x50, 0, false);
+        r.clock.set(now + 500);
+        r.shared.beat(false); // (keeps the heartbeat fresh; the lease is renewed by it, so close it first to look at the bare deadline)
+        assert!(r.shared.clip_open(), "a beat renews the lease");
+        r.shared.set_clip_open(true, now + 600);
+        r.clock.set(now + 600);
+        assert!(!r.shared.clip_open(), "at the deadline it is over");
+        assert!(!r.feed.push_raw(UP, 0x48, 0, true), "so the key passes again");
+        r.feed.push_raw(UP, 0x48, 0, false);
+    }
+
+    #[test]
+    fn letters_and_digits_pass_while_the_panel_is_open() {
+        let mut r = rig();
+        open_panel(&r);
+        for vk in [A, 0x42, 0x31, 0x39, 0x20, 0x08, GRAVE, 0x25, 0x27] {
+            assert!(!r.feed.push_raw(vk, 0x1E, 0, true), "{vk:#x} passes");
+            assert!(!r.feed.push_raw(vk, 0x1E, 0, false));
+        }
+        assert_eq!(r.posted(), vec![]);
+    }
+
+    #[test]
+    fn an_injected_clip_key_passes_and_the_moves_repeat_but_delete_does_not() {
+        let mut r = rig();
+        open_panel(&r);
+        assert!(!r.feed.push_raw(DOWN, 0x50, LLKHF_INJECTED, true), "a program's key is never ours");
+        r.feed.push_raw(DOWN, 0x50, LLKHF_INJECTED, false);
+        assert!(r.feed.push_raw(DOWN, 0x50, 0, true));
+        assert!(r.feed.push_raw(DOWN, 0x50, 0, true), "the auto-repeat is swallowed too");
+        assert!(r.feed.push_raw(DELETE, 0x53, 0, true));
+        assert!(r.feed.push_raw(DELETE, 0x53, 0, true));
+        assert_eq!(r.posted(), vec![Posted::ClipKey(ClipKey::Down), Posted::ClipKey(ClipKey::Down), Posted::ClipKey(ClipKey::Delete)]);
+    }
+
+    #[test]
+    fn win_v_still_posts_the_combo() {
+        use crate::winkey::Combo;
+        use crate::shellhost::input_panel::View;
+        let mut r = rig();
+        r.shared.set_combos(true);
+        open_panel(&r);
+        r.win_down(VK_LWIN);
+        assert!(r.feed.push_raw(VK_V, 0x2F, 0, true), "Win+V is swallowed as before");
+        r.feed.push_raw(VK_V, 0x2F, 0, false);
+        r.win_up(VK_LWIN);
+        assert_eq!(r.posted(), vec![Posted::WinCombo(Combo::InputPanel(View::Clipboard))]);
     }
 }
