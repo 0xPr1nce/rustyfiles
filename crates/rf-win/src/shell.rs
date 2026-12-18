@@ -633,6 +633,31 @@ pub fn open_terminal_admin(dir: &Path) -> anyhow::Result<()> {
     off_ui(|| open_terminal_admin_here(dir))
 }
 
+/// Starts `program` with `args` in `dir` as administrator (Windows asks for permission): the terminal add-on, when it is the
+/// terminal chosen, for "Open in terminal as administrator". A "no" at the prompt is not an error.
+pub fn run_elevated(program: &Path, args: &[String], dir: &Path) -> anyhow::Result<()> {
+    off_ui(|| {
+        ensure_com();
+        let (file, args, verb, cwd) = (wide(program), wide(command_line(args)), wide("runas"), wide(dir));
+        let mut info = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+            lpVerb: PCWSTR(verb.as_ptr()),
+            lpFile: PCWSTR(file.as_ptr()),
+            lpParameters: PCWSTR(args.as_ptr()),
+            lpDirectory: PCWSTR(cwd.as_ptr()),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        match unsafe { ShellExecuteExW(&mut info) } {
+            Ok(()) => Ok(()),
+            // ERROR_CANCELLED: the user said no at the prompt
+            Err(e) if e.code().0 as u32 == 0x8007_04C7 => Ok(()),
+            Err(e) => Err(e.into()),
+        }
+    })
+}
+
 fn open_terminal_admin_here(dir: &Path) -> anyhow::Result<()> {
     let run = |file: &str, args: &str| -> windows::core::Result<()> {
         ensure_com();
