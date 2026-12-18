@@ -19,6 +19,8 @@ use rf_core::transfer::{self as xfer, OpStats, Outcome, Pace, Stage};
 use rf_win::fileops::{self, ByteProgress, Tracker, Transfer};
 
 use crate::theme::{self, Palette};
+#[cfg(target_os = "linux")]
+use crate::gpui_platform_windows;
 
 #[derive(Clone, PartialEq)]
 pub enum OpPhase {
@@ -1172,7 +1174,7 @@ fn transfer_now(
     }
     // onto an FTP server: the server's own upload, folders with all they hold (Windows' FTP folder cannot be reached through its
     // engine, issue 223); a move deletes the local items once they are all up
-    if rf_win::ftp::is_ftp(&dest) {
+    if rf_win::ftp::is_remote(&dest) {
         let url = dest.to_string_lossy().replace('\\', "/");
         let title = format!("{}: {} → {}", t!("Kopyalanıyor"), named(&sources), short(&dest));
         let (reread, noted) = reread_after();
@@ -1188,7 +1190,7 @@ fn transfer_now(
             move |_| {
                 noted.note(kind, &sources, &dest);
                 for s in &sources {
-                    rf_win::ftp::upload_tree(s, &url)?;
+                    rf_win::remote::upload_tree(s, &url)?;
                 }
                 if kind == Transfer::Move {
                     fileops::delete(&sources, false)?;
@@ -1212,7 +1214,13 @@ fn transfer_now(
     let landed = arrived.clone();
     let top = dest.clone();
     let (reread, noted) = reread_after();
+    // a tag follows its item to where a move takes it (it followed a rename only: Discord, 2026-12-17). What is tagged is looked up
+    // here, before the move; where each went is read from the engine's pairs on the worker, and the tags are moved when it is done
+    let tagged = if kind == Transfer::Move { crate::tags::under(cx, &sources) } else { Vec::new() };
+    let tag_moves = Arc::new(std::sync::Mutex::new(Vec::<(std::path::PathBuf, std::path::PathBuf)>::new()));
+    let tags_went = tag_moves.clone();
     let on_done: OnDone = Box::new(move |_, cx: &mut App| {
+        crate::tags::follow(cx, &std::mem::take(&mut *tag_moves.lock().unwrap()));
         if let Some(f) = after {
             f(std::mem::take(&mut *arrived.lock().unwrap()), cx);
         }
@@ -1244,6 +1252,7 @@ fn transfer_now(
             fileops::transfer_tracked(kind, &sources, &dest, t.clone())
         };
         let pairs = t.results.lock().unwrap().clone();
+        *tags_went.lock().unwrap() = rf_core::tags::moved_to(&tagged, &pairs);
         // what now sits directly in the destination: the new item, or the folder a merge went into
         let mut tops: Vec<std::path::PathBuf> = Vec::new();
         let mut seen = std::collections::HashSet::new();
@@ -1573,6 +1582,20 @@ pub fn extract_pick(cx: &mut App, archives: Vec<std::path::PathBuf>) {
             let to = if archives.len() == 1 { ExtractTo::Into(dir) } else { ExtractTo::SmartInto(dir) };
             extract_to(cx, archives, to);
         });
+    })
+    .detach();
+}
+
+/// Asks for a folder (Windows' folder dialog) and copies the items there: F5 of Total Commander's keys in a tab with one pane.
+pub fn copy_pick(cx: &mut App, sources: Vec<std::path::PathBuf>) {
+    let (tx, rx) = futures::channel::oneshot::channel::<Option<std::path::PathBuf>>();
+    let title = t!("Klasöre kopyala").to_string();
+    rf_win::sta::run(move |owner| {
+        let _ = tx.send(rf_win::dialogs::pick(owner, &title, rf_win::dialogs::Pick::Folder));
+    });
+    cx.spawn(async move |cx| {
+        let Ok(Some(dest)) = rx.await else { return };
+        cx.update(|cx| transfer(cx, Transfer::Copy, sources, dest));
     })
     .detach();
 }
@@ -1967,7 +1990,7 @@ pub fn convert_tables(cx: &mut App, sources: Vec<std::path::PathBuf>, format: rf
 
 /// A place only Windows' own engine reaches: an item of a shell folder (a phone's, `::{...}`) or of an FTP server.
 fn is_shell_name(p: &std::path::Path) -> bool {
-    p.to_string_lossy().starts_with("::") || rf_win::ftp::is_ftp(p)
+    p.to_string_lossy().starts_with("::") || rf_win::ftp::is_remote(p)
 }
 
 /// Items of a shell folder (a phone's) deleted for good by Windows' engine (the device has no recycle bin), then `after`.
@@ -2387,7 +2410,13 @@ fn render_op(ops: &Entity<Ops>, op: &OpState, p: &Palette, cx: &App) -> AnyEleme
                         .gap_2()
                         .text_xs()
                         .text_color(p.text_secondary)
-                        .child(div().flex_shrink_0().text_color(color).child(status))
+                        // a failure's reason wraps instead of running out of the card: an SFTP cut's "Not copied"
+                        // names every item it left on the server, and cut short it hid which ones (#1716)
+                        .child(if matches!(op.phase, OpPhase::Failed(_)) {
+                            div().flex_1().min_w_0().text_color(color).child(status)
+                        } else {
+                            div().flex_shrink_0().text_color(color).child(status)
+                        })
                         .children(op.current.clone().filter(|_| running).map(|c| {
                             div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(c)
                         }))
@@ -3092,7 +3121,7 @@ fn update_row(p: &Palette) -> Option<AnyElement> {
                                     if store {
                                         cx.open_url(crate::settings_view::STORE_PAGE);
                                     } else {
-                                        std::thread::spawn(crate::installer::restart_to_update);
+                                        crate::installer::restart_to_update_saving(cx);
                                     }
                                 }),
                         )
@@ -3170,8 +3199,8 @@ pub fn update_toast(p: &Palette, picker: bool, dismissed: Option<&str>) -> Optio
                             .cursor_pointer()
                             .hover(|s| s.opacity(0.9))
                             .child(t!("Yeniden başlat"))
-                            .on_click(|_, _, _| {
-                                std::thread::spawn(crate::installer::restart_to_update);
+                            .on_click(|_, _, cx| {
+                                crate::installer::restart_to_update_saving(cx);
                             }),
                     )
                     .child(

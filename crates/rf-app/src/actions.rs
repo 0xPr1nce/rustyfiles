@@ -83,6 +83,9 @@ gpui_kit::actions!(
         ComparePanes,
         /// The files of the same name, size and time in the two compared panes read and compared byte by byte.
         CompareContents,
+        /// The subfolders of the two compared panes compared too, or no longer: a folder with something different inside is marked,
+        /// and opening it in one pane opens it in the other.
+        CompareSubfolders,
         /// The active pane of a compared tab selects what is worth copying to the other one (missing there, newer, or not the same).
         SelectCompareDifferences,
         ToggleCommandPalette,

@@ -3962,7 +3962,7 @@ dependencies = [
 
 [[package]]
 name = "gpustress"
-version = "1.3.0-beta.2"
+version = "1.3.1-beta.1"
 dependencies = [
  "windows",
 ]
@@ -7613,7 +7613,7 @@ dependencies = [
 
 [[package]]
 name = "rf-app"
-version = "1.3.0-beta.2"
+version = "1.3.1-beta.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -7638,6 +7638,7 @@ dependencies = [
  "rf-core",
  "rf-dialog",
  "rf-elevate",
+ "rf-linux",
  "rf-nearby",
  "rf-player",
  "rf-win",
@@ -7659,7 +7660,7 @@ dependencies = [
 
 [[package]]
 name = "rf-archive"
-version = "1.3.0-beta.2"
+version = "1.3.1-beta.1"
 dependencies = [
  "anyhow",
  "bzip2",
@@ -7683,7 +7684,7 @@ dependencies = [
 
 [[package]]
 name = "rf-convert"
-version = "1.3.0-beta.2"
+version = "1.3.1-beta.1"
 dependencies = [
  "anyhow",
  "calamine",
@@ -7709,7 +7710,7 @@ dependencies = [
 
 [[package]]
 name = "rf-core"
-version = "1.3.0-beta.2"
+version = "1.3.1-beta.1"
 dependencies = [
  "anyhow",
  "chardetng",
@@ -7727,7 +7728,7 @@ dependencies = [
 
 [[package]]
 name = "rf-dialog"
-version = "1.3.0-beta.2"
+version = "1.3.1-beta.1"
 dependencies = [
  "embed-resource",
  "serde",
@@ -7738,7 +7739,7 @@ dependencies = [
 
 [[package]]
 name = "rf-elevate"
-version = "1.3.0-beta.2"
+version = "1.3.1-beta.1"
 dependencies = [
  "embed-resource",
  "rayon",
@@ -7747,7 +7748,7 @@ dependencies = [
 
 [[package]]
 name = "rf-glass"
-version = "1.3.0-beta.2"
+version = "1.3.1-beta.1"
 dependencies = [
  "crossbeam-channel",
  "log",
@@ -7758,7 +7759,7 @@ dependencies = [
 
 [[package]]
 name = "rf-jxl"
-version = "1.3.0-beta.2"
+version = "1.3.1-beta.1"
 dependencies = [
  "image",
  "jxl-image-rs-integration",
@@ -7768,15 +7769,17 @@ dependencies = [
 
 [[package]]
 name = "rf-launcher"
-version = "1.3.0-beta.2"
+version = "1.3.1-beta.1"
 dependencies = [
+ "anyhow",
  "embed-resource",
  "windows",
+ "windows-registry",
 ]
 
 [[package]]
 name = "rf-linux"
-version = "1.3.0-beta.2"
+version = "1.3.1-beta.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -7798,7 +7801,7 @@ dependencies = [
 
 [[package]]
 name = "rf-nearby"
-version = "1.3.0-beta.2"
+version = "1.3.1-beta.1"
 dependencies = [
  "anyhow",
  "blake3",
@@ -7818,7 +7821,7 @@ dependencies = [
 
 [[package]]
 name = "rf-player"
-version = "1.3.0-beta.2"
+version = "1.3.1-beta.1"
 dependencies = [
  "anyhow",
  "fast_image_resize",
@@ -7835,15 +7838,19 @@ dependencies = [
 
 [[package]]
 name = "rf-shellguard"
-version = "1.3.0-beta.2"
+version = "1.3.1-beta.1"
 dependencies = [
  "embed-resource",
  "windows",
 ]
 
 [[package]]
+name = "rf-startup"
+version = "1.3.1-beta.1"
+
+[[package]]
 name = "rf-win"
-version = "1.3.0-beta.2"
+version = "1.3.1-beta.1"
 dependencies = [
  "anyhow",
  "blake3",
@@ -7867,6 +7874,7 @@ dependencies = [
  "rf-core",
  "rf-glass",
  "rf-shellguard",
+ "rf-startup",
  "roxmltree 0.20.0",
  "russh",
  "russh-sftp",
@@ -8197,7 +8205,7 @@ dependencies = [
 
 [[package]]
 name = "rustdecoder"
-version = "1.3.0-beta.2"
+version = "1.3.1-beta.1"
 dependencies = [
  "crc32fast",
  "flate2",
