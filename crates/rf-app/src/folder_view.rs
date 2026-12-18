@@ -5553,12 +5553,8 @@ impl FolderView {
 
     /// Items a command acts on: the marked ones, else (Total Commander's keys) the one under the cursor. Entry numbers, in order.
     fn acted_on(&self) -> Vec<u32> {
-        let mut v: Vec<u32> = self.selected.iter().copied().collect();
-        if v.is_empty() && self.tc_on {
-            v.extend(self.cursor.and_then(|c| self.visible.get(c)).copied());
-        }
-        v.sort_unstable();
-        v
+        let under_cursor = self.cursor.and_then(|c| self.visible.get(c)).copied();
+        acted_on_of(&self.selected, self.tc_on, under_cursor)
     }
 
     /// Moves the keyboard focus (the outline) without touching the selection: the Explorer walk with Ctrl+arrows, whose
@@ -8693,9 +8689,9 @@ impl FolderView {
 
     /// The selected items of a shell folder, in list order.
     pub(crate) fn selection_shell(&self) -> Vec<rf_win::shellfolder::ShellChild> {
-        let mut v: Vec<u32> = self.selected.iter().copied().collect();
-        v.sort_unstable();
-        v.into_iter().filter_map(|i| self.shell_items.get(i as usize).cloned()).collect()
+        // (as on a disk: with Total Commander's keys and nothing marked, the item under the cursor; such an item has no path to be
+        // found by, so it is taken from its place in the shell list)
+        self.acted_on().into_iter().filter_map(|i| self.shell_items.get(i as usize).cloned()).collect()
     }
 
     /// The item's new path when it was just renamed and the rename has not landed on the disk yet.
@@ -11924,6 +11920,19 @@ mod tile_tests {
     }
 
     #[test]
+    fn a_phone_item_under_the_cursor_is_acted_on_when_nothing_is_marked() {
+        // a phone's item has no path: Delete, F8 and Shift+Del reach it through its place in the shell list (`selection_shell`)
+        use std::collections::HashSet;
+        let none: HashSet<u32> = HashSet::new();
+        let marked: HashSet<u32> = [5, 2].into_iter().collect();
+        assert_eq!(super::acted_on_of(&none, true, Some(3)), vec![3]);
+        assert_eq!(super::acted_on_of(&none, false, Some(3)), Vec::<u32>::new());
+        assert_eq!(super::acted_on_of(&none, true, None), Vec::<u32>::new());
+        assert_eq!(super::acted_on_of(&marked, true, Some(3)), vec![2, 5]);
+        assert_eq!(super::acted_on_of(&marked, false, Some(3)), vec![2, 5]);
+    }
+
+    #[test]
     fn shell_layout_keys_and_item_paths() {
         use super::{Location, columns_walk_continues, own_layout_key, shell_items_have_paths, tags_col_shown, typing_starts_search, up_reselect_name};
         use rf_win::shellfolder::ShellChild;
@@ -12017,6 +12026,17 @@ fn typing_starts_search(to_search: bool, to_filter: bool, has_path: bool, in_she
         return None;
     }
     Some(to_search && !in_shell)
+}
+
+/// The entry numbers a command acts on, in order: the marked ones, else (`cursor_acts`: Total Commander's keys, the list has the
+/// keyboard) the one under the cursor. Pure.
+fn acted_on_of(selected: &HashSet<u32>, cursor_acts: bool, under_cursor: Option<u32>) -> Vec<u32> {
+    let mut v: Vec<u32> = selected.iter().copied().collect();
+    if v.is_empty() && cursor_acts {
+        v.extend(under_cursor);
+    }
+    v.sort_unstable();
+    v
 }
 
 fn shell_items_have_paths(items: &[rf_win::shellfolder::ShellChild]) -> bool {

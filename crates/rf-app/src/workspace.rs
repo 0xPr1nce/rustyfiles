@@ -4271,7 +4271,9 @@ impl Workspace {
         let (focused, renaming, dual, folder) = {
             let v = view.read(cx);
             // (a folder, or search results: not Home, the Recycle Bin or a shell place, whose items are no files to copy or move)
-            let folder = matches!(v.location(), Location::Path(_) | Location::Search { .. }) || (v.dual && is_device_folder(v.location()));
+            // (F8 deletes in a phone's folder with one pane as well: nothing is copied there, so no other pane is needed)
+            let folder = matches!(v.location(), Location::Path(_) | Location::Search { .. })
+                || (is_device_folder(v.location()) && (v.dual || k == TcKey::Delete));
             (v.focus.is_focused(window), v.renaming.is_some(), v.dual, folder)
         };
         if !focused || renaming || !folder {

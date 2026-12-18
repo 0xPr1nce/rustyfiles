@@ -597,6 +597,23 @@ impl FolderView {
         let what = if items.len() == 1 { format!("\"{}\"", items[0].name) } else { crate::i18n::items(items.len()) };
         let paths: Vec<PathBuf> = items.iter().map(|c| c.fs_path.clone().unwrap_or_else(|| PathBuf::from(&c.parsing))).collect();
         let view = cx.entity().downgrade();
+        // Total Commander's question (Settings → `tc_confirm_ops`) stands in for the app's own, listing the items by name
+        if self.tc_on && cx.global::<crate::settings::Settings>().tc_confirm_ops {
+            let names: Vec<String> = items.iter().map(|c| c.name.clone()).collect();
+            crate::tc_confirm::show_delete_named(
+                names,
+                true,
+                move |cx| {
+                    let view = view.clone();
+                    crate::status_center::delete_in_shell(cx, paths.clone(), move |cx| {
+                        let _ = view.update(cx, |v, cx| v.refresh(cx));
+                    });
+                },
+                window,
+                cx,
+            );
+            return;
+        }
         crate::prompt::show(
             t!("Kalıcı olarak silinsin mi?"),
             Some(format!("{what} {}", t!("geri alınamayacak şekilde silinecek."))),
