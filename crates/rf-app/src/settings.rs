@@ -1345,7 +1345,7 @@ pub struct Settings {
     /// in front). Off by default.
     pub pane_nav_buttons: bool,
     /// A dual-pane tab shows both panes' folders in its title, left pane first ("ebooks | Children of Time"), instead of only the
-    /// focused pane's (issue 915). Works together with `tab_shows_path`: then both panes' paths are shown, cut at the end.
+    /// focused pane's (issue 915). Works together with `tab_shows_path`: then both panes' paths are shown, shortened from the front.
     /// The focused pane's part is highlighted, so the title still tells which pane is active.
     pub dual_pane_tab_titles: bool,
     /// The pointer on a dual-pane tab whose title names only the active pane: a card folds out under the tab with the other pane's
@@ -1577,7 +1577,7 @@ pub struct Settings {
     /// Home's recent list also shows the files that arrived lately: new in Downloads, or copied onto this PC (issue 421); off, only
     /// what was opened (issue 563).
     pub recent_arrivals: bool,
-    /// A folder's tab shows its whole path (smaller, cut at the end) instead of its name (issue 162).
+    /// A folder's tab shows its whole path (smaller, shortened from the front) instead of its name (issue 162).
     pub tab_shows_path: bool,
     /// Explorer windows that other programs open are closed and their place opened here (issue 37). Off by default; a new install's
     /// first start turns it on with the default file manager (`installer::first_start_defaults`).

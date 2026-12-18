@@ -5186,13 +5186,20 @@ impl Workspace {
             };
             let windows_home_tab = windows_icons && matches!(&location, Location::Home);
             let term_dir = tab_terminal.then(|| tab_terminal_dir(&location)).flatten().filter(|_| !pinned);
-            let path_title: Option<SharedString> = tab_dir.as_ref().filter(|_| tab_path && custom.is_none()).map(|d| d.display().to_string().into());
+            // A path on a tab is shortened from the front by hand (issue 3323): the text layout only cuts at the end, which hid
+            // the folder the tab is in and left tabs under one parent reading the same.
+            let outer_w = if pinned { pinned_ws[i] } else if fit_names { TAB_MAX_W } else { tab_w };
+            let chrome_w = TAB_CHROME_W - if close_buttons && !pinned { 0. } else { TAB_CLOSE_W } - if roomy { 0. } else { 22. } + if term_dir.is_some() && roomy { TAB_TERMINAL_W } else { 0. };
+            let path_w = (outer_w - chrome_w).max(0.);
+            let path_px = rems(0.75).to_pixels(window.rem_size());
+            let measure_path = |text: &str| f32::from(window.text_system().layout_line(text, path_px, &[name_style.to_run(text.len())], None).width);
+            let path_title: Option<SharedString> = tab_dir.as_ref().filter(|_| tab_path && custom.is_none()).map(|d| tab_path_shown(&d.display().to_string(), path_w, &measure_path).into());
             // A dual-pane tab shows both panes' folders, left pane first ("ebooks | Children of Time"), instead of only the focused
-            // pane's (issue 915). With "the folder's path on tabs" on, both panes' paths are shown, cut at the end.
+            // pane's (issue 915). With "the folder's path on tabs" on, both panes' paths are shown, shortened from the front.
             let dual_parts: Option<(SharedString, SharedString, bool)> = tab.right.as_ref().filter(|_| dual_tab_titles && custom.is_none()).map(|right| {
                 let pane_title = |v: &FolderView| -> SharedString {
                     if let Some(dir) = v.location().path().filter(|_| tab_path) {
-                        return dir.display().to_string().into();
+                        return tab_path_shown(&dir.display().to_string(), ((path_w - 12.) / 2.).max(0.), &measure_path).into();
                     }
                     v.title(cx).into()
                 };
@@ -5671,7 +5678,7 @@ impl Workspace {
     /// The tabs in a column down the left of the window (issue 1790, "vertical tabs"), as browsers' vertical tabs: a header with
     /// the tab search and the collapse button, the "+" that opens a tab, then the tabs, each a row of the column's width. Its
     /// edge is dragged to widen it; collapsed, it is a narrow strip of icons.
-    fn render_vertical_tabs(&mut self, p: &Palette, _window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_vertical_tabs(&mut self, p: &Palette, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let popups_open = self.popups_open(cx);
         let (setting_w, setting_collapsed) = {
             let s = cx.global::<crate::settings::Settings>();
@@ -5700,7 +5707,7 @@ impl Workspace {
             if i == pinned_n && pinned_n > 0 && pinned_n < self.tabs.len() {
                 list = list.child(div().flex_shrink_0().h(px(1.)).mx_1().my_1().bg(p.divider));
             }
-            list = list.child(self.vertical_tab(i, width - 8., collapsed, hints.get(i).cloned().flatten(), popups_open, p, cx));
+            list = list.child(self.vertical_tab(i, width - 8., collapsed, hints.get(i).cloned().flatten(), popups_open, p, window, cx));
         }
         let icon_button = |id: &'static str, icon: L, label: &'static str| {
             div()
@@ -5793,7 +5800,7 @@ impl Workspace {
     /// One row of the vertical strip: the tab the strip at the top draws (its name, path, hint, buttons, menus and drops), laid
     /// out in the column's width; collapsed, only its icon stands (its name is still in the tooltip).
     #[allow(clippy::too_many_arguments)]
-    fn vertical_tab(&mut self, i: usize, width: f32, collapsed: bool, hint: Option<String>, popups_open: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn vertical_tab(&mut self, i: usize, width: f32, collapsed: bool, hint: Option<String>, popups_open: bool, p: &Palette, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(tab) = self.tabs.get(i).cloned() else { return div().into_any_element() };
         let (title, icon, location) = {
             let view = tab.view().read(cx);
@@ -5817,11 +5824,17 @@ impl Workspace {
         let dual_tab_titles = cx.global::<crate::settings::Settings>().dual_pane_tab_titles;
         let close_buttons = cx.global::<crate::settings::Settings>().tab_close_buttons;
         let term_dir = tab_terminal.then(|| tab_terminal_dir(&location)).flatten().filter(|_| !pinned);
-        let path_title: Option<SharedString> = tab_dir.as_ref().filter(|_| tab_path && custom.is_none()).map(|d| d.display().to_string().into());
+        // The same front shortening as the strip at the top (issue 3323), in the room this row leaves for its title.
+        let chrome_w = 8. + 14. + 8. + 8. + 8. + if term_dir.is_some() { TAB_TERMINAL_W } else { 0. } + if close_buttons && !pinned { TAB_CLOSE_W } else { 0. };
+        let path_w = (width - chrome_w).max(0.);
+        let path_px = rems(0.75).to_pixels(window.rem_size());
+        let path_style = window.text_style();
+        let measure_path = |text: &str| f32::from(window.text_system().layout_line(text, path_px, &[path_style.to_run(text.len())], None).width);
+        let path_title: Option<SharedString> = tab_dir.as_ref().filter(|_| tab_path && custom.is_none()).map(|d| tab_path_shown(&d.display().to_string(), path_w, &measure_path).into());
         let dual_parts: Option<(SharedString, SharedString, bool)> = tab.right.as_ref().filter(|_| dual_tab_titles && custom.is_none()).map(|right| {
             let pane_title = |v: &FolderView| -> SharedString {
                 if let Some(dir) = v.location().path().filter(|_| tab_path) {
-                    return dir.display().to_string().into();
+                    return tab_path_shown(&dir.display().to_string(), ((path_w - 12.) / 2.).max(0.), &measure_path).into();
                 }
                 v.title(cx).into()
             };
@@ -9988,6 +10001,54 @@ fn resize_handle<T: Clone + 'static>(id: &'static str, payload: T, left: bool) -
         .on_drag(payload, |_, _, _, cx| cx.new(|_| ResizeGhost))
 }
 
+/// A folder path as a tab shows it (issue 3323): whole while it fits, else its root and as much of its end as fits, with an
+/// ellipsis for the folders left out. Whole folder names are kept while they fit; a last folder wider than the tab is cut from
+/// its front too, so the end of the name still shows. The drive or share stays, so two tabs can still be told by where they are.
+fn tab_path_shown(path: &str, max_w: f32, measure: &dyn Fn(&str) -> f32) -> String {
+    if measure(path) <= max_w {
+        return path.to_string();
+    }
+    let root_end = if path.starts_with(r"\\") {
+        // a share: \\server\share\ keeps both names
+        let mut ends = path.match_indices('\\').map(|(i, _)| i + 1);
+        ends.nth(3).unwrap_or(path.len())
+    } else if path.as_bytes().get(1) == Some(&b':') {
+        // a drive: C:\ keeps the letter and its slash
+        if path.as_bytes().get(2) == Some(&b'\\') { 3 } else { 2 }
+    } else if path.starts_with('/') {
+        1
+    } else {
+        0
+    };
+    let root = &path[..root_end.min(path.len())];
+    let shown = |suffix: &str| format!("{root}…{suffix}");
+    // the longest run of whole folders from the end that fits
+    for (i, _) in path.match_indices(|c| c == '\\' || c == '/') {
+        if i < root_end {
+            continue;
+        }
+        let candidate = shown(&path[i..]);
+        if measure(&candidate) <= max_w {
+            return candidate;
+        }
+    }
+    // even the last folder is too wide: keep the longest end of the path that fits, on a character boundary
+    let starts: Vec<usize> = path.char_indices().map(|(i, _)| i).filter(|&i| i >= root_end).collect();
+    let (mut lo, mut hi) = (0usize, starts.len());
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if measure(&shown(&path[starts[mid]..])) <= max_w {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    match starts.get(lo) {
+        Some(&i) => shown(&path[i..]),
+        None => shown(""),
+    }
+}
+
 /// For each tab's folder, the name of a folder above it that tells it apart from the other tabs' folders of the same name (issue 243:
 /// two "Programs" tabs, one under ProgramData and one under the user's AppData): the nearest level whose name differs, up to five
 /// levels; `None` for a tab whose folder name no other tab has, and for places that are no folder.
@@ -12051,7 +12112,7 @@ impl Render for Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::{breadcrumbs, format_selection_status, look_pair, parse_location, tab_hints, vertical_tabs_width, VTAB_COLLAPSED_W, VTAB_MAX_W, VTAB_MIN_W};
+    use super::{breadcrumbs, format_selection_status, look_pair, parse_location, tab_hints, tab_path_shown, vertical_tabs_width, VTAB_COLLAPSED_W, VTAB_MAX_W, VTAB_MIN_W};
     use crate::folder_view::SelectionDuration;
     use crate::t;
     use crate::workspace::tab_terminal_dir;
@@ -12100,6 +12161,24 @@ mod tests {
         assert_eq!(vertical_tabs_width(9999.0, false), VTAB_MAX_W);
         // a collapsed column is the narrow strip whatever width it had
         assert_eq!(vertical_tabs_width(200.0, true), VTAB_COLLAPSED_W);
+    }
+
+    #[test]
+    fn a_path_on_a_tab_keeps_its_end() {
+        // ten pixels a character, so the room can be read off the strings
+        let measure = |s: &str| s.chars().count() as f32 * 10.;
+        let path = r"C:\Program Files\Caesium Image Compressor\networkinformation";
+        // whole while it fits
+        assert_eq!(tab_path_shown(path, 10_000., &measure), path);
+        // the issue's two tabs now read differently: the end of the path is what shows (issue 3323)
+        assert_eq!(tab_path_shown(path, 300., &measure), r"C:\…\networkinformation");
+        assert_eq!(tab_path_shown(r"C:\Program Files\Caesium Image Compressor", 300., &measure), r"C:\…\Caesium Image Compressor");
+        // more room keeps more whole folders
+        assert_eq!(tab_path_shown(path, 500., &measure), r"C:\…\Caesium Image Compressor\networkinformation");
+        // a last folder wider than the tab is cut from its front and its end still shows
+        assert_eq!(tab_path_shown(r"C:\a\abcdefghijklmnopqrstuvwxyz", 150., &measure), r"C:\…pqrstuvwxyz");
+        // a share keeps its server and share names
+        assert_eq!(tab_path_shown(r"\\synology\series\a very long folder name\episode", 300., &measure), r"\\synology\series\…\episode");
     }
 
     #[test]
