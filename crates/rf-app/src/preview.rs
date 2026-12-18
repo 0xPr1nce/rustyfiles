@@ -50,6 +50,9 @@ pub fn size_cache() -> &'static rf_win::foldersize::FolderSizeCache {
 pub struct Preview {
     target: Option<(PathBuf, Entry)>,
     text: Option<(PathBuf, SharedString)>,
+    /// The code colours of the text above, made off the UI thread by the same highlighter the Space preview uses
+    /// (issue 3679). None while they are on their way and for a file that is not code.
+    spans: Option<(PathBuf, std::sync::Arc<crate::look::viewers::text::Spans>)>,
     folder_size: Option<(PathBuf, Option<rf_win::foldersize::FolderSize>)>,
     /// Media/document properties (duration, resolution, …) for the current target.
     media: Option<(PathBuf, Vec<(&'static str, String)>)>,
@@ -78,8 +81,8 @@ pub struct Preview {
     player: Option<PlayerUi>,
     /// The file whose playback was last stopped part way, where (seconds) and its length: Play on it goes on from there (`left_at`).
     resume: Option<(PathBuf, f64, f64)>,
-    /// The last thumbnail shown, and when the target last changed: while the next file's
-    /// thumbnail loads, the previous one stays up briefly instead of flashing the type icon.
+    /// The last picture shown: it stays briefly while the next file of the same kind loads, so arrowing through photos or videos
+    /// doesn't flash a type icon.
     last_thumb: Option<std::sync::Arc<RenderImage>>,
     /// An item inside an archive and its extracted copy (thumbnails come from the copy).
     archive_copy: Option<(PathBuf, PathBuf)>,
@@ -109,7 +112,7 @@ pub struct Preview {
     diff: Option<((PathBuf, PathBuf), Entity<crate::look::viewers::compare::CompareView>)>,
 }
 
-/// How long the previous thumbnail may stand in for one that is still loading.
+/// How long the previous picture may stand in for one that is still loading.
 const HOLD: std::time::Duration = std::time::Duration::from_millis(300);
 
 struct PlayerUi {
@@ -237,6 +240,15 @@ fn pane_ask_px(e: &Entry, want: u32) -> u32 {
     if icons::has_own_icon(e) { want.min(256) } else { want }
 }
 
+/// Whether the picture of the file shown may stand in, for a moment, for the next file's: between two files of one kind only
+/// (photo to photo, video to video), as it always did there. Across kinds a video's picture stood over a document (issue 3667).
+fn hold_between_same_kind(shown: &Option<(PathBuf, Entry)>, next: &Option<(PathBuf, Entry)>) -> bool {
+    match (shown, next) {
+        (Some((_, a)), Some((_, b))) => icons::category(a) == icons::category(b),
+        _ => false,
+    }
+}
+
 /// What [`Preview::set_target`] does with the item the workspace now points at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TargetDecision {
@@ -267,6 +279,7 @@ impl Preview {
         Self {
             target: None,
             text: None,
+            spans: None,
             folder_size: None,
             media: None,
             _media_task: None,
@@ -315,8 +328,7 @@ impl Preview {
         cx.notify();
     }
 
-    /// The thumbnail to draw for `e`: its own once loaded; meanwhile, for a short while, the
-    /// previous one (arrow-keying through photos shouldn't flash an icon between them).
+    /// The thumbnail to draw for `e`, with a short hold between files of one kind.
     fn thumb_or_hold(&mut self, dir: &Path, e: &Entry, size: u32, cx: &mut Context<Self>) -> Option<std::sync::Arc<RenderImage>> {
         // an item inside an archive: its extracted copy, once there
         let copy_dir = self
@@ -398,7 +410,9 @@ impl Preview {
                 .text_sm()
                 // (right-to-left lines and Markdown blocks are drawn by `rtl_markdown`: the toolkit lays them out left to right)
                 .when(is_table(&e), |d| d.child(table_preview("ql-table", &text, &e.ext, &p)))
-                .when(!is_markdown(&e) && !is_table(&e), |d| d.font_family("Cascadia Mono").child(crate::look::viewers::rtl_markdown::plain_text(&text, window, cx)))
+                .when(!is_markdown(&e) && !is_table(&e), |d| {
+                        d.font_family("Cascadia Mono").child(code_text(&text, self.spans.as_ref().filter(|(sp, _)| *sp == path).map(|(_, s)| s.as_ref()), window, cx))
+                    })
                 .when(is_markdown(&e), |d| d.child(gpui_kit::component::text::TextView::markdown("ql-md", text.clone()).markdown_extensions(crate::look::viewers::rtl_markdown::extensions())))
                 .into_any_element()
         } else {
@@ -986,13 +1000,17 @@ impl Preview {
             }
             TargetDecision::New => {}
         }
+        // A video poster must not stand in for a document while its handler is being looked up.
+        if !hold_between_same_kind(&self.target, &target) {
+            self.last_thumb = None;
+        }
         self.target = target;
         self.changed_at = std::time::Instant::now();
         if let Some((_, e)) = &self.target {
             self.trace.selected(&e.ext, e.size);
         }
         // redraw once the hold is over: the icon then shows if the thumbnail still isn't there
-        self._hold_task = Some(cx.spawn(async move |this, cx| {
+        self._hold_task = self.last_thumb.as_ref().map(|_| cx.spawn(async move |this, cx| {
             cx.background_executor().timer(HOLD).await;
             let _ = this.update(cx, |_, cx| cx.notify());
         }));
@@ -1000,6 +1018,7 @@ impl Preview {
         self._autoplay_task = None;
         self._task = None;
         self.ts_video = None;
+        self.spans = None;
         self.media = None;
         self._media_task = None;
         self.extra = None;
@@ -1090,23 +1109,34 @@ impl Preview {
                 }
             }
         }
+        // the colours the pane draws code with follow the theme the pane itself is drawn in (issue 3679)
+        let dark = match crate::settings::theme_override() {
+            crate::settings::ThemePref::Light => false,
+            crate::settings::ThemePref::Dark | crate::settings::ThemePref::Black => true,
+            crate::settings::ThemePref::System => matches!(cx.window_appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark),
+        };
         if let Some((path, e)) = &self.target {
             if !e.is_dir() && e.ext.eq_ignore_ascii_case("ts") && e.size > 0 && !e.is_cloud_placeholder() && (!in_archive || e.size <= crate::archive_view::PREVIEW_EXTRACT_MAX) {
                 let path = path.clone();
                 let p2 = path.clone();
                 let read = cx.background_spawn(async move {
-                    let real = if p2.exists() { Some(p2) } else { crate::archive_view::real_copy(&p2) };
+                    let real = if p2.exists() { Some(p2.clone()) } else { crate::archive_view::real_copy(&p2) };
                     match real {
-                        Some(r) if crate::video_thumb::is_video_file(&r) => (true, None),
-                        Some(r) => (false, read_text_head(&r)),
-                        None => (false, None),
+                        Some(r) if crate::video_thumb::is_video_file(&r) => (true, None, None),
+                        Some(r) => {
+                            let text = read_text_head(&r);
+                            let spans = text.as_deref().and_then(|t| crate::look::viewers::text::syntax_highlight(&p2, t, dark));
+                            (false, text, spans)
+                        }
+                        None => (false, None, None),
                     }
                 });
                 self._task = Some(cx.spawn(async move |this, cx| {
-                    let (is_video, text) = read.await;
+                    let (is_video, text, spans) = read.await;
                     let _ = this.update(cx, |v, cx| {
                         v.ts_video = Some((path.clone(), is_video));
-                        v.text = text.map(|t| (path, t.into()));
+                        v.text = text.map(|t| (path.clone(), t.into()));
+                        v.spans = spans.map(|s| (path, std::sync::Arc::new(s)));
                         cx.notify();
                     });
                 }));
@@ -1116,18 +1146,28 @@ impl Preview {
                 let md = is_markdown(e);
                 let read = cx.background_spawn(async move {
                     // inside an archive: the extracted copy (small members only)
-                    let real = if p2.exists() { Some(p2) } else { crate::archive_view::real_copy(&p2) };
+                    let real = if p2.exists() { Some(p2.clone()) } else { crate::archive_view::real_copy(&p2) };
                     // (Markdown without HTML blocks: they close the app, see `html_blocks_as_text`; GitHub's alerts as titled quotes,
                     // as DirectLook shows them, Discord 2026-12-09)
                     real.and_then(|r| read_text_head(&r)).map(|t| {
                         use crate::look::viewers::markdown::{github_alerts, html_blocks_as_text};
-                        if md { html_blocks_as_text(&github_alerts(&t)) } else { t }
+                        if md {
+                            (html_blocks_as_text(&github_alerts(&t)), None)
+                        } else {
+                            let spans = crate::look::viewers::text::syntax_highlight(&p2, &t, dark);
+                            (t, spans)
+                        }
                     })
                 });
                 self._task = Some(cx.spawn(async move |this, cx| {
                     let text = read.await;
                     let _ = this.update(cx, |v, cx| {
-                        v.text = text.map(|t| (path, t.into()));
+                        let (text, spans) = match text {
+                            Some((t, s)) => (Some(t), s),
+                            None => (None, None),
+                        };
+                        v.text = text.map(|t| (path.clone(), t.into()));
+                        v.spans = spans.map(|s| (path, std::sync::Arc::new(s)));
                         cx.notify();
                     });
                 }));
@@ -1219,6 +1259,35 @@ pub(crate) fn item_property_rows(
         rows.push((t!("Öznitelikler"), flags.join(", ")));
     }
     rows
+}
+
+/// The text of the pane with its code colours, from the same highlighter the Space preview uses (issue 3679: the pane showed
+/// a code file as plain text while the Space preview coloured it). Plain text and text with right to left letters keep the
+/// plain drawing: its right to left rows are laid out by `rtl_markdown`, which knows nothing of the colours.
+fn code_text(text: &SharedString, spans: Option<&crate::look::viewers::text::Spans>, window: &Window, cx: &App) -> AnyElement {
+    let Some(spans) = spans.filter(|s| !s.is_empty()) else {
+        return crate::look::viewers::rtl_markdown::plain_text(text, window, cx);
+    };
+    if crate::rtl::has_rtl(text) {
+        return crate::look::viewers::rtl_markdown::plain_text(text, window, cx);
+    }
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .children(text.lines().enumerate().map(|(i, line)| {
+            let raw = spans.get(i).cloned().unwrap_or_default();
+            let (line, raw) = crate::look::viewers::text::expand_tabs(line, &raw);
+            let highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> = raw
+                .into_iter()
+                .filter(|(r, _)| r.end <= line.len() && line.is_char_boundary(r.start) && line.is_char_boundary(r.end))
+                .map(|(r, c)| (r, HighlightStyle { color: Some(rgb(c).into()), ..Default::default() }))
+                .collect();
+            // (an empty line keeps its height)
+            let shown = if line.is_empty() { " ".to_string() } else { line };
+            div().child(StyledText::new(shown).with_highlights(highlights)).into_any_element()
+        }))
+        .into_any_element()
 }
 
 fn read_text_head(path: &Path) -> Option<String> {
@@ -1507,7 +1576,11 @@ impl Preview {
                         .text_xs()
                         // (right-to-left lines and Markdown blocks are drawn by `rtl_markdown`: the toolkit lays them out left to right)
                         .when(is_table(&e), |d| d.p_0().child(table_preview("pv-table", text, &e.ext, &p)))
-                        .when(!md && !is_table(&e), |d| d.font_family("Cascadia Mono").text_color(p.text_secondary).child(crate::look::viewers::rtl_markdown::plain_text(text, window, cx)))
+                        .when(!md && !is_table(&e), |d| {
+                            d.font_family("Cascadia Mono")
+                                .text_color(p.text_secondary)
+                                .child(code_text(text, self.spans.as_ref().filter(|(sp, _)| *sp == path).map(|(_, s)| s.as_ref()), window, cx))
+                        })
                         .when(md, |d| d.child(gpui_kit::component::text::TextView::markdown("pv-md", text.clone()).markdown_extensions(crate::look::viewers::rtl_markdown::extensions()))),
                 );
             }
@@ -1920,6 +1993,22 @@ mod tests {
         assert!(title.contains("DOCX"), "{title}");
         assert!(body.contains(".docx"), "{body}");
         assert_eq!(super::broken_handler_notice(&unreg_docx, &mut reported), None);
+    }
+
+    #[test]
+    fn a_picture_stands_in_only_for_the_next_file_of_its_kind() {
+        use std::path::PathBuf;
+        let file = |name: &str| Some((PathBuf::from(name), Entry::new(name, EntryKind::File, 64, 0, 0, 0)));
+        let video = file("clip.mp4");
+        let photo = file("one.jpg");
+        let pdf = file("page.pdf");
+        assert!(!super::hold_between_same_kind(&video, &pdf));
+        assert!(!super::hold_between_same_kind(&video, &photo));
+        assert!(!super::hold_between_same_kind(&photo, &video));
+        assert!(!super::hold_between_same_kind(&photo, &pdf));
+        assert!(!super::hold_between_same_kind(&photo, &None));
+        assert!(super::hold_between_same_kind(&photo, &file("two.png")));
+        assert!(super::hold_between_same_kind(&video, &file("other.mkv")));
     }
 
     #[test]

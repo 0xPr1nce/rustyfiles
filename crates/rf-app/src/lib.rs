@@ -41,6 +41,7 @@ mod bench_view;
 #[cfg(windows)]
 mod fast_start;
 mod brand;
+mod ui_font;
 mod settings_transfer;
 mod donate;
 mod ferry;
@@ -51,6 +52,7 @@ mod hd_history;
 mod downloads_view;
 mod archive_dialog;
 mod new_folders;
+mod tc_confirm;
 mod archive_view;
 mod bookmarks;
 mod bulk_rename;
@@ -71,6 +73,8 @@ mod fluent_menu;
 mod flyout;
 #[cfg(windows)]
 mod glass;
+#[cfg(windows)]
+mod clip_panel;
 #[cfg(windows)]
 mod glass_watch;
 mod liquid;

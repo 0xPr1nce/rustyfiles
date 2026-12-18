@@ -1717,7 +1717,7 @@ pub struct FolderView {
     parent_row_h: Pixels,
     /// Settings → `tc_keys` is on (set at every paint): with no item marked, the commands act on the item under the cursor, as in
     /// Total Commander, and the arrow keys move the cursor and leave the marks alone.
-    tc_on: bool,
+    pub(crate) tc_on: bool,
     pub loading: bool,
     pub error: Option<String>,
     pub load_ms: Option<u128>,
@@ -2479,6 +2479,12 @@ impl FolderView {
     pub fn navigate(&mut self, to: Location, cx: &mut Context<Self>) {
         // Settings → "This PC opens Home": the drives are on Home too (and This PC is never put in the history)
         let to = if this_pc_to_home(cx.global::<crate::settings::Settings>().this_pc_opens_home, &to) { Location::Home } else { to };
+        // the subfolders of a compared tab: the other pane opens the same folder (`compare::compare_follow`), once this one is done
+        if let Some((other, there)) = self.compare_follow(&to, cx) {
+            cx.defer(move |cx| {
+                let _ = other.update(cx, |v, cx| v.navigate(there, cx));
+            });
+        }
         let anim_kind = crate::nav_anim::classify_navigation(self.location(), &to);
         self.remember_scroll();
         if to == Location::RecycleBin {
@@ -2620,12 +2626,16 @@ impl FolderView {
 
     /// The keyboard is on the ".." row: put there by Up or a click, and no item has been selected or given the cursor since.
     fn parent_row_focused(&self, cx: &App) -> bool {
-        self.parent_focus && self.cursor.is_none() && self.selected.is_empty() && self.renaming.is_none() && self.has_parent_row(cx)
+        parent_row_holds_keyboard(self.parent_focus, self.cursor.is_none(), self.selected.is_empty(), self.tc_on, self.renaming.is_none())
+            && self.has_parent_row(cx)
     }
 
-    /// The keyboard goes onto the ".." row (Up from the first item, a click on the row). It is never selected: the items are let go.
+    /// The keyboard goes onto the ".." row (Up from the first item, a click on the row). It is never selected: the items are let go,
+    /// except the marks of Total Commander's keys (Settings → `tc_keys`), which the arrows never take off.
     fn focus_parent_row(&mut self, cx: &mut Context<Self>) {
-        self.selected.clear();
+        if !self.tc_on {
+            self.selected.clear();
+        }
         self.cursor = None;
         self.focus_walk = false;
         self.parent_focus = true;
@@ -3572,6 +3582,11 @@ impl FolderView {
             self.shell_trail.clear();
             self.search_stage = None;
             self.visible.clear();
+            // (issue 3669: the grouped rows belong to the old listing. Keeping them lets Photos read
+            // visible indices that are already gone while the next folder loads)
+            self.rows.clear();
+            self.row_of_vi.clear();
+            self.photo_layout = None;
             self.selected.clear();
             self.cursor = None;
             self.anchor = None;
@@ -5543,12 +5558,8 @@ impl FolderView {
 
     /// Items a command acts on: the marked ones, else (Total Commander's keys) the one under the cursor. Entry numbers, in order.
     fn acted_on(&self) -> Vec<u32> {
-        let mut v: Vec<u32> = self.selected.iter().copied().collect();
-        if v.is_empty() && self.tc_on {
-            v.extend(self.cursor.and_then(|c| self.visible.get(c)).copied());
-        }
-        v.sort_unstable();
-        v
+        let under_cursor = self.cursor.and_then(|c| self.visible.get(c)).copied();
+        acted_on_of(&self.selected, self.tc_on, under_cursor)
     }
 
     /// Moves the keyboard focus (the outline) without touching the selection: the Explorer walk with Ctrl+arrows, whose
@@ -7726,6 +7737,20 @@ impl FolderView {
         self.acted_on().into_iter().filter_map(|i| self.path_of(i)).collect()
     }
 
+    /// What F5, F6 and "to the other pane" copy or move: the selection's paths, or in a shell folder (a phone) the items' parsing
+    /// names, which Windows' engine takes (such items have no file-system path).
+    pub fn transfer_sources(&self) -> Vec<PathBuf> {
+        if matches!(self.location(), Location::Shell { .. }) {
+            return self
+                .acted_on()
+                .into_iter()
+                .filter_map(|i| self.shell_items.get(i as usize))
+                .map(|c| c.fs_path.clone().unwrap_or_else(|| PathBuf::from(&c.parsing)))
+                .collect();
+        }
+        self.selection_paths()
+    }
+
     /// The marked items' paths only (what the script interface tells: no item under the cursor stands in for them).
     pub fn marked_paths(&self) -> Vec<PathBuf> {
         let mut v: Vec<u32> = self.selected.iter().copied().collect();
@@ -8669,9 +8694,9 @@ impl FolderView {
 
     /// The selected items of a shell folder, in list order.
     pub(crate) fn selection_shell(&self) -> Vec<rf_win::shellfolder::ShellChild> {
-        let mut v: Vec<u32> = self.selected.iter().copied().collect();
-        v.sort_unstable();
-        v.into_iter().filter_map(|i| self.shell_items.get(i as usize).cloned()).collect()
+        // (as on a disk: with Total Commander's keys and nothing marked, the item under the cursor; such an item has no path to be
+        // found by, so it is taken from its place in the shell list)
+        self.acted_on().into_iter().filter_map(|i| self.shell_items.get(i as usize).cloned()).collect()
     }
 
     /// The item's new path when it was just renamed and the rename has not landed on the disk yet.
@@ -11900,6 +11925,19 @@ mod tile_tests {
     }
 
     #[test]
+    fn a_phone_item_under_the_cursor_is_acted_on_when_nothing_is_marked() {
+        // a phone's item has no path: Delete, F8 and Shift+Del reach it through its place in the shell list (`selection_shell`)
+        use std::collections::HashSet;
+        let none: HashSet<u32> = HashSet::new();
+        let marked: HashSet<u32> = [5, 2].into_iter().collect();
+        assert_eq!(super::acted_on_of(&none, true, Some(3)), vec![3]);
+        assert_eq!(super::acted_on_of(&none, false, Some(3)), Vec::<u32>::new());
+        assert_eq!(super::acted_on_of(&none, true, None), Vec::<u32>::new());
+        assert_eq!(super::acted_on_of(&marked, true, Some(3)), vec![2, 5]);
+        assert_eq!(super::acted_on_of(&marked, false, Some(3)), vec![2, 5]);
+    }
+
+    #[test]
     fn shell_layout_keys_and_item_paths() {
         use super::{Location, columns_walk_continues, own_layout_key, shell_items_have_paths, tags_col_shown, typing_starts_search, up_reselect_name};
         use rf_win::shellfolder::ShellChild;
@@ -11993,6 +12031,17 @@ fn typing_starts_search(to_search: bool, to_filter: bool, has_path: bool, in_she
         return None;
     }
     Some(to_search && !in_shell)
+}
+
+/// The entry numbers a command acts on, in order: the marked ones, else (`cursor_acts`: Total Commander's keys, the list has the
+/// keyboard) the one under the cursor. Pure.
+fn acted_on_of(selected: &HashSet<u32>, cursor_acts: bool, under_cursor: Option<u32>) -> Vec<u32> {
+    let mut v: Vec<u32> = selected.iter().copied().collect();
+    if v.is_empty() && cursor_acts {
+        v.extend(under_cursor);
+    }
+    v.sort_unstable();
+    v
 }
 
 fn shell_items_have_paths(items: &[rf_win::shellfolder::ShellChild]) -> bool {
@@ -13951,7 +14000,7 @@ fn link_marked(icon: AnyElement, size: Pixels, link: bool, overlay: Option<Arc<g
         // (in the corner of a big tile at most a 48 px icon's overlay: drawn the tile's size, a mark meant for a small corner covered
         // half the folder)
         .when_some(overlay, |d, im| d.child(img(im).absolute().left_0().bottom_0().size(overlay_box(size))))
-        .when(link, |d| d.child(
+        .when(link && !crate::settings::shortcut_arrows_hidden(), |d| d.child(
             div()
                 .absolute()
                 .left(px(-1.))
@@ -14094,6 +14143,12 @@ fn valid_item_drop(sources: &[PathBuf], target: &std::path::Path, is_dir: bool) 
     }
 }
 
+/// Whether the keyboard is on the ".." row: it was put there and no item has the cursor since. Marked items let it stay only in
+/// Total Commander's keys (`tc_keys`), where the cursor moves over the marks; otherwise a selection means the keyboard is on items.
+fn parent_row_holds_keyboard(put_there: bool, no_cursor: bool, no_marks: bool, tc_keys: bool, not_renaming: bool) -> bool {
+    put_there && no_cursor && (no_marks || tc_keys) && not_renaming
+}
+
 /// Whether a list shows the ".." row (Settings → `parent_row`, a Total Commander habit): in a real folder, whose Up goes somewhere
 /// (the drive's root goes to This PC, a share to its server, an archive's top to the folder it is in). Not in search results, the
 /// Recycle Bin, a shell place (a phone, This PC) or Home, where Up is no step to a folder above.
@@ -14103,7 +14158,7 @@ fn shows_parent_row(on: bool, loc: &Location) -> bool {
 
 #[cfg(test)]
 mod parent_row_tests {
-    use super::shows_parent_row;
+    use super::{parent_row_holds_keyboard, shows_parent_row};
     use rf_core::Location;
     use std::path::PathBuf;
 
@@ -14118,6 +14173,22 @@ mod parent_row_tests {
         assert!(!shows_parent_row(true, &Location::RecycleBin));
         let search = Location::Search { root: PathBuf::from(r"C:\Users"), query: "x".into() };
         assert!(!shows_parent_row(true, &search), "search results are no folder");
+    }
+
+    /// With Total Commander's keys, Up from the first item puts the keyboard on ".." although items are marked (the marks stay);
+    /// without them a selection still means the keyboard is on items.
+    #[test]
+    fn the_parent_row_keeps_the_keyboard_over_marks_only_in_total_commanders_keys() {
+        // put there, no cursor, nothing marked: held with or without the keys
+        assert!(parent_row_holds_keyboard(true, true, true, false, true));
+        assert!(parent_row_holds_keyboard(true, true, true, true, true));
+        // items marked: held in Total Commander's keys, not otherwise
+        assert!(parent_row_holds_keyboard(true, true, false, true, true));
+        assert!(!parent_row_holds_keyboard(true, true, false, false, true));
+        // an item with the cursor, a rename, or never put there: not held
+        assert!(!parent_row_holds_keyboard(true, false, false, true, true));
+        assert!(!parent_row_holds_keyboard(true, true, true, true, false));
+        assert!(!parent_row_holds_keyboard(false, true, true, true, true));
     }
 }
 

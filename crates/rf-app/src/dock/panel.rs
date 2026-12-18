@@ -234,7 +234,8 @@ impl Hooks for StartHooks {
         let room = host::monitor_work(cx)
             .zip(host::visible_glass_rect(Kind::Left, cx))
             .map(|((scale, work), glass)| if host::vertical(cx) { work.height() as f32 / scale } else { rf_win::dock::startpage::room_above(glass.top, work.top, scale, geo::GAP) });
-        (START_SIZE.0, room.map_or(START_SIZE.1, rf_win::dock::startpage::panel_height))
+        let d = super::start::dims(cx);
+        (d.w, room.map_or(d.max_h, |room| rf_win::dock::startpage::panel_height_in(d, room)))
     }
     fn redraw(&self, cx: &mut App) {
         // (the growth starting, moving or ending is what moves the field between the panel's top and the island's row: its placeholder follows)
@@ -276,7 +277,8 @@ fn create_start(cx: &mut App) -> bool {
     let Some(island) = panel(cx).and_then(|p| p.left_island.clone()) else { return false };
     let display = cx.primary_display().map(|d| d.id());
     let isl = island.clone();
-    let Some(handle) = open_hidden(START_SIZE, display, near, scale, move |window, cx| StartView::new(isl, window, cx), cx) else { return false };
+    let d = super::start::dims(cx);
+    let Some(handle) = open_hidden((d.w, d.max_h), display, near, scale, move |window, cx| StartView::new(isl, window, cx), cx) else { return false };
     let Ok(hwnd) = handle.update(cx, |_, window, _| crate::look::window::hwnd_of(window)) else { return false };
     let Ok(view) = handle.entity(cx) else { return false };
     let window = handle.window_id();

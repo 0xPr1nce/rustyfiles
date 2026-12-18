@@ -366,6 +366,9 @@ pub enum DockSearch {
     Hidden,
 }
 
+/// The task buttons' title size in the One bar unless the user chose another (`Settings::dock_window_title_size`).
+pub const DOCK_WINDOW_TITLE_SIZE: u8 = 12;
+
 /// The edge on which the dock is placed. Older settings keep the bottom dock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -1241,6 +1244,10 @@ pub struct Settings {
     pub show_extensions: bool,
     /// Hide shortcut extensions (`.lnk`, `.url`, `.pif`, `.appref-ms`) in folder views even while `show_extensions` is on. Off by default.
     pub hide_shortcut_extensions: bool,
+    /// Shortcuts are drawn without the small arrow badge in their icon's corner, in folders and on the desktop (off). A user wanted
+    /// the desktop's icons clean, as Windows users get them with a registry tweak; the name's missing extension still tells a
+    /// shortcut apart.
+    pub hide_shortcut_arrows: bool,
     /// Custom shortcuts: keystroke → action, e.g. `"ctrl-k" = "NewFolder"` (names as in the
     /// command palette's actions; `rustyfiles::` prefix optional). Applied at startup.
     pub keybindings: std::collections::BTreeMap<String, String>,
@@ -1265,6 +1272,8 @@ pub struct Settings {
     pub startup_pages: Vec<String>,
     /// Switch to tabs opened with Ctrl+click / middle click / "Open in new tab".
     pub focus_new_tab: bool,
+    /// Switch to an existing tab showing the folder instead of opening a duplicate (issue 1825).
+    pub reuse_existing_tab: bool,
     /// A new tab stands right after the one in front instead of at the end of the row (#1783).
     pub new_tabs_beside: bool,
     /// What a new tab opens (Ctrl+T, the "+" button, the tab menu): Home (the default) or the folder of the tab in front (a Reddit
@@ -1293,11 +1302,15 @@ pub struct Settings {
     pub backspace_to_parent: bool,
     /// Going to This PC (the shell's folder of the drives: the sidebar, the address, Up from a drive's root, Back, a typed
     /// "This PC") opens Home instead, which shows the drives too. No This PC is put in the history, so Back never lands on it.
-    /// Off: This PC opens, as before.
+    /// On since 1.3.1 (the owner's choice, 2026-12-18: Home holds the drives, the phones and the pins in one place); off: This PC
+    /// opens, as before.
     pub this_pc_opens_home: bool,
     /// Total Commander's keys in the file list: F5 copies and F6 moves the selection to the other pane, F7 makes a folder, Insert
     /// marks the item under the keyboard and steps on. Off: F5 refreshes and F6 switches panes, as before.
     pub tc_keys: bool,
+    /// With `tc_keys`: F5, F6 and F8 (Delete) first show Total Commander's question: the items, and for a copy or a move the target
+    /// folder in a box that can be edited. Off: they act at once, as before.
+    pub tc_confirm_ops: bool,
     /// Switch to tabs 1–9 with Ctrl+1..9 (like Firefox). On by default.
     pub ctrl_number_tabs: bool,
     /// When `ctrl_number_tabs` is on, Ctrl+9 jumps to the last tab (like Firefox); off: jumps to the 9th tab.
@@ -1309,6 +1322,10 @@ pub struct Settings {
     /// A folder opened from outside (Win+E, the desktop, another program) gets a window of its own instead of a tab in the newest
     /// window (issue 77). Off by default.
     pub launch_in_new_window: bool,
+    /// Starting rustyfiles again with no folder to open (the Start menu, a shortcut, rustyfiles.exe) only brings the window that is
+    /// already open to the front, restored if it was minimised, instead of adding a Home tab to it. A new window is made by New
+    /// window (Ctrl+N, the menu, the tray). Off by default.
+    pub reuse_window_on_launch: bool,
     /// A saved session opened from the tab menu takes the place of this window's tabs (they can be reopened, Ctrl+Shift+T) instead of
     /// opening a new window (issue 41). Off by default.
     pub sessions_in_this_window: bool,
@@ -1328,7 +1345,7 @@ pub struct Settings {
     /// in front). Off by default.
     pub pane_nav_buttons: bool,
     /// A dual-pane tab shows both panes' folders in its title, left pane first ("ebooks | Children of Time"), instead of only the
-    /// focused pane's (issue 915). Works together with `tab_shows_path`: then both panes' paths are shown, cut at the end.
+    /// focused pane's (issue 915). Works together with `tab_shows_path`: then both panes' paths are shown, shortened from the front.
     /// The focused pane's part is highlighted, so the title still tells which pane is active.
     pub dual_pane_tab_titles: bool,
     /// The pointer on a dual-pane tab whose title names only the active pane: a card folds out under the tab with the other pane's
@@ -1560,7 +1577,7 @@ pub struct Settings {
     /// Home's recent list also shows the files that arrived lately: new in Downloads, or copied onto this PC (issue 421); off, only
     /// what was opened (issue 563).
     pub recent_arrivals: bool,
-    /// A folder's tab shows its whole path (smaller, cut at the end) instead of its name (issue 162).
+    /// A folder's tab shows its whole path (smaller, shortened from the front) instead of its name (issue 162).
     pub tab_shows_path: bool,
     /// Explorer windows that other programs open are closed and their place opened here (issue 37). Off by default; a new install's
     /// first start turns it on with the default file manager (`installer::first_start_defaults`).
@@ -1904,11 +1921,18 @@ pub struct Settings {
     pub dock_hypertask: bool,
     /// The Dock's clock shows the seconds, and is then drawn again every second (off by default).
     pub dock_clock_seconds: bool,
+    /// The Dock's clock is the time alone, one line, without the date under it (off). A user wanted the bar as quiet as a clock
+    /// that only says the time; the date stays one hover away in the clock's tooltip and one click away in the calendar.
+    pub dock_clock_hide_date: bool,
     /// The battery button shows the percentage under its symbol, and both take a colour when it runs low or charges (off). A user
     /// on Discord, 2026-12-05: "I forget to charge my laptop because the icon remains white and with no battery level".
     pub dock_battery_level: bool,
     /// The app's name under each icon of the middle island (off). Issue 137: "would really like to see app names under the icon".
     pub dock_labels: bool,
+    /// One colour for the Dock's text, `#RRGGBB` (empty: the look's own, light on dark glass and dark on light glass). A user wanted
+    /// the window titles and the clock full white: the look draws them at 70 to 94 % white, and a theme folder's colours reach the
+    /// Dock only in the One bar that follows the app's theme.
+    pub dock_text_color: String,
     /// Pinned apps that are not running stand in the left island, as launchers; the middle one holds the running apps (off). Issue 137:
     /// "I would like to see apps pinned appearing on the left dock when they are not open".
     pub dock_pins_left: bool,
@@ -1970,6 +1994,9 @@ pub struct Settings {
     /// Win+S and Win+Q open the dock's search (as a click on it) instead of Windows' search, while the Windows key opens our Start.
     /// Off by default: with it off the keys are Windows' own, as they always were.
     pub dock_win_search: bool,
+    /// Win+V opens rustyfiles' own clipboard history instead of Windows' panel (shell mode only, where the keyboard layer takes
+    /// Win+V; off). The history is kept in memory only. See `clip_panel.rs`.
+    pub shell_clip_panel: bool,
     /// The tray icons of the right island stand closer together (18 px a cell instead of 24; off). Issue 34.
     pub dock_tray_compact: bool,
     /// The tray icons in two rows at their usual size (off). Issue 34: compact was too small on a wide screen.
@@ -2008,6 +2035,9 @@ pub struct Settings {
     /// In the One bar style at the bottom the middle island is a row of task buttons, a running app's with its window's title, that
     /// stays as thin as the bar. Off: the icons, as always.
     pub dock_window_titles: bool,
+    /// The text size of those task buttons' titles, in the dock's own units (12, the size they always had). A user wanted them a
+    /// size larger to read them at a glance on a 1440p screen; the button keeps its width, so a larger title shows fewer letters.
+    pub dock_window_title_size: u8,
     /// The Start panel shows "Önerilenler" (the documents opened most recently) under the pinned apps (on). Off: the section is not
     /// drawn and the pinned grid takes its room.
     pub dock_start_recommended: bool,
@@ -2020,6 +2050,10 @@ pub struct Settings {
     /// The Start panel grows out of the left island: the island's glass widens upwards into the panel and shrinks back into the island
     /// when it closes (`dock/grow_host.rs`). On by default; off: the panel opens above the island as a window of its own, as it always did.
     pub dock_start_grow: bool,
+    /// The Start panel's size, percent of the panel as it always was (642 x 720, six columns of tiles): 100 unless the user chose
+    /// another. The width goes by whole columns, the height by the percent (`rf_win::dock::startpage::dims`, which also holds it
+    /// to what Settings offers). Read when the panel opens.
+    pub dock_start_size: u8,
     /// How big the whole dock is (small / medium / large / extra large; medium is the dock as it always was).
     pub dock_size: crate::dock::size_pref::DockSizePref,
     /// A dock on every monitor, not only the primary one (on by default; the dock itself is opt-in). The other
@@ -2027,6 +2061,9 @@ pub struct Settings {
     pub dock_all_monitors: bool,
     /// With a dock on every monitor: whether every dock shows every running app, or an app only where its window is.
     pub dock_apps_where: DockAppsWhere,
+    /// With a dock on every monitor: keep idle pinned apps on the main screen's dock only; other screens' docks show only running
+    /// apps (issue 1644). Off by default.
+    pub dock_pins_main_only: bool,
 
     // ---- The dock's parts (shell/: `rustyfiles --shell`, the dock's process). ONE switch starts them all: `dock_enabled` (Settings ->
     // Dock). These five are the parts' own values, kept in the file under their old names as TROUBLESHOOTING OVERRIDES that the page
@@ -2258,6 +2295,7 @@ impl Default for Settings {
             background_notice_due: false,
             show_extensions: true,
             hide_shortcut_extensions: false,
+            hide_shortcut_arrows: false,
             keybindings: Default::default(),
             dialog_folders: Default::default(),
             dialog_last_folders: Default::default(),
@@ -2268,6 +2306,7 @@ impl Default for Settings {
             startup: StartupPref::Continue,
             startup_pages: Vec::new(),
             focus_new_tab: false,
+            reuse_existing_tab: false,
             new_tabs_beside: false,
             new_tab_opens: NewTabOpens::Home,
             new_tab_folder: String::new(),
@@ -2279,13 +2318,15 @@ impl Default for Settings {
             menu_show_all: false,
             new_tab_address: false,
             backspace_to_parent: false,
-            this_pc_opens_home: false,
+            this_pc_opens_home: true,
             tc_keys: false,
+            tc_confirm_ops: false,
             ctrl_number_tabs: true,
             ctrl_9_last_tab: true,
             pages_in_new_tab: false,
             item_hover_details: true,
             launch_in_new_window: false,
+            reuse_window_on_launch: false,
             sessions_in_this_window: false,
             dual_pane_new_tabs: false,
             reveal_single_pane: false,
@@ -2525,8 +2566,10 @@ impl Default for Settings {
             dock_show_desktop: false,
             dock_hypertask: false,
             dock_clock_seconds: false,
+            dock_clock_hide_date: false,
             dock_battery_level: false,
             dock_labels: false,
+            dock_text_color: String::new(),
             dock_pins_left: false,
             dock_apps_left: false,
             dock_left_centre: false,
@@ -2549,6 +2592,7 @@ impl Default for Settings {
             dock_search: DockSearch::Field,
             dock_search_hypersearch: false,
             dock_win_search: false,
+            shell_clip_panel: false,
             dock_tray_compact: false,
             dock_tray_two_rows: false,
             dock_tray_all_icons: false,
@@ -2564,14 +2608,17 @@ impl Default for Settings {
             dock_keep_thin_on_hover: false,
             dock_compact_when_thin: false,
             dock_window_titles: false,
+            dock_window_title_size: DOCK_WINDOW_TITLE_SIZE,
             dock_start_recommended: true,
             dock_power_skip_confirmation: false,
             dock_start_app_overview: false,
             // on: the Start panel grows out of the island; the switch on the Dock page turns it off
             dock_start_grow: true,
+            dock_start_size: 100,
             dock_size: Default::default(),
             dock_all_monitors: true,
             dock_apps_where: DockAppsWhere::All,
+            dock_pins_main_only: false,
             // (the parts' own values: true, so the one switch `dock_enabled` brings them all; see `dock/parts.rs`)
             shell_desktop_cover: true,
             shell_win_key: true,
@@ -2614,6 +2661,13 @@ pub const HG_DEFAULT: [u8; 5] = [52, 50, 67, 62, 50];
 
 static THEME: AtomicU8 = AtomicU8::new(0);
 static WINDOWS_FILE_EXPLORER_THEME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// `hide_shortcut_arrows`, read where an icon is drawn (folders and the desktop) without a `Settings` global at hand.
+static SHORTCUT_ARROWS_HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Shortcuts are drawn without their arrow badge (`Settings::hide_shortcut_arrows`).
+pub fn shortcut_arrows_hidden() -> bool {
+    SHORTCUT_ARROWS_HIDDEN.load(Ordering::Relaxed)
+}
 static COMPACT_WINDOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static COMPACT_ITEMS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static ICON_THEME: AtomicU8 = AtomicU8::new(0);
@@ -3240,6 +3294,7 @@ impl Settings {
         rf_win::glass::set_freeze_when_behind(self.hg_freeze_behind);
         gpui_platform_windows::SMOOTH_SCROLL.store(self.smooth_scroll, Ordering::Relaxed);
         WINDOWS_FILE_EXPLORER_THEME.store(self.windows_file_explorer_theme, Ordering::Relaxed);
+        SHORTCUT_ARROWS_HIDDEN.store(self.hide_shortcut_arrows, Ordering::Relaxed);
         COMPACT_WINDOW.store(self.compact_window, Ordering::Relaxed);
         COMPACT_ITEMS.store(self.compact_items, Ordering::Relaxed);
         TILE_NAME_LINES.store(self.tile_name_lines.clamp(2, 4), Ordering::Relaxed);
@@ -3366,6 +3421,8 @@ pub fn apply_component_theme(cx: &mut App) {
         s.windows_file_explorer_theme && s.explorer_metrics
     };
     if let Some(f) = cx.global::<Settings>().font.clone() {
+        // the built-in Inal Sans is loaded only when it is the chosen font
+        crate::ui_font::prepare(&f, cx);
         Theme::update(cx, |t| t.font_family = f.into());
     } else if explorer_font {
         // with Explorer's measures, its typeface too: the classic File Explorer writes in Segoe UI, not in Windows 11's Segoe UI
@@ -3541,6 +3598,20 @@ mod tests {
         let back = Settings::parse_lenient(&toml::to_string_pretty(&s).unwrap()).unwrap();
         assert!(!back.space_quicklook);
         assert_eq!(back.quicklook_path, s.quicklook_path);
+    }
+
+    /// The clipboard panel (Win+V) is a new setting: off unless asked for, and it survives a save and a load either way.
+    #[test]
+    fn shell_clip_panel_is_off_by_default() {
+        assert!(!Settings::default().shell_clip_panel);
+        assert!(!Settings::parse_lenient("").unwrap().shell_clip_panel, "a file from before the switch reads it as off");
+        let mut s = Settings::default();
+        s.shell_clip_panel = true;
+        let back = Settings::parse_lenient(&toml::to_string_pretty(&s).unwrap()).unwrap();
+        assert!(back.shell_clip_panel);
+        s.shell_clip_panel = false;
+        let back = Settings::parse_lenient(&toml::to_string_pretty(&s).unwrap()).unwrap();
+        assert!(!back.shell_clip_panel);
     }
 
     /// Issue 1800: an FTP folder pinned to the sidebar came back as `ftp:\...`. The settings file keeps it as it was.
@@ -4562,14 +4633,15 @@ dock_own_notifications = 3
         assert!(Settings::parse_lenient(&text).unwrap().backspace_to_parent);
     }
 
-    /// Opening Home instead of This PC is a new way of the program: off until the user turns it on, and kept once on.
+    /// Opening Home instead of This PC is the default (also for a settings file written before the switch existed), and a user
+    /// who turned it off keeps This PC.
     #[test]
-    fn this_pc_opens_home_defaults_off_and_round_trips() {
-        assert!(!Settings::default().this_pc_opens_home);
+    fn this_pc_opens_home_defaults_on_and_round_trips() {
+        assert!(Settings::default().this_pc_opens_home);
         let older = Settings::parse_lenient("theme = \"dark\"\n").unwrap();
-        assert!(!older.this_pc_opens_home);
-        let custom = Settings { this_pc_opens_home: true, ..Default::default() };
-        assert!(Settings::parse_lenient(&toml::to_string_pretty(&custom).unwrap()).unwrap().this_pc_opens_home);
+        assert!(older.this_pc_opens_home);
+        let custom = Settings { this_pc_opens_home: false, ..Default::default() };
+        assert!(!Settings::parse_lenient(&toml::to_string_pretty(&custom).unwrap()).unwrap().this_pc_opens_home);
     }
 
     /// The panes' own Back and Up buttons are a new way of the strip: off until the user turns them on, and kept once on.
@@ -4611,6 +4683,22 @@ dock_own_notifications = 3
     }
 
     /// Total Commander's keys change what F5 and F6 do: off until the user turns them on, and kept once on.
+    #[test]
+    fn reuse_window_on_launch_default_off_and_round_trips() {
+        assert!(!Settings::default().reuse_window_on_launch);
+        let older = Settings::parse_lenient("theme = \"dark\"\n").unwrap();
+        assert!(!older.reuse_window_on_launch);
+        let custom = Settings { reuse_window_on_launch: true, ..Default::default() };
+        assert!(Settings::parse_lenient(&toml::to_string_pretty(&custom).unwrap()).unwrap().reuse_window_on_launch);
+    }
+    fn tc_confirm_ops_default_off_and_round_trips() {
+        assert!(!Settings::default().tc_confirm_ops);
+        let older = Settings::parse_lenient("theme = \"dark\"\n").unwrap();
+        assert!(!older.tc_confirm_ops);
+        let custom = Settings { tc_confirm_ops: true, ..Default::default() };
+        assert!(Settings::parse_lenient(&toml::to_string_pretty(&custom).unwrap()).unwrap().tc_confirm_ops);
+    }
+
     #[test]
     fn tc_keys_default_off_and_round_trip() {
         assert!(!Settings::default().tc_keys);

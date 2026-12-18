@@ -202,12 +202,19 @@ fn any_important(releases: &[(String, String)], current: &str, target: &str) -> 
     releases.iter().any(|(tag, notes)| version_parts(tag).is_some_and(|v| v > cur && v <= tgt) && notes.contains(IMPORTANT_MARK))
 }
 
+/// The waiting version whose release notes were already read by [`learn_importance`].
+static IMPORTANCE_LEARNED: Mutex<Option<String>> = Mutex::new(None);
+
 /// Reads the latest releases' notes from GitHub and remembers whether the update to `target` is an important one. One request, only
-/// when an update was downloaded; on any failure the update is an ordinary one. Blocking.
+/// when an update was downloaded; on any failure the update is an ordinary one. Blocking. The same waiting version is asked about
+/// once. Every check used to spend one more GitHub call on notes it had already read (issue 3701).
 fn learn_importance(target: &str) {
+    if IMPORTANCE_LEARNED.lock().unwrap_or_else(|p| p.into_inner()).as_deref() == Some(target) {
+        return;
+    }
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(8))).http_status_as_error(false).build().into();
     let api = REPO.replace("https://github.com/", "https://api.github.com/repos/") + "/releases?per_page=15";
-    let releases: Vec<(String, String)> = agent
+    let answer = agent
         .get(api)
         .header("User-Agent", format!("rustyfiles/{}", version()))
         .header("Accept", "application/vnd.github+json")
@@ -216,7 +223,9 @@ fn learn_importance(target: &str) {
         .filter(|r| r.status() == 200)
         .and_then(|mut r| r.body_mut().read_to_string().ok())
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-        .and_then(|v| v.as_array().cloned())
+        .and_then(|v| v.as_array().cloned());
+    let learned = answer.is_some();
+    let releases: Vec<(String, String)> = answer
         .unwrap_or_default()
         .into_iter()
         .filter(|r| !r["draft"].as_bool().unwrap_or(false))
@@ -227,6 +236,9 @@ fn learn_importance(target: &str) {
         log::info!("update: {target} is an important update");
     }
     *IMPORTANT.lock().unwrap_or_else(|p| p.into_inner()) = important.then(|| target.to_string());
+    if learned {
+        *IMPORTANCE_LEARNED.lock().unwrap_or_else(|p| p.into_inner()) = Some(target.to_string());
+    }
 }
 static PENDING: Mutex<Option<UpdateInfo>> = Mutex::new(None);
 /// The update a check found and did not download (`State::Available`), for the About page's Download button.
@@ -401,6 +413,24 @@ pub fn newer_than_waiting(target: &str, waiting: &str) -> bool {
     }
 }
 
+/// How long a check waits before it asks GitHub again after GitHub said the rate limit is reached (issue 3701). GitHub counts
+/// the calls of one address together and the allowance comes back over an hour. Asking again at once only spends the next
+/// answer on the same refusal. A plain network failure sets no wait. That one may pass in a moment and the button should
+/// work again at once.
+const RATE_LIMIT_WAIT: Duration = Duration::from_secs(15 * 60);
+static RATE_LIMITED_AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+/// Whether a failed check was refused for the rate limit and not for the network or anything else. Pure.
+fn is_rate_limit(error: &str) -> bool {
+    error.to_ascii_lowercase().contains("rate limit")
+}
+
+/// The wait still left after a rate limit answer at `limited_at`. Pure.
+fn rate_limit_left(limited_at: Option<std::time::Instant>, now: std::time::Instant) -> Option<Duration> {
+    let left = RATE_LIMIT_WAIT.checked_sub(now.duration_since(limited_at?))?;
+    (!left.is_zero()).then_some(left)
+}
+
 fn check_with(download: bool, quiet: bool) {
     if std::env::var_os("RUSTYFILES_FAKE_UPDATE").is_some() {
         return fake_check(download);
@@ -429,9 +459,6 @@ fn check_with(download: bool, quiet: bool) {
     // again, and one several releases behind should come up to the newest in one update). Without anything newer, or when the feed
     // cannot be reached, the waiting update stays as it was.
     let waiting = um.get_update_pending_restart();
-    if let Some(ready) = &waiting {
-        learn_importance(&ready.Version);
-    }
     let keep_waiting = |why: &str| match &waiting {
         Some(ready) => {
             log::info!("update: {why}; {} still waits for the restart", ready.Version);
@@ -440,6 +467,16 @@ fn check_with(download: bool, quiet: bool) {
         }
         None => false,
     };
+    if let Some(left) = rate_limit_left(*RATE_LIMITED_AT.lock().unwrap_or_else(|p| p.into_inner()), std::time::Instant::now()) {
+        let minutes = left.as_secs().div_ceil(60);
+        if !keep_waiting("the GitHub rate limit wait is still running") {
+            set(State::Failed(format!("GitHub rate limit reached. Try again in about {minutes} minutes.")));
+        }
+        return;
+    }
+    if let Some(ready) = &waiting {
+        learn_importance(&ready.Version);
+    }
     if !(quiet && waiting.is_some()) {
         set(State::Checking);
     }
@@ -451,6 +488,7 @@ fn check_with(download: bool, quiet: bool) {
             keep_waiting("nothing newer in the feed");
         }
         Some(Ok(UpdateCheck::UpdateAvailable(mut info))) => {
+            *RATE_LIMITED_AT.lock().unwrap_or_else(|p| p.into_inner()) = None;
             let deltas: Vec<u64> = info.DeltasToTarget.iter().map(|a| a.Size).collect();
             if !deltas.is_empty() && !deltas_are_the_smaller_download(&deltas, info.TargetFullRelease.Size) {
                 log::info!("update: {} deltas ({:?} bytes) against a full package of {} bytes: taking the full one", deltas.len(), deltas, info.TargetFullRelease.Size);
@@ -466,11 +504,15 @@ fn check_with(download: bool, quiet: bool) {
             fetch(&um, *info);
         }
         Some(Ok(_)) => {
+            *RATE_LIMITED_AT.lock().unwrap_or_else(|p| p.into_inner()) = None;
             if !keep_waiting("up to date") {
                 set(State::UpToDate)
             }
         }
         Some(Err(e)) => {
+            if is_rate_limit(&e.to_string()) {
+                *RATE_LIMITED_AT.lock().unwrap_or_else(|p| p.into_inner()) = Some(std::time::Instant::now());
+            }
             if !keep_waiting(&format!("the check failed ({e})")) {
                 set(State::Failed(e.to_string()))
             }
@@ -568,7 +610,19 @@ pub async fn redraw_while_busy(cx: &mut gpui_kit::AsyncApp) {
     cx.update(|cx| cx.refresh_windows());
 }
 
-/// Restarts into the downloaded update. DirectLook is asked to quit first (its exe is replaced).
+/// [`restart_to_update`] as the interface asks for it: every window's open tabs are written first. The restart ends this process
+/// with `exit`, which closes no window, and a session is otherwise saved only when its window closes: after "Restart and update"
+/// the window came back without the folders that were open (issue 3684). Deferred, so that the window whose button was pressed is
+/// not asked for its session while it handles the click.
+pub fn restart_to_update_saving(cx: &mut gpui_kit::App) {
+    cx.defer(|cx| {
+        crate::workspace::save_all_sessions(cx);
+        std::thread::spawn(restart_to_update);
+    });
+}
+
+/// Restarts into the downloaded update. DirectLook is asked to quit first (its exe is replaced). From the interface, call
+/// [`restart_to_update_saving`].
 pub fn restart_to_update() {
     // (inside a package the new version would land in the package's private folder: see `applies_update_at_start`)
     if let Some(package) = rf_win::package::full_name() {
@@ -697,7 +751,21 @@ fn first_start_defaults(cx: &mut gpui_kit::App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{DAY_MS, build_stamp, donate_answered, donate_due, is_beta, star_due, takes_betas, takes_over_at_first_start, turns_dialogs_on, within};
+    /// The restart into an update ends the process without closing a window, so the open tabs are saved by the one way in the
+    /// interface has (issue 3684). No button may start the restart by itself again.
+    #[test]
+    fn every_restart_button_saves_the_open_tabs_first() {
+        for (name, src) in [
+            ("settings_view.rs", include_str!("settings_view.rs")),
+            ("status_center.rs", include_str!("status_center.rs")),
+            ("workspace.rs", include_str!("workspace.rs")),
+        ] {
+            assert!(!src.contains("spawn(crate::installer::restart_to_update)"), "{name} restarts without saving the session");
+            assert!(src.contains("restart_to_update_saving(cx)"), "{name}");
+        }
+    }
+
+    use super::{DAY_MS, RATE_LIMIT_WAIT, build_stamp, donate_answered, donate_due, is_beta, is_rate_limit, rate_limit_left, star_due, takes_betas, takes_over_at_first_start, turns_dialogs_on, within};
 
     #[test]
     fn an_install_turns_the_open_save_dialogs_on_unless_the_user_turned_them_off() {
@@ -745,6 +813,19 @@ mod tests {
         assert!(!is_beta("0.7.0"));
         assert!(!is_beta("0.7.0+with-a-hyphen-in-the-build-part"));
         assert!(!is_beta(""));
+    }
+
+    #[test]
+    fn a_rate_limit_answer_starts_a_wait_and_a_network_failure_does_not() {
+        assert!(is_rate_limit("http status: 403: API rate limit exceeded"));
+        assert!(is_rate_limit("Rate Limit reached"));
+        assert!(!is_rate_limit("connection reset by peer"));
+        let at = std::time::Instant::now();
+        assert_eq!(rate_limit_left(None, at), None);
+        assert_eq!(rate_limit_left(Some(at), at), Some(RATE_LIMIT_WAIT));
+        assert_eq!(rate_limit_left(Some(at), at + Duration::from_secs(60)), Some(RATE_LIMIT_WAIT - Duration::from_secs(60)));
+        assert_eq!(rate_limit_left(Some(at), at + RATE_LIMIT_WAIT), None);
+        assert_eq!(rate_limit_left(Some(at), at + RATE_LIMIT_WAIT + Duration::from_secs(60)), None);
     }
 
     #[test]

@@ -181,14 +181,15 @@ impl RightIsland {
         }));
     }
 
-    /// The settings were read again: the seconds may have been switched on or off.
+    /// The settings were read again: the seconds or the date may have been switched on or off.
     pub fn clock_setting_changed(&mut self, cx: &mut Context<Self>) {
         let seconds = clock_seconds_on(cx);
         if seconds != self.seconds {
             self.seconds = seconds;
             self.start_clock(cx);
-            self.refresh_clock(cx);
         }
+        // (the lines are read again either way: the date's switch needs no new timer, and lines that did not change draw nothing)
+        self.refresh_clock(cx);
     }
 
     /// The input language was read: the button follows it. A reading without a window in front keeps the name that was shown.
@@ -453,7 +454,7 @@ impl RightIsland {
 
     /// Reads the time and the user's formats again (a minute or a second went by, or the system time or zone changed).
     pub fn refresh_clock(&mut self, cx: &mut Context<Self>) {
-        let lines = clock::system_lines(self.seconds);
+        let lines = clock_lines(self.seconds, cx);
         if lines != self.lines {
             self.lines = lines;
             let w = self.wanted_width(cx);
@@ -885,6 +886,18 @@ pub fn clock_seconds_on(cx: &App) -> bool {
     cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_clock_seconds)
 }
 
+/// The clock's lines as the island shows them: the time, and the date unless the setting leaves it out (`dock_clock_hide_date`;
+/// an empty date is a clock of one line).
+pub fn clock_lines(seconds: bool, cx: &App) -> ClockLines {
+    let lines = clock::system_lines(seconds);
+    let hide_date = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_clock_hide_date);
+    without_date(lines, hide_date)
+}
+
+fn without_date(lines: ClockLines, hide_date: bool) -> ClockLines {
+    if hide_date { ClockLines { date: String::new(), ..lines } } else { lines }
+}
+
 /// The setting "Masaüstünü göster şeridi" (issue 127).
 fn show_desktop_on(cx: &App) -> bool {
     cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_show_desktop)
@@ -1149,7 +1162,9 @@ impl Render for RightIsland {
             .children(clock_lines)
             .when(!vertical, |d| {
                 d.child(div().text_size(px(plan::CLOCK_TIME_SIZE * k)).line_height(px(plan::CLOCK_TIME_LINE * k)).child(self.lines.time.clone()))
-                    .child(div().text_size(px(plan::CLOCK_DATE_SIZE * k)).line_height(px(plan::CLOCK_DATE_LINE * k)).text_color(pal.text_secondary().hsla()).child(self.lines.date.clone()))
+                    .when(!self.lines.date.is_empty(), |d| {
+                        d.child(div().text_size(px(plan::CLOCK_DATE_SIZE * k)).line_height(px(plan::CLOCK_DATE_LINE * k)).text_color(pal.text_secondary().hsla()).child(self.lines.date.clone()))
+                    })
             })
             .on_hover(cx.listener(|me, on: &bool, _, cx| me.own_hover(OwnTip::Clock, *on, cx)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| super::tray_tip::press(cx))

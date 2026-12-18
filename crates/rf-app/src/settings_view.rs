@@ -1326,6 +1326,7 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
                 if at.cat == nav::Cat::General {
                     cards.insert(0, run_mode_card(p, &s));
                     cards.insert(1, launch_window_card(p, &s));
+                    cards.insert(2, reuse_window_card(p, &s));
                 }
                 (cat_name.to_string(), cards)
             }
@@ -1861,6 +1862,17 @@ fn launch_window_card(p: &Palette, s: &Settings) -> AnyElement {
     )
 }
 
+/// Starting rustyfiles again with no folder (`reuse_window_on_launch`): the open window comes to the front instead of getting a Home tab.
+fn reuse_window_card(p: &Palette, s: &Settings) -> AnyElement {
+    card(
+        p,
+        L::AppWindow,
+        t!("rustyfiles'ı yeniden başlatmak açık pencereyi öne getirsin"),
+        Some(t!("Başlat menüsünden, bir kısayoldan ya da rustyfiles.exe ile klasör vermeden yeniden açınca, açık pencere (küçültülmüşse geri yüklenerek) öne gelir ve yeni sekme eklenmez. Yeni pencere Ctrl+N ile ya da menüden açılır.")),
+        sw("reuse-window", p, s.reuse_window_on_launch, |s, v| s.reuse_window_on_launch = v),
+    )
+}
+
 /// The name of a mode of [`run_mode_card`].
 fn run_mode_name(m: crate::run_mode::Mode) -> &'static str {
     use crate::run_mode::Mode;
@@ -2232,6 +2244,13 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         t!("Kayıtlı oturumlar bu pencerede açılsın"),
         Some(t!("Sekme menüsünden açılan oturum, yeni pencere yerine bu penceredeki sekmelerin yerini alır (kapanan sekmeler Ctrl+Shift+T ile geri gelir).")),
         sw("session-here", p, s.sessions_in_this_window, |s, v| s.sessions_in_this_window = v),
+    ));
+    v.push(card(
+        p,
+        L::ArrowRight,
+        t!("Klasör zaten bir sekmede açıksa yenisini açmak yerine o sekmeye geç"),
+        None,
+        sw("reuse-tab", p, s.reuse_existing_tab, |s, v| s.reuse_existing_tab = v),
     ));
 
     part_at(v.len(), Sub::TwinPane);
@@ -3416,7 +3435,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             p,
             L::FolderOpen,
             t!("Sekmede klasörün yolu"),
-            Some(t!("Sekme, klasörün adı yerine tam yolunu küçük yazıyla gösterir; sığmayan kısım sondan kesilir.")),
+            Some(t!("Sekme, klasörün adı yerine tam yolunu küçük yazıyla gösterir; sığmayan yolun başı kesilir, sonu görünür.")),
             sw("tab-path", p, s.tab_shows_path, |s, v| s.tab_shows_path = v),
         )),
         (ag(AppearanceGroup::Toolbar), card(
@@ -3832,10 +3851,12 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 .map(|f| {
                     let label = if f.is_empty() { t!("Varsayılan").to_string() } else { f.clone() };
                     let sel = f == current_font;
-                    Choice::new(label, sel, move |_, cx| {
+                    let built_in = f == crate::ui_font::INAL_SANS;
+                    let choice = Choice::new(label, sel, move |_, cx| {
                         let name = if f.is_empty() { None } else { Some(f.clone()) };
                         settings::update(cx, |s| s.font = name)
-                    })
+                    });
+                    if built_in { choice.featured(crate::ui_font::INAL_SANS) } else { choice }
                 })
                 .collect()
         }),
@@ -4448,7 +4469,18 @@ fn hsla_alpha(c: u32, a: f32) -> Hsla {
 
 /// Every font installed on the PC (alphabetical, without internal `.` or vertical `@` faces).
 fn font_choices(cx: &App) -> Vec<String> {
-    sort_font_names(cx.text_system().all_font_names())
+    // the built-in Inal Sans is in the list too, beside the installed fonts
+    crate::ui_font::register(cx);
+    built_in_first(sort_font_names(cx.text_system().all_font_names()))
+}
+
+/// The built-in Inal Sans at the head of the list (the user, 2026-12-18), the installed fonts after it as they were.
+fn built_in_first(mut names: Vec<String>) -> Vec<String> {
+    if let Some(i) = names.iter().position(|n| n == crate::ui_font::INAL_SANS) {
+        let own = names.remove(i);
+        names.insert(0, own);
+    }
+    names
 }
 
 /// Filters out blank, internal (`.…`), and vertical (`@…`) font faces, then sorts alphabetically without duplicates.
@@ -4657,6 +4689,13 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             sw("hide-shortcut-ext", p, s.hide_shortcut_extensions, |s, v| s.hide_shortcut_extensions = v),
         ));
     }
+    v.push(card(
+        p,
+        L::Link,
+        t!("Kısayol oklarını gizle"),
+        Some(t!("Kısayolların simgesinin köşesindeki küçük ok, klasörlerde ve masaüstünde çizilmez")),
+        sw("hide-shortcut-arrows", p, s.hide_shortcut_arrows, |s, v| s.hide_shortcut_arrows = v),
+    ));
     v.push(card(p, L::Image, t!("Küçük resimleri göster"), None, sw("thumbs", p, s.show_thumbnails, |s, v| s.show_thumbnails = v)));
     if s.show_thumbnails {
         v.push(card(p, L::List, t!("Liste düzeninde de küçük resim göster"), None, sw("thumbs-list", p, s.list_thumbnails, |s, v| s.list_thumbnails = v)));
@@ -4841,7 +4880,7 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Kapalıyken Backspace dosya listesinde geçmişte geri gider. Açıkken filtre boşsa üst klasöre gider.")),
         sw("backspace-to-parent", p, s.backspace_to_parent, |s, v| s.backspace_to_parent = v),
     ));
-    // (This PC opens Home, which lists the drives too; off by default)
+    // (This PC opens Home, which lists the drives too; on by default since 1.3.1, the switch brings This PC back)
     v.push(card(
         p,
         L::House,
@@ -4856,6 +4895,14 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         t!("Total Commander tuşları (F5 kopyala, F6 taşı, F7 yeni klasör, Insert işaretle)"),
         Some(t!("Dosya listesinde F5 ve F6 seçimi diğer panele kopyalar ve taşır (tek panelde bir klasör sorarlar), F7 yeni klasör açar, Insert imleçteki öğeyi işaretleyip bir alta geçer. Yenileme Ctrl+R ile yapılır; paneller arasında Tab ya da komut paletiyle geçilir.")),
         sw("tc-keys", p, s.tc_keys, |s, v| s.tc_keys = v),
+    ));
+    // (F5, F6 and F8 ask first, as Total Commander does; off by default)
+    v.push(card(
+        p,
+        L::ListChecks,
+        t!("Total Commander tuşları önce sorsun (F5, F6, F8)"),
+        Some(t!("F5 kopyalamadan, F6 taşımadan ve F8 silmeden önce öğelerin listesini gösteren bir soru açılır; kopyalama ve taşımada hedef klasör düzenlenebilir. Tamam (Enter) yapar, İptal (Esc) yapmaz. Total Commander tuşları açıkken çalışır.")),
+        sw("tc-confirm-ops", p, s.tc_confirm_ops, |s, v| s.tc_confirm_ops = v),
     ));
     v.push(card(p, L::ArrowUp, t!("Boş alana çift tıklayınca üst klasöre çık"), None, sw("dbl-up", p, s.double_click_up, |s, v| s.double_click_up = v)));
     v.push(card(
@@ -6200,6 +6247,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         // (also at the top of General's own page, above its sub-pages; here the search finds it)
         run_mode_card(p, s),
         launch_window_card(p, s),
+        reuse_window_card(p, s),
         card(
             p,
             L::Power,
@@ -6686,8 +6734,8 @@ fn update_card(p: &Palette, s: &Settings) -> AnyElement {
                 check_updates_now(cx);
                 window.refresh();
             }))
-            .child(button("upd-restart", p, t!("Yeniden başlat ve güncelle"), |_, _| {
-                std::thread::spawn(crate::installer::restart_to_update);
+            .child(button("upd-restart", p, t!("Yeniden başlat ve güncelle"), |_, cx| {
+                crate::installer::restart_to_update_saving(cx);
             }))
             .into_any_element(),
         // (found while "Download updates automatically" is off: downloaded only when asked). Looking again stays possible: a newer
@@ -7801,6 +7849,13 @@ mod hyperglass_tests {
 #[cfg(test)]
 mod font_tests {
     use super::sort_font_names;
+
+    #[test]
+    fn the_built_in_font_heads_the_font_list() {
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(super::built_in_first(names(&["Arial", "Inal Sans", "Segoe UI"])), names(&["Inal Sans", "Arial", "Segoe UI"]));
+        assert_eq!(super::built_in_first(names(&["Arial", "Segoe UI"])), names(&["Arial", "Segoe UI"]), "a list without it is left alone");
+    }
 
     #[test]
     fn font_names_are_filtered_deduped_and_alphabetical() {

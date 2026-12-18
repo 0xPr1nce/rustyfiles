@@ -1337,6 +1337,7 @@ pub mod switcher {
     pub mod source {
         use std::path::PathBuf;
         pub fn exe_of(_pid: u32) -> Option<PathBuf> { None }
+        pub fn is_on_current_virtual_desktop(_h: isize) -> bool { true }
     }
 }
 

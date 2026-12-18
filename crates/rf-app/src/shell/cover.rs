@@ -27,7 +27,7 @@ use rf_core::desktop::corners;
 use rf_core::desktop::cover::geometry::{TRIMMED_ROWS, cover_rect};
 use rf_core::desktop::cover::plan::{self, Debounce, Have, Op, Want};
 use rf_core::desktop::geom::Rect;
-use rf_core::desktop::grid::{Spacing, metrics_spaced};
+use rf_core::desktop::grid::{IconSize, Spacing, metrics_spaced};
 use rf_core::desktop::import::{Assumption, ImportFailure, RawPosition, RawView, convert_with};
 use rf_core::desktop::items::{ItemChange, Visibility};
 use rf_core::desktop::layout::MonitorSpec;
@@ -91,9 +91,14 @@ pub fn import_view_once(store: &mut Store, scratch: bool, specs: &[MonitorSpec],
     if let Some(sp) = view.spacing.zip(view.icon_px).and_then(|(s, icon)| Spacing::from_view(s, icon, primary_scale)) {
         store.set_spacing(Some(sp));
     }
-    let (step, spacing) = (store.icon_size_step(), store.spacing);
+    // The size step comes over with the spacing. Explorer says the size at 100 % even on a scaled display (issue 3687) so the
+    // step is read from that number as it stands. A view that does not say keeps the store size.
+    let step = view.icon_px.filter(|icon| (16..=256).contains(icon)).map_or_else(|| store.icon_size_step(), |icon| IconSize::from_px(icon as u32));
+    let spacing = store.spacing;
     match convert_with(&view.positions, specs, &|pct| metrics_spaced(step, pct, spacing), Assumption::default()) {
         Ok(c) => {
+            // before the cells land so cells already stored move to the new grid and the imported cells stay as converted
+            store.set_icon_size(step);
             store.import_positions(specs, &c.assignments, false);
             ImportOutcome::Imported { fit: c.fit, total: c.total }
         }
@@ -1072,17 +1077,25 @@ mod tests {
 
         // an import that is refused leaves the grid as it was
         let mut refused = Store::default();
-        let out = import_view_once(&mut refused, false, &specs, || Ok(RawView { positions: vec![raw("a", 90_000, 90_000)], spacing: Some((75, 99)), icon_px: Some(48) }));
+        let out = import_view_once(&mut refused, false, &specs, || Ok(RawView { positions: vec![raw("a", 90_000, 90_000)], spacing: Some((123, 147)), icon_px: Some(96) }));
         assert!(matches!(out, ImportOutcome::Failed(_)));
         assert_eq!(refused.spacing, None);
+        assert_eq!(refused.icon_size, 48);
         assert!(!refused.imported_from_explorer);
 
-        // a view on a 150 % primary display reports the same grid in bigger numbers
+        // a view on a 150 % primary display reports the spacing in bigger numbers and the icon size at 100 % (issue 3687)
         let mut big = Store::default();
         let mut hi = spec("A", 2880, 1620);
         hi.scale_percent = 150;
-        import_view_once(&mut big, false, &[hi], || Ok(RawView { positions: vec![raw("a", 20, 3)], spacing: Some((113, 149)), icon_px: Some(72) }));
+        import_view_once(&mut big, false, &[hi], || Ok(RawView { positions: vec![raw("a", 20, 3)], spacing: Some((113, 149)), icon_px: Some(48) }));
         assert_eq!(big.spacing, Some(Spacing::WINDOWS_11));
+        assert_eq!(big.icon_size, 48);
+
+        // the size step comes over too: a view with small icons leaves the store on small
+        let mut small = Store::default();
+        import_view_once(&mut small, false, &specs, || Ok(RawView { positions: vec![raw("a", 13, 2)], spacing: Some((59, 83)), icon_px: Some(32) }));
+        assert_eq!(small.icon_size, 32);
+        assert_eq!(small.spacing, Some(Spacing { icon: 32, x: 59, y: 83 }));
     }
 
     #[test]
