@@ -3851,10 +3851,12 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 .map(|f| {
                     let label = if f.is_empty() { t!("Varsayılan").to_string() } else { f.clone() };
                     let sel = f == current_font;
-                    Choice::new(label, sel, move |_, cx| {
+                    let built_in = f == crate::ui_font::INAL_SANS;
+                    let choice = Choice::new(label, sel, move |_, cx| {
                         let name = if f.is_empty() { None } else { Some(f.clone()) };
                         settings::update(cx, |s| s.font = name)
-                    })
+                    });
+                    if built_in { choice.featured(crate::ui_font::INAL_SANS) } else { choice }
                 })
                 .collect()
         }),
@@ -4469,7 +4471,16 @@ fn hsla_alpha(c: u32, a: f32) -> Hsla {
 fn font_choices(cx: &App) -> Vec<String> {
     // the built-in Inal Sans is in the list too, beside the installed fonts
     crate::ui_font::register(cx);
-    sort_font_names(cx.text_system().all_font_names())
+    built_in_first(sort_font_names(cx.text_system().all_font_names()))
+}
+
+/// The built-in Inal Sans at the head of the list (the user, 2026-12-18), the installed fonts after it as they were.
+fn built_in_first(mut names: Vec<String>) -> Vec<String> {
+    if let Some(i) = names.iter().position(|n| n == crate::ui_font::INAL_SANS) {
+        let own = names.remove(i);
+        names.insert(0, own);
+    }
+    names
 }
 
 /// Filters out blank, internal (`.…`), and vertical (`@…`) font faces, then sorts alphabetically without duplicates.
@@ -7838,6 +7849,13 @@ mod hyperglass_tests {
 #[cfg(test)]
 mod font_tests {
     use super::sort_font_names;
+
+    #[test]
+    fn the_built_in_font_heads_the_font_list() {
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(super::built_in_first(names(&["Arial", "Inal Sans", "Segoe UI"])), names(&["Inal Sans", "Arial", "Segoe UI"]));
+        assert_eq!(super::built_in_first(names(&["Arial", "Segoe UI"])), names(&["Arial", "Segoe UI"]), "a list without it is left alone");
+    }
 
     #[test]
     fn font_names_are_filtered_deduped_and_alphabetical() {
