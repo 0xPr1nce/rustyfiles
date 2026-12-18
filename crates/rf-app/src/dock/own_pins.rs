@@ -149,6 +149,22 @@ pub fn pin_left_app(app: DockApp, cx: &mut App) {
     .detach();
 }
 
+/// A launcher of the left island was dragged onto the middle island: it is a pin there again (at the end). On a worker thread.
+pub fn unpin_left_to_middle(app: DockApp, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let done = cx.background_executor().spawn(async move { apply_with(|f| f.pin_middle_app(&app)) }).await;
+        match done {
+            Ok(Changed::Written) => {
+                log::info!("dock: a launcher of the left island went back to the middle island");
+                let _ = cx.update(reload_islands);
+            }
+            Ok(Changed::Same) => log::info!("dock: the launcher let go over the middle island is not one of the left island's own"),
+            Err(e) => log::warn!("dock: cannot move the launcher to the middle island: {e:?}"),
+        }
+    })
+    .detach();
+}
+
 /// Files were dropped on the left island: every shortcut, program and folder among them becomes a launcher there (other files are
 /// not launchers and are left out). On a worker thread.
 pub fn pin_left_paths(paths: Vec<PathBuf>, cx: &mut App) {

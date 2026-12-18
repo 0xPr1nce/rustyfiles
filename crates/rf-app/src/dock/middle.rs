@@ -227,6 +227,9 @@ pub struct MiddleIsland {
     last_slots: Vec<(f32, f32)>,
     /// The look at Escape and the buttons while an icon is in the hand.
     drag_watch: Option<gpui_kit::Task<()>>,
+    /// The icon in the hand as a picture under the pointer, while the pointer is off this island (on its way to the left one): the
+    /// island cannot draw outside its own window (`rf_win::dock::ghost`).
+    ghost: Option<rf_win::dock::ghost::Ghost>,
     /// The apps (keys) that have a window asking for attention: their icon carries a dot (`rf_win::dock::attention`).
     wanting: Vec<String>,
     /// The apps with a badge on one of their windows (`rf_win::dock::badges`), each with its pictures.
@@ -320,6 +323,7 @@ impl MiddleIsland {
             right: reorder::RightGuard::default(),
             last_slots: Vec::new(),
             drag_watch: None,
+            ghost: None,
             wanting: Vec::new(),
             badges: Vec::new(),
             left_pins: Vec::new(),
@@ -1315,23 +1319,25 @@ impl MiddleIsland {
         cx.notify();
     }
 
-    /// While an icon is in the hand, Escape and a button that is no longer down are looked for every 40 ms: the dock's windows are never
+    /// While an icon is in the hand, Escape and a button that is no longer down are looked for: the dock's windows are never
     /// activated, so no key reaches them, and a release that happened where the view did not see it must not leave the icon in the hand.
-    /// A button seen up twice in a row is the lost release (once may be the release whose message is just in the queue).
+    /// A button seen up for 80 ms is the lost release (a shorter while may be the release whose message is just in the queue). The
+    /// look is taken every 16 ms, a frame, because the same tick moves the picture that follows the pointer off the island.
     fn watch_drag(&mut self, cx: &mut Context<Self>) {
         self.drag_watch = Some(cx.spawn(async move |this, cx| {
             let mut up = 0u32;
             loop {
-                cx.background_executor().timer(Duration::from_millis(40)).await;
+                cx.background_executor().timer(Duration::from_millis(16)).await;
                 let go = this.update(cx, |me, cx| {
                     if me.drag.is_none() {
                         return false;
                     }
                     up = if rf_win::dock::panel::any_button_down() { 0 } else { up + 1 };
-                    if rf_win::dock::dragkeys::escape_down() || up >= 2 {
+                    if rf_win::dock::dragkeys::escape_down() || up >= 5 {
                         me.end_drag(false, cx);
                         return false;
                     }
+                    me.carry_picture(cx);
                     true
                 });
                 if !matches!(go, Ok(true)) {
@@ -1341,9 +1347,29 @@ impl MiddleIsland {
         }));
     }
 
+    /// The icon in the hand follows the pointer as a picture of its own once the pointer is off this island's glass, and is taken
+    /// away when it comes back (the island draws the icon itself there).
+    fn carry_picture(&mut self, cx: &mut Context<Self>) {
+        let Some(ix) = self.drag.as_ref().map(|d| d.ix) else {
+            self.ghost = None;
+            return;
+        };
+        let Some(at) = rf_win::dock::panel::cursor() else { return };
+        let on_island = host::visible_glass_rect_on(self.mon, host::Kind::Middle, cx).is_some_and(|r| r.contains(at.0, at.1));
+        if on_island {
+            self.ghost = None;
+        } else if let Some(g) = &self.ghost {
+            g.move_to(at);
+        } else if let Some(img) = self.icon_for(ix, ICON_REST, cx) {
+            let size = img.size(0);
+            self.ghost = img.as_bytes(0).and_then(|px| rf_win::dock::ghost::Ghost::show(px, size.width.0 as u32, size.height.0 as u32, at));
+        }
+    }
+
     /// The icon is let go (`commit`), or put back (Escape, the right button, a lost release, an end that is not a drop).
     fn end_drag(&mut self, commit: bool, cx: &mut Context<Self>) {
         self.drag_watch = None;
+        self.ghost = None;
         let Some(drag) = self.drag.take() else { return };
         let now = self.now_ms();
         let pointer = drag.pointer();

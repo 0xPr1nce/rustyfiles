@@ -52,15 +52,42 @@ pub struct LeftIsland {
     custom_icon_gen: u64,
     custom_icon: Option<start_button::CustomIcon>,
     icon_timer_armed: bool,
+    /// A launcher that is pressed, and in the hand once the pointer has moved: what a drag to the middle island carries.
+    carry: Option<Carry>,
+    carry_watch: Option<gpui_kit::Task<()>>,
+    /// The release that ended a carry is not a click on the launcher it began on.
+    swallow_click: bool,
+}
+
+/// A pressed launcher. `moving`: the pointer has left the place of the press, so it is a drag and no longer a click.
+struct Carry {
+    app: rf_win::dock::DockApp,
+    picture: Option<std::sync::Arc<RenderImage>>,
+    from: (i32, i32),
+    moving: bool,
+    ghost: Option<rf_win::dock::ghost::Ghost>,
+}
+
+/// How far the pointer has to move from the press before a launcher is in the hand (screen px, each way).
+const CARRY_START: i32 = 6;
+
+/// Whether the pointer at `at` has left the press at `from` far enough for a drag.
+fn carry_begins(from: (i32, i32), at: (i32, i32)) -> bool {
+    (at.0 - from.0).abs() > CARRY_START || (at.1 - from.1).abs() > CARRY_START
 }
 
 /// Whether a screen point (device px) is on a dock's left island: inside its glass, and the window under the pointer is the island's
 /// own (where another program's window covers the island, that window is what the pointer is on). What an icon dragged out of the
 /// middle island is let go over.
 pub(super) fn at_screen(at: Option<(i32, i32)>, cx: &App) -> bool {
+    island_at_screen(Kind::Left, at, cx)
+}
+
+/// [`at_screen`] for the islands of one kind: what a launcher dragged out of the left island is let go over is the middle one.
+fn island_at_screen(kind: Kind, at: Option<(i32, i32)>, cx: &App) -> bool {
     super::host::dock_monitors(cx).into_iter().any(|(mon, _)| {
-        let Some((_, hwnd)) = super::host::island_window_on(mon, Kind::Left, cx) else { return false };
-        rf_win::dock::startdrag::dropped_on_island(at, super::host::visible_glass_rect_on(mon, Kind::Left, cx)) && !rf_win::window::other_window_at_cursor(hwnd)
+        let Some((_, hwnd)) = super::host::island_window_on(mon, kind, cx) else { return false };
+        rf_win::dock::startdrag::dropped_on_island(at, super::host::visible_glass_rect_on(mon, kind, cx)) && !rf_win::window::other_window_at_cursor(hwnd)
     })
 }
 
@@ -106,6 +133,9 @@ impl LeftIsland {
             custom_icon_gen: 0,
             custom_icon: None,
             icon_timer_armed: false,
+            carry: None,
+            carry_watch: None,
+            swallow_click: false,
         };
         me.sync_hover_grow(cx);
         me.set_weather_source(city, location, cx);
@@ -129,6 +159,70 @@ impl LeftIsland {
         }
         let temp = self.weather.map(|o| o.text());
         plan::left_width_lines(temp.as_deref(), self.condition_text())
+    }
+
+    /// The left button went down on a launcher. Nothing shows yet: it is a click until the pointer moves away. From here the pointer
+    /// and the button are looked at every 16 ms (a frame; the dock's windows hold no keyboard, and the release may come anywhere on
+    /// the screen): once the pointer has moved the launcher is in the hand, its picture follows the pointer
+    /// (`rf_win::dock::ghost`), the middle island lights up under it, and letting go over that island makes the app a pin there
+    /// again. Escape, or letting go anywhere else, puts it back. Not with "Lock the icons" on.
+    fn launcher_pressed(&mut self, app: rf_win::dock::DockApp, picture: Option<std::sync::Arc<RenderImage>>, cx: &mut Context<Self>) {
+        self.swallow_click = false;
+        if cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_lock_icons) {
+            return;
+        }
+        let Some(from) = rf_win::dock::panel::cursor() else { return };
+        self.carry = Some(Carry { app, picture, from, moving: false, ghost: None });
+        self.carry_watch = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(16)).await;
+                if !matches!(this.update(cx, |me, cx| me.carry_tick(cx)), Ok(true)) {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// One look at the pointer while a launcher is pressed or in the hand. False: it is over.
+    fn carry_tick(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(c) = self.carry.as_mut() else { return false };
+        let at = rf_win::dock::panel::cursor();
+        if rf_win::dock::dragkeys::escape_down() {
+            self.end_carry(false, cx);
+            return false;
+        }
+        if !rf_win::dock::panel::any_button_down() {
+            let drop = c.moving && island_at_screen(Kind::Middle, at, cx);
+            self.end_carry(drop, cx);
+            return false;
+        }
+        let Some(at) = at else { return true };
+        if !c.moving {
+            if !carry_begins(c.from, at) {
+                return true;
+            }
+            c.moving = true;
+            self.swallow_click = true;
+            c.ghost = c.picture.as_ref().and_then(|img| {
+                let size = img.size(0);
+                img.as_bytes(0).and_then(|px| rf_win::dock::ghost::Ghost::show(px, size.width.0 as u32, size.height.0 as u32, at))
+            });
+        } else if let Some(g) = &c.ghost {
+            g.move_to(at);
+        }
+        super::drop_hint::set(island_at_screen(Kind::Middle, Some(at), cx), cx);
+        true
+    }
+
+    /// The launcher is let go: over the middle island (`drop`) it becomes a pin there again; anywhere else nothing changes.
+    fn end_carry(&mut self, drop: bool, cx: &mut Context<Self>) {
+        let Some(c) = self.carry.take() else { return };
+        if c.moving {
+            super::drop_hint::set(false, cx);
+        }
+        if drop {
+            super::own_pins::unpin_left_to_middle(c.app, cx);
+        }
     }
 
     /// The middle island has `n` launchers for this island now (issue 137): it takes its new width and draws them.
@@ -706,6 +800,7 @@ impl Render for LeftIsland {
                 for (i, (app, picture)) in pins.into_iter().enumerate() {
                     let glass = self.glass.clone();
                     let (for_click, for_menu, menu_pic) = (app.clone(), app.clone(), picture.clone());
+                    let (for_carry, carry_pic) = (app.clone(), picture.clone());
                     let mon = self.mon;
                     let (running, in_front) = (app.running(), app.active);
                     let (dw, dh) = super::look::running_dot_size(in_front);
@@ -737,7 +832,14 @@ impl Render for LeftIsland {
                                         .bg(dot),
                                 )
                             })
-                            .on_click(move |_, _, _| super::actions::click_app_reporting(&for_click, rf_win::dock::foreground_root(), |_| {}))
+                            .on_mouse_down(MouseButton::Left, cx.listener(move |me, _: &MouseDownEvent, _, cx| me.launcher_pressed(for_carry.clone(), carry_pic.clone(), cx)))
+                            .on_click(cx.listener(move |me, _, _, _| {
+                                // (the release that ended a drag is not a click on the launcher)
+                                if std::mem::take(&mut me.swallow_click) {
+                                    return;
+                                }
+                                super::actions::click_app_reporting(&for_click, rf_win::dock::foreground_root(), |_| {})
+                            }))
                             .on_mouse_up(MouseButton::Right, move |ev: &MouseUpEvent, window, cx| {
                                 if ev.modifiers.shift {
                                     return;
@@ -778,7 +880,15 @@ impl Render for LeftIsland {
 
 #[cfg(test)]
 mod tests {
-    use super::{WeatherPicture, is_left_click, island_width, pin_boxes_from, picture_icon, start_hover_grows, width_to_report};
+    use super::{WeatherPicture, carry_begins, is_left_click, island_width, pin_boxes_from, picture_icon, start_hover_grows, width_to_report};
+
+    #[test]
+    fn a_pressed_launcher_is_in_the_hand_only_after_the_pointer_has_moved_away() {
+        assert!(!carry_begins((100, 100), (100, 100)));
+        assert!(!carry_begins((100, 100), (106, 94)), "a hand that trembles on a click is still a click");
+        assert!(carry_begins((100, 100), (107, 100)));
+        assert!(carry_begins((100, 100), (100, 90)));
+    }
 
     #[test]
     fn start_logo_only_grows_when_magnification_grows_icons() {

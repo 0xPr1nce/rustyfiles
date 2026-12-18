@@ -358,6 +358,19 @@ impl PinFile {
         }
     }
 
+    /// A launcher of the left island dragged back onto the middle island: it becomes a pin there again, at the end of the list.
+    /// False when the left island does not hold it.
+    pub fn pin_middle_app(&mut self, app: &DockApp) -> bool {
+        match self.find_left(app) {
+            Some(i) => {
+                let own = self.left.remove(i);
+                self.pins.push(own);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// The left island's launchers as it shows them: those whose program or shortcut still exists, in the file's order.
     pub fn left_alive(&self, exists: impl Fn(&Path) -> bool) -> Vec<PinnedApp> {
         alive_in(&self.left, exists).into_iter().map(|i| self.left[i].to_pinned()).collect()
@@ -719,6 +732,11 @@ mod tests {
         let back = PinFile::parse(&f.to_json()).unwrap();
         assert_eq!(back, f);
         assert_eq!(back.left_alive(|p| !p.to_string_lossy().contains("C.lnk") && !p.to_string_lossy().ends_with("c.exe")).len(), 2);
+        // dragged back onto the middle island it is a pin there again, last, and no longer on the left
+        let mut h = back.clone();
+        assert!(h.pin_middle_app(&running_a));
+        assert_eq!(h.pins.last().map(|p| p.name.as_str()), Some("A"));
+        assert!(h.find_left(&running_a).is_none() && !h.pin_middle_app(&running_a));
         // "Unpin" in a launcher's menu takes it off the dock
         let mut g = back.clone();
         assert!(g.unpin(&running_a));
