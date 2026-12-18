@@ -210,7 +210,8 @@ impl LeftIsland {
         } else if let Some(g) = &c.ghost {
             g.move_to(at);
         }
-        super::drop_hint::set(island_at_screen(Kind::Middle, Some(at), cx), cx);
+        // the middle island is where it can go: outlined from the first step, lit when the pointer is over it
+        super::drop_hint::show(super::drop_hint::hint(true, island_at_screen(Kind::Middle, Some(at), cx)), super::drop_hint::Hint::Off, cx);
         true
     }
 
@@ -218,7 +219,7 @@ impl LeftIsland {
     fn end_carry(&mut self, drop: bool, cx: &mut Context<Self>) {
         let Some(c) = self.carry.take() else { return };
         if c.moving {
-            super::drop_hint::set(false, cx);
+            super::drop_hint::clear(cx);
         }
         if drop {
             super::own_pins::unpin_left_to_middle(c.app, cx);
@@ -862,8 +863,11 @@ impl Render for LeftIsland {
         // the New Year's snow on the island's glass (seasonal.rs; the box is exactly the glass), none while the merged bar has it
         let snow = (grown.is_none() && crate::seasonal::on_dock(cx) && !self.glass.borrow().merged() && !super::snow_strip::covers(self.mon, cx))
             .then(|| crate::seasonal::snow_cap(None, rf_win::dock::layout::radius() * k, pal.mix < 0.5));
+        // where an icon in the hand can go (`drop_hint.rs`: nothing at rest). The box is exactly the glass.
+        let hint = super::drop_hint::overlay(super::drop_hint::left(cx), pal, None, px(rf_win::dock::layout::radius() * k));
         super::host::island_box(pal, fallback, k)
             .children(snow)
+            .children(hint)
             // a right click on the glass between and around the controls (or Shift+Right-click anywhere on the island): dock menu
             // (the controls are told from the glass by their boxes, `empty.rs::left_controls`, which mirror the row below: padding,
             // logo, gap, field; change one, change both)
