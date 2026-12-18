@@ -140,7 +140,7 @@ fn open_on_display(paths: Vec<PathBuf>, images: Entity<ImageCache>, locked: Lock
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(display, size(px(w), px(h)), cx))),
         display_id: display,
         window_min_size: Some(size(px(MIN_SIZE[0]), px(MIN_SIZE[1]))),
-        window_background: crate::theme::cleartype_material(WindowBackgroundAppearance::MicaBackdrop),
+        window_background: crate::theme::properties_material(),
         ..TitleBar::window_options()
     };
     match crate::look::window::open_root_window_now(options, cx, move |window, cx| {
@@ -466,6 +466,8 @@ pub struct PropsView {
     /// The page asked for at the opening (see `open_hashes`): shown as soon as the item is read and the page is there.
     start_page: Option<Page>,
     frame_dark: Option<bool>,
+    /// Whether the window was made see-through (Linux Acrylic, `theme::properties_acrylic`), to change it when the setting changes.
+    acrylic_seen: bool,
     cancel: Arc<AtomicBool>,
     focus: FocusHandle,
 }
@@ -583,6 +585,7 @@ impl PropsView {
             error: None,
             busy: false,
             frame_dark: None,
+            acrylic_seen: crate::theme::properties_acrylic(),
             cancel: Default::default(),
             focus: cx.focus_handle(),
             locked: Lock::Open,
@@ -2339,6 +2342,11 @@ impl Render for PropsView {
             if h != 0 {
                 rf_win::window::set_dark_mode(h, p.dark);
             }
+        }
+        let acrylic = crate::theme::properties_acrylic();
+        if self.acrylic_seen != acrylic {
+            self.acrylic_seen = acrylic;
+            window.set_background_appearance(crate::theme::properties_material());
         }
         let title = match (self.single(), &self.drive) {
             (_, Some(d)) => format!("{} — {}", crate::places::drive_name(d), t!("Özellikler")),
