@@ -1263,6 +1263,10 @@ impl Workspace {
             // from the keyboard: not the physical Shift key's classic menu, and next to the row, not at the mouse
             TreeEvent::KeyMenu(path, at) => self.sidebar_menu_at(path.clone(), false, *at, window, cx),
             TreeEvent::Leave => {
+                // (Settings → "tab_focus_cycle": the round goes on from the tree to the left pane)
+                if cx.global::<crate::settings::Settings>().tab_focus_cycle {
+                    self.set_active_pane(false, cx);
+                }
                 self.focus_active(window, cx);
                 self.active_tab().clone().update(cx, |v, cx| v.keyboard_entered(cx));
             }

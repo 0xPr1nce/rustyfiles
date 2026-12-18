@@ -290,7 +290,7 @@ rustyfiles 自己的下載管理員，是一個附加元件：設定 › 附加�
 
 ## 附加元件
 
-設定 › 附加元件裡還有兩個，安裝方式相同，都是我們自己做的（MIT）：**HyperTask**，視窗永不卡死的工作管理員（[原始碼](https://github.com/gelenmedya/hypertask)），Dock 可以用它取代 Windows 的工作管理員；以及 **inalterm**，Windows 上的 GPU 終端機（實驗功能，[原始碼](https://github.com/gelenmedya/inalterm)）。目前只在 main 上，將隨下一個版本推出：這一頁會成為卡片商店，每張卡片標明是 rustyfiles 出品或社群出品，並有一個「主題」部分，可安裝色彩主題並套用。
+設定 › 附加元件裡還有兩個，安裝方式相同，都是我們自己做的（MIT）：**HyperTask**，視窗永不卡死的工作管理員（[原始碼](https://github.com/gelenmedya/hypertask)），Dock 可以用它取代 Windows 的工作管理員；以及 **inalterm**，Windows 上的 GPU 終端機（實驗功能，[原始碼](https://github.com/gelenmedya/inalterm)）。這一頁是一個商店：一個清單，點開每一列可以看到詳細資料，每個附加元件都標明是 rustyfiles 出品或社群出品，並有一個「主題」部分，可安裝色彩主題並套用。
 
 ## Windows 實驗功能：HyperGlass、Dock 與桌面
 
@@ -309,7 +309,7 @@ rustyfiles 自己的下載管理員，是一個附加元件：設定 › 附加�
 - **Dock 樣式**（設定 › Dock）：分開的島或一整條列，應用程式也可以緊鄰開始與搜尋擺放。
 - **HyperIsland**（設定 › Dock › HyperIsland，預設關閉）：中間的島會向上長出，顯示剛剛發生的變化：音量、亮度、剛開始播放的歌曲、耳機、充電器、鍵盤語言，以及可安全移除的 USB 隨身碟。
 - **作為殼層。** 沒有 Explorer 時，<kbd>Win</kbd>+<kbd>R</kbd>、<kbd>Win</kbd>+<kbd>I</kbd> 與 <kbd>Win</kbd>+<kbd>Space</kbd> 仍可使用，Windows 設定可以開啟，螢幕擷取可用 <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>、控制中心的按鈕或 `rustyfiles --snip` 進行；它的通知可以複製圖片中的文字，由 Windows 內建的 OCR 辨識。
-- **HyperMouse**（目前只在 main 上，預設關閉）：指標移動時會產生模糊殘影，搖動滑鼠時指標會變大。
+- **HyperMouse**（預設關閉）：指標移動時會產生模糊殘影，搖動滑鼠時指標會變大。
 - **每個螢幕各自的亮度。** Windows 只有筆電自身螢幕的滑桿；Dock 的控制中心則為每個螢幕都提供一個。外接螢幕透過 DDC/CI 設定，過去十五年來幾乎所有桌上型螢幕都能透過 DisplayPort、HDMI 與 DVI 支援它。若某螢幕沒有滑桿，請在螢幕自己的選單中確認 DDC/CI 已開啟；有些擴充座、KVM 切換器與轉接器不會傳遞它。
 
 </details>

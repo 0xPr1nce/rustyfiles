@@ -405,7 +405,11 @@ pub fn cancel(cx: &mut App) {
 pub(crate) fn ui_font(cx: &App) -> gpui::SharedString {
     cx.try_global::<Settings>()
         .and_then(|s| s.font.clone())
-        .map(Into::into)
+        .map(|f| {
+            // (the built-in Inal Sans is loaded only where it is asked for; this process may not have applied the app's theme)
+            crate::ui_font::prepare(&f, cx);
+            f.into()
+        })
         .unwrap_or_else(|| gpui_kit::component::theme::Theme::global(cx).font_family.clone())
 }
 
