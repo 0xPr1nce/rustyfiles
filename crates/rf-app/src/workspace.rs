@@ -2109,6 +2109,13 @@ fn one_tab_per_window(loc: &Location) -> bool {
     matches!(loc, Location::Settings | Location::RecycleBin | Location::Downloads)
 }
 
+/// Whether two places are the same one for a tab that is there already: equal, or This PC and Home when `this_pc_opens_home` turns
+/// This PC into Home.
+fn same_place(a: &Location, b: &Location, this_pc_opens_home: bool) -> bool {
+    let norm = |l: &Location| if this_pc_opens_home && l.is_this_pc() { Location::Home } else { l.clone() };
+    norm(a) == norm(b)
+}
+
 fn should_reuse_tab(loc: &Location, reuse_existing_tab: bool) -> bool {
     one_tab_per_window(loc) || (!matches!(loc, Location::Home) && reuse_existing_tab)
 }
@@ -2726,7 +2733,13 @@ impl Workspace {
             None => this.open_tab(startup_folder(&prefs).map(Location::Path).unwrap_or(Location::Home), window, cx),
         }
         if let Some(loc) = extra_tab {
-            this.open_tab(loc, window, cx);
+            // The place Win+E asks for may be one of the restored tabs already (the session saved when the window last closed has the
+            // tab this very request added): it comes to the front instead of one more tab of the same place each time the window is
+            // closed and Win+E opens it again.
+            match this.tab_showing_place(&loc, prefs.this_pc_opens_home, cx) {
+                Some(ix) => this.activate(ix, window, cx),
+                None => this.open_tab(loc, window, cx),
+            }
         }
         // The tabs a window opens WITH are simply there: the opening animation is for a tab that is opened in a window one is looking
         // at. WHY: `open_tab` started it for the first tab too, so every new window spent its first third of a second growing its
@@ -3317,6 +3330,13 @@ impl Workspace {
     }
 
     /// A tab that shows `loc` in one of its panes: the active one when it does, else the first.
+    /// The tab (the one in front first) that shows `loc`, with This PC and Home taken for one place when `this_pc_opens_home` sends
+    /// This PC to Home.
+    fn tab_showing_place(&self, loc: &Location, this_pc_opens_home: bool, cx: &App) -> Option<usize> {
+        let shows = |t: &Tab| std::iter::once(&t.left).chain(t.right.as_ref()).any(|v| same_place(v.read(cx).location(), loc, this_pc_opens_home));
+        if self.tabs.get(self.active).is_some_and(shows) { Some(self.active) } else { self.tabs.iter().position(shows) }
+    }
+
     fn tab_showing(&self, loc: &Location, cx: &App) -> Option<usize> {
         let shows = |t: &Tab| std::iter::once(&t.left).chain(t.right.as_ref()).any(|v| v.read(cx).location() == loc);
         if self.tabs.get(self.active).is_some_and(shows) { Some(self.active) } else { self.tabs.iter().position(shows) }
@@ -13297,6 +13317,20 @@ mod picker_single_pane_tests {
         assert_eq!(super::next_click_pref(ClickPref::Always), ClickPref::Never);
         assert_eq!(super::next_click_pref(ClickPref::Folders), ClickPref::Never);
         assert_eq!(super::next_click_pref(ClickPref::Home), ClickPref::Never);
+    }
+
+    #[test]
+    fn a_restored_tab_of_the_place_win_e_asks_for_is_not_added_again() {
+        use super::same_place;
+        let this_pc = Location::this_pc();
+        let folder = Location::Path(PathBuf::from("C:/Users"));
+        assert!(same_place(&Location::Home, &Location::Home, false));
+        assert!(same_place(&this_pc, &this_pc, false));
+        assert!(!same_place(&this_pc, &Location::Home, false), "two places while This PC stays This PC");
+        assert!(same_place(&this_pc, &Location::Home, true), "This PC opens Home: the restored Home tab is the one");
+        assert!(same_place(&Location::Home, &this_pc, true));
+        assert!(!same_place(&folder, &Location::Home, true));
+        assert!(!same_place(&folder, &this_pc, true));
     }
 
     #[test]
