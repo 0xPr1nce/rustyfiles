@@ -99,7 +99,7 @@ the release of a later, plain Tab.
 | The switcher could not be opened: the chord is given up at once | `when_the_switcher_could_not_be_opened_the_chord_is_given_up_at_once` (layer), `a_switcher_that_could_not_be_opened_gives_the_chord_up_at_once` and `when_the_switcher_cannot_open_the_next_tab_goes_to_windows_through_the_whole_path` (rf-app `keylayer`) |
 | The switcher closed by itself | `a_switcher_that_closes_by_itself_ends_the_chord_and_the_next_tab_opens_a_new_one`, `a_late_close_of_an_older_opening_does_not_end_the_newer_one` |
 | Setting switched off in the middle of a chord | `switching_the_setting_off_in_the_middle_of_a_chord_closes_it_tells_the_interface_and_passes_new_keys` |
-| Injected events ignored | `injected_windows_key_events_are_ignored_...`, `injected_alt_tab_is_ignored`, machine `events_a_program_sent_are_ignored_whatever_they_are` |
+| Injected events ignored except for remote Win+E and Win+Space when rustyfiles owns them | `injected_win_space_switches_once_per_press_only_as_the_shell`, `injected_windows_key_events_are_ignored_...`, `injected_alt_tab_is_ignored`, machine `events_a_program_sent_are_ignored_whatever_they_are` |
 | A key already down when the hook came up | `a_windows_key_that_was_already_down_when_the_hook_came_up_does_not_tap_on_its_release` |
 | Log-only mode | `log_only_decides_and_posts_but_swallows_nothing_and_sends_nothing` (layer), `in_log_only_mode_nothing_is_done_and_the_lines_say_would` (keylayer) |
 | One SendInput, the mask key's | `winkey::scans::the_only_send_input_in_the_keyboard_layer_is_the_mask_keys` |
