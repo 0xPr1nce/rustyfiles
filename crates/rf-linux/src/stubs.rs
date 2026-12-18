@@ -1921,11 +1921,6 @@ pub mod embedded_thumb {
     pub fn thumbnail(_path: &Path, _size: u32) -> Option<Bgra> { None }
 }
 
-pub mod tr {
-    pub fn set_translator(_f: fn(&'static str) -> &'static str) {}
-    pub fn tr(text: &'static str) -> &'static str { text }
-}
-
 pub mod wt_profiles {
     use crate::thumbs::Bgra;
     #[derive(Clone)]

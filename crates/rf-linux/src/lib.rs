@@ -12,9 +12,12 @@ mod devices;
 mod inotify;
 pub mod lockers;
 pub mod gvfs;
-// SFTP (issue 1379): the Windows build's own client, which is plain Rust
+// SFTP (issue 1379) and the translator of the shared crates' texts (issue 1225): the Windows build's own code, which is plain
+// Rust. The stubs that stood here left SFTP out and showed those texts in Turkish.
 #[path = "../../rf-win/src/sftp.rs"]
 pub mod sftp;
+#[path = "../../rf-win/src/tr.rs"]
+pub mod tr;
 pub mod platform;
 mod stubs;
 mod thumbnails;
