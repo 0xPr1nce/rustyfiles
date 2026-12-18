@@ -349,13 +349,42 @@ pub(crate) fn item_tip_card(
     media: &[(&'static str, String)],
     git: Option<rf_win::git::FileState>,
     p: &Palette,
+    window: &Window,
+    card_w: f32,
 ) -> AnyElement {
     // the name uses the same right to left display helper as the rows so a Persian name keeps its extension on the right (issue 3528)
+    // A long right-to-left name is split into lines here, as a grid tile does: wrapped by GPUI, its lines came out in the
+    // wrong order, the end of the name on the first row (issue 3462). The card gives the title at most three lines
+    // (`estimate_card_size`), so the split takes three too, measured at the title's own text size.
+    let name = entry.shown();
+    let title_text = if crate::rtl::has_rtl(name) {
+        let style = window.text_style();
+        let width = |s: &str| {
+            let text: SharedString = s.to_string().into();
+            let run = style.to_run(text.len());
+            window.text_system().shape_line(text, px(14.), &[run], None).width
+        };
+        // the card's content is the window width less padding and border (22 px, see the caller), then the dot and its gap
+        let lines = rtl_lines(name, px(card_w - 38.), 3, &width);
+        div()
+            .flex_1()
+            .min_w_0()
+            .text_sm()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(p.text)
+            .text_right()
+            .children(lines.into_iter().map(|line| {
+                div().w_full().whitespace_nowrap().overflow_hidden().text_ellipsis().child(crate::rtl::display_text(&line))
+            }))
+            .into_any_element()
+    } else {
+        div().flex_1().min_w_0().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(crate::rtl::display_text(name)).into_any_element()
+    };
     let title = h_flex()
         .items_start()
         .gap_2()
         .child(div().mt(px(6.)).size(px(8.)).flex_shrink_0().rounded_full().bg(theme::kind_color(icons::category(entry), p.dark)))
-        .child(div().flex_1().min_w_0().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(crate::rtl::display_text(entry.shown())));
+        .child(title_text);
     let Some(path) = path else {
         return title.into_any_element();
     };
@@ -15003,5 +15032,14 @@ mod rtl_lines_tests {
         let stuck = rtl_lines("اب ابجدهوزحطيكلمنسعفص جد", px(100.), 4, &width);
         assert_eq!(stuck.len(), 2, "{stuck:?}");
         assert_eq!(stuck[0], "اب");
+    }
+
+    /// Issue 3462: the hover card gives a long right-to-left name three lines, in reading order, the
+    /// beginning of the name on the first row (GPUI's own wrapping put the end there).
+    #[test]
+    fn a_hover_card_name_keeps_its_lines_in_reading_order() {
+        let width = |s: &str| px(10. * s.chars().count() as f32);
+        let name = "اب جد هوز حطي كلمن سعفص قرشت";
+        assert_eq!(rtl_lines(name, px(100.), 3, &width), ["اب جد هوز", "حطي كلمن", "سعفص قرشت"]);
     }
 }
