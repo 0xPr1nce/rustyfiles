@@ -18,7 +18,7 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use parking_lot::Mutex;
-use rf_core::cliphist::{Entry, Kept, Limits, Store};
+use rf_core::cliphist::{Kept, Limits, Store};
 use rf_win::cliphist::listener::{self, Listener};
 use rf_win::cliphist::paste::{self, PasteResult};
 use rf_win::cliphist::caret;
@@ -140,6 +140,22 @@ fn history() -> &'static Mutex<Store> {
 
 static LISTENER: Mutex<Option<Arc<Listener>>> = Mutex::new(None);
 static OPENING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The listener's thread is being started (off the interface thread): a second start must not run beside it.
+static STARTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Grows whenever the listener put something into the history: an open panel draws again when it sees a new number.
+static CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The ids of the entries in the order the list shows them (at most 50 numbers).
+fn ids() -> Vec<u64> {
+    history().lock().entries().map(|e| e.id).collect()
+}
+
+/// Where the selected entry stands in `ids`: by its id, so that a copy made while the panel is open (it lands on top and moves every
+/// row down) does not move the selection to another entry. An entry that is gone leaves the selection at its old place, held to the
+/// list. Pure.
+pub fn selected_index(ids: &[u64], selected_id: Option<u64>, fallback: usize) -> usize {
+    selected_id.and_then(|id| ids.iter().position(|&i| i == id)).unwrap_or(fallback).min(ids.len().saturating_sub(1))
+}
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
@@ -165,6 +181,10 @@ struct ClipWin {
     /// Where the panel stands (device px).
     rect: Rect,
     selected: usize,
+    /// The selected entry itself: what Enter and Delete act on, whatever the list did meanwhile.
+    selected_id: Option<u64>,
+    /// `CHANGES` as of the last draw the guard asked for.
+    seen: u64,
     note: Option<(&'static str, Instant)>,
 }
 
@@ -177,15 +197,43 @@ fn is_list_open(cx: &App) -> bool {
 /// Starts or stops the listener to match the settings: it runs only while the panel can open (shell mode with the Windows key switch,
 /// and the panel's own switch). Turning it off wipes the history.
 pub fn sync(cx: &mut App) {
-    let want = cx.try_global::<Settings>().is_some_and(|s| s.shell_clip_panel && crate::shell::keylayer::combos_wanted(s.shell_win_key, crate::shell::live::current()));
+    use std::sync::atomic::Ordering;
+    // (also only while the shell's keyboard layer runs: without it nothing opens the panel, and a history nobody can look at or
+    // clear must not go on recording)
+    let want = crate::shell::keylayer::takes_shell_chords(cx)
+        && cx.try_global::<Settings>().is_some_and(|s| s.shell_clip_panel && crate::shell::keylayer::combos_wanted(s.shell_win_key, crate::shell::live::current()));
     let running = LISTENER.lock().is_some();
     if want && !running {
-        match listener::start(|kept| {
-            history().lock().add(kept, now_ms());
-        }) {
-            Ok(l) => *LISTENER.lock() = Some(Arc::new(l)),
-            Err(e) => log::warn!("clipboard history: the listener could not start: {e:#}"),
+        if STARTING.swap(true, Ordering::AcqRel) {
+            return;
         }
+        // The start waits for the thread's window: off the interface thread. What the listener keeps goes in only while it is the
+        // listener in use (a stopped one may still be inside a read, see `Listener::stop`).
+        cx.spawn(async move |cx| {
+            let started = cx
+                .background_executor()
+                .spawn(async move {
+                    listener::start(|kept| {
+                        if LISTENER.lock().is_some() {
+                            history().lock().add(kept, now_ms());
+                            CHANGES.fetch_add(1, Ordering::Relaxed);
+                        }
+                    })
+                })
+                .await;
+            cx.update(|cx| {
+                STARTING.store(false, Ordering::Release);
+                match started {
+                    Ok(l) => {
+                        *LISTENER.lock() = Some(Arc::new(l));
+                        // (the settings may have changed while it started)
+                        sync(cx);
+                    }
+                    Err(e) => log::warn!("clipboard history: the listener could not start: {e:#}"),
+                }
+            });
+        })
+        .detach();
     } else if !want && running {
         let l = LISTENER.lock().take();
         close(cx);
@@ -233,7 +281,8 @@ fn show(target: isize, anchor: caret::Anchor, cx: &mut App) {
         return;
     }
     // (never `bring_to_front`: the program the entry goes into keeps the keyboard)
-    cx.set_global(ClipWin { handle, hwnd, mode: Mode::List, target, rect, selected: 0, note: None });
+    let seen = CHANGES.load(std::sync::atomic::Ordering::Relaxed);
+    cx.set_global(ClipWin { handle, hwnd, mode: Mode::List, target, rect, selected: 0, selected_id: ids().first().copied(), seen, note: None });
     let _ = handle.update(cx, |v, window, cx| v.on_shown(window, cx));
     crate::shell::keylayer::set_clip_open(cx, true);
 }
@@ -272,23 +321,30 @@ pub fn key(k: ClipKey, cx: &mut App) {
     if !is_list_open(cx) {
         return;
     }
-    let len = history().lock().len();
     match k {
         ClipKey::Esc => close(cx),
+        // (the selected ENTRY, not the place it stood at when the list was last drawn)
         ClipKey::Enter => {
-            let at = cx.global::<ClipWin>().selected;
-            choose(at, cx);
+            if let Some(id) = cx.global::<ClipWin>().selected_id {
+                choose(id, cx);
+            }
         }
         ClipKey::Delete => {
-            let at = cx.global::<ClipWin>().selected;
-            delete_at(at, cx);
+            if let Some(id) = cx.global::<ClipWin>().selected_id {
+                delete(id, cx);
+            }
         }
         _ => {
-            if len == 0 {
+            let ids = ids();
+            if ids.is_empty() {
                 return;
             }
-            let to = move_selection(cx.global::<ClipWin>().selected, len, k);
-            cx.update_global::<ClipWin, _>(|w, _| w.selected = to);
+            let w = cx.global::<ClipWin>();
+            let to = move_selection(selected_index(&ids, w.selected_id, w.selected), ids.len(), k);
+            cx.update_global::<ClipWin, _>(|w, _| {
+                w.selected = to;
+                w.selected_id = ids.get(to).copied();
+            });
             redraw(cx);
         }
     }
@@ -300,31 +356,39 @@ fn redraw(cx: &mut App) {
     }
 }
 
-/// The entry at this place of the list (pinned first, then newest first).
-fn entry_at(at: usize) -> Option<Entry> {
-    history().lock().entries().nth(at).cloned()
+/// Holds the selection to the list as it is now: the same entry where it still exists, else the place it had.
+fn reselect(cx: &mut App) {
+    let ids = ids();
+    if !cx.has_global::<ClipWin>() {
+        return;
+    }
+    cx.update_global::<ClipWin, _>(|w, _| {
+        w.selected = selected_index(&ids, w.selected_id, w.selected);
+        w.selected_id = ids.get(w.selected).copied();
+    });
 }
 
-fn delete_at(at: usize, cx: &mut App) {
-    if let Some(e) = entry_at(at) {
-        history().lock().remove(e.id);
-    }
-    let len = history().lock().len();
-    cx.update_global::<ClipWin, _>(|w, _| w.selected = w.selected.min(len.saturating_sub(1)));
+fn delete(id: u64, cx: &mut App) {
+    history().lock().remove(id);
+    reselect(cx);
     resize(cx);
 }
 
-fn toggle_pin(at: usize, cx: &mut App) {
-    if let Some(e) = entry_at(at) {
-        history().lock().toggle_pin(e.id);
-    }
+fn toggle_pin(id: u64, cx: &mut App) {
+    history().lock().toggle_pin(id);
+    // (a pinned entry moves to the top of the list: the selection goes with its entry)
+    reselect(cx);
     redraw(cx);
 }
 
 fn clear_all(cx: &mut App) {
     // (pinned entries stay: that is what a pin is for)
     history().lock().clear(true);
-    cx.update_global::<ClipWin, _>(|w, _| w.selected = 0);
+    cx.update_global::<ClipWin, _>(|w, _| {
+        w.selected = 0;
+        w.selected_id = None;
+    });
+    reselect(cx);
     resize(cx);
 }
 
@@ -344,9 +408,9 @@ fn resize(cx: &mut App) {
     redraw(cx);
 }
 
-/// Pastes the entry at this place: the panel goes away, then the entry is written and Ctrl+V sent on a background thread.
-fn choose(at: usize, cx: &mut App) {
-    let Some(entry) = entry_at(at) else { return };
+/// Pastes this entry: the panel goes away, then the entry is written and Ctrl+V sent on a background thread.
+fn choose(id: u64, cx: &mut App) {
+    let Some(entry) = history().lock().get(id).cloned() else { return };
     let target = cx.global::<ClipWin>().target;
     close(cx);
     let Some(listener) = LISTENER.lock().clone() else { return };
@@ -368,6 +432,10 @@ fn choose(at: usize, cx: &mut App) {
 /// The one line that says the entry is on the clipboard and has to be pasted by hand. It stands where the list stood.
 fn show_note(note: &'static str, cx: &mut App) {
     let Some(w) = cx.try_global::<ClipWin>() else { return };
+    // (the list was opened again while the paste waited: it is not ours to replace, and its keys would be taken with nothing to answer them)
+    if w.mode == Mode::List {
+        return;
+    }
     let (handle, hwnd, old) = (w.handle, w.hwnd, w.rect);
     let scale = (old.width() as f32 / WIDTH).max(0.5);
     let rect = Rect::from_xywh(old.left, old.top, old.width(), ((NOTE_H + 2.0 * PAD) * scale).round() as i32);
@@ -439,6 +507,17 @@ fn guard_tick(cx: &mut Context<ClipPanel>) {
         return;
     }
     let (hwnd, target, rect) = (w.hwnd, w.target, w.rect);
+    // something was copied while the panel is open: the list is drawn again, the selection stays on its entry
+    let changes = CHANGES.load(std::sync::atomic::Ordering::Relaxed);
+    if changes != w.seen {
+        cx.defer(move |cx| {
+            if cx.has_global::<ClipWin>() {
+                cx.update_global::<ClipWin, _>(|w, _| w.seen = changes);
+                reselect(cx);
+                resize(cx);
+            }
+        });
+    }
     let front = rf_win::window::foreground();
     let outside = rf_win::dock::panel::any_button_down()
         && rf_win::dock::panel::cursor().is_some_and(|(x, y)| x < rect.left || x >= rect.right || y < rect.top || y >= rect.bottom);
@@ -464,8 +543,15 @@ impl Render for ClipPanel {
             let line = if note == "elevated" { t!("Kopyalandı. Bu pencere yönetici olarak çalışıyor, Ctrl+V'ye kendiniz basın.") } else { t!("Kopyalandı. Yapıştırmak için Ctrl+V'ye basın.") };
             body = body.child(div().h(px(NOTE_H)).px(px(8.)).flex().items_center().text_color(text).child(line));
         } else {
-            let selected = win.selected;
-            let rows: Vec<Entry> = history().lock().entries().cloned().collect();
+            // (what the rows need and no more, taken under the lock: not the entries' data, which may be megabytes and would be
+            // copied on every frame)
+            let (len, selected, rows): (usize, usize, Vec<(usize, u64, bool, Preview)>) = {
+                let h = history().lock();
+                let order: Vec<u64> = h.entries().map(|e| e.id).collect();
+                let selected = selected_index(&order, win.selected_id, win.selected);
+                let (start, end) = visible_rows(selected, order.len());
+                (order.len(), selected, h.entries().enumerate().skip(start).take(end - start).map(|(i, e)| (i, e.id, e.pinned, preview(&e.kept))).collect())
+            };
             let clear = div()
                 .id("clip-clear")
                 .h(px(28.))
@@ -486,21 +572,19 @@ impl Render for ClipPanel {
                     .items_center()
                     .justify_between()
                     .child(div().text_color(secondary).child(t!("Pano geçmişi")))
-                    .when(!rows.is_empty(), |d| d.child(clear)),
+                    .when(len > 0, |d| d.child(clear)),
             );
-            if rows.is_empty() {
+            if len == 0 {
                 body = body.child(div().h(px(EMPTY_H)).flex().items_center().justify_center().text_color(secondary).child(t!("Henüz kopyalanan bir şey yok")));
             }
-            let (start, end) = visible_rows(selected, rows.len());
-            for (i, e) in rows.iter().enumerate().take(end).skip(start) {
-                let (icon, label) = match preview(&e.kept) {
+            for (i, id, pinned, shown) in rows {
+                let (icon, label) = match shown {
                     Preview::Text(s) => (L::FileText, s),
                     Preview::File(n) => (L::File, n),
                     Preview::Files(n) => (L::Files, t!("{n} dosya").replace("{n}", &n.to_string())),
                     Preview::Image(Some((w, h))) => (L::Image, t!("Resim {w} x {h}").replace("{w}", &w.to_string()).replace("{h}", &h.to_string())),
                     Preview::Image(None) => (L::Image, t!("Resim {w} x {h}").replace("{w}", "?").replace("{h}", "?")),
                 };
-                let pinned = e.pinned;
                 let small = |id: &'static str, icon: L| {
                     div().id((id, i)).size(px(26.)).flex().items_center().justify_center().rounded(px(6.)).cursor_pointer().hover(move |s| s.bg(pressed)).child(Icon::new(icon).size(px(14.)).text_color(secondary))
                 };
@@ -519,13 +603,13 @@ impl Render for ClipPanel {
                         .child(div().flex_1().min_w_0().truncate().child(label))
                         .child(small("clip-pin", if pinned { L::PinOff } else { L::Pin }).on_click(cx.listener(move |_, _, _, cx| {
                             cx.stop_propagation();
-                            cx.defer(move |cx| toggle_pin(i, cx));
+                            cx.defer(move |cx| toggle_pin(id, cx));
                         })))
                         .child(small("clip-del", L::X).on_click(cx.listener(move |_, _, _, cx| {
                             cx.stop_propagation();
-                            cx.defer(move |cx| delete_at(i, cx));
+                            cx.defer(move |cx| delete(id, cx));
                         })))
-                        .on_click(cx.listener(move |_, _, _, cx| cx.defer(move |cx| choose(i, cx)))),
+                        .on_click(cx.listener(move |_, _, _, cx| cx.defer(move |cx| choose(id, cx)))),
                 );
             }
         }
@@ -536,9 +620,21 @@ impl Render for ClipPanel {
 #[cfg(test)]
 mod tests {
     // (explicit names: `super::*` would bring the toolkit's own `test` attribute along and shadow the standard one)
-    use super::{ClipKey, Kept, MAX_ROWS, Preview, height_for, image_size, move_selection, note_for, preview, visible_rows};
+    use super::{ClipKey, Kept, MAX_ROWS, Preview, height_for, image_size, move_selection, note_for, preview, selected_index, visible_rows};
     use rf_win::cliphist::paste::PasteResult;
     use std::path::PathBuf;
+
+    #[test]
+    fn the_selection_stays_on_its_entry_when_the_list_moves() {
+        // entry 7 is selected at place 1; something is copied and lands on top: the selection is still entry 7, now at place 2
+        assert_eq!(selected_index(&[9, 7, 5], Some(7), 1), 1);
+        assert_eq!(selected_index(&[11, 9, 7, 5], Some(7), 1), 2);
+        // the selected entry is gone (deleted, or pushed out): the place it had, held to the list
+        assert_eq!(selected_index(&[9, 5], Some(7), 1), 1);
+        assert_eq!(selected_index(&[9], Some(7), 3), 0);
+        assert_eq!(selected_index(&[], Some(7), 3), 0);
+        assert_eq!(selected_index(&[9, 5], None, 0), 0);
+    }
 
     #[test]
     fn the_panel_is_as_high_as_its_rows_up_to_a_page() {

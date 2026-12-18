@@ -84,10 +84,17 @@ impl Env for SystemEnv<'_> {
     }
 
     fn write(&self, kept: &Kept) -> bool {
+        // (the mark comes off on every way out, a panic in a decoder included: left on, every later copy would count as ours and
+        // the history would stop recording without a word)
+        struct Mark<'a>(&'a Listener);
+        impl Drop for Mark<'_> {
+            fn drop(&mut self) {
+                self.0.end_own_write();
+            }
+        }
         self.listener.begin_own_write();
-        let ok = write_clipboard(self.listener.owner(), kept).is_ok();
-        self.listener.end_own_write();
-        ok
+        let _mark = Mark(self.listener);
+        write_clipboard(self.listener.owner(), kept).is_ok()
     }
 
     fn modifiers_down(&self) -> bool {
@@ -113,6 +120,17 @@ impl Env for SystemEnv<'_> {
         let inputs = [key(VK_CONTROL, false), key(v, false), key(v, true), key(VK_CONTROL, true)];
         unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) == inputs.len() as u32 }
     }
+}
+
+/// The most pixels a pasted picture may have (the same bound `clipboard::dib_to_rgba` puts on a bitmap).
+const MAX_PIXELS: u64 = 1 << 28;
+
+/// The width and height a PNG claims in its header; `None` for anything that does not start like a PNG.
+pub fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 24 || bytes[..8] != [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A] || &bytes[12..16] != b"IHDR" {
+        return None;
+    }
+    Some((u32::from_be_bytes(bytes[16..20].try_into().ok()?), u32::from_be_bytes(bytes[20..24].try_into().ok()?)))
 }
 
 /// Adds the format that keeps Windows' own history, and our listener, from recording what we wrote.
@@ -150,6 +168,10 @@ fn write_clipboard(owner: windows::Win32::Foundation::HWND, kept: &Kept) -> anyh
         }
         Kept::Image { png_or_dib, is_png } => {
             let (w, h, rgba, png) = if *is_png {
+                // (the size the file claims is read before anything is decoded: a small file may claim a huge picture)
+                if !png_size(png_or_dib).is_some_and(|(w, h)| w > 0 && h > 0 && u64::from(w) * u64::from(h) <= MAX_PIXELS) {
+                    anyhow::bail!("a picture too large to paste");
+                }
                 let img = image::load_from_memory_with_format(png_or_dib, image::ImageFormat::Png)?.to_rgba8();
                 (img.width(), img.height(), img.into_raw(), png_or_dib.clone())
             } else {
@@ -228,6 +250,21 @@ pub fn target_is_higher_integrity(hwnd: isize) -> bool {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn a_pngs_claimed_size_is_read_from_its_header_without_decoding() {
+        let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, b'I', b'H', b'D', b'R'];
+        png.extend_from_slice(&60_000u32.to_be_bytes());
+        png.extend_from_slice(&60_000u32.to_be_bytes());
+        assert_eq!(png_size(&png), Some((60_000, 60_000)));
+        // (that is 3.6 thousand million pixels in a file of 24 bytes: it must not be decoded)
+        assert!(u64::from(60_000u32) * u64::from(60_000u32) > MAX_PIXELS);
+        assert_eq!(png_size(&png[..20]), None, "cut short");
+        assert_eq!(png_size(b"GIF89a..................."), None);
+        let mut other = png.clone();
+        other[12..16].copy_from_slice(b"tEXt");
+        assert_eq!(png_size(&other), None, "the first chunk is not the header");
+    }
 
     struct Fake {
         fg: Cell<isize>,

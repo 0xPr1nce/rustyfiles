@@ -14,7 +14,9 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { max_entries: 50, max_total_bytes: 8 << 20, max_text_bytes: 1 << 20, max_image_bytes: 8 << 20 }
+        // (a picture may take half of the room at most: one screenshot must not push everything else out. Windows' own history
+        // keeps no item over 4 MB either.)
+        Limits { max_entries: 50, max_total_bytes: 8 << 20, max_text_bytes: 1 << 20, max_image_bytes: 4 << 20 }
     }
 }
 
@@ -110,9 +112,19 @@ impl Store {
             e.at_ms = now_ms;
             let id = e.id;
             self.list.push_front(e);
+            // (the copy that was not kept is zeroed like any dropped entry)
+            let mut kept = kept;
+            kept.wipe();
             return Some(id);
         }
         let size = kept.size();
+        // Can it fit at all once every unpinned entry is gone? If not, nothing is evicted for it.
+        let (pinned, pinned_bytes) = self.list.iter().filter(|e| e.pinned).fold((0usize, 0usize), |(n, b), e| (n + 1, b + e.kept.size()));
+        if pinned + 1 > self.limits.max_entries || pinned_bytes + size > self.limits.max_total_bytes {
+            let mut kept = kept;
+            kept.wipe();
+            return None;
+        }
         // Evict oldest unpinned first until the new one fits.
         while self.list.len() + 1 > self.limits.max_entries || self.total + size > self.limits.max_total_bytes {
             match self.list.iter().rposition(|e| !e.pinned) {
@@ -264,6 +276,35 @@ mod tests {
         s2.clear(true);
         assert_eq!(texts(&s2), ["x"]);
         assert_eq!(s2.bytes(), 1);
+    }
+
+    #[test]
+    fn an_item_that_cannot_fit_evicts_nothing() {
+        // room for 10 bytes; 8 of them pinned: a 5-byte text cannot fit whatever is evicted, so the unpinned entry stays
+        let mut s = small(10, 10);
+        let p = s.add(t("12345678"), 1).unwrap();
+        s.toggle_pin(p);
+        s.add(t("ab"), 2);
+        assert_eq!(s.add(t("vwxyz"), 3), None);
+        assert_eq!(texts(&s), ["12345678", "ab"]);
+        assert_eq!(s.bytes(), 10);
+        // one that does fit once the unpinned entry is gone takes its place
+        assert!(s.add(t("cd"), 4).is_some());
+        assert_eq!(texts(&s), ["12345678", "cd"]);
+        // the same with the number of entries: two places, both pinned
+        let mut s = small(2, 100);
+        for (i, x) in ["a", "b"].into_iter().enumerate() {
+            let id = s.add(t(x), i as u64).unwrap();
+            s.toggle_pin(id);
+        }
+        assert_eq!(s.add(t("c"), 9), None);
+        assert_eq!(s.len(), 2);
+    }
+
+    #[test]
+    fn a_picture_takes_half_the_room_at_most() {
+        let l = Limits::default();
+        assert!(l.max_image_bytes * 2 <= l.max_total_bytes, "one screenshot must not push every other entry out");
     }
 
     #[test]

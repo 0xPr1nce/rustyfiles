@@ -546,6 +546,12 @@ pub fn on_settings(cx: &mut App) {
     crate::clip_panel::sync(cx);
 }
 
+/// Whether this process's keyboard layer runs and is the shell's own (the dock's process): only then can Win+V reach our clipboard
+/// panel. The file manager's process may run a layer too, for Win+E alone.
+pub fn takes_shell_chords(cx: &App) -> bool {
+    cx.has_global::<KeysHost>() && ROLE.get() == Some(&Role::Dock)
+}
+
 /// The clipboard panel is open (`true`): the layer takes the list's keys (arrows, Enter, Esc, Delete) until it is closed. Does nothing
 /// while there is no layer.
 pub fn set_clip_open(cx: &mut App, on: bool) {
@@ -670,8 +676,9 @@ fn stop_because(cx: &mut App, why: &str) {
     }
     let mut host = cx.remove_global::<KeysHost>();
     host.service.stop_because(why);
-    // (the panel's keys went with the layer: the panel goes too)
+    // (the panel's keys went with the layer: the panel goes too, and the history stops listening, since nothing can open it now)
     crate::clip_panel::close(cx);
+    crate::clip_panel::sync(cx);
 }
 
 fn start(cx: &mut App) {
@@ -698,6 +705,8 @@ fn start(cx: &mut App) {
         }
     });
     cx.set_global(KeysHost { service, log_only, last_ready: String::new(), _beat: beat, _posts: posts });
+    // (the clipboard history listens only while this layer runs)
+    crate::clip_panel::sync(cx);
 }
 
 /// One beat: proves this thread is alive to the hook and lets the service look at the hook. False when the layer is gone.

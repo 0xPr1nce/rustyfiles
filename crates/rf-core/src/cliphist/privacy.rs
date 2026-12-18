@@ -40,8 +40,11 @@ fn has(p: &Present, wanted: &str) -> bool {
 
 /// Decides whether this clipboard change goes into the history. `own_write` is true when the
 /// change was made by our own paste. Order matters only for the reason reported: any one rule
-/// is enough to skip. A missing or unreadable `CanIncludeInClipboardHistory` value is "not
-/// forbidden", and `CanUploadToCloudClipboard` = 0 alone still records (it is about sync).
+/// is enough to skip. `CanIncludeInClipboardHistory` on the clipboard with a value that could not
+/// be read is a skip too: the program said something about its history and we do not know what
+/// (a value rendered late, or a read that failed), and recording a password is the worse mistake.
+/// Without the format nothing is forbidden, and `CanUploadToCloudClipboard` = 0 alone still
+/// records (it is about sync).
 pub fn decide(p: &Present, own_write: bool) -> Verdict {
     if own_write {
         return Verdict::Skip(SkipReason::OurOwnWrite);
@@ -49,7 +52,7 @@ pub fn decide(p: &Present, own_write: bool) -> Verdict {
     if has(p, FORMAT_EXCLUDE) {
         return Verdict::Skip(SkipReason::ExcludedByProgram);
     }
-    if has(p, FORMAT_CAN_INCLUDE) && p.can_include_dword == Some(0) {
+    if has(p, FORMAT_CAN_INCLUDE) && p.can_include_dword.is_none_or(|v| v == 0) {
         return Verdict::Skip(SkipReason::HistoryForbidden);
     }
     if has(p, FORMAT_VIEWER_IGNORE) {
@@ -81,8 +84,8 @@ mod tests {
     fn can_include_one_records_unless_excluded() {
         assert_eq!(decide(&p(&[FORMAT_CAN_INCLUDE], Some(1)), false), Verdict::Record);
         assert_eq!(decide(&p(&[FORMAT_CAN_INCLUDE, FORMAT_EXCLUDE], Some(1)), false), Verdict::Skip(SkipReason::ExcludedByProgram));
-        // present but unreadable: not forbidden
-        assert_eq!(decide(&p(&[FORMAT_CAN_INCLUDE], None), false), Verdict::Record);
+        // present but unreadable: we do not know what the program said, so it is not recorded
+        assert_eq!(decide(&p(&[FORMAT_CAN_INCLUDE], None), false), Verdict::Skip(SkipReason::HistoryForbidden));
     }
 
     #[test]

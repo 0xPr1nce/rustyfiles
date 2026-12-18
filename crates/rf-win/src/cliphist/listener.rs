@@ -171,13 +171,15 @@ impl Listener {
         self.own.expecting.store(false, Ordering::Release);
     }
 
-    /// Stops the thread and waits for it (safe to call more than once, from any thread).
+    /// Tells the thread to stop (safe to call more than once, from any thread). It does NOT wait for it: the thread may be inside
+    /// a read of another program's data (a slow or hung program renders its copy late), and the caller is the interface. The thread
+    /// ends by itself once that read returns; one more item may reach the callback before it does.
     pub fn stop(&self) {
         let Some(t) = self.thread.lock().take() else { return };
         unsafe {
             let _ = PostMessageW(Some(self.owner()), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
-        let _ = t.join();
+        drop(t);
     }
 }
 

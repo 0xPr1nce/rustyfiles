@@ -215,7 +215,9 @@ PageDown, Enter, Esc and Delete, and post them as `Posted::ClipKey`. Only with n
 event, never while the heartbeat is stale; a release is swallowed because its press was, also after the panel closed. Every other key,
 letters and digits included, passes: typing to filter is NOT in this slice (turning a key code into a character inside the hook is not
 safe). The paste's `SendInput` (Ctrl+V) is in `rf_win::cliphist::paste`, outside the layer, so the layer's one `SendInput` stays the
-mask key's. Tests: `clip_*` and `letters_and_digits_pass_while_the_panel_is_open` in `layer.rs`.
+mask key's. A key typed into the program in front with no Ctrl, Alt or Windows key held also closes the panel (posted as
+`ClipKey::Esc`; the key itself passes): otherwise the next Enter would paste an entry into the line being written. Tests: `clip_*`,
+`letters_and_digits_pass_while_the_panel_is_open` and `shortcuts_and_modifier_keys_leave_the_panel_open` in `layer.rs`.
 
 ## Known limits
 

@@ -25,7 +25,9 @@
 //!    (the system never saw a key between the press and the release). The Windows key itself is still never swallowed.
 //! 9. While the clipboard panel is open (`Shared::clip_open`, a lease the interface renews at each beat): Up, Down, Home, End, PageUp,
 //!    PageDown, Enter, Esc and Delete, pressed with no Ctrl, Shift, Alt or Windows key held, are swallowed and posted as `ClipKey`
-//!    (Enter, Esc and Delete once per press; the moves repeat). Every other key passes, so typing goes to the program in front.
+//!    (Enter, Esc and Delete once per press; the moves repeat). Every other key passes, so typing goes to the program in front;
+//!    a key typed there with no Ctrl, Alt or Windows key held also closes the panel (it is posted as `ClipKey::Esc`): the user has
+//!    moved on, and the next Enter must be a line break in what they write, not a paste.
 //!    A release of a taken key is swallowed because its press was, also after the panel closed or the layer stood down; injected
 //!    events and events told late pass.
 
@@ -284,7 +286,16 @@ impl KeyLayer {
 
     /// The clipboard panel's keys (rule 9). `Some(swallow)` when the event is one of its keys and was decided here, `None` otherwise.
     fn clip_step(&mut self, k: &RawKey, stale: bool, log_only: bool) -> Option<bool> {
-        let key = ClipKey::from_vk(k.vk)?;
+        let Some(key) = ClipKey::from_vk(k.vk) else {
+            // Typing goes to the program in front, and it says the user has moved on: the panel is closed, or the next Enter would
+            // paste an entry into the line being written. Shortcuts (Ctrl, Alt or the Windows key held: Ctrl+C with the panel open
+            // adds to its list) and the modifier keys themselves leave it open. The key itself always passes.
+            let modifier = matches!(k.vk, 0x10..=0x12 | 0x14 | 0x5B | 0x5C | 0x90 | 0x91 | 0xA0..=0xA5);
+            if k.down && !k.injected() && !k.late && !stale && !modifier && !k.mods.ctrl() && k.flags & LLKHF_ALTDOWN == 0 && !self.win.any_down() && self.shared.clip_open() {
+                self.shared.post(Posted::ClipKey(ClipKey::Esc));
+            }
+            return None;
+        };
         let slot = key.index();
         if !k.down {
             // a release follows its press, whatever state the layer is in
@@ -1859,7 +1870,30 @@ mod tests {
             assert!(!r.feed.push_raw(vk, 0x1E, 0, true), "{vk:#x} passes");
             assert!(!r.feed.push_raw(vk, 0x1E, 0, false));
         }
-        assert_eq!(r.posted(), vec![]);
+        // each of them also asks the panel to close: the user is typing in the program in front (one request per press)
+        assert_eq!(r.posted(), vec![Posted::ClipKey(ClipKey::Esc); 9]);
+    }
+
+    #[test]
+    fn shortcuts_and_modifier_keys_leave_the_panel_open() {
+        let mut r = rig();
+        open_panel(&r);
+        // Ctrl+C: the copy lands in the open list
+        r.feed.push_raw(VK_LCONTROL, 0x1D, 0, true);
+        assert!(!r.feed.push_raw(0x43, 0x2E, 0, true));
+        r.feed.push_raw(0x43, 0x2E, 0, false);
+        r.feed.push_raw(VK_LCONTROL, 0x1D, 0, false);
+        // Shift alone, and Alt+letter
+        r.feed.push_raw(VK_LSHIFT, 0x2A, 0, true);
+        r.feed.push_raw(VK_LSHIFT, 0x2A, 0, false);
+        assert!(!r.feed.push_raw(A, 0x1E, ALT_DOWN, true));
+        r.feed.push_raw(A, 0x1E, ALT_DOWN, false);
+        assert_eq!(r.posted().iter().filter(|p| matches!(p, Posted::ClipKey(_))).count(), 0);
+        // closed: typing asks for nothing
+        r.shared.set_clip_open(false, 0);
+        assert!(!r.feed.push_raw(A, 0x1E, 0, true));
+        r.feed.push_raw(A, 0x1E, 0, false);
+        assert_eq!(r.posted().iter().filter(|p| matches!(p, Posted::ClipKey(_))).count(), 0);
     }
 
     #[test]
