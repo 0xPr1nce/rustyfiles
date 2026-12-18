@@ -4467,6 +4467,8 @@ fn hsla_alpha(c: u32, a: f32) -> Hsla {
 
 /// Every font installed on the PC (alphabetical, without internal `.` or vertical `@` faces).
 fn font_choices(cx: &App) -> Vec<String> {
+    // the built-in Inal Sans is in the list too, beside the installed fonts
+    crate::ui_font::register(cx);
     sort_font_names(cx.text_system().all_font_names())
 }
 

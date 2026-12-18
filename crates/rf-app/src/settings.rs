@@ -3421,6 +3421,8 @@ pub fn apply_component_theme(cx: &mut App) {
         s.windows_file_explorer_theme && s.explorer_metrics
     };
     if let Some(f) = cx.global::<Settings>().font.clone() {
+        // the built-in Inal Sans is loaded only when it is the chosen font
+        crate::ui_font::prepare(&f, cx);
         Theme::update(cx, |t| t.font_family = f.into());
     } else if explorer_font {
         // with Explorer's measures, its typeface too: the classic File Explorer writes in Segoe UI, not in Windows 11's Segoe UI

@@ -666,7 +666,9 @@ Built with [windows-rs](https://github.com/microsoft/windows-rs), [Velopack](htt
 [notify](https://github.com/notify-rs/notify) and many more crates. The pictures use
 [Bricolage Grotesque](https://github.com/ateliertriay/bricolage) by Atelier Triay,
 [Instrument Sans](https://fonts.google.com/specimen/Instrument+Sans) and
-[Doto](https://fonts.google.com/specimen/Doto).
+[Doto](https://fonts.google.com/specimen/Doto). The built-in interface font Inal Sans is
+[Cal Sans UI](https://github.com/calcom/sans-ui) by Mark Davis, renamed and hinted (SIL OFL 1.1, in
+`crates/rf-app/assets/fonts`).
 
 ## Code signing policy
 
