@@ -646,6 +646,56 @@ enum SelfTest {
                     }
                     let failures = failed.withLock { $0 }
                     check(failures == 0 && leftInBin() == 0, "two deletes of the same items at once both finish (\(failures) failed, \(leftInBin()) left)")
+                    // 8c. an undo does what it can and says what it left: an item that is gone, and one whose old name is taken
+                    func at(_ path: String) -> URL { root.appendingPathComponent("undo/" + path) }
+                    func put(_ path: String, _ text: String) {
+                        try? fm.createDirectory(at: at(path).deletingLastPathComponent(), withIntermediateDirectories: true)
+                        fm.createFile(atPath: at(path).path, contents: Data(text.utf8))
+                    }
+                    func read(_ path: String) -> String? { try? String(contentsOf: at(path), encoding: .utf8) }
+                    func moves(_ steps: [(String, String)]) -> FileOp { .moves(steps.map { (from: at($0.0), to: at($0.1)) }) }
+                    for (path, text) in [("now/taken", "old"), ("now/free", "old"), ("was/taken", "new")] { put(path, text) }
+                    let back = moves([("now/gone", "was/gone"), ("now/taken", "was/taken"), ("now/free", "was/free")])
+                    let (inverse, missed) = FileOp.group([back, .trash([at("now")])]).perform()
+                    check(missed.map(\.url.lastPathComponent) == ["gone", "taken"] && read("was/free") == "old",
+                          "an undo puts back the items it can and names the others (\(missed.map(\.why)))")
+                    check(read("was/taken") == "new" && read("now/taken") == "old",
+                          "an undo overwrites nothing, and the folder of an item it left stays")
+                    _ = inverse.perform()
+                    check(read("now/free") == "old", "a redo moves the items the undo moved")
+                    // 8d. a bulk rename of 1 to 2, 2 to 3 and 3 to 4, with one of them locked: no temporary name stays or is told
+                    let steps = renamePlan(pairs: [("1", "2"), ("2", "3"), ("3", "4")].map { RenameStep(from: $0.0, to: $0.1) })
+                    let rename = moves(steps.map { ("chain/" + $0.from, "chain/" + $0.to) })
+                    for (n, files, left) in [("1", ["1=1", "3=2", "4=3"], ["1"]), ("2", ["1=1", "2=2", "3=3"], ["2", "1"])] {
+                        try? fm.removeItem(at: at("chain"))
+                        for n in ["1", "2", "3"] { put("chain/" + n, n) }
+                        try? fm.setAttributes([.immutable: true], ofItemAtPath: at("chain/" + n).path)
+                        let told = rename.perform().missed
+                        try? fm.setAttributes([.immutable: false], ofItemAtPath: at("chain/" + n).path)
+                        let names = (try? fm.contentsOfDirectory(atPath: at("chain").path).sorted()) ?? []
+                        let found = names.map { $0 + "=" + (read("chain/" + $0) ?? "") }
+                        check(found == files && told.map(\.url.lastPathComponent) == left && !told.contains { $0.why.contains(".tmp") },
+                              "a bulk rename with “\(n)” locked (\(found), \(told.map(\.why)))")
+                    }
+                    // 8e. New Folder with Selection, undone, and another folder has its name when it is redone
+                    put("picked/item", "i")
+                    let again = FileOp.group([moves([("picked/item", "item")]), .trash([at("picked")])]).perform().inverse
+                    put("picked/other", "o")
+                    check(again.perform().missed.count == 1 && read("item") == "i",
+                          "a redo puts nothing into another folder that has the name")
+                    try? fm.removeItem(at: at("picked"))
+                    check(again.perform().missed.isEmpty && read("picked/item") == "i", "a redo puts the items back once the name is free")
+                    // 8f. two items of one name moved with Replace: a was replaced by b, and is in the Trash (bin)
+                    for (path, text) in [("there/x", "b"), ("b/x", "new"), ("bin/a", "a"), ("bin/old", "old")] { put(path, text) }
+                    let replaced = [("there/x", "b/x"), ("bin/a", "there/x"), ("there/x", "a/x"), ("bin/old", "there/x")]
+                    _ = FileOp.group(replaced.map { moves([$0]) }).perform()
+                    check(read("there/x") == "b", "an undo puts no item in the place of another one of its name")
+                    _ = FileOp.group([moves([("bin/a", "there/x")]), .trash([at("there/x")]), moves([("bin/old", "there/x")])]).perform()
+                    check(read("there/x") == "b", "an undo sends no item to the Trash in place of one it could not put back")
+                    // 8g. New Folder with Selection, redone and undone, and an item in the folder can't go back
+                    for (path, text) in [("into/item", "mine"), ("home/item", "new")] { put(path, text) }
+                    _ = FileOp.group([moves([("into/item", "home/item")]), moves([("into", "bin/into")])]).perform()
+                    check(read("into/item") == "mine", "an undo sends no folder to the Trash with an item that could not go back")
                     // 9. the organizer: pictures into Pictures/, then ⌘Z brings them back
                     let inbox = root.appendingPathComponent("inbox")
                     try? fm.createDirectory(at: inbox, withIntermediateDirectories: true)
