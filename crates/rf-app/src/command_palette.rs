@@ -99,6 +99,7 @@ fn commands() -> Vec<Cmd> {
         cmd!("Panel değiştir", "F6", L::ArrowLeftRight, SwitchPane),
         cmd!("Panelleri karşılaştır", "Shift+F2", L::GitCompareArrows, ComparePanes),
         cmd!("Panellerin içeriklerini de karşılaştır", "", L::FileDiff, CompareContents),
+        cmd!("Alt klasörleri de karşılaştır aç/kapat", "", L::FolderTree, CompareSubfolders),
         cmd!("Farklı olanları seç", "", L::ListChecks, SelectCompareDifferences),
         cmd!("Bölmeyi yan yana böl", "", L::Columns2, SplitPaneSideBySide),
         cmd!("Bölmeyi üst üste böl", "", L::Rows2, SplitPaneStacked),

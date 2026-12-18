@@ -98,12 +98,44 @@ fn vol_hud_look(level: Option<rf_win::appvolume::Level>) -> (L, String, f32) {
     }
 }
 
+/// What the wheel over a dock app's icon turns (issue 3604).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WheelTarget {
+    /// Nothing: the wheel turns no volume here.
+    None,
+    /// The app's own level, as Windows' volume mixer shows it (issue 21).
+    App,
+    /// The system's overall volume, as over the volume symbol of the right island.
+    Overall,
+}
+
+/// What the wheel over an app's icon turns with these settings: the overall volume when `dock_scroll_volume_overall` is on (it wins
+/// when the app's own switch is on too), the app's own level when `dock_scroll_volume` is on and the app is running (an app that has
+/// played nothing has no level to turn, and the icon says so), and nothing otherwise. The overall volume is no app's: it turns over a
+/// pinned app's icon too. Without a Settings global the wheel turns the app's level, as it always did.
+fn wheel_target(s: Option<&Settings>, running: bool) -> WheelTarget {
+    let (app, overall) = match s {
+        Some(s) => (s.dock_scroll_volume, s.dock_scroll_volume_overall),
+        None => (true, false),
+    };
+    if overall {
+        WheelTarget::Overall
+    } else if app && running {
+        WheelTarget::App
+    } else {
+        WheelTarget::None
+    }
+}
+
 pub struct MiddleIsland {
     glass: Rc<RefCell<IslandGlass>>,
     /// The monitor whose dock this island is on: its scale and size, its apps (`rf_win::dock::monitors`) and its thin state are its own.
     mon: MonId,
     pins: Vec<PinnedApp>,
     pins_loaded: bool,
+    /// The left island's own launchers (apps dropped on that island, `ownpins::PinFile::left`), read with the pins. Their apps,
+    /// running or not, stand on the left island and are not among this island's items.
+    left_own: Vec<PinnedApp>,
     /// The running apps' group keys in the order they were first seen: an icon keeps its place when its app is clicked.
     seen_order: Vec<String>,
     items: Vec<DockItem>,
@@ -176,7 +208,10 @@ pub struct MiddleIsland {
     /// the order.
     last_groups: Vec<(String, Vec<Task>)>,
     /// The Settings › Dock choices the items were last shaped with (see `model::shape`).
-    last_shape: Option<(bool, bool, bool, String, bool)>,
+    last_shape: Option<(bool, bool, bool, String, bool, bool)>,
+    /// The keys of every running app, on whichever monitor (this island may show only its own monitor's): what the recent apps
+    /// leave out (`recent_apps::with_recents`).
+    running_everywhere: Vec<String>,
     last_foreground: isize,
     /// The item a button went down on and where (window units): it becomes a drag when the pointer moves sideways far enough.
     press_at: Option<(usize, f32, f32)>,
@@ -192,6 +227,9 @@ pub struct MiddleIsland {
     last_slots: Vec<(f32, f32)>,
     /// The look at Escape and the buttons while an icon is in the hand.
     drag_watch: Option<gpui_kit::Task<()>>,
+    /// The icon in the hand as a picture under the pointer, while the pointer is off this island (on its way to the left one): the
+    /// island cannot draw outside its own window (`rf_win::dock::ghost`).
+    ghost: Option<rf_win::dock::ghost::Ghost>,
     /// The apps (keys) that have a window asking for attention: their icon carries a dot (`rf_win::dock::attention`).
     wanting: Vec<String>,
     /// The apps with a badge on one of their windows (`rf_win::dock::badges`), each with its pictures.
@@ -221,8 +259,8 @@ impl MiddleIsland {
         let (pins, pins_loaded) = if mon.is_home() {
             cx.spawn(async move |this, cx| {
                 loop {
-                    let pins = cx.background_executor().spawn(async { super::own_pins::effective_pins() }).await;
-                    let alive = this.update(cx, |me, cx| me.take_pins(pins, cx));
+                    let (pins, left) = cx.background_executor().spawn(async { (super::own_pins::effective_pins(), super::own_pins::left_launchers()) }).await;
+                    let alive = this.update(cx, |me, cx| me.take_pins(pins, left, cx));
                     if alive.is_err() {
                         break;
                     }
@@ -235,11 +273,13 @@ impl MiddleIsland {
             // (a dock opened later starts with the list the home dock has)
             host::middle_island_on(MonId::HOME, cx).map(|home| home.read(cx).pins_shared()).unwrap_or_default()
         };
+        let left_own = if mon.is_home() { Vec::new() } else { host::middle_island_on(MonId::HOME, cx).map(|home| home.read(cx).left_own.clone()).unwrap_or_default() };
         let mut me = MiddleIsland {
             glass,
             mon,
             pins,
             pins_loaded,
+            left_own,
             items: Vec::new(),
             slots: Vec::new(),
             icon_srcs: Vec::new(),
@@ -274,6 +314,7 @@ impl MiddleIsland {
             feel_keys: Vec::new(),
             last_groups: Vec::new(),
             last_shape: None,
+            running_everywhere: Vec::new(),
             last_foreground: 0,
             press_at: None,
             drag: None,
@@ -282,6 +323,7 @@ impl MiddleIsland {
             right: reorder::RightGuard::default(),
             last_slots: Vec::new(),
             drag_watch: None,
+            ghost: None,
             wanting: Vec::new(),
             badges: Vec::new(),
             left_pins: Vec::new(),
@@ -290,7 +332,7 @@ impl MiddleIsland {
         super::own_pins::register(cx.entity().downgrade(), cx);
         // the island's shape follows Settings › Dock (places, ignored apps, the line) at once, not at the next change of the windows
         cx.observe_global::<Settings>(|me: &mut Self, cx| {
-            let shape = cx.try_global::<Settings>().map(|s| (s.dock_hide_recycle_bin, s.dock_hide_downloads, s.dock_running_divider, s.dock_ignored_apps.clone(), s.dock_show_task_manager));
+            let shape = cx.try_global::<Settings>().map(|s| (s.dock_hide_recycle_bin, s.dock_hide_downloads, s.dock_running_divider, s.dock_ignored_apps.clone(), s.dock_show_task_manager, s.dock_recent_apps));
             if shape != me.last_shape {
                 me.last_shape = shape;
                 let (groups, foreground) = (me.last_groups.clone(), me.last_foreground);
@@ -350,23 +392,32 @@ impl MiddleIsland {
             loop {
                 // which apps this monitor's dock shows (every app, unless apps are shown where their windows are: then only the windows
                 // on this monitor count, and the question is asked here, off the UI thread, of each window)
-                let (rule, this_monitor, shared) = this
+                let (rule, this_monitor, shared, recent) = this
                     .update(cx, |me, cx| {
                         let (rule, monitor) = host::apps_rule(me.mon, cx);
-                        (rule, monitor, host::dock_count(cx) > 1)
+                        (rule, monitor, host::dock_count(cx) > 1, cx.try_global::<Settings>().is_some_and(|s| s.dock_recent_apps))
                     })
-                    .unwrap_or((rf_win::dock::monitors::AppsWhere::Everywhere, 0, false));
+                    .unwrap_or((rf_win::dock::monitors::AppsWhere::Everywhere, 0, false, false));
                 // the windows of a packaged app are given their process's package id first, so they meet the app's pin; the listing is the
                 // docks' one (`task_feed.rs`), this island only applies its own monitor's rule to it
-                let groups = cx
+                let (groups, everywhere) = cx
                     .background_executor()
                     .spawn(async move {
                         let groups = super::task_feed::running_groups(shared);
-                        rf_win::dock::monitors::filter_groups(rule, this_monitor, groups, |t: &Task| rf_win::dock::monitors::monitor_of_window(t.hwnd))
+                        // the recent apps: their file is read here the first time, and every running app's key is kept before this
+                        // monitor's rule leaves some out (an app running on another dock is not a recent one)
+                        let everywhere: Vec<String> = if recent {
+                            super::recent_apps::ensure_loaded();
+                            groups.iter().map(|(key, _)| key.clone()).collect()
+                        } else {
+                            Vec::new()
+                        };
+                        (rf_win::dock::monitors::filter_groups(rule, this_monitor, groups, |t: &Task| rf_win::dock::monitors::monitor_of_window(t.hwnd)), everywhere)
                     })
                     .await;
                 let foreground = rf_win::dock::foreground_root();
                 let again = this.update(cx, |me, cx| {
+                    me.running_everywhere = everywhere;
                     me.apply(groups, foreground, cx);
                     let again = me.dirty;
                     me.dirty = false;
@@ -387,16 +438,35 @@ impl MiddleIsland {
         self.last_foreground = foreground;
         // (the task list comes in Z order; the island's order must not follow the clicks)
         let groups = model::keep_order(&mut self.seen_order, groups);
-        let mut items = model::merge(&self.pins, groups, foreground);
+        let (pins_left, pins_main_only) = cx.try_global::<Settings>().map_or((false, false), |s| (s.dock_pins_left, s.dock_pins_main_only));
+        // The left island's own launchers (apps dropped on it) are merged in front as pins of their own, so that each takes its
+        // running windows by the pins' rules, and are then taken out again: running or not they stand on the left island and are not
+        // this island's. Not on another monitor's dock while the pins are the main dock's only (`dock_pins_main_only`): there their
+        // windows show as any running app's.
+        let own_n = if !self.mon.is_home() && pins_main_only { 0 } else { self.left_own.len() };
+        let (mut items, mut left) = if own_n == 0 {
+            (model::merge(&self.pins, groups, foreground), Vec::new())
+        } else {
+            let all: Vec<PinnedApp> = self.left_own.iter().chain(&self.pins).cloned().collect();
+            split_own_left(model::merge(&all, groups, foreground), own_n)
+        };
         // what the user left out of the island or wants a line in (Settings › Dock)
         if let Some(s) = cx.try_global::<Settings>() {
             let hidden = model::HiddenPlaces { recycle_bin: s.dock_hide_recycle_bin, downloads: s.dock_hide_downloads };
             items = model::shape(items, hidden, &s.dock_ignored_apps, s.dock_running_divider, s.dock_show_task_manager);
         }
+        // the apps used last that are neither pinned nor running, behind a line of their own (Settings › Dock, off by default)
+        if cx.try_global::<Settings>().is_some_and(|s| s.dock_recent_apps) {
+            items = super::recent_apps::with_recents(items, &self.running_everywhere, cx);
+        }
         // the pinned apps that are not running go to the left island when the setting says so, on every dock (issue 3072: the other
         // docks kept them in the middle island, so the setting worked on the main monitor only)
-        let left = if cx.try_global::<Settings>().is_some_and(|s| s.dock_pins_left) { take_idle_pins(&mut items) } else { Vec::new() };
-        model::drop_lone_separator(&mut items);
+        // On the other monitors' docks they are dropped instead when `dock_pins_main_only` is on (issue 1644).
+        // (an app that stands on the left island is not offered a second time as a recent one)
+        if !left.is_empty() {
+            items.retain(|i| !matches!(i, DockItem::App(a) if !a.pinned && !a.running() && left.iter().any(|l| l.key == a.key || l.launch == a.launch)));
+        }
+        left.extend(split_idle_pins(&mut items, self.mon.is_home(), pins_left, pins_main_only));
         self.set_left_pins(left, cx);
         let wanting = wanting_attention(&items);
         let attention_changed = wanting != self.wanting;
@@ -702,27 +772,28 @@ impl MiddleIsland {
             return;
         }
         cx.spawn(async move |this, cx| {
-            let pins = cx.background_executor().spawn(async { super::own_pins::effective_pins() }).await;
-            let _ = this.update(cx, |me, cx| me.take_pins(pins, cx));
+            let (pins, left) = cx.background_executor().spawn(async { (super::own_pins::effective_pins(), super::own_pins::left_launchers()) }).await;
+            let _ = this.update(cx, |me, cx| me.take_pins(pins, left, cx));
         })
         .detach();
     }
 
     /// The pin list just read (by the home dock's island): shown, and handed to the islands of the other docks.
-    fn take_pins(&mut self, pins: Vec<PinnedApp>, cx: &mut Context<Self>) {
+    fn take_pins(&mut self, pins: Vec<PinnedApp>, left: Vec<PinnedApp>, cx: &mut Context<Self>) {
         for (id, other) in host::middle_islands(cx) {
             if id != self.mon {
-                let list = pins.clone();
-                other.update(cx, |o, cx| o.set_pins(list, cx));
+                let (list, own) = (pins.clone(), left.clone());
+                other.update(cx, |o, cx| o.set_pins(list, own, cx));
             }
         }
-        self.set_pins(pins, cx);
+        self.set_pins(pins, left, cx);
     }
 
     /// A new pin list: the island is rebuilt when it differs from the one it has (or it has none yet).
-    fn set_pins(&mut self, pins: Vec<PinnedApp>, cx: &mut Context<Self>) {
-        if !self.pins_loaded || self.pins != pins {
+    fn set_pins(&mut self, pins: Vec<PinnedApp>, left: Vec<PinnedApp>, cx: &mut Context<Self>) {
+        if !self.pins_loaded || self.pins != pins || self.left_own != left {
             self.pins = pins;
+            self.left_own = left;
             self.pins_loaded = true;
             self.refresh(cx);
         }
@@ -829,13 +900,16 @@ impl MiddleIsland {
     /// The wheel was turned over item `ix`: a running app's own sound level goes a step up or down for each notch (issue 21: "control
     /// volume level per app by scrolling over app icon"), and the icon shows the level for a moment. The level is the app's own, the one
     /// Windows' volume mixer shows; the system's level is not touched. An app that has played nothing has no level: the icon says so and
-    /// nothing is changed. The audio service is asked on a worker (`rf_win::appvolume`: a few milliseconds).
+    /// nothing is changed. The audio service is asked on a worker (`rf_win::appvolume`: a few milliseconds). With
+    /// `dock_scroll_volume_overall` on, the wheel turns the system's overall volume instead, by the rule the volume symbol of the right
+    /// island follows, and the icon shows the system's new level (issue 3604).
     fn item_scrolled(&mut self, ix: usize, ev: &ScrollEvent, cx: &mut Context<Self>) {
-        if self.drag.is_some() || !cx.try_global::<Settings>().is_none_or(|s| s.dock_scroll_volume) {
+        if self.drag.is_some() {
             return;
         }
         let Some(DockItem::App(a)) = self.items.get(ix) else { return };
-        if !a.running() {
+        let target = wheel_target(cx.try_global::<Settings>(), a.running());
+        if target == WheelTarget::None {
             return;
         }
         let lines = match ev.delta {
@@ -850,7 +924,14 @@ impl MiddleIsland {
         if notches == 0 {
             return;
         }
-        let (key, mine) = (a.key.clone(), a.windows.clone());
+        let key = a.key.clone();
+        if target == WheelTarget::Overall {
+            if let Some((volume, muted)) = super::right::turn_system_volume(notches) {
+                self.volume_shown(key, Some(rf_win::appvolume::Level { volume, muted }), cx);
+            }
+            return;
+        }
+        let (key, mine) = (key, a.windows.clone());
         // every window that has an icon on a dock (all monitors'): a sound belongs to the NEAREST process with a window
         let mut all: Vec<isize> = self.last_groups.iter().flat_map(|(_, tasks)| tasks.iter().map(|t| t.hwnd)).collect();
         all.extend(self.items.iter().filter_map(|i| if let DockItem::App(a) = i { Some(a.windows.iter().copied()) } else { None }).flatten());
@@ -861,7 +942,8 @@ impl MiddleIsland {
         .detach();
     }
 
-    /// An app's level was turned (or found to be none): its icon shows it until [`VOL_HUD_FOR`] after the last turn.
+    /// A sound level (the app's own, or the system's with `dock_scroll_volume_overall`) was turned (or found to be none): its icon
+    /// shows it until [`VOL_HUD_FOR`] after the last turn.
     fn volume_shown(&mut self, key: String, level: Option<rf_win::appvolume::Level>, cx: &mut Context<Self>) {
         self.vol_serial += 1;
         let serial = self.vol_serial;
@@ -1237,23 +1319,25 @@ impl MiddleIsland {
         cx.notify();
     }
 
-    /// While an icon is in the hand, Escape and a button that is no longer down are looked for every 40 ms: the dock's windows are never
+    /// While an icon is in the hand, Escape and a button that is no longer down are looked for: the dock's windows are never
     /// activated, so no key reaches them, and a release that happened where the view did not see it must not leave the icon in the hand.
-    /// A button seen up twice in a row is the lost release (once may be the release whose message is just in the queue).
+    /// A button seen up for 80 ms is the lost release (a shorter while may be the release whose message is just in the queue). The
+    /// look is taken every 16 ms, a frame, because the same tick moves the picture that follows the pointer off the island.
     fn watch_drag(&mut self, cx: &mut Context<Self>) {
         self.drag_watch = Some(cx.spawn(async move |this, cx| {
             let mut up = 0u32;
             loop {
-                cx.background_executor().timer(Duration::from_millis(40)).await;
+                cx.background_executor().timer(Duration::from_millis(16)).await;
                 let go = this.update(cx, |me, cx| {
                     if me.drag.is_none() {
                         return false;
                     }
                     up = if rf_win::dock::panel::any_button_down() { 0 } else { up + 1 };
-                    if rf_win::dock::dragkeys::escape_down() || up >= 2 {
+                    if rf_win::dock::dragkeys::escape_down() || up >= 5 {
                         me.end_drag(false, cx);
                         return false;
                     }
+                    me.carry_picture(cx);
                     true
                 });
                 if !matches!(go, Ok(true)) {
@@ -1263,14 +1347,39 @@ impl MiddleIsland {
         }));
     }
 
+    /// The icon in the hand follows the pointer as a picture of its own once the pointer is off this island's glass, and is taken
+    /// away when it comes back (the island draws the icon itself there).
+    fn carry_picture(&mut self, cx: &mut Context<Self>) {
+        let Some(ix) = self.drag.as_ref().map(|d| d.ix) else {
+            self.ghost = None;
+            return;
+        };
+        let Some(at) = rf_win::dock::panel::cursor() else { return };
+        let on_island = host::visible_glass_rect_on(self.mon, host::Kind::Middle, cx).is_some_and(|r| r.contains(at.0, at.1));
+        if on_island {
+            self.ghost = None;
+        } else if let Some(g) = &self.ghost {
+            g.move_to(at);
+        } else if let Some(img) = self.icon_for(ix, ICON_REST, cx) {
+            let size = img.size(0);
+            self.ghost = img.as_bytes(0).and_then(|px| rf_win::dock::ghost::Ghost::show(px, size.width.0 as u32, size.height.0 as u32, at));
+        }
+    }
+
     /// The icon is let go (`commit`), or put back (Escape, the right button, a lost release, an end that is not a drop).
     fn end_drag(&mut self, commit: bool, cx: &mut Context<Self>) {
         self.drag_watch = None;
+        self.ghost = None;
         let Some(drag) = self.drag.take() else { return };
         let now = self.now_ms();
         let pointer = drag.pointer();
-        let done = drag.finish(commit, &self.last_slots, now);
-        if done.drop != Landing::Nothing {
+        // Let go over the left island: the app becomes one of that island's own launchers and leaves this one (the islands are
+        // rebuilt when the pin file is written). Nothing is reordered here: the icon goes back to its slot until then.
+        let to_left = (commit && super::left::at_screen(rf_win::dock::panel::cursor(), cx)).then(|| self.items.get(drag.ix).cloned()).flatten();
+        let done = drag.finish(commit && to_left.is_none(), &self.last_slots, now);
+        if let Some(DockItem::App(app)) = to_left {
+            super::own_pins::pin_left_app(app, cx);
+        } else if done.drop != Landing::Nothing {
             self.commit_drop(done.drop, cx);
         }
         // the icons play out their slides into the places they end in (arrive at once with animations off); after the drop, whose
@@ -1544,6 +1653,10 @@ impl Render for MiddleIsland {
         };
         // with the names under the icons the icons stand a line higher (issue 137)
         let labels = !titles && cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_labels);
+        // the task buttons' titles at the size the user chose (12 unless chosen), kept within what the 32 high button holds
+        let title_size = f32::from(
+            cx.try_global::<crate::settings::Settings>().map_or(crate::settings::DOCK_WINDOW_TITLE_SIZE, |s| s.dock_window_title_size).clamp(10, 16),
+        );
         let baseline = BASELINE + if labels { LABEL_H } else { 0.0 };
         let pic = if titles {
             // (the thin glass, as `thin::picture` lays it at the thin end, with the buttons where the layout put them)
@@ -1769,7 +1882,7 @@ impl Render for MiddleIsland {
                                     .whitespace_nowrap()
                                     .overflow_hidden()
                                     .text_ellipsis()
-                                    .text_size(u(12.0))
+                                    .text_size(u(title_size))
                                     .text_color(if in_front { pal.text().hsla() } else { pal.text_secondary().hsla() })
                                     .when(in_front, |d| d.font_weight(gpui::FontWeight::MEDIUM))
                                     .child(task_button_title(item, &self.last_groups, self.last_foreground)),
@@ -2155,6 +2268,40 @@ fn take_idle_pins(items: &mut Vec<DockItem>) -> Vec<rf_win::dock::DockApp> {
     out
 }
 
+/// Takes the first `n` items of a merged list out: the left island's own launchers, which were merged in front of the pins. What is
+/// left is the middle island's list as it would be without them.
+fn split_own_left(mut items: Vec<DockItem>, n: usize) -> (Vec<DockItem>, Vec<rf_win::dock::DockApp>) {
+    let rest = items.split_off(n.min(items.len()));
+    let left = items
+        .into_iter()
+        .filter_map(|i| match i {
+            DockItem::App(a) => Some(a),
+            _ => None,
+        })
+        .collect();
+    (rest, left)
+}
+
+/// Separates idle pinned apps from `items` for one monitor's middle island. On a monitor other than the main one,
+/// `pins_main_only` (issue 1644) drops them, so that dock shows only running apps. Otherwise `pins_left` moves them to the left
+/// island as launchers, on every dock (issue 3072).
+fn split_idle_pins(items: &mut Vec<DockItem>, home: bool, pins_left: bool, pins_main_only: bool) -> Vec<rf_win::dock::DockApp> {
+    let left = if !home && pins_main_only {
+        let _ = take_idle_pins(items);
+        Vec::new()
+    } else if pins_left {
+        take_idle_pins(items)
+    } else {
+        Vec::new()
+    };
+    // (with `dock_running_divider` on and every pinned app idle, removing them leaves the divider at the front)
+    while matches!(items.first(), Some(DockItem::Separator)) {
+        items.remove(0);
+    }
+    model::drop_lone_separator(items);
+    left
+}
+
 /// Whether a left press on the middle island is the show-desktop gesture: the *second* press of a double click, on the island's empty
 /// glass or on the running mark strip under an icon (issue 1835). The strip has no left button action of its own and the icons fill
 /// the island, so without it the only reachable glass is a sliver under the marks. With the names on, only the mark's own band at
@@ -2181,6 +2328,8 @@ fn shows_desktop(clicks: usize, glass: rf_win::dock::empty_spot::Box4, icons: &[
 mod tests {
     use super::format_task_title;
     use super::nth_app;
+    use super::split_idle_pins;
+    use super::split_own_left;
     use super::take_idle_pins;
 
     #[test]
@@ -2245,6 +2394,75 @@ mod tests {
         assert_eq!(left.iter().map(|a| a.key.as_str()).collect::<Vec<_>>(), ["a"], "a is pinned and not running");
         assert!(items.iter().any(|i| matches!(i, DockItem::App(a) if a.key == "b")), "b runs: it stays in the middle");
         assert!(!items.iter().any(|i| matches!(i, DockItem::App(a) if a.key == "a")));
+    }
+
+    #[test]
+    fn pins_main_only_drops_idle_pins_on_secondary_monitors_only() {
+        use rf_win::dock::{IconSource, Launch, PinnedApp};
+        let pin = |id: &str| PinnedApp { name: id.into(), aumid: Some(id.into()), exe: None, launch: Launch::Packaged(id.into()), icon: IconSource::Packaged(id.into()) };
+        let task = |hwnd: isize, id: &str| Task { hwnd, title: id.into(), pid: hwnd as u32, exe: None, app_id: Some(id.into()), minimized: false, relaunch: None };
+        let pins = vec![pin("a"), pin("b")];
+        let running = || vec![("b".to_string(), vec![task(2, "b")]), ("c".to_string(), vec![task(3, "c")])];
+        fn app_keys(items: &[DockItem]) -> Vec<&str> {
+            items.iter().filter_map(|i| match i { DockItem::App(a) => Some(a.key.as_str()), _ => None }).collect()
+        }
+
+        // off: a secondary dock keeps every pinned app, as before; with the pins on the left its idle pins go to its own left island
+        let mut sec_off = model::merge(&pins, running(), 0);
+        assert!(split_idle_pins(&mut sec_off, false, false, false).is_empty());
+        assert_eq!(app_keys(&sec_off), ["a", "b", "c"]);
+        let mut sec_left = model::merge(&pins, running(), 0);
+        assert_eq!(split_idle_pins(&mut sec_left, false, true, false).iter().map(|a| a.key.as_str()).collect::<Vec<_>>(), ["a"]);
+        assert_eq!(app_keys(&sec_left), ["b", "c"]);
+        // both on: the main screen only wins on a secondary dock, nothing goes to its left island
+        let mut sec_both = model::merge(&pins, running(), 0);
+        assert!(split_idle_pins(&mut sec_both, false, true, true).is_empty());
+        assert_eq!(app_keys(&sec_both), ["b", "c"]);
+
+        // on: a secondary dock drops idle pins and keeps running pinned and unpinned apps
+        let mut sec_on = model::merge(&pins, running(), 0);
+        assert!(split_idle_pins(&mut sec_on, false, false, true).is_empty());
+        assert_eq!(app_keys(&sec_on), ["b", "c"]);
+
+        // on the main dock, pins_main_only does not drop pins; pins_left still moves idle pins to the left island
+        let mut home_plain = model::merge(&pins, running(), 0);
+        assert!(split_idle_pins(&mut home_plain, true, false, true).is_empty());
+        assert_eq!(app_keys(&home_plain), ["a", "b", "c"]);
+        let mut home_left = model::merge(&pins, running(), 0);
+        let left = split_idle_pins(&mut home_left, true, true, true);
+        assert_eq!(left.iter().map(|a| a.key.as_str()).collect::<Vec<_>>(), ["a"]);
+        assert_eq!(app_keys(&home_left), ["b", "c"]);
+
+        // with `dock_running_divider` on and every pinned app idle on a secondary monitor, no leading separator stays behind
+        let mut sec_div = model::shape(model::merge(&pins, vec![("c".to_string(), vec![task(3, "c")])], 0), model::HiddenPlaces::NONE, "", true, false);
+        assert!(split_idle_pins(&mut sec_div, false, false, true).is_empty());
+        assert!(!matches!(sec_div.first(), Some(DockItem::Separator)));
+        assert_eq!(app_keys(&sec_div), ["c"]);
+
+        // with nothing running on a secondary monitor, the separator before the places goes too
+        let mut sec_empty = model::merge(&pins, Vec::new(), 0);
+        assert!(split_idle_pins(&mut sec_empty, false, false, true).is_empty());
+        assert!(app_keys(&sec_empty).is_empty());
+        assert!(!sec_empty.iter().any(|i| matches!(i, DockItem::Separator)));
+    }
+
+    #[test]
+    fn the_left_islands_own_launchers_leave_the_middle_island_whether_they_run_or_not() {
+        use rf_win::dock::{IconSource, Launch, PinnedApp};
+        let pin = |id: &str| PinnedApp { name: id.into(), aumid: Some(id.into()), exe: None, launch: Launch::Packaged(id.into()), icon: IconSource::Packaged(id.into()) };
+        let task = |hwnd: isize, id: &str| Task { hwnd, title: id.into(), pid: hwnd as u32, exe: None, app_id: Some(id.into()), minimized: false, relaunch: None };
+        // "l" and "m" were dropped on the left island, "p" is the middle island's pin; "l" and "r" run
+        let (own, pins) = (vec![pin("l"), pin("m")], vec![pin("p")]);
+        let running = || vec![("l".to_string(), vec![task(1, "l")]), ("r".to_string(), vec![task(2, "r")])];
+        let all: Vec<PinnedApp> = own.iter().chain(&pins).cloned().collect();
+        let (items, left) = split_own_left(model::merge(&all, running(), 1), own.len());
+        assert_eq!(left.iter().map(|a| (a.key.as_str(), a.running(), a.active)).collect::<Vec<_>>(), [("l", true, true), ("m", false, false)], "each took its own windows: the launcher shows that its app runs");
+        // the middle island is what it would be if those apps were not there at all: "l" is not shown a second time as a running app
+        assert_eq!(items, model::merge(&pins, vec![("r".to_string(), vec![task(2, "r")])], 1));
+        // none of its own: nothing is taken
+        let (items, left) = split_own_left(model::merge(&pins, running(), 0), 0);
+        assert!(left.is_empty());
+        assert_eq!(items, model::merge(&pins, running(), 0));
     }
     use super::{BASELINE, L, vol_hud_look, DOT_DROP, DockItem, ICON_REST, MIN_MOVE, Place, Slot, Task, icon_count, icon_shape, icon_sources, item_icons, look, magnify, model, move_needs_frame, plan};
 
@@ -2328,6 +2546,25 @@ mod tests {
         let (glyph, text, fill) = vol_hud_look(None);
         assert!(matches!(glyph, L::VolumeOff) && text == "\u{2013}" && fill == 0.0);
         assert_eq!(look(1.0, false).1, "100");
+    }
+
+    /// Which volume the wheel over an app's icon turns: the overall volume when `dock_scroll_volume_overall` is on (it wins beside
+    /// the app's own switch), the app's own level otherwise when the app is running, and nothing without a Settings or with both
+    /// switches off (issue 3604).
+    #[test]
+    fn the_wheel_turns_the_overall_volume_when_its_switch_is_on_and_the_apps_otherwise() {
+        use super::{WheelTarget, wheel_target};
+        use crate::settings::Settings;
+        let s = |app: bool, overall: bool| Settings { dock_scroll_volume: app, dock_scroll_volume_overall: overall, ..Default::default() };
+        assert_eq!(wheel_target(None, true), WheelTarget::App, "without settings the wheel turns the app's own level, as it always did");
+        assert_eq!(wheel_target(Some(&s(true, false)), true), WheelTarget::App);
+        assert_eq!(wheel_target(Some(&s(true, false)), false), WheelTarget::None, "a pinned app that plays nothing has no level of its own");
+        assert_eq!(wheel_target(Some(&s(true, true)), true), WheelTarget::Overall, "the overall switch wins beside the app's own");
+        assert_eq!(wheel_target(Some(&s(false, true)), true), WheelTarget::Overall, "the overall volume is no app's: its switch alone turns it");
+        assert_eq!(wheel_target(Some(&s(false, true)), false), WheelTarget::Overall, "and it turns over a pinned app's icon too");
+        assert_eq!(wheel_target(Some(&s(false, false)), true), WheelTarget::None, "both off: nothing turns");
+        assert_eq!(wheel_target(Some(&s(false, false)), false), WheelTarget::None);
+        assert_eq!(Settings::default().dock_scroll_volume_overall, false, "the new switch is off until asked for");
     }
 
     #[test]
