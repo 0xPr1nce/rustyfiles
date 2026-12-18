@@ -700,6 +700,16 @@ impl FolderView {
                         }
                     });
                 }));
+            } else if rf_win::fileactions::is_inf(&p) && !in_archive && rf_win::fileactions::has_verb(&p, "install") {
+                // a setup information file: the Install verb Windows gives it which was only under Show more options (issue 3375)
+                v.push(Item::action(t!("Kur"), icon(L::Package), move |_, _| {
+                    let p = p.clone();
+                    rf_win::sta::run(move |owner| {
+                        if let Err(e) = rf_win::ctxmenu::invoke_verb(owner, &ShellTarget::One(p), "install", cursor()) {
+                            log::warn!("inf install: {e:#}");
+                        }
+                    });
+                }));
             } else if rf_win::fileactions::is_runnable(&p) && !in_archive {
                 let run = move |_: &mut Window, _: &mut App| {
                     let p = p.clone();
@@ -1243,11 +1253,16 @@ impl FolderView {
                 compress_menu(&sel)
             }
             BarMenu::Extract => {
-                let sel = self.selection_paths();
-                if sel.is_empty() || !sel.iter().all(|p| rf_archive::is_supported(p)) {
-                    return;
+                // inside an archive: the archive that is open (its members are not files to extract one by one)
+                if let Some(archive) = self.location().path().and_then(crate::archive_view::open_archive_by_name) {
+                    extract_menu(&[archive])
+                } else {
+                    let sel = self.selection_paths();
+                    if sel.is_empty() || !sel.iter().all(|p| rf_archive::is_supported(p)) {
+                        return;
+                    }
+                    extract_menu(&sel)
                 }
-                extract_menu(&sel)
             }
             BarMenu::Ferry => {
                 let sel = self.selection_paths();
@@ -1393,7 +1408,12 @@ impl FolderView {
 }
 
 fn own_new_items(me: &Me) -> Vec<Item> {
-    vec![own_new_folder(me), own_new_text(me)]
+    vec![own_new_folder(me), own_new_many(me), own_new_text(me)]
+}
+
+/// Folders from a list of names, one per line (issue 2428).
+fn own_new_many(me: &Me) -> Item {
+    Item::action(t!("Listeden klasörler…"), icon(L::FolderPlus), act(me, |v, w, cx| v.create_many_folders(w, cx)))
 }
 
 fn own_new_folder(me: &Me) -> Item {
@@ -2079,6 +2099,21 @@ pub(crate) fn open_in_inalterm(d: PathBuf) {
 
 /// "Open in Terminal as administrator" (Windows asks for permission). Off the UI thread, as [`open_terminal`].
 pub(crate) fn open_terminal_admin(d: PathBuf) {
+    // inalterm as the terminal chosen: it is the one that starts as administrator (the user, 2026-12-18: the row opened Windows
+    // Terminal whatever was chosen)
+    if rf_win::shell::is_inalterm_selected() && crate::addons::installed(INALTERM).is_some() {
+        let args: Vec<String> = inalterm_args(&d, crate::i18n::active().code(), crate::settings::theme_override()).iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        std::thread::spawn(move || {
+            if !can_open_terminal(&d) {
+                return;
+            }
+            let Some(exe) = crate::addons::program(INALTERM) else { return };
+            if let Err(e) = rf_win::shell::run_elevated(&exe, &args, &d) {
+                log::warn!("inalterm (admin): could not start {}: {e:#}", exe.display());
+            }
+        });
+        return;
+    }
     std::thread::spawn(move || {
         if can_open_terminal(&d)
             && let Err(e) = rf_win::shell::open_terminal_admin(&d)
@@ -2685,15 +2720,15 @@ fn open_with_pending(me: &Me, own: Vec<OwnProgram>, ext: Option<String>, apps: V
                 rows.push(Item::Separator);
             }
             for app in &apps {
-                let (ext, name, items) = (ext.clone(), app.name.clone(), items.clone());
+                let (ext, id, items) = (ext.clone(), app.id.clone(), items.clone());
                 let picture = app.icon.as_ref().map(|i| fluent_menu::shell_menu_icon(i, cx)).unwrap_or_else(|| icon(L::AppWindow));
                 rows.push(Item::action(app.name.clone(), picture, move |_, cx| {
-                    let (ext, name, items) = (ext.clone(), name.clone(), items.clone());
+                    let (ext, id, items) = (ext.clone(), id.clone(), items.clone());
                     // an item inside an archive is extracted first (issue 2995)
                     crate::archive_view::with_real_items(cx, items, move |real| {
                         rf_win::sta::run(move |_| {
-                            if let Err(e) = rf_win::openwith::invoke(&ext, &name, &real) {
-                                log::warn!("open with {name:?}: {e:#}");
+                            if let Err(e) = rf_win::openwith::invoke(&ext, &id, &real) {
+                                log::warn!("open with {id:?}: {e:#}");
                             }
                         });
                         Ok(())
@@ -2777,7 +2812,7 @@ fn split_shell_items(me: &Me, session: u64, shell: Vec<ShellItem>, background: b
                 .filter(|c| !c.separator && !c.verb.eq_ignore_ascii_case("NewFolder") && !c.verb.eq_ignore_ascii_case(".txt"))
                 .collect();
             let link = rest.iter().position(|c| c.verb.eq_ignore_ascii_case("NewLink")).map(|i| rest.remove(i));
-            let mut items = vec![own_new_folder(me)];
+            let mut items = vec![own_new_folder(me), own_new_many(me)];
             if let Some(link) = link {
                 items.extend(to_items(me, session, std::slice::from_ref(&link), cx));
             }
