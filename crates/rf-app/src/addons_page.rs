@@ -340,7 +340,9 @@ pub fn start_checks(cx: &mut App) {
     cx.spawn(async move |cx| {
         cx.background_executor().timer(std::time::Duration::from_secs(30)).await;
         loop {
-            if addons::installed(crate::hyperdownload::ID).is_some() {
+            // (with ANY add-on installed: this asked only when HyperDownload was, from the time it was the one add-on, so a PC with
+            // HyperTask or inalterm alone never heard of their updates in the background)
+            if cx.background_spawn(async { addons::any_installed() }).await {
                 if let Ok(m) = cx.background_spawn(async { addons::fetch_manifest() }).await {
                     let ups = updates_in(&m);
                     let auto = cx.update(|cx| {
