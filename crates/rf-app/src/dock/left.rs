@@ -706,6 +706,7 @@ impl Render for LeftIsland {
                 for (i, (app, picture)) in pins.into_iter().enumerate() {
                     let glass = self.glass.clone();
                     let (for_click, for_menu, menu_pic) = (app.clone(), app.clone(), picture.clone());
+                    let mon = self.mon;
                     let (running, in_front) = (app.running(), app.active);
                     let (dw, dh) = super::look::running_dot_size(in_front);
                     let dot = pal.running_dot(in_front).hsla();
@@ -742,6 +743,12 @@ impl Render for LeftIsland {
                                     return;
                                 }
                                 cx.stop_propagation();
+                                // (the menu is placed from the active dock's numbers: this dock is made the active one first, as the
+                                // middle island does, or a launcher on one monitor opened its menu on the other)
+                                if !super::host::claim_active(mon, cx) {
+                                    super::panel::close(rf_win::dock::panel::CloseCause::ClickOutside, cx);
+                                    super::host::force_active(mon, cx);
+                                }
                                 let anchor_x = if super::host::vertical(cx) { (f32::from(window.bounds().origin.y) + f32::from(ev.position.y)) * window.scale_factor() } else { (f32::from(window.bounds().origin.x) + f32::from(ev.position.x)) * window.scale_factor() };
                                 super::app_menu::open(super::app_menu::MenuRequest { app: for_menu.clone(), icon: menu_pic.clone(), anchor_x, glass: glass.clone() }, cx);
                             }),
