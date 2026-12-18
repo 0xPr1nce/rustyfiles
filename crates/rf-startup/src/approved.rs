@@ -32,9 +32,28 @@ pub fn decode(bytes: &[u8]) -> Approval {
     }
 }
 
+/// The value to write for "switched on" (`enabled`) or "switched off", in the form Task Manager writes: the DWORD 2 or 3, then
+/// `now` (a FILETIME) for a switch-off and zero for a switch-on. Both are read back by [`decode`] as what was asked, so a change
+/// can be undone by writing the other one.
+pub fn encode(enabled: bool, now: u64) -> [u8; LEN] {
+    let mut out = [0u8; LEN];
+    out[..4].copy_from_slice(&(if enabled { 2u32 } else { 3u32 }).to_le_bytes());
+    if !enabled {
+        out[4..].copy_from_slice(&now.to_le_bytes());
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_written_reads_back_as_asked() {
+        assert_eq!(decode(&encode(true, 123)), Approval::Enabled { changed: None });
+        assert_eq!(decode(&encode(false, 0x01dc_b048_e34a_99c1)), Approval::Disabled { since: Some(0x01dc_b048_e34a_99c1) });
+        assert_eq!(&encode(true, 5)[..4], &[2, 0, 0, 0]);
+    }
 
     fn value(first: u32, ft: u64) -> Vec<u8> {
         let mut v = first.to_le_bytes().to_vec();
