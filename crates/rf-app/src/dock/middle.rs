@@ -441,8 +441,9 @@ impl MiddleIsland {
         }
         // the pinned apps that are not running go to the left island when the setting says so, on every dock (issue 3072: the other
         // docks kept them in the middle island, so the setting worked on the main monitor only)
-        let left = if cx.try_global::<Settings>().is_some_and(|s| s.dock_pins_left) { take_idle_pins(&mut items) } else { Vec::new() };
-        model::drop_lone_separator(&mut items);
+        // On the other monitors' docks they are dropped instead when `dock_pins_main_only` is on (issue 1644).
+        let (pins_left, pins_main_only) = cx.try_global::<Settings>().map_or((false, false), |s| (s.dock_pins_left, s.dock_pins_main_only));
+        let left = split_idle_pins(&mut items, self.mon.is_home(), pins_left, pins_main_only);
         self.set_left_pins(left, cx);
         let wanting = wanting_attention(&items);
         let attention_changed = wanting != self.wanting;
@@ -2216,6 +2217,26 @@ fn take_idle_pins(items: &mut Vec<DockItem>) -> Vec<rf_win::dock::DockApp> {
     out
 }
 
+/// Separates idle pinned apps from `items` for one monitor's middle island. On a monitor other than the main one,
+/// `pins_main_only` (issue 1644) drops them, so that dock shows only running apps. Otherwise `pins_left` moves them to the left
+/// island as launchers, on every dock (issue 3072).
+fn split_idle_pins(items: &mut Vec<DockItem>, home: bool, pins_left: bool, pins_main_only: bool) -> Vec<rf_win::dock::DockApp> {
+    let left = if !home && pins_main_only {
+        let _ = take_idle_pins(items);
+        Vec::new()
+    } else if pins_left {
+        take_idle_pins(items)
+    } else {
+        Vec::new()
+    };
+    // (with `dock_running_divider` on and every pinned app idle, removing them leaves the divider at the front)
+    while matches!(items.first(), Some(DockItem::Separator)) {
+        items.remove(0);
+    }
+    model::drop_lone_separator(items);
+    left
+}
+
 /// Whether a left press on the middle island is the show-desktop gesture: the *second* press of a double click, on the island's empty
 /// glass or on the running mark strip under an icon (issue 1835). The strip has no left button action of its own and the icons fill
 /// the island, so without it the only reachable glass is a sliver under the marks. With the names on, only the mark's own band at
@@ -2242,6 +2263,7 @@ fn shows_desktop(clicks: usize, glass: rf_win::dock::empty_spot::Box4, icons: &[
 mod tests {
     use super::format_task_title;
     use super::nth_app;
+    use super::split_idle_pins;
     use super::take_idle_pins;
 
     #[test]
@@ -2306,6 +2328,56 @@ mod tests {
         assert_eq!(left.iter().map(|a| a.key.as_str()).collect::<Vec<_>>(), ["a"], "a is pinned and not running");
         assert!(items.iter().any(|i| matches!(i, DockItem::App(a) if a.key == "b")), "b runs: it stays in the middle");
         assert!(!items.iter().any(|i| matches!(i, DockItem::App(a) if a.key == "a")));
+    }
+
+    #[test]
+    fn pins_main_only_drops_idle_pins_on_secondary_monitors_only() {
+        use rf_win::dock::{IconSource, Launch, PinnedApp};
+        let pin = |id: &str| PinnedApp { name: id.into(), aumid: Some(id.into()), exe: None, launch: Launch::Packaged(id.into()), icon: IconSource::Packaged(id.into()) };
+        let task = |hwnd: isize, id: &str| Task { hwnd, title: id.into(), pid: hwnd as u32, exe: None, app_id: Some(id.into()), minimized: false, relaunch: None };
+        let pins = vec![pin("a"), pin("b")];
+        let running = || vec![("b".to_string(), vec![task(2, "b")]), ("c".to_string(), vec![task(3, "c")])];
+        fn app_keys(items: &[DockItem]) -> Vec<&str> {
+            items.iter().filter_map(|i| match i { DockItem::App(a) => Some(a.key.as_str()), _ => None }).collect()
+        }
+
+        // off: a secondary dock keeps every pinned app, as before; with the pins on the left its idle pins go to its own left island
+        let mut sec_off = model::merge(&pins, running(), 0);
+        assert!(split_idle_pins(&mut sec_off, false, false, false).is_empty());
+        assert_eq!(app_keys(&sec_off), ["a", "b", "c"]);
+        let mut sec_left = model::merge(&pins, running(), 0);
+        assert_eq!(split_idle_pins(&mut sec_left, false, true, false).iter().map(|a| a.key.as_str()).collect::<Vec<_>>(), ["a"]);
+        assert_eq!(app_keys(&sec_left), ["b", "c"]);
+        // both on: the main screen only wins on a secondary dock, nothing goes to its left island
+        let mut sec_both = model::merge(&pins, running(), 0);
+        assert!(split_idle_pins(&mut sec_both, false, true, true).is_empty());
+        assert_eq!(app_keys(&sec_both), ["b", "c"]);
+
+        // on: a secondary dock drops idle pins and keeps running pinned and unpinned apps
+        let mut sec_on = model::merge(&pins, running(), 0);
+        assert!(split_idle_pins(&mut sec_on, false, false, true).is_empty());
+        assert_eq!(app_keys(&sec_on), ["b", "c"]);
+
+        // on the main dock, pins_main_only does not drop pins; pins_left still moves idle pins to the left island
+        let mut home_plain = model::merge(&pins, running(), 0);
+        assert!(split_idle_pins(&mut home_plain, true, false, true).is_empty());
+        assert_eq!(app_keys(&home_plain), ["a", "b", "c"]);
+        let mut home_left = model::merge(&pins, running(), 0);
+        let left = split_idle_pins(&mut home_left, true, true, true);
+        assert_eq!(left.iter().map(|a| a.key.as_str()).collect::<Vec<_>>(), ["a"]);
+        assert_eq!(app_keys(&home_left), ["b", "c"]);
+
+        // with `dock_running_divider` on and every pinned app idle on a secondary monitor, no leading separator stays behind
+        let mut sec_div = model::shape(model::merge(&pins, vec![("c".to_string(), vec![task(3, "c")])], 0), model::HiddenPlaces::NONE, "", true, false);
+        assert!(split_idle_pins(&mut sec_div, false, false, true).is_empty());
+        assert!(!matches!(sec_div.first(), Some(DockItem::Separator)));
+        assert_eq!(app_keys(&sec_div), ["c"]);
+
+        // with nothing running on a secondary monitor, the separator before the places goes too
+        let mut sec_empty = model::merge(&pins, Vec::new(), 0);
+        assert!(split_idle_pins(&mut sec_empty, false, false, true).is_empty());
+        assert!(app_keys(&sec_empty).is_empty());
+        assert!(!sec_empty.iter().any(|i| matches!(i, DockItem::Separator)));
     }
     use super::{BASELINE, L, vol_hud_look, DOT_DROP, DockItem, ICON_REST, MIN_MOVE, Place, Slot, Task, icon_count, icon_shape, icon_sources, item_icons, look, magnify, model, move_needs_frame, plan};
 

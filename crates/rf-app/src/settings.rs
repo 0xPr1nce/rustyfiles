@@ -2054,6 +2054,9 @@ pub struct Settings {
     pub dock_all_monitors: bool,
     /// With a dock on every monitor: whether every dock shows every running app, or an app only where its window is.
     pub dock_apps_where: DockAppsWhere,
+    /// With a dock on every monitor: keep idle pinned apps on the main screen's dock only; other screens' docks show only running
+    /// apps (issue 1644). Off by default.
+    pub dock_pins_main_only: bool,
 
     // ---- The dock's parts (shell/: `rustyfiles --shell`, the dock's process). ONE switch starts them all: `dock_enabled` (Settings ->
     // Dock). These five are the parts' own values, kept in the file under their old names as TROUBLESHOOTING OVERRIDES that the page
@@ -2606,6 +2609,7 @@ impl Default for Settings {
             dock_size: Default::default(),
             dock_all_monitors: true,
             dock_apps_where: DockAppsWhere::All,
+            dock_pins_main_only: false,
             // (the parts' own values: true, so the one switch `dock_enabled` brings them all; see `dock/parts.rs`)
             shell_desktop_cover: true,
             shell_win_key: true,
