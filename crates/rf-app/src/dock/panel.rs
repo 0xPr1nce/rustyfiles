@@ -594,6 +594,10 @@ fn open_panel(id: PanelId, cx: &mut App) {
             return;
         }
         host::peek_over_fullscreen(cx);
+    } else if id == PanelId::START && host::is_peeking(cx) {
+        // Start again while the moment of an earlier one still runs over the game: the moment starts again with it, else it ran out
+        // under this panel and the game's "full screen" that came then closed the panel (issue 2718)
+        host::peek_over_fullscreen(cx);
     }
     let Some((scale, work)) = host::monitor_work(cx) else { return };
     let Some(p) = cx.try_global::<PanelHost>() else { return };
