@@ -45,7 +45,7 @@ mod backdrop;
 mod band_backdrop;
 mod snow_strip;
 mod bin_feed;
-mod cal_feed;
+pub(crate) mod cal_feed;
 mod cal_view;
 mod cc_model;
 pub mod control;
@@ -64,7 +64,7 @@ mod grow_view;
 mod host;
 // HyperIsland: the middle island grows upwards for short alerts (a setting, off by default)
 pub(crate) mod hyperisland;
-pub(crate) use host::dock_edge;
+pub(crate) use host::{dock_edge, secondary_dock_monitors};
 mod hover_preview;
 mod island_menu;
 mod icon_levels;
@@ -85,7 +85,8 @@ pub(crate) mod parts_status;
 mod panel;
 pub(crate) mod panel_parts;
 mod plan;
-mod popup_win;
+pub(crate) mod popup_win;
+mod recent_apps;
 mod reorder;
 mod right;
 pub mod size_pref;
@@ -204,4 +205,27 @@ pub fn focus_tray_strip(cx: &mut App) -> bool {
 /// Whether a full-screen application is in front (the islands are hidden). The keyboard layer stands down then.
 pub fn is_fullscreen(cx: &App) -> bool {
     host::any_fullscreen(cx)
+}
+
+/// Whether Restart and Shut down run without asking first (issue 3196); defaults to asking if settings are unavailable.
+pub(super) fn skip_power_confirmation_for(s: Option<&crate::settings::Settings>) -> bool {
+    s.is_some_and(|s| s.dock_power_skip_confirmation)
+}
+
+pub(super) fn skip_power_confirmation(cx: &App) -> bool {
+    skip_power_confirmation_for(cx.try_global::<crate::settings::Settings>())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::skip_power_confirmation_for;
+    use crate::settings::Settings;
+
+    #[test]
+    fn power_confirmation_asks_when_settings_are_unavailable_or_off() {
+        assert!(!skip_power_confirmation_for(None));
+        assert!(!skip_power_confirmation_for(Some(&Settings::default())));
+        let skipped = Settings { dock_power_skip_confirmation: true, ..Default::default() };
+        assert!(skip_power_confirmation_for(Some(&skipped)));
+    }
 }

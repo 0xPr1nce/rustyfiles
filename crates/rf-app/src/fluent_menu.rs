@@ -10,6 +10,8 @@
 //! (`glass_watch::PopupGlass`, a plain fill until it runs), rows are 34 high, a ticked row has its tick at the leading edge and the
 //! highlight is one capsule that glides from row to row.
 
+#[cfg(target_os = "linux")]
+use crate::gpui_platform_windows;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -324,6 +326,9 @@ pub struct MenuView {
     glides: RefCell<BTreeMap<Vec<usize>, Glide>>,
     /// The scroll of each level's list (a level taller than the screen scrolls): a submenu opens beside its row where the row is now.
     scrolls: RefCell<Vec<ScrollHandle>>,
+    /// Per level: its whole height fitted the area it was laid out in (`layout`), so it never scrolls, whatever the window
+    /// made of that height (see `level_scrolls`).
+    fits: RefCell<Vec<bool>>,
 }
 
 /// Popup mode: each level is a borderless Acrylic window (the material of Windows 11 menus),
@@ -449,6 +454,7 @@ fn show_ex(
         min_w,
         glides: RefCell::new(BTreeMap::new()),
         scrolls: RefCell::new(Vec::new()),
+        fits: RefCell::new(Vec::new()),
     });
     if let Some(key) = hold {
         view.update(cx, |m, _| m.hold_back(key));
@@ -466,7 +472,7 @@ fn show_ex(
         let wins: Wins = Default::default();
         view.update(cx, |m, _| m.popup = Some(PopupState { anchor, area, display, wins: wins.clone() }));
         cx.set_global(Host(Some(HostState { main, view: view.clone(), restore: restore.clone(), popup: true, wins, on_dismiss: Default::default() })));
-        gpui_windows::KEEP_ACTIVE_LOOK.store(true, std::sync::atomic::Ordering::Relaxed);
+        gpui_platform_windows::KEEP_ACTIVE_LOOK.store(true, std::sync::atomic::Ordering::Relaxed);
         if sync_popups(&view, cx) {
             // follow level changes (submenus opening, shell items arriving)
             cx.observe(&view, |view, cx| {
@@ -479,7 +485,7 @@ fn show_ex(
             return view;
         }
         log::warn!("menu: popup window failed, drawing in-window");
-        gpui_windows::KEEP_ACTIVE_LOOK.store(false, std::sync::atomic::Ordering::Relaxed);
+        gpui_platform_windows::KEEP_ACTIVE_LOOK.store(false, std::sync::atomic::Ordering::Relaxed);
         view.update(cx, |m, _| m.popup = None);
     }
     cx.set_global(Host(Some(HostState { main, view: view.clone(), restore, popup: false, wins: Default::default(), on_dismiss: Default::default() })));
@@ -682,7 +688,7 @@ fn close_inner(restore_window: bool, window: &mut Window, cx: &mut App) {
         window.refresh();
         return;
     }
-    gpui_windows::KEEP_ACTIVE_LOOK.store(false, std::sync::atomic::Ordering::Relaxed);
+    gpui_platform_windows::KEEP_ACTIVE_LOOK.store(false, std::sync::atomic::Ordering::Relaxed);
     let wins: Vec<AnyWindowHandle> = h.wins.borrow().iter().map(|w| w.0).collect();
     // after the current update: a window can't be removed while it is the one being updated
     cx.defer(move |cx| {
@@ -743,7 +749,7 @@ fn run_in_main(run: Run, window: &mut Window, cx: &mut App) {
     }
     let before: Vec<WindowId> = cx.windows().into_iter().map(|w| w.window_id()).collect();
     cx.set_global(Host(None));
-    gpui_windows::KEEP_ACTIVE_LOOK.store(false, std::sync::atomic::Ordering::Relaxed);
+    gpui_platform_windows::KEEP_ACTIVE_LOOK.store(false, std::sync::atomic::Ordering::Relaxed);
     let wins: Vec<AnyWindowHandle> = h.wins.borrow().iter().map(|w| w.0).collect();
     let main = h.main;
     let restore = h.restore;
@@ -869,7 +875,7 @@ fn open_level(
         inactive_frame_interval: None,
         ..Default::default()
     };
-    let r = cx.open_window(opts, move |w, cx| {
+    let r = cx.open_window_sync(opts, move |w, cx| {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
         if let Ok(h) = w.window_handle() {
             if let RawWindowHandle::Win32(h) = h.as_raw() {
@@ -1115,6 +1121,25 @@ fn popup_height(items: &[Item], quick: bool, m: &Metrics, opaque: bool) -> f32 {
 /// edge still hangs from the top edge (issue 1795).
 fn menu_y(ay: f32, bottom: f32, py: f32, h: f32) -> f32 {
     py.clamp(ay + EDGE, (bottom - EDGE - h).max(ay + EDGE))
+}
+
+/// How much taller than its area a level may be before it scrolls: one pixel.
+///
+/// WHY (issues 3373 and 3384, 1.3.0-beta.2: "all right-click menus show a scroll bar" on one PC and not on another, at 175% on the
+/// first). The area is the popup window's height as Windows made it, and a window is a whole number of device pixels high: at a
+/// display scaling above 100% the height asked for loses up to one device pixel, which is 0.57 of ours at 175% and 0.8 at 125%.
+/// With the half pixel allowed before, a menu whose height fell on the wrong side of that got a scroll bar for a sliver nobody
+/// could scroll. One of ours is never less than one of the device's, so a level that fits its window never scrolls.
+const FIT_SLACK: f32 = 1.0;
+
+/// Whether a level `full` high has to scroll inside an area `cap` high (none: the level is laid out at its own height). Pure.
+///
+/// `fitted`: what the layout found when it gave the level its place: `Some(true)` when the level's whole height fitted the screen's
+/// room. Such a level never scrolls, however much shorter its window came out (issue 3535, 1.3.0: at 175% scaling with a larger
+/// text size some menus still lost more than the one pixel of [`FIT_SLACK`] and showed a bar over nothing). The comparison with the
+/// area is left for a level the layout has not seen and for one the screen really cut short.
+fn level_scrolls(full: f32, cap: Option<f32>, fitted: Option<bool>) -> bool {
+    fitted != Some(true) && cap.is_some_and(|area| full > area + FIT_SLACK)
 }
 
 fn keep_open_before_inlined(open: &[usize], inlined_at: Option<usize>) -> bool {
@@ -1898,7 +1923,16 @@ impl MenuView {
             // a bordered panel's border sits outside its content (the in-window fallback) or inside its window (the
             // popups): only the popups need the extra 2 px, and the in-window menus keep `level_height` (issue 1877)
             let bordered = self.bordered() && self.popup.is_some() && std::env::var_os("RF_INWINDOW_MENU").is_none();
-            let h = popup_height(items, quick, &m, bordered).min(max_h);
+            let wanted = popup_height(items, quick, &m, bordered);
+            let h = wanted.min(max_h);
+            // (remembered for `render_level`: a level that was given its whole height is never one that scrolls)
+            {
+                let mut fits = self.fits.borrow_mut();
+                if fits.len() <= lv {
+                    fits.resize(lv + 1, false);
+                }
+                fits[lv] = wanted <= max_h;
+            }
             let (x, y) = match out.last() {
                 None => {
                     let (px_, py_) = (f32::from(anchor.x), f32::from(anchor.y));
@@ -1953,7 +1987,7 @@ impl MenuView {
         // fills its area is not more than the content, so it must not scroll (issue 1877)
         let bordered = self.bordered() && self.popup.is_some() && std::env::var_os("RF_INWINDOW_MENU").is_none();
         let cap = max_h.map(|mh| mh - if bordered { 2. } else { 0. });
-        let scroll = cap.is_some_and(|mh| full > mh + 0.5);
+        let scroll = level_scrolls(full, cap, self.fits.borrow().get(lv).copied());
         let list_max = cap.unwrap_or(full) - 2. * m.pad_y - if quick { quick_h(&m) } else { 0. };
         let handle = self.scroll_of(lv);
         let mut list =
@@ -2106,7 +2140,7 @@ fn mnemonic_match(items: &[Item], current_hl: Option<usize>, ch: char) -> Mnemon
 
 #[cfg(test)]
 mod tests {
-    use super::{AfterClose, Capsule, Item, Menu, MenuIcon, Quick, quick_into_rows, split_tip, MnemonicMatch, after_close, capsule_target, expand_sides, level_height, mnemonic_candidates, mnemonic_match, popup_height, should_reactivate_menu_owner, without_stray_separators};
+    use super::{AfterClose, Capsule, Item, Menu, MenuIcon, Quick, quick_into_rows, split_tip, MnemonicMatch, after_close, capsule_target, expand_sides, level_height, level_scrolls, mnemonic_candidates, mnemonic_match, popup_height, should_reactivate_menu_owner, without_stray_separators};
 
     /// Issue 1400: with the side buttons shown as rows, "Copy in quotation marks (Ctrl+Alt+C)" was the row's name; the shortcut
     /// belongs in the row's shortcut column, as the row above it has its own.
@@ -2340,5 +2374,25 @@ mod tests {
         assert!(!super::pending_expired(Some(t), t), "just opened");
         assert!(!super::pending_expired(Some(t), t + Duration::from_secs(4)));
         assert!(super::pending_expired(Some(t), t + super::PENDING_WAIT + Duration::from_millis(1)), "past the wait");
+    }
+    /// Issues 3373 and 3384: a popup window is a whole number of device pixels high, so the area a level gets can be up to one
+    /// device pixel less than the height it asked for. Such a level fits and must not scroll; one that is really taller does.
+    #[test]
+    fn a_level_that_lost_a_device_pixel_to_the_window_does_not_scroll() {
+        for scale in [1.0f32, 1.25, 1.5, 1.75, 2.0, 2.25, 3.0] {
+            for tenth in 0..40 {
+                let full = 480.0 + tenth as f32 * 0.173;
+                // the window Windows makes: the height asked for, cut to whole device pixels
+                let area = (full * scale).floor() / scale;
+                assert!(!level_scrolls(full, Some(area), None), "{full} in {area} at {scale}");
+            }
+        }
+        assert!(level_scrolls(700.0, Some(480.0), None), "a level taller than the screen leaves room for still scrolls");
+        assert!(level_scrolls(482.0, Some(480.0), None));
+        assert!(!level_scrolls(700.0, None, None), "no area given: laid out at its own height");
+        // a level the layout gave its whole height never scrolls, even when its window came out several pixels short (issue 3535)
+        assert!(!level_scrolls(482.0, Some(478.0), Some(true)));
+        // one the screen cut short still does
+        assert!(level_scrolls(700.0, Some(480.0), Some(false)));
     }
 }

@@ -53,6 +53,19 @@ pub struct AddonInfo {
     /// connection; without it (or before it has come) the card shows a symbol of the app's own.
     #[serde(default)]
     pub icon: Option<String>,
+    /// What it is, in one line (English): the store's row shows it for an add-on rustyfiles has no words of its own for.
+    #[serde(default)]
+    pub summary: Option<String>,
+    /// What it does, at length (English): shown when the add-on's row is opened.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// How it is used once installed (English): shown under the description.
+    #[serde(default)]
+    pub usage: Option<String>,
+    /// Pictures of it (PNG, JPEG or WebP on the web, `https` only): shown in the opened row, read when it is first opened and kept
+    /// on disk for when there is no connection.
+    #[serde(default)]
+    pub screenshots: Vec<String>,
 }
 
 /// Who made an add-on or a theme, for the badge on its card.
@@ -321,6 +334,16 @@ pub fn installed(id: &str) -> Option<Installed> {
     let d = dir_of(id)?;
     let i: Installed = serde_json::from_slice(&std::fs::read(d.join(INSTALLED)).ok()?).ok()?;
     (valid_version(&i.version) && !i.exe.contains(['/', '\\', ':']) && d.join(&i.version).join(&i.exe).is_file()).then_some(i)
+}
+
+/// Whether any add-on at all is installed (a folder with its `installed.json` in the add-ons' folder, or in the one they were kept
+/// in before): the background check asks the web for the list only then. Reads a folder: call it off the interface thread.
+pub fn any_installed() -> bool {
+    [root(), old_root()].into_iter().flatten().any(|r| holds_an_addon(&r))
+}
+
+fn holds_an_addon(root: &Path) -> bool {
+    std::fs::read_dir(root).is_ok_and(|d| d.flatten().any(|e| e.path().join(INSTALLED).is_file()))
 }
 
 /// The folder name of an add-on's browser extension, beside its version folders.
@@ -729,6 +752,19 @@ mod tests {
         assert_eq!(super::start_entry_action(None, None, true, ours), None);
     }
 
+    /// The background check for updates asks the web only when an add-on is installed, whichever it is.
+    #[test]
+    fn any_folder_with_its_installed_file_counts_as_an_installed_add_on() {
+        let root = std::env::temp_dir().join(format!("rf-addons-any-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(!super::holds_an_addon(&root), "no folder at all");
+        std::fs::create_dir_all(root.join("hypertask")).unwrap();
+        assert!(!super::holds_an_addon(&root), "a folder without its installed file is no add-on");
+        std::fs::write(root.join("hypertask").join(super::INSTALLED), b"{}").unwrap();
+        assert!(super::holds_an_addon(&root), "HyperTask alone is enough: not only HyperDownload");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn add_ons_live_beside_the_app_folder_and_a_test_copy_keeps_its_own() {
         use std::path::Path;
@@ -1028,7 +1064,7 @@ mod tests {
         let zip = tmp.join("demo.zip");
         rf_archive::compress(&[src.join("demo.exe")], &zip, rf_archive::Format::Zip, 5, &mut |_| {}, &|| false).unwrap();
         let sha: String = Sha256::digest(std::fs::read(&zip).unwrap()).iter().map(|b| format!("{b:02x}")).collect();
-        let mut info = AddonInfo { id: "demo".into(), name: "Demo".into(), version: "0.1.0".into(), license: "MIT".into(), source: String::new(), extension: None, files: Default::default(), experimental: false, by: None, author: None, icon: None };
+        let mut info = AddonInfo { id: "demo".into(), name: "Demo".into(), version: "0.1.0".into(), license: "MIT".into(), source: String::new(), extension: None, files: Default::default(), experimental: false, by: None, author: None, icon: None, summary: None, description: None, usage: None, screenshots: Vec::new() };
         info.files.insert(arch().into(), FileRef { url: zip.display().to_string(), sha256: "00".into(), size: 0 });
         let err = install(&info, &|_, _| {}, &|| false).unwrap_err();
         assert!(err.contains("SHA-256"), "{err}");
@@ -1046,5 +1082,18 @@ mod tests {
         assert!(installed("demo").is_none());
         unsafe { std::env::remove_var("RUSTYFILES_CONFIG_DIR") };
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+    /// The store's opened row: a list may say what an add-on is, how it is used and show pictures of it; an older list says none.
+    #[test]
+    fn the_list_can_describe_an_add_on_and_an_older_list_still_reads() {
+        let new: Manifest = serde_json::from_str(
+            r#"{"addons":[{"id":"x","name":"X","version":"1.0.0","license":"MIT","source":"","summary":"one line","description":"long","usage":"how","screenshots":["https://example.org/a.png","http://example.org/b.png"]}]}"#,
+        )
+        .unwrap();
+        let a = &new.addons[0];
+        assert_eq!((a.summary.as_deref(), a.description.as_deref(), a.usage.as_deref()), (Some("one line"), Some("long"), Some("how")));
+        assert_eq!(a.screenshots.len(), 2);
+        let old: Manifest = serde_json::from_str(r#"{"addons":[{"id":"x","name":"X","version":"1.0.0","license":"MIT","source":""}]}"#).unwrap();
+        assert!(old.addons[0].summary.is_none() && old.addons[0].screenshots.is_empty());
     }
 }

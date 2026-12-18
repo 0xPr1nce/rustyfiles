@@ -41,6 +41,11 @@ struct State {
     /// The themes of the store (`themes.json`), read when the page is first shown.
     themes: Option<Result<ThemeList, String>>,
     themes_loading: bool,
+    /// "Refresh" is reading the list now; what went wrong with the last such read (the list shown stays the one read before).
+    refreshing: bool,
+    refresh_error: Option<String>,
+    /// The search box over the add-ons (made by [`ensure_search`] too): the list is short today and will not stay so.
+    addon_search: Option<Entity<InputState>>,
     /// The search box over the themes (made by [`ensure_search`]: an input needs a window) and what it was last read as.
     theme_search: Option<Entity<InputState>>,
     theme_query: String,
@@ -52,8 +57,13 @@ struct State {
     /// Each add-on's logo once read (`None`: there is none, it could not be read: the card keeps its symbol).
     logos: HashMap<String, Option<Arc<RenderImage>>>,
     logo_loading: std::collections::HashSet<String>,
-    /// The add-on whose settings are open under the cards (its "Settings" button).
-    open_settings: Option<String>,
+    /// Add-ons whose logo is to come from the web at its next read, not from the kept copy (set by the page's Refresh).
+    fresh_logos: std::collections::HashSet<String>,
+    /// The add-on whose row is open: its description, how it is used, its pictures, its buttons and its settings (one at a time).
+    open: Option<String>,
+    /// Each screenshot once read, with its width over its height (`None`: it could not be read), by its address.
+    shots: HashMap<String, Option<(Arc<RenderImage>, f32)>>,
+    shot_loading: std::collections::HashSet<String>,
     /// Add-ons whose "Check for updates" is reading the list now, and those it found up to date.
     checking: std::collections::HashSet<String>,
     up_to_date: std::collections::HashSet<String>,
@@ -89,8 +99,40 @@ fn matching_themes(list: &[ThemeInfo], hay: &[String], query: &str, filter: Them
         .collect()
 }
 
-/// The search box of the themes, made on first need (called by the settings page, which has the window).
+/// The indexes (into the list) of the add-ons that match the typed words: every word has to be somewhere in what the page says
+/// about the add-on (`words_of`: its name, its maker, what it is and what it does, in the user's language and in the list's own).
+/// Nothing typed: all of them.
+fn matching_addons(list: &[AddonInfo], query: &str, words_of: impl Fn(&AddonInfo) -> String) -> Vec<usize> {
+    let words: Vec<String> = query.split_whitespace().map(rf_core::entry::fold_case).collect();
+    if words.is_empty() {
+        return (0..list.len()).collect();
+    }
+    (0..list.len())
+        .filter(|&i| {
+            let hay = rf_core::entry::fold_case(&words_of(&list[i]));
+            words.iter().all(|w| hay.contains(w.as_str()))
+        })
+        .collect()
+}
+
+/// Everything the page says about an add-on, as one text for the search.
+fn addon_words(info: &AddonInfo) -> String {
+    let mut text = format!("{} {} {}", info.name, info.id, info.author.as_deref().unwrap_or(""));
+    for part in [Some(summary(info)), details(info), info.summary.clone(), info.description.clone()].into_iter().flatten() {
+        text.push(' ');
+        text.push_str(&part);
+    }
+    text
+}
+
+/// The search boxes of the add-ons and of the themes, made on first need (called by the settings page, which has the window).
 pub fn ensure_search(window: &mut Window, cx: &mut App) {
+    if state(cx).addon_search.is_none() {
+        let e = cx.new(|cx| InputState::new(window, cx).placeholder(t!("Eklenti ara")));
+        // typing redraws the page (the box is not part of a view of its own)
+        cx.observe(&e, |_, cx| cx.refresh_windows()).detach();
+        state(cx).addon_search = Some(e);
+    }
     if state(cx).theme_search.is_some() {
         return;
     }
@@ -127,6 +169,41 @@ fn load(cx: &mut App) {
     .detach();
 }
 
+/// The page's "Refresh": reads the add-ons' list again now (the background check reads it every six hours), so new add-ons and
+/// new versions show at once, in the page and in the status bar. The themes' list is read again with it. A read that fails
+/// leaves the list as it was and says so.
+fn refresh_list(cx: &mut App) {
+    let st = state(cx);
+    if st.refreshing {
+        return;
+    }
+    st.refreshing = true;
+    st.refresh_error = None;
+    st.up_to_date.clear();
+    cx.refresh_windows();
+    cx.spawn(async move |cx| {
+        let got = cx.background_spawn(async { addons::fetch_manifest().map(|m| (updates_in(&m), m)) }).await;
+        cx.update(|cx| {
+            let st = state(cx);
+            st.refreshing = false;
+            match got {
+                Ok((ups, m)) => {
+                    *WAITING.lock().unwrap() = ups;
+                    // (the logos are read again too, from the web this once)
+                    st.fresh_logos = m.addons.iter().map(|a| a.id.clone()).collect();
+                    st.logos.clear();
+                    st.manifest = Some(Ok(m));
+                    // (the themes are read again when the page next draws them)
+                    st.themes = None;
+                }
+                Err(e) => st.refresh_error = Some(e),
+            }
+            cx.refresh_windows();
+        });
+    })
+    .detach();
+}
+
 /// What the add-on is for, in the user's language (the list's own words are English).
 fn description(id: &str) -> Option<&'static str> {
     match id {
@@ -135,6 +212,121 @@ fn description(id: &str) -> Option<&'static str> {
         "inalterm" => Some(t!("Terminal: bölünmüş paneller, dosya ağacı, HyperGlass ve Zed temaları")),
         _ => None,
     }
+}
+
+/// What the add-on does, at length: our own words for our own add-ons (in the user's language), else the list's.
+fn details(info: &AddonInfo) -> Option<String> {
+    let own = match info.id.as_str() {
+        "hyperdownload" => Some(t!("Tarayıcının indirmelerini devralan indirme yöneticisi. Bir dosyayı birçok bağlantıya bölerek indirir; duraklatılan ya da kesilen indirme kaldığı yerden sürer. Torrent dosyalarını ve magnet bağlantılarını da indirir. İndirilenler rustyfiles'ın içinde, kendi sayfasında listelenir.")),
+        "hypertask" => Some(t!("Windows Görev Yöneticisi'nin yerine geçebilen görev yöneticisi: çalışan işlemleri ve hizmetleri listeler; işlemci, bellek, disk, ağ ve ekran kartı kullanımını gösterir.")),
+        "inalterm" => Some(t!("Bir terminal: panelleri bölünebilir, yanında bir dosya ağacı vardır; HyperGlass zeminini ve Zed temalarını kullanır.")),
+        _ => None,
+    };
+    own.map(str::to_string).or_else(|| info.description.clone()).or_else(|| info.summary.clone()).filter(|t| !t.trim().is_empty())
+}
+
+/// How the add-on is used once it is installed: our own words for our own add-ons, else the list's.
+fn usage(info: &AddonInfo) -> Option<String> {
+    let own = match info.id.as_str() {
+        "hyperdownload" => Some(t!("Kurulunca kenar çubuğuna HyperDownload satırı gelir; indirmeler orada görünür. Tarayıcıdan indirme alması için aşağıdaki tarayıcı uzantısını tarayıcınıza yükleyin. İndirme klasörünü ve sayfanın sekmede mi ayrı pencerede mi açılacağını aşağıdaki ayarlardan seçersiniz.")),
+        "hypertask" => Some(t!("Aç düğmesiyle ya da Başlat menüsünden başlatılır; isterseniz masaüstüne kısayolu konur. Aşağıdaki ayar açıkken Dock'un sağ tık menüsündeki ve Başlat'taki Görev Yöneticisi de HyperTask'ı açar.")),
+        "inalterm" => Some(t!("Aç düğmesiyle ya da Başlat menüsünden başlatılır. Kuruluyken rustyfiles'ın terminal seçiminde de yer alır: \"Terminalde aç\" komutu klasörü inalterm'de açabilir.")),
+        _ => None,
+    };
+    own.map(str::to_string).or_else(|| info.usage.clone()).filter(|t| !t.trim().is_empty())
+}
+
+/// The row's one line: our own words for our own add-ons, else the list's.
+fn summary(info: &AddonInfo) -> String {
+    description(&info.id).map(str::to_string).or_else(|| info.summary.clone()).unwrap_or_default()
+}
+
+/// A screenshot of an add-on, read in the background the first time its row is opened: the web first, then the copy kept on disk.
+/// `None` until it has come, and for good when neither has it (the strip then leaves it out).
+fn shot(url: &str, cx: &mut App) -> Option<(Arc<RenderImage>, f32)> {
+    let st = state(cx);
+    if let Some(got) = st.shots.get(url) {
+        return got.clone();
+    }
+    if !url.starts_with("https://") || !st.shot_loading.insert(url.to_string()) {
+        return None;
+    }
+    let url = url.to_string();
+    cx.spawn(async move |cx| {
+        let from = url.clone();
+        let got = cx.background_spawn(async move { read_shot(&from) }).await;
+        cx.update(|cx| {
+            let st = state(cx);
+            st.shot_loading.remove(&url);
+            st.shots.insert(url, got);
+            cx.refresh_windows();
+        });
+    })
+    .detach();
+    None
+}
+
+/// The height a screenshot is drawn at in the opened row.
+const SHOT_H: f32 = 180.;
+
+/// Where a screenshot is kept: beside the add-ons, by the SHA-256 of its address (an address is no file name).
+fn shot_path(url: &str) -> Option<std::path::PathBuf> {
+    use sha2::{Digest, Sha256};
+    let name: String = Sha256::digest(url.as_bytes()).iter().take(12).map(|b| format!("{b:02x}")).collect();
+    Some(addons::root()?.join("shots").join(name))
+}
+
+/// Whether the copy kept on disk is used without asking the web: there is one (`age` is how old) and it is not older than
+/// `max_age` (`None`: at any age).
+fn kept_is_enough(age: Option<std::time::Duration>, max_age: Option<std::time::Duration>) -> bool {
+    age.is_some_and(|a| max_age.is_none_or(|m| a <= m))
+}
+
+/// How old a file is (a time in the future counts as just written).
+fn file_age(path: &std::path::Path) -> Option<std::time::Duration> {
+    Some(std::fs::metadata(path).ok()?.modified().ok()?.elapsed().unwrap_or_default())
+}
+
+/// A logo kept on disk is used for this long before the web is asked for it again (the user, 2026-12-18: the pictures of the list
+/// were downloaded again at every start).
+const LOGO_KEEP: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
+
+/// A screenshot: the copy kept on disk when there is one (its file is named after its address, so a new picture has a new
+/// address and an old copy is never stale), else from the web, and kept. Runs off the interface thread.
+fn read_shot(url: &str) -> Option<(Arc<RenderImage>, f32)> {
+    let path = shot_path(url);
+    if let Some(kept) = path.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| decode_shot(&b)) {
+        return Some(kept);
+    }
+    let fresh = addons::read_source_max(url, 8 << 20).ok().filter(|b| decode_shot(b).is_some());
+    if let (Some(bytes), Some(path)) = (&fresh, &path) {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(path, bytes);
+    }
+    let bytes = fresh.or_else(|| path.and_then(|p| std::fs::read(p).ok()))?;
+    decode_shot(&bytes)
+}
+
+/// A screenshot's picture at twice its drawn height (for a 2x screen), with its width over its height. A picture from the web is
+/// decoded with the decoder's limits on and refused beyond 8192 px a side. Pure.
+fn decode_shot(bytes: &[u8]) -> Option<(Arc<RenderImage>, f32)> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    reader.limits(limits);
+    let img = reader.decode().ok()?;
+    if img.width() == 0 || img.height() == 0 {
+        return None;
+    }
+    let ratio = img.width() as f32 / img.height() as f32;
+    let h = (SHOT_H as u32 * 2).min(img.height());
+    let w = ((h as f32 * ratio).round() as u32).max(1);
+    let mut buf = img.resize_exact(w, h, image::imageops::FilterType::Lanczos3).to_rgba8();
+    crate::icon_theme::to_bgra(buf.as_mut());
+    Some((Arc::new(RenderImage::new(vec![image::Frame::new(buf)])), ratio))
 }
 
 /// Installs or updates `info` with the add-on stopped for it. HyperDownload, when it runs, is asked to end (it saves its list of
@@ -207,7 +399,9 @@ pub fn start_checks(cx: &mut App) {
     cx.spawn(async move |cx| {
         cx.background_executor().timer(std::time::Duration::from_secs(30)).await;
         loop {
-            if addons::installed(crate::hyperdownload::ID).is_some() {
+            // (with ANY add-on installed: this asked only when HyperDownload was, from the time it was the one add-on, so a PC with
+            // HyperTask or inalterm alone never heard of their updates in the background)
+            if cx.background_spawn(async { addons::any_installed() }).await {
                 if let Ok(m) = cx.background_spawn(async { addons::fetch_manifest() }).await {
                     let ups = updates_in(&m);
                     let auto = cx.update(|cx| {
@@ -303,6 +497,11 @@ fn install(info: AddonInfo, cx: &mut App) {
                 if let Ok(mut w) = WAITING.lock() {
                     w.retain(|i| i.id != installed_id);
                 }
+                // inalterm, once installed, is the terminal the menus and the toolbar open, unless one was chosen by hand
+                let current = cx.global::<crate::settings::Settings>().terminal_path.clone();
+                if let Some(to) = terminal_after_install(&installed_id, &current) {
+                    crate::settings::update(cx, |s| s.choose_terminal(to));
+                }
             }
             let st = cx.global_mut::<State>();
             st.busy.remove(&id);
@@ -346,6 +545,7 @@ fn remove(id: String, cx: &mut App) {
         let got = task.await;
         let _ = cx.update(|cx| {
             let st = state(cx);
+            let gone = got.is_ok() && id == crate::ctx_menu::INALTERM;
             match got {
                 Ok(()) => {
                     st.errors.remove(&id);
@@ -353,6 +553,10 @@ fn remove(id: String, cx: &mut App) {
                 Err(e) => {
                     st.errors.insert(id, format!("{}: {e}", t!("Kaldırılamadı (program açık olabilir)")));
                 }
+            }
+            // (a terminal that is gone is not left as the one chosen: back to the automatic choice)
+            if gone && rf_win::shell::is_inalterm(&cx.global::<crate::settings::Settings>().terminal_path) {
+                crate::settings::update(cx, |s| s.choose_terminal(String::new()));
             }
             cx.refresh_windows();
         });
@@ -502,9 +706,11 @@ fn logo(info: &AddonInfo, cx: &mut App) -> Option<Arc<RenderImage>> {
         return None;
     }
     let id = info.id.clone();
+    // (after the page's Refresh the web is asked once more, whatever the kept copy's age)
+    let fresh = st.fresh_logos.remove(&info.id);
     cx.spawn(async move |cx| {
         let key = id.clone();
-        let got = cx.background_spawn(async move { read_logo(&key, &url) }).await;
+        let got = cx.background_spawn(async move { read_logo(&key, &url, fresh) }).await;
         cx.update(|cx| {
             let st = state(cx);
             st.logo_loading.remove(&id);
@@ -522,9 +728,17 @@ fn logo_path(id: &str, url: &str) -> Option<std::path::PathBuf> {
     Some(addons::root()?.join("logos").join(format!("{id}.{}", ext.to_ascii_lowercase())))
 }
 
-/// Reads the logo from the web (and keeps it), else the kept copy. Runs off the interface thread.
-fn read_logo(id: &str, url: &str) -> Option<Arc<RenderImage>> {
+/// The logo: the copy kept on disk while it is younger than [`LOGO_KEEP`], else from the web (and kept), and the kept copy again
+/// when the web does not answer. `fresh_wanted` (the page's Refresh) asks the web whatever the copy's age. Runs off the interface
+/// thread.
+fn read_logo(id: &str, url: &str, fresh_wanted: bool) -> Option<Arc<RenderImage>> {
     let path = logo_path(id, url);
+    if !fresh_wanted
+        && kept_is_enough(path.as_deref().and_then(file_age), Some(LOGO_KEEP))
+        && let Some(kept) = path.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| decode_logo(&b, url))
+    {
+        return Some(kept);
+    }
     let fresh = addons::read_source_max(url, 2 << 20).ok().filter(|b| decode_logo(b, url).is_some());
     if let (Some(bytes), Some(path)) = (&fresh, &path) {
         if let Some(dir) = path.parent() {
@@ -549,7 +763,13 @@ fn decode_logo(bytes: &[u8], url: &str) -> Option<Arc<RenderImage>> {
 
 /// Whether an add-on has settings of its own in rustyfiles (its card gets a "Settings" button).
 fn has_settings(id: &str) -> bool {
-    id == crate::hyperdownload::ID || id == "hypertask"
+    id == crate::hyperdownload::ID || id == "hypertask" || id == crate::ctx_menu::INALTERM
+}
+
+/// The terminal rustyfiles should use once the add-on `id` is installed, when that changes it: inalterm becomes the terminal
+/// (the user, 2026-12-18: "let it be the default") unless another terminal was chosen by hand (`current` is not empty).
+fn terminal_after_install(id: &str, current: &str) -> Option<String> {
+    (id == crate::ctx_menu::INALTERM && current.trim().is_empty()).then(|| crate::ctx_menu::INALTERM.to_string())
 }
 
 /// "Check for updates" on one add-on's card: the list is read again now, and the card says whether there is something newer.
@@ -605,6 +825,19 @@ fn addon_settings(id: &str, info: Option<&AddonInfo>, p: &Palette, cx: &mut App)
             if let Some(info) = info {
                 out.extend(extension_card(info, p, cx));
             }
+        }
+        crate::ctx_menu::INALTERM => {
+            out.push(heading(p, t!("inalterm ayarları"), None));
+            let on = rf_win::shell::is_inalterm(&cx.global::<crate::settings::Settings>().terminal_path);
+            out.push(card(
+                p,
+                L::SquareTerminal,
+                t!("rustyfiles'ın terminali inalterm olsun"),
+                Some(t!("Sağ tık menüsündeki \"Terminalde aç\" ve \"Terminalde yönetici olarak aç\" satırları, araç çubuğundaki terminal düğmesi ve kısayolu inalterm'i açar. Kapalıyken terminal kendiliğinden seçilir; başka bir terminali Ayarlar'daki terminal seçiminden belirleyebilirsiniz.")),
+                crate::settings_view::switch("addon-inalterm-default", p, on, move |_, cx| {
+                    crate::settings::update(cx, |s| s.choose_terminal(if on { String::new() } else { crate::ctx_menu::INALTERM.to_string() }))
+                }),
+            ));
         }
         "hypertask" => {
             out.push(heading(p, t!("HyperTask ayarları"), None));
@@ -768,45 +1001,118 @@ pub(crate) fn progress_bar(p: &Palette, fraction: Option<f32>) -> AnyElement {
     }
 }
 
-/// One add-on's card of the store.
-fn addon_card(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
+/// One add-on's row of the store. Closed, it is one line: the logo, the name, who made it, what it is, where it stands. A click
+/// opens it in place (one row at a time): what it does at length, how it is used, its pictures, its buttons, and its settings.
+///
+/// WHY A LIST THAT OPENS (the user, 2026-12-17; before it, Discord: "hyperdownload settings button goes nowhere"). The cards showed
+/// every add-on at the same size with every button, and an add-on's settings opened under ALL the cards, a screen further down.
+fn addon_row(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
     let id = info.id.clone();
     let have = addons::installed(&id);
     let busy = state(cx).busy.get(&id).map(|b| (b.done.load(Ordering::Relaxed), b.total, b.cancel.clone()));
     let error = state(cx).errors.get(&id).cloned();
     let available = info.file().is_some();
     let update = available && have.as_ref().is_some_and(|h| addons::newer(&info.version, &h.version));
+    let open = state(cx).open.as_deref() == Some(id.as_str());
 
-    let mut badges = h_flex().gap_1p5().flex_wrap().items_center().child(maker_badge(p, info.maker(), info.author.as_deref()));
+    let mut badges = h_flex().gap_1p5().flex_shrink_0().items_center().child(maker_badge(p, info.maker(), info.author.as_deref()));
     if info.experimental {
         badges = badges.child(crate::settings_view::experimental_pill(p));
     }
     // the add-on's own logo when it has come (the web, or the copy kept for no connection), else our symbol for it
     let mark: AnyElement = match logo(info, cx) {
-        Some(l) => img(l).flex_shrink_0().size(px(44.)).rounded(crate::theme::RADIUS).into_any_element(),
+        Some(l) => img(l).flex_shrink_0().size(px(36.)).rounded(crate::theme::RADIUS_SM).into_any_element(),
         None => div()
             .flex_shrink_0()
-            .size(px(44.))
+            .size(px(36.))
             .flex()
             .items_center()
             .justify_center()
-            .rounded(crate::theme::RADIUS)
+            .rounded(crate::theme::RADIUS_SM)
             .bg(p.accent.opacity(0.14))
-            .child(Icon::new(symbol(&id)).size(px(22.)).text_color(p.accent))
+            .child(Icon::new(symbol(&id)).size(px(18.)).text_color(p.accent))
             .into_any_element(),
     };
+    let toggle = {
+        let id = id.clone();
+        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+            let st = state(cx);
+            st.open = if st.open.as_deref() == Some(id.as_str()) { None } else { Some(id.clone()) };
+            cx.refresh_windows();
+        }
+    };
+    let ring = p.text;
+    // (the part that opens the row: the buttons at its end are beside it, not inside it, so a press on one does not open or close)
     let head = h_flex()
+        .id(SharedString::from(format!("addon-row-{id}")))
+        .flex_1()
+        .min_w_0()
         .gap_3()
-        .items_start()
+        .items_center()
+        .cursor_pointer()
+        .tab_index(0)
+        .rounded(crate::theme::RADIUS_SM)
+        .border_1()
+        .border_color(gpui_kit::transparent_black())
+        .focus_visible(move |s| s.border_color(ring))
+        .child(Icon::new(if open { L::ChevronDown } else { L::ChevronRight }).size(px(14.)).text_color(p.text_tertiary))
         .child(mark)
         .child(
             v_flex()
                 .flex_1()
                 .min_w_0()
-                .gap_1()
-                .child(div().text_base().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(info.name.clone()))
-                .child(badges),
-        );
+                .gap_0p5()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(div().flex_shrink_0().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(info.name.clone()))
+                        .child(badges),
+                )
+                // (one line with an ellipsis while the row is closed; opened, the whole sentence, on as many lines as it takes: issue 3643)
+                .child({
+                    let line = div().text_xs().text_color(p.text_secondary);
+                    if open { line } else { line.truncate() }.child(summary(info))
+                }),
+        )
+        .on_click(toggle);
+
+    // where it stands, in a word, and the one thing to do next
+    let mut stand = h_flex().flex_shrink_0().gap_2().items_center();
+    if update {
+        stand = stand.child(pill(p, Some(L::ArrowUp), format!("{} {}", t!("Yeni sürüm:"), info.version), true));
+    } else if let Some(h) = &have {
+        stand = stand.child(pill(p, Some(L::CircleCheck), format!("{} {}", t!("Kurulu"), h.version), false));
+    }
+    // (closed only: the opened row has every button at its foot)
+    if busy.is_none() && !open {
+        if update {
+            let i = info.clone();
+            stand = stand.child(action(SharedString::from(format!("addon-quick-update-{id}")), p, t!("Güncelle"), true, move |_, cx| install(i.clone(), cx)));
+        } else if have.is_none() && available {
+            let i = info.clone();
+            stand = stand.child(action(SharedString::from(format!("addon-quick-install-{id}")), p, t!("Kur"), true, move |_, cx| install(i.clone(), cx)));
+        }
+    }
+
+    let mut frame = v_flex()
+        .w_full()
+        .rounded(crate::theme::RADIUS)
+        .bg(p.hover)
+        .border_1()
+        .border_color(if open { p.accent.opacity(0.5) } else { p.border })
+        .child(h_flex().w_full().gap_3().p_3().items_center().child(head).child(stand));
+    // a download shows on the closed row too
+    if let Some((done, total, _)) = &busy {
+        let fraction = (*total > 0).then(|| *done as f32 / *total as f32);
+        frame = frame.child(div().px_3().pb_3().child(progress_bar(p, fraction)));
+    }
+    if let Some(e) = &error {
+        frame = frame.child(div().px_3().pb_3().text_xs().text_color(p.danger).child(e.clone()));
+    }
+    if !open {
+        return frame.into_any_element();
+    }
 
     let mut meta = h_flex().gap_x_3().gap_y_1().flex_wrap().items_center().text_xs().text_color(p.text_tertiary);
     meta = meta.child(format!("v{}", info.version)).child(info.license.clone());
@@ -829,15 +1135,8 @@ fn addon_card(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
                 .on_click(move |_, _, _| open_url(source.clone())),
         );
     }
-
-    let mut state_pills = h_flex().gap_1p5().flex_wrap().items_center();
-    if let Some(h) = &have {
-        state_pills = state_pills.child(pill(p, Some(L::CircleCheck), format!("{} {}", t!("Kurulu"), h.version), false));
-    }
-    if update {
-        state_pills = state_pills.child(pill(p, Some(L::ArrowUp), format!("{} {}", t!("Yeni sürüm:"), info.version), true));
-    } else if have.is_some() && state(cx).up_to_date.contains(&id) {
-        state_pills = state_pills.child(pill(p, Some(L::Check), t!("Güncel"), false));
+    if have.is_some() && !update && state(cx).up_to_date.contains(&id) {
+        meta = meta.child(pill(p, Some(L::Check), t!("Güncel"), false));
     }
 
     let footer: AnyElement = match (&busy, &have) {
@@ -899,15 +1198,6 @@ fn addon_card(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
                     move |_, cx| check_one(cid.clone(), cx),
                 ));
             }
-            if has_settings(&id) {
-                let open = state(cx).open_settings.as_deref() == Some(id.as_str());
-                let sid = id.clone();
-                row = row.child(action(SharedString::from(format!("addon-settings-{id}")), p, t!("Ayarlar"), open, move |_, cx| {
-                    let st = state(cx);
-                    st.open_settings = if st.open_settings.as_deref() == Some(sid.as_str()) { None } else { Some(sid.clone()) };
-                    cx.refresh_windows();
-                }));
-            }
             // a desktop shortcut, only when asked for (the Start menu entry is made on its own)
             if addons::can_add_desktop_link(&id) {
                 let did = id.clone();
@@ -934,14 +1224,53 @@ fn addon_card(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
         (None, None) => div().text_xs().text_color(p.text_secondary).child(t!("Bu işlemci için henüz bir sürümü yok.")).into_any_element(),
     };
 
-    tile(p)
-        .child(head)
-        .child(div().flex_1().text_xs().text_color(p.text_secondary).child(description(&id).map(str::to_string).unwrap_or_default()))
-        .child(meta)
-        .children((have.is_some() || update).then_some(state_pills))
-        .children(error.map(|e| div().text_xs().text_color(p.danger).child(e)))
-        .child(footer)
-        .into_any_element()
+
+    let part = |title: &str| div().pt_1().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(title.to_string());
+    let mut body = v_flex().w_full().gap_2().px_4().pb_4().pt_3().border_t_1().border_color(p.border);
+    if let Some(text) = details(info) {
+        body = body.child(div().max_w(px(720.)).text_sm().text_color(p.text_secondary).child(text));
+    }
+    if let Some(text) = usage(info) {
+        body = body.child(part(t!("Nasıl kullanılır"))).child(div().max_w(px(720.)).text_sm().text_color(p.text_secondary).child(text));
+    }
+    // its pictures, in a strip that scrolls sideways; one that could not be read is left out, one still coming holds its place
+    let shots: Vec<AnyElement> = info
+        .screenshots
+        .iter()
+        .filter(|u| u.starts_with("https://"))
+        .enumerate()
+        .filter_map(|(n, url)| {
+            let known = state(cx).shots.contains_key(url);
+            let frame = div().flex_shrink_0().h(px(SHOT_H)).rounded(crate::theme::RADIUS_SM).border_1().border_color(p.border).overflow_hidden();
+            match shot(url, cx) {
+                Some((picture, ratio)) => {
+                    let url = url.clone();
+                    Some(
+                        frame
+                            .id(SharedString::from(format!("addon-shot-{id}-{n}")))
+                            .w(px(SHOT_H * ratio))
+                            .cursor_pointer()
+                            .child(img(picture).size_full())
+                            .on_click(move |_, _, _| open_url(url.clone()))
+                            .into_any_element(),
+                    )
+                }
+                None if known => None,
+                None => Some(frame.w(px(SHOT_H * 16. / 9.)).bg(p.pressed).into_any_element()),
+            }
+        })
+        .collect();
+    if !shots.is_empty() {
+        body = body
+            .child(part(t!("Ekran görüntüleri")))
+            .child(h_flex().id(SharedString::from(format!("addon-shots-{id}"))).w_full().gap_2().pb_1().overflow_x_scroll().children(shots));
+    }
+    body = body.child(meta).child(div().pt_1().child(footer));
+    // its settings, here with the rest of it (only while it is installed)
+    if have.is_some() && has_settings(&id) {
+        body = body.children(addon_settings(&id, Some(info), p, cx));
+    }
+    frame.child(body).into_any_element()
 }
 
 // ---------------------------------------------------------------- themes
@@ -1242,7 +1571,7 @@ pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
     if crate::settings_view::collecting() {
         let manifest = state(cx).manifest.clone().and_then(Result::ok);
         let mut out = Vec::new();
-        for id in [crate::hyperdownload::ID, "hypertask"] {
+        for id in [crate::hyperdownload::ID, "hypertask", crate::ctx_menu::INALTERM] {
             if addons::installed(id).is_some() {
                 let info = manifest.as_ref().and_then(|m| m.addons.iter().find(|i| i.id == id).cloned());
                 out.extend(addon_settings(id, info.as_ref(), p, cx));
@@ -1290,20 +1619,67 @@ pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Yeni sürüm çıkınca kendiliğinden kurulur; HyperDownload bir şey indiriyorsa indirme bitene kadar bekler. Kapalıyken yeni sürüm durum çubuğunda haber verilir.")),
         crate::settings_view::switch("addons-auto-update", p, auto, move |_, cx| crate::settings::update(cx, |s| s.addons_auto_update = !auto)),
     ));
+    // the list read now, and every waiting update at once (the user, 2026-12-18)
+    let (refreshing, refresh_error) = {
+        let st = state(cx);
+        (st.refreshing, st.refresh_error.clone())
+    };
+    let waiting = updates_in(&manifest);
+    let mut buttons = h_flex().gap_2().items_center();
+    if !waiting.is_empty() {
+        let all = waiting.clone();
+        buttons = buttons.child(action("addons-update-all", p, format!("{} ({})", t!("Tümünü güncelle"), waiting.len()), true, move |_, cx| {
+            for info in all.clone() {
+                install(info, cx);
+            }
+        }));
+    }
+    buttons = buttons.child(action("addons-refresh", p, if refreshing { t!("Okunuyor…") } else { t!("Yenile") }, false, |_, cx| refresh_list(cx)));
+    out.push(card(
+        p,
+        L::Package,
+        t!("Eklenti listesi"),
+        Some(t!("Liste açılıştan yarım dakika sonra, sonra altı saatte bir kendiliğinden okunur. Yenile onu şimdi okur: yeni eklentiler ve kurulu eklentilerin yeni sürümleri hemen görünür.")),
+        buttons.into_any_element(),
+    ));
+    if let Some(e) = refresh_error {
+        out.push(notice(p, L::CircleAlert, t!("Eklenti listesi okunamadı"), Some(&e), None));
+    }
     out.push(heading(p, t!("Eklentiler"), (!manifest.addons.is_empty()).then(|| manifest.addons.len().to_string())));
     if manifest.addons.is_empty() {
         out.push(notice(p, L::Package, t!("Şu an kurulabilecek bir eklenti yok."), Some(t!("Yeni eklentiler çıkınca burada görünür.")), None));
     }
+    // the search over them (the user, 2026-12-18: "there are not many now, there will be"): the same box as the themes' below
+    let search = state(cx).addon_search.clone();
+    let query = search.as_ref().map(|e| e.read(cx).value().trim().to_string()).unwrap_or_default();
+    if let (Some(e), false) = (&search, manifest.addons.is_empty()) {
+        out.push(
+            h_flex()
+                .h(px(32.))
+                .w(px(280.))
+                .max_w_full()
+                .px_2()
+                .gap_1()
+                .items_center()
+                .rounded(crate::theme::RADIUS_SM)
+                .bg(p.hover)
+                .border_1()
+                .border_color(p.border)
+                .child(Icon::new(L::Search).size(px(14.)).flex_shrink_0().text_color(p.text_secondary))
+                .child(crate::text_menu::input(e).appearance(false).cleanable(true))
+                .into_any_element(),
+        );
+    }
+    let shown = matching_addons(&manifest.addons, &query, addon_words);
+    if shown.is_empty() && !manifest.addons.is_empty() {
+        out.push(notice(p, L::SearchX, t!("Eşleşen eklenti yok"), Some(t!("Başka bir ad ya da başka bir sözcük yazın.")), None));
+    }
+    // a list: each add-on one row, opened in place for the rest of it (`addon_row`)
+    let rows: Vec<AnyElement> = shown.iter().map(|&i| addon_row(&manifest.addons[i], p, cx)).collect();
+    if !rows.is_empty() {
+        out.push(v_flex().w_full().gap_2().children(rows).into_any_element());
+    }
     let cols = columns(cx);
-    let cards: Vec<AnyElement> = manifest.addons.iter().map(|info| addon_card(info, p, cx)).collect();
-    if !cards.is_empty() {
-        out.push(grid(cards, cols));
-    }
-    // the settings of the add-on whose "Settings" button is on, below the grid (one at a time, only while it is installed)
-    if let Some(id) = state(cx).open_settings.clone().filter(|id| addons::installed(id).is_some()) {
-        let info = manifest.addons.iter().find(|i| i.id == id).cloned();
-        out.extend(addon_settings(&id, info.as_ref(), p, cx));
-    }
     out.extend(themes_section(p, cols, cx));
     let _ = v_flex;
     out
@@ -1311,7 +1687,7 @@ pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ThemeFilter, ThemeInfo, decode_logo, downloading, has_settings, matching_themes};
+    use super::{ThemeFilter, ThemeInfo, decode_logo, downloading, has_settings, matching_addons, matching_themes};
     use serde_json::json;
 
     #[test]
@@ -1327,7 +1703,12 @@ mod tests {
         for a in &list.addons {
             assert!(a.icon.as_deref().is_some_and(|u| u.starts_with("https://")), "{} has no logo", a.id);
         }
-        assert!(has_settings("hyperdownload") && has_settings("hypertask") && !has_settings("inalterm"));
+        assert!(has_settings("hyperdownload") && has_settings("hypertask") && has_settings("inalterm") && !has_settings("battray"));
+        // inalterm becomes the terminal when it is installed, unless a terminal was chosen by hand; no other add-on touches it
+        assert_eq!(super::terminal_after_install("inalterm", ""), Some("inalterm".to_string()));
+        assert_eq!(super::terminal_after_install("inalterm", "  "), Some("inalterm".to_string()));
+        assert_eq!(super::terminal_after_install("inalterm", r"C:\tools\wezterm.exe"), None);
+        assert_eq!(super::terminal_after_install("hypertask", ""), None);
     }
 
     fn theme(name: &str, author: &str, appearance: Option<&str>) -> ThemeInfo {
@@ -1347,6 +1728,33 @@ mod tests {
         assert_eq!(matching_themes(&list, &hay, "", ThemeFilter::Light), vec![1, 2]);
         assert_eq!(matching_themes(&list, &hay, "NORD lee", ThemeFilter::All), vec![0]);
         assert!(matching_themes(&list, &hay, "nord", ThemeFilter::Light).is_empty());
+    }
+
+    /// The add-ons' search: every typed word has to be in what the page says about the add-on, in any case; nothing typed shows all.
+    #[test]
+    fn the_add_on_search_finds_by_name_maker_and_what_it_does() {
+        let list: crate::addons::Manifest = serde_json::from_slice(&std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../addons.json")).unwrap()).unwrap();
+        let words = |a: &crate::addons::AddonInfo| format!("{} {} {} {}", a.name, a.id, a.author.as_deref().unwrap_or(""), a.summary.as_deref().unwrap_or(""));
+        let ids = |q: &str| matching_addons(&list.addons, q, words).into_iter().map(|i| list.addons[i].id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids("").len(), list.addons.len());
+        assert_eq!(ids("   ").len(), list.addons.len());
+        assert_eq!(ids("HYPERTASK"), ["hypertask"]);
+        assert_eq!(ids("hyper"), ["hyperdownload", "hypertask"]);
+        assert!(ids("hyper task download").is_empty(), "every word has to match");
+        assert_eq!(ids("task hyper"), ["hypertask"], "in any order");
+        assert!(ids("no such add-on anywhere").is_empty());
+    }
+
+    /// The list's pictures come from the disk while the kept copy is young enough; only a missing or an old one asks the web.
+    #[test]
+    fn a_kept_picture_is_used_until_it_is_old() {
+        use std::time::Duration;
+        let week = Some(Duration::from_secs(7 * 24 * 3600));
+        assert!(!super::kept_is_enough(None, week), "nothing kept: the web");
+        assert!(super::kept_is_enough(Some(Duration::from_secs(60)), week));
+        assert!(super::kept_is_enough(Some(Duration::from_secs(7 * 24 * 3600)), week));
+        assert!(!super::kept_is_enough(Some(Duration::from_secs(8 * 24 * 3600)), week), "older than a week: asked again");
+        assert!(super::kept_is_enough(Some(Duration::from_secs(400 * 24 * 3600)), None), "a screenshot's copy never ages");
     }
 
     /// An automatic update waits while something downloads, not while a finished torrent seeds.

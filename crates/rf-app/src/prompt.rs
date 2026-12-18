@@ -6,7 +6,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -80,6 +80,8 @@ pub struct DialogView {
     message: Option<SharedString>,
     error: Option<SharedString>,
     input: Option<Entity<InputState>>,
+    /// The multiline text box (a list of addresses, one per line); `input` is then empty.
+    textarea: Option<Entity<TextareaState>>,
     /// The text box hides what is typed (a password): it has an eye button that shows it, and while shown it can be copied (issue
     /// 204: "A button to see what is being typed when extracting or creating a password protected compressed file").
     masked: bool,
@@ -108,6 +110,9 @@ pub struct DialogView {
     card_h: Rc<Cell<f32>>,
     glass: Option<crate::glass_watch::PopupGlass>,
     _glass_watch: Option<Task<()>>,
+    /// A window of its own on a chosen popup material that is neither glass nor opaque (Mica, Acrylic): paint the popups'
+    /// wash over the backdrop instead of the plain card colour (issue 3660).
+    wash: bool,
     _sub: Option<Subscription>,
 }
 
@@ -147,7 +152,13 @@ pub fn show_with(
     window: &mut Window,
     cx: &mut App,
 ) {
-    show_inner(title, message, input, false, choices, Vec::new(), buttons, None, None, None, None, window, cx)
+    show_inner(title, message, input, false, false, choices, Vec::new(), buttons, None, None, None, None, window, cx)
+}
+
+/// Like [`show`], with a multiline text box instead of a single-line one (several addresses, one per line). Enter adds a line; the
+/// main button saves.
+pub fn show_multiline(title: impl Into<SharedString>, message: Option<String>, input: Option<(String, String)>, buttons: Vec<Button>, window: &mut Window, cx: &mut App) {
+    show_inner(title, message, input, false, true, Vec::new(), Vec::new(), buttons, None, None, None, None, window, cx)
 }
 
 /// `show_with` plus check boxes under the option rows and a side button left of the buttons (a conversion dialog's "keep these as
@@ -163,12 +174,12 @@ pub fn show_with_checks(
     window: &mut Window,
     cx: &mut App,
 ) {
-    show_inner(title, message, None, false, choices, checks, buttons, None, side, None, None, window, cx)
+    show_inner(title, message, None, false, false, choices, checks, buttons, None, side, None, None, window, cx)
 }
 
 /// A dialog whose controls under the message are a view of the caller's ([`Body`]); its buttons read what they need from it.
 pub fn show_form(title: impl Into<SharedString>, message: Option<String>, body: MakeBody, buttons: Vec<Button>, window: &mut Window, cx: &mut App) {
-    show_inner(title, message, None, false, Vec::new(), Vec::new(), buttons, None, None, Some(body), None, window, cx)
+    show_inner(title, message, None, false, false, Vec::new(), Vec::new(), buttons, None, None, Some(body), None, window, cx)
 }
 
 /// A plain notice with one button.
@@ -252,13 +263,13 @@ fn pick_rich_inner(
             })
         })
         .collect();
-    show_inner(title, Some(message), None, false, Vec::new(), Vec::new(), buttons, rich, None, None, default, window, cx);
+    show_inner(title, Some(message), None, false, false, Vec::new(), Vec::new(), buttons, rich, None, None, default, window, cx);
     rx
 }
 
 /// A dialog whose text box hides what is typed (passwords).
 pub fn show_secret(title: impl Into<SharedString>, message: Option<String>, placeholder: String, buttons: Vec<Button>, window: &mut Window, cx: &mut App) {
-    show_inner(title, message, Some((String::new(), placeholder)), true, Vec::new(), Vec::new(), buttons, None, None, None, None, window, cx)
+    show_inner(title, message, Some((String::new(), placeholder)), true, false, Vec::new(), Vec::new(), buttons, None, None, None, None, window, cx)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -267,6 +278,7 @@ fn show_inner(
     message: Option<String>,
     input: Option<(String, String)>,
     masked: bool,
+    multiline: bool,
     choices: Vec<Choice>,
     checks: Vec<Check>,
     buttons: Vec<Button>,
@@ -279,7 +291,7 @@ fn show_inner(
 ) {
     crate::hover_tip::dismiss(cx);
     let restore = window.focused(cx);
-    let parts = Parts { title: title.into(), message, input, masked, choices, checks, buttons, rich, side, body, default };
+    let parts = Parts { title: title.into(), message, input, masked, multiline, choices, checks, buttons, rich, side, body, default };
     // on HyperGlass the dialog is a window of its own on the same glass: a dialog drawn inside the window can
     // only be a plain card over it. The same when the window could not hold a card above other programs' windows:
     // the desktop's cover window is below every one of them, so a delete asked there would sink under whatever
@@ -304,6 +316,7 @@ struct Parts {
     message: Option<String>,
     input: Option<(String, String)>,
     masked: bool,
+    multiline: bool,
     choices: Vec<Choice>,
     checks: Vec<Check>,
     buttons: Vec<Button>,
@@ -313,8 +326,15 @@ struct Parts {
     default: Option<usize>,
 }
 
+/// What a dialog window of its own is made of: (glass, backdrop, opaque card). Automatic keeps the glass it always had.
+/// A chosen popup material wins over the glass of the window it was asked from (issue 3660: the Recycle Bin confirmation
+/// stayed HyperGlass while the menus were Solid or Mica).
+fn dialog_material(material: crate::settings::MenuMaterial, materials: bool, glass: bool) -> (bool, WindowBackgroundAppearance, bool) {
+    material.for_panel(true, false, materials, glass).unwrap_or((true, theme::popup_material(true), false))
+}
+
 /// The dialog as a window of its own over `window` (its owner: it stays above it and minimizes with it), centred on it, on
-/// HyperGlass, as tall as its content. The owner shows a dim veil that takes the clicks meanwhile (`current`). `topmost` keeps the
+/// the popup material chosen in Settings (issue 3660), as tall as its content. The owner shows a dim veil that takes the clicks meanwhile (`current`). `topmost` keeps the
 /// window above every other program's window until the question is answered, for an owner that could not hold a card above them
 /// (the desktop's cover window, or a window that is itself always-on-top, issue 1026).
 fn show_windowed(parts: Parts, restore: Option<FocusHandle>, owner_hwnd: isize, topmost: bool, window: &mut Window, cx: &mut App) {
@@ -324,6 +344,9 @@ fn show_windowed(parts: Parts, restore: Option<FocusHandle>, owner_hwnd: isize, 
     let ob = window.bounds();
     let origin = point(ob.origin.x + (ob.size.width - px(width)) / 2., ob.origin.y + (ob.size.height - px(height)) / 2.);
     let dark = Palette::for_window(window).dark;
+    let material = cx.global::<crate::settings::Settings>().menu_material;
+    let (liquid, backdrop, opaque) = dialog_material(material, crate::settings::materials_available(), crate::settings::glass_available());
+    let wash = !liquid && !opaque;
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(origin, size(px(width), px(height))))),
         display_id: window.display(cx).map(|d| d.id()),
@@ -334,20 +357,23 @@ fn show_windowed(parts: Parts, restore: Option<FocusHandle>, owner_hwnd: isize, 
         is_movable: false,
         is_resizable: false,
         is_minimizable: false,
-        window_background: theme::popup_material(true),
+        window_background: backdrop,
         ..Default::default()
     };
     let made: Rc<std::cell::RefCell<Option<Entity<DialogView>>>> = Rc::default();
     let got = made.clone();
-    let opened = cx.open_window(opts, move |w, cx| {
+    let opened = cx.open_window_sync(opts, move |w, cx| {
         let hwnd = crate::look::window::hwnd_of(w);
         rf_win::window::set_dark_mode(hwnd, dark);
         rf_win::window::set_owner(hwnd, owner_hwnd);
         crate::glass::keep_out_of_capture(hwnd);
         let view = make_view(parts, Some(owner), w, cx);
         view.update(cx, |v, cx| {
-            v.glass = Some(crate::glass_watch::PopupGlass::start_panel(hwnd, dark));
-            v._glass_watch = Some(crate::glass_watch::watch(cx, |t: &mut DialogView| t.glass.as_mut()));
+            v.wash = wash;
+            if liquid {
+                v.glass = Some(crate::glass_watch::PopupGlass::start_panel(hwnd, dark));
+                v._glass_watch = Some(crate::glass_watch::watch(cx, |t: &mut DialogView| t.glass.as_mut()));
+            }
         });
         snap_pointer(&view, w, cx);
         focus_view(&view, w, cx);
@@ -397,6 +423,10 @@ fn focus_view(view: &Entity<DialogView>, window: &mut Window, cx: &mut App) {
     if let Some(enter) = view.read(cx).body.as_ref().map(|b| b.enter.clone()) {
         return enter(true, window, cx);
     }
+    if let Some(t) = view.read(cx).textarea.clone() {
+        t.update(cx, |s, cx| s.focus(window, cx));
+        return;
+    }
     match view.read(cx).input.clone() {
         Some(i) => i.update(cx, |s, cx| s.focus(window, cx)),
         None => window.focus(&view.read(cx).focus.clone(), cx),
@@ -408,7 +438,7 @@ const PLAIN_W: f32 = 440.;
 const RICH_W: f32 = 520.;
 
 fn make_view(parts: Parts, owner: Option<AnyWindowHandle>, window: &mut Window, cx: &mut App) -> Entity<DialogView> {
-    let Parts { title, message, input, masked, choices, checks, buttons, rich, side, body, default } = parts;
+    let Parts { title, message, input, masked, multiline, choices, checks, buttons, rich, side, body, default } = parts;
     cx.new(|cx| {
         let me: WeakEntity<DialogView> = cx.weak_entity();
         let body = body.map(|make| {
@@ -421,32 +451,56 @@ fn make_view(parts: Parts, owner: Option<AnyWindowHandle>, window: &mut Window, 
             });
             make(submit, window, cx)
         });
-        let input = input.map(|(initial, placeholder)| {
-            cx.new(|cx| {
-                let mut s = InputState::new(window, cx).placeholder(placeholder).masked(masked);
-                s.set_value(initial, window, cx);
-                s
-            })
-        });
-        let sub = input.as_ref().map(|i| {
-            cx.subscribe_in(i, window, |this: &mut DialogView, _, ev: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = ev {
-                    this.press_primary(window, cx);
-                } else if let InputEvent::Change = ev {
-                    if this.error.take().is_some() {
-                        cx.notify();
-                    }
+        let (input, textarea) = if multiline {
+            let textarea = input.map(|(initial, placeholder)| {
+                cx.new(|cx| {
+                    let mut s = TextareaState::new(window, cx).auto_grow(2, 8).soft_wrap(true).placeholder(placeholder);
+                    s.set_value(initial, window, cx);
+                    s
+                })
+            });
+            (None, textarea)
+        } else {
+            let input = input.map(|(initial, placeholder)| {
+                cx.new(|cx| {
+                    let mut s = InputState::new(window, cx).placeholder(placeholder).masked(masked);
+                    s.set_value(initial, window, cx);
+                    s
+                })
+            });
+            (input, None)
+        };
+        let sub = if let Some(t) = textarea.as_ref() {
+            Some(cx.subscribe_in(t, window, |this: &mut DialogView, _, ev: &InputEvent, _window, cx| {
+                // (Enter belongs to the box: it starts a new line)
+                if let InputEvent::Change = ev
+                    && this.error.take().is_some()
+                {
+                    cx.notify();
                 }
+            }))
+        } else {
+            input.as_ref().map(|i| {
+                cx.subscribe_in(i, window, |this: &mut DialogView, _, ev: &InputEvent, window, cx| {
+                    if let InputEvent::PressEnter { .. } = ev {
+                        this.press_primary(window, cx);
+                    } else if let InputEvent::Change = ev {
+                        if this.error.take().is_some() {
+                            cx.notify();
+                        }
+                    }
+                })
             })
-        });
+        };
         let main = default.or_else(|| main_button(&buttons.iter().map(|b| b.kind).collect::<Vec<_>>()));
-        let keyed = if input.is_some() || body.is_some() { None } else { main.or(Some(0)) };
+        let keyed = if input.is_some() || textarea.is_some() || body.is_some() { None } else { main.or(Some(0)) };
         let snap_ix = main.or(if buttons.is_empty() { None } else { Some(0) });
         DialogView {
             title: title.into(),
             message: message.map(Into::into),
             error: None,
             input,
+            textarea,
             masked,
             choices,
             checks,
@@ -464,6 +518,7 @@ fn make_view(parts: Parts, owner: Option<AnyWindowHandle>, window: &mut Window, 
             card_h: Rc::new(Cell::new(0.)),
             glass: None,
             _glass_watch: None,
+            wash: false,
             _sub: sub,
         }
     })
@@ -561,6 +616,9 @@ impl DialogView {
     }
 
     fn value(&self, cx: &App) -> Option<String> {
+        if let Some(t) = self.textarea.as_ref() {
+            return Some(t.read(cx).value().to_string());
+        }
         self.input.as_ref().map(|i| i.read(cx).value().to_string())
     }
 
@@ -758,6 +816,7 @@ impl Render for DialogView {
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 // (the text box keeps its own keys while it has the keyboard, and so do a body's fields)
                 let in_box = this.input.as_ref().is_some_and(|i| i.read(cx).focus_handle(cx).is_focused(window))
+                    || this.textarea.as_ref().is_some_and(|t| t.read(cx).focus_handle(cx).is_focused(window))
                     || this.body.as_ref().is_some_and(|b| (b.has_keys)(window, cx));
                 match ev.keystroke.key.as_str() {
                     "escape" => {
@@ -791,9 +850,12 @@ impl Render for DialogView {
                     // in a small window the body scrolls and the buttons stay in sight
                     .when(held, |d| d.max_h(window.viewport_size().height - px(24.)))
                     .when(!windowed, |d| d.rounded(theme::RADIUS).bg(p.card_bg).border_1().border_color(p.border).shadow_lg())
-                    // a window of its own: the glass is its surface, with the popups' wash over it, and it is as tall as this card
+                    // a window of its own: its material is its surface (glass or a chosen Mica or Acrylic, each with the
+                    // popups' wash over it; Solid as the plain card), and it is as tall as this card (issue 3660)
                     .when(windowed, |d| {
-                        let fill = self.glass.as_ref().map(|g| crate::glass_watch::panel_fill(p.dark, g.fallback())).unwrap_or(p.card_bg);
+                        let fill = self.glass.as_ref().map(|g| crate::glass_watch::panel_fill(p.dark, g.fallback())).unwrap_or_else(|| {
+                            if self.wash { theme::popup_fill(&p).unwrap_or(p.card_bg) } else { p.card_bg }
+                        });
                         let fit = move |b: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
                             if fit_window(b, keep_top && settled.get().is_some(), window, cx) {
                                 settled.set(Some(0.));
@@ -814,6 +876,7 @@ impl Render for DialogView {
                             .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(self.title.clone()))
                             .children(self.message.clone().map(|m| div().text_sm().text_color(p.text_secondary).child(m)))
                             .children(self.input.as_ref().map(|i| text_box(i, self.masked, None, if self.error.is_some() { p.danger } else { p.accent }, &p)))
+                            .children(self.textarea.as_ref().map(|t| textarea_box(t, if self.error.is_some() { p.danger } else { p.accent }, &p)))
                             .children(self.body.as_ref().map(|b| b.view.clone()))
                             .children(self.error.clone().map(|e| div().text_xs().text_color(p.danger).child(e)))
                             .children(choice_rows)
@@ -907,6 +970,18 @@ pub(crate) fn text_box(i: &Entity<InputState>, masked: bool, suffix: Option<AnyE
         .child(crate::text_menu::input(i).appearance(false).when(masked, |d| d.mask_toggle()).when_some(suffix, |d, s| d.suffix(s)))
 }
 
+/// A multiline text box as dialogs draw it (a list of addresses, one per line): it grows with its lines up to a limit.
+pub(crate) fn textarea_box(i: &Entity<TextareaState>, border: Hsla, p: &Palette) -> Div {
+    div()
+        .px_2()
+        .py_2()
+        .rounded(theme::RADIUS_SM)
+        .bg(p.content_bg)
+        .border_1()
+        .border_color(border)
+        .child(crate::text_menu::textarea(i).appearance(false).w_full())
+}
+
 /// The top of a [`Rich`] dialog: the big symbol in a tinted square on the left; the title, the item, the message and the list on
 /// the right.
 fn rich_body(title: &SharedString, message: Option<SharedString>, r: &Rich, p: &Palette) -> impl IntoElement {
@@ -998,5 +1073,23 @@ mod main_button_tests {
         assert_eq!(main_button(&[Kind::Danger, Kind::Normal]), Some(0), "a permanent delete: Enter confirms it (issue 42)");
         assert_eq!(main_button(&[Kind::Danger, Kind::Primary]), Some(1), "a primary button wins over a danger one");
         assert_eq!(main_button(&[Kind::Normal]), None);
+    }
+}
+
+#[cfg(test)]
+mod dialog_material_tests {
+    use super::dialog_material;
+    use crate::settings::MenuMaterial::{Acrylic, Automatic, Glass, Mica, Solid};
+    use gpui_kit::WindowBackgroundAppearance::{Blurred, MicaBackdrop, Opaque, Transparent};
+
+    #[test]
+    fn a_chosen_popup_material_wins_over_the_glass_behind_the_dialog() {
+        assert_eq!(dialog_material(Automatic, true, true), (true, Transparent, false), "Automatic keeps the glass");
+        assert_eq!(dialog_material(Solid, true, true), (false, Opaque, true), "issue 3660: Solid, not HyperGlass");
+        assert_eq!(dialog_material(Mica, true, true), (false, MicaBackdrop, false), "issue 3660: Mica, not HyperGlass");
+        assert_eq!(dialog_material(Acrylic, true, true), (false, Blurred, false));
+        assert_eq!(dialog_material(Glass, true, true), (true, Transparent, false));
+        assert_eq!(dialog_material(Mica, false, true), (false, Opaque, true), "no materials on this Windows: plain");
+        assert_eq!(dialog_material(Glass, true, false), (false, Opaque, true), "no glass here: plain");
     }
 }

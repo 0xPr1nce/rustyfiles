@@ -19,6 +19,8 @@ use rf_core::transfer::{self as xfer, OpStats, Outcome, Pace, Stage};
 use rf_win::fileops::{self, ByteProgress, Tracker, Transfer};
 
 use crate::theme::{self, Palette};
+#[cfg(target_os = "linux")]
+use crate::gpui_platform_windows;
 
 #[derive(Clone, PartialEq)]
 pub enum OpPhase {
@@ -1172,7 +1174,7 @@ fn transfer_now(
     }
     // onto an FTP server: the server's own upload, folders with all they hold (Windows' FTP folder cannot be reached through its
     // engine, issue 223); a move deletes the local items once they are all up
-    if rf_win::ftp::is_ftp(&dest) {
+    if rf_win::ftp::is_remote(&dest) {
         let url = dest.to_string_lossy().replace('\\', "/");
         let title = format!("{}: {} → {}", t!("Kopyalanıyor"), named(&sources), short(&dest));
         let (reread, noted) = reread_after();
@@ -1188,7 +1190,7 @@ fn transfer_now(
             move |_| {
                 noted.note(kind, &sources, &dest);
                 for s in &sources {
-                    rf_win::ftp::upload_tree(s, &url)?;
+                    rf_win::remote::upload_tree(s, &url)?;
                 }
                 if kind == Transfer::Move {
                     fileops::delete(&sources, false)?;
@@ -1212,7 +1214,13 @@ fn transfer_now(
     let landed = arrived.clone();
     let top = dest.clone();
     let (reread, noted) = reread_after();
+    // a tag follows its item to where a move takes it (it followed a rename only: Discord, 2026-12-17). What is tagged is looked up
+    // here, before the move; where each went is read from the engine's pairs on the worker, and the tags are moved when it is done
+    let tagged = if kind == Transfer::Move { crate::tags::under(cx, &sources) } else { Vec::new() };
+    let tag_moves = Arc::new(std::sync::Mutex::new(Vec::<(std::path::PathBuf, std::path::PathBuf)>::new()));
+    let tags_went = tag_moves.clone();
     let on_done: OnDone = Box::new(move |_, cx: &mut App| {
+        crate::tags::follow(cx, &std::mem::take(&mut *tag_moves.lock().unwrap()));
         if let Some(f) = after {
             f(std::mem::take(&mut *arrived.lock().unwrap()), cx);
         }
@@ -1244,6 +1252,7 @@ fn transfer_now(
             fileops::transfer_tracked(kind, &sources, &dest, t.clone())
         };
         let pairs = t.results.lock().unwrap().clone();
+        *tags_went.lock().unwrap() = rf_core::tags::moved_to(&tagged, &pairs);
         // what now sits directly in the destination: the new item, or the folder a merge went into
         let mut tops: Vec<std::path::PathBuf> = Vec::new();
         let mut seen = std::collections::HashSet::new();
@@ -1509,15 +1518,43 @@ pub enum ExtractTo {
     SmartInto(std::path::PathBuf),
 }
 
+/// The archives to extract for a selection: the parts of one split set (`x.part1.rar`, `x.part2.rar`, ...; `x.7z.001`, `x.7z.002`,
+/// ...) count once, as the set's first part, which reads the others itself. `set_of` gives every part of the set a path belongs to,
+/// first part first (one path for a file that is no part of a set). The order of the selection is kept.
+///
+/// WHY (Discord, 2026-12-17, 1.3.0-beta.2). With every part selected, each part was extracted as an archive of its own: the same
+/// files several times over, with the question about replacing them for each part after the first.
+fn one_per_set(archives: Vec<std::path::PathBuf>, set_of: &dyn Fn(&std::path::Path) -> Vec<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
+    let key = |p: &std::path::Path| p.to_string_lossy().to_lowercase();
+    let mut taken = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for a in archives {
+        if taken.contains(&key(&a)) {
+            continue;
+        }
+        let set = set_of(&a);
+        let first = set.first().cloned().unwrap_or_else(|| a.clone());
+        let fresh = taken.insert(key(&first));
+        taken.extend(set.iter().map(|p| key(p)));
+        taken.insert(key(&a));
+        if fresh {
+            out.push(if set.len() > 1 { first } else { a });
+        }
+    }
+    out
+}
+
 /// Extracts each archive as its own job. Protected ones ask for their password one after the
 /// other (probed off the UI thread); the others start at once.
 pub fn extract_to(cx: &mut App, archives: Vec<std::path::PathBuf>, to: ExtractTo) {
-    let probe = cx.background_spawn({
-        let list = archives.clone();
-        async move { list.iter().map(|a| crate::archive_view::needs_password_now(a)).collect::<Vec<bool>>() }
+    let probe = cx.background_spawn(async move {
+        // (the parts of one split set are one archive: `one_per_set`; the disk is asked for the set's parts here, off the interface)
+        let list = one_per_set(archives, &|p| rf_archive::volume_set(p));
+        let need = list.iter().map(|a| crate::archive_view::needs_password_now(a)).collect::<Vec<bool>>();
+        (list, need)
     });
     cx.spawn(async move |cx| {
-        let need = probe.await;
+        let (archives, need) = probe.await;
         cx.update(|cx| {
             let mut ask = Vec::new();
             for (a, need) in archives.into_iter().zip(need) {
@@ -1547,6 +1584,20 @@ pub fn extract_pick(cx: &mut App, archives: Vec<std::path::PathBuf>) {
             let to = if archives.len() == 1 { ExtractTo::Into(dir) } else { ExtractTo::SmartInto(dir) };
             extract_to(cx, archives, to);
         });
+    })
+    .detach();
+}
+
+/// Asks for a folder (Windows' folder dialog) and copies the items there: F5 of Total Commander's keys in a tab with one pane.
+pub fn copy_pick(cx: &mut App, sources: Vec<std::path::PathBuf>) {
+    let (tx, rx) = futures::channel::oneshot::channel::<Option<std::path::PathBuf>>();
+    let title = t!("Klasöre kopyala").to_string();
+    rf_win::sta::run(move |owner| {
+        let _ = tx.send(rf_win::dialogs::pick(owner, &title, rf_win::dialogs::Pick::Folder));
+    });
+    cx.spawn(async move |cx| {
+        let Ok(Some(dest)) = rx.await else { return };
+        cx.update(|cx| transfer(cx, Transfer::Copy, sources, dest));
     })
     .detach();
 }
@@ -1942,7 +1993,7 @@ pub fn convert_tables(cx: &mut App, sources: Vec<std::path::PathBuf>, format: rf
 
 /// A place only Windows' own engine reaches: an item of a shell folder (a phone's, `::{...}`) or of an FTP server.
 fn is_shell_name(p: &std::path::Path) -> bool {
-    p.to_string_lossy().starts_with("::") || rf_win::ftp::is_ftp(p)
+    p.to_string_lossy().starts_with("::") || rf_win::ftp::is_remote(p)
 }
 
 /// Items of a shell folder (a phone's) deleted for good by Windows' engine (the device has no recycle bin), then `after`.
@@ -2362,7 +2413,13 @@ fn render_op(ops: &Entity<Ops>, op: &OpState, p: &Palette, cx: &App) -> AnyEleme
                         .gap_2()
                         .text_xs()
                         .text_color(p.text_secondary)
-                        .child(div().flex_shrink_0().text_color(color).child(status))
+                        // a failure's reason wraps instead of running out of the card: an SFTP cut's "Not copied"
+                        // names every item it left on the server, and cut short it hid which ones (#1716)
+                        .child(if matches!(op.phase, OpPhase::Failed(_)) {
+                            div().flex_1().min_w_0().text_color(color).child(status)
+                        } else {
+                            div().flex_shrink_0().text_color(color).child(status)
+                        })
                         .children(op.current.clone().filter(|_| running).map(|c| {
                             div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(c)
                         }))
@@ -2811,19 +2868,19 @@ pub fn sync_popup(ops: &Entity<Ops>, cx: &mut App) {
         (true, None) if !in_window => {
             let Some(owner) = owner else { return };
             // the app window keeps its active look (Mica, caption) while the flyout has focus
-            gpui_windows::KEEP_ACTIVE_LOOK.store(true, std::sync::atomic::Ordering::Relaxed);
+            gpui_platform_windows::KEEP_ACTIVE_LOOK.store(true, std::sync::atomic::Ordering::Relaxed);
             let opened = if crate::fluent_menu::in_window_menus() { None } else { open_popup(ops, owner, cx) };
             match opened {
                 Some(h) => cx.set_global(ScPopup(Some(h))),
                 None => ops.update(cx, |o, cx| {
-                    gpui_windows::KEEP_ACTIVE_LOOK.store(false, std::sync::atomic::Ordering::Relaxed);
+                    gpui_platform_windows::KEEP_ACTIVE_LOOK.store(false, std::sync::atomic::Ordering::Relaxed);
                     o.in_window = true;
                     cx.notify();
                 }),
             }
         }
         (false, Some(h)) => {
-            gpui_windows::KEEP_ACTIVE_LOOK.store(false, std::sync::atomic::Ordering::Relaxed);
+            gpui_platform_windows::KEEP_ACTIVE_LOOK.store(false, std::sync::atomic::Ordering::Relaxed);
             cx.set_global(ScPopup(None));
             let _ = h.update(cx, |_, w, _| w.remove_window());
         }
@@ -2861,7 +2918,7 @@ fn open_popup(ops: &Entity<Ops>, owner: AnyWindowHandle, cx: &mut App) -> Option
         ..Default::default()
     };
     let ops = ops.clone();
-    let r = cx.open_window(opts, move |w, cx| {
+    let r = cx.open_window_sync(opts, move |w, cx| {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
         if let Ok(h) = w.window_handle() {
             if let RawWindowHandle::Win32(h) = h.as_raw() {
@@ -3067,7 +3124,7 @@ fn update_row(p: &Palette) -> Option<AnyElement> {
                                     if store {
                                         cx.open_url(crate::settings_view::STORE_PAGE);
                                     } else {
-                                        std::thread::spawn(crate::installer::restart_to_update);
+                                        crate::installer::restart_to_update_saving(cx);
                                     }
                                 }),
                         )
@@ -3145,8 +3202,8 @@ pub fn update_toast(p: &Palette, picker: bool, dismissed: Option<&str>) -> Optio
                             .cursor_pointer()
                             .hover(|s| s.opacity(0.9))
                             .child(t!("Yeniden başlat"))
-                            .on_click(|_, _, _| {
-                                std::thread::spawn(crate::installer::restart_to_update);
+                            .on_click(|_, _, cx| {
+                                crate::installer::restart_to_update_saving(cx);
                             }),
                     )
                     .child(
@@ -3173,4 +3230,30 @@ pub fn update_toast(p: &Palette, picker: bool, dismissed: Option<&str>) -> Optio
             )
             .into_any_element(),
     )
+}
+
+#[cfg(test)]
+mod one_per_set_tests {
+    /// A selection with every part of a split archive in it is one archive to extract, not one per part.
+    #[test]
+    fn the_parts_of_one_split_set_are_extracted_once() {
+        use std::path::{Path, PathBuf};
+        let p = |s: &str| PathBuf::from(s);
+        // the set a path belongs to, as `rf_archive::volume_set` answers from the disk
+        let set_of = |path: &Path| -> Vec<PathBuf> {
+            let name = path.to_string_lossy().to_lowercase();
+            if name.contains("film.part") {
+                vec![p(r"C:\d\Film.part1.rar"), p(r"C:\d\Film.part2.rar"), p(r"C:\d\Film.part3.rar")]
+            } else if name.contains("backup.7z.") {
+                vec![p(r"C:\d\backup.7z.001"), p(r"C:\d\backup.7z.002")]
+            } else {
+                vec![path.to_path_buf()]
+            }
+        };
+        let picked = vec![p(r"C:\d\Film.part2.rar"), p(r"C:\d\Film.part1.rar"), p(r"C:\d\other.zip"), p(r"C:\d\film.PART3.rar"), p(r"C:\d\backup.7z.002"), p(r"C:\d\other.zip")];
+        let got = super::one_per_set(picked, &set_of);
+        assert_eq!(got, vec![p(r"C:\d\Film.part1.rar"), p(r"C:\d\other.zip"), p(r"C:\d\backup.7z.001")]);
+        // archives that are no parts of a set are all kept, in their order
+        assert_eq!(super::one_per_set(vec![p("b.zip"), p("a.zip")], &set_of), vec![p("b.zip"), p("a.zip")]);
+    }
 }
