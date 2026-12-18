@@ -3456,7 +3456,7 @@ pub mod listing {
         }
     }
 
-    fn entry_from(name: &str, meta: &std::fs::Metadata, link: bool) -> Entry {
+    pub(crate) fn entry_from(name: &str, meta: &std::fs::Metadata, link: bool) -> Entry {
         let is_dir = meta.is_dir();
         let kind = if is_dir { EntryKind::Dir } else { EntryKind::File };
         let to_ms = |t: std::io::Result<std::time::SystemTime>| -> i64 {
@@ -4503,43 +4503,6 @@ pub mod runcmd {
 
 pub mod runfind {
     pub use crate::runcmd::{Found, find, is_program_file, search_dirs};
-}
-
-pub mod search {
-    use std::path::PathBuf;
-    use rf_core::Entry;
-
-    #[derive(Debug, Clone)]
-    pub struct SearchQuery {
-        pub root: PathBuf,
-        pub pattern: String,
-        pub include_hidden: bool,
-        pub max_results: usize,
-    }
-
-    #[derive(Debug, Clone)]
-    pub struct SearchHit {
-        pub path: PathBuf,
-        pub entry: Entry,
-    }
-
-    #[derive(Debug, Clone, Default)]
-    pub struct SearchStats {
-        pub dirs_scanned: usize,
-        pub entries_scanned: usize,
-        pub hits: usize,
-        pub skipped_dirs: usize,
-        pub truncated: bool,
-        pub cancelled: bool,
-    }
-
-    pub fn search(
-        _query: &SearchQuery,
-        _cancel: &dyn Fn() -> bool,
-        _on_batch: &mut dyn FnMut(Vec<SearchHit>),
-    ) -> anyhow::Result<SearchStats> {
-        Ok(SearchStats::default())
-    }
 }
 
 pub mod shell {

@@ -7791,6 +7791,7 @@ dependencies = [
  "md-5 0.10.6",
  "parking_lot",
  "png 0.18.1",
+ "rayon",
  "rf-convert",
  "rf-core",
  "serde",

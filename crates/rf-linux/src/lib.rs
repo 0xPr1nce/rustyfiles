@@ -12,6 +12,7 @@ mod devices;
 mod inotify;
 pub mod lockers;
 pub mod platform;
+pub mod search;
 mod stubs;
 mod thumbnails;
 
