@@ -350,6 +350,14 @@ impl KeyLayer {
             }
             return r.swallow;
         }
+        // A Tab that went to Windows because the switcher stood down (a full-screen program in front) gives the whole chord to
+        // Windows, until Alt is released. Without this the next Tab of the same hold was ours: by then Windows' own switcher is the
+        // window in front, the stand-down is over, and our switcher opened behind Windows' and took the keys from it (reported on
+        // Windows 10, 2026-12-18: "on the second press rustyfiles' Alt+Tab appears behind Windows'").
+        // (not for a stale beat: the interface was stuck for a moment, no other switcher opened, and ours comes back with the beat)
+        if stand_down && !self.shared.stale() && input.key == Key::Tab && k.flags & LLKHF_ALTDOWN != 0 && !input.injected {
+            self.given_up = true;
+        }
         // A press while the chord is not ours to run: it passes. If a chord was open, it ends here.
         if self.chord.is_open() {
             self.chord.closed_elsewhere();
@@ -792,6 +800,26 @@ mod tests {
         assert_eq!(r.posted(), vec![Posted::StartTap]);
         r.alt_down();
         assert!(r.tab_down(), "the switcher is back when the program leaves");
+    }
+
+    #[test]
+    fn a_chord_that_began_while_the_switcher_stood_down_stays_windows_own_until_alt_is_released() {
+        let mut r = rig();
+        r.shared.beat(true);
+        r.alt_down();
+        assert!(!r.tab_down(), "a full-screen program in front: Windows' switcher answers");
+        r.tab_up();
+        // Windows' switcher is the window in front now, so the stand-down is over, with Alt still held
+        r.shared.beat(false);
+        assert!(!r.tab_down(), "the same hold: the second Tab is Windows' too");
+        r.tab_up();
+        assert!(!r.tab_down());
+        r.tab_up();
+        r.alt_up();
+        assert_eq!(r.posted(), vec![], "our switcher was never asked for");
+        // the next chord is ours again
+        r.alt_down();
+        assert!(r.tab_down());
     }
 
     #[test]
