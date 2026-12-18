@@ -774,72 +774,7 @@ pub mod dialogs {
     pub fn set_start_with_windows_as(_name: &str, _exe: &Path, _args: &[&str], _on: bool) -> anyhow::Result<()> { Ok(()) }
 }
 
-pub mod diskusage {
-    use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicBool, AtomicU64};
-
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub enum Metric { Logical, OnDisk }
-
-    #[derive(Default)]
-    pub struct Progress {
-        pub entries: AtomicU64,
-        pub bytes: AtomicU64,
-    }
-
-    #[derive(Clone)]
-    pub struct DiskTree {
-        root: PathBuf,
-    }
-
-    impl DiskTree {
-        pub fn build(root: &Path, _cancel: &AtomicBool, _progress: &Progress) -> DiskTree {
-            DiskTree { root: root.to_path_buf() }
-        }
-        pub fn root_path(&self) -> &Path { &self.root }
-        pub fn len(&self) -> usize { 0 }
-        pub fn is_empty(&self) -> bool { true }
-        pub fn cancelled(&self) -> bool { false }
-        pub fn skipped(&self) -> u32 { 0 }
-        pub fn memory(&self) -> usize { 0 }
-        pub fn name(&self, _i: u32) -> &str { "" }
-        pub fn is_dir(&self, _i: u32) -> bool { false }
-        pub fn parent(&self, _i: u32) -> Option<u32> { None }
-        pub fn size(&self, _i: u32) -> u64 { 0 }
-        pub fn allocated(&self, _i: u32) -> u64 { 0 }
-        pub fn weight(&self, _i: u32, _m: Metric) -> u64 { 0 }
-        pub fn files(&self, _i: u32) -> u32 { 0 }
-        pub fn children(&self, _i: u32) -> impl Iterator<Item = u32> + '_ { 0..0 }
-        pub fn remove(&mut self, _i: u32) {}
-        pub fn lies_in(&self, _i: u32, _dir: u32) -> bool { false }
-        pub fn sorted_children(&self, _i: u32, _m: Metric) -> Vec<u32> { Vec::new() }
-        pub fn path(&self, _i: u32) -> PathBuf { self.root.clone() }
-        pub fn find(&self, _path: &Path) -> Option<u32> { None }
-    }
-
-    pub struct DiskScan {
-        root: PathBuf,
-        done: std::sync::atomic::AtomicBool,
-    }
-
-    impl DiskScan {
-        pub fn start(root: PathBuf) -> DiskScan {
-            DiskScan { root, done: std::sync::atomic::AtomicBool::new(false) }
-        }
-        pub fn start_with(root: PathBuf, _fast: impl FnOnce(&Path, &std::sync::atomic::AtomicBool, &Progress) -> Option<DiskTree> + Send + 'static) -> DiskScan {
-            Self::start(root)
-        }
-        pub fn progress(&self) -> (u64, u64) { (0, 0) }
-        pub fn take(&self) -> Option<DiskTree> {
-            if !self.done.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                Some(DiskTree { root: self.root.clone() })
-            } else {
-                None
-            }
-        }
-        pub fn cancel(&self) {}
-    }
-}
+pub mod diskusage;
 
 pub mod docs {
     use std::path::Path;
