@@ -234,7 +234,8 @@ impl Hooks for StartHooks {
         let room = host::monitor_work(cx)
             .zip(host::visible_glass_rect(Kind::Left, cx))
             .map(|((scale, work), glass)| if host::vertical(cx) { work.height() as f32 / scale } else { rf_win::dock::startpage::room_above(glass.top, work.top, scale, geo::GAP) });
-        (START_SIZE.0, room.map_or(START_SIZE.1, rf_win::dock::startpage::panel_height))
+        let d = super::start::dims(cx);
+        (d.w, room.map_or(d.max_h, |room| rf_win::dock::startpage::panel_height_in(d, room)))
     }
     fn redraw(&self, cx: &mut App) {
         // (the growth starting, moving or ending is what moves the field between the panel's top and the island's row: its placeholder follows)
@@ -276,7 +277,8 @@ fn create_start(cx: &mut App) -> bool {
     let Some(island) = panel(cx).and_then(|p| p.left_island.clone()) else { return false };
     let display = cx.primary_display().map(|d| d.id());
     let isl = island.clone();
-    let Some(handle) = open_hidden(START_SIZE, display, near, scale, move |window, cx| StartView::new(isl, window, cx), cx) else { return false };
+    let d = super::start::dims(cx);
+    let Some(handle) = open_hidden((d.w, d.max_h), display, near, scale, move |window, cx| StartView::new(isl, window, cx), cx) else { return false };
     let Ok(hwnd) = handle.update(cx, |_, window, _| crate::look::window::hwnd_of(window)) else { return false };
     let Ok(view) = handle.entity(cx) else { return false };
     let window = handle.window_id();
@@ -560,9 +562,17 @@ fn placed(kind: Kind, glass: Rect, size: (f32, f32), scale: f32, side: Side, wor
     geo::clear_of_islands(rect, &others, scale, work, edge)
 }
 
+pub(super) fn grown_content(id: PanelId, window: Rect, panel: Rect, side: Side) -> Rect {
+    if side == Side::Right && id != OVERFLOW {
+        grow_panels::content_rect_full_width(window, panel)
+    } else {
+        grow_panels::content_rect_in(window, panel, Corner::from(side), id != OVERFLOW)
+    }
+}
+
 /// Where a panel's own content stands: inside the grown glass when it grows, else it is the window.
 fn content_of(id: PanelId, grown: Option<Rect>, panel_rect: Rect, side: Side) -> Rect {
-    grown.map_or(panel_rect, |g| grow_panels::content_rect_in(g, panel_rect, Corner::from(side), id != OVERFLOW))
+    grown.map_or(panel_rect, |g| grown_content(id, g, panel_rect, side))
 }
 
 /// Whether the open panel is dark: the tone of the island it sits above at this moment decides (the island follows what is behind its
@@ -592,7 +602,8 @@ fn open_panel(id: PanelId, cx: &mut App) {
     // the tone is the glass of the island of the active monitor (the panel's own slot remembers the home dock's)
     let island = host::island_glass(kind, cx).unwrap_or_else(|| slot.island.clone());
     let other = p.open.filter(|o| *o != id);
-    let Some(glass) = host::visible_glass_rect(kind, cx) else { return };
+    // (as it is drawn now: a thin dock stays thin under an open panel, and the glass at rest left an empty strip above its row, issue 3327)
+    let Some(glass) = host::current_glass_rect(kind, cx) else { return };
     let dark = dark_now(&island);
     // A panel that grows out of its island (with the setting on) has a window as big as the grown glass; see grow_host.rs.
     let size = hooks.size(cx);
@@ -730,6 +741,16 @@ pub fn layout_applied(cx: &mut App) {
     cx.defer(move |cx| refit(id, None, cx));
 }
 
+/// The side islands' glass on this monitor is drawn at another height (a dock going thin or growing back): the open panel above one of
+/// them, grown or not, is placed again on the new top edge. Deferred like [`layout_applied`]: this comes from the middle island's frame.
+pub fn side_glass_moved(mon: MonId, cx: &mut App) {
+    if host::active(cx) != mon {
+        return;
+    }
+    let Some(id) = panel(cx).and_then(|p| p.open) else { return };
+    cx.defer(move |cx| refit(id, None, cx));
+}
+
 /// The open panel's window is placed again with the size it has (its glass has finished going to a new size: `grow_host::end_resize`).
 pub fn place_again(id: PanelId, cx: &mut App) {
     refit(id, None, cx);
@@ -746,7 +767,7 @@ fn refit(id: PanelId, size: Option<(f32, f32)>, cx: &mut App) {
     let (kind, side, hwnd, hooks) = (slot.kind, slot.side, slot.hwnd, slot.hooks.clone());
     let island = host::island_glass(kind, cx).unwrap_or_else(|| slot.island.clone());
     let Some((scale, work)) = host::monitor_work(cx) else { return };
-    let Some(glass) = host::visible_glass_rect(kind, cx) else { return };
+    let Some(glass) = host::current_glass_rect(kind, cx) else { return };
     let size = size.unwrap_or_else(|| hooks.size(cx));
     let grow_cfg = grow_host::cfg_of(id, cx);
     // The islands may have moved since the panel opened (a pinned or launched app widens the middle island): the grown glass is checked
@@ -769,26 +790,31 @@ fn refit(id: PanelId, size: Option<(f32, f32)>, cx: &mut App) {
     if p.rect == rect && p.content == content {
         return;
     }
+    let moved = p.rect != rect;
     {
         let p = cx.global_mut::<PanelHost>();
         p.rect = rect;
         p.content = content;
     }
-    // (the island's window is raised again in the same task: moving a topmost window puts it at the top of the topmost windows, over the
-    // island's row, which would stay covered and swallow its clicks until the watch looked at the order 50 ms later)
-    let island_above = grown.and_then(|_| grow_host::island_to_raise(cx));
-    // (the glass and the region are in the window's coordinates: they are sent in the same task as the move, not a frame later)
-    let resend = grown.and_then(|_| grow_host::after_move(cx));
-    cx.spawn(async move |_| {
-        geo::show_at(hwnd, rect);
-        if let Some(island) = island_above {
-            rf_win::dock::island::raise(island);
-        }
-        if let Some(resend) = resend {
-            resend();
-        }
-    })
-    .detach();
+    if moved {
+        // (the island's window is raised again in the same task: moving a topmost window puts it at the top of the topmost windows, over the
+        // island's row, which would stay covered and swallow its clicks until the watch looked at the order 50 ms later)
+        let island_above = grown.and_then(|_| grow_host::island_to_raise(cx));
+        // (the glass and the region are in the window's coordinates: they are sent in the same task as the move, not a frame later)
+        let resend = grown.and_then(|_| grow_host::after_move(cx));
+        cx.spawn(async move |_| {
+            geo::show_at(hwnd, rect);
+            if let Some(island) = island_above {
+                rf_win::dock::island::raise(island);
+            }
+            if let Some(resend) = resend {
+                resend();
+            }
+        })
+        .detach();
+    } else if let Some(resend) = grown.and_then(|_| grow_host::after_move(cx)) {
+        cx.spawn(async move |_| resend()).detach();
+    }
     // (and a frame is asked for, outside the update this may be running in: the view's own update cannot be entered again)
     if grown.is_some() {
         cx.defer(move |cx| redraw(id, cx));
@@ -1082,6 +1108,28 @@ pub fn shutdown(cx: &mut App) {
     let p = cx.remove_global::<PanelHost>();
     for s in &p.slots {
         s.hooks.remove(cx);
+    }
+}
+
+#[cfg(test)]
+mod expanded_panel_tests {
+    use super::{CALENDAR, EJECT, NOTIFICATIONS, OVERFLOW, PanelId, Rect, Side, grown_content};
+
+    #[test]
+    fn expanded_right_panels_fill_each_monitor_and_tray_overflow_keeps_its_grid() {
+        for (left, glass_width, scale) in [(0, 1116, 2.0_f32), (-700, 680, 1.25_f32)] {
+            let glass = Rect::from_xywh(left, 120, glass_width, 540);
+            for (panel_id, preferred_width) in [(CALENDAR, 340.0), (NOTIFICATIONS, 380.0), (PanelId::CONTROL_CENTRE, 360.0), (EJECT, 300.0)] {
+                let width = (preferred_width * scale).round() as i32;
+                let panel = Rect::from_xywh(glass.right - width, 130, width, 410);
+                assert_eq!(grown_content(panel_id, glass, panel, Side::Right), Rect::from_xywh(left, 130, glass_width, 410));
+            }
+            let overflow_width = (232.0 * scale).round() as i32;
+            let overflow = Rect::from_xywh(glass.right - overflow_width, 130, overflow_width, 180);
+            assert_eq!(grown_content(OVERFLOW, glass, overflow, Side::Right), overflow);
+            let left_panel = Rect::from_xywh(left, 130, overflow_width, 180);
+            assert_eq!(grown_content(PanelId::START, glass, left_panel, Side::Left), left_panel);
+        }
     }
 }
 

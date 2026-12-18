@@ -184,7 +184,7 @@ pub const KNOWN_EXTS: &[&str] = &[
     "opus", "aiff", "aif", "mid", "zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "xz", "zst", "cab", "iso", "img", "vhd",
     "vhdx", "rs", "c", "h", "cpp", "hpp", "cs", "js", "jsx", "ts", "tsx", "py", "go", "java", "kt", "swift", "rb", "php", "html",
     "htm", "css", "scss", "json", "toml", "yaml", "yml", "xml", "sh", "ps1", "bat", "cmd", "lua", "sql", "vue", "svelte",
-    "dart", "zig", "mjs", "cjs", "ini", "cfg", "lock", "doc", "docx", "odt", "rtf", "pages", "ppt", "pptx", "key", "odp", "xls",
+    "dart", "zig", "mjs", "cjs", "ini", "cfg", "lock", "doc", "docx", "odt", "rtf", "udf", "pages", "ppt", "pptx", "key", "odp", "xls",
     "xlsx", "csv", "ods", "numbers", "pdf", "exe", "msi", "appx", "msix", "dll", "sys", "lnk", "url", "com", "scr", "txt", "md",
     "log", "nfo", "srt", "vtt",
 ];
@@ -206,7 +206,8 @@ pub fn category_for_ext(ext: &str) -> Category {
         | "swift" | "rb" | "php" | "html" | "htm" | "css" | "scss" | "json" | "toml" | "yaml" | "yml"
         | "xml" | "sh" | "ps1" | "bat" | "cmd" | "lua" | "sql" | "vue" | "svelte" | "dart" | "zig" | "jsx_"
         | "mjs" | "cjs" | "ini" | "cfg" | "lock" => Code,
-        "doc" | "docx" | "odt" | "rtf" | "pages" | "ppt" | "pptx" | "key" | "odp" => Document,
+        // (udf: a UYAP document, the Turkish courts' own format)
+        "doc" | "docx" | "odt" | "rtf" | "udf" | "pages" | "ppt" | "pptx" | "key" | "odp" => Document,
         "xls" | "xlsx" | "csv" | "ods" | "numbers" => Spreadsheet,
         "pdf" => Pdf,
         "exe" | "msi" | "appx" | "msix" | "dll" | "sys" | "lnk" | "url" | "com" | "scr" => Executable,
@@ -218,6 +219,13 @@ pub fn category_for_ext(ext: &str) -> Category {
 /// Files the shell can render a content thumbnail for: the types of our own list, and those of `may_have_thumbnail`.
 pub fn has_thumbnail(e: &Entry) -> bool {
     has_sure_thumbnail(e) || may_have_thumbnail(e)
+}
+
+/// Files whose icon is their own picture: a program's logo, a shortcut's target icon, a `.url`'s site icon (`has_unique_icon`). Windows
+/// draws it from the file itself, so there is no content thumbnail to ask for; its icon is what the list shows in its row, and the
+/// preview pane shows that same picture instead of the type's glyph (issue 3290).
+pub fn has_own_icon(e: &Entry) -> bool {
+    !e.is_dir() && !e.is_cloud_placeholder() && rf_win::thumbs::has_unique_icon(&e.ext)
 }
 
 /// The types that are pictured as a matter of course: pictures, videos, PDFs and a few more.

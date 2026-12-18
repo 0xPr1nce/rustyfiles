@@ -50,6 +50,9 @@ pub fn size_cache() -> &'static rf_win::foldersize::FolderSizeCache {
 pub struct Preview {
     target: Option<(PathBuf, Entry)>,
     text: Option<(PathBuf, SharedString)>,
+    /// The code colours of the text above, made off the UI thread by the same highlighter the Space preview uses
+    /// (issue 3679). None while they are on their way and for a file that is not code.
+    spans: Option<(PathBuf, std::sync::Arc<crate::look::viewers::text::Spans>)>,
     folder_size: Option<(PathBuf, Option<rf_win::foldersize::FolderSize>)>,
     /// Media/document properties (duration, resolution, …) for the current target.
     media: Option<(PathBuf, Vec<(&'static str, String)>)>,
@@ -78,8 +81,8 @@ pub struct Preview {
     player: Option<PlayerUi>,
     /// The file whose playback was last stopped part way, where (seconds) and its length: Play on it goes on from there (`left_at`).
     resume: Option<(PathBuf, f64, f64)>,
-    /// The last thumbnail shown, and when the target last changed: while the next file's
-    /// thumbnail loads, the previous one stays up briefly instead of flashing the type icon.
+    /// The last picture shown: it stays briefly while the next file of the same kind loads, so arrowing through photos or videos
+    /// doesn't flash a type icon.
     last_thumb: Option<std::sync::Arc<RenderImage>>,
     /// An item inside an archive and its extracted copy (thumbnails come from the copy).
     archive_copy: Option<(PathBuf, PathBuf)>,
@@ -109,7 +112,7 @@ pub struct Preview {
     diff: Option<((PathBuf, PathBuf), Entity<crate::look::viewers::compare::CompareView>)>,
 }
 
-/// How long the previous thumbnail may stand in for one that is still loading.
+/// How long the previous picture may stand in for one that is still loading.
 const HOLD: std::time::Duration = std::time::Duration::from_millis(300);
 
 struct PlayerUi {
@@ -226,12 +229,57 @@ fn table_preview(id: &'static str, text: &str, ext: &str, p: &Palette) -> AnyEle
     div().id(id).w_full().overflow_x_scroll().child(table).into_any_element()
 }
 
+/// Whether the preview asks the cache for `e`'s own picture: a content thumbnail, or the icon a program, a shortcut or a `.url` draws
+/// for itself (`icons::has_own_icon`, issue 3290). Anything else has no picture to ask for and shows the type's glyph.
+fn has_picture_to_ask(e: &Entry) -> bool {
+    icons::has_thumbnail(e) || icons::has_own_icon(e)
+}
+
+/// The pixel size the pane asks the picture for: a file's own icon comes at 256 px at most (Windows' largest), whatever the box.
+fn pane_ask_px(e: &Entry, want: u32) -> u32 {
+    if icons::has_own_icon(e) { want.min(256) } else { want }
+}
+
+/// Whether the picture of the file shown may stand in, for a moment, for the next file's: between two files of one kind only
+/// (photo to photo, video to video), as it always did there. Across kinds a video's picture stood over a document (issue 3667).
+fn hold_between_same_kind(shown: &Option<(PathBuf, Entry)>, next: &Option<(PathBuf, Entry)>) -> bool {
+    match (shown, next) {
+        (Some((_, a)), Some((_, b))) => icons::category(a) == icons::category(b),
+        _ => false,
+    }
+}
+
+/// What [`Preview::set_target`] does with the item the workspace now points at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TargetDecision {
+    /// Nothing changed in a way the pane shows: keep the stored entry and its picture.
+    Same,
+    /// The same path, size and time, but the entry's name or localized label changed (a rename's
+    /// listing just landed, issue 3526): keep the picture and text open and refresh the stored
+    /// entry only, so the name line follows. A reload here would flash the pane for no reason.
+    Renamed,
+    /// A different item, or the same path with new contents: the full reload below.
+    New,
+}
+
+/// Whether the pane keeps, refreshes or reloads for `next` beside the entry it already shows.
+fn target_decision(shown: &Option<(PathBuf, Entry)>, next: &Option<(PathBuf, Entry)>) -> TargetDecision {
+    match (shown, next) {
+        (Some((a, ea)), Some((b, eb))) if a == b && ea.modified_ms == eb.modified_ms && ea.size == eb.size => {
+            if ea.shown() == eb.shown() { TargetDecision::Same } else { TargetDecision::Renamed }
+        }
+        (None, None) => TargetDecision::Same,
+        _ => TargetDecision::New,
+    }
+}
+
 impl Preview {
     pub fn new(images: Entity<ImageCache>, cx: &mut Context<Self>) -> Self {
         cx.observe(&images, |_, _, cx| cx.notify()).detach();
         Self {
             target: None,
             text: None,
+            spans: None,
             folder_size: None,
             media: None,
             _media_task: None,
@@ -280,8 +328,7 @@ impl Preview {
         cx.notify();
     }
 
-    /// The thumbnail to draw for `e`: its own once loaded; meanwhile, for a short while, the
-    /// previous one (arrow-keying through photos shouldn't flash an icon between them).
+    /// The thumbnail to draw for `e`, with a short hold between files of one kind.
     fn thumb_or_hold(&mut self, dir: &Path, e: &Entry, size: u32, cx: &mut Context<Self>) -> Option<std::sync::Arc<RenderImage>> {
         // an item inside an archive: its extracted copy, once there
         let copy_dir = self
@@ -290,12 +337,13 @@ impl Preview {
             .filter(|(p, _)| p.parent() == Some(dir) && p.file_name().is_some_and(|n| n.to_string_lossy() == *e.name))
             .and_then(|(_, real)| real.parent().map(Path::to_path_buf));
         let dir = copy_dir.as_deref().unwrap_or(dir);
-        let wants = icons::has_thumbnail(e);
+        let wants = has_picture_to_ask(e);
+        let want = pane_ask_px(e, size);
         if wants {
-            self.trace.asked(size, true, self.last_thumb.is_some());
+            self.trace.asked(want, true, self.last_thumb.is_some());
         }
         // (the pane's picture is what the user waits for: it is not made behind the list's own tiles)
-        let thumb = if wants { self.images.update(cx, |c, cx| c.pane_picture(dir, e, size, cx)) } else { None };
+        let thumb = if wants { self.images.update(cx, |c, cx| c.pane_picture(dir, e, want, cx)) } else { None };
         match thumb {
             Some(im) => {
                 self.trace.shown();
@@ -362,7 +410,9 @@ impl Preview {
                 .text_sm()
                 // (right-to-left lines and Markdown blocks are drawn by `rtl_markdown`: the toolkit lays them out left to right)
                 .when(is_table(&e), |d| d.child(table_preview("ql-table", &text, &e.ext, &p)))
-                .when(!is_markdown(&e) && !is_table(&e), |d| d.font_family("Cascadia Mono").child(crate::look::viewers::rtl_markdown::plain_text(&text, window, cx)))
+                .when(!is_markdown(&e) && !is_table(&e), |d| {
+                        d.font_family("Cascadia Mono").child(code_text(&text, self.spans.as_ref().filter(|(sp, _)| *sp == path).map(|(_, s)| s.as_ref()), window, cx))
+                    })
                 .when(is_markdown(&e), |d| d.child(gpui_kit::component::text::TextView::markdown("ql-md", text.clone()).markdown_extensions(crate::look::viewers::rtl_markdown::extensions())))
                 .into_any_element()
         } else {
@@ -376,6 +426,9 @@ impl Preview {
                     let (iw, ih) = ((s.width.0 as f32).max(1.), (s.height.0 as f32).max(1.));
                     let (bw, bh) = self.ql_box.get();
                     let k = (bw / iw).min(bh / ih);
+                    // (a program's or a shortcut's own icon is a 256 px picture of the file, not a photo to stretch over the window:
+                    //  drawn at one image pixel per screen pixel at most — issue 3290)
+                    let k = if icons::has_own_icon(&e) { k.min(window.scale_factor()) } else { k };
                     let me = cx.entity().downgrade();
                     div()
                         .size_full()
@@ -637,7 +690,10 @@ impl Preview {
             rf_win::preview_host::begin_show(owner);
             rf_win::sta::run_preview(move |_| rf_win::preview_host::media_play_from(owner, &media, None, from));
         } else if pl.started {
+            #[cfg(windows)]
             let rect = pl.rect.map(|r| windows::Win32::Foundation::RECT { left: r[0], top: r[1], right: r[2], bottom: r[3] });
+            #[cfg(not(windows))]
+            let rect = pl.rect;
             rf_win::preview_host::begin_show(owner);
             rf_win::sta::run_preview(move |_| rf_win::preview_host::media_play(owner, &media, rect));
         } else {
@@ -692,7 +748,10 @@ impl Preview {
         let first = pl.rect.is_none();
         pl.rect = Some(r);
         let from = pl.resume_at.take().filter(|_| first);
+        #[cfg(windows)]
         let rect = windows::Win32::Foundation::RECT { left: r[0], top: r[1], right: r[2], bottom: r[3] };
+        #[cfg(not(windows))]
+        let rect = r;
         if first {
             rf_win::preview_host::begin_show(owner);
         }
@@ -876,7 +935,10 @@ impl Preview {
             }
         };
         let dark = Palette::for_window(window).dark;
+        #[cfg(windows)]
         let rect = windows::Win32::Foundation::RECT { left: r[0], top: r[1], right: r[2], bottom: r[3] };
+        #[cfg(not(windows))]
+        let rect = r;
         if same_file {
             rf_win::sta::run_preview(move |_| rf_win::preview_host::reposition(rect));
         } else {
@@ -922,13 +984,25 @@ impl Preview {
 
     /// Called by the workspace whenever the focused item may have changed.
     pub fn set_target(&mut self, target: Option<(PathBuf, Entry)>, cx: &mut Context<Self>) {
-        let same = match (&self.target, &target) {
-            (Some((a, ea)), Some((b, eb))) => a == b && ea.modified_ms == eb.modified_ms && ea.size == eb.size,
-            (None, None) => true,
-            _ => false,
-        };
-        if same {
-            return;
+        match target_decision(&self.target, &target) {
+            TargetDecision::Same => return,
+            TargetDecision::Renamed => {
+                // The same file, but the name it is drawn under has changed: a rename whose listing has
+                // just landed (issue 3526), or a folder's localized label arriving. The picture and the
+                // text already open belong to this path and stay; only the stored entry is refreshed, so
+                // the name line shows the new name instead of the one from before the rename. Comparing
+                // only path, size and time used to drop this update, leaving the pane one rename behind.
+                if let (Some((_, eb)), Some((_, stored))) = (&target, &mut self.target) {
+                    *stored = eb.clone();
+                }
+                cx.notify();
+                return;
+            }
+            TargetDecision::New => {}
+        }
+        // A video poster must not stand in for a document while its handler is being looked up.
+        if !hold_between_same_kind(&self.target, &target) {
+            self.last_thumb = None;
         }
         self.target = target;
         self.changed_at = std::time::Instant::now();
@@ -936,7 +1010,7 @@ impl Preview {
             self.trace.selected(&e.ext, e.size);
         }
         // redraw once the hold is over: the icon then shows if the thumbnail still isn't there
-        self._hold_task = Some(cx.spawn(async move |this, cx| {
+        self._hold_task = self.last_thumb.as_ref().map(|_| cx.spawn(async move |this, cx| {
             cx.background_executor().timer(HOLD).await;
             let _ = this.update(cx, |_, cx| cx.notify());
         }));
@@ -944,6 +1018,7 @@ impl Preview {
         self._autoplay_task = None;
         self._task = None;
         self.ts_video = None;
+        self.spans = None;
         self.media = None;
         self._media_task = None;
         self.extra = None;
@@ -1034,23 +1109,34 @@ impl Preview {
                 }
             }
         }
+        // the colours the pane draws code with follow the theme the pane itself is drawn in (issue 3679)
+        let dark = match crate::settings::theme_override() {
+            crate::settings::ThemePref::Light => false,
+            crate::settings::ThemePref::Dark | crate::settings::ThemePref::Black => true,
+            crate::settings::ThemePref::System => matches!(cx.window_appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark),
+        };
         if let Some((path, e)) = &self.target {
             if !e.is_dir() && e.ext.eq_ignore_ascii_case("ts") && e.size > 0 && !e.is_cloud_placeholder() && (!in_archive || e.size <= crate::archive_view::PREVIEW_EXTRACT_MAX) {
                 let path = path.clone();
                 let p2 = path.clone();
                 let read = cx.background_spawn(async move {
-                    let real = if p2.exists() { Some(p2) } else { crate::archive_view::real_copy(&p2) };
+                    let real = if p2.exists() { Some(p2.clone()) } else { crate::archive_view::real_copy(&p2) };
                     match real {
-                        Some(r) if crate::video_thumb::is_video_file(&r) => (true, None),
-                        Some(r) => (false, read_text_head(&r)),
-                        None => (false, None),
+                        Some(r) if crate::video_thumb::is_video_file(&r) => (true, None, None),
+                        Some(r) => {
+                            let text = read_text_head(&r);
+                            let spans = text.as_deref().and_then(|t| crate::look::viewers::text::syntax_highlight(&p2, t, dark));
+                            (false, text, spans)
+                        }
+                        None => (false, None, None),
                     }
                 });
                 self._task = Some(cx.spawn(async move |this, cx| {
-                    let (is_video, text) = read.await;
+                    let (is_video, text, spans) = read.await;
                     let _ = this.update(cx, |v, cx| {
                         v.ts_video = Some((path.clone(), is_video));
-                        v.text = text.map(|t| (path, t.into()));
+                        v.text = text.map(|t| (path.clone(), t.into()));
+                        v.spans = spans.map(|s| (path, std::sync::Arc::new(s)));
                         cx.notify();
                     });
                 }));
@@ -1060,18 +1146,28 @@ impl Preview {
                 let md = is_markdown(e);
                 let read = cx.background_spawn(async move {
                     // inside an archive: the extracted copy (small members only)
-                    let real = if p2.exists() { Some(p2) } else { crate::archive_view::real_copy(&p2) };
+                    let real = if p2.exists() { Some(p2.clone()) } else { crate::archive_view::real_copy(&p2) };
                     // (Markdown without HTML blocks: they close the app, see `html_blocks_as_text`; GitHub's alerts as titled quotes,
                     // as DirectLook shows them, Discord 2026-12-09)
                     real.and_then(|r| read_text_head(&r)).map(|t| {
                         use crate::look::viewers::markdown::{github_alerts, html_blocks_as_text};
-                        if md { html_blocks_as_text(&github_alerts(&t)) } else { t }
+                        if md {
+                            (html_blocks_as_text(&github_alerts(&t)), None)
+                        } else {
+                            let spans = crate::look::viewers::text::syntax_highlight(&p2, &t, dark);
+                            (t, spans)
+                        }
                     })
                 });
                 self._task = Some(cx.spawn(async move |this, cx| {
                     let text = read.await;
                     let _ = this.update(cx, |v, cx| {
-                        v.text = text.map(|t| (path, t.into()));
+                        let (text, spans) = match text {
+                            Some((t, s)) => (Some(t), s),
+                            None => (None, None),
+                        };
+                        v.text = text.map(|t| (path.clone(), t.into()));
+                        v.spans = spans.map(|s| (path, std::sync::Arc::new(s)));
                         cx.notify();
                     });
                 }));
@@ -1163,6 +1259,35 @@ pub(crate) fn item_property_rows(
         rows.push((t!("Öznitelikler"), flags.join(", ")));
     }
     rows
+}
+
+/// The text of the pane with its code colours, from the same highlighter the Space preview uses (issue 3679: the pane showed
+/// a code file as plain text while the Space preview coloured it). Plain text and text with right to left letters keep the
+/// plain drawing: its right to left rows are laid out by `rtl_markdown`, which knows nothing of the colours.
+fn code_text(text: &SharedString, spans: Option<&crate::look::viewers::text::Spans>, window: &Window, cx: &App) -> AnyElement {
+    let Some(spans) = spans.filter(|s| !s.is_empty()) else {
+        return crate::look::viewers::rtl_markdown::plain_text(text, window, cx);
+    };
+    if crate::rtl::has_rtl(text) {
+        return crate::look::viewers::rtl_markdown::plain_text(text, window, cx);
+    }
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .children(text.lines().enumerate().map(|(i, line)| {
+            let raw = spans.get(i).cloned().unwrap_or_default();
+            let (line, raw) = crate::look::viewers::text::expand_tabs(line, &raw);
+            let highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> = raw
+                .into_iter()
+                .filter(|(r, _)| r.end <= line.len() && line.is_char_boundary(r.start) && line.is_char_boundary(r.end))
+                .map(|(r, c)| (r, HighlightStyle { color: Some(rgb(c).into()), ..Default::default() }))
+                .collect();
+            // (an empty line keeps its height)
+            let shown = if line.is_empty() { " ".to_string() } else { line };
+            div().child(StyledText::new(shown).with_highlights(highlights)).into_any_element()
+        }))
+        .into_any_element()
 }
 
 fn read_text_head(path: &Path) -> Option<String> {
@@ -1398,7 +1523,9 @@ impl Preview {
             // Settings › "Windows' icons while pictures load" › "Preview pane": what has no picture shows Windows' own big icon for its
             // type (a folder's, a program's own), as Explorer's preview pane does, instead of ours
             let preview_win_icons = cx.global::<crate::settings::Settings>().effective_windows_preview_icons().applies(e.is_dir());
-            let windows_icon = if thumb.is_none() && preview_win_icons {
+            // (a program's, a shortcut's or a `.url`'s own icon is the file's own picture, not a placeholder for one still loading: it comes
+            //  from `thumb_or_hold` whatever this setting says, so it is not asked for twice — issue 3290)
+            let windows_icon = if thumb.is_none() && preview_win_icons && !icons::has_own_icon(&e) {
                 self.images.update(cx, |c, cx| c.windows_icon(&dir, &e, 256, cx))
             } else {
                 None
@@ -1449,7 +1576,11 @@ impl Preview {
                         .text_xs()
                         // (right-to-left lines and Markdown blocks are drawn by `rtl_markdown`: the toolkit lays them out left to right)
                         .when(is_table(&e), |d| d.p_0().child(table_preview("pv-table", text, &e.ext, &p)))
-                        .when(!md && !is_table(&e), |d| d.font_family("Cascadia Mono").text_color(p.text_secondary).child(crate::look::viewers::rtl_markdown::plain_text(text, window, cx)))
+                        .when(!md && !is_table(&e), |d| {
+                            d.font_family("Cascadia Mono")
+                                .text_color(p.text_secondary)
+                                .child(code_text(text, self.spans.as_ref().filter(|(sp, _)| *sp == path).map(|(_, s)| s.as_ref()), window, cx))
+                        })
                         .when(md, |d| d.child(gpui_kit::component::text::TextView::markdown("pv-md", text.clone()).markdown_extensions(crate::look::viewers::rtl_markdown::extensions()))),
                 );
             }
@@ -1581,8 +1712,10 @@ fn broken_handler_notice(
 
 // ------------------------------------------------------------------ tooltips over the hosted preview
 
+#[cfg(windows)]
 static NEXT_TIP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
+#[cfg(windows)]
 thread_local! {
     /// The tooltips on the screen that keep clear of the hosted preview (UI thread).
     static CLEAR_TIPS: std::cell::RefCell<ClearTips> = std::cell::RefCell::new(ClearTips::default());
@@ -1594,16 +1727,24 @@ thread_local! {
 /// WHY: a tooltip is drawn inside our window, and a PDF, an Office document or a video is drawn by Windows' preview handler in a
 /// window of its own that lies above ours: the toolbar's "Preview pane (Alt+P)" tooltip, which opens just above the pane, was half
 /// covered by the PDF in it (issue 1164; issue 293 is the same for the file list's hover card).
+#[cfg(windows)]
 pub fn clear_of_preview(tip: AnyView, cx: &mut App) -> AnyView {
     let id = NEXT_TIP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     cx.new(|_| ClearTip { tip, id }).into()
 }
 
+#[cfg(not(windows))]
+pub fn clear_of_preview(tip: AnyView, _cx: &mut App) -> AnyView {
+    tip
+}
+
+#[cfg(windows)]
 struct ClearTip {
     tip: AnyView,
     id: u64,
 }
 
+#[cfg(windows)]
 impl Render for ClearTip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let id = self.id;
@@ -1622,6 +1763,7 @@ impl Render for ClearTip {
     }
 }
 
+#[cfg(windows)]
 impl Drop for ClearTip {
     fn drop(&mut self) {
         let id = self.id;
@@ -1634,13 +1776,18 @@ impl Drop for ClearTip {
 ///
 /// WHY: gpui keeps the view of the last tooltip after hiding it (until the next one is built), so the view's going away comes too
 /// late to close the hole: a strip of the pane's own background stayed over the PDF where the tooltip had been (issue 1164).
+#[cfg(windows)]
 fn tips_frame(window: &Window, cx: &mut App) {
     let win = window.window_handle().window_id().as_u64();
     let Some(frame) = CLEAR_TIPS.with(|t| t.borrow_mut().frame(win)) else { return };
     cx.defer(move |_| with_tips(|t| t.sweep(win, frame)));
 }
 
+#[cfg(not(windows))]
+fn tips_frame(_window: &Window, _cx: &mut App) {}
+
 /// `bounds` (window coordinates) in screen pixels, the way [`Preview::place_host`] places the host.
+#[cfg(windows)]
 fn screen_rect(bounds: Bounds<Pixels>, window: &Window) -> windows::Win32::Foundation::RECT {
     let scale = window.scale_factor();
     let origin = window.bounds().origin;
@@ -1650,6 +1797,7 @@ fn screen_rect(bounds: Bounds<Pixels>, window: &Window) -> windows::Win32::Found
 }
 
 /// Changes the tooltips with `f`; the preview thread gets the holes when they changed.
+#[cfg(windows)]
 fn with_tips(f: impl FnOnce(&mut ClearTips)) {
     let Some(holes) = CLEAR_TIPS.with(|t| {
         let mut t = t.borrow_mut();
@@ -1665,6 +1813,7 @@ fn with_tips(f: impl FnOnce(&mut ClearTips)) {
 }
 
 /// The tooltips that keep clear of the hosted preview, and the frames of the windows they are in.
+#[cfg(windows)]
 #[derive(Default)]
 struct ClearTips {
     /// (tooltip, window, the window's frame it was last drawn in, its box in screen pixels)
@@ -1675,6 +1824,7 @@ struct ClearTips {
     sent: Vec<windows::Win32::Foundation::RECT>,
 }
 
+#[cfg(windows)]
 impl ClearTips {
     fn painted(&mut self, id: u64, win: u64, at: windows::Win32::Foundation::RECT) {
         let frame = self.frames.iter().find(|(w, _)| *w == win).map_or(0, |(_, f)| *f);
@@ -1714,7 +1864,7 @@ impl ClearTips {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod clear_tip_tests {
     use super::ClearTips;
     use windows::Win32::Foundation::RECT;
@@ -1846,6 +1996,22 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_stands_in_only_for_the_next_file_of_its_kind() {
+        use std::path::PathBuf;
+        let file = |name: &str| Some((PathBuf::from(name), Entry::new(name, EntryKind::File, 64, 0, 0, 0)));
+        let video = file("clip.mp4");
+        let photo = file("one.jpg");
+        let pdf = file("page.pdf");
+        assert!(!super::hold_between_same_kind(&video, &pdf));
+        assert!(!super::hold_between_same_kind(&video, &photo));
+        assert!(!super::hold_between_same_kind(&photo, &video));
+        assert!(!super::hold_between_same_kind(&photo, &pdf));
+        assert!(!super::hold_between_same_kind(&photo, &None));
+        assert!(super::hold_between_same_kind(&photo, &file("two.png")));
+        assert!(super::hold_between_same_kind(&video, &file("other.mkv")));
+    }
+
+    #[test]
     fn ts_preview_distinguishes_typescript_from_mpeg_stream() {
         let code = Entry::new("app.ts", EntryKind::File, 64, 0, 0, 0);
         let code_path = Path::new(r"C:\src\app.ts");
@@ -1860,5 +2026,62 @@ mod tests {
         let ts_vid = (stream_path.to_path_buf(), true);
         assert_eq!(super::category_for_ts(stream_path, &stream, Some(&ts_vid)), super::Category::Video);
         assert!(super::is_playable_entry(stream_path, &stream, Some(&ts_vid)));
+    }
+
+    /// Issue 3290: a program's, a shortcut's or a `.url`'s icon is its own picture, so the pane asks for it as it asks for a photo's —
+    /// at 256 px at most, Windows' largest icon — while a type whose icon is only its type's keeps the glyph.
+    #[test]
+    fn the_pane_asks_for_a_programs_and_shortcuts_own_icon_at_256_px() {
+        use super::{has_picture_to_ask, pane_ask_px};
+        let file = |name: &str| Entry::new(name, EntryKind::File, 0, 0, 0, 0);
+        for name in ["setup.exe", "tool.scr", "Game.lnk", "docs.url"] {
+            let e = file(name);
+            assert!(has_picture_to_ask(&e), "{name}: its icon is its own picture");
+            assert_eq!(pane_ask_px(&e, 1280), 256, "{name}: asked at Windows' largest icon, not at the box");
+        }
+        // a content thumbnail is still asked at the pane's own size
+        let photo = file("photo.jpg");
+        assert!(has_picture_to_ask(&photo));
+        assert_eq!(pane_ask_px(&photo, 384), 384);
+        // a type icon is no picture to ask for, and neither is a folder named like a program
+        for e in [file("lib.dll"), file("data.msi"), file("notes.txt"), Entry::new("setup.exe", EntryKind::Dir, 0, 0, 0, 0x10)] {
+            assert!(!has_picture_to_ask(&e), "{}", e.name);
+            assert_eq!(pane_ask_px(&e, 384), 384, "{}", e.name);
+        }
+    }
+
+    /// Issue 3526: after a rename the listing arrives under the new name at the same path, size and time.
+    /// The pane must refresh its stored entry there instead of dropping it, or its name line stays one
+    /// rename behind (the old comparison ignored the name); the picture and text stay, so no reload.
+    #[test]
+    fn a_renamed_entry_at_the_same_path_refreshes_instead_of_reloading() {
+        use super::{TargetDecision, target_decision};
+        use std::path::PathBuf;
+        let path = PathBuf::from(r"C:\media\name1.mp4");
+        let shown = Some((path.clone(), Entry::new("name0.mp4", EntryKind::File, 4096, 100, 0, 0)));
+        let renamed = Some((path.clone(), Entry::new("name1.mp4", EntryKind::File, 4096, 100, 0, 0)));
+        assert_eq!(target_decision(&shown, &renamed), TargetDecision::Renamed);
+        // and the refresh `set_target` runs on that decision stores the new name
+        let mut stored = shown.clone();
+        if let (Some((_, eb)), Some((_, slot))) = (&renamed, &mut stored) {
+            *slot = eb.clone();
+        }
+        assert_eq!(stored.unwrap().1.name.as_ref(), "name1.mp4");
+        // a second rename brings the next name, never the previous one back
+        let again = Some((path.clone(), Entry::new("name2.mp4", EntryKind::File, 4096, 100, 0, 0)));
+        let mut stored = Some((path.clone(), Entry::new("name1.mp4", EntryKind::File, 4096, 100, 0, 0)));
+        assert_eq!(target_decision(&stored, &again), TargetDecision::Renamed);
+        if let (Some((_, eb)), Some((_, slot))) = (&again, &mut stored) {
+            *slot = eb.clone();
+        }
+        assert_eq!(stored.unwrap().1.name.as_ref(), "name2.mp4");
+        // the same entry again is no change, and new contents still reload
+        let same = Some((path.clone(), Entry::new("name1.mp4", EntryKind::File, 4096, 100, 0, 0)));
+        assert_eq!(target_decision(&same, &same), TargetDecision::Same);
+        let grown = Some((path.clone(), Entry::new("name1.mp4", EntryKind::File, 8192, 100, 0, 0)));
+        assert_eq!(target_decision(&same, &grown), TargetDecision::New);
+        let other = Some((PathBuf::from(r"C:\media\other.mp4"), Entry::new("other.mp4", EntryKind::File, 4096, 100, 0, 0)));
+        assert_eq!(target_decision(&same, &other), TargetDecision::New);
+        assert_eq!(target_decision(&None, &None), TargetDecision::Same);
     }
 }
