@@ -78,7 +78,8 @@ pub struct Preview {
     player: Option<PlayerUi>,
     /// The file whose playback was last stopped part way, where (seconds) and its length: Play on it goes on from there (`left_at`).
     resume: Option<(PathBuf, f64, f64)>,
-    /// Keep a photo briefly while the next photo loads, so arrowing through photos doesn't flash a type icon.
+    /// The last picture shown: it stays briefly while the next file of the same kind loads, so arrowing through photos or videos
+    /// doesn't flash a type icon.
     last_thumb: Option<std::sync::Arc<RenderImage>>,
     /// An item inside an archive and its extracted copy (thumbnails come from the copy).
     archive_copy: Option<(PathBuf, PathBuf)>,
@@ -108,7 +109,7 @@ pub struct Preview {
     diff: Option<((PathBuf, PathBuf), Entity<crate::look::viewers::compare::CompareView>)>,
 }
 
-/// How long the previous photo may stand in for one that is still loading.
+/// How long the previous picture may stand in for one that is still loading.
 const HOLD: std::time::Duration = std::time::Duration::from_millis(300);
 
 struct PlayerUi {
@@ -236,9 +237,13 @@ fn pane_ask_px(e: &Entry, want: u32) -> u32 {
     if icons::has_own_icon(e) { want.min(256) } else { want }
 }
 
-fn hold_between_photos(shown: &Option<(PathBuf, Entry)>, next: &Option<(PathBuf, Entry)>) -> bool {
-    let photo = |(_, e): &(PathBuf, Entry)| icons::category(e) == Category::Image;
-    shown.as_ref().is_some_and(photo) && next.as_ref().is_some_and(photo)
+/// Whether the picture of the file shown may stand in, for a moment, for the next file's: between two files of one kind only
+/// (photo to photo, video to video), as it always did there. Across kinds a video's picture stood over a document (issue 3667).
+fn hold_between_same_kind(shown: &Option<(PathBuf, Entry)>, next: &Option<(PathBuf, Entry)>) -> bool {
+    match (shown, next) {
+        (Some((_, a)), Some((_, b))) => icons::category(a) == icons::category(b),
+        _ => false,
+    }
 }
 
 /// What [`Preview::set_target`] does with the item the workspace now points at.
@@ -319,7 +324,7 @@ impl Preview {
         cx.notify();
     }
 
-    /// The thumbnail to draw for `e`, with a short hold between photos.
+    /// The thumbnail to draw for `e`, with a short hold between files of one kind.
     fn thumb_or_hold(&mut self, dir: &Path, e: &Entry, size: u32, cx: &mut Context<Self>) -> Option<std::sync::Arc<RenderImage>> {
         // an item inside an archive: its extracted copy, once there
         let copy_dir = self
@@ -338,7 +343,7 @@ impl Preview {
         match thumb {
             Some(im) => {
                 self.trace.shown();
-                self.last_thumb = (icons::category(e) == Category::Image).then(|| im.clone());
+                self.last_thumb = Some(im.clone());
                 Some(im)
             }
             None if wants && self.changed_at.elapsed() < HOLD => self.last_thumb.clone(),
@@ -990,7 +995,7 @@ impl Preview {
             TargetDecision::New => {}
         }
         // A video poster must not stand in for a document while its handler is being looked up.
-        if !hold_between_photos(&self.target, &target) {
+        if !hold_between_same_kind(&self.target, &target) {
             self.last_thumb = None;
         }
         self.target = target;
@@ -1930,18 +1935,19 @@ mod tests {
     }
 
     #[test]
-    fn only_a_photo_can_stand_in_for_the_next_photo() {
+    fn a_picture_stands_in_only_for_the_next_file_of_its_kind() {
         use std::path::PathBuf;
         let file = |name: &str| Some((PathBuf::from(name), Entry::new(name, EntryKind::File, 64, 0, 0, 0)));
         let video = file("clip.mp4");
         let photo = file("one.jpg");
         let pdf = file("page.pdf");
-        assert!(!super::hold_between_photos(&video, &pdf));
-        assert!(!super::hold_between_photos(&video, &photo));
-        assert!(!super::hold_between_photos(&photo, &video));
-        assert!(!super::hold_between_photos(&photo, &pdf));
-        assert!(!super::hold_between_photos(&photo, &None));
-        assert!(super::hold_between_photos(&photo, &file("two.png")));
+        assert!(!super::hold_between_same_kind(&video, &pdf));
+        assert!(!super::hold_between_same_kind(&video, &photo));
+        assert!(!super::hold_between_same_kind(&photo, &video));
+        assert!(!super::hold_between_same_kind(&photo, &pdf));
+        assert!(!super::hold_between_same_kind(&photo, &None));
+        assert!(super::hold_between_same_kind(&photo, &file("two.png")));
+        assert!(super::hold_between_same_kind(&video, &file("other.mkv")));
     }
 
     #[test]
