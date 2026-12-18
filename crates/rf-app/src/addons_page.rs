@@ -41,6 +41,9 @@ struct State {
     /// The themes of the store (`themes.json`), read when the page is first shown.
     themes: Option<Result<ThemeList, String>>,
     themes_loading: bool,
+    /// "Refresh" is reading the list now; what went wrong with the last such read (the list shown stays the one read before).
+    refreshing: bool,
+    refresh_error: Option<String>,
     /// The search box over the add-ons (made by [`ensure_search`] too): the list is short today and will not stay so.
     addon_search: Option<Entity<InputState>>,
     /// The search box over the themes (made by [`ensure_search`]: an input needs a window) and what it was last read as.
@@ -158,6 +161,38 @@ fn load(cx: &mut App) {
             let st = cx.global_mut::<State>();
             st.loading = false;
             st.manifest = Some(got);
+            cx.refresh_windows();
+        });
+    })
+    .detach();
+}
+
+/// The page's "Refresh": reads the add-ons' list again now (the background check reads it every six hours), so new add-ons and
+/// new versions show at once, in the page and in the status bar. The themes' list is read again with it. A read that fails
+/// leaves the list as it was and says so.
+fn refresh_list(cx: &mut App) {
+    let st = state(cx);
+    if st.refreshing {
+        return;
+    }
+    st.refreshing = true;
+    st.refresh_error = None;
+    st.up_to_date.clear();
+    cx.refresh_windows();
+    cx.spawn(async move |cx| {
+        let got = cx.background_spawn(async { addons::fetch_manifest().map(|m| (updates_in(&m), m)) }).await;
+        cx.update(|cx| {
+            let st = state(cx);
+            st.refreshing = false;
+            match got {
+                Ok((ups, m)) => {
+                    *WAITING.lock().unwrap() = ups;
+                    st.manifest = Some(Ok(m));
+                    // (the themes are read again when the page next draws them)
+                    st.themes = None;
+                }
+                Err(e) => st.refresh_error = Some(e),
+            }
             cx.refresh_windows();
         });
     })
@@ -1521,6 +1556,32 @@ pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Yeni sürüm çıkınca kendiliğinden kurulur; HyperDownload bir şey indiriyorsa indirme bitene kadar bekler. Kapalıyken yeni sürüm durum çubuğunda haber verilir.")),
         crate::settings_view::switch("addons-auto-update", p, auto, move |_, cx| crate::settings::update(cx, |s| s.addons_auto_update = !auto)),
     ));
+    // the list read now, and every waiting update at once (the user, 2026-12-18)
+    let (refreshing, refresh_error) = {
+        let st = state(cx);
+        (st.refreshing, st.refresh_error.clone())
+    };
+    let waiting = updates_in(&manifest);
+    let mut buttons = h_flex().gap_2().items_center();
+    if !waiting.is_empty() {
+        let all = waiting.clone();
+        buttons = buttons.child(action("addons-update-all", p, format!("{} ({})", t!("Tümünü güncelle"), waiting.len()), true, move |_, cx| {
+            for info in all.clone() {
+                install(info, cx);
+            }
+        }));
+    }
+    buttons = buttons.child(action("addons-refresh", p, if refreshing { t!("Okunuyor…") } else { t!("Yenile") }, false, |_, cx| refresh_list(cx)));
+    out.push(card(
+        p,
+        L::Package,
+        t!("Eklenti listesi"),
+        Some(t!("Liste açılıştan yarım dakika sonra, sonra altı saatte bir kendiliğinden okunur. Yenile onu şimdi okur: yeni eklentiler ve kurulu eklentilerin yeni sürümleri hemen görünür.")),
+        buttons.into_any_element(),
+    ));
+    if let Some(e) = refresh_error {
+        out.push(notice(p, L::CircleAlert, t!("Eklenti listesi okunamadı"), Some(&e), None));
+    }
     out.push(heading(p, t!("Eklentiler"), (!manifest.addons.is_empty()).then(|| manifest.addons.len().to_string())));
     if manifest.addons.is_empty() {
         out.push(notice(p, L::Package, t!("Şu an kurulabilecek bir eklenti yok."), Some(t!("Yeni eklentiler çıkınca burada görünür.")), None));
