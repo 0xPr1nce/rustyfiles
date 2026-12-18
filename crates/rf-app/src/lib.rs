@@ -75,6 +75,7 @@ mod flyout;
 mod glass;
 #[cfg(windows)]
 mod clip_panel;
+#[cfg(windows)]
 mod glass_watch;
 mod liquid;
 mod layout_panel;
