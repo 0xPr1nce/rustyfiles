@@ -187,7 +187,18 @@ impl StartView {
                 // (offered until the shell has said that the app has no program: see the top of this file)
                 has_program: !self.detail.loaded || self.detail.program.is_some(),
                 pinned_start: self.pins.is_pinned(id),
+                ..Default::default()
             },
+            // (a file, a folder or a program file that is an installed app's own program: the pin a Start tile can hold
+            // is that app's, so the row is offered only when the app is found — a program file also by its file name,
+            // a document or a folder only by its program, never by a name it merely shares with an app)
+            Entry::Item(Item { target: Target::Path { path, .. }, .. }) => {
+                let by_name = matches!(kind_of(entry), Kind::Program);
+                match startpins::app_for_path(path, by_name, &self.apps) {
+                    Some(i) => Facts { pinned_start: self.pins.is_pinned(&self.apps[i].id), pin_start: true, ..Default::default() },
+                    None => Facts::default(),
+                }
+            }
             _ => Facts::default(),
         }
     }
@@ -294,6 +305,13 @@ impl StartView {
             Act::PinStart | Act::UnpinStart => {
                 if let Some(app) = app {
                     self.toggle_pin(&app, cx);
+                } else if let Some(path) = path {
+                    // (the pin is the installed app this file's program belongs to: see `pane_facts`)
+                    let by_name = matches!(kind_of(&entry), Kind::Program);
+                    if let Some(i) = startpins::app_for_path(&path, by_name, &self.apps) {
+                        let app = self.apps[i].clone();
+                        self.toggle_pin(&app, cx);
+                    }
                 }
             }
             Act::PinDock => {
@@ -516,7 +534,7 @@ mod tests {
     fn the_actions_of_a_kind_can_be_told_apart() {
         crate::dock_page::while_turkish(|| {
             for kind in [Kind::App, Kind::Program, Kind::File, Kind::Folder, Kind::Link, Kind::Web, Kind::Setting, Kind::StartMain] {
-                for f in [pane::Facts::default(), pane::Facts { has_program: true, pinned_start: true }] {
+                for f in [pane::Facts::default(), pane::Facts { has_program: true, pinned_start: true, pin_start: true }] {
                     let acts = pane::actions(kind, f);
                     let labels: std::collections::HashSet<&str> = acts.iter().map(|a| face(*a, kind).1).collect();
                     assert_eq!(labels.len(), acts.len(), "{kind:?}");
