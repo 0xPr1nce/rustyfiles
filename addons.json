@@ -60,21 +60,21 @@
     {
       "id": "inalterm",
       "name": "inalterm",
-      "version": "0.1.4",
+      "version": "0.1.7",
       "license": "MIT",
       "by": "rustyfiles",
       "source": "https://github.com/gelenmedya/inalterm",
       "experimental": true,
       "files": {
         "x64": {
-          "url": "https://github.com/gelenmedya/inalterm/releases/download/v0.1.4/inalterm-0.1.4-x64.zip",
-          "sha256": "9f886e5c2b1ba2f974e8957c16ef0a25a55ff55df2091745de60a85253c2c65d",
-          "size": 14767844
+          "url": "https://github.com/gelenmedya/inalterm/releases/download/v0.1.7/inalterm-0.1.7-x64.zip",
+          "sha256": "9a444ecd8548e32051881497135f03d42beb66b849a86e5ecc2aff08ee548c06",
+          "size": 16665109
         },
         "arm64": {
-          "url": "https://github.com/gelenmedya/inalterm/releases/download/v0.1.4/inalterm-0.1.4-arm64.zip",
-          "sha256": "a6e197cf6cffb62a1ab34c1b1a6d7db32a469bd73213e87085b25e6e4c57f698",
-          "size": 14315788
+          "url": "https://github.com/gelenmedya/inalterm/releases/download/v0.1.7/inalterm-0.1.7-arm64.zip",
+          "sha256": "a04d8bdb707f0fd9621d666347a9106e9a1449977875c07de7348f75b1485107",
+          "size": 15769084
         }
       },
       "icon": "https://raw.githubusercontent.com/gelenmedya/inalterm/main/crates/inalterm/assets/icon.svg"
