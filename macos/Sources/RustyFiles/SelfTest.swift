@@ -326,6 +326,10 @@ enum SelfTest {
         let tq = { (q: String) in TagQuery.eval(TagQuery.parse(TagQuery.expression(q) ?? ""), with: { tagged[$0] ?? [] }, all: { ["/a", "/b", "/c"] }) }
         check(tq("tag:red AND work") == ["/b"] && tq("tag:red OR work NOT done") == ["/a", "/b"] && tq("etiket:değil done") == ["/a", "/b"],
               "tag searches with AND, OR and NOT read left to right")
+        let coreErrors: [Error] = [
+            ArchiveError.Failed(message: "no"), FerryError.Io(message: "no"), FsError.Other(path: "/a", message: "no"),
+        ]
+        check(coreErrors.allSatisfy { $0.localizedDescription == "no" }, "an error of the Rust core is shown as its message")
         let held = root.appendingPathComponent("held.txt")
         try? "x".write(to: held, atomically: true, encoding: .utf8)
         let holder = Process()

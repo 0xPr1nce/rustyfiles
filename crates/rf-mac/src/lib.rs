@@ -31,6 +31,7 @@ pub use ferry::{
 };
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
+#[uniffi::export(Display)]
 pub enum FsError {
     /// The folder is gone, or the path names something else.
     #[error("not found: {path}")]
@@ -38,7 +39,8 @@ pub enum FsError {
     /// No permission (on macOS also: the app was not given access to this place in Privacy & Security).
     #[error("permission denied: {path}")]
     PermissionDenied { path: String },
-    #[error("{path}: {message}")]
+    /// The app names the folder itself.
+    #[error("{message}")]
     Other { path: String, message: String },
 }
 
@@ -828,6 +830,13 @@ mod tests {
         f.arrange(SortColumn::Size, false, true, false, String::new(), None, true);
         assert_eq!(f.rows_of_items(both), [0, 1]);
         let _ = (fs::remove_dir_all(&a), fs::remove_dir_all(&b));
+    }
+
+    #[test]
+    fn errors_are_worded_without_the_path_or_the_types_name() {
+        let e = FsError::from_io(Path::new("/some/folder"), std::io::Error::other("the disk is gone"));
+        assert_eq!(e.to_string(), "the disk is gone");
+        assert_eq!(ArchiveError::PasswordNeeded.to_string(), rf_archive::PasswordError::Required.to_string());
     }
 
     fn tempfile_dir(name: &str) -> PathBuf {
