@@ -1902,6 +1902,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Belge açılamadı (zip değil)", "Couldn't open the document (not a zip)"),
     ("Belgede metin bulunamadı", "No text found in the document"),
     ("Belge okunamadı", "Couldn't read the document"),
+    ("Notlar", "Notes"),
+    ("Belgede bir imza var (doğrulanmadı)", "The document carries a signature (not verified)"),
     ("Sayfa okunamadı", "Couldn't read the sheet"),
     ("Çalışma kitabı okunamadı", "Couldn't read the workbook"),
     ("Çalışma kitabında sayfa bulunamadı", "No sheet found in the workbook"),
