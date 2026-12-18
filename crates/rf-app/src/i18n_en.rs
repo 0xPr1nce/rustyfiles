@@ -3366,6 +3366,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Koru", "Keep"),
     ("Kısayol uzantılarını gizle", "Hide shortcut extensions"),
     ("Kısayol oklarını gizle", "Hide shortcut arrows"),
+    ("Masaüstünde kısayol oklarını gizle", "Hide shortcut arrows on the desktop"),
+    ("Klasörlerdeki okları değiştirmez. Dosyalar sayfasında gizlenen oklar burada da gizli kalır.", "Leaves folder arrows unchanged. Arrows hidden under Files stay hidden here too."),
     ("Kısayolların simgesinin köşesindeki küçük ok, klasörlerde ve masaüstünde çizilmez", "The small arrow in the corner of a shortcut's icon is not drawn, in folders and on the desktop"),
     ("Dosya uzantıları açıkken bile .lnk, .url, .pif ve .appref-ms uzantılarını gizler", "Hides .lnk, .url, .pif and .appref-ms extensions even when file extensions are shown"),
     ("Yan ada boyutu", "Side islands size"),

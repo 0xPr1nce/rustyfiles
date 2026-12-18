@@ -1026,7 +1026,8 @@ impl DesktopView {
 
         // A shortcut looks like what it points at, so a copy of a file and a shortcut to it cannot be told apart: its picture gets
         // the small arrow badge Windows draws (our own drawing, over the icon's lower left corner).
-        let badge: Option<AnyElement> = (!it.is_virtual() && !it.is_dir && names::extension_never_shown(&it.name) && !crate::settings::shortcut_arrows_hidden()).then(|| {
+        let badge: Option<AnyElement> = names::arrow(&it.name, it.is_virtual(), it.is_dir,
+            cx.global::<crate::settings::Settings>().desktop_hide_arrows || crate::settings::shortcut_arrows_hidden()).then(|| {
             let side = (icon_l * 0.34).max(10.0);
             div()
                 .absolute()
