@@ -6721,8 +6721,8 @@ fn update_card(p: &Palette, s: &Settings) -> AnyElement {
                 check_updates_now(cx);
                 window.refresh();
             }))
-            .child(button("upd-restart", p, t!("Yeniden başlat ve güncelle"), |_, _| {
-                std::thread::spawn(crate::installer::restart_to_update);
+            .child(button("upd-restart", p, t!("Yeniden başlat ve güncelle"), |_, cx| {
+                crate::installer::restart_to_update_saving(cx);
             }))
             .into_any_element(),
         // (found while "Download updates automatically" is off: downloaded only when asked). Looking again stays possible: a newer

@@ -568,7 +568,19 @@ pub async fn redraw_while_busy(cx: &mut gpui_kit::AsyncApp) {
     cx.update(|cx| cx.refresh_windows());
 }
 
-/// Restarts into the downloaded update. DirectLook is asked to quit first (its exe is replaced).
+/// [`restart_to_update`] as the interface asks for it: every window's open tabs are written first. The restart ends this process
+/// with `exit`, which closes no window, and a session is otherwise saved only when its window closes: after "Restart and update"
+/// the window came back without the folders that were open (issue 3684). Deferred, so that the window whose button was pressed is
+/// not asked for its session while it handles the click.
+pub fn restart_to_update_saving(cx: &mut gpui_kit::App) {
+    cx.defer(|cx| {
+        crate::workspace::save_all_sessions(cx);
+        std::thread::spawn(restart_to_update);
+    });
+}
+
+/// Restarts into the downloaded update. DirectLook is asked to quit first (its exe is replaced). From the interface, call
+/// [`restart_to_update_saving`].
 pub fn restart_to_update() {
     // (inside a package the new version would land in the package's private folder: see `applies_update_at_start`)
     if let Some(package) = rf_win::package::full_name() {
@@ -697,6 +709,20 @@ fn first_start_defaults(cx: &mut gpui_kit::App) {
 
 #[cfg(test)]
 mod tests {
+    /// The restart into an update ends the process without closing a window, so the open tabs are saved by the one way in the
+    /// interface has (issue 3684). No button may start the restart by itself again.
+    #[test]
+    fn every_restart_button_saves_the_open_tabs_first() {
+        for (name, src) in [
+            ("settings_view.rs", include_str!("settings_view.rs")),
+            ("status_center.rs", include_str!("status_center.rs")),
+            ("workspace.rs", include_str!("workspace.rs")),
+        ] {
+            assert!(!src.contains("spawn(crate::installer::restart_to_update)"), "{name} restarts without saving the session");
+            assert!(src.contains("restart_to_update_saving(cx)"), "{name}");
+        }
+    }
+
     use super::{DAY_MS, build_stamp, donate_answered, donate_due, is_beta, star_due, takes_betas, takes_over_at_first_start, turns_dialogs_on, within};
 
     #[test]

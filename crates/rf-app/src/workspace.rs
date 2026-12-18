@@ -9462,8 +9462,8 @@ impl Workspace {
                             .child(Icon::new(L::RefreshCw).size(px(12.)))
                             .child(t!("Güncelleme hazır"))
                             .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Yeniden başlat ve güncelle")).build(w, cx))
-                            .on_click(|_, _, _| {
-                                std::thread::spawn(crate::installer::restart_to_update);
+                            .on_click(|_, _, cx| {
+                                crate::installer::restart_to_update_saving(cx);
                             })
                     }))
                     // an add-on's new version: one click installs it (Settings › Add-ons can do it by itself)
