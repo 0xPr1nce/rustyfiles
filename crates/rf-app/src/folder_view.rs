@@ -3582,6 +3582,11 @@ impl FolderView {
             self.shell_trail.clear();
             self.search_stage = None;
             self.visible.clear();
+            // (issue 3669: the grouped rows belong to the old listing. Keeping them lets Photos read
+            // visible indices that are already gone while the next folder loads)
+            self.rows.clear();
+            self.row_of_vi.clear();
+            self.photo_layout = None;
             self.selected.clear();
             self.cursor = None;
             self.anchor = None;
