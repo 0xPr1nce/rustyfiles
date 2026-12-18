@@ -65,8 +65,8 @@ fn sql_for(root: &Path, query: &str, max: usize) -> anyhow::Result<String> {
 
 /// `query` with `content:` written as the property's canonical name, `System.Search.Contents:`.
 ///
-/// WHY (issue 2888: `content:"..."` found nothing where Explorer found the files): the query helper reads property keywords in the
-/// language of Windows, so on a Finnish Windows only `sisältö:` is the content keyword and `content:word` went into the SQL as the
+/// WHY (`content:word` found nothing on a Finnish Windows where `sisältö:word` found the files): the query helper reads property
+/// keywords in the language of Windows, so on a Finnish Windows only `sisältö:` is the content keyword and `content:word` went into the SQL as the
 /// word "content:word" (`CONTAINS(*,'"content:word*"')`, 0 hits). The canonical name is read in every language: measured on a Finnish
 /// Windows 11, `System.Search.Contents:word` gave the same SQL and the same hits as `sisältö:word`. Words in double quotes are left
 /// as they are. Pure.
@@ -251,7 +251,7 @@ mod tests {
         assert_eq!(path_of_item_url("file:"), None);
     }
 
-    /// Issue 2888: `content:` reaches the query helper by the canonical name, which it reads in every language.
+    /// `content:` reaches the query helper by the canonical name, which it reads in every language (not only English).
     #[test]
     fn content_is_asked_by_its_canonical_name() {
         assert_eq!(canonical_keywords("content:Kardex"), "System.Search.Contents:Kardex");
