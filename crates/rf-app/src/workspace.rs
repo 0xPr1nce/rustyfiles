@@ -13348,6 +13348,7 @@ mod picker_single_pane_tests {
 #[cfg(test)]
 mod launch_reuse_tests {
     use super::{WIN_E_ARG, names_no_folder};
+    use std::path::PathBuf;
 
     #[test]
     fn a_request_without_a_folder_is_a_plain_start_win_e_or_home() {
