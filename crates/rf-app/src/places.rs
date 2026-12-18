@@ -560,7 +560,10 @@ fn load_cloud_and_wsl() -> Vec<Pinned> {
         }
     }
     // (issue 3259: only G: and H: were looked at, so a folder on D:, or a virtual drive with another letter, was never listed)
+    #[cfg(windows)]
     let installed = windows_registry::CURRENT_USER.open(r"Software\Google\DriveFS").is_ok();
+    #[cfg(not(windows))]
+    let installed = false;
     let network: Vec<char> = rf_win::drives::mapped_drives().into_iter().map(|(l, _)| l).collect();
     let present: Vec<char> = ('A'..='Z').filter(|&l| !network.contains(&l) && rf_win::drives::letter_present(l)).collect();
     for path in google_drive_candidates(&present, dirs::home_dir().as_deref(), installed) {
@@ -579,6 +582,7 @@ fn load_cloud_and_wsl() -> Vec<Pinned> {
         add(r.name, r.path, L::Cloud, shell_icon);
     }
     // WSL distributions registered for this user
+    #[cfg(windows)]
     if let Ok(lxss) = windows_registry::CURRENT_USER.open(r"Software\Microsoft\Windows\CurrentVersion\Lxss") {
         if let Ok(keys) = lxss.keys() {
             for k in keys {
@@ -981,7 +985,7 @@ impl Places {
             // thread and not in the piece the sidebar waits for
             let pin_paths: Vec<PathBuf> = pinned.iter().chain(user_folders.iter().map(|(_, f)| f)).flat_map(|p| crate::nav_touch::label_paths(&p.path)).collect();
             let pin_names = cx.background_spawn(async move { rf_win::localized::warm(pin_paths) });
-            let _ = this.update(cx, |p, cx| {
+            let gone = this.update(cx, |p, cx| {
                 // Demo hook (#3065): with RUSTYFILES_EJECT_FAKE=1 a made-up removable Z: drive is listed until it is force-stopped,
                 // and comes back once it is reconnected (the same switch the Dock's eject panel uses).
                 if std::env::var_os("RUSTYFILES_EJECT_FAKE").is_some() {
@@ -1009,10 +1013,6 @@ impl Places {
                     .map(|d| d.letter)
                     .filter(|l| !drives.iter().any(|d| d.letter == *l) && !rf_win::drives::letter_present(*l))
                     .collect();
-                for letter in gone {
-                    log::info!("places: {letter}: is gone; panes on it go Home");
-                    crate::workspace::release_drive(letter, cx);
-                }
                 p.pinned = pinned;
                 p.user_folders = user_folders;
                 p.drives = drives;
@@ -1023,7 +1023,22 @@ impl Places {
                 p.loaded = true;
                 p.remember_read();
                 cx.notify();
+                gone
             });
+            // The panes on a drive that is gone go Home AFTER the places are updated, not inside that update: a pane that goes Home
+            // asks the places for its lists, and an entity cannot be updated while it is being updated. Inside, rustyfiles ended
+            // with "cannot update Places while it is already being updated" when a Cryptomator vault locked with a tab in it
+            // (issue 3706); any drive that went away under an open tab took the same way.
+            if let Ok(gone) = gone
+                && !gone.is_empty()
+            {
+                let _ = cx.update(|cx| {
+                    for letter in gone {
+                        log::info!("places: {letter}: is gone; panes on it go Home");
+                        crate::workspace::release_drive(letter, cx);
+                    }
+                });
+            }
             let (recent, cloud) = extras.await;
             let _ = this.update(cx, |p, cx| {
                 // (the cloud entries can take seconds: the watch may have read the recent items again meanwhile)

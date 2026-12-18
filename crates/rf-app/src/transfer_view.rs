@@ -376,7 +376,9 @@ pub(crate) fn strip(ops: &Entity<Ops>, p: &Palette, avail: f32, cx: &App) -> Opt
         let ops = ops.clone();
         move |_: &ClickEvent, window: &mut Window, cx: &mut App| open_center(&ops, window, cx)
     };
-    let main = || {
+    // (its tooltip names the Status Center it opens, except under a failure: there it is the whole reason, as the strip
+    // cuts it, and an SFTP cut's "Not copied" lists the items left on the server)
+    let main = |tip: String| {
         h_flex()
             .id("transfer-strip-main")
             .h_full()
@@ -388,7 +390,7 @@ pub(crate) fn strip(ops: &Entity<Ops>, p: &Palette, avail: f32, cx: &App) -> Opt
             .rounded(theme::RADIUS_SM)
             .cursor_pointer()
             .hover(|s| s.bg(p.hover))
-            .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Durum Merkezi")).build(w, cx))
+            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
             .on_click(center.clone())
     };
     let words = |s: String, color: Hsla| div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().text_color(color).child(s);
@@ -402,7 +404,7 @@ pub(crate) fn strip(ops: &Entity<Ops>, p: &Palette, avail: f32, cx: &App) -> Opt
         return Some(
             frame
                 .child(
-                    main()
+                    main(failure_text(v))
                         .child(Icon::new(L::CircleAlert).size(px(14.)).text_color(p.danger))
                         .child(words(failure_text(v), p.text)),
                 )
@@ -426,7 +428,7 @@ pub(crate) fn strip(ops: &Entity<Ops>, p: &Palette, avail: f32, cx: &App) -> Opt
                 .border_color(p.accent.opacity(0.45))
                 .rounded(theme::RADIUS_SM)
                 .child(
-                    main()
+                    main(t!("Durum Merkezi").to_string())
                         .child(Icon::new(L::CircleAlert).size(px(14.)).text_color(p.accent))
                         .child(words(question_text(v), p.text)),
                 )
@@ -483,7 +485,7 @@ pub(crate) fn strip(ops: &Entity<Ops>, p: &Palette, avail: f32, cx: &App) -> Opt
     Some(
         frame
             .child(
-                main()
+                main(t!("Durum Merkezi").to_string())
                     .when(fit.text, |d| d.child(words(text, p.text)))
                     .child(bar(p, v.frac, accent, Some(96.)))
                     .child(div().w(px(36.)).flex_shrink_0().text_right().text_color(p.text).child(pct))
