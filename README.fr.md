@@ -297,7 +297,7 @@ Le gestionnaire de téléchargement de rustyfiles, un module complémentaire : P
 
 ## Modules complémentaires
 
-Paramètres › Modules complémentaires en propose deux autres, installés de la même façon et faits par nous (MIT) : **HyperTask**, un gestionnaire de tâches dont la fenêtre ne se fige jamais ([code source](https://github.com/gelenmedya/hypertask)), que le Dock peut ouvrir à la place du Gestionnaire des tâches de Windows, et **inalterm**, un terminal GPU pour Windows (expérimental, [code source](https://github.com/gelenmedya/inalterm)). Pour l'instant seulement sur main, dans la prochaine version : la page est une boutique de cartes, chacune marquée rustyfiles ou Communauté, avec une partie Thèmes qui installe un thème de couleurs et l'applique.
+Paramètres › Modules complémentaires en propose deux autres, installés de la même façon et faits par nous (MIT) : **HyperTask**, un gestionnaire de tâches dont la fenêtre ne se fige jamais ([code source](https://github.com/gelenmedya/hypertask)), que le Dock peut ouvrir à la place du Gestionnaire des tâches de Windows, et **inalterm**, un terminal GPU pour Windows (expérimental, [code source](https://github.com/gelenmedya/inalterm)). La page est une boutique : une liste dont les lignes s'ouvrent pour les détails, chaque module marqué rustyfiles ou Communauté, avec une partie Thèmes qui installe un thème de couleurs et l'applique.
 
 ## Expérimental sous Windows : HyperGlass, le Dock et le bureau
 
@@ -316,7 +316,7 @@ Désactivé par défaut et encore jeune : construit et essayé sur un seul PC à
 - **Style du Dock** (Paramètres › Dock) : îlots séparés ou une seule barre, et les applications peuvent se placer juste à côté de Démarrer et de la recherche.
 - **HyperIsland** (Paramètres › Dock › HyperIsland, désactivé par défaut) : l'îlot du milieu grandit vers le haut pour montrer ce qui vient de changer : le volume, la luminosité, le morceau qui a démarré, un casque, le chargeur, la langue du clavier, une clé USB qu'on peut retirer sans risque.
 - **Comme shell.** Sans l'Explorateur, <kbd>Win</kbd>+<kbd>R</kbd>, <kbd>Win</kbd>+<kbd>I</kbd> et <kbd>Win</kbd>+<kbd>Space</kbd> fonctionnent, les Paramètres de Windows s'ouvrent, et une capture d'écran se fait avec <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>, le bouton du centre de contrôle ou `rustyfiles --snip` ; sa notification peut copier le texte de l'image, lu par l'OCR de Windows.
-- **HyperMouse** (pour l'instant seulement sur main, désactivé par défaut) : le mouvement du pointeur se floute, et le pointeur grossit quand vous secouez la souris.
+- **HyperMouse** (désactivé par défaut) : le mouvement du pointeur se floute, et le pointeur grossit quand vous secouez la souris.
 - **La luminosité de chaque écran.** Windows n'a un curseur que pour l'écran intégré d'un ordinateur portable ; le centre de contrôle du Dock en a un pour chaque écran. Les écrans externes se règlent par DDC/CI, que presque tous les écrans de bureau des quinze dernières années parlent par DisplayPort, HDMI et DVI. Si un écran n'a pas de curseur, vérifiez que DDC/CI est activé dans son propre menu ; certaines stations d'accueil, certains commutateurs KVM et certains adaptateurs ne le transmettent pas.
 
 </details>
