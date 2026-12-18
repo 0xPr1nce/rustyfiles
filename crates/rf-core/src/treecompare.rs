@@ -25,7 +25,7 @@
 
 use std::collections::HashMap;
 
-use crate::panecompare::{self, ContentChecks, Item, Mark, name_key};
+use crate::panecompare::{self, ContentChecks, ContentPair, Item, Mark, name_key};
 
 /// The left or the right tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -53,8 +53,9 @@ pub trait TreeSource {
     fn list(&mut self, side: Side, rel: &str) -> std::io::Result<Vec<TreeItem>>;
 
     /// Whether the file at `left` (under the left root) and the one at `right` have the same bytes; `None` when the reading was
-    /// cancelled. Asked only with [`Options::contents`], for files of the same name, size and time.
-    fn same_content(&mut self, _left: &str, _right: &str) -> std::io::Result<Option<bool>> {
+    /// cancelled. Asked only with [`Options::contents`], for files of the same name, size and time; `pair` holds those facts (a
+    /// source may answer from a check made earlier on the same facts instead of reading).
+    fn same_content(&mut self, _left: &str, _right: &str, _pair: &ContentPair) -> std::io::Result<Option<bool>> {
         Ok(Some(true))
     }
 }
@@ -159,6 +160,22 @@ fn join(parent: &str, name: &str) -> String {
     if parent.is_empty() { name.to_string() } else { format!("{parent}\\{name}") }
 }
 
+/// The key (as [`Found::key`] has it) of the item `name` in the folder whose key is `parent`.
+pub fn child_key(parent: &str, name: &str) -> String {
+    join(parent, &name_key(name))
+}
+
+/// The key of the folder `dir` under `root` ("" for the root itself), or `None` when `dir` is not under `root`.
+pub fn key_under(root: &std::path::Path, dir: &std::path::Path) -> Option<String> {
+    let rest = dir.strip_prefix(root).ok()?;
+    let mut key = String::new();
+    for c in rest.components() {
+        let std::path::Component::Normal(name) = c else { return None };
+        key = child_key(&key, &name.to_string_lossy());
+    }
+    Some(key)
+}
+
 /// Walks the two trees of `source` from their roots, giving every item that differs to `found` (a folder with something different
 /// inside as [`Mark::DiffersInside`] on both sides, after its contents). `cancelled` is asked before every listing and every file
 /// read.
@@ -253,7 +270,7 @@ fn level(
                 break;
             }
             let left = join(&left_rel, &pair.left_name);
-            match source.same_content(&left, &join(&right_rel, &pair.right_name)) {
+            match source.same_content(&left, &join(&right_rel, &pair.right_name), &pair) {
                 Ok(Some(same)) => {
                     out.files_read += 1;
                     checks.insert(pair.key.clone(), pair.checked(same));
@@ -365,7 +382,7 @@ mod tests {
             map.get(rel).cloned().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, format!("no folder {rel}")))
         }
 
-        fn same_content(&mut self, left: &str, _right: &str) -> std::io::Result<Option<bool>> {
+        fn same_content(&mut self, left: &str, _right: &str, _pair: &ContentPair) -> std::io::Result<Option<bool>> {
             self.reads.set(self.reads.get() + 1);
             Ok(Some(!self.other_contents.contains(left)))
         }
@@ -560,6 +577,16 @@ mod tests {
         assert_eq!(out.too_deep, 1);
         assert!(rows.is_empty(), "{rows:?}");
         assert!(!out.complete());
+    }
+
+    #[test]
+    fn keys_of_folders_under_a_root() {
+        let root = std::path::Path::new("base");
+        assert_eq!(key_under(root, root).as_deref(), Some(""));
+        assert_eq!(key_under(root, &root.join("Photos").join("İz")).as_deref(), Some("photos\\i\u{307}z"));
+        assert_eq!(key_under(root, std::path::Path::new("elsewhere")), None);
+        assert_eq!(child_key("photos", "A.JPG"), "photos\\a.jpg");
+        assert_eq!(child_key("", "A.JPG"), "a.jpg");
     }
 
     /// 100 folders of 10 folders of 100 files on each side, made up as they are listed (nothing is held), with one file of

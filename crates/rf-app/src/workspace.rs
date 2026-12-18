@@ -3461,6 +3461,22 @@ impl Workspace {
         pane.update(cx, |v, cx| v.select_compare_differences(cx));
     }
 
+    /// "Alt klasörleri de karşılaştır": the subfolders of the two panes compared too, or no longer; the tab's comparison started
+    /// first if it is not on (and then the subfolders are switched on).
+    fn compare_subfolders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.tabs[self.active].left.read(cx).is_compared() {
+            self.toggle_compare(window, cx);
+        }
+        let Tab { left, right, .. } = self.tabs[self.active].clone();
+        let Some(right) = right else { return };
+        let on = !left.read(cx).compare_subfolders();
+        left.update(cx, |v, cx| {
+            v.set_compare_subfolders(on);
+            cx.notify();
+        });
+        right.update(cx, |_, cx| cx.notify());
+    }
+
     /// The files that only their contents can tell apart (same name, size and time in both panes) read and compared, the tab's
     /// comparison started first if it is not on.
     fn compare_contents(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -9329,7 +9345,8 @@ impl Workspace {
                         .gap_2()
                         .items_center()
                         .child(Icon::new(L::GitCompareArrows).size(px(12.)))
-                        .children(crate::folder_view::compare::summary_chips(&marks.summary, p))
+                        .children(crate::folder_view::compare::summary_chips(&marks.summary, tab.compare_tree_busy(), p))
+                        .children(tab.compare_tree_chips(p))
                         .child(
                             div()
                                 .id("cmp-end")
@@ -11712,6 +11729,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &ToggleDualPane, window, cx| this.toggle_dual_pane(window, cx)))
             .on_action(cx.listener(|this, _: &ComparePanes, window, cx| this.toggle_compare(window, cx)))
             .on_action(cx.listener(|this, _: &CompareContents, window, cx| this.compare_contents(window, cx)))
+            .on_action(cx.listener(|this, _: &CompareSubfolders, window, cx| this.compare_subfolders(window, cx)))
             .on_action(cx.listener(|this, _: &SelectCompareDifferences, window, cx| this.select_compare_differences(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleShelf, _, cx| this.toggle_shelf(cx)))
             .on_action(cx.listener(|_, _: &ToggleFullscreen, window, _| window.toggle_fullscreen()))
