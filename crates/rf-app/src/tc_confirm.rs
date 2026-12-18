@@ -161,13 +161,18 @@ fn start_transfer(kind: Transfer, paths: Vec<PathBuf>, dest: PathBuf, cx: &mut A
 
 /// F8 / Delete: lists `paths` and says where they go (the Recycle Bin, or gone for good); OK runs `run`.
 pub(crate) fn show_delete(paths: &[PathBuf], permanent: bool, run: impl Fn(&mut App) + 'static, window: &mut Window, cx: &mut App) {
-    let n = crate::i18n::items(paths.len());
+    show_delete_named(item_names(paths), permanent, run, window, cx)
+}
+
+/// [`show_delete`] for items that are told by their names (a phone's items: their paths are shell ids, not names).
+pub(crate) fn show_delete_named(names: Vec<String>, permanent: bool, run: impl Fn(&mut App) + 'static, window: &mut Window, cx: &mut App) {
+    let n = crate::i18n::items(names.len());
     let message = if permanent {
         t!("{items} geri alınamayacak şekilde silinsin mi?").replace("{items}", &n)
     } else {
         t!("{items} geri dönüşüm kutusuna taşınsın mı?").replace("{items}", &n)
     };
-    let form = body(item_names(paths), None, Rc::default());
+    let form = body(names, None, Rc::default());
     let ok = Button::new(t!("Sil"), if permanent { Kind::Danger } else { Kind::Primary }, move |_, _, cx| {
         run(cx);
         Ok(())
