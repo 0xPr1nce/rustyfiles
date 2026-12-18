@@ -378,6 +378,7 @@ pub mod installer {
     pub fn check(_download: bool) {}
     pub fn download_available() {}
     pub fn restart_to_update() {}
+    pub fn restart_to_update_saving(_cx: &mut App) {}
     pub fn count_start(_cx: &mut App) {}
     pub fn donate_due(_s: &crate::settings::Settings) -> bool { false }
     pub fn star_due(_s: &crate::settings::Settings) -> bool { false }

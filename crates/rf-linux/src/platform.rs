@@ -4691,6 +4691,9 @@ pub mod shell {
 
     pub fn is_inalterm(_program: &str) -> bool { false }
     pub fn is_inalterm_selected() -> bool { false }
+    pub fn run_elevated(_program: &std::path::Path, _args: &[String], _dir: &std::path::Path) -> anyhow::Result<()> {
+        anyhow::bail!("starting a program as administrator is not supported on Linux")
+    }
 }
 
 pub mod single_instance {
