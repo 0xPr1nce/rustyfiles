@@ -1385,10 +1385,12 @@ fn install_theme(info: ThemeInfo, cx: &mut App) {
             })
             .await;
         cx.update(|cx| {
-            // (a theme that is the one in use is read again: its colours may have changed)
+            // (a theme that is the one in use is read again: its colours or type may have changed)
             if got.is_ok() && cx.global::<crate::settings::Settings>().theme_folder == id {
                 crate::themes::set("");
                 crate::themes::set(&id);
+                cx.global::<crate::settings::Settings>().apply_text_size();
+                crate::settings::apply_component_theme(cx);
             }
             let st = cx.global_mut::<State>();
             st.busy.remove(&key);

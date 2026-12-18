@@ -1467,7 +1467,7 @@ pub struct Settings {
     pub cursor_shake: bool,
     /// UI font family; `None` = Segoe UI Variable / system.
     pub font: Option<String>,
-    /// The text size of the file manager's windows, percent of the usual (87, 100 or 112). Issue 89: "For lower resolution screens,
+    /// The text size of the file manager's windows, percent of the usual (87, 93, 100, 112 or 125). Issue 89: "For lower resolution screens,
     /// the current font size is too large". It sets the windows' base size, which the texts are measured in.
     #[serde(skip_serializing_if = "is_hundred")]
     pub text_percent: u16,
@@ -2791,6 +2791,12 @@ pub fn text_rem() -> f32 {
     rem_for(TEXT_PERCENT.load(Ordering::Relaxed))
 }
 
+impl Settings {
+    pub(crate) fn apply_text_size(&self) {
+        TEXT_PERCENT.store(crate::themes::text_percent().unwrap_or(self.text_percent), Ordering::Relaxed);
+    }
+}
+
 /// The text size as a factor of the usual (0.75 to 1.25), for the measures given in px.
 pub fn text_scale() -> f32 {
     text_rem() / 16.0
@@ -3274,7 +3280,7 @@ impl Settings {
         SOLID_CLEARTYPE.store(self.solid_cleartype, Ordering::Relaxed);
         EXPLORER_METRICS.store(self.windows_file_explorer_theme && self.explorer_metrics, Ordering::Relaxed);
         COMPACT_MENUS.store(self.windows_file_explorer_theme && self.compact_menus, Ordering::Relaxed);
-        TEXT_PERCENT.store(self.text_percent, Ordering::Relaxed);
+        self.apply_text_size();
         COMMAND_BAR_HEIGHT.store(self.command_bar_height, Ordering::Relaxed);
         DOCK_ON_RIGHT.store(self.dock_position == DockPosition::Right, Ordering::Relaxed);
         MAIN_ONLY.store(main_window_only(self.backdrop), Ordering::Relaxed);
@@ -3415,12 +3421,13 @@ pub fn apply_component_theme(cx: &mut App) {
         t.tokens.popover = p.card_bg.into();
         t.popover_foreground = p.text;
     });
-    // the chosen font, else Windows 11's own typeface (optical sizes) when present
+    // A theme overrides the chosen family only while it is active and the family is available.
     let explorer_font = {
         let s = cx.global::<Settings>();
         s.windows_file_explorer_theme && s.explorer_metrics
     };
-    if let Some(f) = cx.global::<Settings>().font.clone() {
+    crate::themes::prepare_font(cx);
+    if let Some(f) = crate::themes::font().or_else(|| cx.global::<Settings>().font.clone()) {
         // the built-in Inal Sans is loaded only when it is the chosen font
         crate::ui_font::prepare(&f, cx);
         Theme::update(cx, |t| t.font_family = f.into());
@@ -3430,6 +3437,8 @@ pub fn apply_component_theme(cx: &mut App) {
         Theme::update(cx, |t| t.font_family = "Segoe UI".into());
     } else if std::path::Path::new(r"C:\Windows\Fonts\SegUIVar.ttf").exists() {
         Theme::update(cx, |t| t.font_family = "Segoe UI Variable Text".into());
+    } else {
+        Theme::update(cx, |t| t.font_family = ".SystemUIFont".into());
     }
 }
 
