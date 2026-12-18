@@ -336,6 +336,16 @@ pub fn installed(id: &str) -> Option<Installed> {
     (valid_version(&i.version) && !i.exe.contains(['/', '\\', ':']) && d.join(&i.version).join(&i.exe).is_file()).then_some(i)
 }
 
+/// Whether any add-on at all is installed (a folder with its `installed.json` in the add-ons' folder, or in the one they were kept
+/// in before): the background check asks the web for the list only then. Reads a folder: call it off the interface thread.
+pub fn any_installed() -> bool {
+    [root(), old_root()].into_iter().flatten().any(|r| holds_an_addon(&r))
+}
+
+fn holds_an_addon(root: &Path) -> bool {
+    std::fs::read_dir(root).is_ok_and(|d| d.flatten().any(|e| e.path().join(INSTALLED).is_file()))
+}
+
 /// The folder name of an add-on's browser extension, beside its version folders.
 const EXTENSION_DIR: &str = "extension";
 
@@ -740,6 +750,19 @@ mod tests {
         assert_eq!(super::start_entry_action(Some(own), Some(v1), true, ours), None, "the user's own shortcut stays");
         assert_eq!(super::start_entry_action(Some(own), None, true, ours), None);
         assert_eq!(super::start_entry_action(None, None, true, ours), None);
+    }
+
+    /// The background check for updates asks the web only when an add-on is installed, whichever it is.
+    #[test]
+    fn any_folder_with_its_installed_file_counts_as_an_installed_add_on() {
+        let root = std::env::temp_dir().join(format!("rf-addons-any-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(!super::holds_an_addon(&root), "no folder at all");
+        std::fs::create_dir_all(root.join("hypertask")).unwrap();
+        assert!(!super::holds_an_addon(&root), "a folder without its installed file is no add-on");
+        std::fs::write(root.join("hypertask").join(super::INSTALLED), b"{}").unwrap();
+        assert!(super::holds_an_addon(&root), "HyperTask alone is enough: not only HyperDownload");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
