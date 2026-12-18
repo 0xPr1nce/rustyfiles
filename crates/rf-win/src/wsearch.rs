@@ -86,8 +86,8 @@ fn canonical_keywords(query: &str) -> String {
         if c == '"' {
             quoted = !quoted;
         }
-        // (a keyword starts a word: after a space, a bracket or NOT's "-")
-        at_start = c.is_whitespace() || c == '(' || c == '-';
+        // (a keyword starts a word: after a space, a bracket or a "-" that starts a word itself, as in "-content:x")
+        at_start = c.is_whitespace() || c == '(' || (c == '-' && at_start);
         out.push(c);
         rest = &rest[c.len_utf8()..];
     }
@@ -259,6 +259,7 @@ mod tests {
         assert_eq!(canonical_keywords("report (content:x OR -content:y)"), "report (System.Search.Contents:x OR -System.Search.Contents:y)");
         // not a keyword: inside a word, inside quotes, the localized keyword, nothing
         assert_eq!(canonical_keywords("mycontent:x"), "mycontent:x");
+        assert_eq!(canonical_keywords("foo-content:x"), "foo-content:x");
         assert_eq!(canonical_keywords(r#""content:x" sisältö:y"#), r#""content:x" sisältö:y"#);
         assert_eq!(canonical_keywords(""), "");
     }
