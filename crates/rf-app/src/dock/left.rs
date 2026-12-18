@@ -660,7 +660,7 @@ impl Render for LeftIsland {
             }
             start_button::custom_logo(img.clone(), frames, k, scale_factor).into_any_element()
         } else {
-            start_button::logo(frames, k, scale_factor, pal.mix, crate::seasonal::on_dock(cx)).into_any_element()
+            start_button::logo(frames, k, scale_factor, pal.mix, crate::seasonal::on_dock(cx), cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_start_logo_round)).into_any_element()
         };
         let logo = div()
             .id("dock-logo")

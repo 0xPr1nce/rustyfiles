@@ -30,6 +30,7 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use gpui::*;
+use rf_ui::FluentBuilder as _;
 use rf_win::dock::magnify::ease_in_out;
 
 use super::look::Tint;
@@ -54,6 +55,9 @@ pub const SQUARE: f32 = 11.0;
 pub const GAP: f32 = 1.0;
 /// The squares' corner radius, logical px ("very slightly rounded").
 pub const CORNER: f32 = 0.75;
+/// The radius of the logo's four OUTER corners with the setting `dock_start_logo_round`, logical px; the corners at the gaps keep
+/// [`CORNER`], so the logo reads as one rounded tile cut in four (rounding them all made four separate pebbles).
+pub const CORNER_ROUND: f32 = 3.0;
 /// The whole logo's side at rest, logical px.
 pub const LOGO_SIDE: f32 = 2.0 * SQUARE + GAP;
 
@@ -505,10 +509,11 @@ impl StartButton {
 /// The logo for the diagonals' `frames` at the dock's size `k` on a screen of `scale_factor` device px per logical px, on a glass of
 /// lightness `light`: four squares of the gradient placed by [`layout`] in a box of a fixed size.
 /// `snow`: the New Year's snow on the two top squares (`seasonal.rs`), which moves with them.
-pub fn logo(frames: [Frame; DIAGONALS], k: f32, scale_factor: f32, light: f32, snow: bool) -> impl IntoElement {
+/// `round`: the logo's outer corners rounder (`dock_start_logo_round`).
+pub fn logo(frames: [Frame; DIAGONALS], k: f32, scale_factor: f32, light: f32, snow: bool, round: bool) -> impl IntoElement {
     let (side, placed, rest) = layout(frames, k, scale_factor);
     let logical = move |device: f32| px(device / scale_factor);
-    let radius = px(CORNER * k);
+    let (radius, outer) = (px(CORNER * k), px(if round { CORNER_ROUND } else { CORNER } * k));
     let mut squares = Vec::with_capacity(4);
     for (i, p) in placed.into_iter().enumerate() {
         let (row, col) = (i / 2, i % 2);
@@ -522,6 +527,11 @@ pub fn logo(frames: [Frame; DIAGONALS], k: f32, scale_factor: f32, light: f32, s
                 .top(logical(p.y as f32))
                 .size(logical(p.side as f32))
                 .rounded(radius)
+                // (the square's corner that is the logo's own: top left of the top left square, and so on)
+                .when(row == 0 && col == 0, |d| d.rounded_tl(outer))
+                .when(row == 0 && col == 1, |d| d.rounded_tr(outer))
+                .when(row == 1 && col == 0, |d| d.rounded_bl(outer))
+                .when(row == 1 && col == 1, |d| d.rounded_br(outer))
                 .bg(linear_gradient(135., linear_color_stop(rgb(from), STOP_START), linear_color_stop(rgb(to), STOP_END))),
         );
     }
