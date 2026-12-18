@@ -384,6 +384,15 @@ pub fn is_browsable_path_by_name(p: &Path) -> bool {
     p.ancestors().any(is_browsable_by_name)
 }
 
+/// The archive file a place inside an archive is in, from the names alone (the command bar asks it on every frame): the Extract
+/// button extracts that archive while it is open like a folder, as Explorer's "Extract all" does. `None` for a plain folder, and for
+/// an archive inside another one, which has no file of its own on the disk to extract.
+pub fn open_archive_by_name(place: &Path) -> Option<PathBuf> {
+    let mut archives = place.ancestors().filter(|a| is_browsable_by_name(a));
+    let archive = archives.next()?;
+    archives.next().is_none().then(|| archive.to_path_buf())
+}
+
 /// Splits a path into (archive file, path inside it) when some ancestor is an archive file.
 /// A plain folder (or a non-existent path outside any archive) gives `None`.
 pub fn split(path: &Path) -> Option<(PathBuf, PathBuf)> {
@@ -1129,6 +1138,17 @@ mod tests {
         assert_eq!(split_inside(&zip), None);
         assert_eq!(split_inside(&zip.join("a.txt")), Some((zip.clone(), PathBuf::from("a.txt"))));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_extract_button_inside_an_archive_finds_the_archive_file() {
+        let zip = PathBuf::from(r"C:\x\Animatronic Eyes.zip");
+        assert_eq!(open_archive_by_name(&zip), Some(zip.clone()));
+        assert_eq!(open_archive_by_name(&zip.join("parts").join("eye")), Some(zip.clone()));
+        assert_eq!(open_archive_by_name(Path::new(r"C:\x\y.tar.gz\a")), Some(PathBuf::from(r"C:\x\y.tar.gz")));
+        assert_eq!(open_archive_by_name(Path::new(r"C:\x\parts")), None);
+        // (B.zip exists only inside A.zip)
+        assert_eq!(open_archive_by_name(&zip.join("B.zip").join("a")), None);
     }
 
     /// Open with must extract an item inside an archive first (issue 2995). The archive itself
