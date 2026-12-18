@@ -110,6 +110,17 @@ enum SelfTest {
         }
         check(buttonHit == true, "the privacy settings button receives hits above the file view")
 
+        let shut = root.appendingPathComponent("shut")
+        try? fm.createDirectory(at: shut, withIntermediateDirectories: true)
+        try? fm.setAttributes([.posixPermissions: 0], ofItemAtPath: shut.path)
+        check(!BrowserWindowController.describe(FsError.PermissionDenied(path: shut.path), at: shut).needsAccess
+                && BrowserWindowController.describe(FsError.PrivacyDenied(path: shut.path), at: shut).needsAccess,
+              "Full Disk Access is offered for a folder macOS keeps private, not for one its permissions keep shut")
+        check(BrowserWindowController.isOutOfReach(shut.appendingPathComponent("inner"))
+                && !BrowserWindowController.isOutOfReach(root.appendingPathComponent("nope")),
+              "a typed path in a folder that can't be searched is told from one that is not there")
+        try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shut.path)
+
         check(AppSettings.normalizedPackageExtension(" .APP ") == "app" && AppSettings.normalizedPackageExtension("xcodeproj") == "xcodeproj",
               "package extension entries normalize case and accept an optional leading dot")
         check([" ", ".", "..app", "bad/path", "app, bundle"].allSatisfy { AppSettings.normalizedPackageExtension($0) == nil },

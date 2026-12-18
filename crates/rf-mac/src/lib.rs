@@ -36,7 +36,10 @@ pub enum FsError {
     /// The folder is gone, or the path names something else.
     #[error("not found: {path}")]
     NotFound { path: String },
-    /// No permission (on macOS also: the app was not given access to this place in Privacy & Security).
+    /// The app was not given access to this place in Privacy & Security.
+    #[error("operation not permitted: {path}")]
+    PrivacyDenied { path: String },
+    /// The folder's mode or an access list keeps this account out.
     #[error("permission denied: {path}")]
     PermissionDenied { path: String },
     /// The app names the folder itself.
@@ -49,6 +52,8 @@ impl FsError {
         let path = path.display().to_string();
         match e.kind() {
             std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => FsError::NotFound { path },
+            // EPERM and EACCES have the same kind, but only the first is Privacy & Security's answer
+            std::io::ErrorKind::PermissionDenied if e.raw_os_error() == Some(EPERM) => FsError::PrivacyDenied { path },
             std::io::ErrorKind::PermissionDenied => FsError::PermissionDenied { path },
             _ => FsError::Other { path, message: e.to_string() },
         }
@@ -641,6 +646,9 @@ mod typeahead_tests {
     }
 }
 
+/// `EPERM` from `<sys/errno.h>`.
+const EPERM: i32 = 1;
+
 /// `UF_HIDDEN` from `<sys/stat.h>`: hidden in Finder without a leading dot (`chflags hidden`).
 const UF_HIDDEN: u32 = 0x8000;
 
@@ -771,6 +779,19 @@ mod tests {
         assert!(!item("filelink").is_dir && item("filelink").link && item("filelink").size == 7);
         assert!(!item("brokenlink").is_dir && item("brokenlink").link);
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_folder_shut_by_its_mode_is_not_one_macos_keeps_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile_dir("shut");
+        fs::set_permissions(&d, fs::Permissions::from_mode(0o000)).unwrap();
+        let shut = Folder::open(d.display().to_string(), SortColumn::Name, true, false, false).err();
+        fs::set_permissions(&d, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::remove_dir_all(&d).unwrap();
+        assert!(matches!(shut, Some(FsError::PermissionDenied { .. })), "{shut:?}");
+        let private = FsError::from_io(&d, std::io::Error::from_raw_os_error(EPERM));
+        assert!(matches!(private, FsError::PrivacyDenied { .. }), "{private:?}");
     }
 
     #[test]
