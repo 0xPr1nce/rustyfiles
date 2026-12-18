@@ -48,6 +48,7 @@ const MENU_FERRY: u32 = 25;
 const MENU_COPY_NAME: u32 = 26;
 const MENU_COPY_STEM: u32 = 27;
 const MENU_REMOVE_TAG: u32 = 28;
+const MENU_REFRESH: u32 = 29;
 /// The rows of the classic menu's second menu for Ferry: a device nearby each, then the settings.
 const MENU_FERRY_BASE: u32 = 10_000;
 
@@ -64,6 +65,7 @@ pub(crate) fn classic_extra_shown(id: u32, background: bool, mp: &crate::setting
         MENU_EXTRACT_HERE | MENU_EXTRACT_SMART | MENU_EXTRACT_TO | MENU_EXTRACT_PICK | MENU_ZIP | MENU_7Z => mp.compress,
         MENU_TAGS | MENU_REMOVE_TAG => mp.tags,
         MENU_SHELF => mp.shelf,
+        MENU_REFRESH => mp.refresh,
         _ => true,
     }
 }
@@ -1408,6 +1410,9 @@ impl FolderView {
         let item = |id: u32, label: &str| ExtraItem { id, label: label.to_string(), enabled: true };
         let extra: Vec<ExtraItem> = if background {
             vec![
+                // (Explorer's own Refresh row is its view's, not the folder's: the shell's menu for a folder's background comes
+                // without it, so with "Always the classic Windows menu" on there was no Refresh in any folder, issue 3696)
+                item(MENU_REFRESH, t!("Yenile\tCtrl+R")),
                 item(MENU_NEW_FOLDER, t!("Yeni klasör\tCtrl+Shift+N")),
                 item(MENU_NEW_TEXT, t!("Yeni metin belgesi")),
                 ExtraItem { id: MENU_PASTE, label: t!("Yapıştır\tCtrl+V").into(), enabled: rf_win::clipboard::can_paste() },
@@ -1558,6 +1563,7 @@ impl FolderView {
                     cx.notify();
                 }
                 MenuOutcome::OpenLocation(target) => v.show_location(&target, cx),
+                MenuOutcome::Custom(MENU_REFRESH) => v.refresh(cx),
                 MenuOutcome::Custom(MENU_NEW_FOLDER) | MenuOutcome::NewFolder => v.create_new_here(true, cx),
                 MenuOutcome::Custom(MENU_NEW_TEXT) => v.create_new_here(false, cx),
                 MenuOutcome::Custom(MENU_COPY_PATH) => v.copy_path(cx),
@@ -2083,7 +2089,7 @@ mod tests {
     use super::{
         MENU_7Z, MENU_BULK_RENAME, MENU_COPY_NAME, MENU_COPY_PATH, MENU_COPY_STEM, MENU_EXTRACT_HERE, MENU_EXTRACT_PICK, MENU_EXTRACT_SMART, MENU_EXTRACT_TO,
         MENU_NEW_FOLDER, MENU_NEW_TAB, MENU_NEW_TEXT, MENU_OPEN_LOCATION, MENU_OTHER_COPY, MENU_OTHER_MOVE, MENU_OTHER_OPEN, MENU_PASTE,
-        MENU_PIN, MENU_SHELF, MENU_TAGS, MENU_TERMINAL, MENU_TERMINAL_ADMIN, MENU_ZIP, classic_extra_shown, classic_outcome_opens_rename,
+        MENU_PIN, MENU_REFRESH, MENU_SHELF, MENU_TAGS, MENU_TERMINAL, MENU_TERMINAL_ADMIN, MENU_ZIP, classic_extra_shown, classic_outcome_opens_rename,
     };
     use crate::settings::MenuPrefs;
     use std::sync::Arc;
@@ -2111,7 +2117,7 @@ mod tests {
         MENU_OTHER_COPY,
         MENU_OTHER_MOVE,
     ];
-    const BACKGROUND: [u32; 7] = [MENU_NEW_FOLDER, MENU_NEW_TEXT, MENU_PASTE, MENU_TERMINAL, MENU_TERMINAL_ADMIN, MENU_COPY_PATH, MENU_COPY_NAME];
+    const BACKGROUND: [u32; 8] = [MENU_REFRESH, MENU_NEW_FOLDER, MENU_NEW_TEXT, MENU_PASTE, MENU_TERMINAL, MENU_TERMINAL_ADMIN, MENU_COPY_PATH, MENU_COPY_NAME];
 
     fn shown(ids: &[u32], background: bool, mp: &MenuPrefs) -> Vec<u32> {
         ids.iter().copied().filter(|&id| classic_extra_shown(id, background, mp)).collect()
@@ -2163,6 +2169,9 @@ mod tests {
         );
         assert_eq!(one(|m| m.tags = false), vec![MENU_TAGS]);
         assert_eq!(one(|m| m.shelf = false), vec![MENU_SHELF]);
+        // the background's Refresh row (issue 3696) goes with our menu's Refresh switch
+        assert!(classic_extra_shown(MENU_REFRESH, true, &on));
+        assert!(!classic_extra_shown(MENU_REFRESH, true, &MenuPrefs { refresh: false, ..MenuPrefs::default() }));
         // switches the classic menu has no row for change nothing
         assert!(one(|m| m.open_in_new_window = false).is_empty());
         assert!(one(|m| m.create_shortcut = false).is_empty());

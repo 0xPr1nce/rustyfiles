@@ -174,6 +174,7 @@ pub const EN: &[(&str, &str)] = &[
     ("arşiv parçası", "archive part"),
     ("Dosyası", "File"),
     ("Yeni klasör\tCtrl+Shift+N", "New folder\tCtrl+Shift+N"),
+    ("Yenile\tCtrl+R", "Refresh\tCtrl+R"),
     ("Yapıştır\tCtrl+V", "Paste\tCtrl+V"),
     ("Dosya konumunu aç", "Open file location"),
     ("Masaüstünde kısayol oluştur", "Create desktop shortcut"),
