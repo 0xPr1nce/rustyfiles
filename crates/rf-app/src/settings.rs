@@ -1994,6 +1994,9 @@ pub struct Settings {
     /// Win+S and Win+Q open the dock's search (as a click on it) instead of Windows' search, while the Windows key opens our Start.
     /// Off by default: with it off the keys are Windows' own, as they always were.
     pub dock_win_search: bool,
+    /// Win+V opens rustyfiles' own clipboard history instead of Windows' panel (shell mode only, where the keyboard layer takes
+    /// Win+V; off). The history is kept in memory only. See `clip_panel.rs`.
+    pub shell_clip_panel: bool,
     /// The tray icons of the right island stand closer together (18 px a cell instead of 24; off). Issue 34.
     pub dock_tray_compact: bool,
     /// The tray icons in two rows at their usual size (off). Issue 34: compact was too small on a wide screen.
@@ -2589,6 +2592,7 @@ impl Default for Settings {
             dock_search: DockSearch::Field,
             dock_search_hypersearch: false,
             dock_win_search: false,
+            shell_clip_panel: false,
             dock_tray_compact: false,
             dock_tray_two_rows: false,
             dock_tray_all_icons: false,
@@ -3592,6 +3596,20 @@ mod tests {
         let back = Settings::parse_lenient(&toml::to_string_pretty(&s).unwrap()).unwrap();
         assert!(!back.space_quicklook);
         assert_eq!(back.quicklook_path, s.quicklook_path);
+    }
+
+    /// The clipboard panel (Win+V) is a new setting: off unless asked for, and it survives a save and a load either way.
+    #[test]
+    fn shell_clip_panel_is_off_by_default() {
+        assert!(!Settings::default().shell_clip_panel);
+        assert!(!Settings::parse_lenient("").unwrap().shell_clip_panel, "a file from before the switch reads it as off");
+        let mut s = Settings::default();
+        s.shell_clip_panel = true;
+        let back = Settings::parse_lenient(&toml::to_string_pretty(&s).unwrap()).unwrap();
+        assert!(back.shell_clip_panel);
+        s.shell_clip_panel = false;
+        let back = Settings::parse_lenient(&toml::to_string_pretty(&s).unwrap()).unwrap();
+        assert!(!back.shell_clip_panel);
     }
 
     /// Issue 1800: an FTP folder pinned to the sidebar came back as `ftp:\...`. The settings file keeps it as it was.

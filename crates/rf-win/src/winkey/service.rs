@@ -331,6 +331,15 @@ impl<F: KeyFeed> KeyService<F> {
         }
     }
 
+    /// The clipboard panel is open (`true`): its arrows, Enter, Esc and Delete are taken by the layer and posted as `Posted::ClipKey`,
+    /// for a lease the heartbeat renews. `false` when it closes. Does nothing while the layer is not running.
+    pub fn set_clip_open(&mut self, on: bool) {
+        if let Some(r) = &self.running {
+            let now = r.shared.clock().now_ms();
+            r.shared.set_clip_open(on, now.saturating_add(super::shared::CLIP_LEASE_MS));
+        }
+    }
+
     pub fn set_win_e(&mut self, on: bool) {
         self.win_e = on;
         if let Some(r) = &self.running {

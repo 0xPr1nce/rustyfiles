@@ -37,7 +37,7 @@ use rf_win::shellhost::ShellMode;
 use rf_win::shellhost::input_panel::{self, View};
 use rf_win::switcher::chord::{Effect, Scope};
 use rf_win::switcher::hook::LowLevelHook;
-use rf_win::winkey::{Beat, Combo, Deliver, HEARTBEAT_EVERY_MS, KeyService, Posted, Shared};
+use rf_win::winkey::{Beat, ClipKey, Combo, Deliver, HEARTBEAT_EVERY_MS, KeyService, Posted, Shared};
 
 use super::switcher::{self, Closing, OpenRequest};
 use crate::dock::parts::Part;
@@ -66,6 +66,12 @@ pub fn combos_wanted(win_key: bool, mode: Option<ShellMode>) -> bool {
 
 fn windows_switcher_takes_full_screen(fullscreen: bool, mode: Option<ShellMode>) -> bool {
     fullscreen && mode != Some(ShellMode::Shell)
+}
+
+/// Whether Win+V (or Win+.) opens OUR clipboard panel instead of Windows' input panel: the view is the clipboard, the Settings switch is
+/// on, and the replacement-shell chords are ours (shell mode with the Windows key switch on). Pure.
+pub fn clip_panel_takes(view: View, switch_on: bool, win_key: bool, mode: Option<ShellMode>) -> bool {
+    view == View::Clipboard && switch_on && combos_wanted(win_key, mode)
 }
 
 /// The one line the host writes when the layer is ready (or its state changed): what each key now does. Never names a key code.
@@ -116,6 +122,8 @@ pub trait Actions {
     fn start_snip(&mut self);
     /// Win+. or Win+V: ask Windows to show the appropriate input panel view.
     fn show_input_panel(&mut self, view: View);
+    /// A key of our clipboard panel's list (only posted while the panel is open): moves the selection, pastes, closes or deletes.
+    fn clip_key(&mut self, key: ClipKey);
     /// Win+Space: the window in front switches to the next keyboard layout.
     fn next_layout(&mut self);
     /// Win+1 .. Win+9: the dock's n-th app (0-based), as a click on its icon.
@@ -286,6 +294,13 @@ pub fn handle(p: Posted, log_only: bool, shared: &Shared, a: &mut dyn Actions) {
                 a.next_layout();
             }
         }
+        Posted::ClipKey(key) => {
+            if log_only {
+                a.log("clipboard panel: would take a key (log only)");
+            } else {
+                a.clip_key(key);
+            }
+        }
         Posted::Lost => {
             if !log_only && a.close_switcher() {
                 a.log("switcher: closed (the keyboard layer lost track of the chord)");
@@ -401,11 +416,19 @@ impl Actions for GpuiActions<'_> {
     }
 
     fn show_input_panel(&mut self, view: View) {
+        let (on, win_key) = self.cx.try_global::<Settings>().map_or((false, false), |s| (s.shell_clip_panel, s.shell_win_key));
+        // (our own clipboard panel when it is switched on; when it cannot open, Windows' panel as before)
+        if clip_panel_takes(view, on, win_key, super::live::current()) && crate::clip_panel::toggle(self.cx) {
+            return;
+        }
         self.cx.background_executor().spawn(async move {
             if let Err(e) = input_panel::show(view) {
                 log::warn!("{}: the Windows input panel request failed: {e}", view.shortcut());
             }
         }).detach();
+    }
+    fn clip_key(&mut self, key: ClipKey) {
+        crate::clip_panel::key(key, self.cx);
     }
     fn next_layout(&mut self) {
         // (a message to another program's window: off the UI thread, like the input panel)
@@ -519,6 +542,22 @@ fn dock_in_charge(role: Role, dock_enabled: bool, dock_answers: bool) -> bool {
 /// The settings file was (re)read, or the host started: brings the layer in line with the two settings. Cheap when nothing changed.
 pub fn on_settings(cx: &mut App) {
     apply(cx, Role::Dock);
+    // (the clipboard history listens only while its panel can open: shell mode, the Windows key switch and its own switch on)
+    crate::clip_panel::sync(cx);
+}
+
+/// Whether this process's keyboard layer runs and is the shell's own (the dock's process): only then can Win+V reach our clipboard
+/// panel. The file manager's process may run a layer too, for Win+E alone.
+pub fn takes_shell_chords(cx: &App) -> bool {
+    cx.has_global::<KeysHost>() && ROLE.get() == Some(&Role::Dock)
+}
+
+/// The clipboard panel is open (`true`): the layer takes the list's keys (arrows, Enter, Esc, Delete) until it is closed. Does nothing
+/// while there is no layer.
+pub fn set_clip_open(cx: &mut App, on: bool) {
+    if cx.has_global::<KeysHost>() {
+        cx.global_mut::<KeysHost>().service.set_clip_open(on);
+    }
 }
 
 /// The file manager's process: takes Win+E while rustyfiles is the default file manager and no dock runs, and looks again every few
@@ -637,6 +676,9 @@ fn stop_because(cx: &mut App, why: &str) {
     }
     let mut host = cx.remove_global::<KeysHost>();
     host.service.stop_because(why);
+    // (the panel's keys went with the layer: the panel goes too, and the history stops listening, since nothing can open it now)
+    crate::clip_panel::close(cx);
+    crate::clip_panel::sync(cx);
 }
 
 fn start(cx: &mut App) {
@@ -663,6 +705,8 @@ fn start(cx: &mut App) {
         }
     });
     cx.set_global(KeysHost { service, log_only, last_ready: String::new(), _beat: beat, _posts: posts });
+    // (the clipboard history listens only while this layer runs)
+    crate::clip_panel::sync(cx);
 }
 
 /// One beat: proves this thread is alive to the hook and lets the service look at the hook. False when the layer is gone.
@@ -703,11 +747,11 @@ mod win_e_tests {
 #[cfg(test)]
 mod tests {
     // (explicit names: `super::*` would bring in the toolkit's own `test` attribute, which replaces the standard one)
-    use super::{Actions, Settings, combos_wanted, handle, is_windows_start, log_only_from, ready_line, wanted, windows_switcher_takes_full_screen};
+    use super::{Actions, Settings, clip_panel_takes, combos_wanted, handle, is_windows_start, log_only_from, ready_line, wanted, windows_switcher_takes_full_screen};
     use rf_win::shellhost::input_panel::View;
     use rf_win::switcher::chord::{Effect, Scope};
     use rf_win::winkey::fakes::FakeCanary;
-    use rf_win::winkey::{Combo, Deliver, KeyService, Posted, Shared};
+    use rf_win::winkey::{ClipKey, Combo, Deliver, KeyService, Posted, Shared};
     use std::sync::Arc;
     use std::time::Duration;
     use rf_win::switcher::chord::Dir;
@@ -736,6 +780,7 @@ mod tests {
         task_views: u32,
         snips: u32,
         input_panels: Vec<View>,
+        clip_keys: Vec<ClipKey>,
         layouts: u32,
         apps: Vec<u8>,
         searches: u32,
@@ -787,6 +832,9 @@ mod tests {
         fn show_input_panel(&mut self, view: View) {
             self.input_panels.push(view);
         }
+        fn clip_key(&mut self, key: ClipKey) {
+            self.clip_keys.push(key);
+        }
         fn next_layout(&mut self) {
             self.layouts += 1;
         }
@@ -814,6 +862,30 @@ mod tests {
 
     fn shared() -> Shared {
         Shared::new(Arc::new(Clock::manual()), false)
+    }
+
+    #[test]
+    fn clip_panel_needs_shell_mode() {
+        use rf_win::shellhost::ShellMode;
+        // on, shell mode, Windows key switch on: ours, for the clipboard view only
+        assert!(clip_panel_takes(View::Clipboard, true, true, Some(ShellMode::Shell)));
+        assert!(!clip_panel_takes(View::Emoji, true, true, Some(ShellMode::Shell)), "Win+. stays Windows'");
+        // switch off, or the Windows key switch off, or Explorer is the shell (or not known yet): Windows' panel
+        assert!(!clip_panel_takes(View::Clipboard, false, true, Some(ShellMode::Shell)));
+        assert!(!clip_panel_takes(View::Clipboard, true, false, Some(ShellMode::Shell)));
+        assert!(!clip_panel_takes(View::Clipboard, true, true, None));
+        assert!(!clip_panel_takes(View::Clipboard, true, true, Some(ShellMode::Beside)));
+    }
+
+    #[test]
+    fn a_clip_key_post_reaches_the_panel_and_respects_log_only() {
+        let mut actions = Fake::default();
+        let shared = shared();
+        handle(Posted::ClipKey(ClipKey::Down), true, &shared, &mut actions);
+        assert!(actions.clip_keys.is_empty(), "log only opens and moves nothing");
+        handle(Posted::ClipKey(ClipKey::Down), false, &shared, &mut actions);
+        handle(Posted::ClipKey(ClipKey::Enter), false, &shared, &mut actions);
+        assert_eq!(actions.clip_keys, vec![ClipKey::Down, ClipKey::Enter]);
     }
 
     #[test]

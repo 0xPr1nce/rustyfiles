@@ -205,6 +205,20 @@ WIN+SHIFT+S (our screen snip, `snip.md`) is the one chord with a modifier. `WinM
 anywhere in the hold makes it Windows' again), S is pressed with Shift down and nothing else, and the hold is clean. The layer then swallows S (and its repeats and release), sends the one mask key and posts
 `WinCombo(Snip)`; the Shift and the Windows key pass as always. Win+S alone, Win+Shift+E and Win+Ctrl+Shift+S are untouched. Beside Explorer the chord is Explorer's.
 
+## The clipboard panel's keys (rule 9; `clip_panel.rs`, off unless `shell_clip_panel` is on)
+
+Win+V is already taken in shell mode (rule 8); with the switch on the host answers it with its own clipboard history panel instead of
+Windows'. The panel never takes the foreground (the program the entry is pasted into keeps the keyboard), so the arrows, Enter, Esc
+and Delete have to come through the hook while it is open: `Shared::clip_open` (a lease the interface renews at every beat, 1 s, so a
+stalled interface lets go by itself; written by the interface thread only) makes the callback take Up, Down, Home, End, PageUp,
+PageDown, Enter, Esc and Delete, and post them as `Posted::ClipKey`. Only with no Ctrl, Shift, Alt or Windows key held, never an injected
+event, never while the heartbeat is stale; a release is swallowed because its press was, also after the panel closed. Every other key,
+letters and digits included, passes: typing to filter is NOT in this slice (turning a key code into a character inside the hook is not
+safe). The paste's `SendInput` (Ctrl+V) is in `rf_win::cliphist::paste`, outside the layer, so the layer's one `SendInput` stays the
+mask key's. A key typed into the program in front with no Ctrl, Alt or Windows key held also closes the panel (posted as
+`ClipKey::Esc`; the key itself passes): otherwise the next Enter would paste an entry into the line being written. Tests: `clip_*`,
+`letters_and_digits_pass_while_the_panel_is_open` and `shortcuts_and_modifier_keys_leave_the_panel_open` in `layer.rs`.
+
 ## Known limits
 
 * Secure-desktop input (UAC, Ctrl+Alt+Del, Win+L) never reaches the hook: Windows' own, as it should be.
