@@ -273,7 +273,10 @@ fn pack(text: &str, seps: &[char], time: bool, room: f32) -> Vec<VerticalLine> {
 /// `2026`; in a 40-wide one it is `10:35`, `27 am`, `11/12`, `2026` (the pieces pack back together where they fit).
 pub fn vertical_lines(lines: &ClockLines, room: f32) -> Vec<VerticalLine> {
     let mut out = pack(&lines.time, &[' ', ':', '.'], true, room);
-    out.extend(pack(&lines.date, &[' ', '/', '.', '-'], false, room));
+    // (a clock without its date, `dock_clock_hide_date`, is the time's lines alone)
+    if !lines.date.is_empty() {
+        out.extend(pack(&lines.date, &[' ', '/', '.', '-'], false, room));
+    }
     out
 }
 
@@ -795,6 +798,19 @@ mod tests {
         // twelve-hour noon and a one-digit hour: the pieces still rejoin
         let one = ClockLines { time: "9:05 PM".into(), date: "1/2/2026".into() };
         assert_eq!(vertical_lines(&one, 48.0).iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["9:05", "PM", "1/2", "2026"]);
+    }
+
+    /// A clock without its date is the time's lines alone, on the right edge too, and keeps the width it had with the date (the
+    /// island does not jump when the switch moves, nor at 9:59 to 10:00).
+    #[test]
+    fn a_clock_without_its_date_is_the_time_alone() {
+        let us = ClockLines { time: "9:51:23".into(), date: String::new() };
+        let texts: Vec<String> = vertical_lines(&us, 64.0).iter().map(|l| l.text.clone()).collect();
+        assert_eq!(texts, ["9:51:23"]);
+        assert_eq!(vertical_height(&us, 64.0), CLOCK_TIME_LINE);
+        let with_date = ClockLines { date: "2026-12-17".into(), ..us.clone() };
+        assert_eq!(clock_width(&us), clock_width(&with_date));
+        assert_eq!(clock_width(&us), clock_width(&ClockLines { time: "10:00:00".into(), date: String::new() }));
     }
 
     /// Issue 1932: an unseparated pattern stays whole and the clock shrinks to fit it, never below the readable floor; a
