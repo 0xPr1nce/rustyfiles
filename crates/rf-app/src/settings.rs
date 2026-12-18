@@ -2047,6 +2047,10 @@ pub struct Settings {
     /// The Start panel grows out of the left island: the island's glass widens upwards into the panel and shrinks back into the island
     /// when it closes (`dock/grow_host.rs`). On by default; off: the panel opens above the island as a window of its own, as it always did.
     pub dock_start_grow: bool,
+    /// The Start panel's size, percent of the panel as it always was (642 x 720, six columns of tiles): 100 unless the user chose
+    /// another. The width goes by whole columns, the height by the percent (`rf_win::dock::startpage::dims`, which also holds it
+    /// to what Settings offers). Read when the panel opens.
+    pub dock_start_size: u8,
     /// How big the whole dock is (small / medium / large / extra large; medium is the dock as it always was).
     pub dock_size: crate::dock::size_pref::DockSizePref,
     /// A dock on every monitor, not only the primary one (on by default; the dock itself is opt-in). The other
@@ -2606,6 +2610,7 @@ impl Default for Settings {
             dock_start_app_overview: false,
             // on: the Start panel grows out of the island; the switch on the Dock page turns it off
             dock_start_grow: true,
+            dock_start_size: 100,
             dock_size: Default::default(),
             dock_all_monitors: true,
             dock_apps_where: DockAppsWhere::All,

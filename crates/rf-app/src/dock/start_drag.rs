@@ -293,7 +293,7 @@ impl StartView {
         let from = rules::local_slot(c.picked.slot()?, c.first, c.count)?;
         let over = c.over.map(|s| rules::clamped_local_slot(s, c.first, c.count));
         let cell = *rules::cells_while_held(c.count, from, over).get(from)?;
-        Some(((cell % page::COLS) as f32, (cell / page::COLS) as f32))
+        Some(((cell % self.dims.cols) as f32, (cell / self.dims.cols) as f32))
     }
 
     /// The first slot and the number of tiles of the grid's page that is shown.
@@ -307,13 +307,13 @@ impl StartView {
         let b = self.drag.grid.get()?;
         let (first, count) = self.page_tiles();
         let local = rules::local_slot(slot, first, count)?;
-        Some(point(b.origin.x + px(CELL_W * (local % page::COLS) as f32), b.origin.y + px(page::TILE_H * (local / page::COLS) as f32)))
+        Some(point(b.origin.x + px(CELL_W * (local % self.dims.cols) as f32), b.origin.y + px(page::TILE_H * (local / self.dims.cols) as f32)))
     }
 
     fn grid_box(&self) -> Option<Grid> {
         let b = self.drag.grid.get()?;
         let (first, count) = self.page_tiles();
-        Some(Grid { origin: (f32::from(b.origin.x), f32::from(b.origin.y)), cell: (CELL_W, page::TILE_H), cols: page::COLS, rows: self.layout.rows, first, count })
+        Some(Grid { origin: (f32::from(b.origin.x), f32::from(b.origin.y)), cell: (CELL_W, page::TILE_H), cols: self.dims.cols, rows: self.layout.rows, first, count })
     }
 
     /// The rectangles a point is judged by. The grid is there only while the home page shows it.
@@ -437,7 +437,7 @@ impl StartView {
             return;
         }
         let (first, count) = self.page_tiles();
-        let cells: Vec<(f32, f32)> = (0..count).map(|j| ((j % page::COLS) as f32, (j / page::COLS) as f32)).collect();
+        let cells: Vec<(f32, f32)> = (0..count).map(|j| ((j % self.dims.cols) as f32, (j / self.dims.cols) as f32)).collect();
         let duration = if crate::settings::animations() { rules::SLIDE_MS } else { 0 };
         let looking = picked.app().cloned();
         let shortcut = if picked.app().is_some() { Shortcut::Looking } else { Shortcut::Missing };
@@ -486,6 +486,7 @@ impl StartView {
 
     /// One look at the left button. False when the drag is over.
     fn poll_pointer(&mut self, cx: &mut Context<Self>) -> bool {
+        let cols = self.dims.cols;
         let Some(c) = self.drag.carry.as_mut() else { return false };
         // (the release itself is heard as a mouse event and ends the drag with its drop; a button that looks up for a few looks in a row
         // while no mouse event comes either is a lost pointer. Events that keep coming settle it: touch and pen do not set the button.)
@@ -498,7 +499,7 @@ impl StartView {
             && since.elapsed() >= REST
         {
             c.pending = None;
-            make_room(c, Some(slot));
+            make_room(c, Some(slot), cols);
             cx.notify();
         }
         true
@@ -511,13 +512,14 @@ impl StartView {
         let from = rules::local_slot(c.picked.slot()?, c.first, c.count)?;
         let hole = c.over.map(|s| rules::clamped_local_slot(s, c.first, c.count));
         let cell = *rules::cells_while_held(c.count, from, hole).get(onto)?;
-        Some(((cell % page::COLS) as f32, (cell / page::COLS) as f32))
+        Some(((cell % self.dims.cols) as f32, (cell / self.dims.cols) as f32))
     }
 
     /// The held thing is at `pos` (panel window coordinates): where it is, what that means, what to show.
     fn carry_to(&mut self, pos: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let scene = self.drag_scene(window, cx);
         let screen = geo::cursor().unwrap_or((i32::MIN, i32::MIN));
+        let cols = self.dims.cols;
         let Some(c) = self.drag.carry.as_mut() else { return };
         c.pos = pos;
         c.last_event = Instant::now();
@@ -544,7 +546,7 @@ impl StartView {
             c.pending = None;
         } else if over.is_none() {
             c.pending = None;
-            make_room(c, None);
+            make_room(c, None, cols);
         } else if c.pending.map(|(s, _)| s) != over {
             c.pending = over.map(|s| (s, Instant::now()));
         }
@@ -832,11 +834,11 @@ impl StartView {
 }
 
 /// The tiles make room for the held one at slot `over` (`None`: none, they go back to their places).
-fn make_room(c: &mut Carry, over: Option<usize>) {
+fn make_room(c: &mut Carry, over: Option<usize>, cols: usize) {
     c.over = over;
     if let Some(from) = c.picked.slot().and_then(|s| rules::local_slot(s, c.first, c.count)) {
         let held_over = over.map(|s| rules::clamped_local_slot(s, c.first, c.count));
-        let cells: Vec<(f32, f32)> = rules::cells_while_held(c.count, from, held_over).into_iter().map(|cell| ((cell % page::COLS) as f32, (cell / page::COLS) as f32)).collect();
+        let cells: Vec<(f32, f32)> = rules::cells_while_held(c.count, from, held_over).into_iter().map(|cell| ((cell % cols) as f32, (cell / cols) as f32)).collect();
         c.slides.retarget(&cells, crate::dock::backdrop::now_ms());
     }
 }

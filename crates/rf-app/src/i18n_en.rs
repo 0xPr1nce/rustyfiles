@@ -3373,6 +3373,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Karşılaştırmayı bitir", "End the comparison"),
     ("Panelleri karşılaştır", "Compare panes"),
     ("Panellerin içeriklerini de karşılaştır", "Compare the panes' contents too"),
+    ("Başlat'ın boyutu", "Start's size"),
+    ("Başlat panelinin genişliği ve yüksekliği. Büyüdükçe yan yana ve alt alta daha çok sabitlenmiş uygulama sığar; ekranda yer yoksa panel ekrana sığdığı kadar yüksek olur.", "The Start panel's width and height. A larger one holds more pinned apps side by side and in more rows; where the screen has no room for it, the panel is as tall as fits."),
     ("Alt klasörleri de karşılaştır aç/kapat", "Toggle comparing subfolders too"),
     ("Alt klasörleri de karşılaştır", "Compare subfolders too"),
     ("İçinde diğer paneldekinden farklı olan var", "Something inside differs from the other pane"),
