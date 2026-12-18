@@ -319,6 +319,12 @@ enum SelfTest {
             check(Bookmark.iconChoices.count == 20 && missingIcons.isEmpty,
                   "every Bookmark.iconChoices entry resolves to a non-empty icon (issue 4065)")
         }
+        let sealed = root.appendingPathComponent("sealed")
+        try? fm.createDirectory(at: sealed, withIntermediateDirectories: true)
+        try? fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: sealed.path)
+        let sealedText = PreviewPane.containsText(sealed)
+        try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sealed.path)
+        check(sealedText == String(localized: "Unknown"), "the preview pane does not say 0 items for a folder that can't be listed")
         check(GitRepo.isValidBranchName("feature/new-look") && !GitRepo.isValidBranchName("bad name")
               && !GitRepo.isValidBranchName("a..b") && !GitRepo.isValidBranchName("-x") && !GitRepo.isValidBranchName("x.lock"),
               "a branch name is checked as git does")
