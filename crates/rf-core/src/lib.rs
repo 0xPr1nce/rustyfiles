@@ -14,6 +14,7 @@ pub mod navtree;
 pub mod openrules;
 pub mod organize;
 pub mod panecompare;
+pub mod treecompare;
 pub mod previewpane;
 pub mod freedesktop_trash;
 pub mod recycle_bin;
