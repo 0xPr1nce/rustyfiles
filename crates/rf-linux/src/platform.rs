@@ -4475,7 +4475,7 @@ pub mod runcmd {
             let mark = d.join("mark.txt");
             let p = script(&d, "writer", "#!/bin/sh\nprintf %s \"$1\" > \"$2\"\n");
             let found = Found { exe: p, args: format!("hello \"{}\"", mark.display()) };
-            assert!(matches!(start(&found, &d), Started::Yes));
+            assert_eq!(start(&found, &d), Started::Yes, "starting {:?} in {:?}", found, d);
             let mut waited = 0;
             while !mark.exists() && waited < 5_000 {
                 std::thread::sleep(Duration::from_millis(20));
