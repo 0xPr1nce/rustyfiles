@@ -169,6 +169,7 @@ mod rtl;
 pub(crate) mod toolbar_layout;
 mod theme;
 mod themes;
+mod theme_bundle;
 mod themes_market;
 mod thumb_cache;
 mod workspace;

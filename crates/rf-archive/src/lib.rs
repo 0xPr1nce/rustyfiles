@@ -54,6 +54,10 @@ mod edit;
 mod iso;
 mod own;
 pub mod tr;
+
+/// Read individual ZIP members when the caller needs to validate a package before
+/// writing any of it. Keep the ZIP implementation shared with the archive browser.
+pub use zip::ZipArchive;
 mod pardeflate;
 mod parwrite;
 mod rar;

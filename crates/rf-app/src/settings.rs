@@ -1584,6 +1584,8 @@ pub struct Settings {
     pub catch_explorer_windows: bool,
     /// A theme folder's name in `<settings folder>\themes` (colours and icons, issues 93 and 94); empty: none.
     pub theme_folder: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) before_bundle: Option<crate::theme_bundle::Appearance>,
     /// The terminal button on each folder's tab. Issue 119: it was in the way of clicks on narrow tabs.
     pub tab_terminal_button: bool,
     /// Typing in a folder's list filters it by name (the filter bar opens with the letters); off: typing selects the item whose
@@ -2436,6 +2438,7 @@ impl Default for Settings {
             tab_shows_path: false,
             catch_explorer_windows: false,
             theme_folder: String::new(),
+            before_bundle: None,
             tab_terminal_button: true,
             preview_details: true,
             preview_autoplay_video: false,
@@ -3469,7 +3472,7 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
     }
     s.apply_side_effects();
     apply_component_theme(cx);
-    let icon_pack_changed = s.icon_theme != old.icon_theme || s.icon_theme_pack != old.icon_theme_pack;
+    let icon_pack_changed = s.icon_theme != old.icon_theme || s.icon_theme_pack != old.icon_theme_pack || s.theme_folder != old.theme_folder;
     let theme_changed = s.theme != old.theme;
     std::thread::spawn(move || {
         s.save();

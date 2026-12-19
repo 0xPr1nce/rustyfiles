@@ -47,6 +47,46 @@ choose Settings › Appearance › Background material › Solid to see a theme'
 A ready example: [`docs/themes/Solarized`](themes/Solarized/theme.toml) holds Solarized Dark and Light. Copy the
 `Solarized` folder into the themes folder and pick it.
 
+## Complete themes in the Add-ons store
+
+The store accepts a single palette as before. For a bundle, point the same
+`file.url` at a file ending in `.zip` and set `file.sha256` to the digest of
+the whole ZIP. Put `theme.toml` at the archive root, without a wrapper directory.
+Keep at least one valid palette colour. Optional assets include `background.png`,
+`preview.png`, `icons/` (see below), and `NOTICE.txt`, `LICENSE` or `LICENSE.txt`.
+Font files in `fonts/` (.ttf, .otf and LICENSE.txt) travel as data only.
+Use letters and digits from ASCII, hyphens and underscores for icon stems
+(up to 64 characters). Use lowercase extensions.
+
+```toml
+[appearance]
+background_image = "background.png"
+background_opacity = 0.15
+backdrop = "acrylic"
+menu_material = "automatic"
+accent_active_tab = false
+accent_address_bar = false
+```
+
+Install verifies and stages the files. Apply activates the folder. The optional
+`[appearance]` table replaces the window image (omit the image to clear it).
+Visibility ranges from 0.05 to 0.60. Materials are `mica`, `micaalt`, `acrylic`,
+`solid` and `glass`. Menus also accept `automatic`. Omitted controls keep their
+personal values. Switching folders or removing the active theme restores the
+previous values for the controls it changed. The Windows wallpaper stays unchanged.
+
+The store refuses existing destination folders, links and unexpected entries.
+Limits are 64 MiB downloaded, 96 MiB unpacked and 1024 entries. Allow 256 KiB for
+the palette or each notice, 32 MiB for the background, 4 MiB for the preview,
+2 MiB per icon and 16 MiB per font. PNGs must fit 8192 pixels per side and 36 MP.
+
+For a thumbnail before installation, the catalogue entry can carry an optional
+`preview` string containing `thumbnail:` followed by the hexadecimal bytes of a
+small JPEG (up to 64 KiB before encoding). Otherwise the store shows the colour
+strip. Keep the entire catalogue below 8 MiB. Test with a local
+`RUSTYFILES_THEMES_MANIFEST`, separate `RUSTYFILES_CONFIG_DIR` and unique
+`RUSTYFILES_INSTANCE`, then open `rustyfiles --settings=addons`.
+
 ## Icons: `icons\`
 
 Pictures in `.svg`, `.png` or `.ico`, named for what they stand for:
