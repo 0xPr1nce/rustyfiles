@@ -3979,12 +3979,10 @@ impl Workspace {
         if let Some(dir) = self.tabs.get(ix).and_then(|t| tab_terminal_dir(t.view().read(cx).location())) {
             #[cfg(windows)]
             let in_explorer = dir.clone();
-            let open = move |_: &mut Window, cx: &mut App| {
+            let open = move |_: &mut Window, _: &mut App| {
                 let dir = dir.clone();
-                cx.background_spawn(async move {
-                    let _ = rf_win::shell::open_terminal(&dir);
-                })
-                .detach();
+                // (through the menu's path: it starts inalterm when that is the terminal chosen; this one opened Windows Terminal then)
+                crate::ctx_menu::open_terminal(dir);
             };
             items.insert(5, Item::action(t!("Terminalde aç"), MenuIcon::Lucide(L::SquareTerminal), open));
             // the tab's folder in Windows' own File Explorer, for what only Explorer's menus carry, such as an encryption
@@ -5464,10 +5462,8 @@ impl Workspace {
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(cx.listener(move |_this, _, _, cx| {
                                     let dir = dir.clone();
-                                    cx.background_spawn(async move {
-                                        let _ = rf_win::shell::open_terminal(&dir);
-                                    })
-                                    .detach();
+                                    // (inalterm when it is the terminal chosen, as the menu's row; a Discord report, 2026-12-19)
+                                    crate::ctx_menu::open_terminal(dir);
                                 })),
                         )
                     })
@@ -6042,10 +6038,8 @@ impl Workspace {
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |_this, _, _, cx| {
                             let dir = dir.clone();
-                            cx.background_spawn(async move {
-                                let _ = rf_win::shell::open_terminal(&dir);
-                            })
-                            .detach();
+                            // (inalterm when it is the terminal chosen, as the menu's row; a Discord report, 2026-12-19)
+                            crate::ctx_menu::open_terminal(dir);
                         })),
                 )
             })
