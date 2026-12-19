@@ -4997,6 +4997,13 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             }),
         ));
     }
+    v.push(card(
+        p,
+        L::Lock,
+        t!("Şifreli arşiv parolalarını oturum boyunca hatırla"),
+        Some(t!("Kapalıyken parola bellekte tutulmaz ve her işlemde yeniden sorulur")),
+        sw("archive-remember-pw", p, s.archive_remember_passwords, |s, v| s.archive_remember_passwords = v),
+    ));
     {
         use crate::settings::QuickCompress as Q;
         let mut options = vec![(Q::Menu, t!("Yalnızca menüyü aç").to_string()), (Q::Zip, "ZIP".into()), (Q::SevenZ, "7z".into()), (Q::TarZst, "tar.zst".into()), (Q::TarGz, "tar.gz".into()), (Q::Tar, "tar".into())];
