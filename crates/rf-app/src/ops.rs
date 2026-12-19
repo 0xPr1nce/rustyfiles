@@ -879,7 +879,7 @@ impl FolderView {
             return;
         }
         let paths = match (self.location(), self.analysis()) {
-            (rf_core::Location::DiskUsage(_), Some(dv)) => dv.read(cx).selected_path().into_iter().collect(),
+            (rf_core::Location::DiskUsage(_), Some(dv)) => dv.read(cx).selected_paths(),
             _ => self.selection_paths(),
         };
         self.delete_paths(paths, permanent, window, cx);

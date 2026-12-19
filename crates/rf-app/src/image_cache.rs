@@ -900,6 +900,18 @@ impl ImageCache {
         r
     }
 
+    /// The icon Windows draws for `path`, for a list that has no listing entry for it (disk usage). Never a thumbnail: asking
+    /// for one would download a file kept in the cloud.
+    pub fn path_icon(&mut self, path: PathBuf, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+        let px = row_icon_px();
+        let generation = FOLDER_ICON_GEN.load(std::sync::atomic::Ordering::Relaxed);
+        let key = key_of(&[&"path-icon", &path, &px, &generation]);
+        let r = self.lookup(key, || Request::new(key, path, px, Kind::Icon), true);
+        self.evict_over_budget();
+        self.release_evicted(cx);
+        r
+    }
+
     pub fn thumbnail(&mut self, dir: &Path, e: &Entry, size: u32, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
         self.thumbnail_as(dir, e, size, false, None, cx)
     }

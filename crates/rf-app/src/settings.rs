@@ -1745,6 +1745,8 @@ pub struct Settings {
     pub open_after_extract: bool,
     /// Search through the Windows Search index (contents, AQS) where the folder is indexed.
     pub search_index: bool,
+    /// The disk usage page's list, as wide as its divider was last dragged.
+    pub disk_list_width: f32,
     /// Our own name index of the local drives: searching in subfolders takes milliseconds.
     pub name_index: bool,
     /// Folders left out of the name index (searching inside them walks the disk).
@@ -2518,6 +2520,7 @@ impl Default for Settings {
             archives_open_in: ArchiveOpen::Here,
             open_after_extract: false,
             search_index: true,
+            disk_list_width: 430.,
             name_index: true,
             index_excluded: Vec::new(),
             index_hard_drives: false,

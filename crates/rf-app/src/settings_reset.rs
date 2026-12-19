@@ -38,6 +38,7 @@ use crate::settings_nav::Sub;
 /// - `dock_one_switch`: set once a build with the one switch has read the file; the parts it held off are `migrate`'s business.
 /// - `parts_unnamed_in_old_file`: serde-skipped, the migration's working set; never in the file to begin with.
 const KEEP_ALWAYS: &[&str] = &[
+    "disk_list_width",
 
     "adaptive_offered", "background_notice_due", "background_offered", "dock_one_switch", 
     "donate_never", "donate_next_ms", "donate_seen", "first_start_ms", "live_wallpaper_notice_due", 
@@ -166,7 +167,7 @@ const FIELD_NAMES: &[&str] = &[
     "picker_size", "sidebar_open", "sidebar_rail", "sidebar_width", "explorer_sidebar_width", 
     "sidebar_hidden", "sidebar_folded", "sidebar_text_percent", "sidebar_compact", 
     "sidebar_medium", "sidebar_extra_compact", "drive_places", "drive_place_icons", "home_hidden", 
-    "home_split_drives", "recent_cleared_ms", "search_history", "toolbar_hidden", "toolbar_extra", 
+    "disk_list_width", "home_split_drives", "recent_cleared_ms", "search_history", "toolbar_hidden", "toolbar_extra", 
     "toolbar_order", "toolbar_right_order", "toolbar_look", "toolbar_icon_size", 
     "toolbar_windows_icons", "sidebar_windows_icons", "toolbar_accent_icons", "menu_windows_icons", 
     "toolbar_commands", "preview_width", "preview_position", "props_size", "app_icon", 
