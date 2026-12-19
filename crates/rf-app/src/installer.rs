@@ -661,12 +661,29 @@ const DAY_MS: i64 = 24 * 3600 * 1000;
 /// The "buy me a coffee" strip: after two weeks and 40 starts, then again some weeks after each
 /// answer, until turned off. Never on the same day as the star strip.
 pub fn donate_due(s: &crate::settings::Settings) -> bool {
-    let now = chrono::Utc::now().timestamp_millis();
-    if s.donate_never || star_due(s) || s.first_start_ms == 0 || s.starts < 40 {
+    donate_due_at(s, chrono::Utc::now().timestamp_millis())
+}
+
+fn donate_due_at(s: &crate::settings::Settings, now: i64) -> bool {
+    if s.donate_never || star_due(s) || s.first_start_ms == 0 {
         return false;
+    }
+    if s.starts < 40 {
+        return stuck_count_due(s, now);
     }
     let first = s.first_start_ms + 14 * DAY_MS;
     now >= first.max(s.donate_next_ms)
+}
+
+/// An install from before this had a count of starts that stood still while it ran in the background (`count_window_from_none`
+/// has the reason): 2026-12-20, about when that was fixed.
+const COUNT_FIXED_MS: i64 = 1_797_724_800_000;
+
+/// The coffee strip for an install whose count stood still: it runs in the background, is two weeks old, was never shown the strip
+/// and could not reach the 40 starts. It gets the strip once without them (the user, 2026-12-19); after its answer the usual rule
+/// holds, with a count that moves again. An install made after the fix is not one of these.
+fn stuck_count_due(s: &crate::settings::Settings, now: i64) -> bool {
+    s.donate_seen == 0 && s.run_in_background && s.first_start_ms < COUNT_FIXED_MS && now >= s.first_start_ms + 14 * DAY_MS
 }
 
 /// How long the strip stays away after an answer: longer after a coffee than after "later".
@@ -836,6 +853,31 @@ mod tests {
         assert_eq!(build_stamp(&when), "2026.10.26 07:33");
     }
 
+    /// An install whose count of starts stood still in the background gets the coffee strip once without the 40 starts.
+    #[test]
+    fn an_install_with_a_stuck_count_gets_the_coffee_strip_once() {
+        let fixed = super::COUNT_FIXED_MS;
+        let mut s = crate::settings::Settings::default();
+        s.star_asked = true;
+        s.run_in_background = true;
+        s.starts = 3;
+        s.first_start_ms = fixed - 20 * DAY_MS;
+        assert!(super::donate_due_at(&s, fixed), "two weeks old, in the background, never shown");
+        assert!(!super::donate_due_at(&s, s.first_start_ms + 13 * DAY_MS), "not two weeks yet");
+        // answered: the usual rule from here (40 starts, and the wait after the answer)
+        s.donate_seen = 1;
+        assert!(!super::donate_due_at(&s, fixed));
+        s.donate_seen = 0;
+        s.run_in_background = false;
+        assert!(!super::donate_due_at(&s, fixed), "its count always moved");
+        s.run_in_background = true;
+        s.first_start_ms = fixed + DAY_MS;
+        assert!(!super::donate_due_at(&s, fixed + 30 * DAY_MS), "installed after the fix: counts as everyone");
+        s.first_start_ms = fixed - 20 * DAY_MS;
+        s.donate_never = true;
+        assert!(!super::donate_due_at(&s, fixed));
+    }
+
     /// A window that comes up from nothing is a start for the strips' count, except the window of a start already counted and
     /// anything in a test copy.
     #[test]
@@ -919,6 +961,8 @@ mod tests {
     fn coffee_strip_now_and_then() {
         let now = chrono::Utc::now().timestamp_millis();
         let mut s = crate::settings::Settings::default();
+        // (a copy that does not run in the background: its count of starts always moved)
+        s.run_in_background = false;
         s.star_asked = true;
         s.first_start_ms = now - 15 * DAY_MS;
         s.starts = 39;
