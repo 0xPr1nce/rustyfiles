@@ -1154,9 +1154,43 @@ pub mod sendto {
     }
     pub fn folder() -> Option<PathBuf> { None }
     pub fn targets() -> Vec<Target> { Vec::new() }
-    pub fn send(_owner: isize, _target: &std::path::Path, _paths: &[PathBuf]) -> anyhow::Result<()> { Ok(()) }
+    /// Linux has no SendTo folder ([`targets`] is empty): what the menu's "Send to" offers here are the removable and network
+    /// drives, folders, and the items are copied into the one clicked. A name that is taken there keeps both (Windows' drop asks
+    /// first; with no one to ask, nothing on the stick is replaced). It did nothing and said nothing before.
+    pub fn send(_owner: isize, target: &std::path::Path, paths: &[PathBuf]) -> anyhow::Result<()> {
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicBool;
+        anyhow::ensure!(target.is_dir(), "{} is no folder to copy into", target.display());
+        let mut tracker = crate::fileops::Tracker::new(Box::new(|_, _, _| {}), Arc::new(AtomicBool::new(false)));
+        tracker.ask = Some(Box::new(|conflicts| Some(vec![crate::fastcopy::Resolve::KeepBoth; conflicts.len()])));
+        crate::ops::transfer(crate::fileops::Transfer::Copy, paths, target, &tracker)?;
+        Ok(())
+    }
     pub fn drop_on(_owner: isize, _target: &std::path::Path, _paths: &[PathBuf]) -> anyhow::Result<()> {
         anyhow::bail!("drop_on not implemented on Linux yet")
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn sending_copies_into_the_drive_and_a_taken_name_keeps_both() {
+            let root = std::env::temp_dir().join(format!("rf-sendto-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            let (here, stick) = (root.join("here"), root.join("stick"));
+            std::fs::create_dir_all(here.join("folder")).unwrap();
+            std::fs::create_dir_all(&stick).unwrap();
+            std::fs::write(here.join("a.txt"), b"new").unwrap();
+            std::fs::write(here.join("folder/inner.txt"), b"x").unwrap();
+            std::fs::write(stick.join("a.txt"), b"old").unwrap();
+            super::send(0, &stick, &[here.join("a.txt"), here.join("folder")]).unwrap();
+            // the stick's own a.txt is kept, the sent one is beside it; the originals stay
+            assert_eq!(std::fs::read(stick.join("a.txt")).unwrap(), b"old");
+            let names: Vec<String> = std::fs::read_dir(&stick).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+            assert_eq!(names.len(), 3, "{names:?}");
+            assert!(stick.join("folder/inner.txt").exists() && here.join("a.txt").exists());
+            assert!(super::send(0, &stick.join("a.txt"), &[here.join("a.txt")]).is_err());
+            std::fs::remove_dir_all(&root).unwrap();
+        }
     }
 }
 
@@ -1836,59 +1870,6 @@ pub mod convert_audio {
         _cancel: &dyn Fn() -> bool,
     ) -> anyhow::Result<Option<PathBuf>> {
         anyhow::bail!("audio conversion is not implemented on Linux yet")
-    }
-}
-
-pub mod convert_documents {
-    use std::path::PathBuf;
-    use std::sync::atomic::AtomicBool;
-    use rf_convert::{PictureFormat, PictureOptions};
-    use crate::convert::Outcome;
-
-    pub struct PdfMade {
-        pub path: PathBuf,
-        pub skipped: Vec<(PathBuf, String)>,
-        pub pages: usize,
-    }
-
-    pub struct PagesOutcome {
-        pub source: PathBuf,
-        pub result: anyhow::Result<Vec<PathBuf>>,
-    }
-
-    pub fn pictures_to_pdf(
-        _sources: &[PathBuf],
-        _options: &PictureOptions,
-        _cancel: &AtomicBool,
-        _progress: &(dyn Fn(u32, u32, &str) + Sync),
-    ) -> anyhow::Result<Option<PdfMade>> {
-        anyhow::bail!("document conversion is not implemented on Linux yet")
-    }
-
-    pub fn pictures_to_pdfs(
-        sources: &[PathBuf],
-        _options: &PictureOptions,
-        _cancel: &AtomicBool,
-        _progress: &(dyn Fn(u32, u32, &str) + Sync),
-    ) -> Vec<Outcome> {
-        sources.iter().map(|s| Outcome {
-            source: s.clone(),
-            result: Err(anyhow::anyhow!("document conversion is not implemented on Linux yet")),
-        }).collect()
-    }
-
-    pub fn pdf_pages(
-        sources: &[PathBuf],
-        _format: PictureFormat,
-        _options: &PictureOptions,
-        _dpi: u32,
-        _cancel: &AtomicBool,
-        _progress: &(dyn Fn(u32, u32, &str) + Sync),
-    ) -> Vec<PagesOutcome> {
-        sources.iter().map(|s| PagesOutcome {
-            source: s.clone(),
-            result: Err(anyhow::anyhow!("PDF conversion is not implemented on Linux yet")),
-        }).collect()
     }
 }
 

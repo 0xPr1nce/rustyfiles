@@ -8,6 +8,7 @@
 
 mod ops;
 pub mod collate;
+pub mod convert_documents;
 mod devices;
 mod inotify;
 pub mod lockers;
