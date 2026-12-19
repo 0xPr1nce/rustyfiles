@@ -728,13 +728,124 @@ pub mod complete {
 }
 
 pub mod datefmt {
+    //! The "System" date style: the short date and time of the user's locale (LC_ALL, LC_TIME or LANG), as `date +%x` writes
+    //! them. It was ISO 8601 for everyone, the same as the "Universal" style. With no usable locale (the C locale, a locale that
+    //! is not installed, a format chrono cannot write) it stays ISO 8601.
+    use chrono::format::{Item, StrftimeItems};
     use chrono::{DateTime, Local};
+    use std::sync::OnceLock;
+
+    struct Formats {
+        date: String,
+        time: String,
+    }
 
     pub fn short_date_time(dt: &DateTime<Local>) -> Option<String> {
-        Some(dt.format("%Y-%m-%d %H:%M").to_string())
+        Some(match formats() {
+            Some(f) => format!("{} {}", dt.format(&f.date), dt.format(&f.time)),
+            None => dt.format("%Y-%m-%d %H:%M").to_string(),
+        })
     }
     pub fn short_date(dt: &DateTime<Local>) -> Option<String> {
-        Some(dt.format("%Y-%m-%d").to_string())
+        Some(match formats() {
+            Some(f) => dt.format(&f.date).to_string(),
+            None => dt.format("%Y-%m-%d").to_string(),
+        })
+    }
+
+    /// The locale's formats, read once (the locale of a running program does not change).
+    fn formats() -> Option<&'static Formats> {
+        static FORMATS: OnceLock<Option<Formats>> = OnceLock::new();
+        FORMATS.get_or_init(|| locale_formats().and_then(|(d, t)| usable(&d, &t))).as_ref()
+    }
+
+    /// D_FMT and T_FMT of the locale the environment names for LC_TIME. Read through a locale object of its own: `setlocale`
+    /// would change the whole process, under threads that are already running.
+    fn locale_formats() -> Option<(String, String)> {
+        // SAFETY: `newlocale` gets a valid C string and no base locale. `nl_langinfo_l` is given the locale it returned, which
+        // is freed only after both strings it points into were copied out.
+        unsafe {
+            let loc = libc::newlocale(libc::LC_TIME_MASK, c"".as_ptr(), std::ptr::null_mut());
+            if loc.is_null() {
+                return None;
+            }
+            let item = |what| {
+                let p = libc::nl_langinfo_l(what, loc);
+                (!p.is_null()).then(|| std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned())
+            };
+            let formats = item(libc::D_FMT).zip(item(libc::T_FMT));
+            libc::freelocale(loc);
+            formats
+        }
+    }
+
+    /// The date format and the time format without seconds, when the locale is not the C one and chrono can write the date (a
+    /// format chrono does not know would fail at the first date shown). A time chrono cannot write is "13:45".
+    fn usable(date: &str, time: &str) -> Option<Formats> {
+        // (the C and POSIX locale, also what glibc gives for C.UTF-8: no regional format chosen)
+        if date == "%m/%d/%y" && time == "%H:%M:%S" {
+            return None;
+        }
+        let writable = |f: &str| !f.trim().is_empty() && StrftimeItems::new(f).all(|i| !matches!(i, Item::Error));
+        // Day and month names: chrono writes them in English only, and in full ("Thursday 05 November 2026" for en_IN), too
+        // long for a column, so such a locale keeps ISO 8601.
+        let names = ["%a", "%A", "%b", "%B", "%h"].iter().any(|n| date.contains(n));
+        if names || !writable(date) {
+            return None;
+        }
+        let time = without_seconds(time);
+        let time = if writable(&time) { time } else { "%H:%M".into() };
+        Some(Formats { date: date.to_string(), time })
+    }
+
+    /// "13:45" as the file list shows it, from a locale time format that has seconds (and sometimes the zone, "%Z").
+    fn without_seconds(time: &str) -> String {
+        let mut t = time.replace("%T", "%H:%M").replace("%r", "%I:%M %p").replace(" %Z", "").replace("%Z", "");
+        // the seconds with the mark before them (":", ".") or the word after them (ja_JP "%S秒", ko_KR " %S초")
+        for s in [":%S", ".%S", " %S초", "%S秒", "%S초", "%S"] {
+            t = t.replace(s, "");
+        }
+        t.trim().to_string()
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn written(date: &str, time: &str) -> Option<(String, String)> {
+            let f = usable(date, time)?;
+            let dt = chrono::NaiveDate::from_ymd_opt(2026, 11, 5).unwrap().and_hms_opt(13, 45, 9).unwrap();
+            Some((dt.format(&f.date).to_string(), dt.format(&f.time).to_string()))
+        }
+
+        #[test]
+        fn locale_formats_are_written_without_seconds() {
+            // glibc's ru_RU, de_DE, en_US, en_GB and tr_TR
+            assert_eq!(written("%d.%m.%Y", "%H:%M:%S"), Some(("05.11.2026".into(), "13:45".into())));
+            assert_eq!(written("%m/%d/%Y", "%r"), Some(("11/05/2026".into(), "01:45 PM".into())));
+            assert_eq!(written("%d/%m/%y", "%T"), Some(("05/11/26".into(), "13:45".into())));
+            assert_eq!(written("%d-%m-%Y", "%H:%M:%S"), Some(("05-11-2026".into(), "13:45".into())));
+        }
+
+        #[test]
+        fn seconds_and_zones_are_dropped_in_other_forms_too() {
+            // ja_JP, ko_KR, a %T or %r inside a longer format, and the zone of en_IN's "%I:%M:%S %p %Z"
+            assert_eq!(without_seconds("%H時%M分%S秒"), "%H時%M分");
+            assert_eq!(without_seconds("%p %I시 %M분 %S초"), "%p %I시 %M분");
+            assert_eq!(without_seconds("%T %Z"), "%H:%M");
+            assert_eq!(without_seconds("%I:%M:%S %p %Z"), "%I:%M %p");
+            assert_eq!(without_seconds("%H.%M.%S"), "%H.%M");
+        }
+
+        #[test]
+        fn the_c_locale_names_and_unknown_dates_stay_iso() {
+            assert!(usable("%m/%d/%y", "%H:%M:%S").is_none());
+            assert!(usable("", "%H:%M:%S").is_none());
+            assert!(usable("%Ey", "%H:%M:%S").is_none());
+            assert!(usable("%A %d %B %Y", "%I:%M:%S %p %Z").is_none());
+            // a time chrono cannot write leaves the locale's date
+            assert_eq!(written("%d.%m.%Y", "%OH:%OM:%OS"), Some(("05.11.2026".into(), "13:45".into())));
+        }
     }
 }
 
