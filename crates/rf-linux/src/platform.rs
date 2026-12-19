@@ -559,14 +559,50 @@ pub mod clipboard {
         Text(String),
     }
 
-    pub fn clear(_owner: isize) -> anyhow::Result<()> { Ok(()) }
-    pub fn sequence() -> u32 { 0 }
-    pub fn set_files(_owner: isize, _paths: &[PathBuf], _kind: Transfer) -> anyhow::Result<()> { Ok(()) }
-    pub fn has_files() -> bool { false }
-    pub fn can_paste() -> bool { false }
-    pub fn get_files(_owner: isize) -> anyhow::Result<Option<(Vec<PathBuf>, Transfer)>> { Ok(None) }
+    // The files copied or cut are kept in this process, so Copy, Cut and Paste work between rustyfiles' own folders, tabs and
+    // windows. They are not on the desktop's clipboard yet: rf-gpui's Linux clipboard holds text and pictures only (no
+    // text/uri-list), so another program does not see them, nor do they see its files.
+    static FILES: std::sync::Mutex<Option<(Vec<PathBuf>, Transfer)>> = std::sync::Mutex::new(None);
+    static SEQUENCE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
+    fn files() -> std::sync::MutexGuard<'static, Option<(Vec<PathBuf>, Transfer)>> {
+        FILES.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    pub fn clear(_owner: isize) -> anyhow::Result<()> {
+        *files() = None;
+        SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+    pub fn sequence() -> u32 { SEQUENCE.load(std::sync::atomic::Ordering::Relaxed) }
+    pub fn set_files(_owner: isize, paths: &[PathBuf], kind: Transfer) -> anyhow::Result<()> {
+        *files() = (!paths.is_empty()).then(|| (paths.to_vec(), kind));
+        SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+    pub fn has_files() -> bool { files().is_some() }
+    pub fn can_paste() -> bool { has_files() }
+    pub fn get_files(_owner: isize) -> anyhow::Result<Option<(Vec<PathBuf>, Transfer)>> { Ok(files().clone()) }
     pub fn get_content(_owner: isize) -> anyhow::Result<Option<Content>> { Ok(None) }
     pub fn set_image(_owner: isize, _w: u32, _h: u32, _rgba: &[u8], _png: &[u8]) -> anyhow::Result<()> { Ok(()) }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn files_put_on_the_clipboard_come_back_with_how_they_go() {
+            let before = sequence();
+            set_files(0, &[PathBuf::from("/a"), PathBuf::from("/b c")], Transfer::Move).unwrap();
+            assert!(sequence() != before && has_files() && can_paste());
+            assert_eq!(get_files(0).unwrap(), Some((vec![PathBuf::from("/a"), PathBuf::from("/b c")], Transfer::Move)));
+            set_files(0, &[], Transfer::Copy).unwrap();
+            assert!(!has_files(), "nothing copied is an empty clipboard");
+            set_files(0, &[PathBuf::from("/a")], Transfer::Copy).unwrap();
+            clear(0).unwrap();
+            assert_eq!(get_files(0).unwrap(), None);
+        }
+    }
 }
 
 pub mod complete {
