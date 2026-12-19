@@ -174,9 +174,57 @@ pub fn start_after(wait: Duration, cx: &mut App) {
     .detach();
 }
 
-/// Starts a snip: the screen is captured on a thread, then the overlay opens. An overlay that is already up is closed and the snip
-/// begins again; nothing is done while a picture is being taken or a copy is being made.
+/// A snip is being handed to HyperSnip (its program is being looked for and started): a second press meanwhile is not a second
+/// hand-over.
+static HANDING: AtomicBool = AtomicBool::new(false);
+
+/// HyperSnip's id in `addons.json`.
+pub const HYPERSNIP_ADDON: &str = "hypersnip";
+
+/// Starts a snip. With the HyperSnip add-on installed (and its switch on, as it is once installed) the snip is HyperSnip's: Win+Shift+S,
+/// the control centre's button and `--snip` all start `hypersnip.exe --snip`, which asks a running HyperSnip or takes one snip itself.
+/// Looking for the program and starting it happen off the interface thread; if either fails the built-in snip runs as before, so the
+/// keys never do nothing.
 pub fn start(cx: &mut App) {
+    let wanted = cx.try_global::<Settings>().is_some_and(|s| s.hypersnip_snip);
+    if !wanted {
+        return start_own(cx);
+    }
+    if HANDING.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        let handed = cx.background_executor().spawn(async { hand_to_hypersnip() }).await;
+        cx.update(|cx| {
+            HANDING.store(false, Ordering::Relaxed);
+            if !handed {
+                start_own(cx);
+            }
+        });
+    })
+    .detach();
+}
+
+/// Starts `hypersnip.exe --snip` when the add-on is installed; false when it is not, or did not start.
+fn hand_to_hypersnip() -> bool {
+    let Some(exe) = crate::addons::program(HYPERSNIP_ADDON) else {
+        return false;
+    };
+    match std::process::Command::new(&exe).arg("--snip").spawn() {
+        Ok(_) => {
+            log::info!("snip: handed to HyperSnip");
+            true
+        }
+        Err(e) => {
+            log::warn!("snip: HyperSnip did not start ({e}), the built-in snip runs");
+            false
+        }
+    }
+}
+
+/// The built-in snip: the screen is captured on a thread, then the overlay opens. An overlay that is already up is closed and the
+/// snip begins again; nothing is done while a picture is being taken or a copy is being made.
+fn start_own(cx: &mut App) {
     let had_session = close_session(cx).is_some();
     if busy_for_start(cx) {
         log::info!("snip: one is already going on");

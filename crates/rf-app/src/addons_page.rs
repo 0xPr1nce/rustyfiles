@@ -1089,6 +1089,14 @@ fn addon_settings(id: &str, info: Option<&AddonInfo>, p: &Palette, cx: &mut App)
         }
         "hypersnip" => {
             out.push(heading(p, t!("hypersnip ayarları"), None));
+            let snip = cx.global::<crate::settings::Settings>().hypersnip_snip;
+            out.push(card(
+                p,
+                L::Scissors,
+                t!("Ekran alıntısını hypersnip alsın"),
+                Some(t!("Win+Shift+S, kontrol merkezindeki Ekran alıntısı düğmesi ve rustyfiles --snip, rustyfiles'ın kendi alıntısı yerine hypersnip'i açar. hypersnip açılamazsa rustyfiles'ın kendi alıntısı çalışır.")),
+                crate::settings_view::switch("addon-hypersnip-snip", p, snip, move |_, cx| crate::settings::update(cx, |s| s.hypersnip_snip = !snip)),
+            ));
             // (the same switch as the pen button on hypersnip's toolbar: its setting "Copy as soon as a region is drawn", turned around)
             let on = hypersnip_tools(cx);
             out.push(card(
