@@ -1452,6 +1452,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Şifreli arşiv parolalarını oturum boyunca hatırla", "Remember encrypted archive passwords for this session"),
     ("Kapalıyken parola bellekte tutulmaz ve her işlemde yeniden sorulur", "When off, passwords are not kept in memory and are asked again each time"),
     ("ZIP, 7z ve tar dosyalarının içine çift tıklayarak girilir; içindeki dosyalar açılınca geçici bir klasöre çıkarılır", "Double-click a ZIP, 7z or tar file to browse it; files you open inside are extracted to a temporary folder"),
+    ("Yazarken alt klasörlerde de ara", "Search subfolders while typing"),
+    ("Arama kutusu Enter beklemeden açık klasörün tamamını arar; kapalıyken yalnızca görünen klasör süzülür", "The search box searches the whole open folder without waiting for Enter; off, it only filters the folder shown"),
     ("Aramada Windows dizinini kullan", "Use the Windows Search index"),
     ("Dizinlenmiş klasörlerde dosya içerikleri de aranır ve kind:picture, size:>10MB gibi filtreler çalışır", "In indexed folders, file contents are searched too and filters like kind:picture or size:>10MB work"),
     ("Git deposu başlatılıyor:", "Initializing Git repository:"),

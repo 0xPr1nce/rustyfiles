@@ -5119,6 +5119,13 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     v.push(card(
         p,
         L::Search,
+        t!("Yazarken alt klasörlerde de ara"),
+        Some(t!("Arama kutusu Enter beklemeden açık klasörün tamamını arar; kapalıyken yalnızca görünen klasör süzülür")),
+        sw("search-as-you-type", p, s.search_as_you_type, |s, v| s.search_as_you_type = v),
+    ));
+    v.push(card(
+        p,
+        L::Search,
         t!("Aramada Windows dizinini kullan"),
         Some(t!("Dizinlenmiş klasörlerde dosya içerikleri de aranır ve kind:picture, size:>10MB gibi filtreler çalışır")),
         sw("search-index", p, s.search_index, |s, v| s.search_index = v),

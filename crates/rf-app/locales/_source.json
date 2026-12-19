@@ -21519,5 +21519,59 @@
   "key": "USB sürücüsünü durdurma kısayolu",
   "tr": "USB sürücüsünü durdurma kısayolu",
   "en": "Shortcut to stop the USB drive"
+ },
+ {
+  "id": "330ffa4a",
+  "key": "Sürücüde medya yok",
+  "tr": "Sürücüde medya yok",
+  "en": "No media in drive"
+ },
+ {
+  "id": "3a4676ae",
+  "key": "Bir disk takın",
+  "tr": "Bir disk takın",
+  "en": "Insert a disc"
+ },
+ {
+  "id": "6b268bb7",
+  "key": "Bir disk veya bellek kartı takın",
+  "tr": "Bir disk veya bellek kartı takın",
+  "en": "Insert a disc or memory card"
+ },
+ {
+  "id": "ea17ce07",
+  "key": "Şifreli arşiv parolalarını oturum boyunca hatırla",
+  "tr": "Şifreli arşiv parolalarını oturum boyunca hatırla",
+  "en": "Remember encrypted archive passwords for this session"
+ },
+ {
+  "id": "93bf14e1",
+  "key": "Kapalıyken parola bellekte tutulmaz ve her işlemde yeniden sorulur",
+  "tr": "Kapalıyken parola bellekte tutulmaz ve her işlemde yeniden sorulur",
+  "en": "When off, passwords are not kept in memory and are asked again each time"
+ },
+ {
+  "id": "ef0db75c",
+  "key": "Yazarken alt klasörlerde de ara",
+  "tr": "Yazarken alt klasörlerde de ara",
+  "en": "Search subfolders while typing"
+ },
+ {
+  "id": "492fd3c7",
+  "key": "Arama kutusu Enter beklemeden açık klasörün tamamını arar; kapalıyken yalnızca görünen klasör süzülür",
+  "tr": "Arama kutusu Enter beklemeden açık klasörün tamamını arar; kapalıyken yalnızca görünen klasör süzülür",
+  "en": "The search box searches the whole open folder without waiting for Enter; off, it only filters the folder shown"
+ },
+ {
+  "id": "bbecf93b",
+  "key": "Yeni öğeyi hemen yeniden adlandır",
+  "tr": "Yeni öğeyi hemen yeniden adlandır",
+  "en": "Rename a new item right away"
+ },
+ {
+  "id": "11bab896",
+  "key": "Yeni bir dosya ya da klasör oluşturulunca adı seçili olarak hemen düzenlemeye açılır. Kapalıyken yeni öğe yalnızca seçilir.",
+  "tr": "Yeni bir dosya ya da klasör oluşturulunca adı seçili olarak hemen düzenlemeye açılır. Kapalıyken yeni öğe yalnızca seçilir.",
+  "en": "After creating a new file or folder, open its name for editing at once with the name selected. Off: the new item is only selected."
  }
 ]

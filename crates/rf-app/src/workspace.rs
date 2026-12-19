@@ -774,6 +774,9 @@ fn session_text_width(
     text_width
 }
 
+/// How long after the last letter the search box starts on the subfolders.
+const LIVE_SEARCH_WAIT_MS: u64 = 350;
+
 pub struct Workspace {
     tabs: Vec<Tab>,
     /// Compact overlay (small, always-on-top window): the placement to restore on exit.
@@ -801,6 +804,8 @@ pub struct Workspace {
     /// The search runs over every indexed drive (issue 736) instead of the tab's folder: the
     /// scope the Omnibar's globe button picks, taken up again from an active search's root.
     search_everywhere: bool,
+    /// The wait after the last letter before the search box searches the subfolders; dropped (and so cancelled) by the next one.
+    live_search: Option<gpui_kit::Task<()>>,
     /// (dark, system appearance) last pushed to the window frame (see render).
     frame_dark: Option<(bool, WindowAppearance)>,
     /// Background material last applied to the window.
@@ -2492,6 +2497,7 @@ impl Workspace {
                 if let Some(tab) = this.tabs.get(this.active).map(|t| t.view().clone()) {
                     tab.update(cx, |v, cx| v.set_query(q, cx));
                 }
+                this.schedule_live_search(cx);
             }
             // clicking elsewhere: the Omnibar shows the path again (the query stays as a chip)
             if let InputEvent::Blur = ev {
@@ -2628,6 +2634,7 @@ impl Workspace {
             address_edit_loc: None,
             search_mode: false,
             search_everywhere: false,
+            live_search: None,
             frame_dark: None,
             applied_backdrop: None,
             backdrop_pref_seen: None,
@@ -3307,6 +3314,7 @@ impl Workspace {
                     s.focus(window, cx);
                 });
                 emitter.update(cx, |v, cx| v.set_query(q, cx));
+                this.schedule_live_search(cx);
                 cx.notify();
             }
             FolderEvent::NeedPassword(archive, wrong) => {
@@ -5024,6 +5032,35 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Settings -> "Search subfolders while typing": once the typing pauses, the search box searches the folder and everything in
+    /// it, without Enter. Not on pages that are no folder, and not remembered in the list of searches (Enter does that).
+    fn schedule_live_search(&mut self, cx: &mut Context<Self>) {
+        self.live_search = None;
+        if !cx.global::<crate::settings::Settings>().search_as_you_type {
+            return;
+        }
+        let tab = self.active_tab().clone();
+        self.live_search = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(LIVE_SEARCH_WAIT_MS)).await;
+            let _ = this.update(cx, |this, cx| {
+                if !this.search_mode {
+                    return;
+                }
+                let q = this.search.read(cx).value().trim().to_string();
+                // (one letter would walk the whole folder for almost every name in it)
+                if q.chars().count() == 1 {
+                    return;
+                }
+                let folder = match tab.read(cx).location() {
+                    Location::Path(path) | Location::Search { root: path, .. } => path.clone(),
+                    _ => return,
+                };
+                let root = if this.search_everywhere { PathBuf::new() } else { folder };
+                tab.update(cx, |v, cx| v.live_search(root, q, cx));
+            });
+        }));
+    }
+
     /// Searches the active tab's folder and its subfolders for `q`, and remembers the search.
     fn run_search(&mut self, q: String, window: &mut Window, cx: &mut Context<Self>) {
         // (a page that is no folder, Home: every indexed drive, the empty root; it searched nothing at all before, issue 377)
@@ -5039,6 +5076,7 @@ impl Workspace {
         if q.is_empty() {
             return;
         }
+        self.live_search = None;
         crate::settings::update(cx, |s| remember_search(&mut s.search_history, &q));
         self.active_tab().clone().update(cx, |v, cx| v.navigate(Location::Search { root, query: q }, cx));
         self.focus_active(window, cx);
@@ -7201,6 +7239,7 @@ impl Workspace {
     fn exit_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search_mode = false;
         self.search_hist_sel = None;
+        self.live_search = None;
         self.search.update(cx, |s, cx| s.set_value("", window, cx));
         if let Some(tab) = self.tabs.get(self.active).map(|t| t.view().clone()) {
             tab.update(cx, |v, cx| {

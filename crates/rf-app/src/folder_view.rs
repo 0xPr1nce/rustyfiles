@@ -5381,6 +5381,28 @@ impl FolderView {
         }
     }
 
+    /// The search box while it is typed in: the results under `root` take the folder's place, and each further change takes the
+    /// place of the one before, so Back leaves the search in one step. An empty `q` goes back to the folder.
+    pub fn live_search(&mut self, root: PathBuf, q: String, cx: &mut Context<Self>) {
+        let searching = matches!(self.location(), Location::Search { .. });
+        let to = match q.is_empty() {
+            false => Location::Search { root, query: q },
+            true if searching && !root.as_os_str().is_empty() => Location::Path(root),
+            true => return,
+        };
+        if *self.location() == to {
+            return;
+        }
+        if searching {
+            self.remember_scroll();
+            self.history.replace_current(to);
+            self.filter.query.clear();
+            self.load(cx);
+        } else {
+            self.navigate(to, cx);
+        }
+    }
+
     pub fn toggle_hidden(&mut self, cx: &mut Context<Self>) {
         let v = !self.filter.show_hidden;
         crate::settings::update(cx, |s| s.show_hidden = v);
