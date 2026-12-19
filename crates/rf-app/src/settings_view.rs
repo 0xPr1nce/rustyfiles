@@ -3893,6 +3893,14 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 .collect()
         }),
     )));
+    // file names coloured by their type, with the theme folder's [[file_colors]] (issue 2324)
+    v.push((ag(AppearanceGroup::Theme), card(
+        p,
+        L::FileType,
+        t!("Colour file names by type"),
+        Some(t!("A file's name takes the colour the theme folder gives its extension in theme.toml ([[file_colors]], see docs/themes.md on GitHub). Folders keep the usual colour.")),
+        sw("file-type-colors", p, s.file_type_colors, |s, v| s.file_type_colors = v),
+    )));
     v.push((ag(AppearanceGroup::Theme), link_row(p, "open-themes", L::FolderOpen, t!("Tema klasörlerini aç"), None, |_, _| {
         if let Some(d) = crate::themes::dir() {
             let _ = std::fs::create_dir_all(&d);
