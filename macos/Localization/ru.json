@@ -1109,5 +1109,6 @@
 "%lld folders could not be read": "%lld папок не удалось прочитать",
 "Status": "Статус",
 "Online-only": "Только в облаке",
-"Available on this device": "Доступно на этом устройстве"
+"Available on this device": "Доступно на этом устройстве",
+"Show Original": "Показать оригинал"
 }
