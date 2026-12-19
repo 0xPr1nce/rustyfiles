@@ -4863,8 +4863,8 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     v.push(card(
         p,
         L::TextCursorInput,
-        t!("Rename a new item right away"),
-        Some(t!("After creating a new file or folder, open its name for editing at once with the name selected. Off: the new item is only selected.")),
+        t!("Yeni öğeyi hemen yeniden adlandır"),
+        Some(t!("Yeni bir dosya ya da klasör oluşturulunca adı seçili olarak hemen düzenlemeye açılır. Kapalıyken yeni öğe yalnızca seçilir.")),
         sw("rename-new-item", p, s.rename_new_item, |s, v| s.rename_new_item = v),
     ));
     part_at(v.len(), Sub::FilesBehaviour);
