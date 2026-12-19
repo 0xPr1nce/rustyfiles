@@ -1355,6 +1355,10 @@ impl MiddleIsland {
             return;
         };
         let Some(at) = rf_win::dock::panel::cursor() else { return };
+        // An app in the hand can also go to the left island, as one of its launchers (`end_drag`): that island is outlined for as
+        // long as the app is held, and lit when the pointer is over it. (This island shows the place itself: the icons make room.)
+        let takes = matches!(self.items.get(ix), Some(DockItem::App(_)));
+        super::drop_hint::show(super::drop_hint::Hint::Off, super::drop_hint::hint(takes, super::left::at_screen(Some(at), cx)), cx);
         let on_island = host::visible_glass_rect_on(self.mon, host::Kind::Middle, cx).is_some_and(|r| r.contains(at.0, at.1));
         if on_island {
             self.ghost = None;
@@ -1371,6 +1375,7 @@ impl MiddleIsland {
         self.drag_watch = None;
         self.ghost = None;
         let Some(drag) = self.drag.take() else { return };
+        super::drop_hint::clear(cx);
         let now = self.now_ms();
         let pointer = drag.pointer();
         // Let go over the left island: the app becomes one of that island's own launchers and leaves this one (the islands are
@@ -2151,8 +2156,8 @@ impl Render for MiddleIsland {
             .text_color(pal.text().hsla())
             .children(fill)
             .children(snow)
-            // the quiet highlight while an app dragged out of the Start panel is over the island (nothing at rest: `drop_hint.rs`)
-            .children(super::drop_hint::overlay(cx, pal, if vertical { [u(pic.glass[1]), u(pic.glass[0]), px(glass_h), u(pic.glass[2])] } else { [u(pic.glass[0]), u(pic.glass[1]), u(pic.glass[2]), px(glass_h)] }, u(radius())))
+            // where an icon in the hand can go: outlined while it is held, lit under the pointer (nothing at rest: `drop_hint.rs`)
+            .children(super::drop_hint::overlay(super::drop_hint::middle(cx), pal, Some(if vertical { [u(pic.glass[1]), u(pic.glass[0]), px(glass_h), u(pic.glass[2])] } else { [u(pic.glass[0]), u(pic.glass[1]), u(pic.glass[2]), px(glass_h)] }), u(radius()), false))
             .child(
                 // The row covers the whole window, so the pointer over an icon that has grown out of the glass is still over the dock.
                 // (What of the window the system hands to this view at all is the region, see `hit`.)
