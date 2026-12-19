@@ -1110,5 +1110,8 @@
 "Status": "Durum",
 "Online-only": "Yalnızca çevrimiçi",
 "Available on this device": "Bu cihazda kullanılabilir",
-"Show Original": "Orijinali Göster"
+"Show Original": "Orijinali Göster",
+"git config failed": "git config başarısız oldu",
+"git config gave an incomplete answer": "git config eksik yanıt verdi",
+"A filter in the repository's settings cannot be switched off safely: %@": "Depo ayarlarındaki bir süzgeç güvenle kapatılamıyor: %@"
 }

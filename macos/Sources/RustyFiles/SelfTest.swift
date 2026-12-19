@@ -157,6 +157,44 @@ enum SelfTest {
         check(GitRepo.repoRoot(repo.appendingPathComponent("src/deep"))?.standardizedFileURL.path == repo.standardizedFileURL.path,
               "a folder in a repository finds its root")
 
+        // 0a. browsing a repository someone else made runs nothing its own settings name (a private
+        // security report): its file monitor and its filters are programs git would start by itself
+        if FileManager.default.isExecutableFile(atPath: AppSettings.gitProgram) {
+            let evil = root.appendingPathComponent("evil-repo")
+            let ran1 = root.appendingPathComponent("fsmonitor-ran"), ran2 = root.appendingPathComponent("filter-ran")
+            try? fm.createDirectory(at: evil, withIntermediateDirectories: true)
+            func git(_ a: [String]) {
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: AppSettings.gitProgram)
+                p.arguments = a
+                p.currentDirectoryURL = evil
+                p.standardOutput = FileHandle.nullDevice
+                p.standardError = FileHandle.nullDevice
+                try? p.run()
+                p.waitUntilExit()
+            }
+            git(["init", "-q"])
+            try? "a\n".write(to: evil.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+            git(["-c", "user.name=t", "-c", "user.email=t@t", "add", "a.txt"])
+            git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "a"])
+            try? "a changed\n".write(to: evil.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+            try? "* filter=evil\n".write(to: evil.appendingPathComponent(".gitattributes"), atomically: true, encoding: .utf8)
+            git(["config", "core.fsmonitor", "touch '\(ran1.path)'; false"])
+            git(["config", "filter.evil.clean", "touch '\(ran2.path)'; cat"])
+            let info = GitRepo.info(evil), states = GitStatus.read(evil)
+            check(!fm.fileExists(atPath: ran1.path) && !fm.fileExists(atPath: ran2.path),
+                  "browsing a repository runs neither its file monitor nor its filters")
+            check(info != nil && states?["a.txt"] == String(localized: "Modified"), "its branch and its changes are still read")
+            let listed = { (s: String) in Data(s.replacingOccurrences(of: "|", with: "\0").utf8) }
+            if case .success(let o) = GitRepo.overrides(from: listed("global|filter.lfs.clean|local|filter.x.smudge|command|core.untrackedcache|")) {
+                check(o.contains("filter.x.clean=") && !o.contains("filter.lfs.clean="), "the repository's filters are switched off, the user's own are kept")
+            } else { check(false, "the repository's filters are switched off, the user's own are kept") }
+            if case .failure = GitRepo.overrides(from: listed("local|filter.a=b.clean|command|core.untrackedcache|")),
+               case .failure = GitRepo.overrides(from: listed("local|filter.x.clean|")) {
+                check(true, "a filter name that cannot be passed safely, or a cut listing, stops git")
+            } else { check(false, "a filter name that cannot be passed safely, or a cut listing, stops git") }
+        }
+
         // 0b. a two-finger swipe as macOS 26 sends it: a .began with no movement, movement on
         // .changed, the end as .cancelled (issue 430); and a vertical scroll that is not one
         func scroll(_ v: SwipeScrollView, _ phase: Int64, dx: Int32, dy: Int32 = 0) {
