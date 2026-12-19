@@ -4860,6 +4860,13 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Seçili öğelerin adları birlikte düzenlenir: kutuda yazılan ya da silinen hepsinde olur, sağ tık sıra numarası ve tarih ekler. Kapalıyken toplu yeniden adlandırma penceresi açılır.")),
         sw("multi-rename", p, s.rename_several_in_place, |s, v| s.rename_several_in_place = v),
     ));
+    v.push(card(
+        p,
+        L::TextCursorInput,
+        t!("Yeni öğeyi hemen yeniden adlandır"),
+        Some(t!("Yeni bir dosya ya da klasör oluşturulunca adı seçili olarak hemen düzenlemeye açılır. Kapalıyken yeni öğe yalnızca seçilir.")),
+        sw("rename-new-item", p, s.rename_new_item, |s, v| s.rename_new_item = v),
+    ));
     part_at(v.len(), Sub::FilesBehaviour);
     v.push(card(p, L::MousePointer, t!("Üzerine gelince seç"), None, sw("hover-sel", p, s.select_on_hover, |s, v| s.select_on_hover = v)));
     v.push(card(
@@ -4990,6 +4997,13 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             }),
         ));
     }
+    v.push(card(
+        p,
+        L::Lock,
+        t!("Şifreli arşiv parolalarını oturum boyunca hatırla"),
+        Some(t!("Kapalıyken parola bellekte tutulmaz ve her işlemde yeniden sorulur")),
+        sw("archive-remember-pw", p, s.archive_remember_passwords, |s, v| s.archive_remember_passwords = v),
+    ));
     {
         use crate::settings::QuickCompress as Q;
         let mut options = vec![(Q::Menu, t!("Yalnızca menüyü aç").to_string()), (Q::Zip, "ZIP".into()), (Q::SevenZ, "7z".into()), (Q::TarZst, "tar.zst".into()), (Q::TarGz, "tar.gz".into()), (Q::Tar, "tar".into())];

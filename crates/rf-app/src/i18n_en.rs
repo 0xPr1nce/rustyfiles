@@ -455,6 +455,9 @@ pub const EN: &[(&str, &str)] = &[
     ("Dosya adı şu karakterleri içeremez: \\ / : * ? \" < > | ve nokta ile bitemez.", "A file name can't contain any of these characters: \\ / : * ? \" < > | and can't end with a period."),
     ("Geçersiz klasör adı", "Invalid folder name"),
     ("Sürücü hazır değil", "The drive is not ready"),
+    ("Sürücüde medya yok", "No media in drive"),
+    ("Bir disk takın", "Insert a disc"),
+    ("Bir disk veya bellek kartı takın", "Insert a disc or memory card"),
     ("Listeleme hatası", "Listing error"),
     ("kod", "code"),
     // FTP's reasons (rf_win::ftp::wininet_message), shown after the step that failed: "InternetConnect: zaman aşımı" (issue 376)
@@ -1446,6 +1449,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Bu dosya için ek ayrıntı yok", "No further details for this file"),
     ("Karmalar", "Hashes"),
     ("Arşivleri klasör gibi aç", "Open archives like folders"),
+    ("Şifreli arşiv parolalarını oturum boyunca hatırla", "Remember encrypted archive passwords for this session"),
+    ("Kapalıyken parola bellekte tutulmaz ve her işlemde yeniden sorulur", "When off, passwords are not kept in memory and are asked again each time"),
     ("ZIP, 7z ve tar dosyalarının içine çift tıklayarak girilir; içindeki dosyalar açılınca geçici bir klasöre çıkarılır", "Double-click a ZIP, 7z or tar file to browse it; files you open inside are extracted to a temporary folder"),
     ("Aramada Windows dizinini kullan", "Use the Windows Search index"),
     ("Dizinlenmiş klasörlerde dosya içerikleri de aranır ve kind:picture, size:>10MB gibi filtreler çalışır", "In indexed folders, file contents are searched too and filters like kind:picture or size:>10MB work"),
@@ -3570,6 +3575,9 @@ pub const EN: &[(&str, &str)] = &[
     ("USB sürücüsünü durdurma kısayolu", "Shortcut to stop the USB drive"),
     ("Kısayol ilk çıkarılabilir USB sürücüsünü zorla durdurur; durdurulmuş bir sürücü varsa onu yeniden bağlar. Zorla durdurma yönetici yardımcısını ister", "The shortcut force-stops the first removable USB drive; if a drive is stopped it reconnects it instead. Force-stopping needs the administrator helper"),
     ("Kısayol seçin", "Choose a shortcut"),
+    // Discussion 2907: rename a new item right away
+    ("Yeni öğeyi hemen yeniden adlandır", "Rename a new item right away"),
+    ("Yeni bir dosya ya da klasör oluşturulunca adı seçili olarak hemen düzenlemeye açılır. Kapalıyken yeni öğe yalnızca seçilir.", "After creating a new file or folder, open its name for editing at once with the name selected. Off: the new item is only selected."),
     // Restart and shut down without asking first (issue 3196)
     ("Yeniden başlat ve kapat sormadan çalışsın", "Restart and shut down without asking first"),
     ("Başlat panelinin ya da Dock menüsünün güç menüsünde Yeniden başlat ya da Kapat seçilince onay adımı atlanır", "Skip the confirmation step when choosing Restart or Shut down in the power menu of the Start panel or Dock menu"),

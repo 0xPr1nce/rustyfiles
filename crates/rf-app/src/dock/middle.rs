@@ -521,6 +521,7 @@ impl MiddleIsland {
             self.icon_srcs.iter().flatten().map(|(k, s)| (k.as_str(), icon_shape(s))).collect();
         for (key, srcs) in icon_srcs.iter().flatten() {
             if shapes.get(key.as_str()).is_some_and(|shape| *shape != icon_shape(srcs)) {
+                super::icons::forget_shared(key);
                 self.icons.mark_stale_key(key);
             }
         }
@@ -1211,7 +1212,7 @@ impl MiddleIsland {
         }
         let key = self.feel_keys.get(ix).cloned().unwrap_or_default();
         let (now, animate) = (self.now_ms(), crate::settings::animations());
-        let answer = feedback::answer(action, self.feedback.start_pending(&key, now));
+        let answer = feedback::answer(action, self.feedback.start_clicked_ago(&key, now));
         self.feedback.click(&key, answer, now, animate);
         match answer {
             feedback::Answer::Start => {
