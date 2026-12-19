@@ -567,7 +567,16 @@ impl StartView {
                 _ => {}
             }
         }
-        crate::dock::drop_hint::set(fb == Feedback::DockTakes && !leave, cx);
+        // Where the thing in the hand can go is shown from the first step: each island that would take it is outlined, and the one
+        // under the pointer is lit (`drop_hint.rs`). Nothing once the system's own drag has it (`poll_over_island` goes on from there).
+        let from = c.picked.slot();
+        let takes_middle = !leave && rules::drop_for(item, Where::Island, from, system_ok) == rules::Drop::PinToDock;
+        let takes_left = !leave && rules::drop_for(item, Where::LeftIsland, from, system_ok) == rules::Drop::PinToLeft;
+        crate::dock::drop_hint::show(
+            crate::dock::drop_hint::hint(takes_middle, at == Where::Island),
+            crate::dock::drop_hint::hint(takes_left, at == Where::LeftIsland),
+            cx,
+        );
         show_feedback(fb);
         if let Some(copy) = hand {
             self.hand_to_system(vec![copy], app, cx);
@@ -617,7 +626,7 @@ impl StartView {
         let Some(c) = self.drag.carry.take() else { return };
         self.drag.poll = None;
         self.drag.shortcut_task = None;
-        crate::dock::drop_hint::set(false, cx);
+        crate::dock::drop_hint::clear(cx);
         // (the release ends a drag: it is not a click on whatever lies under it)
         self.drag.click.drag_ended();
         let at = rules::where_is((f32::from(ev.position.x), f32::from(ev.position.y)), screen, &scene);
@@ -676,7 +685,7 @@ impl StartView {
     /// come is not a click.
     pub(super) fn cancel_drag(&mut self, cx: &mut Context<Self>) {
         if self.drag.cancel() {
-            crate::dock::drop_hint::set(false, cx);
+            crate::dock::drop_hint::clear(cx);
             cx.notify();
         }
     }
@@ -684,7 +693,7 @@ impl StartView {
     /// A new opening of the panel: no drag and no silenced click, and no hand-over to the system whose end was never heard.
     pub(super) fn reset_drag(&mut self, cx: &mut Context<Self>) {
         self.drag.reset_open();
-        crate::dock::drop_hint::set(false, cx);
+        crate::dock::drop_hint::clear(cx);
     }
 
     // ------------------------------------------------------------------ the system's file drag
@@ -706,7 +715,7 @@ impl StartView {
         self.drag.press = None;
         self.drag.shortcut_task = None;
         self.drag.click.drag_ended();
-        crate::dock::drop_hint::set(false, cx);
+        crate::dock::drop_hint::clear(cx);
         let ui_thread = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
         unsafe {
             // (the window holds the mouse from the press; the system's loop takes it itself)
@@ -736,7 +745,7 @@ impl StartView {
                 // (also when the shell thread's job was dropped without an answer: a hand-over that never ends would leave the panel with a
                 // dead keyboard and no drag)
                 me.drag.end_hand_over();
-                crate::dock::drop_hint::set(false, cx);
+                crate::dock::drop_hint::clear(cx);
                 let Ok((done, at)) = answer else {
                     log::warn!("start drag: the shell thread gave no answer to the file drag");
                     cx.notify();
@@ -768,7 +777,9 @@ impl StartView {
         if !self.drag.handed_over {
             return false;
         }
-        crate::dock::drop_hint::set(on_island(geo::cursor(), cx), cx);
+        // (an app's shortcut is in the system's hand: both islands take it, the left one as a dropped file)
+        let at = geo::cursor();
+        crate::dock::drop_hint::show(crate::dock::drop_hint::hint(true, on_island(at, cx)), crate::dock::drop_hint::hint(true, crate::dock::left::at_screen(at, cx)), cx);
         true
     }
 
