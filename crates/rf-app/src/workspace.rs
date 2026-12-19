@@ -8087,7 +8087,9 @@ impl Workspace {
                 }
                 Err(e) => {
                     log::warn!("sidebar: {letter}: force stop failed: {e}");
-                    crate::prompt::notice(crate::i18n::t("Güvenle çıkar"), e, window, cx);
+                    if !e.is_empty() {
+                        crate::prompt::notice(crate::i18n::t("Güvenle çıkar"), e, window, cx);
+                    }
                 }
             });
         })
@@ -8115,7 +8117,9 @@ impl Workspace {
                     }
                     Err(e) => {
                         log::warn!("sidebar: {letter}: reconnect failed: {e}");
+                        if !e.is_empty() {
                         crate::prompt::notice(crate::i18n::t("Bağlantı kesildi"), e, window, cx);
+                    }
                     }
                 }
             });
