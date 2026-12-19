@@ -5365,6 +5365,9 @@ impl Workspace {
                             crate::glass::LensShape::Tab { radius: f32::from(theme::RADIUS) },
                         ))
                     })
+                    // the active tab names its colour too: an inherited one is the platform's default, white on Linux (the title
+                    // of the active tab was not seen there)
+                    .when(active, |d| d.text_color(p.text))
                     .when(!active, |d| d.text_color(p.text_secondary).hover(|s| s.bg(p.hover)))
                     // the ring of Tab's round on the tab bar: laid over the tab, not a border of it, so nothing in it moves
                     .when(ringed == Some(i), |d| {
