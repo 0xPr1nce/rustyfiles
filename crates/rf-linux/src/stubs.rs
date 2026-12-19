@@ -774,8 +774,10 @@ pub mod localized {
     pub fn expand_env(s: &str) -> String { s.to_string() }
     pub fn is_network(p: &Path) -> bool { crate::drives::is_network_path(p) }
     pub fn is_known(_p: &Path) -> bool { false }
-    pub fn folder_label(_p: &Path, _attrs: Option<u32>) -> Option<std::sync::Arc<str>> { None }
-    pub fn label_if_known(_p: &Path) -> Option<std::sync::Arc<str>> { None }
+    // (a network place GVfs connected is "docs on nas" in the breadcrumb and the tab title, not its mount folder's
+    // "smb-share:server=nas,share=docs")
+    pub fn folder_label(p: &Path, _attrs: Option<u32>) -> Option<std::sync::Arc<str>> { crate::gvfs::mount_label(p).map(Into::into) }
+    pub fn label_if_known(p: &Path) -> Option<std::sync::Arc<str>> { crate::gvfs::mount_label(p).map(Into::into) }
     pub fn warm<I: IntoIterator<Item = PathBuf>>(_dirs: I) -> usize { 0 }
 }
 
@@ -849,7 +851,8 @@ pub mod network {
         assert_eq!(wifi_rate("Connected to x\n\trx bitrate: 150.0 MBit/s\n\ttx bitrate: 135.0 MBit/s MCS 6\n"), Some(135));
         assert_eq!(wifi_rate("Not connected.\n"), None);
     }
-    pub fn network_shortcuts() -> Vec<(String, PathBuf)> { Vec::new() }
+    /// Linux: the network places GVfs has connected ("docs on nas"), in the sidebar's Network section.
+    pub fn network_shortcuts() -> Vec<(String, PathBuf)> { crate::gvfs::mounts() }
     pub fn map_drive_dialog(_owner: isize) {}
     pub fn disconnect_drive_dialog(_owner: isize) {}
     #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1921,13 +1924,6 @@ pub mod embedded_thumb {
     pub fn thumbnail(_path: &Path, _size: u32) -> Option<Bgra> { None }
 }
 
-/// The texts this crate shows go through the translator rf-app sets in rf-core (rf-win keeps its own
-/// for the same texts): a Linux error reaches an English or Italian user in their language, not in
-/// the Turkish the code is written in (issue 1225).
-pub mod tr {
-    pub use rf_core::tr::{set_translator, tr};
-}
-
 pub mod wt_profiles {
     use crate::thumbs::Bgra;
     #[derive(Clone)]
@@ -1938,57 +1934,6 @@ pub mod wt_profiles {
         pub icon: Option<Bgra>,
     }
     pub fn profiles(_px: u32) -> Vec<Profile> { Vec::new() }
-}
-
-pub mod sftp {
-    use std::path::Path;
-
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub struct SftpUrl {
-        pub host: String,
-        pub port: u16,
-        pub user: Option<String>,
-        pub path: String,
-    }
-
-    pub fn is_sftp(p: &Path) -> bool {
-        p.to_str().is_some_and(|s| s.len() > 7 && s.as_bytes()[..7].eq_ignore_ascii_case(b"sftp://"))
-    }
-
-    impl SftpUrl {
-        pub fn parse(_s: &str) -> Option<SftpUrl> { None }
-        pub fn user_name(&self) -> String { self.user.clone().unwrap_or_default() }
-        pub fn target(&self) -> String { format!("{}@{}:{}", self.user_name(), self.host, self.port) }
-    }
-
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub enum Question {
-        UnknownKey { target: String, algorithm: String, fingerprint: String },
-        Password { target: String, wrong: bool, keys: bool },
-    }
-
-    impl Question {
-        pub fn encode(&self) -> String { String::new() }
-        pub fn decode(_error: &str) -> Option<Question> { None }
-    }
-
-    #[derive(Debug, Clone)]
-    pub struct Fetched {
-        pub path: std::path::PathBuf,
-        pub left_out: Vec<String>,
-    }
-
-    pub fn set_password(_target: &str, _password: String) {}
-    pub fn trust(_target: &str, _fingerprint: &str) -> std::io::Result<()> { Ok(()) }
-    pub fn local_name_ok(name: &str) -> bool {
-        !name.is_empty() && name != "." && name != ".." && !name.contains('/') && !name.contains('\0')
-    }
-    pub fn move_into(_urls: &[String], _dir_url: &str) -> std::io::Result<()> {
-        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "SFTP is not implemented on Linux yet"))
-    }
-    pub fn list(_url: &str) -> std::io::Result<Vec<rf_core::Entry>> {
-        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "SFTP is not implemented on Linux yet"))
-    }
 }
 
 pub mod cursor_blur {
@@ -2051,17 +1996,25 @@ pub mod openwith {
 pub mod remote {
     use std::path::{Path, PathBuf};
 
+    use crate::sftp;
+
+    // (a server's items, as rf-win's remote.rs: SFTP is here, FTP is not yet)
+    fn is_sftp(url: &str) -> bool { sftp::is_sftp(Path::new(url)) }
     fn unsupported() -> std::io::Error {
-        std::io::Error::new(std::io::ErrorKind::Unsupported, "remote operations are not implemented on Linux yet")
+        std::io::Error::new(std::io::ErrorKind::Unsupported, "FTP is not implemented on Linux yet")
     }
 
-    pub fn delete(_url: &str, _is_dir: bool) -> std::io::Result<()> { Err(unsupported()) }
-    pub fn rename(_url: &str, _new_name: &str) -> std::io::Result<()> { Err(unsupported()) }
-    pub fn make_dir(_dir_url: &str, _name: &str) -> std::io::Result<()> { Err(unsupported()) }
-    pub fn new_file(_dir_url: &str, _name: &str) -> std::io::Result<()> { Err(unsupported()) }
-    pub fn download(_url: &str, _dest: &Path) -> std::io::Result<()> { Err(unsupported()) }
-    pub fn download_into(_url: &str, _is_dir: bool, _dest_dir: &Path) -> std::io::Result<PathBuf> { Err(unsupported()) }
-    pub fn download_checked(_url: &str, _is_dir: bool, _dest_dir: &Path) -> std::io::Result<crate::sftp::Fetched> { Err(unsupported()) }
-    pub fn upload(_local: &Path, _dir_url: &str) -> std::io::Result<()> { Err(unsupported()) }
-    pub fn upload_tree(_local: &Path, _dir_url: &str) -> std::io::Result<()> { Err(unsupported()) }
+    pub fn delete(url: &str, is_dir: bool) -> std::io::Result<()> { if is_sftp(url) { sftp::delete(url, is_dir) } else { Err(unsupported()) } }
+    pub fn rename(url: &str, new_name: &str) -> std::io::Result<()> { if is_sftp(url) { sftp::rename(url, new_name) } else { Err(unsupported()) } }
+    pub fn make_dir(dir_url: &str, name: &str) -> std::io::Result<()> { if is_sftp(dir_url) { sftp::make_dir(dir_url, name) } else { Err(unsupported()) } }
+    pub fn new_file(dir_url: &str, name: &str) -> std::io::Result<()> { if is_sftp(dir_url) { sftp::new_file(dir_url, name) } else { Err(unsupported()) } }
+    pub fn download(url: &str, dest: &Path) -> std::io::Result<()> { if is_sftp(url) { sftp::download(url, dest) } else { Err(unsupported()) } }
+    pub fn download_into(url: &str, is_dir: bool, dest_dir: &Path) -> std::io::Result<PathBuf> {
+        if is_sftp(url) { sftp::download_into(url, is_dir, dest_dir) } else { Err(unsupported()) }
+    }
+    pub fn download_checked(url: &str, is_dir: bool, dest_dir: &Path) -> std::io::Result<sftp::Fetched> {
+        if is_sftp(url) { sftp::download_checked(url, is_dir, dest_dir) } else { Err(unsupported()) }
+    }
+    pub fn upload(local: &Path, dir_url: &str) -> std::io::Result<()> { if is_sftp(dir_url) { sftp::upload(local, dir_url) } else { Err(unsupported()) } }
+    pub fn upload_tree(local: &Path, dir_url: &str) -> std::io::Result<()> { if is_sftp(dir_url) { sftp::upload_tree(local, dir_url) } else { Err(unsupported()) } }
 }
