@@ -6852,6 +6852,39 @@ impl FolderView {
 
     /// Settings › "Show checkboxes when selecting items": the box of item `vi`, ticked while it is selected, shown while the pointer
     /// is over its row or tile (`group`); a press on it adds the item to the selection or takes it out.
+    /// The header's box: ticked while everything shown is selected, a dash while only part of it is. A click selects everything,
+    /// or nothing when everything already is.
+    fn select_all_check(&self, p: &Palette, cx: &mut Context<Self>) -> Stateful<Div> {
+        let all = !self.visible.is_empty() && self.selected.len() >= self.visible.len() && self.visible.iter().all(|i| self.selected.contains(i));
+        let some = !all && !self.selected.is_empty();
+        div()
+            .id("chk-all")
+            .size(px(16.))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(4.))
+            .border_1()
+            .when(all || some, |d| d.bg(p.accent).border_color(p.accent))
+            .when(!all && !some, |d| d.bg(p.card_bg).border_color(p.text_tertiary))
+            .when(all, |d| d.child(Icon::new(L::Check).size(px(11.)).text_color(p.accent_text)))
+            .when(some, |d| d.child(Icon::new(L::Minus).size(px(11.)).text_color(p.accent_text)))
+            // (the press is the box's alone: the header under it would sort the list)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    if all {
+                        this.select_no_items(cx);
+                    } else {
+                        this.select_all_items(cx);
+                    }
+                }),
+            )
+            .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    }
+
     fn selection_check(&self, vi: usize, selected: bool, group: &'static str, p: &Palette, cx: &mut Context<Self>) -> Stateful<Div> {
         div()
             .id(("chk", vi))
@@ -9412,7 +9445,13 @@ impl FolderView {
                     .when(self.name_fixed(cx).is_none(), |d| d.min_w(px(180.)))
                     .when(cx.global::<crate::settings::Settings>().windows_file_explorer_theme, |d| d.pl(px(38.)))
                     .relative()
-                    .child(handle(NAME_COL, cx)),
+                    .child(handle(NAME_COL, cx))
+                    // with the check boxes on, one in the header ticks or unticks everything, as Explorer's does
+                    .when(cx.global::<crate::settings::Settings>().show_checkboxes, |d| {
+                        let explorer = cx.global::<crate::settings::Settings>().windows_file_explorer_theme;
+                        let (left, label) = if explorer { (22., 46.) } else { (8., 32.) };
+                        d.pl(px(label)).child(div().absolute().left(px(left)).top_0().h_full().flex().items_center().child(self.select_all_check(p, cx)))
+                    }),
             )
             // the columns after Name: clipped to what the pane shows and scrolled sideways as the rows are (issues 342, 372)
             .child(div().h_full().flex().flex_shrink(1.).min_w_0().overflow_hidden().child(h_flex().h_full().flex_shrink_0().relative().left(px(-self.h_off))
