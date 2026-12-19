@@ -123,7 +123,13 @@ fn work_end(cx: &mut App) {
 /// `--snip`: the process is only this. Called once the application runs.
 pub fn run_standalone(cx: &mut App) {
     STANDALONE.store(true, Ordering::Relaxed);
-    start(cx);
+    // (the hand-over to HyperSnip is decided here and now: this process has nothing else to do, and `start`'s hand-over runs on a task
+    // that `ended` below would not wait for, so the process ended before HyperSnip was started)
+    if cx.try_global::<Settings>().is_some_and(|s| s.hypersnip_snip) && hand_to_hypersnip() {
+        cx.quit();
+        return;
+    }
+    start_own(cx);
     // (nothing started: nothing to wait for)
     ended(cx);
 }
@@ -208,6 +214,8 @@ pub fn start(cx: &mut App) {
 /// Starts `hypersnip.exe --snip` when the add-on is installed; false when it is not, or did not start.
 fn hand_to_hypersnip() -> bool {
     let Some(exe) = crate::addons::program(HYPERSNIP_ADDON) else {
+        // (a warning, not a note: the switch is on, so the user expects HyperSnip, and the log must say why the built-in came)
+        log::warn!("snip: HyperSnip is not installed where rustyfiles looks ({:?}), the built-in snip runs", crate::addons::root());
         return false;
     };
     match std::process::Command::new(&exe).arg("--snip").spawn() {
