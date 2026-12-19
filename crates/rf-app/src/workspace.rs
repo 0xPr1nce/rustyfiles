@@ -5259,7 +5259,10 @@ impl Workspace {
             let named_pin = pinned && custom.is_some();
             let title = custom.clone().unwrap_or(title);
             let tab_dir = location.path().map(Path::to_path_buf);
-            let shell_tab_icon = if windows_icons && matches!(&location, Location::Path(_)) {
+            let pack_tab_icon = self.tab_pack_icon(tab_dir.as_deref(), cx);
+            let shell_tab_icon = if pack_tab_icon.is_some() {
+                pack_tab_icon
+            } else if windows_icons && matches!(&location, Location::Path(_)) {
                 tab_dir.as_ref().and_then(|path| {
                     self.images.update(cx, |images, cx| {
                         images.shell_icon_ui(&path.to_string_lossy(), 16, cx)
@@ -5388,6 +5391,8 @@ impl Workspace {
                     // the path is in its tip)
                     .when(roomy, |d| {
                         d.child(match shell_tab_icon {
+                            // an animated pack icon plays only with an element id (scoped to this tab's id)
+                            Some(image) if image.frame_count() > 1 => img(image).size(px(14.)).flex_shrink_0().id("anim-icon").into_any_element(),
                             Some(image) => img(image).size(px(14.)).flex_shrink_0().into_any_element(),
                             None if windows_home_tab => crate::icons::windows_home_icon(px(14.)),
                             None => Icon::new(icon).size(px(14.)).flex_shrink_0().text_color(if active { p.accent } else { p.text_secondary }).into_any_element(),
@@ -5898,7 +5903,10 @@ impl Workspace {
         let title = custom.clone().unwrap_or(title);
         let tab_dir = location.path().map(Path::to_path_buf);
         let windows_theme = cx.global::<crate::settings::Settings>().windows_file_explorer_theme;
-        let shell_tab_icon = if windows_theme && matches!(&location, Location::Path(_)) {
+        let pack_tab_icon = self.tab_pack_icon(tab_dir.as_deref(), cx);
+        let shell_tab_icon = if pack_tab_icon.is_some() {
+            pack_tab_icon
+        } else if windows_theme && matches!(&location, Location::Path(_)) {
             tab_dir.as_ref().and_then(|path| {
                 self.images.update(cx, |images, cx| images.shell_icon_ui(&path.to_string_lossy(), 16, cx))
             })
@@ -5970,6 +5978,8 @@ impl Workspace {
             .when(active, |d| d.bg(p.tab_active))
             .when(!active, |d| d.text_color(p.text_secondary).hover(|s| s.bg(p.hover)))
             .child(match shell_tab_icon {
+                // an animated pack icon plays only with an element id (scoped to this tab's id)
+                Some(image) if image.frame_count() > 1 => img(image).size(px(14.)).flex_shrink_0().id("anim-icon").into_any_element(),
                 Some(image) => img(image).size(px(14.)).flex_shrink_0().into_any_element(),
                 None if windows_home_tab => crate::icons::windows_home_icon(px(14.)),
                 None => Icon::new(icon).size(px(14.)).flex_shrink_0().text_color(if active { p.accent } else { p.text_secondary }).into_any_element(),
@@ -8130,6 +8140,24 @@ impl Workspace {
         self.sidebar_item_with_shell_icon(id, icon, icon_color, label, target, active, pin_indicator, extra, p, cx, theme_names, None)
     }
 
+    /// A tab's folder in the chosen freedesktop pack, looked up as a sidebar row's is; `None` keeps the tab's usual picture
+    /// (no pack, no picture in it, or a drive's root, which would otherwise get the plain folder).
+    fn tab_pack_icon(&self, dir: Option<&Path>, cx: &mut Context<Self>) -> Option<std::sync::Arc<gpui::RenderImage>> {
+        if !matches!(crate::settings::icon_theme(), crate::settings::IconThemePref::Freedesktop) {
+            return None;
+        }
+        let path = dir.filter(|p| p.parent().is_some() && should_probe_sidebar_path(p))?;
+        let parent = path.parent().unwrap_or_else(|| Path::new(""));
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let e = rf_core::Entry::new(&name, rf_core::EntryKind::Dir, 0, 0, 0, 0x10 | 0x1);
+        let mut names = crate::icon_theme::special_folder_names(path).to_vec();
+        names.extend_from_slice(crate::icon_theme::FOLDER_NAMES);
+        match self.images.update(cx, |c, cx| c.themed_or_native_picture(parent, &e, &names, crate::image_cache::ICON_PX, true, cx)) {
+            crate::image_cache::PackPicture::Ready(im) => Some(im),
+            _ => None,
+        }
+    }
+
     /// [`sidebar_item`](Self::sidebar_item) whose picture in the Windows look is the one of `shell_icon` (a name the shell takes)
     /// instead of the target's: the user folders section gives their "This PC" items, a cloud folder its navigation-pane item. Only
     /// there: a pinned folder keeps the picture of its path, which is the one a user sets in its Properties (the "This PC" item does
@@ -8332,6 +8360,8 @@ impl Workspace {
                     .relative()
                     .flex_shrink_0()
                     .child(match themed {
+                        // an animated pack icon plays only with an element id (scoped to this row's id)
+                        Some(picture) if picture.frame_count() > 1 => img(picture).size(px(icon_px)).object_fit(ObjectFit::Contain).flex_shrink_0().id("anim-icon").into_any_element(),
                         Some(picture) => img(picture).size(px(icon_px)).object_fit(ObjectFit::Contain).flex_shrink_0().into_any_element(),
                         None => match shell_icon {
                             Some(image) => img(image).size(px(icon_px)).into_any_element(),
