@@ -1334,6 +1334,13 @@ pub mod signature {
 
 pub mod snip {}
 
+/// Windows' Smart App Control (issue 4165); there is none on Linux.
+pub mod smart_app_control {
+    pub fn is_on() -> bool {
+        false
+    }
+}
+
 pub mod sound {
     pub fn notify() {}
     pub fn error() {}

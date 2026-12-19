@@ -1031,6 +1031,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Yıldız ver", "Star"),
     ("Bir daha gösterme", "Don't show again"),
     ("Aç / Kaydet pencerelerinde rustyfiles", "rustyfiles in Open / Save dialogs"),
+    ("Akıllı Uygulama Denetimi açık: rustyfiles imzalanana kadar tarayıcılarda indirmeler engellenebilir.", "Smart App Control is on: downloads in browsers may be blocked until rustyfiles is signed."),
+    ("Akıllı Uygulama Denetimi açık: \"Aç / Kaydet pencerelerinde rustyfiles\" işaretliyken tarayıcılarda indirmeler engellenebilir (rustyfiles imzalanana kadar).", "Smart App Control is on: while \"rustyfiles in Open / Save dialogs\" is ticked, downloads in browsers may be blocked (until rustyfiles is signed)."),
     ("Uygulamaların dosya açma, kaydetme ve klasör seçme pencereleri rustyfiles ile açılır. Pencereye kendi seçeneklerini ekleyen uygulamalarda Windows'un penceresi açılır. Açık uygulamalarda, yeniden başlatınca geçerli olur.", "Apps' open, save and select-folder dialogs open in rustyfiles. Apps that add their own options to the dialog keep Windows' one. Apps already running pick it up once restarted."),
     ("rustyfiles_dialog.dll bulunamadı: rustyfiles'ı kurulum betiğiyle kurun.", "rustyfiles_dialog.dll is missing: install rustyfiles with the install script."),
     ("Dosya adı:", "File name:"),
