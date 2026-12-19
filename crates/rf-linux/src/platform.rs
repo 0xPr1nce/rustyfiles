@@ -3980,9 +3980,28 @@ pub mod recycle {
         Trash::from_env()
     }
 
+    /// The key a trash item is told apart by: where the trash keeps it (`<trash>/files/<name>`),
+    /// as text. A path that is text already is itself. One that is not UTF-8 (a name with bytes
+    /// no text holds) is written percent-encoded behind a NUL, which no real path can contain:
+    /// `to_string_lossy` would give two names that differ only in those bytes the same key, so
+    /// restoring or deleting the one would act on the other. Commands compare keys exactly
+    /// (see `delete_by_keys_in`), never lower-cased: Linux tells `Report.txt` from `report.txt`.
+    fn parsing_key(path: &Path) -> String {
+        if let Some(text) = path.to_str() {
+            return text.to_string();
+        }
+        let mut out = String::from("\0");
+        for &b in path.as_os_str().as_encoded_bytes() {
+            match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => out.push(b as char),
+                _ => out.push_str(&format!("%{b:02X}")),
+            }
+        }
+        out
+    }
+
     /// One trash record in the shape the bin's page shows, the same as `rf_win::recycle::RecycleItem`.
-    /// `parsing_path` is where the trash keeps the item (`<trash>/files/<name>`): the key every
-    /// command on the page uses, as the `$R` path is on Windows.
+    /// `parsing_path` is the item's key ([`parsing_key`]), as the `$R` path is on Windows.
     fn item_of(t: TrashItem) -> RecycleItem {
         // (the name the user knows: a trash entry of a name that was taken reads "report 1.txt", the original is "report.txt")
         let name = t.original_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| t.name.clone());
@@ -3991,7 +4010,7 @@ pub mod recycle {
             name,
             deleted_ms: t.deleted_ms,
             size: t.size,
-            parsing_path: t.trashed_path.to_string_lossy().into_owned(),
+            parsing_path: parsing_key(&t.trashed_path),
             is_dir: t.is_dir,
         }
     }
@@ -4013,6 +4032,9 @@ pub mod recycle {
         }
     }
     impl rf_core::recycle_bin::BinBackend for ShellBin {
+        // (exact, not lower-cased: this file system tells case variants apart, and they are
+        // different items in the trash)
+        fn key(&self, parsing_path: &str) -> String { parsing_path.to_string() }
         fn list_keys(&self) -> anyhow::Result<Vec<String>> { list_keys_only() }
         fn delete_keys(&self, keys: &[String]) -> anyhow::Result<()> { delete_by_keys(keys) }
     }
@@ -4027,7 +4049,7 @@ pub mod recycle {
     }
 
     fn list_keys_only_in(trash: Option<&Trash>) -> anyhow::Result<Vec<String>> {
-        Ok(list_in(trash)?.into_iter().map(|i| rf_core::recycle_bin::key_of(&i.parsing_path)).collect())
+        Ok(list_in(trash)?.into_iter().map(|i| i.parsing_path).collect())
     }
 
     pub fn list_keys_only() -> anyhow::Result<Vec<String>> {
@@ -4056,7 +4078,7 @@ pub mod recycle {
             .map(|i| {
                 known
                     .iter()
-                    .find(|k| k.trashed_path.to_string_lossy() == i.parsing_path)
+                    .find(|k| parsing_key(&k.trashed_path) == i.parsing_path)
                     .cloned()
                     .ok_or_else(|| anyhow::anyhow!("{} is not in the bin", i.parsing_path))
             })
@@ -4079,7 +4101,7 @@ pub mod recycle {
         let wanted: Vec<TrashItem> = t
             .list()?
             .into_iter()
-            .filter(|k| keys.iter().any(|key| rf_core::recycle_bin::key_of(&k.trashed_path.to_string_lossy()) == rf_core::recycle_bin::key_of(key)))
+            .filter(|k| keys.iter().any(|key| parsing_key(&k.trashed_path) == *key))
             .collect();
         anyhow::ensure!(!wanted.is_empty(), "no item of the bin has that key");
         t.delete(&wanted)?;
@@ -4231,6 +4253,44 @@ pub mod recycle {
             assert_eq!(std::fs::read(&f).unwrap(), b"hello");
             assert!(trash.list().unwrap().is_empty(), "the record goes with it");
             let _ = std::fs::remove_dir_all(&d);
+        }
+
+        /// `Report.txt` and `report.txt` in the trash are two items on Linux. Their keys used
+        /// to be lower-cased into one, so deleting the one for good deleted both.
+        #[test]
+        fn deleting_one_case_variant_leaves_the_other() {
+            let d = scratch("bin-case");
+            let trash = Trash::new(d.join("Trash"));
+            let (upper, lower) = (d.join("Report.txt"), d.join("report.txt"));
+            std::fs::write(&upper, b"upper").unwrap();
+            std::fs::write(&lower, b"lower").unwrap();
+            trash.trash(std::slice::from_ref(&upper)).pop().unwrap().1.unwrap();
+            trash.trash(std::slice::from_ref(&lower)).pop().unwrap().1.unwrap();
+
+            let listed = list_in(Some(&trash)).unwrap();
+            assert_eq!(listed.len(), 2);
+            assert_ne!(listed[0].parsing_path, listed[1].parsing_path, "case variants keep different keys");
+            let keys = list_keys_only_in(Some(&trash)).unwrap();
+            assert_ne!(keys[0], keys[1]);
+            let upper_row = listed.iter().find(|i| i.name == "Report.txt").unwrap().clone();
+            delete_by_keys_in(Some(&trash), std::slice::from_ref(&upper_row.parsing_path)).unwrap();
+            let left = list_in(Some(&trash)).unwrap();
+            assert_eq!(left.len(), 1, "only the asked item went");
+            assert_eq!(left[0].name, "report.txt");
+            restore_in(Some(&trash), &left).unwrap();
+            assert_eq!(std::fs::read(&lower).unwrap(), b"lower");
+            assert!(!upper.exists());
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn a_name_that_is_not_utf8_keeps_a_key_of_its_own() {
+            use std::os::unix::ffi::OsStrExt;
+            let a = Path::new(std::ffi::OsStr::from_bytes(b"/Trash/files/a\xff.txt"));
+            let b = Path::new(std::ffi::OsStr::from_bytes(b"/Trash/files/a\xfe.txt"));
+            assert_eq!(a.to_string_lossy(), b.to_string_lossy(), "lossy text cannot tell them apart");
+            assert_ne!(parsing_key(a), parsing_key(b));
+            assert_eq!(parsing_key(Path::new("/Trash/files/Report.txt")), "/Trash/files/Report.txt", "a text path is its own key");
         }
 
         #[test]
