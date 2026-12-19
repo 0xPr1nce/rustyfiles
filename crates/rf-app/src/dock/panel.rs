@@ -460,8 +460,8 @@ pub fn toggle_control_centre_on(mon: MonId, cx: &mut App) {
     more::toggle_made(PanelId::CONTROL_CENTRE, mon, cx);
 }
 
-/// A right click on the right island's volume symbol: the control centre with its list of output devices open. One that is open
-/// opens the list where it is (it is not closed, as the left click on the symbol would); a closed one is opened.
+/// A right click on the right island's volume symbol with the menu switch off: the control centre with its list of output devices
+/// open. One that is open opens the list where it is (it is not closed, as the left click on the symbol would); a closed one is opened.
 pub fn show_output_devices_on(mon: MonId, cx: &mut App) {
     super::control_centre::ask_detail(super::cc_model::Detail::Outputs, cx);
     if !panel(cx).is_some_and(|p| p.open == Some(PanelId::CONTROL_CENTRE)) {
@@ -593,6 +593,10 @@ fn open_panel(id: PanelId, cx: &mut App) {
         if id != PanelId::START {
             return;
         }
+        host::peek_over_fullscreen(cx);
+    } else if id == PanelId::START && host::is_peeking(cx) {
+        // Start again while the moment of an earlier one still runs over the game: the moment starts again with it, else it ran out
+        // under this panel and the game's "full screen" that came then closed the panel (issue 2718)
         host::peek_over_fullscreen(cx);
     }
     let Some((scale, work)) = host::monitor_work(cx) else { return };
