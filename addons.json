@@ -145,6 +145,33 @@
       "summary": "A tone control for all of Windows: bass, treble, width and a parametric curve, with its own audio engine",
       "description": "Bass, treble, stereo width and as many bands on a fully parametric curve as you like, for everything Windows plays. Its own audio engine, written from scratch in Rust, runs inside Windows' audio path, so it adds no latency, and a change of tone crossfades without a click. Corrections for about 6,000 headphones (AutoEq) and 1,100 loudspeakers (spinorama.org) by name, by-ear tests for speakers and rooms, undo, and an MCP server for AI assistants. Works with Equalizer APO too, if you use it.",
       "usage": "Open it with the Open button, then press \"Install rustyeq's engine\": Windows asks for administrator rights, and its sound stops for a moment while the audio service restarts. The engine menu (the dot in rustyeq's header) installs it on other outputs or removes it. The store updates this copy."
+    },
+    {
+      "id": "rfquickshare",
+      "name": "Quick Share",
+      "version": "0.5.0",
+      "license": "GPL-3.0-only",
+      "by": "community",
+      "author": "ilryz",
+      "experimental": true,
+      "source": "https://github.com/ilryz/rfquickshare",
+      "files": {
+        "x64": {
+          "url": "https://github.com/ilryz/rfquickshare/releases/download/v0.5.0/rfquickshare-0.5.0-x64.zip",
+          "sha256": "ea27b75e79b8219394e46fcfe39f1b166f6cff74c266fcb2c407d7eb5deae8a9",
+          "size": 10309396
+        }
+      },
+      "summary": "Share files, folders and clipboard text with nearby Android devices on Windows 11 x64.",
+      "description": "Experimental community client based on rquickshare. Folders become ZIP files. Receive for ten minutes or until you switch it off. Approve each incoming transfer. Tested locally on Windows 11 x64. Physical Android compatibility is unverified. Unsigned binaries.",
+      "usage": "Open the panel and drop files or folders onto it, then select a nearby device. To receive, check the destination and duration in settings, switch on receiving and compare codes. Close the panel to keep receiving in the background. Stop receiving and finish transfers before updating.",
+      "icon": "https://raw.githubusercontent.com/ilryz/rfquickshare/v0.5.0/docs/icon.svg",
+      "screenshots": [
+        "https://raw.githubusercontent.com/ilryz/rfquickshare/v0.5.0/docs/panel.png",
+        "https://raw.githubusercontent.com/ilryz/rfquickshare/v0.5.0/docs/light.png",
+        "https://raw.githubusercontent.com/ilryz/rfquickshare/v0.5.0/docs/options.png",
+        "https://raw.githubusercontent.com/ilryz/rfquickshare/v0.5.0/docs/send.png"
+      ]
     }
   ]
 }
