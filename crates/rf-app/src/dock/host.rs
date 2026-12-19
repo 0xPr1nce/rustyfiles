@@ -753,6 +753,12 @@ pub fn is_fullscreen(cx: &App) -> bool {
     cx.try_global::<Host>().is_some_and(|h| h.active_dock().fullscreen)
 }
 
+/// Whether the active monitor's dock is up for a moment over a full-screen program ([`peek_over_fullscreen`]), the moment not yet
+/// looked at again.
+pub fn is_peeking(cx: &App) -> bool {
+    cx.try_global::<Host>().is_some_and(|h| h.active_dock().peek_until.is_some())
+}
+
 /// Whether a full-screen application is in front on ANY monitor that has a dock: the keyboard layer stands down for it.
 pub fn any_fullscreen(cx: &App) -> bool {
     cx.try_global::<Host>().is_some_and(|h| h.docks.iter().any(|d| d.fullscreen))
@@ -1159,19 +1165,31 @@ fn apply_visibility(mon: MonId, cx: &mut App) {
     let Some(host) = cx.try_global::<Host>() else { return };
     let Some(dock) = host.dock(mon) else { return };
     let visible = !dock.fullscreen && !dock.tucked;
+    let for_fullscreen = dock.fullscreen;
     let hwnds: Vec<isize> = dock.placed.iter().map(|p| p.hwnd).collect();
     let home: Vec<(isize, Rect)> = if stopped == Some(true) { island_windows(dock) } else { Vec::new() };
     let panel_here = host.active_dock().id == mon;
     on_message_loop(cx, move || {
+        // (hidden before they are put back: a slide away stopped by a full-screen program moved the islands back while they were
+        // still shown, and the dock flashed up at its place for a frame before it went (issue 2718))
+        if !visible {
+            for h in &hwnds {
+                island::set_visible(*h, false);
+            }
+        }
         for (h, r) in home {
             island::place(h, r);
         }
-        for h in hwnds {
-            island::set_visible(h, visible);
+        if visible {
+            for h in hwnds {
+                island::set_visible(h, true);
+            }
         }
     });
-    // a panel above a hidden island would float on its own
-    if !visible && panel_here {
+    // a panel above an island hidden for a full-screen program would float on its own. Not for an auto-hidden dock: a panel opens
+    // above it and the auto-hide watch brings the dock up for it (`kept`); closing here closed the Start panel opened over a game
+    // whenever Windows' "no full-screen program" came before that watch (issue 2718)
+    if for_fullscreen && panel_here {
         super::panel::close(rf_win::dock::panel::CloseCause::FullScreen, cx);
     }
     // (a full-screen program takes the screen's corners too)
