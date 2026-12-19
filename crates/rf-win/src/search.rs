@@ -327,6 +327,13 @@ mod tests {
     }
 
     #[test]
+    fn arabic_and_plain_spellings_match() {
+        assert!(Matcher::new("الكتاب").is_match("ٱلْكِتَاب.pdf"));
+        assert!(Matcher::new("sarki").is_match("Şarkı.mp3"));
+        assert!(Matcher::new("cafe").is_match("cafe\u{0301}.pdf"));
+    }
+
+    #[test]
     fn glob_edge_cases() {
         let g = |p: &str, n: &str| glob_match(&fold(p), &fold(n));
         assert!(g("a*b*c", "aXXbYYc"));

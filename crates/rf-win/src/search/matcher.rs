@@ -1,27 +1,12 @@
 //! Name matching for the searches: case-folded substrings, `*`/`?` globs and `ext:` words. Plain Rust, so the Linux build
 //! uses this very file for its own walk (crates/rf-linux/src/search.rs) and both find the same names.
 
-/// Lowercases and drops the combining dot above (U+0307) that `"İ".to_lowercase()` yields, so
-/// "İ" and "i" compare equal.
-/// Case-folded for matching. Dotless ı counts as i (and İ, lowered to i + combining dot, loses
-/// the dot), so "IŞIK", "ışık" and "Işık" find each other, as Windows' own comparison does.
-/// The other Turkish letters count as their plain ones too (ş = s, ğ = g, ü = u, ö = o, ç = c,
-/// and the circumflexed â î û): "sarki" finds "Şarkı", as people type on a keyboard without them.
+/// Case-folded for matching, through the shared search folding: dotless ı counts as i, the other
+/// Turkish letters as their plain ones ("sarki" finds "Şarkı"), and Arabic vocalization, Tatweel
+/// and decomposed names fold the way the folder filter folds them, so a name found there is found
+/// here too.
 pub(crate) fn fold(s: &str) -> Vec<char> {
-    s.to_lowercase()
-        .chars()
-        .filter(|&c| c != '\u{307}')
-        .map(|c| match c {
-            'ı' | 'î' => 'i',
-            'ş' => 's',
-            'ğ' => 'g',
-            'ü' | 'û' => 'u',
-            'ö' => 'o',
-            'ç' => 'c',
-            'â' => 'a',
-            c => c,
-        })
-        .collect()
+    rf_core::entry::fold_search(s).chars().collect()
 }
 
 pub(crate) enum Matcher {
