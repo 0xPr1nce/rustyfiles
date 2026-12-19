@@ -1146,6 +1146,10 @@ pub struct Settings {
     /// The pane's height at the bottom (drag its top edge). Written only once the user has moved it.
     #[serde(skip_serializing_if = "is_default_preview_height")]
     pub preview_height: f32,
+    /// The picture's height in the pane at the right (drag the line under it, issue 1133). `None`: each kind's own default; written
+    /// only once the user has moved it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_picture_height: Option<f32>,
     /// The file's details under its preview (type, size, dates, location, the hash button). Asked for on the rustyfiles Discord: "Hope
     /// the Properties can have an option to hide".
     pub preview_details: bool,
@@ -1549,6 +1553,9 @@ pub struct Settings {
     pub fix_name_characters: bool,
     /// F2 on several items edits their names in place, all at once (issue 435); off: the bulk rename window opens.
     pub rename_several_in_place: bool,
+    /// A new file or folder opens its inline rename box as soon as it is listed, its name selected, so the name can be typed
+    /// right away (discussion 2907). On by default, matching Explorer; off: the new item is only selected.
+    pub rename_new_item: bool,
     pub select_on_hover: bool,
     /// Each tab as wide as its name (within the usual limits) instead of all tabs equally wide. Issue 119.
     pub tabs_fit_names: bool,
@@ -1711,6 +1718,8 @@ pub struct Settings {
     pub address_real_names: bool,
     /// Double-clicking a ZIP/7z/tar opens it like a folder (read-only).
     pub browse_archives: bool,
+    /// Keep passwords entered for encrypted archives in memory for the current session (on by default, issue 3484).
+    pub archive_remember_passwords: bool,
     /// Where an archive opened like a folder goes (Discord, 2026-11-20: "an option/toggle to make zips open separately from the
     /// normal window").
     pub archives_open_in: ArchiveOpen,
@@ -1852,6 +1861,9 @@ pub struct Settings {
     /// level and the programs that play on it, as EarTrumpet's flyout) instead of with nothing opened out (off). Only with our own
     /// control centre; the wheel over the symbol is the system's volume either way.
     pub dock_volume_mixer: bool,
+    /// A right click on the dock's volume symbol opens its menu (sound settings, volume mixer, hide this icon, dock settings), as
+    /// the network symbol's does (off). Off: the released behaviour, the output devices at once. The left click is the same either way.
+    pub dock_volume_right_click_menu: bool,
     /// The parts of our control centre the user hid (Settings > Dock): names of `dock::cc_model::PARTS` (a tile, a card, the row of
     /// quick buttons) and of single quick buttons (`Quick::key`). Empty: everything the machine has is shown.
     pub dock_cc_hidden: Vec<String>,
@@ -1919,6 +1931,10 @@ pub struct Settings {
     /// Task Manager from the Dock (the menu of a right click on an island's empty glass, Start) is the HyperTask add-on when it is
     /// installed, not Windows' own (off; issue 1096).
     pub dock_hypertask: bool,
+    /// Ctrl+Shift+Esc opens the HyperTask add-on instead of Windows' Task Manager, caught by the keyboard layer, so that no
+    /// administrator right or registry change is needed (off). Only while the add-on is installed; Windows' Task Manager is the way
+    /// out when it fails to start.
+    pub hypertask_key: bool,
     /// The Dock's clock shows the seconds, and is then drawn again every second (off by default).
     pub dock_clock_seconds: bool,
     /// The Dock's clock is the time alone, one line, without the date under it (off). A user wanted the bar as quiet as a clock
@@ -2254,6 +2270,7 @@ impl Default for Settings {
             preview_width: 300.,
             preview_position: rf_core::previewpane::PreviewPos::Right,
             preview_height: rf_core::previewpane::BOTTOM_DEFAULT_H,
+            preview_picture_height: None,
             restore_session: true,
             session_tabs: Vec::new(),
             session_panes: Vec::new(),
@@ -2422,6 +2439,7 @@ impl Default for Settings {
             warn_extension_change: true,
             fix_name_characters: true,
             rename_several_in_place: false,
+            rename_new_item: true,
             select_on_hover: false,
             tabs_fit_names: false,
             vertical_tabs: false,
@@ -2489,6 +2507,7 @@ impl Default for Settings {
             address_commands: true,
             address_real_names: false,
             browse_archives: true,
+            archive_remember_passwords: true,
             quick_compress: QuickCompress::Zip,
             archive_choices: ArchiveChoices::default(),
             quick_extract: QuickExtract::Named,
@@ -2542,6 +2561,7 @@ impl Default for Settings {
             dock_own_control_centre: true,
             dock_volume_preview_sound: false,
             dock_volume_mixer: false,
+            dock_volume_right_click_menu: false,
             dock_cc_hidden: Vec::new(),
             dock_own_calendar: true,
             dock_own_notifications: true,
@@ -2565,6 +2585,7 @@ impl Default for Settings {
             dock_performance: false,
             dock_show_desktop: false,
             dock_hypertask: false,
+            hypertask_key: false,
             dock_clock_seconds: false,
             dock_clock_hide_date: false,
             dock_battery_level: false,
@@ -3299,6 +3320,7 @@ impl Settings {
         COMPACT_ITEMS.store(self.compact_items, Ordering::Relaxed);
         TILE_NAME_LINES.store(self.tile_name_lines.clamp(2, 4), Ordering::Relaxed);
         TILE_SIZE_LINE.store(self.tile_size_line, Ordering::Relaxed);
+        crate::archive_view::set_remember_passwords(self.archive_remember_passwords);
         crate::places::RECENT_ARRIVALS.store(self.recent_arrivals, Ordering::Relaxed);
         rf_win::dnd::set_plain_drag(match self.plain_drag {
             PlainDrag::Auto => 0,
@@ -3526,8 +3548,37 @@ pub fn update_live(cx: &mut App, f: impl FnOnce(&mut Settings)) {
     .detach();
 }
 
+/// Whether creating a file or folder starts its inline rename box at once (discussion 2907). A named rule so the Settings
+/// switch has one meaning everywhere and can be tested without a window.
+pub fn starts_rename_after_create(s: &Settings) -> bool {
+    s.rename_new_item
+}
+
 #[cfg(test)]
 mod tests {
+    /// Discussion 2907: renaming a new item right away is on by default (matching Explorer), stays on in a file that never
+    /// named it, and survives a save and load once turned off.
+    #[test]
+    fn renaming_a_new_item_is_on_by_default_and_survives_save_and_load() {
+        let def = Settings::default();
+        assert!(def.rename_new_item, "discussion 2907: on by default");
+        assert!(super::starts_rename_after_create(&def), "a new item opens its rename box by default");
+
+        let mut settings = Settings::parse_lenient("").unwrap();
+        assert!(settings.rename_new_item);
+        settings.rename_new_item = false;
+        assert!(!super::starts_rename_after_create(&settings));
+        let text = toml::to_string_pretty(&settings).unwrap();
+        assert!(text.contains("rename_new_item = false"), "{text}");
+        let restored = Settings::parse_migrated(&text).unwrap();
+        assert!(!restored.rename_new_item);
+        assert!(!super::starts_rename_after_create(&restored));
+
+        let explicit_on = Settings::parse_migrated("rename_new_item = true\n").unwrap();
+        assert!(explicit_on.rename_new_item);
+        assert!(super::starts_rename_after_create(&explicit_on));
+    }
+
     #[test]
     fn hypersearch_file_result_limit_defaults_and_survives_save_and_load() {
         let mut settings = super::Settings::parse_lenient("quick_search = true\n").unwrap();
@@ -3878,9 +3929,12 @@ mod tests {
     fn the_preview_position_leaves_no_key_until_it_is_asked_for() {
         use rf_core::previewpane::{BOTTOM_DEFAULT_H, PreviewPos};
         let d = Settings::default();
-        assert_eq!((d.preview_position, d.preview_height), (PreviewPos::Right, BOTTOM_DEFAULT_H));
+        assert_eq!((d.preview_position, d.preview_height, d.preview_picture_height), (PreviewPos::Right, BOTTOM_DEFAULT_H, None));
         let text = toml::to_string_pretty(&d).unwrap();
-        assert!(!text.contains("preview_position") && !text.contains("preview_height"), "default settings must not gain keys");
+        assert!(!text.contains("preview_position") && !text.contains("preview_height") && !text.contains("preview_picture_height"), "default settings must not gain keys");
+        let resized = Settings { preview_picture_height: Some(380.), ..Default::default() };
+        let back: Settings = toml::from_str(&toml::to_string_pretty(&resized).unwrap()).unwrap();
+        assert_eq!(back.preview_picture_height, Some(380.));
         let bottom = Settings { preview_position: PreviewPos::Bottom, preview_height: 260., ..Default::default() };
         let text = toml::to_string_pretty(&bottom).unwrap();
         assert!(text.contains("preview_position = \"bottom\"") && text.contains("preview_height = 260.0"), "{text}");
@@ -4393,6 +4447,18 @@ mod dock_tests {
         let back = Settings::parse_lenient(&toml::to_string_pretty(&on).unwrap()).unwrap();
         assert!(back.dock_volume_mixer, "on survives a save and a load");
         assert!(!Settings::parse_lenient("dock_volume_mixer = \"yes\"\n").unwrap().dock_volume_mixer, "a wrong value falls back to the default");
+    }
+
+    /// The volume symbol's right click keeps the released behaviour unless the menu is asked for: off by default and for a file
+    /// from before it.
+    #[test]
+    fn the_volume_right_click_menu_is_off_unless_asked_for() {
+        assert!(!Settings::default().dock_volume_right_click_menu);
+        assert!(!Settings::parse_lenient("theme = \"dark\"\n").unwrap().dock_volume_right_click_menu, "a file from before it: off");
+        let on = Settings { dock_volume_right_click_menu: true, ..Default::default() };
+        let back = Settings::parse_lenient(&toml::to_string_pretty(&on).unwrap()).unwrap();
+        assert!(back.dock_volume_right_click_menu, "on survives a save and a load");
+        assert!(!Settings::parse_lenient("dock_volume_right_click_menu = \"yes\"\n").unwrap().dock_volume_right_click_menu, "a wrong value falls back to the default");
     }
 
     #[test]

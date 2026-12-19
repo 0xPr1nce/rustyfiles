@@ -855,6 +855,10 @@ pub mod network {
     pub fn network_shortcuts() -> Vec<(String, PathBuf)> { crate::gvfs::mounts() }
     pub fn map_drive_dialog(_owner: isize) {}
     pub fn disconnect_drive_dialog(_owner: isize) {}
+    /// The Windows windows the Network menu starts. Linux has none of them: the menu's items do nothing here.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum NetCmd { SharingCenter, Adapters, Settings, AdvancedSharing, AddLocation }
+    pub fn run_net_command(_c: NetCmd) {}
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub enum SignInPlace {
         Drive(char),

@@ -3,6 +3,7 @@
 //! description, and its control (a switch, a drop-down that opens our Acrylic menu, buttons) —
 //! or an expander with child settings.
 
+use crate::settings_find::{FIND_PEAK, FIND_PULSES, FIND_PULSE_MS, find_mark_for, pulse_opacity};
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -151,12 +152,18 @@ thread_local! {
     /// The setting a search result was picked for (issue 126): its row is marked, and the page is scrolled to it once.
     static FIND: std::cell::RefCell<Option<FindTarget>> = const { std::cell::RefCell::new(None) };
     /// The settings page's scroll, for that one scroll (set by every [`render`]).
+    /// How many settings were picked from the search so far (names each pick's pulse).
+    static FIND_PICKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static PAGE_SCROLL: std::cell::RefCell<Option<ScrollHandle>> = const { std::cell::RefCell::new(None) };
+    /// Last painted scroll offset of the Settings page, to dismiss an open dropdown popup when the page scrolls.
+    static SETTINGS_SCROLL_Y: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
 }
 
 struct FindTarget {
     title: String,
     scrolled: bool,
+    /// Which pick this is: a second pick while the first still pulses restarts the pulse on its row (and its timer ends only its own).
+    generation: u64,
 }
 
 thread_local! {
@@ -314,16 +321,33 @@ fn desc_toggle(title: &str) {
     });
 }
 
-/// How long the picked setting's row stays marked.
-const FIND_MARK_FOR: std::time::Duration = std::time::Duration::from_millis(1600);
-
 /// A setting's row as drawn: when a search result was picked for it, with a soft accent wash, and the page scrolled (at its first paint)
 /// so that the row stands near the top.
 pub(crate) fn found_mark<E: Styled + ParentElement>(title: &str, p: &Palette, row: E) -> E {
-    if collecting() || !FIND.with(|f| f.borrow().as_ref().is_some_and(|t| t.title == title)) {
+    if collecting() {
         return row;
     }
-    row.relative().rounded(theme::RADIUS).bg(p.accent.opacity(0.18)).child(
+    let Some(generation) = FIND.with(|f| f.borrow().as_ref().filter(|t| t.title == title).map(|t| t.generation)) else {
+        return row;
+    };
+    // the wash over the row (not its own background: the rows under it keep theirs): steady with animations off, else pulsing; one
+    // animation per pick, so a pick made while another runs starts the pulse over
+    let wash = div().absolute().inset_0().rounded(theme::RADIUS);
+    let wash = if crate::settings::animations() {
+        let accent = p.accent;
+        wash.with_animation(
+            ElementId::Name(format!("find-pulse-{generation}").into()),
+            Animation::new(std::time::Duration::from_millis(FIND_PULSE_MS * FIND_PULSES as u64)),
+            move |el, t| {
+                let o = pulse_opacity(t);
+                el.bg(accent.opacity(o)).border_1().border_color(accent.opacity((o * 2.5).min(1.0)))
+            },
+        )
+        .into_any_element()
+    } else {
+        wash.bg(p.accent.opacity(FIND_PEAK)).into_any_element()
+    };
+    row.relative().rounded(theme::RADIUS).child(wash).child(
         canvas(
             |_, _, _| (),
             |bounds, _, window, _| {
@@ -369,6 +393,7 @@ const SEARCH_WORDS: &[(&str, &str)] = &[
     ("Dock boyutu", "size bigger smaller icons tray scale boyut büyük küçük simge tepsi"),
     ("Sıkışık tepsi", "tray icons spacing system tray notification area tepsi simge aralık bildirim alanı"),
     ("Windows Görev Yöneticisi yerine HyperTask'ı aç", "task manager taskmgr ctrl shift esc görev yöneticisi"),
+    ("Ctrl+Shift+Esc HyperTask'i açsın", "task manager taskmgr ctrl shift esc shortcut keyboard görev yöneticisi kısayol tuş"),
     ("Klasör boyutlarını hesapla", "folder size sizes size column klasör boyutu boyut sütunu"),
     ("Küçük resimleri göster", "thumbnails previews pictures images önizleme resim görsel"),
     ("Boşluk QuickLook'u açsın", "space spacebar preview quick look boşluk tuşu önizleme"),
@@ -381,6 +406,7 @@ const SEARCH_WORDS: &[(&str, &str)] = &[
     ("Windows kabuğu olarak rustyfiles (deneysel)", "shell explorer.exe replace explorer desktop taskbar start menu kabuk masaüstü görev çubuğu başlat"),
     ("Pencere kapatılınca arka planda çalışmaya devam et", "background tray fast start win+e speed arka plan tepsi hızlı açılış"),
     ("Windows başladığında rustyfiles'ı aç", "startup autostart boot sign in başlangıç otomatik başlat açılış"),
+    ("Ses simgesine sağ tık menüyü açsın", "sound volume right click menu output devices speakers mixer ses sağ tık menü çıkış aygıtı hoparlör karıştırıcı"),
     ("Yeniden başlat ve kapat sormadan çalışsın", "shutdown power confirm confirmation restart yeniden başlat kapat onay"),
 ];
 
@@ -1427,18 +1453,44 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
                 .min_w_0()
                 .h_full()
                 .child(
-                    div().id("settings-page").size_full().overflow_y_scroll().track_scroll(scroll).child(
-                        v_flex()
-                            .w_full()
-                            .max_w(px(980.))
-                            .px_6()
-                            .pt_5()
-                            .pb_8()
-                            .gap_2()
-                            .children(path)
-                            .child(div().pb_2().text_xl().font_weight(FontWeight::SEMIBOLD).child(title))
-                            .children(body),
-                    ),
+                    {
+                        let scroll_seen = scroll.clone();
+                        div().id("settings-page").size_full().overflow_y_scroll().track_scroll(scroll).child(
+                            v_flex()
+                                .relative()
+                                .w_full()
+                                .max_w(px(980.))
+                                .px_6()
+                                .pt_5()
+                                .pb_8()
+                                .gap_2()
+                                // Close any open dropdown popup if the page scrolls (wheel, scrollbar drag, or keyboard),
+                                // even when the trigger scrolled completely out of view.
+                                .child(
+                                    canvas(
+                                        move |_, window, cx| {
+                                            let y = f32::from(scroll_seen.offset().y);
+                                            let moved = SETTINGS_SCROLL_Y.with(|c| {
+                                                let prev = c.get();
+                                                c.set(Some(y));
+                                                prev.is_some_and(|p| (p - y).abs() > 1.0)
+                                            });
+                                            if moved {
+                                                crate::select_box::close_open_for(window.window_handle(), cx);
+                                            }
+                                        },
+                                        |_, _, _, _| {},
+                                    )
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .size_full(),
+                                )
+                                .children(path)
+                                .child(div().pb_2().text_xl().font_weight(FontWeight::SEMIBOLD).child(title))
+                                .children(body),
+                        )
+                    },
                 )
                 .child(
                     // Always drawn while the page is longer than the window (issue 3175: "show a scroll bar at the right side"): the
@@ -1455,12 +1507,23 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
 /// Marks a setting's row for a moment and scrolls the page to it at its first paint (a search result or a related setting was
 /// picked: issue 126).
 pub(crate) fn mark_found(title: String, window: &mut Window, cx: &mut App) {
-    FIND.with(|f| *f.borrow_mut() = Some(FindTarget { title, scrolled: false }));
+    // (counted for good, not from the last pick: the animation of a finished pick must not be taken for the next one's)
+    let generation = FIND_PICKS.with(|c| {
+        c.set(c.get() + 1);
+        c.get()
+    });
+    FIND.with(|f| *f.borrow_mut() = Some(FindTarget { title, scrolled: false, generation }));
     window
         .spawn(cx, async move |cx| {
-            cx.background_executor().timer(FIND_MARK_FOR).await;
+            cx.background_executor().timer(find_mark_for(crate::settings::animations())).await;
             let _ = cx.update(|window, _| {
-                FIND.with(|f| *f.borrow_mut() = None);
+                // (only this pick's own end: a later pick has its timer)
+                FIND.with(|f| {
+                    let mut f = f.borrow_mut();
+                    if f.as_ref().is_some_and(|t| t.generation == generation) {
+                        *f = None;
+                    }
+                });
                 window.refresh();
             });
         })
@@ -4825,6 +4888,13 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Seçili öğelerin adları birlikte düzenlenir: kutuda yazılan ya da silinen hepsinde olur, sağ tık sıra numarası ve tarih ekler. Kapalıyken toplu yeniden adlandırma penceresi açılır.")),
         sw("multi-rename", p, s.rename_several_in_place, |s, v| s.rename_several_in_place = v),
     ));
+    v.push(card(
+        p,
+        L::TextCursorInput,
+        t!("Yeni öğeyi hemen yeniden adlandır"),
+        Some(t!("Yeni bir dosya ya da klasör oluşturulunca adı seçili olarak hemen düzenlemeye açılır. Kapalıyken yeni öğe yalnızca seçilir.")),
+        sw("rename-new-item", p, s.rename_new_item, |s, v| s.rename_new_item = v),
+    ));
     part_at(v.len(), Sub::FilesBehaviour);
     v.push(card(p, L::MousePointer, t!("Üzerine gelince seç"), None, sw("hover-sel", p, s.select_on_hover, |s, v| s.select_on_hover = v)));
     v.push(card(
@@ -4955,6 +5025,13 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             }),
         ));
     }
+    v.push(card(
+        p,
+        L::Lock,
+        t!("Şifreli arşiv parolalarını oturum boyunca hatırla"),
+        Some(t!("Kapalıyken parola bellekte tutulmaz ve her işlemde yeniden sorulur")),
+        sw("archive-remember-pw", p, s.archive_remember_passwords, |s, v| s.archive_remember_passwords = v),
+    ));
     {
         use crate::settings::QuickCompress as Q;
         let mut options = vec![(Q::Menu, t!("Yalnızca menüyü aç").to_string()), (Q::Zip, "ZIP".into()), (Q::SevenZ, "7z".into()), (Q::TarZst, "tar.zst".into()), (Q::TarGz, "tar.gz".into()), (Q::Tar, "tar".into())];

@@ -521,6 +521,7 @@ impl MiddleIsland {
             self.icon_srcs.iter().flatten().map(|(k, s)| (k.as_str(), icon_shape(s))).collect();
         for (key, srcs) in icon_srcs.iter().flatten() {
             if shapes.get(key.as_str()).is_some_and(|shape| *shape != icon_shape(srcs)) {
+                super::icons::forget_shared(key);
                 self.icons.mark_stale_key(key);
             }
         }
@@ -1211,7 +1212,7 @@ impl MiddleIsland {
         }
         let key = self.feel_keys.get(ix).cloned().unwrap_or_default();
         let (now, animate) = (self.now_ms(), crate::settings::animations());
-        let answer = feedback::answer(action, self.feedback.start_pending(&key, now));
+        let answer = feedback::answer(action, self.feedback.start_clicked_ago(&key, now));
         self.feedback.click(&key, answer, now, animate);
         match answer {
             feedback::Answer::Start => {
@@ -2157,7 +2158,7 @@ impl Render for MiddleIsland {
             .children(fill)
             .children(snow)
             // where an icon in the hand can go: outlined while it is held, lit under the pointer (nothing at rest: `drop_hint.rs`)
-            .children(super::drop_hint::overlay(super::drop_hint::middle(cx), pal, Some(if vertical { [u(pic.glass[1]), u(pic.glass[0]), px(glass_h), u(pic.glass[2])] } else { [u(pic.glass[0]), u(pic.glass[1]), u(pic.glass[2]), px(glass_h)] }), u(radius())))
+            .children(super::drop_hint::overlay(super::drop_hint::middle(cx), pal, Some(if vertical { [u(pic.glass[1]), u(pic.glass[0]), px(glass_h), u(pic.glass[2])] } else { [u(pic.glass[0]), u(pic.glass[1]), u(pic.glass[2]), px(glass_h)] }), u(radius()), false))
             .child(
                 // The row covers the whole window, so the pointer over an icon that has grown out of the glass is still over the dock.
                 // (What of the window the system hands to this view at all is the region, see `hit`.)
