@@ -1083,6 +1083,8 @@ pub struct Settings {
     /// The Home page's drives are three groups, as in This PC: local disks, removable drives (USB, discs) and network drives (off: one list).
     /// A group can be hidden on its own with `home_hidden` ("drives_local", "drives_removable", "drives_network").
     pub home_split_drives: bool,
+    /// The Home page is named "This PC" in the sidebar, on its tab and in the address bar (off).
+    pub home_as_this_pc: bool,
     /// The Home page's drives are rows of a table, as This PC's Details view has them (name, a bar of how full, total size, free
     /// space, file system), instead of cards. Off. A user asked for it on 2026-12-14, with a picture of This PC.
     pub home_drives_list: bool,
@@ -2250,6 +2252,7 @@ impl Default for Settings {
             drive_place_icons: Vec::new(),
             home_hidden: Vec::new(),
             home_split_drives: false,
+            home_as_this_pc: false,
             home_drives_list: false,
             recent_cleared_ms: 0,
             recent_hidden: Vec::new(),
@@ -3304,6 +3307,7 @@ impl Settings {
         ANIM.store(if dock_still { AnimPref::Off as u8 } else { self.animations as u8 }, Ordering::Relaxed);
         FOLDER_ANIM.store(self.folder_animations.to_u8(), Ordering::Relaxed);
         SCROLLBAR_ALWAYS.store(self.scrollbar_always, Ordering::Relaxed);
+        rf_core::history::HOME_AS_THIS_PC.store(self.home_as_this_pc, Ordering::Relaxed);
         DOCK_HYPERTASK.store(self.dock_hypertask, Ordering::Relaxed);
         // HyperGlass: the engine redraws every glass window once when the look changes, and does nothing for the same look again
         HG_SURFACE.store(self.hg_surface.min(100), Ordering::Relaxed);

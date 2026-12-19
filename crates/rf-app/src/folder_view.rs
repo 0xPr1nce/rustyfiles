@@ -2439,6 +2439,7 @@ impl FolderView {
 
     pub fn tab_icon(&self) -> L {
         match self.location() {
+            Location::Home if rf_core::history::HOME_AS_THIS_PC.load(std::sync::atomic::Ordering::Relaxed) => L::Monitor,
             Location::Home => L::House,
             Location::Settings => L::Settings,
             Location::RecycleBin => L::Trash,

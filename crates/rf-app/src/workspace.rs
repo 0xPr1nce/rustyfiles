@@ -6356,6 +6356,44 @@ impl Workspace {
         self.sidebar_menu_at(path, shift, window.mouse_position(), window, cx);
     }
 
+    /// Right-click on the Home (or "This PC") row: what Explorer offers on This PC.
+    fn home_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::fluent_menu::{Item, Menu, MenuIcon};
+        let me = cx.entity().downgrade();
+        let other = me.clone();
+        let shell_open = |what: &'static str| {
+            move |_: &mut Window, _: &mut App| rf_win::sta::run(move |_| {
+                if let Err(e) = rf_win::shell::open(Path::new(what)) {
+                    log::warn!("cannot open {what}: {e:#}");
+                }
+            })
+        };
+        let mut items = vec![
+            Item::action(t!("Aç"), MenuIcon::Lucide(L::SquareArrowOutUpRight), move |w, cx| {
+                let _ = me.update(cx, |ws, cx| ws.navigate(Location::Home, w, cx));
+            }),
+            Item::action(t!("Yeni sekmede aç"), MenuIcon::Lucide(L::SquarePlus), move |w, cx| {
+                let _ = other.update(cx, |ws, cx| ws.open_tab_as_set(Location::Home, false, w, cx));
+            }),
+        ];
+        #[cfg(windows)]
+        items.extend([
+            Item::Separator,
+            Item::action(t!("Ağ sürücüsüne bağlan…"), MenuIcon::Lucide(L::Network), |w, _| {
+                let owner = Self::hwnd(w).unwrap_or(0);
+                std::thread::spawn(move || rf_win::network::map_drive_dialog(owner));
+            }),
+            Item::action(t!("Ağ sürücüsü bağlantısını kes…"), MenuIcon::Lucide(L::Network), |w, _| {
+                let owner = Self::hwnd(w).unwrap_or(0);
+                std::thread::spawn(move || rf_win::network::disconnect_drive_dialog(owner));
+            }),
+            Item::Separator,
+            Item::action(t!("Bilgisayarı yönet"), MenuIcon::Lucide(L::Wrench), shell_open("compmgmt.msc")),
+            Item::action(t!("Özellikler"), MenuIcon::Lucide(L::Info), shell_open("ms-settings:about")),
+        ]);
+        crate::fluent_menu::show(Menu { quick: Vec::new(), items }, window.mouse_position(), window, cx);
+    }
+
     /// The sidebar's folder menu at `at`; `classic`: Windows' own menu (extended verbs) instead of ours.
     fn sidebar_menu_at(&mut self, path: PathBuf, classic: bool, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         use crate::fluent_menu::{Item, Menu, MenuIcon, Sub};
@@ -8467,6 +8505,15 @@ impl Workspace {
                     }),
                 )
             })
+            .when(matches!(target3, Location::Home), |d| {
+                d.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.home_menu(window, cx);
+                    }),
+                )
+            })
             .when(matches!(target3, Location::Downloads), |d| {
                 d.on_mouse_down(
                     MouseButton::Right,
@@ -8701,9 +8748,9 @@ impl Workspace {
             }));
         head = head.child(self.sidebar_item(
             "sb-home".into(),
-            L::House,
+            if rf_core::history::HOME_AS_THIS_PC.load(std::sync::atomic::Ordering::Relaxed) { L::Monitor } else { L::House },
             p.accent,
-            t!("Ana Sayfa").into(),
+            crate::i18n::td(&Location::Home.title()).into(),
             Location::Home,
             cur == Location::Home,
             false,

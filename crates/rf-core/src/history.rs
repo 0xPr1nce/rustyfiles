@@ -1,6 +1,9 @@
 use std::path::{Path, PathBuf};
 
 /// Where a tab is pointing.
+/// The Home page is named "This PC" (the app sets it from its settings).
+pub static HOME_AS_THIS_PC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Location {
     Home,
@@ -118,6 +121,8 @@ impl Location {
 
     pub fn title(&self) -> String {
         match self {
+            // (Settings > Appearance > Home: the page can be named "This PC"; the interface translates either)
+            Location::Home if HOME_AS_THIS_PC.load(std::sync::atomic::Ordering::Relaxed) => "Bu bilgisayar".into(),
             Location::Home => "Ana Sayfa".into(),
             Location::RecycleBin => "Geri Dönüşüm Kutusu".into(),
             Location::Settings => "Ayarlar".into(),

@@ -4413,6 +4413,13 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     let home_hidden = s.home_hidden.clone();
     let recent_arrivals = s.recent_arrivals;
     let split_drives = s.home_split_drives;
+    v.push((AppearanceGroup::Home, card(
+        p,
+        L::Monitor,
+        t!("Ana sayfanın adı \"Bu bilgisayar\" olsun"),
+        Some(t!("Kenar çubuğunda, sekmede ve adres çubuğunda Ana Sayfa yerine Bu bilgisayar yazar.")),
+        sw("home-this-pc", p, s.home_as_this_pc, |s, v| s.home_as_this_pc = v),
+    )));
     let drives_list = s.home_drives_list;
     v.push((ag(AppearanceGroup::Home), expander(
         "home-sections",
