@@ -1691,6 +1691,17 @@ fn drag_path(target: &Target) -> Option<PathBuf> {
     }
 }
 
+// Linux has no OLE drag loop (#3920). Give GPUI the result that was pressed,
+// even if new search results arrive before the pointer leaves the window.
+#[cfg(target_os = "linux")]
+fn result_drag_files(target: &Target) -> Option<FileDragPaths> {
+    let Target::Path { path, dir } = target else { return None };
+    if !path.is_absolute() || path.parent().is_none() {
+        return None;
+    }
+    Some(FileDragPaths::new([(path.clone(), *dir)]))
+}
+
 fn moved_past_drag_threshold(origin: Point<Pixels>, pos: Point<Pixels>) -> bool {
     (pos.x - origin.x).abs() + (pos.y - origin.y).abs() > px(DRAG_THRESHOLD_PX)
 }
@@ -1904,18 +1915,25 @@ impl Render for QuickSearch {
                         )
                     })
                     .when_some(drag_path(&item.target), |d, path| {
-                        let item_l = item.clone();
                         let path_r = path.clone();
                         let item_r = item.clone();
-                        d.on_mouse_down(
+                        #[cfg(target_os = "linux")]
+                        let d = d.when_some(result_drag_files(&item.target), |row, files| {
+                            row.on_drag(files, |_, _, _, cx| cx.new(|_| Empty))
+                                .external_drag_payload(|files: &FileDragPaths, _, _| Some(ExternalDragPayload::Files(files.clone())))
+                        });
+                        #[cfg(not(target_os = "linux"))]
+                        let item_l = item.clone();
+                        #[cfg(not(target_os = "linux"))]
+                        let d = d.on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, ev: &MouseDownEvent, _, _| {
                                 if !this.dragging {
                                     this.drag_press = Some(DragPress { path: path.clone(), item: item_l.clone(), origin: ev.position, button: MouseButton::Left });
                                 }
                             }),
-                        )
-                        .on_mouse_down(
+                        );
+                        d.on_mouse_down(
                             MouseButton::Right,
                             cx.listener(move |this, ev: &MouseDownEvent, _, _| {
                                 if !this.dragging {
@@ -2432,6 +2450,22 @@ mod pick_tests {
         assert_eq!(got.len(), 1);
         assert_eq!(got["ph"]["app:shop"], Pick { count: 2, last: 5 });
         assert!(parse_picks(b"not json").is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_result_drag_preserves_paths_and_folder_flags() {
+        use super::{FileDragPaths, Target, result_drag_files};
+        use std::path::PathBuf;
+        for (name, dir) in [("/tmp/звіт 1.txt", false), ("/tmp/photos", true)] {
+            let path = PathBuf::from(name);
+            let target = Target::Path { path: path.clone(), dir };
+            assert_eq!(result_drag_files(&target), Some(FileDragPaths::new([(path, dir)])));
+        }
+        for name in ["/", "relative.txt"] {
+            assert_eq!(result_drag_files(&Target::Path { path: name.into(), dir: false }), None);
+        }
+        assert_eq!(result_drag_files(&Target::RecycleBin), None);
     }
 
     #[test]
