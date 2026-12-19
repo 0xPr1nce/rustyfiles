@@ -21,6 +21,7 @@ pub mod tr;
 pub mod openwith;
 pub mod platform;
 pub mod recent;
+pub mod search;
 mod stubs;
 mod thumbnails;
 
