@@ -863,6 +863,8 @@ pub enum FolderEvent {
     OpenInFrontTab(Location),
     /// Open the workspace's sidebar context menu for a Home drive card.
     SidebarMenu(PathBuf),
+    /// The menu of a right click on Home's "Network locations" heading (as the sidebar's Network entry has).
+    NetworkMenu,
     BulkRename(Vec<PathBuf>),
     AddToShelf(Vec<PathBuf>),
     /// Dual pane: copy/move the items into the other pane's folder.
@@ -11684,7 +11686,10 @@ impl FolderView {
                     .when(shown("quick"), |d| d.child(section(t!("Hızlı Erişim"))).child(pinned_grid).child(div().h_2()))
                     .children(drive_sections)
                     .when(has_devices, |d| d.child(div().h_2()).child(section(t!("Cihazlar"))).child(device_grid))
-                    .when(has_network, |d| d.child(div().h_2()).child(section(t!("Ağ konumları"))).child(network_grid))
+                    .when(has_network, |d| d.child(div().h_2()).child(section(t!("Ağ konumları")).on_mouse_down(MouseButton::Right, cx.listener(|_, _: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        cx.emit(FolderEvent::NetworkMenu);
+                    }))).child(network_grid))
                     .when(has_tags, |d| d.child(div().h_2()).child(section(t!("Etiketler"))).child(tag_grid))
                     .when(recent_off_note, |d| {
                         d.child(div().h_2()).child(section(t!("Son kullanılanlar"))).child(

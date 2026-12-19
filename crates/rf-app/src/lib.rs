@@ -112,6 +112,7 @@ mod organizer;
 mod picker;
 mod nav_touch;
 mod ui_stall;
+mod network_menu;
 mod places;
 mod settings;
 mod settings_merge;

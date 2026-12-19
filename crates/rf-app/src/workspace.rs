@@ -3209,6 +3209,7 @@ impl Workspace {
             FolderEvent::Picked(paths) => crate::picker::picked(this, paths.clone(), window, cx),
             FolderEvent::PickerText(text) => crate::picker::pasted_text(this, text, window, cx),
             FolderEvent::SidebarMenu(path) => this.sidebar_menu(path.clone(), window, cx),
+            FolderEvent::NetworkMenu => this.network_menu(window, cx),
             FolderEvent::ToOtherPane(kind, paths) => {
                 if let Some(other) = this.other_pane(emitter) {
                     let dest = match other.read(cx).location() {
@@ -6335,6 +6336,56 @@ impl Workspace {
         self.sidebar_menu_at(path, shift, window.mouse_position(), window, cx);
     }
 
+    /// The menu of a right click on Network (the sidebar's entry and heading, Home's network heading, the crumb): Open, the Windows
+    /// network windows (what Explorer's Network > Properties opens, the adapters, Settings, Advanced sharing), Windows' own Map and
+    /// Disconnect network drive, and the FTP connections. Each Windows window is started off the interface's thread.
+    fn network_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::fluent_menu::{Item, Menu, MenuIcon};
+        use rf_win::network::{NetCmd, run_net_command};
+        let me = cx.entity().downgrade();
+        let net = Location::Shell { parsing: rf_win::shellfolder::NETWORK.to_string(), name: t!("Ağ").to_string() };
+        let go = |f: fn(&mut Workspace, Location, &mut Window, &mut Context<Workspace>), loc: Location| {
+            let me = me.clone();
+            move |w: &mut Window, cx: &mut App| {
+                let loc = loc.clone();
+                let _ = me.update(cx, |ws, cx| f(ws, loc, w, cx));
+            }
+        };
+        let cmd = |label: &'static str, icon: L, c: NetCmd| Item::action(label, MenuIcon::Lucide(icon), move |_, _| run_net_command(c));
+        // the FTP connections the user has: network locations and pinned folders that are ftp:// addresses (read already by the
+        // places' background reading, nothing is read here)
+        let shortcuts = self.places.read(cx).network.clone();
+        let pins = self.current_pins(cx);
+        let ftp: Vec<Item> = crate::network_menu::ftp_connections(&shortcuts, &pins)
+            .into_iter()
+            .map(|(name, url)| Item::action(name, MenuIcon::Lucide(L::Server), go(|ws, l, w, cx| ws.navigate(l, w, cx), Location::Path(url))))
+            .collect();
+        let ftp = if ftp.is_empty() { vec![Item::action(t!("FTP bağlantısı yok"), MenuIcon::Lucide(L::Server), |_, _| {}).enabled(false)] } else { ftp };
+        let items = vec![
+            Item::action(t!("Aç"), MenuIcon::Lucide(L::SquareArrowOutUpRight), go(|ws, l, w, cx| ws.navigate(l, w, cx), net.clone())),
+            Item::action(t!("Yeni sekmede aç"), MenuIcon::Lucide(L::SquarePlus), go(|ws, l, w, cx| ws.open_tab_as_set(l, false, w, cx), net)),
+            Item::Separator,
+            cmd(t!("Özellikler (Ağ ve Paylaşım Merkezi)"), L::Wrench, NetCmd::SharingCenter),
+            cmd(t!("Ağ bağlantıları (bağdaştırıcılar)"), L::Network, NetCmd::Adapters),
+            cmd(t!("Windows ağ ayarları"), L::Settings, NetCmd::Settings),
+            cmd(t!("Gelişmiş paylaşım ayarları"), L::Share2, NetCmd::AdvancedSharing),
+            Item::Separator,
+            Item::action(t!("Ağ sürücüsüne bağlan…"), MenuIcon::Lucide(L::HardDrive), |w, _| {
+                let owner = Self::hwnd(w).unwrap_or(0);
+                std::thread::spawn(move || rf_win::network::map_drive_dialog(owner));
+            }),
+            Item::action(t!("Ağ sürücüsü bağlantısını kes…"), MenuIcon::Lucide(L::HardDrive), |w, _| {
+                let owner = Self::hwnd(w).unwrap_or(0);
+                std::thread::spawn(move || rf_win::network::disconnect_drive_dialog(owner));
+            }),
+            Item::Separator,
+            cmd(t!("FTP ayarları"), L::Server, NetCmd::AddLocation),
+            Item::sub(t!("FTP bağlantıları"), MenuIcon::Lucide(L::Globe), ftp),
+        ];
+        let at = window.mouse_position();
+        crate::fluent_menu::show(Menu { quick: Vec::new(), items }, at, window, cx);
+    }
+
     /// The sidebar's folder menu at `at`; `classic`: Windows' own menu (extended verbs) instead of ours.
     fn sidebar_menu_at(&mut self, path: PathBuf, classic: bool, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         use crate::fluent_menu::{Item, Menu, MenuIcon, Sub};
@@ -7949,6 +8000,15 @@ impl Workspace {
                             }),
                         )
                     })
+                    .when(crate::network_menu::is_network_root(&target), |d| {
+                        d.on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                                cx.stop_propagation();
+                                this.network_menu(window, cx);
+                            }),
+                        )
+                    })
                     .on_mouse_down(MouseButton::Middle, {
                         let target = target.clone();
                         cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
@@ -8409,6 +8469,16 @@ impl Workspace {
                     cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
                         this.sidebar_menu(path.clone(), window, cx);
+                    }),
+                )
+            })
+            // Windows' Network folder: its own menu (the network windows, the FTP connections)
+            .when(crate::network_menu::is_network_root(&target3), |d| {
+                d.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.network_menu(window, cx);
                     }),
                 )
             })
@@ -9373,6 +9443,15 @@ impl Workspace {
                     .group_hover(group, move |s| s.text_color(hover_text))
                     .child(Icon::new(if folded { L::ChevronRight } else { L::ChevronDown }).size(px(12.)).flex_shrink_0().text_color(p.text_tertiary)),
             )
+            .when(key == "network", |d| {
+                d.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.network_menu(window, cx);
+                    }),
+                )
+            })
             .on_click(cx.listener(move |this, _, window, cx| {
                 // the folder tree folded while the keyboard is in it: the keyboard goes to the file list, a tree off the screen would
                 // keep it with nothing to show for it
