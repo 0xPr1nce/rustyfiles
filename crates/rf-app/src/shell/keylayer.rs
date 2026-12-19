@@ -655,6 +655,8 @@ fn apply(cx: &mut App, role: Role) {
     }
     let combos = role == Role::Dock && combos_wanted(win, super::live::current());
     let win_search = cx.try_global::<Settings>().is_some_and(|s| s.dock_win_search);
+    // (the same chord as a registered hotkey: the hook does not see keys pressed over a program running as administrator)
+    crate::snip::set_backup_hotkey(combos, cx);
     let host = cx.global_mut::<KeysHost>();
     host.service.set_combos(combos);
     host.service.set_win_e(win_e);
@@ -725,6 +727,7 @@ fn stop_because(cx: &mut App, why: &str) {
     }
     let mut host = cx.remove_global::<KeysHost>();
     host.service.stop_because(why);
+    crate::snip::set_backup_hotkey(false, cx);
     // (the panel's keys went with the layer: the panel goes too, and the history stops listening, since nothing can open it now)
     crate::clip_panel::close(cx);
     crate::clip_panel::sync(cx);
