@@ -2648,7 +2648,8 @@ impl Default for Settings {
             shell_hide_taskbar: true,
             shell_taskbar_fully_hidden: false,
             shell_volume_keys: true,
-            dock_minimize_flight: false,
+            // on by default since 1.3.2 (the user, 2026-12-19: windows should keep their minimize motion; a genie into the Dock comes as a choice)
+            dock_minimize_flight: true,
             snip_autosave: false,
             snip_sound: true,
             dock_one_switch: false,
