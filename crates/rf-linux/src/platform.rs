@@ -877,26 +877,11 @@ pub mod diskusage {
     }
 }
 
-pub mod docs {
-    use std::path::Path;
-
-    pub mod binary {}
-
-    pub enum Doc {
-        Markdown(String),
-        Html(String),
-    }
-
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub enum Kind { Docx, Xlsx, Pptx, Odf, Rtf, Html, Sqlite, Minidump, Prefetch }
-
-    pub type Tr<'a> = &'a dyn Fn(&'static str) -> String;
-
-    pub fn kind_of(_ext: &str, _head: &[u8]) -> Option<Kind> { None }
-    pub fn read(_path: &Path, _kind: Kind, _tr: Tr) -> anyhow::Result<Doc> {
-        anyhow::bail!("document preview not implemented on Linux yet")
-    }
-}
+/// The document previews (Word, Excel, PowerPoint, OpenDocument, RTF, HTML, SQLite, crash dumps,
+/// prefetch files) are pure parsing with no Windows call in them: the very same source as rf-win's,
+/// so that the two cannot drift apart.
+#[path = "../../rf-win/src/docs/mod.rs"]
+pub mod docs;
 
 pub mod drives {
     use std::path::{Path, PathBuf};

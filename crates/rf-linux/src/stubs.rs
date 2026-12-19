@@ -1918,9 +1918,11 @@ pub mod embedded_thumb {
     pub fn thumbnail(_path: &Path, _size: u32) -> Option<Bgra> { None }
 }
 
+/// The texts this crate shows go through the translator rf-app sets in rf-core (rf-win keeps its own
+/// for the same texts): a Linux error reaches an English or Italian user in their language, not in
+/// the Turkish the code is written in (issue 1225).
 pub mod tr {
-    pub fn set_translator(_f: fn(&'static str) -> &'static str) {}
-    pub fn tr(text: &'static str) -> &'static str { text }
+    pub use rf_core::tr::{set_translator, tr};
 }
 
 pub mod wt_profiles {

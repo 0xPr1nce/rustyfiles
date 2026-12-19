@@ -23,3 +23,7 @@ crc32fast.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 libc.workspace = true
+# the document previews (docs), shared with rf-win
+zip.workspace = true
+roxmltree = "0.20"
+encoding_rs = "0.8"
