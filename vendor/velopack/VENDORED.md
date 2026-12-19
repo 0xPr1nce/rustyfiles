@@ -25,3 +25,8 @@ was reachable; the point is one version to watch. In zip 9 an entry's `name()` i
 the error on (`get_file_names`). `bundle::a_release_package_is_read_whole` (ignored; `RF_TEST_NUPKG=<a -full.nupkg>`, run
 with `cargo test --lib -- --ignored` in this folder) reads a real package whole: 14 entries and 169,318,092 bytes of
 rustyfiles-1.3.1-local.9, the same with 8.6.0 and with 9.
+`manager::an_update_from_a_local_feed` (ignored, added with the zip change) takes an update the way rustyfiles' own code does,
+from a local folder feed into a scratch install: check, download (by delta through `Update.exe patch`, or whole), the new
+`Update.exe` taken out of the package, and the update found as the one waiting for the restart. Run on 2026-12-19 from
+1.3.1-local.9 to 1.3.1-local.10 with zip 9.9.0: both ways pass, and the package rebuilt from the delta has all 14 entries
+(169,239,758 bytes) equal to the full package's. How to run it is in the test's comment.
