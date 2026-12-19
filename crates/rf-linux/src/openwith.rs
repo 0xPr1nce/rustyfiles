@@ -102,10 +102,11 @@ fn all_apps(dirs: &Dirs) -> Vec<Entry> {
 }
 
 /// The extension (".glb") "Open with" lists programs for: the items' own, when they all have the same one.
+/// Its case is kept (`.C` is C++, `.c` is C: see `mime_of`); extensions that differ only in case are one selection.
 pub fn ext_for_items(items: &[PathBuf]) -> Option<String> {
-    let ext = |p: &Path| p.extension().map(|e| format!(".{}", e.to_string_lossy().to_lowercase()));
+    let ext = |p: &Path| p.extension().map(|e| format!(".{}", e.to_string_lossy()));
     let first = ext(items.first()?)?;
-    items.iter().all(|p| ext(p).as_ref() == Some(&first)).then_some(first)
+    items.iter().all(|p| ext(p).is_some_and(|e| e.to_lowercase() == first.to_lowercase())).then_some(first)
 }
 
 /// Opens `items` with the program `id` (its `.desktop` file id, [`App::id`]) among those offered for `ext`.
@@ -162,11 +163,12 @@ pub(crate) struct Entry {
 
 /// The programs for `ext`, in the order they are offered.
 pub(crate) fn apps_for(ext: &str, dirs: &Dirs) -> Vec<Entry> {
-    let ext = ext.trim_start_matches('.').to_lowercase();
+    // (the case stays: a case-sensitive glob is a different type, `*.C` against `*.c`)
+    let ext = ext.trim_start_matches('.');
     if ext.is_empty() {
         return Vec::new();
     }
-    let Some(mime) = mime_of(&ext, &dirs.data) else { return Vec::new() };
+    let Some(mime) = mime_of(ext, &dirs.data) else { return Vec::new() };
     let types = with_parents(&mime, &dirs.data);
     let lists = MimeApps::read(dirs);
     let lang = std::env::var("LC_ALL").or_else(|_| std::env::var("LC_MESSAGES")).or_else(|_| std::env::var("LANG")).unwrap_or_default();
@@ -594,6 +596,32 @@ mod tests {
         std::fs::write(root.join("mime/globs2"), "#comment\n40:text/x-generic:*.c\n50:text/x-csrc:*.c\n50:text/x-c++src:*.C:cs\n").unwrap();
         assert_eq!(mime_of("c", std::slice::from_ref(&root)).as_deref(), Some("text/x-csrc"));
         assert_eq!(mime_of("C", std::slice::from_ref(&root)).as_deref(), Some("text/x-c++src"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The case of the extension reaches the glob lookup: a `.C` file is offered the C++ programs, not the C ones
+    /// (the lookup knew, but the extension was lower-cased on the way to it). Files whose extensions differ only
+    /// in case are still one selection.
+    #[test]
+    fn a_case_sensitive_extension_keeps_its_case_on_the_way_to_the_programs() {
+        let root = scratch("case-ext");
+        let data = root.join("data");
+        let apps = data.join("applications");
+        std::fs::create_dir_all(data.join("mime")).unwrap();
+        std::fs::create_dir_all(&apps).unwrap();
+        std::fs::write(data.join("mime/globs2"), "50:text/x-csrc:*.c\n50:text/x-c++src:*.C:cs\n").unwrap();
+        for (id, name) in [("c.desktop", "C Tool"), ("cpp.desktop", "C++ Tool")] {
+            std::fs::write(apps.join(id), format!("[Desktop Entry]\nType=Application\nName={name}\nExec={id} %f\n")).unwrap();
+        }
+        std::fs::write(apps.join("mimeinfo.cache"), "[MIME Cache]\ntext/x-csrc=c.desktop;\ntext/x-c++src=cpp.desktop;\n").unwrap();
+        let dirs = Dirs { config: vec![], data: vec![data] };
+        let offered = |file: &str| {
+            let ext = ext_for_items(&files(&[file])).unwrap();
+            apps_for(&ext, &dirs).into_iter().map(|e| e.name).collect::<Vec<_>>()
+        };
+        assert_eq!(offered("/x/main.C"), ["C++ Tool"]);
+        assert_eq!(offered("/x/main.c"), ["C Tool"]);
+        assert_eq!(ext_for_items(&files(&["/x/a.JPG", "/x/b.jpg"])).as_deref(), Some(".JPG"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
