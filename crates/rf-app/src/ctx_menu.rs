@@ -435,7 +435,7 @@ impl FolderView {
                 Quick::new(L::Wrench, t!("Özellikler  (Alt+Enter)"), true, act(me, |v, _, cx| v.folder_properties(cx))).key('r'),
             ];
         }
-        vec![
+        let mut quick = vec![
             Quick::new(L::Scissors, t!("Kes  (Ctrl+X)"), true, act(me, |v, w, cx| v.copy_to_clipboard(Transfer::Move, w, cx))).key('t'),
             Quick::new(L::Copy, t!("Kopyala  (Ctrl+C)"), true, act(me, |v, w, cx| v.copy_to_clipboard(Transfer::Copy, w, cx))).key('c'),
             Quick::new(
@@ -449,7 +449,12 @@ impl FolderView {
             Quick::new(L::Share2, t!("Paylaş"), true, act(me, |v, w, cx| v.share(w, cx))),
             Quick::new(L::Trash, t!("Sil  (Del)"), true, act(me, |v, w, cx| v.delete_selected(false, w, cx))).key('d'),
             Quick::new(L::Wrench, t!("Özellikler  (Alt+Enter)"), true, act(me, |v, _, cx| v.properties(cx))).key('r'),
-        ]
+        ];
+        // (Share is Windows' share sheet: Linux has none, and the button did nothing there)
+        if cfg!(target_os = "linux") {
+            quick.retain(|q| q.icon != L::Share2);
+        }
+        quick
     }
 
     fn items_menu(&self, me: &Me, dir: &std::path::Path, items: &[PathBuf], cx: &mut Context<Self>) -> Menu {
@@ -899,13 +904,14 @@ impl FolderView {
         if single_dir && mp.terminal && can_open_terminal(&target_dir) {
             v.push(Item::Separator);
             let d = target_dir.clone();
-            // "as administrator" is the row's side button, not a row of its own
-            let da = d.clone();
-            v.push(
-                Item::action(t!("Terminalde aç"), icon(L::SquareTerminal), move |_, _| open_terminal(d.clone()))
-                    .hint(crate::keymap_editor::menu_keys("Ctrl+Shift+`", cx))
-                    .side(L::ShieldCheck, t!("Terminalde yönetici olarak aç"), true, move |_, _| open_terminal_admin(da.clone())),
-            );
+            v.push(with_admin_terminal(
+                Item::action(t!("Terminalde aç"), icon(L::SquareTerminal), {
+                    let d = d.clone();
+                    move |_, _| open_terminal(d.clone())
+                })
+                .hint(crate::keymap_editor::menu_keys("Ctrl+Shift+`", cx)),
+                &d,
+            ));
         }
         if single_dir && can_open_terminal(&target_dir) && crate::addons::installed(INALTERM).is_some() {
             let d = target_dir.clone();
@@ -1029,13 +1035,14 @@ impl FolderView {
         // (the switch under Settings › Context menu takes it out of the background's menu too, issue 2335; the tab's menu keeps it)
         if mp.terminal && can_open_terminal(dir) {
             let d = dir.to_path_buf();
-            // "as administrator" is the row's side button, not a row of its own
-            let da = d.clone();
-            v.push(
-                Item::action(t!("Terminalde aç"), icon(L::SquareTerminal), move |_, _| open_terminal(d.clone()))
-                    .hint(crate::keymap_editor::menu_keys("Ctrl+Shift+`", cx))
-                    .side(L::ShieldCheck, t!("Terminalde yönetici olarak aç"), true, move |_, _| open_terminal_admin(da.clone())),
-            );
+            v.push(with_admin_terminal(
+                Item::action(t!("Terminalde aç"), icon(L::SquareTerminal), {
+                    let d = d.clone();
+                    move |_, _| open_terminal(d.clone())
+                })
+                .hint(crate::keymap_editor::menu_keys("Ctrl+Shift+`", cx)),
+                &d,
+            ));
             if crate::addons::installed(INALTERM).is_some() {
                 let d = dir.to_path_buf();
                 v.push(Item::action(t!("inalterm'de aç"), icon(L::SquareTerminal), move |_, _| open_in_inalterm(d.clone())));
@@ -1087,6 +1094,16 @@ impl FolderView {
         let Some(dir) = self.current_dir() else { return };
         crate::properties_view::open(vec![dir], self.images.clone(), cx);
     }
+}
+
+/// The "Open in terminal" row with "as administrator" as its side button, not a row of its own. Linux has no administrator
+/// terminal to open (`rf_linux::shell::open_terminal_admin` fails), so there the row stands alone.
+fn with_admin_terminal(row: Item, dir: &std::path::Path) -> Item {
+    if cfg!(target_os = "linux") {
+        return row;
+    }
+    let d = dir.to_path_buf();
+    row.side(L::ShieldCheck, t!("Terminalde yönetici olarak aç"), true, move |_, _| open_terminal_admin(d.clone()))
 }
 
 /// "Geri al: Silme", or plain "Geri al" when there is nothing to undo.
