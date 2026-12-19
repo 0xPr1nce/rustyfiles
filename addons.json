@@ -60,27 +60,27 @@
     {
       "id": "hypersnip",
       "name": "HyperSnip",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "license": "MIT",
       "by": "rustyfiles",
       "experimental": true,
       "source": "https://github.com/gelenmedya/hypersnip",
       "files": {
         "x64": {
-          "url": "https://github.com/gelenmedya/hypersnip/releases/download/v0.1.1/hypersnip-0.1.1-x64.zip",
-          "sha256": "d23ad3a808f18e9b8cb72d73af225f9f8556b9b213702b37b44f645a4d9354ab",
-          "size": 12757784
+          "url": "https://github.com/gelenmedya/hypersnip/releases/download/v0.1.2/hypersnip-0.1.2-x64.zip",
+          "sha256": "90765f172cfbcdbbd438ea4133974072cc714817050cf6b10e9f2b2c1ac5ae6c",
+          "size": 12761205
         },
         "arm64": {
-          "url": "https://github.com/gelenmedya/hypersnip/releases/download/v0.1.1/hypersnip-0.1.1-arm64.zip",
-          "sha256": "e1788bd56ef9f3e549772af7e6efdab4bd59164e20f347264a67752849ef3291",
-          "size": 12083291
+          "url": "https://github.com/gelenmedya/hypersnip/releases/download/v0.1.2/hypersnip-0.1.2-arm64.zip",
+          "sha256": "ec20cd916f6d6b49a97da75dd17918f64866cedbf914ce312b2ab3dbe6be42fc",
+          "size": 12084559
         }
       },
       "icon": "https://raw.githubusercontent.com/gelenmedya/hypersnip/main/assets/hypersnip-256.png",
       "summary": "Screen snips you can mark up before you copy them: arrows, shapes, text, numbers, blur and pixelate, spotlight, crop",
       "description": "A region, the window under the pointer or the whole screen, over every monitor. Before it is copied or saved, the snip stays editable: arrows, lines, rectangles, ellipses, text, pencil, marker, numbered markers, censoring (pixelate, blur or solid), spotlight, crop and a colour picker, with undo. The picture is drawn at the screen's real pixels and saved as PNG, JPEG or WebP. It grows from rustyfiles' built-in snip; pinning, history and text recognition come next.",
-      "usage": "The Open button shows its settings: where snips are saved, the format, a snip after a few seconds and a hotkey of its own. After choosing an area, pick a tool on the bar beside it, then Copy or Save."
+      "usage": "The Open button shows its settings: where snips are saved, the format, a snip after a few seconds, a hotkey of its own, and a switch that copies an area as soon as it is drawn. After choosing an area, pick a tool on the bar beside it, then Copy or Save."
     },
     {
       "id": "inalterm",
