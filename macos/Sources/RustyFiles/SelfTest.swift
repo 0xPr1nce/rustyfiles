@@ -157,6 +157,19 @@ enum SelfTest {
         check(GitRepo.repoRoot(repo.appendingPathComponent("src/deep"))?.standardizedFileURL.path == repo.standardizedFileURL.path,
               "a folder in a repository finds its root")
 
+        // 0-. Settings in categories (as on Windows since 2026-12-07): every setting the long pages
+        // had is on exactly one sub-page, none twice, none lost; each category has a sub-page
+        do {
+            let before = SettingsContent.everyRow().compactMap(\.title).sorted()
+            let after = SettingsPage.allCases.flatMap { SettingsContent.rows($0).compactMap(\.title) }.sorted()
+            if before != after {
+                let diff = Set(before + after).filter { t in before.filter { $0 == t }.count != after.filter { $0 == t }.count }
+                print("settings not on exactly one sub-page: \(diff.sorted())")
+            }
+            check(before == after, "every setting is on exactly one sub-page of Settings")
+            check(SettingsCategory.allCases.allSatisfy { !$0.pages.isEmpty }, "every Settings category has a sub-page")
+        }
+
         // 0a. browsing a repository someone else made runs nothing its own settings name (a private
         // security report): its file monitor and its filters are programs git would start by itself
         if FileManager.default.isExecutableFile(atPath: AppSettings.gitProgram) {
