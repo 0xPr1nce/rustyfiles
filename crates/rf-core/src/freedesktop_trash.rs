@@ -511,7 +511,21 @@ fn move_path(from: &Path, to: &Path) -> std::io::Result<()> {
     match std::fs::rename(from, to) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
-            copy_tree(from, to)?;
+            if let Err(e) = copy_tree(from, to) {
+                // The copy did not finish, so the half-copied tree at `to`
+                // is not the item: take it back rather than leaving an
+                // orphan in the trash (or a partial file at the restore
+                // path, which would block every later restore attempt).
+                // `to` did not exist before the copy: trashing reserves
+                // the name first, and restoring refuses a taken path.
+                let is_dir = std::fs::symlink_metadata(to).map(|m| m.is_dir()).unwrap_or(false);
+                if is_dir {
+                    let _ = std::fs::remove_dir_all(to);
+                } else {
+                    let _ = std::fs::remove_file(to);
+                }
+                return Err(e);
+            }
             // `symlink_metadata`, not `is_dir`: a link to a folder is removed
             // as a link, never as the folder it points at.
             let is_dir = std::fs::symlink_metadata(from).map(|m| m.is_dir()).unwrap_or(false);
@@ -525,6 +539,11 @@ fn move_path(from: &Path, to: &Path) -> std::io::Result<()> {
 /// link is copied as a link, pointing where it pointed: `is_dir` and
 /// `fs::copy` follow links, so without this a link trashed across devices
 /// would turn into a copy of its target (and a dangling link would fail).
+/// Anything that is not a regular file, a folder or a link — a FIFO, a
+/// socket, a device — is refused rather than copied: opening a FIFO for
+/// reading waits for a writer that may never come, so `fs::copy` on one
+/// hangs the trash (or restore) instead of failing it, and a device such
+/// as `/dev/zero` would be read forever.
 #[cfg(target_os = "linux")]
 fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     let meta = std::fs::symlink_metadata(from)?;
@@ -537,8 +556,13 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
             copy_tree(&entry.path(), &to.join(entry.file_name()))?;
         }
         Ok(())
-    } else {
+    } else if meta.is_file() {
         std::fs::copy(from, to).map(|_| ())
+    } else {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            format!("{} is not a regular file, so it cannot be copied to another device", from.display()),
+        ))
     }
 }
 
@@ -901,6 +925,40 @@ mod linux_tests {
         let copied_dangling = root.join("dangling-copy.txt");
         copy_tree(&dangling, &copied_dangling).unwrap();
         assert!(fs::symlink_metadata(&copied_dangling).unwrap().file_type().is_symlink());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn copying_across_devices_refuses_a_special_file_instead_of_hanging() {
+        let (trash, root) = test_trash("special-copy");
+        let _ = trash;
+        // A FIFO with no writer: opening it for reading waits forever, so
+        // the copy must refuse it rather than hang the trash or restore.
+        let fifo = root.join("pipe");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status().map(|s| s.success()).unwrap_or(false);
+        assert!(made, "mkfifo is needed for this test");
+        let err = copy_tree(&fifo, &root.join("pipe-copy")).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
+        assert!(!root.join("pipe-copy").exists());
+
+        // A FIFO inside a copied folder fails the copy the same way, and
+        // the regular file beside it does not turn the failure into a hang.
+        let dir = root.join("folder");
+        fs::create_dir_all(&dir).unwrap();
+        write_file(&dir.join("real.txt"), "real");
+        let made = std::process::Command::new("mkfifo").arg(dir.join("inside-pipe")).status().map(|s| s.success()).unwrap_or(false);
+        assert!(made, "mkfifo is needed for this test");
+        let err = copy_tree(&dir, &root.join("folder-copy")).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
+
+        // A socket and a device are refused too: neither has contents a
+        // copy could carry across (and /dev/zero would never finish).
+        let socket = root.join("sock");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let err = copy_tree(&socket, &root.join("sock-copy")).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
+        let err = copy_tree(Path::new("/dev/null"), &root.join("null-copy")).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
         let _ = fs::remove_dir_all(&root);
     }
 
