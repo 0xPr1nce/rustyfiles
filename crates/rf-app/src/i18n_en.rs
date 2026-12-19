@@ -650,6 +650,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Eklenti mağazası", "Add-on store"),
     ("Eklentileri ve temaları kurma, kaldırma", "Installing and removing add-ons and themes"),
     ("Kurulu", "Installed"),
+    ("Bu eklentiyi rustyfiles değil, yazarı yapıyor. İndirilen dosya listedeki sürümle karşılaştırılır; ama eklenti her program gibi sizin yetkilerinizle çalışır. Yalnızca yazarına güveniyorsanız kurun.", "This add-on is made by its author, not by rustyfiles. The downloaded file is checked against the version in the list, but the add-on runs with your rights, like any program. Install it only if you trust its author."),
     ("Kaynak kodu", "Source code"),
     ("Yeni eklentiler çıkınca burada görünür.", "New add-ons show up here when they come out."),
     ("HyperDownload ayarları", "HyperDownload settings"),

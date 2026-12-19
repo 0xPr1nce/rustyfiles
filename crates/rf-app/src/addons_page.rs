@@ -1427,6 +1427,18 @@ fn addon_row(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
             .child(part(t!("Ekran görüntüleri")))
             .child(h_flex().id(SharedString::from(format!("addon-shots-{id}"))).w_full().gap_2().pb_1().overflow_x_scroll().children(shots));
     }
+    // an add-on someone else makes: said plainly before it is installed (the list pins its file, but what is in it is its maker's)
+    if info.maker() == addons::Maker::Community {
+        body = body.child(
+            h_flex()
+                .gap_2()
+                .items_start()
+                .text_xs()
+                .text_color(p.text_secondary)
+                .child(Icon::new(L::ShieldAlert).size(px(13.)).text_color(p.text_tertiary))
+                .child(div().flex_1().child(t!("Bu eklentiyi rustyfiles değil, yazarı yapıyor. İndirilen dosya listedeki sürümle karşılaştırılır; ama eklenti her program gibi sizin yetkilerinizle çalışır. Yalnızca yazarına güveniyorsanız kurun."))),
+        );
+    }
     body = body.child(meta).child(div().pt_1().child(footer));
     // its settings, here with the rest of it (only while it is installed)
     if have.is_some() && has_settings(&id) {
