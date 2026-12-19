@@ -679,6 +679,12 @@ enum SelfTest {
         }
         check(FinderAlias.folder(alias)?.standardizedFileURL == target.standardizedFileURL && FinderAlias.folder(target) == nil,
               "a folder's alias resolves to the folder, the folder itself is no alias")
+        let link = dir.appendingPathComponent("link")
+        try? FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        check(FinderAlias.original(alias)?.standardizedFileURL == target.standardizedFileURL
+              && FinderAlias.original(link)?.standardizedFileURL == target.standardizedFileURL
+              && FinderAlias.original(target) == nil,
+              "an alias and a link have an original to show, a plain folder has none (issue 3774)")
         let wc = AppDelegate.shared.openWindow(at: dir)
         let d = UserDefaults.standard, was = d.object(forKey: "viewMode")
         wc.list.setViewMode(.details)
