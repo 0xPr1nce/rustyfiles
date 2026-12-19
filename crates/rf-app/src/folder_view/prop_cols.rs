@@ -131,11 +131,6 @@ fn label_of(name: &str) -> String {
 #[derive(Clone)]
 pub(super) struct PropResize;
 
-/// A property column's header in the hand, to be put in another property column's place (issue 1261: "additional columns added by
-/// the user in the details view can't be moved around", as the other columns can, `ColumnMove`). The index into the chosen columns.
-#[derive(Clone, Copy)]
-pub(super) struct PropMove(usize);
-
 enum Ev {
     /// A value arrived (repaint).
     Changed,
@@ -333,19 +328,10 @@ impl FolderView {
                     .child(div().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().child(label_of(&col.name)))
                     .when(sorted.is_some(), |d| d.child(Icon::new(arrow).size(px(12.)).flex_shrink_0().text_color(p.text_secondary)))
                     .on_click(cx.listener(move |this, _, _, cx| this.props_header_click(&n2, cx)))
-                    // picked up and dropped on another property column's header: it takes that one's place
-                    .on_drag(PropMove(ix), |_, _, _, cx| cx.new(|_| ColumnGhost))
-                    .drag_over::<PropMove>(move |s, _, _, _| s.border_l_2().border_color(accent))
-                    .on_drop(cx.listener(move |this, m: &PropMove, _, cx| {
-                        let from = m.0;
-                        if from != ix {
-                            this.update_cols(cx, move |cols| {
-                                let mut c = ChosenColumns::from_setting(&cols.properties);
-                                c.move_to(from, ix);
-                                cols.properties = c.to_setting();
-                            });
-                        }
-                    }))
+                    // picked up and dropped on another column's header, added (issue 1261) or built in (issue 3781): it takes that one's place
+                    .on_drag(ColumnMove(ColPlace::Prop(ix)), |_, _, _, cx| cx.new(|_| ColumnGhost))
+                    .drag_over::<ColumnMove>(move |s, _, _, _| s.border_l_2().border_color(accent))
+                    .on_drop(cx.listener(move |this, m: &ColumnMove, _, cx| this.move_column(m.0, ColPlace::Prop(ix), cx)))
                     .child(
                         div()
                             .id(("prop-resize", ix))

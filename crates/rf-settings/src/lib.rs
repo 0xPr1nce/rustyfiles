@@ -961,7 +961,8 @@ impl Default for MenuPrefs {
 #[serde(default)]
 pub struct ColumnPrefs {
     /// The order of the Details columns after Name, by name (`folder_view::ColKey`), as dragged by their headers. A column it does
-    /// not name stands in its default place after the named ones; empty: the default order.
+    /// not name stands in its default place after the named ones; empty: the default order. A property column is named by its
+    /// canonical name (issue 3781); one that is not named stands after all the others.
     pub order: Vec<String>,
     pub modified: bool,
     pub created: bool,
@@ -985,7 +986,7 @@ pub struct ColumnPrefs {
     pub git_hash: bool,
     pub git_widths: [u16; 4],
     /// Columns for Windows properties the user added ("Diğer sütunlar…"): `System.Media.Duration:140`
-    /// (canonical name, width), in the order they show after the fixed columns. Empty = none, and
+    /// (canonical name, width), in the order they were added (`order` says where they stand). Empty = none, and
     /// then nothing of the property columns runs and the file has no such key.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub properties: Vec<String>,

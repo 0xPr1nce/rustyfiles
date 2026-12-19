@@ -967,7 +967,15 @@ struct ColumnGhost;
 /// A Details column header in the hand, to be put in another place (Explorer moves a column by dragging its header; asked on
 /// Discord: "Is it possible to reorder the columns?").
 #[derive(Clone, Copy)]
-struct ColumnMove(ColKey);
+struct ColumnMove(ColPlace);
+
+/// A column after Name: one of the built-in ones, or a property column the user added (by its place in `ColumnPrefs::properties`).
+/// Both stand in one order, so either can be dropped on the other (issue 3781).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ColPlace {
+    Fixed(ColKey),
+    Prop(usize),
+}
 
 /// The Details columns after Name that can be put in another order. (Name stays first: it stands still while the others scroll.)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1054,12 +1062,46 @@ pub(crate) fn col_order(saved: &[String]) -> Vec<ColKey> {
 
 /// The order after the column `from` was dropped on the column `to`: it takes `to`'s place, and `to` and those between move one
 /// place towards where `from` was (as Explorer moves a header). Pure.
-pub(crate) fn col_moved(order: &[ColKey], from: ColKey, to: ColKey) -> Vec<ColKey> {
+fn col_moved<T: Copy + PartialEq>(order: &[T], from: T, to: T) -> Vec<T> {
     let mut v = order.to_vec();
     let (Some(a), Some(b)) = (v.iter().position(|k| *k == from), v.iter().position(|k| *k == to)) else { return v };
     let k = v.remove(a);
     v.insert(b, k);
     v
+}
+
+/// The order all the columns after Name stand in: the built-in ones as [`col_order`] puts them, and each property column of `props`
+/// (canonical names) before the column it is saved in front of. One the saved order does not name stands at the end, where they all
+/// stood before they could be moved among the others (issue 3781). Pure.
+fn col_places(saved: &[String], props: &[&str]) -> Vec<ColPlace> {
+    let mut out: Vec<ColPlace> = col_order(saved).into_iter().map(ColPlace::Fixed).collect();
+    // (from the last name to the first: the column a property column stands in front of has its place by then)
+    let mut next: Option<ColPlace> = None;
+    let mut last = Vec::new();
+    for name in saved.iter().rev() {
+        if let Some(k) = ColKey::of_name(name) {
+            next = Some(ColPlace::Fixed(k));
+        } else if let Some(i) = props.iter().position(|p| p == name) {
+            let place = ColPlace::Prop(i);
+            if out.contains(&place) || last.contains(&place) {
+                continue;
+            }
+            match next.and_then(|n| out.iter().position(|p| *p == n)) {
+                Some(at) => {
+                    out.insert(at, place);
+                    next = Some(place);
+                }
+                None => last.push(place),
+            }
+        }
+    }
+    out.extend(last.into_iter().rev());
+    for i in 0..props.len() {
+        if !out.contains(&ColPlace::Prop(i)) {
+            out.push(ColPlace::Prop(i));
+        }
+    }
+    out
 }
 
 /// `widths` (columns side by side from 0) with the one that `edge` cuts through narrowed to its part before the edge.
@@ -1075,9 +1117,12 @@ fn cut_at(widths: &[f32], edge: f32) -> Vec<f32> {
         .collect()
 }
 
-/// Cells (or header cells) in the order of `order`; a column without a cell here (switched off, or not shown here) is skipped.
-fn in_col_order(order: &[ColKey], mut cells: Vec<(ColKey, AnyElement)>) -> Vec<AnyElement> {
-    let mut out = Vec::with_capacity(cells.len());
+/// Cells (or header cells) in the order of `order`, `props` being the property columns' in their own order; a column without a cell
+/// here (switched off, or not shown here) is skipped.
+fn in_col_order(order: &[ColPlace], cells: Vec<(ColKey, AnyElement)>, props: Vec<AnyElement>) -> Vec<AnyElement> {
+    let mut out = Vec::with_capacity(cells.len() + props.len());
+    let props = props.into_iter().enumerate().map(|(i, c)| (ColPlace::Prop(i), c));
+    let mut cells: Vec<(ColPlace, AnyElement)> = cells.into_iter().map(|(k, c)| (ColPlace::Fixed(k), c)).chain(props).collect();
     for k in order {
         if let Some(i) = cells.iter().position(|(c, _)| c == k) {
             out.push(cells.swap_remove(i).1);
@@ -1129,7 +1174,7 @@ mod size_group_tests {
 
 #[cfg(test)]
 mod col_order_tests {
-    use super::{ColKey, col_moved, col_order};
+    use super::{ColKey, ColPlace, col_moved, col_order, col_places};
 
     #[test]
     fn the_saved_order_comes_first_and_the_rest_keep_their_places() {
@@ -1155,6 +1200,33 @@ mod col_order_tests {
         assert_eq!(col_moved(&o, ColKey::Size, ColKey::Modified), vec![ColKey::Size, ColKey::Modified, ColKey::Created, ColKey::Kind]);
         assert_eq!(col_moved(&o, ColKey::Modified, ColKey::Size), vec![ColKey::Created, ColKey::Kind, ColKey::Size, ColKey::Modified]);
         assert_eq!(col_moved(&o, ColKey::Kind, ColKey::Kind), o.to_vec(), "on itself: nothing");
+    }
+
+    /// Issue 3781: an added column (File extension) could only stand after the built-in ones.
+    #[test]
+    fn an_added_column_can_stand_among_the_built_in_ones() {
+        let props = ["System.FileExtension", "System.Author"];
+        let fixed = |o: &[ColPlace]| o.iter().filter_map(|p| if let ColPlace::Fixed(k) = p { Some(*k) } else { None }).collect::<Vec<_>>();
+        let names = |o: &[ColPlace]| -> Vec<String> {
+            o.iter().map(|p| match *p { ColPlace::Fixed(k) => k.name().to_string(), ColPlace::Prop(i) => props[i].to_string() }).collect()
+        };
+        let at = |o: &[ColPlace], p: ColPlace| o.iter().position(|x| *x == p).unwrap();
+        // a layout saved before: the added columns at the end, in their own order
+        let old = col_places(&["size".to_string(), "type".to_string()], &props);
+        assert_eq!(fixed(&old), col_order(&["size".to_string(), "type".to_string()]));
+        assert_eq!(&old[old.len() - 2..], &[ColPlace::Prop(0), ColPlace::Prop(1)]);
+        // dropped on Size, saved and read again
+        let moved = col_moved(&col_places(&[], &props), ColPlace::Prop(0), ColPlace::Fixed(ColKey::Size));
+        assert_eq!(at(&moved, ColPlace::Prop(0)) + 1, at(&moved, ColPlace::Fixed(ColKey::Size)));
+        assert_eq!(col_places(&names(&moved), &props), moved);
+        // side by side in front of a built-in one, and a built-in one dropped behind the added ones
+        let both = col_moved(&moved, ColPlace::Prop(1), ColPlace::Prop(0));
+        assert_eq!(col_places(&names(&both), &props), both);
+        let behind = col_moved(&col_places(&[], &props), ColPlace::Fixed(ColKey::Modified), ColPlace::Prop(1));
+        assert_eq!(behind.last(), Some(&ColPlace::Fixed(ColKey::Modified)));
+        assert_eq!(col_places(&names(&behind), &props), behind);
+        // an added column taken away leaves the others as they were
+        assert_eq!(col_places(&names(&both), &[]), fixed(&both).into_iter().map(ColPlace::Fixed).collect::<Vec<_>>());
     }
 
     #[test]
@@ -9214,10 +9286,15 @@ impl FolderView {
             return drawn;
         }
         let vis = self.visible_cols(cx);
-        // the columns as they stand from the left, by their place in `cols` (the Type column's width is `kind`), then the property ones
-        let order: Vec<usize> = col_order(&self.col_prefs(cx).order)
+        // the columns as they stand from the left, by their place in `cols` (the Type column's width is `kind`) or in `props`
+        let order: Vec<(ColPlace, usize)> = self
+            .col_places(cx)
             .into_iter()
-            .filter_map(|k| {
+            .filter_map(|place| {
+                let k = match place {
+                    ColPlace::Fixed(k) => k,
+                    ColPlace::Prop(i) => return (i < drawn.props.len()).then_some((place, i)),
+                };
                 let (on, i) = match k {
                     ColKey::Tags => (vis.tags, 4),
                     ColKey::Git => (vis.git, 5),
@@ -9232,13 +9309,23 @@ impl FolderView {
                     ColKey::Kind => (vis.kind, 2),
                     ColKey::Size => (vis.size, 3),
                 };
-                on.then_some(i)
+                on.then_some((place, i))
             })
             .collect();
-        let mut widths: Vec<f32> = order.iter().map(|&i| if i == 2 { f32::from(drawn.kind) } else { drawn.cols[i] }).collect();
-        widths.extend_from_slice(&drawn.props);
+        let widths: Vec<f32> = order
+            .iter()
+            .map(|&(place, i)| match place {
+                ColPlace::Prop(_) => drawn.props[i],
+                ColPlace::Fixed(ColKey::Kind) => f32::from(drawn.kind),
+                ColPlace::Fixed(_) => drawn.cols[i],
+            })
+            .collect();
         let cut = cut_at(&widths, self.h_off + shown);
-        for (n, &i) in order.iter().enumerate() {
+        for (n, &(place, i)) in order.iter().enumerate() {
+            if let ColPlace::Prop(_) = place {
+                drawn.props[i] = cut[n];
+                continue;
+            }
             if cut[n] < widths[n] {
                 drawn.cut = Some(i);
             }
@@ -9248,7 +9335,6 @@ impl FolderView {
                 drawn.cols[i] = cut[n];
             }
         }
-        drawn.props = cut[order.len()..].to_vec();
         drawn
     }
 
@@ -9564,15 +9650,15 @@ impl FolderView {
                     .into_iter()
                     .map(|(key, cell)| {
                         let cell = cell
-                            .on_drag(ColumnMove(key), |_, _, _, cx| cx.new(|_| ColumnGhost))
+                            .on_drag(ColumnMove(ColPlace::Fixed(key)), |_, _, _, cx| cx.new(|_| ColumnGhost))
                             .drag_over::<ColumnMove>(move |s, _, _, _| s.border_l_2().border_color(accent))
-                            .on_drop(cx.listener(move |this, m: &ColumnMove, _, cx| this.move_column(m.0, key, cx)));
+                            .on_drop(cx.listener(move |this, m: &ColumnMove, _, cx| this.move_column(m.0, ColPlace::Fixed(key), cx)));
                         (key, cell.into_any_element())
                     })
                     .collect();
-                in_col_order(&col_order(&self.col_prefs(cx).order), cells)
-            })
-            .children(self.props_header_cells(p, cx))))
+                let props = self.props_header_cells(p, cx);
+                in_col_order(&self.col_places(cx), cells, props)
+            })))
             // (the room left over, once the Name column has a width of its own)
             .when(self.name_fixed(cx).is_some(), |d| d.child(div().flex_1()))
     }
@@ -9610,12 +9696,29 @@ impl FolderView {
         cx.notify();
     }
 
-    fn move_column(&mut self, from: ColKey, to: ColKey, cx: &mut Context<Self>) {
+    /// The order of the columns after Name here, with every property column chosen, also where none is shown (a phone, an archive):
+    /// a built-in column moved there must not lose the places of the others.
+    fn col_places(&self, cx: &App) -> Vec<ColPlace> {
+        let prefs = self.col_prefs(cx);
+        let props = rf_core::propcols::ChosenColumns::from_setting(&prefs.properties);
+        col_places(&prefs.order, &props.iter().map(|c| c.name.as_str()).collect::<Vec<_>>())
+    }
+
+    fn move_column(&mut self, from: ColPlace, to: ColPlace, cx: &mut Context<Self>) {
         if from == to {
             return;
         }
-        let order = col_moved(&col_order(&self.col_prefs(cx).order), from, to);
-        self.update_cols(cx, |c| c.order = order.iter().map(|k| k.name().to_string()).collect());
+        let order = col_moved(&self.col_places(cx), from, to);
+        self.update_cols(cx, |c| {
+            let props = rf_core::propcols::ChosenColumns::from_setting(&c.properties);
+            c.order = order
+                .iter()
+                .filter_map(|p| match *p {
+                    ColPlace::Fixed(k) => Some(k.name().to_string()),
+                    ColPlace::Prop(i) => props.get(i).map(|c| c.name.clone()),
+                })
+                .collect();
+        });
         cx.notify();
     }
 
@@ -9830,6 +9933,7 @@ impl FolderView {
         let show_created = vis.created;
         let show_type = vis.kind;
         let show_size = vis.size;
+        let col_places = self.col_places(cx);
         let drawn = self.drawn_widths(cx);
         let (type_w, cw) = (drawn.kind, drawn.cols);
         let name_w = self.name_fixed(cx);
@@ -10343,9 +10447,8 @@ impl FolderView {
                     };
                     cells.push((ColKey::Size, cell.into_any_element()));
                     }
-                    in_col_order(&col_order(&self.col_prefs(cx).order), cells)
-                })
-                .children(prop_cells)))
+                    in_col_order(&col_places, cells, prop_cells)
+                })))
                 .on_hover(cx.listener(move |this, on: &bool, window, cx| {
                     this.item_hover(vi, *on, window, cx);
                     if hover_select && !names_only {
