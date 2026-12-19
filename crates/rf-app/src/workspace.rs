@@ -1757,7 +1757,7 @@ pub(crate) fn has_browser_window(cx: &App) -> bool {
     })
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum WindowStart {
     Default,
     At(Location),
