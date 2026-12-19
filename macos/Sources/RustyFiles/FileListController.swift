@@ -2094,6 +2094,10 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         if let u = selectedPackageURL {
             b.add(String(localized: "Show Package Contents"), "folder-open") { [weak self] in self?.onOpenFolder?(u) }
         }
+        // an alias or a link: its original, selected in its own folder, as Finder's Show Original (issue 3774)
+        if archive == nil, urls.count == 1, let original = FinderAlias.original(urls[0]) {
+            b.add(String(localized: "Show Original"), "folder-search") { [weak self] in self?.onReveal?(original) }
+        }
         let singleArchive = archive == nil && items.count == 1 && !items[0].isDir && AppSettings.archivesAsFolders && urls.first.map { isArchive(path: $0.path) } == true
         if singleDir || singleArchive, let u = urls.first {
             b.add(String(localized: "Open in new tab"), "square-plus") { [weak self] in self?.onOpenInNewTab?(u) }
