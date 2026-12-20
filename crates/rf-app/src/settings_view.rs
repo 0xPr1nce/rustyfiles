@@ -1875,6 +1875,9 @@ fn shell_off(guard: &std::path::Path) {
 /// Warning appended to the shell-mode confirmation when `ShellAppRuntime.exe` is missing (Windows 10).
 fn shell_prompt_body(has_runtime: bool) -> String {
     let mut body = t!("Bir sonraki oturum açışında Explorer başlamaz; masaüstü, görev çubuğu ve Başlat rustyfiles'tan gelir. Deneysel: bazı Windows parçaları (bildirimler, bazı uygulamaların açılışı) eksik kalabilir. Geri dönmek için bu anahtarı kapatıp oturumu yeniden açın; oturum açarken Shift basılı tutmak da o seferlik Explorer'ı açar.").to_string();
+    // (said on its own: people expected Explorer to close at once and did not know a sign-out is what makes the switch)
+    body.push_str("\n\n");
+    body.push_str(t!("Şimdi bir şey değişmez: Explorer siz oturumu kapatana kadar çalışmaya devam eder. Geçmek için oturumu kapatıp yeniden açın ya da bilgisayarı yeniden başlatın."));
     if !has_runtime {
         body.push_str("\n\n");
         body.push_str(t!("Uyarı: Bu Windows sürümünde ShellAppRuntime.exe yok (ör. Windows 10). Explorer olmadan Windows Ayarları, Store / UWP uygulamaları ve bazı Aç / Kaydet pencereleri çalışmaz ya da donabilir; \"Explorer'ın yerine, Dock'la\" modunu kullanmanız önerilir."));
@@ -1884,6 +1887,8 @@ fn shell_prompt_body(has_runtime: bool) -> String {
 
 /// The shell switch on, asked once more first (it changes what Windows starts at the next sign-in); `then` runs after a "yes".
 fn ask_shell_on(guard: std::path::PathBuf, window: &mut Window, cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
+    #[cfg(windows)]
+    let handle = window.window_handle();
     let rx = crate::prompt::pick_rich(
         t!("rustyfiles Windows kabuğu olsun mu?"),
         shell_prompt_body(rf_win::shell_switch::has_shell_app_runtime()),
@@ -1894,7 +1899,8 @@ fn ask_shell_on(guard: std::path::PathBuf, window: &mut Window, cx: &mut App, th
     );
     cx.spawn(async move |cx| {
         if rx.await == Ok(0) {
-            if let Err(e) = rf_win::shell_switch::set(&guard, true) {
+            let set = rf_win::shell_switch::set(&guard, true);
+            if let Err(e) = &set {
                 log::warn!("shell switch on: {e}");
             }
             cx.update(|cx| {
@@ -1903,6 +1909,32 @@ fn ask_shell_on(guard: std::path::PathBuf, window: &mut Window, cx: &mut App, th
                 then(cx);
                 cx.refresh_windows()
             });
+            // The switch only takes effect at the next sign-in and Explorer keeps running until then: the sign-out is offered here
+            // instead of being left for people to guess (they waited for Explorer to close).
+            #[cfg(windows)]
+            if set.is_ok() && rf_win::shell_switch::explorer_is_shell() {
+                let ask = cx.update_window(handle, |_, window, cx| {
+                    crate::prompt::pick_rich(
+                        t!("Oturumu şimdi kapatalım mı?"),
+                        t!("rustyfiles, oturumu kapatıp yeniden açtığınızda Windows kabuğu olur. Önce açık işlerinizi kaydedin.").to_string(),
+                        None,
+                        vec![(t!("Oturumu kapat").into(), crate::prompt::Kind::Primary), (t!("Sonra").into(), crate::prompt::Kind::Normal)],
+                        window,
+                        cx,
+                    )
+                });
+                if let Ok(rx) = ask
+                    && rx.await == Ok(0)
+                {
+                    cx.background_executor()
+                        .spawn(async {
+                            if let Err(e) = rf_win::dock::power::perform(rf_win::dock::power::Action::SignOut) {
+                                log::warn!("shell switch: sign out: {e:#}");
+                            }
+                        })
+                        .detach();
+                }
+            }
         }
     })
     .detach();
