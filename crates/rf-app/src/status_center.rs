@@ -3367,7 +3367,6 @@ pub fn update_toast(p: &Palette, picker: bool, dismissed: Option<&str>) -> Optio
             )
             .into_any_element(),
     )
-
 }
 
 #[cfg(test)]
