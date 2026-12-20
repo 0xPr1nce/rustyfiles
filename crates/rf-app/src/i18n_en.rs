@@ -474,6 +474,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Tamamlananları temizle", "Clear completed"),
     // context menu / command bar / omnibar
     ("Aç", "Open"),
+    ("Ekran alıntısı al", "Take a snip"),
     ("Ayrıntılar", "Details"),
     ("Nasıl kullanılır", "How to use"),
     ("Ekran görüntüleri", "Screenshots"),
@@ -606,6 +607,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Dock'un adaları arasındaki boşluğa ya da Dock ile ekranın kenarı arasındaki ince şeride sağ tıklayınca masaüstünün menüsü yerine Dock'un kendi menüsü açılır. Açıkken buralardaki sol tık ve tekerlek arkadaki pencereye ya da masaüstüne ulaşmaz; sürüklenen dosyalar yine arkadakine bırakılır.", "A right click in the gap between the dock's islands, or in the thin strip between the dock and the screen's edge, opens the dock's own menu instead of the desktop's. While on, a left click and the wheel there do not reach the window or the desktop behind it; a dragged file is still dropped on what is behind."),
     ("Windows Görev Yöneticisi yerine HyperTask'ı aç", "Open HyperTask instead of Windows' Task Manager"),
     ("Ctrl+Shift+Esc HyperTask'i açsın", "Ctrl+Shift+Esc opens HyperTask"),
+    ("Ekran alıntısını hypersnip alsın", "hypersnip takes the screen snips"),
+    ("Win+Shift+S, kontrol merkezindeki Ekran alıntısı düğmesi ve rustyfiles --snip, rustyfiles'ın kendi alıntısı yerine hypersnip'i açar. hypersnip açılamazsa rustyfiles'ın kendi alıntısı çalışır.", "Win+Shift+S, the control centre's Screen snip button and rustyfiles --snip open hypersnip instead of rustyfiles' own snip. If hypersnip does not start, rustyfiles' own snip runs."),
     ("Ctrl+Shift+Esc tuşlarına basınca Windows'un Görev Yöneticisi yerine HyperTask açılır. Yönetici izni ya da kayıt defteri değişikliği gerekmez; rustyfiles çalışırken geçerlidir. HyperTask kurulu değilse ya da açılamazsa Windows'un Görev Yöneticisi açılır.", "Pressing Ctrl+Shift+Esc opens HyperTask instead of Windows' Task Manager. No administrator right or registry change is needed; it works while rustyfiles runs. If HyperTask is not installed or does not start, Windows' Task Manager opens."),
     ("Dock'un sağ tık menüsündeki ve Başlat'taki Görev Yöneticisi, HyperTask kuruluysa onu açar (Ayarlar › Eklentiler). Kurulu değilse Windows'un Görev Yöneticisi eskisi gibi açılır.", "Task Manager in the Dock's right-click menu and in Start opens HyperTask when it is installed (Settings › Add-ons). Without it, Windows' Task Manager opens as before."),
     ("Masaüstünü göster", "Show desktop"),
