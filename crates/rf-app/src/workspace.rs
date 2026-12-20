@@ -10263,6 +10263,15 @@ pub fn edit_in_text_editor(paths: Vec<PathBuf>, editor: String) {
         if files.is_empty() {
             return;
         }
+        // (Linux has no Notepad: the desktop's program for plain text; before, F4 started notepad.exe there and nothing opened, and
+        // a "notepad.exe" picked then from Settings' old button counts as no choice)
+        #[cfg(target_os = "linux")]
+        if editor.is_empty() || Path::new(&editor).file_name().is_some_and(|n| n.eq_ignore_ascii_case("notepad.exe")) {
+            if let Err(e) = rf_win::openwith::open_in_text_editor(&files) {
+                log::warn!("edit in text editor: {e:#}");
+            }
+            return;
+        }
         let notepad = editor.is_empty() || Path::new(&editor).file_name().is_some_and(|n| n.eq_ignore_ascii_case("notepad.exe"));
         let program = if editor.is_empty() { "notepad.exe".to_string() } else { editor };
         let runs: Vec<Vec<PathBuf>> = if notepad { files.into_iter().take(20).map(|f| vec![f]).collect() } else { vec![files] };
