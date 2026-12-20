@@ -424,7 +424,7 @@ fn shot(url: &str, cx: &mut App) -> Option<(Arc<RenderImage>, f32)> {
     if let Some(got) = st.shots.get(url) {
         return got.clone();
     }
-    if !url.starts_with("https://") || !st.shot_loading.insert(url.to_string()) {
+    if !(url.starts_with("https://") || url.starts_with("thumbnail:")) || !st.shot_loading.insert(url.to_string()) {
         return None;
     }
     let url = url.to_string();
@@ -470,6 +470,13 @@ const LOGO_KEEP: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3
 /// A screenshot: the copy kept on disk when there is one (its file is named after its address, so a new picture has a new
 /// address and an old copy is never stale), else from the web, and kept. Runs off the interface thread.
 fn read_shot(url: &str) -> Option<(Arc<RenderImage>, f32)> {
+    if let Some(hex) = url.strip_prefix("thumbnail:") {
+        if hex.len() > 128 * 1024 || !hex.is_ascii() || hex.len() % 2 != 0 {
+            return None;
+        }
+        let bytes = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i+2], 16)).collect::<Result<Vec<_>, _>>().ok()?;
+        return decode_shot(&bytes);
+    }
     let path = shot_path(url);
     if let Some(kept) = path.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| decode_shot(&b)) {
         return Some(kept);
@@ -1500,6 +1507,10 @@ fn theme_card(info: &ThemeInfo, p: &Palette, cx: &mut App) -> AnyElement {
             if n == 0 { div().h_full().flex_shrink_0().w(relative(0.5)).bg(c) } else { div().h_full().flex_1().bg(c) }
         }));
 
+    let strip = match info.preview.as_deref().filter(|s| s.starts_with("thumbnail:")).and_then(|s| shot(s, cx)) {
+        Some((picture, _)) => img(picture).w_full().h(px(106.)).object_fit(ObjectFit::Cover).rounded(crate::theme::RADIUS_SM).into_any_element(),
+        None => strip.into_any_element(),
+    };
     let mut pills = h_flex().gap_1p5().flex_wrap().items_center().child(maker_badge(p, info.maker(), short_author(info.author.as_deref()).as_deref()));
     if applied {
         pills = pills.child(pill(p, Some(L::Check), t!("Uygulanıyor"), true));
@@ -1516,7 +1527,7 @@ fn theme_card(info: &ThemeInfo, p: &Palette, cx: &mut App) -> AnyElement {
         if !applied {
             row = row.child(action(SharedString::from(format!("theme-apply-{id}")), p, t!("Uygula"), true, move |_, cx| {
                 let n = apply_id.clone();
-                crate::settings::update(cx, |s| s.theme_folder = n)
+                crate::theme_bundle::select(n, cx)
             }));
         }
         row.child(action(SharedString::from(format!("theme-remove-{id}")), p, t!("Kaldır"), false, move |_, cx| remove_theme(remove_id.clone(), cx))).into_any_element()
@@ -1631,7 +1642,7 @@ fn install_theme(info: ThemeInfo, cx: &mut App) {
 /// Removes a theme's folder; when it is the theme in use, the built-in look comes back first.
 fn remove_theme(id: String, cx: &mut App) {
     if cx.global::<crate::settings::Settings>().theme_folder == id {
-        crate::settings::update(cx, |s| s.theme_folder.clear());
+        crate::settings::update(cx, |s| crate::theme_bundle::switch(s, String::new(), None));
     }
     let key = theme_key(&id);
     let gone = id.clone();

@@ -42,7 +42,10 @@ pub struct ThemeInfo {
     /// Two or three `#RRGGBB` colours of the theme, drawn as its preview strip.
     #[serde(default)]
     pub colors: Vec<String>,
-    /// The `theme.toml`.
+    /// Optional inline thumbnail; the catalogue never needs a second request per card.
+    #[serde(default)]
+    pub preview: Option<String>,
+    /// A single theme.toml or a complete .zip.
     pub file: FileRef,
 }
 
@@ -59,8 +62,8 @@ pub fn fetch_list() -> Result<ThemeList, String> {
 }
 
 /// Whether an id may become a folder name (it was read from a list on the internet).
-fn valid_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+pub(crate) fn valid_id(id: &str) -> bool {
+    id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') && rf_core::rename::validate(id).is_ok()
 }
 
 /// Whether the theme `id` is in the themes folder `root`.
@@ -82,13 +85,18 @@ pub fn install_in(root: &Path, info: &ThemeInfo, cancelled: &dyn Fn() -> bool) -
     std::fs::create_dir_all(root).map_err(|e| format!("{}: {e}", root.display()))?;
     let tmp = root.join(format!(".{}.download", info.id));
     let seen = std::cell::Cell::new(0u64);
-    let got = crate::addons::download(&info.file.url, &tmp, 0, &|n| seen.set(n), &|| cancelled() || seen.get() > MAX_FILE);
+    let bundle = info.file.url.to_ascii_lowercase().split(['?', '#']).next().is_some_and(|s| s.ends_with(".zip"));
+    let limit = if bundle { 64 << 20 } else { MAX_FILE };
+    let got = crate::addons::download(&info.file.url, &tmp, 0, &|n| seen.set(n), &|| cancelled() || seen.get() > limit);
     let result = got.and_then(|sha| {
-        if seen.get() > MAX_FILE {
+        if seen.get() > limit {
             return Err("the file is far larger than a theme file: it was not installed".to_string());
         }
         if !sha.eq_ignore_ascii_case(info.file.sha256.trim()) {
             return Err("the download is not the file the list names (its SHA-256 differs): it was not installed".to_string());
+        }
+        if bundle {
+            return crate::theme_bundle::install(&tmp, root, &info.id, cancelled).map_err(|e| e.to_string());
         }
         let bytes = std::fs::read(&tmp).map_err(|e| e.to_string())?;
         let text = crate::themes::toml_text(&bytes).ok_or("theme.toml is not text")?;
@@ -101,7 +109,7 @@ pub fn install_in(root: &Path, info: &ThemeInfo, cancelled: &dyn Fn() -> bool) -
         Ok(folder)
     });
     let _ = std::fs::remove_file(&tmp);
-    result.map_err(|e| if e == "cancelled" && seen.get() > MAX_FILE { "the file is far larger than a theme file: it was not installed".to_string() } else { e })
+    result.map_err(|e| if e == "cancelled" && seen.get() > limit { "the file is far larger than a theme file: it was not installed".to_string() } else { e })
 }
 
 /// Removes the theme folder `id` from `root`. Blocking.
@@ -202,6 +210,7 @@ mod tests {
             version: "1".into(),
             description: String::new(),
             colors: vec![],
+            preview: None,
             file: FileRef { url: src.display().to_string(), sha256: "00".repeat(32), size: 0 },
         };
         let err = install_in(&root, &info, &|| false).unwrap_err();

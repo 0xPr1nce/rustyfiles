@@ -3931,7 +3931,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                     let label = if name.is_empty() { none.clone() } else { name.clone() };
                     Choice::new(label, name == cur_theme, move |_, cx| {
                         let n = name.clone();
-                        settings::update(cx, |s| s.theme_folder = n)
+                        crate::theme_bundle::select(n, cx)
                     })
                 })
                 .collect()
