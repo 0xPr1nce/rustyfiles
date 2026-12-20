@@ -1293,6 +1293,8 @@ pub struct Settings {
     pub adaptive_offered: bool,
     /// The one-time turn of "run in the background" to on for a file from before 1.2.0 (`migrate`) has been looked at.
     pub background_offered: bool,
+    /// The one-time turn of `dock_minimize_flight` to on for an install from before it was the default (`migrate`) has been looked at.
+    pub flight_offered: bool,
     /// That turn happened and its notice (`notices`, a strip at the window's foot) is still to be shown.
     pub background_notice_due: bool,
     pub show_extensions: bool,
@@ -2361,6 +2363,7 @@ impl Default for Settings {
             tip_answered_ms: 0,
             adaptive_offered: false,
             background_offered: false,
+            flight_offered: false,
             background_notice_due: false,
             show_extensions: true,
             hide_shortcut_extensions: false,
@@ -3189,6 +3192,15 @@ impl Settings {
             }
             self.background_offered = true;
         }
+        // The minimize flight became the default with the Dock on 2026-12-19 (the user's decision). Before, it was off by default, and a
+        // file that says `false` mostly says nothing more than that: on an install from before then it is turned on, once. The cost,
+        // which the user accepted: someone who had turned it off on purpose sees it on once and turns it off again.
+        if !self.flight_offered {
+            if !self.dock_minimize_flight && flight_off_is_old_default(self.first_start_ms) {
+                self.dock_minimize_flight = true;
+            }
+            self.flight_offered = true;
+        }
         // The one dock switch (`dock/parts.rs`): a file with the dock on that came from before it and does not name a part cannot be
         // told from "the user chose this" (a save writes only what changed, so the old `false` defaults were often never written), and
         // nobody is given a keyboard hook or a hidden taskbar by an update: the parts it does not name are held off, the Dock page
@@ -3449,6 +3461,15 @@ const BACKGROUND_DEFAULT_SINCE_MS: i64 = 1_796_923_978_000;
 /// and the tip offering it was never answered.
 fn background_off_is_old_default(first_start_ms: i64, tips_done: &[String]) -> bool {
     first_start_ms > 0 && first_start_ms < BACKGROUND_DEFAULT_SINCE_MS && !tips_done.iter().any(|t| t == "background")
+}
+
+/// When the minimize flight became the default (Unix ms, 2026-12-19 16:49 UTC).
+const FLIGHT_DEFAULT_SINCE_MS: i64 = 1_797_698_965_000;
+
+/// Whether the minimize flight being off says nothing about a choice (see `migrate`): the install began before it was the default. Test
+/// copies never stamp a first start and are left alone.
+fn flight_off_is_old_default(first_start_ms: i64) -> bool {
+    first_start_ms > 0 && first_start_ms < FLIGHT_DEFAULT_SINCE_MS
 }
 
 /// What this process last knew the settings file to hold (see [`Settings::save`]); `None` before the first `load`.
@@ -3811,6 +3832,27 @@ mod tests {
         let mut s = super::Settings::parse_lenient("seasonal_decor = true\nseasonal_reset_done = true\nseasonal_decor_no_dock = true\n").unwrap();
         s.migrate();
         assert!(s.seasonal_decor && s.seasonal_decor_no_dock);
+    }
+
+    #[test]
+    fn the_minimize_flight_is_turned_on_once_where_off_was_the_old_default() {
+        let before = "first_start_ms = 1795000000000\ndock_minimize_flight = false\n";
+        // an install from before the flight was the default: turned on
+        let mut s = super::Settings::parse_lenient(before).unwrap();
+        s.migrate();
+        assert!(s.dock_minimize_flight && s.flight_offered);
+        // once only: turned off afterwards, it stays off
+        let mut s = super::Settings::parse_lenient(&format!("{before}flight_offered = true\n")).unwrap();
+        s.migrate();
+        assert!(!s.dock_minimize_flight);
+        // an install that began with the flight on by default: off is a choice
+        let mut s = super::Settings::parse_lenient("first_start_ms = 1797700000000\ndock_minimize_flight = false\n").unwrap();
+        s.migrate();
+        assert!(!s.dock_minimize_flight && s.flight_offered);
+        // a test copy (no first start) is left alone
+        let mut s = super::Settings::parse_lenient("dock_minimize_flight = false\n").unwrap();
+        s.migrate();
+        assert!(!s.dock_minimize_flight);
     }
 
     #[test]

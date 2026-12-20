@@ -29,6 +29,7 @@ use crate::settings_nav::Sub;
 ///
 /// - `adaptive_offered`: the one-time move from "details" to "adaptive" was made; resetting it would offer the move again.
 /// - `background_offered`, `background_notice_due`: the one-time turn of background mode on was looked at, and its notice is due.
+/// - `flight_offered`: the one-time turn of the minimize flight on was looked at.
 /// - `live_wallpaper_offered`, `live_wallpaper_notice_due`: the same for the live-wallpaper turn-on.
 /// - `donate_never`, `donate_next_ms`, `donate_seen`: the coffee strip's own schedule and "never again".
 /// - `first_start_ms`, `star_asked`, `starts`: when this copy first ran, whether the star strip was answered, how often it ran.
@@ -39,7 +40,7 @@ use crate::settings_nav::Sub;
 /// - `parts_unnamed_in_old_file`: serde-skipped, the migration's working set; never in the file to begin with.
 const KEEP_ALWAYS: &[&str] = &[
 
-    "adaptive_offered", "background_notice_due", "background_offered", "dock_one_switch", 
+    "adaptive_offered", "background_notice_due", "background_offered", "dock_one_switch", "flight_offered", 
     "donate_never", "donate_next_ms", "donate_seen", "first_start_ms", "live_wallpaper_notice_due", 
     "live_wallpaper_offered", "parts_unnamed_in_old_file", "quick_setup_clicked", 
     "seasonal_notice", "seasonal_strip_seen", "star_asked", "starts", "tip_answered_ms", 
@@ -181,7 +182,7 @@ const FIELD_NAMES: &[&str] = &[
     "sound_long_ops", "auto_update", "beta_updates", "first_start_ms", "starts", "star_asked", 
     "donate_next_ms", "donate_never", "donate_seen", "quick_setup_closed", "quick_setup_clicked", 
     "tips_off", "tips_done", "tips_waiting", "tip_answered_ms", "adaptive_offered", 
-    "background_offered", "background_notice_due", "show_extensions", "hide_shortcut_extensions", "hide_shortcut_arrows", 
+    "background_offered", "background_notice_due", "flight_offered", "show_extensions", "hide_shortcut_extensions", "hide_shortcut_arrows", 
     "keybindings", "dialog_folders", "dialog_last_folders", "dialog_windows_apps", "window", 
     "window_display", "date_format", "startup", "startup_pages", "focus_new_tab", "reuse_existing_tab", "new_tab_opens", 
     "new_tab_folder", "last_tab_close", "tab_close_buttons", "tabs_reach_top", "menu_side_buttons", 
