@@ -60,21 +60,21 @@
     {
       "id": "hypersnip",
       "name": "hypersnip",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "license": "MIT",
       "by": "rustyfiles",
       "experimental": true,
       "source": "https://github.com/gelenmedya/hypersnip",
       "files": {
         "x64": {
-          "url": "https://github.com/gelenmedya/hypersnip/releases/download/v0.1.4/hypersnip-0.1.4-x64.zip",
-          "sha256": "6a93893bbaea5089e14adfc553ddd5b3188159428976c0edfcce3cc425cec3a4",
-          "size": 12808513
+          "url": "https://github.com/gelenmedya/hypersnip/releases/download/v0.1.5/hypersnip-0.1.5-x64.zip",
+          "sha256": "02c570858bfe26a670aa24d421d8ef6b5405bb3580759b0243c1ebd07537d767",
+          "size": 12799848
         },
         "arm64": {
-          "url": "https://github.com/gelenmedya/hypersnip/releases/download/v0.1.4/hypersnip-0.1.4-arm64.zip",
-          "sha256": "80cbce75a7e466edb5378943b7991990ee28db66abcded38ba104a56695a1477",
-          "size": 12141770
+          "url": "https://github.com/gelenmedya/hypersnip/releases/download/v0.1.5/hypersnip-0.1.5-arm64.zip",
+          "sha256": "5c7d92b4b9245f576b2d375e4d58858387b95607e52887067fd080197ece4de0",
+          "size": 12108090
         }
       },
       "icon": "https://raw.githubusercontent.com/gelenmedya/hypersnip/main/assets/hypersnip-256.png",
