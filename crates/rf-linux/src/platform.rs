@@ -803,9 +803,94 @@ pub mod dialogs {
     fn filters_are_written_the_zenity_way() {
         assert_eq!(zenity_filters(&[("Pictures", "*.png;*.jpg")]), vec!["--file-filter=Pictures | *.png *.jpg".to_string()]);
     }
-    pub fn starts_with_windows() -> bool { false }
+    // Starting at sign-in: an XDG autostart entry in ~/.config/autostart ("Desktop Application Autostart Specification"), which
+    // GNOME, KDE Plasma, Xfce, Cinnamon, MATE and LXQt read at sign-in. It opens a window: with no tray icon on Linux yet, a start
+    // in the background (`--background`, Windows') would leave nothing to see.
+    const AUTOSTART_FILE: &str = "com.rustyfiles.linux.desktop";
+
+    fn autostart_path() -> Option<PathBuf> {
+        dirs::config_dir().map(|d| d.join("autostart").join(AUTOSTART_FILE))
+    }
+
+    /// Whether the entry starts the app: present, and not turned off (`Hidden=true`, or GNOME's `X-GNOME-Autostart-enabled=false`
+    /// that its Startup Applications writes).
+    fn autostart_is_on(text: &str) -> bool {
+        // (the spec allows spaces around `=`)
+        let value = |key: &str| {
+            text.lines().find_map(|l| l.split_once('=').filter(|(k, _)| k.trim() == key).map(|(_, v)| v.trim().to_ascii_lowercase()))
+        };
+        value("Hidden").as_deref() != Some("true") && value("X-GNOME-Autostart-enabled").as_deref() != Some("false")
+    }
+
+    /// `path` as one argument of an `Exec` key (Desktop Entry Specification, "The Exec key"): in double quotes with `"`, `` ` ``, `$`
+    /// and `\` escaped by a backslash, then every backslash doubled as a string value asks, and `%` doubled. None for a path that
+    /// is not UTF-8 or holds a control character, which the key cannot carry.
+    fn exec_arg(path: &Path) -> Option<String> {
+        let s = path.to_str().filter(|s| !s.chars().any(char::is_control))?;
+        let mut quoted = String::from("\"");
+        for c in s.chars() {
+            if matches!(c, '"' | '`' | '$' | '\\') {
+                quoted.push('\\');
+            }
+            quoted.push(c);
+        }
+        quoted.push('"');
+        Some(quoted.replace('\\', "\\\\").replace('%', "%%"))
+    }
+
+    fn autostart_entry(exe: &Path) -> anyhow::Result<String> {
+        let exec = exec_arg(exe).ok_or_else(|| anyhow::anyhow!("the program's path cannot go in an autostart entry: {}", exe.display()))?;
+        Ok(format!(
+            "[Desktop Entry]\nType=Application\nName=rustyfiles\nExec={exec}\nIcon=rustyfiles\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+        ))
+    }
+
+    pub fn starts_with_windows() -> bool {
+        autostart_path().and_then(|p| std::fs::read_to_string(p).ok()).is_some_and(|t| autostart_is_on(&t))
+    }
     pub fn starts_with_windows_as(_name: &str) -> bool { false }
-    pub fn set_start_with_windows(_exe: &Path, _on: bool) -> anyhow::Result<()> { Ok(()) }
+    pub fn set_start_with_windows(exe: &Path, on: bool) -> anyhow::Result<()> {
+        let path = autostart_path().ok_or_else(|| anyhow::anyhow!("no configuration folder"))?;
+        if !on {
+            return match std::fs::remove_file(&path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(anyhow::anyhow!("{}: {e}", path.display())),
+                _ => Ok(()),
+            };
+        }
+        let text = autostart_entry(exe)?;
+        let dir = path.parent().ok_or_else(|| anyhow::anyhow!("no autostart folder"))?;
+        std::fs::create_dir_all(dir).map_err(|e| anyhow::anyhow!("{}: {e}", dir.display()))?;
+        // (written beside it and renamed: a sign-in never reads half an entry)
+        let part = dir.join(format!(".{AUTOSTART_FILE}.part"));
+        std::fs::write(&part, text).and_then(|()| std::fs::rename(&part, &path)).map_err(|e| {
+            let _ = std::fs::remove_file(&part);
+            anyhow::anyhow!("{}: {e}", path.display())
+        })
+    }
+
+    #[cfg(test)]
+    mod autostart_tests {
+        use super::*;
+
+        #[test]
+        fn a_path_goes_in_exec_quoted_and_escaped() {
+            assert_eq!(exec_arg(Path::new("/usr/bin/rustyfiles")).unwrap(), "\"/usr/bin/rustyfiles\"");
+            assert_eq!(exec_arg(Path::new("/home/u/My Apps/rusty files.AppImage")).unwrap(), "\"/home/u/My Apps/rusty files.AppImage\"");
+            // `"`, `$` and `\` take a backslash, which is doubled again; `%` is doubled
+            assert_eq!(exec_arg(Path::new("/a\"b$c\\d%e")).unwrap(), "\"/a\\\\\"b\\\\$c\\\\\\\\d%%e\"");
+            assert_eq!(exec_arg(Path::new("/a\nb")), None);
+        }
+
+        #[test]
+        fn the_entry_says_whether_it_starts_the_app() {
+            let entry = autostart_entry(Path::new("/opt/rustyfiles/rustyfiles")).unwrap();
+            assert!(entry.starts_with("[Desktop Entry]\n") && entry.contains("\nExec=\"/opt/rustyfiles/rustyfiles\"\n"));
+            assert!(autostart_is_on(&entry));
+            assert!(!autostart_is_on(&entry.replace("X-GNOME-Autostart-enabled=true", "X-GNOME-Autostart-enabled=false")));
+            assert!(!autostart_is_on(&format!("{entry}Hidden=true\n")));
+            assert!(!autostart_is_on(&format!("{entry}Hidden = true\n")));
+        }
+    }
     pub fn set_sign_in_task(_exe: &Path, _on: bool) -> std::io::Result<()> { Ok(()) }
     pub fn set_start_with_windows_as(_name: &str, _exe: &Path, _args: &[&str], _on: bool) -> anyhow::Result<()> { Ok(()) }
 }

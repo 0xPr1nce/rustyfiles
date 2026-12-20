@@ -1509,7 +1509,30 @@ pub mod package {
     use std::path::{Path, PathBuf};
     pub fn full_name() -> Option<String> { None }
     pub fn store_update_available() -> anyhow::Result<bool> { Ok(false) }
-    pub fn launch_path(exe: &Path) -> PathBuf { exe.to_path_buf() }
+    /// The program that starts this app from outside it (at sign-in, as the default file manager). For an AppImage it is the
+    /// AppImage's own file, not the program inside it: that one lies in a mount that goes when the app quits. The AppImage runtime
+    /// names the file in `APPIMAGE` and its mount in `APPDIR`; the mount is checked too, since a program started from another
+    /// AppImage inherits both.
+    pub fn launch_path(exe: &Path) -> PathBuf {
+        appimage_of(exe, std::env::var_os("APPIMAGE").map(PathBuf::from), std::env::var_os("APPDIR").map(PathBuf::from))
+            .unwrap_or_else(|| exe.to_path_buf())
+    }
+
+    fn appimage_of(exe: &Path, appimage: Option<PathBuf>, appdir: Option<PathBuf>) -> Option<PathBuf> {
+        let (appimage, appdir) = (appimage?, appdir?);
+        (exe.starts_with(&appdir) && appimage.is_absolute()).then_some(appimage)
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn an_appimage_is_started_by_its_own_file() {
+        let exe = Path::new("/tmp/.mount_rustyAbc/usr/bin/rustyfiles");
+        let (image, dir) = (Some(PathBuf::from("/home/u/rustyfiles.AppImage")), Some(PathBuf::from("/tmp/.mount_rustyAbc")));
+        assert_eq!(appimage_of(exe, image.clone(), dir.clone()), image);
+        // (a program installed from a package, started from another AppImage: that AppImage is not ours)
+        assert_eq!(appimage_of(Path::new("/usr/bin/rustyfiles"), image.clone(), dir), None);
+        assert_eq!(appimage_of(exe, None, None), None);
+    }
     pub fn is_packaged() -> bool { false }
     pub fn sync_uninstall_check(_needed: bool) {}
 }
