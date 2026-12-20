@@ -474,6 +474,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Tamamlananları temizle", "Clear completed"),
     // context menu / command bar / omnibar
     ("Aç", "Open"),
+    ("Ekran alıntısı al", "Take a snip"),
     ("Ayrıntılar", "Details"),
     ("Nasıl kullanılır", "How to use"),
     ("Ekran görüntüleri", "Screenshots"),

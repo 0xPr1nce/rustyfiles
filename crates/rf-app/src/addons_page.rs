@@ -750,6 +750,25 @@ fn remove(id: String, cx: &mut App) {
     .detach();
 }
 
+/// Starts an add-on's program with rustyfiles' theme and language (it takes them for its first frame: HyperTask's README) and
+/// `extra`, off the interface thread.
+fn start_program(exe: std::path::PathBuf, extra: Option<&'static str>, cx: &mut App) {
+    let s = cx.global::<crate::settings::Settings>();
+    let theme = match s.theme {
+        crate::settings::ThemePref::System => "system",
+        crate::settings::ThemePref::Light => "light",
+        crate::settings::ThemePref::Dark => "dark",
+        crate::settings::ThemePref::Black => "black",
+    };
+    let mut args = vec!["--theme".to_string(), theme.to_string(), "--lang".to_string(), s.language.code().to_string()];
+    args.extend(extra.map(str::to_string));
+    std::thread::spawn(move || {
+        if let Err(e) = std::process::Command::new(&exe).args(&args).spawn() {
+            log::warn!("add-on: could not start {}: {e}", exe.display());
+        }
+    });
+}
+
 fn open_url(url: String) {
     std::thread::spawn(move || {
         let _ = rf_win::shell::open(std::path::Path::new(&url));
@@ -1427,23 +1446,19 @@ fn addon_row(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
             let program = (id != crate::hyperdownload::ID).then(|| addons::program(&id)).flatten();
             let can_open = program.is_some();
             if let Some(exe) = program {
-                row = row.child(action(SharedString::from(format!("addon-open-{id}")), p, t!("Aç"), !update, move |_, cx| {
-                    // (the add-on takes rustyfiles' theme and language for its first frame: HyperTask's README)
-                    let s = cx.global::<crate::settings::Settings>();
-                    let theme = match s.theme {
-                        crate::settings::ThemePref::System => "system",
-                        crate::settings::ThemePref::Light => "light",
-                        crate::settings::ThemePref::Dark => "dark",
-                        crate::settings::ThemePref::Black => "black",
-                    };
-                    let args = ["--theme".to_string(), theme.to_string(), "--lang".to_string(), s.language.code().to_string()];
-                    let exe = exe.clone();
-                    std::thread::spawn(move || {
-                        if let Err(e) = std::process::Command::new(&exe).args(&args).spawn() {
-                            log::warn!("add-on: could not start {}: {e}", exe.display());
-                        }
-                    });
+                // hypersnip's own start is its settings window, so its card says so with a Settings button, and Open takes a snip
+                // (asked for on 2026-12-20: "the settings button did not come here")
+                let snip = id == "hypersnip";
+                let (label, extra) = if snip { (t!("Ekran alıntısı al"), Some("--snip")) } else { (t!("Aç"), None) };
+                let open_exe = exe.clone();
+                row = row.child(action(SharedString::from(format!("addon-open-{id}")), p, label, !update, move |_, cx| {
+                    start_program(open_exe.clone(), extra, cx)
                 }));
+                if snip {
+                    row = row.child(action(SharedString::from(format!("addon-settings-{id}")), p, t!("Ayarlar"), false, move |_, cx| {
+                        start_program(exe.clone(), Some("--settings"), cx)
+                    }));
+                }
             }
             if update {
                 let i = info.clone();
