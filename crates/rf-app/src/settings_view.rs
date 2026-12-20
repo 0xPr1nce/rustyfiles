@@ -433,6 +433,8 @@ fn matching(all: Vec<Found>, query: &str) -> Vec<Found> {
         })
         // (a setting drawn twice on a page is one result)
         .filter(|f| seen.insert((f.title.clone(), f.sub)))
+        // (not one on a page this system leaves out: the Dock's on Linux)
+        .filter(|f| nav::on_this_system(f.sub))
         .collect()
 }
 
@@ -603,6 +605,9 @@ pub fn open_page(page: Page, cx: &mut App) {
 pub fn open_place(place: Place, cx: &mut App) {
     let subs = nav::subs(place.cat);
     let place = match place.sub {
+        // (a page this system leaves out, asked for by `--settings=dock` or a notice: its category instead)
+        Some(sub) if !nav::on_this_system(sub) && subs.len() == 1 => Place::sub(subs[0].sub),
+        Some(sub) if !nav::on_this_system(sub) => Place::cat(place.cat),
         None if subs.len() == 1 => Place::sub(subs[0].sub),
         _ => place,
     };
@@ -1533,7 +1538,8 @@ pub(crate) fn mark_found(title: String, window: &mut Window, cx: &mut App) {
 /// "İlgili ayarlar" at the end of a sub-page (`settings_related`): each a row with the setting's title and where it is; a click
 /// opens that sub-page with the row marked.
 fn related_rows(p: &Palette, sub: Sub) -> Vec<AnyElement> {
-    let links = crate::settings_related::related(sub);
+    // (a link to a page this system leaves out would open an empty page: the Dock's on Linux)
+    let links: Vec<_> = crate::settings_related::related(sub).iter().copied().filter(|&(to, _)| nav::on_this_system(to)).collect();
     if links.is_empty() {
         return Vec::new();
     }
