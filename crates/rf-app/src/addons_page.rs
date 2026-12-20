@@ -541,6 +541,16 @@ pub(crate) fn install_blocking(info: &AddonInfo, progress: &dyn Fn(u64, u64), ca
     if was_running {
         let _ = crate::hyperdownload::connect();
     }
+    // hypersnip: an older one that keeps running (resident for its hotkey, or left by its settings window) kept answering every snip
+    // after an update (2026-12-20). The new one is started as at sign-in: from 0.1.7 it ends an older one from a sibling version
+    // folder and takes its place, and it ends by itself when it has no hotkey to hold.
+    if r.is_ok()
+        && info.id == "hypersnip"
+        && let Some(exe) = addons::program(&info.id)
+        && let Err(e) = std::process::Command::new(&exe).arg("--resident").spawn()
+    {
+        log::warn!("add-on: the updated hypersnip did not start: {e}");
+    }
     r
 }
 
