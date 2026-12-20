@@ -303,10 +303,12 @@ pub mod default_fm {
     }
 
     pub fn enable(exe: &str, _classes: &str) -> anyhow::Result<()> {
-        if !installed_entry() {
+        let appimage = std::env::var("APPIMAGE").ok().filter(|v| !v.is_empty());
+        let launch = appimage.as_deref().unwrap_or(exe);
+        if appimage.is_some() || !installed_entry() {
             let dir = dirs::data_dir().ok_or_else(|| anyhow::anyhow!("no data folder"))?.join("applications");
             std::fs::create_dir_all(&dir)?;
-            std::fs::write(dir.join(DESKTOP_ID), entry_text(exe))?;
+            std::fs::write(dir.join(DESKTOP_ID), entry_text(launch))?;
         }
         let ok = std::process::Command::new("xdg-mime")
             .args(["default", DESKTOP_ID, "inode/directory"])
