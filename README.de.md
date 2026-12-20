@@ -345,7 +345,7 @@ scoop bucket add rustyfiles https://github.com/gelenmedya/scoop-rustyfiles
 scoop install rustyfiles/rustyfiles
 ```
 
-**Portabel oder ARM64:** Ein portables ZIP und ein ARM64-Installationsprogramm (`rustyfiles-win-arm64-Setup.exe`) liegen auf der Seite [Releases](https://github.com/gelenmedya/rustyfiles/releases). Windows 11 ist erforderlich (Windows 10 ist nicht getestet). Ein Linux-Port ist auf main in Arbeit; einen Linux-Download gibt es noch nicht.
+**Portabel oder ARM64:** Ein portables ZIP und ein ARM64-Installationsprogramm (`rustyfiles-win-arm64-Setup.exe`) liegen auf der Seite [Releases](https://github.com/gelenmedya/rustyfiles/releases). Windows 11 wird empfohlen; rustyfiles läuft auch unter Windows 10, wird dort aber weniger getestet, und einige Windows-11-Effekte (wie Mica) werden dort schlicht dargestellt. Experimentelle Linux-Pakete (.deb, .rpm und AppImage, für x86-64 und ARM) liegen seit 1.3.2 auf derselben Seite.
 
 **Ordner und <kbd>Win</kbd>+<kbd>E</kbd> in rustyfiles:** Schalten Sie unter Einstellungen › Erweitert › Als Standard-Dateimanager festlegen ein. Sie können es jederzeit wieder ausschalten.
 
