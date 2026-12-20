@@ -1757,7 +1757,7 @@ pub(crate) fn has_browser_window(cx: &App) -> bool {
     })
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum WindowStart {
     Default,
     At(Location),
@@ -6473,10 +6473,11 @@ impl Workspace {
         }
         // (a folder pinned from inside an archive, a pinned FTP folder: no terminal can start there)
         if crate::ctx_menu::can_open_terminal(&path) {
-            items.extend([
-                Item::action(t!("Terminalde aç"), MenuIcon::Lucide(L::SquareTerminal), with(|_, p, _, _| crate::ctx_menu::open_terminal(p))),
-                Item::action(t!("Terminalde yönetici olarak aç"), MenuIcon::Lucide(L::ShieldCheck), with(|_, p, _, _| crate::ctx_menu::open_terminal_admin(p))),
-            ]);
+            items.push(Item::action(t!("Terminalde aç"), MenuIcon::Lucide(L::SquareTerminal), with(|_, p, _, _| crate::ctx_menu::open_terminal(p))));
+            // (Linux has no administrator terminal to open: see `ctx_menu::with_admin_terminal`)
+            if !cfg!(target_os = "linux") {
+                items.push(Item::action(t!("Terminalde yönetici olarak aç"), MenuIcon::Lucide(L::ShieldCheck), with(|_, p, _, _| crate::ctx_menu::open_terminal_admin(p))));
+            }
         }
         // a drive's disk usage, in a tab of its own (it was offered only on Home: a Discord report)
         if path.parent().is_none() && !rf_win::localized::is_network(&path) {
@@ -6522,8 +6523,8 @@ impl Workspace {
         ]);
         // Windows' own property sheet (General, Sharing, Security, Location, Previous versions, Customize). A known folder (Downloads,
         // Pictures, Music, Videos...) is opened by the shell's item for it, so its Location tab is there. Not for a server's folder or
-        // the inside of an archive: Windows has nothing to show for them.
-        if !rf_win::ftp::is_remote(&path) && crate::archive_view::split_inside(&path).is_none() {
+        // the inside of an archive: Windows has nothing to show for them. Not on Linux, which has no such sheet.
+        if !cfg!(target_os = "linux") && !rf_win::ftp::is_remote(&path) && crate::archive_view::split_inside(&path).is_none() {
             items.push(Item::action(t!("Windows özellikleri…"), MenuIcon::Lucide(L::ExternalLink), with(|_, p, _, _| {
                 std::thread::spawn(move || {
                     if let Err(e) = rf_win::shell::properties(&p) {
@@ -6588,7 +6589,7 @@ impl Workspace {
                     });
                 }
             };
-            vec![
+            let mut quick = vec![
                 Quick::new(L::Scissors, t!("Kes  (Ctrl+X)"), !root, clip(rf_win::fileops::Transfer::Move)),
                 Quick::new(L::Copy, t!("Kopyala  (Ctrl+C)"), true, clip(rf_win::fileops::Transfer::Copy)),
                 Quick::new(L::ClipboardPaste, t!("Yapıştır  (Ctrl+V)"), rf_win::clipboard::can_paste(), with(|ws, p, w, cx| {
@@ -6614,7 +6615,12 @@ impl Workspace {
                         crate::properties_view::open(vec![p], ws.images.clone(), cx)
                     }),
                 ),
-            ]
+            ];
+            // (Share is Windows' share sheet: Linux has none, and the button did nothing there)
+            if cfg!(target_os = "linux") {
+                quick.retain(|q| q.icon != L::Share2);
+            }
+            quick
         };
         // Explorer's access keys, as the file list's menu has them (issue 1456: R for Properties did nothing on a drive)
         crate::ctx_menu::own_access_keys(&mut items);
@@ -7426,7 +7432,8 @@ impl Workspace {
                 "rename" => on("rename").then(|| {
                     cmd("cb-rename", L::TextCursorInput, "Yeniden adlandır  (F2)", renamable_sel, look("rename"), cx, |this, w, cx| this.with_tab(cx, |v, cx| v.rename_selection(w, cx))).into_any_element()
                 }),
-                "share" => on("share").then(|| cmd("cb-share", L::Share2, "Paylaş", writable_sel, look("share"), cx, |this, w, cx| this.with_tab(cx, |v, cx| v.share(w, cx))).into_any_element()),
+                // (Windows' share sheet: Linux has none, and the button did nothing there)
+                "share" => (on("share") && !cfg!(target_os = "linux")).then(|| cmd("cb-share", L::Share2, "Paylaş", writable_sel, look("share"), cx, |this, w, cx| this.with_tab(cx, |v, cx| v.share(w, cx))).into_any_element()),
                 // the devices nearby in one click, as the right-click menu's "Ferry ile gönder" (off unless asked for)
                 "ferry" => extra("ferry").then(|| drop("cb-ferry", L::Send, None, "Ferry ile gönder", ferry_sel, look("ferry"), cx, |_, _| crate::ctx_menu::BarMenu::Ferry).into_any_element()),
                 "delete" => on("delete").then(|| {
@@ -10263,6 +10270,15 @@ pub fn edit_in_text_editor(paths: Vec<PathBuf>, editor: String) {
         if files.is_empty() {
             return;
         }
+        // (Linux has no Notepad: the desktop's program for plain text; before, F4 started notepad.exe there and nothing opened, and
+        // a "notepad.exe" picked then from Settings' old button counts as no choice)
+        #[cfg(target_os = "linux")]
+        if editor.is_empty() || Path::new(&editor).file_name().is_some_and(|n| n.eq_ignore_ascii_case("notepad.exe")) {
+            if let Err(e) = rf_win::openwith::open_in_text_editor(&files) {
+                log::warn!("edit in text editor: {e:#}");
+            }
+            return;
+        }
         let notepad = editor.is_empty() || Path::new(&editor).file_name().is_some_and(|n| n.eq_ignore_ascii_case("notepad.exe"));
         let program = if editor.is_empty() { "notepad.exe".to_string() } else { editor };
         let runs: Vec<Vec<PathBuf>> = if notepad { files.into_iter().take(20).map(|f| vec![f]).collect() } else { vec![files] };
@@ -11022,7 +11038,7 @@ impl Render for Workspace {
         }
         crate::image_cache::set_ui_scale(window.scale_factor());
         // the text size (Settings > Appearance, issue 89): the window's base size, which the texts are given in
-        let rem = crate::settings::rem_for(cx.global::<crate::settings::Settings>().text_percent);
+        let rem = crate::settings::text_rem();
         if f32::from(window.rem_size()) != rem {
             window.set_rem_size(px(rem));
         }

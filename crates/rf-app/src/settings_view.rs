@@ -406,6 +406,7 @@ const SEARCH_WORDS: &[(&str, &str)] = &[
     ("Windows kabuğu olarak rustyfiles (deneysel)", "shell explorer.exe replace explorer desktop taskbar start menu kabuk masaüstü görev çubuğu başlat"),
     ("Pencere kapatılınca arka planda çalışmaya devam et", "background tray fast start win+e speed arka plan tepsi hızlı açılış"),
     ("Windows başladığında rustyfiles'ı aç", "startup autostart boot sign in başlangıç otomatik başlat açılış"),
+    ("Oturum açıldığında rustyfiles'ı aç", "startup autostart boot sign in login başlangıç otomatik başlat açılış"),
     ("Ses simgesine sağ tık menüyü açsın", "sound volume right click menu output devices speakers mixer ses sağ tık menü çıkış aygıtı hoparlör karıştırıcı"),
     ("Yeniden başlat ve kapat sormadan çalışsın", "shutdown power confirm confirmation restart yeniden başlat kapat onay"),
 ];
@@ -433,6 +434,8 @@ fn matching(all: Vec<Found>, query: &str) -> Vec<Found> {
         })
         // (a setting drawn twice on a page is one result)
         .filter(|f| seen.insert((f.title.clone(), f.sub)))
+        // (not one on a page this system leaves out: the Dock's on Linux)
+        .filter(|f| nav::on_this_system(f.sub))
         .collect()
 }
 
@@ -603,6 +606,9 @@ pub fn open_page(page: Page, cx: &mut App) {
 pub fn open_place(place: Place, cx: &mut App) {
     let subs = nav::subs(place.cat);
     let place = match place.sub {
+        // (a page this system leaves out, asked for by `--settings=dock` or a notice: its category instead)
+        Some(sub) if !nav::on_this_system(sub) && subs.len() == 1 => Place::sub(subs[0].sub),
+        Some(sub) if !nav::on_this_system(sub) => Place::cat(place.cat),
         None if subs.len() == 1 => Place::sub(subs[0].sub),
         _ => place,
     };
@@ -1533,7 +1539,8 @@ pub(crate) fn mark_found(title: String, window: &mut Window, cx: &mut App) {
 /// "İlgili ayarlar" at the end of a sub-page (`settings_related`): each a row with the setting's title and where it is; a click
 /// opens that sub-page with the row marked.
 fn related_rows(p: &Palette, sub: Sub) -> Vec<AnyElement> {
-    let links = crate::settings_related::related(sub);
+    // (a link to a page this system leaves out would open an empty page: the Dock's on Linux)
+    let links: Vec<_> = crate::settings_related::related(sub).iter().copied().filter(|&(to, _)| nav::on_this_system(to)).collect();
     if links.is_empty() {
         return Vec::new();
     }
@@ -2101,6 +2108,11 @@ fn choose_run_mode(to: crate::run_mode::Mode, now: crate::run_mode::Facts, guard
 }
 
 fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
+    #[cfg(not(target_os = "linux"))]
+    let date_help = t!("Uygulama: yakın zamanlar \"5 dakika önce\", eskileri Windows'un biçiminde; Sistem: her zaman Windows'un tarih ve saat biçimi; Evrensel: 2026-11-05 13:45");
+    // (on Linux "System" is the date and time format of the user's locale: rf_linux::datefmt)
+    #[cfg(target_os = "linux")]
+    let date_help = t!("Uygulama: yakın zamanlar \"5 dakika önce\", eskileri sistemin biçiminde; Sistem: her zaman sistemin tarih ve saat biçimi; Evrensel: 2026-11-05 13:45");
     let mut v = vec![
         card(
             p,
@@ -2121,7 +2133,7 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             p,
             L::CalendarClock,
             t!("Tarih biçimi"),
-            Some(t!("Uygulama: yakın zamanlar \"5 dakika önce\", eskileri Windows'un biçiminde; Sistem: her zaman Windows'un tarih ve saat biçimi; Evrensel: 2026-11-05 13:45")),
+            Some(date_help),
             dropdown(
                 "datefmt",
                 p,
@@ -3919,7 +3931,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                     let label = if name.is_empty() { none.clone() } else { name.clone() };
                     Choice::new(label, name == cur_theme, move |_, cx| {
                         let n = name.clone();
-                        settings::update(cx, |s| s.theme_folder = n)
+                        crate::theme_bundle::select(n, cx)
                     })
                 })
                 .collect()
@@ -4567,7 +4579,7 @@ fn hsla_alpha(c: u32, a: f32) -> Hsla {
 fn font_choices(cx: &App) -> Vec<String> {
     // the built-in Inal Sans is in the list too, beside the installed fonts
     crate::ui_font::register(cx);
-    built_in_first(sort_font_names(cx.text_system().all_font_names()))
+    built_in_first(sort_font_names(crate::themes::personal_fonts(cx)))
 }
 
 /// The built-in Inal Sans at the head of the list (the user, 2026-12-18), the installed fonts after it as they were.
@@ -5627,7 +5639,7 @@ fn dev(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 .into_any_element(),
         ),
         terminal_card(p, s, cx),
-        text_editor_card(p, s, &editors),
+        text_editor_card(p, s, &editors, cx),
         card(
             p,
             L::GitCompare,
@@ -5681,9 +5693,36 @@ fn git_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
     )
 }
 
+/// What "automatic" is in the text editor card: Notepad on Windows.
+#[cfg(not(target_os = "linux"))]
+fn automatic_text_editor(_cx: &mut App) -> String {
+    t!("Otomatik: Not Defteri").to_string()
+}
+
+/// What "automatic" is in the text editor card on Linux: the desktop's program for plain text (`openwith::text_editor_name`),
+/// looked for once on another thread; the page is drawn again when it is known.
+#[cfg(target_os = "linux")]
+fn automatic_text_editor(cx: &mut App) -> String {
+    static NAME: std::sync::Mutex<Option<Option<String>>> = std::sync::Mutex::new(None);
+    static LOOKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let known = NAME.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if known.is_none() && !LOOKING.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        cx.spawn(async move |cx| {
+            let name = cx.background_executor().spawn(async { rf_win::openwith::text_editor_name() }).await;
+            *NAME.lock().unwrap_or_else(|e| e.into_inner()) = Some(name);
+            let _ = cx.update(|cx| cx.refresh_windows());
+        })
+        .detach();
+    }
+    match known.flatten() {
+        Some(name) => format!("{}: {name}", t!("Otomatik")),
+        None => t!("Otomatik").to_string(),
+    }
+}
+
 /// The text editors a file can be edited in with F4 (or the toolbar's "Edit"): Notepad, the usual ones that are installed, the code
 /// editors found for "Open in editor", or any program through "Browse".
-fn text_editor_card(p: &Palette, s: &Settings, code_editors: &[rf_win::editors::Editor]) -> AnyElement {
+fn text_editor_card(p: &Palette, s: &Settings, code_editors: &[rf_win::editors::Editor], cx: &mut App) -> AnyElement {
     // (looked for once: a few files in the programs folders)
     static FOUND: std::sync::OnceLock<Vec<(&'static str, String)>> = std::sync::OnceLock::new();
     let found = FOUND.get_or_init(|| {
@@ -5696,11 +5735,15 @@ fn text_editor_card(p: &Palette, s: &Settings, code_editors: &[rf_win::editors::
         }
         out
     });
-    let mut choices: Vec<(String, String)> = vec![("Notepad".to_string(), "notepad.exe".to_string())];
+    // (Linux has no Notepad: "automatic" is the desktop's program for plain text, see `automatic_text_editor`)
+    let mut choices: Vec<(String, String)> =
+        if cfg!(target_os = "linux") { Vec::new() } else { vec![("Notepad".to_string(), "notepad.exe".to_string())] };
     choices.extend(found.iter().map(|(n, e)| (n.to_string(), e.clone())));
     choices.extend(code_editors.iter().map(|e| (e.name.to_string(), e.exe.display().to_string())));
-    let label = if s.text_editor_path.is_empty() {
-        t!("Otomatik: Not Defteri").to_string()
+    // (Linux: a "notepad.exe" picked from the old Notepad button is no choice there, see `workspace::edit_in_text_editor`)
+    let notepad_on_linux = cfg!(target_os = "linux") && s.text_editor_path.eq_ignore_ascii_case("notepad.exe");
+    let label = if s.text_editor_path.is_empty() || notepad_on_linux {
+        automatic_text_editor(cx)
     } else {
         choices.iter().find(|(_, e)| e.eq_ignore_ascii_case(&s.text_editor_path)).map_or_else(|| s.text_editor_path.clone(), |(n, _)| n.clone())
     };
@@ -6361,7 +6404,8 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         card(
             p,
             L::Power,
-            t!("Windows başladığında rustyfiles'ı aç"),
+            // (Linux: an autostart entry, read by the desktop at sign-in; see rf-linux `dialogs::set_start_with_windows`)
+            if cfg!(target_os = "linux") { t!("Oturum açıldığında rustyfiles'ı aç") } else { t!("Windows başladığında rustyfiles'ı aç") },
             None,
             switch("start-win", p, start_on, move |window, _| {
                 if let Ok(exe) = std::env::current_exe().map(|e| rf_win::package::launch_path(&e)) {
@@ -6826,6 +6870,7 @@ fn update_card(p: &Palette, s: &Settings) -> AnyElement {
         State::Available(v) => format!("{} {v}", t!("Yeni sürüm var:")),
         // (the percent sign where the language puts it: issue 1114, "%85" in a language that writes "85%")
         State::Downloading(v, pct) => format!("{} {v} · {}", t!("İndiriliyor:"), crate::i18n::pct(*pct as f32)),
+        State::Preparing(v) => format!("{} {v}", t!("Hazırlanıyor:")),
         State::Ready(v) => format!("{} {v}. {}", t!("İndirildi:"), t!("Yeniden başlatınca uygulanır.")),
         State::Failed(e) => format!("{} {e}", t!("Denetlenemedi:")),
     };
@@ -6866,7 +6911,7 @@ fn update_card(p: &Palette, s: &Settings) -> AnyElement {
                 window.refresh();
             }))
             .into_any_element(),
-        State::Checking | State::Downloading(..) => div().into_any_element(),
+        State::Checking | State::Downloading(..) | State::Preparing(_) => div().into_any_element(),
         _ => button("upd-check", p, t!("Güncellemeleri denetle"), |window, cx| {
             check_updates_now(cx);
             window.refresh();
@@ -6874,7 +6919,7 @@ fn update_card(p: &Palette, s: &Settings) -> AnyElement {
     };
     let _ = s;
     let icon = match state {
-        State::Available(_) | State::Downloading(..) => L::Download,
+        State::Available(_) | State::Downloading(..) | State::Preparing(_) => L::Download,
         State::Ready(_) => L::CircleCheck,
         _ => L::RefreshCw,
     };
@@ -6883,7 +6928,9 @@ fn update_card(p: &Palette, s: &Settings) -> AnyElement {
     let layer = match state {
         // The sweep runs at the display's rate: drawn at the slow redraw's pace it stuttered at about 5 frames a second (user,
         // 2026-12-04). It asks for frames only while the card is on screen.
-        State::Checking => Some(
+        // preparing has no percent of its own: the same sweep as checking, so the card is
+        // visibly working instead of standing at a percent (issue 3319)
+        State::Checking | State::Preparing(_) => Some(
             glow(tint, 0.22)
                 .w(relative(0.3))
                 .with_animation(

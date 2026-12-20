@@ -853,6 +853,11 @@ pub struct ColumnPrefs {
     /// the Type column's width because the two columns stand in the same place in different listings.
     #[serde(skip_serializing_if = "is_zero_u16")]
     pub location_width: u16,
+    /// This folder chose which columns are on in it from the header menu or the property chooser. It stays false in Settings
+    /// and in a folder entry a resize made. The widths and the order stay with the folder and which columns are on follows
+    /// Settings until the folder makes that choice itself (issue 4053).
+    #[serde(skip_serializing_if = "is_false")]
+    pub chosen_in_folder: bool,
 }
 
 fn is_hundred(v: &u16) -> bool {
@@ -866,6 +871,10 @@ pub fn rem_for(percent: u16) -> f32 {
 
 fn is_zero_u16(v: &u16) -> bool {
     *v == 0
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 pub const DEFAULT_SEARCH_MAX_RESULTS: usize = 50_000;
@@ -900,6 +909,47 @@ impl Default for ColumnPrefs {
             properties: Vec::new(),
             name_width: 0,
             location_width: 0,
+            chosen_in_folder: false,
+        }
+    }
+}
+
+impl ColumnPrefs {
+    /// Which columns are on follows Settings until this folder chose them itself. The widths and the order and the chosen
+    /// property columns stay as the folder has them (issue 4053).
+    pub fn follow_settings(&mut self, settings: &Self) {
+        if self.chosen_in_folder {
+            return;
+        }
+        self.modified = settings.modified;
+        self.created = settings.created;
+        self.kind = settings.kind;
+        self.size = settings.size;
+        self.tags = settings.tags;
+        self.git = settings.git;
+        self.sync = settings.sync;
+        self.git_message = settings.git_message;
+        self.git_author = settings.git_author;
+        self.git_date = settings.git_date;
+        self.git_hash = settings.git_hash;
+    }
+
+    /// A change to which columns are on is the choice of that folder from then on. A width or order change alone is not.
+    pub fn note_folder_choice(&mut self, before: &Self) {
+        let shown = |c: &Self| {
+            (
+                c.modified, c.created, c.kind, c.size, c.tags, c.git, c.sync, c.git_message, c.git_author, c.git_date,
+                c.git_hash,
+            )
+        };
+        // (a function, not a closure: a closure cannot say that the names borrow from its argument)
+        fn names(c: &ColumnPrefs) -> Vec<&str> {
+            let mut names: Vec<&str> = c.properties.iter().map(|p| p.split(':').next().unwrap_or(p.as_str())).collect();
+            names.sort_unstable();
+            names
+        }
+        if shown(self) != shown(before) || names(self) != names(before) {
+            self.chosen_in_folder = true;
         }
     }
 }
@@ -1471,7 +1521,7 @@ pub struct Settings {
     pub cursor_shake: bool,
     /// UI font family; `None` = Segoe UI Variable / system.
     pub font: Option<String>,
-    /// The text size of the file manager's windows, percent of the usual (87, 100 or 112). Issue 89: "For lower resolution screens,
+    /// The text size of the file manager's windows, percent of the usual (87, 93, 100, 112 or 125). Issue 89: "For lower resolution screens,
     /// the current font size is too large". It sets the windows' base size, which the texts are measured in.
     #[serde(skip_serializing_if = "is_hundred")]
     pub text_percent: u16,
@@ -1591,6 +1641,8 @@ pub struct Settings {
     pub catch_explorer_windows: bool,
     /// A theme folder's name in `<settings folder>\themes` (colours and icons, issues 93 and 94); empty: none.
     pub theme_folder: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) before_bundle: Option<crate::theme_bundle::Appearance>,
     /// The terminal button on each folder's tab. Issue 119: it was in the way of clicks on narrow tabs.
     pub tab_terminal_button: bool,
     /// Typing in a folder's list filters it by name (the filter bar opens with the letters); off: typing selects the item whose
@@ -2454,6 +2506,7 @@ impl Default for Settings {
             tab_shows_path: false,
             catch_explorer_windows: false,
             theme_folder: String::new(),
+            before_bundle: None,
             tab_terminal_button: true,
             preview_details: true,
             preview_autoplay_video: false,
@@ -2811,6 +2864,12 @@ pub fn compact_menus() -> bool {
 /// do not get the main window's, so they set it from here and size their rows by [`text_scale`].
 pub fn text_rem() -> f32 {
     rem_for(TEXT_PERCENT.load(Ordering::Relaxed))
+}
+
+impl Settings {
+    pub(crate) fn apply_text_size(&self) {
+        TEXT_PERCENT.store(crate::themes::text_percent().unwrap_or(self.text_percent), Ordering::Relaxed);
+    }
 }
 
 /// The text size as a factor of the usual (0.75 to 1.25), for the measures given in px.
@@ -3296,7 +3355,7 @@ impl Settings {
         SOLID_CLEARTYPE.store(self.solid_cleartype, Ordering::Relaxed);
         EXPLORER_METRICS.store(self.windows_file_explorer_theme && self.explorer_metrics, Ordering::Relaxed);
         COMPACT_MENUS.store(self.windows_file_explorer_theme && self.compact_menus, Ordering::Relaxed);
-        TEXT_PERCENT.store(self.text_percent, Ordering::Relaxed);
+        self.apply_text_size();
         COMMAND_BAR_HEIGHT.store(self.command_bar_height, Ordering::Relaxed);
         DOCK_ON_RIGHT.store(self.dock_position == DockPosition::Right, Ordering::Relaxed);
         MAIN_ONLY.store(main_window_only(self.backdrop), Ordering::Relaxed);
@@ -3438,12 +3497,13 @@ pub fn apply_component_theme(cx: &mut App) {
         t.tokens.popover = p.card_bg.into();
         t.popover_foreground = p.text;
     });
-    // the chosen font, else Windows 11's own typeface (optical sizes) when present
+    // A theme overrides the chosen family only while it is active and the family is available.
     let explorer_font = {
         let s = cx.global::<Settings>();
         s.windows_file_explorer_theme && s.explorer_metrics
     };
-    if let Some(f) = cx.global::<Settings>().font.clone() {
+    crate::themes::prepare_font(cx);
+    if let Some(f) = crate::themes::font().or_else(|| cx.global::<Settings>().font.clone()) {
         // the built-in Inal Sans is loaded only when it is the chosen font
         crate::ui_font::prepare(&f, cx);
         Theme::update(cx, |t| t.font_family = f.into());
@@ -3453,6 +3513,8 @@ pub fn apply_component_theme(cx: &mut App) {
         Theme::update(cx, |t| t.font_family = "Segoe UI".into());
     } else if std::path::Path::new(r"C:\Windows\Fonts\SegUIVar.ttf").exists() {
         Theme::update(cx, |t| t.font_family = "Segoe UI Variable Text".into());
+    } else {
+        Theme::update(cx, |t| t.font_family = ".SystemUIFont".into());
     }
 }
 
@@ -3492,7 +3554,7 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
     }
     s.apply_side_effects();
     apply_component_theme(cx);
-    let icon_pack_changed = s.icon_theme != old.icon_theme || s.icon_theme_pack != old.icon_theme_pack;
+    let icon_pack_changed = s.icon_theme != old.icon_theme || s.icon_theme_pack != old.icon_theme_pack || s.theme_folder != old.theme_folder;
     let theme_changed = s.theme != old.theme;
     std::thread::spawn(move || {
         s.save();
@@ -3578,6 +3640,35 @@ mod tests {
         let explicit_on = Settings::parse_migrated("rename_new_item = true\n").unwrap();
         assert!(explicit_on.rename_new_item);
         assert!(super::starts_rename_after_create(&explicit_on));
+    }
+
+    /// Issue 4053: a resize saved the whole column set for the folder and Settings toggles stopped reaching it. The folder
+    /// keeps its widths and follows Settings for which columns are on until it chooses them itself.
+    #[test]
+    fn a_resized_folder_follows_settings_for_which_columns_are_on() {
+        let mut settings = super::ColumnPrefs::default();
+        settings.created = true;
+        settings.git = false;
+        let mut folder = super::ColumnPrefs::default();
+        folder.widths[1] = 220;
+        folder.follow_settings(&settings);
+        assert!(folder.created && !folder.git);
+        assert_eq!(folder.widths[1], 220);
+
+        let before = folder.clone();
+        folder.widths[1] = 240;
+        folder.properties = vec!["System.Media.Duration:180".into()];
+        folder.note_folder_choice(&before);
+        assert!(folder.chosen_in_folder);
+
+        let mut resized = before.clone();
+        resized.widths[1] = 240;
+        resized.note_folder_choice(&before);
+        assert!(!resized.chosen_in_folder);
+
+        folder.created = false;
+        folder.follow_settings(&settings);
+        assert!(!folder.created);
     }
 
     #[test]

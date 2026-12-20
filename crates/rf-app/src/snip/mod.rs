@@ -440,8 +440,8 @@ pub fn cancel(cx: &mut App) {
 /// theme's. In the Dock's process that theme is the Dock's own (Segoe UI Variable), so the setting is read first (2026-12-15: "the
 /// snip does not have rustyfiles' chosen font").
 pub(crate) fn ui_font(cx: &App) -> gpui::SharedString {
-    cx.try_global::<Settings>()
-        .and_then(|s| s.font.clone())
+    crate::themes::font()
+        .or_else(|| cx.try_global::<Settings>().and_then(|s| s.font.clone()))
         .map(|f| {
             // (the built-in Inal Sans is loaded only where it is asked for; this process may not have applied the app's theme)
             crate::ui_font::prepare(&f, cx);
