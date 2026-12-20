@@ -1907,8 +1907,23 @@ pub mod remote {
     pub fn download_into(url: &str, is_dir: bool, dest_dir: &Path) -> std::io::Result<PathBuf> {
         if is_sftp(url) { sftp::download_into(url, is_dir, dest_dir) } else { Err(unsupported()) }
     }
-    pub fn download_checked(url: &str, is_dir: bool, dest_dir: &Path) -> std::io::Result<sftp::Fetched> {
-        if is_sftp(url) { sftp::download_checked(url, is_dir, dest_dir) } else { Err(unsupported()) }
+    pub fn download_checked(url: &str, is_dir: bool, dest_dir: &Path, stop: &dyn Fn() -> bool) -> std::io::Result<sftp::Fetched> {
+        if is_sftp(url) { sftp::download_checked(url, is_dir, dest_dir, stop) } else { Err(unsupported()) }
+    }
+    pub fn list(url: &str) -> std::io::Result<Vec<rf_core::Entry>> { if is_sftp(url) { sftp::list(url) } else { Err(unsupported()) } }
+    pub fn upload_tree_as(local: &Path, dir_url: &str, name: &str) -> std::io::Result<()> {
+        if is_sftp(dir_url) { sftp::upload_tree_as(local, dir_url, name) } else { Err(unsupported()) }
+    }
+    // (as rf-win's remote.rs: an SFTP server tells names apart by case, an FTP server does not)
+    pub fn same_name(dir_url: &str, a: &str, b: &str) -> bool {
+        if is_sftp(dir_url) { a == b } else { a.to_lowercase() == b.to_lowercase() }
+    }
+    pub fn kept_name(name: &str, is_dir: bool, taken: &dyn Fn(&str) -> bool) -> String {
+        let (stem, ext) = match name.rfind('.') {
+            Some(i) if i > 0 && !is_dir => (&name[..i], &name[i..]),
+            _ => (name, ""),
+        };
+        (2..).map(|n| format!("{stem} ({n}){ext}")).find(|c| !taken(c)).expect("a free name")
     }
     pub fn upload(local: &Path, dir_url: &str) -> std::io::Result<()> { if is_sftp(dir_url) { sftp::upload(local, dir_url) } else { Err(unsupported()) } }
     pub fn upload_tree(local: &Path, dir_url: &str) -> std::io::Result<()> { if is_sftp(dir_url) { sftp::upload_tree(local, dir_url) } else { Err(unsupported()) } }
