@@ -1340,7 +1340,66 @@ pub mod fileactions {
         if worked { Ok(()) } else { Err(first_error.unwrap_or_else(|| anyhow::anyhow!("the wallpaper was not set"))) }
     }
 
-    pub fn install_font_for_user(_path: &Path) -> anyhow::Result<PathBuf> { anyhow::bail!("not implemented on Linux yet") }
+    /// Installs a font for this user, as Windows' "Install" does without administrator rights: a copy in the user's font folder
+    /// (`$XDG_DATA_HOME/fonts`, else `~/.local/share/fonts`), where fontconfig looks, and the font cache built again so programs
+    /// started from now on see it. A font of that name already there is kept. The menu entry used to end in "not implemented".
+    pub fn install_font_for_user(path: &Path) -> anyhow::Result<PathBuf> {
+        let dir = dirs::font_dir().ok_or_else(|| anyhow::anyhow!("no font folder for this user"))?;
+        let dest = install_font_into(path, &dir)?;
+        // (without fc-cache the font is found at the next cache refresh; nothing is lost when the program is missing)
+        match std::process::Command::new("fc-cache").arg(&dir).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status() {
+            Ok(s) if !s.success() => log::warn!("fc-cache {}: {s}", dir.display()),
+            Err(e) => log::warn!("fc-cache: {e}"),
+            Ok(_) => {}
+        }
+        Ok(dest)
+    }
+
+    /// Copies the font file into `dir` under its own name, unless a file of that name is there; the path it has there.
+    fn install_font_into(path: &Path, dir: &Path) -> anyhow::Result<PathBuf> {
+        let name = path.file_name().ok_or_else(|| anyhow::anyhow!("{}: no file name", path.display()))?;
+        std::fs::create_dir_all(dir).map_err(|e| anyhow::anyhow!("{}: {e}", dir.display()))?;
+        let dest = dir.join(name);
+        // (create_new: an existing font, or a link someone left at that name, is never written through)
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&dest) {
+            Ok(mut out) => {
+                let copied = std::fs::File::open(path).and_then(|mut src| std::io::copy(&mut src, &mut out));
+                if let Err(e) = copied {
+                    drop(out);
+                    let _ = std::fs::remove_file(&dest);
+                    return Err(anyhow::anyhow!("{}: {e}", path.display()));
+                }
+                Ok(dest)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(dest),
+            Err(e) => Err(anyhow::anyhow!("{}: {e}", dest.display())),
+        }
+    }
+
+    #[cfg(test)]
+    mod font_tests {
+        use super::*;
+
+        #[test]
+        fn a_font_is_copied_once_and_an_existing_one_is_kept() {
+            let tmp = std::env::temp_dir().join(format!("rf-font-test-{}", std::process::id()));
+            let src_dir = tmp.join("src");
+            let fonts = tmp.join("fonts");
+            std::fs::create_dir_all(&src_dir).unwrap();
+            let font = src_dir.join("Some Font.ttf");
+            std::fs::write(&font, b"first").unwrap();
+            install_font_into(&font, &fonts).unwrap();
+            assert_eq!(std::fs::read(fonts.join("Some Font.ttf")).unwrap(), b"first");
+            // a second install of another file with that name leaves the installed one alone
+            std::fs::write(&font, b"second").unwrap();
+            install_font_into(&font, &fonts).unwrap();
+            assert_eq!(std::fs::read(fonts.join("Some Font.ttf")).unwrap(), b"first");
+            // a font that cannot be read leaves no empty file behind
+            assert!(install_font_into(&src_dir.join("missing.otf"), &fonts).is_err());
+            assert!(!fonts.join("missing.otf").exists());
+            let _ = std::fs::remove_dir_all(&tmp);
+        }
+    }
 
     #[cfg(test)]
     mod wallpaper_tests {
