@@ -1629,7 +1629,8 @@ final class SettingsNavView: HoverView {
             } else if isSelected && !p.dark {
                 Draw.roundedRect(r, radius: 14, fill: p.tabActive.withAlphaComponent(0.60))
             } else if !isSelected && hot == i {
-                Draw.roundedRect(r, radius: Metrics.radiusSmall, fill: p.hover)
+                // The hover has the corners of the selection it would become: the glass lens's 14, else 6.
+                Draw.roundedRect(r, radius: AppSettings.isGlass ? 14 : Metrics.radiusSmall, fill: p.hover)
             }
             Draw.icon(page.icon, in: NSRect(x: r.minX + 12, y: r.minY, width: 16, height: r.height), size: 16, color: isSelected ? p.accent : p.textSecondary)
             Draw.text(page.title, in: NSRect(x: r.minX + 12 + 16 + 12, y: r.minY, width: r.width - 52, height: r.height), font: isSelected ? Metrics.textSmMedium : Metrics.textSm, color: p.text)
