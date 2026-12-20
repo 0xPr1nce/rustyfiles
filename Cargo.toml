@@ -50,6 +50,8 @@ sha1 = "0.10"
 sha2 = "0.10"
 crc32fast = "1"
 regex = "1"
+# property tests (dev-dependency of rf-core only)
+proptest = { version = "1", default-features = false, features = ["std"] }
 rf-archive = { path = "crates/rf-archive" }
 rf-convert = { path = "crates/rf-convert" }
 tar = { version = "0.4", default-features = false }
