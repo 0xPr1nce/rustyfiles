@@ -122,6 +122,12 @@ pub mod bench {
     pub fn shell_copy_quiet(sources: &[PathBuf], dest_dir: &Path) -> anyhow::Result<()> {
         crate::fileops::shell_copy(sources, dest_dir, 0)
     }
+    pub fn shell_delete_quiet(_paths: &[PathBuf], _recycle: bool) -> anyhow::Result<Vec<(PathBuf, PathBuf)>> {
+        anyhow::bail!("not supported on Linux")
+    }
+    pub fn shell_move_quiet(_sources: &[PathBuf], _dest_dir: &Path) -> anyhow::Result<()> {
+        anyhow::bail!("not supported on Linux")
+    }
     pub fn render_card(_svg: &str, _scale: f32, _fonts: &'static [&'static [u8]]) -> anyhow::Result<Picture> {
         anyhow::bail!("not supported")
     }
