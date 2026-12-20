@@ -1758,6 +1758,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Bu program tüm kullanıcılar için yönetici olarak çalıştırılıyor; Windows özelliklerinden kapatabilirsiniz.", "This program runs as administrator for all users; turn it off in Windows properties."),
     ("Nesne adı", "Object name"),
     ("Sahip", "Owner"),
+    ("Grup", "Group"),
     ("Bu öğenin izin listesi yok: herkes her şeyi yapabilir.", "This item has no permission list: everyone can do everything."),
     ("Grup veya kullanıcı adları", "Group or user names"),
     ("için izinler", "permissions"),
