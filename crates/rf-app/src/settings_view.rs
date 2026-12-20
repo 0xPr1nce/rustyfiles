@@ -406,6 +406,7 @@ const SEARCH_WORDS: &[(&str, &str)] = &[
     ("Windows kabuğu olarak rustyfiles (deneysel)", "shell explorer.exe replace explorer desktop taskbar start menu kabuk masaüstü görev çubuğu başlat"),
     ("Pencere kapatılınca arka planda çalışmaya devam et", "background tray fast start win+e speed arka plan tepsi hızlı açılış"),
     ("Windows başladığında rustyfiles'ı aç", "startup autostart boot sign in başlangıç otomatik başlat açılış"),
+    ("Oturum açıldığında rustyfiles'ı aç", "startup autostart boot sign in login başlangıç otomatik başlat açılış"),
     ("Ses simgesine sağ tık menüyü açsın", "sound volume right click menu output devices speakers mixer ses sağ tık menü çıkış aygıtı hoparlör karıştırıcı"),
     ("Yeniden başlat ve kapat sormadan çalışsın", "shutdown power confirm confirmation restart yeniden başlat kapat onay"),
 ];
@@ -6329,7 +6330,8 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         card(
             p,
             L::Power,
-            t!("Windows başladığında rustyfiles'ı aç"),
+            // (Linux: an autostart entry, read by the desktop at sign-in; see rf-linux `dialogs::set_start_with_windows`)
+            if cfg!(target_os = "linux") { t!("Oturum açıldığında rustyfiles'ı aç") } else { t!("Windows başladığında rustyfiles'ı aç") },
             None,
             switch("start-win", p, start_on, move |window, _| {
                 if let Ok(exe) = std::env::current_exe().map(|e| rf_win::package::launch_path(&e)) {

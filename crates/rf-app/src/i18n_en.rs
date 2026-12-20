@@ -1371,6 +1371,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Ayar dosyasını düzenle", "Edit settings file"),
     ("settings.toml metin düzenleyicide açılır", "settings.toml opens in a text editor"),
     ("Windows başladığında rustyfiles'ı aç", "Open rustyfiles when Windows starts"),
+    ("Oturum açıldığında rustyfiles'ı aç", "Open rustyfiles when you sign in"),
     ("Deneysel", "Experimental"),
     ("Yönetici izni gereken özellikler", "Features that need administrator rights"),
     ("Açınca Windows bir kez yönetici izni sorar; ondan sonra yönetici izni gereken özellikler sormadan çalışır. Kapalıyken rustyfiles hiçbir zaman yönetici izni istemez. Kapatınca yapılan her şey geri alınır.", "Turning it on asks Windows for administrator rights once; from then on the features that need them work without asking. Off, rustyfiles never asks for administrator rights. Turning it off undoes everything it did."),
