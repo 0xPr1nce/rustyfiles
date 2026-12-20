@@ -155,6 +155,10 @@ pub enum State {
     Available(String),
     /// Version and percent downloaded.
     Downloading(String, u8),
+    /// The delta packages have arrived and the full package is being built from them: no percent
+    /// of its own, and it can take a minute (issue 3319: the card said "Downloading · 70%" for
+    /// that whole time, so the update looked stuck).
+    Preparing(String),
     /// Downloaded: applied on restart (or at the next start anyway).
     Ready(String),
     Failed(String),
@@ -251,7 +255,7 @@ pub fn ready_since() -> Option<std::time::Instant> {
 
 /// A check or download is running (the About page redraws while this is true).
 pub fn busy() -> bool {
-    matches!(state(), State::Checking | State::Downloading(..))
+    matches!(state(), State::Checking | State::Downloading(..) | State::Preparing(_))
 }
 
 /// `RUSTYFILES_FAKE_UPDATE=1` (test copies): check, download 0→100 % and "ready" without a network,
@@ -273,6 +277,8 @@ fn fake_download() {
         set(State::Downloading("9.9.9".into(), pct));
         sleep(Duration::from_millis(120));
     }
+    set(State::Preparing("9.9.9".into()));
+    sleep(Duration::from_millis(1500));
     // (`RUSTYFILES_FAKE_UPDATE=important`: the look of an important one)
     if std::env::var("RUSTYFILES_FAKE_UPDATE").is_ok_and(|v| v.trim() == "important") {
         *IMPORTANT.lock().unwrap_or_else(|p| p.into_inner()) = Some("9.9.9".into());
@@ -525,6 +531,16 @@ pub fn download_available() {
     }
 }
 
+/// What one progress value from Velopack means for the card: a percent while bytes arrive, and
+/// the preparing state while the delta packages are patched into the full one (issue 3319). Pure.
+fn progress_state(version: &str, pct: i16) -> State {
+    if pct == velopack::PROGRESS_PREPARING {
+        State::Preparing(version.to_string())
+    } else {
+        State::Downloading(version.to_string(), pct.clamp(0, 100) as u8)
+    }
+}
+
 /// Downloads `info` and makes it the update applied at the next start.
 fn fetch(um: &UpdateManager, info: UpdateInfo) {
     let v = info.TargetFullRelease.Version.clone();
@@ -534,7 +550,7 @@ fn fetch(um: &UpdateManager, info: UpdateInfo) {
     let pv = v.clone();
     let progress = std::thread::spawn(move || {
         for pct in rx {
-            set(State::Downloading(pv.clone(), pct.clamp(0, 100) as u8));
+            set(progress_state(&pv, pct));
         }
     });
     let result = um.download_updates(&info, Some(tx));
@@ -542,8 +558,11 @@ fn fetch(um: &UpdateManager, info: UpdateInfo) {
     match result {
         Ok(()) => {
             *PENDING.lock().unwrap() = Some(info);
+            // Ready first: the importance lookup is a network call of its own, and while it ran
+            // the card still said the update was downloading (issue 3319). The callers redraw
+            // once more when this returns, so an important update still gets its louder card.
+            set(State::Ready(v.clone()));
             learn_importance(&v);
-            set(State::Ready(v));
         }
         Err(e) => set(State::Failed(e.to_string())),
     }
@@ -830,7 +849,7 @@ mod tests {
         }
     }
 
-    use super::{DAY_MS, RATE_LIMIT_WAIT, build_stamp, donate_answered, donate_due, is_beta, is_rate_limit, rate_limit_left, star_due, takes_betas, asks_at_first_start, ticks_dialogs, window_counts_as_a_start, within};
+    use super::{DAY_MS, RATE_LIMIT_WAIT, State, progress_state, build_stamp, donate_answered, donate_due, is_beta, is_rate_limit, rate_limit_left, star_due, takes_betas, asks_at_first_start, ticks_dialogs, window_counts_as_a_start, within};
 
     #[test]
     fn the_first_question_ticks_the_open_save_dialogs_unless_the_user_turned_them_off() {
@@ -917,6 +936,16 @@ mod tests {
         let body = agent.get("https://api.github.com/repos/gelenmedya/rustyfiles/releases?per_page=1").call().unwrap().body_mut().read_to_string().unwrap();
         println!("{} bytes", body.len());
         assert!(body.contains("releases.win.json"));
+    }
+
+    /// The patch step after a delta download has no percent: the card says the update is being
+    /// prepared instead of standing at the last download percent (issue 3319).
+    #[test]
+    fn the_patch_step_is_preparing_and_not_a_stuck_percent() {
+        assert_eq!(progress_state("1.3.0", velopack::PROGRESS_PREPARING), State::Preparing("1.3.0".into()));
+        assert_eq!(progress_state("1.3.0", 70), State::Downloading("1.3.0".into(), 70));
+        assert_eq!(progress_state("1.3.0", 100), State::Downloading("1.3.0".into(), 100));
+        assert_eq!(progress_state("1.3.0", 140), State::Downloading("1.3.0".into(), 100));
     }
 
     #[test]
