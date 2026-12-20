@@ -8147,6 +8147,15 @@ impl FolderView {
         cx.notify();
     }
 
+    /// The command bar's button: every folder listed is measured, as its own "Calculate size" link would (again, when it had
+    /// been).
+    pub(crate) fn measure_all_folders(&mut self, cx: &mut Context<Self>) {
+        let dirs: Vec<PathBuf> = (0..self.entries.len()).filter(|&i| self.entries[i].is_dir()).filter_map(|i| self.path_of(i as u32)).collect();
+        for dir in dirs {
+            self.measure_by_hand(dir, cx);
+        }
+    }
+
     fn start_size_batch(&mut self, cx: &mut Context<Self>) {
         let dirs = std::mem::take(&mut self.size_queue);
         if dirs.is_empty() {

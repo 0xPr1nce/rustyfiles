@@ -7548,6 +7548,29 @@ impl Workspace {
         // under the bookmarks bar its line is the bar's top edge (two lines made the top a pixel thicker)
         let bookmarks_above = self.picker.is_none() && cx.global::<crate::settings::Settings>().bookmarks_bar;
 
+        // Settings -> Folder sizes: a button beside the others that measures every folder listed. None while sizes are measured
+        // by themselves, or outside a folder.
+        let measure_all = {
+            let s = cx.global::<crate::settings::Settings>();
+            s.folder_sizes_button && !s.calculate_folder_sizes && matches!(self.active_tab().read(cx).location(), Location::Path(_))
+        }
+        .then(|| {
+            h_flex()
+                .id("cb-measure-all")
+                .role(Role::Button)
+                .aria_label(accessible_name(crate::i18n::t("Tüm klasör boyutlarını hesapla")))
+                .h(px(theme::command_button_px()))
+                .px_2()
+                .flex_shrink_0()
+                .items_center()
+                .rounded(theme::RADIUS_SM)
+                .hover(|s| s.bg(p.hover))
+                .active(|s| s.bg(p.pressed))
+                .tooltip(|w, cx| crate::preview::clear_of_preview(gpui_kit::component::tooltip::Tooltip::new(crate::i18n::t("Tüm klasör boyutlarını hesapla")).build(w, cx), cx))
+                .child(Icon::new(L::Calculator).size(px(16.)))
+                .on_click(cx.listener(|this, _, _, cx| this.with_tab(cx, |v, cx| v.measure_all_folders(cx))))
+        });
+
         let accent_bar = cx.global::<crate::settings::Settings>().accent_commandbar;
         h_flex()
             .h(px(theme::command_bar_h(windows_theme)))
@@ -7563,6 +7586,7 @@ impl Workspace {
             .border_color(bar_border)
             // the left group, in the order the user put it (Settings > Appearance > Toolbar buttons; issues 373, 248), with their lines
             .children(left_group)
+            .children(measure_all)
             .children((!inline_commands.is_empty() || !menu_commands.is_empty()).then(sep))
             .when(!inline_commands.is_empty(), |d| {
                 d.child(
