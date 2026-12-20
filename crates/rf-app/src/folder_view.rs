@@ -3054,6 +3054,19 @@ impl FolderView {
         rv
     }
 
+    /// An arrow key while the Recycle Bin page is shown (issue 4440): the bin page moves its own selection. The page
+    /// has handlers of its own for when it has the keyboard; this is for when this list has it (after Tab or the
+    /// address bar). `false` anywhere else.
+    fn bin_key_move(&mut self, delta: isize, extend: bool, cx: &mut Context<Self>) -> bool {
+        match (self.location(), self.recycle.clone()) {
+            (Location::RecycleBin, Some(rv)) => {
+                rv.update(cx, |r, cx| r.key_move(delta, extend, cx));
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Delete / Shift+Delete while the Recycle Bin page is shown (the folder list has the keyboard, e.g. after the address bar):
     /// the bin page deletes its own selection for good, after its own confirmation. `false` anywhere else.
     fn bin_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -5534,6 +5547,12 @@ impl FolderView {
     /// The keyboard came to the list with Tab (issue 38): the item it is on (else the first selected) is brought into view; with
     /// nothing selected the first item is selected, so the move of the keyboard can be seen.
     pub(crate) fn keyboard_entered(&mut self, cx: &mut Context<Self>) {
+        // the bin page keeps its own rows and selection (issue 4440): Tab lands there and not on this list
+        if matches!(self.location(), Location::RecycleBin) {
+            let rv = self.bin_view(cx);
+            rv.update(cx, |r, cx| r.keyboard_entered(cx));
+            return;
+        }
         if self.visible.is_empty() || self.view_mode == ViewMode::Columns {
             return;
         }
@@ -13223,14 +13242,16 @@ impl Render for FolderView {
                 }
             }))
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
-                if !this.home_arrow(HomeMove::Down, cx) {
+                if this.bin_key_move(1, false, cx) {
+                } else if !this.home_arrow(HomeMove::Down, cx) {
                     // (from the ".." row the keyboard comes down onto the first item: with no cursor a move down goes there)
                     this.parent_focus = false;
                     this.key_move(this.row_step(), cx)
                 }
             }))
             .on_action(cx.listener(|this, _: &SelectPrev, _, cx| {
-                if !this.home_arrow(HomeMove::Up, cx) {
+                if this.bin_key_move(-1, false, cx) {
+                } else if !this.home_arrow(HomeMove::Up, cx) {
                     // Settings → "parent_row": Up from the first row goes onto the ".." row, as in Total Commander, and Up there
                     // stays there (with no cursor a move up would go to the last item)
                     if this.parent_row_focused(cx) {
@@ -13243,9 +13264,9 @@ impl Render for FolderView {
                     this.key_move(-this.row_step(), cx)
                 }
             }))
-            .on_action(cx.listener(|this, _: &ExtendNext, _, cx| this.move_cursor(this.row_step(), true, cx)))
-            .on_action(cx.listener(|this, _: &ExtendPrev, _, cx| this.move_cursor(-this.row_step(), true, cx)))
-            .on_action(cx.listener(|this, _: &SelectLeft, _, cx| match this.view_mode {
+            .on_action(cx.listener(|this, _: &ExtendNext, _, cx| if !this.bin_key_move(1, true, cx) { this.move_cursor(this.row_step(), true, cx) }))
+            .on_action(cx.listener(|this, _: &ExtendPrev, _, cx| if !this.bin_key_move(-1, true, cx) { this.move_cursor(-this.row_step(), true, cx) }))
+            .on_action(cx.listener(|this, _: &SelectLeft, _, cx| if this.bin_key_move(-1, false, cx) {} else match this.view_mode {
                 _ if this.renaming.is_some() => {}
                 _ if matches!(this.location(), Location::Home) => {
                     this.home_arrow(HomeMove::Left, cx);
@@ -13254,7 +13275,7 @@ impl Render for FolderView {
                 ViewMode::Columns => this.up(cx),
                 ViewMode::Details => {}
             }))
-            .on_action(cx.listener(|this, _: &SelectRight, _, cx| match this.view_mode {
+            .on_action(cx.listener(|this, _: &SelectRight, _, cx| if this.bin_key_move(1, false, cx) {} else match this.view_mode {
                 _ if this.renaming.is_some() => {}
                 _ if matches!(this.location(), Location::Home) => {
                     this.home_arrow(HomeMove::Right, cx);
@@ -13268,46 +13289,64 @@ impl Render for FolderView {
                 ViewMode::Details => {}
             }))
             .on_action(cx.listener(|this, _: &ExtendLeft, _, cx| {
-                if this.renaming.is_none() && this.view_mode == ViewMode::Grid {
+                if this.bin_key_move(-1, true, cx) {
+                } else if this.renaming.is_none() && this.view_mode == ViewMode::Grid {
                     this.move_cursor(-this.side_step(), true, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &ExtendRight, _, cx| {
-                if this.renaming.is_none() && this.view_mode == ViewMode::Grid {
+                if this.bin_key_move(1, true, cx) {
+                } else if this.renaming.is_none() && this.view_mode == ViewMode::Grid {
                     this.move_cursor(this.side_step(), true, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &PageDown, _, cx| {
-                if !this.home_arrow(HomeMove::PageDown, cx) {
+                if this.bin_key_move(PAGE_STEP, false, cx) {
+                } else if !this.home_arrow(HomeMove::PageDown, cx) {
                     this.key_move(PAGE_STEP, cx)
                 }
             }))
             .on_action(cx.listener(|this, _: &PageUp, _, cx| {
-                if !this.home_arrow(HomeMove::PageUp, cx) {
+                if this.bin_key_move(-PAGE_STEP, false, cx) {
+                } else if !this.home_arrow(HomeMove::PageUp, cx) {
                     this.key_move(-PAGE_STEP, cx)
                 }
             }))
-            .on_action(cx.listener(|this, _: &ExtendPageDown, _, cx| this.move_cursor(PAGE_STEP, true, cx)))
-            .on_action(cx.listener(|this, _: &ExtendPageUp, _, cx| this.move_cursor(-PAGE_STEP, true, cx)))
+            .on_action(cx.listener(|this, _: &ExtendPageDown, _, cx| if !this.bin_key_move(PAGE_STEP, true, cx) { this.move_cursor(PAGE_STEP, true, cx) }))
+            .on_action(cx.listener(|this, _: &ExtendPageUp, _, cx| if !this.bin_key_move(-PAGE_STEP, true, cx) { this.move_cursor(-PAGE_STEP, true, cx) }))
             .on_action(cx.listener(|this, _: &SelectFirst, _, cx| {
-                if !this.home_arrow(HomeMove::First, cx) {
+                if this.bin_key_move(isize::MIN / 2, false, cx) {
+                } else if !this.home_arrow(HomeMove::First, cx) {
                     this.key_move(isize::MIN / 2, cx)
                 }
             }))
             .on_action(cx.listener(|this, _: &SelectLast, _, cx| {
-                if !this.home_arrow(HomeMove::Last, cx) {
+                if this.bin_key_move(isize::MAX / 2, false, cx) {
+                } else if !this.home_arrow(HomeMove::Last, cx) {
                     this.key_move(isize::MAX / 2, cx)
                 }
             }))
-            .on_action(cx.listener(|this, _: &ExtendFirst, _, cx| this.move_cursor(isize::MIN / 2, true, cx)))
-            .on_action(cx.listener(|this, _: &ExtendLast, _, cx| this.move_cursor(isize::MAX / 2, true, cx)))
+            .on_action(cx.listener(|this, _: &ExtendFirst, _, cx| if !this.bin_key_move(isize::MIN / 2, true, cx) { this.move_cursor(isize::MIN / 2, true, cx) }))
+            .on_action(cx.listener(|this, _: &ExtendLast, _, cx| if !this.bin_key_move(isize::MAX / 2, true, cx) { this.move_cursor(isize::MAX / 2, true, cx) }))
             .on_action(cx.listener(|this, _: &SelectAll, _, cx| {
+                if matches!(this.location(), Location::RecycleBin) {
+                    if let Some(rv) = this.recycle.clone() {
+                        rv.update(cx, |r, cx| r.select_all(cx));
+                    }
+                    return;
+                }
                 this.selected = this.visible.iter().copied().collect();
                 this.focus_walk = false;
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &ToggleAllGroups, _, cx| this.toggle_all_groups(cx)))
             .on_action(cx.listener(|this, _: &InvertSelection, _, cx| {
+                if matches!(this.location(), Location::RecycleBin) {
+                    if let Some(rv) = this.recycle.clone() {
+                        rv.update(cx, |r, cx| r.invert_selection(cx));
+                    }
+                    return;
+                }
                 let next: HashSet<u32> = this.visible.iter().copied().filter(|i| !this.selected.contains(i)).collect();
                 this.selected = next;
                 this.focus_walk = false;
