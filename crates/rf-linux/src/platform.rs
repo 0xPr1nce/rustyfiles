@@ -1494,12 +1494,34 @@ pub mod fileinfo {
     }
 
     pub fn info(path: &Path) -> std::io::Result<Info> {
+        use std::os::unix::fs::MetadataExt;
         let meta = std::fs::symlink_metadata(path)?;
+        let is_dir = meta.is_dir();
         Ok(Info {
-            is_dir: meta.is_dir(),
-            size: if meta.is_dir() { 0 } else { meta.len() },
+            is_dir,
+            size: if is_dir { 0 } else { meta.len() },
+            // (st_blocks counts 512-byte units whatever the file system's block size: what the file really holds, less for a
+            // sparse file)
+            size_on_disk: (!is_dir).then(|| meta.blocks().saturating_mul(512)),
+            // The three times were left at 0 and Properties showed them empty. The creation time comes from statx and is not
+            // kept by every file system (then 0, and Properties leaves the row out).
+            created_ms: ms(meta.created()),
+            modified_ms: ms(meta.modified()),
+            accessed_ms: ms(meta.accessed()),
             ..Default::default()
         })
+    }
+
+    /// Milliseconds since 1970 (negative before it), 0 for a time the file system does not keep.
+    fn ms(t: std::io::Result<std::time::SystemTime>) -> i64 {
+        // (a time too far off for i64 milliseconds, which a FUSE file system can report, is no time)
+        match t {
+            Ok(t) => match t.duration_since(std::time::UNIX_EPOCH) {
+                Ok(d) => i64::try_from(d.as_millis()).unwrap_or(0),
+                Err(e) => i64::try_from(e.duration().as_millis()).map_or(0, |v| -v),
+            },
+            Err(_) => 0,
+        }
     }
     pub fn size_on_disk(_path: &Path) -> Option<u64> { None }
     pub fn opens_with(_path: &Path) -> Option<String> { None }
