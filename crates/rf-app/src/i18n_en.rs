@@ -1568,6 +1568,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Windows Search cevap vermedi, disk taranıyor…", "Windows Search did not answer, scanning the disk…"),
     ("Disk taranıyor…", "Scanning the disk…"),
     ("Uygulama: yakın zamanlar \"5 dakika önce\", eskileri Windows'un biçiminde; Sistem: her zaman Windows'un tarih ve saat biçimi; Evrensel: 2026-11-05 13:45", "Application: recent times as \"5 min ago\", older ones in Windows' format; System: always Windows' date and time format; Universal: 2026-11-05 13:45"),
+    ("Uygulama: yakın zamanlar \"5 dakika önce\", eskileri sistemin biçiminde; Sistem: her zaman sistemin tarih ve saat biçimi; Evrensel: 2026-11-05 13:45", "Application: recent times as \"5 min ago\", older ones in the system's format; System: always the system's date and time format; Universal: 2026-11-05 13:45"),
     ("Oturum", "Session"),
     ("Oturumu kaydet", "Save session"),
     ("Oturumu kaydet…", "Save session…"),
