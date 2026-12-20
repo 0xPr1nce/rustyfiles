@@ -145,6 +145,27 @@
       "summary": "A tone control for all of Windows: bass, treble, width and a parametric curve, with its own audio engine",
       "description": "Bass, treble, stereo width and as many bands on a fully parametric curve as you like, for everything Windows plays. Its own audio engine, written from scratch in Rust, runs inside Windows' audio path, so it adds no latency, and a change of tone crossfades without a click. Corrections for about 6,000 headphones (AutoEq) and 1,100 loudspeakers (spinorama.org) by name, by-ear tests for speakers and rooms, undo, and an MCP server for AI assistants. Works with Equalizer APO too, if you use it.",
       "usage": "Open it with the Open button, then press \"Install rustyeq's engine\": Windows asks for administrator rights, and its sound stops for a moment while the audio service restarts. The engine menu (the dot in rustyeq's header) installs it on other outputs or removes it. The store updates this copy."
+    },
+    {
+      "id": "rustyisland",
+      "name": "rustyisland",
+      "version": "0.3.3",
+      "license": "MIT",
+      "by": "community",
+      "author": "CHEYCKIT",
+      "experimental": true,
+      "source": "https://github.com/CHEYCKIT/rustyisland",
+      "icon": "https://raw.githubusercontent.com/CHEYCKIT/rustyisland/main/assets/rustyisland.svg",
+      "files": {
+        "x64": {
+          "url": "https://github.com/CHEYCKIT/rustyisland/releases/download/v0.3.3/rustyisland-0.3.3-x64.zip",
+          "sha256": "d31484f8f7994ab589e8826ff8b28785413922ee6534e1df39f45f501e0563c3",
+          "size": 6607628
+        }
+      },
+      "summary": "A notch at the top of the screen: Windows notifications, music controls and a clipboard history",
+      "description": "A notch or pill at the top edge of the screen that opens when you hover it. Windows toasts appear in it, what is playing shows with play/pause, previous, next and a progress bar, and the clipboard history lives there with pins (click an entry to copy it again). It hides while a program is full screen, and optionally while a window is maximized. The clipboard history stays in memory unless you turn on keeping it, and copies that password managers mark as sensitive are never recorded. Nothing leaves the PC.",
+      "usage": "Install it, then Open it. Hover the top edge of the screen. To avoid seeing each notification twice, turn off Windows' own banners: Settings > System > Notifications. Windows asks once to let it read notifications. Settings are in %APPDATA%\\rustyisland\\settings.toml."
     }
   ]
 }
