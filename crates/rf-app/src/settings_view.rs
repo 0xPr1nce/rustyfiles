@@ -4579,7 +4579,7 @@ fn hsla_alpha(c: u32, a: f32) -> Hsla {
 fn font_choices(cx: &App) -> Vec<String> {
     // the built-in Inal Sans is in the list too, beside the installed fonts
     crate::ui_font::register(cx);
-    built_in_first(sort_font_names(cx.text_system().all_font_names()))
+    built_in_first(sort_font_names(crate::themes::personal_fonts(cx)))
 }
 
 /// The built-in Inal Sans at the head of the list (the user, 2026-12-18), the installed fonts after it as they were.

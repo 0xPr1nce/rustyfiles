@@ -1,6 +1,6 @@
 # Theme folders
 
-A theme folder changes rustyfiles' colours and the icons of folders and files. Pick one in
+A theme folder can change the interface font, text size, colours and icons of folders and files. Pick one in
 Settings › Appearance › Theme folder; "Open the themes folder" there shows where they live
 (`%APPDATA%\rustyfiles\themes\`, or the portable copy's own folder).
 
@@ -8,12 +8,44 @@ Settings › Appearance › Theme folder; "Open the themes folder" there shows w
 themes\
   Nord\
     theme.toml
+    fonts\
+      JadeSans-Regular.ttf
+      JadeSans-Bold.ttf
     icons\
       folder.svg
       file.svg
       pdf.png
       zip.svg
 ```
+
+## Font and text size
+
+Put either or both settings at the top of `theme.toml`, before `[dark]` or `[light]`.
+They apply to both modes. A theme can contain just these settings.
+
+```toml
+font = "Jade Sans"
+text_percent = 112
+```
+
+Use the font's internal family name, not a filename or path. Installed families and
+the built-in Inal Sans take precedence. For a family that is not installed, put its
+`.ttf` or `.otf` files directly in `fonts/` next to `theme.toml`. Include the weights
+you need, such as Regular and Bold. Only share fonts you have permission to redistribute.
+
+Rustyfiles reads the files in the background and loads matching faces into this process
+only. It does not install them in Windows or add them to the personal font picker.
+The first loaded version of a family stays in memory until exit. Restart rustyfiles
+after replacing its files or to use another version of the same family.
+Subfolders, links, font collections and unreadable files are skipped. The scan stops
+after 256 directory entries, 64 MiB of font data or 32 matching faces.
+
+`text_percent` is an integer from 75 to 125,
+where 100 is normal and 112 corresponds to Large. It scales the interface text, including menus.
+
+The theme overrides each setting independently while selected. An omitted or invalid value
+keeps your personal setting, as does a font that is unavailable. Switch off the theme folder
+to use both personal settings again.
 
 ## Colours: `theme.toml`
 

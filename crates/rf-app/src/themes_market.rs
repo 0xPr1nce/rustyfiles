@@ -92,9 +92,8 @@ pub fn install_in(root: &Path, info: &ThemeInfo, cancelled: &dyn Fn() -> bool) -
         }
         let bytes = std::fs::read(&tmp).map_err(|e| e.to_string())?;
         let text = crate::themes::toml_text(&bytes).ok_or("theme.toml is not text")?;
-        let (dark, light) = crate::themes::parse_colors(&text)?;
-        if dark.is_empty() && light.is_empty() {
-            return Err("theme.toml has no colour of the palette".to_string());
+        if !crate::themes::parse(&text)?.has_overrides() {
+            return Err("theme.toml has no valid colour or font setting".to_string());
         }
         let folder = root.join(&info.id);
         std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
@@ -166,8 +165,8 @@ mod tests {
             assert!(t.appearance.as_deref().is_none_or(|a| a == "dark" || a == "light"), "{}: appearance", t.id);
             let bytes = std::fs::read(repo_root().join("themes").join(&rel).join("theme.toml")).unwrap_or_else(|e| panic!("{}: {e}", t.id));
             assert_eq!(sha_of(&bytes), t.file.sha256, "{}: the list's SHA-256 is not the file's", t.id);
-            let (dark, light) = crate::themes::parse_colors(&crate::themes::toml_text(&bytes).unwrap()).unwrap();
-            assert!(!dark.is_empty() && !light.is_empty(), "{}: both tables", t.id);
+            let theme = crate::themes::parse(&crate::themes::toml_text(&bytes).unwrap()).unwrap();
+            assert!(theme.has_both_palettes(), "{}: both tables", t.id);
             assert!((2..=3).contains(&t.colors.len()), "{}: the preview strip", t.id);
             assert!(t.colors.iter().all(|c| crate::themes::parse_hex(c).is_some()), "{}", t.id);
         }
@@ -215,6 +214,13 @@ mod tests {
         assert!(installed_in(&root, "demo"));
         remove_in(&root, "demo").unwrap();
         assert!(!installed_in(&root, "demo"));
+        // Typography alone is enough for a theme.
+        let typography = b"font = 'Inal Sans'\ntext_percent = 112\n";
+        std::fs::write(&src, typography).unwrap();
+        info.file.sha256 = sha_of(typography);
+        let folder = install_in(&root, &info, &|| false).unwrap();
+        assert!(crate::themes::load(&folder, "demo").has_overrides());
+        remove_in(&root, "demo").unwrap();
         // a file that is no theme is refused even when it is the listed one
         std::fs::write(&src, "this is not toml [").unwrap();
         info.file.sha256 = sha_of(&std::fs::read(&src).unwrap());
