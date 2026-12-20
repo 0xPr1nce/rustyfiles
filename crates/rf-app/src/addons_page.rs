@@ -74,6 +74,9 @@ struct State {
     /// Add-ons whose "Check for updates" is reading the list now, and those it found up to date.
     checking: std::collections::HashSet<String>,
     up_to_date: std::collections::HashSet<String>,
+    /// hypersnip's drawing tools after a region (its own settings file, read off the interface thread when its card first shows them).
+    hypersnip_tools: Option<bool>,
+    hypersnip_tools_reading: bool,
     /// Each add-on's stars and downloads, by id: the numbers kept on disk at once, GitHub's when they have come.
     stats: HashMap<String, addons::Stats>,
     /// The numbers were asked for (once for a list; the page's Refresh asks again), and whether the next asking is the Refresh's.
@@ -939,7 +942,50 @@ fn decode_logo(bytes: &[u8], url: &str) -> Option<Arc<RenderImage>> {
 
 /// Whether an add-on has settings of its own in rustyfiles (its card gets a "Settings" button).
 fn has_settings(id: &str) -> bool {
-    id == crate::hyperdownload::ID || id == "hypertask" || id == crate::ctx_menu::INALTERM
+    id == crate::hyperdownload::ID || id == "hypertask" || id == crate::ctx_menu::INALTERM || id == "hypersnip"
+}
+
+/// hypersnip's drawing tools as its card shows them: read from its file the first time (true, its default, until then).
+fn hypersnip_tools(cx: &mut App) -> bool {
+    let st = state(cx);
+    if st.hypersnip_tools.is_none() && !st.hypersnip_tools_reading {
+        st.hypersnip_tools_reading = true;
+        cx.spawn(async move |cx| {
+            let on = cx.background_spawn(async { addons::hypersnip_tools() }).await;
+            cx.update(|cx| {
+                let st = state(cx);
+                st.hypersnip_tools = Some(on);
+                st.hypersnip_tools_reading = false;
+                cx.refresh_windows();
+            });
+        })
+        .detach();
+    }
+    state(cx).hypersnip_tools.unwrap_or(true)
+}
+
+/// The card's switch: shown at once, written to hypersnip's file on a worker thread (a failure is said under the card).
+fn set_hypersnip_tools(on: bool, cx: &mut App) {
+    state(cx).hypersnip_tools = Some(on);
+    cx.refresh_windows();
+    cx.spawn(async move |cx| {
+        let r = cx.background_spawn(async move { addons::set_hypersnip_tools(on) }).await;
+        cx.update(|cx| {
+            let st = state(cx);
+            match r {
+                Ok(()) => {
+                    st.errors.remove("hypersnip");
+                }
+                Err(e) => {
+                    log::warn!("add-on: hypersnip's setting was not written: {e}");
+                    st.errors.insert("hypersnip".into(), e);
+                    st.hypersnip_tools = None;
+                }
+            }
+            cx.refresh_windows();
+        });
+    })
+    .detach();
 }
 
 /// The terminal rustyfiles should use once the add-on `id` is installed, when that changes it: inalterm becomes the terminal
@@ -1015,6 +1061,18 @@ fn addon_settings(id: &str, info: Option<&AddonInfo>, p: &Palette, cx: &mut App)
                 }),
             ));
         }
+        "hypersnip" => {
+            out.push(heading(p, t!("hypersnip ayarları"), None));
+            // (the same switch as the pen button on hypersnip's toolbar: its setting "Copy as soon as a region is drawn", turned around)
+            let on = hypersnip_tools(cx);
+            out.push(card(
+                p,
+                L::PenTool,
+                t!("Bölge seçilince çizim araçları açılsın"),
+                Some(t!("Seçilen bölgenin yanında oklar, şekiller, yazı, bulanıklaştırma gibi araçlar çıkar; Enter ya da Ctrl+C ile kopyalanır. Kapalıyken bölge çizilir çizilmez panoya kopyalanır. Aynı düğme hypersnip'in araç çubuğunda da var.")),
+                crate::settings_view::switch("addon-hypersnip-tools", p, on, move |_, cx| set_hypersnip_tools(!on, cx)),
+            ));
+        }
         "hypertask" => {
             out.push(heading(p, t!("HyperTask ayarları"), None));
             let on = cx.global::<crate::settings::Settings>().dock_hypertask;
@@ -1045,6 +1103,7 @@ fn symbol(id: &str) -> L {
         "hyperdownload" => L::CloudDownload,
         "hypertask" => L::Activity,
         "inalterm" => L::SquareTerminal,
+        "hypersnip" => L::Scissors,
         _ => L::Package,
     }
 }
