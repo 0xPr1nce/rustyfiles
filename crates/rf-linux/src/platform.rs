@@ -2026,8 +2026,21 @@ pub mod foldersize {
     impl SizeBatch {
         /// Starts at once and returns immediately: nothing touches the disk on the calling thread.
         pub fn start(dirs: Vec<PathBuf>) -> Arc<Self> {
+            let slots: Vec<Slot> = dirs
+                .iter()
+                .map(|d| {
+                    if let Some(hit) = shared_cache().get(d) {
+                        let s = Slot::default();
+                        s.fill(hit);
+                        s.done.store(true, Ordering::Release);
+                        s
+                    } else {
+                        Slot { seed: shared_cache().provisional(d), ..Default::default() }
+                    }
+                })
+                .collect();
             let b = Arc::new(SizeBatch {
-                slots: dirs.iter().map(|d| Slot { seed: shared_cache().provisional(d), ..Default::default() }).collect(),
+                slots,
                 roots: dirs,
                 next: AtomicUsize::new(0),
                 stop: AtomicBool::new(false),
@@ -2040,9 +2053,18 @@ pub mod foldersize {
                         let i = b.next.fetch_add(1, Ordering::Relaxed);
                         let Some(root) = b.roots.get(i) else { break };
                         let slot = &b.slots[i];
+                        if slot.done.load(Ordering::Acquire) {
+                            continue;
+                        }
                         let stop = || b.stop.load(Ordering::Relaxed);
-                        slot.fill(walk(root, &stop, &mut |_| {}));
-                        slot.done.store(true, Ordering::Release);
+                        let total = walk(root, &stop, &mut |s| {
+                            slot.bytes.store(s.bytes, Ordering::Relaxed);
+                        });
+                        if !stop() {
+                            slot.fill(total);
+                            shared_cache().insert(root, total);
+                            slot.done.store(true, Ordering::Release);
+                        }
                     }
                 });
             }
@@ -2119,11 +2141,25 @@ pub mod foldersize {
     pub struct FolderSizeCache {
         capacity: usize,
         inner: Mutex<Inner>,
+        dirty: Mutex<bool>,
+        dirty_cv: std::sync::Condvar,
     }
 
     impl FolderSizeCache {
         pub fn new(capacity: usize) -> Self {
-            Self { capacity: capacity.max(1), inner: Mutex::new(Inner::default()) }
+            Self {
+                capacity: capacity.max(1),
+                inner: Mutex::new(Inner::default()),
+                dirty: Mutex::new(false),
+                dirty_cv: std::sync::Condvar::new(),
+            }
+        }
+
+        fn mark_dirty(&self) {
+            if let Ok(mut d) = self.dirty.lock() {
+                *d = true;
+                self.dirty_cv.notify_one();
+            }
         }
 
         fn trim(g: &mut Inner, capacity: usize) {
@@ -2149,25 +2185,39 @@ pub mod foldersize {
             let seq = g.seq;
             g.map.insert(dir.to_path_buf(), CacheEntry { size, seq, provisional: false });
             Self::trim(&mut g, self.capacity);
+            drop(g);
+            self.mark_dirty();
         }
 
         pub fn invalidate(&self, dir: &Path) {
-            if let Ok(mut g) = self.inner.lock() {
-                g.map.remove(dir);
+            let removed = self.inner.lock().ok().and_then(|mut g| g.map.remove(dir)).is_some();
+            if removed {
+                self.mark_dirty();
             }
         }
 
         /// Forgets `dir` and every folder above it (a change inside one moves all their sizes), not the ones beside them.
         pub fn invalidate_up(&self, dir: &Path) {
-            let Ok(mut g) = self.inner.lock() else { return };
-            for a in dir.ancestors() {
-                g.map.remove(a);
+            let mut removed = false;
+            if let Ok(mut g) = self.inner.lock() {
+                for a in dir.ancestors() {
+                    if g.map.remove(a).is_some() {
+                        removed = true;
+                    }
+                }
+            }
+            if removed {
+                self.mark_dirty();
             }
         }
 
         pub fn clear(&self) {
             if let Ok(mut g) = self.inner.lock() {
-                g.map.clear();
+                if !g.map.is_empty() {
+                    g.map.clear();
+                    drop(g);
+                    self.mark_dirty();
+                }
             }
         }
 
@@ -2202,7 +2252,9 @@ pub mod foldersize {
             if let Some(parent) = path.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
-            std::fs::write(path, out)
+            let tmp = path.with_extension("bin.tmp");
+            std::fs::write(&tmp, out)?;
+            std::fs::rename(&tmp, path)
         }
 
         pub fn load_from(&self, path: &Path) -> usize {
@@ -2250,10 +2302,28 @@ pub mod foldersize {
             loaded
         }
 
-        /// Writes the cache in the background (called when the app ends).
+        /// Keeps this cache in `path`: loads remembered sizes immediately on a background thread,
+        /// then writes updated entries a few seconds after each change (matching `rf-win`).
         pub fn persist(&'static self, path: PathBuf) {
-            std::thread::spawn(move || {
-                let _ = self.save_to(&path, PERSIST_LIMIT);
+            let _ = std::thread::Builder::new().name("rf-dirsize-save".into()).spawn(move || {
+                let n = self.load_from(&path);
+                log::debug!("foldersize: {n} remembered sizes from {}", path.display());
+                loop {
+                    {
+                        let Ok(mut d) = self.dirty.lock() else { return };
+                        while !*d {
+                            let Ok(guard) = self.dirty_cv.wait(d) else { return };
+                            d = guard;
+                        }
+                    }
+                    std::thread::sleep(Duration::from_secs(3));
+                    if let Ok(mut d) = self.dirty.lock() {
+                        *d = false;
+                    }
+                    if let Err(e) = self.save_to(&path, PERSIST_LIMIT) {
+                        log::debug!("foldersize: could not write {}: {e}", path.display());
+                    }
+                }
             });
         }
     }
@@ -2352,6 +2422,21 @@ pub mod foldersize {
             assert!(d.load_from(&file) >= 1);
             assert_eq!(d.get(&root), None);
             assert_eq!(d.provisional(&root), Some(s));
+            std::fs::remove_dir_all(&root).unwrap();
+        }
+
+        #[test]
+        fn a_batch_populates_and_reuses_shared_cache() {
+            let root = tree("batch_cache");
+            shared_cache().invalidate(&root);
+            let b1 = SizeBatch::start(vec![root.clone()]);
+            wait(&b1);
+            assert_eq!(shared_cache().get(&root).map(|s| s.bytes), Some(76_000));
+            // Second batch resolves immediately from shared_cache without re-walking.
+            let b2 = SizeBatch::start(vec![root.clone()]);
+            assert!(b2.finished());
+            assert!(matches!(b2.state(0), SizeState::Done(s) if s.bytes == 76_000));
+            shared_cache().invalidate(&root);
             std::fs::remove_dir_all(&root).unwrap();
         }
     }
