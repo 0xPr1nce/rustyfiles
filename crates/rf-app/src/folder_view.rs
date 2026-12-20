@@ -1854,6 +1854,9 @@ pub struct FolderView {
     icon_hit: bool,
     /// The press was on the text of one of the row's other cells (its date, type, size…; set by `held_text`).
     text_hit: bool,
+    /// A middle-click landed on an item and was left to bubble (e.g. a plain file for auto-scroll);
+    /// read and cleared by `rows-bg` so it does not treat the press as empty space (#4349).
+    middle_item_hit: bool,
     /// Explorer's "click the name of the selected item again": (entry, serial) armed until the
     /// double-click time passes without a second click or a drag.
     slow_click: Option<(u32, u64)>,
@@ -2314,6 +2317,7 @@ impl FolderView {
             name_hit: false,
             icon_hit: false,
             text_hit: false,
+            middle_item_hit: false,
             slow_click: None,
             slow_click_serial: 0,
             hover_pick: None,
@@ -8759,8 +8763,14 @@ impl FolderView {
     /// with Shift held, the other way this once, as in browsers: a key that turns the choice
     /// round for one click.
     fn middle_open(&mut self, vi: usize, shift: bool, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let Some(&ei) = self.visible.get(vi) else { return };
-        let Some(p) = self.path_of(ei) else { return };
+        let Some(&ei) = self.visible.get(vi) else {
+            self.middle_item_hit = true;
+            return;
+        };
+        let Some(p) = self.path_of(ei) else {
+            self.middle_item_hit = true;
+            return;
+        };
         let front = cx.global::<crate::settings::Settings>().focus_new_tab != shift;
         let tab = move |p: PathBuf| if front { FolderEvent::OpenInFrontTab(Location::Path(p)) } else { FolderEvent::OpenInBackgroundTab(Location::Path(p)) };
         if self.entries[ei as usize].is_dir() {
@@ -8779,6 +8789,10 @@ impl FolderView {
         } else if self.open_ring_by_click(ei, at, cx) {
             // a file: its convert ring (the wheel's own auto-scroll is not started under it)
             cx.stop_propagation();
+        } else {
+            // #4349: let the press bubble to `begin_autoscroll` on the view root, but tell `rows-bg`
+            // an item took the hit so empty-space middle-click-up does not fire.
+            self.middle_item_hit = true;
         }
     }
 
@@ -10112,8 +10126,16 @@ impl FolderView {
                     }),
                 )
                 .when_some(self.path_of(ei), |d, path| file_drop_target(d, path, e.is_dir(), &p, Some(cx.entity().downgrade())))
-                .on_mouse_down(MouseButton::Middle, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                    if !names_only || this.hits_name(ei, ev.position) {
+                .on_mouse_down(MouseButton::Middle, cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                    let hit_name = this.hits_name(ei, ev.position);
+                    let middle_up = cx.global::<crate::settings::Settings>().middle_click_up;
+                    if details_middle_click_goes_up(names_only, hit_name, middle_up) {
+                        // #4349: outside the name in name-only Details mode acts like empty space;
+                        // stop propagation so `rows-bg` does not call `up` again and auto-scroll stays off.
+                        cx.stop_propagation();
+                        window.focus(&this.focus, cx);
+                        this.up(cx);
+                    } else if !names_only || hit_name {
                         this.middle_open(vi, ev.modifiers.shift, ev.position, cx);
                     }
                 }))
@@ -10471,6 +10493,21 @@ impl FolderView {
                                 cx.notify();
                             }
                             this.begin_marquee(ev);
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Middle,
+                        cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                            // #4349: an item already took this middle-click and let it bubble (a plain file
+                            // for auto-scroll); do not treat it as empty space.
+                            if std::mem::take(&mut this.middle_item_hit) {
+                                return;
+                            }
+                            if cx.global::<crate::settings::Settings>().middle_click_up {
+                                cx.stop_propagation();
+                                window.focus(&this.focus, cx);
+                                this.up(cx);
+                            }
                         }),
                     )
                     .on_mouse_down(
@@ -12724,6 +12761,7 @@ fn static_column(
     let empty_view = view.clone();
     let empty_dir = dir.clone();
     let (menu_view, menu_dir) = (view.clone(), dir.clone());
+    let middle_view = view.clone();
     // files dropped on the column's own space go into the column's folder (issue 2670)
     let (drop_dir, over_dir, hint_dir) = (dir.clone(), dir.clone(), dir.clone());
     let (drop_color, drop_border) = (p.selection, p.accent);
@@ -12795,12 +12833,14 @@ fn static_column(
                                     view.update(cx, |v, cx| v.menu_in_column(dir.clone(), name.clone(), window, cx));
                                 }
                             })
-                            // a middle click on a folder opens it in a new tab, as in the list's own column (issue 318)
+                            // a middle click on a folder opens it in a new tab, as in the list's own column (issue 318);
+                            // stop propagation for every row so a middle click on a file does not bubble to the column's
+                            // empty-space up handler (#4349; Columns view has no auto-scroll).
                             .on_mouse_down(MouseButton::Middle, {
                                 let (view, target) = (view.clone(), target.clone());
                                 move |_, _, cx| {
+                                    cx.stop_propagation();
                                     if is_dir {
-                                        cx.stop_propagation();
                                         view.update(cx, |_, cx| cx.emit(FolderEvent::OpenInNewTab(Location::Path(target.clone()))));
                                     }
                                 }
@@ -12840,6 +12880,16 @@ fn static_column(
         .on_mouse_down(MouseButton::Right, move |_, window, cx| {
             cx.stop_propagation();
             menu_view.update(cx, |v, cx| v.background_menu_in_column(menu_dir.clone(), window, cx));
+        })
+        // #4349: middle-click on a column's empty space goes up, matching `double_click_up` in `column_empty_press`.
+        .on_mouse_down(MouseButton::Middle, move |_, window, cx| {
+            if cx.global::<crate::settings::Settings>().middle_click_up {
+                cx.stop_propagation();
+                middle_view.update(cx, |v, cx| {
+                    window.focus(&v.focus, cx);
+                    v.up(cx);
+                });
+            }
         })
         // Files dropped on the column's empty space, or on one of its files, go into this column's folder, as in Finder. A folder
         // row takes its own drop first (`file_drop_target`). Without this the drop reached the list around all the columns, which
@@ -13854,6 +13904,13 @@ fn details_right_click_hits_item(names_only: bool, renaming_row: bool, hits_name
     !names_only || renaming_row || hits_name
 }
 
+/// Whether a middle-click on a Details row goes up to the parent folder (`true`) instead of
+/// targeting the row's item (`false`). Only when `middle_click_up` is on and the click lands
+/// outside the name/icon under `details_name_only` (#4349).
+fn details_middle_click_goes_up(names_only: bool, hit_name: bool, middle_click_up: bool) -> bool {
+    middle_click_up && names_only && !hit_name
+}
+
 #[cfg(test)]
 mod row_press_tests {
     #[test]
@@ -13871,6 +13928,23 @@ mod row_press_tests {
         assert!(details_right_click_hits_item(true, false, true));
         assert!(details_right_click_hits_item(true, true, false));
         assert!(details_right_click_hits_item(true, true, true));
+    }
+
+    #[test]
+    fn details_middle_click_up_only_outside_name_when_enabled() {
+        use super::details_middle_click_goes_up;
+        for names_only in [false, true] {
+            for hit_name in [false, true] {
+                assert!(
+                    !details_middle_click_goes_up(names_only, hit_name, false),
+                    "off by default: middle click never goes up when the setting is off",
+                );
+            }
+        }
+        assert!(!details_middle_click_goes_up(false, false, true), "full-row selection targets the item");
+        assert!(!details_middle_click_goes_up(false, true, true), "full-row selection targets the item");
+        assert!(!details_middle_click_goes_up(true, true, true), "middle-click on the name still opens the item");
+        assert!(details_middle_click_goes_up(true, false, true), "outside the name in name-only Details mode goes up");
     }
 
     #[test]

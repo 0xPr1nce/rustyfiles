@@ -1323,6 +1323,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Arama kutusuna yazar", "Types into the search box"),
     ("Arama kutusunda yazılanlar bu klasörü süzer, Enter alt klasörlerde de arar.", "In the search box the letters filter this folder, and Enter searches its subfolders too."),
     ("Boş alana çift tıklayınca üst klasöre çık", "Double-click empty space to go up a folder"),
+    ("Orta tuşa tıklayınca üst klasöre çık", "Middle-click to go up a folder"),
+    ("Boş alana ya da Ayrıntılar görünümünde bir satırın ad dışındaki yerine orta tuşla tıklayınca üst klasöre çıkılır. Bir öğenin üstüne orta tuşla tıklamak onu yine yeni sekmede açar.", "A middle-click on empty space, or in Details view on a row outside its name, goes up to the parent folder. A middle-click on an item still opens it in a new tab."),
     ("Listenin başında üst klasör (..) satırı", "Parent folder (..) row at the top of the list"),
     ("Ayrıntılar ve Izgara görünümünde. Çift tıklamak ya da üzerindeyken Enter üst klasöre çıkar; seçilmez, sayılmaz, sürüklenmez.", "In the Details and Grid views. A double-click, or Enter while it has the keyboard, goes up a folder; it is never selected, counted or dragged."),
     ("Satırın boş yerinden seçim kutusu başlat", "Start a selection box from a row's empty space"),

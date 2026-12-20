@@ -5022,6 +5022,13 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     v.push(card(p, L::ArrowUp, t!("Boş alana çift tıklayınca üst klasöre çık"), None, sw("dbl-up", p, s.double_click_up, |s, v| s.double_click_up = v)));
     v.push(card(
         p,
+        L::ArrowUp,
+        t!("Orta tuşa tıklayınca üst klasöre çık"),
+        Some(t!("Boş alana ya da Ayrıntılar görünümünde bir satırın ad dışındaki yerine orta tuşla tıklayınca üst klasöre çıkılır. Bir öğenin üstüne orta tuşla tıklamak onu yine yeni sekmede açar.")),
+        sw("mid-up", p, s.middle_click_up, |s, v| s.middle_click_up = v),
+    ));
+    v.push(card(
+        p,
         L::ListChecks,
         t!("Satırın boş yerinden seçim kutusu başlat"),
         Some(t!("Ayrıntılar ve Sütunlar görünümünde. Kapalıyken öğe, satırının neresinden tutulursa tutulsun sürüklenir.")),
