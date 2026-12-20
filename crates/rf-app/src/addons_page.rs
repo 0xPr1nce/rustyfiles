@@ -1271,6 +1271,10 @@ fn addon_row(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
     if info.experimental {
         badges = badges.child(crate::settings_view::experimental_pill(p));
     }
+    // the systems it has a build for (the user, 2026-12-20: which add-on runs where, at a glance)
+    for sys in info.systems() {
+        badges = badges.child(pill(p, Some(L::Monitor), sys.name(), false));
+    }
     // the add-on's own logo when it has come (the web, or the copy kept for no connection), else our symbol for it
     let mark: AnyElement = match logo(info, cx) {
         Some(l) => img(l).flex_shrink_0().size(px(36.)).rounded(crate::theme::RADIUS_SM).into_any_element(),

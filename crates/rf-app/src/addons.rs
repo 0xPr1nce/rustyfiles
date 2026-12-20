@@ -116,6 +116,45 @@ impl AddonInfo {
     pub fn file(&self) -> Option<&FileRef> {
         self.files.get(arch())
     }
+
+    /// The systems the add-on has a build for, read from the names of its files (`x64` and `arm64` are Windows', the list's first
+    /// names; `macos-...` and `linux-...` the others'), in that order, each once. The store shows them on the add-on's row.
+    pub fn systems(&self) -> Vec<System> {
+        let mut out: Vec<System> = Vec::new();
+        for key in self.files.keys() {
+            let sys = if key.starts_with("macos") {
+                System::MacOs
+            } else if key.starts_with("linux") {
+                System::Linux
+            } else {
+                System::Windows
+            };
+            if !out.contains(&sys) {
+                out.push(sys);
+            }
+        }
+        out.sort();
+        out
+    }
+}
+
+/// A system an add-on runs on (`AddonInfo::systems`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum System {
+    Windows,
+    MacOs,
+    Linux,
+}
+
+impl System {
+    /// Its name as the store shows it (a name, the same in every language).
+    pub fn name(self) -> &'static str {
+        match self {
+            System::Windows => "Windows",
+            System::MacOs => "macOS",
+            System::Linux => "Linux",
+        }
+    }
 }
 
 /// Where add-ons are installed: `rustyfiles-addons` BESIDE rustyfiles' own folder (`%LOCALAPPDATA%\rustyfiles-addons`).
@@ -887,6 +926,19 @@ mod hypersnip_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_addons_systems_come_from_the_names_of_its_files() {
+        let parse = |files: &str| -> super::AddonInfo {
+            serde_json::from_str(&format!(r#"{{"id":"a","name":"A","version":"1","license":"MIT","source":"","files":{{{files}}}}}"#)).unwrap()
+        };
+        let f = r#"{"url":"u","sha256":"s"}"#;
+        use super::System::*;
+        assert_eq!(parse(&format!(r#""x64":{f},"arm64":{f}"#)).systems(), [Windows]);
+        assert_eq!(parse(&format!(r#""macos-x64":{f},"x64":{f},"macos-arm64":{f},"arm64":{f}"#)).systems(), [Windows, MacOs]);
+        assert_eq!(parse(&format!(r#""linux-x64":{f},"macos-arm64":{f}"#)).systems(), [MacOs, Linux]);
+        assert!(parse("").systems().is_empty());
+    }
+
     #[test]
     fn only_a_github_repository_address_is_asked_for_numbers() {
         assert_eq!(super::github_repo("https://github.com/gelenmedya/hyperdownload").as_deref(), Some("gelenmedya/hyperdownload"));
