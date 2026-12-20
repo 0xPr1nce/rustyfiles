@@ -21,3 +21,7 @@ unicode-normalization = "0.1"
 
 [dev-dependencies]
 proptest.workspace = true
+
+[lints.rust]
+# `kani` is set by the Kani verifier (src/proofs.rs), not by cargo
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

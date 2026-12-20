@@ -4,6 +4,7 @@ name: Fuzz
 # night for ten minutes each, so a crafted file that panics, hangs or eats memory is found here and not in a bug report. A release
 # build aborts on a panic, so any crash in these is a crash of the whole program. The fuzz targets live in fuzz/ (cargo-fuzz). They
 # run on Linux: libFuzzer's sanitizer build does not link on Windows MSVC (a dependency of rf-archive is also a cdylib).
+# Kani (the model checker, below) runs on the same schedule.
 # Not on every push or pull request: ten minutes a target is too long for that. By hand: Actions > Fuzz > Run workflow.
 on:
   schedule:
@@ -41,3 +42,15 @@ jobs:
           name: fuzz-crash-${{ matrix.target }}
           path: fuzz/artifacts/${{ matrix.target }}
           if-no-files-found: ignore
+
+  kani:
+    # Model checking: the harnesses in crates/rf-core/src/proofs.rs check small pure functions (index and size arithmetic) for every
+    # input in a range, which no number of fuzzing runs can promise. A few seconds each. Kani has no Windows build, so it is only here.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Kani
+        uses: model-checking/kani-github-action@v1
+        with:
+          args: -p rf-core
