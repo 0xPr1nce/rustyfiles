@@ -2166,8 +2166,11 @@ pub mod git {
 
     /// A git command in `root`, without the file monitor or the untracked cache a repository may name, and with no
     /// terminal to ask a password on.
-    fn git_base(root: &Path) -> Command {
-        let mut c = Command::new("git");
+    fn git_base(root: &Path) -> std::io::Result<Command> {
+        // (the program Settings > Developer > Git names, else `git` from the PATH; one that is not Git is not run)
+        let program = crate::git_program::program();
+        crate::git_program::check(&program)?;
+        let mut c = Command::new(program);
         c.args(["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "--no-optional-locks"])
             .args(["-c", "status.submoduleSummary=false", "-c", "submodule.recurse=false", "-c", "diff.ignoreSubmodules=all"])
             .current_dir(root)
@@ -2175,7 +2178,7 @@ pub mod git {
             .env("GIT_TERMINAL_PROMPT", "0")
             .env_remove("GIT_CONFIG")
             .stdin(Stdio::null());
-        c
+        Ok(c)
     }
 
     fn output(c: &mut Command) -> std::io::Result<Output> { c.output() }
@@ -2184,26 +2187,26 @@ pub mod git {
 
     /// [`git_base`] for reading while browsing: a partial clone is not fetched from, and no commit signature is checked
     /// (that would run the repository's gpg program).
-    fn git_read(root: &Path) -> Command {
-        let mut c = git_base(root);
+    fn git_read(root: &Path) -> std::io::Result<Command> {
+        let mut c = git_base(root)?;
         c.args(["-c", "log.showSignature=false", "-c", "protocol.allow=never"]);
         for p in ["file", "ssh", "git", "http", "https", "ext", "fd"] {
             c.args(["-c", &format!("protocol.{p}.allow=never")]);
         }
         c.env("GIT_NO_LAZY_FETCH", "1").env("GIT_ALLOW_PROTOCOL", "none");
-        c
+        Ok(c)
     }
 
     /// The `-c` arguments that switch off the filters the repository itself defines. A clean / smudge / process filter
     /// is a program, and git runs it to compare files: a downloaded project could start anything just by being browsed.
     /// The user's own filters (the global ones, such as Git LFS) stay.
     fn repo_filter_args(root: &Path) -> Result<Vec<String>> {
-        let scoped = git_base(root).args(["config", "--list", "-z", "--name-only", "--show-scope"]).output().map_err(spawn_err)?;
+        let scoped = git_base(root).map_err(spawn_err)?.args(["config", "--list", "-z", "--name-only", "--show-scope"]).output().map_err(spawn_err)?;
         let (out, scoped) = if scoped.status.success() {
             (scoped, true)
         } else {
             // git before 2.26 has no --show-scope
-            (git_base(root).args(["config", "--list", "-z", "--name-only"]).output().map_err(spawn_err)?, false)
+            (git_base(root).map_err(spawn_err)?.args(["config", "--list", "-z", "--name-only"]).output().map_err(spawn_err)?, false)
         };
         if !out.status.success() {
             // not a repository (yet): there is nothing of the repository's to switch off
@@ -2246,13 +2249,13 @@ pub mod git {
     }
 
     fn git_cmd(root: &Path) -> Result<Command> {
-        let mut c = git_base(root);
+        let mut c = git_base(root).map_err(spawn_err)?;
         c.args(repo_filter_args(root)?);
         Ok(c)
     }
 
     fn run_git(root: &Path, args: &[&str]) -> Result<Output> {
-        let mut c = git_base(root);
+        let mut c = git_base(root).map_err(spawn_err)?;
         c.args(args);
         output(&mut c).map_err(spawn_err)
     }
@@ -2277,7 +2280,7 @@ pub mod git {
 
     pub fn status(repo_root: &Path) -> Result<GitStatus> {
         let overrides = repo_filter_args(repo_root)?;
-        let mut c = git_read(repo_root);
+        let mut c = git_read(repo_root).map_err(spawn_err)?;
         c.args(overrides).args(STATUS);
         let out = output(&mut c).map_err(spawn_err)?;
         if !out.status.success() {
@@ -2805,7 +2808,7 @@ pub mod git {
     /// `git init` in `dir` (created when missing).
     pub fn init(dir: &Path) -> Result<()> {
         std::fs::create_dir_all(dir).map_err(|e| anyhow::Error::new(e).context("the folder could not be created"))?;
-        text_of(git_base(dir).args(["init", "-q"]).output().map_err(spawn_err)?, "the repository could not be started").map(|_| ())
+        text_of(git_base(dir).map_err(spawn_err)?.args(["init", "-q"]).output().map_err(spawn_err)?, "the repository could not be started").map(|_| ())
     }
 
     /// Clones `url` into a new folder under `dest_parent` (named after the repository) and returns that folder.
@@ -2818,7 +2821,7 @@ pub mod git {
         let name = last.strip_suffix(".git").unwrap_or(last);
         let name = if name.is_empty() { "repo" } else { name };
         std::fs::create_dir_all(dest_parent).map_err(|e| anyhow::Error::new(e).context("the destination folder could not be created"))?;
-        let mut c = git_base(dest_parent);
+        let mut c = git_base(dest_parent).map_err(spawn_err)?;
         c.args(["clone", "--progress", "--", url, name]);
         run_streaming(c, "git clone", on_progress)?;
         Ok(dest_parent.join(name))
@@ -2834,7 +2837,7 @@ pub mod git {
 
     /// `git log -1` for `path` (or HEAD when `None`). `None` when there is no such commit.
     pub fn last_commit(root: &Path, path: Option<&Path>) -> Option<Commit> {
-        let mut c = git_read(root);
+        let mut c = git_read(root).ok()?;
         c.args(["log", "-1", "--format=%h%x00%s%x00%an%x00%ct"]);
         if let Some(p) = path {
             c.arg("--").arg(p);
@@ -2876,7 +2879,7 @@ pub mod git {
         if wanted.is_empty() {
             return out;
         }
-        let mut c = git_read(root);
+        let Ok(mut c) = git_read(root) else { return out };
         c.args(["-c", "core.quotepath=false", "log", "--no-renames", "--name-only", "--format=%x01%h%x1f%s%x1f%an%x1f%ct", "--"])
             .arg(if rel.is_empty() { ".".to_string() } else { rel.clone() })
             .stdout(Stdio::piped())
@@ -3045,11 +3048,179 @@ u UU N... 100644 100644 100644 100644 a b c conflict.txt\0";
     }
 }
 
+/// The Git program the Git commands run (Settings > Developer > "Git"): `git` from the PATH, or a program the user chose, and the
+/// version it answers with. As stubs, Settings always said "Git not found" and a chosen program was not used. Linux starts the
+/// program itself, with no shell between it and its arguments (rf-win's wslgit checks have nothing to guard here).
 pub mod git_program {
-    pub fn set(_program: &str) {}
-    pub fn peek(_setting: &str) -> (Option<Option<String>>, bool) { (Some(None), true) }
-    pub fn refresh(_setting: &str) -> bool { false }
-    pub fn forget(_setting: &str) {}
+    use std::collections::HashMap;
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    use std::sync::{Mutex, MutexGuard};
+    use std::time::{Duration, Instant};
+
+    /// What runs when no program is chosen: looked for on the PATH.
+    const AUTOMATIC: &str = "git";
+    /// What was seen is taken as it is for this long before the interface has it looked at again.
+    const FRESH: Duration = Duration::from_secs(15);
+    /// A program that has not answered by then is not Git.
+    const LONGEST: Duration = Duration::from_secs(10);
+
+    static CHOSEN: Mutex<String> = Mutex::new(String::new());
+
+    /// Sets the program Git commands run: a path or a name, or empty for `git` from the PATH.
+    pub fn set(program: &str) {
+        *CHOSEN.lock().unwrap_or_else(|e| e.into_inner()) = program.trim().trim_matches('"').to_string();
+    }
+
+    /// The program Git commands run now. A relative path with a folder in it is not taken: Git runs inside the repository, so it
+    /// would name a program out of the repository being browsed.
+    pub(crate) fn program() -> String {
+        usable(&CHOSEN.lock().unwrap_or_else(|e| e.into_inner())).to_string()
+    }
+
+    fn usable(chosen: &str) -> &str {
+        if chosen.is_empty() || (chosen.contains('/') && !chosen.starts_with('/')) { AUTOMATIC } else { chosen }
+    }
+
+    /// To be asked before a Git command runs: an error when the chosen program is not Git (it did not answer `--version` as Git
+    /// does), so that a program picked by mistake (gitk, an editor) is not started for every folder browsed. Always fine for `git`
+    /// from the PATH. Blocking the first time a program is seen.
+    pub(crate) fn check(program: &str) -> std::io::Result<()> {
+        if program == AUTOMATIC || known(program).version.is_some() {
+            return Ok(());
+        }
+        Err(std::io::ErrorKind::NotFound.into())
+    }
+
+    /// What `program` is, looked at now unless it was a moment ago (or it did not answer: that is not tried again by itself).
+    fn known(program: &str) -> Seen {
+        let before = seen().get(program).cloned();
+        match before {
+            Some(s) if s.version.is_some() || s.hung || s.at.elapsed() < FRESH => s,
+            _ => look(program),
+        }
+    }
+
+    #[derive(Clone)]
+    struct Seen {
+        /// The version it answered with; `None`: it is not there, or it is not Git.
+        version: Option<String>,
+        /// It was started and did not answer: not tried again by itself.
+        hung: bool,
+        at: Instant,
+    }
+
+    fn seen() -> MutexGuard<'static, HashMap<String, Seen>> {
+        static SEEN: std::sync::LazyLock<Mutex<HashMap<String, Seen>>> = std::sync::LazyLock::new(Default::default);
+        SEEN.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The program a setting's text names.
+    fn named(setting: &str) -> &str {
+        let program = setting.trim().trim_matches('"');
+        if program.is_empty() { AUTOMATIC } else { program }
+    }
+
+    /// The version out of what `git --version` prints ("git version 2.48.1").
+    fn version_in(text: &str) -> Option<String> {
+        text.lines().find_map(|l| l.trim().strip_prefix("git version ")?.split_whitespace().next().map(str::to_string))
+    }
+
+    /// Runs `program --version`: the version, and whether it had to be stopped.
+    fn ask(program: &str) -> (Option<String>, bool) {
+        let spawned = Command::new(program)
+            .arg("--version")
+            .current_dir(std::env::temp_dir())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn();
+        let mut child = match spawned {
+            Ok(child) => child,
+            Err(e) => {
+                log::info!("git: {program}: {e}");
+                return (None, false);
+            }
+        };
+        let Some(out) = child.stdout.take() else { return (None, false) };
+        let (tx, rx) = std::sync::mpsc::channel();
+        // (a thread of its own, left behind when the program does not end: something it started may keep the pipe open)
+        std::thread::spawn(move || {
+            let mut text = Vec::new();
+            let _ = out.take(16 * 1024).read_to_end(&mut text);
+            let _ = tx.send(text);
+        });
+        let text = rx.recv_timeout(LONGEST);
+        let _ = child.kill();
+        let _ = child.wait();
+        match text {
+            Ok(text) => (version_in(&String::from_utf8_lossy(&text)), false),
+            Err(_) => (None, true),
+        }
+    }
+
+    fn look(program: &str) -> Seen {
+        let (version, hung) = ask(program);
+        let now = Seen { version, hung, at: Instant::now() };
+        seen().insert(program.to_string(), now.clone());
+        now
+    }
+
+    /// The version of the program `setting` names, as last seen (`None`: not looked at yet; `Some(None)`: no Git there), and whether
+    /// that is recent enough to leave it.
+    pub fn peek(setting: &str) -> (Option<Option<String>>, bool) {
+        match seen().get(named(setting)) {
+            Some(s) => (Some(s.version.clone()), s.hung || s.at.elapsed() < FRESH),
+            None => (None, false),
+        }
+    }
+
+    /// Looks at the program `setting` names; says whether its version is another than before. Blocking.
+    pub fn refresh(setting: &str) -> bool {
+        let program = named(setting);
+        let before = seen().get(program).map(|s| s.version.clone());
+        before != Some(look(program).version)
+    }
+
+    /// Forgets what was seen of the program `setting` names (it was chosen again: one that did not answer gets another try).
+    pub fn forget(setting: &str) {
+        seen().remove(named(setting));
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_version_is_read_from_what_git_prints() {
+            assert_eq!(version_in("git version 2.48.1\n").as_deref(), Some("2.48.1"));
+            assert_eq!(version_in("hello\ngit version 2.43.0").as_deref(), Some("2.43.0"));
+            assert_eq!(version_in("usage: something"), None);
+            assert_eq!(named(""), "git");
+            assert_eq!(named(" \"/opt/git/bin/git\" "), "/opt/git/bin/git");
+        }
+
+        #[test]
+        fn a_program_that_is_not_there_is_no_git() {
+            let missing = std::env::temp_dir().join(format!("rf-no-git-{}", std::process::id())).display().to_string();
+            assert!(refresh(&missing) || peek(&missing).0 == Some(None));
+            assert_eq!(peek(&missing).0, Some(None));
+            forget(&missing);
+            assert_eq!(peek(&missing).0, None);
+            // (a chosen program that is not Git is not run)
+            assert_eq!(check(&missing).unwrap_err().kind(), std::io::ErrorKind::NotFound);
+            assert!(check("git").is_ok());
+        }
+
+        #[test]
+        fn a_relative_program_path_is_not_taken() {
+            assert_eq!(usable("bin/git"), "git");
+            assert_eq!(usable("./git"), "git");
+            assert_eq!(usable("/opt/git/bin/git"), "/opt/git/bin/git");
+            assert_eq!(usable("git2"), "git2");
+            assert_eq!(usable(""), "git");
+        }
+    }
 }
 
 pub mod handover {
