@@ -167,7 +167,8 @@ mod tests {
         let now = facts(true, true, true, false, false);
         assert_eq!(plan(Mode::Instead, &Facts { start_with_windows: true, ..now }, false), Plan::default());
         let p = plan(Mode::WithDock, &now, false);
-        assert_eq!(p, Plan { dock: Some(true), start_with_windows: Some(true), ..Plan::default() });
+        // (on Linux the sign-in start is not part of a mode: `plan` leaves it to its own switch)
+        assert_eq!(p, Plan { dock: Some(true), start_with_windows: (!cfg!(target_os = "linux")).then_some(true), ..Plan::default() });
         // going back beside leaves the background and the start alone
         let p = plan(Mode::Beside, &now, false);
         assert_eq!((p.background, p.start_with_windows), (None, None));

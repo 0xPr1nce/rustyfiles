@@ -5693,8 +5693,6 @@ fn git_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
     )
 }
 
-/// The text editors a file can be edited in with F4 (or the toolbar's "Edit"): Notepad, the usual ones that are installed, the code
-/// editors found for "Open in editor", or any program through "Browse".
 /// What "automatic" is in the text editor card: Notepad on Windows.
 #[cfg(not(target_os = "linux"))]
 fn automatic_text_editor(_cx: &mut App) -> String {
@@ -5722,6 +5720,8 @@ fn automatic_text_editor(cx: &mut App) -> String {
     }
 }
 
+/// The text editors a file can be edited in with F4 (or the toolbar's "Edit"): Notepad, the usual ones that are installed, the code
+/// editors found for "Open in editor", or any program through "Browse".
 fn text_editor_card(p: &Palette, s: &Settings, code_editors: &[rf_win::editors::Editor], cx: &mut App) -> AnyElement {
     // (looked for once: a few files in the programs folders)
     static FOUND: std::sync::OnceLock<Vec<(&'static str, String)>> = std::sync::OnceLock::new();
