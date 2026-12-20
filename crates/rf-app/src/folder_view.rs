@@ -3868,7 +3868,12 @@ impl FolderView {
                 let mut es = Vec::new();
                 let mut ps: Vec<Arc<std::path::Path>> = Vec::new();
                 for p in paths {
-                    let Ok(m) = std::fs::symlink_metadata(&p) else { continue };
+                    let Ok(lmeta) = std::fs::symlink_metadata(&p) else { continue };
+                    let is_link = lmeta.file_type().is_symlink();
+                    #[cfg(not(windows))]
+                    let m = if is_link { std::fs::metadata(&p).unwrap_or(lmeta) } else { lmeta };
+                    #[cfg(windows)]
+                    let m = lmeta;
                     let kind = if m.is_dir() { rf_core::EntryKind::Dir } else { rf_core::EntryKind::File };
                     #[cfg(windows)]
                     let (size, mod_ms, cre_ms, attrs) = (
@@ -3882,9 +3887,13 @@ impl FolderView {
                         let ms = |t: std::io::Result<std::time::SystemTime>| {
                             t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64)
                         };
-                        (if m.is_dir() { 0 } else { m.len() }, ms(m.modified()), ms(m.created()), 0u32)
+                        let mut a = 0u32;
+                        if m.is_dir() { a |= rf_core::entry::attrs::DIRECTORY; }
+                        if is_link { a |= rf_core::entry::attrs::REPARSE_POINT; }
+                        (if m.is_dir() { 0 } else { m.len() }, ms(m.modified()), ms(m.created()), a)
                     };
-                    let (entry, parent) = tagged_hit(&p, kind, size, mod_ms, cre_ms, attrs);
+                    let (mut entry, parent) = tagged_hit(&p, kind, size, mod_ms, cre_ms, attrs);
+                    entry.link = is_link;
                     es.push(entry);
                     ps.push(parent);
                 }
@@ -14377,15 +14386,27 @@ fn send_index_hits(paths: &[PathBuf], tx: &mpsc::UnboundedSender<Msg>, cancel: &
     use std::os::windows::fs::MetadataExt;
     let ms = |t: std::io::Result<std::time::SystemTime>| t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64);
     let row = |p: &PathBuf| -> Option<(Entry, Arc<std::path::Path>)> {
-        let m = std::fs::symlink_metadata(p).ok()?;
+        let lmeta = std::fs::symlink_metadata(p).ok()?;
+        let is_link = lmeta.file_type().is_symlink();
+        #[cfg(not(windows))]
+        let m = if is_link { std::fs::metadata(p).unwrap_or(lmeta) } else { lmeta };
+        #[cfg(windows)]
+        let m = lmeta;
         let kind = if m.is_dir() { rf_core::EntryKind::Dir } else { rf_core::EntryKind::File };
         let name = p.file_name()?.to_string_lossy().into_owned();
         let parent: Arc<std::path::Path> = p.parent().unwrap_or(p).into();
         #[cfg(windows)]
         let attrs = m.file_attributes();
         #[cfg(not(windows))]
-        let attrs = 0u32;
-        Some((Entry::new(&name, kind, if m.is_dir() { 0 } else { m.len() }, ms(m.modified()), ms(m.created()), attrs), parent))
+        let attrs = {
+            let mut a = 0u32;
+            if m.is_dir() { a |= rf_core::entry::attrs::DIRECTORY; }
+            if is_link { a |= rf_core::entry::attrs::REPARSE_POINT; }
+            a
+        };
+        let mut entry = Entry::new(&name, kind, if m.is_dir() { 0 } else { m.len() }, ms(m.modified()), ms(m.created()), attrs);
+        entry.link = is_link;
+        Some((entry, parent))
     };
     let mut sent = 0usize;
     for batch in paths.chunks(2000) {

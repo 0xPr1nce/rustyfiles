@@ -1606,7 +1606,8 @@ pub mod fileinfo {
 
     pub fn info(path: &Path) -> std::io::Result<Info> {
         use std::os::unix::fs::MetadataExt;
-        let meta = std::fs::symlink_metadata(path)?;
+        // Follow symlinks so a symlink to a folder reports `is_dir: true`, falling back to `symlink_metadata` for broken links.
+        let meta = std::fs::metadata(path).or_else(|_| std::fs::symlink_metadata(path))?;
         let is_dir = meta.is_dir();
         Ok(Info {
             is_dir,
@@ -4017,7 +4018,10 @@ pub mod listing {
             let Ok(de) = item else { continue };
             let name = de.file_name().to_string_lossy().into_owned();
             let link = de.file_type().map_or(false, |ft| ft.is_symlink());
-            let Ok(meta) = de.metadata().or_else(|_| std::fs::symlink_metadata(de.path())) else { continue };
+            // On Unix `DirEntry::metadata()` calls `lstat` and never follows symlinks, so a symlink to a folder
+            // had `is_dir() == false` and opened via `xdg-open` instead of navigating inside rustyfiles. Follow
+            // symlinks via `fs::metadata` (matching `stat_entry`) and fall back to `de.metadata()` for broken links.
+            let Ok(meta) = (if link { std::fs::metadata(de.path()).or_else(|_| de.metadata()) } else { de.metadata() }) else { continue };
             batch.push(entry_from(&name, &meta, link));
             total += 1;
             if batch.len() >= cap {
