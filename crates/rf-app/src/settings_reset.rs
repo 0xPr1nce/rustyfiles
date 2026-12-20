@@ -93,6 +93,10 @@ pub fn reset_fields(settings: &mut Settings, sub: Sub) {
             copy_field(settings, &defaults, field);
         }
     }
+    // (what a theme bundle replaced is put back when the theme goes: after a reset of the theme page it would bring old values back)
+    if fields_on(sub).contains(&"theme_folder") {
+        settings.before_bundle = None;
+    }
 }
 
 /// The reset-all (issue 2143): every field that belongs to a page, plus the few that belong to none, back to its default —

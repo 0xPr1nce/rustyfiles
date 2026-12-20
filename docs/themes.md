@@ -84,7 +84,7 @@ A ready example: [`docs/themes/Solarized`](themes/Solarized/theme.toml) holds So
 The store accepts a single palette as before. For a bundle, point the same
 `file.url` at a file ending in `.zip` and set `file.sha256` to the digest of
 the whole ZIP. Put `theme.toml` at the archive root, without a wrapper directory.
-Keep at least one valid palette colour. Optional assets include `background.png`,
+Keep at least one valid palette colour, a font or a text size. Icon PNGs are at most 1024 × 1024. Optional assets include `background.png`,
 `preview.png`, `icons/` (see below), and `NOTICE.txt`, `LICENSE` or `LICENSE.txt`.
 Font files in `fonts/` (.ttf, .otf and LICENSE.txt) travel as data only.
 Use letters and digits from ASCII, hyphens and underscores for icon stems

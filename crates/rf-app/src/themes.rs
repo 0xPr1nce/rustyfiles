@@ -61,6 +61,8 @@ pub fn list() -> Vec<String> {
         .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
         .map(|e| e.file_name().to_string_lossy().into_owned())
+        // (a store install unpacks into `.<id>.<pid>.install` first: one left by a crash is not a theme)
+        .filter(|n| !n.starts_with('.'))
         .collect();
     v.sort_by_key(|s| s.to_lowercase());
     v

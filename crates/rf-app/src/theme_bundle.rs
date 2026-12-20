@@ -115,7 +115,9 @@ pub(crate) fn install(path: &Path, root: &Path, id: &str, cancelled: &dyn Fn() -
             if name.starts_with("fonts/") && !stage.join("fonts").exists() {
                 fs::create_dir(stage.join("fonts"))?;
             }
-            ensure!(size > 0 && size <= limit, "invalid asset size");
+            // (a licence or notice file may be empty; a picture, a font or theme.toml may not)
+            let may_be_empty = matches!(name.as_str(), "LICENSE" | "LICENSE.txt" | "NOTICE.txt" | "fonts/LICENSE.txt");
+            ensure!((size > 0 || may_be_empty) && size <= limit, "invalid asset size");
             let mut out = fs::File::create_new(stage.join(&name))?;
             ensure!(std::io::copy(&mut file.take(size + 1), &mut out)? == size, "wrong asset size");
             left -= size;
@@ -125,12 +127,14 @@ pub(crate) fn install(path: &Path, root: &Path, id: &str, cancelled: &dyn Fn() -
                 ensure!(reader.format() == Some(image::ImageFormat::Png), "invalid PNG");
                 let (w,h) = reader.into_dimensions()?;
                 ensure!(w <= 8192 && h <= 8192 && u64::from(w)*u64::from(h) <= 36_000_000, "oversized PNG");
+                // an icon is decoded whole for every tile that shows it: a large one costs that memory many times over
+                ensure!(!name.starts_with("icons/") || (w <= 1024 && h <= 1024), "oversized icon");
             }
         }
         let bytes = fs::read(stage.join("theme.toml"))?;
         let text = crate::themes::toml_text(&bytes).ok_or_else(|| anyhow::anyhow!("invalid theme text"))?;
-        let (dark, light) = crate::themes::parse_colors(&text).map_err(anyhow::Error::msg)?;
-        ensure!(!dark.is_empty() || !light.is_empty(), "missing palette");
+        let theme = crate::themes::parse(&text).map_err(anyhow::Error::msg)?;
+        ensure!(theme.has_overrides(), "the theme changes nothing");
         appearance(&stage)?;
         ensure!(!cancelled(), "cancelled");
         fs::rename(&stage, &target)?;
