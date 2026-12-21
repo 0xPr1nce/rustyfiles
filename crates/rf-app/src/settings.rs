@@ -1402,6 +1402,12 @@ pub struct Settings {
     /// The downloaded update version the user put off with Later on its card (issue 2076): it waits for the Restart button
     /// instead of being applied by itself at the next start. A newer version is offered again.
     pub dismissed_update: Option<String>,
+    /// The "What's new" tab that opens once in the first window after an update. ON by default, an exception to the rule that
+    /// a new setting starts off: a page nobody is shown is no page. One switch (Settings → About) turns it off.
+    pub show_whats_new: bool,
+    /// The last version (its x.y.z) this copy decided the "What's new" page for, shown or not. Empty on a copy from before the page
+    /// existed and on a new install (`whats_new::decide` tells them apart).
+    pub whats_new_seen: String,
     /// The one-time "star it on GitHub" strip: first start (Unix ms), starts so far, and
     /// whether it was answered (starred or dismissed).
     pub first_start_ms: i64,
@@ -2507,6 +2513,8 @@ impl Default for Settings {
             auto_update: true,
             beta_updates: UpdateChannel::Stable,
             dismissed_update: None,
+            show_whats_new: true,
+            whats_new_seen: String::new(),
             first_start_ms: 0,
             starts: 0,
             star_asked: false,

@@ -36,6 +36,7 @@ use crate::settings_nav::Sub;
 /// - `quick_setup_clicked`: the setup suggestions a hand already clicked.
 /// - `seasonal_notice`, `seasonal_strip_seen`: the seasons whose notice was already answered or sent.
 /// - `tip_answered_ms`, `tips_done`, `tips_waiting`: the tips already shown or answered.
+/// - `whats_new_seen`: the version whose "What's new" page was already decided on; resetting it would show the page again.
 /// - `dock_one_switch`: set once a build with the one switch has read the file; the parts it held off are `migrate`'s business.
 /// - `parts_unnamed_in_old_file`: serde-skipped, the migration's working set; never in the file to begin with.
 const KEEP_ALWAYS: &[&str] = &[
@@ -44,7 +45,7 @@ const KEEP_ALWAYS: &[&str] = &[
     "donate_never", "donate_next_ms", "donate_seen", "first_start_ms", "live_wallpaper_notice_due", 
     "live_wallpaper_offered", "parts_unnamed_in_old_file", "quick_setup_clicked", 
     "seasonal_notice", "seasonal_strip_seen", "star_asked", "starts", "tip_answered_ms", 
-    "tips_done", "tips_waiting", 
+    "tips_done", "tips_waiting", "whats_new_seen", 
     "seasonal_reset_done",
 ];
 
@@ -247,7 +248,7 @@ const FIELD_NAMES: &[&str] = &[
     "desktop_icon_control_panel", "desktop_show_icons", "desktop_corner_radius", 
     "desktop_live_wallpaper", "live_wallpaper_offered", "live_wallpaper_notice_due", 
     "desktop_copy_windows", "ferry_enabled", "ferry_visibility", "ferry_name", "ferry_inbox", 
-    "hd_downloads", "ferry_auto_accept_trusted", 
+    "hd_downloads", "ferry_auto_accept_trusted", "show_whats_new", "whats_new_seen", 
     "accent_active_tab", "accent_address_bar", "accent_commandbar", "archive_choices", "cursor_blur", "cursor_blur_hide", "cursor_blur_length", "cursor_blur_opacity", "cursor_blur_speed", "cursor_shake", "details_name_only", "dialog_placement", "dock_backdrop_hide_maximized", "dock_bar_app_theme", "dock_hyperisland", "dock_icon_shadow", "dock_keep_thin_on_hover", "dock_language_hint", "dock_left_centre", "dock_left_centre_space", "dock_reveal_delay", "dock_show_task_manager", "dock_start_app_overview", "dock_start_icon", "dock_tray_all_icons", "dock_volume_mixer", "dock_win_search", "dock_window_titles", "double_click_closes_tab", "folder_animations", "folder_size_on_hover", "heatmap_style", "hg_flat_maximized", "home_drives_list", "new_tabs_beside", "paste_image_format", "preview_autoplay_video", "preview_compare", "preview_narrow_mode", "quicklook_path", "seasonal_decor_no_dock", "seasonal_reset_done", "shell_volume_keys", "sidebar_groups_on", "sidebar_recent", "snip_sound", "space_seer", "usb_stop_hotkey", "usb_stop_hotkey_keys", "vertical_tabs", "vertical_tabs_collapsed", "vertical_tabs_width",
 ];
 
@@ -302,7 +303,7 @@ const FIELDS_ON: &[(Sub, &[&str])] = &[
     (Sub::Developer, &["git_integration", "git_path", "ide_button", "ide_path", "state_api", "terminal_path", "terminal_profile", "terminal_arguments", "text_editor_path"]),
     (Sub::Diagnostics, &[]),
     (Sub::Speed, &[]),
-    (Sub::About, &["auto_update", "beta_updates"]),
+    (Sub::About, &["auto_update", "beta_updates", "show_whats_new"]),
 ];
 
 #[cfg(test)]

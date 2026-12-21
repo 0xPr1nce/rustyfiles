@@ -2454,6 +2454,7 @@ impl FolderView {
             Location::Shell { .. } => L::Usb,
             Location::DiskUsage(_) => L::ChartPie,
             Location::Downloads => L::ArrowDownToLine,
+            Location::WhatsNew => L::Sparkles,
             Location::Path(p) if rf_win::network::server_root(p).is_some() => L::Server,
             // the archive itself or a folder inside it (name check only: no disk access here, not even for a `.001` name)
             Location::Path(p) if crate::archive_view::is_browsable_path_by_name(p) => L::FileArchive,
@@ -7830,7 +7831,7 @@ impl FolderView {
         // Settings → "tc_keys", Total Commander's keys: Space marks or unmarks the item under the cursor (it stays), * marks all or
         // none, F3 is the preview (Space's, upstream). The list has the keyboard here, so a text box never gets these; a name being
         // typed ahead keeps its Space.
-        let tc_list = self.tc_on && !matches!(self.location(), Location::Home | Location::Settings | Location::DiskUsage(_) | Location::Downloads);
+        let tc_list = self.tc_on && !matches!(self.location(), Location::Home | Location::Settings | Location::DiskUsage(_) | Location::Downloads | Location::WhatsNew);
         if tc_list && self.renaming.is_none() && !m.control && !m.alt && !m.platform {
             let typing = !self.typeahead.0.is_empty() && now.duration_since(self.typeahead.1) <= std::time::Duration::from_millis(900);
             let star = ev.keystroke.key_char.as_deref() == Some("*");
@@ -8556,7 +8557,8 @@ impl FolderView {
             return;
         }
         let handle = match self.location() {
-            Location::Settings => self.settings_scroll.clone(),
+            // (the What's new page scrolls with the same handle: only the shown page's tab draws it)
+            Location::Settings | Location::WhatsNew => self.settings_scroll.clone(),
             Location::Home | Location::DiskUsage(_) | Location::Downloads | Location::RecycleBin => return,
             _ if self.view_mode == ViewMode::Columns => return,
             _ => self.scroll.0.borrow().base_handle.clone(),
@@ -13300,6 +13302,10 @@ impl Render for FolderView {
                     }
                 };
                 self.wrap_nav_anim(div().size_full().child(dv).into_any_element(), true)
+            }
+            Location::WhatsNew => {
+                // (no slide of the tab's content on top: the page enters by itself, a stagger of its parts)
+                crate::whats_new::render(&p, cx, &self.settings_scroll)
             }
             Location::RecycleBin => {
                 let rv = self.bin_view(cx);

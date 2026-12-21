@@ -408,6 +408,7 @@ const SEARCH_WORDS: &[(&str, &str)] = &[
     ("Pencere kapatılınca arka planda çalışmaya devam et", "background tray fast start win+e speed arka plan tepsi hızlı açılış"),
     ("Windows başladığında rustyfiles'ı aç", "startup autostart boot sign in başlangıç otomatik başlat açılış"),
     ("Oturum açıldığında rustyfiles'ı aç", "startup autostart boot sign in login başlangıç otomatik başlat açılış"),
+    ("Güncellemeden sonra yenilikleri göster", "whats new changelog release notes update tab page yenilikler sürüm notları güncelleme sekme"),
     ("Masaüstüne kar yağsın", "snow falling desktop wallpaper new year christmas winter flakes kar masaüstü yılbaşı снег рабочий стол новый год снежинки"),
     ("Kar tanesi sayısı", "snow flakes amount density many thick kar yoğunluk снег снежинки количество густота плотность"),
     ("Kar tanesi boyutu", "snow flake size big small kar büyüklük снег размер снежинок крупные мелкие"),
@@ -7288,6 +7289,23 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
             cx,
         ),
     ];
+    // The "What's new" tab after an update: its switch (on by default), and a row that opens the page of this version again when it has one
+    let mut own_updates = own_updates;
+    own_updates.push(card(
+        p,
+        L::Sparkles,
+        t!("Güncellemeden sonra yenilikleri göster"),
+        Some(t!("Güncellemeden sonra açılan ilk pencerede, yeni sürümün getirdiklerini anlatan bir sekme bir kez açılır.")),
+        sw("whats-new", p, s.show_whats_new, |s, v| s.show_whats_new = v),
+    ));
+    if crate::whats_new::has_page_for_running_version() {
+        // (deferred: this click runs inside the window's update, which the workspace's own window update cannot nest in)
+        own_updates.push(link_row(p, "whats-new-open", L::Sparkles, t!("Yenilikler"), Some(t!("Bu sürümde neler yeni, bir sekmede.")), |_, cx| {
+            cx.defer(|cx| {
+                crate::workspace::show_whats_new(cx);
+            });
+        }));
+    }
     // (after the update card: the wordmark, the version, the update card)
     v.splice(3..3, own_updates);
     v
