@@ -679,11 +679,17 @@ mod tests {
         .join()
         .unwrap();
 
-        let _ = std::fs::remove_dir_all(&root);
         let paths = got.expect("cross-folder data_object GetData(CF_HDROP)");
-        assert_eq!(paths.len(), 2, "expected 2 files in CF_HDROP, got {paths:?}");
-        assert!(paths.contains(&f1), "missing {f1:?} in {paths:?}");
-        assert!(paths.contains(&f2), "missing {f2:?} in {paths:?}");
+        // Canonicalize before removing the temp folder because std::env::temp_dir() may use
+        // an 8.3 short name (e.g. RUNNER~1) while DragQueryFileW returns the long name.
+        let norm = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let got_norm: Vec<PathBuf> = paths.iter().map(|p| norm(p)).collect();
+        let f1_norm = norm(&f1);
+        let f2_norm = norm(&f2);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(got_norm.len(), 2, "expected 2 files in CF_HDROP, got {paths:?}");
+        assert!(got_norm.contains(&f1_norm), "missing {f1_norm:?} in {got_norm:?}");
+        assert!(got_norm.contains(&f2_norm), "missing {f2_norm:?} in {got_norm:?}");
     }
 
     #[test]
