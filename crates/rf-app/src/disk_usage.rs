@@ -582,7 +582,8 @@ impl Render for DiskUsageView {
                     .on_mouse_down(MouseButton::Middle, cx.listener(move |v, _, _, cx| v.open_in_new_tab(id, cx)))
                     .child(Icon::new(icons::icon_for(cat)).size(px(16.)).text_color(theme::kind_color(cat, p.dark)))
                     .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(t.name(id).to_string()))
-                    .child(div().w(px(76.)).flex_shrink_0().text_right().text_color(p.text_secondary).child(format::size(w)))
+                    // (at least this wide: Arabic's "99.9 ميغابايت" needs more and would wrap into a second line)
+                    .child(div().min_w(px(76.)).flex_shrink_0().text_right().whitespace_nowrap().text_color(p.text_secondary).child(format::size(w)))
                     .child(
                         div()
                             .w(px(64.))
@@ -734,7 +735,7 @@ impl Render for DiskUsageView {
         let focus = hover.or(selected).unwrap_or(cur);
         let foot = {
             let path = t.path(focus);
-            let mut s = format!("{}  ·  {}", path.to_string_lossy(), format::size(t.weight(focus, metric)));
+            let mut s = format!("{}  ·  {}", path.to_string_lossy(), crate::rtl::size_after_name(&format::size(t.weight(focus, metric))));
             if t.is_dir(focus) {
                 s.push_str(&format!("  ·  {}", format!("{} {}", count(t.files(focus) as u64), t!("dosya"))));
             }

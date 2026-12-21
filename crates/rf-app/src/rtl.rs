@@ -79,12 +79,19 @@ pub fn keep_edit_isolate<M: InputModeKind>(state: &Entity<InputBaseState<M>>, wi
 }
 
 /// The drive card capacity line with its free word between the two sizes. The line opens with the free size and its Latin unit is the first strong character. A plain line is then laid out left to right and the Arabic free word pulls the number and unit pairs apart. Each pair keeps its own left to right isolate here. The whole line takes a right to left isolate when the free word needs one so it reads in Arabic order. (issue 2588)
+/// With Arabic units the first strong character is Arabic already, so the plain line reads right as it is.
 pub fn capacity_line(free: &str, free_word: &str, total: &str) -> String {
-    if has_rtl(free_word) {
+    if has_rtl(free_word) && !first_strong_is_rtl(free) {
         format!("\u{2067}\u{2066}{free}\u{2069} {free_word} / \u{2066}{total}\u{2069}\u{2069}")
     } else {
         format!("{free} {free_word} / {total}")
     }
+}
+
+/// A size for a line that opens with a Latin path or name. Such a line runs left to right, which parts an Arabic unit from its
+/// number. The size is embedded right to left (U+202B, U+202C); on Windows an isolate (U+2067) changed nothing here.
+pub fn size_after_name(size: &str) -> String {
+    if first_strong_is_rtl(size) { format!("\u{202B}{size}\u{202C}") } else { size.to_owned() }
 }
 
 pub fn handle_key_down<T: 'static, M: InputModeKind>(
@@ -507,6 +514,18 @@ mod tests {
     fn a_capacity_line_keeps_each_size_with_its_unit_in_arabic() {
         assert_eq!(capacity_line("120 GB", "فارغ", "1.00 TB"), "\u{2067}\u{2066}120 GB\u{2069} فارغ / \u{2066}1.00 TB\u{2069}\u{2069}");
         assert_eq!(capacity_line("120 GB", "free", "1.00 TB"), "120 GB free / 1.00 TB");
+    }
+
+    #[test]
+    fn a_capacity_line_with_arabic_units_needs_no_marks() {
+        assert_eq!(capacity_line("120 غيغابايت", "فارغ", "1.00 تيرابايت"), "120 غيغابايت فارغ / 1.00 تيرابايت");
+    }
+
+    #[test]
+    fn a_size_after_a_latin_name_is_embedded_only_with_an_arabic_unit() {
+        assert_eq!(size_after_name("3.70 غيغابايت"), "\u{202B}3.70 غيغابايت\u{202C}");
+        assert_eq!(size_after_name("3.70 GB"), "3.70 GB");
+        assert_eq!(size_after_name("3,70 ГБ"), "3,70 ГБ");
     }
 
     #[test]

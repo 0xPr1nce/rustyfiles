@@ -11651,11 +11651,10 @@ impl FolderView {
                     )
                     .child(
                         div()
-                            .w(px(80.))
+                            // (at least this wide: Arabic's "1023 ميغابايت" needs more and would be cut)
+                            .min_w(px(80.))
                             .flex_shrink_0()
                             .text_right()
-                            .overflow_hidden()
-                            .text_ellipsis()
                             .whitespace_nowrap()
                             .text_color(p.text_secondary)
                             .child(size_text),

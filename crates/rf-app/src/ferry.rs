@@ -470,7 +470,7 @@ fn texts(q: &Question) -> (String, Vec<String>, Option<String>, &'static str, &'
                 1 => o.names[0].clone(),
                 n => format!("{} {} {}", o.names[0], t!("ve"), crate::i18n::items(n - 1)),
             };
-            let mut lines = vec![format!("{} · {}", what, rf_core::format::size(o.total_bytes))];
+            let mut lines = vec![format!("{} · {}", what, crate::rtl::size_after_name(&rf_core::format::size(o.total_bytes)))];
             // (a device that was never paired can call itself anything)
             if !o.trusted {
                 lines.push(t!("Eşleşmemiş cihaz: adı doğrulanamaz").to_string());
@@ -552,7 +552,7 @@ fn incoming_started(offer: &Offer, cx: &mut App) {
         1 => offer.names[0].clone(),
         n => format!("{} {} {}", offer.names[0], t!("ve"), crate::i18n::items(n - 1)),
     };
-    let line = format!("{what} · {}", rf_core::format::size(offer.total_bytes));
+    let line = format!("{what} · {}", crate::rtl::size_after_name(&rf_core::format::size(offer.total_bytes)));
     let shown = toasts_usable()
         && cx.global::<Ferry>().events.clone().is_some_and(|tx| {
             let title = format!("{} {}", offer.from_name, t!("dosya gönderiyor"));
