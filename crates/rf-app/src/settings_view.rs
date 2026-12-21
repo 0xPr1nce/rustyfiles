@@ -2114,7 +2114,7 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     #[cfg(target_os = "linux")]
     let date_help = t!("Uygulama: yakın zamanlar \"5 dakika önce\", eskileri sistemin biçiminde; Sistem: her zaman sistemin tarih ve saat biçimi; Evrensel: 2026-11-05 13:45");
     let lang_help = s.language.resolve().is_rtl().then(|| {
-        t!("Right-to-left layout is not built yet; translated text is shown in the left-to-right layout.")
+        t!("Sağdan sola yerleşim henüz hazır değil: çeviri soldan sağa yerleşimde gösterilir.")
     });
     let mut v = vec![
         card(
