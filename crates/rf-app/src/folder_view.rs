@@ -852,6 +852,29 @@ struct Marquee {
     start: Point<Pixels>,
     cur: Point<Pixels>,
     base: HashSet<u32>,
+    /// Ctrl was held: the items under the box flip against `base` instead of joining it, so a box over selected items takes them
+    /// off, as in Explorer (issue 4633).
+    toggle: bool,
+}
+
+/// The selection a box gives: the items under it (`band`) join `base`, or with Ctrl (`toggle`) flip against it (issue 4633).
+fn marquee_selection(base: &HashSet<u32>, band: HashSet<u32>, toggle: bool) -> HashSet<u32> {
+    if toggle { base.symmetric_difference(&band).copied().collect() } else { base.union(&band).copied().collect() }
+}
+
+#[cfg(test)]
+mod marquee_ctrl_tests {
+    use super::marquee_selection;
+    use std::collections::HashSet;
+
+    #[test]
+    fn a_ctrl_box_over_selected_items_takes_them_off() {
+        let base: HashSet<u32> = [1, 2, 3, 4].into();
+        let band: HashSet<u32> = [3, 4, 5].into();
+        assert_eq!(marquee_selection(&base, band.clone(), true), [1, 2, 5].into());
+        assert_eq!(marquee_selection(&base, band, false), [1, 2, 3, 4, 5].into(), "without Ctrl the box adds");
+        assert_eq!(marquee_selection(&base, HashSet::new(), true), base, "a box over nothing changes nothing");
+    }
 }
 
 pub enum FolderEvent {
@@ -5982,7 +6005,9 @@ impl FolderView {
             window.request_animation_frame();
         }
         let ext = ExtDisplay::from_settings(cx.global::<crate::settings::Settings>());
-        let widths = self.list_column_widths(rows, ext, list_chrome(cx), window);
+        // the name being typed while an item is renamed: its column follows it (issue 4639)
+        let renaming = self.renaming.as_ref().map(|(ei, inp)| (*ei, crate::rtl::strip_edit_marks(&inp.value(cx))));
+        let widths = self.list_column_widths(rows, ext, list_chrome(cx), renaming, window);
         let mut x = LIST_PAD_LEFT;
         self.list_cols = widths
             .iter()
@@ -6068,11 +6093,12 @@ impl FolderView {
     /// within limits, as Explorer's List is (issue 170: "each column could size to its contents"). A folder of more than
     /// `LIST_MEASURE_MOST` items has columns of one width: measuring every name would hold the window up. The widths are kept for
     /// the same names in the same order, rows per column, extension setting and text size.
-    fn list_column_widths(&mut self, rows: usize, ext: ExtDisplay, chrome: f32, window: &mut Window) -> Vec<f32> {
+    fn list_column_widths(&mut self, rows: usize, ext: ExtDisplay, chrome: f32, renaming: Option<(u32, String)>, window: &mut Window) -> Vec<f32> {
         let count = self.visible.len();
         let cols = count.div_ceil(rows.max(1));
         if count > LIST_MEASURE_MOST {
-            return vec![f32::from(self.grid_tile_w()); cols];
+            let widths = vec![f32::from(self.grid_tile_w()); cols];
+            return self.widen_for_rename(widths, rows, chrome, renaming, window);
         }
         let font_px = crate::settings::list_text_px(window);
         let key = {
@@ -6085,7 +6111,8 @@ impl FolderView {
         if let Some((k, w)) = &self.list_widths
             && *k == key
         {
-            return w.clone();
+            let widths = w.clone();
+            return self.widen_for_rename(widths, rows, chrome, renaming, window);
         }
         let style = window.text_style();
         let mut widths = Vec::with_capacity(cols);
@@ -6101,6 +6128,22 @@ impl FolderView {
             widths.push((most + chrome).clamp(LIST_COL_MIN, LIST_COL_MAX));
         }
         self.list_widths = Some((key, widths.clone()));
+        self.widen_for_rename(widths, rows, chrome, renaming, window)
+    }
+
+    /// The column of the item being renamed grows to hold the name being typed, and the columns after it move over
+    /// (issue 4639: a short name kept its narrow column, so a longer new name scrolled out of the box while typing).
+    /// Only that column is measured again: the kept widths above stay the names on disk, so a keystroke does not
+    /// measure the whole folder. The column never shrinks under the width its names gave it.
+    fn widen_for_rename(&self, mut widths: Vec<f32>, rows: usize, chrome: f32, renaming: Option<(u32, String)>, window: &mut Window) -> Vec<f32> {
+        let Some((ei, typed)) = renaming else { return widths };
+        let Some(vi) = self.visible.iter().position(|&i| i == ei) else { return widths };
+        let font_px = crate::settings::list_text_px(window);
+        let style = window.text_style();
+        let w = window.text_system().layout_line(&typed, font_px, &[style.to_run(typed.len())], None).width;
+        if let Some(col) = widths.get_mut(vi / rows.max(1)) {
+            *col = rename_column_width(*col, f32::from(w), chrome);
+        }
         widths
     }
 
@@ -7494,18 +7537,17 @@ impl FolderView {
         }
         let d = ev.position - press.origin;
         if let Some(add) = press.band.filter(|_| d.x.abs() + d.y.abs() > px(4.)) {
-            // (a folder that could not be opened shows a message, not a list: there is nothing to select, and the list's place is
-            // not laid out, so the box was drawn off to one side, issue 766)
-            if self.error.is_some() {
+            if !can_marquee(self.error.is_some(), self.visible.len()) {
                 self.drag_origin = None;
                 return;
             }
             let start = self.content_point(press.origin);
             let base = if add { self.selected.clone() } else { HashSet::new() };
+            let toggle = add && ev.modifiers.control && !ev.modifiers.shift;
             self.drag_origin = None;
             self.slow_click = None;
             self.hover_pick = None;
-            self.marquee = Some(Marquee { start, cur: start, base });
+            self.marquee = Some(Marquee { start, cur: start, base, toggle });
             self.update_marquee(ev.position, cx);
             return;
         }
@@ -7526,12 +7568,13 @@ impl FolderView {
     }
 
     fn begin_marquee(&mut self, ev: &MouseDownEvent) {
-        if self.error.is_some() {
+        if !can_marquee(self.error.is_some(), self.visible.len()) {
             return;
         }
         let p = self.content_point(ev.position);
         let base = if ev.modifiers.control || ev.modifiers.shift { self.selected.clone() } else { HashSet::new() };
-        self.marquee = Some(Marquee { start: p, cur: p, base });
+        let toggle = ev.modifiers.control && !ev.modifiers.shift;
+        self.marquee = Some(Marquee { start: p, cur: p, base, toggle });
     }
 
     /// The pointer moved while a selection box is being drawn, wherever it is now: over the list, over another part of the window
@@ -7583,7 +7626,8 @@ impl FolderView {
         m.cur = cur;
         let (x0, x1) = (f32::from(m.start.x.min(cur.x)), f32::from(m.start.x.max(cur.x)));
         let (y0, y1) = (f32::from(m.start.y.min(cur.y)), f32::from(m.start.y.max(cur.y)));
-        let mut sel = m.base.clone();
+        // (the items under the box; `marquee_selection` puts them together with the selection the box started from)
+        let mut sel = HashSet::new();
         let n = self.visible.len();
         if n > 0 && (y1 - y0 > 2.0 || x1 - x0 > 2.0) {
             match self.view_mode {
@@ -7697,7 +7741,9 @@ impl FolderView {
                 }
             }
         }
-        self.selected = sel;
+        if let Some(m) = self.marquee.as_ref() {
+            self.selected = marquee_selection(&m.base, sel, m.toggle);
+        }
         self.focus_walk = false;
         cx.notify();
     }
@@ -9598,7 +9644,14 @@ impl FolderView {
     /// The Details columns shown here: the folder's own when it was given some in it (Settings › Layout › the same layout in all
     /// folders off; issue 755), else those of Settings.
     pub(crate) fn col_prefs<'a>(&'a self, cx: &'a App) -> &'a crate::settings::ColumnPrefs {
-        self.own_cols.as_ref().unwrap_or(&cx.global::<crate::settings::Settings>().columns)
+        let s = cx.global::<crate::settings::Settings>();
+        // with one layout everywhere a tab that was open before that was switched on still held its folder's own columns: a column
+        // moved there changed Settings' layout, which this tab never drew (Discord, 2026-12-21: "with multiple tabs open it doesn't
+        // follow")
+        if s.sync_layout {
+            return &s.columns;
+        }
+        self.own_cols.as_ref().unwrap_or(&s.columns)
     }
 
     /// Settings changed which columns are on. A folder that only resized its columns follows it at once (issue 4053).
@@ -10377,6 +10430,12 @@ impl FolderView {
 
     fn render_details(&mut self, p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let count = self.visible.len();
+        // A refresh or filter can remove the list in the middle of a drag.
+        if !can_marquee(self.error.is_some(), count) {
+            self.marquee = None;
+            self.drag_origin = None;
+            self.marquee_over = 0.;
+        }
         let list_rows_before = std::mem::take(&mut self.list_rows);
         // (every group folded leaves no item but the groups' headers: that is not an empty folder)
         let shown = count.max(self.rows.len());
@@ -12837,6 +12896,12 @@ pub(crate) fn row_name(e: &Entry, ext: ExtDisplay, renamed: Option<&(Arc<str>, A
     }
 }
 
+/// An error (issue 766), empty folder or empty filter shows a message instead
+/// of the list. The scroll handle still has the previous list's bounds.
+fn can_marquee(error: bool, visible: usize) -> bool {
+    !error && visible > 0
+}
+
 /// Where a selection box reaches for a pointer at `pos`: the point itself inside the list's `area` (left, top, right, bottom), the
 /// nearest point of the area beyond it; and how far the pointer is past the top (negative) or the bottom (positive) edge.
 fn marquee_reach(pos: (f32, f32), area: (f32, f32, f32, f32)) -> ((f32, f32), f32) {
@@ -13079,6 +13144,11 @@ const LIST_MEASURE_MOST: usize = 4000;
 /// of the icon, so a width measured without them cut every name by about three letters (issue 797).
 fn list_chrome(cx: &App) -> f32 {
     LIST_CELL_CHROME + if cx.global::<crate::settings::Settings>().show_checkboxes { 16. + 8. } else { 0. }
+}
+/// How wide the column of an item being renamed stands: its own width, or the typed name with what a cell adds to
+/// it, within the column limits every other column keeps (issue 4639).
+fn rename_column_width(base: f32, typed: f32, chrome: f32) -> f32 {
+    base.max((typed + chrome).clamp(LIST_COL_MIN, LIST_COL_MAX))
 }
 /// The List's item widths at the Size slider's stops (the second, 240, is the width it always had); the stop after the last is "as
 /// wide as the longest name" (issue 797).
@@ -14120,6 +14190,23 @@ mod row_press_tests {
 }
 
 #[cfg(test)]
+mod rename_column_tests {
+    use super::{LIST_COL_MAX, LIST_COL_MIN, rename_column_width};
+
+    /// Issue 4639: renaming a short name in the List kept the narrow column, so the longer new name was cut off.
+    #[test]
+    fn the_rename_column_grows_with_the_typed_name() {
+        let chrome = 56.;
+        // a short name in the narrowest column: typing past it widens the column to the typed name
+        assert_eq!(rename_column_width(LIST_COL_MIN, 200., chrome), 256.);
+        // a typed name that still fits leaves the column as its names made it
+        assert_eq!(rename_column_width(300., 100., chrome), 300.);
+        // and the widest a column stands is still the limit, however long the typed name gets
+        assert_eq!(rename_column_width(LIST_COL_MIN, 900., chrome), LIST_COL_MAX);
+    }
+}
+
+#[cfg(test)]
 mod filter_enter_tests {
     use super::{FilterEnter, filter_enter_target, hand_cursor, home_tile_opens_on_single_click};
     use crate::settings::ClickPref;
@@ -14428,7 +14515,15 @@ mod insert_key_tests {
 
 #[cfg(test)]
 mod marquee_tests {
-    use super::{marquee_reach, marquee_scroll_speed};
+    use super::{can_marquee, marquee_reach, marquee_scroll_speed};
+
+    #[test]
+    fn an_empty_or_failed_listing_has_no_selection_box() {
+        assert!(!can_marquee(false, 0));
+        assert!(!can_marquee(true, 0));
+        assert!(!can_marquee(true, 3));
+        assert!(can_marquee(false, 1));
+    }
 
     const AREA: (f32, f32, f32, f32) = (240., 130., 1000., 650.);
 

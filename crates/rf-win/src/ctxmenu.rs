@@ -39,6 +39,10 @@ pub enum MenuOutcome {
     /// was NOT run: it makes the folder but has no list of ours to open a rename box in, so the app makes it (issue 2544: with the
     /// classic Windows menu, a new folder from the right-click New menu came without its name box).
     NewFolder,
+    /// An item of the shell's own New menu that makes a file ("New > Text Document", a Word document...), chosen in a folder's menu
+    /// that the app has its own rows for. Windows' command ran and made the file named here, but it has no list of ours to open a
+    /// rename box in, so the app opens its own (issue 2544: New > Folder did, New > Text Document did not).
+    NewFile(PathBuf),
 }
 
 /// App-provided entries shown above the shell's items. `id` is returned in `MenuOutcome::Custom`.
@@ -77,7 +81,12 @@ fn folder(path: &Path) -> anyhow::Result<IShellFolder> {
 }
 
 fn menu_for_items(owner: HWND, items: &[PathBuf]) -> anyhow::Result<IContextMenu> {
-    let Some(parent) = items.first().and_then(|p| p.parent()) else { return ui_object_for_items(owner, items) };
+    // A network share (`\\server\share`) or a drive root has no `Path::parent`, and through the folder there was then no menu at all
+    // ("no parent"): the share's menu had no "Show more options" and no "Map network drive…" (issue 4689). One goes through its parent
+    // in the shell (the server, This PC), several through the desktop with their full ID lists.
+    let Some(parent) = items.first().and_then(|p| p.parent()) else {
+        return if items.len() == 1 { menu_for_one(owner, &items[0]) } else { menu_across_folders(owner, items) };
+    };
     if items.iter().all(|p| p.parent() == Some(parent)) {
         match ui_object_for_items(owner, items) {
             Ok(cm) => return Ok(cm),
@@ -560,27 +569,31 @@ pub fn build_deferring(owner: HWND, target: &ShellTarget) -> anyhow::Result<(u64
 /// Fills the submenus [`build_deferring`] left for later in session `session`: (their [`ShellItem::deferred`] number, their
 /// items). Call on the shell STA thread, after `build_deferring`.
 pub fn fill_deferred(session: u64) -> anyhow::Result<Vec<(u8, Vec<ShellItem>)>> {
-    SESSIONS.with(|v| {
+    // The session's parts are copied out and SESSIONS is let go before any handler runs: a handler that pumps messages (the same
+    // reason `keep_session` drops outside the borrow) can re-enter `build` and `keep_session`, and that borrow_mut panicked with
+    // "already borrowed" while this one was held (issue 4630, right click on an app of shell:AppsFolder, "Show more options").
+    let (cm, deferred, ext) = SESSIONS.with(|v| {
         let v = v.borrow();
         let s = v.iter().find(|s| s.id == session).ok_or_else(|| anyhow::anyhow!("menu session expired"))?;
-        let cm3: Option<IContextMenu3> = s.cm.cast().ok();
-        let cm2: Option<IContextMenu2> = s.cm.cast().ok();
-        let mut out = Vec::new();
-        for (k, &(pos, sub)) in s.deferred.iter().enumerate() {
-            unsafe {
-                init_submenu(cm3.as_ref(), cm2.as_ref(), sub, pos);
-                let mut children = read_menu(&s.cm, cm3.as_ref(), cm2.as_ref(), sub, 1, None);
-                trim_separators(&mut children);
-                if let Some(ext) = &s.ext {
-                    unplate_app_icons(&mut children, ext);
-                }
-                out.push((k as u8, children));
+        Ok::<_, anyhow::Error>((s.cm.clone(), s.deferred.clone(), s.ext.clone()))
+    })?;
+    let cm3: Option<IContextMenu3> = cm.cast().ok();
+    let cm2: Option<IContextMenu2> = cm.cast().ok();
+    let mut out = Vec::new();
+    for (k, &(pos, sub)) in deferred.iter().enumerate() {
+        unsafe {
+            init_submenu(cm3.as_ref(), cm2.as_ref(), sub, pos);
+            let mut children = read_menu(&cm, cm3.as_ref(), cm2.as_ref(), sub, 1, None);
+            trim_separators(&mut children);
+            if let Some(ext) = &ext {
+                unplate_app_icons(&mut children, ext);
             }
+            out.push((k as u8, children));
         }
-        // a submenu filled now may have loaded handlers of its own: kept loaded as well (issue 605)
-        crate::extpin::pin_loaded();
-        Ok(out)
-    })
+    }
+    // a submenu filled now may have loaded handlers of its own: kept loaded as well (issue 605)
+    crate::extpin::pin_loaded();
+    Ok(out)
 }
 
 /// Lets a submenu that fills itself when it opens (Send to, Open with…) do so.
@@ -846,6 +859,31 @@ fn new_folder_is_ours(verb: &str, items: &[PathBuf], own_rows: bool) -> bool {
     own_rows && items.is_empty() && verb.eq_ignore_ascii_case("NewFolder")
 }
 
+/// The extension of the file a command makes when it is an item of the shell's New menu that makes a file, chosen in a folder's menu
+/// that the app added its own rows to (as [`new_folder_is_ours`]). Windows gives those items the extension as their verb (".txt",
+/// ".docx"; the folder and the shortcut wizard are "NewFolder" and "NewLink"; measured on Windows 11 26300).
+fn new_file_ext<'a>(verb: &'a str, items: &[PathBuf], own_rows: bool) -> Option<&'a str> {
+    let ext = verb.strip_prefix('.')?;
+    (own_rows && items.is_empty() && !ext.is_empty() && !ext.contains(['.', '/', '\\'])).then_some(ext)
+}
+
+/// The names of the files in `dir` that end in `.ext`, in any letter case (none when the folder cannot be read).
+fn names_with_ext(dir: &Path, ext: &str) -> std::collections::HashSet<std::ffi::OsString> {
+    let Ok(rd) = std::fs::read_dir(dir) else { return Default::default() };
+    rd.flatten()
+        .map(|e| e.file_name())
+        .filter(|n| Path::new(n).extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)))
+        .collect()
+}
+
+/// The file a New item made: the one name `after` has that `before` did not. None when there is none, or more than one (another
+/// program wrote into the folder meanwhile): no rename box then, rather than one on the wrong file.
+fn made_file(before: &std::collections::HashSet<std::ffi::OsString>, after: std::collections::HashSet<std::ffi::OsString>) -> Option<std::ffi::OsString> {
+    let mut new = after.into_iter().filter(|n| !before.contains(n));
+    let one = new.next()?;
+    new.next().is_none().then_some(one)
+}
+
 fn invoke_offset(owner: HWND, cm: &IContextMenu, dir: Option<&Path>, items: &[PathBuf], offset: u32, (x, y): (i32, i32), own_rows: bool) -> anyhow::Result<MenuOutcome> {
     let verb = verb_of(cm, offset as usize);
     if verb.eq_ignore_ascii_case("rename") {
@@ -875,9 +913,16 @@ fn invoke_offset(owner: HWND, cm: &IContextMenu, dir: Option<&Path>, items: &[Pa
         ptInvoke: POINT { x, y },
         ..Default::default()
     };
-    unsafe { cm.InvokeCommand(&info as *const _ as *const CMINVOKECOMMANDINFO) }
-        .map(|_| MenuOutcome::Invoked(verb))
-        .map_err(Into::into)
+    // A New item that makes a file: the names before the command, to find the file it makes. Windows makes it before InvokeCommand
+    // returns (measured), and names it in the user's language ("New Text Document.txt", "... (2).txt"), so it is found, not guessed.
+    let new_file = dir.zip(new_file_ext(&verb, items, own_rows)).map(|(d, ext)| (d, ext.to_owned(), names_with_ext(d, ext)));
+    unsafe { cm.InvokeCommand(&info as *const _ as *const CMINVOKECOMMANDINFO) }?;
+    if let Some((d, ext, before)) = new_file
+        && let Some(name) = made_file(&before, names_with_ext(d, &ext))
+    {
+        return Ok(MenuOutcome::NewFile(d.join(name)));
+    }
+    Ok(MenuOutcome::Invoked(verb))
 }
 
 /// Parses a Win32 menu item label such as `"&Open\tCtrl+O"` or `"반디집(&G)"` into
@@ -1302,6 +1347,31 @@ mod tests {
         assert!(!super::new_folder_is_ours("NewLink", &none, true));
     }
 
+    /// Issue 2544: a New item that makes a file is known by its verb, the extension, in a folder's menu with the app's rows.
+    #[test]
+    fn a_new_file_item_is_known_by_its_extension_verb() {
+        let none: [std::path::PathBuf; 0] = [];
+        assert_eq!(super::new_file_ext(".txt", &none, true), Some("txt"));
+        assert_eq!(super::new_file_ext(".docx", &none, true), Some("docx"));
+        assert_eq!(super::new_file_ext(".txt", &none, false), None, "a menu with no rows of the app's");
+        assert_eq!(super::new_file_ext(".txt", &[std::path::PathBuf::from("C:/a")], true), None, "an item's menu has no New");
+        for verb in ["NewFolder", "NewLink", "open", "", ".", "..", ".tar.gz", "./x", ".\\x"] {
+            assert_eq!(super::new_file_ext(verb, &none, true), None, "{verb:?}");
+        }
+    }
+
+    /// The file a New item made is the one new name; none when nothing new came, or when two did (someone else wrote meanwhile).
+    #[test]
+    fn the_made_file_is_the_one_new_name() {
+        let set = |names: &[&str]| names.iter().map(std::ffi::OsString::from).collect::<std::collections::HashSet<_>>();
+        let before = set(&["New Text Document.txt", "notes.txt"]);
+        assert_eq!(super::made_file(&before, set(&["New Text Document.txt", "notes.txt", "New Text Document (2).txt"])), Some("New Text Document (2).txt".into()));
+        assert_eq!(super::made_file(&set(&[]), set(&["Nuevo documento de texto.txt"])), Some("Nuevo documento de texto.txt".into()));
+        assert_eq!(super::made_file(&before, before.clone()), None);
+        assert_eq!(super::made_file(&before, set(&["New Text Document.txt"])), None, "a file gone is not a file made");
+        assert_eq!(super::made_file(&before, set(&["New Text Document.txt", "notes.txt", "a.txt", "b.txt"])), None);
+    }
+
     fn leaf(id: u32, verb: &str, enabled: bool) -> ShellItem {
         ShellItem { id, label: format!("row{id}"), hint: None, mnemonic: None, verb: verb.into(), icon: None, enabled, separator: false, children: Vec::new(), deferred: None }
     }
@@ -1563,6 +1633,26 @@ mod tests {
         assert!(!is_opaque(&icon(&[255, 0], false)));
         assert!(!is_opaque(&icon(&[255, 128], false)));
         assert!(!is_opaque(&icon(&[255, 255], true)), "a check-mark mask is tinted, not replaced");
+    }
+
+    /// Issue 4689: a network share (`\\server\share`) and a drive root have no `Path::parent`; their menu is built through their
+    /// parent in the shell (the server, This PC), so they have Windows' rows ("Show more options", "Map network drive…") too.
+    /// `\\localhost\C$` stands for a share: every PC has it, and the menu is built without opening it.
+    #[test]
+    fn a_share_and_a_drive_root_have_windows_menu() {
+        use super::{ShellTarget, build};
+        use std::path::PathBuf;
+        for p in [r"\\localhost\C$", r"C:\"] {
+            let p = PathBuf::from(p);
+            assert!(p.parent().is_none(), "{} has no parent of its own", p.display());
+            let (tx, rx) = std::sync::mpsc::channel();
+            let item = p.clone();
+            crate::sta::run(move |owner| {
+                let _ = tx.send(build(owner, &ShellTarget::Items(vec![item]), false).map(|(_, v)| v.len()).map_err(|e| format!("{e:#}")));
+            });
+            let rows = rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap();
+            assert!(rows.as_ref().is_ok_and(|n| *n > 0), "{}: {rows:?}", p.display());
+        }
     }
 }
 
@@ -2083,5 +2173,62 @@ mod background_cascading_menus {
         assert_eq!(got(0), want, "%V is the selected folder; the command wrote {text:?}");
         assert_eq!(got(1), want, "%1 is the selected folder; the command wrote {text:?}");
         assert_eq!(got(2), want, "the command's working directory is the selected folder; the command wrote {text:?}");
+    }
+
+    /// Issue 2544: the shell's New > Text Document, run from a folder's own menu as the classic menu runs it, makes its file and
+    /// reports that file, so the app can open its rename box on it. Skipped where Windows' New menu has no Text Document.
+    #[test]
+    fn the_shells_new_text_document_reports_the_file_it_made() {
+        use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+        use windows::Win32::UI::Shell::{CMF_NORMAL, IContextMenu3};
+        use windows::Win32::UI::WindowsAndMessaging::{CreatePopupMenu, DestroyMenu, GetMenuItemCount, GetMenuItemID, GetSubMenu, WM_INITMENUPOPUP};
+        use windows::core::Interface;
+
+        let dir_guard = TempDirGuard::new("newtxt");
+        let dir = dir_guard.0.clone();
+        std::fs::write(dir.join("New Text Document.txt"), b"").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        crate::sta::run(move |owner| {
+            let res = (|| -> anyhow::Result<Option<super::MenuOutcome>> {
+                let (cm, _site) = super::menu_for_background(owner, &dir)?;
+                unsafe {
+                    let hmenu = CreatePopupMenu()?;
+                    cm.QueryContextMenu(hmenu, 0, 1, 0x7FFF, CMF_NORMAL).ok()?;
+                    let cm3: IContextMenu3 = cm.cast()?;
+                    // (the New menu is filled when it opens, as Windows fills it)
+                    let mut txt = None;
+                    for i in 0..GetMenuItemCount(Some(hmenu)) {
+                        let sub = GetSubMenu(hmenu, i);
+                        if sub.is_invalid() {
+                            continue;
+                        }
+                        let mut r = LRESULT(0);
+                        let _ = cm3.HandleMenuMsg2(WM_INITMENUPOPUP, WPARAM(sub.0 as usize), LPARAM(i as isize), Some(&mut r));
+                        for j in 0..GetMenuItemCount(Some(sub)) {
+                            let id = GetMenuItemID(sub, j);
+                            if id != u32::MAX && id > 0 && super::verb_of(&cm, (id - 1) as usize) == ".txt" {
+                                txt = Some(id);
+                            }
+                        }
+                    }
+                    let out = match txt {
+                        Some(id) => Some(super::invoke_offset(owner, &cm, Some(&dir), &[], id - 1, (0, 0), true)?),
+                        None => None,
+                    };
+                    let _ = DestroyMenu(hmenu);
+                    Ok(out)
+                }
+            })();
+            let _ = tx.send(res.map_err(|e| format!("{e:#}")));
+        });
+        let Some(outcome) = rx.recv().unwrap().unwrap() else {
+            eprintln!("this Windows has no New > Text Document: skipped");
+            return;
+        };
+        let super::MenuOutcome::NewFile(made) = outcome else { panic!("{outcome:?}") };
+        assert!(made.is_file(), "{}", made.display());
+        assert_eq!(made.parent(), Some(dir_guard.0.as_path()));
+        assert_ne!(made.file_name().unwrap(), "New Text Document.txt", "the file that was there before is not the new one");
+        assert!(made.extension().is_some_and(|e| e.eq_ignore_ascii_case("txt")));
     }
 }
