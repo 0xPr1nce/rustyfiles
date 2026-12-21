@@ -496,6 +496,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
 
         sidebar.onSelect = { [weak self] item in
             guard let self else { return }
+            if item.kind == .connect { return self.connectToServer(nil) }
             guard let url = item.url else { return }
             // a folder opened from the sidebar takes the keyboard: the arrows work in the list at
             // once (the sidebar is mouse-only and would stay first responder); Columns marks its first row

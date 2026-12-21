@@ -6,7 +6,7 @@ import AppKit
 /// background of its own: the window's glass shows.
 @MainActor
 final class SidebarView: FlippedView {
-    enum Kind { case home, place, pinned, cloud, drive, tag, tree, downloads, trash, settings, header }
+    enum Kind { case home, place, pinned, cloud, drive, connect, tag, tree, downloads, trash, settings, header }
 
     struct Item {
         let kind: Kind
@@ -239,6 +239,7 @@ final class SidebarView: FlippedView {
                     .filter { (try? $0.resourceValues(forKeys: [.volumeIsBrowsableKey]))?.volumeIsBrowsable ?? false }
                 if !volumes.isEmpty {
                     addSection(.drives, String(localized: "Drives")) {
+                        // without it a Mac that is not on a share has no way to reach one from here
                         volumes.filter { !AppSettings.hidesPlace($0) }.map { v in
                             let values = try? v.resourceValues(forKeys: Set(keys))
                             let icon = values?.volumeIsLocal == false ? "server" : "hard-drive"
@@ -251,7 +252,7 @@ final class SidebarView: FlippedView {
                             }
                             item.ejectable = Self.isEjectable(v)
                             return item
-                        }
+                        } + [Item(kind: .connect, title: String(localized: "Connect to Server…"), icon: "server", url: nil)]
                     }
                 }
             case .tree:
