@@ -48,8 +48,8 @@ action = "about"
 en = "Update channels"
 tr = "Güncelleme kanalları"
 [card.text]
-en = "Choose Stable, Canary or Nightly in Settings. Stable takes published releases only, Canary also takes the betas before a release, and Nightly takes daily builds from main, which can break."
-tr = "Ayarlar'dan Kararlı, Canary ya da Nightly kanalını seçebilirsiniz. Kararlı yalnızca yayınlanan sürümleri alır, Canary yayından önce betaları da alır, Nightly ana daldan günlük yapıları getirir; bunlar bozulabilir."
+en = "Choose Stable, Canary or Nightly in Settings. Stable takes published releases only and Canary also takes the betas before a release. Nightly is for daily builds from main, which can break; until those are published it takes what Canary takes."
+tr = "Ayarlar'dan Kararlı, Canary ya da Nightly kanalını seçebilirsiniz. Kararlı yalnızca yayınlanan sürümleri alır, Canary yayından önce betaları da alır. Nightly ana daldan günlük yapılar içindir ve bunlar bozulabilir; bu yapılar yayınlanana kadar Canary'nin aldıklarını alır."
 
 [[card]]
 icon = "languages"
