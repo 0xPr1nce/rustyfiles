@@ -2159,6 +2159,7 @@ mod tests {
         assert!(whole > start && start > word && word > inside && inside > initials, "{whole} {start} {word} {inside} {initials}");
         assert_eq!(score("Notepad", "xyz"), None);
         assert!(score("Şarkı listesi", "sarki").is_some());
+        assert!(score("أحمد", &fold("احمد")).is_some());
         // spaces in the query still find a name written as one word
         let spaced = score_with("OneNote", "one note", true).unwrap();
         assert!(spaced < initials);
