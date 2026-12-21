@@ -30,6 +30,12 @@ fn failed_retry_due(failed_at: std::time::Instant, now: std::time::Instant) -> b
     now.duration_since(failed_at) >= FAILED_RETRY_AFTER
 }
 
+/// Whether a picture that could not be made is asked for again: the one in the preview pane every time, a tile's or a row's
+/// once. One refusal from the shell left a file's tile without its picture until the program was started again.
+fn retries(urgent: bool, is_thumb: bool, retried: &mut HashSet<u64>, key: u64) -> bool {
+    urgent || (is_thumb && retried.insert(key))
+}
+
 /// Result of a freedesktop-pack lookup. `Native` hands the row back to the shell icon path;
 /// `Pending` repaints once a worker has decoded the artwork.
 #[derive(Clone)]
@@ -62,6 +68,8 @@ pub struct ImageCache {
     tick: u64,
     /// Evicted images whose GPU atlas tiles must be released (see `release_evicted`).
     evicted: Vec<Arc<RenderImage>>,
+    /// The tiles and rows whose picture failed once and was given its second try (see `retries`).
+    retried: HashSet<u64>,
     /// Pixel budget for thumbnails: Settings → Advanced → thumbnail cache (64 MB unless the user
     /// chose another). By bytes, not count: a 4K screen of small tiles shows hundreds at once (a
     /// count cap would evict on-screen images every frame), large tiles cost ~300 KB each.
@@ -115,7 +123,9 @@ const FOLDER_PREVIEW_MIN: u32 = ICON_PX;
 /// were it the list's key, a tile the list had already queued at the same size would answer the pane's request
 /// "pending" and the pane would wait behind the list again (no size is shared today; this keeps it so).
 fn file_picture_key(pane: bool, dir: &Path, name: &str, modified_ms: &impl Hash, size: impl Hash) -> u64 {
-    key_of(&[&(if pane { "pane" } else { "thumb" }), &dir, &name, modified_ms, &size])
+    // (a program's or a shortcut's picture is asked for again after F5, as its row icon is)
+    let generation = if rf_win::thumbs::has_own_picture(name) { FOLDER_ICON_GEN.load(std::sync::atomic::Ordering::Relaxed) } else { 0 };
+    key_of(&[&(if pane { "pane" } else { "thumb" }), &dir, &name, modified_ms, &size, &generation])
 }
 
 /// Changes when the icons of customised folders are to be asked for again (`refresh_folder_icons`).
@@ -324,7 +334,17 @@ impl ImageCache {
                                     }
                                     Slot::Ready(img)
                                 }
-                                None if r.urgent => Slot::FailedAt(std::time::Instant::now()),
+                                None if retries(r.urgent, c.thumb_use.contains_key(&r.key), &mut c.retried, r.key) => {
+                                    // (nothing else may draw again by then: the retry is made by the next draw)
+                                    if !r.urgent {
+                                        cx.spawn(async move |this, cx| {
+                                            cx.background_executor().timer(FAILED_RETRY_AFTER).await;
+                                            let _ = this.update(cx, |_, cx| cx.notify());
+                                        })
+                                        .detach();
+                                    }
+                                    Slot::FailedAt(std::time::Instant::now())
+                                }
                                 None => Slot::Failed,
                             };
                             c.map.insert(r.key, slot);
@@ -360,6 +380,7 @@ impl ImageCache {
             thumb_ready: 0,
             tick: 0,
             evicted: Vec::new(),
+            retried: HashSet::new(),
             budget: crate::thumb_cache::budget(cx),
             stats,
             _task: task,
@@ -395,6 +416,7 @@ impl ImageCache {
                 false
             }
         });
+        self.retried.clear();
         let mut bytes = 0usize;
         for k in dropped_keys {
             if let Some((_, b)) = self.thumb_use.remove(&k) {
@@ -900,6 +922,18 @@ impl ImageCache {
         r
     }
 
+    /// A folder's icon for its tab, `px` big in the interface's pixels. Never its preview: that of a big folder takes seconds,
+    /// and the tab showed the stand-in picture meanwhile.
+    pub fn tab_icon(&mut self, path: PathBuf, px: u32, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+        let px = ui_px(px);
+        let generation = FOLDER_ICON_GEN.load(std::sync::atomic::Ordering::Relaxed);
+        let key = key_of(&[&"tab-icon", &path, &px, &generation]);
+        let r = self.lookup(key, || Request::new(key, path, px, Kind::Icon), true);
+        self.evict_over_budget();
+        self.release_evicted(cx);
+        r
+    }
+
     pub fn thumbnail(&mut self, dir: &Path, e: &Entry, size: u32, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
         self.thumbnail_as(dir, e, size, false, None, cx)
     }
@@ -1351,6 +1385,15 @@ mod tests {
     }
 
     /// F5/Properties must reread the ini: removing an icon frees the folder for the pack.
+    #[test]
+    fn a_tile_that_failed_is_asked_for_once_more() {
+        let mut retried = std::collections::HashSet::new();
+        assert!(super::retries(false, true, &mut retried, 1));
+        assert!(!super::retries(false, true, &mut retried, 1), "once only");
+        assert!(super::retries(true, true, &mut retried, 1), "the preview pane every time");
+        assert!(!super::retries(false, false, &mut retried, 2), "a generic icon is not a picture");
+    }
+
     #[test]
     fn refreshing_rereads_a_removed_icon() {
         use rf_core::{Entry, EntryKind};

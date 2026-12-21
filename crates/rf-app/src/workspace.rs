@@ -5350,7 +5350,7 @@ impl Workspace {
             } else if windows_icons && matches!(&location, Location::Path(_)) {
                 tab_dir.as_ref().and_then(|path| {
                     self.images.update(cx, |images, cx| {
-                        images.shell_icon_ui(&path.to_string_lossy(), 16, cx)
+                        images.tab_icon(path.clone(), 16, cx)
                     })
                 })
             } else {
@@ -5991,7 +5991,7 @@ impl Workspace {
             pack_tab_icon
         } else if windows_theme && matches!(&location, Location::Path(_)) {
             tab_dir.as_ref().and_then(|path| {
-                self.images.update(cx, |images, cx| images.shell_icon_ui(&path.to_string_lossy(), 16, cx))
+                self.images.update(cx, |images, cx| images.tab_icon(path.clone(), 16, cx))
             })
         } else {
             None
