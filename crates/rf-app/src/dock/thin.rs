@@ -726,7 +726,7 @@ fn reevaluate(mon: MonId, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     // (explicit names: `super::*` would bring the toolkit's own `test` attribute along and shadow the standard one)
-    use super::{ENABLED, MAXIMIZED_TRANSITION_MS, Ordering, Slot, Squeeze, compact_picture, fit_glass, picture, plan, task_changed, titles_wanted, transition_duration};
+    use super::{ENABLED, MAXIMIZED_TRANSITION_MS, Ordering, Slot, Squeeze, compact_picture, fit_glass, picture, plan, popup_grows_thin, task_changed, titles_wanted, transition_duration};
 
     #[test]
     fn maximized_transition_uses_200ms_and_hover_keeps_160ms() {
