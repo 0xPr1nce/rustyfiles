@@ -3604,5 +3604,7 @@ pub const EN: &[(&str, &str)] = &[
     // Restart and shut down without asking first (issue 3196)
     ("Yeniden başlat ve kapat sormadan çalışsın", "Restart and shut down without asking first"),
     ("Başlat panelinin ya da Dock menüsünün güç menüsünde Yeniden başlat ya da Kapat seçilince onay adımı atlanır", "Skip the confirmation step when choosing Restart or Shut down in the power menu of the Start panel or Dock menu"),
+    // Opt-in right-to-left languages (issue 2481, discussion 4246): English in both places (Turkish left for the maintainer)
+    ("Right-to-left layout is not built yet; translated text is shown in the left-to-right layout.", "Right-to-left layout is not built yet; translated text is shown in the left-to-right layout."),
 ];
 

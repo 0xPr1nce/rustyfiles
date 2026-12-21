@@ -75,10 +75,11 @@ impl Lang {
     }
 
     /// Every language offered: Turkish, English, then the locale files, by name. Right-to-left
-    /// languages are left out until GPUI lays text out right to left (they draw reversed now).
+    /// languages are included as opt-in choices now that GPUI draws RTL glyph runs right to left
+    /// (issue 2481, discussion 4246); the layout itself is still left to right.
     pub fn all() -> Vec<Lang> {
         let mut v = vec![Lang::Tr, Lang::En];
-        let mut others: Vec<Lang> = (0..LOCALES.len() as u16).map(Lang::Other).filter(|l| !l.is_rtl()).collect();
+        let mut others: Vec<Lang> = (0..LOCALES.len() as u16).map(Lang::Other).collect();
         others.sort_by_key(|l| l.native_name().to_lowercase());
         v.extend(others);
         v
@@ -86,12 +87,12 @@ impl Lang {
 }
 
 impl Lang {
-    fn is_rtl(self) -> bool {
+    pub fn is_rtl(self) -> bool {
         RTL.contains(&self.code())
     }
 }
 
-/// Written right to left; translated, but not offered yet (see [`Lang::all`]).
+/// Written right to left; offered as opt-in in Settings while the layout is still left to right (issue 2481, discussion 4246).
 const RTL: &[&str] = &["ar", "he-IL", "fa-IR"];
 
 impl Serialize for Lang {
@@ -165,7 +166,7 @@ fn match_tag(tag: &str) -> Lang {
     match lang {
         "tr" => return Lang::Tr,
         "en" if lower != "en-gb" => return Lang::En,
-        // right to left: English until GPUI can draw it
+        // right to left: keep System on English until the layout is mirrored; users can pick them in Settings (issue 2481, discussion 4246)
         "ar" | "he" | "iw" | "fa" => return Lang::En,
         _ => {}
     }
@@ -521,12 +522,20 @@ mod tests {
         assert_eq!(Lang::from_code("xx-YY"), Lang::System);
         assert_eq!(match_tag("tr-TR"), Lang::Tr);
         assert_eq!(match_tag("en-US"), Lang::En);
-        for l in Lang::all() {
+        let all = Lang::all();
+        for &l in &all {
             assert_eq!(Lang::from_code(l.code()), l);
             assert!(!l.native_name().is_empty());
-            assert!(!l.is_rtl());
+        }
+        // issue 2481, discussion 4246: RTL locales are offered in Settings as opt-in, while System stays on English
+        for &code in RTL {
+            let l = Lang::from_code(code);
+            assert!(l.is_rtl(), "{code} should be marked RTL");
+            assert!(all.contains(&l), "{code} should be offered in Lang::all()");
         }
         assert_eq!(match_tag("ar-SA"), Lang::En);
+        assert_eq!(match_tag("he-IL"), Lang::En);
+        assert_eq!(match_tag("fa-IR"), Lang::En);
         if let Some(i) = LOCALES.iter().position(|l| l.0 == "de-DE") {
             assert_eq!(match_tag("de-AT"), Lang::Other(i as u16));
         }
