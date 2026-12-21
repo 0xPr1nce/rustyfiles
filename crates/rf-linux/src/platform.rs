@@ -5396,9 +5396,43 @@ pub mod single_instance {
             assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), "second");
             crate::handover::unbind(&app);
         }
+
+        #[test]
+        fn waiting_for_a_process_lasts_until_it_ends() {
+            let mut child = std::process::Command::new("sleep").arg("0.3").spawn().unwrap();
+            let began = std::time::Instant::now();
+            assert!(wait_for_process(child.id()));
+            assert!(began.elapsed() >= Duration::from_millis(250), "returned after {:?}", began.elapsed());
+            let _ = child.wait();
+            // (reaped now: nothing is left to wait for)
+            assert!(!wait_for_process(child.id()));
+        }
     }
 
-    pub fn wait_for_process(_pid: u32) -> bool { false }
+    /// Blocks until the process `pid` has ended. `false` at once when it cannot be watched (already gone, or not ours to wait for).
+    /// DirectLook waits here for the rustyfiles that started it (`look::app::watch_parent`). As a stub that returned `false` at
+    /// once, DirectLook took every start as "rustyfiles has ended": the one started in the background left right away, so the
+    /// first Space never found it ready, and it stayed behind as a zombie of rustyfiles.
+    pub fn wait_for_process(pid: u32) -> bool {
+        let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
+        // A pidfd (Linux 5.3) becomes readable when the process ends, with no polling and no risk of a reused pid.
+        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+        if fd >= 0 {
+            let fd = fd as libc::c_int;
+            let mut p = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+            while unsafe { libc::poll(&mut p, 1, -1) } < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {}
+            unsafe { libc::close(fd) };
+            return true;
+        }
+        // (an older kernel: look twice a second)
+        if unsafe { libc::kill(pid, 0) } != 0 {
+            return false;
+        }
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        true
+    }
 }
 
 pub mod sta {
