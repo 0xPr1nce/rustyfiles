@@ -537,7 +537,7 @@ pub mod apps {
             let argv = exec_argv(&entry.exec, &entry.icon, &entry.name, "").unwrap();
             spawn(&argv).unwrap();
             for _ in 0..100 {
-                if mark.exists() {
+                if std::fs::read_to_string(&mark).is_ok_and(|contents| contents == "hi\n") {
                     break;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(20));
