@@ -1588,6 +1588,9 @@ struct Draw {
 
 impl Render for MiddleIsland {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // (an island places its clicks, its magnification and its region from its left edge: it is not mirrored for a right-to-left
+        // language, as a dock reads the same both ways; `i18n::set`)
+        window.keep_left_to_right(true);
         let env = host::env_on(self.mon, cx);
         let mon = self.mon;
         let vertical = host::vertical(cx);
