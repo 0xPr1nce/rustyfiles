@@ -446,6 +446,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Sürdür", "Resume"),
     ("Silinmiş", "Deleted"),
     ("Listeden kaldır", "Remove from list"),
+    ("Dosyayı sil", "Delete file"),
     ("Yalnızca bir pencere Dock'un üstüne gelince gizle", "Hide only when a window covers the dock"),
     ("Otomatik gizleme açıkken Dock yalnızca bir pencere onun durduğu yere uzanınca saklanır; pencere küçültülünce, kapanınca ya da çekilince kendiliğinden geri gelir.", "With auto-hide on, the dock hides only when a window reaches where it stands, and comes back by itself when that window is minimised, closed or moved away."),
     ("Dock çıkmadan önce kenarda bekle", "Wait at the edge before the dock comes up"),

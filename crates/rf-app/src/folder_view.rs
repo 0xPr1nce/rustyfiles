@@ -1919,7 +1919,7 @@ pub struct FolderView {
     /// The disk usage page of this tab (kept while the tab stays on that folder).
     disk_usage: Option<Entity<crate::disk_usage::DiskUsageView>>,
     /// HyperDownload's page, while this view shows it.
-    downloads: Option<Entity<crate::downloads_view::DownloadsView>>,
+    pub(crate) downloads: Option<Entity<crate::downloads_view::DownloadsView>>,
     /// Git status of the repository containing this folder (if any).
     pub git: Option<Arc<rf_win::git::GitStatus>>,
     /// Last commit per child of the current folder (commit columns), keyed by name.
