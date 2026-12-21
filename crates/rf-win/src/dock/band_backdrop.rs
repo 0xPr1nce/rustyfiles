@@ -575,6 +575,7 @@ fn glass_options_for(spec: Spec) -> GlassOptions {
         cut_corners: true,
         shape: Some(spec.shape),
         shadow: None,
+        notch_ear: None,
     }
 }
 
