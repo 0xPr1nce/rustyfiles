@@ -7924,6 +7924,11 @@ impl FolderView {
     }
 
     pub fn selection_paths(&self) -> Vec<PathBuf> {
+        // Checked recent items on Home count as the selection regardless of `home_recent_own_menu`
+        // so commands like copy act on the whole checked group.
+        if matches!(self.location(), Location::Home) && !self.recent_selected.is_empty() {
+            return sorted_recent_paths(&self.recent_selected);
+        }
         if let Some(p) = self.home_target() {
             return vec![p];
         }
@@ -7959,6 +7964,18 @@ impl FolderView {
     /// The selection, each with whether it is a folder (no disk access).
     pub fn selection_with_kind(&self) -> Vec<(PathBuf, bool)> {
         self.acted_on().into_iter().filter_map(|i| self.path_of(i).map(|p| (p, self.entries[i as usize].is_dir()))).collect()
+    }
+
+    /// Selection as the Open/Attach picker sees it: on Home, checked recent items (with their
+    /// cached kind) take precedence when present so users can attach them directly.
+    pub fn picker_selection_with_kind(&self, cx: &App) -> Vec<(PathBuf, bool)> {
+        if matches!(self.location(), Location::Home) && !self.recent_selected.is_empty() {
+            let items = recent_items_with_kind(&self.places.read(cx).recent, &self.recent_selected);
+            if !items.is_empty() {
+                return items;
+            }
+        }
+        self.selection_with_kind()
     }
 
     /// Home has no listing. Its selection is a recent item or a folder tile (issue 1737).
@@ -11567,8 +11584,13 @@ impl FolderView {
                                 cx.listener(move |this, _: &MouseDownEvent, _, cx| {
                                     cx.stop_propagation();
                                     this.recent_chk_at = Some(Instant::now());
-                                    if !this.recent_selected.remove(&target) {
+                                    if this.recent_selected.remove(&target) {
+                                        if this.home_selected.as_deref() == Some(target.as_path()) {
+                                            this.home_selected = this.recent_selected.iter().next().cloned();
+                                        }
+                                    } else {
                                         this.recent_selected.insert(target.clone());
+                                        this.home_selected = Some(target.clone());
                                     }
                                     cx.notify();
                                 })
@@ -11626,7 +11648,7 @@ impl FolderView {
                         if dx * dx + dy * dy > 36.0 {
                             let path = path.clone();
                             this.home_press = None;
-                            crate::ops::drag_paths_out(vec![path]);
+                            crate::ops::drag_paths_out(recent_drag_paths(&path, &this.recent_selected));
                         }
                     }))
                     // a right click: the item selected and Windows' menu for it (copy, delete, Open with, Properties…), issue 440
@@ -11993,6 +12015,35 @@ fn recent_time_width(widest: f32) -> f32 {
     (widest.ceil() + 4.).clamp(130., 260.)
 }
 
+/// Returns checked recent-item paths in deterministic sorted order (HashSet iteration is random).
+fn sorted_recent_paths(selected: &HashSet<PathBuf>) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = selected.iter().cloned().collect();
+    paths.sort();
+    paths
+}
+
+/// Dragging a checked recent row drags the whole checked group; dragging an unchecked row drags
+/// only that row.
+fn recent_drag_paths(pressed: &Path, selected: &HashSet<PathBuf>) -> Vec<PathBuf> {
+    if !selected.is_empty() && selected.contains(pressed) {
+        sorted_recent_paths(selected)
+    } else {
+        vec![pressed.to_path_buf()]
+    }
+}
+
+/// Checked recent items in list order, deduplicated by target path, carrying each item's `is_dir`.
+fn recent_items_with_kind(recent: &[places::Recent], selected: &HashSet<PathBuf>) -> Vec<(PathBuf, bool)> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for r in recent {
+        if selected.contains(&r.target) && seen.insert(r.target.clone()) {
+            out.push((r.target.clone(), r.is_dir));
+        }
+    }
+    out
+}
+
 thread_local! {
     /// The width of the list or page last measured in any folder view: where a new one starts (`content_width`).
     static LAST_CONTENT_WIDTH: std::cell::Cell<Pixels> = const { std::cell::Cell::new(px(900.)) };
@@ -12170,6 +12221,75 @@ fn home_step(groups: &[(usize, usize)], at: Option<(usize, usize)>, step: HomeMo
 
 #[cfg(test)]
 mod tile_tests {
+    use std::collections::HashSet;
+    use std::path::{Path, PathBuf};
+
+    fn recent_entry(target: &str, is_dir: bool) -> crate::places::Recent {
+        crate::places::Recent {
+            name: target.to_string(),
+            target: PathBuf::from(target),
+            used_ms: 0,
+            is_dir,
+            size: None,
+            created_ms: None,
+        }
+    }
+
+    #[test]
+    fn sorted_recent_paths_is_deterministic() {
+        let mut selected = HashSet::new();
+        selected.insert(PathBuf::from("c.txt"));
+        selected.insert(PathBuf::from("a.txt"));
+        selected.insert(PathBuf::from("b.txt"));
+        assert_eq!(
+            super::sorted_recent_paths(&selected),
+            vec![PathBuf::from("a.txt"), PathBuf::from("b.txt"), PathBuf::from("c.txt")]
+        );
+    }
+
+    #[test]
+    fn recent_drag_paths_uses_checked_group_only_when_pressed_is_checked() {
+        let mut selected = HashSet::new();
+        selected.insert(PathBuf::from("b.txt"));
+        selected.insert(PathBuf::from("a.txt"));
+
+        assert_eq!(
+            super::recent_drag_paths(Path::new("b.txt"), &selected),
+            vec![PathBuf::from("a.txt"), PathBuf::from("b.txt")]
+        );
+        assert_eq!(
+            super::recent_drag_paths(Path::new("c.txt"), &selected),
+            vec![PathBuf::from("c.txt")]
+        );
+        assert_eq!(
+            super::recent_drag_paths(Path::new("a.txt"), &HashSet::new()),
+            vec![PathBuf::from("a.txt")]
+        );
+    }
+
+    #[test]
+    fn recent_items_with_kind_preserves_order_and_deduplicates() {
+        let recent = vec![
+            recent_entry("b.txt", false),
+            recent_entry("folder", true),
+            recent_entry("b.txt", false),
+            recent_entry("skip.txt", false),
+            recent_entry("a.txt", false),
+        ];
+        let selected: HashSet<PathBuf> = [PathBuf::from("a.txt"), PathBuf::from("b.txt"), PathBuf::from("folder")]
+            .into_iter()
+            .collect();
+
+        assert_eq!(
+            super::recent_items_with_kind(&recent, &selected),
+            vec![
+                (PathBuf::from("b.txt"), false),
+                (PathBuf::from("folder"), true),
+                (PathBuf::from("a.txt"), false),
+            ]
+        );
+    }
+
     /// An arrow key must bring the selected tile fully into view with the least scrolling.
     #[test]
     fn reveal_shift_scrolls_the_least() {
