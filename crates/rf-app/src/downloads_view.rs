@@ -259,20 +259,45 @@ impl DownloadsView {
         cx.notify();
     }
 
-    /// Sends a finished download's file to the Recycle Bin (when it is still on disk) and removes its row from the list.
-    fn delete_entry(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let exists = path.exists();
-        self.forget_entry(&path, cx);
-        if exists {
+    /// Removes a finished download's row and sends its file to the Recycle Bin, asking first per Settings → "Confirm before deleting".
+    fn delete_entry(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if !path.exists() {
+            self.forget_entry(&path, cx);
+            return;
+        }
+        let pref = cx.global::<crate::settings::Settings>().confirm_delete;
+        if !should_ask_recycle(pref, rf_win::recycle_settings::windows_asks_before_recycling()) {
+            self.forget_entry(&path, cx);
             // reuse rustyfiles' Recycle Bin path so progress, undo and bin refresh behave like every other view
             crate::status_center::delete(cx, vec![path], false);
+            return;
         }
+        let me = cx.entity().downgrade();
+        let what = format!("\"{}\"", rf_core::history::display_name(&path));
+        crate::prompt::show(
+            t!("Geri dönüşüm kutusuna taşınsın mı?"),
+            Some(format!("{what} {}", t!("geri dönüşüm kutusuna taşınacak."))),
+            None,
+            vec![
+                crate::prompt::Button::new(t!("Sil"), crate::prompt::Kind::Primary, move |_, _, cx| {
+                    let exists = path.exists();
+                    let _ = me.update(cx, |v, cx| v.forget_entry(&path, cx));
+                    if exists {
+                        crate::status_center::delete(cx, vec![path.clone()], false);
+                    }
+                    Ok(())
+                }),
+                crate::prompt::Button::cancel(),
+            ],
+            window,
+            cx,
+        );
     }
 
     /// Deletes the currently selected finished download to the Recycle Bin (returns false if nothing is selected).
-    pub(crate) fn delete_selected(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn delete_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(path) = self.selected.clone() else { return false };
-        self.delete_entry(path, cx);
+        self.delete_entry(path, window, cx);
         true
     }
 
@@ -302,8 +327,8 @@ impl DownloadsView {
         }));
         if there {
             let del = path;
-            let delete = Item::action(t!("Dosyayı sil"), MenuIcon::Lucide(L::Trash), move |_, cx| {
-                let _ = me.update(cx, |v, cx| v.delete_entry(del.clone(), cx));
+            let delete = Item::action(t!("Dosyayı sil"), MenuIcon::Lucide(L::Trash), move |window, cx| {
+                let _ = me.update(cx, |v, cx| v.delete_entry(del.clone(), window, cx));
             });
             items.push(delete.hint("Del"));
         }
@@ -504,9 +529,9 @@ impl Render for DownloadsView {
         v_flex()
             .id("dl-view")
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 // plain Delete removes the selected finished download to the Recycle Bin, matching file views
-                if ev.keystroke.key == "delete" && !ev.keystroke.modifiers.modified() && this.delete_selected(cx) {
+                if ev.keystroke.key == "delete" && !ev.keystroke.modifiers.modified() && this.delete_selected(window, cx) {
                     cx.stop_propagation();
                 }
             }))
@@ -714,6 +739,15 @@ fn source_tip(source: &str) -> String {
 /// address. Such a row has no tooltip. Pure.
 fn is_gid(source: &str) -> bool {
     source.len() == 16 && source.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Whether recycling a finished download should ask first, matching `ops.rs`'s Recycle Bin rule. Pure.
+fn should_ask_recycle(pref: crate::settings::DeletePref, windows_asks: bool) -> bool {
+    match pref {
+        crate::settings::DeletePref::Always => true,
+        crate::settings::DeletePref::PermanentOnly => windows_asks,
+        crate::settings::DeletePref::Never => false,
+    }
 }
 
 /// Removes `path` from the in-memory finished list while keeping `there` aligned and clearing `selected` when it matched. Pure.
@@ -982,5 +1016,16 @@ mod source_tip_tests {
         super::remove_entry(&mut history, &mut there, &mut selected, Path::new("missing.zip"));
         assert_eq!(history.len(), 1);
         assert_eq!(there, vec![true]);
+    }
+
+    #[test]
+    fn should_ask_recycle_matches_confirm_delete_setting() {
+        use crate::settings::DeletePref;
+        assert!(super::should_ask_recycle(DeletePref::Always, false));
+        assert!(super::should_ask_recycle(DeletePref::Always, true));
+        assert!(!super::should_ask_recycle(DeletePref::PermanentOnly, false));
+        assert!(super::should_ask_recycle(DeletePref::PermanentOnly, true));
+        assert!(!super::should_ask_recycle(DeletePref::Never, false));
+        assert!(!super::should_ask_recycle(DeletePref::Never, true));
     }
 }

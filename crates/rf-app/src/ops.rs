@@ -894,7 +894,7 @@ impl FolderView {
         if !permanent && matches!(self.location(), rf_core::Location::Downloads) {
             if let Some(dv) = self.downloads.clone() {
                 dv.update(cx, |v, cx| {
-                    v.delete_selected(cx);
+                    v.delete_selected(window, cx);
                 });
             }
             return;
