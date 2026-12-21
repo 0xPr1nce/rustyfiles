@@ -1601,6 +1601,36 @@ pub fn refresh_places_everywhere(cx: &mut App) {
 /// When a main window was last asked to close (its close button, Alt+F4): what [`close_took`] measures from.
 static CLOSE_ASKED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
 
+/// Main windows that were asked to close and may still be on their way out (the window handle, when).
+static CLOSING: std::sync::Mutex<Vec<(isize, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+
+/// How long a window that was asked to close is taken for one that is going.
+const CLOSING_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn mark_closing(hwnd: isize) {
+    if let Ok(mut g) = CLOSING.lock() {
+        let now = std::time::Instant::now();
+        g.retain(|(_, t)| now.saturating_duration_since(*t) < CLOSING_TTL);
+        g.push((hwnd, now));
+    }
+}
+
+/// Pure part of [`going_away`]: whether `hwnd` is among the windows asked to close at `now`.
+fn closing_has(list: &[(isize, std::time::Instant)], hwnd: isize, now: std::time::Instant) -> bool {
+    hwnd != 0 && list.iter().any(|(h, t)| *h == hwnd && now.saturating_duration_since(*t) < CLOSING_TTL)
+}
+
+/// Whether a main window is on its way out: its close is queued, was asked for and has not finished, or the window is gone already.
+/// WHY: a request that is answered by such a window is lost with it (the window closes right after, and no window is left to show the
+/// request). Only the UI thread can look into a window's queue: call it from there.
+pub(crate) fn going_away(hwnd: isize) -> bool {
+    if hwnd == 0 {
+        return false;
+    }
+    let asked = CLOSING.lock().is_ok_and(|g| closing_has(&g, hwnd, std::time::Instant::now()));
+    asked || !rf_win::window::exists(hwnd) || rf_win::window::close_pending(hwnd)
+}
+
 fn note_close_asked() {
     if let Ok(mut g) = CLOSE_ASKED.lock() {
         *g = Some(std::time::Instant::now());
@@ -1938,6 +1968,10 @@ pub fn route_ipc_shown(msg: String, cx: &mut App) -> bool {
     };
     for (handle, ws) in list.into_iter().rev() {
         let Some(ws) = ws.upgrade() else { continue };
+        // a window whose close is already queued is going away: a tab opened in it would go with it
+        if handle.update(cx, |_, window, _| going_away(crate::look::window::hwnd_of(window))).unwrap_or(false) {
+            continue;
+        }
         // an Open/Save picker is another app's dialog: a launch never becomes one of its tabs
         // (with only a picker open, rustyfiles started from the Start menu opened in it)
         if ws.read(cx).picker.is_some() {
@@ -1982,6 +2016,10 @@ pub(crate) fn bring_forward_open_window(cx: &mut App) -> bool {
     let list = cx.try_global::<OpenWorkspaces>().map(|g| g.0.clone()).unwrap_or_default();
     for (handle, ws) in list.into_iter().rev() {
         let Some(ws) = ws.upgrade() else { continue };
+        // (a window whose close is already queued is going away: bringing it forward would answer a request with a window that is gone)
+        if handle.update(cx, |_, window, _| going_away(crate::look::window::hwnd_of(window))).unwrap_or(false) {
+            continue;
+        }
         if ws.read(cx).picker.is_some() {
             continue;
         }
@@ -2588,6 +2626,7 @@ impl Workspace {
         let ws = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {
             note_close_asked();
+            mark_closing(crate::look::window::hwnd_of(window));
             if let Some(ws) = ws.upgrade() {
                 timed_close_step("saving the session and the settings", || ws.update(cx, |w, cx| w.save_session(window, cx)));
             }
@@ -13517,6 +13556,18 @@ mod picker_single_pane_tests {
 #[cfg(test)]
 mod launch_reuse_tests {
     use super::{WIN_E_ARG, names_no_folder};
+
+    #[test]
+    fn a_window_asked_to_close_counts_as_going_for_half_a_minute() {
+        use super::{CLOSING_TTL, closing_has};
+        use std::time::{Duration, Instant};
+        let now = Instant::now();
+        let list = vec![(10isize, now - Duration::from_secs(1)), (20, now - CLOSING_TTL - Duration::from_secs(1))];
+        assert!(closing_has(&list, 10, now));
+        assert!(!closing_has(&list, 20, now), "a handle that was asked long ago may be another window now");
+        assert!(!closing_has(&list, 30, now));
+        assert!(!closing_has(&list, 0, now));
+    }
 
     #[test]
     fn a_request_without_a_folder_is_a_plain_start_win_e_or_home() {
