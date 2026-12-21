@@ -359,7 +359,7 @@ pub fn right_width_for(lines: &ClockLines, buttons: usize) -> f32 {
 
 /// The "Show desktop" strip at the right end of the primary monitor's right island (issue 127): its width, and what it adds to the
 /// island with the gap before it.
-pub const SHOW_DESKTOP_W: f32 = 10.0;
+pub const SHOW_DESKTOP_W: f32 = 2.0;
 pub const SHOW_DESKTOP_EXTRA: f32 = RIGHT_GAP + SHOW_DESKTOP_W;
 
 /// What `buttons` of the island's own buttons take, with the separator and its gaps after them. Nothing for none.
@@ -661,6 +661,13 @@ mod tests {
         assert_eq!(right_width(&lines) - right_width_secondary(c, true), BUTTON + RIGHT_GAP + BUTTON + RIGHT_SEP_GAP + SEPARATOR_WIDTH + RIGHT_SEP_GAP);
         // without the bell: the bell and its gap are what goes
         assert_eq!(right_width_secondary(c, true) - right_width_secondary(c, false), RIGHT_GAP + BUTTON);
+    }
+
+    #[test]
+    fn the_show_desktop_strip_is_a_thin_sliver() {
+        // issue 3861: two units beside the bell and the gap before it is all the island grows by
+        assert_eq!(SHOW_DESKTOP_W, 2.0);
+        assert_eq!(SHOW_DESKTOP_EXTRA, RIGHT_GAP + 2.0);
     }
 
     /// The most device px an icon is drawn at with the strongest magnification, at this dock unit.
