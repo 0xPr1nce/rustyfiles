@@ -898,10 +898,18 @@ impl FolderView {
         self.delete_paths(paths, permanent, window, cx);
     }
 
+    /// Whether [`delete_paths`] asks before deleting these files from a disk folder (DirectLook's Delete brings the list's window
+    /// forward only then).
+    pub(crate) fn delete_will_ask(&self, paths: &[PathBuf], permanent: bool, cx: &App) -> bool {
+        let s = cx.global::<crate::settings::Settings>();
+        let device = paths.iter().any(|p| rf_win::fileops::device_named(p));
+        let permanent = permanent || device || paths.first().is_some_and(|p| rf_win::localized::is_network(p)) || !s.delete_to_bin;
+        delete_asks(self.tc_on && s.tc_confirm_ops, device, permanent, s.confirm_delete, rf_win::recycle_settings::windows_asks_before_recycling)
+    }
+
     /// Deletes `paths` the way the selection is deleted (the same question first, the same Status Center work). The sidebar's
     /// folder menu uses it for the folder it was opened on (issue 53).
     pub fn delete_paths(&mut self, paths: Vec<PathBuf>, permanent: bool, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::settings::DeletePref;
         if paths.is_empty() {
             return;
         }
@@ -942,13 +950,7 @@ impl FolderView {
         // deleted at all. It is deleted for good, and always asked, saying why: the user pressed Delete, not Shift+Delete.
         let device = paths.iter().any(|p| rf_win::fileops::device_named(p));
         let permanent = permanent || device || rf_win::localized::is_network(&paths[0]) || !cx.global::<crate::settings::Settings>().delete_to_bin;
-        let ask = device || match cx.global::<crate::settings::Settings>().confirm_delete {
-            DeletePref::Always => true,
-            // Explorer's way: a permanent delete is asked, and one to the Recycle Bin too when the bin's "Display delete confirmation
-            // dialog" is on (issue 4356: ticked in the bin's settings, and rustyfiles deleted without a question)
-            DeletePref::PermanentOnly => permanent || rf_win::recycle_settings::windows_asks_before_recycling(),
-            DeletePref::Never => false,
-        };
+        let ask = delete_asks(false, device, permanent, cx.global::<crate::settings::Settings>().confirm_delete, rf_win::recycle_settings::windows_asks_before_recycling);
         // Total Commander's question (Settings → `tc_confirm_ops`) stands in for the app's own: the items listed, and where they go
         if self.tc_on && cx.global::<crate::settings::Settings>().tc_confirm_ops {
             let listed = paths.clone();
@@ -2050,6 +2052,40 @@ impl FolderView {
                 Ok(())
             });
         }
+    }
+}
+
+/// Whether a delete asks first: Total Commander's question (`tc_confirm_ops` with its keys) always does, an item named like a device
+/// always does (it can only go for good), else Settings → "Confirm before deleting" for this kind of delete. `bin_asks`: the Recycle
+/// Bin's own "Display delete confirmation dialog" (asked only when it matters). Pure but for `bin_asks`.
+pub(crate) fn delete_asks(tc_question: bool, device: bool, permanent: bool, pref: crate::settings::DeletePref, bin_asks: impl FnOnce() -> bool) -> bool {
+    use crate::settings::DeletePref;
+    tc_question
+        || device
+        || match pref {
+            DeletePref::Always => true,
+            // Explorer's way: a permanent delete is asked, and one to the Recycle Bin too when the bin's "Display delete confirmation
+            // dialog" is on (issue 4356: ticked in the bin's settings, and rustyfiles deleted without a question)
+            DeletePref::PermanentOnly => permanent || bin_asks(),
+            DeletePref::Never => false,
+        }
+}
+
+#[cfg(test)]
+mod delete_ask_tests {
+    use super::delete_asks;
+    use crate::settings::DeletePref;
+
+    #[test]
+    fn a_delete_asks_per_the_settings_and_always_with_total_commanders_question() {
+        let no = || false;
+        assert!(delete_asks(true, false, false, DeletePref::Never, no), "Total Commander's question");
+        assert!(delete_asks(false, true, false, DeletePref::Never, no), "a device name goes for good: asked");
+        assert!(!delete_asks(false, false, false, DeletePref::PermanentOnly, no), "to the Recycle Bin, asked only for good");
+        assert!(delete_asks(false, false, false, DeletePref::PermanentOnly, || true), "... or when the bin's own question is on");
+        assert!(delete_asks(false, false, true, DeletePref::PermanentOnly, no));
+        assert!(delete_asks(false, false, false, DeletePref::Always, no));
+        assert!(!delete_asks(false, false, true, DeletePref::Never, || true));
     }
 }
 

@@ -530,6 +530,15 @@ impl LookWindow {
         }));
     }
 
+    /// Delete in the preview: one file shown, opened from rustyfiles' list (not two compared, nor a file of Explorer's: the
+    /// system-wide preview has no list of ours to delete from).
+    fn delete_shown(&self, permanently: bool, cx: &mut App) {
+        if self.other.is_some() || !super::system::from_app(cx) {
+            return;
+        }
+        crate::look::app::delete(self.path.clone(), permanently);
+    }
+
     fn open_file(&self) {
         let p = self.path.clone();
         rf_win::sta::run(move |_| {
@@ -875,6 +884,8 @@ impl Render for LookWindow {
                 if m.control || m.alt || m.shift || m.platform {
                     if v.viewer.on_key(k, m, window, cx) {
                         cx.notify();
+                    } else if k == "delete" && m.shift && !m.control && !m.alt && !m.platform {
+                        v.delete_shown(true, cx);
                     } else if k == "w" && m.control && !m.alt && !m.shift && !m.platform {
                         // Ctrl+W closes what is being looked at, as in a browser or an image viewer (issue 2292)
                         window.remove_window();
@@ -897,6 +908,15 @@ impl Render for LookWindow {
                     "enter" => {
                         v.open_file();
                         window.remove_window();
+                    }
+                    // Delete: the shown file is deleted from the list it was opened from (the list asks, as its own Delete does), and
+                    // the next one is shown. A viewer that uses the key itself has it first.
+                    "delete" => {
+                        if v.viewer.on_key(k, m, window, cx) {
+                            cx.notify();
+                        } else {
+                            v.delete_shown(false, cx);
+                        }
                     }
                     "f11" => window.toggle_fullscreen(),
                     "f5" => v.reload(window, cx),

@@ -5556,6 +5556,37 @@ impl FolderView {
         self.move_cursor(if forward { 1 } else { -1 }, false, cx);
     }
 
+    /// For Delete in DirectLook (`workspace::delete_from_quick_look`): when `shown` is the file under the cursor of this list, a
+    /// file of a disk folder or of search results (not inside an archive, on a server or on a phone), the file to show once it is
+    /// gone: the next file of the list, else the one before it, else none (`Some(None)`). `None`: not this list's to delete.
+    pub(crate) fn look_delete_next(&self, shown: &std::path::Path) -> Option<Option<PathBuf>> {
+        if !matches!(self.location(), Location::Path(_) | Location::Search { .. }) || self.renaming.is_some() || self.picking {
+            return None;
+        }
+        let ei = self.cursor_entry()?;
+        let path = self.path_of(ei)?;
+        if self.entries.get(ei as usize)?.is_dir() || path.as_path() != shown || rf_win::ftp::is_remote(&path) || crate::archive_view::split_inside(&path).is_some() {
+            return None;
+        }
+        let at = self.visible.iter().position(|&x| x == ei)?;
+        let files: Vec<bool> = self.visible.iter().map(|&x| !self.entries[x as usize].is_dir()).collect();
+        Some(file_after_delete(&files, at).and_then(|vi| self.path_of(self.visible[vi])))
+    }
+
+    /// The file DirectLook shows after a delete from it: the list's cursor goes there as DirectLook's arrows take it (`None`: the
+    /// list had no file left; the cursor stays where the list put it).
+    pub(crate) fn cursor_to_shown(&mut self, shown: Option<&std::path::Path>, cx: &mut Context<Self>) {
+        let Some(name) = shown.and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()) else { return };
+        if self.renaming.is_some() {
+            return;
+        }
+        if let Some(vi) = self.visible.iter().position(|&ei| *self.entries[ei as usize].name == *name) {
+            self.select_only(vi);
+            self.reveal_item(vi);
+            cx.notify();
+        }
+    }
+
     /// Use the file list's row navigation while retaining focus in the filter input.
     pub(crate) fn step_filter_selection(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
         if self.visible.is_empty() || self.renaming.is_some() {
@@ -14091,6 +14122,13 @@ fn insert_step(cursor: Option<usize>, len: usize) -> Option<(Option<usize>, usiz
     })
 }
 
+/// The file shown after the one at `at` is deleted from the preview (`files[i]`: the list's i-th item is a file, not a folder): the
+/// next file below it, else the nearest one above (it was the last), else none. Pure.
+fn file_after_delete(files: &[bool], at: usize) -> Option<usize> {
+    let below = files.iter().enumerate().skip(at + 1).find(|(_, f)| **f).map(|(i, _)| i);
+    below.or_else(|| files.iter().enumerate().take(at.min(files.len())).rev().find(|(_, f)| **f).map(|(i, _)| i))
+}
+
 /// The item Space marks in Total Commander's keys: the one under the cursor (a cursor left past the end by a shorter listing is the
 /// last item), the first when nothing is under the keyboard yet; `None` for an empty list. Pure.
 fn space_target(cursor: Option<usize>, len: usize) -> Option<usize> {
@@ -14166,6 +14204,23 @@ mod tc_marks_tests {
         assert!(cursor_outline(true, true, 3, false, false), "several marked: as always");
         assert!(cursor_outline(true, false, 2, true, false), "a walk onto an unmarked item");
         assert!(!cursor_outline(false, true, 3, true, true), "not the cursor's row");
+    }
+}
+
+#[cfg(test)]
+mod look_delete_tests {
+    use super::file_after_delete;
+
+    #[test]
+    fn after_a_delete_from_the_preview_the_next_file_shows() {
+        // folder, file, file, folder, file
+        let files = [false, true, true, false, true];
+        assert_eq!(file_after_delete(&files, 1), Some(2), "the next file");
+        assert_eq!(file_after_delete(&files, 2), Some(4), "a folder between is passed over");
+        assert_eq!(file_after_delete(&files, 4), Some(2), "the last file: the one before it");
+        assert_eq!(file_after_delete(&[false, true, false], 1), None, "no other file: the preview closes");
+        assert_eq!(file_after_delete(&[true], 0), None);
+        assert_eq!(file_after_delete(&[], 0), None);
     }
 }
 

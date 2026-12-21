@@ -1534,6 +1534,91 @@ fn step_quick_look(forward: bool, cx: &mut App) {
         return;
     }
     let showing = LOOK_FOLLOWED.lock().unwrap().clone();
+    let Some((handle, view)) = look_owner(showing.as_deref(), cx) else { return };
+    let done = handle
+        .update(cx, |_, _, cx| {
+            view.update(cx, |v, cx| v.step_selection(forward, cx));
+            view.read(cx).preview_target()
+        })
+        .ok();
+    if let Some((path, e)) = done.flatten() {
+        *LOOK_FOLLOWED.lock().unwrap() = Some(path.clone());
+        crate::archive_view::look_send(path, e.size, true);
+    }
+}
+
+/// The same path, told apart neither by the case of its letters nor by the kind of its slashes (DirectLook turns `/` into `\`).
+fn same_look_path(a: &Path, b: &Path) -> bool {
+    let key = |p: &Path| p.to_string_lossy().replace('/', "\\").to_lowercase();
+    key(a) == key(b)
+}
+
+/// Delete in DirectLook (`ToApp::Delete`): the file it shows, when that is still the item under the cursor of the list it was opened
+/// from, is deleted the way that list's Delete deletes it (the same question first, Total Commander's with its keys, the Recycle
+/// Bin). The list's window comes forward only when it asks. Once the file is gone the list's cursor goes to the next file (the one
+/// before it after the last) and DirectLook shows that, or closes when no file is left. A file inside an archive, on a server or on a
+/// phone is not deleted from the preview: nothing happens.
+fn delete_from_quick_look(shown: PathBuf, permanently: bool, cx: &mut App) {
+    use std::sync::atomic::Ordering;
+    if !crate::folder_view::QUICK_LOOK_OPEN.load(Ordering::Relaxed) {
+        return;
+    }
+    // (what DirectLook shows must be what the list sent it: an archive's member is shown from a copy, which is not deleted)
+    let Some(path) = LOOK_FOLLOWED.lock().unwrap().clone().filter(|f| same_look_path(f, &shown)) else {
+        log::info!("look delete: {} is not the file the list sent", shown.display());
+        return;
+    };
+    let Some((handle, view)) = look_owner(Some(&path), cx) else { return };
+    let Some(next) = view.read(cx).look_delete_next(&path) else {
+        log::info!("look delete: {} is not a file of a folder under the list's cursor", path.display());
+        return;
+    };
+    let asked = handle.update(cx, |_, window, cx| {
+        let asks = view.read(cx).delete_will_ask(std::slice::from_ref(&path), permanently, cx);
+        if asks {
+            window.activate_window();
+        }
+        view.update(cx, |v, cx| v.delete_paths(vec![path.clone()], permanently, window, cx));
+    });
+    if asked.is_err() {
+        return;
+    }
+    log::info!("look delete: {} (next {:?})", path.display(), next);
+    // The delete runs in the Status Center after a question that may be answered at any time or not at all: the file is looked for
+    // until it is gone, while DirectLook still shows it (moved on or closed: given up).
+    cx.spawn(async move |cx| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(600);
+        loop {
+            cx.background_executor().timer(std::time::Duration::from_millis(150)).await;
+            let still = crate::folder_view::QUICK_LOOK_OPEN.load(Ordering::Relaxed)
+                && LOOK_FOLLOWED.lock().unwrap().as_deref().is_some_and(|f| same_look_path(f, &path));
+            if !still || std::time::Instant::now() > until {
+                return;
+            }
+            // (`exists` can wait on a slow disk: never on this thread)
+            let p = path.clone();
+            if !cx.background_executor().spawn(async move { p.exists() }).await {
+                break;
+            }
+        }
+        cx.update(|cx| {
+            let _ = handle.update(cx, |_, _, cx| view.update(cx, |v, cx| v.cursor_to_shown(next.as_deref(), cx)));
+            *LOOK_FOLLOWED.lock().unwrap() = next.clone();
+            if next.is_none() {
+                crate::folder_view::QUICK_LOOK_OPEN.store(false, Ordering::Relaxed);
+            }
+            // (this window may have the foreground now, after its question: DirectLook takes the keyboard back)
+            rf_win::look::win::allow_any_foreground();
+            crate::look::ipc::send(crate::look::ipc::Msg::AfterDelete(next), false);
+        });
+    })
+    .detach();
+}
+
+/// The list DirectLook's file came from: of every list that could be the one (each window's tabs, the tab in front first, and in a
+/// dual pane the pane that has the focus first), the one whose item under the cursor is `showing`; else the tab in front of the
+/// newest window.
+fn look_owner(showing: Option<&Path>, cx: &mut App) -> Option<(AnyWindowHandle, Entity<FolderView>)> {
     let list = cx.try_global::<OpenWorkspaces>().map(|g| g.0.clone()).unwrap_or_default();
     // Every list that could be the one the picture came from: each window's tabs, the tab in front first, and in a dual pane the
     // pane that has the focus first.
@@ -1564,21 +1649,11 @@ fn step_quick_look(forward: bool, cx: &mut App) {
     // nothing was selected there, nothing happened at all and the picture stayed however many times an arrow was pressed.
     let targets: Vec<Option<PathBuf>> =
         lists.iter().map(|(_, v)| v.read(cx).preview_target().map(|(p, _)| p)).collect();
-    if let Some(ix) = look_owner_index(showing.as_deref(), &targets) {
+    if let Some(ix) = look_owner_index(showing, &targets) {
         let owner = lists.remove(ix);
         lists.insert(0, owner);
     }
-    let Some((handle, view)) = lists.into_iter().next() else { return };
-    let done = handle
-        .update(cx, |_, _, cx| {
-            view.update(cx, |v, cx| v.step_selection(forward, cx));
-            view.read(cx).preview_target()
-        })
-        .ok();
-    if let Some((path, e)) = done.flatten() {
-        *LOOK_FOLLOWED.lock().unwrap() = Some(path.clone());
-        crate::archive_view::look_send(path, e.size, true);
-    }
+    lists.into_iter().next()
 }
 
 /// Writes every open main window's session and placement into the settings, as closing a window does (a restart quits without
@@ -1874,6 +1949,10 @@ pub fn route_ipc_shown(msg: String, cx: &mut App) -> bool {
         }
         Some(crate::look::ipc::ToApp::Step(forward)) => {
             step_quick_look(forward, cx);
+            return true;
+        }
+        Some(crate::look::ipc::ToApp::Delete(shown, permanently)) => {
+            delete_from_quick_look(shown, permanently, cx);
             return true;
         }
         Some(crate::look::ipc::ToApp::OpenSettings) => {
