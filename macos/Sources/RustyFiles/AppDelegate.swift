@@ -267,19 +267,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             var isDir: ObjCBool = false
             guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else { continue }
             let asFolder = isDir.boolValue || (isArchive(path: url.path) && AppSettings.archivesAsFolders)
-            guard asFolder else {
-                openWindow(at: url.deletingLastPathComponent(), selecting: url.lastPathComponent)
-                continue
-            }
+            // A revealed file shows its parent folder with the file selected. It follows the same
+            // window setting as a folder instead of always opening a new window (issue 4587).
+            let shown = asFolder ? url : url.deletingLastPathComponent()
+            let selecting: String? = asFolder ? nil : url.lastPathComponent
             if let t = target {
-                t.openTab(url, activate: true)
+                t.openTab(shown, activate: true, selecting: selecting)
             } else if !AppSettings.externalInNewWindow, let front = frontController {
                 // General › Folders opened from other apps open in a new window; off: a tab
-                front.openTab(url, activate: true)
+                front.openTab(shown, activate: true, selecting: selecting)
                 front.window?.makeKeyAndOrderFront(nil)
                 target = front
             } else {
-                target = openWindow(at: url)
+                target = openWindow(at: shown, selecting: selecting)
             }
         }
     }
