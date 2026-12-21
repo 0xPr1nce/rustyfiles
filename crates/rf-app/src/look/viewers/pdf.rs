@@ -15,6 +15,7 @@ use gpui_kit::*;
 use rf_win::look::pdf::{Pdf, PdfError};
 use rf_win::thumbs::Bgra;
 
+use crate::look::config::LookSettings;
 use crate::look::viewer::{Prepared, Probe, ThemeChoice, Viewer};
 use crate::t;
 
@@ -24,6 +25,10 @@ const KEEP: usize = 6;
 const WIDTH_STEP: f32 = 128.0;
 const GAP: f32 = 12.0;
 const PAD: f32 = 16.0;
+
+fn pdf_margins(borderless: bool) -> (f32, f32) {
+    if borderless { (0.0, 4.0) } else { (PAD, GAP) }
+}
 
 enum Out {
     Page { page: u32, width: u32, img: Bgra },
@@ -103,7 +108,8 @@ impl Viewer for PdfViewer {
             n => format!("{n} {}: {name}", t!("sayfa")),
         };
         // the window takes the first page's shape, a bit wider for the margins
-        let mut p = Prepared::new((first.0 + 2.0 * PAD, first.1 + 2.0 * PAD), title);
+        let (pad, _) = pdf_margins(cx.global::<LookSettings>().look_pdf_borderless);
+        let mut p = Prepared::new((first.0 + 2.0 * pad, first.1 + 2.0 * pad), title);
         p.fit_ratio = 0.85;
         p.theme = Some(ThemeChoice::Dark);
         p.drag_by_body = false;
@@ -253,9 +259,10 @@ impl PdfView {
         }
     }
 
-    fn render_page(&mut self, ix: usize, window: &mut Window, _cx: &mut Context<Self>) -> AnyElement {
+    fn render_page(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(&(pw, ph)) = self.sizes.get(ix) else { return div().into_any_element() };
-        let avail = (f32::from(window.bounds().size.width) - 2.0 * PAD).max(100.0);
+        let (pad, gap) = pdf_margins(cx.global::<LookSettings>().look_pdf_borderless);
+        let avail = (f32::from(window.bounds().size.width) - 2.0 * pad).max(100.0);
         // shown at the window's width, never larger than 2x the page's own size
         let w = avail.min(pw * 2.0);
         let h = w * ph / pw.max(1.0);
@@ -271,8 +278,8 @@ impl PdfView {
             .w_full()
             .flex()
             .justify_center()
-            .pt(px(if ix == 0 { PAD } else { 0. }))
-            .pb(px(if ix + 1 == self.sizes.len() { PAD } else { GAP }))
+            .pt(px(if ix == 0 { pad } else { 0. }))
+            .pb(px(if ix + 1 == self.sizes.len() { pad } else { gap }))
             .child(
                 div()
                     .w(px(w))
@@ -303,5 +310,16 @@ impl Render for PdfView {
             .bg(gpui_kit::rgb(0x2B2B2B))
             .child(list(self.list.clone(), cx.processor(|this, ix, window, cx| this.render_page(ix, window, cx))).size_full())
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GAP, PAD, pdf_margins};
+
+    #[test]
+    fn pdf_margins_follow_borderless_setting() {
+        assert_eq!(pdf_margins(false), (PAD, GAP));
+        assert_eq!(pdf_margins(true), (0.0, 4.0));
     }
 }
