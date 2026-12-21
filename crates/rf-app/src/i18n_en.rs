@@ -1186,6 +1186,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Duraklat", "Pause"),
     ("Devam et", "Resume"),
     ("Kopyaları doğrula", "Verify copies"),
+    ("Ad çakışmasında öne çıkan yanıt", "Highlighted answer when a name already exists"),
+    ("Kopyalanan ya da taşınan bir ad hedefte zaten varsa, işlemin kartında renkli gösterilen düğme. Diğerleri yine bir tıkla seçilir.", "When a copied or moved name already exists at the destination: the button the operation's card shows in colour. The others are still one click away."),
     ("Kopyalama bitince her dosya kaynağıyla karşılaştırılır. Tam doğrulama kopyayı diskten okur; daha uzun sürer.", "Each file is compared with its source after copying. Full verification reads the copy back from the disk and takes longer."),
     ("Hızlı: boyut ve tarih", "Quick: size and date"),
     ("Tam: içerik", "Full: content"),

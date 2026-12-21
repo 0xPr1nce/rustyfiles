@@ -790,6 +790,18 @@ pub enum ExtractTaken {
     KeepBoth,
 }
 
+/// Which answer of a copy's "already exists" question is the highlighted one in the operation's card (issue 4492: Keep both was the
+/// only one, and a click on it out of habit left an update that was meant to replace the old files undone).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ConflictPrimary {
+    /// As it always was.
+    #[default]
+    KeepBoth,
+    Replace,
+    Skip,
+}
+
 /// The format a click on "Sıkıştır" compresses in (Discord, 2026-11-20: "a default zipping method setting in settings").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -1834,6 +1846,8 @@ pub struct Settings {
     pub fast_recycle: bool,
     /// Check copies after writing them.
     pub copy_verify: CopyVerify,
+    /// The highlighted answer when a copy or move meets names that already exist (Settings > Files > Copy and move).
+    pub conflict_primary: ConflictPrimary,
     /// The format a picture from the clipboard is saved in when pasted as a file (issue 2795).
     pub paste_image_format: PasteImageFormat,
     /// A copy into a WSL distribution leaves no "file:Zone.Identifier" file beside it (the download mark Windows writes there as a
@@ -2724,6 +2738,7 @@ impl Default for Settings {
             copy_disk_kinds: Default::default(),
             fast_recycle: true,
             copy_verify: CopyVerify::Off,
+            conflict_primary: ConflictPrimary::KeepBoth,
             paste_image_format: PasteImageFormat::Png,
             wsl_drop_zone: false,
             copy_speed_limit: 0,
