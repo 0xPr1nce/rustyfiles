@@ -76,7 +76,8 @@ pub(super) struct BandFade {
     pub started: Instant,
 }
 
-/// How long the released rubber band takes to fade (Kirigami's short duration).
+/// How long the released rubber band takes to fade by default (Kirigami's short duration, Plasma's rubber band).
+/// Settings, Appearance, "Desktop selection fade" changes it; 0 is gone at once.
 pub(super) const BAND_FADE_MS: f32 = 100.0;
 
 /// The corner radius of the rubber band (Kirigami's corner radius), never more than half the smaller side.
@@ -86,8 +87,11 @@ fn band_radius(w: f32, h: f32) -> f32 {
 
 /// How much of the rubber band is left `elapsed_ms` into its fade: 1 at the release, 0 at the end, along KDE's cubic bezier
 /// (0.4, 0, 1, 1). Pure.
-fn band_fade_left(elapsed_ms: f32) -> f32 {
-    let x = (elapsed_ms / BAND_FADE_MS).clamp(0.0, 1.0);
+fn band_fade_left(elapsed_ms: f32, duration_ms: f32) -> f32 {
+    if duration_ms <= 0.0 {
+        return 0.0;
+    }
+    let x = (elapsed_ms / duration_ms).clamp(0.0, 1.0);
     if x <= 0.0 {
         return 1.0;
     }
@@ -488,11 +492,13 @@ impl DesktopView {
         }
     }
 
-    /// The falling snow's timer, kept in line with its switch: started when the snow should fall, dropped when it should
-    /// not. The timer asks for a frame every 33 ms (about 30 a second, half the usual refresh: snow does not need more),
+    /// The falling snow's timer, kept in line with its switch. The switch is explicit opt-in, so it is not gated by the
+    /// Animations setting: with Animations on System and Windows animation effects off, an On switch silently drew nothing.
+    /// Started when the snow should fall, dropped when it should not.
+    /// The timer asks for a frame every 33 ms (about 30 a second, half the usual refresh: snow does not need more),
     /// except while a full-screen program covers this monitor, looked at twice a second instead of every frame.
     fn sync_snow(&mut self, cx: &mut Context<Self>) {
-        let want = crate::seasonal::desktop_snow_on(cx) && crate::settings::animations();
+        let want = crate::seasonal::desktop_snow_on(cx);
         if !want {
             self.snow_task = None;
             return;
@@ -504,7 +510,7 @@ impl DesktopView {
             loop {
                 cx.background_executor().timer(Duration::from_millis(33)).await;
                 let more = this.update(cx, |v, cx| {
-                    if !crate::seasonal::desktop_snow_on(cx) || !crate::settings::animations() {
+                    if !crate::seasonal::desktop_snow_on(cx) {
                         v.snow_task = None;
                         cx.notify();
                         return false;
@@ -1359,7 +1365,7 @@ impl Render for DesktopView {
         });
         // the season's falling snow, over the wallpaper and under the icons; the time is the view's own clock, so the
         // flakes are where they should be after a pause instead of jumping
-        let snow: Option<AnyElement> = (crate::seasonal::desktop_snow_on(cx) && crate::settings::animations())
+        let snow: Option<AnyElement> = crate::seasonal::desktop_snow_on(cx)
             .then(|| crate::seasonal::falling_snow(cx.global::<crate::settings::Settings>().snow(), self.boot.elapsed().as_secs_f32()));
         // (what shows behind a rounded corner: black, as a screen's own corner would be)
         let behind = (!live_wallpaper && radius > 0.0).then(|| div().absolute().left(px(0.)).top(px(0.)).w(px(sw)).h(px(sh)).bg(gpui_kit::black()));
@@ -1431,7 +1437,7 @@ impl Render for DesktopView {
             let live = self.band.as_ref().map(|b| (rect_of(b.start, b.cur), 1.0));
             let fading = match (&self.band_fade, live.is_none()) {
                 (Some(f), true) => {
-                    let left = band_fade_left(f.started.elapsed().as_secs_f32() * 1000.0);
+                    let left = band_fade_left(f.started.elapsed().as_secs_f32() * 1000.0, f32::from(crate::settings::selection_fade_ms(cx.global::<crate::settings::Settings>())));
                     if left > 0.0 {
                         window.request_animation_frame();
                         Some((f.rect, left))
@@ -1581,11 +1587,13 @@ mod landing_tests {
     /// at half time (the ease-in), and never back. Its corners round by 4 px, less on a thin band.
     #[test]
     fn the_released_rubber_band_fades_out_and_its_corners_round() {
-        assert_eq!(band_fade_left(0.0), 1.0);
-        assert_eq!(band_fade_left(BAND_FADE_MS), 0.0);
-        assert_eq!(band_fade_left(BAND_FADE_MS * 2.0), 0.0);
-        assert!(band_fade_left(BAND_FADE_MS / 2.0) > 0.5, "the ease-in holds it early");
-        let steps: Vec<f32> = (0..=10).map(|i| band_fade_left(BAND_FADE_MS * i as f32 / 10.0)).collect();
+        assert_eq!(band_fade_left(0.0, BAND_FADE_MS), 1.0);
+        assert_eq!(band_fade_left(BAND_FADE_MS, BAND_FADE_MS), 0.0);
+        assert_eq!(band_fade_left(BAND_FADE_MS * 2.0, BAND_FADE_MS), 0.0);
+        assert!(band_fade_left(BAND_FADE_MS / 2.0, BAND_FADE_MS) > 0.5, "the ease-in holds it early");
+        let steps: Vec<f32> = (0..=10).map(|i| band_fade_left(BAND_FADE_MS * i as f32 / 10.0, BAND_FADE_MS)).collect();
+        assert_eq!(band_fade_left(0.0, 0.0), 0.0, "zero duration is gone at once");
+        assert!(band_fade_left(100.0, 400.0) > band_fade_left(100.0, BAND_FADE_MS), "a longer setting fades slower");
         assert!(steps.windows(2).all(|w| w[0] >= w[1]), "never back: {steps:?}");
         assert_eq!(band_radius(200.0, 100.0), 4.0);
         assert_eq!(band_radius(200.0, 4.0), 2.0);

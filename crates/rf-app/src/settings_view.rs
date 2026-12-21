@@ -2737,7 +2737,7 @@ fn seasonal_snow_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
             p,
             L::Snowflake,
             t!("Masaüstüne kar yağsın").into(),
-            Some(t!("Mevsim sürdükçe duvar kâğıdının üzerine, simgelerin arkasına kar yağar. Tam ekran bir program masaüstünü kapladığında durur ve Animasyonlar ayarına uyar.").into()),
+            Some(t!("Mevsim sürdükçe duvar kâğıdının üzerine, simgelerin arkasına kar yağar. Tam ekran bir program masaüstünü kapladığında durur.").into()),
             Some(toggle),
         ))
         .child(div().h(px(1.)).bg(p.divider))
@@ -3611,6 +3611,38 @@ fn cursor_blur_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
         .into_any_element()
 }
 
+/// "Desktop selection fade": how long the desktop selection rectangle takes to fade after the button comes up.
+/// The default is KDE Kirigami's short duration (100 ms), as Plasma's rubber band uses; 0 is gone at once.
+fn selection_fade_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
+    let value = crate::settings::selection_fade_ms(s);
+    let spec = SliderSpec {
+        id: 14,
+        max: 16,
+        big: 4,
+        get: std::rc::Rc::new(|cx| (crate::settings::selection_fade_ms(cx.global::<Settings>()) / 25) as u8),
+        apply: std::rc::Rc::new(|pos, cx| {
+            let v = u16::from(pos) * 25;
+            if crate::settings::selection_fade_ms(cx.global::<Settings>()) != v {
+                settings::update_live(cx, move |s| s.selection_fade_ms = v);
+            }
+        }),
+        release: Some(std::rc::Rc::new(|cx| settings::update(cx, |_| {}))),
+    };
+    let control = h_flex()
+        .gap_3()
+        .items_center()
+        .child(slider_for(spec, p, (value / 25) as u8, hg_focus(cx, 14), slider_dragged(cx, 14)))
+        .child(div().w(px(52.)).flex_shrink_0().text_right().text_sm().text_color(p.text_secondary).child(format!("{value} ms")))
+        .into_any_element();
+    card(
+        p,
+        L::MousePointer,
+        t!("Desktop selection fade"),
+        Some(t!("How long the selection rectangle on the desktop takes to fade after you let go. The default is KDE Plasma's 100 ms; 0 is gone at once. Follows the Animations setting.")),
+        control,
+    )
+}
+
 fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     let mut v: Vec<(AppearanceGroup, AnyElement)> = vec![
         (ag(AppearanceGroup::Theme), card(
@@ -3725,6 +3757,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 |s, v| s.animations = v,
             ),
         )),
+        (ag(AppearanceGroup::Window), selection_fade_card(p, s, cx)),
         (ag(AppearanceGroup::Window), card(
             p,
             L::Layers,

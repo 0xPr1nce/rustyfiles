@@ -254,6 +254,16 @@ pub enum AnimPref {
     Off,
 }
 
+/// The desktop selection fade's default: Kirigami's short duration, which Plasma's rubber band fades over.
+pub fn default_selection_fade_ms() -> u16 {
+    100
+}
+
+/// The desktop selection fade as used: the setting clamped to what the slider offers (0 to 400 ms).
+pub fn selection_fade_ms(s: &Settings) -> u16 {
+    s.selection_fade_ms.min(400)
+}
+
 /// Settings > General > Seasonal: how thick the falling snow on the desktop is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -1544,6 +1554,10 @@ pub struct Settings {
     /// Folder name of a freedesktop pack under `%APPDATA%\rustyfiles\icon-themes` (empty = none).
     pub icon_theme_pack: String,
     pub animations: AnimPref,
+    /// How long the desktop selection rectangle fades after the button comes up, in ms (0 = gone at once).
+    /// The default is KDE Kirigami's short duration, as Plasma's rubber band uses.
+    #[serde(default = "default_selection_fade_ms")]
+    pub selection_fade_ms: u16,
     /// Brief WinUI-style slide and fade transitions when navigating folders or switching tabs (off by default).
     pub folder_animations: FolderAnimPref,
     /// Extend the Windows File Explorer look to the navigation, toolbar, and file-list appearance.
@@ -2564,6 +2578,7 @@ impl Default for Settings {
             icon_theme: IconThemePref::Windows,
             icon_theme_pack: String::new(),
             animations: AnimPref::System,
+            selection_fade_ms: default_selection_fade_ms(),
             folder_animations: FolderAnimPref::Off,
             windows_file_explorer_theme: false,
             menu_material: MenuMaterial::default(),

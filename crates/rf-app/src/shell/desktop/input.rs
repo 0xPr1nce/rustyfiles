@@ -462,7 +462,7 @@ impl DesktopView {
         if let Some(b) = self.band.take() {
             // the band fades out where it was let go, as KDE Plasma's does, unless animations are off: then it is gone at once
             let r = rect_of(b.start, b.cur);
-            if crate::settings::animations() && (r.width() >= 3 || r.height() >= 3) {
+            if crate::settings::animations() && crate::settings::selection_fade_ms(cx.global::<crate::settings::Settings>()) > 0 && (r.width() >= 3 || r.height() >= 3) {
                 self.band_fade = Some(BandFade { rect: r, started: std::time::Instant::now() });
             }
             self.drag = None;
