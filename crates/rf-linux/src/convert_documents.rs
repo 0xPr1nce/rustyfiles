@@ -191,10 +191,26 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new() -> std::io::Result<Self> {
+        use std::hash::{BuildHasher, Hasher};
         static COUNT: AtomicU32 = AtomicU32::new(0);
-        let dir = std::env::temp_dir().join(format!("rf-pdf-pages-{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)));
-        std::fs::create_dir(&dir)?;
-        Ok(Self(dir))
+        // The temporary folder is shared with other users, so its name is not one anyone can guess
+        // (a process number and a count are): `RandomState` is seeded by the system. If the name is
+        // taken all the same, a leftover or somebody else's, the next one is tried.
+        let mut last = None;
+        for _ in 0..32 {
+            let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+            hasher.write_u32(COUNT.fetch_add(1, Ordering::Relaxed));
+            let dir = std::env::temp_dir().join(format!("rf-pdf-pages-{}-{:016x}", std::process::id(), hasher.finish()));
+            let mut made = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut made, 0o700);
+            match made.create(&dir) {
+                Ok(()) => return Ok(Self(dir)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(e),
+                Err(e) => return Err(e),
+            }
+        }
+        Err(last.unwrap_or_else(|| std::io::ErrorKind::AlreadyExists.into()))
     }
 }
 
@@ -421,6 +437,16 @@ mod tests {
         assert!(out[0].result.is_err());
         assert_eq!(out[1].result.as_ref().unwrap().len(), 1);
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn the_scratch_folder_is_its_own_and_goes_away() {
+        let (a, b) = (Scratch::new().unwrap(), Scratch::new().unwrap());
+        assert_ne!(a.0, b.0);
+        assert!(a.0.is_dir() && b.0.is_dir());
+        let (gone_a, gone_b) = (a.0.clone(), b.0.clone());
+        drop((a, b));
+        assert!(!gone_a.exists() && !gone_b.exists());
     }
 
     #[test]
