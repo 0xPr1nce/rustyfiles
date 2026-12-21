@@ -13,13 +13,16 @@ pub use rustdecoder::window::{WindowEvent, WindowState};
 use rustdecoder::window::{Placement, VideoWindow, WindowOptions};
 
 #[cfg(not(windows))]
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct WindowState {
     pub playing: bool,
     pub position: f64,
     pub duration: f64,
     pub video_size: (u32, u32),
     pub ended: bool,
+    // the preview pane's player stops on these, as with rustdecoder's own state on Windows
+    pub error: Option<String>,
+    pub closed: bool,
 }
 
 #[cfg(not(windows))]

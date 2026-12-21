@@ -913,7 +913,7 @@ impl Preview {
                         return false;
                     }
                     for event in player.take_events() {
-                        if event == rustdecoder::window::WindowEvent::Click {
+                        if matches!(event, crate::look::viewers::rd_video::WindowEvent::Click) {
                             player.toggle();
                         }
                     }
