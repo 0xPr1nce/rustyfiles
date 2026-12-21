@@ -824,6 +824,8 @@ pub struct Workspace {
     /// The engine has drawn this window's glass and the window is see-through now. Until then it keeps its Mica: a transparent window
     /// with nothing behind it shows the desktop through the palette's translucent layers.
     glass_shown: bool,
+    /// The window is cloaked until its glass shows (`GLASS_REVEAL_WAIT`).
+    glass_cloaked: bool,
     /// How the engine last said it keeps the windows out of the capture: the settings page's note depends on it, and the engine can
     /// change it later (a session that fails makes it fall back).
     glass_capture: rf_win::glass::CaptureMode,
@@ -1141,6 +1143,29 @@ pub fn show_settings(cx: &mut App) -> bool {
         }
     }
     crate::open_main_window_made(Some(Location::Settings), None, None, cx)
+}
+
+/// The "What's new" page, asked for from outside a window (the About page's row, the one-time offer after an update): the tab that
+/// shows it comes forward, else a tab is opened in the window that was opened last (an Open / Save picker is another app's dialog,
+/// as in `show_settings`), else a window is. Says whether it is taken care of.
+pub fn show_whats_new(cx: &mut App) -> bool {
+    let list = cx.try_global::<OpenWorkspaces>().map(|g| g.0.clone()).unwrap_or_default();
+    for (handle, ws) in list.into_iter().rev() {
+        let Some(ws) = ws.upgrade() else { continue };
+        if ws.read(cx).picker.is_some() {
+            continue;
+        }
+        let shown = handle
+            .update(cx, |_, window, cx| {
+                ws.update(cx, |w, cx| w.open_tab(Location::WhatsNew, window, cx));
+                window.activate_window();
+            })
+            .is_ok();
+        if shown {
+            return true;
+        }
+    }
+    crate::open_main_window_made(Some(Location::WhatsNew), None, None, cx)
 }
 
 /// Whether `path` lives on drive `letter` (`E:\…`, `\\?\E:\…`).
@@ -1664,6 +1689,13 @@ fn timed_close_step<R>(what: &str, f: impl FnOnce() -> R) -> R {
     r
 }
 
+/// Every window, for quit paths that never go through `on_window_should_close` (see `save_and_quit`).
+pub(crate) fn hide_all_windows(cx: &mut App) {
+    for w in cx.windows() {
+        let _ = w.update(cx, |_, window, _| Workspace::hide_window(window));
+    }
+}
+
 pub fn save_all_sessions(cx: &mut App) {
     let list = cx.try_global::<OpenWorkspaces>().map(|g| g.0.clone()).unwrap_or_default();
     for (handle, ws) in list {
@@ -2184,7 +2216,7 @@ mod search_history_tests {
 
 /// The pages a window keeps in one tab: asked for again, the tab that shows them comes to the front (issues 281, 300, 1412).
 fn one_tab_per_window(loc: &Location) -> bool {
-    matches!(loc, Location::Settings | Location::RecycleBin | Location::Downloads)
+    matches!(loc, Location::Settings | Location::RecycleBin | Location::Downloads | Location::WhatsNew)
 }
 
 /// Whether two places are the same one for a tab that is there already: equal, or This PC and Home when `this_pc_opens_home` turns
@@ -2646,19 +2678,18 @@ impl Workspace {
         window.on_window_should_close(cx, move |window, cx| {
             note_close_asked();
             mark_closing(crate::look::window::hwnd_of(window));
+            // The window goes off the screen FIRST, before the saves below: what follows a closing window can take a while
+            // (when it was the last one, the quit waits for the search index to come to rest (`save_and_quit`, up to 2 s, on this
+            // thread on purpose), and the window is only destroyed after that), so the window stood there for a second or two
+            // after the click, longer the longer it had been open, because the index then has more to write (issue 3699, since
+            // 1.3.0; the cause was pointed out in pull request 3892). Measured with a quit made to wait 1.5 s: the window was
+            // gone after 1510 ms without this and after 6 ms with it. Hiding does not disturb the save: placement is read
+            // through the window handle, not from what is on screen.
+            Self::hide_window(window);
             if let Some(ws) = ws.upgrade() {
                 timed_close_step("saving the session and the settings", || ws.update(cx, |w, cx| w.save_session(window, cx)));
             }
             timed_close_step("releasing the preview host", || Self::release_preview_host(window));
-            // The window goes off the screen NOW. What follows a closing window can take a while: when it was the last one, the
-            // quit waits for the search index to come to rest (`save_and_quit`, up to 2 s, on this thread on purpose), and the
-            // window is only destroyed after that. So the window stood there for a second or two after the click, longer the
-            // longer it had been open, because the index then has more to write (issue 3699, since 1.3.0; the cause was pointed
-            // out in pull request 3892). Hidden here, after the session was saved from it. Measured with a quit made to wait
-            // 1.5 s: the window was gone after 1510 ms without this and after 6 ms with it.
-            if let Some(h) = Self::hwnd(window) {
-                rf_win::window::hide(h);
-            }
             true
         });
         let prefs = cx.global::<crate::settings::Settings>().clone();
@@ -2696,6 +2727,7 @@ impl Workspace {
             glass_dark: None,
             glass_failed: false,
             glass_shown: false,
+            glass_cloaked: false,
             glass_capture: rf_win::glass::CaptureMode::Off,
             glass_gen: 0,
             sidebar_lens: false,
@@ -2887,7 +2919,12 @@ impl Workspace {
         self.sidebar_rail = cx.global::<crate::settings::Settings>().picker_sidebar_rail;
         // closing the window (X, Alt+F4) cancels; it is not the user's session
         let ws = cx.entity().downgrade();
+        // A second registration replaces the one from `Workspace::new` (GPUI keeps one should-close callback per window),
+        // so this one carries the hide too: an Open / Save dialog closed with X or Alt+F4 went through here only, and stood
+        // on screen while the answer was written and the preview host released (issue 3699).
         window.on_window_should_close(cx, move |window, cx| {
+            note_close_asked();
+            Self::hide_window(window);
             if let Some(ws) = ws.upgrade() {
                 ws.update(cx, |ws, _| crate::picker::answer_cancel(ws));
             }
@@ -3733,6 +3770,9 @@ impl Workspace {
                 }
                 return;
             }
+            // `remove_window` below does not go through `on_window_should_close`, so hide here: closing the last tab of
+            // the last window must vanish at once, before the save and the indexer's shutdown (issue 3699).
+            Self::hide_window(window);
             self.save_session(window, cx);
             Self::release_preview_host(window);
             window.remove_window();
@@ -4912,6 +4952,15 @@ impl Workspace {
         if let Some(owner) = Self::hwnd(window) {
             // (without waiting for the shell thread: it may be the one that is busy, see `detach_from`)
             rf_win::preview_host::detach_from(owner);
+        }
+    }
+
+    /// Takes a closing window off the screen before anything slow runs (issue 3699): the native
+    /// frame stays alive until the caller destroys it, so a synchronous save or the indexer's
+    /// shutdown never leaves the window standing as if the click had not been taken.
+    pub(crate) fn hide_window(window: &Window) {
+        if let Some(h) = Self::hwnd(window) {
+            rf_win::window::hide(h);
         }
     }
 
@@ -6956,6 +7005,7 @@ impl Workspace {
                 cx.spawn(async move |_, _| rf_win::dock::panel::hide(hwnd)).detach();
             }
             if self.tabs.len() <= 1 {
+                Self::hide_window(window);
                 self.save_session(window, cx);
                 Self::release_preview_host(window);
                 window.remove_window();
@@ -6997,6 +7047,8 @@ impl Workspace {
                         if this.tabs.len() <= 1 {
                             // the window's only tab went into another window: this one closes, whatever "When the last tab is closed" says
                             // (set to Home it stayed open on Home, issue 1294)
+                            // `remove_window` below does not go through `on_window_should_close`, so hide here (issue 3699).
+                            Self::hide_window(window);
                             this.save_session(window, cx);
                             Self::release_preview_host(window);
                             window.remove_window();
@@ -7757,7 +7809,8 @@ impl Workspace {
             })
             .child(div().flex_1())
             .children(moved_right)
-            .when(has_groups, |d| {
+            // (it can be hidden like the other buttons: in the Photos layout every list is in groups, issue 4637)
+            .when(has_groups && on("groups"), |d| {
                 let tip = if all_folded { t!("Tüm grupları genişlet") } else { t!("Tüm grupları daralt") };
                 d.child(
                     div()
@@ -11039,6 +11092,12 @@ fn expand_env(s: &str) -> String {
     rf_core::addrcmd::root_on_home_drive(&out, &home_drive)
 }
 
+/// The longest a window that opens with the glass waits cloaked for its first glass frame before it comes up with Mica.
+const GLASS_REVEAL_WAIT: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// How long after the glass is put on a window its first frame is looked for often.
+const GLASS_FIRST_FRAME: std::time::Duration = std::time::Duration::from_millis(300);
+
 impl Workspace {
     /// Gives this window the glass (the window is already set transparent). A failure to even start is treated like a failure later:
     /// the window goes to Mica and the settings page says why.
@@ -11064,10 +11123,17 @@ impl Workspace {
         // The engine reports from its own thread, so ask it: every 50 ms until it has drawn (then the window turns see-through), and
         // after that every 500 ms, so a glass that is lost later (a removed graphics device) is noticed within half a second.
         let generation = self.glass_gen;
+        let started = std::time::Instant::now();
         cx.spawn_in(window, async move |this, cx| {
             loop {
-                let Ok(shown) = this.update_in(cx, |ws, _, _| ws.glass_shown) else { break };
-                let ms = if shown { 500 } else { 50 };
+                let Ok((shown, cloaked)) = this.update_in(cx, |ws, _, _| (ws.glass_shown, ws.glass_cloaked)) else { break };
+                if cloaked && started.elapsed() >= GLASS_REVEAL_WAIT {
+                    // no glass in time: the window comes up with its Mica, as it did before
+                    let _ = this.update_in(cx, |ws, window, _| ws.reveal_after_glass(window));
+                }
+                // (a quick look while the first frame is expected: 50 ms between looks left the window without its glass ~25 ms more,
+                // measured 70 ms against 46 ms from the window's showing to its glass)
+                let ms = if shown { 500 } else if started.elapsed() < GLASS_FIRST_FRAME { 8 } else { 50 };
                 cx.background_executor().timer(std::time::Duration::from_millis(ms)).await;
                 let Ok(go_on) = this.update_in(cx, |ws, window, cx| ws.check_glass(generation, window, cx)) else { break };
                 if !go_on {
@@ -11089,7 +11155,10 @@ impl Workspace {
                 false
             }
             // taken off from elsewhere
-            rf_win::glass::GlassState::Off => false,
+            rf_win::glass::GlassState::Off => {
+                self.reveal_after_glass(window);
+                false
+            }
             rf_win::glass::GlassState::Running => {
                 if !self.glass_shown {
                     // the glass is on the window: now the scene may be see-through
@@ -11098,6 +11167,7 @@ impl Workspace {
                     crate::glass::set_shown(self.glass_hwnd, true); // the palette thins its washes over the glass
                     window.set_background_appearance(WindowBackgroundAppearance::Transparent);
                     cx.notify();
+                    self.reveal_after_glass(window);
                 }
                 let mode = rf_win::glass::capture_mode();
                 if mode != self.glass_capture {
@@ -11111,10 +11181,24 @@ impl Workspace {
         }
     }
 
+    /// Puts a window that waited cloaked for its glass on the screen (once).
+    fn reveal_after_glass(&mut self, window: &mut Window) {
+        if std::mem::take(&mut self.glass_cloaked) {
+            let hwnd = crate::look::window::hwnd_of(window);
+            rf_win::glass::set_opening(hwnd, false);
+            rf_win::window::set_cloaked(hwnd, false);
+            crate::start_mark(if self.glass_shown { "revealed with the glass" } else { "revealed without the glass" });
+        }
+    }
+
     /// The glass is not kept: the engine lets go of the window, the settings page gets the reason and the next render puts Mica on. The
     /// saved setting stays; choosing it again (or another one and back) tries again.
     fn give_up_glass(&mut self, why: String, cx: &mut Context<Self>) {
         log::warn!("glass: giving up on this window, Mica is used: {why}");
+        if std::mem::take(&mut self.glass_cloaked) && self.glass_hwnd != 0 {
+            rf_win::glass::set_opening(self.glass_hwnd, false);
+            rf_win::window::set_cloaked(self.glass_hwnd, false);
+        }
         if self.glass_hwnd != 0 {
             rf_win::glass::detach(self.glass_hwnd);
             crate::glass::set_shown(self.glass_hwnd, false);
@@ -11130,6 +11214,7 @@ impl Workspace {
 
     /// Takes the glass off (the backdrop changed). Safe to call without glass.
     fn stop_glass(&mut self, window: &mut Window) {
+        self.reveal_after_glass(window);
         self.glass_gen = self.glass_gen.wrapping_add(1);
         if self.glass_hwnd != 0 {
             rf_win::glass::detach(self.glass_hwnd);
@@ -11148,6 +11233,7 @@ impl Drop for Workspace {
     fn drop(&mut self) {
         // the window closed
         if self.glass_hwnd != 0 {
+            rf_win::glass::set_opening(self.glass_hwnd, false);
             rf_win::glass::detach(self.glass_hwnd);
             crate::glass::set_shown(self.glass_hwnd, false);
             crate::glass::forget_window(self.glass_hwnd); // the engine drops the lenses with the glass
@@ -11222,7 +11308,7 @@ impl Render for Workspace {
         // where a running operation's progress is shown; a strip brings the status bar up on Home and Settings too
         let surface = crate::transfer_view::surface(cx.global::<crate::settings::Settings>().transfer_progress, show_statusbar, self.picker.is_some());
         let strip_due = surface == crate::transfer_view::Surface::Strip && crate::transfer_view::strip_due(&self.ops, cx);
-        let show_statusbar = show_statusbar && (strip_due || !matches!(self.active_tab().read(cx).location(), Location::Home | Location::Settings));
+        let show_statusbar = show_statusbar && (strip_due || !matches!(self.active_tab().read(cx).location(), Location::Home | Location::Settings | Location::WhatsNew));
         use crate::settings::BackdropPref;
         // RUSTYFILES_GLASS=1 forces Glass for this run (nothing is saved); a window whose glass failed is on Mica until the setting changes
         if self.backdrop_pref_seen != Some(backdrop) {
@@ -11240,6 +11326,7 @@ impl Render for Workspace {
         let black = crate::settings::theme_override() == crate::settings::ThemePref::Black;
         let backdrop = if picker_matte || black { BackdropPref::Solid } else { backdrop };
         if self.applied_backdrop != Some(backdrop) {
+            let first_backdrop = self.applied_backdrop.is_none();
             let was_glass = self.applied_backdrop == Some(BackdropPref::Glass);
             self.applied_backdrop = Some(backdrop);
             if was_glass {
@@ -11255,11 +11342,24 @@ impl Render for Workspace {
                 BackdropPref::Solid => WindowBackgroundAppearance::MicaBackdrop,
                 // The glass is a second DirectComposition target behind the scene, so the scene must become see-through, but only once the
                 // engine has drawn (`check_glass` does that): until then, and for good if the engine gives up, the window has Mica.
+                // (Not Windows' own blur in the meantime: a window opening with it showed black until the blur came, worse than Mica.
+                // Nor off the screen: the engine draws for no window that is cloaked.)
                 BackdropPref::Glass => WindowBackgroundAppearance::MicaBackdrop,
             }));
             // (a main window keeps the system's corners whatever the material: Acrylic asks for a popup's small ones, issue 385)
             rf_win::window::set_system_corners(crate::look::window::hwnd_of(window));
             if backdrop == BackdropPref::Glass {
+                // A window that opens with the glass stays off the screen (cloaked by itself) until the glass has drawn, at most
+                // `GLASS_REVEAL_WAIT`: it came up with its solid fill and turned to glass about 50-70 ms later, seen as a black flash.
+                // The engine is told its own cloak does not hide it (`set_opening`), or it would never draw for it.
+                if first_backdrop {
+                    let hwnd = crate::look::window::hwnd_of(window);
+                    if hwnd != 0 {
+                        rf_win::glass::set_opening(hwnd, true);
+                        rf_win::window::set_cloaked(hwnd, true);
+                        self.glass_cloaked = true;
+                    }
+                }
                 self.start_glass(p.dark, window, cx);
             }
         }
@@ -13626,7 +13726,7 @@ mod picker_single_pane_tests {
         assert!(super::should_reuse_tab(&folder, true));
         assert!(!super::should_reuse_tab(&Location::Home, false));
         assert!(!super::should_reuse_tab(&Location::Home, true));
-        for page in [Location::Settings, Location::RecycleBin, Location::Downloads] {
+        for page in [Location::Settings, Location::RecycleBin, Location::Downloads, Location::WhatsNew] {
             assert!(super::should_reuse_tab(&page, false));
             assert!(super::should_reuse_tab(&page, true));
         }

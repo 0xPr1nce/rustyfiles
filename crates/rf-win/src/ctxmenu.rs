@@ -418,11 +418,29 @@ static NEXT_SESSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64
 /// The folder a command of `target`'s menu runs in, as Explorer gives it: the items' folder, or the folder itself for its empty area.
 /// Without it a command line that works on the current folder ("Run with PowerShell", a script reading files beside it) ran in
 /// rustyfiles' own working folder (issue 290).
+///
+/// A single selected folder is its own: a registry verb written for folder items takes the selected folder from `%V`
+/// ("Open with Code", "Open with Zed"), and the shell can expand `%V` from this directory instead of from the item. With the
+/// folder above it there, those verbs opened the folder being viewed rather than the selected one (issue 4387). Files, several
+/// items and a folder's empty area keep the folder that contains them.
 fn working_dir(target: &ShellTarget) -> Option<PathBuf> {
+    // (the metadata is read only for a one-item selection: a single file's folder, or a folder itself. When it cannot be read
+    // there is no directory to name — guessing the folder above it was the wrong folder of issue 4387.)
+    let one = |p: &Path| match std::fs::metadata(p) {
+        Ok(meta) if meta.is_dir() => Some(p.to_path_buf()),
+        Ok(_) => p.parent().map(Path::to_path_buf),
+        Err(e) => {
+            log::debug!("working_dir: {p:?}: {e}; no directory");
+            None
+        }
+    };
     match target {
-        ShellTarget::Items(items) => items.first().and_then(|p| p.parent()).map(Path::to_path_buf),
-        // (a drive root has no parent: it is its own folder)
-        ShellTarget::One(item) => Some(item.parent().map_or_else(|| item.clone(), Path::to_path_buf)),
+        ShellTarget::Items(items) => match items.as_slice() {
+            [item] => one(item),
+            _ => items.first().and_then(|p| p.parent()).map(Path::to_path_buf),
+        },
+        // (a drive root has no parent and is its own folder: metadata says so, as for any folder)
+        ShellTarget::One(item) => one(item),
         ShellTarget::Background(dir) => Some(dir.clone()),
     }
 }
@@ -1956,5 +1974,114 @@ mod background_cascading_menus {
         let (nested_children, ext_children) = rx.recv().unwrap().unwrap();
         assert_eq!(nested_children, vec!["Classic Child One"]);
         assert_eq!(ext_children, vec!["Extended Child One"]);
+    }
+
+    /// Issue 4387 (pure): a folder selected on its own is the command's working directory, so a folder verb's `%V` gets that
+    /// folder. A file, several items and a folder's empty area keep the folder that contains them.
+    #[test]
+    fn a_single_selected_folder_is_the_commands_working_directory() {
+        use super::{ShellTarget, working_dir};
+        let dir_guard = TempDirGuard::new("working-dir");
+        let parent = dir_guard.0.join("parent");
+        let folder = parent.join("my app");
+        let other = parent.join("other");
+        let file = parent.join("notes.txt");
+        for d in [&folder, &other] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(&file, b"x").unwrap();
+        assert_eq!(working_dir(&ShellTarget::Items(vec![folder.clone()])), Some(folder.clone()), "a single folder is its own");
+        assert_eq!(working_dir(&ShellTarget::One(folder.clone())), Some(folder.clone()), "a single folder is its own");
+        assert_eq!(working_dir(&ShellTarget::Items(vec![file.clone()])), Some(parent.clone()), "a file's folder holds it");
+        assert_eq!(working_dir(&ShellTarget::One(file.clone())), Some(parent.clone()), "a file's folder holds it");
+        assert_eq!(working_dir(&ShellTarget::Items(vec![file.clone(), folder.clone()])), Some(parent.clone()), "several items keep the folder");
+        assert_eq!(working_dir(&ShellTarget::Items(vec![folder.clone(), other])), Some(parent.clone()), "several folders keep the folder");
+        assert_eq!(working_dir(&ShellTarget::Background(folder.clone())), Some(folder.clone()), "the empty area is its folder");
+        assert_eq!(working_dir(&ShellTarget::Items(Vec::new())), None);
+        let missing = parent.join("gone");
+        assert_eq!(working_dir(&ShellTarget::Items(vec![missing.clone()])), None, "an unreadable item names no directory");
+        assert_eq!(working_dir(&ShellTarget::One(missing)), None, "an unreadable item names no directory");
+    }
+
+    /// Manual HKCU end-to-end test for issue 4387: a folder item's shell verb ("Open with Code", "Open with Zed": a
+    /// `Directory\shell` command that uses `%V`) gets the selected folder itself — in `%V`, in `%1` and as its working directory
+    /// — instead of the folder being viewed. Writes a uniquely named HKCU verb and removes it, with its script, at the end.
+    /// `cargo test -p rf-win a_folder_items_shell_verb_gets_the_selected_folder -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn a_folder_items_shell_verb_gets_the_selected_folder() {
+        let pid = std::process::id();
+        let n = UNIQUE.fetch_add(1, Ordering::Relaxed);
+        let verb = format!("RustyFilesTest4387{pid}_{n}");
+        let label = format!("RustyFiles 4387 test {pid}_{n}");
+        let base = format!(r"Software\Classes\Directory\shell\{verb}");
+        let _reg = RegTreeGuard(base.clone());
+
+        let dir_guard = TempDirGuard::new("4387");
+        let parent = dir_guard.0.clone();
+        // (a long name, so that this folder has no 8.3 short name to be handed around in its place on CI's temp folder)
+        let selected = parent.join("a fairly long folder name my app 子 dépôt");
+        std::fs::create_dir_all(&selected).unwrap();
+        let script = parent.join("record.ps1");
+        // (a UTF-8 BOM: Windows PowerShell 5.1 reads a script without one in the ANSI code page; the paths used here are non-ASCII)
+        let body = [
+            "\u{feff}",
+            concat!(
+                "param([string]$v, [string]$one)\r\n",
+                "$text = $v + \"`n\" + $one + \"`n\" + (Get-Location).Path\r\n",
+                "[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'invoked.txt'), $text, [Text.UTF8Encoding]::new($false))\r\n",
+            ),
+        ]
+        .concat();
+        std::fs::write(&script, body).unwrap();
+        let marker = parent.join("invoked.txt");
+        let cmd = format!(
+            "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File \"{}\" \"%V\" \"%1\"",
+            script.display()
+        );
+        let k = windows_registry::CURRENT_USER.create(&base).unwrap();
+        k.set_string("MUIVerb", &label).unwrap();
+        windows_registry::CURRENT_USER.create(&format!(r"{base}\command")).unwrap().set_string("", &cmd).unwrap();
+
+        let label_for_sta = label.clone();
+        let selected_for_sta = selected.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        crate::sta::run(move |owner| {
+            let res = (|| -> anyhow::Result<()> {
+                let (session, items) = super::build(owner, &super::ShellTarget::Items(vec![selected_for_sta]), false)?;
+                let mut guard = SessionGuard(Some(session));
+                let row = items
+                    .iter()
+                    .find(|it| it.label == label_for_sta)
+                    .ok_or_else(|| anyhow::anyhow!("{label_for_sta:?} is not in the folder's menu: {:?}", items.iter().map(|i| i.label.clone()).collect::<Vec<_>>()))?;
+                anyhow::ensure!(row.id != 0, "the test verb has no command id");
+                let id = row.id;
+                super::invoke(owner, guard.take(), id, (0, 0))?;
+                Ok(())
+            })();
+            let _ = tx.send(res.map_err(|e| format!("{e:#}")));
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap().unwrap();
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let text = loop {
+            if let Ok(text) = std::fs::read_to_string(&marker)
+                && text.lines().count() >= 3
+            {
+                break text;
+            }
+            if std::time::Instant::now() >= deadline {
+                panic!("the folder verb's command did not write {}", marker.display());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        let lines: Vec<&str> = text.lines().collect();
+        // (%V is what a folder verb's command asks for, %1 is the item itself. On this Windows 11 build %V was the selected folder
+        // with the old working directory too; there it is the working-directory line that failed before this change.)
+        let got = |i: usize| canon(Path::new(lines[i].trim_end_matches(['\\', '/']))).unwrap();
+        let want = canon(&selected).unwrap();
+        assert_eq!(got(0), want, "%V is the selected folder; the command wrote {text:?}");
+        assert_eq!(got(1), want, "%1 is the selected folder; the command wrote {text:?}");
+        assert_eq!(got(2), want, "the command's working directory is the selected folder; the command wrote {text:?}");
     }
 }
