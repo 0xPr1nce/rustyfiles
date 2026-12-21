@@ -288,6 +288,7 @@ pub mod glass_watch {
     #[derive(Default)]
     pub struct WindowGlass;
     impl WindowGlass {
+        pub fn notify_shown(&self) {}
         pub fn sync<T: 'static>(&mut self, _want: bool, _dark: bool, _base: WindowBackgroundAppearance, _window: &mut Window, _cx: &mut Context<T>, _field: fn(&mut T) -> &mut WindowGlass) {}
     }
     pub fn watch<T: 'static>(_cx: &mut Context<T>, _glass: fn(&mut T) -> Option<&mut PopupGlass>) -> Task<()> {
@@ -374,9 +375,8 @@ pub mod installer {
     pub fn version() -> String { env!("CARGO_PKG_VERSION").to_string() }
     pub fn version_full() -> String { format!("{}-linux", env!("CARGO_PKG_VERSION")) }
     pub fn state() -> State { State::NotInstalled }
-    pub fn set_beta_updates(_on: bool) {}
+    pub fn set_update_channel(_channel: crate::settings::UpdateChannel) {}
     pub fn is_beta(_version: &str) -> bool { false }
-    pub fn takes_betas(_switch_on: bool, _this_version: &str) -> bool { false }
     pub fn is_important(_version: &str) -> bool { false }
     pub fn ready_since() -> Option<std::time::Instant> { None }
     pub fn busy() -> bool { false }

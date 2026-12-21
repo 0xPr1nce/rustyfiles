@@ -2,6 +2,8 @@
 
 #[cfg(target_os = "linux")]
 extern crate rf_linux as rf_win;
+// the t! macro for the whole crate (it lives in rf-i18n): bare `t!` and `use crate::t;` both reach it
+pub(crate) use rf_i18n::t;
 #[cfg(target_os = "linux")]
 #[path = "shell/desktop/typeahead.rs"]
 pub mod desktop_typeahead;
@@ -88,7 +90,9 @@ mod hover_tip;
 mod prop_chooser;
 mod hash_panel;
 mod i18n;
-mod i18n_en;
+// the English table is compiled in rf-i18n; rf-app's tests read it here
+#[cfg(test)]
+pub(crate) use rf_i18n::i18n_en;
 mod folder_history;
 mod folder_view;
 mod icons;
@@ -1126,6 +1130,12 @@ pub(crate) fn start_mark(step: &str) {
 }
 
 pub fn main() {
+    // `--directlook ...`: DirectLook, the preview, which runs in this program since it stopped being a copy of it of its own (63 MB
+    // of the Setup). Before everything else: it is a program of its own with its own start-up (look::app::main).
+    if std::env::args().nth(1).as_deref() == Some(look::app::DISPATCH_ARG) {
+        look::app::main();
+        return;
+    }
     // `--delete-shared-desktop <path>...`: the elevated copy that deletes items of the Public Desktop after Windows' administrator
     // prompt, and nothing else: before the wait for an older copy and every other start-up step (see rf_win::desktop::shared_delete)
     if std::env::args().nth(1).as_deref() == Some(rf_win::desktop::shared_delete::ARG) {
@@ -1796,7 +1806,7 @@ pub fn main() {
             state_api::apply(on, cx);
         }
         // updates from GitHub Releases (installed copies only)
-        installer::set_beta_updates(cx.global::<settings::Settings>().beta_updates);
+        installer::set_update_channel(cx.global::<settings::Settings>().beta_updates);
         installer::spawn_checks(cx, |cx| cx.refresh_windows());
         // add-on updates: looked for in the background, offered in the status bar (or installed, when the user wants that)
         if !bar_preview {

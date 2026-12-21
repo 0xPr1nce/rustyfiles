@@ -640,9 +640,21 @@ fn next_poll(near: bool) -> u64 {
 /// islands (the hidden tray icons, the control centre, the calendar, Start...) do not count: they grow out of their own island, and the
 /// thin middle island grew back to full size whenever one of them opened over a full-screen window (the dock
 /// should not grow when the tray opens).
+/// Whether an open middle-island popup (app menu, island menu, or hover preview) should grow a thin dock.
+/// WHY (issue 2431): when "Keep thin on hover" is on, opening a right-click menu on the dock should not
+/// grow the island and its icons back to full size.
+fn popup_grows_thin(keep_thin: bool, app_menu_open: bool, island_menu_open: bool, hover_preview_shown: bool) -> bool {
+    !keep_thin && (app_menu_open || island_menu_open || hover_preview_shown)
+}
+
 fn open_anything(cx: &App) -> bool {
     let keep_thin = cx.try_global::<Settings>().is_some_and(|s| s.dock_thin_when_maximized && s.dock_keep_thin_on_hover);
-    super::app_menu::is_open(cx) || super::island_menu::is_open_on(host::Kind::Middle, cx) || (!keep_thin && super::hover_preview::is_shown(cx))
+    popup_grows_thin(
+        keep_thin,
+        super::app_menu::is_open(cx),
+        super::island_menu::is_open_on(host::Kind::Middle, cx),
+        super::hover_preview::is_shown(cx),
+    )
 }
 
 fn reevaluate_all(cx: &mut App) {
@@ -714,7 +726,7 @@ fn reevaluate(mon: MonId, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     // (explicit names: `super::*` would bring the toolkit's own `test` attribute along and shadow the standard one)
-    use super::{ENABLED, MAXIMIZED_TRANSITION_MS, Ordering, Slot, Squeeze, compact_picture, fit_glass, picture, plan, task_changed, titles_wanted, transition_duration};
+    use super::{ENABLED, MAXIMIZED_TRANSITION_MS, Ordering, Slot, Squeeze, compact_picture, fit_glass, picture, plan, popup_grows_thin, task_changed, titles_wanted, transition_duration};
 
     #[test]
     fn maximized_transition_uses_200ms_and_hover_keeps_160ms() {
@@ -990,5 +1002,19 @@ mod tests {
         // nothing is listening: the call returns, and nothing is left behind
         ENABLED.store(false, Ordering::Relaxed);
         task_changed();
+    }
+
+    #[test]
+    fn right_click_menus_do_not_grow_the_dock_when_keep_thin_on_hover_is_on() {
+        // issue 2431: with keep_thin_on_hover off, any middle-island popup grows the thin bar
+        assert!(!popup_grows_thin(false, false, false, false));
+        assert!(popup_grows_thin(false, true, false, false));
+        assert!(popup_grows_thin(false, false, true, false));
+        assert!(popup_grows_thin(false, false, false, true));
+        // with keep_thin_on_hover on, neither menus nor hover previews grow the thin bar
+        assert!(!popup_grows_thin(true, true, false, false));
+        assert!(!popup_grows_thin(true, false, true, false));
+        assert!(!popup_grows_thin(true, false, false, true));
+        assert!(!popup_grows_thin(true, true, true, true));
     }
 }

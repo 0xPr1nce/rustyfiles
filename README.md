@@ -479,8 +479,9 @@ scoop install rustyfiles/rustyfiles
 ```
 
 **Portable or ARM64:** a portable zip and an ARM64 installer (`rustyfiles-win-arm64-Setup.exe`) are
-on the [Releases](https://github.com/gelenmedya/rustyfiles/releases) page. Windows 11 is required
-(Windows 10 is untested). A Linux port is in progress on main; there is no Linux download yet.
+on the [Releases](https://github.com/gelenmedya/rustyfiles/releases) page. Windows 11 is recommended; rustyfiles
+also runs on Windows 10, where it is tested less and a few Windows 11 looks (such as Mica) fall back to a plain one.
+Experimental Linux packages (.deb, .rpm and AppImage, for x86-64 and ARM) are on the same page since 1.3.2.
 
 **Folders and <kbd>Win</kbd>+<kbd>E</kbd> in rustyfiles:** turn on Settings › Advanced › Set as
 default file manager. You can turn it off any time.

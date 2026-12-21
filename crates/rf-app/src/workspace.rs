@@ -573,6 +573,15 @@ fn show_tab_drag_popup(
 /// The tab being dragged, while one is (index in its window): a release outside the window moves it (`Workspace::tab_released_outside`).
 static TAB_DRAGGED: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(-1);
 
+/// Whether a tab let go of over the rectangle of its own window (`own`) is let go of over another window all the same: the one it shows
+/// snapped into, or another rustyfiles window (one of `others`) lying on top of its own there (`on_top`, the window under the pointer).
+/// The window a tab is dragged from holds the mouse until the button comes up, so the release comes to it, and its own drop targets under
+/// the pointer took it though that window hid them: a snapped tab stayed in both windows (issue 4266). Another program's window on top is
+/// left out: it can be see-through where nothing is drawn, and this window's drop targets take the release there as before.
+fn tab_release_goes_elsewhere(snapped: bool, on_top: isize, own: isize, others: &[isize]) -> bool {
+    snapped || (on_top != 0 && on_top != own && others.contains(&on_top))
+}
+
 impl Render for TabDrag {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The pill is rendered in its own click-through popup window so it is never clipped at the top tab bar and can float outside the window.
@@ -708,7 +717,8 @@ fn docked_right_preview_width(
     } else if force_normal_preview {
         preview_width.min((main_row_width - NARROW_PREVIEW_LIST_MIN_W).max(PREVIEW_MIN))
     } else {
-        preview_width
+        // A width saved in a wider window is clamped to the room this window has (issue 4479). The saved value itself is left alone.
+        preview_width.min((main_row_width - rf_core::previewpane::LIST_MIN_W).max(PREVIEW_MIN))
     }
 }
 
@@ -1600,6 +1610,36 @@ pub fn refresh_places_everywhere(cx: &mut App) {
 /// When a main window was last asked to close (its close button, Alt+F4): what [`close_took`] measures from.
 static CLOSE_ASKED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
 
+/// Main windows that were asked to close and may still be on their way out (the window handle, when).
+static CLOSING: std::sync::Mutex<Vec<(isize, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+
+/// How long a window that was asked to close is taken for one that is going.
+const CLOSING_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn mark_closing(hwnd: isize) {
+    if let Ok(mut g) = CLOSING.lock() {
+        let now = std::time::Instant::now();
+        g.retain(|(_, t)| now.saturating_duration_since(*t) < CLOSING_TTL);
+        g.push((hwnd, now));
+    }
+}
+
+/// Pure part of [`going_away`]: whether `hwnd` is among the windows asked to close at `now`.
+fn closing_has(list: &[(isize, std::time::Instant)], hwnd: isize, now: std::time::Instant) -> bool {
+    hwnd != 0 && list.iter().any(|(h, t)| *h == hwnd && now.saturating_duration_since(*t) < CLOSING_TTL)
+}
+
+/// Whether a main window is on its way out: its close is queued, was asked for and has not finished, or the window is gone already.
+/// WHY: a request that is answered by such a window is lost with it (the window closes right after, and no window is left to show the
+/// request). Only the UI thread can look into a window's queue: call it from there.
+pub(crate) fn going_away(hwnd: isize) -> bool {
+    if hwnd == 0 {
+        return false;
+    }
+    let asked = CLOSING.lock().is_ok_and(|g| closing_has(&g, hwnd, std::time::Instant::now()));
+    asked || !rf_win::window::exists(hwnd) || rf_win::window::close_pending(hwnd)
+}
+
 fn note_close_asked() {
     if let Ok(mut g) = CLOSE_ASKED.lock() {
         *g = Some(std::time::Instant::now());
@@ -1745,6 +1785,16 @@ pub(crate) fn open_in_quick_look(path: PathBuf, size: u64) {
     *LOOK_FOLLOWED.lock().unwrap() = Some(path.clone());
     // an item inside an archive is extracted first
     crate::archive_view::look_send(path, size, false);
+    crate::folder_view::QUICK_LOOK_OPEN.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Ctrl+Enter (`FolderView::open_in_directlook`): `path` in DirectLook, in the preview already open when there is one (Space's
+/// Toggle would close it), else in a new one.
+pub(crate) fn show_in_quick_look(path: PathBuf, size: u64) {
+    let open = crate::folder_view::QUICK_LOOK_OPEN.load(std::sync::atomic::Ordering::Relaxed);
+    *LOOK_FOLLOWED.lock().unwrap() = Some(path.clone());
+    // an item inside an archive is extracted first
+    crate::archive_view::look_send(path, size, open);
     crate::folder_view::QUICK_LOOK_OPEN.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
@@ -1937,6 +1987,10 @@ pub fn route_ipc_shown(msg: String, cx: &mut App) -> bool {
     };
     for (handle, ws) in list.into_iter().rev() {
         let Some(ws) = ws.upgrade() else { continue };
+        // a window whose close is already queued is going away: a tab opened in it would go with it
+        if handle.update(cx, |_, window, _| going_away(crate::look::window::hwnd_of(window))).unwrap_or(false) {
+            continue;
+        }
         // an Open/Save picker is another app's dialog: a launch never becomes one of its tabs
         // (with only a picker open, rustyfiles started from the Start menu opened in it)
         if ws.read(cx).picker.is_some() {
@@ -1981,6 +2035,10 @@ pub(crate) fn bring_forward_open_window(cx: &mut App) -> bool {
     let list = cx.try_global::<OpenWorkspaces>().map(|g| g.0.clone()).unwrap_or_default();
     for (handle, ws) in list.into_iter().rev() {
         let Some(ws) = ws.upgrade() else { continue };
+        // (a window whose close is already queued is going away: bringing it forward would answer a request with a window that is gone)
+        if handle.update(cx, |_, window, _| going_away(crate::look::window::hwnd_of(window))).unwrap_or(false) {
+            continue;
+        }
         if ws.read(cx).picker.is_some() {
             continue;
         }
@@ -2587,6 +2645,7 @@ impl Workspace {
         let ws = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {
             note_close_asked();
+            mark_closing(crate::look::window::hwnd_of(window));
             if let Some(ws) = ws.upgrade() {
                 timed_close_step("saving the session and the settings", || ws.update(cx, |w, cx| w.save_session(window, cx)));
             }
@@ -3338,10 +3397,17 @@ impl Workspace {
         // a file to be shown selected, asked for by another program: one pane, if so set (discussion 1244: "the same folder open on
         // both sides makes it harder to spot the selection")
         self.single_pane_once = select.is_some() && cx.global::<crate::settings::Settings>().reveal_single_pane;
+        let before = self.tabs.len();
         self.open_tab(loc, window, cx);
         self.single_pane_once = false;
         if let Some(name) = select {
-            self.active_tab().update(cx, |v, _| v.set_reselect(name));
+            if self.tabs.len() > before {
+                self.active_tab().update(cx, |v, _| v.set_reselect(name));
+            } else {
+                // the folder's open tab was reused (Settings > Tabs, issue 4533): it is listed already, so no listing to come would
+                // apply a pending selection; it is selected now (or once the tab's own listing still running ends)
+                self.active_tab().update(cx, |v, cx| v.select_now(name, cx));
+            }
         }
     }
 
@@ -4105,6 +4171,42 @@ impl Workspace {
         crate::folder_view::QUICK_LOOK_OPEN.store(false, std::sync::atomic::Ordering::Relaxed);
         *LOOK_FOLLOWED.lock().unwrap() = None;
         cx.notify();
+    }
+
+    /// A key pressed while the preview pane has the keyboard. A click in the pane gives it to what was clicked (a sheet, to copy
+    /// and search; selectable Markdown text, to keep its selection), and from there the keys of the file list never reached it:
+    /// Space did not open DirectLook and the arrows did not move through the files until the list was clicked again, a click
+    /// elsewhere in the pane being no help (a tester, 2026-12-21: "after clicking anywhere in the right pane Space no longer
+    /// works"). Space does what it does in the list, and the keys that move through the list (which nothing in the pane uses) go
+    /// to it; either way the list gets the keyboard back. A text box in the pane keeps its keys.
+    pub(crate) fn preview_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let k = &ev.keystroke;
+        if k.modifiers.modified() {
+            return;
+        }
+        let space = k.key == "space" && !k.modifiers.shift;
+        let moves = matches!(k.key.as_str(), "up" | "down" | "left" | "right" | "home" | "end" | "pageup" | "pagedown");
+        if !(space || moves) || window.context_stack().iter().any(|c| c.contains("Input")) {
+            return;
+        }
+        cx.stop_propagation();
+        let list = self.active_tab().clone();
+        window.focus(&list.read(cx).focus.clone(), cx);
+        if moves {
+            // the key again, now that the list has the keyboard (after this one is done with); a held key repeats in the list
+            let key = k.clone();
+            window.defer(cx, move |window, cx| {
+                window.dispatch_keystroke(key, cx);
+            });
+            return;
+        }
+        // holding Space repeats the key: one toggle per press, as in the list
+        if ev.is_held {
+            return;
+        }
+        if list.read(cx).preview_target().is_some() || crate::folder_view::QUICK_LOOK_OPEN.load(std::sync::atomic::Ordering::Relaxed) {
+            self.toggle_quick_look(cx);
+        }
     }
 
     /// Boşluk: DirectLook'a (ayrı süreç) aç/kapat iletisi. DirectLook kapalıyken bir şey yapmaz.
@@ -5265,7 +5367,7 @@ impl Workspace {
             } else if windows_icons && matches!(&location, Location::Path(_)) {
                 tab_dir.as_ref().and_then(|path| {
                     self.images.update(cx, |images, cx| {
-                        images.shell_icon_ui(&path.to_string_lossy(), 16, cx)
+                        images.tab_icon(path.clone(), 16, cx)
                     })
                 })
             } else {
@@ -5906,7 +6008,7 @@ impl Workspace {
             pack_tab_icon
         } else if windows_theme && matches!(&location, Location::Path(_)) {
             tab_dir.as_ref().and_then(|path| {
-                self.images.update(cx, |images, cx| images.shell_icon_ui(&path.to_string_lossy(), 16, cx))
+                self.images.update(cx, |images, cx| images.tab_icon(path.clone(), 16, cx))
             })
         } else {
             None
@@ -6797,7 +6899,8 @@ impl Workspace {
 
     /// The button came up while a tab was dragged. Inside the window the drop targets take it as before; outside, the tab moves into the
     /// rustyfiles window under the pointer (it becomes that window's last tab, and a window left with no tab closes), or, over anything
-    /// else, into a new window where it was let go of (issue 305: "dragging a tab into another existing window does not snap").
+    /// else, into a new window where it was let go of (issue 305: "dragging a tab into another existing window does not snap"). Over the
+    /// window, a release where another rustyfiles window lies on top of it, or while the tab shows snapped into one, counts as outside.
     fn tab_released_outside(&mut self, ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         let (popup_hwnd, snapped) = take_tab_drag_state(cx);
         let ix = TAB_DRAGGED.swap(-1, std::sync::atomic::Ordering::Relaxed);
@@ -6813,7 +6916,27 @@ impl Workspace {
         let ix = ix as usize;
         let v = window.viewport_size();
         let inside = ev.position.x >= px(0.) && ev.position.y >= px(0.) && ev.position.x <= v.width && ev.position.y <= v.height;
-        if inside || ix >= self.tabs.len() {
+        // Over this window the release can still be another window's (issue 4266). The window under the pointer is found as the drag's
+        // pill finds it (`show_tab_drag_popup`): at the pointer, leaving the pill out, without a message to any window.
+        let on_top = if inside {
+            rf_win::dock::panel::cursor().map_or(0, |c| rf_win::window::root_window_at_screen_excluding(c.0, c.1, popup_hwnd.unwrap_or(0)))
+        } else {
+            0
+        };
+        let elsewhere = inside && {
+            let own = crate::look::window::hwnd_of(window);
+            let me = cx.entity();
+            let list = cx.try_global::<OpenWorkspaces>().map(|g| g.0.clone()).unwrap_or_default();
+            let others: Vec<isize> = list
+                .into_iter()
+                .filter_map(|(handle, ws)| {
+                    ws.upgrade().filter(|w| *w != me && w.read(cx).picker.is_none())?;
+                    handle.update(cx, |_, w, _| crate::look::window::hwnd_of(w)).ok()
+                })
+                .collect();
+            tab_release_goes_elsewhere(snapped.is_some(), on_top, own, &others)
+        };
+        if (inside && !elsewhere) || ix >= self.tabs.len() {
             if let Some(snap) = snapped {
                 revert_snapped_tab(snap, cx);
             }
@@ -6821,6 +6944,10 @@ impl Workspace {
                 cx.spawn(async move |_, _| rf_win::dock::panel::hide(hwnd)).detach();
             }
             return;
+        }
+        if inside {
+            // the release is the other window's: nothing of this one under the pointer takes it too
+            cx.stop_propagation();
         }
         cx.stop_active_drag(window);
         // If the tab already snapped live into another window's tab bar, keep it there and just remove it from this window.
@@ -6847,6 +6974,9 @@ impl Workspace {
                 rf_win::dock::panel::hide(hwnd);
             }
             let Some((under, at)) = rf_win::window::root_window_at(own, x, y) else { return };
+            // over this window, the tab goes to the window found on top of it above, the one its pill was over: WindowFromPoint can find
+            // another there, such as a cloaked window, which that search leaves out (issue 4266)
+            let under = if on_top != 0 { on_top } else { under };
             if under == own {
                 return;
             }
@@ -8991,7 +9121,10 @@ impl Workspace {
             let active = cur == loc;
             let frac = d.used_fraction();
             // (the bar can be switched off, discussion 830; the numbers then stand alone under the name)
-            let bar = (d.total > 0 && (bars || space_numbers)).then(|| {
+            let cloud_mount = crate::places::is_google_drive_mount(&d);
+            let bar = if cloud_mount {
+                space_numbers.then(|| div().mt(px(2.)).text_xs().text_color(p.text_tertiary).child(t!("Bulut kotası için Google One’a bakın")).into_any_element())
+            } else { (d.total > 0 && (bars || space_numbers)).then(|| {
                 let line = div()
                     .mt(px(5.))
                     .h(px(2.))
@@ -9008,7 +9141,7 @@ impl Workspace {
                     .when(bars, |c| c.child(line))
                     .child(div().mt(px(2.)).text_xs().text_color(p.text_tertiary).whitespace_nowrap().child(drive_space_text(d.total, d.free, free_numbers)))
                     .into_any_element()
-            });
+            }) };
             let row = self.sidebar_item(
                 ("sb-drive", i).into(),
                 places::drive_icon(&d),
@@ -11758,6 +11891,7 @@ impl Render for Workspace {
                         .border_l_1()
                         .border_color(p.divider)
                         .child(self.preview.clone())
+                        .on_key_down(cx.listener(Self::preview_key))
                         .child(resize_handle("preview-resize", ResizePreview, true)),
                 )
             } else {
@@ -11770,6 +11904,7 @@ impl Render for Workspace {
                         .border_l_1()
                         .border_color(p.divider)
                         .child(self.preview.clone())
+                        .on_key_down(cx.listener(Self::preview_key))
                         .child(resize_handle("preview-resize", ResizePreview, true)),
                 )
             }
@@ -11821,6 +11956,13 @@ impl Render for Workspace {
             // a tab let go of outside the window goes into the window under the pointer, or into a new one (issue 305; the capture
             // phase's listeners run only for a pointer over the element, this one for a pointer outside it)
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, ev: &MouseUpEvent, window, cx| this.tab_released_outside(ev, window, cx)))
+            // and so does one let go of over the window where another rustyfiles window lies on top of it, or while it shows snapped into
+            // one: this runs before the drop targets under the pointer, which leaves the release to them otherwise (issue 4266)
+            .capture_any_mouse_up(cx.listener(|this, ev: &MouseUpEvent, window, cx| {
+                if ev.button == MouseButton::Left && TAB_DRAGGED.load(std::sync::atomic::Ordering::Relaxed) >= 0 {
+                    this.tab_released_outside(ev, window, cx);
+                }
+            }))
             .size_full()
             .bg(p.window_bg)
             .text_color(p.text)
@@ -12898,6 +13040,13 @@ mod responsive_chrome_tests {
     }
 
     #[test]
+    fn a_saved_preview_width_wider_than_the_window_is_clamped_to_the_room() {
+        // issue 4479: the saved width came from a wider window
+        assert_eq!(docked_right_preview_width(true, false, false, false, 1152., 1267.), 887.);
+        assert_eq!(docked_right_preview_width(true, false, false, false, 300., 1000.), 300.);
+    }
+
+    #[test]
     fn toolbar_fits_at_320_with_vertical_tabs_and_explorer_theme() {
         for explorer_look in [false, true] {
             for has_settings in [false, true] {
@@ -13432,6 +13581,22 @@ mod picker_single_pane_tests {
     }
 
     #[test]
+    fn a_tab_let_go_of_over_a_rustyfiles_window_on_top_of_its_own_goes_there() {
+        use super::tab_release_goes_elsewhere;
+        let (own, other, foreign) = (10, 20, 30);
+        // its own window is on top there: its drop targets take the tab
+        assert!(!tab_release_goes_elsewhere(false, own, own, &[other]));
+        // another rustyfiles window lies on top there: that window takes it
+        assert!(tab_release_goes_elsewhere(false, other, own, &[other]));
+        // it shows snapped into another window: it stays there, whichever window is under the pointer
+        assert!(tab_release_goes_elsewhere(true, own, own, &[other]));
+        assert!(tab_release_goes_elsewhere(true, 0, own, &[]));
+        // another program's window, or none found: as before
+        assert!(!tab_release_goes_elsewhere(false, foreign, own, &[other]));
+        assert!(!tab_release_goes_elsewhere(false, 0, own, &[other]));
+    }
+
+    #[test]
     fn toggle_single_click_switches_between_never_and_always() {
         use crate::settings::ClickPref;
         assert_eq!(super::next_click_pref(ClickPref::Never), ClickPref::Always);
@@ -13471,6 +13636,18 @@ mod picker_single_pane_tests {
 #[cfg(test)]
 mod launch_reuse_tests {
     use super::{WIN_E_ARG, names_no_folder};
+
+    #[test]
+    fn a_window_asked_to_close_counts_as_going_for_half_a_minute() {
+        use super::{CLOSING_TTL, closing_has};
+        use std::time::{Duration, Instant};
+        let now = Instant::now();
+        let list = vec![(10isize, now - Duration::from_secs(1)), (20, now - CLOSING_TTL - Duration::from_secs(1))];
+        assert!(closing_has(&list, 10, now));
+        assert!(!closing_has(&list, 20, now), "a handle that was asked long ago may be another window now");
+        assert!(!closing_has(&list, 30, now));
+        assert!(!closing_has(&list, 0, now));
+    }
 
     #[test]
     fn a_request_without_a_folder_is_a_plain_start_win_e_or_home() {

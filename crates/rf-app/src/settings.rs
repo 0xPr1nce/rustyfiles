@@ -242,6 +242,60 @@ pub enum AnimPref {
     Off,
 }
 
+/// Settings > General > Seasonal: how thick the falling snow on the desktop is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum SnowDensity {
+    Light,
+    #[default]
+    Normal,
+    Heavy,
+}
+
+impl SnowDensity {
+    /// Flakes on a 1920x1080 desktop; other sizes scale by area (`seasonal::flakes`).
+    pub fn flakes(self) -> u16 {
+        match self {
+            SnowDensity::Light => 60,
+            SnowDensity::Normal => 120,
+            SnowDensity::Heavy => 220,
+        }
+    }
+}
+
+/// The falling snow as the user set it: how many flakes on a 1920x1080 desktop, and size, speed and sway as percents of
+/// the shipped snow. Every value is cut to its range when read (`Settings::snow`), so a hand-edited file cannot ask for
+/// more than the desktop can draw cheaply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SnowConfig {
+    pub amount: u16,
+    pub size: u16,
+    pub speed: u16,
+    pub sway: u16,
+}
+
+impl Default for SnowConfig {
+    fn default() -> Self {
+        SnowConfig { amount: 180, size: 100, speed: 100, sway: 100 }
+    }
+}
+
+impl SnowConfig {
+    pub const AMOUNT: (u16, u16) = (20, 320);
+    pub const SIZE: (u16, u16) = (50, 200);
+    pub const SPEED: (u16, u16) = (25, 250);
+    pub const SWAY: (u16, u16) = (0, 200);
+
+    pub fn clamped(self) -> Self {
+        SnowConfig {
+            amount: self.amount.clamp(Self::AMOUNT.0, Self::AMOUNT.1),
+            size: self.size.clamp(Self::SIZE.0, Self::SIZE.1),
+            speed: self.speed.clamp(Self::SPEED.0, Self::SPEED.1),
+            sway: self.sway.clamp(Self::SWAY.0, Self::SWAY.1),
+        }
+    }
+}
+
 /// Settings → Appearance → Window → Folder transition animations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -527,6 +581,85 @@ pub enum ClickPref {
     Home,
     Folders,
     Always,
+}
+
+/// Which releases the updater takes (Settings, About, "Update channel"): Stable takes full releases only, Canary also takes
+/// the betas published before a release, Nightly also takes the daily builds from main when they exist. Backwards-compatible
+/// with the old beta switch: `false` loads as Stable and `true` as Canary, and those two save back as booleans so older
+/// builds keep reading the file unchanged; only Nightly saves as a word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UpdateChannel {
+    #[default]
+    Stable,
+    Canary,
+    Nightly,
+}
+
+impl UpdateChannel {
+    /// Whether a release version belongs to this channel: Stable is a full release, Canary adds the betas, Nightly adds
+    /// everything, the nightly builds included. A pre-release that is neither beta nor nightly (an alpha, say) is Nightly's
+    /// alone, so a new kind of test build never reaches Canary by surprise. Pure.
+    pub fn accepts(self, version: &str) -> bool {
+        let v = version.trim().trim_start_matches('v').split('+').next().unwrap_or("");
+        let Some((_, pre)) = v.split_once('-') else { return true };
+        match self {
+            Self::Stable => false,
+            Self::Canary => pre.starts_with("beta"),
+            Self::Nightly => true,
+        }
+    }
+
+    /// The channel a copy effectively follows: a copy that IS a beta or a nightly build follows at least its own channel
+    /// whatever the setting says, or whoever installed one by hand would stay on it with no way on until a release newer
+    /// than it. Pure.
+    pub fn effective(self, this_version: &str) -> Self {
+        let v = this_version.trim().trim_start_matches('v').split('+').next().unwrap_or("");
+        let own = match v.split_once('-') {
+            None => Self::Stable,
+            Some((_, pre)) if pre.starts_with("beta") => Self::Canary,
+            Some(_) => Self::Nightly,
+        };
+        // Stable < Canary < Nightly by declaration order of the match below, not by discriminant tricks
+        match (self, own) {
+            (Self::Nightly, _) | (_, Self::Nightly) => Self::Nightly,
+            (Self::Canary, _) | (_, Self::Canary) => Self::Canary,
+            _ => Self::Stable,
+        }
+    }
+}
+
+impl Serialize for UpdateChannel {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Stable => serializer.serialize_bool(false),
+            Self::Canary => serializer.serialize_bool(true),
+            Self::Nightly => serializer.serialize_str("nightly"),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for UpdateChannel {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl serde::de::Visitor<'_> for Visitor {
+            type Value = UpdateChannel;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a boolean or one of \"stable\", \"canary\", \"nightly\"")
+            }
+            fn visit_bool<E: serde::de::Error>(self, v: bool) -> Result<Self::Value, E> {
+                Ok(if v { UpdateChannel::Canary } else { UpdateChannel::Stable })
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                match v.trim().to_ascii_lowercase().as_str() {
+                    "stable" | "public" | "false" => Ok(UpdateChannel::Stable),
+                    "canary" | "beta" | "tester" | "true" => Ok(UpdateChannel::Canary),
+                    "nightly" | "dev" | "development" => Ok(UpdateChannel::Nightly),
+                    _ => Err(E::invalid_value(serde::de::Unexpected::Str(v), &self)),
+                }
+            }
+        }
+        deserializer.deserialize_any(Visitor)
+    }
 }
 
 /// Settings › Files & folders › "Windows' icons while pictures load": which items show Windows' icon for their type (a folder's, a
@@ -1261,10 +1394,11 @@ pub struct Settings {
     pub sound_long_ops: bool,
     /// Updates (GitHub Releases) are looked for and downloaded in the background.
     pub auto_update: bool,
-    /// Beta versions (GitHub pre-releases) are taken as updates too. Off by default: a copy never moves to a beta by itself. A copy
-    /// that IS a beta takes the next betas whatever this says (`installer::takes_betas`): whoever installed one by hand is in the
-    /// beta program until a release arrives, which is newer than its betas.
-    pub beta_updates: bool,
+    /// Which releases the updater takes: Stable by default, so a copy never moves to a test build by itself. A copy that IS a
+    /// beta or a nightly build follows at least its own channel whatever this says (`UpdateChannel::effective`). Stored under
+    /// the old switch's key, which the channel reads and, for Stable and Canary, writes back as the same boolean.
+    #[serde(alias = "update_channel")]
+    pub beta_updates: UpdateChannel,
     /// The downloaded update version the user put off with Later on its card (issue 2076): it waits for the Restart button
     /// instead of being applied by itself at the next start. A newer version is offered again.
     pub dismissed_update: Option<String>,
@@ -1367,6 +1501,10 @@ pub struct Settings {
     /// With `tc_keys`: F5, F6 and F8 (Delete) first show Total Commander's question: the items, and for a copy or a move the target
     /// folder in a box that can be edited. Off: they act at once, as before.
     pub tc_confirm_ops: bool,
+    /// With `tc_keys`: the arrows, Home / End and Page Up / Down without Ctrl take every mark and the selection off as they move the
+    /// cursor, as the list does without Total Commander's keys; Ctrl with them moves the cursor alone, Shift still extends, Insert,
+    /// Space and * still mark. Off: the marks stay while the cursor moves, as in Total Commander.
+    pub tc_arrows_unmark: bool,
     /// Switch to tabs 1–9 with Ctrl+1..9 (like Firefox). On by default.
     pub ctrl_number_tabs: bool,
     /// When `ctrl_number_tabs` is on, Ctrl+9 jumps to the last tab (like Firefox); off: jumps to the 9th tab.
@@ -1535,6 +1673,20 @@ pub struct Settings {
     /// and HyperSearch keep theirs. Off by default: the Dock is decorated as before. Issues 2525 and 2667 disliked the snow on the
     /// taskbar, and turning `seasonal_decor` off took the frost away from the windows too. Settings > General > Seasonal.
     pub seasonal_decor_no_dock: bool,
+    /// Snow falling over the desktop wallpaper (behind the icons), only while a season holds (`seasonal::SEASON`). Its own
+    /// switch, off by default: unlike the resting snow it moves, so it asks for frames while it is on. Settings > General > Seasonal.
+    pub seasonal_desktop_snow: bool,
+    /// How thick that snow was, before the sliders below: kept so a file that chose Light or Heavy keeps its amount
+    /// (`migrate` moves it into `seasonal_snow_amount` once and puts this back to Normal).
+    pub seasonal_snow_density: SnowDensity,
+    /// Flakes on a 1920x1080 desktop (20 to 320, 180 by default); other sizes scale by area, never past 320 drawn.
+    pub seasonal_snow_amount: u16,
+    /// Flake size, percent of the shipped snow (50 to 200, 100 by default: radii about 1.5 to 5 px).
+    pub seasonal_snow_size: u16,
+    /// Falling speed, percent of the shipped snow (25 to 250, 100 by default).
+    pub seasonal_snow_speed: u16,
+    /// How far flakes sway sideways, percent of the shipped snow (0 to 200, 100 by default; 0 falls straight).
+    pub seasonal_snow_sway: u16,
     /// No longer read: the first day of the season whose Windows notification was sent ("2026-12-10"). Kept so that files that carry it
     /// load as they are.
     pub seasonal_notice: String,
@@ -2053,6 +2205,9 @@ pub struct Settings {
     pub dock_lock_icons: bool,
     /// The islands' corner radius in logical px (0 to 32; issue 463). 24 is the dock's own.
     pub dock_corner_radius: u8,
+    /// The distance of the islands from the edge the dock stands at, in logical px (0 to 16; issue 4359). 4 is the dock's own;
+    /// 0 stands flush with the screen edge.
+    pub dock_edge_gap: u8,
     /// The size of the window previews over the Dock's icons, in percent of the normal (issue 463): 80, 100, 130 or 160.
     pub dock_preview_size: u8,
     /// Apps never shown in the dock: program file names or app names, separated by commas (the same request).
@@ -2352,7 +2507,7 @@ impl Default for Settings {
             notify_long_ops: true,
             sound_long_ops: false,
             auto_update: true,
-            beta_updates: false,
+            beta_updates: UpdateChannel::Stable,
             dismissed_update: None,
             first_start_ms: 0,
             starts: 0,
@@ -2397,6 +2552,7 @@ impl Default for Settings {
             backspace_to_parent: false,
             this_pc_opens_home: true,
             tc_keys: false,
+            tc_arrows_unmark: false,
             tc_confirm_ops: false,
             ctrl_number_tabs: true,
             ctrl_9_last_tab: true,
@@ -2466,6 +2622,12 @@ impl Default for Settings {
             text_percent: 100,
             seasonal_decor: false,
             seasonal_decor_no_dock: false,
+            seasonal_desktop_snow: false,
+            seasonal_snow_density: SnowDensity::Normal,
+            seasonal_snow_amount: SnowConfig::default().amount,
+            seasonal_snow_size: SnowConfig::default().size,
+            seasonal_snow_speed: SnowConfig::default().speed,
+            seasonal_snow_sway: SnowConfig::default().sway,
             seasonal_notice: String::new(),
             seasonal_strip_seen: String::new(),
             seasonal_reset_done: false,
@@ -2670,6 +2832,7 @@ impl Default for Settings {
             dock_lively: false,
             dock_lock_icons: false,
             dock_corner_radius: 24,
+            dock_edge_gap: 4,
             dock_preview_size: 100,
             dock_ignored_apps: String::new(),
             dock_fullscreen_ignored_apps: String::new(),
@@ -3227,6 +3390,26 @@ impl Settings {
             self.seasonal_decor = false;
             self.seasonal_reset_done = true;
         }
+        // The falling snow's density preset became sliders: a file that chose Light or Heavy keeps that amount, a file
+        // that left Normal (or never had the switch) gets the new default amount. The preset goes back to Normal so
+        // this runs once and a later slider choice of exactly the default amount is not undone on the next load.
+        if self.seasonal_snow_density != SnowDensity::Normal {
+            if self.seasonal_snow_amount == SnowConfig::default().amount {
+                self.seasonal_snow_amount = self.seasonal_snow_density.flakes();
+            }
+            self.seasonal_snow_density = SnowDensity::Normal;
+        }
+    }
+
+    /// The falling snow as set, every value cut to its range.
+    pub fn snow(&self) -> SnowConfig {
+        SnowConfig {
+            amount: self.seasonal_snow_amount,
+            size: self.seasonal_snow_size,
+            speed: self.seasonal_snow_speed,
+            sway: self.seasonal_snow_sway,
+        }
+        .clamped()
     }
 
     /// Field by field: a value this version doesn't understand (a newer build's theme, a
@@ -3331,6 +3514,7 @@ impl Settings {
 
     pub(crate) fn apply_side_effects(&self) {
         rf_win::dock::layout::set_radius(self.dock_corner_radius as f32);
+        rf_win::dock::layout::set_edge_gap(self.dock_edge_gap as f32);
         rf_win::dock::preview::set_size(self.dock_preview_size.max(1) as f32 / 100.0);
         rf_win::dock::fullscreen::set_ignored_apps(&self.dock_fullscreen_ignored_apps);
         sync_name_index(self.name_index, &self.index_excluded, self.index_hard_drives, &self.index_drives, &self.index_clouds);
@@ -3816,6 +4000,28 @@ mod tests {
         assert_eq!(renderer_mode(P::Gpu, true), M::Gpu);
         assert_eq!(renderer_mode(P::Gpu, false), M::Gpu);
         assert_eq!(renderer_mode(P::Cpu, false), M::Cpu);
+    }
+
+    #[test]
+    fn the_snow_density_preset_becomes_the_amount_slider_once() {
+        // a file that chose a preset keeps that amount; the preset itself goes back to Normal
+        let light = super::Settings::parse_migrated("seasonal_snow_density = \"light\"\n").unwrap();
+        assert_eq!(light.snow().amount, 60);
+        assert_eq!(light.seasonal_snow_density, super::SnowDensity::Normal);
+        let heavy = super::Settings::parse_migrated("seasonal_snow_density = \"heavy\"\n").unwrap();
+        assert_eq!(heavy.snow().amount, 220);
+        // Normal, or no preset at all, gets the new default snow
+        let plain = super::Settings::parse_migrated("seasonal_snow_density = \"normal\"\n").unwrap();
+        assert_eq!(plain.snow(), super::SnowConfig::default());
+        assert_eq!(super::Settings::parse_migrated("").unwrap().snow(), super::SnowConfig::default());
+        // a slider choice already in the file wins over the preset, and survives a save and a load
+        let set = super::Settings::parse_migrated("seasonal_snow_density = \"light\"\nseasonal_snow_amount = 250\nseasonal_snow_size = 150\n").unwrap();
+        assert_eq!((set.snow().amount, set.snow().size), (250, 150));
+        let back = super::Settings::parse_migrated(&toml::to_string_pretty(&set).unwrap()).unwrap();
+        assert_eq!(back.snow(), set.snow());
+        // values past the ranges are cut when read, not when saved
+        let wild = super::Settings::parse_migrated("seasonal_snow_amount = 9000\nseasonal_snow_speed = 9000\n").unwrap();
+        assert_eq!((wild.snow().amount, wild.snow().speed), (320, 250));
     }
 
     #[test]
@@ -4904,6 +5110,14 @@ dock_own_notifications = 3
         assert!(!older.tc_confirm_ops);
         let custom = Settings { tc_confirm_ops: true, ..Default::default() };
         assert!(Settings::parse_lenient(&toml::to_string_pretty(&custom).unwrap()).unwrap().tc_confirm_ops);
+    }
+
+    #[test]
+    fn tc_arrows_unmark_default_off_and_round_trip() {
+        assert!(!Settings::default().tc_arrows_unmark);
+        assert!(!Settings::parse_lenient("tc_keys = true\n").unwrap().tc_arrows_unmark);
+        let custom = Settings { tc_arrows_unmark: true, ..Default::default() };
+        assert!(Settings::parse_lenient(&toml::to_string_pretty(&custom).unwrap()).unwrap().tc_arrows_unmark);
     }
 
     #[test]

@@ -354,8 +354,9 @@ scoop install rustyfiles/rustyfiles
 ```
 
 **पोर्टेबल या ARM64:** एक पोर्टेबल ज़िप और एक ARM64 इंस्टॉलर (`rustyfiles-win-arm64-Setup.exe`)
-[Releases](https://github.com/gelenmedya/rustyfiles/releases) पृष्ठ पर उपलब्ध हैं। Windows 11 आवश्यक है
-(Windows 10 पर परीक्षण नहीं किया गया है)। Linux की योजना है।
+[Releases](https://github.com/gelenmedya/rustyfiles/releases) पृष्ठ पर उपलब्ध हैं। Windows 11 की सलाह दी जाती है;
+rustyfiles Windows 10 पर भी चलता है, जहाँ उसका परीक्षण कम होता है और Windows 11 के कुछ रूप (जैसे Mica) सादे दिखते हैं।
+1.3.2 से उसी पृष्ठ पर प्रायोगिक Linux पैकेज (.deb, .rpm और AppImage, x86-64 और ARM के लिए) हैं।
 
 **rustyfiles में फ़ोल्डर और <kbd>Win</kbd>+<kbd>E</kbd>:** सेटिंग्स › उन्नत › डिफ़ॉल्ट फ़ाइल प्रबंधक के रूप में सेट करें को सक्षम करें। आप इसे किसी भी समय बंद कर सकते हैं।
 
