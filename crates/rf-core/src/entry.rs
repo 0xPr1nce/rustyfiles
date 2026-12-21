@@ -376,11 +376,12 @@ fn plain_letter(c: char) -> char {
         'î' => 'i',
         'â' | 'á' | 'à' | 'ä' => 'a',
         'é' | 'è' | 'ê' | 'ë' => 'e',
-        // Arabic as people type it: the hamza or madda on an alef is mostly left out, and a final ة / ى is written ه / ي
+        // Arabic as people type it: the hamza or madda on a letter is mostly left out, and a final ة / ى is written ه / ي
         'أ' | 'إ' | 'آ' => 'ا',
+        'ؤ' => 'و',
         'ة' => 'ه',
         // (U+06CC and U+06A9: the Persian keyboard's yeh and kaf, which look the same)
-        'ى' | '\u{06CC}' => 'ي',
+        'ى' | 'ئ' | '\u{06CC}' => 'ي',
         '\u{06A9}' => 'ك',
         // Arabic and Persian digits: "2026" finds "٢٠٢٦"
         '\u{0660}'..='\u{0669}' => char::from(b'0' + (c as u32 - 0x0660) as u8),
@@ -471,6 +472,11 @@ mod fold_tests {
             ("أحمد", "احمد.pdf"),
             ("ايصال الايجار", "إيصال الإيجار.pdf"),
             ("اخر", "آخر تقرير.docx"),
+            ("مومن", "مؤمن.pdf"),
+            ("سوال", "سؤال.docx"),
+            ("رييس", "رئيس القسم.pdf"),
+            // (the hamza as a mark of its own, as macOS stores it)
+            ("مومن", "مو\u{0654}من.pdf"),
             ("فاتوره", "فاتورة.pdf"),
             ("مستشفي", "مستشفى.pdf"),
             // Arabic and Persian digits, typed either way
@@ -485,6 +491,7 @@ mod fold_tests {
         assert!(!fold_search("سعد.txt").contains(&fold_search("سعيد")));
         // the folder filter and the organizing rules, which move files, keep these letters apart
         assert!(!contains_ignore_case("أحمد.pdf", "احمد"));
+        assert!(!contains_ignore_case("مؤمن.pdf", "مومن"));
         assert!(!matches_patterns("فاتوره*", "فاتورة.pdf"));
     }
 
