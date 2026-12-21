@@ -1160,5 +1160,7 @@
 "What opens at start, opening at login, running in the background": "Mục mở khi khởi động, mở khi đăng nhập, chạy nền",
 "Which app opens which file": "Ứng dụng nào mở tệp nào",
 "git could not be started": "Không thể khởi động git",
-"macOS integration": "Tích hợp macOS"
+"macOS integration": "Tích hợp macOS",
+"Open disk images as Finder does": "Mở ảnh đĩa như Finder",
+"A .dmg opens in its own Finder window, with its background and layout (an app’s installer, say). Off: the disk opens here like a folder.": "Tệp .dmg mở trong cửa sổ Finder riêng, với hình nền và bố cục của nó (ví dụ trình cài đặt của một ứng dụng). Tắt: đĩa mở tại đây như một thư mục."
 }

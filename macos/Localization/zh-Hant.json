@@ -1160,5 +1160,7 @@
 "What opens at start, opening at login, running in the background": "啟動時開啟的內容、登入時開啟、背景執行",
 "Which app opens which file": "哪個 App 開啟哪個檔案",
 "git could not be started": "無法啟動 git",
-"macOS integration": "macOS 整合"
+"macOS integration": "macOS 整合",
+"Open disk images as Finder does": "像 Finder 一樣打開磁碟映像檔",
+"A .dmg opens in its own Finder window, with its background and layout (an app’s installer, say). Off: the disk opens here like a folder.": ".dmg 會在自己的 Finder 視窗中打開，帶有其背景與排列方式（例如某個 App 的安裝程式）。關閉時：磁碟會在這裡像檔案夾一樣打開。"
 }

@@ -1160,5 +1160,7 @@
 "What opens at start, opening at login, running in the background": "آنچه هنگام شروع باز می‌شود، اجرا هنگام ورود، اجرا در پس‌زمینه",
 "Which app opens which file": "کدام برنامه کدام فایل را باز می‌کند",
 "git could not be started": "git شروع نشد",
-"macOS integration": "یکپارچگی با macOS"
+"macOS integration": "یکپارچگی با macOS",
+"Open disk images as Finder does": "باز کردن ایمیج‌های دیسک مانند Finder",
+"A .dmg opens in its own Finder window, with its background and layout (an app’s installer, say). Off: the disk opens here like a folder.": "یک ‎.dmg در پنجرهٔ Finder خودش، با پس‌زمینه و چیدمانش باز می‌شود (مثلاً نصب‌کنندهٔ یک برنامه). خاموش: دیسک اینجا مانند یک پوشه باز می‌شود."
 }

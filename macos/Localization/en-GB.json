@@ -1160,5 +1160,7 @@
 "What opens at start, opening at login, running in the background": "What opens at start, opening at login, running in the background",
 "Which app opens which file": "Which app opens which file",
 "git could not be started": "git could not be started",
-"macOS integration": "macOS integration"
+"macOS integration": "macOS integration",
+"Open disk images as Finder does": "Open disk images as Finder does",
+"A .dmg opens in its own Finder window, with its background and layout (an app’s installer, say). Off: the disk opens here like a folder.": "A .dmg opens in its own Finder window, with its background and layout (an app’s installer, say). Off: the disk opens here like a folder."
 }

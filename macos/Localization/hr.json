@@ -1160,5 +1160,7 @@
 "What opens at start, opening at login, running in the background": "Što se otvara pri pokretanju, otvaranje pri prijavi, rad u pozadini",
 "Which app opens which file": "Koja aplikacija otvara koju datoteku",
 "git could not be started": "git se nije mogao pokrenuti",
-"macOS integration": "Integracija s macOS-om"
+"macOS integration": "Integracija s macOS-om",
+"Open disk images as Finder does": "Otvaraj slike diska kao Finder",
+"A .dmg opens in its own Finder window, with its background and layout (an app’s installer, say). Off: the disk opens here like a folder.": ".dmg se otvara u vlastitom prozoru Findera, sa svojom pozadinom i rasporedom (npr. instalacijski program aplikacije). Isključeno: disk se otvara ovdje kao mapa."
 }

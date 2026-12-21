@@ -1164,5 +1164,7 @@
 "Editor, terminal, Git": "Düzenleyici, terminal, Git",
 "Log file, cache, scripts": "Günlük dosyası, önbellek, betikler",
 "Measuring rustyfiles' speed on this Mac": "rustyfiles'ın hızını bu Mac'te ölçme",
-"Version, updates, licences": "Sürüm, güncellemeler, lisanslar"
+"Version, updates, licences": "Sürüm, güncellemeler, lisanslar",
+"Open disk images as Finder does": "Disk görüntülerini Finder gibi aç",
+"A .dmg opens in its own Finder window, with its background and layout (an app’s installer, say). Off: the disk opens here like a folder.": "Bir .dmg, arka planı ve düzeniyle kendi Finder penceresinde açılır (örneğin bir uygulamanın yükleyicisi). Kapalıyken disk burada bir klasör gibi açılır."
 }

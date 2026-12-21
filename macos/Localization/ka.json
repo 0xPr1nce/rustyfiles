@@ -1160,5 +1160,7 @@
 "What opens at start, opening at login, running in the background": "რა იხსნება გაშვებისას, გახსნა შესვლისას, ფონურ რეჟიმში მუშაობა",
 "Which app opens which file": "რომელი აპი რომელ ფაილს გახსნის",
 "git could not be started": "git-ის გაშვება ვერ მოხერხდა",
-"macOS integration": "macOS-თან ინტეგრაცია"
+"macOS integration": "macOS-თან ინტეგრაცია",
+"Open disk images as Finder does": "დისკის ასლების გახსნა Finder-ის მსგავსად",
+"A .dmg opens in its own Finder window, with its background and layout (an app’s installer, say). Off: the disk opens here like a folder.": ".dmg იხსნება Finder-ის საკუთარ ფანჯარაში, თავისი ფონითა და განლაგებით (მაგალითად, აპის ინსტალატორი). გამორთულია: დისკი აქ იხსნება როგორც საქაღალდე."
 }

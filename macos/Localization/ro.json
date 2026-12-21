@@ -1160,5 +1160,7 @@
 "What opens at start, opening at login, running in the background": "Ce se deschide la pornire, deschiderea la autentificare, rularea în fundal",
 "Which app opens which file": "Ce aplicație deschide ce fișier",
 "git could not be started": "git nu a putut fi pornit",
-"macOS integration": "Integrare cu macOS"
+"macOS integration": "Integrare cu macOS",
+"Open disk images as Finder does": "Deschide imaginile de disc ca Finder",
+"A .dmg opens in its own Finder window, with its background and layout (an app’s installer, say). Off: the disk opens here like a folder.": "Un .dmg se deschide în propria fereastră Finder, cu fundalul și aranjarea sa (de exemplu, programul de instalare al unei aplicații). Dezactivat: discul se deschide aici ca un dosar."
 }

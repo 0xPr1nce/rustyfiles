@@ -1160,5 +1160,7 @@
 "What opens at start, opening at login, running in the background": "អ្វីដែលបើកពេលចាប់ផ្តើម, ការបើកពេលចូល, ការដំណើរការនៅផ្ទៃខាងក្រោយ",
 "Which app opens which file": "កម្មវិធីមួយណាបើកឯកសារមួយណា",
 "git could not be started": "មិនអាចចាប់ផ្តើម git បានទេ",
-"macOS integration": "ការរួមបញ្ចូលជាមួយ macOS"
+"macOS integration": "ការរួមបញ្ចូលជាមួយ macOS",
+"Open disk images as Finder does": "បើក​រូបភាព​ថាស​ដូច Finder",
+"A .dmg opens in its own Finder window, with its background and layout (an app’s installer, say). Off: the disk opens here like a folder.": "ឯកសារ .dmg បើក​ក្នុង​ផ្ទាំង Finder ផ្ទាល់​ខ្លួន ជាមួយ​ផ្ទៃ​ខាងក្រោយ និង​ប្លង់​របស់​វា (ឧ. កម្មវិធី​ដំឡើង​របស់​កម្មវិធី)។ បិទ៖ ថាស​បើក​នៅ​ទីនេះ​ដូច​ថត​មួយ។"
 }

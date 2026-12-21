@@ -1160,5 +1160,7 @@
 "What opens at start, opening at login, running in the background": "Yang terbuka saat memulai, buka saat login, berjalan di latar belakang",
 "Which app opens which file": "Aplikasi mana yang membuka file mana",
 "git could not be started": "git tidak dapat dimulai",
-"macOS integration": "Integrasi macOS"
+"macOS integration": "Integrasi macOS",
+"Open disk images as Finder does": "Buka image disk seperti Finder",
+"A .dmg opens in its own Finder window, with its background and layout (an app’s installer, say). Off: the disk opens here like a folder.": "Sebuah .dmg terbuka di jendela Finder-nya sendiri, dengan latar dan tata letaknya (misalnya penginstal sebuah app). Mati: disk terbuka di sini seperti folder."
 }

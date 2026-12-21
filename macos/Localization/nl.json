@@ -1160,5 +1160,7 @@
 "What opens at start, opening at login, running in the background": "Wat er bij het opstarten opent, openen bij inloggen, op de achtergrond draaien",
 "Which app opens which file": "Welke app welk bestand opent",
 "git could not be started": "git kon niet worden gestart",
-"macOS integration": "macOS-integratie"
+"macOS integration": "macOS-integratie",
+"Open disk images as Finder does": "Schijfkopieën openen zoals de Finder",
+"A .dmg opens in its own Finder window, with its background and layout (an app’s installer, say). Off: the disk opens here like a folder.": "Een .dmg opent in een eigen Finder-venster, met zijn achtergrond en indeling (het installatieprogramma van een app, bijvoorbeeld). Uit: de schijf opent hier als een map."
 }

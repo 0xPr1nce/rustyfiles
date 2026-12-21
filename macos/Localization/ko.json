@@ -1160,5 +1160,7 @@
 "What opens at start, opening at login, running in the background": "시작 시 열리는 항목, 로그인 시 열기, 백그라운드 실행",
 "Which app opens which file": "어떤 앱이 어떤 파일을 열지",
 "git could not be started": "git을 시작할 수 없습니다",
-"macOS integration": "macOS 연동"
+"macOS integration": "macOS 연동",
+"Open disk images as Finder does": "디스크 이미지를 Finder처럼 열기",
+"A .dmg opens in its own Finder window, with its background and layout (an app’s installer, say). Off: the disk opens here like a folder.": ".dmg가 배경과 배치를 갖춘 자체 Finder 창에서 열립니다(예: 앱 설치 프로그램). 끔: 디스크가 여기에서 폴더처럼 열립니다."
 }

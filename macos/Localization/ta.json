@@ -1160,5 +1160,7 @@
 "What opens at start, opening at login, running in the background": "தொடக்கத்தில் எது திறக்கும், உள்நுழையும்போது திறத்தல், பின்னணியில் இயக்குதல்",
 "Which app opens which file": "எந்த ஆப்ஸ் எந்தக் கோப்பைத் திறக்கும்",
 "git could not be started": "git-ஐத் தொடங்க முடியவில்லை",
-"macOS integration": "macOS ஒருங்கிணைப்பு"
+"macOS integration": "macOS ஒருங்கிணைப்பு",
+"Open disk images as Finder does": "வட்டுப் படங்களை Finder போலத் திற",
+"A .dmg opens in its own Finder window, with its background and layout (an app’s installer, say). Off: the disk opens here like a folder.": "ஒரு .dmg தனது பின்னணி மற்றும் அமைப்புடன் தனது சொந்த Finder சாளரத்தில் திறக்கும் (எ.கா. ஒரு செயலியின் நிறுவி). அணைத்தால்: வட்டு இங்கே ஒரு கோப்புறை போலத் திறக்கும்."
 }

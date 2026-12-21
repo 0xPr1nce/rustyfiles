@@ -1160,5 +1160,7 @@
 "What opens at start, opening at login, running in the background": "Hva som åpnes ved start, åpning ved innlogging, kjøring i bakgrunnen",
 "Which app opens which file": "Hvilken app som åpner hvilken fil",
 "git could not be started": "git kunne ikke startes",
-"macOS integration": "macOS-integrasjon"
+"macOS integration": "macOS-integrasjon",
+"Open disk images as Finder does": "Åpne diskbilder slik Finder gjør",
+"A .dmg opens in its own Finder window, with its background and layout (an app’s installer, say). Off: the disk opens here like a folder.": "En .dmg åpnes i sitt eget Finder-vindu, med bakgrunnen og oppsettet sitt (for eksempel en apps installasjonsprogram). Av: disken åpnes her som en mappe."
 }

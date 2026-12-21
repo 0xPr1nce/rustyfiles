@@ -1160,5 +1160,7 @@
 "What opens at start, opening at login, running in the background": "Ang bubukas sa simula, pagbubukas sa login, pagtakbo sa background",
 "Which app opens which file": "Aling app ang magbubukas ng aling file",
 "git could not be started": "Hindi masimulan ang git",
-"macOS integration": "Integration sa macOS"
+"macOS integration": "Integration sa macOS",
+"Open disk images as Finder does": "Buksan ang mga disk image gaya ng Finder",
+"A .dmg opens in its own Finder window, with its background and layout (an app’s installer, say). Off: the disk opens here like a folder.": "Bubukas ang isang .dmg sa sarili nitong Finder window, kasama ang background at ayos nito (halimbawa, installer ng isang app). Naka-off: bubukas ang disk dito na parang folder."
 }

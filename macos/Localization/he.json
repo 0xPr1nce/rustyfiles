@@ -1160,5 +1160,7 @@
 "What opens at start, opening at login, running in the background": "מה נפתח בהפעלה, פתיחה בכניסה, הרצה ברקע",
 "Which app opens which file": "איזו אפליקציה פותחת איזה קובץ",
 "git could not be started": "לא ניתן היה להפעיל את git",
-"macOS integration": "שילוב עם macOS"
+"macOS integration": "שילוב עם macOS",
+"Open disk images as Finder does": "פתיחת תמונות דיסק כמו ב-Finder",
+"A .dmg opens in its own Finder window, with its background and layout (an app’s installer, say). Off: the disk opens here like a folder.": "קובץ ‎.dmg נפתח בחלון Finder משלו, עם הרקע והפריסה שלו (למשל מתקין של יישום). כבוי: הדיסק נפתח כאן כמו תיקייה."
 }

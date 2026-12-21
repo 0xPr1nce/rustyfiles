@@ -1160,5 +1160,7 @@
 "What opens at start, opening at login, running in the background": "Kas atsidaro paleidus, atidarymas prisijungus, veikimas fone",
 "Which app opens which file": "Kuri programa kokį failą atidaro",
 "git could not be started": "Nepavyko paleisti git",
-"macOS integration": "macOS integracija"
+"macOS integration": "macOS integracija",
+"Open disk images as Finder does": "Atverti disko atvaizdus kaip Finder",
+"A .dmg opens in its own Finder window, with its background and layout (an app’s installer, say). Off: the disk opens here like a folder.": ".dmg atsiveria savo Finder lange su savo fonu ir išdėstymu (pavyzdžiui, programos diegimo programa). Išjungta: diskas atsiveria čia kaip aplankas."
 }

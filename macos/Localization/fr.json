@@ -1160,5 +1160,7 @@
 "What opens at start, opening at login, running in the background": "Ce qui s’ouvre au démarrage, ouverture à la connexion, exécution en arrière-plan",
 "Which app opens which file": "Quelle app ouvre quel fichier",
 "git could not be started": "Impossible de démarrer git",
-"macOS integration": "Intégration à macOS"
+"macOS integration": "Intégration à macOS",
+"Open disk images as Finder does": "Ouvrir les images disque comme le Finder",
+"A .dmg opens in its own Finder window, with its background and layout (an app’s installer, say). Off: the disk opens here like a folder.": "Un .dmg s’ouvre dans sa propre fenêtre du Finder, avec son fond et sa disposition (le programme d’installation d’une app, par exemple). Désactivé : le disque s’ouvre ici comme un dossier."
 }

@@ -1160,5 +1160,7 @@
 "What opens at start, opening at login, running in the background": "शुरू होने पर क्या खुले, लॉगिन पर खुलना, पृष्ठभूमि में चलना",
 "Which app opens which file": "कौन-सा ऐप कौन-सी फ़ाइल खोले",
 "git could not be started": "git शुरू नहीं हो सका",
-"macOS integration": "macOS एकीकरण"
+"macOS integration": "macOS एकीकरण",
+"Open disk images as Finder does": "डिस्क इमेज को Finder की तरह खोलें",
+"A .dmg opens in its own Finder window, with its background and layout (an app’s installer, say). Off: the disk opens here like a folder.": "एक .dmg अपनी Finder विंडो में अपनी पृष्ठभूमि और लेआउट के साथ खुलती है (जैसे किसी ऐप का इंस्टॉलर)। बंद: डिस्क यहीं एक फ़ोल्डर की तरह खुलती है।"
 }

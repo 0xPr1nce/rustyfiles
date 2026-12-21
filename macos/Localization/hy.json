@@ -1160,5 +1160,7 @@
 "What opens at start, opening at login, running in the background": "Ինչ է բացվում մեկնարկին, բացում մուտքի ժամանակ, աշխատանք ֆոնում",
 "Which app opens which file": "Ո՞ր հավելվածը ո՞ր նիշքը կբացի",
 "git could not be started": "git-ը չհաջողվեց գործարկել",
-"macOS integration": "Ինտեգրում macOS-ի հետ"
+"macOS integration": "Ինտեգրում macOS-ի հետ",
+"Open disk images as Finder does": "Բացել սկավառակի պատկերները Finder-ի նման",
+"A .dmg opens in its own Finder window, with its background and layout (an app’s installer, say). Off: the disk opens here like a folder.": ".dmg ֆայլը բացվում է Finder-ի իր սեփական պատուհանում՝ իր ֆոնով և դասավորությամբ (օրինակ՝ հավելվածի տեղադրիչը)։ Անջատված է՝ սկավառակը բացվում է այստեղ որպես թղթապանակ։"
 }

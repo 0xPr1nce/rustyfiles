@@ -1160,5 +1160,7 @@
 "What opens at start, opening at login, running in the background": "Τι ανοίγει κατά την εκκίνηση, άνοιγμα κατά τη σύνδεση, εκτέλεση στο παρασκήνιο",
 "Which app opens which file": "Ποια εφαρμογή ανοίγει ποιο αρχείο",
 "git could not be started": "Δεν ήταν δυνατή η εκκίνηση του git",
-"macOS integration": "Ενσωμάτωση με το macOS"
+"macOS integration": "Ενσωμάτωση με το macOS",
+"Open disk images as Finder does": "Άνοιγμα ειδώλων δίσκου όπως στο Finder",
+"A .dmg opens in its own Finder window, with its background and layout (an app’s installer, say). Off: the disk opens here like a folder.": "Ένα .dmg ανοίγει στο δικό του παράθυρο Finder, με το φόντο και τη διάταξή του (π.χ. το πρόγραμμα εγκατάστασης μιας εφαρμογής). Ανενεργό: ο δίσκος ανοίγει εδώ σαν φάκελος."
 }

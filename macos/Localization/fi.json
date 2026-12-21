@@ -1160,5 +1160,7 @@
 "What opens at start, opening at login, running in the background": "Mikä avautuu käynnistyksessä, avaus kirjautuessa, suoritus taustalla",
 "Which app opens which file": "Mikä appi avaa minkäkin tiedoston",
 "git could not be started": "gitiä ei voitu käynnistää",
-"macOS integration": "macOS-integraatio"
+"macOS integration": "macOS-integraatio",
+"Open disk images as Finder does": "Avaa levykuvat kuten Finder",
+"A .dmg opens in its own Finder window, with its background and layout (an app’s installer, say). Off: the disk opens here like a folder.": "Levykuva (.dmg) avautuu omaan Finder-ikkunaansa taustakuvineen ja asetteluineen (esimerkiksi apin asennusohjelma). Pois: levy avautuu täällä kansion tavoin."
 }
