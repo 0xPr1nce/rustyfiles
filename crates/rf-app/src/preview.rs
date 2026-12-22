@@ -157,6 +157,8 @@ struct PlayerUi {
     /// Play was pressed at least once: a video now shows in the host window.
     started: bool,
     video: Option<RdVideo>,
+    /// rustdecoder cannot play this video (the graphics card does not decode it, say): Windows' own player does, as in DirectLook.
+    mf: bool,
     failed: bool,
     /// The video's screen rect last sent to the host.
     rect: Option<[i32; 4]>,
@@ -169,6 +171,21 @@ struct PlayerUi {
 }
 
 impl PlayerUi {
+    /// Whether this plays in the preview host (audio, and a video of Windows' player), not in a window of its own.
+    fn in_host(&self) -> bool {
+        self.started && (self.rect.is_none() || self.mf)
+    }
+
+    /// Leaves the file to Windows' player: the next frame starts it in the same place.
+    fn fall_back(&mut self, reason: &str) {
+        log::info!("video preview: rustdecoder cannot play this file: {reason}; falling back");
+        self.video = None;
+        self.mf = true;
+        self.rect = None;
+        self.state = None;
+        self._poll = None; // (called from that task: dropped once its update is over)
+    }
+
     fn video_error(&mut self, reason: &str) {
         log::warn!("video preview: {reason}");
         self.video = None;
@@ -178,6 +195,16 @@ impl PlayerUi {
         self.failed = true;
         self._poll = None;
     }
+}
+
+/// A screen rectangle as the preview host takes it.
+#[cfg(windows)]
+fn host_rect(r: [i32; 4]) -> windows::Win32::Foundation::RECT {
+    windows::Win32::Foundation::RECT { left: r[0], top: r[1], right: r[2], bottom: r[3] }
+}
+#[cfg(not(windows))]
+fn host_rect(r: [i32; 4]) -> [i32; 4] {
+    r
 }
 
 /// The place a file that stopped at `position` of `duration` seconds is taken up again, `None` when it starts over: one that had
@@ -193,7 +220,7 @@ fn left_at(position: f64, duration: f64) -> Option<f64> {
 /// A closing window (or tab) must not leave audio playing: the app can stay in the tray.
 impl Drop for Preview {
     fn drop(&mut self) {
-        if self.host.take().is_some() || self.player.as_ref().is_some_and(|p| p.started && p.rect.is_none()) {
+        if self.host.take().is_some() || self.player.as_ref().is_some_and(|p| p.in_host()) {
             rf_win::preview_host::detach_for_hide();
             rf_win::sta::run_preview(|_| rf_win::preview_host::hide());
         }
@@ -666,6 +693,7 @@ impl Preview {
         if !pl.started {
             return;
         }
+        let in_host = pl.in_host();
         // (remembered for the one file that played last; a file played to its end starts over)
         if let Some(st) = pl.state {
             match left_at(st.position, st.duration) {
@@ -675,7 +703,7 @@ impl Preview {
             }
         }
         // A pane video owns its own popup, which closes with PlayerUi.
-        if pl.rect.is_some() {
+        if !in_host {
             return;
         }
         if let Some(owner) = owner {
@@ -800,8 +828,8 @@ impl Preview {
         let Some((path, _)) = self.target.clone() else { return };
         let Some(media) = self.real_of(&path) else { return };
         let resume_at = self.resume.as_ref().filter(|r| r.0 == path).map(|r| r.1);
-        let pl = self.player.get_or_insert_with(|| PlayerUi { path: path.clone(), started: false, video: None, failed: false, rect: None, state: None, bar: Default::default(), resume_at, _poll: None });
-        if video {
+        let pl = self.player.get_or_insert_with(|| PlayerUi { path: path.clone(), started: false, video: None, mf: false, failed: false, rect: None, state: None, bar: Default::default(), resume_at, _poll: None });
+        if video && !pl.mf {
             if let Some(player) = &pl.video {
                 player.toggle();
             } else if !pl.started {
@@ -814,12 +842,23 @@ impl Preview {
         }
         if pl.state.is_some_and(|s| s.playing) {
             rf_win::sta::run_preview(|_| rf_win::preview_host::media_pause());
+        } else if pl.mf {
+            let rect = pl.rect.map(host_rect);
+            rf_win::preview_host::begin_show(owner);
+            rf_win::sta::run_preview(move |_| rf_win::preview_host::media_play(owner, &media, rect));
         } else {
             pl.started = true;
             let from = pl.resume_at.take();
             rf_win::preview_host::begin_show(owner);
             rf_win::sta::run_preview(move |_| rf_win::preview_host::media_play_from(owner, &media, None, from));
         }
+        self.poll_host(cx);
+        cx.notify();
+    }
+
+    /// Follows the preview host's player for the bar and the time.
+    fn poll_host(&mut self, cx: &mut Context<Self>) {
+        let Some(pl) = self.player.as_mut() else { return };
         if pl._poll.is_none() {
             pl._poll = Some(cx.spawn(async move |this, cx| {
                 // stops after ~2 s without playback (idle: no wake-ups); Play starts it again
@@ -850,11 +889,10 @@ impl Preview {
                 }
             }));
         }
-        cx.notify();
     }
 
     /// Keeps the video window over `bounds`; the first call starts playback. MFPlay can fault in the Direct3D 9 video
-    /// renderer, taking down the file manager: the pane uses DirectLook's D3D11 player and leaves audio alone.
+    /// renderer, taking down the file manager: the pane asks DirectLook's D3D11 player first, and leaves audio alone.
     fn place_video(&mut self, path: PathBuf, bounds: Bounds<Pixels>, window: &Window, cx: &mut Context<Self>) {
         if self.is_hidden() || !window.is_visible() {
             return;
@@ -868,7 +906,20 @@ impl Preview {
         let Some(owner) = Self::owner(window) else { return };
         let Some(media) = self.real_of(&path) else { return };
         let Some(pl) = self.player.as_mut().filter(|p| p.path == path && p.started) else { return };
-        if pl.rect.replace(r) == Some(r) {
+        let before = pl.rect.replace(r);
+        if before == Some(r) {
+            return;
+        }
+        if pl.mf {
+            let rect = host_rect(r);
+            if before.is_some() {
+                rf_win::sta::run_preview(move |_| rf_win::preview_host::media_reposition(rect));
+                return;
+            }
+            let from = pl.resume_at.take();
+            rf_win::preview_host::begin_show(owner);
+            rf_win::sta::run_preview(move |_| rf_win::preview_host::media_play_from(owner, &media, Some(rect), from));
+            self.poll_host(cx);
             return;
         }
         if let Some(player) = &pl.video {
@@ -888,7 +939,7 @@ impl Preview {
                 let player = match result {
                     Ok(player) => player,
                     Err(e) => {
-                        pl.video_error(&e);
+                        pl.fall_back(&e);
                         cx.notify();
                         return false;
                     }
@@ -907,8 +958,15 @@ impl Preview {
                     let Some(pl) = pv.player.as_mut().filter(|p| p.path == path) else { return false };
                     let Some(player) = &pl.video else { return false };
                     let state = player.state();
-                    if state.closed || state.error.is_some() {
-                        pl.video_error(state.error.as_deref().unwrap_or("video window closed"));
+                    // (what the graphics card cannot decode is known only once the picture is asked for, after the open)
+                    if let Some(e) = &state.error {
+                        pl.resume_at = Some(state.position).filter(|at| *at > 0.0).or(pl.resume_at);
+                        pl.fall_back(e);
+                        cx.notify();
+                        return false;
+                    }
+                    if state.closed {
+                        pl.video_error("video window closed");
                         cx.notify();
                         return false;
                     }
@@ -1013,7 +1071,7 @@ impl Preview {
                             if let Some(pl) = this.player.as_mut().filter(|pl| pl.started) {
                                 if let Some(player) = &pl.video {
                                     player.seek_fraction(f);
-                                } else if !video {
+                                } else if !video || pl.mf {
                                     rf_win::sta::run_preview(move |_| rf_win::preview_host::media_seek(f));
                                 }
                                 if let Some(st) = pl.state.as_mut() {
