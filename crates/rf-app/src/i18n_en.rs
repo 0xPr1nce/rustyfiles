@@ -271,6 +271,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Öznitelikler", "Attributes"),
     ("Hash hesapla (MD5, SHA…)", "Calculate hash (MD5, SHA…)"),
     ("Önizlemede iki dosyayı karşılaştır", "Compare two files in the preview"),
+    ("PDF dosyalarını rustyfiles gösterir", "PDF files drawn by rustyfiles"),
+    ("Önizleme PDF'leri DirectLook gibi kendisi çizer; kurulu PDF programının önizlemesi (araç çubuğu, araması) kullanılmaz", "The preview draws PDF files itself, as DirectLook does, instead of through the installed PDF program and its toolbar and search"),
     ("İki dosya seçiliyken (ya da bölünmüş sekmenin her panelinde birer dosya) önizleme farklarını göstermeyi önerir", "With two files selected (or one in each pane of a split tab), the preview offers to show their differences"),
     ("2 dosya seçili", "2 files selected"),
     ("Karşılaştır", "Compare"),
