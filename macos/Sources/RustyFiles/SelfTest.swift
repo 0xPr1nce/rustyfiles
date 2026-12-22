@@ -469,7 +469,7 @@ enum SelfTest {
                             ArchiveDrag.current = nil
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                                 check(fm.fileExists(atPath: d.appendingPathComponent("inner/note.txt").path), "a folder dragged out of an archive arrives whole")
-                                unreadable(root) { links(root) { inside(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { finish(root) } } } } } } } } } } }
+                                unreadable(root) { links(root) { inside(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { columnsRows(root) { finish(root) } } } } } } } } } } } }
                             }
                         }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
@@ -1013,6 +1013,79 @@ enum SelfTest {
             waitUntil({ shows(dir) }) { ok in
                 check(ok && !HyperSearch.isOpen, "⌘Return in HyperSearch shows the item's folder in rustyfiles")
                 for wc in AppDelegate.shared.controllers where !before.contains(where: { $0 === wc }) { wc.close() }
+                done()
+            }
+        }
+    }
+
+    /// 23. the Columns view: the open folder's rows are laid out as the side columns' rows are
+    private static func columnsRows(_ root: URL, then done: @escaping () -> Void) {
+        let fm = FileManager.default
+        let base = root.appendingPathComponent("columns-rows"), dir = base.appendingPathComponent("open")
+        for d in ["a-folder", "b.app"] { try? fm.createDirectory(at: dir.appendingPathComponent(d), withIntermediateDirectories: true) }
+        fm.createFile(atPath: dir.appendingPathComponent("c.txt").path, contents: Data())
+        let d = UserDefaults.standard, keys = ["viewMode", "syncLayout", "adaptiveLayout", "columnViewStartAtFolder"]
+        let was = keys.map { d.object(forKey: $0) }
+        AppSettings.columnViewStartAtFolder = false
+        AppSettings.syncLayout = true
+        AppSettings.adaptiveLayout = false
+        let wc = AppDelegate.shared.openWindow(at: dir)
+        wc.window?.setContentSize(NSSize(width: 1700, height: 700))
+        let list = wc.list
+        list.setViewMode(.columns)
+        /// the row views of the list, in order
+        @MainActor func rows() -> [FileRowView] {
+            wc.window?.contentView?.layoutSubtreeIfNeeded()
+            return (0..<list.table.numberOfRows).compactMap { list.table.rowView(atRow: $0, makeIfNecessary: true) as? FileRowView }
+        }
+        @MainActor func name(_ row: Int) -> NameCellView? { list.table.view(atColumn: 0, row: row, makeIfNecessary: true) as? NameCellView }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            MainActor.assumeIsolated {
+                let shown = rows()
+                if let side = list.millerLeft.last(where: { $0.dir != nil }), let sideRows = side.documentView, shown.count == 3 {
+                    let box = shown[0].convert(shown[0].box, to: nil)
+                    let mark = sideRows.convert(NSRect(x: 4, y: 4, width: sideRows.bounds.width - 9, height: ColumnMetrics.rowH), to: nil)
+                    check(shown.allSatisfy { $0.frame.height == ColumnMetrics.rowH }, "Columns: the open folder's rows are as high as the side columns' (got \(shown.map(\.frame.height)))")
+                    check(box.minY == mark.minY && box.height == mark.height, "Columns: they start on the same line (got \(box.minY) and \(mark.minY))")
+                    check(box.width == mark.width && box.minX - list.table.convert(NSPoint.zero, to: nil).x == 4, "Columns: the selection is as wide as in the side columns (got \(box.width) and \(mark.width))")
+                    check(shown.map(\.chevron) == [true, false, false], "Columns: an arrow for the folder, none for the package or the file")
+                    name(0)?.layoutSubtreeIfNeeded(); name(2)?.layoutSubtreeIfNeeded()
+                    check(name(0)?.textField?.frame.maxX == 250 - 5 - 24 + 2 && name(2)?.textField?.frame.maxX == 250 - 5 - 8 + 2, "Columns: names are cut where the side columns cut them")
+                } else {
+                    check(false, "Columns: the open folder lists three rows beside its parent")
+                }
+                /// the height of the first name's field, laid out
+                @MainActor func fieldHeight() -> CGFloat {
+                    name(0)?.layoutSubtreeIfNeeded()
+                    return name(0)?.textField?.frame.height ?? 0
+                }
+                let label = fieldHeight()
+                list.table.selectRowIndexes([0], byExtendingSelection: false)
+                list.beginRename()
+                let editing = fieldHeight()
+                check(name(0)?.textField?.isEditable == true && editing >= 20 && editing <= ColumnMetrics.rowH, "Columns: the rename field is high enough for the name (got \(editing))")
+                if let field = name(0)?.textField, let editor = field.currentEditor() as? NSTextView {
+                    _ = list.control(field, textView: editor, doCommandBy: #selector(NSResponder.cancelOperation(_:)))
+                }
+                check(name(0)?.textField?.isEditable == false && fieldHeight() == label, "Columns: the field is a label of its old height after a cancelled rename")
+                /// the selection after a right click at `x` of the first row, with the last row selected
+                @MainActor func rightClicked(_ x: CGFloat) -> IndexSet {
+                    list.table.selectRowIndexes([2], byExtendingSelection: false)
+                    let spot = NSPoint(x: x, y: list.table.rect(ofRow: 0).midY)
+                    if let e = NSEvent.mouseEvent(with: .rightMouseDown, location: list.table.convert(spot, to: nil), modifierFlags: [], timestamp: 0,
+                                                  windowNumber: wc.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+                        _ = list.table.menu(for: e)
+                    }
+                    return list.table.selectedRowIndexes
+                }
+                check(rightClicked(250 - 5 - 14) == [0], "Columns: a right click on a folder's arrow is a click on the folder")
+                check(rightClicked(180).isEmpty, "Columns: a right click well past the name still opens the folder's own menu")
+                list.setViewMode(.details)
+                let plain = rows()
+                check(plain.count == 3 && plain.allSatisfy { !$0.inColumn && !$0.chevron && $0.frame.height == Metrics.rowHeight && $0.box.minX == 6 }
+                    && name(0)?.lead == ListGeometry.lead + 8 && name(0)?.trailPad == 8 && name(0)?.textHeight == nil, "Details after Columns: rows as before")
+                for (key, value) in zip(keys, was) { if let value { d.set(value, forKey: key) } else { d.removeObject(forKey: key) } }
+                wc.close()
                 done()
             }
         }
