@@ -10,6 +10,8 @@
 //! (`glass_watch::PopupGlass`, a plain fill until it runs), rows are 34 high, a ticked row has its tick at the leading edge and the
 //! highlight is one capsule that glides from row to row.
 
+#[cfg(target_os = "linux")]
+use crate::gpui_platform_windows;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -324,6 +326,9 @@ pub struct MenuView {
     glides: RefCell<BTreeMap<Vec<usize>, Glide>>,
     /// The scroll of each level's list (a level taller than the screen scrolls): a submenu opens beside its row where the row is now.
     scrolls: RefCell<Vec<ScrollHandle>>,
+    /// Per level: its whole height fitted the area it was laid out in (`layout`), so it never scrolls, whatever the window
+    /// made of that height (see `level_scrolls`).
+    fits: RefCell<Vec<bool>>,
 }
 
 /// Popup mode: each level is a borderless Acrylic window (the material of Windows 11 menus),
@@ -430,7 +435,8 @@ fn show_ex(
     let menu = if cx.global::<crate::settings::Settings>().menu.quick_as_rows { quick_into_rows(menu) } else { menu };
     let view = cx.new(|cx| MenuView {
         quick: menu.quick,
-        root: Rc::new(menu.items),
+        // (rows the settings turn off leave their separators behind: two in a row, or one at an end, issue 4351)
+        root: Rc::new(without_stray_separators(menu.items)),
         root_gen: 0,
         pos,
         open: Vec::new(),
@@ -449,6 +455,7 @@ fn show_ex(
         min_w,
         glides: RefCell::new(BTreeMap::new()),
         scrolls: RefCell::new(Vec::new()),
+        fits: RefCell::new(Vec::new()),
     });
     if let Some(key) = hold {
         view.update(cx, |m, _| m.hold_back(key));
@@ -850,8 +857,10 @@ fn open_level(
     cx: &mut App,
 ) -> Option<AnyWindowHandle> {
     let opaque = matches!(background, WindowBackgroundAppearance::Opaque);
-    // Settings › "ClearType text": an opaque menu's window is opaque too
-    let os_corners = crate::settings::solid_cleartype();
+    // Settings › "ClearType text": an opaque menu's window is opaque too, and Windows rounds its corners. Only Windows 11 rounds a
+    // window's corners: on Windows 10 that opaque square window showed its four corners white around the rounded panel (issue 4333),
+    // so there the menu keeps the transparent window whose corners clear, as the flyouts do.
+    let os_corners = crate::settings::solid_cleartype() && rf_win::osver::build() >= 22000;
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         display_id: display,
@@ -880,19 +889,14 @@ fn open_level(
         ..Default::default()
     };
     let r = cx.open_window_sync(opts, move |w, cx| {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        if let Ok(h) = w.window_handle() {
-            if let RawWindowHandle::Win32(h) = h.as_raw() {
-                if opaque && os_corners {
-                    rf_win::window::set_rounded_no_border(h.hwnd.get());
-                }
-                rf_win::window::set_dark_mode(h.hwnd.get(), dark);
-                crate::glass::keep_out_of_capture(h.hwnd.get());
-                // A submenu never takes the focus, and Windows draws an inactive window's Acrylic flat grey.
-                if !focus {
-                    rf_win::window::look_active(h.hwnd.get());
-                }
-            }
+        let hwnd = theme::style_popup(w, cx, dark, liquid);
+        if opaque && os_corners {
+            rf_win::window::set_rounded_no_border(hwnd);
+        }
+        crate::glass::keep_out_of_capture(hwnd);
+        // A submenu never takes the focus, and Windows draws an inactive window's Acrylic flat grey.
+        if !focus {
+            rf_win::window::look_active(hwnd);
         }
         cx.new(|cx| LevelView::new(view, level, liquid.then_some(dark), opaque, w, cx))
     });
@@ -1137,8 +1141,13 @@ fn menu_y(ay: f32, bottom: f32, py: f32, h: f32) -> f32 {
 const FIT_SLACK: f32 = 1.0;
 
 /// Whether a level `full` high has to scroll inside an area `cap` high (none: the level is laid out at its own height). Pure.
-fn level_scrolls(full: f32, cap: Option<f32>) -> bool {
-    cap.is_some_and(|area| full > area + FIT_SLACK)
+///
+/// `fitted`: what the layout found when it gave the level its place: `Some(true)` when the level's whole height fitted the screen's
+/// room. Such a level never scrolls, however much shorter its window came out (issue 3535, 1.3.0: at 175% scaling with a larger
+/// text size some menus still lost more than the one pixel of [`FIT_SLACK`] and showed a bar over nothing). The comparison with the
+/// area is left for a level the layout has not seen and for one the screen really cut short.
+fn level_scrolls(full: f32, cap: Option<f32>, fitted: Option<bool>) -> bool {
+    fitted != Some(true) && cap.is_some_and(|area| full > area + FIT_SLACK)
 }
 
 fn keep_open_before_inlined(open: &[usize], inlined_at: Option<usize>) -> bool {
@@ -1151,7 +1160,7 @@ fn keep_open_before_inlined(open: &[usize], inlined_at: Option<usize>) -> bool {
 impl MenuView {
     /// Replaces the top-level items (a drop-down whose content arrives late).
     pub fn set_root(&mut self, items: Vec<Item>, cx: &mut Context<Self>) {
-        self.root = Rc::new(items);
+        self.root = Rc::new(without_stray_separators(items));
         self.root_gen += 1;
         self.open.clear();
         self.hl = None;
@@ -1174,11 +1183,8 @@ impl MenuView {
                 other => root.push(other.clone()),
             }
         }
-        // no separator at the end
-        while matches!(root.last(), Some(Item::Separator)) {
-            root.pop();
-        }
-        self.root = Rc::new(root);
+        // no separator at an end or two in a row: Windows' own rows came in with separators of their own (issue 4351)
+        self.root = Rc::new(without_stray_separators(root));
         self.root_gen += 1;
         // keep an open submenu above the inlined placeholder (e.g. Sort or Group on a slow phone background while "more" arrives at
         // the end, issue 1084), as `set_pending` does when a held-back row joins at the end
@@ -1922,7 +1928,16 @@ impl MenuView {
             // a bordered panel's border sits outside its content (the in-window fallback) or inside its window (the
             // popups): only the popups need the extra 2 px, and the in-window menus keep `level_height` (issue 1877)
             let bordered = self.bordered() && self.popup.is_some() && std::env::var_os("RF_INWINDOW_MENU").is_none();
-            let h = popup_height(items, quick, &m, bordered).min(max_h);
+            let wanted = popup_height(items, quick, &m, bordered);
+            let h = wanted.min(max_h);
+            // (remembered for `render_level`: a level that was given its whole height is never one that scrolls)
+            {
+                let mut fits = self.fits.borrow_mut();
+                if fits.len() <= lv {
+                    fits.resize(lv + 1, false);
+                }
+                fits[lv] = wanted <= max_h;
+            }
             let (x, y) = match out.last() {
                 None => {
                     let (px_, py_) = (f32::from(anchor.x), f32::from(anchor.y));
@@ -1977,7 +1992,7 @@ impl MenuView {
         // fills its area is not more than the content, so it must not scroll (issue 1877)
         let bordered = self.bordered() && self.popup.is_some() && std::env::var_os("RF_INWINDOW_MENU").is_none();
         let cap = max_h.map(|mh| mh - if bordered { 2. } else { 0. });
-        let scroll = level_scrolls(full, cap);
+        let scroll = level_scrolls(full, cap, self.fits.borrow().get(lv).copied());
         let list_max = cap.unwrap_or(full) - 2. * m.pad_y - if quick { quick_h(&m) } else { 0. };
         let handle = self.scroll_of(lv);
         let mut list =
@@ -2374,11 +2389,15 @@ mod tests {
                 let full = 480.0 + tenth as f32 * 0.173;
                 // the window Windows makes: the height asked for, cut to whole device pixels
                 let area = (full * scale).floor() / scale;
-                assert!(!level_scrolls(full, Some(area)), "{full} in {area} at {scale}");
+                assert!(!level_scrolls(full, Some(area), None), "{full} in {area} at {scale}");
             }
         }
-        assert!(level_scrolls(700.0, Some(480.0)), "a level taller than the screen leaves room for still scrolls");
-        assert!(level_scrolls(482.0, Some(480.0)));
-        assert!(!level_scrolls(700.0, None), "no area given: laid out at its own height");
+        assert!(level_scrolls(700.0, Some(480.0), None), "a level taller than the screen leaves room for still scrolls");
+        assert!(level_scrolls(482.0, Some(480.0), None));
+        assert!(!level_scrolls(700.0, None, None), "no area given: laid out at its own height");
+        // a level the layout gave its whole height never scrolls, even when its window came out several pixels short (issue 3535)
+        assert!(!level_scrolls(482.0, Some(478.0), Some(true)));
+        // one the screen cut short still does
+        assert!(level_scrolls(700.0, Some(480.0), Some(false)));
     }
 }
