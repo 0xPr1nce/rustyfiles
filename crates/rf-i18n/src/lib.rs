@@ -454,12 +454,23 @@ pub fn pct(v: f32) -> String {
     }
 }
 
+/// Does `n` take the singular text in this language (Unicode CLDR's plural rules)? Not everywhere is that 1 alone: Russian says
+/// "21 элемент", and Arabic has its plural after 3 to 10 only ("5 عناصر", but "25 عنصر").
+fn takes_singular(code: &str, n: usize) -> bool {
+    match code {
+        "ar" => !(3..=10).contains(&(n % 100)),
+        "ru-RU" | "uk-UA" | "be-BY" | "hr-HR" | "sr-Cyrl" | "lt-LT" | "lv-LV" => n % 10 == 1 && n % 100 != 11,
+        "fr-FR" => n < 2,
+        _ => n == 1,
+    }
+}
+
 fn counted(n: usize, tr: &str, one: &str, other: &str, en_one: &str, en_other: &str) -> String {
     match active() {
         Lang::Tr | Lang::System => tr.replace("{n}", &n.to_string()),
-        _ => {
+        lang => {
             let fallback = if n == 1 { en_one } else { en_other };
-            template(if n == 1 { one } else { other }).unwrap_or(fallback).replace("{n}", &n.to_string())
+            template(if takes_singular(lang.code(), n) { one } else { other }).unwrap_or(fallback).replace("{n}", &n.to_string())
         }
     }
 }
@@ -618,6 +629,39 @@ mod tests {
                 "{n} 小时前"
             );
             assert_eq!(relative_words(rf_core::format::Relative::Day), "{n} 天前");
+        }
+        // the word after a number: not every language has its singular for 1 alone
+        for (code, n, shown) in [
+            ("ar", 0, "0 عنصر"),
+            ("ar", 1, "1 عنصر"),
+            ("ar", 3, "3 عناصر"),
+            ("ar", 10, "10 عناصر"),
+            ("ar", 11, "11 عنصر"),
+            ("ar", 25, "25 عنصر"),
+            ("ar", 100, "100 عنصر"),
+            ("ar", 103, "103 عناصر"),
+            ("ru-RU", 5, "5 элементов"),
+            ("ru-RU", 11, "11 элементов"),
+            ("ru-RU", 21, "21 элемент"),
+            ("ru-RU", 111, "111 элементов"),
+            ("fr-FR", 0, "0 élément"),
+            ("fr-FR", 2, "2 éléments"),
+            // one form for 1 alone, as before
+            ("de-DE", 21, "21 Elemente"),
+            ("pl-PL", 21, "21 elementów"),
+        ] {
+            set(Lang::from_code(code));
+            assert_eq!(items(n), shown, "{code}");
+        }
+        set(Lang::from_code("ar"));
+        assert_eq!(items_selected(25), "تم تحديد 25 عنصر");
+        assert_eq!(items_selected(4), "تم تحديد 4 عناصر");
+        // the singular text is shown with other numbers too, so the number has to be in it in every language
+        for i in 0..LOCALES.len() as u16 {
+            set(Lang::Other(i));
+            for key in ["@items_one", "@selected_one"] {
+                assert!(template(key).is_none_or(|s| s.contains("{n}")), "{} {key}", LOCALES[i as usize].0);
+            }
         }
         set(Lang::Tr);
         assert_eq!(td("Listeleme hatası (kod 87)"), "Listeleme hatası (kod 87)", "Turkish is the text itself");
