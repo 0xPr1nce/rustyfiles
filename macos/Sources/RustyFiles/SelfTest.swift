@@ -880,21 +880,17 @@ enum SelfTest {
               "HyperSearch keeps the best results only")
 
         // apps (discussion 3314: "plus apps")
-        let appCondition = HyperSearchMatch.appPredicate("calc")
-        func app(_ name: String, shown: String, type: String = "com.apple.application-bundle") -> Bool {
-            appCondition?.evaluate(with: ["kMDItemFSName": name, "kMDItemDisplayName": shown, "kMDItemContentType": type]) ?? false
+        let apps = root.appendingPathComponent("apps").path
+        for folder in ["Zen.app", "Utilities/Term.app", "Big.app/Contents/Helper.app", ".hidden/Old.app", "Chrome Apps.localized/Docs.app"] {
+            try? FileManager.default.createDirectory(atPath: apps + "/" + folder, withIntermediateDirectories: true)
         }
-        check(HyperSearchMatch.appPredicate(" ") == nil && app("Calculator.app", shown: "Kalkulator") && app("Rechner.app", shown: "Calculator")
-                && !app("calc.txt", shown: "calc.txt", type: "public.plain-text") && !app("Notes.app", shown: "Notes"),
-              "HyperSearch asks for apps with the words in the file's name or in the name macOS shows")
-        func keptApp(_ path: String) -> Bool { HyperSearchMatch.keepsApp(path, home: home) { $0.hasSuffix(".app") } }
-        check(keptApp("/Applications/Zen.app") && keptApp("/Applications/Utilities/Terminal.app") && keptApp("/System/Applications/Calculator.app")
-                && keptApp(home + "/Applications/Chrome Apps.localized/Docs.app") && keptApp("/System/Library/CoreServices/Applications/Archive Utility.app")
-                && keptApp("/System/Library/CoreServices/Finder.app"),
-              "HyperSearch lists the apps in the app folders and Finder")
-        check(!keptApp("/Applications/Xcode.app/Contents/Developer/Applications/Simulator.app") && !keptApp(home + "/Library/Application Support/discord/Discord.app")
-                && !keptApp("/System/Library/CoreServices/Dock.app") && !keptApp(home + "/code/build/Tool.app") && !keptApp("/Applications/.hidden/Old.app"),
-              "HyperSearch leaves out the apps inside apps, in the Library and in other folders")
+        FileManager.default.createFile(atPath: apps + "/notes.txt", contents: Data("1".utf8))
+        check(Set(HyperSearchApps.scan([apps]).keys) == [apps + "/Zen.app", apps + "/Utilities/Term.app", apps + "/Big.app", apps + "/Chrome Apps.localized/Docs.app"],
+              "HyperSearch lists the apps in the app folders and the folders inside them, not inside an app or a hidden folder")
+        let installed = HyperSearchApps.all(home: NSHomeDirectory())
+        check(installed["/System/Applications/Calculator.app"] != nil && installed["/System/Library/CoreServices/Finder.app"] != nil
+                && !installed.keys.contains { $0.hasPrefix("/System/Library/CoreServices/Finder.app/") || $0.contains("/Library/Application Support/") },
+              "HyperSearch knows this Mac's apps and Finder, and not the helpers inside apps")
         let mixed = HyperSearchMatch.merge(
             [], with: [home + "/notes.txt", home + "/Downloads"], apps: ["/System/Applications/Notes.app", "/Applications/Shadow Do.app"],
             words: ["no"], home: home, appName: { $0.hasSuffix("Notes.app") ? "Bilješke" : (($0 as NSString).lastPathComponent as NSString).deletingPathExtension }) { $0.hasSuffix(".app") }

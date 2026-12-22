@@ -138,37 +138,6 @@ enum HyperSearchMatch {
         return "*" + plain + "*"
     }
 
-    /// The most apps a search takes from Spotlight: 367 on a developer's Mac in all, most of
-    /// them helpers inside other apps.
-    static let appLimit = 1_000
-
-    /// The condition for apps: an app, with every typed word in its name or in the name macOS
-    /// shows for it (that one is in the user's language, "Kalkulator" for Calculator.app in
-    /// Croatian). nil when nothing is typed.
-    static func appPredicate(_ typed: String) -> NSPredicate? {
-        let each = words(typed).map { word -> NSPredicate in
-            NSPredicate(format: "kMDItemFSName LIKE[cd] %@ OR kMDItemDisplayName LIKE[cd] %@", pattern(word), pattern(word))
-        }
-        guard !each.isEmpty else { return nil }
-        let app = NSPredicate(format: "kMDItemContentType == %@", "com.apple.application-bundle")
-        return NSCompoundPredicate(andPredicateWithSubpredicates: [app] + each)
-    }
-
-    /// The folders a person starts apps from (what Launchpad and Spotlight list). Spotlight also
-    /// knows the helpers inside apps and the copies apps keep in the Library (Discord, updaters,
-    /// test builds): on one Mac 236 of its 367 apps were in /System/Library alone.
-    private static let appFolders = ["/Applications/", "/System/Applications/", "/System/Library/CoreServices/Applications/"]
-
-    /// Whether a found app is one to list: in an app folder or a folder inside one (Utilities),
-    /// not inside another package, or Finder.
-    static func keepsApp(_ path: String, home: String, isPackage: (String) -> Bool) -> Bool {
-        if path == "/System/Library/CoreServices/Finder.app" { return true }
-        guard let folder = (appFolders + [home + "/Applications/"]).first(where: { path.hasPrefix($0) }) else { return false }
-        let parts = path.dropFirst(folder.count).split(separator: "/")
-        guard let last = parts.last, last.lowercased().hasSuffix(".app") else { return false }
-        return !parts.dropLast().contains { $0.hasPrefix(".") || isPackage(String($0)) }
-    }
-
     private static func fold(_ s: String) -> String { s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
 
     /// How a name has a word, whatever its case and accents: 3 the name starts with it, 2 a
@@ -288,7 +257,7 @@ enum HyperSearchMatch {
             let name = (path as NSString).lastPathComponent
             if named(name, words) { add(path, name, isApp: false) }
         }
-        for path in apps where keepsApp(path, home: home, isPackage: isPackage) {
+        for path in apps {
             // measured by the name macOS shows, or by the file's name when only that one has the
             // words ("calc" finds Calculator.app when macOS shows it as "Kalkulator"); listed by
             // the name macOS shows either way
@@ -297,6 +266,72 @@ enum HyperSearchMatch {
         }
         all.sort(by: before)
         return Array(all.prefix(kept))
+    }
+}
+
+/// The apps HyperSearch lists, kept in memory as the Windows app keeps the Start menu's
+/// (quick_search.rs): every typed letter is matched against them at once, and they are in the
+/// first list drawn. Asking Spotlight for them on each letter took up to 0.1 s more than the
+/// first files did, so the app came in above files that were already on the screen. The
+/// folders are read again each time the panel opens, so an app installed since is there.
+enum HyperSearchApps {
+    private static let lock = NSLock()
+    /// Path to the name macOS shows; nil until the folders were read once.
+    nonisolated(unsafe) private static var known: [String: String]?
+
+    /// The folders a person starts apps from (what Launchpad lists). Spotlight knows many more
+    /// apps (367 on one Mac): helpers inside apps and copies that apps keep in the Library
+    /// (Discord, updaters, test builds), 236 of them in /System/Library alone.
+    static func roots(home: String) -> [String] {
+        ["/Applications", "/System/Applications", "/System/Library/CoreServices/Applications", home + "/Applications"]
+    }
+
+    /// The apps in `roots` and in the plain folders inside them (Utilities, "Chrome Apps"), not
+    /// inside an app or another package, not in hidden folders. 104 apps in 0.06 s on one Mac.
+    static func scan(_ roots: [String], depth: Int = 2) -> [String: String] {
+        var found: [String: String] = [:]
+        let fm = FileManager.default
+        func walk(_ folder: String, _ depth: Int) {
+            for name in (try? fm.contentsOfDirectory(atPath: folder)) ?? [] where !name.hasPrefix(".") {
+                let path = folder + "/" + name
+                if name.lowercased().hasSuffix(".app") {
+                    found[path] = fm.displayName(atPath: path)
+                } else if depth > 0, let v = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.isDirectoryKey, .isPackageKey]),
+                    v.isDirectory == true, v.isPackage != true {
+                    walk(path, depth - 1)
+                }
+            }
+        }
+        for root in roots { walk(root, depth) }
+        return found
+    }
+
+    /// The apps of this Mac: the folders' and Finder.
+    static func all(home: String) -> [String: String] {
+        var apps = scan(roots(home: home))
+        let finder = "/System/Library/CoreServices/Finder.app"
+        if FileManager.default.fileExists(atPath: finder) { apps[finder] = FileManager.default.displayName(atPath: finder) }
+        return apps
+    }
+
+    /// The apps as last read; read now (off the main thread) the first time.
+    static func current() -> [String: String] {
+        lock.lock()
+        defer { lock.unlock() }
+        if let known { return known }
+        let apps = all(home: NSHomeDirectory())
+        known = apps
+        return apps
+    }
+
+    /// Reads the folders again in the background (the panel opened).
+    static func refresh() {
+        DispatchQueue.global(qos: .utility).async {
+            let apps = all(home: NSHomeDirectory())
+            lock.lock()
+            known = apps
+            lock.unlock()
+        }
     }
 }
 
@@ -320,13 +355,12 @@ struct HyperSearchRow {
     }
 }
 
-/// The search for one typed text: two questions to Spotlight, one for files and folders and one
-/// for apps, on one queue. Their batches are filtered, put in order and made into rows (is it a
+/// The search for one typed text: the apps kept in memory first, then Spotlight's batches of
+/// files and folders, on one queue. They are filtered, put in order and made into rows (is it a
 /// folder, its icon) there, and `show` gets each finished list there, with whether it is the
 /// last one.
 private final class HyperSearchRun: @unchecked Sendable {
     private var query: SpotlightQuery?
-    private var appQuery: SpotlightQuery?
     private let queue = OperationQueue()
     private let extra: Set<String>
     private let words: [String]
@@ -338,37 +372,33 @@ private final class HyperSearchRun: @unchecked Sendable {
     private var packages: [String: Bool] = [:]
     private var shown: [String]?
     private var seen: Set<String> = []
-    /// Apart from `seen`: the files' question finds the apps too (by their names), and leaves them out.
-    private var seenApps: Set<String> = []
+    private var appNames: [String: String] = [:]
     private var listedHome = false
-    private var filesDone = false
-    private var appsDone = false
 
     /// nil when nothing is typed. `packageExtensions` is Settings' list of package extensions.
     init?(_ typed: String, packageExtensions: Set<String>, show: @escaping ([HyperSearchRow], Bool) -> Void) {
-        guard let predicate = HyperSearchMatch.predicate(typed), let apps = HyperSearchMatch.appPredicate(typed) else { return nil }
+        guard let predicate = HyperSearchMatch.predicate(typed) else { return nil }
         extra = packageExtensions
         words = HyperSearchMatch.words(typed)
         self.show = show
         query = SpotlightQuery(predicate, limit: HyperSearchMatch.limit, queue: queue) { [weak self] paths, done in
             self?.take(paths, apps: false, done: done)
         }
-        appQuery = SpotlightQuery(apps, limit: HyperSearchMatch.appLimit, queue: queue) { [weak self] paths, done in
-            self?.take(paths, apps: true, done: done)
-        }
     }
 
+    /// The apps go first on the queue, so the first list drawn has them.
     func start() {
+        queue.addOperation { [weak self] in
+            guard let self else { return }
+            appNames = HyperSearchApps.current()
+            take(Array(appNames.keys), apps: true, done: false)
+        }
         query?.start()
-        appQuery?.start()
     }
 
-    func stop() {
-        query?.stop()
-        appQuery?.stop()
-    }
+    func stop() { query?.stop() }
 
-    /// A batch of either question; the list is done when both are.
+    /// The apps, or a batch from Spotlight; the list is done when Spotlight is.
     private func take(_ found: [String], apps: Bool, done: Bool) {
         var paths = found
         // The home folder's own items come from the disk as well, with the first batch.
@@ -380,16 +410,14 @@ private final class HyperSearchRun: @unchecked Sendable {
             listedHome = true
             paths += ((try? FileManager.default.contentsOfDirectory(atPath: home)) ?? []).map { home + "/" + $0 }
         }
-        if apps { appsDone = appsDone || done } else { filesDone = filesDone || done }
-        let all = filesDone && appsDone
-        paths = apps ? paths.filter { seenApps.insert($0).inserted } : paths.filter { seen.insert($0).inserted }
+        if !apps { paths = paths.filter { seen.insert($0).inserted } }
         best = HyperSearchMatch.merge(best, with: apps ? [] : paths, apps: apps ? paths : [], words: words, home: home,
-                                      appName: { FileManager.default.displayName(atPath: $0) }) { self.isPackage($0) }
+                                      appName: { self.appNames[$0] ?? ($0 as NSString).lastPathComponent }) { self.isPackage($0) }
         // a batch that changed nothing in the list is not drawn again
         let now = best.map(\.path)
-        guard all || now != shown else { return }
+        guard done || now != shown else { return }
         shown = now
-        show(best.compactMap { row($0) }, all)
+        show(best.compactMap { row($0) }, done)
     }
 
     private func row(_ ranked: HyperSearchMatch.Ranked) -> HyperSearchRow? {
@@ -468,6 +496,7 @@ final class HyperSearch: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
 
     static func show() {
         current?.close()
+        HyperSearchApps.refresh()
         let s = HyperSearch()
         current = s
         s.present()
