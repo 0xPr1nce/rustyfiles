@@ -3540,6 +3540,13 @@ pub const EN: &[(&str, &str)] = &[
     ("No SSH key was found in the SSH agent or in .ssh. The password is used for this connection only and is not saved.", "No SSH key was found in the SSH agent or in .ssh. The password is used for this connection only and is not saved."),
     ("Sign-in cancelled. Refresh to try again.", "Sign-in cancelled. Refresh to try again."),
     ("SFTP connection", "SFTP connection"),
+    // an FTP server's login (issues 2149, 4785): English in both places, the Turkish is for the maintainer
+    ("FTP server is waiting for an answer", "FTP server is waiting for an answer"),
+    ("Sign in to {server}", "Sign in to {server}"),
+    ("User name", "User name"),
+    ("Enter a user name.", "Enter a user name."),
+    ("The server did not accept this sign-in. Try again.", "The server did not accept this sign-in. Try again."),
+    ("The server asks for a sign-in. It is kept until rustyfiles closes and is not saved.", "The server asks for a sign-in. It is kept until rustyfiles closes and is not saved."),
     ("Not copied, left on the server:", "Not copied, left on the server:"),
     ("Not copied:", "Not copied:"),
     ("{name}: this name cannot be used on Windows", "{name}: this name cannot be used on Windows"),
