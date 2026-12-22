@@ -12,9 +12,9 @@ use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::ERROR_CANCELLED;
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
 use windows::Win32::UI::Shell::{
-    COPYENGINE_E_ACCESS_DENIED_DEST, COPYENGINE_E_ACCESS_DENIED_SRC, COPYENGINE_E_USER_CANCELLED, FILEOPERATION_FLAGS, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR, FOF_NOERRORUI,
+    COPYENGINE_E_ACCESS_DENIED_DEST, COPYENGINE_E_ACCESS_DENIED_SRC, COPYENGINE_E_REQUIRES_ELEVATION, COPYENGINE_E_USER_CANCELLED, FILEOPERATION_FLAGS, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR, FOF_NOERRORUI,
     FOF_RENAMEONCOLLISION, FOFX_ADDUNDORECORD, FOFX_RECYCLEONDELETE, FOFX_SHOWELEVATIONPROMPT, FileOperation, IFileOperation,
-    IShellItem, SHCreateItemFromParsingName,
+    IShellItem, IShellItemArray, SHCreateItemFromParsingName,
 };
 use windows::core::PCWSTR;
 
@@ -213,9 +213,52 @@ fn declined(hr: HRESULT) -> bool {
 }
 
 /// The item needs rights this process does not have: the pass with the engine's own windows asks for them (the administrator
-/// window, then UAC). `COPYENGINE_E_ACCESS_DENIED_SRC` is what a file in Program Files gets in the quiet pass.
-fn needs_rights(hr: HRESULT) -> bool {
-    hr == COPYENGINE_E_ACCESS_DENIED_SRC || hr == COPYENGINE_E_ACCESS_DENIED_DEST || hr == HRESULT(0x80070005_u32 as i32) || hr == HRESULT(0x800702E4_u32 as i32)
+/// window, then UAC). `COPYENGINE_E_ACCESS_DENIED_SRC` is what a file in Program Files gets in the quiet pass;
+/// `COPYENGINE_E_REQUIRES_ELEVATION` is returned when elevation is explicitly required.
+pub(crate) fn needs_rights(hr: HRESULT) -> bool {
+    hr == COPYENGINE_E_ACCESS_DENIED_SRC
+        || hr == COPYENGINE_E_ACCESS_DENIED_DEST
+        || hr == COPYENGINE_E_REQUIRES_ELEVATION
+        || hr == HRESULT(0x80070005_u32 as i32)
+        || hr == HRESULT(0x800702E4_u32 as i32)
+}
+
+/// Outcome of one `IFileOperation::DeleteItems` pass over an `IShellItemArray` (used by `recycle::delete_by_keys`).
+pub(crate) struct DeleteArrayPass {
+    pub aborted: bool,
+    pub failures: Vec<HRESULT>,
+    pub perform_err: Option<windows::core::Error>,
+}
+
+/// Runs one `IFileOperation::DeleteItems` pass on `items` with `flags`, capturing per-item `PostDeleteItem` failure
+/// `HRESULT`s alongside any top-level `PerformOperations` error so callers can detect elevation-required failures
+/// suppressed by `FOF_NOERRORUI` (issue #4819).
+pub(crate) fn delete_array_pass(items: &IShellItemArray, flags: u32) -> anyhow::Result<DeleteArrayPass> {
+    let op = new_op(flags)?;
+    let tracker = quiet_tracker();
+    let life = Life::new();
+    let sink: IFileOperationProgressSink = Sink { tracker: tracker.clone(), last: std::sync::Mutex::new((0, 0)), life }.into();
+    let cookie = unsafe { op.Advise(&sink)? };
+    let res = (|| -> anyhow::Result<DeleteArrayPass> {
+        unsafe { op.DeleteItems(items)? };
+        let perform_res = unsafe { op.PerformOperations() };
+        let aborted = unsafe { op.GetAnyOperationsAborted() }.map(|b| b.as_bool()).unwrap_or(false);
+        let mut failures: Vec<HRESULT> = tracker.failures.lock().unwrap().iter().map(|(h, _)| *h).collect();
+        let perform_err = match perform_res {
+            Ok(()) => None,
+            Err(e) => {
+                if !failures.contains(&e.code()) {
+                    failures.push(e.code());
+                }
+                Some(e)
+            }
+        };
+        Ok(DeleteArrayPass { aborted, failures, perform_err })
+    })();
+    unsafe {
+        let _ = op.Unadvise(cookie);
+    }
+    res
 }
 
 /// Whether the quiet pass's outcome is final, so that nothing is tried again: the user declined a question of the engine's, or
