@@ -272,7 +272,7 @@ pub mod glass {
 }
 
 pub mod glass_watch {
-    use gpui_kit::*;
+    use gpui::*;
     pub struct PopupGlass;
     impl PopupGlass {
         pub fn start(_hwnd: isize, _dark: bool) -> Self { Self }
@@ -292,10 +292,8 @@ pub mod glass_watch {
     pub fn watch<T: 'static>(_cx: &mut Context<T>, _glass: fn(&mut T) -> Option<&mut PopupGlass>) -> Task<()> {
         Task::ready(())
     }
-    pub fn panel_fill(dark: bool, _fallback: bool) -> Hsla {
-        let mut c: Hsla = rgb(if dark { 0x1C1C1E } else { 0xF5F5F7 }).into();
-        c.a = 1.0;
-        c
+    pub fn panel_fill(dark: bool, fallback: bool) -> Hsla {
+        rf_ui::glass::panel_fill(dark, fallback, false, None)
     }
 }
 

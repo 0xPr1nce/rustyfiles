@@ -2,7 +2,7 @@
 
 use std::sync::atomic::Ordering;
 
-use gpui_kit::*;
+use gpui::*;
 
 pub use rf_settings::*;
 #[cfg(target_os = "linux")]
@@ -189,7 +189,19 @@ pub fn follow_system_appearance(cx: &mut App) {
     }
 }
 
-/// Keeps gpui-component widgets (inputs, menus) in the same light/dark mode as our palette.
+pub(crate) fn popup_material(choice: MenuMaterial) -> rf_ui::look::Material {
+    use rf_ui::look::Material;
+    match choice {
+        MenuMaterial::Automatic => Material::Automatic,
+        MenuMaterial::Solid => Material::Solid,
+        MenuMaterial::Mica => Material::Mica,
+        MenuMaterial::MicaAlt => Material::MicaAlt,
+        MenuMaterial::Acrylic => Material::Acrylic,
+        MenuMaterial::Glass => Material::Glass,
+    }
+}
+
+/// Keeps the remaining toolkit controls in the same light/dark mode as our palette.
 pub fn apply_component_theme(cx: &mut App) {
     use gpui_kit::component::theme::{Theme, ThemeMode};
     match cx.global::<Settings>().theme {
@@ -199,7 +211,7 @@ pub fn apply_component_theme(cx: &mut App) {
     }
     // The component root paints the theme background under every window; keep it clear so
     // the Mica backdrop shows through (our own surfaces bring their own fills).
-    Theme::update(cx, |t| t.background = gpui_kit::transparent_black());
+    Theme::update(cx, |t| t.background = gpui::transparent_black());
     // Selected text in the inputs (the address bar, rename, search) in the accent: the toolkit's own light selection was all but
     // invisible on our light surfaces (issue 726).
     Theme::update(cx, |t| {
@@ -207,20 +219,22 @@ pub fn apply_component_theme(cx: &mut App) {
         let p = if dark { crate::theme::Palette::dark() } else { crate::theme::Palette::light() };
         t.selection = p.accent.opacity(if dark { 0.45 } else { 0.32 });
         // Match Windows 11's close button (#C42B1C hover, white X): gpui-component's dark default is pastel red-400 / red-600.
-        t.danger = gpui_kit::rgb(0xC42B1C).into();
-        t.danger_active = gpui_kit::rgb(0xB3271A).into();
-        t.danger_foreground = gpui_kit::white();
+        t.danger = gpui::rgb(0xC42B1C).into();
+        t.danger_active = gpui::rgb(0xB3271A).into();
+        t.danger_foreground = gpui::white();
     });
-    // Tooltips take the menus' grey: the toolkit's dark popover is near-black. The Black theme keeps black.
+    // Tooltips use the same opaque card and text as the window's menus.
     let black = cx.global::<Settings>().theme == ThemePref::Black;
     Theme::update(cx, |t| {
-        let p = match (black, t.mode.is_dark()) {
+        let mut p = match (black, t.mode.is_dark()) {
             (true, _) => crate::theme::Palette::black(),
             (false, true) => crate::theme::Palette::dark(),
             (false, false) => crate::theme::Palette::light(),
         };
-        t.popover = p.card_bg;
-        t.tokens.popover = p.card_bg.into();
+        crate::themes::apply(&mut p);
+        let card = p.popup_fill(rf_ui::look::Popup::Card, None);
+        t.popover = card;
+        t.tokens.popover = card.into();
         t.popover_foreground = p.text;
     });
     // A theme overrides the chosen family only while it is active and the family is available.
@@ -899,19 +913,19 @@ mod lenient_tests {
     #[test]
     fn popup_material_automatic_preserves_host_and_explorer_appearance() {
         use super::MenuMaterial::{Automatic, Glass, Mica, Solid};
-        use super::WindowBackgroundAppearance::{Blurred, MicaBackdrop, Opaque, Transparent};
-
-        assert_eq!(Automatic.resolve(false, false, true, true), (false, Blurred));
-        assert_eq!(Automatic.resolve(true, false, true, true), (true, Transparent));
-        assert_eq!(Automatic.resolve(true, true, true, true), (false, Opaque));
-        assert_eq!(Automatic.resolve(false, true, false, true), (false, Opaque));
-        assert_eq!(Automatic.resolve(false, false, false, true), (false, Blurred));
-        assert_eq!(Mica.resolve(true, true, true, true), (false, MicaBackdrop));
-        assert_eq!(Mica.resolve(true, true, false, true), (false, Opaque));
-        assert_eq!(Solid.resolve(true, false, true, true), (false, Opaque));
-        assert_eq!(Glass.resolve(false, true, true, true), (true, Transparent));
-        assert_eq!(Glass.resolve(false, true, false, true), (true, Transparent));
-        assert_eq!(Glass.resolve(true, false, false, false), (false, Opaque));
+        use rf_ui::look::Popup;
+        let resolve = |choice, owner, explorer, materials, glass| super::popup_material(choice).resolve(owner, explorer, materials, glass);
+        assert_eq!(resolve(Automatic, false, false, true, true), Popup::Acrylic);
+        assert_eq!(resolve(Automatic, true, false, true, true), Popup::Glass);
+        assert_eq!(resolve(Automatic, true, true, true, true), Popup::Card);
+        assert_eq!(resolve(Automatic, false, true, false, true), Popup::Card);
+        assert_eq!(resolve(Automatic, false, false, false, true), Popup::Plain);
+        assert_eq!(resolve(Mica, true, true, true, true), Popup::Mica);
+        assert_eq!(resolve(Mica, true, true, false, true), Popup::Card);
+        assert_eq!(resolve(Solid, true, false, true, true), Popup::Card);
+        assert_eq!(resolve(Glass, false, true, true, true), Popup::Glass);
+        assert_eq!(resolve(Glass, false, true, false, true), Popup::Glass);
+        assert_eq!(resolve(Glass, true, false, false, false), Popup::Card);
     }
 
     #[test]

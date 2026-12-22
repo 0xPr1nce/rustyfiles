@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use gpui::{Global, Pixels, Window, WindowBackgroundAppearance, px};
+use gpui::{Global, Pixels, Window, px};
 use serde::{Deserialize, Serialize};
 
 pub use rf_i18n::Lang;
@@ -522,35 +522,6 @@ pub enum ToolbarIconSize {
     #[default]
     Medium,
     Large,
-}
-
-impl MenuMaterial {
-    /// For the popups that are not menus (the View flyout, the Status Center: issue 380, they did not follow the setting): what a
-    /// popup that would draw `auto_liquid` glass, and an opaque card in the Explorer look (`explorer`), gets with this material.
-    /// Automatic keeps each one as it was (`None`); another choice gives (glass, backdrop, opaque card).
-    pub fn for_panel(self, auto_liquid: bool, explorer: bool, materials: bool, glass: bool) -> Option<(bool, WindowBackgroundAppearance, bool)> {
-        if self == Self::Automatic {
-            return None;
-        }
-        let (liquid, bg) = self.resolve(auto_liquid, explorer, materials, glass);
-        Some((liquid, bg, bg == WindowBackgroundAppearance::Opaque))
-    }
-
-    /// Whether to draw HyperGlass and what backdrop the popup requests before OS fallback.
-    pub fn resolve(self, auto_liquid: bool, auto_opaque: bool, materials: bool, glass: bool) -> (bool, WindowBackgroundAppearance) {
-        use WindowBackgroundAppearance::{Blurred, MicaAltBackdrop, MicaBackdrop, Opaque, Transparent};
-        match self {
-            Self::Automatic if auto_opaque => (false, Opaque),
-            Self::Automatic if auto_liquid => (true, Transparent),
-            // Keep the legacy popup fill on systems that fall back from Acrylic.
-            Self::Automatic => (false, Blurred),
-            Self::Mica if materials => (false, MicaBackdrop),
-            Self::MicaAlt if materials => (false, MicaAltBackdrop),
-            Self::Acrylic if materials => (false, Blurred),
-            Self::Glass if glass => (true, Transparent),
-            _ => (false, Opaque),
-        }
-    }
 }
 
 /// Hızlı Bakış penceresinin arka planı.
@@ -3056,7 +3027,7 @@ pub fn main_window_only(b: BackdropPref) -> bool {
 }
 
 /// Whether Windows gives windows a material (Mica, Mica Alt, Acrylic): from Windows 11 22H2 on (`rf_win::osver`, issue 24). Where it
-/// does not, every window is the "Solid" look and every popup paints itself: see `theme::window_material` and `theme::popup_fill`.
+/// does not, every window is the "Solid" look and every popup paints itself: see `theme::window_material` and `rf_ui::look::Popup`.
 /// `RUSTYFILES_NO_BACKDROP=1` answers "no" on any Windows, to look at that state on a developer's PC. Read once.
 pub fn materials_available() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

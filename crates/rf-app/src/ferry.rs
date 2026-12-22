@@ -14,7 +14,8 @@ use std::time::Duration;
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
+use rf_ui::look::Popup;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_nearby::{Config, EstimateSource, LinkKind, NearbyListener, NetStatus, Nearby, Offer, Peer, SpeedResult, TransferResult, Visibility};
 
@@ -642,6 +643,7 @@ fn open_window(cx: &mut App) {
     let Some(display) = cx.primary_display() else { return };
     let area = display.visible_bounds();
     let origin = point(area.origin.x + area.size.width - px(WINDOW_W + 16.), area.origin.y + area.size.height - px(WINDOW_H + 16.));
+    let surface = crate::theme::popup(cx, glassy(cx), false);
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(origin, size(px(WINDOW_W), px(WINDOW_H))))),
         display_id: Some(display.id()),
@@ -652,17 +654,8 @@ fn open_window(cx: &mut App) {
         is_movable: false,
         is_resizable: false,
         is_minimizable: false,
-        // the app's own popup look: on HyperGlass when that is the backdrop (as the quick search), else Windows' acrylic; the popup
-        // menus' material when one is chosen (issue 380)
-        window_background: match cx.global::<Settings>().menu_material.for_panel(glassy(cx), false, crate::settings::materials_available(), crate::settings::glass_available()) {
-            Some((_, bg, _)) => bg,
-            None => crate::theme::popup_material(glassy(cx)),
-        },
+        window_background: surface.background(false),
         ..Default::default()
-    };
-    let glass = match cx.global::<Settings>().menu_material.for_panel(glassy(cx), false, crate::settings::materials_available(), crate::settings::glass_available()) {
-        Some((liquid, _, _)) => liquid,
-        None => glassy(cx),
     };
     // (the window opens through a task, a tick later: a second ask in between must not make a second window)
     static OPENING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -670,8 +663,9 @@ fn open_window(cx: &mut App) {
         return;
     }
     let opened = cx.open_window(opts, move |window, cx| {
-        crate::theme::style_popup(window, cx, Palette::for_window(window).dark, false);
-        cx.new(|cx| QuestionView::new(glass, window, cx))
+        let dark = Palette::for_window(window).dark;
+        let hwnd = crate::theme::style_popup(window, cx, dark, false);
+        cx.new(|cx| QuestionView::new(surface, hwnd, dark, cx))
     });
     cx.spawn(async move |cx| {
         let result = opened.await;
@@ -696,15 +690,16 @@ fn glassy(cx: &App) -> bool {
 }
 
 struct QuestionView {
+    surface: Popup,
     glass: Option<crate::glass_watch::PopupGlass>,
     _glass_watch: Option<Task<()>>,
 }
 
 impl QuestionView {
-    fn new(glassy: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let glass = glassy.then(|| crate::glass_watch::PopupGlass::start_panel(crate::look::window::hwnd_of(window), Palette::for_window(window).dark));
+    fn new(surface: Popup, hwnd: isize, dark: bool, cx: &mut Context<Self>) -> Self {
+        let glass = surface.glass().then(|| crate::glass_watch::PopupGlass::start_panel(hwnd, dark));
         let watch = glass.is_some().then(|| crate::glass_watch::watch(cx, |this: &mut Self| this.glass.as_mut()));
-        QuestionView { glass, _glass_watch: watch }
+        QuestionView { surface, glass, _glass_watch: watch }
     }
 }
 
@@ -728,10 +723,6 @@ impl Render for QuestionView {
         let waiting = questions.len() - 1;
         let (title, lines, code, no, yes) = texts(&q);
         let (qn, qy, qx) = (q.clone(), q.clone(), q);
-        // over glass a wash, or the plain fill until the glass runs (never a see-through window with nothing behind it)
-        // (a solid popup material: the window is opaque, so the panel paints its own card)
-        let opaque = cx.global::<Settings>().menu_material.for_panel(false, false, crate::settings::materials_available(), crate::settings::glass_available()).is_some_and(|(_, _, o)| o);
-        let fill = if opaque { Some(p.card_bg) } else { self.glass.as_ref().map(|g| crate::glass_watch::panel_fill(p.dark, g.fallback())).or_else(|| crate::theme::popup_fill(&p)) };
         let content = v_flex()
             .w_full()
             .p_4()
@@ -775,7 +766,7 @@ impl Render for QuestionView {
         let vh = window.viewport_size().height;
         div()
             .size_full()
-            .when_some(fill, |d, f| d.bg(f))
+            .bg(p.popup_fill(self.surface, self.glass.as_ref()))
             .text_color(p.text)
             .child(
                 div().relative().w_full().child(content).child(

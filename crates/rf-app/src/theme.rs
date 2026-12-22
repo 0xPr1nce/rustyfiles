@@ -1,8 +1,10 @@
 //! rustyfiles palette: Windows 11 Fluent surfaces + SwiftUI-like softness
 //! (rounded corners, gentle fills, calm secondary text).
 
-use gpui_kit::*;
+use gpui::*;
 use rf_ui::FluentBuilder as _;
+use rf_ui::look::{Look, Popup};
+use rf_ui::tokens::popup as popup_colours;
 
 #[derive(Clone, Copy)]
 #[allow(dead_code)]
@@ -19,6 +21,8 @@ pub struct Palette {
     pub toolbar_bg: Hsla,
     /// Opaque surface for menus, dialogs and inputs that float over other content.
     pub card_bg: Hsla,
+    pub(crate) custom_card: bool,
+    black: bool,
     /// A bar of our own with controls and text in it that no other layer backs (the Open / Save window's name row). Clear on every
     /// backdrop but glass, where it is a wash of its own: the text must not sit straight on the live screen.
     pub bar_bg: Hsla,
@@ -149,7 +153,9 @@ impl Palette {
             address_bar_bg: None,
             address_bg: hexa(0x000000, 0.0),
             toolbar_bg: hexa(0x000000, 0.0),
-            card_bg: hex(0xF9F9F9),
+            card_bg: popup_colours::LIGHT,
+            custom_card: false,
+            black: false,
             bar_bg: hexa(0xF9F9F9, 0.0),
             tile_bg: hexa(0xFFFFFF, 0.70),
             tile_hover: hexa(0xF9F9F9, 0.50),
@@ -181,7 +187,8 @@ impl Palette {
             address_bar_bg: None,
             address_bg: hexa(0x000000, 0.0),
             toolbar_bg: hexa(0x000000, 0.0),
-            card_bg: hex(0x0A0A0A),
+            card_bg: popup_colours::BLACK,
+            black: true,
             bar_bg: hexa(0x000000, 0.0),
             tile_bg: hexa(0xFFFFFF, 0.04),
             tile_hover: hexa(0xFFFFFF, 0.08),
@@ -213,7 +220,9 @@ impl Palette {
             address_bar_bg: None,
             address_bg: hexa(0x000000, 0.0),
             toolbar_bg: hexa(0x000000, 0.0),
-            card_bg: hex(0x2C2C2C),
+            card_bg: popup_colours::DARK,
+            custom_card: false,
+            black: false,
             bar_bg: hexa(0x2C2C2C, 0.0),
             tile_bg: hexa(0xFFFFFF, 0.0512),
             tile_hover: hexa(0xFFFFFF, 0.0837),
@@ -458,12 +467,23 @@ pub fn black_popups() -> bool {
     crate::settings::theme_override() == crate::settings::ThemePref::Black
 }
 
-/// What an opaque popup paints behind its content: the colour Windows 11 uses for a flyout without transparency.
-pub fn cleartype_popup_fill(p: &Palette) -> Option<Hsla> {
-    if black_popups() {
-        return Some(p.window_bg);
+/// Resolve once so the window, its controls and its paint agree even if the
+/// preference changes between opening and drawing (issues 380 and 3660).
+pub fn popup(cx: &App, owner_glass: bool, explorer: bool) -> Popup {
+    let choice = crate::settings::popup_material(cx.global::<crate::settings::Settings>().menu_material);
+    let surface = choice.resolve(owner_glass, explorer, crate::settings::materials_available(),
+        cfg!(windows) && crate::settings::glass_available());
+    match surface {
+        Popup::Mica | Popup::MicaAlt | Popup::Acrylic if black_popups() => Popup::Plain,
+        _ => surface,
     }
-    cleartype_solid().then(|| if p.dark { hex(0x2C2C2C) } else { hex(0xF9F9F9) })
+}
+
+impl Palette {
+    pub fn popup_fill(&self, surface: Popup, glass: Option<&crate::glass_watch::PopupGlass>) -> Hsla {
+        let look = Look { dark: self.dark, card: self.card_bg, tint_glass: self.custom_card, black_ground: self.black.then_some(self.window_bg) };
+        look.fill(surface, glass.is_none_or(|g| g.fallback()))
+    }
 }
 
 /// [`window_material`] for a MAIN window: on a Windows without materials it may still have Acrylic, the old blur behind it, when that
@@ -479,51 +499,26 @@ pub fn main_window_material(wanted: WindowBackgroundAppearance) -> WindowBackgro
 pub fn style_popup(window: &Window, cx: &mut App, dark: bool, small_corners: bool) -> isize {
     let hwnd = crate::look::window::hwnd_of(window);
     rf_win::window::set_dark_mode(hwnd, dark);
-    // GPUI 0.3.0 switches off the system border of every popup (`DWMWA_COLOR_NONE`). On Windows 11 that took the top line and the
-    // visible rounding off menus and flyouts, which had the system's border before. A popup that wants none sets it again after this
-    // call (issue 4925).
     #[cfg(windows)]
-    if hwnd != 0 && rf_win::osver::build() >= 22000 {
-        rf_win::window::set_border_color(hwnd, 0xFFFF_FFFF);
-    }
-    #[cfg(windows)]
-    if hwnd != 0 && matches!(rf_win::osver::build(), 1..22000) {
-        let handle = window.window_handle();
-        // A frame change can call back into GPUI. Do it outside the update, and only while this popup is still open.
-        cx.spawn(async move |cx| {
-            if handle.update(cx, |_, w, _| crate::look::window::hwnd_of(w)).ok() == Some(hwnd) {
-                if let Err(e) = rf_win::window::fit_popup_frame(hwnd, if small_corners { 4 } else { 8 }) {
-                    log::warn!("popup frame: {e}");
-                }
+    if hwnd != 0 {
+        use rf_ui::winapi::{PopupFrame, popup_frame};
+        match popup_frame(rf_win::osver::build(), small_corners) {
+            PopupFrame::Unchanged => {}
+            PopupFrame::SystemBorder => rf_win::window::set_border_color(hwnd, 0xFFFF_FFFF),
+            PopupFrame::Fit { radius_dip } => {
+                let handle = window.window_handle();
+                // A frame change can call back into GPUI. Only fit the same, still open popup.
+                cx.spawn(async move |cx| {
+                    if handle.update(cx, |_, w, _| crate::look::window::hwnd_of(w)).ok() == Some(hwnd) {
+                        if let Err(e) = rf_win::window::fit_popup_frame(hwnd, radius_dip) {
+                            log::warn!("popup frame: {e}");
+                        }
+                    }
+                }).detach();
             }
-        }).detach();
+        }
     }
     hwnd
-}
-
-/// The material of a popup (a menu, a flyout, a drop-down list): real glass when it was opened from a window that shows glass,
-/// else Windows' Acrylic, else none (and then [`popup_fill`] is its surface).
-pub fn popup_material(liquid: bool) -> WindowBackgroundAppearance {
-    if !liquid && black_popups() {
-        return WindowBackgroundAppearance::Opaque;
-    }
-    if liquid { WindowBackgroundAppearance::Transparent } else { window_material(WindowBackgroundAppearance::Blurred) }
-}
-
-/// What a popup paints behind its content: on a Windows that gives it no Acrylic, the plain colour Windows 11 itself uses for a
-/// flyout without transparency; over the Acrylic, that colour a little see-through.
-pub fn popup_fill(p: &Palette) -> Option<Hsla> {
-    if black_popups() {
-        return Some(p.window_bg);
-    }
-    if !crate::settings::materials_available() {
-        return Some(if p.dark { hex(0x2C2C2C) } else { hex(0xF9F9F9) });
-    }
-    // Windows' own menus lay a dense layer of their colour over the Acrylic (luminosity ~0.85 in light, ~0.96 in dark): the bare
-    // Acrylic is thin and takes the tint of what is behind it (user, 2026-12-03).
-    let mut c = if p.dark { hex(0x2C2C2C) } else { hex(0xF9F9F9) };
-    c.a = 0.8;
-    Some(c)
 }
 
 /// The alpha of `window_bg` and `content_bg` over a window that shows glass, for the surface value (0..=100) of the HyperGlass
@@ -677,6 +672,23 @@ mod tests {
     use super::{Palette, apply_explorer_light, glass_bar_wash, glass_washes, hex, properties_acrylic_for, solid_window_bg, window_glass_for};
 
     #[test]
+    fn built_in_popup_colours_keep_their_original_washes() {
+        use rf_ui::look::Popup;
+        for (p, card, ground) in [(Palette::light(), 0xF9F9F9, 0xF9F9F9), (Palette::dark(), 0x2C2C2C, 0x2C2C2C),
+            (Palette::black(), 0x0A0A0A, 0x000000)] {
+            assert_eq!(p.popup_fill(Popup::Card, None), hex(card));
+            assert_eq!(p.popup_fill(Popup::Plain, None), hex(ground));
+            for surface in [Popup::Acrylic, Popup::Mica, Popup::MicaAlt] {
+                assert_eq!(p.popup_fill(surface, None), gpui::Hsla { a: if ground == 0 { 1. } else { 0.8 }, ..hex(ground) });
+            }
+            let fallback = p.popup_fill(Popup::Glass, None);
+            assert_eq!(fallback.a, if p.dark { 0.82 } else { 0.86 });
+            let expected = if p.dark { hex(0x1C1C1E) } else { hex(0xF5F5F7) };
+            assert!((fallback.l - expected.l).abs() < 0.0001 && (fallback.s - expected.s).abs() < 0.0001);
+        }
+    }
+
+    #[test]
     fn other_windows_get_glass_only_for_the_glass_material_on_windows_outside_black() {
         use crate::settings::BackdropPref as B;
         assert!(window_glass_for(true, B::Glass, true, false));
@@ -701,7 +713,7 @@ mod tests {
 
     #[test]
     fn primary_dialog_hover_does_not_cover_the_fill_or_focus_ring() {
-        use gpui_kit::{StyleRefinement, Styled};
+        use gpui::{StyleRefinement, Styled};
         for p in [Palette::light(), Palette::dark(), Palette::black()] {
             let hover = p.dialog_primary_hover(StyleRefinement::default());
             assert!(hover.background.is_some());
@@ -713,7 +725,7 @@ mod tests {
 
     #[test]
     fn dialog_button_hover_is_visible_on_dialog_surfaces() {
-        use gpui_kit::{Rgba, rgb};
+        use gpui::{Rgba, rgb};
         let mut custom = Palette::light();
         custom.card_bg = rgb(0xe7d8c6).into();
         custom.text = rgb(0x303f70).into();
@@ -732,7 +744,7 @@ mod tests {
 
     #[test]
     fn colored_dialog_buttons_show_hover_and_keep_text_contrast() {
-        use gpui_kit::Rgba;
+        use gpui::Rgba;
         let luminance = |c: Rgba| {
             let linear = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
             0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)

@@ -12,7 +12,8 @@ use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui_kit::component::scroll::ScrollableElement;
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
+use rf_ui::look::Popup;
 use rf_core::transfer::{self as xfer, OpStats, Outcome, Pace, Stage};
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_win::fileops::{self, ByteProgress, Tracker, Transfer};
@@ -3154,23 +3155,12 @@ pub fn sync_popup(ops: &Entity<Ops>, cx: &mut App) {
 fn open_popup(ops: &Entity<Ops>, owner: AnyWindowHandle, cx: &mut App) -> Option<AnyWindowHandle> {
     // anchored under the title-bar button: right edge 8 px in from the window's
     let explorer_style = cx.global::<crate::settings::Settings>().windows_file_explorer_theme;
-    let (origin, width, dark, display, owner_hwnd) = owner
-        .update(cx, |_, w, cx| (w.bounds().origin, w.viewport_size().width, Palette::for_window(w).dark, crate::theme::popup_display(w, cx), crate::look::window::hwnd_of(w)))
+    let (origin, width, dark, display, surface) = owner
+        .update(cx, |_, w, cx| {
+            let p = Palette::for_window(w);
+            (w.bounds().origin, w.viewport_size().width, p.dark, theme::popup_display(w, cx), theme::popup(cx, p.liquid, explorer_style))
+        })
         .ok()?;
-    // the popup menus' material when it is not Automatic, as the menus have it (issue 380); an opaque one draws the card
-    let material = cx.global::<crate::settings::Settings>().menu_material;
-    // on HyperGlass the panel is on the same glass as the menus (it was Acrylic there)
-    let (liquid, bg) = material.resolve(crate::glass::liquid(owner_hwnd), explorer_style, crate::settings::materials_available(), crate::settings::glass_available());
-    let explorer_style = bg == WindowBackgroundAppearance::Opaque;
-    // Use Transparent for the window background when drawing a rounded card (explorer style),
-    // so the corners outside the rounded shape are transparent instead of white.
-    let backdrop = if explorer_style {
-        WindowBackgroundAppearance::Transparent
-    } else if bg == WindowBackgroundAppearance::Blurred {
-        crate::theme::window_material(bg)
-    } else {
-        bg
-    };
     let top = theme::titlebar_h() + px(theme::address_row_h(false) - 4.);
     let x = origin.x + width - px(8. + FLYOUT_W);
     let bounds = Bounds::new(point(x, origin.y + top), size(px(FLYOUT_W), px(120.)));
@@ -3184,14 +3174,14 @@ fn open_popup(ops: &Entity<Ops>, owner: AnyWindowHandle, cx: &mut App) -> Option
         is_movable: false,
         is_resizable: false,
         is_minimizable: false,
-        window_background: backdrop,
+        window_background: surface.background(true),
         ..Default::default()
     };
     let ops = ops.clone();
     let r = cx.open_window_sync(opts, move |w, cx| {
         let hwnd = theme::style_popup(w, cx, dark, false);
         crate::glass::keep_out_of_capture(hwnd);
-        cx.new(|cx| ScView::new(ops, explorer_style, liquid, dark, w, cx))
+        cx.new(|cx| ScView::new(ops, surface, dark, w, cx))
     });
     match r {
         Ok(h) => Some(h.into()),
@@ -3205,7 +3195,7 @@ fn open_popup(ops: &Entity<Ops>, owner: AnyWindowHandle, cx: &mut App) -> Option
 /// The Status Center in its own Acrylic window; sizes itself to its content.
 struct ScView {
     ops: Entity<Ops>,
-    explorer_style: bool,
+    surface: Popup,
     focus: FocusHandle,
     /// The glass behind it on HyperGlass (`None`: Acrylic, or the plain card).
     glass: Option<crate::glass_watch::PopupGlass>,
@@ -3214,7 +3204,7 @@ struct ScView {
 }
 
 impl ScView {
-    fn new(ops: Entity<Ops>, explorer_style: bool, liquid: bool, dark: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(ops: Entity<Ops>, surface: Popup, dark: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let subs = vec![
             cx.observe(&ops, |_, _, cx| cx.notify()),
             // clicking anywhere else closes it, like a Windows 11 flyout (not while a screenshot is being taken: see
@@ -3234,9 +3224,9 @@ impl ScView {
         ];
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let glass = liquid.then(|| crate::glass_watch::PopupGlass::start_panel(crate::look::window::hwnd_of(window), dark));
+        let glass = surface.glass().then(|| crate::glass_watch::PopupGlass::start_panel(crate::look::window::hwnd_of(window), dark));
         let glass_watch = glass.is_some().then(|| crate::glass_watch::watch(cx, |this: &mut Self| this.glass.as_mut()));
-        Self { ops, explorer_style, focus, glass, _glass_watch: glass_watch, _subs: subs }
+        Self { ops, surface, focus, glass, _glass_watch: glass_watch, _subs: subs }
     }
 }
 
@@ -3246,17 +3236,9 @@ impl Render for ScView {
         let ops = self.ops.clone();
         let panel = panel(&ops, &p, cx);
         let vh = window.viewport_size().height;
-        v_flex()
+        self.surface.panel(v_flex(), p.border)
             .size_full()
-            // (the Acrylic window is the surface; a Windows without it gets the plain fill)
-            .when(self.explorer_style, |d| rf_ui::tokens::raised(d).bg(p.card_bg).border_color(p.border))
-            .when(!self.explorer_style, |d| {
-                let fill = match &self.glass {
-                    Some(g) => Some(crate::glass_watch::panel_fill(p.dark, g.fallback())),
-                    None => crate::theme::popup_fill(&p),
-                };
-                d.when_some(fill, |d, f| d.bg(f))
-            })
+            .bg(p.popup_fill(self.surface, self.glass.as_ref()))
             .track_focus(&self.focus)
             // (a window of its own, opened without the main window's root: the font chosen in Settings is set here, issue 913)
             .font_family(gpui_kit::component::theme::Theme::global(cx).font_family.clone())

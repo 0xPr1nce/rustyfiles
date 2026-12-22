@@ -24,6 +24,21 @@ pub mod space {
 
 pub const BORDER: Pixels = px(1.);
 
+pub mod popup {
+    use gpui::{Hsla, hsla};
+
+    pub const LIGHT: Hsla = hsla(0., 0., 249. / 255., 1.);
+    pub const DARK: Hsla = hsla(0., 0., 44. / 255., 1.);
+    pub const BLACK: Hsla = hsla(0., 0., 10. / 255., 1.);
+    pub const WASH: f32 = 0.80;
+    pub const GLASS_DARK: Hsla = hsla(0., 0., 0., 0.28);
+    pub const GLASS_LIGHT: Hsla = hsla(0., 0., 1., 0.45);
+    // #1C1C1E and #F5F5F7 when capture stops.
+    pub const PANEL_DARK: Hsla = hsla(2. / 3., 1. / 29., 29. / 255., 0.82);
+    pub const PANEL_LIGHT: Hsla = hsla(2. / 3., 1. / 9., 246. / 255., 0.86);
+    pub const DOCK_WASH: f32 = 0.94;
+}
+
 /// Fixed slots in rows and buttons. Toolbar and dock sizes follow their own scale.
 pub mod icon {
     use gpui::{Pixels, px};

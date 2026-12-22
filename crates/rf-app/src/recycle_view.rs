@@ -16,7 +16,7 @@ use futures::{SinkExt, StreamExt};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarHandle};
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
 use rf_core::format;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_win::recycle::RecycleItem;
@@ -841,11 +841,7 @@ impl Render for BinPictureTip {
             .border_1()
             .border_color(p.border)
             // (solid: the rows showed through the window's see-through fill)
-            .bg({
-                let mut fill = theme::popup_fill(&p).unwrap_or(p.content_bg);
-                fill.a = 1.0;
-                fill
-            })
+            .bg(p.popup_fill(rf_ui::look::Popup::Plain, None))
             .text_xs()
             .text_color(p.text_secondary)
             .child(match picture {

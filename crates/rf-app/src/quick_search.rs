@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::*;
+use gpui::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use serde::{Deserialize, Serialize};
 
@@ -1984,7 +1984,7 @@ impl Render for QuickSearch {
         if !crate::settings::materials_available() || theme::cleartype_solid() || theme::black_popups() {
             tint.a = 1.;
         }
-        let fill = self.glass.as_ref().map_or(tint, |g| crate::glass_watch::panel_fill(p.dark, g.fallback()));
+        let fill = self.glass.as_ref().map_or(tint, |g| p.popup_fill(rf_ui::look::Popup::Glass, Some(g)));
         v_flex()
             .size_full()
             .bg(fill)
