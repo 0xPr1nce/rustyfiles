@@ -486,14 +486,6 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_profile_name_through_wic() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/linear16.png");
-        let png = png::Decoder::new(std::io::Cursor::new(include_bytes!("../tests/data/linear16.png"))).read_info().unwrap();
-        let expected = colour::icc_name(png.info().icc_profile.as_ref().unwrap()).unwrap();
-        assert_eq!(source_colour(&path), Some(expected));
-    }
-
-    #[test]
     fn a_large_linear_photo_keeps_highlight_energy() {
         use image::ImageEncoder;
         let png = png::Decoder::new(std::io::Cursor::new(include_bytes!("../tests/data/linear16.png"))).read_info().unwrap();
@@ -508,6 +500,14 @@ mod tests {
         let _ = std::fs::remove_file(path);
         assert_eq!((b.width, b.height), (1024, 1));
         assert!(at(&b, 512, 0).0.abs_diff(188) <= 2);
+    }
+
+    #[test]
+    fn reads_the_profile_name_through_wic() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/linear16.png");
+        let png = png::Decoder::new(std::io::Cursor::new(include_bytes!("../tests/data/linear16.png"))).read_info().unwrap();
+        let expected = colour::icc_name(png.info().icc_profile.as_ref().unwrap()).unwrap();
+        assert_eq!(source_colour(&path), Some(expected));
     }
 
     #[test]
