@@ -5570,8 +5570,24 @@ pub mod thumbs {
     pub fn has_provider(ext: &str) -> bool { crate::thumbnails::has_provider(ext) }
     pub fn stand_in(_is_dir: bool, _ext: &str) -> PathBuf { PathBuf::new() }
     pub fn keep_gdiplus_alive() {}
-    // (Windows keeps a program's old icon after it is replaced; nothing of the kind is kept here)
-    pub fn refresh_pictures_of(_dir: &Path) {}
+    static REFRESHED: std::sync::Mutex<Option<std::collections::HashMap<PathBuf, u32>>> = std::sync::Mutex::new(None);
+
+    /// F5 in `dir`: bumps the per-folder refresh generation so cached thumbnails and previews reload from disk (issue #4192).
+    pub fn refresh_pictures_of(dir: &Path) {
+        let mut map = REFRESHED.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = map.get_or_insert_with(std::collections::HashMap::new).entry(dir.to_path_buf()).or_insert(0);
+        *entry = entry.wrapping_add(1).max(1);
+    }
+
+    /// Manual-refresh (F5) generation for `dir` (`0` until [`refresh_pictures_of`] is called on `dir`).
+    pub fn refresh_generation(dir: &Path) -> u32 {
+        REFRESHED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .and_then(|m| m.get(dir).copied())
+            .unwrap_or(0)
+    }
     pub fn has_own_picture(_name: &str) -> bool { false }
     pub fn folder_has_own_icon(_attrs: u32) -> bool { false }
     pub fn has_unique_icon(_ext: &str) -> bool { false }
