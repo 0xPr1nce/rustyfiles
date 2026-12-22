@@ -21,6 +21,7 @@ use rf_win::listing::ListError;
 use rf_win::watch::DirWatch;
 
 use super::*;
+use rf_ui::tokens::icon;
 
 /// The usual tree row height; extra compact rows are 22 px.
 const ROW_H: f32 = 30.;
@@ -898,7 +899,7 @@ impl SidebarTree {
                 .text_xs()
                 .text_color(p.text_tertiary)
                 .hover(|s| s.bg(p.hover))
-                .child(Icon::new(L::TriangleAlert).size(px(12.)).flex_shrink_0())
+                .child(Icon::new(L::TriangleAlert).size(icon::XS))
                 .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(text))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.retry(id, cx)))
                 .into_any_element();
@@ -956,14 +957,14 @@ impl SidebarTree {
         let chevron: AnyElement = if slow {
             // the first listing is taking long: a quiet pulse where the chevron goes
             div()
-                .child(Icon::new(L::LoaderCircle).size(px(12.)).text_color(p.text_tertiary))
+                .child(Icon::new(L::LoaderCircle).size(icon::XS).text_color(p.text_tertiary))
                 .with_animation(("tree-wait", id as usize), Animation::new(Duration::from_millis(WAIT_PULSE_MS)), |el, t| {
                     let t = (t * 3.).fract();
                     el.opacity(0.35 + 0.65 * (1. - (2. * t - 1.).abs()))
                 })
                 .into_any_element()
         } else if can_expand {
-            Icon::new(if expanded { L::ChevronDown } else { L::ChevronRight }).size(px(12.)).text_color(p.text_tertiary).into_any_element()
+            Icon::new(if expanded { L::ChevronDown } else { L::ChevronRight }).size(icon::XS).text_color(p.text_tertiary).into_any_element()
         } else {
             div().into_any_element()
         };
@@ -1031,11 +1032,11 @@ impl SidebarTree {
                     .flex_shrink_0()
                     .child(match folder_picture.or(root_drive_icon) {
                         // an animated pack icon plays only with an element id (scoped to this row's id)
-                        Some(picture) if picture.frame_count() > 1 => img(picture).size(px(16.)).id("anim-icon").into_any_element(),
-                        Some(picture) => img(picture).size(px(16.)).into_any_element(),
-                        None if windows_home => crate::icons::windows_home_icon(px(16.)),
+                        Some(picture) if picture.frame_count() > 1 => img(picture).size(icon::MD).id("anim-icon").into_any_element(),
+                        Some(picture) => img(picture).size(icon::MD).into_any_element(),
+                        None if windows_home => crate::icons::windows_home_icon(icon::MD),
                         None => Icon::new(Self::row_icon(root, expanded))
-                            .size(px(16.))
+                            .size(icon::MD)
                             .text_color(icon_color)
                             .into_any_element(),
                     })
@@ -1067,7 +1068,7 @@ impl SidebarTree {
                             cx.stop_propagation();
                             cx.emit(TreeEvent::Eject(letter));
                         }))
-                        .child(Icon::new(L::Eject).size(px(14.)).text_color(p.text_tertiary)),
+                        .child(Icon::new(L::Eject).size(icon::SM).text_color(p.text_tertiary)),
                 )
             })
             .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {

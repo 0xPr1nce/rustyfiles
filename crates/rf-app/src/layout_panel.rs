@@ -5,7 +5,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 
@@ -59,7 +59,7 @@ fn render(v: &Entity<FolderView>, owner: AnyWindowHandle, dual: Rc<Cell<bool>>, 
             .text_xs()
             .when(on, |d| d.bg(p.accent).text_color(p.accent_text))
             .when(!on, |d| d.bg(p.hover).hover(|s| s.bg(p.pressed)))
-            .child(Icon::new(icon).size(px(20.)))
+            .child(Icon::new(icon).size(icon::XL))
             .child(label.to_string())
             .on_click(move |_, window, cx| {
                 let _ = w.update(cx, |v, cx| v.set_layout(m, st, cx));

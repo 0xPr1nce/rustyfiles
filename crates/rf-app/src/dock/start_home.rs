@@ -16,6 +16,7 @@ use rf_win::dock::startrecent::{self, Pick, Source, When};
 use rf_win::toasts::{self, Ago};
 
 use super::*;
+use rf_ui::tokens::icon;
 use crate::dock::cc_model::Words;
 
 /// The account picture's size on the screen.
@@ -156,7 +157,7 @@ impl StartView {
             .relative()
             // the New Year's frost (seasonal.rs)
             .children(frost.then(|| crate::seasonal::frost(page::SEARCH_RADIUS, pal.mix < 0.5)))
-            .child(Icon::new(L::Search).size(px(16.)).text_color(pal.text_secondary().hsla()))
+            .child(Icon::new(L::Search).size(icon::MD).text_color(pal.text_secondary().hsla()))
             .child(div().flex_1().min_w_0().text_size(px(14.)).child(crate::text_menu::input(&self.input).appearance(false)));
         div().flex_shrink_0().px(px(page::SIDE_PAD)).pt(px(page::TOP_PAD)).child(pill)
     }
@@ -182,9 +183,9 @@ impl StartView {
             .focus_visible(move |s| s.border_color(ring))
             .hover(move |s| s.bg(hover))
             .active(move |s| s.bg(pressed))
-            .when(back, |d| d.child(Icon::new(L::ChevronLeft).size(px(12.)).text_color(secondary)))
+            .when(back, |d| d.child(Icon::new(L::ChevronLeft).size(icon::XS).text_color(secondary)))
             .child(div().text_size(px(12.)).child(label))
-            .when(!back, |d| d.child(Icon::new(L::ChevronRight).size(px(12.)).text_color(secondary)))
+            .when(!back, |d| d.child(Icon::new(L::ChevronRight).size(icon::XS).text_color(secondary)))
             .on_click(cx.listener(move |this, _, window, cx| activate(this, window, cx)))
     }
 

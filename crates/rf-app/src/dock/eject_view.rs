@@ -13,7 +13,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_win::dock::panel::{self as geo, CloseCause};
@@ -300,7 +300,7 @@ impl Render for EjectView {
                     .px(px(8.))
                     .gap(px(10.))
                     .items_center()
-                    .child(Icon::new(L::HardDrive).size(px(18.)).flex_shrink_0().text_color(text))
+                    .child(Icon::new(L::HardDrive).size(icon::LG).text_color(text))
                     .child(
                         v_flex()
                             .flex_1()

@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::*;
 use rf_core::entry::Filter;
@@ -2965,16 +2965,16 @@ impl FolderView {
                     .when(!selected, |d| d.hover(|s| s.bg(if alternating { p.stripe_hover() } else { p.hover })))
                     .child(div().flex_shrink_0().relative().on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.icon_hit = true)).child(download_marked(link_marked(
                         faded(match &shell_icon {
-                            Some(im) => img(im.clone()).size(px(16.)).flex_shrink_0().into_any_element(),
-                            None => icons::loading_icon(icons::icon_for(cat), px(16.), theme::kind_color(cat, p.dark), is_dir),
-                        }, dim, px(16.)),
+                            Some(im) => img(im.clone()).size(icon::MD).flex_shrink_0().into_any_element(),
+                            None => icons::loading_icon(icons::icon_for(cat), icon::MD, theme::kind_color(cat, p.dark), is_dir),
+                        }, dim, icon::MD),
                         px(16.),
                         e.link,
                         overlay,
                     ), self.part_frac(ei))).when_some(self.path_of(ei).and_then(|p| crate::tags::first_color(&p, cx)), |d, c| d.child(crate::tags::corner_dot(c, p.card_bg))))
                     .child(name_el)
                     .children(compare_marks.as_ref().and_then(|m| self.compare_mark_of(m, ei)).map(|m| compare::badge(m, vi)))
-                    .when(is_dir, |d| d.child(Icon::new(L::ChevronRight).size(px(12.)).text_color(p.text_tertiary)))
+                    .when(is_dir, |d| d.child(Icon::new(L::ChevronRight).size(icon::XS).text_color(p.text_tertiary)))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, ev: &MouseDownEvent, window, cx| this.on_row_mouse_down(vi, ev, window, cx)),
@@ -4910,7 +4910,7 @@ impl FolderView {
                 cx.stop_propagation();
                 this.toggle_group(key.as_ref(), cx);
             }))
-            .child(Icon::new(if folded { L::ChevronRight } else { L::ChevronDown }).size(px(12.)))
+            .child(Icon::new(if folded { L::ChevronRight } else { L::ChevronDown }).size(icon::XS))
     }
 
     /// Only the arrow folds the group (issue 2353).
@@ -6585,7 +6585,7 @@ impl FolderView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(Icon::new(L::Play).size(mark * 0.55).text_color(gpui_kit::white()));
+                .child(Icon::new(L::Play).size(mark * 0.55).text_color(Hsla::white()));
             div()
                 .relative()
                 // (the box's own size, as in faded(): without it a picture taller than wide grew out of its tile, issue 298 again)
@@ -6906,7 +6906,7 @@ impl FolderView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(Icon::new(L::Play).size(px(12.)).text_color(gpui_kit::white())),
+                        .child(Icon::new(L::Play).size(icon::XS).text_color(Hsla::white())),
                 )
             })
             // (the picture hides the cell's own fill: the selection is drawn over it)
@@ -7858,7 +7858,7 @@ impl FolderView {
                 )
                 // (no item menu: the row is no file; nor the folder's own menu, which a right click on the list's empty space opens)
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                .child(Icon::new(L::FolderUp).size(px(16.)).text_color(p.accent).flex_shrink_0())
+                .child(Icon::new(L::FolderUp).size(icon::MD).text_color(p.accent))
                 .child("..")
                 .into_any_element(),
         )
@@ -10134,7 +10134,7 @@ impl FolderView {
                     .items_center()
                     .overflow_hidden()
                     .text_color(p.text_secondary)
-                    .children(state.map(|(ic, color, _)| Icon::new(ic).size(px(14.)).text_color(color)))
+                    .children(state.map(|(ic, color, _)| Icon::new(ic).size(icon::SM).text_color(color)))
                     .children(state.map(|(_, _, label)| Self::held_text(label, cx)))
             });
             let cloud_badge = if col_sync { None } else {
@@ -10149,7 +10149,7 @@ impl FolderView {
                         .id(("cloud", vi))
                         .flex_shrink_0()
                         .px_1()
-                        .child(Icon::new(ic).size(px(14.)).text_color(color))
+                        .child(Icon::new(ic).size(icon::SM).text_color(color))
                         .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip).build(w, cx))
                 })
             };
@@ -10205,13 +10205,7 @@ impl FolderView {
                             .gap_1p5()
                             .items_center()
                             .child(plain)
-                            .child(
-                                Icon::new(L::ArrowDownToLine).size(px(14.)).text_color(p.accent).flex_shrink_0().with_animation(
-                                    ("arriving", vi),
-                                    Animation::new(std::time::Duration::from_millis(1200)).repeat(),
-                                    |icon, t| icon.opacity(0.35 + 0.65 * (1. - (2. * t - 1.).abs())),
-                                ),
-                            )
+                            .child(Icon::pulsing(L::ArrowDownToLine, icon::SM, p.accent))
                             .into_any_element()
                     } else {
                         plain
@@ -10306,9 +10300,9 @@ impl FolderView {
                             faded(match &shell_icon {
                                 // (an animated pack icon plays only with an element id, as in `grid_cell`)
                                 Some(im) if im.frame_count() > 1 => img(im.clone()).size(px(16.)).flex_shrink_0().id(("anim-row-icon", ei as usize)).into_any_element(),
-                                Some(im) => img(im.clone()).size(px(16.)).flex_shrink_0().into_any_element(),
-                                None => icons::loading_icon(icons::icon_for(cat), px(16.), theme::kind_color(cat, p.dark), e.is_dir()),
-                            }, dim, px(16.)),
+                                Some(im) => img(im.clone()).size(icon::MD).flex_shrink_0().into_any_element(),
+                                None => icons::loading_icon(icons::icon_for(cat), icon::MD, theme::kind_color(cat, p.dark), e.is_dir()),
+                            }, dim, icon::MD),
                             px(16.),
                             e.link,
                             overlay,
@@ -10317,7 +10311,7 @@ impl FolderView {
                         } else { d.into_any_element() }))
                         .child(name_el)
                         // encrypted: an archive member that needs a password, or an EFS file
-                        .children((e.attrs & rf_core::attrs::ENCRYPTED != 0).then(|| Icon::new(L::Lock).size(px(12.)).flex_shrink_0().text_color(p.text_secondary)))
+                        .children((e.attrs & rf_core::attrs::ENCRYPTED != 0).then(|| Icon::new(L::Lock).size(icon::XS).text_color(p.text_secondary)))
                         .children(tag_dots)
                         .children(git_badge)
                         .children(compare_marks.as_ref().and_then(|m| self.compare_mark_of(m, ei)).map(|m| compare::badge(m, vi)))
@@ -11378,7 +11372,7 @@ impl FolderView {
                                     cx.stop_propagation();
                                     cx.emit(FolderEvent::OpenInNewTab(Location::DiskUsage(usage_root.clone())))
                                 }))
-                                .child(Icon::new(L::ChartPie).size(px(14.)).text_color(p.text_secondary)),
+                                .child(Icon::new(L::ChartPie).size(icon::SM).text_color(p.text_secondary)),
                         )
                         .when(picked(drive_tile.0, drive_tile.1, &root), |d| d.bg(p.selection).border_color(p.accent).child(home_reveal_probe(home_probe_view.clone())))
                         .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.home_tile_click(root.clone(), ev, cx)))
@@ -11460,7 +11454,7 @@ impl FolderView {
                                         cx.stop_propagation();
                                         cx.emit(FolderEvent::OpenInNewTab(Location::DiskUsage(usage_root.clone())))
                                     }))
-                                    .child(Icon::new(L::ChartPie).size(px(16.)).text_color(p.text_secondary)),
+                                    .child(Icon::new(L::ChartPie).size(icon::MD).text_color(p.text_secondary)),
                             ),
                     )
                     .when(picked(drive_tile.0, drive_tile.1, &root), |d| d.bg(p.selection).border_color(p.accent).child(home_reveal_probe(home_probe_view.clone())))
@@ -13087,11 +13081,11 @@ fn static_column(
                             .when(!on && alternating && i % 2 == 1, |d| d.bg(pal.stripe()))
                             .when(!on, |d| d.hover(|s| s.bg(hover)).text_color(pal.text_secondary))
                             .child(match &shell_icon {
-                                Some(im) => img(im.clone()).size(px(16.)).flex_shrink_0().into_any_element(),
-                                None => icons::loading_icon(icons::icon_for(cat), px(16.), theme::kind_color(cat, pal.dark), is_dir),
+                                Some(im) => img(im.clone()).size(icon::MD).flex_shrink_0().into_any_element(),
+                                None => icons::loading_icon(icons::icon_for(cat), icon::MD, theme::kind_color(cat, pal.dark), is_dir),
                             })
                             .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(crate::rtl::display_text(&shown_name(e, ext))))
-                            .when(is_dir, |d| d.child(Icon::new(L::ChevronRight).size(px(12.)).text_color(pal.text_tertiary)))
+                            .when(is_dir, |d| d.child(Icon::new(L::ChevronRight).size(icon::XS).text_color(pal.text_tertiary)))
                             // the press is the row's: the list's background under the columns took it as a click on nothing and
                             // cleared the selection, which took this column away before the button came up, and the click was lost
                             // (issue 57: "If I click on one of the folders in the second column, it disappears")
@@ -13877,7 +13871,7 @@ fn autoscroll_layer(anchor: Point<Pixels>, p: &Palette, cx: &mut Context<FolderV
                 .border_1()
                 .border_color(p.border)
                 .shadow_md()
-                .child(Icon::new(L::ChevronsUpDown).size(px(16.)).text_color(p.text_secondary)),
+                .child(Icon::new(L::ChevronsUpDown).size(icon::MD).text_color(p.text_secondary)),
         ),
     );
     div()

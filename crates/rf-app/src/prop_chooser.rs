@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_core::propcols::{self as pc, Category, ChooserRow, ChosenColumns};
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
@@ -266,7 +266,7 @@ impl Render for ChooserView {
                                     .bg(p.content_bg)
                                     .border_1()
                                     .border_color(p.accent)
-                                    .child(crate::text_menu::input(&self.input).appearance(false).prefix(Icon::new(L::Search).size(px(14.)).text_color(p.text_secondary))),
+                                    .child(crate::text_menu::input(&self.input).appearance(false).prefix(Icon::new(L::Search).size(icon::SM).text_color(p.text_secondary))),
                             ),
                     )
                     .child(list)

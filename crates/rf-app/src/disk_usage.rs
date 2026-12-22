@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_core::format;
 use rf_core::treemap::{Rect, squarify};
@@ -447,7 +447,7 @@ impl Render for DiskUsageView {
             let label = if i == 0 { root_name.clone() } else { t.name(c).to_string() };
             let last = i + 1 == crumbs.len();
             if i > 0 {
-                path_row = path_row.child(Icon::new(L::ChevronRight).size(px(12.)).text_color(p.text_tertiary));
+                path_row = path_row.child(Icon::new(L::ChevronRight).size(icon::XS).text_color(p.text_tertiary));
             }
             path_row = path_row.child(
                 div()
@@ -471,7 +471,7 @@ impl Render for DiskUsageView {
             .justify_center()
             .rounded(theme::RADIUS_SM)
             .when(can_up, |d| d.cursor_pointer().hover(|s| s.bg(p.hover)).on_click(cx.listener(|v, _, _, cx| v.up(cx))))
-            .child(Icon::new(L::ArrowUp).size(px(16.)).text_color(if can_up { p.text } else { p.text_tertiary }));
+            .child(Icon::new(L::ArrowUp).size(icon::MD).text_color(if can_up { p.text } else { p.text_tertiary }));
         let seg = |id: &'static str, label: &'static str, m: Metric| {
             let on = metric == m;
             div()
@@ -579,7 +579,7 @@ impl Render for DiskUsageView {
                     .on_click(cx.listener(move |v, ev: &ClickEvent, _, cx| v.activate(id, ev.click_count(), cx)))
                     .on_mouse_down(MouseButton::Right, cx.listener(move |v, _, window, cx| v.context_menu(id, window, cx)))
                     .on_mouse_down(MouseButton::Middle, cx.listener(move |v, _, _, cx| v.open_in_new_tab(id, cx)))
-                    .child(Icon::new(icons::icon_for(cat)).size(px(16.)).text_color(theme::kind_color(cat, p.dark)))
+                    .child(Icon::new(icons::icon_for(cat)).size(icon::MD).text_color(theme::kind_color(cat, p.dark)))
                     .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(t.name(id).to_string()))
                     .child(div().w(px(76.)).flex_shrink_0().text_right().text_color(p.text_secondary).child(format::size(w)))
                     .child(

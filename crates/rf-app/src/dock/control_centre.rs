@@ -61,7 +61,7 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use gpui_kit::component::input::{InputEvent, InputState};
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_win::appvolume::{self, MixerApp, MixerDevice};
@@ -1424,7 +1424,7 @@ impl CcView {
                     .child(div().truncate().text_xs().text_color(secondary).child(text.subtitle)),
             )
             // (a tile that opens out says so, and which way it is now)
-            .when(matches!(act, TileAct::Detail(_)), |d| d.child(Icon::new(if open { L::ChevronUp } else { L::ChevronDown }).size(px(14.)).flex_shrink_0().text_color(secondary)))
+            .when(matches!(act, TileAct::Detail(_)), |d| d.child(Icon::new(if open { L::ChevronUp } else { L::ChevronDown }).size(icon::SM).text_color(secondary)))
             .on_click(cx.listener(move |this, _, _, cx| match act {
                 TileAct::Detail(d) => this.toggle_detail(d, cx),
                 TileAct::Page(uri) => this.open_settings(uri, cx),
@@ -1536,7 +1536,7 @@ impl CcView {
                 // (a button that cannot be pressed is not a keyboard stop either)
                 .when(on, |d| d.track_focus(&focus).focus_visible(move |s| s.border_color(ring)).tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip).build(w, cx)))
                 .when(on, |d| d.cursor_pointer().hover(move |s| s.bg(hover)).active(move |s| s.bg(pressed)))
-                .child(Icon::new(icon).size(px(16.)).text_color(c))
+                .child(Icon::new(icon).size(icon::MD).text_color(c))
                 .when(on, |d| d.on_click(cx.listener(move |this, _, _, _| this.transport(t))))
         };
         Some(
@@ -1768,7 +1768,7 @@ impl CcView {
             .items_center()
             .text_xs()
             .text_color(look.pal.text_secondary().hsla())
-            .child(Icon::new(icon).size(px(12.)).flex_shrink_0().text_color(look.accent))
+            .child(Icon::new(icon).size(icon::XS).text_color(look.accent))
             .child(div().truncate().child(cc_model::in_use_text(&self.in_use, words)))
             .into_any_element()
     }
@@ -1833,10 +1833,10 @@ impl CcView {
             .border_1()
             .border_color(transparent_black())
             .text_sm()
-            .child(div().w(px(14.)).flex_shrink_0().children(icon.map(|i| Icon::new(i).size(px(14.)).text_color(look.pal.text().hsla()))))
+            .child(div().w(px(14.)).flex_shrink_0().children(icon.map(|i| Icon::new(i).size(icon::SM).text_color(look.pal.text().hsla()))))
             .child(body)
             .children(note.map(|n| div().flex_shrink_0().text_xs().text_color(secondary).child(n)))
-            .children(mark.map(|m| Icon::new(m).size(px(12.)).flex_shrink_0().text_color(secondary)));
+            .children(mark.map(|m| Icon::new(m).size(icon::XS).text_color(secondary)));
         match click {
             Some(click) => {
                 let stop = self.stop(id.0, id.1, cx);
@@ -1932,7 +1932,7 @@ impl CcView {
     fn mixer_row(&self, slot: usize, id: (&'static str, usize), picture: AnyElement, tip: SharedString, frac: f32, muted: bool, slider_width: f32, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let secondary = look.pal.text_secondary().hsla();
         let value = if muted {
-            Icon::new(L::VolumeX).size(px(12.)).text_color(secondary).into_any_element()
+            Icon::new(L::VolumeX).size(icon::XS).text_color(secondary).into_any_element()
         } else {
             div().text_xs().text_color(secondary).child(((frac * 100.0).round() as i32).to_string()).into_any_element()
         };
@@ -2306,7 +2306,7 @@ impl CcView {
                     .on_click(cx.listener(move |this, _, _, cx| this.press_screen(i, cx)))
                     .into_any_element()
             } else {
-                div().size(px(cc_model::HEAD)).flex_shrink_0().flex().items_center().justify_center().child(Icon::new(L::Sun).size(px(16.)).text_color(look.pal.text().hsla())).into_any_element()
+                div().size(px(cc_model::HEAD)).flex_shrink_0().flex().items_center().justify_center().child(Icon::new(L::Sun).size(icon::MD).text_color(look.pal.text().hsla())).into_any_element()
             };
             let mut item = h_flex().w(px(cc_model::swap_width(share, open_w))).h_full().flex_shrink_0().gap(px(cc_model::ROW_GAP)).items_center().overflow_hidden().child(head);
             if share > 0.02 {

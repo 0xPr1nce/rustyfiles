@@ -30,7 +30,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_ui::FluentBuilder as _;
 use rf_win::dock::island;
@@ -689,7 +689,7 @@ impl Render for PreviewView {
                         .rounded_full()
                         .cursor_pointer()
                         .hover(move |s| s.bg(card_hot))
-                        .child(Icon::new(L::X).size(px(12.)).text_color(if hot { text } else { secondary }))
+                        .child(Icon::new(L::X).size(icon::XS).text_color(if hot { text } else { secondary }))
                         // the press is the x's: the card under it took the click as its own, brought the window forward and closed
                         // the preview, and the x never got it; the window closed only at a second try (issue 132)
                         .on_mouse_down(MouseButton::Left, cx.listener(move |_, _, _, cx| {

@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 
 use futures::future::{Either, select};
 use gpui_kit::component::input::{InputEvent, InputState};
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_win::apps::App as AppEntry;
@@ -1945,7 +1945,7 @@ impl StartView {
                 Entry::StartMain => (
                     t!("Dosyaları aramak için rustyfiles'ı arka planda başlat").into(),
                     t!("Dosya dizini ana uygulamada tutulur; 10 dakika aranmazsa kendiliğinden kapanır").to_string(),
-                    Icon::new(L::HardDrive).size(px(20.)).text_color(secondary).into_any_element(),
+                    Icon::new(L::HardDrive).size(icon::XL).text_color(secondary).into_any_element(),
                 ),
                 Entry::Item(item) => {
                     let title: SharedString = match &item.target {
@@ -1955,11 +1955,11 @@ impl StartView {
                     let icon = match &item.target {
                         Target::App { id, name } => self.app_picture(&AppEntry { id: id.clone(), name: name.clone() }, 28.0, pal, cx),
                         Target::Path { path, .. } => self.picture(format!("file:{}", path.to_string_lossy().to_lowercase()), IconSource::File(path.clone()), &item.title, 28.0, pal, cx),
-                        Target::Url { .. } => Icon::new(L::Globe).size(px(20.)).text_color(secondary).into_any_element(),
-                        Target::Web { .. } => Icon::new(L::Search).size(px(20.)).text_color(secondary).into_any_element(),
-                        Target::Setting { .. } => Icon::new(L::Settings).size(px(20.)).text_color(secondary).into_any_element(),
-                        Target::Calc { .. } => Icon::new(L::Copy).size(px(20.)).text_color(secondary).into_any_element(),
-                        Target::RecycleBin => Icon::new(L::Trash).size(px(20.)).text_color(secondary).into_any_element(),
+                        Target::Url { .. } => Icon::new(L::Globe).size(icon::XL).text_color(secondary).into_any_element(),
+                        Target::Web { .. } => Icon::new(L::Search).size(icon::XL).text_color(secondary).into_any_element(),
+                        Target::Setting { .. } => Icon::new(L::Settings).size(icon::XL).text_color(secondary).into_any_element(),
+                        Target::Calc { .. } => Icon::new(L::Copy).size(icon::XL).text_color(secondary).into_any_element(),
+                        Target::RecycleBin => Icon::new(L::Trash).size(icon::XL).text_color(secondary).into_any_element(),
                     };
                     (title, item.detail.clone(), icon)
                 }
@@ -2002,7 +2002,7 @@ impl StartView {
                         .opacity(if sel { 1.0 } else { 0.0 })
                         .group_hover("start-result", |s| s.opacity(1.0))
                         .when(!sel, |d| d.hover(move |s| s.bg(hover)))
-                        .child(Icon::new(L::ChevronRight).size(px(14.)).text_color(tertiary))
+                        .child(Icon::new(L::ChevronRight).size(icon::SM).text_color(tertiary))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             cx.stop_propagation();
                             this.selection = Selection::at(&this.entries, ix);
@@ -2104,7 +2104,7 @@ impl StartView {
                 .text_sm()
                 .when(hot, |d| d.bg(pressed))
                 .when(!hot, |d| d.hover(move |s| s.bg(hover)))
-                .child(Icon::new(icon).size(px(16.)).text_color(text))
+                .child(Icon::new(icon).size(icon::MD).text_color(text))
                 .child(label)
         };
         let dismiss = dismiss_listener;

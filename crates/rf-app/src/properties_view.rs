@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
@@ -1387,7 +1387,7 @@ impl PropsView {
                 .text_color(p.accent)
                 .cursor_pointer()
                 .hover(|s| s.opacity(0.8))
-                .child(Icon::new(if open { L::ChevronDown } else { L::ChevronRight }).size(px(14.)))
+                .child(Icon::new(if open { L::ChevronDown } else { L::ChevronRight }).size(icon::SM))
                 .child(t!("Gelişmiş öznitelikler"))
                 .on_click(cx.listener(move |v, _, _, cx| {
                     v.advanced_open = !open;
@@ -1773,7 +1773,7 @@ impl PropsView {
                     .cursor_pointer()
                     .when(on, |d| d.bg(p.hover))
                     .hover(|d| d.bg(p.hover))
-                    .child(Icon::new(if group { L::Users } else { L::User }).size(px(14.)).text_color(p.text_secondary))
+                    .child(Icon::new(if group { L::Users } else { L::User }).size(icon::SM).text_color(p.text_secondary))
                     .child(div().flex_1().min_w_0().truncate().child(e.name.clone()))
                     .on_click(cx.listener(move |v, _, _, cx| {
                         v.sec_sel = k;
@@ -1791,7 +1791,7 @@ impl PropsView {
                     .w(px(70.))
                     .flex()
                     .justify_center()
-                    .children(on.then(|| Icon::new(L::Check).size(px(14.)).text_color(p.accent)))
+                    .children(on.then(|| Icon::new(L::Check).size(icon::SM).text_color(p.accent)))
             };
             let mut rows = vec![
                 h_flex()
@@ -1951,7 +1951,7 @@ impl PropsView {
                 .border_color(p.border)
                 .items_center()
                 .text_sm()
-                .child(Icon::new(ok_icon).size(px(20.)).text_color(color))
+                .child(Icon::new(ok_icon).size(icon::XL).text_color(color))
                 .child(div().flex_1().child(text))
                 .into_any_element(),
         );
@@ -2295,7 +2295,7 @@ fn link_button(p: &Palette, id: &'static str, icon: L, label: &'static str) -> S
         .text_color(p.accent)
         .cursor_pointer()
         .hover(|s| s.opacity(0.8))
-        .child(Icon::new(icon).size(px(14.)))
+        .child(Icon::new(icon).size(icon::SM))
         .child(label)
 }
 
@@ -2352,7 +2352,7 @@ fn check_row(
                 .rounded(px(4.))
                 .when_some(fill, |d, c| d.bg(c))
                 .when(fill.is_none(), |d| d.border_1().border_color(p.text_secondary))
-                .children(mark.map(|m| Icon::new(m).size(px(12.)).text_color(p.accent_text))),
+                .children(mark.map(|m| Icon::new(m).size(icon::XS).text_color(p.accent_text))),
         )
         .child(div().flex_1().min_w_0().child(label))
         .on_click(click)
@@ -2530,7 +2530,7 @@ impl Render for PropsView {
                             .gap_2()
                             .items_center()
                             .text_xs()
-                            .child(Icon::new(L::Info).size(px(14.)).flex_shrink_0())
+                            .child(Icon::new(L::Info).size(icon::SM))
                             .child(div().flex_1().min_w_0().truncate().child(title.clone())),
                     ),
             )

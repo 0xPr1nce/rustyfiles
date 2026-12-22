@@ -149,7 +149,7 @@ impl StartView {
             .rounded_full()
             .bg(pal.field_fill().hsla())
             .opacity(alpha)
-            .child(Icon::new(L::Search).size(px(plan::FIELD_ICON * k)).flex_shrink_0().text_color(secondary))
+            .child(Icon::new(L::Search).size(px(plan::FIELD_ICON * k)).text_color(secondary))
             .child(
                 div().relative().flex_1().min_w_0().h_full().flex().items_center().children(word).child(
                     rf_ui::size::dock_input(crate::text_menu::input(&self.input).appearance(false), font).flex_1().min_w_0(),

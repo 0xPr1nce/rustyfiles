@@ -11,7 +11,7 @@
 //! description for the index), so the page and the index cannot drift apart. The list itself is plain data and is tested without a
 //! window: no setting left out, none twice, every switch wired to its own field, the dependency on the dock.
 
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 
@@ -1320,7 +1320,7 @@ fn row(p: &Palette, s: &Settings, e: &Entry, slider: Option<AnyElement>, shell_h
                     .text_color(p.accent)
                     .cursor_pointer()
                     .child(t!("Nasıl çalışır?"))
-                    .child(Icon::new(if open { L::ChevronUp } else { L::ChevronDown }).size(px(12.)))
+                    .child(Icon::new(if open { L::ChevronUp } else { L::ChevronDown }).size(icon::XS))
                     .on_click(|_, window, _| {
                         HOW_OPEN.fetch_xor(true, std::sync::atomic::Ordering::Relaxed);
                         window.refresh();

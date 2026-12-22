@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_core::format;
 use rf_core::recycle_bin::{self, BinSettings, BinSettingsEdit, BinSettingsStore, SaveError, SaveOutcome};
@@ -261,7 +261,7 @@ impl Render for BinSettingsDialog {
                             .rounded(px(4.))
                             .when(confirm, |d| d.bg(p.accent))
                             .when(!confirm, |d| d.border_1().border_color(p.text_secondary))
-                            .when(confirm, |d| d.child(Icon::new(L::Check).size(px(12.)).text_color(p.accent_text))),
+                            .when(confirm, |d| d.child(Icon::new(L::Check).size(icon::XS).text_color(p.accent_text))),
                     )
                     .child(div().flex_1().min_w_0().child(if locked { t!("Silme onayını göster (bir ilke tarafından belirlenmiş)") } else { t!("Silme onayını göster") }))
                     .on_click(cx.listener(move |this, _, _, cx| {

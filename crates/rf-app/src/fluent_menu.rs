@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 
@@ -1773,7 +1773,7 @@ fn side_button(level: usize, ix: usize, s: &Side, p: &Palette, cx: &mut Context<
                 .absolute()
                 .top_0()
                 .size(px(16.))
-                .child(Icon::new(s.icon).size(px(16.)).text_color(light))
+                .child(Icon::new(s.icon).size(icon::MD).text_color(light))
                 .with_animation(("side-shine-icon", id * 10 + k), Animation::new(cycle).repeat(), move |d, t| d.left(px(-at(t))));
             layer = layer.child(window.child(icon));
         }
@@ -1789,7 +1789,7 @@ fn side_button(level: usize, ix: usize, s: &Side, p: &Palette, cx: &mut Context<
         .justify_center()
         .cursor_pointer()
         .hover(|d| d.bg(p.pressed))
-        .child(div().relative().size(px(16.)).child(Icon::new(s.icon).size(px(16.)).text_color(accent)).children(shimmer))
+        .child(div().relative().size(px(16.)).child(Icon::new(s.icon).size(icon::MD).text_color(accent)).children(shimmer))
         .tooltip(move |window, cx| menu_tooltip(tip.clone(), window, cx))
         // (the row under it must not take the press as its own)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1849,7 +1849,7 @@ fn row_content(
         // the room the side buttons were there to save); no row has both
         .when(lead, |d| {
             let ticked = (tick == liquid::TickSlot::Tick)
-                .then(|| Icon::new(L::Check).size(px(14.)).text_color(if enabled { p.text } else { p.text_tertiary }).into_any_element());
+                .then(|| Icon::new(L::Check).size(icon::SM).text_color(if enabled { p.text } else { p.text_tertiary }).into_any_element());
             d.child(div().w(px(liquid::TICK_COL)).ml(px(-6.)).flex_shrink_0().flex().items_center().justify_center().children(lead_side.flatten().or(ticked)))
         })
         .child(div().w(icon_size()).flex_shrink_0().flex().items_center().justify_center().child(icon_el))

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui_kit::component::input::{InputEvent, InputState};
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 
@@ -503,7 +503,7 @@ impl QuickJump {
             .cursor_pointer()
             .when(sel, |d| d.bg(p.selection))
             .when(!sel, |d| d.hover(|s| s.bg(p.hover)))
-            .child(Icon::new(icon).size(px(16.)).text_color(if sel { p.accent } else { p.text_secondary }))
+            .child(Icon::new(icon).size(icon::MD).text_color(if sel { p.accent } else { p.text_secondary }))
             .child(div().flex_shrink_0().max_w(px(220.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
             .when_some(tag, |d, t| {
                 d.child(
@@ -649,7 +649,7 @@ impl Render for QuickJump {
                             .child(
                                 crate::text_menu::input(&self.input)
                                     .appearance(false)
-                                    .prefix(Icon::new(L::Search).size(px(14.)).text_color(p.text_secondary)),
+                                    .prefix(Icon::new(L::Search).size(icon::SM).text_color(p.text_secondary)),
                             ),
                     )
                     .child(div().relative().child(list).when(scrolls, |d| {

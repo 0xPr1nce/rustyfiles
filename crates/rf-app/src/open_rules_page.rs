@@ -3,7 +3,7 @@
 //! the extensions are asked for in a small dialog, a program is chosen in a file dialog or typed as a path, and the order is changed
 //! with the arrows. Only rustyfiles follows the lists; Windows' own defaults are not touched.
 
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_core::openrules::{self, OpenRule};
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
@@ -29,7 +29,7 @@ fn small_button(id: impl Into<ElementId>, icon: L, tip: &'static str, p: &Palett
         .tab_index(0)
         .hover(|s| s.bg(p.pressed))
         .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip).build(w, cx))
-        .child(Icon::new(icon).size(px(14.)))
+        .child(Icon::new(icon).size(icon::SM))
         .on_click(move |_, window, cx| run(window, cx))
         .into_any_element()
 }
@@ -169,7 +169,7 @@ fn program_row(p: &Palette, ix: usize, pi: usize, n: usize, path: &str, is_defau
         .items_center()
         .border_t_1()
         .border_color(p.border)
-        .child(Icon::new(L::AppWindow).size(px(16.)).flex_shrink_0().text_color(p.text_secondary))
+        .child(Icon::new(L::AppWindow).size(icon::MD).text_color(p.text_secondary))
         .child(
             v_flex()
                 .flex_1()

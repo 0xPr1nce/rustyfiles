@@ -32,7 +32,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_win::apps::App as AppEntry;
@@ -615,7 +615,7 @@ impl NotifView {
                     .active(move |s| s.bg(pressed))
                     .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Rahatsız etmeyin")).build(w, cx))
                     // only the bell: crossed out while the notifications are muted
-                    .child(Icon::new(if muted { L::BellOff } else { L::Bell }).size(px(16.)))
+                    .child(Icon::new(if muted { L::BellOff } else { L::Bell }).size(icon::MD))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_mute(cx))),
             )
             .when(show_clear, |d| {

@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use futures::{SinkExt, StreamExt};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarHandle};
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_core::format;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
@@ -770,7 +770,7 @@ fn button(id: &'static str, icon: L, label: &'static str, enabled: bool, p: &Pal
         .bg(p.hover)
         .when(enabled, |d| d.hover(|s| s.bg(p.pressed)).cursor_pointer())
         .when(!enabled, |d| d.opacity(0.5))
-        .child(Icon::new(icon).size(px(14.)))
+        .child(Icon::new(icon).size(icon::SM))
         .child(label)
 }
 
@@ -1035,7 +1035,7 @@ impl Render for RecycleView {
                 .cursor_pointer()
                 .hover(|s| s.text_color(p.text))
                 .child(div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
-                .when(sort_col == col, |d| d.child(Icon::new(if sort_desc { L::ChevronDown } else { L::ChevronUp }).size(px(12.)).flex_shrink_0()))
+                .when(sort_col == col, |d| d.child(Icon::new(if sort_desc { L::ChevronDown } else { L::ChevronUp }).size(icon::XS)))
                 .on_click(cx.listener(move |this, _, _, cx| this.sort_by(col, cx)));
             let cell = div().relative().h_full().child(label).child(resize);
             if col == Col::Name {
@@ -1072,7 +1072,7 @@ impl Render for RecycleView {
             .items_center()
             .border_b_1()
             .border_color(p.divider)
-            .child(Icon::new(L::Trash).size(px(18.)).text_color(p.text_secondary))
+            .child(Icon::new(L::Trash).size(icon::LG).text_color(p.text_secondary))
             .child(
                 v_flex()
                     .flex_1()
@@ -1098,7 +1098,7 @@ impl Render for RecycleView {
                     .items_center()
                     .rounded(theme::RADIUS_SM)
                     .bg(p.hover)
-                    .child(Icon::new(L::Search).size(px(14.)).text_color(p.text_secondary))
+                    .child(Icon::new(L::Search).size(icon::SM).text_color(p.text_secondary))
                     .child(crate::text_menu::input(&search).appearance(false).cleanable(true)),
             )
             .child(
@@ -1173,7 +1173,7 @@ impl Render for RecycleView {
                                             .into_any_element(),
                                         (None, Some(im)) => img(im).size(px(16.)).flex_shrink_0().into_any_element(),
                                         (None, None) => {
-                                            Icon::new(row_icon(it)).size(px(16.)).text_color(theme::kind_color(row_category(it), p.dark)).into_any_element()
+                                            Icon::new(row_icon(it)).size(icon::MD).text_color(theme::kind_color(row_category(it), p.dark)).into_any_element()
                                         }
                                     }),
                                 )

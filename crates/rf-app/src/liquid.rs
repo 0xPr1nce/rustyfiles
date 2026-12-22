@@ -431,11 +431,11 @@ pub fn tick_slot(column: bool, checked: bool) -> TickSlot {
 
 /// The leading tick column as an element (empty when the row has no tick).
 pub fn tick_cell(slot: TickSlot, color: Hsla) -> Option<AnyElement> {
-    use rf_ui::{Icon, IconName as L};
+    use rf_ui::{Icon, IconName as L, tokens::icon};
     use rf_ui::FluentBuilder as _;
     match slot {
         TickSlot::None => None,
-        s => Some(div().w(px(TICK_COL)).flex_shrink_0().flex().items_center().when(s == TickSlot::Tick, |d| d.child(Icon::new(L::Check).size(px(14.)).text_color(color))).into_any_element()),
+        s => Some(div().w(px(TICK_COL)).flex_shrink_0().flex().items_center().when(s == TickSlot::Tick, |d| d.child(Icon::new(L::Check).size(icon::SM).text_color(color))).into_any_element()),
     }
 }
 

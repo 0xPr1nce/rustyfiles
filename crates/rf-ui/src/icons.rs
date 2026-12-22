@@ -2,7 +2,13 @@
 
 use std::borrow::Cow;
 
-use gpui::{App, AssetSource, IntoElement, Radians, RenderOnce, SharedString, StyleRefinement, Styled, Svg, TextStyle, Transformation, Window, svg};
+use gpui::{
+    App, AssetSource, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, LayoutId,
+    Pixels, Radians, SharedString, Style, Styled, Svg, TextStyle, TimedTransformation, Transformation,
+    TransformationMatrix, Window, radians, size, svg,
+};
+
+use crate::tokens::{icon, motion};
 
 macro_rules! icons {
     ($($name:ident => $stem:literal,)+) => {
@@ -322,52 +328,111 @@ impl AssetSource for IconAssets {
     }
 }
 
-#[derive(IntoElement)]
-pub struct Icon(Svg);
+/// Buttons and rows own the hit target and accessible label. The icon only needs
+/// a square in the layout and a tinted mask in GPUI's sprite atlas.
+pub struct Icon {
+    name: IconName,
+    side: Option<Pixels>,
+    tint: Option<Hsla>,
+    angle: Radians,
+    first_line: bool,
+}
 
 impl Icon {
     #[inline]
     pub fn new(name: IconName) -> Self {
-        Self(svg().path(name.path()).flex_shrink_0())
+        Self { name, side: None, tint: None, angle: radians(0.), first_line: false }
     }
 
-    pub fn rotate(self, angle: Radians) -> Self {
-        Self(self.0.with_transformation(Transformation::rotate(angle)))
+    #[inline]
+    pub fn size(mut self, side: Pixels) -> Self {
+        self.side = Some(side);
+        self
     }
 
-    // Most rows supply both size and tint. Only walk the window's text style stack
-    // when the icon needs to inherit one of them.
-    fn into_svg(self, inherited: impl FnOnce() -> TextStyle) -> Svg {
-        let mut image = self.0;
-        let style = image.style();
-        let unsized_icon = style.size.width.is_none() && style.size.height.is_none();
-        if unsized_icon || style.text.color.is_none() {
+    #[inline]
+    pub fn text_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.tint = Some(color.into());
+        self
+    }
+
+    pub fn align_first_line(mut self) -> Self {
+        self.first_line = true;
+        self
+    }
+
+    pub fn rotate(mut self, angle: Radians) -> Self {
+        self.angle = angle;
+        self
+    }
+
+    /// Animate the sprite on the shared clock without rebuilding the file list.
+    /// GPUI holds the initial, fully visible pose when motion is disabled.
+    pub fn pulsing(name: IconName, side: Pixels, tint: Hsla) -> Svg {
+        let pulse = TimedTransformation::new(motion::TRANSFER_PULSE)
+            .to(Transformation::alpha(motion::TRANSFER_DIM))
+            .alternate();
+        svg().path(name.path()).size(side).flex_shrink_0().text_color(tint).with_timed_transformation(pulse)
+    }
+
+    fn layout(&self, inherited: impl FnOnce() -> TextStyle) -> (Style, Hsla) {
+        let (side, tint) = if let (Some(side), Some(tint)) = (self.side, self.tint) {
+            (side.into(), tint)
+        } else {
             let text = inherited();
-            style.text.color.get_or_insert(text.color);
-            if unsized_icon {
-                image = image.size(text.font_size);
-            }
+            (self.side.map(Into::into).unwrap_or(text.font_size), self.tint.unwrap_or(text.color))
+        };
+        let mut style = Style { size: size(side.into(), side.into()), flex_shrink: 0., ..Default::default() };
+        if self.first_line {
+            style.margin.top = icon::FIRST_LINE_INSET.into();
         }
-        image
+        (style, tint)
+    }
+
+    fn transform(&self, bounds: Bounds<Pixels>, scale: f32) -> TransformationMatrix {
+        let matrix = TransformationMatrix::unit();
+        if self.angle == radians(0.) {
+            return matrix;
+        }
+        // The atlas draws in device pixels. Keep the pin centered at fractional DPI too.
+        let center = bounds.center();
+        matrix.translate(center.scale(scale)).rotate(self.angle).translate(center.scale(-scale))
     }
 }
 
-impl Styled for Icon {
-    fn style(&mut self) -> &mut StyleRefinement {
-        self.0.style()
-    }
-}
+impl Element for Icon {
+    type RequestLayoutState = Hsla;
+    type PrepaintState = ();
 
-impl RenderOnce for Icon {
-    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
-        self.into_svg(|| window.text_style())
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, Hsla) {
+        let (style, tint) = self.layout(|| window.text_style());
+        (window.request_layout(style, None, cx), tint)
+    }
+
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut Hsla, _: &mut Window, _: &mut App) {}
+
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, tint: &mut Hsla, _: &mut (), window: &mut Window, cx: &mut App) {
+        if tint.a == 0. || bounds.size.width <= Pixels::ZERO || bounds.size.height <= Pixels::ZERO {
+            return;
+        }
+        let transform = self.transform(bounds, window.scale_factor());
+        // A failed atlas upload can leave the slot empty for this frame. Keep painting the row.
+        let _ = window.paint_svg(bounds, self.name.path().into(), None, transform, *tint, cx);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{px, red, rems};
+    use gpui::{blue, point, px, red, rems};
 
     #[test]
     fn each_name_loads_its_own_embedded_svg() {
@@ -388,24 +453,51 @@ mod tests {
 
     #[test]
     fn explicit_size_and_tint_skip_text_style_lookup() {
-        let mut image = Icon::new(IconName::Pin).size(px(13.)).text_color(red())
-            .rotate(gpui::radians(-0.35)).into_svg(|| panic!("unexpected lookup"));
-        assert_eq!(image.style().size.width, Some(px(13.).into()));
-        assert_eq!(image.style().size.height, Some(px(13.).into()));
-        assert_eq!(image.text_style().color, Some(red()));
-        assert_eq!(image.style().flex_shrink, Some(0.));
+        let pin = Icon::new(IconName::Pin).size(px(13.)).text_color(red()).rotate(radians(-0.35));
+        let (style, tint) = pin.layout(|| panic!("unexpected lookup"));
+        assert_eq!(style.size, size(px(13.).into(), px(13.).into()));
+        assert_eq!(tint, red());
+        assert_eq!(style.flex_shrink, 0.);
+        assert_eq!(style.margin.top, px(0.).into());
     }
 
     #[test]
     fn missing_size_and_tint_follow_the_surrounding_text() {
         let text = || TextStyle { font_size: rems(0.875).into(), color: red(), ..Default::default() };
-        let mut image = Icon::new(IconName::Check).into_svg(text);
-        assert_eq!(image.style().size.width, Some(rems(0.875).into()));
-        assert_eq!(image.style().size.height, Some(rems(0.875).into()));
-        assert_eq!(image.text_style().color, Some(red()));
+        let (style, tint) = Icon::new(IconName::Check).layout(text);
+        assert_eq!(style.size, size(rems(0.875).into(), rems(0.875).into()));
+        assert_eq!(tint, red());
 
-        let mut fixed = Icon::new(IconName::X).size(px(12.)).into_svg(text);
-        assert_eq!(fixed.style().size.width, Some(px(12.).into()));
-        assert_eq!(fixed.text_style().color, Some(red()));
+        let (fixed, tint) = Icon::new(IconName::X).size(icon::XS).align_first_line().layout(text);
+        assert_eq!(fixed.size.width, icon::XS.into());
+        assert_eq!(fixed.margin.top, icon::FIRST_LINE_INSET.into());
+        assert_eq!(tint, red());
+
+        let (inherited, tint) = Icon::new(IconName::Check).text_color(blue()).layout(text);
+        assert_eq!(inherited.size, style.size);
+        assert_eq!(tint, blue());
+    }
+
+    #[test]
+    fn pulsing_keeps_the_static_icons_slot_and_tint() {
+        let mut arrow = Icon::pulsing(IconName::ArrowDownToLine, icon::SM, blue());
+        let style = arrow.style();
+        assert_eq!(style.size.width, Some(icon::SM.into()));
+        assert_eq!(style.size.height, Some(icon::SM.into()));
+        assert_eq!(style.flex_shrink, Some(0.));
+        assert_eq!(style.text.color, Some(blue()));
+    }
+
+    #[test]
+    fn rotation_keeps_the_center_fixed_in_device_pixels() {
+        let bounds = Bounds::new(point(px(20.), px(12.)), size(px(16.), px(16.)));
+        let pin = Icon::new(IconName::Pin);
+        assert_eq!(pin.transform(bounds, 1.25), TransformationMatrix::unit());
+        let matrix = pin.rotate(radians(-0.35)).transform(bounds, 1.25);
+        let center = bounds.center() * 1.25;
+        let result = matrix.apply(center);
+        assert!((result.x - center.x).abs() < px(0.001));
+        assert!((result.y - center.y).abs() < px(0.001));
+        assert!(matrix.apply(center + point(px(1.), px(0.))).y < center.y);
     }
 }

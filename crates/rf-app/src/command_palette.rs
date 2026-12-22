@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use gpui_kit::component::input::{InputEvent, InputState};
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 
@@ -391,7 +391,7 @@ impl CommandPalette {
             .text_sm()
             .when(sel, |d| d.bg(p.selection))
             .when(!sel, |d| d.hover(|s| s.bg(p.hover)))
-            .child(Icon::new(icon).size(px(16.)).text_color(if sel { p.accent } else { p.text_secondary }))
+            .child(Icon::new(icon).size(icon::MD).text_color(if sel { p.accent } else { p.text_secondary }))
             .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
             // (a folder's full path here can be long: it gives way first)
             .when(!keys.is_empty(), |d| {
@@ -515,7 +515,7 @@ impl Render for CommandPalette {
                                     .appearance(false)
                                     .prefix(
                                         Icon::new(if self.mode == PaletteMode::Folders { L::Clock } else { L::Command })
-                                            .size(px(14.))
+                                            .size(icon::SM)
                                             .text_color(p.text_secondary),
                                     ),
                             ),

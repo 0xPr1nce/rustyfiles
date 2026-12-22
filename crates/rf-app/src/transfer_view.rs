@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_core::format;
 use rf_core::transfer::{self as xfer, Outcome, Ring, Stage, Strip};
@@ -242,7 +242,7 @@ fn icon_button(id: impl Into<ElementId>, p: &Palette, icon: L, tip: &'static str
         .cursor_pointer()
         .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip).build(w, cx))
         .hover(|s| s.bg(p.pressed).text_color(p.text))
-        .child(Icon::new(icon).size(px(12.)))
+        .child(Icon::new(icon).size(icon::XS))
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
             on_click(window, cx)
@@ -404,7 +404,7 @@ pub(crate) fn strip(ops: &Entity<Ops>, p: &Palette, avail: f32, window: AnyWindo
             frame
                 .child(
                     main(failure_text(v))
-                        .child(Icon::new(L::CircleAlert).size(px(14.)).text_color(p.danger))
+                        .child(Icon::new(L::CircleAlert).size(icon::SM).text_color(p.danger))
                         .child(words(failure_text(v), p.text)),
                 )
                 .child(dismiss)
@@ -428,7 +428,7 @@ pub(crate) fn strip(ops: &Entity<Ops>, p: &Palette, avail: f32, window: AnyWindo
                 .rounded(theme::RADIUS_SM)
                 .child(
                     main(t!("Durum Merkezi").to_string())
-                        .child(Icon::new(L::CircleAlert).size(px(14.)).text_color(p.accent))
+                        .child(Icon::new(L::CircleAlert).size(icon::SM).text_color(p.accent))
                         .child(words(question_text(v), p.text)),
                 )
                 .children(answer_buttons(ops, p, v))
@@ -568,7 +568,7 @@ fn card(ops: &Entity<Ops>, p: &Palette, v: &OpView) -> Stateful<Div> {
         h_flex()
             .gap_2()
             .items_center()
-            .child(Icon::new(icon).size(px(14.)).text_color(color))
+            .child(Icon::new(icon).size(icon::SM).text_color(color))
             .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().text_sm().font_weight(FontWeight::SEMIBOLD).child(text))
     };
     let dismiss = {
@@ -657,7 +657,7 @@ fn running_card(ops: &Entity<Ops>, p: &Palette, v: &OpView, shell: Stateful<Div>
                 h_flex()
                     .gap_2()
                     .items_center()
-                    .child(Icon::new(L::LoaderCircle).size(px(14.)).text_color(accent))
+                    .child(Icon::new(L::LoaderCircle).size(icon::SM).text_color(accent))
                     .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().text_xs().text_color(p.text_secondary).child(pace))
                     .child(bar(p, v.frac, accent, Some(56.)))
                     .child(fold)
@@ -678,7 +678,7 @@ fn running_card(ops: &Entity<Ops>, p: &Palette, v: &OpView, shell: Stateful<Div>
             h_flex()
                 .gap_2()
                 .items_center()
-                .child(Icon::new(L::LoaderCircle).size(px(14.)).text_color(accent))
+                .child(Icon::new(L::LoaderCircle).size(icon::SM).text_color(accent))
                 .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().text_sm().font_weight(FontWeight::SEMIBOLD).child(v.title.clone()))
                 .child(fold),
         )

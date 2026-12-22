@@ -24,6 +24,18 @@ pub mod space {
 
 pub const BORDER: Pixels = px(1.);
 
+/// Fixed slots in rows and buttons. Toolbar and dock sizes follow their own scale.
+pub mod icon {
+    use gpui::{Pixels, px};
+
+    pub const XS: Pixels = px(12.);
+    pub const SM: Pixels = px(14.);
+    pub const MD: Pixels = px(16.);
+    pub const LG: Pixels = px(18.);
+    pub const XL: Pixels = px(20.);
+    pub const FIRST_LINE_INSET: Pixels = px(2.);
+}
+
 pub mod input {
     use gpui::{Pixels, Rems, px, rems};
 
@@ -75,6 +87,8 @@ pub mod motion {
     pub const QUICK: Duration = Duration::from_millis(120);
     pub const STANDARD: Duration = Duration::from_millis(180);
     pub const REVEAL: Duration = Duration::from_millis(350);
+    pub const TRANSFER_PULSE: Duration = Duration::from_millis(1200);
+    pub const TRANSFER_DIM: f32 = 0.35;
 }
 
 #[cfg(test)]

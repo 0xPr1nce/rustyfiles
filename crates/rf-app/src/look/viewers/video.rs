@@ -12,7 +12,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_player::{AudioSink, Player, PlayerState};
@@ -886,7 +886,7 @@ impl MediaView {
                 .rounded(px(6.))
                 .when(active, |d| d.bg(hsla(0., 0., 1., 0.18)))
                 .hover(|s| s.bg(hsla(0., 0., 1., 0.12)))
-                .child(Icon::new(icon).size(px(16.)).text_color(fg))
+                .child(Icon::new(icon).size(icon::MD).text_color(fg))
         };
         h_flex()
             .id("look-media-controls")
@@ -1284,7 +1284,7 @@ impl MediaView {
                 .cursor_pointer()
                 .when(on, |d| d.bg(accent.opacity(0.16)))
                 .hover(move |s| s.bg(hover))
-                .child(Icon::new(icon).size(px(16.)).text_color(if on { accent } else { quiet }))
+                .child(Icon::new(icon).size(icon::MD).text_color(if on { accent } else { quiet }))
         };
         let play = div()
             .id("music-play")
@@ -1296,7 +1296,7 @@ impl MediaView {
             .cursor_pointer()
             .bg(accent)
             .hover(|s| s.opacity(0.9))
-            .child(Icon::new(if playing { L::Pause } else { L::Play }).size(px(20.)).text_color(white()))
+            .child(Icon::new(if playing { L::Pause } else { L::Play }).size(icon::XL).text_color(white()))
             .on_click(cx.listener(|v, _, _, cx| v.toggle_play(cx)));
         let volume = self.volume;
         let vol_bar: Rc<Cell<Option<Bounds<Pixels>>>> = Default::default();

@@ -6,7 +6,7 @@ use crate::gpui_platform_windows;
 use crate::t;
 use std::path::{Path, PathBuf};
 
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
@@ -112,9 +112,9 @@ impl Render for TabDragPopupView {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::for_window(window);
         let leading: AnyElement = if self.windows_home {
-            crate::icons::windows_home_icon(px(14.))
+            crate::icons::windows_home_icon(icon::SM)
         } else {
-            Icon::new(self.icon).size(px(14.)).flex_shrink_0().text_color(p.accent).into_any_element()
+            Icon::new(self.icon).size(icon::SM).text_color(p.accent).into_any_element()
         };
         h_flex()
             .size_full()
@@ -2370,7 +2370,7 @@ fn tab_pane_card(card: PaneCard, name: SharedString, tab_w: f32, tab_h: f32, p: 
         .shadow_md()
         .text_xs()
         .text_color(p.text_secondary)
-        .child(Icon::new(L::Columns2).size(px(12.)).flex_shrink_0().text_color(p.accent))
+        .child(Icon::new(L::Columns2).size(icon::XS).text_color(p.accent))
         .child(div().min_w_0().flex_1().overflow_hidden().whitespace_nowrap().text_ellipsis().child(name));
     let animate = crate::settings::animations();
     let ms = std::time::Duration::from_millis(PANE_CARD_MS);
@@ -4806,7 +4806,7 @@ impl Workspace {
                 .items_center()
                 .border_b_1()
                 .border_color(p.divider)
-                .child(Icon::new(L::Folder).size(px(16.)).text_color(crate::theme::kind_color(crate::icons::Category::Folder, true)))
+                .child(Icon::new(L::Folder).size(icon::MD).text_color(crate::theme::kind_color(crate::icons::Category::Folder, true)))
                 .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(t!("Şunlara göre filtrele")))
                 .child(
                     div()
@@ -5295,7 +5295,7 @@ impl Workspace {
             list = list.child(
                 row(("search-hist", i).into())
                     .when(self.search_hist_sel == Some(i), |d| d.bg(p.selection))
-                    .child(Icon::new(L::Clock).size(px(14.)).text_color(p.text_secondary))
+                    .child(Icon::new(L::Clock).size(icon::SM).text_color(p.text_secondary))
                     .child(div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(q))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -5312,7 +5312,7 @@ impl Workspace {
             row("search-hist-clear".into())
                 .when(clear_sel, |d| d.bg(p.selection))
                 .text_color(p.text_secondary)
-                .child(Icon::new(L::Trash).size(px(14.)))
+                .child(Icon::new(L::Trash).size(icon::SM))
                 .child(t!("Önceki aramaları temizle"))
                 .on_mouse_down(
                     MouseButton::Left,
@@ -5359,7 +5359,7 @@ impl Workspace {
                     .when(sel, |d| d.bg(p.selection))
                     .hover(|s| s.bg(p.hover))
                     .cursor_pointer()
-                    .child(Icon::new(L::Folder).size(px(14.)).text_color(p.accent))
+                    .child(Icon::new(L::Folder).size(icon::SM).text_color(p.accent))
                     .children(alias_mode.then(|| crate::aliases::name_of(path)).flatten().map(|n| {
                         div().flex_shrink_0().font_weight(FontWeight::SEMIBOLD).child(format!("@{n}"))
                     }))
@@ -5627,10 +5627,10 @@ impl Workspace {
                     .when(roomy, |d| {
                         d.child(match shell_tab_icon {
                             // an animated pack icon plays only with an element id (scoped to this tab's id)
-                            Some(image) if image.frame_count() > 1 => img(image).size(px(14.)).flex_shrink_0().id("anim-icon").into_any_element(),
-                            Some(image) => img(image).size(px(14.)).flex_shrink_0().into_any_element(),
-                            None if windows_home_tab => crate::icons::windows_home_icon(px(14.)),
-                            None => Icon::new(icon).size(px(14.)).flex_shrink_0().text_color(if active { p.accent } else { p.text_secondary }).into_any_element(),
+                            Some(image) if image.frame_count() > 1 => img(image).size(icon::SM).flex_shrink_0().id("anim-icon").into_any_element(),
+                            Some(image) => img(image).size(icon::SM).flex_shrink_0().into_any_element(),
+                            None if windows_home_tab => crate::icons::windows_home_icon(icon::SM),
+                            None => Icon::new(icon).size(icon::SM).text_color(if active { p.accent } else { p.text_secondary }).into_any_element(),
                         })
                     })
                     .child(
@@ -5695,7 +5695,7 @@ impl Workspace {
                                         gpui_kit::component::tooltip::Tooltip::new(t!("Terminalde aç")).build(w, cx)
                                     })
                                 })
-                                .child(Icon::new(L::SquareTerminal).size(px(12.)))
+                                .child(Icon::new(L::SquareTerminal).size(icon::XS))
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(cx.listener(move |_this, ev: &ClickEvent, _, cx| {
                                     let dir = dir.clone();
@@ -5718,7 +5718,7 @@ impl Workspace {
                             .when(!roomy && !active, |d| d.invisible())
                             .group_hover("tab", |s| s.visible())
                             .hover(|s| s.bg(p.pressed))
-                            .child(Icon::new(L::X).size(px(12.)))
+                            .child(Icon::new(L::X).size(icon::XS))
                             // the press stays with the x: the tab's own press would bring the tab forward first, so closing a tab in the
                             // back showed it for a moment (#145)
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -5836,7 +5836,7 @@ impl Workspace {
             #[cfg(target_os = "windows")]
             {
                 crate::icons::windows_theme_icon_glyph(L::Plus)
-                    .map(|glyph| crate::icons::windows_theme_glyph(glyph, px(14.)))
+                    .map(|glyph| crate::icons::windows_theme_glyph(glyph, icon::SM))
                     .unwrap_or_else(fluent_plus)
             }
             #[cfg(not(target_os = "windows"))]
@@ -5844,7 +5844,7 @@ impl Workspace {
                 fluent_plus()
             }
         } else {
-            Icon::new(L::Plus).size(px(14.)).into_any_element()
+            Icon::new(L::Plus).size(icon::SM).into_any_element()
         };
         let new_tab = div()
             .id("new-tab")
@@ -5991,7 +5991,7 @@ impl Workspace {
                                 .text_color(p.text_secondary)
                                 .hover(|s| s.bg(p.hover))
                                 .when(!popups_open, |d| d.tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Sekme eylemleri")).build(w, cx)))
-                                .child(Icon::new(if self.compact.is_some() { L::PictureInPicture2 } else { L::PanelLeft }).size(px(16.)))
+                                .child(Icon::new(if self.compact.is_some() { L::PictureInPicture2 } else { L::PanelLeft }).size(icon::MD))
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(cx.listener(|this, _, window, cx| this.tab_actions_menu(window, cx))),
                         ),
@@ -6059,7 +6059,7 @@ impl Workspace {
                 .text_color(p.text_secondary)
                 .hover(|s| s.bg(p.hover))
                 .when(!popups_open, |d| d.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(label).build(w, cx)))
-                .child(Icon::new(icon).size(px(14.)))
+                .child(Icon::new(icon).size(icon::SM))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         };
         let search = icon_button("vtab-search", L::Search, t!("Sekmelerde ara"))
@@ -6102,7 +6102,7 @@ impl Workspace {
             })
             .when(collapsed, |d| d.justify_center())
             .when(!collapsed, |d| d.px_2().gap_2())
-            .child(Icon::new(L::Plus).size(px(14.)))
+            .child(Icon::new(L::Plus).size(icon::SM))
             .when(!collapsed, |d| d.child(t!("Yeni sekme")))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, window, cx| this.open_new_tab(window, cx)))
@@ -6225,10 +6225,10 @@ impl Workspace {
             .when(!active, |d| d.text_color(p.text_secondary).hover(|s| s.bg(p.hover)))
             .child(match shell_tab_icon {
                 // an animated pack icon plays only with an element id (scoped to this tab's id)
-                Some(image) if image.frame_count() > 1 => img(image).size(px(14.)).flex_shrink_0().id("anim-icon").into_any_element(),
-                Some(image) => img(image).size(px(14.)).flex_shrink_0().into_any_element(),
-                None if windows_home_tab => crate::icons::windows_home_icon(px(14.)),
-                None => Icon::new(icon).size(px(14.)).flex_shrink_0().text_color(if active { p.accent } else { p.text_secondary }).into_any_element(),
+                Some(image) if image.frame_count() > 1 => img(image).size(icon::SM).flex_shrink_0().id("anim-icon").into_any_element(),
+                Some(image) => img(image).size(icon::SM).flex_shrink_0().into_any_element(),
+                None if windows_home_tab => crate::icons::windows_home_icon(icon::SM),
+                None => Icon::new(icon).size(icon::SM).text_color(if active { p.accent } else { p.text_secondary }).into_any_element(),
             })
             .when(!collapsed, |d| {
                 d.child(
@@ -6284,7 +6284,7 @@ impl Workspace {
                         .when(!popups_open, |d| {
                             d.tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Terminalde aç")).build(w, cx))
                         })
-                        .child(Icon::new(L::SquareTerminal).size(px(12.)))
+                        .child(Icon::new(L::SquareTerminal).size(icon::XS))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |_this, ev: &ClickEvent, _, cx| {
                             let dir = dir.clone();
@@ -6307,7 +6307,7 @@ impl Workspace {
                         .when(!active, |d| d.invisible())
                         .group_hover("vtab", |s| s.visible())
                         .hover(|s| s.bg(p.pressed))
-                        .child(Icon::new(L::X).size(px(12.)))
+                        .child(Icon::new(L::X).size(icon::XS))
                         // the press stays with the x: the tab's own press would bring the tab forward first (#145)
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -7244,7 +7244,7 @@ impl Workspace {
             .windows_file_explorer_theme
             .then(|| crate::icons::windows_theme_icon_glyph(icon))
             .flatten()
-            .map(|glyph| crate::icons::windows_theme_glyph(glyph, px(16.)));
+            .map(|glyph| crate::icons::windows_theme_glyph(glyph, icon::MD));
         #[cfg(not(target_os = "windows"))]
         let windows_nav_icon = None;
         div()
@@ -7264,7 +7264,7 @@ impl Workspace {
                     .active(|s| s.bg(p.pressed))
                     .on_click(cx.listener(move |this, _, window, cx| f(this, window, cx)))
             })
-            .child(windows_nav_icon.unwrap_or_else(|| Icon::new(icon).size(px(16.)).into_any_element()))
+            .child(windows_nav_icon.unwrap_or_else(|| Icon::new(icon).size(icon::MD).into_any_element()))
             .into_any_element()
     }
 
@@ -7313,7 +7313,7 @@ impl Workspace {
                 .bg(p.selection)
                 .text_xs()
                 .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Aramayı düzenle")).build(w, cx))
-                .child(Icon::new(L::Search).size(px(12.)).text_color(p.accent))
+                .child(Icon::new(L::Search).size(icon::XS).text_color(p.accent))
                 .child(div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(q))
                 .child(
                     div()
@@ -7411,7 +7411,7 @@ impl Workspace {
                     cx.propagate();
                 }
             }))
-            .when(searching && !chrome.compact, |d| d.child(Icon::new(L::Search).size(px(14.)).text_color(p.text_secondary)))
+            .when(searching && !chrome.compact, |d| d.child(Icon::new(L::Search).size(icon::SM).text_color(p.text_secondary)))
             .child(div().flex_1().min_w_0().overflow_hidden().child(field))
             .children(suggestions)
             .children(chip)
@@ -7862,7 +7862,7 @@ impl Workspace {
                             let icon = if let Some(picture) = picture {
                                 img(picture).size(px(18.)).object_fit(ObjectFit::Contain).flex_shrink_0().into_any_element()
                             } else {
-                                Icon::new(L::SquareTerminal).size(px(18.)).flex_shrink_0().into_any_element()
+                                Icon::new(L::SquareTerminal).size(icon::LG).into_any_element()
                             };
                             div()
                                 .id(("cb-command", i))
@@ -7905,8 +7905,8 @@ impl Workspace {
                         .rounded(theme::RADIUS_SM).tab_index(0).cursor_pointer()
                         .hover(|s| s.bg(p.hover)).active(|s| s.bg(p.pressed))
                         .when(!popups_open, |d| d.tooltip(move |w, cx| crate::preview::clear_of_preview(gpui_kit::component::tooltip::Tooltip::new(menu_name).build(w, cx), cx)))
-                        .child(Icon::new(L::Layers).size(px(16.)))
-                        .child(Icon::new(L::ChevronDown).size(px(12.)).text_color(p.text_secondary))
+                        .child(Icon::new(L::Layers).size(icon::MD))
+                        .child(Icon::new(L::ChevronDown).size(icon::XS).text_color(p.text_secondary))
                         .child(canvas(move |b, _, _| reported.set(b), |_, _, _, _| ()).absolute().top_0().left_0().size_full())
                         .on_click(move |_ev, window, cx| {
                             let pos = bar_menu_pos(spot.get(), windows_theme);
@@ -7936,7 +7936,7 @@ impl Workspace {
                             let tab = this.active_tab().clone();
                             tab.update(cx, |v, cx| v.toggle_all_groups(cx));
                         }))
-                        .child(Icon::new(if all_folded { L::ChevronsUpDown } else { L::ChevronsDownUp }).size(px(16.))),
+                        .child(Icon::new(if all_folded { L::ChevronsUpDown } else { L::ChevronsDownUp }).size(icon::MD)),
                 )
             })
             .children({
@@ -8109,7 +8109,7 @@ impl Workspace {
                     .items_center()
                     .rounded(theme::RADIUS_SM)
                     .bg(p.hover)
-                    .child(Icon::new(L::Search).size(px(14.)).text_color(p.text_secondary))
+                    .child(Icon::new(L::Search).size(icon::SM).text_color(p.text_secondary))
                     .child(crate::rtl::selection(&search, rems(0.875), crate::text_menu::input(&search).appearance(false).cleanable(true))),
             )
             .child(
@@ -8190,9 +8190,9 @@ impl Workspace {
             .rounded(theme::RADIUS_SM)
             .hover(|s| s.bg(p.hover))
             .child(if windows_theme {
-                crate::icons::windows_home_icon(px(14.))
+                crate::icons::windows_home_icon(icon::SM)
             } else {
-                Icon::new(L::House).size(px(14.)).text_color(p.text_secondary).into_any_element()
+                Icon::new(L::House).size(icon::SM).text_color(p.text_secondary).into_any_element()
             })
             .on_click(cx.listener(|this, _, window, cx| {
                 cx.stop_propagation();
@@ -8208,7 +8208,7 @@ impl Workspace {
                 .px_0p5()
                 .rounded(theme::RADIUS_SM)
                 .hover(|s| s.bg(p.hover))
-                .child(Icon::new(L::ChevronRight).size(px(12.)).text_color(p.text_tertiary))
+                .child(Icon::new(L::ChevronRight).size(icon::XS).text_color(p.text_tertiary))
                 .on_hover({
                     let dir = dir.clone();
                     cx.listener(move |this, hovered: &bool, window, cx| {
@@ -8764,7 +8764,7 @@ impl Workspace {
                             cx.stop_propagation();
                             this.eject_drive(letter, window, cx);
                         }))
-                        .child(Icon::new(L::Eject).size(px(14.)).text_color(p.text_tertiary)),
+                        .child(Icon::new(L::Eject).size(icon::SM).text_color(p.text_tertiary)),
                 )
             })
             .on_click(cx.listener(move |this, _, window, cx| this.navigate(target.clone(), window, cx)))
@@ -9153,7 +9153,7 @@ impl Workspace {
                     .border_color(p.divider)
                     .text_sm()
                     .text_color(p.text_tertiary)
-                    .child(Icon::new(L::Pin).size(px(16.)).flex_shrink_0())
+                    .child(Icon::new(L::Pin).size(icon::MD))
                     .when(!rail, |d| d.child(t!("Sabitlemek için buraya bırakın")))
                     .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(drop_bg).border_color(drop_border))
                     .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.pin_dropped(paths, cx))),
@@ -9393,7 +9393,7 @@ impl Workspace {
                                 .items_center()
                                 .gap(if explorer_look { px(4.) } else { px(8.) })
                                 .opacity(0.55)
-                                .child(Icon::new(L::HardDrive).size(px(16.)).flex_shrink_0().text_color(p.text_secondary))
+                                .child(Icon::new(L::HardDrive).size(icon::MD).text_color(p.text_secondary))
                                 .child(div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_color(p.text_secondary).child(label)),
                         )
                         .child(button),
@@ -9481,7 +9481,7 @@ impl Workspace {
                         .justify_center()
                         .rounded(px(4.))
                         .hover(|d| d.bg(p.hover))
-                        .child(Icon::new(if open { L::ChevronDown } else { L::ChevronRight }).size(px(12.)).text_color(p.text_tertiary))
+                        .child(Icon::new(if open { L::ChevronDown } else { L::ChevronRight }).size(icon::XS).text_color(p.text_tertiary))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if !this.open_libraries.remove(&file) {
@@ -9748,7 +9748,7 @@ impl Workspace {
                     .justify_between()
                     .gap_1()
                     .group_hover(group, move |s| s.text_color(hover_text))
-                    .child(Icon::new(if folded { L::ChevronRight } else { L::ChevronDown }).size(px(12.)).flex_shrink_0().text_color(p.text_tertiary)),
+                    .child(Icon::new(if folded { L::ChevronRight } else { L::ChevronDown }).size(icon::XS).text_color(p.text_tertiary)),
             )
             .on_click(cx.listener(move |this, _, window, cx| {
                 // the folder tree folded while the keyboard is in it: the keyboard goes to the file list, a tree off the screen would
@@ -9796,7 +9796,7 @@ impl Workspace {
                     .rounded(theme::RADIUS_SM)
                     .hover(|s| s.bg(p.hover).text_color(p.text))
                     .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Klasörü düzenleyicide aç")).build(w, cx))
-                    .child(Icon::new(L::Code).size(px(12.)))
+                    .child(Icon::new(L::Code).size(icon::XS))
                     .child(t!("Aç"))
                     .on_click(move |_, _, _| open_in_ide(dir.clone(), ide.clone()))
             })
@@ -9817,7 +9817,7 @@ impl Workspace {
                     h_flex()
                         .gap_2()
                         .items_center()
-                        .child(Icon::new(L::GitCompareArrows).size(px(12.)))
+                        .child(Icon::new(L::GitCompareArrows).size(icon::XS))
                         .children(crate::folder_view::compare::summary_chips(&marks.summary, tab.compare_tree_busy(), p))
                         .children(tab.compare_tree_chips(p))
                         .child(
@@ -9828,7 +9828,7 @@ impl Workspace {
                                 .cursor_pointer()
                                 .hover(|s| s.bg(p.hover).text_color(p.text))
                                 .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Karşılaştırmayı bitir")).build(w, cx))
-                                .child(Icon::new(L::X).size(px(12.)))
+                                .child(Icon::new(L::X).size(icon::XS))
                                 .on_click(|_, window, cx| window.dispatch_action(Box::new(ComparePanes), cx)),
                         ),
                 );
@@ -9902,7 +9902,7 @@ impl Workspace {
                             .child(
                                 pill("git-sync")
                                     .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Çek / Gönder / Eşitle")).build(w, cx))
-                                    .child(Icon::new(L::ArrowDownUp).size(px(12.)))
+                                    .child(Icon::new(L::ArrowDownUp).size(icon::XS))
                                     .child(format!("{behind} / {ahead}"))
                                     .on_click(move |ev: &ClickEvent, window, cx| {
                                         crate::git_ui::sync_menu(v1.clone(), r1.clone(), ahead, behind, ev.position(), window, cx)
@@ -9911,7 +9911,7 @@ impl Workspace {
                             .child(
                                 pill("git-branch")
                                     .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Dallar")).build(w, cx))
-                                    .child(Icon::new(L::GitBranch).size(px(12.)))
+                                    .child(Icon::new(L::GitBranch).size(icon::XS))
                                     .child(g.branch.clone())
                                     .on_click(move |ev: &ClickEvent, window, cx| {
                                         crate::git_ui::branch_menu(view.clone(), root.clone(), ev.position(), window, cx)
@@ -9930,7 +9930,7 @@ impl Workspace {
                             .rounded(theme::RADIUS_SM)
                             .text_color(p.accent)
                             .hover(|s| s.bg(p.hover))
-                            .child(Icon::new(L::RefreshCw).size(px(12.)))
+                            .child(Icon::new(L::RefreshCw).size(icon::XS))
                             .child(t!("Güncelleme hazır"))
                             .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Yeniden başlat ve güncelle")).build(w, cx))
                             .on_click(|_, _, cx| {
@@ -9948,7 +9948,7 @@ impl Workspace {
                             .rounded(theme::RADIUS_SM)
                             .text_color(p.accent)
                             .hover(|s| s.bg(p.hover))
-                            .child(Icon::new(L::ArrowDownToLine).size(px(12.)))
+                            .child(Icon::new(L::ArrowDownToLine).size(icon::XS))
                             .child(what)
                             .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Eklentinin yeni sürümünü kur")).build(w, cx))
                             .on_click(|_, _, cx| crate::addons_page::update_waiting_now(cx))
@@ -11090,7 +11090,7 @@ fn render_backend_badge(p: &Palette) -> impl IntoElement + use<> {
         .bg(p.hover)
         .hover(|s| s.bg(p.pressed))
         .cursor_pointer()
-        .child(Icon::new(if is_cpu { L::Cpu } else { L::Gauge }).size(px(12.)).text_color(if is_cpu { p.danger } else { p.accent }))
+        .child(Icon::new(if is_cpu { L::Cpu } else { L::Gauge }).size(icon::XS).text_color(if is_cpu { p.danger } else { p.accent }))
         .child(format!("{backend} · {mode_label}"))
         .on_click(|_, _, cx| {
             use crate::settings::RendererPref;
@@ -11741,7 +11741,7 @@ impl Render for Workspace {
                 .border_color(p.divider)
                 .text_xs()
                 .text_color(p.text_secondary)
-                .child(Icon::new(L::Star).size(px(12.)).text_color(p.accent))
+                .child(Icon::new(L::Star).size(icon::XS).text_color(p.accent))
                 .child(div().flex_1().child(t!("rustyfiles işinize yarıyor mu? GitHub'da bir yıldız, başkalarının da bulmasına yardım eder.")))
                 .child(action("star-yes", t!("Yıldız ver"), true))
                 .child(action("star-no", t!("Bir daha gösterme"), false))
@@ -11795,7 +11795,7 @@ impl Render for Workspace {
                 .border_color(p.divider)
                 .text_xs()
                 .text_color(p.text_secondary)
-                .child(Icon::new(L::Coffee).size(px(12.)).text_color(p.accent))
+                .child(Icon::new(L::Coffee).size(icon::XS).text_color(p.accent))
                 .child(div().flex_1().min_w_0().child(message))
                 .child(action("coffee-yes", t!("Kahve ısmarla"), 0))
                 .child(action("coffee-later", t!("Sonra"), 1))
@@ -11888,7 +11888,7 @@ impl Render for Workspace {
                                         view.update(cx, |v, cx| go(v, cx));
                                     }))
                                 })
-                                .child(Icon::new(icon).size(px(14.)))
+                                .child(Icon::new(icon).size(icon::SM))
                         };
                         let buttons = pane_buttons.then(|| {
                             h_flex()

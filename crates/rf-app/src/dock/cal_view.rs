@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_win::dock::calendar::{self, CalendarLocale, Date, Grid, Key};
@@ -486,7 +486,7 @@ impl CalView {
             .hover(move |s| s.bg(hover))
             .active(move |s| s.bg(pressed))
             .child(div().flex_1().min_w_0().truncate().child(t!("Tarih ve saat ayarları")))
-            .child(Icon::new(L::ExternalLink).size(px(14.)).text_color(secondary))
+            .child(Icon::new(L::ExternalLink).size(icon::SM).text_color(secondary))
             .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx)))
             .into_any_element()
     }

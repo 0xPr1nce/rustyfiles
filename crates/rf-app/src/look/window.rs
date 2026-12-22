@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
@@ -202,7 +202,7 @@ impl Viewer for Opening {
             .items_center()
             .justify_center()
             .gap_2()
-            .child(Icon::new(L::LoaderCircle).size(px(20.)).text_color(p.text_secondary))
+            .child(Icon::new(L::LoaderCircle).size(icon::XL).text_color(p.text_secondary))
             .child(div().text_sm().text_color(p.text_secondary).child(t!("Açılıyor…")))
             .into_any_element()
     }
@@ -623,7 +623,7 @@ impl LookWindow {
             // came (the always-on-top button could not be switched off). Stopped here, the press is the button's alone and the release
             // arrives; the rest of the bar still drags the window.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(Icon::new(icon).size(px(16.)).when(active, |i| i.text_color(p.accent_text)))
+            .child(Icon::new(icon).size(icon::MD).when(active, |i| i.text_color(p.accent_text)))
             .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
     }
 
@@ -701,7 +701,7 @@ impl LookWindow {
                             .gap_2()
                             .items_center()
                             .text_xs()
-                            .when(self.busy, |d| d.child(Icon::new(L::LoaderCircle).size(px(14.)).flex_shrink_0()))
+                            .when(self.busy, |d| d.child(Icon::new(L::LoaderCircle).size(icon::SM)))
                             .child(div().flex_1().min_w_0().truncate().child(self.title.clone())),
                     )
                     .child(buttons.flex_shrink_0());

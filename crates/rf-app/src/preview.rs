@@ -4,7 +4,7 @@
 use crate::t;
 use std::path::{Path, PathBuf};
 
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_core::{Entry, format};
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
@@ -913,7 +913,7 @@ impl Preview {
                     .cursor_pointer()
                     .hover(|s| s.opacity(0.85))
                     // (a member of an archive is being extracted for Play: the button waits)
-                    .child(Icon::new(if self.play_wait.is_some() { L::LoaderCircle } else if playing { L::Pause } else { L::Play }).size(px(16.)).text_color(gpui_kit::white()))
+                    .child(Icon::new(if self.play_wait.is_some() { L::LoaderCircle } else if playing { L::Pause } else { L::Play }).size(icon::MD).text_color(Hsla::white()))
                     .on_click(cx.listener(move |this, _, window, cx| this.player_toggle(video, window, cx))),
             )
             .child(
@@ -1423,7 +1423,7 @@ fn render_extra_sized(p: &Palette, x: &Extra, tall: bool) -> AnyElement {
                     .gap_2()
                     .items_center()
                     .text_xs()
-                    .child(Icon::new(if *dir { L::Folder } else { L::File }).size(px(12.)).text_color(p.text_secondary))
+                    .child(Icon::new(if *dir { L::Folder } else { L::File }).size(icon::XS).text_color(p.text_secondary))
                     .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(crate::rtl::display_text(&name)))
                     .children((!*dir).then(|| div().text_color(p.text_tertiary).child(format::size(*size))))
             });
@@ -1670,7 +1670,7 @@ impl Preview {
                 (Some(im), _) => img(im).w_full().map(|i| if fill { i.h_full() } else { i.h(px(image_h)) }).object_fit(ObjectFit::Contain).into_any_element(),
                 (None, Some(icon)) => img(icon).size(px(128.)).object_fit(ObjectFit::Contain).into_any_element(),
                 (None, None) if preview_win_icons => div().size(px(96.)).flex_shrink_0().into_any_element(),
-                (None, None) => Icon::new(icons::icon_for(cat)).size(px(96.)).flex_shrink_0().text_color(theme::kind_color(cat, p.dark)).into_any_element(),
+                (None, None) => Icon::new(icons::icon_for(cat)).size(px(96.)).text_color(theme::kind_color(cat, p.dark)).into_any_element(),
             };
             div()
                 .w_full()

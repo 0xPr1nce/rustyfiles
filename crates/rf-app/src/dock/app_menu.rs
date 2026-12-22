@@ -22,7 +22,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_win::dock::appmenu::{self as model, Fixed, Item, Menu, RowId, Shape};
@@ -722,7 +722,7 @@ impl MenuView {
         let name_row = id == RowId::Fixed(Fixed::Open);
         let lead: AnyElement = match (image, glyph) {
             (Some(img), _) => gpui_kit::img(img).size(px(18.)).into_any_element(),
-            (None, Some(g)) => Icon::new(g).size(px(16.)).text_color(text).into_any_element(),
+            (None, Some(g)) => Icon::new(g).size(icon::MD).text_color(text).into_any_element(),
             (None, None) => div().size(px(16.)).into_any_element(),
         };
         h_flex()

@@ -11,6 +11,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use super::*;
+use rf_ui::tokens::icon;
 
 /// The bar's measures: its height, its buttons' and its text's.
 #[derive(Clone, Copy)]
@@ -50,8 +51,8 @@ impl Render for BookmarkDrag {
         let p = Palette::for_window(window);
         let icon: AnyElement = match (&self.picture, self.folder, &self.target) {
             (Some(picture), _, _) => img(picture.clone()).size(px(16.)).flex_shrink_0().into_any_element(),
-            (None, true, _) => Icon::new(L::Folder).size(px(16.)).text_color(theme::kind_color(crate::icons::Category::Folder, p.dark)).into_any_element(),
-            (None, false, Some(t)) if bookmarks::local_path(t).is_none() => Icon::new(L::Globe).size(px(16.)).text_color(p.text_secondary).into_any_element(),
+            (None, true, _) => Icon::new(L::Folder).size(icon::MD).text_color(theme::kind_color(crate::icons::Category::Folder, p.dark)).into_any_element(),
+            (None, false, Some(t)) if bookmarks::local_path(t).is_none() => Icon::new(L::Globe).size(icon::MD).text_color(p.text_secondary).into_any_element(),
             _ => div().size(px(16.)).into_any_element(),
         };
         h_flex()
@@ -258,8 +259,8 @@ impl Workspace {
             .text_color(p.text_secondary)
             // two chevrons, one over the other, as big as a bookmark's icon (browsers draw it so): a "»" in the bar's text was a speck,
             // and a bigger one sat low, as the glyph does in its line
-            .child(Icon::new(L::ChevronRight).size(px(16.)).text_color(p.text_secondary))
-            .child(div().ml(px(-10.)).child(Icon::new(L::ChevronRight).size(px(16.)).text_color(p.text_secondary)))
+            .child(Icon::new(L::ChevronRight).size(icon::MD).text_color(p.text_secondary))
+            .child(div().ml(px(-10.)).child(Icon::new(L::ChevronRight).size(icon::MD).text_color(p.text_secondary)))
             .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Daha fazla yer imi")).build(w, cx))
             .on_click(cx.listener(move |_, ev: &ClickEvent, window, cx| {
                 let items = bookmarks::items(cx);
@@ -275,13 +276,13 @@ impl Workspace {
     fn bookmark_icon(&mut self, b: &Bookmark, p: &Palette, cx: &mut Context<Self>) -> (AnyElement, Option<Arc<RenderImage>>) {
         let folder_color = theme::kind_color(crate::icons::Category::Folder, p.dark);
         match b {
-            Bookmark::Folder { .. } => (Icon::new(L::Folder).size(px(16.)).text_color(folder_color).into_any_element(), None),
+            Bookmark::Folder { .. } => (Icon::new(L::Folder).size(icon::MD).text_color(folder_color).into_any_element(), None),
             Bookmark::Link { target, .. } => match bookmarks::local_path(target) {
                 Some(path) => match self.images.update(cx, |im, cx| im.shell_icon_ui(&path.to_string_lossy(), 16, cx)) {
                     Some(picture) => (img(picture.clone()).size(px(16.)).flex_shrink_0().into_any_element(), Some(picture)),
-                    None => (Icon::new(L::Folder).size(px(16.)).text_color(folder_color).into_any_element(), None),
+                    None => (Icon::new(L::Folder).size(icon::MD).text_color(folder_color).into_any_element(), None),
                 },
-                None => (Icon::new(L::Globe).size(px(16.)).text_color(p.text_secondary).into_any_element(), None),
+                None => (Icon::new(L::Globe).size(icon::MD).text_color(p.text_secondary).into_any_element(), None),
             },
         }
     }
@@ -294,7 +295,7 @@ impl Workspace {
         };
         let (icon, name): (AnyElement, SharedString) = match (&shown, pv.count) {
             (Some(b), 1) => (self.bookmark_icon(b, p, cx).0, b.name().to_string().into()),
-            (_, count) => (Icon::new(L::Bookmark).size(px(16.)).text_color(p.accent).into_any_element(), crate::i18n::items(count).into()),
+            (_, count) => (Icon::new(L::Bookmark).size(icon::MD).text_color(p.accent).into_any_element(), crate::i18n::items(count).into()),
         };
         h_flex()
             .id("bookmark-hole")
@@ -448,7 +449,7 @@ impl Workspace {
                 })),
         };
         button
-            .when(is_folder, |d| d.child(Icon::new(L::ChevronDown).size(px(12.)).text_color(p.text_secondary)))
+            .when(is_folder, |d| d.child(Icon::new(L::ChevronDown).size(icon::XS).text_color(p.text_secondary)))
             // a click opens it here (Ctrl: in a new tab), a folder of bookmarks drops its menu
             .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                 // (a click into its own name being edited is for the text field)

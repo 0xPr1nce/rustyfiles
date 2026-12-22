@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use futures::StreamExt;
-use rf_ui::Icon;
+use rf_ui::{Icon, tokens::icon};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use rf_core::Location;
@@ -209,7 +209,7 @@ fn windows_dialog_button(s: &PickSession, p: &Palette, cx: &mut Context<Workspac
             .border_color(p.border)
             .bg(p.card_bg)
             .hover(|d| d.bg(p.hover))
-            .child(Icon::new(L::AppWindow).size(px(16.)).text_color(p.text_secondary))
+            .child(Icon::new(L::AppWindow).size(icon::MD).text_color(p.text_secondary))
             .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
             .on_click(cx.listener(|ws, _, window, cx| use_windows_dialog(ws, window, cx)))
             .into_any_element(),
@@ -253,7 +253,7 @@ fn start_pin(ws: &Workspace, s: &PickSession, p: &Palette, cx: &mut Context<Work
             .border_color(p.border)
             .bg(p.card_bg)
             .hover(|d| d.bg(p.hover))
-            .child(Icon::new(L::Pin).size(px(16.)).text_color(if here { accent } else { icon_color }))
+            .child(Icon::new(L::Pin).size(icon::MD).text_color(if here { accent } else { icon_color }))
             .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
             .on_click(move |_, _, cx| {
                 let (key, dir) = (key.clone(), dir.clone());
@@ -928,7 +928,7 @@ fn suggestions(s: &Rc<PickSession>, p: &Palette) -> Option<AnyElement> {
             .when(shown.at == Some(i), |d| d.bg(p.selection))
             .hover(|d| d.bg(p.hover))
             .cursor_pointer()
-            .child(Icon::new(if *dir { L::Folder } else { L::File }).size(px(14.)).text_color(if *dir { p.accent } else { p.text_secondary }))
+            .child(Icon::new(if *dir { L::Folder } else { L::File }).size(icon::SM).text_color(if *dir { p.accent } else { p.text_secondary }))
             .child(div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(name.clone()))
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 cx.stop_propagation();
@@ -1346,7 +1346,7 @@ pub(crate) fn footer(ws: &mut Workspace, s: &Rc<PickSession>, p: &Palette, windo
         .border_color(p.border)
         .bg(p.card_bg)
         .hover(|d| d.bg(p.hover))
-        .child(Icon::new(L::FolderOpen).size(px(16.)).text_color(p.text_secondary))
+        .child(Icon::new(L::FolderOpen).size(icon::MD).text_color(p.text_secondary))
         .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Quick jump (Ctrl+G)")).build(w, cx))
         .on_click(cx.listener(|ws, _, window, cx| ws.toggle_quick_jump(window, cx)));
     let action_row = h_flex()

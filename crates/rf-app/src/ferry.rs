@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc;
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_nearby::{Config, EstimateSource, LinkKind, NearbyListener, NetStatus, Nearby, Offer, Peer, SpeedResult, TransferResult, Visibility};
@@ -740,7 +740,7 @@ impl Render for QuestionView {
                 h_flex()
                     .gap_2()
                     .items_center()
-                    .child(Icon::new(L::Send).size(px(16.)).text_color(p.accent))
+                    .child(Icon::new(L::Send).size(icon::MD).text_color(p.accent))
                     .child(div().text_xs().text_color(p.text_secondary).child("Ferry"))
                     .children((waiting > 0).then(|| div().ml_auto().text_xs().text_color(p.text_secondary).child(format!("+{waiting}"))))
                     // (it can always be closed: as its "no", issue 394)
@@ -756,7 +756,7 @@ impl Render for QuestionView {
                             .cursor_pointer()
                             .hover(|s| s.bg(p.hover))
                             .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Kapat")).build(w, cx))
-                            .child(Icon::new(L::X).size(px(14.)).text_color(p.text_secondary))
+                            .child(Icon::new(L::X).size(icon::SM).text_color(p.text_secondary))
                             .on_click(move |_, _, cx| answer(&qx, false, cx)),
                     ),
             )

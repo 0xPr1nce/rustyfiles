@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
-use rf_ui::{Icon, IconName};
+use rf_ui::{Icon, IconName, tokens::icon};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 
@@ -602,7 +602,7 @@ impl DialogView {
             .hover(|s| s.opacity(0.9))
             .active(|s| s.opacity(0.8))
             .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
-            .child(Icon::new(side.icon).size(px(16.)))
+            .child(Icon::new(side.icon).size(icon::MD))
             .on_click(cx.listener(|this, _, _, cx| {
                 let Some(run) = this.side.as_ref().map(|s| s.run.clone()) else { return };
                 if !run(cx) {
@@ -681,7 +681,7 @@ impl DialogView {
                 .rounded(px(4.))
                 .border_1()
                 .border_color(if on { p.accent } else { p.border })
-                .when(on, |d| d.bg(p.accent).flex().items_center().justify_center().child(Icon::new(IconName::Check).size(px(12.)).text_color(p.accent_text)));
+                .when(on, |d| d.bg(p.accent).flex().items_center().justify_center().child(Icon::new(IconName::Check).size(icon::XS).text_color(p.accent_text)));
             list = list.child(
                 h_flex()
                     .id(("dlg-check", i))
@@ -1013,7 +1013,7 @@ fn rich_body(title: &SharedString, message: Option<SharedString>, r: &Rich, p: &
                         .py_2()
                         .rounded(theme::RADIUS_SM)
                         .bg(p.hover)
-                        .child(Icon::new(icon).size(px(28.)).flex_shrink_0().text_color(p.accent))
+                        .child(Icon::new(icon).size(px(28.)).text_color(p.accent))
                         .child(
                             v_flex()
                                 .min_w_0()
@@ -1032,7 +1032,7 @@ fn rich_body(title: &SharedString, message: Option<SharedString>, r: &Rich, p: &
                                 .gap_2()
                                 .items_center()
                                 .py_1()
-                                .child(Icon::new(ic).size(px(16.)).flex_shrink_0().text_color(p.text_secondary))
+                                .child(Icon::new(ic).size(icon::MD).text_color(p.text_secondary))
                                 .child(div().flex_1().min_w_0().text_sm().text_ellipsis().overflow_hidden().whitespace_nowrap().child(text))
                                 .child(div().flex_shrink_0().text_xs().text_color(p.text_tertiary).child(end))
                         })))

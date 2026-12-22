@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
@@ -1801,7 +1801,7 @@ impl QuickSearch {
             .justify_center()
             .map(|d| match img {
                 Some(i) => d.child(img_el(i)).into_any_element(),
-                None => d.child(Icon::new(fallback).size(px(20.)).text_color(p.text_secondary)).into_any_element(),
+                None => d.child(Icon::new(fallback).size(icon::XL).text_color(p.text_secondary)).into_any_element(),
             })
     }
 }
@@ -1925,7 +1925,7 @@ impl Render for QuickSearch {
                                 .rounded(theme::RADIUS_SM)
                                 .when(!sel, |d| d.opacity(0.).group_hover("qs-row", |s| s.opacity(1.)))
                                 .hover(|s| s.bg(p.hover))
-                                .child(Icon::new(L::X).size(px(12.)).text_color(p.text_secondary))
+                                .child(Icon::new(L::X).size(icon::XS).text_color(p.text_secondary))
                                 .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Listeden kaldır (Shift+Delete)")).build(w, cx))
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -2050,7 +2050,7 @@ impl Render for QuickSearch {
                                     let corner = if rf_win::osver::build() >= 22000 { f32::from(theme::RADIUS) } else { 0. };
                                     d.child(crate::seasonal::frost_corners(corner, 0., p.dark))
                                 })
-                                .child(Icon::new(L::Search).size(px(20.)).text_color(p.text_secondary))
+                                .child(Icon::new(L::Search).size(icon::XL).text_color(p.text_secondary))
                                 .child(div().flex_1().text_lg().child(crate::text_menu::input(&self.input).appearance(false)))
                                 .children(hypersearch_logo()),
                         )

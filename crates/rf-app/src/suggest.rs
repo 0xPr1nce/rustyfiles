@@ -201,7 +201,7 @@ mod tests {
 
 use std::sync::atomic::Ordering::Relaxed;
 
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 
@@ -465,7 +465,7 @@ pub fn quick_setup(p: &Palette, width: f32, cx: &App) -> AnyElement {
                 .py_1p5()
                 .items_center()
                 .min_w_0()
-                .child(Icon::new(icon).size(px(16.)).text_color(if on { p.accent } else { p.text_secondary }))
+                .child(Icon::new(icon).size(icon::MD).text_color(if on { p.accent } else { p.text_secondary }))
                 .child(
                     v_flex()
                         .flex_1()
@@ -487,7 +487,7 @@ pub fn quick_setup(p: &Palette, width: f32, cx: &App) -> AnyElement {
             h_flex()
                 .gap_2()
                 .items_center()
-                .child(Icon::new(L::Wand).size(px(16.)).text_color(p.accent))
+                .child(Icon::new(L::Wand).size(icon::MD).text_color(p.accent))
                 .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(t!("Hızlı kurulum")))
                 .child(div().text_xs().text_color(p.text_tertiary).child(format!("{done} / {}", items.len())))
                 .child(div().flex_1())
@@ -499,7 +499,7 @@ pub fn quick_setup(p: &Palette, width: f32, cx: &App) -> AnyElement {
                         .cursor_pointer()
                         .hover(|st| st.bg(p.hover))
                         .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Kapat; Ayarlar › Genel'den yeniden açılır")).build(w, cx))
-                        .child(Icon::new(L::X).size(px(14.)).text_color(p.text_secondary))
+                        .child(Icon::new(L::X).size(icon::SM).text_color(p.text_secondary))
                         .on_click(|_, _, cx| settings::update(cx, |s| s.quick_setup_closed = true)),
                 ),
         )
@@ -606,7 +606,7 @@ pub fn strip(p: &Palette, busy: bool, cx: &mut App) -> Option<AnyElement> {
             .border_color(p.divider)
             .text_xs()
             .text_color(p.text_secondary)
-            .child(Icon::new(icon).size(px(12.)).text_color(p.accent))
+            .child(Icon::new(icon).size(icon::XS).text_color(p.accent))
             .child(div().flex_1().min_w_0().child(text))
             .child(answer("tip-yes", yes, true))
             .child(answer("tip-no", t!("Hayır"), false))

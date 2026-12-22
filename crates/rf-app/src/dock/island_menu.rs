@@ -22,7 +22,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_win::dock::layout::Rect;
@@ -913,7 +913,7 @@ impl Render for MenuView {
                     let lead: AnyElement = match ime.and_then(|m| m.icons.get(ix).cloned().flatten()) {
                         Some(icon) => gpui_kit::img(icon).size(px(20.)).into_any_element(),
                         None if !code.is_empty() => div().text_size(px(12.)).font_weight(gpui::FontWeight::SEMIBOLD).child(code).into_any_element(),
-                        None => Icon::new(L::Keyboard).size(px(18.)).text_color(text).into_any_element(),
+                        None => Icon::new(L::Keyboard).size(icon::LG).text_color(text).into_any_element(),
                     };
                     h_flex()
                         .id(SharedString::from(format!("island-menu-{row:?}")))
@@ -969,9 +969,9 @@ impl Render for MenuView {
                         text_of = text_of.replace("{ime}", name);
                     }
                     let lead: AnyElement = match (tick, glyph) {
-                        (Some(true), _) => Icon::new(L::Check).size(px(16.)).text_color(text).into_any_element(),
+                        (Some(true), _) => Icon::new(L::Check).size(icon::MD).text_color(text).into_any_element(),
                         (Some(false), _) | (None, None) => div().size(px(16.)).into_any_element(),
-                        (None, Some(g)) => Icon::new(g).size(px(16.)).text_color(text).into_any_element(),
+                        (None, Some(g)) => Icon::new(g).size(icon::MD).text_color(text).into_any_element(),
                     };
                     h_flex()
                         .id(SharedString::from(format!("island-menu-{row:?}")))

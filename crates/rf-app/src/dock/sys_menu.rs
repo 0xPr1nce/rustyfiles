@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_win::apps::App as AppEntry;
@@ -763,7 +763,7 @@ impl Render for MenuView {
                             .rounded(px(8.))
                             .cursor_pointer()
                             .when(self.hot == i, move |d| d.bg(hover))
-                            .child(div().size(px(18.)).flex_shrink_0().flex().items_center().justify_center().child(Icon::new(row.icon).size(px(16.)).text_color(text)))
+                            .child(div().size(px(18.)).flex_shrink_0().flex().items_center().justify_center().child(Icon::new(row.icon).size(icon::MD).text_color(text)))
                             .child(div().flex_1().min_w_0().truncate().child(row.label))
                             .on_hover(cx.listener(move |this, on: &bool, _, cx| {
                                 if *on && this.hot != i {
@@ -789,7 +789,7 @@ impl Render for MenuView {
                         .rounded(px(8.))
                         .cursor_pointer()
                         .when(self.power_hi == 0, move |d| d.bg(hover))
-                        .child(div().size(px(18.)).flex_shrink_0().flex().items_center().justify_center().child(Icon::new(L::ArrowLeft).size(px(16.)).text_color(text)))
+                        .child(div().size(px(18.)).flex_shrink_0().flex().items_center().justify_center().child(Icon::new(L::ArrowLeft).size(icon::MD).text_color(text)))
                         .child(div().flex_1().min_w_0().truncate().child(t!("Geri")))
                         .on_hover(cx.listener(|this, on: &bool, _, cx| {
                             if *on && this.power_hi != 0 {
@@ -813,7 +813,7 @@ impl Render for MenuView {
                             .rounded(px(8.))
                             .cursor_pointer()
                             .when(self.power_hi == hi_ix, move |d| d.bg(hover))
-                            .child(div().size(px(18.)).flex_shrink_0().flex().items_center().justify_center().child(Icon::new(power_icon(action)).size(px(16.)).text_color(text)))
+                            .child(div().size(px(18.)).flex_shrink_0().flex().items_center().justify_center().child(Icon::new(power_icon(action)).size(icon::MD).text_color(text)))
                             .child(div().flex_1().min_w_0().truncate().child(power_label(action)))
                             .on_hover(cx.listener(move |this, on: &bool, _, cx| {
                                 if *on && this.power_hi != hi_ix {

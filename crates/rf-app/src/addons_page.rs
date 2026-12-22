@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_ui::{h_flex, v_flex};
 
@@ -1324,7 +1324,7 @@ fn addon_row(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
             .justify_center()
             .rounded(crate::theme::RADIUS_SM)
             .bg(p.accent.opacity(0.14))
-            .child(Icon::new(symbol(&id)).size(px(18.)).text_color(p.accent))
+            .child(Icon::new(symbol(&id)).size(icon::LG).text_color(p.accent))
             .into_any_element(),
     };
     let toggle = {
@@ -1349,7 +1349,7 @@ fn addon_row(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
         .border_1()
         .border_color(gpui_kit::transparent_black())
         .focus_visible(move |s| s.border_color(ring))
-        .child(Icon::new(if open { L::ChevronDown } else { L::ChevronRight }).size(px(14.)).text_color(p.text_tertiary))
+        .child(Icon::new(if open { L::ChevronDown } else { L::ChevronRight }).size(icon::SM).text_color(p.text_tertiary))
         .child(mark)
         .child(
             v_flex()
@@ -1572,7 +1572,7 @@ fn addon_row(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
                 .items_start()
                 .text_xs()
                 .text_color(p.text_secondary)
-                .child(Icon::new(L::ShieldAlert).size(px(13.)).text_color(p.text_tertiary).flex_shrink_0())
+                .child(Icon::new(L::ShieldAlert).size(px(13.)).text_color(p.text_tertiary))
                 .child(div().flex_1().min_w_0().child(t!("Bu eklentiyi rustyfiles değil, yazarı yapıyor. İndirilen dosya listedeki sürümle karşılaştırılır; ama eklenti her program gibi sizin yetkilerinizle çalışır. Yalnızca yazarına güveniyorsanız kurun."))),
         );
     }
@@ -1797,7 +1797,7 @@ fn theme_toolbar(p: &Palette, search: Option<&Entity<InputState>>, filter: Theme
                 .bg(p.hover)
                 .border_1()
                 .border_color(p.border)
-                .child(Icon::new(L::Search).size(px(14.)).flex_shrink_0().text_color(p.text_secondary))
+                .child(Icon::new(L::Search).size(icon::SM).text_color(p.text_secondary))
                 .child(crate::text_menu::input(e).appearance(false).cleanable(true))
         }))
         .child(
@@ -2009,7 +2009,7 @@ pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
                         .bg(p.hover)
                         .border_1()
                         .border_color(p.border)
-                        .child(Icon::new(L::Search).size(px(14.)).flex_shrink_0().text_color(p.text_secondary))
+                        .child(Icon::new(L::Search).size(icon::SM).text_color(p.text_secondary))
                         .child(crate::text_menu::input(e).appearance(false).cleanable(true))
                 }))
                 .child(

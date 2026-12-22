@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui_kit::component::scroll::ScrollableElement;
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_core::transfer::{self as xfer, OpStats, Outcome, Pace, Stage};
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
@@ -2363,7 +2363,7 @@ pub fn render_button(ops: &Entity<Ops>, p: &Palette, cx: &App) -> AnyElement {
         .active(|s| s.bg(p.pressed))
         .children(crate::transfer_view::ring_layer(&ring, ring_color, p.text, animate))
         .children(crate::transfer_view::pulse_layer(&ring, p.accent, animate))
-        .child(Icon::new(if unseen { L::CircleAlert } else { L::ListChecks }).size(px(16.)))
+        .child(Icon::new(if unseen { L::CircleAlert } else { L::ListChecks }).size(icon::MD))
         .when(running == 0 && matches!(crate::installer::state(), crate::installer::State::Ready(_)), |d| {
             let dot = div().absolute().top(px(5.)).right(px(5.)).size(px(7.)).rounded_full().bg(p.accent);
             // a few seconds of pulse when it becomes ready (an endless one would keep drawing frames)
@@ -2547,7 +2547,7 @@ fn render_op(ops: &Entity<Ops>, op: &OpState, p: &Palette, cx: &App) -> AnyEleme
         .items_start()
         .rounded(theme::RADIUS_SM)
         .hover(|s| s.bg(p.hover))
-        .child(div().pt(px(2.)).child(Icon::new(icon).size(px(16.)).text_color(icon_color)))
+        .child(div().pt(px(2.)).child(Icon::new(icon).size(icon::MD).text_color(icon_color)))
         .child(
             v_flex()
                 .flex_1()
@@ -2637,7 +2637,7 @@ fn render_op(ops: &Entity<Ops>, op: &OpState, p: &Palette, cx: &App) -> AnyEleme
                     .text_color(p.text_secondary)
                     .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(if is_paused { t!("Devam et") } else { t!("Duraklat") }).build(w, cx))
                     .hover(|s| s.bg(p.pressed))
-                    .child(Icon::new(if is_paused { L::Play } else { L::Pause }).size(px(12.)))
+                    .child(Icon::new(if is_paused { L::Play } else { L::Pause }).size(icon::XS))
                     .on_click({
                         let ops_e = ops.clone();
                         move |_, _, cx| ops_e.update(cx, |o, cx| o.toggle_pause(op_id, cx))
@@ -2658,7 +2658,7 @@ fn render_op(ops: &Entity<Ops>, op: &OpState, p: &Palette, cx: &App) -> AnyEleme
                     gpui_kit::component::tooltip::Tooltip::new(if running { t!("İptal") } else { t!("Kapat") }).build(w, cx)
                 })
                 .hover(|s| s.bg(p.pressed))
-                .child(Icon::new(L::X).size(px(12.)))
+                .child(Icon::new(L::X).size(icon::XS))
                 .on_click(move |_, _, cx| {
                     if running {
                         ops_e.update(cx, |o, cx| o.cancel_op(op_id, cx));
@@ -3364,7 +3364,7 @@ fn update_row(p: &Palette) -> Option<AnyElement> {
                 h_flex()
                     .gap_3()
                     .items_center()
-                    .child(Icon::new(if ready { L::RefreshCw } else { L::Download }).size(px(16.)).text_color(p.accent))
+                    .child(Icon::new(if ready { L::RefreshCw } else { L::Download }).size(icon::MD).text_color(p.accent))
                     .child(
                         v_flex()
                             .flex_1()
@@ -3448,7 +3448,7 @@ pub fn update_toast(p: &Palette, picker: bool, dismissed: Option<&str>) -> Optio
                     // the pointer on the card is not on the row under it: no hover, no hover details from the list behind (user, 2026-12-04)
                     .occlude()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(Icon::new(sign).size(px(16.)).text_color(edge))
+                    .child(Icon::new(sign).size(icon::MD).text_color(edge))
                     .child(
                         v_flex()
                             .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))

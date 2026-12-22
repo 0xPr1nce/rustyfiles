@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::{InputEvent, InputState};
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_ui::tokens::{radius, space, typography};
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
@@ -145,7 +145,7 @@ fn field(id: impl Into<SharedString>, p: &Palette, label: impl Into<SharedString
     let key_seen = key.clone();
     field
         .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label.into()))
-        .child(Icon::new(chevron).size(px(14.)).text_color(p.text_secondary))
+        .child(Icon::new(chevron).size(icon::SM).text_color(p.text_secondary))
         .child(
             canvas(
                 move |b, window, cx| {

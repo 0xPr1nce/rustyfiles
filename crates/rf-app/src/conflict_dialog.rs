@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::mpsc::Sender;
 use std::time::SystemTime;
 
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_win::fastcopy::{Conflict, Resolve};
@@ -270,7 +270,7 @@ impl ConflictView {
                     .active(|s| s.bg(p.pressed))
                     .cursor_pointer()
                     .child(div().w(px(3.)).h(px(28.)).rounded_full().when(on, |d| d.bg(p.accent)))
-                    .child(Icon::new(*icon).size(px(20.)).text_color(if on { p.accent } else { p.text_secondary }))
+                    .child(Icon::new(*icon).size(icon::XL).text_color(if on { p.accent } else { p.text_secondary }))
                     .child(
                         v_flex()
                             .flex_1()
@@ -278,7 +278,7 @@ impl ConflictView {
                             .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
                             .child(div().text_xs().text_color(p.text_secondary).child(desc)),
                     )
-                    .when(r.is_none(), |d| d.child(Icon::new(L::ChevronRight).size(px(14.)).text_color(p.text_secondary)))
+                    .when(r.is_none(), |d| d.child(Icon::new(L::ChevronRight).size(icon::SM).text_color(p.text_secondary)))
                     .on_hover(cx.listener(move |v, on: &bool, _, cx| {
                         if *on && v.hl != ix {
                             v.hl = ix;
@@ -309,7 +309,7 @@ impl ConflictView {
                     .items_center()
                     .rounded(theme::RADIUS_SM)
                     .bg(p.content_bg)
-                    .child(Icon::new(if c.src_dir { L::Folder } else { L::File }).size(px(18.)).text_color(p.text_secondary))
+                    .child(Icon::new(if c.src_dir { L::Folder } else { L::File }).size(icon::LG).text_color(p.text_secondary))
                     .child(
                         v_flex()
                             .flex_1()

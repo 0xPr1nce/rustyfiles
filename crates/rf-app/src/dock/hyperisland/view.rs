@@ -513,7 +513,7 @@ fn expanded(
         line.id("hi-source")
             .cursor_pointer()
             .hover(move |s| s.text_color(ink.text))
-            .child(Icon::new(L::Repeat).size(px(11.)).flex_shrink_0())
+            .child(Icon::new(L::Repeat).size(px(11.)))
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| {
                 // (not the player's click: the line turns the card, it does not open the program)
                 cx.stop_propagation();
@@ -564,7 +564,7 @@ fn expanded(
             // (what the player does not allow is dimmed; it still takes the click, which would otherwise close the island)
             .when(!on, |b| b.opacity(0.35).cursor_default())
             .when(on, |b| b.hover(move |s| s.bg(if big { gpui_kit::white().opacity(0.85) } else { ink.track })))
-            .child(Icon::new(icon).size(px(if big { 17. } else { 15. })).text_color(if big { gpui_kit::black() } else { ink.text }))
+            .child(Icon::new(icon).size(px(if big { 17. } else { 15. })).text_color(if big { Hsla::black() } else { ink.text }))
             .on_mouse_down(MouseButton::Left, cx.listener(move |_, _, _, cx| {
                 cx.stop_propagation();
                 if on {

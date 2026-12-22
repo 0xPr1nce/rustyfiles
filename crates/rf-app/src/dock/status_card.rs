@@ -7,7 +7,7 @@
 //! WHY A CARD OF ITS OWN and not entries of the Dock page (`dock_page::entries`): an entry is one control on one field, and this is a
 //! list. The page puts it at the end of the right island's section.
 
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_win::dock::status_order::{self, Status};
@@ -67,7 +67,7 @@ impl Render for RowDrag {
 /// A small square button with an arrow; `run` is `None` at the end of the list (drawn faint, nothing to click) and while the Dock is off.
 fn arrow(id: SharedString, p: &Palette, icon: L, tip: &'static str, run: Option<Box<dyn Fn(&mut App)>>) -> AnyElement {
     let pressed = p.pressed;
-    let base = div().id(id).size(px(28.)).flex().items_center().justify_center().rounded(crate::theme::RADIUS_SM).child(Icon::new(icon).size(px(14.)).text_color(p.text));
+    let base = div().id(id).size(px(28.)).flex().items_center().justify_center().rounded(crate::theme::RADIUS_SM).child(Icon::new(icon).size(icon::SM).text_color(p.text));
     match run {
         Some(run) => base
             .cursor_pointer()
@@ -114,7 +114,7 @@ pub(crate) fn card(p: &Palette, s: &Settings, live: bool) -> Div {
             .items_center()
             .border_t_1()
             .border_color(p.border)
-            .child(Icon::new(icon(which)).size(px(16.)).flex_shrink_0().text_color(if shown { p.text } else { p.text_secondary }))
+            .child(Icon::new(icon(which)).size(icon::MD).text_color(if shown { p.text } else { p.text_secondary }))
             .child(div().flex_1().min_w_0().text_sm().text_color(if shown { p.text } else { p.text_secondary }).child(name(which)))
             .child(arrow(SharedString::from(format!("dock-status-up-{key}")), p, L::ArrowUp, t!("Yukarı taşı"), step(-1)))
             .child(arrow(SharedString::from(format!("dock-status-down-{key}")), p, L::ArrowDown, t!("Aşağı taşı"), step(1)))

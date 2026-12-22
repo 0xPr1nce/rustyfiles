@@ -13,7 +13,7 @@
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use parking_lot::Mutex;
@@ -585,7 +585,7 @@ impl Render for ClipPanel {
                     Preview::Image(None) => (L::Image, t!("Resim {w} x {h}").replace("{w}", "?").replace("{h}", "?")),
                 };
                 let small = |id: &'static str, icon: L| {
-                    div().id((id, i)).size(px(26.)).flex().items_center().justify_center().rounded(px(6.)).cursor_pointer().hover(move |s| s.bg(pressed)).child(Icon::new(icon).size(px(14.)).text_color(secondary))
+                    div().id((id, i)).size(px(26.)).flex().items_center().justify_center().rounded(px(6.)).cursor_pointer().hover(move |s| s.bg(pressed)).child(Icon::new(icon).size(icon::SM).text_color(secondary))
                 };
                 body = body.child(
                     h_flex()
@@ -598,7 +598,7 @@ impl Render for ClipPanel {
                         .cursor_pointer()
                         .when(i == selected, |d| d.bg(hover))
                         .hover(move |s| s.bg(hover))
-                        .child(Icon::new(icon).size(px(16.)).flex_shrink_0().text_color(text))
+                        .child(Icon::new(icon).size(icon::MD).text_color(text))
                         .child(div().flex_1().min_w_0().truncate().child(label))
                         .child(small("clip-pin", if pinned { L::PinOff } else { L::Pin }).on_click(cx.listener(move |_, _, _, cx| {
                             cx.stop_propagation();

@@ -19,7 +19,7 @@ pub fn loading_icon(icon: L, size: Pixels, color: Hsla, is_dir: bool) -> AnyElem
 pub fn windows_home_icon(size: Pixels) -> AnyElement {
     #[cfg(target_os = "windows")]
     {
-        windows_theme_glyph('\u{E80F}', size)
+        windows_theme_glyph("\u{E80F}", size)
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -41,7 +41,7 @@ pub fn windows_theme_font_family() -> &'static str {
 }
 
 #[cfg(target_os = "windows")]
-pub fn windows_theme_glyph(glyph: char, size: Pixels) -> AnyElement {
+pub fn windows_theme_glyph(glyph: &'static str, size: Pixels) -> AnyElement {
     div()
         .size(size)
         .flex()
@@ -49,38 +49,39 @@ pub fn windows_theme_glyph(glyph: char, size: Pixels) -> AnyElement {
         .justify_center()
         .font_family(windows_theme_font_family())
         .text_size(size)
-        .child(glyph.to_string())
+        .child(glyph)
         .into_any_element()
 }
 
-pub fn windows_theme_icon_glyph(icon: L) -> Option<char> {
+// Pass the static UTF-8 directly to GPUI. No string allocation for each toolbar button.
+pub fn windows_theme_icon_glyph(icon: L) -> Option<&'static str> {
     Some(match icon {
-        L::ArrowLeft => '\u{E72B}',
-        L::ArrowRight => '\u{E72A}',
-        L::ArrowDownUp | L::ArrowUpDown => '\u{E8CB}',
-        L::ChevronDown => '\u{E70D}',
-        L::CirclePlus | L::Plus => '\u{E710}',
-        L::ClipboardCopy | L::Copy => '\u{E8C8}',
-        L::ClipboardPaste => '\u{E77F}',
-        L::Ellipsis => '\u{E712}',
-        L::Eye => '\u{E890}',
+        L::ArrowLeft => "\u{E72B}",
+        L::ArrowRight => "\u{E72A}",
+        L::ArrowDownUp | L::ArrowUpDown => "\u{E8CB}",
+        L::ChevronDown => "\u{E70D}",
+        L::CirclePlus | L::Plus => "\u{E710}",
+        L::ClipboardCopy | L::Copy => "\u{E8C8}",
+        L::ClipboardPaste => "\u{E77F}",
+        L::Ellipsis => "\u{E712}",
+        L::Eye => "\u{E890}",
         // (Hide: the struck-out eye in the same set as the open one, issue 443)
-        L::EyeOff => '\u{ED1A}',
-        L::FolderInput | L::FolderPlus => '\u{E8F4}',
-        L::House => '\u{E80F}',
-        L::LayoutGrid => '\u{ECA5}',
-        L::ListFilter => '\u{E71C}',
+        L::EyeOff => "\u{ED1A}",
+        L::FolderInput | L::FolderPlus => "\u{E8F4}",
+        L::House => "\u{E80F}",
+        L::LayoutGrid => "\u{ECA5}",
+        L::ListFilter => "\u{E71C}",
         // (the preview pane: a box with a pane on its right, not the eye of "View", issue 400)
-        L::PanelRight => '\u{EA4C}',
-        L::Scissors => '\u{E8C6}',
-        L::Share2 => '\u{E72D}',
-        L::TextCursorInput => '\u{E8AC}',
-        L::Trash => '\u{E74D}',
-        L::Wrench => '\u{E946}',
-        L::RotateCw => '\u{E72C}',
-        L::RotateCcw => '\u{E80D}',
-        L::Undo2 => '\u{E7A7}',
-        L::Redo2 => '\u{E7A6}',
+        L::PanelRight => "\u{EA4C}",
+        L::Scissors => "\u{E8C6}",
+        L::Share2 => "\u{E72D}",
+        L::TextCursorInput => "\u{E8AC}",
+        L::Trash => "\u{E74D}",
+        L::Wrench => "\u{E946}",
+        L::RotateCw => "\u{E72C}",
+        L::RotateCcw => "\u{E80D}",
+        L::Undo2 => "\u{E7A7}",
+        L::Redo2 => "\u{E7A6}",
         _ => return None,
     })
 }
@@ -94,34 +95,34 @@ mod windows_theme_tests {
         use rf_ui::IconName as L;
 
         for (icon, glyph) in [
-            (L::ArrowLeft, '\u{E72B}'),
-            (L::ArrowRight, '\u{E72A}'),
-            (L::ArrowDownUp, '\u{E8CB}'),
-            (L::ArrowUpDown, '\u{E8CB}'),
-            (L::ChevronDown, '\u{E70D}'),
-            (L::CirclePlus, '\u{E710}'),
-            (L::Plus, '\u{E710}'),
-            (L::ClipboardCopy, '\u{E8C8}'),
-            (L::ClipboardPaste, '\u{E77F}'),
-            (L::Copy, '\u{E8C8}'),
-            (L::Ellipsis, '\u{E712}'),
-            (L::Eye, '\u{E890}'),
-            (L::EyeOff, '\u{ED1A}'),
-            (L::FolderInput, '\u{E8F4}'),
-            (L::FolderPlus, '\u{E8F4}'),
-            (L::LayoutGrid, '\u{ECA5}'),
-            (L::ListFilter, '\u{E71C}'),
-            (L::PanelRight, '\u{EA4C}'),
-            (L::House, '\u{E80F}'),
-            (L::Scissors, '\u{E8C6}'),
-            (L::Share2, '\u{E72D}'),
-            (L::TextCursorInput, '\u{E8AC}'),
-            (L::Trash, '\u{E74D}'),
-            (L::Wrench, '\u{E946}'),
-            (L::RotateCw, '\u{E72C}'),
-            (L::RotateCcw, '\u{E80D}'),
-            (L::Undo2, '\u{E7A7}'),
-            (L::Redo2, '\u{E7A6}'),
+            (L::ArrowLeft, "\u{E72B}"),
+            (L::ArrowRight, "\u{E72A}"),
+            (L::ArrowDownUp, "\u{E8CB}"),
+            (L::ArrowUpDown, "\u{E8CB}"),
+            (L::ChevronDown, "\u{E70D}"),
+            (L::CirclePlus, "\u{E710}"),
+            (L::Plus, "\u{E710}"),
+            (L::ClipboardCopy, "\u{E8C8}"),
+            (L::ClipboardPaste, "\u{E77F}"),
+            (L::Copy, "\u{E8C8}"),
+            (L::Ellipsis, "\u{E712}"),
+            (L::Eye, "\u{E890}"),
+            (L::EyeOff, "\u{ED1A}"),
+            (L::FolderInput, "\u{E8F4}"),
+            (L::FolderPlus, "\u{E8F4}"),
+            (L::LayoutGrid, "\u{ECA5}"),
+            (L::ListFilter, "\u{E71C}"),
+            (L::PanelRight, "\u{EA4C}"),
+            (L::House, "\u{E80F}"),
+            (L::Scissors, "\u{E8C6}"),
+            (L::Share2, "\u{E72D}"),
+            (L::TextCursorInput, "\u{E8AC}"),
+            (L::Trash, "\u{E74D}"),
+            (L::Wrench, "\u{E946}"),
+            (L::RotateCw, "\u{E72C}"),
+            (L::RotateCcw, "\u{E80D}"),
+            (L::Undo2, "\u{E7A7}"),
+            (L::Redo2, "\u{E7A6}"),
         ] {
             assert_eq!(windows_theme_icon_glyph(icon), Some(glyph), "{}", icon.path());
         }

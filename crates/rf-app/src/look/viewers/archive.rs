@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_core::format;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
@@ -347,9 +347,9 @@ impl Render for ArchiveView {
                                     div()
                                         .w(px(14.))
                                         .flex_shrink_0()
-                                        .when(is_dir, |d| d.child(Icon::new(if open { L::ChevronDown } else { L::ChevronRight }).size(px(12.)))),
+                                        .when(is_dir, |d| d.child(Icon::new(if open { L::ChevronDown } else { L::ChevronRight }).size(icon::XS))),
                                 )
-                                .child(Icon::new(icon).size(px(16.)).text_color(if is_dir { rgb(0xE8B931).into() } else { p.text_secondary }))
+                                .child(Icon::new(icon).size(icon::MD).text_color(if is_dir { rgb(0xE8B931).into() } else { p.text_secondary }))
                                 .child(div().flex_1().min_w_0().truncate().text_color(p.text).child(crate::rtl::display_text(&name)))
                                 .child(div().w(px(90.)).flex_shrink_0().text_right().text_color(p.text_secondary).child(if is_dir {
                                     String::new()

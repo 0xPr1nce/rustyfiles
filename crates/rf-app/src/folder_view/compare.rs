@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use rf_ui::{Icon, IconName as L};
+use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_ui::FluentBuilder as _;
 use rf_core::Location;
@@ -381,7 +381,7 @@ pub(crate) fn summary_chips(s: &panecompare::Summary, busy: bool, p: &Palette) -
             rf_ui::h_flex()
                 .gap_1()
                 .items_center()
-                .child(Icon::new(L::CircleCheck).size(px(12.)).text_color(rgb(0x30D158)))
+                .child(Icon::new(L::CircleCheck).size(icon::XS).text_color(rgb(0x30D158)))
                 .child(t!("Klasörler aynı"))
                 .into_any_element(),
         ];
@@ -397,7 +397,7 @@ pub(crate) fn summary_chips(s: &panecompare::Summary, busy: bool, p: &Palette) -
                 .gap_0p5()
                 .items_center()
                 .text_color(p.text_secondary)
-                .child(Icon::new(icon).size(px(12.)).text_color(color))
+                .child(Icon::new(icon).size(icon::XS).text_color(color))
                 .child(n.to_string())
                 .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(words).build(w, cx))
                 .into_any_element()
@@ -526,7 +526,7 @@ impl FolderView {
                 .gap_1()
                 .items_center()
                 .text_color(p.text_secondary)
-                .child(Icon::new(icon).size(px(12.)).text_color(color))
+                .child(Icon::new(icon).size(icon::XS).text_color(color))
                 .child(words)
                 .when_some(tip, |el, tip| el.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)))
                 .into_any_element()
