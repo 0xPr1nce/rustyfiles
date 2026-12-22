@@ -1036,6 +1036,12 @@ pub struct Workspace {
 pub struct OpenWorkspaces(Vec<(AnyWindowHandle, WeakEntity<Workspace>)>);
 impl Global for OpenWorkspaces {}
 
+/// The windows that are an Open / Save dialog. Kept outside the workspaces on purpose: `browser_windows` runs while a workspace is
+/// being drawn or updated, and GPUI panics when an entity is read in that state (the program closed on its first frame, issue 4948).
+#[derive(Default)]
+struct PickerWindows(std::collections::HashSet<WindowId>);
+impl Global for PickerWindows {}
+
 #[derive(Clone)]
 struct MainPlacement {
     bounds: [f32; 5],
@@ -1352,13 +1358,13 @@ pub fn main_windows(cx: &App) -> Vec<AnyWindowHandle> {
 /// The browser windows that draw a transfer strip or card. A picker window draws neither.
 pub(crate) fn browser_windows(cx: &App) -> Vec<AnyWindowHandle> {
     let open = cx.windows();
+    let pickers = cx.try_global::<PickerWindows>();
     cx.try_global::<OpenWorkspaces>()
         .map(|g| {
             open.into_iter()
                 .filter(|w| {
-                    g.0.iter().any(|(h, ws)| {
-                        ws.upgrade().is_some_and(|ws| ws.read(cx).picker.is_none()) && w.window_id() == h.window_id()
-                    })
+                    !pickers.is_some_and(|p| p.0.contains(&w.window_id()))
+                        && g.0.iter().any(|(h, ws)| ws.upgrade().is_some() && w.window_id() == h.window_id())
                 })
                 .collect()
         })
@@ -2955,6 +2961,7 @@ impl Workspace {
         // the keyboard starts in the file name box so a full path can be pasted at once (issue 1785)
         session.name.update(cx, |st, cx| st.focus(window, cx));
         self.picker = Some(session);
+        cx.default_global::<PickerWindows>().0.insert(window.window_handle().window_id());
         cx.default_global::<MainPlacements>().0.remove(&window.window_handle().window_id());
         // the dialog's size is kept once the user resized it, a moment after the last change (issue 89)
         cx.observe_window_bounds(window, |this: &mut Self, window, cx| {
