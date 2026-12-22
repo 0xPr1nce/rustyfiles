@@ -1931,6 +1931,8 @@ pub struct Settings {
     pub own_thumbnails: bool,
     /// After extracting an archive into a new folder, that folder opens in a tab.
     pub open_after_extract: bool,
+    /// After everything in an archive was extracted, the archive goes to the Recycle Bin (issues 3055, 3496).
+    pub recycle_after_extract: bool,
     /// Search through the Windows Search index (contents, AQS) where the folder is indexed.
     pub search_index: bool,
     /// Our own name index of the local drives: searching in subfolders takes milliseconds.
@@ -2739,6 +2741,7 @@ impl Default for Settings {
             own_thumbnails: true,
             archives_open_in: ArchiveOpen::Here,
             open_after_extract: false,
+            recycle_after_extract: false,
             search_index: true,
             name_index: true,
             index_excluded: Vec::new(),

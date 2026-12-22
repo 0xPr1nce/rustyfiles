@@ -5316,6 +5316,13 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Bir arşiv yeni bir klasöre çıkarılınca o klasör yeni sekmede açılır")),
         sw("open-extracted", p, s.open_after_extract, |s, v| s.open_after_extract = v),
     ));
+    v.push(card(
+        p,
+        L::Trash,
+        t!("Çıkardıktan sonra arşivi Geri Dönüşüm Kutusu'na taşı"),
+        Some(t!("Yalnızca içindeki her şey çıkarıldıysa. Bir dosya atlandıysa ya da sürücüde Geri Dönüşüm Kutusu yoksa arşiv yerinde kalır")),
+        sw("recycle-extracted", p, s.recycle_after_extract, |s, v| s.recycle_after_extract = v),
+    ));
     use crate::settings::ExtractTaken as T;
     v.push(card(
         p,

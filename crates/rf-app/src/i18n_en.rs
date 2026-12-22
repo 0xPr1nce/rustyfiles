@@ -3650,5 +3650,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Başlat panelinin ya da Dock menüsünün güç menüsünde Yeniden başlat ya da Kapat seçilince onay adımı atlanır", "Skip the confirmation step when choosing Restart or Shut down in the power menu of the Start panel or Dock menu"),
     // Opt-in right-to-left languages (issue 2481, discussion 4246)
     ("Sağdan sola yerleşim yeni: bazı yerler henüz soldan sağa okunabilir.", "The right-to-left layout is new: some places may still read left to right."),
+    // The archive goes to the Recycle Bin once it is extracted (issues 3055, 3496)
+    ("Çıkardıktan sonra arşivi Geri Dönüşüm Kutusu'na taşı", "Move the archive to the Recycle Bin after extracting"),
+    ("Yalnızca içindeki her şey çıkarıldıysa. Bir dosya atlandıysa ya da sürücüde Geri Dönüşüm Kutusu yoksa arşiv yerinde kalır", "Only when everything in it was extracted. The archive stays if a file was skipped or its drive has no Recycle Bin"),
 ];
 
