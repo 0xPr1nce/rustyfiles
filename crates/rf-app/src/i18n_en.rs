@@ -1219,6 +1219,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Görünürlük", "Visibility"),
     ("Resmi kaldır", "Remove image"),
     ("Yazı tipi", "Font"),
+    ("Inal Sans (önerilen)", "Inal Sans (recommended)"),
     ("Araç çubuğunu göster", "Show toolbar"),
     ("Durum çubuğunu göster", "Show status bar"),
     ("Durum çubuğunda toplam medya süresi", "Total media duration in the status bar"),

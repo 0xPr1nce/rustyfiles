@@ -5,10 +5,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui_kit::assets::IconName as L;
-use gpui_kit::component::{Icon, TitleBar, v_flex};
+use gpui_kit::component::{Icon, TitleBar};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rf_ui::h_flex;
+use rf_ui::{h_flex, v_flex};
 
 use super::geometry::{self, Rect};
 use super::viewer::{Prepared, Probe, Viewer, pick};

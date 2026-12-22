@@ -7,11 +7,11 @@
 use std::path::PathBuf;
 
 use gpui_kit::assets::IconName as L;
-use gpui_kit::component::{Icon, v_flex};
+use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rf_core::shelf::Shelf;
-use rf_ui::h_flex;
+use rf_ui::{h_flex, v_flex};
 use rf_win::fileops::Transfer;
 
 use crate::theme::{self, Palette};

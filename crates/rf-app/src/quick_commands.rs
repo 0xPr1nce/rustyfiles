@@ -3,9 +3,9 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::component::input::InputState;
-use gpui_kit::component::{WindowExt as _, v_flex};
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::*;
-use rf_ui::h_flex;
+use rf_ui::{h_flex, v_flex};
 use crate::i18n::tx;
 use crate::program_launch::{Arg, accepts_program, launch, launch_error, split_arguments};
 use crate::settings::{self, Settings};

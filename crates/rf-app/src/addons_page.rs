@@ -14,9 +14,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use gpui_kit::assets::IconName as L;
-use gpui_kit::component::{Icon, v_flex};
+use gpui_kit::component::Icon;
 use gpui_kit::*;
-use rf_ui::h_flex;
+use rf_ui::{h_flex, v_flex};
 
 use gpui_kit::component::input::InputState;
 
@@ -2040,7 +2040,6 @@ pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
     }
     let cols = columns(cx);
     out.extend(themes_section(p, cols, cx));
-    let _ = v_flex;
     out
 }
 

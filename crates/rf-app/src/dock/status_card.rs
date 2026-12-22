@@ -8,10 +8,10 @@
 //! list. The page puts it at the end of the right island's section.
 
 use gpui_kit::assets::IconName as L;
-use gpui_kit::component::{Icon, v_flex};
+use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rf_ui::h_flex;
+use rf_ui::{h_flex, v_flex};
 use rf_win::dock::status_order::{self, Status};
 
 use crate::settings::{self, Settings};

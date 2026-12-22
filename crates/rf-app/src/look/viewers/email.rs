@@ -3,9 +3,8 @@
 
 use gpui_kit::base::SelectableText;
 use gpui_kit::component::text::{TextView, TextViewState};
-use gpui_kit::component::v_flex;
 use gpui_kit::*;
-use rf_ui::h_flex;
+use rf_ui::{h_flex, v_flex};
 
 use crate::look::viewer::{Prepared, Probe, Viewer};
 use crate::t;

@@ -8,11 +8,11 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::assets::IconName as L;
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::{Icon, TitleBar, v_flex};
+use gpui_kit::component::{Icon, TitleBar};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rf_core::{Location, format};
-use rf_ui::h_flex;
+use rf_ui::{h_flex, v_flex};
 
 use crate::actions::*;
 use crate::folder_view::{FolderEvent, FolderView, ViewMode};
@@ -5289,7 +5289,7 @@ impl Workspace {
             return None;
         }
         let clear_sel = self.search_hist_sel == Some(history.len());
-        let mut list = v_flex().absolute().top(px(38.)).left_0().right_0().py_1().rounded(theme::RADIUS).bg(p.card_bg).border_1().border_color(p.border).shadow_lg();
+        let mut list = rf_ui::tokens::raised(v_flex()).absolute().top(px(38.)).left_0().right_0().py_1().bg(p.card_bg).border_color(p.border);
         let row = |id: ElementId| h_flex().id(id).mx_1().px_2().h(px(28.)).gap_2().items_center().rounded(theme::RADIUS_SM).text_sm().hover(|s| s.bg(p.hover)).cursor_pointer();
         for (i, q) in history.into_iter().enumerate() {
             let query = q.clone();

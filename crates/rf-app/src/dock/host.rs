@@ -2040,7 +2040,7 @@ fn autohide_decision(tucked: bool, at_edge: bool, near: bool, kept: bool, covere
 /// (seconds), how far behind the lead island the other two move, and how often the windows move when the display's refresh cannot
 /// be waited for (see `slide_tuck`).
 const HIDE_FOR: f32 = 0.30;
-const SHOW_FOR: f32 = 0.35;
+const SHOW_FOR: f32 = rf_ui::tokens::motion::REVEAL.as_secs_f32();
 const STAGGER: f32 = 0.04;
 const SLIDE_FRAME: Duration = Duration::from_millis(15);
 /// A wait for the display's refresh that returns faster than this did not wait for one (as `rf_glass` counts it).
@@ -2088,8 +2088,6 @@ fn slide_at(down: bool, from: f32, t: f32) -> f32 {
     if down {
         let u = (t / HIDE_FOR).min(1.0);
         from + (1.0 - from) * (2.0 * u * u * u - u * u)
-    } else if t >= SHOW_FOR {
-        0.0
     } else {
         from * spring(t)
     }
@@ -2099,9 +2097,7 @@ fn slide_at(down: bool, from: f32, t: f32) -> f32 {
 /// so a frame that comes late takes the spring where it really is): most of the way in 150 ms, and at `SHOW_FOR` what is left is under
 /// 1 % of the way, which the slide puts at 0.
 fn spring(t: f32) -> f32 {
-    const OMEGA: f32 = 20.0;
-    const SPEED: f32 = -4.0;
-    (1.0 + (OMEGA + SPEED) * t) * (-OMEGA * t).exp()
+    rf_ui::motion::reveal_remaining(t, true)
 }
 
 /// How long after the slide begins an island starts: the middle island leads the dock up and the side islands follow; going away
@@ -2117,7 +2113,7 @@ fn slide_delay(down: bool, kind: Kind) -> f32 {
 /// The windows are moved from the message loop, frame by frame; a later slide, or any show or hide at once ([`apply_visibility`]),
 /// stops this one.
 fn slide_tuck(mon: MonId, cx: &mut App) {
-    let on = cx.try_global::<Settings>().is_some_and(|s| s.dock_autohide_slide);
+    let on = cx.try_global::<Settings>().is_some_and(|s| s.dock_autohide_slide) && crate::settings::animations();
     let active = cx.try_global::<Host>().map(|h| h.active_dock().id);
     let Some(host) = host_mut(cx) else { return };
     let edge = host.prefs.position;

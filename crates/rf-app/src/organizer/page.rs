@@ -1,12 +1,12 @@
 //! Settings -> Düzenleyici: the master switch of the automatic runs, the list of rules.
 
 use gpui_kit::assets::IconName as L;
-use gpui_kit::component::{Icon, v_flex};
+use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rf_core::organize::Rule;
 use rf_core::organize::summary::summary;
-use rf_ui::h_flex;
+use rf_ui::{h_flex, v_flex};
 
 use super::{Organizer, Problem};
 use crate::settings_view::{button, card, card_body, section, shell, switch};

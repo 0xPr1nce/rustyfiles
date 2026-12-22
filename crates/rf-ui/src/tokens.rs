@@ -1,0 +1,88 @@
+//! Text and spacing follow the window's rem size. Corners and strokes stay in logical pixels.
+
+use gpui::{Pixels, Styled, px};
+
+pub mod radius {
+    use gpui::{Pixels, px};
+
+    pub const SMALL: Pixels = px(6.);
+    pub const MEDIUM: Pixels = px(8.);
+    pub const LARGE: Pixels = px(12.);
+    pub const PILL: Pixels = px(9999.);
+}
+
+pub mod space {
+    use gpui::{Rems, rems};
+
+    pub const XXS: Rems = rems(0.125);
+    pub const XS: Rems = rems(0.25);
+    pub const BADGE_X: Rems = rems(0.375);
+    pub const SM: Rems = rems(0.5);
+    pub const MD: Rems = rems(0.75);
+    pub const LG: Rems = rems(1.);
+}
+
+pub const BORDER: Pixels = px(1.);
+
+/// A raised panel inside the window. Native popup windows get their shadow from the system.
+#[inline]
+pub fn raised<T: Styled>(panel: T) -> T {
+    panel.rounded(radius::MEDIUM).border(BORDER).shadow_lg()
+}
+
+pub mod typography {
+    use gpui::{DefiniteLength, FontWeight, Rems, Styled, phi, rems};
+
+    #[derive(Clone, Copy)]
+    pub struct Text {
+        pub size: Rems,
+        pub weight: FontWeight,
+        pub line_height: DefiniteLength,
+    }
+
+    impl Text {
+        /// Inherit the chosen family, including a theme's override.
+        #[inline]
+        pub fn apply<T: Styled>(self, element: T) -> T {
+            element.text_size(self.size).font_weight(self.weight).line_height(self.line_height)
+        }
+    }
+
+    pub const CAPTION: Text = Text { size: rems(0.75), weight: FontWeight::NORMAL, line_height: phi() };
+    pub const BODY: Text = Text { size: rems(0.875), weight: FontWeight::NORMAL, line_height: phi() };
+    pub const LABEL: Text = Text { weight: FontWeight::SEMIBOLD, ..BODY };
+    pub const TITLE: Text = Text { size: rems(1.25), ..LABEL };
+}
+
+pub mod motion {
+    use std::time::Duration;
+
+    pub const QUICK: Duration = Duration::from_millis(120);
+    pub const STANDARD: Duration = Duration::from_millis(180);
+    pub const REVEAL: Duration = Duration::from_millis(350);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::typography::{BODY, CAPTION, LABEL, TITLE};
+    use gpui::{FontWeight, Styled, div, px};
+
+    #[test]
+    fn text_follows_the_window_size_and_keeps_the_selected_family() {
+        for (role, size, weight) in [
+            (CAPTION, 12., FontWeight::NORMAL),
+            (BODY, 14., FontWeight::NORMAL),
+            (LABEL, 14., FontWeight::SEMIBOLD),
+            (TITLE, 20., FontWeight::SEMIBOLD),
+        ] {
+            let mut label = role.apply(div());
+            let text = label.text_style();
+            assert!(text.font_family.is_none());
+            assert_eq!(text.font_weight, Some(weight));
+            assert_eq!(text.line_height, Some(role.line_height));
+            let font = text.font_size.unwrap();
+            assert_eq!(font.to_pixels(px(16.)), px(size));
+            assert_eq!(font.to_pixels(px(20.)), px(size * 1.25));
+        }
+    }
+}

@@ -12,10 +12,11 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName as L;
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::{Icon, v_flex};
+use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rf_ui::h_flex;
+use rf_ui::tokens::{radius, space, typography};
+use rf_ui::{h_flex, v_flex};
 
 use crate::glass_watch::{self, PopupGlass};
 #[cfg(target_os = "linux")]
@@ -252,6 +253,16 @@ fn nearest_enabled(shown: &[usize], choices: &[Choice], target: usize, forward: 
     }
 }
 
+/// Reserve the badge and its padding too, so it doesn't push the recommendation into the ellipsis.
+fn label_width(label: &str, badge: Option<&str>) -> f32 {
+    let extra = badge.map_or(0., |s| {
+        let padding = (space::SM.0 + 2. * space::BADGE_X.0) * 16.;
+        let caption = typography::CAPTION.size.0 / typography::BODY.size.0;
+        padding + 7.4 * caption * s.chars().count() as f32
+    });
+    7.4 * label.chars().count() as f32 + extra
+}
+
 fn open(key: SharedString, field: Bounds<Pixels>, choices: Vec<Choice>, window: &mut Window, cx: &mut App) {
     if choices.is_empty() {
         return;
@@ -263,12 +274,15 @@ fn open(key: SharedString, field: Bounds<Pixels>, choices: Vec<Choice>, window: 
     let (liquid, background) = material.resolve(auto_liquid, false, crate::settings::materials_available(), crate::settings::glass_available());
     let m = liquid::metrics(liquid);
     // wide enough for the longest label (estimated: the popup is sized before it is drawn); the leading tick column adds its width
-    let longest = choices.iter().map(|c| c.label.chars().count()).max().unwrap_or(0) as f32;
+    let longest = choices.iter().map(|c| {
+        let badge = (c.featured.is_some() && !c.disabled).then(|| t!("Yerleşik"));
+        label_width(&c.label, badge)
+    }).fold(0., f32::max);
     let column = liquid::has_tick_column(liquid, choices.iter().any(|c| c.selected));
     let fw = f32::from(field.size.width);
     // (the text, and so the letters' width, follows Settings › Appearance › "Text size")
     let scale = crate::settings::text_scale();
-    let w = ((longest * 7.4 + 64.) * scale + if column { liquid::TICK_COL } else { 0. }).clamp(fw.max(180.), fw.max(440. * scale));
+    let w = ((longest + 64.) * scale + if column { liquid::TICK_COL } else { 0. }).clamp(fw.max(180.), fw.max(440. * scale));
     let list_h = (choices.len() as f32 * m.row_h).min(LIST_MAX);
     let h = list_h + 2. * m.pad_y + if search { search_h() } else { 0. };
 
@@ -579,7 +593,6 @@ impl Render for SelectView {
                     .on_click(cx.listener(move |this, _, _, cx| this.pick(pos, cx)))
                 });
             let label = div()
-                .flex_1()
                 .min_w_0()
                 .overflow_hidden()
                 .text_ellipsis()
@@ -591,21 +604,19 @@ impl Render for SelectView {
                 Some(face) if !disabled => h_flex()
                     .flex_1()
                     .min_w_0()
-                    .gap_2()
-                    .items_center()
-                    .child(div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().font_family(face.clone()).font_weight(FontWeight::SEMIBOLD).text_color(p.accent).child(c.label.clone()))
+                    .gap(space::SM)
+                    .child(typography::LABEL.apply(label).font_family(face.clone()).text_color(p.accent))
                     .child(
-                        div()
+                        typography::CAPTION.apply(div())
                             .flex_shrink_0()
-                            .px_1p5()
-                            .rounded_full()
+                            .px(space::BADGE_X)
+                            .rounded(radius::PILL)
                             .bg(p.accent.opacity(0.14))
-                            .text_xs()
                             .text_color(p.accent)
                             .child(crate::t!("Yerleşik")),
                     )
                     .into_any_element(),
-                _ => label.into_any_element(),
+                _ => label.flex_1().into_any_element(),
             };
             list = list.child(if liquid {
                 // the tick at the leading edge, the others make room for it; no fill of its own: the capsule behind is the highlight
@@ -657,6 +668,13 @@ impl Render for SelectView {
 mod tests {
     use super::{Choice, anchor_moved, filter, first_enabled_index, fold, initial_hl, nearest_enabled, next_enabled};
     use gpui_kit::SharedString;
+
+    #[test]
+    fn featured_label_has_room_for_its_badge() {
+        let name = "Inal Sans (önerilen)";
+        assert!(super::label_width(name, Some("Yerleşik")) > super::label_width(name, None) + super::label_width("Yerleşik", None));
+        assert_eq!(super::label_width("İ", None), super::label_width("I", None));
+    }
 
     #[test]
     fn search_ignores_case_and_turkish_letters() {

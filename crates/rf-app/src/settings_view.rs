@@ -8,10 +8,11 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use gpui_kit::assets::IconName as L;
-use gpui_kit::component::{Icon, v_flex};
+use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rf_ui::h_flex;
+use rf_ui::tokens::{self, space, typography};
+use rf_ui::{h_flex, v_flex};
 #[cfg(windows)]
 use gpui_platform_windows::hybrid;
 #[cfg(target_os = "linux")]
@@ -244,7 +245,7 @@ fn selectable(id: String, text: &str) -> AnyElement {
 /// A setting's description: whole when short or when it fits in two lines, else cut (`desc_cut`) with "More" after it, which opens
 /// or closes the rest. A setting a search result was picked for shows its description whole.
 fn desc_view(p: &Palette, title: &str, desc: SharedString) -> AnyElement {
-    let text = div().text_xs().text_color(p.text_secondary);
+    let text = typography::CAPTION.apply(div()).text_color(p.text_secondary);
     let Some(at) = desc_cut(&desc).filter(|_| !never_cut(title)) else {
         return text.child(selectable(format!("desc-text-{title}"), &desc)).into_any_element();
     };
@@ -953,10 +954,10 @@ pub(crate) fn card_body_marked(p: &Palette, icon: L, title: SharedString, experi
     let marked = title.clone();
     let row = h_flex()
         .min_h(px(64.))
-        .px_4()
-        .py_3()
-        .gap_x_4()
-        .gap_y_2()
+        .px(space::LG)
+        .py(space::MD)
+        .gap_x(space::LG)
+        .gap_y(space::SM)
         .items_center()
         .flex_wrap()
         .child(
@@ -964,21 +965,21 @@ pub(crate) fn card_body_marked(p: &Palette, icon: L, title: SharedString, experi
             h_flex()
                 .flex_1()
                 .min_w(px(WORDS_MIN + 34.))
-                .gap_4()
+                .gap(space::LG)
                 .items_center()
                 .child(Icon::new(icon).size(px(18.)).flex_shrink_0().text_color(p.text))
                 .child(
                     v_flex()
                         .flex_1()
                         .min_w_0()
-                        .gap_0p5()
+                        .gap(space::XXS)
                         .child(
                             h_flex()
                                 .gap_2()
                                 .items_center()
                                 // (the title wraps inside the words' room: a long one, as the dock's ignored-apps row has, otherwise
                                 // stands on one line under the control and off the card, issue 3554)
-                                .child(div().flex_1().min_w_0().whitespace_normal().text_sm().child(title.clone()))
+                                .child(typography::BODY.apply(div()).flex_1().min_w_0().whitespace_normal().child(title.clone()))
                                 .when(experimental, |r| r.child(experimental_pill(p))),
                         )
                         .children(desc.map(|d| desc_view(p, &title, d))),
@@ -989,7 +990,7 @@ pub(crate) fn card_body_marked(p: &Palette, icon: L, title: SharedString, experi
 }
 
 pub(crate) fn shell(p: &Palette) -> Div {
-    v_flex().w_full().rounded(theme::RADIUS).bg(p.hover).border_1().border_color(p.border)
+    v_flex().w_full().rounded(theme::RADIUS).bg(p.hover).border(tokens::BORDER).border_color(p.border)
 }
 
 /// One setting row.
@@ -1239,7 +1240,7 @@ pub(crate) fn section(p: &Palette, title: &str) -> AnyElement {
     if CURRENT_PART.with(|c| c.get()).is_some_and(|sub| heading_repeats(title, crate::i18n::t(nav::info(sub).shown_name()))) {
         return div().into_any_element();
     }
-    div().pt_5().pb_1().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(title.to_string()).into_any_element()
+    typography::LABEL.apply(div()).pt_5().pb(space::XS).text_color(p.text).child(title.to_string()).into_any_element()
 }
 
 fn link_row(p: &Palette, id: &'static str, icon: L, title: &str, desc: Option<&str>, run: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
@@ -1298,7 +1299,7 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
     // (scrolls: the 13 entries need more than the 420 px the window may be as low as)
     let mut nav = v_flex().id("settings-nav").w(px(if strip { NAV_STRIP_W } else { NAV_W })).flex_shrink_0().h_full().overflow_y_scroll().px_3().pt_5().gap_0p5();
     if !strip {
-        nav = nav.child(div().px_2().pb_3().text_xl().font_weight(FontWeight::SEMIBOLD).child(t!("Ayarlar"))).child(
+        nav = nav.child(typography::TITLE.apply(div()).px(space::SM).pb(space::MD).child(t!("Ayarlar"))).child(
             h_flex()
                 .h(px(32.))
                 .mb_2()
@@ -1519,7 +1520,7 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
                                     .size_full(),
                                 )
                                 .children(path)
-                                .child(div().pb_2().text_xl().font_weight(FontWeight::SEMIBOLD).child(title))
+                                .child(typography::TITLE.apply(div()).pb(space::SM).child(title))
                                 .children(body),
                         )
                     },
@@ -4107,14 +4108,14 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         t!("Yazı tipi"),
         None,
         select_box("font", p, font_label, move |cx| {
-            std::iter::once(String::new())
-                .chain(font_choices(cx))
+            interface_fonts(font_choices(cx))
                 .map(|f| {
-                    let label = if f.is_empty() { t!("Varsayılan").to_string() } else { f.clone() };
                     let sel = f == current_font;
                     let built_in = f == crate::ui_font::INAL_SANS;
+                    let family = SharedString::from(f);
+                    let label = if built_in { t!("Inal Sans (önerilen)").into() } else if family.is_empty() { t!("Varsayılan").into() } else { family.clone() };
                     let choice = Choice::new(label, sel, move |_, cx| {
-                        let name = if f.is_empty() { None } else { Some(f.clone()) };
+                        let name = if family.is_empty() { None } else { Some(family.to_string()) };
                         settings::update(cx, |s| s.font = name)
                     });
                     if built_in { choice.featured(crate::ui_font::INAL_SANS) } else { choice }
@@ -4749,6 +4750,13 @@ fn font_choices(cx: &App) -> Vec<String> {
     // the built-in Inal Sans is in the list too, beside the installed fonts
     crate::ui_font::register(cx);
     built_in_first(sort_font_names(crate::themes::personal_fonts(cx)))
+}
+
+/// Only the interface picker offers Inal Sans ahead of the system default.
+fn interface_fonts(names: Vec<String>) -> impl Iterator<Item = String> {
+    let mut names = names.into_iter().peekable();
+    let recommended = names.next_if(|name| name == crate::ui_font::INAL_SANS);
+    recommended.into_iter().chain(std::iter::once(String::new())).chain(names)
 }
 
 /// The built-in Inal Sans at the head of the list (the user, 2026-12-18), the installed fonts after it as they were.
@@ -8233,6 +8241,14 @@ mod hyperglass_tests {
 #[cfg(test)]
 mod font_tests {
     use super::sort_font_names;
+
+    #[test]
+    fn the_recommendation_keeps_its_family_name_and_the_default_stays_available() {
+        let choices = |names: &[&str]| super::interface_fonts(names.iter().map(|s| s.to_string()).collect()).collect::<Vec<_>>();
+        assert_eq!(choices(&["Inal Sans", "Arial"]), ["Inal Sans", "", "Arial"]);
+        assert_eq!(choices(&["Arial"]), ["", "Arial"]);
+        assert_eq!(choices(&[]), [""]);
+    }
 
     #[test]
     fn the_built_in_font_heads_the_font_list() {
