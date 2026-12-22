@@ -512,12 +512,24 @@ fn abort_active(active: &mut Option<ActiveFile>, done: &mut u64) {
     }
 }
 
+/// Returns a `STREAM_CHUNK`-sized buffer from `free_rx` when available, avoiding per-chunk heap allocations on large streams.
+fn take_chunk_buf(free_rx: &std::sync::mpsc::Receiver<Vec<u8>>) -> Vec<u8> {
+    match free_rx.try_recv() {
+        Ok(mut buf) if buf.capacity() == STREAM_CHUNK => {
+            buf.resize(STREAM_CHUNK, 0);
+            buf
+        }
+        _ => vec![0u8; STREAM_CHUNK],
+    }
+}
+
 /// Reads one virtual file item from `data` and streams its bytes to `tx`, stopping early if `stop` is set or `tx` disconnects.
 fn stream_item(
     data: &IDataObject,
     contents: u16,
     p: &Planned,
     tx: &std::sync::mpsc::SyncSender<StreamEvent>,
+    free_rx: &std::sync::mpsc::Receiver<Vec<u8>>,
     stop: &AtomicBool,
 ) -> anyhow::Result<()> {
     let medium = ask(data, contents, p.index as i32, (TYMED_ISTREAM.0 | TYMED_HGLOBAL.0 | TYMED_ISTORAGE.0) as u32)
@@ -533,7 +545,7 @@ fn stream_item(
             if stop.load(Ordering::Acquire) {
                 return Ok(());
             }
-            let mut buf = vec![0u8; STREAM_CHUNK];
+            let mut buf = take_chunk_buf(free_rx);
             let mut got = 0u32;
             unsafe { stream.Read(buf.as_mut_ptr() as *mut c_void, buf.len() as u32, Some(&mut got)) }
                 .ok()
@@ -573,6 +585,7 @@ fn produce_data_object(
     dest: &Path,
     clash: Clash,
     tx: &std::sync::mpsc::SyncSender<StreamEvent>,
+    free_rx: &std::sync::mpsc::Receiver<Vec<u8>>,
     stop: &AtomicBool,
 ) {
     let (group, contents) = formats();
@@ -616,7 +629,7 @@ fn produce_data_object(
         if tx.send(StreamEvent::StartFile(idx)).is_err() {
             return;
         }
-        match stream_item(data, contents, p, tx, stop) {
+        match stream_item(data, contents, p, tx, free_rx, stop) {
             Ok(()) => {
                 if stop.load(Ordering::Acquire) || tx.send(StreamEvent::EndFile).is_err() {
                     return;
@@ -659,6 +672,7 @@ where
     F: FnOnce() -> anyhow::Result<IDataObject> + Send + 'static,
 {
     let (tx, rx) = std::sync::mpsc::sync_channel::<StreamEvent>(STREAM_QUEUE);
+    let (free_tx, free_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(STREAM_QUEUE + 1);
     let stop = std::sync::Arc::new(AtomicBool::new(false));
     let stop_bg = stop.clone();
     let dest_owned = dest.to_path_buf();
@@ -676,7 +690,7 @@ where
             }
             let _ole = Ole(unsafe { OleInitialize(None) }.is_ok());
             match open_data() {
-                Ok(data) => produce_data_object(&data, &dest_owned, clash, &tx, &stop_bg),
+                Ok(data) => produce_data_object(&data, &dest_owned, clash, &tx, &free_rx, &stop_bg),
                 Err(e) => {
                     let _ = tx.send(StreamEvent::Fatal(format!("{e:#}")));
                 }
@@ -761,21 +775,26 @@ where
                 }
             }
             Some(StreamEvent::Chunk(bytes)) => {
+                let mut write_failed = false;
                 if let Some(a) = active.as_mut() {
                     if let Err(e) = a.file.write_all(&bytes) {
                         let idx = a.idx;
                         abort_active(&mut active, &mut done);
                         fail(&mut out, &planned[idx], e.to_string());
-                        continue;
+                        write_failed = true;
+                    } else {
+                        done += bytes.len() as u64;
+                        progress(Progress { bytes: (done, total), files: (finished, files), current: None });
                     }
-                    done += bytes.len() as u64;
-                    progress(Progress { bytes: (done, total), files: (finished, files), current: None });
-                    if cancel.load(Ordering::Relaxed) {
-                        abort_active(&mut active, &mut done);
-                        stop.store(true, Ordering::Release);
-                        out.cancelled = true;
-                        break;
-                    }
+                }
+                if bytes.capacity() == STREAM_CHUNK {
+                    let _ = free_tx.try_send(bytes);
+                }
+                if !write_failed && active.is_some() && cancel.load(Ordering::Relaxed) {
+                    abort_active(&mut active, &mut done);
+                    stop.store(true, Ordering::Release);
+                    out.cancelled = true;
+                    break;
                 }
             }
             Some(StreamEvent::EndFile) => {
