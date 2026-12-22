@@ -38,6 +38,18 @@ enum SelfTest {
               "a sidebar drop can move a section to either end or leave it in place")
 
         do {
+            let fakeLib = root.appendingPathComponent("Library")
+            let cloud = fakeLib.appendingPathComponent("CloudStorage")
+            try fm.createDirectory(at: cloud.appendingPathComponent("GoogleDrive-work"), withIntermediateDirectories: true)
+            try Data().write(to: cloud.appendingPathComponent("stray-deck.pptx"))
+            let places = SidebarView.cloudPlaces(in: fakeLib)
+            check(places.count == 1 && places[0].title == "Google Drive",
+                  "cloudPlaces lists only folders in CloudStorage and skips stray files")
+        } catch {
+            check(false, "cloudPlaces fixture failed: \(error)")
+        }
+
+        do {
             let folder = try Folder.open(path: a.path, column: .name, ascending: true, foldersFirst: true, showHidden: false)
             let tab = BrowserTab(url: a)
             tab.folder = folder
