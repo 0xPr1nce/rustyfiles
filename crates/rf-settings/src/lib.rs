@@ -1998,6 +1998,10 @@ pub struct Settings {
     /// With nothing typed, HyperSearch lists what was opened lately; off: it shows nothing until something is typed (issue 41:
     /// "Add an option to show/hide recent searches").
     pub quick_search_recent: bool,
+    /// HyperSearch as a narrow bar with round corners that springs open in the upper part of the screen; off: the ordinary window.
+    pub quick_search_bar: bool,
+    /// How far (right, down, logical px) the user has moved that bar from its own place; `None`: not moved.
+    pub quick_search_bar_moved: Option<[f32; 2]>,
     /// The command palette (Ctrl+Shift+P) lists past folders among the commands once something is typed (`folder_history`). Off:
     /// commands only; Ctrl+P still searches past folders.
     pub palette_folder_history: bool,
@@ -2759,6 +2763,8 @@ impl Default for Settings {
             quick_search_bookmarks: true,
             quick_search_file_limit: crate::DEFAULT_FILE_RESULT_LIMIT,
             quick_search_recent: true,
+            quick_search_bar: false,
+            quick_search_bar_moved: None,
             palette_folder_history: true,
             tab_focus_cycle: false,
             usb_stop_hotkey: false,
