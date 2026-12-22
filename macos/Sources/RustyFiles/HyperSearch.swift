@@ -39,7 +39,7 @@ extension AppSettings {
 /// names or about HyperSearch, so a search in file contents can use it the same way.
 final class SpotlightQuery: NSObject, @unchecked Sendable {
     private let query = NSMetadataQuery()
-    private let queue = OperationQueue()
+    private let queue: OperationQueue
     private let limit: Int
     private let found: ([String], Bool) -> Void
     // both on the queue only
@@ -49,11 +49,15 @@ final class SpotlightQuery: NSObject, @unchecked Sendable {
     /// `found` gets the paths that are new and whether that was all, on the query's queue. The
     /// search ends by itself after `limit` paths. The scope to start with is the local disks;
     /// the "indexed" one (NSMetadataQueryIndexedLocalComputerScope) finds nothing on macOS 27.2.
-    init(_ predicate: NSPredicate, scopes: [Any] = [NSMetadataQueryLocalComputerScope], limit: Int, found: @escaping ([String], Bool) -> Void) {
+    /// Two questions can share one `queue` (it must run one operation at a time), so the one who
+    /// asked gets both answers on the same queue.
+    init(_ predicate: NSPredicate, scopes: [Any] = [NSMetadataQueryLocalComputerScope], limit: Int, queue: OperationQueue? = nil,
+         found: @escaping ([String], Bool) -> Void) {
         self.limit = limit
         self.found = found
+        self.queue = queue ?? OperationQueue()
         super.init()
-        queue.maxConcurrentOperationCount = 1
+        self.queue.maxConcurrentOperationCount = 1
         query.predicate = predicate
         query.searchScopes = scopes
         query.operationQueue = queue
@@ -119,17 +123,50 @@ enum HyperSearchMatch {
     /// The condition: every typed word somewhere in the name, whatever its case and accents.
     /// nil when nothing is typed.
     static func predicate(_ typed: String) -> NSPredicate? {
-        let each = words(typed).map { word -> NSPredicate in
-            // a typed * or ? is that character, not a wildcard
-            var plain = ""
-            for c in word {
-                if c == "\\" || c == "*" || c == "?" { plain.append("\\") }
-                plain.append(c)
-            }
-            return NSPredicate(format: "kMDItemFSName LIKE[cd] %@", "*" + plain + "*")
-        }
+        let each = words(typed).map { NSPredicate(format: "kMDItemFSName LIKE[cd] %@", pattern($0)) }
         // NSMetadataQuery throws on an AND of one condition
         return each.isEmpty ? nil : each.count == 1 ? each[0] : NSCompoundPredicate(andPredicateWithSubpredicates: each)
+    }
+
+    /// The word anywhere in a name: a typed * or ? is that character, not a wildcard.
+    private static func pattern(_ word: String) -> String {
+        var plain = ""
+        for c in word {
+            if c == "\\" || c == "*" || c == "?" { plain.append("\\") }
+            plain.append(c)
+        }
+        return "*" + plain + "*"
+    }
+
+    /// The most apps a search takes from Spotlight: 367 on a developer's Mac in all, most of
+    /// them helpers inside other apps.
+    static let appLimit = 1_000
+
+    /// The condition for apps: an app, with every typed word in its name or in the name macOS
+    /// shows for it (that one is in the user's language, "Kalkulator" for Calculator.app in
+    /// Croatian). nil when nothing is typed.
+    static func appPredicate(_ typed: String) -> NSPredicate? {
+        let each = words(typed).map { word -> NSPredicate in
+            NSPredicate(format: "kMDItemFSName LIKE[cd] %@ OR kMDItemDisplayName LIKE[cd] %@", pattern(word), pattern(word))
+        }
+        guard !each.isEmpty else { return nil }
+        let app = NSPredicate(format: "kMDItemContentType == %@", "com.apple.application-bundle")
+        return NSCompoundPredicate(andPredicateWithSubpredicates: [app] + each)
+    }
+
+    /// The folders a person starts apps from (what Launchpad and Spotlight list). Spotlight also
+    /// knows the helpers inside apps and the copies apps keep in the Library (Discord, updaters,
+    /// test builds): on one Mac 236 of its 367 apps were in /System/Library alone.
+    private static let appFolders = ["/Applications/", "/System/Applications/", "/System/Library/CoreServices/Applications/"]
+
+    /// Whether a found app is one to list: in an app folder or a folder inside one (Utilities),
+    /// not inside another package, or Finder.
+    static func keepsApp(_ path: String, home: String, isPackage: (String) -> Bool) -> Bool {
+        if path == "/System/Library/CoreServices/Finder.app" { return true }
+        guard let folder = (appFolders + [home + "/Applications/"]).first(where: { path.hasPrefix($0) }) else { return false }
+        let parts = path.dropFirst(folder.count).split(separator: "/")
+        guard let last = parts.last, last.lowercased().hasSuffix(".app") else { return false }
+        return !parts.dropLast().contains { $0.hasPrefix(".") || isPackage(String($0)) }
     }
 
     private static func fold(_ s: String) -> String { s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
@@ -202,6 +239,11 @@ enum HyperSearchMatch {
     /// One kept answer with what its place in the list depends on.
     struct Ranked {
         let path: String
+        /// The name that is shown: an app's is the one macOS shows.
+        let name: String
+        let isApp: Bool
+        /// An app with each word at the start of a word of its name: it goes above the files.
+        let appFirst: Bool
         /// `match` for each word, added up.
         let match: Int
         let depth: Int
@@ -211,30 +253,47 @@ enum HyperSearchMatch {
         let score: Int
     }
 
-    /// Best first: how the name has the words, then the item nearer the top of the disk, then
-    /// a word that is the whole name, then the palette's measure, then by path so that the
-    /// order holds still from one batch to the next. Nearness comes before the finer measures:
+    /// Best first: an app whose words of its name start with the typed words, then how the name
+    /// has the words, then an app before a file, then the item nearer the top of the disk, then
+    /// a word that is the whole name, then the palette's measure, then by path so that the order
+    /// holds still from one batch to the next. Apps go first as in Spotlight: with "settings"
+    /// typed, System Settings was behind every settings.gradle.kts, because the file's name
+    /// starts with the word and the app's second word does. An app with the word only inside
+    /// a word ("do" in "Shadowdo") is not put first. Nearness comes before the finer measures:
     /// with "do" typed, Documents and Downloads in the home folder were behind every "DO.js"
     /// and "docs" deep inside the projects, and out of the list.
     static func before(_ a: Ranked, _ b: Ranked) -> Bool {
+        if a.appFirst != b.appFirst { return a.appFirst }
         if a.match != b.match { return a.match > b.match }
+        if a.isApp != b.isApp { return a.isApp }
         if a.depth != b.depth { return a.depth < b.depth }
         if a.whole != b.whole { return a.whole > b.whole }
         if a.score != b.score { return a.score > b.score }
         return a.path.localizedStandardCompare(b.path) == .orderedAscending
     }
 
-    /// The list after a batch: the batch's paths that are kept join the best so far, in order,
-    /// and the list is cut to `kept`.
-    static func merge(_ best: [Ranked], with paths: [String], words: [String], home: String, isPackage: (String) -> Bool) -> [Ranked] {
+    /// The list after a batch: the batch's paths and apps that are kept join the best so far,
+    /// in order, and the list is cut to `kept`. `appName` is the name macOS shows for an app.
+    static func merge(_ best: [Ranked], with paths: [String], apps: [String] = [], words: [String], home: String,
+                      appName: (String) -> String = { ($0 as NSString).lastPathComponent }, isPackage: (String) -> Bool) -> [Ranked] {
         var all = best
-        for path in paths where keeps(path, home: home, isPackage: isPackage) {
-            let name = (path as NSString).lastPathComponent
-            guard named(name, words) else { continue }
+        // `name` is measured against the words, `shown` is listed
+        func add(_ path: String, _ name: String, isApp: Bool, shown: String? = nil) {
             all.append(Ranked(
-                path: path, match: words.reduce(0) { $0 + match(name, $1) }, depth: path.split(separator: "/").count,
+                path: path, name: shown ?? name, isApp: isApp, appFirst: isApp && words.allSatisfy { match(name, $0) >= 2 }, match: words.reduce(0) { $0 + match(name, $1) }, depth: path.split(separator: "/").count,
                 whole: words.filter { isName(name, $0) }.count,
                 score: words.reduce(0) { $0 + (CommandPalette.score($1, name) ?? 0) }))
+        }
+        for path in paths where keeps(path, home: home, isPackage: isPackage) {
+            let name = (path as NSString).lastPathComponent
+            if named(name, words) { add(path, name, isApp: false) }
+        }
+        for path in apps where keepsApp(path, home: home, isPackage: isPackage) {
+            // measured by the name macOS shows, or by the file's name when only that one has the
+            // words ("calc" finds Calculator.app when macOS shows it as "Kalkulator"); listed by
+            // the name macOS shows either way
+            let shown = appName(path), file = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+            if named(shown, words) { add(path, shown, isApp: true) } else if named(file, words) { add(path, file, isApp: true, shown: shown) }
         }
         all.sort(by: before)
         return Array(all.prefix(kept))
@@ -244,67 +303,99 @@ enum HyperSearchMatch {
 /// One row of HyperSearch's list.
 struct HyperSearchRow {
     let url: URL
-    /// A folder that opens as one (a package is one item).
+    /// What the row shows: the file's name, or for an app the name macOS shows.
+    let name: String
+    /// A folder that opens as one (a package is one item, so an app starts with Return).
     let isFolder: Bool
     let icon: NSImage
 
     /// nil when the item is gone.
-    init?(_ path: String) {
+    init?(_ path: String, name: String? = nil) {
         let url = URL(fileURLWithPath: path)
         guard let v = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey]) else { return nil }
         self.url = url
+        self.name = name ?? url.lastPathComponent
         isFolder = v.isDirectory == true && v.isPackage != true
         icon = NSWorkspace.shared.icon(forFile: path)
     }
 }
 
-/// The search for one typed text: Spotlight's batches are filtered, put in order and made into
-/// rows (is it a folder, its icon) on the query's queue, and `show` gets each finished list
-/// there, with whether it is the last one.
+/// The search for one typed text: two questions to Spotlight, one for files and folders and one
+/// for apps, on one queue. Their batches are filtered, put in order and made into rows (is it a
+/// folder, its icon) there, and `show` gets each finished list there, with whether it is the
+/// last one.
 private final class HyperSearchRun: @unchecked Sendable {
     private var query: SpotlightQuery?
+    private var appQuery: SpotlightQuery?
+    private let queue = OperationQueue()
     private let extra: Set<String>
-    // the rest on the query's queue only
+    private let words: [String]
+    private let home = NSHomeDirectory()
+    private let show: ([HyperSearchRow], Bool) -> Void
+    // the rest on the queue only
     private var best: [HyperSearchMatch.Ranked] = []
     private var rows: [String: HyperSearchRow?] = [:]
     private var packages: [String: Bool] = [:]
     private var shown: [String]?
     private var seen: Set<String> = []
+    /// Apart from `seen`: the files' question finds the apps too (by their names), and leaves them out.
+    private var seenApps: Set<String> = []
+    private var listedHome = false
+    private var filesDone = false
+    private var appsDone = false
 
     /// nil when nothing is typed. `packageExtensions` is Settings' list of package extensions.
     init?(_ typed: String, packageExtensions: Set<String>, show: @escaping ([HyperSearchRow], Bool) -> Void) {
-        guard let predicate = HyperSearchMatch.predicate(typed) else { return nil }
+        guard let predicate = HyperSearchMatch.predicate(typed), let apps = HyperSearchMatch.appPredicate(typed) else { return nil }
         extra = packageExtensions
-        let words = HyperSearchMatch.words(typed)
-        let home = NSHomeDirectory()
-        query = SpotlightQuery(predicate, limit: HyperSearchMatch.limit) { [weak self] paths, done in
-            guard let self else { return }
-            var paths = paths
-            // The home folder's own items come from the disk as well, with the first batch.
-            // Spotlight leaves Desktop, Documents and Downloads out for an app that macOS
-            // has not let into them, and after the user allows it, an app that is already
-            // running still does not get those three folders themselves until it starts again
-            // (measured on macOS 27.2.1: what is inside them arrives a few seconds later).
-            if seen.isEmpty {
-                paths += ((try? FileManager.default.contentsOfDirectory(atPath: home)) ?? []).map { home + "/" + $0 }
-            }
-            paths = paths.filter { self.seen.insert($0).inserted }
-            best = HyperSearchMatch.merge(best, with: paths, words: words, home: home) { self.isPackage($0) }
-            // a batch that changed nothing in the list is not drawn again
-            let now = best.map(\.path)
-            guard done || now != shown else { return }
-            shown = now
-            show(now.compactMap { self.row($0) }, done)
+        words = HyperSearchMatch.words(typed)
+        self.show = show
+        query = SpotlightQuery(predicate, limit: HyperSearchMatch.limit, queue: queue) { [weak self] paths, done in
+            self?.take(paths, apps: false, done: done)
+        }
+        appQuery = SpotlightQuery(apps, limit: HyperSearchMatch.appLimit, queue: queue) { [weak self] paths, done in
+            self?.take(paths, apps: true, done: done)
         }
     }
 
-    func start() { query?.start() }
-    func stop() { query?.stop() }
+    func start() {
+        query?.start()
+        appQuery?.start()
+    }
 
-    private func row(_ path: String) -> HyperSearchRow? {
-        if let known = rows[path] { return known }
-        let row = HyperSearchRow(path)
-        rows[path] = row
+    func stop() {
+        query?.stop()
+        appQuery?.stop()
+    }
+
+    /// A batch of either question; the list is done when both are.
+    private func take(_ found: [String], apps: Bool, done: Bool) {
+        var paths = found
+        // The home folder's own items come from the disk as well, with the first batch.
+        // Spotlight leaves Desktop, Documents and Downloads out for an app that macOS
+        // has not let into them, and after the user allows it, an app that is already
+        // running still does not get those three folders themselves until it starts again
+        // (measured on macOS 27.2.1: what is inside them arrives a few seconds later).
+        if !apps, !listedHome {
+            listedHome = true
+            paths += ((try? FileManager.default.contentsOfDirectory(atPath: home)) ?? []).map { home + "/" + $0 }
+        }
+        if apps { appsDone = appsDone || done } else { filesDone = filesDone || done }
+        let all = filesDone && appsDone
+        paths = apps ? paths.filter { seenApps.insert($0).inserted } : paths.filter { seen.insert($0).inserted }
+        best = HyperSearchMatch.merge(best, with: apps ? [] : paths, apps: apps ? paths : [], words: words, home: home,
+                                      appName: { FileManager.default.displayName(atPath: $0) }) { self.isPackage($0) }
+        // a batch that changed nothing in the list is not drawn again
+        let now = best.map(\.path)
+        guard all || now != shown else { return }
+        shown = now
+        show(best.compactMap { row($0) }, all)
+    }
+
+    private func row(_ ranked: HyperSearchMatch.Ranked) -> HyperSearchRow? {
+        if let known = rows[ranked.path] { return known }
+        let row = HyperSearchRow(ranked.path, name: ranked.isApp ? ranked.name : nil)
+        rows[ranked.path] = row
         return row
     }
 
@@ -355,8 +446,9 @@ enum HyperSearchAccess {
 
 /// HyperSearch (the Windows app's quick search, Alt+Space there): a field and a list over
 /// whatever app is in front, opened by a shortcut of its own (Settings › General › Startup). It finds
-/// files and folders by name in the index macOS keeps. Return opens: a folder in rustyfiles,
-/// anything else with its app; ⌘Return shows the item in its folder, in rustyfiles. Esc, the
+/// apps, files and folders by name in the index macOS keeps. Return opens: a folder in rustyfiles,
+/// an app by starting it, anything else with its app; ⌘Return shows the item in its folder, in
+/// rustyfiles. Esc, the
 /// shortcut again or a click elsewhere closes it. The panel takes the keyboard without bringing
 /// rustyfiles forward, so the app in front stays in front and has the keyboard back after Esc
 /// (discussion 3314).
@@ -409,7 +501,7 @@ final class HyperSearch: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
     private let field = NSTextField()
     private let table = NSTableView()
     private let scroll = NSScrollView()
-    private let nothing = NSTextField(labelWithString: String(localized: "No files or folders found"))
+    private let nothing = NSTextField(labelWithString: String(localized: "Nothing found"))
     private let width: CGFloat = 680
     private let rowHeight: CGFloat = 44
     private let maxRows = 10
@@ -451,7 +543,7 @@ final class HyperSearch: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
         field.drawsBackground = false
         field.focusRingType = .none
         field.font = .systemFont(ofSize: 17)
-        field.placeholderString = String(localized: "Search files and folders")
+        field.placeholderString = String(localized: "Search apps, files and folders")
         field.delegate = self
         field.cell?.isScrollable = true
         field.cell?.wraps = false
@@ -644,7 +736,7 @@ private final class HyperSearchPanel: NSPanel {
     }
 }
 
-/// A found item: its icon, its name, and the folder it is in under the name.
+/// A found item: its icon, its name (an app's as macOS shows it), and the folder it is in under the name.
 private final class HyperSearchRowView: NSTableCellView {
     static let id = NSUserInterfaceItemIdentifier("hyperSearchRow")
 
@@ -665,7 +757,7 @@ private final class HyperSearchRowView: NSTableCellView {
         let para = NSMutableParagraphStyle()
         para.lineBreakMode = .byTruncatingMiddle
         let textW = bounds.width - 48 - 12
-        (row.url.lastPathComponent as NSString).draw(
+        (row.name as NSString).draw(
             in: NSRect(x: 48, y: h / 2 - 1, width: textW, height: 18),
             withAttributes: [.font: NSFont.systemFont(ofSize: 13.5), .foregroundColor: p.text, .paragraphStyle: para])
         // the folder, with ~ for the home folder
