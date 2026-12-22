@@ -1295,12 +1295,16 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
     // width; the title and the search box are the full list's.
     let strip = nav_is_strip(ui(cx).pane_w);
     // (scrolls: the 13 entries need more than the 420 px the window may be as low as)
-    let mut nav = v_flex().id("settings-nav").w(px(if strip { NAV_STRIP_W } else { NAV_W })).flex_shrink_0().h_full().overflow_y_scroll().px_3().pt_5().gap_0p5();
+    let mut nav = v_flex().id("settings-nav").w(px(if strip { NAV_STRIP_W } else { NAV_W })).flex_shrink_0().h_full().overflow_y_scroll().px_3();
+    // (no gap between the rows, or the pointer moving from one to the next is over neither: each row's hit area takes half of the
+    // 2 px on either side. What stands above them gives the first row's half back, so that nothing moves)
+    nav = if strip { nav.pt(rems(1.1875)) } else { nav.pt_5() };
     if !strip {
         nav = nav.child(div().px_2().pb_3().text_xl().font_weight(FontWeight::SEMIBOLD).child(t!("Ayarlar"))).child(
             h_flex()
                 .h(px(32.))
-                .mb_2()
+                .mt_0p5()
+                .mb(rems(0.5625))
                 .px_2()
                 .gap_1()
                 .items_center()
@@ -1317,38 +1321,48 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
     // owns the lens and takes the lens out when no pane does.
     let lens = lens_owner && crate::glass::shown(crate::look::window::hwnd_of(window));
     // (a category with no sub-page ready yet is not listed: the pages are moved into their places one by one)
-    for (i, (cat, icon, label)) in nav::CATS.iter().copied().filter(|c| !nav::subs(c.0).is_empty()).enumerate() {
+    let cats: Vec<_> = nav::CATS.iter().copied().filter(|c| !nav::subs(c.0).is_empty()).collect();
+    let count = cats.len();
+    for (i, (cat, icon, label)) in cats.into_iter().enumerate() {
         let on = cat == at.cat;
+        // (the row is drawn inside its hit area, so its hover comes from the area)
+        let group: SharedString = format!("set-nav-{i}").into();
+        let row = h_flex()
+            .h(px(36.))
+            .when(!strip, |d| d.px_3())
+            .when(strip, |d| d.justify_center())
+            .gap_3()
+            .items_center()
+            .relative()
+            .rounded(if lens { crate::glass::row_radius(36.) } else { theme::RADIUS_SM })
+            .text_sm()
+            .when(on && !lens, |d| d.bg(p.selection).child(theme::selection_pill(p)))
+            .when(on && lens && crate::glass::lens_phase(crate::look::window::hwnd_of(window), crate::glass::SLOT_SETTINGS) != crate::glass::LensPhase::Rest, |d| {
+                d.child(crate::glass::lens_stand_in(p.dark, 36.))
+            })
+            .when(on && lens, |d| d.child(crate::glass::lens_probe(crate::glass::SLOT_SETTINGS, crate::glass::key_of(&i))))
+            .when(!on, |d| d.group_hover(group.clone(), |s| s.bg(p.hover)))
+            .child(Icon::new(icon).size(px(16.)).text_color(if on { p.accent } else { p.text_secondary }))
+            .when(!strip, |d| {
+                // (the pill never shrinks; a long page name gives way, with "…": the Russian pill was cut, a Discord report)
+                d.child(
+                    h_flex()
+                        .min_w_0()
+                        .gap_2()
+                        .items_center()
+                        .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(crate::i18n::t(label))),
+                )
+            });
         nav = nav.child(
-            h_flex()
+            v_flex()
                 .id(("set-nav", i))
-                .h(px(36.))
-                .when(!strip, |d| d.px_3())
+                .group(group)
+                // (none under the last row: the list would scroll 1 px further)
+                .pt(rems(0.0625))
+                .when(i + 1 < count, |d| d.pb(rems(0.0625)))
                 .when(strip, |d| {
                     let tip: SharedString = crate::i18n::t(label).into();
-                    d.justify_center().tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
-                })
-                .gap_3()
-                .items_center()
-                .relative()
-                .rounded(if lens { crate::glass::row_radius(36.) } else { theme::RADIUS_SM })
-                .text_sm()
-                .when(on && !lens, |d| d.bg(p.selection).child(theme::selection_pill(p)))
-                .when(on && lens && crate::glass::lens_phase(crate::look::window::hwnd_of(window), crate::glass::SLOT_SETTINGS) != crate::glass::LensPhase::Rest, |d| {
-                    d.child(crate::glass::lens_stand_in(p.dark, 36.))
-                })
-                .when(on && lens, |d| d.child(crate::glass::lens_probe(crate::glass::SLOT_SETTINGS, crate::glass::key_of(&i))))
-                .when(!on, |d| d.hover(|s| s.bg(p.hover)))
-                .child(Icon::new(icon).size(px(16.)).text_color(if on { p.accent } else { p.text_secondary }))
-                .when(!strip, |d| {
-                    // (the pill never shrinks; a long page name gives way, with "…": the Russian pill was cut, a Discord report)
-                    d.child(
-                        h_flex()
-                            .min_w_0()
-                            .gap_2()
-                            .items_center()
-                            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(crate::i18n::t(label))),
-                    )
+                    d.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
                 })
                 .on_click({
                     let search = search.clone();
@@ -1359,7 +1373,8 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
                         search.update(cx, |s, cx| s.set_value("", window, cx));
                         window.refresh();
                     }
-                }),
+                })
+                .child(row),
         );
     }
     // (Ferry's page on screen shows this PC to everyone while it is: `ferry::page_seen`)
