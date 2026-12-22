@@ -195,6 +195,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     let leftList = FileListController()
     let rightList = FileListController()
     private var tabs: [BrowserTab] = []
+    var tabURLs: [URL] { tabs.map(\.url) }
     private var active = 0
     /// Dual pane: the right pane has the keyboard (and the address bar, Back, Up…).
     private var rightActive = false
