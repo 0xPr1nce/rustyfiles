@@ -1034,6 +1034,14 @@ fn recycle_bin_item(q: &str, lift: &impl Fn(&Target) -> i32) -> Option<Item> {
     Some(Item { score: s + lift(&target), title: title.to_string(), detail: t!("Klasör").to_string(), section: Section::Apps, target })
 }
 
+/// How well an app matches the folded query: by its display name, or a little lower by the file name of its program or a short
+/// name it is known by (`run_names.rs`).
+fn app_score(id: &str, name: &str, q: &str) -> Option<i32> {
+    let by_file = crate::run_names::app_file_stem(id).and_then(|stem| score(&stem, q));
+    let by_known = crate::run_names::known_names(id).iter().filter_map(|known| score(known, q)).max();
+    score_with(name, q, true).max(by_file.max(by_known).map(|s| s - FILE_NAME_MATCH))
+}
+
 /// The sources that need no file index and answer at once: installed apps, bookmarks (when asked for) and the web search, in that
 /// order. The dock's search shows these on every keystroke and the files when they arrive. `query` must not be blank.
 pub(crate) fn search_local(query: &str, engine: WebSearch, with_bookmarks: bool) -> Vec<Item> {
@@ -1047,9 +1055,7 @@ pub(crate) fn search_local(query: &str, engine: WebSearch, with_bookmarks: bool)
         .iter()
         .filter_map(|app| {
             let t = Target::App { id: app.id.clone(), name: app.name.clone() };
-            let by_name = score_with(&app.name, &q, true);
-            let by_file = crate::run_names::app_file_stem(&app.id).and_then(|stem| score(&stem, &q)).map(|s| s - FILE_NAME_MATCH);
-            let s = by_name.max(by_file)?;
+            let s = app_score(&app.id, &app.name, &q)?;
             Some(Item { score: s + lift(&t), title: app.name.clone(), detail: String::new(), section: Section::Apps, target: t })
         })
         .collect();
@@ -1057,7 +1063,7 @@ pub(crate) fn search_local(query: &str, engine: WebSearch, with_bookmarks: bool)
     // `services.msc`). Not offered when an app in the list is that very program (the app's own row stands for it).
     if let Some(exe) = crate::run_names::resolve(query.trim()) {
         let wanted = crate::run_names::stem_of(query.trim());
-        let an_app_is_it = listed.iter().any(|app| crate::run_names::app_file_stem(&app.id).is_some_and(|s| s == wanted));
+        let an_app_is_it = listed.iter().any(|app| crate::run_names::app_file_stem(&app.id).is_some_and(|s| s == wanted) || crate::run_names::known_names(&app.id).contains(&wanted.as_str()));
         if !an_app_is_it {
             let folder = exe.parent().map(|d| d.display().to_string()).unwrap_or_default();
             let t = Target::Path { path: exe.clone(), dir: false };
@@ -2149,7 +2155,7 @@ mod tests {
     }
 
     // (not `super::*`: gpui's own `test` attribute would come with it)
-    use super::{Bookmark, Section, Target, WebSearch, direct_web_url, drag_path, fold, parse_bookmarks, recycle_bin_item, score, score_with, search, web_url};
+    use super::{Bookmark, Section, Target, WebSearch, app_score, direct_web_url, drag_path, fold, parse_bookmarks, recycle_bin_item, score, score_with, search, web_url};
 
     #[test]
     fn punctuation_in_a_web_query_does_not_bring_back_unrelated_files() {
@@ -2206,6 +2212,19 @@ mod tests {
         assert!(score("Notepad", "note pad").is_some());
         // the match must start at a word of the name
         assert_eq!(score("PhoneNotes", "one note"), None);
+    }
+
+    #[test]
+    fn remote_desktop_is_found_by_its_short_names_in_any_language() {
+        let id = "Microsoft.Windows.RemoteDesktop";
+        for name in ["Remote Desktop Connection", "Uzak Masaüstü Bağlantısı"] {
+            for q in ["rdp", "mstsc", "mst"] {
+                assert!(app_score(id, name, q).is_some(), "{name}: {q}");
+            }
+        }
+        assert_eq!(app_score("Microsoft.Windows.Explorer", "File Explorer", "rdp"), None);
+        // the display name still ranks above the program's name
+        assert!(app_score(r"{GUID}\cmd.exe", "cmd", "cmd") > app_score(r"{GUID}\cmd.exe", "Command Prompt", "cmd"));
     }
 
     #[test]
