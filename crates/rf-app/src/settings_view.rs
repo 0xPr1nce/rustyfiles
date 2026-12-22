@@ -175,6 +175,33 @@ thread_local! {
     static DESC_FITS: std::cell::RefCell<std::collections::HashMap<(Option<EntityId>, String), bool>> = std::cell::RefCell::new(std::collections::HashMap::new());
     /// The view whose Settings page is being built (set by every [`render`]), for the keys of `DESC_FITS`.
     static DESC_OWNER: std::cell::Cell<Option<EntityId>> = const { std::cell::Cell::new(None) };
+    /// How the last long description of each Settings view was measured: the guess for one not measured yet (see [`desc_view`]).
+    static DESC_LAST: std::cell::RefCell<std::collections::HashMap<Option<EntityId>, DescMeasure>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// What it takes to lay out a description's lines: the width it has and the text it is drawn in, known only during layout.
+struct DescMeasure {
+    width: Pixels,
+    size: Pixels,
+    style: TextStyle,
+    text_system: std::rc::Rc<WindowTextSystem>,
+}
+
+impl DescMeasure {
+    fn fits_two_lines(&self, desc: SharedString) -> bool {
+        let run = self.style.to_run(desc.len());
+        let lines = self
+            .text_system
+            .shape_text(desc, self.size, &[run], Some(self.width), None)
+            .map_or(usize::MAX, |lines| lines.iter().map(|l| l.wrap_boundaries().len() + 1).sum());
+        lines <= 2
+    }
+}
+
+/// Whether a long description is drawn whole: always when a search picked its setting; else as it was measured, and before the
+/// first measurement as guessed (cut when there is nothing to guess from). Pure.
+fn desc_whole(found: bool, measured: Option<bool>, guess: impl FnOnce() -> Option<bool>) -> bool {
+    found || measured.or_else(guess).unwrap_or(false)
 }
 
 /// A description this long or shorter is shown whole; a longer one is cut between `DESC_CUT_FROM` and here (the user, 2026-12-07:
@@ -247,7 +274,9 @@ fn desc_view(p: &Palette, title: &str, desc: SharedString) -> AnyElement {
     let Some(at) = desc_cut(&desc).filter(|_| !never_cut(title)) else {
         return text.child(selectable(format!("desc-text-{title}"), &desc)).into_any_element();
     };
-    // Whether it fits is known only after layout: measured there, for the next frame.
+    // Whether it fits is known for sure only after layout: measured there, for the next frame. A row drawn cut and then whole
+    // changes its height, so until then it is guessed from the last width measured in this view (a page's rows have nearly all the
+    // same), and the measurement corrects a wrong guess.
     let fits_key = (DESC_OWNER.with(|o| o.get()), title.to_string());
     let measure_key = fits_key.clone();
     let measured = desc.clone();
@@ -255,11 +284,9 @@ fn desc_view(p: &Palette, title: &str, desc: SharedString) -> AnyElement {
         move |bounds, window, _| {
             let style = window.text_style();
             let size = style.font_size.to_pixels(window.rem_size());
-            let lines = window
-                .text_system()
-                .shape_text(measured.clone(), size, &[style.to_run(measured.len())], Some(bounds.size.width), None)
-                .map_or(usize::MAX, |lines| lines.iter().map(|l| l.wrap_boundaries().len() + 1).sum());
-            let fits = lines <= 2;
+            let measure = DescMeasure { width: bounds.size.width, size, style, text_system: window.text_system().clone() };
+            let fits = measure.fits_two_lines(measured.clone());
+            DESC_LAST.with(|l| l.borrow_mut().insert(measure_key.0, measure));
             // A refresh asked for while the window draws is dropped, so it gets a frame of its own.
             if DESC_FITS.with(|f| f.borrow_mut().insert(measure_key.clone(), fits)) != Some(fits) {
                 window.request_animation_frame();
@@ -270,7 +297,10 @@ fn desc_view(p: &Palette, title: &str, desc: SharedString) -> AnyElement {
     .absolute()
     .size_full();
     let found = FIND.with(|f| f.borrow().as_ref().is_some_and(|t| t.title == title));
-    if found || DESC_FITS.with(|f| f.borrow().get(&fits_key).copied()).unwrap_or(false) {
+    let known = DESC_FITS.with(|f| f.borrow().get(&fits_key).copied());
+    // (the search's pass over every page draws nothing: no guess there)
+    let guess = || DESC_LAST.with(|l| l.borrow().get(&fits_key.0).filter(|_| !collecting()).map(|m| m.fits_two_lines(desc.clone())));
+    if desc_whole(found, known, guess) {
         return text.relative().child(probe).child(selectable(format!("desc-text-{title}"), &desc)).into_any_element();
     }
     let open = DESC_OPEN.with(|o| o.borrow().contains(title));
@@ -744,7 +774,17 @@ pub(crate) fn switch(id: impl Into<ElementId>, p: &Palette, on: bool, toggle: im
     h_flex()
         .gap_3()
         .items_center()
-        .child(div().text_sm().text_color(p.text_secondary).child(if on { t!("Açık") } else { t!("Kapalı") }))
+        // (the box is as wide as the longer of the two words: if it changed with the switch, the words beside the control would wrap
+        // anew and the row would jump. The other word is there for its width only: unseen, and no height)
+        .child(
+            v_flex()
+                .items_end()
+                .text_sm()
+                .text_color(p.text_secondary)
+                .whitespace_nowrap()
+                .child(if on { t!("Açık") } else { t!("Kapalı") })
+                .child(div().h(px(0.)).overflow_hidden().invisible().child(if on { t!("Kapalı") } else { t!("Açık") })),
+        )
         .child(track)
         .into_any_element()
 }
@@ -8291,6 +8331,16 @@ mod desc_cut_tests {
     fn a_cut_after_a_full_stop_gets_no_ellipsis_and_one_inside_a_sentence_does() {
         assert_eq!(super::desc_short("One sentence. Two", 13), "One sentence.");
         assert_eq!(super::desc_short("one two three", 7), "one two…");
+    }
+
+    #[test]
+    fn a_measurement_goes_before_the_guess() {
+        use super::desc_whole;
+        assert!(!desc_whole(false, Some(false), || Some(true)));
+        assert!(desc_whole(false, Some(true), || Some(false)));
+        assert!(desc_whole(false, None, || Some(true)));
+        assert!(!desc_whole(false, None, || None), "nothing to guess from: cut");
+        assert!(desc_whole(true, Some(false), || None), "picked from the search: whole");
     }
 }
 
