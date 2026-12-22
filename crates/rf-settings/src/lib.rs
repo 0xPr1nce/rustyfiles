@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use gpui_kit::*;
+use gpui::{Global, Pixels, Window, WindowBackgroundAppearance, px};
 use serde::{Deserialize, Serialize};
 
 pub use rf_i18n::Lang;

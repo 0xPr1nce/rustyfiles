@@ -30,6 +30,7 @@ rf-convert.workspace = true
 rf-nearby.workspace = true
 rf-player.workspace = true
 rustdecoder.workspace = true
+gpui.workspace = true
 gpui-kit.workspace = true
 anyhow.workspace = true
 log.workspace = true

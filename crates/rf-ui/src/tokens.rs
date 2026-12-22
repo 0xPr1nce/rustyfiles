@@ -34,6 +34,9 @@ pub mod icon {
     pub const LG: Pixels = px(18.);
     pub const XL: Pixels = px(20.);
     pub const FIRST_LINE_INSET: Pixels = px(2.);
+    pub const TILE_FALLBACK: f32 = 0.6;
+    pub const PHOTO_FALLBACK: f32 = 0.4;
+    pub const PHOTO_PLACEHOLDER: Pixels = px(40.);
 }
 
 pub mod input {

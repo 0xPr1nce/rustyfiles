@@ -328,6 +328,57 @@ impl AssetSource for IconAssets {
     }
 }
 
+/// A file's space while its picture loads. Waiting for a system icon leaves the
+/// same square empty, without a container, hit target or inherited text style.
+pub struct LoadingIcon {
+    side: Pixels,
+    fallback: Option<(IconName, Hsla)>,
+}
+
+impl LoadingIcon {
+    #[inline]
+    pub fn new(side: Pixels, fallback: Option<(IconName, Hsla)>) -> Self {
+        Self { side, fallback }
+    }
+
+    fn layout(&self) -> Style {
+        Style { size: size(self.side.into(), self.side.into()), flex_shrink: 0., ..Default::default() }
+    }
+}
+
+impl Element for LoadingIcon {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
+        (window.request_layout(self.layout(), None, cx), ())
+    }
+
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), _: &mut Window, _: &mut App) {}
+
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), _: &mut (), window: &mut Window, cx: &mut App) {
+        if let Some((name, tint)) = self.fallback {
+            paint_icon(name, bounds, TransformationMatrix::unit(), tint, window, cx);
+        }
+    }
+}
+
+fn paint_icon(name: IconName, bounds: Bounds<Pixels>, transform: TransformationMatrix, tint: Hsla, window: &mut Window, cx: &mut App) {
+    if tint.a == 0. || bounds.size.width <= Pixels::ZERO || bounds.size.height <= Pixels::ZERO {
+        return;
+    }
+    // A failed atlas upload can leave the slot empty for this frame. Keep painting the row.
+    let _ = window.paint_svg(bounds, name.path().into(), None, transform, tint, cx);
+}
+
 /// Buttons and rows own the hit target and accessible label. The icon only needs
 /// a square in the layout and a tinted mask in GPUI's sprite atlas.
 pub struct Icon {
@@ -420,12 +471,8 @@ impl Element for Icon {
     fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut Hsla, _: &mut Window, _: &mut App) {}
 
     fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, tint: &mut Hsla, _: &mut (), window: &mut Window, cx: &mut App) {
-        if tint.a == 0. || bounds.size.width <= Pixels::ZERO || bounds.size.height <= Pixels::ZERO {
-            return;
-        }
         let transform = self.transform(bounds, window.scale_factor());
-        // A failed atlas upload can leave the slot empty for this frame. Keep painting the row.
-        let _ = window.paint_svg(bounds, self.name.path().into(), None, transform, *tint, cx);
+        paint_icon(self.name, bounds, transform, *tint, window, cx);
     }
 }
 
@@ -449,6 +496,19 @@ mod tests {
         assert_eq!(IconName::Grid2x2.path(), "icons/grid-2x2.svg");
         assert!(IconAssets.load("icons/missing.svg").unwrap().is_none());
         assert!(IconAssets.list("fonts/").unwrap().is_empty());
+    }
+
+    #[test]
+    fn loading_icons_reserve_the_same_square_with_or_without_a_symbol() {
+        for side in [icon::MD, px(52.) * icon::TILE_FALLBACK, px(83.) * icon::PHOTO_FALLBACK] {
+            for fallback in [None, Some((IconName::FileImage, blue()))] {
+                let loading = LoadingIcon::new(side, fallback);
+                let style = loading.layout();
+                assert_eq!(style.size, size(side.into(), side.into()));
+                assert_eq!(style.flex_shrink, 0.);
+                assert_eq!(loading.fallback, fallback);
+            }
+        }
     }
 
     #[test]

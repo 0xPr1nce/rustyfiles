@@ -2880,6 +2880,7 @@ impl FolderView {
         let alternating = cx.global::<crate::settings::Settings>().alternating_rows;
         let heat_now = cx.global::<crate::settings::Settings>().heatmap.then(now_ms);
         let p = Palette::for_window(window);
+        let row_icons = icons::RowIcons::new(cx.global::<crate::settings::Settings>(), p.dark);
         let compare_marks = self.compare_marks(cx);
         // (what a screen reader says after a name is made only while one is connected: it is a clock read and four strings a row)
         let a11y = window.is_a11y_active();
@@ -2889,12 +2890,8 @@ impl FolderView {
             let e = &self.entries[ei as usize];
             let selected = self.selected.contains(&ei);
             let heat = heat_now.and_then(|now| entry_heat(e, now, p.dark));
-            let parent = self.parent_of(ei).map(|d| d.to_path_buf());
-            let cat = parent.as_deref().map_or_else(|| icons::category(e), |d| self.images.update(cx, |c, cx| c.entry_category(d, e, cx)));
-            // (a folder shows what is in it, as in Details)
-            let previews = cx.global::<crate::settings::Settings>().show_thumbnails;
-            let shell_icon = parent.and_then(|d| self.images.update(cx, |c, cx| c.row_picture(&d, e, previews, cx)));
-            let overlay = self.overlay_of(ei, px(16.), cx);
+            let picture = row_icons.render(&self.images, self.parent_of(ei), e, None, cx);
+            let overlay = self.overlay_of(ei, icon::MD, cx);
             let e = &self.entries[ei as usize];
             let is_dir = e.is_dir();
             let dim = e.is_hidden() || e.is_cloud_placeholder() || (crate::cut_marks::any() && self.path_of(ei).is_some_and(|p| crate::cut_marks::is_cut(&p)));
@@ -2964,11 +2961,8 @@ impl FolderView {
                     .when_some(heat.filter(|_| !selected), |d, h| d.bg(h))
                     .when(!selected, |d| d.hover(|s| s.bg(if alternating { p.stripe_hover() } else { p.hover })))
                     .child(div().flex_shrink_0().relative().on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.icon_hit = true)).child(download_marked(link_marked(
-                        faded(match &shell_icon {
-                            Some(im) => img(im.clone()).size(icon::MD).flex_shrink_0().into_any_element(),
-                            None => icons::loading_icon(icons::icon_for(cat), icon::MD, theme::kind_color(cat, p.dark), is_dir),
-                        }, dim, icon::MD),
-                        px(16.),
+                        faded(picture, dim, icon::MD),
+                        icon::MD,
                         e.link,
                         overlay,
                     ), self.part_frac(ei))).when_some(self.path_of(ei).and_then(|p| crate::tags::first_color(&p, cx)), |d, c| d.child(crate::tags::corner_dot(c, p.card_bg))))
@@ -6494,7 +6488,8 @@ impl FolderView {
         });
         let e = &self.entries[ei as usize];
         let selected = self.selected.contains(&ei);
-        let cat = self.parent_of(ei).map(|d| d.to_path_buf()).map_or_else(|| icons::category(e), |d| self.images.update(cx, |c, cx| c.entry_category(&d, e, cx)));
+        let parent = self.parent_of(ei);
+        let cat = parent.map_or_else(|| icons::category(e), |d| self.images.update(cx, |c, cx| c.entry_category(d, e, cx)));
         // (hidden, a cloud file not on this PC, or cut: issue 201)
         let dim = e.is_hidden() || e.is_cloud_placeholder() || (crate::cut_marks::any() && self.path_of(ei).is_some_and(|p| crate::cut_marks::is_cut(&p)));
         // Settings → "Show thumbnails" off (or, for the List layout alone, its "in the List layout too"): the file type's icon
@@ -6505,13 +6500,13 @@ impl FolderView {
         };
         // the pixels the picture's box has on this screen: a picture that comes bigger is made to fit them (issue 253)
         let box_px = (f32::from(visual_px) * window.scale_factor()).ceil() as u32;
-        let thumb = self.parent_of(ei).map(|d| d.to_path_buf()).and_then(|d| {
+        let thumb = parent.and_then(|d| {
             self.images.update(cx, |c, cx| {
                 if thumbs_on {
-                    c.thumbnail_fit(&d, e, thumb_px, box_px, cx)
+                    c.thumbnail_fit(d, e, thumb_px, box_px, cx)
                 } else {
                     // (the tile's own size: the 32 px list icon stretched over a tile was blurred, issue 253)
-                    c.icon_sized(&d, e, thumb_px, cx)
+                    c.icon_sized(d, e, thumb_px, cx)
                 }
             })
         });
@@ -6529,15 +6524,15 @@ impl FolderView {
         // every plain folder, one per file type) instead of ours
         let placeholder = thumb.is_none() && cx.global::<crate::settings::Settings>().windows_placeholder_icons.applies(e.is_dir());
         let thumb = if placeholder {
-            self.parent_of(ei).map(|d| d.to_path_buf()).and_then(|d| self.images.update(cx, |c, cx| c.windows_icon(&d, e, thumb_px, cx)))
+            parent.and_then(|d| self.images.update(cx, |c, cx| c.windows_icon(d, e, thumb_px, cx)))
         } else {
             thumb
         };
-        let is_thumb = icons::has_thumbnail(e) && !placeholder;
         // The Photos layout draws a picture at its row's own size, not in a square box (`photo_cell`).
         if style == GridStyle::Photos && !e.is_dir() && matches!(cat, Category::Image | Category::Video) {
-            return Some(self.photo_cell(vi, ei, part, thumb, is_thumb, cat, dim, g, cx));
+            return Some(self.photo_cell(vi, ei, part, thumb, placeholder, cat, dim, g, cx));
         }
+        let is_thumb = !placeholder && icons::has_thumbnail(e);
         // a tagged item keeps the color of its first tag as a dot on its icon's corner (the sidebar tree and the Details list have
         // it too: issue 1011)
         let tag_dot = self.path_of(ei).and_then(|p| crate::tags::first_color(&p, cx));
@@ -6555,11 +6550,10 @@ impl FolderView {
                 let pic = if animated { pic.id(("anim-icon", ei as usize)).into_any_element() } else { pic.into_any_element() };
                 (pic, visual_px, (fw, fh))
             }
-            None => (
-                icons::loading_icon(icons::icon_for(cat), visual_px * 0.6, theme::kind_color(cat, p.dark), e.is_dir()),
-                visual_px * 0.6,
-                (visual_px, visual_px),
-            ),
+            None => {
+                let side = visual_px * icon::TILE_FALLBACK;
+                (icons::loading_icon(side, p.dark, (!placeholder).then_some(cat)), side, (visual_px, visual_px))
+            }
         };
         let visual = faded(visual, dim, drawn_px);
         // a video's thumbnail looked like a picture's: a small play mark in its corner (issue 452)
@@ -6868,23 +6862,23 @@ impl FolderView {
 
     /// One picture of the Photos layout: its thumbnail over the whole cell (`g.tile_w` by `g.row_h - 4`, which the layout made the
     /// picture's own shape, so nothing is cropped but a pixel or two), a play mark on a video, the checkbox and the selection ring.
-    /// `real`: `thumb` is the picture's own thumbnail, whose shape the layout learns (not Windows' icon while it is made).
+    /// Only the picture's own thumbnail tells us its shape. A Windows placeholder stays centered.
     #[allow(clippy::too_many_arguments)]
-    fn photo_cell(&mut self, vi: usize, ei: u32, part: Option<usize>, thumb: Option<Arc<RenderImage>>, real: bool, cat: Category, dim: bool, g: &GridCellCtx, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn photo_cell(&mut self, vi: usize, ei: u32, part: Option<usize>, thumb: Option<Arc<RenderImage>>, placeholder: bool, cat: Category, dim: bool, g: &GridCellCtx, cx: &mut Context<Self>) -> Stateful<Div> {
         let p = g.p;
         let (w, h) = (g.tile_w, g.row_h - px(4.));
         let selected = self.selected.contains(&ei);
         let renaming_here = self.renaming.as_ref().is_some_and(|(i, _)| *i == ei);
         let centered = |inner: AnyElement| div().size_full().flex().items_center().justify_center().rounded(px(4.)).bg(p.tile_bg).child(inner).into_any_element();
         let visual: AnyElement = match thumb {
-            Some(im) if real => {
+            Some(im) if !placeholder && icons::has_thumbnail(&self.entries[ei as usize]) => {
                 let size = im.size(0);
                 self.note_photo_aspect(ei, (size.width.0 as f32).max(1.) / (size.height.0 as f32).max(1.));
                 img(im).size_full().object_fit(ObjectFit::Cover).rounded(px(4.)).into_any_element()
             }
             // (Windows' icon for the type while the picture is made: small and in the middle, not stretched over the cell)
-            Some(im) => centered(img(im).size(px(40.)).object_fit(ObjectFit::Contain).into_any_element()),
-            None => centered(icons::loading_icon(icons::icon_for(cat), w.min(h) * 0.4, theme::kind_color(cat, p.dark), false)),
+            Some(im) => centered(img(im).size(icon::PHOTO_PLACEHOLDER).object_fit(ObjectFit::Contain).into_any_element()),
+            None => centered(icons::loading_icon(w.min(h) * icon::PHOTO_FALLBACK, p.dark, (!placeholder).then_some(cat))),
         };
         let show_checkboxes = cx.global::<crate::settings::Settings>().show_checkboxes;
         let corner_check = (show_checkboxes && !renaming_here).then(|| self.selection_check(vi, selected, "cellgrp", &p, cx));
@@ -9915,6 +9909,7 @@ impl FolderView {
         let list_text = crate::settings::list_text_px(window);
         let search_mode = self.is_search();
         let prefs = cx.global::<crate::settings::Settings>();
+        let row_icons = icons::RowIcons::new(prefs, p.dark);
         let ext = ExtDisplay::from_settings(prefs);
         let renamed = self.renamed.clone();
         let checkboxes = prefs.show_checkboxes;
@@ -10019,15 +10014,11 @@ impl FolderView {
             let sel_above = selected && vi > 0 && self.visible.get(vi - 1).is_some_and(|e| self.selected.contains(e));
             let sel_below = selected && self.visible.get(vi + 1).is_some_and(|e| self.selected.contains(e));
             let is_cursor = self.cursor == Some(vi);
-            let parent = self.parent_of(ei).map(|d| d.to_path_buf());
-            let cat = parent.as_deref().map_or_else(|| icons::category(e), |d| self.images.update(cx, |c, cx| c.entry_category(d, e, cx)));
             // (hidden, a cloud file not on this PC, or cut: issue 201)
             let dim = e.is_hidden() || e.is_cloud_placeholder() || (crate::cut_marks::any() && self.path_of(ei).is_some_and(|p| crate::cut_marks::is_cut(&p)));
             let name: SharedString = crate::rtl::display_text(&self.row_label(e, ext, renamed.as_ref())).into();
-            // a folder's row shows what is in it (Settings › "Show thumbnails"), a file's its icon
-            let previews = cx.global::<crate::settings::Settings>().show_thumbnails;
-            let shell_icon = parent.and_then(|d| self.images.update(cx, |c, cx| c.row_picture(&d, e, previews, cx)));
-            let overlay = self.overlay_of(ei, px(16.), cx);
+            let picture = row_icons.render(&self.images, self.parent_of(ei), e, Some(ei as usize), cx);
+            let overlay = self.overlay_of(ei, icon::MD, cx);
             let e = &self.entries[ei as usize];
             let git_state = self.git.as_ref().and_then(|g| rf_win::git::state_for_child(g, self.parent_of(ei)?, &e.name));
             let git_cell = col_git.then(|| {
@@ -10297,13 +10288,8 @@ impl FolderView {
                         // Settings → "Show checkboxes when selecting items"
                         .when(checkboxes, |d| d.child(self.selection_check(vi, selected, "rowgrp", &p, cx)))
                         .child(div().flex_shrink_0().on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.icon_hit = true)).child(download_marked(link_marked(
-                            faded(match &shell_icon {
-                                // (an animated pack icon plays only with an element id, as in `grid_cell`)
-                                Some(im) if im.frame_count() > 1 => img(im.clone()).size(px(16.)).flex_shrink_0().id(("anim-row-icon", ei as usize)).into_any_element(),
-                                Some(im) => img(im.clone()).size(icon::MD).flex_shrink_0().into_any_element(),
-                                None => icons::loading_icon(icons::icon_for(cat), icon::MD, theme::kind_color(cat, p.dark), e.is_dir()),
-                            }, dim, icon::MD),
-                            px(16.),
+                            faded(picture, dim, icon::MD),
+                            icon::MD,
                             e.link,
                             overlay,
                         ), self.part_frac(ei))).map(|d| if names_only {
@@ -13052,14 +13038,12 @@ fn static_column(
                 let alternating = cx.global::<crate::settings::Settings>().alternating_rows;
                 let single_click = cx.global::<crate::settings::Settings>().single_click;
                 let hover = if alternating { pal.stripe_hover() } else { pal.hover };
-                // (a folder shows what is in it, as in Details)
-                let previews = cx.global::<crate::settings::Settings>().show_thumbnails;
+                let row_icons = icons::RowIcons::new(cx.global::<crate::settings::Settings>(), pal.dark);
+                let images = view.read(cx).images.clone();
                 range
                     .map(|i| {
                         let e = &list[i];
-                        let shell_icon = view.update(cx, |v, cx| v.images.update(cx, |c, cx| c.row_picture(&dir, e, previews, cx)));
                         let on = highlight.as_deref() == Some(&*e.name);
-                        let cat = view.update(cx, |v, cx| v.images.update(cx, |c, cx| c.entry_category(&dir, e, cx)));
                         let target = dir.join(&*e.name);
                         let drop_path = target.clone();
                         let is_dir = e.is_dir();
@@ -13080,10 +13064,7 @@ fn static_column(
                             .when(on && !crate::settings::explorer_metrics(), |d| d.font_weight(FontWeight::MEDIUM))
                             .when(!on && alternating && i % 2 == 1, |d| d.bg(pal.stripe()))
                             .when(!on, |d| d.hover(|s| s.bg(hover)).text_color(pal.text_secondary))
-                            .child(match &shell_icon {
-                                Some(im) => img(im.clone()).size(icon::MD).flex_shrink_0().into_any_element(),
-                                None => icons::loading_icon(icons::icon_for(cat), icon::MD, theme::kind_color(cat, pal.dark), is_dir),
-                            })
+                            .child(row_icons.render(&images, Some(&dir), e, None, cx))
                             .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(crate::rtl::display_text(&shown_name(e, ext))))
                             .when(is_dir, |d| d.child(Icon::new(L::ChevronRight).size(icon::XS).text_color(pal.text_tertiary)))
                             // the press is the row's: the list's background under the columns took it as a click on nothing and

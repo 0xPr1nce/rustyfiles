@@ -2,17 +2,51 @@
 //! Native shell icons/thumbnails come later via rf-win; this is the instant, zero-I/O fallback.
 
 use crate::t;
-use rf_ui::{Icon, IconName as L};
-use gpui_kit::{AnyElement, Hsla, IntoElement, ParentElement, Pixels, Styled, div};
+use crate::image_cache::ImageCache;
+use crate::settings::{PlaceholderIconsPref, Settings};
+use gpui::{AnyElement, App, Entity, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, div, img};
 use rf_core::Entry;
+use rf_ui::{Icon, IconName as L, LoadingIcon, tokens::icon};
+use std::path::Path;
 
-/// Reserve the same space while Windows loads the icon, so the row never shifts
-/// when the user has turned off our fallback for this kind of item.
-pub fn loading_icon(icon: L, size: Pixels, color: Hsla, is_dir: bool) -> AnyElement {
-    if crate::settings::windows_placeholder_icons_for(is_dir) {
-        div().size(size).flex_shrink_0().into_any_element()
-    } else {
-        Icon::new(icon).size(size).text_color(color).into_any_element()
+pub fn loading_icon(side: Pixels, dark: bool, fallback: Option<Category>) -> AnyElement {
+    LoadingIcon::new(side, fallback.map(|cat| (icon_for(cat), crate::theme::kind_color(cat, dark)))).into_any_element()
+}
+
+/// Read the choices once for the visible rows of a list or column.
+pub struct RowIcons {
+    previews: bool,
+    windows: PlaceholderIconsPref,
+    dark: bool,
+}
+
+impl RowIcons {
+    pub fn new(settings: &Settings, dark: bool) -> Self {
+        Self { previews: settings.show_thumbnails, windows: settings.windows_placeholder_icons, dark }
+    }
+
+    fn fallback(&self, is_dir: bool, classify: impl FnOnce() -> Category) -> Option<Category> {
+        (!self.windows.applies(is_dir)).then(classify)
+    }
+
+    pub fn render(&self, images: &Entity<ImageCache>, dir: Option<&Path>, e: &Entry, animated_row: Option<usize>, cx: &mut App) -> AnyElement {
+        let Some(dir) = dir else {
+            return loading_icon(icon::MD, self.dark, self.fallback(e.is_dir(), || category(e)));
+        };
+        images.update(cx, |cache, cx| {
+            // Classifying a .ts file can start a video probe. Only a visible fallback needs it.
+            let Some(im) = cache.row_picture(dir, e, self.previews, cx) else {
+                let fallback = self.fallback(e.is_dir(), || cache.entry_category(dir, e, cx));
+                return loading_icon(icon::MD, self.dark, fallback);
+            };
+            // An animated pack icon keeps its frame under the Details row's id.
+            let id = animated_row.filter(|_| im.frame_count() > 1);
+            let picture = img(im).size(icon::MD).flex_shrink_0();
+            match id {
+                Some(row) => picture.id(("anim-row-icon", row)).into_any_element(),
+                None => picture.into_any_element(),
+            }
+        })
     }
 }
 
@@ -323,6 +357,22 @@ pub fn type_label_of(dir: bool, ext: &str) -> String {
 #[cfg(test)]
 mod category_tests {
     use super::{Category, category_for_ext};
+
+    #[test]
+    fn only_rows_showing_a_symbol_need_a_category() {
+        use super::{PlaceholderIconsPref as P, RowIcons};
+
+        for (windows, folder, file) in [
+            (P::Off, Some(Category::Folder), Some(Category::Video)),
+            (P::Folders, None, Some(Category::Video)),
+            (P::Files, Some(Category::Folder), None),
+            (P::All, None, None),
+        ] {
+            let rows = RowIcons { previews: true, windows, dark: false };
+            assert_eq!(rows.fallback(true, || folder.expect("unexpected folder lookup")), folder);
+            assert_eq!(rows.fallback(false, || file.expect("unexpected file probe")), file);
+        }
+    }
 
     #[test]
     fn ts_is_code_by_extension() {
