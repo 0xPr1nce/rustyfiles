@@ -2666,6 +2666,11 @@ impl Workspace {
             let mut last = (gpui_platform_windows::hybrid::switch_count(), gpui_platform_windows::hybrid::mode());
             loop {
                 cx.background_executor().timer(std::time::Duration::from_millis(800)).await;
+                // (a closed window's loop ends here: it only ended on a device switch before, so every window ever opened kept
+                // waking the process 1.25 times a second for its whole life)
+                if this.upgrade().is_none() {
+                    break;
+                }
                 let now = (gpui_platform_windows::hybrid::switch_count(), gpui_platform_windows::hybrid::mode());
                 if now != last {
                     last = now;
