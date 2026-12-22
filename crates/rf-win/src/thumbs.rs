@@ -1,8 +1,10 @@
 //! Shell icons and thumbnails via IShellItemImageFactory, decoded to BGRA pixels.
 //! Blocking + COM: call from the worker pool (`ThumbPool`), never the UI thread.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crossbeam_channel::{Receiver, Sender};
 use parking_lot::Mutex;
@@ -689,6 +691,13 @@ fn refresh_path_key(path: &Path) -> String {
 
 /// The folders refreshed (F5) since the start -> monotonic refresh generation counter.
 static REFRESHED: Mutex<Option<std::collections::HashMap<String, u32>>> = Mutex::new(None);
+/// Global monotonic epoch bumped under `REFRESHED` on every F5 refresh so hot-path callers (`file_picture_key`)
+/// skip both the mutex and string allocation when no folder has been refreshed (or when the current folder is cached).
+static REFRESH_EPOCH: AtomicU64 = AtomicU64::new(0);
+thread_local! {
+    /// Per-thread 1-entry cache of `(epoch, dir, dir_gen)` for [`refresh_generation`].
+    static REFRESH_GEN_CACHE: RefCell<(u64, PathBuf, u32)> = const { RefCell::new((0, PathBuf::new(), 0)) };
+}
 /// Requests `(normalised path, size, fit, kind)` already rebuilt for a given folder refresh generation so F5 forces a fresh
 /// decode once without permanently bypassing the on-disk thumbnail cache on subsequent scrolls.
 static REBUILT_FOR_GEN: Mutex<Option<std::collections::HashMap<(String, u32, u32, u8), u32>>> = Mutex::new(None);
@@ -700,11 +709,38 @@ pub fn refresh_pictures_of(dir: &Path) {
     let mut map = REFRESHED.lock();
     let entry = map.get_or_insert_with(Default::default).entry(refresh_path_key(dir)).or_insert(0);
     *entry = entry.wrapping_add(1).max(1);
+    REFRESH_EPOCH.fetch_add(1, Ordering::Release);
 }
 
 /// The manual-refresh (F5) generation for `dir` (`0` until [`refresh_pictures_of`] is called on `dir`).
+///
+/// Uses a lock-free atomic fast path (`0` refreshes) plus a per-thread single-folder cache so per-tile render calls
+/// incur zero mutex locks and zero heap allocations during scrolling.
 pub fn refresh_generation(dir: &Path) -> u32 {
-    REFRESHED.lock().as_ref().and_then(|m| m.get(&refresh_path_key(dir)).copied()).unwrap_or(0)
+    let epoch = REFRESH_EPOCH.load(Ordering::Acquire);
+    if epoch == 0 {
+        return 0;
+    }
+    if let Ok(Some(cached)) = REFRESH_GEN_CACHE.try_with(|cell| {
+        let c = cell.borrow();
+        (c.0 == epoch && c.1.as_path() == dir).then_some(c.2)
+    }) {
+        return cached;
+    }
+    let (generation, snap_epoch) = {
+        let map = REFRESHED.lock();
+        let snap = REFRESH_EPOCH.load(Ordering::Acquire);
+        let generation = map.as_ref().and_then(|m| m.get(&refresh_path_key(dir)).copied()).unwrap_or(0);
+        (generation, snap)
+    };
+    let _ = REFRESH_GEN_CACHE.try_with(|cell| {
+        let mut c = cell.borrow_mut();
+        c.0 = snap_epoch;
+        c.1.clear();
+        c.1.push(dir);
+        c.2 = generation;
+    });
+    generation
 }
 
 /// Whether `(path, size, fit, kind)` still needs a forced rebuild for `dir_gen`.
