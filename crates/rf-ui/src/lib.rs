@@ -2,6 +2,7 @@
 
 mod layout;
 pub mod motion;
+pub mod size;
 pub mod tokens;
 
 pub use gpui::prelude::FluentBuilder;

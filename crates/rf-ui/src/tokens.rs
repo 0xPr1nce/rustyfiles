@@ -24,6 +24,21 @@ pub mod space {
 
 pub const BORDER: Pixels = px(1.);
 
+pub mod input {
+    use gpui::{Pixels, Rems, px, rems};
+
+    pub const HEIGHT: Rems = rems(1.5);
+    pub const LINE: Rems = rems(1.25);
+    // The slot in a file row stays fixed as the editor's text scales.
+    pub const RENAME_SLOT: Pixels = px(24.);
+    // The editor measures its scroll and wrap bounds in logical pixels.
+    pub const PAD_X: Pixels = px(8.);
+    pub const PAD_Y: Pixels = px(2.);
+    pub const NAME_PAD_X: Pixels = px(4.);
+    pub const CARET_ROOM: Pixels = px(2.);
+    pub const DOCK_EM: Pixels = px(16.);
+}
+
 /// A raised panel inside the window. Native popup windows get their shadow from the system.
 #[inline]
 pub fn raised<T: Styled>(panel: T) -> T {

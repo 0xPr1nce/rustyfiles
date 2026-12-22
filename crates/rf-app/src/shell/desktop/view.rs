@@ -15,9 +15,10 @@ use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui_kit::assets::IconName as L;
 use gpui_kit::component::input::InputState;
-use gpui_kit::component::{Icon, Sizable as _};
+use gpui_kit::component::Icon;
 use gpui_kit::*;
 use rf_ui::FluentBuilder as _;
+use rf_ui::size::{RenameSize, rename_frame};
 use rf_core::desktop::geom::{Rect, Rgb, Size};
 use rf_core::desktop::grid::{Cell, Grid};
 use rf_core::desktop::items::{DesktopItem, ItemChange, ItemId, Origin, Visibility, sort_items};
@@ -1099,21 +1100,17 @@ impl DesktopView {
         };
         let label_top = self.map.len(tl.label_top() as f32);
         let label: AnyElement = match (&renaming, &lines) {
-            (Some(inp), _) => div()
+            (Some(inp), _) => rename_frame(p.card_bg, p.accent)
                 .absolute()
                 .left(px(self.map.len(tl.text_pad as f32 / 2.0)))
                 .top(px(label_top - 2.0))
                 .w(px(w - self.map.len(tl.text_pad as f32)))
-                .h(px(24.))
-                .rounded(px(4.))
-                .bg(p.card_bg)
-                .border_1()
-                .border_color(p.accent)
+                .h(rf_ui::tokens::input::RENAME_SLOT)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                 // left aligned like every other rename box: centred text left the input cursor and the selection
                 // standing away from the letters they belong to, most of all on a long name (issue 4660)
-                .child(crate::text_menu::input(inp).appearance(false).small().px_1().text_xs())
+                .child(RenameSize::caption().single(crate::text_menu::input(inp).appearance(false)))
                 .into_any_element(),
             (None, Some(l)) => {
                 let lh = self.map.len(tl.line_h as f32);

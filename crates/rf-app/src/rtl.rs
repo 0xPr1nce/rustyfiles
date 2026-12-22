@@ -397,9 +397,8 @@ impl<M: InputModeKind> RtlSelection<M> {
     }
 }
 
-/// The style gpui-component's `Input` gives its box on every render (gpui-component 0.9.0, `input.rs`), with another
-/// selection colour: gpui-base offers no way to read the style back, only to set all of it.
-fn kit_input_style(selection: Hsla, cx: &App) -> gpui_kit::base::input::InputEditorStyle {
+/// A rename editor and its selection overlay share the same palette. The editor only accepts a complete style.
+pub(crate) fn kit_input_style(selection: Hsla, cx: &App) -> gpui_kit::base::input::InputEditorStyle {
     let t = gpui_kit::component::theme::Theme::global(cx);
     let hl = &t.highlight_theme;
     gpui_kit::base::input::InputEditorStyle {
@@ -419,7 +418,7 @@ fn kit_input_style(selection: Hsla, cx: &App) -> gpui_kit::base::input::InputEdi
         editor_invisible: hl.style.editor_invisible,
         editor_active_line: hl.style.editor_active_line,
         editor_gutter_background: hl.style.editor_gutter_background,
-        // (a one-line box has nothing to fold)
+        // (a name has nothing to fold)
         fold_icon_renderer: None,
     }
 }

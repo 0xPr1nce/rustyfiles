@@ -7,7 +7,7 @@ use crate::t;
 use std::path::PathBuf;
 
 use futures::channel::oneshot;
-use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use rf_win::ctxmenu::MenuOutcome;
 use rf_win::fileops::{self, Transfer};
@@ -1218,12 +1218,7 @@ impl FolderView {
         // the box holds the name in the isolate the row shows it in (issue 3527: the extension stood on the other side in the box)
         let (name, name_at) = crate::rtl::edit_text(&name);
         let (input, sub) = if self.uses_multiline_rename() {
-            let inp = cx.new(|cx| {
-                TextareaState::new(window, cx)
-                    .auto_grow(1, crate::folder_view::grid_rename_max_rows())
-                    .submit_on_enter(true)
-                    .default_value(name)
-            });
+            let inp = cx.new(|cx| crate::text_menu::rename_area(name, window, cx));
             let sub = cx.subscribe_in(&inp, window, |this, state, ev: &InputEvent, window, cx| match ev {
                 InputEvent::Change => {
                     crate::folder_view::sanitize_textarea_newlines(state, window, cx);

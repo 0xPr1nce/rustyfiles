@@ -4,8 +4,8 @@
 
 use crate::bookmarks::{self, Bookmark};
 use crate::fluent_menu::{Item, Menu, MenuIcon};
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::Input;
+use rf_ui::size::{RenameSize, rename_frame};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -380,16 +380,12 @@ impl Workspace {
         // (the name being edited: a text field in its place, with the bar's text, in a box that shows it, as a name edited in the list)
         let renaming = self.bookmark_rename.as_ref().is_some_and(|(at, _, _)| *at == i);
         let label: AnyElement = match &self.bookmark_rename {
-            Some((at, input, _)) if *at == i => div()
+            Some((at, input, _)) if *at == i => rename_frame(p.card_bg, p.accent)
                 .w(px(180.))
                 .h(m.button - px(4.))
                 .flex()
                 .items_center()
-                .px_1()
-                .rounded(px(4.))
-                .bg(p.card_bg)
-                .border_1()
-                .border_color(p.accent)
+                .px(rf_ui::tokens::space::XS)
                 .text_size(m.text)
                 .text_color(p.text)
                 // (a press in it is for the text: it neither drags nor opens the bookmark)
@@ -402,7 +398,7 @@ impl Workspace {
                         cx.notify();
                     }
                 }))
-                .child(Input::new(input).appearance(false).small().px_0().text_size(m.text))
+                .child(RenameSize::label(m.text).single(Input::new(input).appearance(false)))
                 .into_any_element(),
             _ => div().max_w(px(180.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(b.name().to_string()).into_any_element(),
         };

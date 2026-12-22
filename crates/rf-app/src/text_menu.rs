@@ -29,6 +29,22 @@ pub fn textarea(state: &Entity<TextareaState>) -> Textarea {
     })
 }
 
+/// Inline rename lays out the editor directly. Install its menu once, without keeping the editor alive after rename.
+pub(crate) fn rename_area(name: String, window: &mut Window, cx: &mut Context<TextareaState>) -> TextareaState {
+    let mut state = TextareaState::new(window, cx)
+        .auto_grow(1, crate::folder_view::grid_rename_max_rows())
+        .submit_on_enter(true)
+        .default_value(name);
+    state.set_accessibility(gpui_kit::base::input::InputAccessibility::new(Some(Role::MultilineTextInput)));
+    let input = cx.weak_entity();
+    state.on_context_menu(std::rc::Rc::new(move |_, _, _, window, cx| {
+        if let Some(input) = input.upgrade() {
+            show_mode(&input, window, cx);
+        }
+    }));
+    state
+}
+
 /// What the menu offers for a box: whether it can be changed, and whether it has a selection that may be copied.
 fn offers(editable: bool, masked: bool, selected: bool) -> (bool, bool, bool) {
     let copy = selected && !masked;
