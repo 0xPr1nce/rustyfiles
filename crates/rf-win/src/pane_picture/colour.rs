@@ -53,31 +53,42 @@ fn child<'a>(mut data: &'a [u8], kind: &[u8]) -> Option<&'a [u8]> {
 pub(super) fn primary_colour(data: &[u8]) -> Option<String> {
     let meta = child(data, b"meta")?.get(4..)?;
     let pitm = child(meta, b"pitm")?;
-    if pitm.first()? != &0 {
-        return None;
-    }
-    let id = pitm.get(4..6)?;
+    let item_id = |bytes: &[u8], version| match version {
+        0 => Some(u16::from_be_bytes(bytes.get(..2)?.try_into().ok()?) as usize),
+        1 => number(bytes, 0),
+        _ => None,
+    };
+    let id = item_id(pitm.get(4..)?, *pitm.first()?)?;
     let iprp = child(meta, b"iprp")?;
     let mut props = child(iprp, b"ipco")?;
     let ipma = child(iprp, b"ipma")?;
-    if number(ipma, 0)? != 0 {
+    let version = *ipma.first()?;
+    if version > 1 || number(ipma, 0)? & 0xffffff > 1 {
         return None;
     }
+    let width = if ipma[3] == 1 { 2 } else { 1 };
     let mut entries = ipma.get(8..)?;
     for _ in 0..number(ipma, 4)? {
-        let item = entries.get(..2)?;
-        let (indices, rest) = entries.get(3..)?.split_at_checked(*entries.get(2)? as usize)?;
+        let item = item_id(entries, version)?;
+        let (count, tail) = entries.get(if version == 0 { 2.. } else { 4.. })?.split_first()?;
+        let (indices, rest) = tail.split_at_checked(*count as usize * width)?;
         entries = rest;
         if item != id {
             continue;
         }
         let mut colour = None;
-        for index in 1..=127 {
+        let mut linked = indices.chunks_exact(width).map(|n| match n {
+            [v] => u16::from(v & 127),
+            [hi, lo] => u16::from_be_bytes([hi & 127, *lo]),
+            _ => 0,
+        }).collect::<Vec<_>>();
+        linked.sort_unstable();
+        for index in 1..=linked.last().copied()? {
             if props.is_empty() {
                 break;
             }
             let (kind, value) = next_box(&mut props)?;
-            if kind != b"colr" || !indices.iter().any(|n| n & 127 == index) {
+            if kind != b"colr" || linked.binary_search(&index).is_err() {
                 continue;
             }
             match value.get(..4)? {
@@ -142,5 +153,14 @@ mod tests {
         assert_eq!(primary_colour(&image(1)).as_deref(), Some("Display P3 (CICP)"));
         assert_eq!(primary_colour(&image(2)), None);
         assert_eq!(primary_colour(&image(1)[..20]), None);
+        let mut properties = boxed(b"free", &[]).repeat(127);
+        properties.extend(prop);
+        let wide = |hi| {
+            let ipma = boxed(b"ipma", &[1,0,0,1, 0,0,0,1, 0,hi,0,1, 1,128,128]);
+            let iprp = boxed(b"iprp", &[boxed(b"ipco", &properties), ipma].concat());
+            boxed(b"meta", &[vec![0; 4], boxed(b"pitm", &[1,0,0,0,0,1,0,1]), iprp].concat())
+        };
+        assert_eq!(primary_colour(&wide(1)).as_deref(), Some("Display P3 (CICP)"));
+        assert_eq!(primary_colour(&wide(0)), None);
     }
 }
