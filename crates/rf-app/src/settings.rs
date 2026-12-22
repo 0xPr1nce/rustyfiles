@@ -278,6 +278,10 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
     if s.state_api != old.state_api {
         crate::state_api::apply(s.state_api, cx);
     }
+    #[cfg(windows)]
+    if s.rclone_enabled != old.rclone_enabled && !crate::background::side_process() && !crate::background::one_shot() {
+        crate::rclone::apply(s.rclone_enabled, cx);
+    }
     s.apply_side_effects();
     apply_component_theme(cx);
     let icon_pack_changed = s.icon_theme != old.icon_theme || s.icon_theme_pack != old.icon_theme_pack || s.theme_folder != old.theme_folder;

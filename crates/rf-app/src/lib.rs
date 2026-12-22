@@ -52,6 +52,8 @@ mod ferry;
 mod addons;
 mod addons_page;
 mod hyperdownload;
+#[cfg(windows)]
+mod rclone;
 mod hd_history;
 mod downloads_view;
 mod archive_dialog;
@@ -659,6 +661,10 @@ fn open_main_window_handle(
     #[cfg(target_os = "linux")]
     let again = ipc.is_none().then(|| (start.clone(), bounds));
     activate_main_services(cx);
+    #[cfg(windows)]
+    if !background::side_process() && !background::one_shot() {
+        rclone::apply(cx.global::<settings::Settings>().rclone_enabled, cx);
+    }
     // (a window coming up while none is open is a start for the star and coffee strips' count, also when no process started for it)
     if !workspace::any_main_window(cx) {
         installer::count_window_from_none(cx);
@@ -1893,6 +1899,8 @@ pub fn main() {
         // GPUI would quit by itself when the last window closes (QuitMode::Default on Windows):
         // that cut running copies in half and makes background mode impossible. We decide.
         cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
+        #[cfg(windows)]
+        cx.on_app_quit(|cx| cx.background_spawn(async { rclone::shutdown() })).detach();
         cx.on_window_closed(move |cx, id| {
             workspace::save_closed_placement(id, cx);
             last_window::settle(cx, switcher_preview);

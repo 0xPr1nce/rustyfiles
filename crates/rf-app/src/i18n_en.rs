@@ -657,6 +657,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Kaynak kodu", "Source code"),
     ("Yeni eklentiler çıkınca burada görünür.", "New add-ons show up here when they come out."),
     ("HyperDownload ayarları", "HyperDownload settings"),
+    ("Bulut hesaplarını göster", "Show cloud accounts"),
+    ("rclone yanıt vermedi. Yeniden denemek için kapatıp açın.", "rclone did not respond. Turn this off and on to try again."),
     ("Temalar", "Themes"),
     ("Tema ara", "Search themes"),
     ("Eklenti ara", "Search add-ons"),
