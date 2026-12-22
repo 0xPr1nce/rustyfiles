@@ -2103,7 +2103,8 @@ pub struct Settings {
     /// Optional opacity override for the dock islands (`0..=100%`). `None` keeps the shipped defaults (100% opaque in solid mode, default HyperGlass tint in glass mode).
     #[serde(default)]
     pub dock_opacity: Option<u8>,
-    /// The glass's tone follows what is behind it (on): light glass with dark text over a bright page. Off: the theme alone decides,
+    /// The glass's tone follows what is behind it: light glass with dark text over a bright page (off since 1.3.4, the user's choice;
+    /// on before). Off: the theme alone decides,
     /// glass or not (issue 388: "the dark theme randomly resets to light" over a bright window).
     pub dock_adaptive_tone: bool,
     /// A soft shadow under the dock's and the tray's icons while the glass is light, so a white or light grey icon still shows (off;
@@ -2792,7 +2793,7 @@ impl Default for Settings {
             dock_reveal_delay: 0,
             dock_opaque: false,
             dock_opacity: None,
-            dock_adaptive_tone: true,
+            dock_adaptive_tone: false,
             dock_icon_shadow: false,
             dock_performance: false,
             dock_show_desktop: false,
