@@ -10718,8 +10718,15 @@ fn ask_drop(sources: Vec<PathBuf>, dest: PathBuf, after: Box<dyn FnOnce(&mut App
 fn window_under_cursor(cx: &mut App) -> Option<(AnyWindowHandle, Point<Pixels>)> {
     let mut p = windows::Win32::Foundation::POINT::default();
     unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut p) }.ok()?;
-    cx.windows().into_iter().find_map(|h| {
-        let at = h
+    // The menu belongs to the window that is really on top under the pointer. The bounds test alone returns
+    // whichever window comes first in the list, so with two windows overlapping under the cursor the one
+    // behind was chosen and showing its menu took that window's focus. WindowFromPoint respects the z-order;
+    // a window is the target only when it is that window. When none of ours is on top (an overlay or another
+    // app took the point) the old bounds-based choice is kept as a fallback so the menu still appears.
+    let top = unsafe { windows::Win32::UI::WindowsAndMessaging::WindowFromPoint(p) };
+    let mut fallback: Option<(AnyWindowHandle, Point<Pixels>)> = None;
+    for h in cx.windows() {
+        let hit = h
             .update(cx, |_, window, _| {
                 // A hidden window cannot take the drop or show the menu (issue 2714).
                 let hwnd = crate::look::window::hwnd_of(window);
@@ -10728,12 +10735,24 @@ fn window_under_cursor(cx: &mut App) -> Option<(AnyWindowHandle, Point<Pixels>)>
                 let s = window.scale_factor().max(0.01);
                 let b = window.bounds();
                 let at = point(px(p.x as f32 / s) - b.origin.x, px(p.y as f32 / s) - b.origin.y);
-                (shown && at.x >= px(0.) && at.y >= px(0.) && at.x < b.size.width && at.y < b.size.height).then_some(at)
+                let inside = shown && at.x >= px(0.) && at.y >= px(0.) && at.x < b.size.width && at.y < b.size.height;
+                let is_top = hwnd != 0 && windows::Win32::Foundation::HWND(hwnd as *mut _) == top;
+                (inside, is_top, at)
             })
-            .ok()
-            .flatten()?;
-        Some((h, at))
-    })
+            .ok();
+        if let Some((inside, is_top, at)) = hit {
+            if !inside {
+                continue;
+            }
+            if is_top {
+                return Some((h, at));
+            }
+            if fallback.is_none() {
+                fallback = Some((h, at));
+            }
+        }
+    }
+    fallback
 }
 
 /// [`drop_files_then`] with the keys decided: Ctrl copies, Shift moves, Alt (or Ctrl+Shift) makes shortcuts, none: the usual rule.
