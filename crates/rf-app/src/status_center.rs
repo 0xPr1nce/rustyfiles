@@ -288,6 +288,11 @@ impl Ops {
         self.ops.iter().find(|o| o.id == id).map(|o| (o.title.clone(), o.phase.clone(), o.started.elapsed()))
     }
 
+    /// The newest running operation for HyperIsland: its id, title and how far it is in percent (`None` before the first report).
+    pub fn newest_running(&self) -> Option<(u64, String, Option<u32>)> {
+        self.ops.iter().rev().find(|o| o.phase == OpPhase::Running).map(|o| (o.id, o.title.clone(), percent_of(o.done, o.total, o.bytes.get())))
+    }
+
     pub fn running(&self) -> usize {
         self.ops.iter().filter(|o| o.phase == OpPhase::Running).count()
     }
