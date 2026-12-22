@@ -203,7 +203,10 @@ final class SidebarView: FlippedView {
 
     func reload() {
         let fm = FileManager.default
-        var items: [Item] = [Item(kind: .home, title: String(localized: "Home"), icon: "house", url: BrowserTab.homeURL)]
+        var items: [Item] = [
+            Item(kind: .home, title: String(localized: "Home"), icon: "house", url: BrowserTab.homeURL),
+            Item(kind: .place, title: String(localized: "Recents"), icon: "clock", url: BrowserTab.recentsURL),
+        ]
 
         func addSection(_ section: AppSettings.SidebarSection, _ title: String, rows: () -> [Item]) {
             let expanded = !AppSettings.isSidebarSectionFolded(section)
