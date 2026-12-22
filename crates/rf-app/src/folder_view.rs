@@ -10994,12 +10994,19 @@ impl FolderView {
                         ))
                         .with_priority(2)
                     }))
-                    // last child: painted over the list, so its clicks and drags come first. Shown
-                    // while scrolling and fading out after, like File Explorer's on Windows 11,
-                    // so it doesn't sit over the right-aligned Size column; always, when Windows is
-                    // told to keep scrollbars shown (issue 86)
+                    // last child: painted over the list, so its clicks and drags come first. Shown while scrolling and
+                    // fading out after, like File Explorer's on Windows 11, so it doesn't sit over the right-aligned Size
+                    // column; always, when Windows is told to keep scrollbars shown (issue 86). Hover reveals it as well as
+                    // scrolling does (issue 628: a wheel that skips, or none at all, left nothing to grab, because in
+                    // `Scrolling` mode the bar is drawn only once a scroll has already happened). The columns' sideways bar
+                    // below makes the same choice.
                     .when(list_body && cx.global::<crate::settings::Settings>().show_scrollbar, |d| {
-                        d.child(Scrollbar::vertical(&self.scroll).id("list-scrollbar").mode(scrollbar_mode()))
+                        d.child(
+                            Scrollbar::vertical(&self.scroll).id("list-scrollbar").mode(match scrollbar_mode() {
+                                ScrollbarMode::Always => ScrollbarMode::Always,
+                                _ => ScrollbarMode::Hover,
+                            }),
+                        )
                     })
                     .when(side_bar && cx.global::<crate::settings::Settings>().show_scrollbar, |d| {
                         let base = self.scroll.0.borrow().base_handle.clone();
