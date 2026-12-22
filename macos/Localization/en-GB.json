@@ -1081,6 +1081,8 @@
 "Name lines in the grid": "Name lines in the grid",
 "How many lines of a long name show under a tile.": "How many lines of a long name show under a tile.",
 "Dual pane: each pane shows its path": "Dual pane: each pane shows its path",
+"Dual pane: both panes' folders on the tab": "Dual pane: both panes' folders on the tab",
+"A dual-pane tab shows both panes' folders in its title, left pane first; the focused pane's part is highlighted": "A dual-pane tab shows both panes' folders in its title, left pane first; the focused pane's part is highlighted",
 "Closing the last tab": "Closing the last tab",
 "Closes the window": "Closes the window",
 "Keeps the window and shows Home": "Keeps the window and shows Home",

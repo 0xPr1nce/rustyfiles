@@ -72,6 +72,13 @@ extension AppSettings {
         set { store(newValue, "dualPanePaths") }
     }
 
+    /// Dual pane: a tab's title shows both panes' folders, left pane first, with the focused
+    /// pane's part highlighted (Windows' dual_pane_tab_titles, issue 2893).
+    static var dualPaneTabTitles: Bool {
+        get { flag("dualPaneTabTitles", false) }
+        set { store(newValue, "dualPaneTabTitles") }
+    }
+
     /// A click on the name of the item already selected renames it once the double-click time is
     /// over, as in Finder and Explorer.
     static var slowClickRename: Bool {
