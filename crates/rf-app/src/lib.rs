@@ -1,6 +1,27 @@
 //! rustyfiles ve DirectLook'un ortak kodu; iki program da bu kütüphaneyi kullanır.
 
+#[cfg(target_os = "linux")]
+extern crate rf_linux as rf_win;
+// the t! macro for the whole crate (it lives in rf-i18n): bare `t!` and `use crate::t;` both reach it
+pub(crate) use rf_i18n::t;
+#[cfg(target_os = "linux")]
+#[path = "shell/desktop/typeahead.rs"]
+pub mod desktop_typeahead;
+#[cfg(target_os = "linux")]
+mod linux_stubs;
+#[cfg(target_os = "linux")]
+mod xwayland;
+#[cfg(target_os = "linux")]
+pub use linux_stubs::{dock, shell, video_thumb};
+#[cfg(target_os = "linux")]
+pub(crate) use linux_stubs::{
+    admin_helper, convert_video_helper, cursor_blur, desktop_page, dock_page, fast_start, glass,
+    glass_watch, gpui_platform_windows, installer, picker, seer, shell_view, shellless, snip,
+    taskbar_preview, update_splash, video_thumb_helper,
+};
+
 mod actions;
+#[cfg(windows)]
 mod admin_helper;
 mod torrent_choice;
 mod state_api;
@@ -10,7 +31,9 @@ mod convert_defaults;
 mod convert_ring;
 mod convert_table;
 mod convert_video;
+#[cfg(windows)]
 mod convert_video_helper;
+#[cfg(windows)]
 mod cursor_blur;
 mod convert_documents;
 mod aliases;
@@ -19,8 +42,10 @@ mod background;
 mod cut_marks;
 pub mod bench;
 mod bench_view;
+#[cfg(windows)]
 mod fast_start;
 mod brand;
+mod ui_font;
 mod settings_transfer;
 mod donate;
 mod ferry;
@@ -31,6 +56,7 @@ mod hd_history;
 mod downloads_view;
 mod archive_dialog;
 mod new_folders;
+mod tc_confirm;
 mod archive_view;
 mod bookmarks;
 mod bulk_rename;
@@ -41,12 +67,19 @@ mod ctx_menu;
 mod nav_anim;
 mod disk_dupes;
 mod disk_usage;
+#[cfg(windows)]
 pub mod dock;
+#[cfg(windows)]
 mod desktop_page;
+#[cfg(windows)]
 mod dock_page;
 mod fluent_menu;
 mod flyout;
+#[cfg(windows)]
 mod glass;
+#[cfg(windows)]
+mod clip_panel;
+#[cfg(windows)]
 mod glass_watch;
 mod liquid;
 mod layout_panel;
@@ -57,7 +90,9 @@ mod hover_tip;
 mod prop_chooser;
 mod hash_panel;
 mod i18n;
-mod i18n_en;
+// the English table is compiled in rf-i18n; rf-app's tests read it here
+#[cfg(test)]
+pub(crate) use rf_i18n::i18n_en;
 mod folder_history;
 mod folder_view;
 mod icons;
@@ -69,24 +104,32 @@ mod logfile;
 mod layouts;
 pub mod look;
 mod image_cache;
+#[cfg(windows)]
 pub mod video_thumb;
+#[cfg(windows)]
 mod video_thumb_helper;
+#[cfg(windows)]
 mod installer;
 mod open_rules_page;
 mod ops;
 mod multi_rename;
 mod organizer;
+#[cfg(windows)]
 mod picker;
 mod nav_touch;
 mod ui_stall;
+mod settings_find;
 mod places;
 mod settings;
-mod settings_merge;
 mod sidebar_groups;
+#[cfg(windows)]
 mod shellless;
+#[cfg(windows)]
 pub mod shell;
+#[cfg(windows)]
 mod snip;
 mod sftp_ask;
+#[cfg(windows)]
 mod shell_view;
 mod select_box;
 mod seasonal;
@@ -98,7 +141,9 @@ mod suggest;
 mod notices;
 mod settings_view;
 mod share;
+#[cfg(windows)]
 mod taskbar_preview;
+#[cfg(windows)]
 mod update_splash;
 mod shelf_view;
 mod status_center;
@@ -116,6 +161,7 @@ mod quick_jump;
 mod quick_search;
 mod quicklook;
 mod run_mode;
+#[cfg(windows)]
 mod seer;
 mod run_names;
 mod settings_rows;
@@ -126,13 +172,16 @@ mod recycle_settings_view;
 mod recycle_text;
 mod recycle_view;
 mod rtl;
+mod whats_new;
 pub(crate) mod toolbar_layout;
 mod theme;
 mod themes;
+mod theme_bundle;
 mod themes_market;
 mod thumb_cache;
 mod workspace;
 
+use crate::settings::SettingsExt as _;
 use std::path::PathBuf;
 
 use gpui_kit::component::TitleBar;
@@ -371,7 +420,7 @@ fn delete_old_copies(root: &std::path::Path, keep: &[PathBuf]) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod dialog_copy_tests {
     use std::os::windows::fs::OpenOptionsExt as _;
 
@@ -440,6 +489,7 @@ fn dialog_copy(root: &std::path::Path) -> Option<String> {
 struct FileLock(#[allow(dead_code)] Option<std::fs::File>);
 
 impl FileLock {
+    #[cfg(windows)]
     fn take(path: &std::path::Path) -> FileLock {
         use std::os::windows::fs::OpenOptionsExt as _;
         for _ in 0..60 {
@@ -450,12 +500,18 @@ impl FileLock {
         }
         FileLock(None)
     }
+
+    #[cfg(not(windows))]
+    fn take(_path: &std::path::Path) -> FileLock {
+        FileLock(None)
+    }
 }
 
 /// Packaged apps' file pickers run in PickerHost.exe, which can only load the registered DLL if
 /// app packages may read it; LocalAppData gives them no access, and the failed load makes the
 /// picker fail (Snipping Tool crashed on Save as). Read and execute for ALL APPLICATION PACKAGES
 /// and ALL RESTRICTED APPLICATION PACKAGES, inherited by the files copied in after.
+#[cfg(windows)]
 fn grant_app_packages(dir: &std::path::Path) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -468,7 +524,10 @@ fn grant_app_packages(dir: &std::path::Path) {
         .status();
 }
 
-#[cfg(test)]
+#[cfg(not(windows))]
+fn grant_app_packages(_dir: &std::path::Path) {}
+
+#[cfg(all(test, windows))]
 mod grant_tests {
     #[test]
     fn app_packages_can_read_the_dialog_folder() {
@@ -508,7 +567,11 @@ pub fn open_main_window_made(
     bounds: Option<WindowBounds>,
     cx: &mut App,
 ) -> bool {
-    open_main_window_handle(start.into(), ipc, bounds, cx).is_some()
+    let made = open_main_window_handle(start.into(), ipc, bounds, cx).is_some();
+    // (on Linux a window Wayland could not draw may be on its way through Xwayland: see `xwayland`)
+    #[cfg(target_os = "linux")]
+    let made = made || xwayland::switching();
+    made
 }
 
 /// A new main window for a key the running program caught itself (Win+E while rustyfiles is the default file manager), brought to
@@ -588,7 +651,18 @@ fn open_main_window_handle(
     bounds: Option<WindowBounds>,
     cx: &mut App,
 ) -> Option<(AnyWindowHandle, Entity<Workspace>)> {
+    // (a window asked for meanwhile would open on no display server at all and draw nothing)
+    #[cfg(target_os = "linux")]
+    if xwayland::switching() {
+        return None;
+    }
+    #[cfg(target_os = "linux")]
+    let again = ipc.is_none().then(|| (start.clone(), bounds));
     activate_main_services(cx);
+    // (a window coming up while none is open is a start for the star and coffee strips' count, also when no process started for it)
+    if !workspace::any_main_window(cx) {
+        installer::count_window_from_none(cx);
+    }
     let (bounds, display_id) = match bounds {
         Some(bounds) => (bounds, None),
         None => {
@@ -601,13 +675,24 @@ fn open_main_window_handle(
         display_id,
         window_min_size: Some(size(px(MAIN_WINDOW_MIN_SIZE.0), px(MAIN_WINDOW_MIN_SIZE.1))),
         window_background: crate::theme::window_material(WindowBackgroundAppearance::MicaBackdrop),
+        #[cfg(target_os = "linux")]
+        app_id: Some(installer::window_app_id().into()),
         ..TitleBar::window_options()
     };
     match crate::look::window::open_root_window_now(options, cx, move |window, cx| cx.new(|cx| Workspace::new(start, ipc, window, cx))) {
-        Ok((handle, ws)) => Some((handle, ws)),
+        Ok((handle, ws)) => {
+            // (the first main window after an update opens the "What's new" tab; a window of a picker or a side process never comes here)
+            whats_new::offer(cx);
+            Some((handle, ws))
+        }
         Err(e) => {
             log::error!("open window: {e:#}");
             rf_win::handover::trace("open window: failed");
+            // Wayland without a Vulkan driver: the same window through Xwayland
+            #[cfg(target_os = "linux")]
+            if let Some((start, bounds)) = again {
+                xwayland::open_on_x11(start, bounds, cx);
+            }
             None
         }
     }
@@ -675,6 +760,11 @@ fn save_and_quit(cx: &mut App) {
         return;
     }
     rf_win::handover::trace("quit: leaving, requests are refused from now on");
+    // Windows that never went through `on_window_should_close` (restart, `quit_all`, a quit deferred by
+    // `quit_when_idle`) are still on screen for the settings save and the indexer's shutdown below
+    // (up to 2 s on this thread). Hide them now, after the gate: a held-back quit must not hide a
+    // window it is keeping (issue 3699).
+    workspace::hide_all_windows(cx);
     cx.global::<settings::Settings>().clone().save();
     // the search index keeps its place in the change journal (or its changes): the next start
     // then catches up instead of walking the drives; bounded, quitting must not hang on it
@@ -747,13 +837,21 @@ fn wait_for_the_old_one() {
     let Some(pid) = std::env::var(AFTER_EXIT_ENV).ok().and_then(|p| p.trim().parse::<u32>().ok()) else { return };
     // (not inherited by what this process starts)
     unsafe { std::env::remove_var(AFTER_EXIT_ENV) };
-    use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
-    // SAFETY: a handle to wait on, closed right after
-    unsafe {
-        if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
-            let _ = WaitForSingleObject(h, 10_000);
-            let _ = windows::Win32::Foundation::CloseHandle(h);
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+        // SAFETY: a handle to wait on, closed right after
+        unsafe {
+            if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+                let _ = WaitForSingleObject(h, 10_000);
+                let _ = windows::Win32::Foundation::CloseHandle(h);
+            }
         }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        std::thread::sleep(std::time::Duration::from_millis(400));
     }
 }
 
@@ -1042,6 +1140,12 @@ pub(crate) fn start_mark(step: &str) {
 }
 
 pub fn main() {
+    // `--directlook ...`: DirectLook, the preview, which runs in this program since it stopped being a copy of it of its own (63 MB
+    // of the Setup). Before everything else: it is a program of its own with its own start-up (look::app::main).
+    if std::env::args().nth(1).as_deref() == Some(look::app::DISPATCH_ARG) {
+        look::app::main();
+        return;
+    }
     // `--delete-shared-desktop <path>...`: the elevated copy that deletes items of the Public Desktop after Windows' administrator
     // prompt, and nothing else: before the wait for an older copy and every other start-up step (see rf_win::desktop::shared_delete)
     if std::env::args().nth(1).as_deref() == Some(rf_win::desktop::shared_delete::ARG) {
@@ -1279,7 +1383,16 @@ pub fn main() {
         } else {
             // a network server root (\\nas) isn't a "directory" to Rust, but we browse its shares
             // (an FTP address is browsed here too: it went to Explorer)
-            let server = rf_win::network::server_root(std::path::Path::new(&arg)).is_some() || rf_win::ftp::is_remote(std::path::Path::new(&arg));
+            // an empty optical or removable drive root (e.g. D:\) also answers is_dir() == false: keep
+            // it here so we show the no-media view instead of handing it to Explorer's "Insert disk" box
+            let present_drive_root = {
+                let s = arg.strip_prefix(r"\\?\").unwrap_or(&arg);
+                let b = s.trim_end_matches(['\\', '/']).as_bytes();
+                b.len() == 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && rf_win::drives::letter_present(b[0] as char)
+            };
+            let server = rf_win::network::server_root(std::path::Path::new(&arg)).is_some()
+                || rf_win::ftp::is_remote(std::path::Path::new(&arg))
+                || present_drive_root;
             let is_dir = if shell_namespace {
                 Some(false)
             } else if server {
@@ -1657,7 +1770,9 @@ pub fn main() {
                 installer::count_start(cx);
                 donate::refresh();
                 start_mark("opening the window");
-                let start = if explicit_this_pc {
+                let start = if win_e {
+                    workspace::win_e_folder(workspace::WIN_E_ARG, cx.global::<settings::Settings>()).or(start)
+                } else if explicit_this_pc {
                     start
                 } else {
                     start.filter(|l| !(*l == Location::Home && workspace::startup_folder(cx.global::<settings::Settings>()).is_some()))
@@ -1669,6 +1784,8 @@ pub fn main() {
                     let _ = cx.update(|cx| {
                         open_main_window(first, None, None, cx);
                         start_mark("window opened");
+                        // a new install: one question in this window, nothing taken over without it
+                        installer::ask_first_start(cx);
                 fast_start::remember(cx);
                     });
                 })
@@ -1699,7 +1816,7 @@ pub fn main() {
             state_api::apply(on, cx);
         }
         // updates from GitHub Releases (installed copies only)
-        installer::set_beta_updates(cx.global::<settings::Settings>().beta_updates);
+        installer::set_update_channel(cx.global::<settings::Settings>().beta_updates);
         installer::spawn_checks(cx, |cx| cx.refresh_windows());
         // add-on updates: looked for in the background, offered in the status bar (or installed, when the user wants that)
         if !bar_preview {
@@ -1770,6 +1887,7 @@ pub fn main() {
         if !elevated_one_shot {
             background::init(cx);
         }
+        last_window::start_gpu_log();
         quick_search::init(cx);
         usb_hotkey::init(cx);
         // GPUI would quit by itself when the last window closes (QuitMode::Default on Windows):
