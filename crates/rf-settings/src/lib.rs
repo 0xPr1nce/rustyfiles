@@ -1765,6 +1765,8 @@ pub struct Settings {
     /// A touchpad pinch over the list changes the item size, as Ctrl+wheel does (issue 2858). Off by default: a new input gesture
     /// its own switch. Explorer does this with a pinch too.
     pub pinch_zoom: bool,
+    /// Two-finger horizontal swipes step through the folder's history.
+    pub swipe_history: bool,
     /// Home's recent list also shows the files that arrived lately: new in Downloads, or copied onto this PC (issue 421); off, only
     /// what was opened (issue 563).
     pub recent_arrivals: bool,
@@ -2661,6 +2663,7 @@ impl Default for Settings {
             ctrl_wheel_layouts: false,
             ctrl_wheel_scrolls: false,
             pinch_zoom: false,
+            swipe_history: false,
             recent_arrivals: true,
             tab_shows_path: false,
             catch_explorer_windows: false,

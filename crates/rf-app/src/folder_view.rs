@@ -38,6 +38,7 @@ pub(crate) mod prop_cols;
 mod photos;
 /// Combined duration of selected media files for the status bar.
 mod sel_duration;
+mod swipe;
 pub(crate) use sel_duration::SelectionDuration;
 /// Sorting by tag, by path and by sync state.
 pub(crate) mod sort_ext;
@@ -1874,6 +1875,7 @@ pub struct FolderView {
     /// A touchpad pinch's scale turned so far toward the next size step (issue 2858); kept separate from `zoom_acc` so a
     /// pinch does not inherit half a wheel step.
     pinch_acc: f32,
+    history_swipe: swipe::Swipe,
     /// The mouse went down on an item's name (set by the name label, read by the row).
     name_hit: bool,
     /// The press was on an item's icon (set by the icon before the row hears the press).
@@ -2338,6 +2340,7 @@ impl FolderView {
             recent_chk_at: None,
             zoom_acc: 0.0,
             pinch_acc: 0.0,
+            history_swipe: swipe::Swipe::Idle,
             name_hit: false,
             icon_hit: false,
             text_hit: false,
@@ -10653,7 +10656,7 @@ impl FolderView {
                         let me = cx.entity().downgrade();
                         canvas(
                             |_, _, _| {},
-                            move |bounds, _, window, _| {
+                            move |bounds, _, window, cx| {
                                 // Follow a held press even when its first move lands over the preview pane, sidebar or outside
                                 // the window. A list-only listener missed that move, leaving the file selected but never dragged.
                                 let view = me.clone();
@@ -10724,6 +10727,45 @@ impl FolderView {
                                     });
                                     cx.stop_propagation();
                                 });
+                                // Only a precision touchpad starts a phased horizontal pixel scroll on Windows.
+                                // Keep the gesture with the pane where it started, like the mouse's Back button.
+                                if cx.global::<crate::settings::Settings>().swipe_history {
+                                    let pane = me.clone();
+                                    window.on_mouse_event(move |ev: &ScrollEvent, phase, _, cx| {
+                                        use gpui_kit::gpui::TouchPhase;
+                                        use swipe::{Action, Swipe};
+                                        if phase != DispatchPhase::Capture {
+                                            return;
+                                        }
+                                        let ScrollDelta::Pixels(d) = ev.delta else { return };
+                                        let used = pane.update(cx, |v, cx| {
+                                            let m = &ev.modifiers;
+                                            if !bounds.contains(&ev.position) || m.control || m.alt || m.shift || m.platform
+                                                || matches!(ev.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled)
+                                            {
+                                                v.history_swipe = Swipe::Idle;
+                                                return false;
+                                            }
+                                            let start = ev.touch_phase == TouchPhase::Started;
+                                            if start && (v.view_mode == ViewMode::Columns || v.column_list(cx)
+                                                || (v.view_mode == ViewMode::Details && v.sideways_most(cx) >= 1.))
+                                            {
+                                                v.history_swipe = Swipe::Idle;
+                                                return false;
+                                            }
+                                            match v.history_swipe.update(start, d.x.into(), d.y.into()) {
+                                                Action::Scroll => return false,
+                                                Action::Back if v.can_back(cx) => v.back(cx),
+                                                Action::Forward if v.can_forward(cx) => v.forward(cx),
+                                                _ => {}
+                                            }
+                                            true
+                                        }).unwrap_or(false);
+                                        if used {
+                                            cx.stop_propagation();
+                                        }
+                                    });
+                                }
                                 // Shift and the wheel, or a sideways wheel (a touchpad): the Details columns after Name scroll sideways
                                 // (issues 342, 372), when there is somewhere to go
                                 let side = me.clone();
