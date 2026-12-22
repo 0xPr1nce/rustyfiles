@@ -114,7 +114,37 @@ pub fn music_alert(before: Option<&(String, String, bool)>, now: &MediaSession, 
     }
     let new_track = b.0 != now.title || b.1 != now.artist;
     let toggled = b.2 != now.playing && user_key;
-    (new_track || toggled).then(|| Activity::Music { title: now.title.clone(), artist: now.artist.clone(), app: now.app.clone(), playing: now.playing })
+    (new_track || toggled).then(|| music_of(now))
+}
+
+/// The playing session as the island's activity. A session with no title yet goes by the program's name. Pure.
+pub fn music_of(now: &MediaSession) -> Activity {
+    let title = if now.title.is_empty() { now.app.clone() } else { now.title.clone() };
+    Activity::Music { title, artist: now.artist.clone(), app: now.app.clone(), playing: now.playing }
+}
+
+/// What the expanded music form needs of the session beside the activity's words: which of the buttons the player allows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Player {
+    pub can_previous: bool,
+    pub can_next: bool,
+    pub can_toggle: bool,
+}
+
+/// Pure.
+pub fn player_of(s: &MediaSession) -> Player {
+    Player { can_previous: s.can_previous, can_next: s.can_next, can_toggle: s.can_toggle }
+}
+
+static PLAYER: std::sync::Mutex<Option<Player>> = std::sync::Mutex::new(None);
+
+/// The session there is now (`None`: no program has one).
+pub fn player() -> Option<Player> {
+    PLAYER.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+fn keep_player(p: Option<Player>) {
+    *PLAYER.lock().unwrap_or_else(|e| e.into_inner()) = p;
 }
 
 /// The low battery levels announced once each while the battery runs down (design, "My calls").
@@ -288,7 +318,13 @@ pub fn start(cx: &mut App) -> Sources {
     let media_tx = tx.clone();
     let last_track = std::sync::Mutex::new(None::<(String, String, bool)>);
     let media_watch = media::subscribe(move |snap| {
-        let Some(now) = snap.session.as_ref() else { return };
+        let Some(now) = snap.session.as_ref() else {
+            // (the player is gone: its buttons dim)
+            keep_player(None);
+            let _ = media_tx.unbounded_send(Event::Cover);
+            return;
+        };
+        keep_player(Some(player_of(now)));
         // (the cover first: a new track's activity finds it when it is drawn; a cover that comes later draws the island again)
         if keep_cover(now) {
             let _ = media_tx.unbounded_send(Event::Cover);
@@ -298,6 +334,9 @@ pub fn start(cx: &mut App) -> Sources {
             let _ = media_tx.unbounded_send(Event::Push(a));
         }
         *prev = Some((now.title.clone(), now.artist.clone(), now.playing));
+        // (after the news: a pause from the island's own button notes no key and is no news, yet the symbol has to follow it, and
+        // the buttons the player allows may have changed)
+        let _ = media_tx.unbounded_send(Event::Refresh(music_of(now)));
     });
     let watch_tx = tx;
     // (Windows sends the panel's brightness once when the watch registers, and again with the same value at times: only a real change

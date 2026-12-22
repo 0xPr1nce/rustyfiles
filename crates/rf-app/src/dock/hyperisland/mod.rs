@@ -43,6 +43,8 @@ pub enum Event {
     Collapse,
     /// The playing track's cover came or changed: only drawn again.
     Cover,
+    /// The media session changed with nothing to announce: a live activity says the new state (`Island::refresh`).
+    Refresh(Activity),
 }
 
 struct Hyper {
@@ -172,6 +174,13 @@ pub fn apply(event: Event, cx: &mut App) {
         Event::Expand => h.model.expand(),
         Event::Collapse => h.model.collapse(now),
         Event::Cover => {}
+        Event::Refresh(a) => {
+            // (nothing changed in the model: the buttons may have, so the view only draws again)
+            if !h.model.refresh(a) {
+                redraw(cx);
+                return;
+            }
+        }
     }
     refresh(cx);
 }

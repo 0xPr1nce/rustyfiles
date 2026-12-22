@@ -127,6 +127,19 @@ impl Island {
         }
     }
 
+    /// What a live activity says has changed with nothing new to announce (the music paused from the island's own button, say): it
+    /// is replaced where it is, keeping its time. Nothing is added, brought to the front or opened. True when something changed.
+    pub fn refresh(&mut self, a: Activity) -> bool {
+        let kind = a.kind();
+        match self.live.iter_mut().find(|(x, _)| x.kind() == kind) {
+            Some(slot) if slot.0 != a => {
+                slot.0 = a;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Lets the times run to `now_ms`: what is over goes. True when something went. Nothing goes while expanded.
     pub fn tick(&mut self, now_ms: u64) -> bool {
         if self.expanded {
@@ -358,6 +371,26 @@ mod tests {
         let long = content_width(&Activity::Transfer { title: "x".repeat(200), fraction: Some(0.5), state: TransferState::Running });
         assert_eq!(short, long);
         assert!(long <= MAX_W);
+    }
+
+    #[test]
+    fn a_refresh_changes_what_is_there_and_nothing_else() {
+        let song = |playing| Activity::Music { title: "Song".into(), artist: "Band".into(), app: "Spotify".into(), playing };
+        let mut i = Island::new();
+        assert!(!i.refresh(song(true)), "nothing is added");
+        assert_eq!(i.form(), Form::Hidden);
+        i.push(song(true), 0);
+        i.push(Activity::Volume { level: 0.5, muted: false }, 100);
+        assert!(i.refresh(song(false)));
+        assert!(!i.refresh(song(false)), "the same again");
+        assert_eq!(i.compact().map(Activity::kind), Some(Kind::Volume), "not brought to the front");
+        assert_eq!(i.minimal(), Some(&song(false)));
+        assert_eq!(i.next_deadline(), Some(1600), "the times stand");
+        i.cycle(200);
+        i.cycle(210);
+        assert_eq!(i.form(), Form::Hidden);
+        assert!(i.refresh(song(true)));
+        assert_eq!(i.form(), Form::Hidden, "a closed island stays closed");
     }
 
     #[test]

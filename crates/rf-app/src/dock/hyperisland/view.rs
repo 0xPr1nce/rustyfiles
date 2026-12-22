@@ -385,7 +385,7 @@ fn expanded(a: &Activity, cover: Option<std::sync::Arc<RenderImage>>, ink: Ink, 
                 .child(div().truncate().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(main))
                 .children(second.map(|s| div().truncate().text_size(px(12.)).text_color(ink.quiet).child(s))),
         );
-    let button = |id: &'static str, icon: L, t: rf_win::sysstatus::media::Transport, big: bool| {
+    let button = |id: &'static str, icon: L, t: rf_win::sysstatus::media::Transport, big: bool, on: bool| {
         let d = if big { 36.0 } else { 30.0 };
         div()
             .id(id)
@@ -397,23 +397,28 @@ fn expanded(a: &Activity, cover: Option<std::sync::Arc<RenderImage>>, ink: Ink, 
             // (play / pause: a white disc with a black symbol, as the switches' white knob, readable on any accent and any cover;
             // the accent fill with a white symbol was faint on light accents)
             .when(big, |b| b.bg(gpui_kit::white()))
-            .hover(move |s| s.bg(if big { gpui_kit::white().opacity(0.85) } else { ink.track }))
+            // (what the player does not allow is dimmed; it still takes the click, which would otherwise close the island)
+            .when(!on, |b| b.opacity(0.35).cursor_default())
+            .when(on, |b| b.hover(move |s| s.bg(if big { gpui_kit::white().opacity(0.85) } else { ink.track })))
             .child(Icon::new(icon).size(px(if big { 17. } else { 15. })).text_color(if big { gpui_kit::black() } else { ink.text }))
             .on_mouse_down(MouseButton::Left, cx.listener(move |_, _, _, cx| {
                 cx.stop_propagation();
-                super::transport(t, cx);
+                if on {
+                    super::transport(t, cx);
+                }
             }))
     };
     let mut col = v_flex().size_full().items_center().justify_center().gap(px(12.)).px(px(18.)).child(head);
     if let Activity::Music { playing, .. } = a {
         use rf_win::sysstatus::media::Transport;
+        let can = super::sources::player().unwrap_or_default();
         col = col.child(
             h_flex()
                 .gap(px(14.))
                 .items_center()
-                .child(button("hi-prev", L::SkipBack, Transport::Previous, false))
-                .child(button("hi-toggle", if *playing { L::Pause } else { L::Play }, Transport::PlayPause, true))
-                .child(button("hi-next", L::SkipForward, Transport::Next, false)),
+                .child(button("hi-prev", L::SkipBack, Transport::Previous, false, can.can_previous))
+                .child(button("hi-toggle", if *playing { L::Pause } else { L::Play }, Transport::PlayPause, true, can.can_toggle))
+                .child(button("hi-next", L::SkipForward, Transport::Next, false, can.can_next)),
         );
     }
     if let Some(l) = level {
