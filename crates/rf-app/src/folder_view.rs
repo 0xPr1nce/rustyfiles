@@ -891,9 +891,18 @@ fn marquee_selection(base: &HashSet<u32>, band: HashSet<u32>, toggle: bool) -> H
     if toggle { base.symmetric_difference(&band).copied().collect() } else { base.union(&band).copied().collect() }
 }
 
+/// The pitch the list itself lays its lines out at, from its measured contents height over `lines` lines. The list puts
+/// line i at i times its height in whole device pixels, so at 125 % a 210 px grid row stands 209.6 px from the next and
+/// the nominal height drifted by 0.4 px a row: a box over the last of 750 rows selected rows above it (issue 5105, as
+/// issue 807 for Details). A measured pitch far from the nominal height is a stale measure from another view and the
+/// nominal height stands.
+fn marquee_pitch(contents_h: Option<f32>, lines: usize, nominal: f32) -> f32 {
+    contents_h.map(|h| h / lines.max(1) as f32).filter(|h| *h > 1.0 && (*h - nominal).abs() <= 1.0).unwrap_or(nominal)
+}
+
 #[cfg(test)]
 mod marquee_ctrl_tests {
-    use super::marquee_selection;
+    use super::{marquee_pitch, marquee_selection};
     use std::collections::HashSet;
 
     #[test]
@@ -903,6 +912,16 @@ mod marquee_ctrl_tests {
         assert_eq!(marquee_selection(&base, band.clone(), true), [1, 2, 5].into());
         assert_eq!(marquee_selection(&base, band, false), [1, 2, 3, 4, 5].into(), "without Ctrl the box adds");
         assert_eq!(marquee_selection(&base, HashSet::new(), true), base, "a box over nothing changes nothing");
+    }
+
+    #[test]
+    fn the_grid_box_uses_the_list_pitch_at_125_percent() {
+        // 3000 tiles in 4 columns at 125 %: 750 rows of a nominal 210 px stand 262 device px apart, 209.6 px here
+        let pitch = marquee_pitch(Some(750.0 * 209.6), 750, 210.0);
+        assert!((pitch - 209.6).abs() < 0.01);
+        assert_eq!((749.0 * pitch / pitch) as usize, 749, "a box over the last row names the last row");
+        assert_eq!(marquee_pitch(None, 750, 210.0), 210.0, "no measure yet: the nominal height");
+        assert_eq!(marquee_pitch(Some(750.0 * 30.0), 750, 210.0), 210.0, "a stale measure from Details is refused");
     }
 }
 
@@ -7755,9 +7774,12 @@ impl FolderView {
                     let cw = f32::from(self.grid_tile_w() + GRID_GAP);
                     let rh = f32::from(self.grid_row_h());
                     let cols = self.grid_cols.max(1);
+                    // the list's own pitch for its lines, as Details takes it (issue 5105)
+                    let contents_h = self.scroll.0.borrow().last_item_size.map(|s| f32::from(s.contents.height));
                     if self.list_rows > 0 {
                         // the List filled column by column: the rows and the columns the band touches
                         let rows = self.list_rows;
+                        let rh = marquee_pitch(contents_h, rows, rh);
                         let (pt, pl) = (LIST_PAD_TOP, LIST_PAD_LEFT);
                         if y1 >= pt && x1 >= pl {
                             let r0 = ((y0 - pt).max(0.0) / rh) as usize;
@@ -7782,7 +7804,7 @@ impl FolderView {
                     } else if self.grid_grouped() && y1 >= pt && x1 >= pl {
                         // lines one slice high: every row of tiles a slice of the band touches
                         let units = self.grid_units_now();
-                        let unit = f32::from(self.grid_slices().1);
+                        let unit = marquee_pitch(contents_h, units.0.len(), f32::from(self.grid_slices().1));
                         let u0 = ((y0 - pt).max(0.0) / unit) as usize;
                         let u1 = (((y1 - pt) / unit) as usize).min(units.0.len().saturating_sub(1));
                         let c0 = ((x0 - pl).max(0.0) / cw) as usize;
@@ -7797,6 +7819,7 @@ impl FolderView {
                             }
                         }
                     } else if y1 >= pt && x1 >= pl {
+                        let rh = marquee_pitch(contents_h, n.div_ceil(cols), rh);
                         let r0 = ((y0 - pt).max(0.0) / rh) as usize;
                         let r1 = ((y1 - pt) / rh) as usize;
                         let c0 = ((x0 - pl).max(0.0) / cw) as usize;
