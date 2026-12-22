@@ -201,6 +201,7 @@ const MENU_KEYS: &[(&str, &str)] = &[
     ("Shift+F5", "CopyToOtherPane"),
     ("Ctrl+Shift+`", "OpenTerminal"),
     ("Alt+Enter", "Properties"),
+    ("Shift+Enter", "OpenSelectedInNewTab"),
     ("Ctrl+R", "Refresh"),
     ("Ctrl+Z", "Undo"),
     ("Ctrl+Y", "Redo"),

@@ -121,6 +121,7 @@ fn commands() -> Vec<Cmd> {
         cmd!("Klasörü düzenle", "", L::WandSparkles, OrganizeFolder),
         cmd!("Açık / koyu tema", "Ctrl+Alt+T", L::SunMoon, ToggleTheme),
         cmd!("Yeni pencerede aç", "Ctrl+Alt+Enter", L::AppWindow, OpenInNewWindow),
+        cmd!("Yeni sekmede aç", "Shift+Enter", L::SquarePlus, OpenSelectedInNewTab),
         cmd!("Tümünü seç", "Ctrl+A", L::SquareCheck, SelectAll),
         cmd!("Seçimi tersine çevir", "", L::ArrowLeftRight, InvertSelection),
         cmd!("Tüm grupları daralt / genişlet", "Ctrl+Shift+G", L::ChevronsDownUp, ToggleAllGroups),

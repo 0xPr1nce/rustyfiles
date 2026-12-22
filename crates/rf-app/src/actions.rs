@@ -133,6 +133,8 @@ gpui_kit::actions!(
         SplitPaneStacked,
         CloseActivePane,
         OpenInNewWindow,
+        /// The selected folder (or browsable archive) in a new tab, as the context menu's row does (issue 5113).
+        OpenSelectedInNewTab,
         OpenTerminalAdmin,
         OrganizeFolder,
         ToggleAllGroups,
@@ -437,6 +439,8 @@ fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-w", CloseTab, None),
         KeyBinding::new("ctrl-shift-w", CloseActivePane, None),
         KeyBinding::new("ctrl-alt-enter", OpenInNewWindow, f),
+        // Shift+Enter: the selected folder in a new tab, the keyboard way to the context menu row (issue 5113)
+        KeyBinding::new("shift-enter", OpenSelectedInNewTab, f),
         KeyBinding::new("ctrl-tab", NextTab, None),
         KeyBinding::new("ctrl-shift-tab", PrevTab, None),
         // as in browsers (discussion 916: "CTRL+PAGE_UP ... CTRL+PAGE_DOWN ... exactly like the behavior we can see on browser tabs")
