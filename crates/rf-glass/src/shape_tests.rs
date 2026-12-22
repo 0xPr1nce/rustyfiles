@@ -269,6 +269,11 @@ fn a_notch_ear_is_glass_inside_and_nothing_in_the_bite() {
         // the right ear mirrors it: tab x 360..376, bite centre (376, 86); the kept sliver is its upper left
         assert_eq!(px(&out, window.2, 361, 71)[3], 255, "the right ear's kept sliver (warp {warp})");
         assert_eq!(px(&out, window.2, 374, 84)[3], 0, "the right ear's bite (warp {warp})");
+        // the square top corners: the radius-24 arc used to cut these, the corner squares fill them so the
+        // top edge runs straight into the ears (left square x 60..84 y 70..94, right x 336..360)
+        assert_eq!(px(&out, window.2, 62, 72)[3], 255, "the left top corner square (warp {warp})");
+        assert_eq!(px(&out, window.2, 358, 72)[3], 255, "the right top corner square (warp {warp})");
+        assert_eq!(px(&out, window.2, 63, 73)[3], 255, "deeper into the left cut (warp {warp})");
     }
 }
 

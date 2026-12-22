@@ -396,6 +396,27 @@ float4 PSGlass(float4 pos : SV_Position) : SV_Target
             earCov = max(earCov, (uExt.w > 0.5) ? saturate(-d * s * 2.0) : saturate(-d * s + 0.5));
             dEar = max(dEar, -d);
         }
+        // The shape's top corners are square (the window region cuts them so), but the glass rectangle's
+        // own corner radius still arcs them — a bare strip between the ears and the body's glass. Fill the
+        // two r x r corner squares so the top edge runs straight into the ears, like the region's.
+        {
+            // left top corner square
+            {
+                float2 bmin = float2(-h.x, -h.y);
+                float2 bmax = float2(-h.x + r, -h.y + r);
+                float d = max(max(bmin.x - p.x, p.x - bmax.x), max(bmin.y - p.y, p.y - bmax.y));
+                earCov = max(earCov, (uExt.w > 0.5) ? saturate(-d * s * 2.0) : saturate(-d * s + 0.5));
+                dEar = max(dEar, -d);
+            }
+            // right top corner square, mirrored
+            {
+                float2 bmin = float2(h.x - r, -h.y);
+                float2 bmax = float2(h.x, -h.y + r);
+                float d = max(max(bmin.x - p.x, p.x - bmax.x), max(bmin.y - p.y, p.y - bmax.y));
+                earCov = max(earCov, (uExt.w > 0.5) ? saturate(-d * s * 2.0) : saturate(-d * s + 0.5));
+                dEar = max(dEar, -d);
+            }
+        }
     }
     // The compound silhouette's depth (CSS px, positive inside): the deeper of the body and whichever ear covers the pixel.
     // Ear pixels shade as interior (full frost, no phantom rim), with the bend only near the ear's own arc.
