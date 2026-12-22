@@ -839,17 +839,10 @@ impl FolderView {
         }
         let extract_from = v.len();
         if mp.compress && !items.is_empty() && items.iter().all(|p| rf_archive::is_supported(p)) {
-            use crate::status_center::ExtractTo;
             let list = items.to_vec();
             let sub_items = extract_menu(items);
             // a click on "Çıkar" itself extracts at once, as a click on "Sıkıştır" compresses (Settings › Files and folders)
-            use crate::settings::QuickExtract as X;
-            let quick = match cx.global::<crate::settings::Settings>().quick_extract {
-                X::Menu => None,
-                X::Named => Some(ExtractTo::Named),
-                X::Smart => Some(ExtractTo::Smart),
-                X::Here => Some(ExtractTo::Here),
-            };
+            let quick = quick_extract_to(cx.global::<crate::settings::Settings>().quick_extract);
             v.push(match quick {
                 Some(to) => {
                     let list = list.clone();
@@ -2080,6 +2073,18 @@ pub(crate) fn compress_menu(items: &[PathBuf]) -> Vec<Item> {
         })
     }))
     .collect()
+}
+
+/// Where a click on "Çıkar" extracts to: `None` when it only opens the submenu.
+pub(crate) fn quick_extract_to(q: crate::settings::QuickExtract) -> Option<crate::status_center::ExtractTo> {
+    use crate::settings::QuickExtract as X;
+    use crate::status_center::ExtractTo;
+    match q {
+        X::Menu => None,
+        X::Named => Some(ExtractTo::Named),
+        X::Smart => Some(ExtractTo::Smart),
+        X::Here => Some(ExtractTo::Here),
+    }
 }
 
 /// The "Çıkar" submenu for archives `items`: here, smartly, into a folder of its name, or to a folder chosen. Also the toolbar's
