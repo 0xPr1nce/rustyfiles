@@ -167,7 +167,12 @@ pub fn source_colour(path: &Path) -> Option<String> {
             return (profile.GetExifColorSpace().ok()? == 1).then(|| "sRGB (EXIF)".to_owned());
         }
         let mut len = 0;
-        profile.GetProfileBytes(&mut [], &mut len).ok()?;
+        // WIC may report the required length together with an insufficient-buffer error.
+        if let Err(err) = profile.GetProfileBytes(&mut [], &mut len)
+            && err.code() != windows::Win32::Foundation::WINCODEC_ERR_INSUFFICIENTBUFFER
+        {
+            return None;
+        }
         if !(132..=4 << 20).contains(&len) {
             return None;
         }
@@ -478,6 +483,14 @@ mod tests {
         assert!(handles(Path::new("a.JPG")) && handles(Path::new("a.png")));
         assert!(!handles(Path::new("a.mp4")) && !handles(Path::new("a.pdf")) && !handles(Path::new("a.heic")) && !handles(Path::new("noext")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reads_the_profile_name_through_wic() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/linear16.png");
+        let png = png::Decoder::new(std::io::Cursor::new(include_bytes!("../tests/data/linear16.png"))).read_info().unwrap();
+        let expected = colour::icc_name(png.info().icc_profile.as_ref().unwrap()).unwrap();
+        assert_eq!(source_colour(&path), Some(expected));
     }
 
     #[test]
