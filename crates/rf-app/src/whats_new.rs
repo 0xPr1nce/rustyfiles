@@ -24,9 +24,10 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName as L;
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{Icon, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use rf_ui::h_flex;
 use serde::Deserialize;
 
 use crate::settings_nav::{Place, Sub};

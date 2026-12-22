@@ -9,9 +9,10 @@
 //! not suggest anything. Each one is answered once (either button) and does not come back.
 
 use gpui_kit::assets::IconName as L;
-use gpui_kit::component::{Icon, h_flex};
+use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use rf_ui::h_flex;
 
 use crate::settings::{self, Settings};
 use crate::settings_nav::{Place, Sub};

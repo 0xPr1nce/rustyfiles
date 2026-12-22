@@ -7,9 +7,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui_kit::assets::IconName as L;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{Icon, v_flex};
 use gpui_kit::*;
 use rf_core::{Entry, EntryKind, format};
+use rf_ui::h_flex;
 
 use crate::image_cache::ImageCache;
 use crate::look::viewer::{Prepared, Probe, Viewer};

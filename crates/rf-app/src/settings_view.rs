@@ -8,9 +8,10 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use gpui_kit::assets::IconName as L;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{Icon, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use rf_ui::h_flex;
 #[cfg(windows)]
 use gpui_platform_windows::hybrid;
 #[cfg(target_os = "linux")]

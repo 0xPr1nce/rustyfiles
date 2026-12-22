@@ -7719,6 +7719,7 @@ dependencies = [
  "rf-nearby",
  "rf-player",
  "rf-settings",
+ "rf-ui",
  "rf-win",
  "rustdecoder",
  "serde",
@@ -7963,6 +7964,13 @@ dependencies = [
 [[package]]
 name = "rf-startup"
 version = "1.3.4-beta.1"
+
+[[package]]
+name = "rf-ui"
+version = "1.3.4-beta.1"
+dependencies = [
+ "gpui",
+]
 
 [[package]]
 name = "rf-win"

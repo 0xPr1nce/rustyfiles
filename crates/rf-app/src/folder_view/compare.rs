@@ -379,7 +379,7 @@ pub(crate) fn summary_chips(s: &panecompare::Summary, busy: bool, p: &Palette) -
     }
     if s.total() == 0 {
         return vec![
-            gpui_kit::component::h_flex()
+            rf_ui::h_flex()
                 .gap_1()
                 .items_center()
                 .child(Icon::new(L::CircleCheck).size(px(12.)).text_color(rgb(0x30D158)))
@@ -393,7 +393,7 @@ pub(crate) fn summary_chips(s: &panecompare::Summary, busy: bool, p: &Palette) -
         .map(|(mark, n)| {
             let (icon, color, words) = look(mark);
             let words = if mark == Mark::Differs { t!("Farklı") } else { words };
-            gpui_kit::component::h_flex()
+            rf_ui::h_flex()
                 .id(("cmp-sum", mark as usize))
                 .gap_0p5()
                 .items_center()
@@ -522,7 +522,7 @@ impl FolderView {
             return Vec::new();
         }
         let chip = |id: &'static str, icon: L, color: Hsla, words: String, tip: Option<String>| {
-            gpui_kit::component::h_flex()
+            rf_ui::h_flex()
                 .id(id)
                 .gap_1()
                 .items_center()

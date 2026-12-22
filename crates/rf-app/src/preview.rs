@@ -5,10 +5,11 @@ use crate::t;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::assets::IconName as L;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{Icon, v_flex};
 use gpui_kit::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use rf_core::{Entry, format};
+use rf_ui::h_flex;
 
 use crate::icons::{self, Category};
 use crate::image_cache::ImageCache;

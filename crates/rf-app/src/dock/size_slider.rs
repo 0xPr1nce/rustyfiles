@@ -15,8 +15,8 @@ use std::rc::Rc;
 use std::sync::{Condvar, Mutex, Once};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use gpui_kit::component::h_flex;
 use gpui_kit::*;
+use rf_ui::h_flex;
 use rf_win::dock::size_live::{self as live, Msg, Outbox};
 
 use super::size_pref::DockSizePref;
