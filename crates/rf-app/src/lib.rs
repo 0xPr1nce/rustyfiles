@@ -1676,6 +1676,8 @@ pub fn main() {
     gpui_platform_windows::hybrid::set_mode(settings::start_renderer_mode(dock));
     // (the first window on the CPU renderer or on the card: what this machine was like the last time, see `fast_start`)
     fast_start::before_app(!dock && !bar_preview && pick.is_none() && !quick_search && !snip_only && !no_window && !open_look_settings);
+    // Check for Segoe UI Variable before the event loop, even if the user switches back to the system font later.
+    std::sync::LazyLock::force(&settings::SYSTEM_FONT);
     start_mark("before the app");
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
         // (the shell's launches go off this thread: see rf_win::shell::off_ui)

@@ -223,25 +223,35 @@ pub fn apply_component_theme(cx: &mut App) {
         t.tokens.popover = p.card_bg.into();
         t.popover_foreground = p.text;
     });
+    let family = refresh_interface_font(cx);
+    Theme::update(cx, |t| t.font_family = family);
+}
+
+pub(crate) static SYSTEM_FONT: std::sync::LazyLock<&str> = std::sync::LazyLock::new(|| {
+    if std::path::Path::new(r"C:\Windows\Fonts\SegUIVar.ttf").exists() { "Segoe UI Variable Text" } else { ".SystemUIFont" }
+});
+
+/// The dock can change the component theme for its own panels. Keep the desktop's copy of the interface font independent of it.
+pub(crate) struct InterfaceFont(pub SharedString);
+impl Global for InterfaceFont {}
+
+pub(crate) fn refresh_interface_font(cx: &mut App) -> SharedString {
     // A theme overrides the chosen family only while it is active and the family is available.
-    let explorer_font = {
-        let s = cx.global::<Settings>();
-        s.windows_file_explorer_theme && s.explorer_metrics
-    };
     crate::themes::prepare_font(cx);
-    if let Some(f) = crate::themes::font().or_else(|| cx.global::<Settings>().font.clone()) {
+    let s = cx.global::<Settings>();
+    let family: SharedString = if let Some(f) = crate::themes::font().or_else(|| s.font.clone()) {
         // the built-in Inal Sans is loaded only when it is the chosen font
         crate::ui_font::prepare(&f, cx);
-        Theme::update(cx, |t| t.font_family = f.into());
-    } else if explorer_font {
+        f.into()
+    } else if s.windows_file_explorer_theme && s.explorer_metrics {
         // with Explorer's measures, its typeface too: the classic File Explorer writes in Segoe UI, not in Windows 11's Segoe UI
         // Variable (other shapes, side by side)
-        Theme::update(cx, |t| t.font_family = "Segoe UI".into());
-    } else if std::path::Path::new(r"C:\Windows\Fonts\SegUIVar.ttf").exists() {
-        Theme::update(cx, |t| t.font_family = "Segoe UI Variable Text".into());
+        "Segoe UI".into()
     } else {
-        Theme::update(cx, |t| t.font_family = ".SystemUIFont".into());
-    }
+        (*SYSTEM_FONT).into()
+    };
+    cx.set_global(InterfaceFont(family.clone()));
+    family
 }
 
 /// Rasterize the common pack icons before the next paint. A new pack (or a new light/dark variant)

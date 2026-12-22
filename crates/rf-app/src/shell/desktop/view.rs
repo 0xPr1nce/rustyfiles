@@ -5,7 +5,7 @@
 //! 33 ms timer asks for frames while the desktop is not covered by a full-screen program, and stops with the switch. The view repaints when something changed (a message from a worker, a
 //! mouse or key event, an icon that arrived). The wallpaper is one bitmap, made on a worker thread for the size it is shown at and
 //! uploaded once. Icons are asked of the shared `ImageCache` as they are drawn, which fetches them lazily and keeps them under its
-//! own budget, as the file list does. A label's line breaking is worked out once per (name, width, font size) and remembered.
+//! own budget, as the file list does. A label's line breaking is worked out once per (name, width, font size, family) and remembered.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -181,6 +181,13 @@ struct WrapKey {
     name: String,
     width: u32,
     font: u32,
+    family: SharedString,
+}
+
+impl WrapKey {
+    fn new(name: &str, width: f32, font: f32, family: &SharedString) -> Self {
+        Self { name: name.to_string(), width: (width * 4.0) as u32, font: (font * 4.0) as u32, family: family.clone() }
+    }
 }
 
 /// How a tile is drawn.
@@ -202,6 +209,7 @@ struct Frame {
     shadow: bool,
     /// Font size of the labels in logical pixels.
     font: f32,
+    family: SharedString,
     icon_px: u32,
 }
 
@@ -975,8 +983,8 @@ impl DesktopView {
 
     // ---------- text ----------
 
-    fn wrap_label(&mut self, name: &str, width: f32, font: f32, window: &Window) -> Lines {
-        let key = WrapKey { name: name.to_string(), width: (width * 4.0) as u32, font: (font * 4.0) as u32 };
+    fn wrap_label(&mut self, name: &str, width: f32, frame: &Frame, window: &Window) -> Lines {
+        let key = WrapKey::new(name, width, frame.font, &frame.family);
         if let Some(l) = self.wrap.get(&key) {
             return l.clone();
         }
@@ -984,13 +992,15 @@ impl DesktopView {
             self.wrap.clear();
         }
         let ts = window.text_system().clone();
-        let style_font = window.text_style().font();
+        // The label column's style has not been applied yet when we measure the name.
+        let mut style_font = window.text_style().font();
+        style_font.family = frame.family.clone();
         let measure = move |s: &str| -> f32 {
             if s.is_empty() {
                 return 0.0;
             }
             let run = TextRun { len: s.len(), font: style_font.clone(), color: black(1.0), background_color: None, underline: None, strikethrough: None };
-            f32::from(ts.layout_line(s, px(font), &[run], None).width)
+            f32::from(ts.layout_line(s, px(frame.font), &[run], None).width)
         };
         let lines = label::wrap(name, width, &measure);
         self.wrap.insert(key, lines.clone());
@@ -1081,7 +1091,7 @@ impl DesktopView {
         let renaming = self.renaming.as_ref().filter(|r| r.id == it.id).map(|r| r.input.clone());
         let name = self.shown_name(it, frame.show_ext);
         let text_w = self.map.len(tl.text_w() as f32);
-        let lines = if renaming.is_some() { None } else { Some(self.wrap_label(&name, text_w, frame.font, window)) };
+        let lines = if renaming.is_some() { None } else { Some(self.wrap_label(&name, text_w, frame, window)) };
         let nlines = if renaming.is_some() { 2 } else { lines.as_ref().map_or(1, Lines::count) };
         self.line_counts.insert(it.id.clone(), nlines);
         let r = tl.rect(cell.left + shift.0, cell.top + shift.1, nlines);
@@ -1100,6 +1110,7 @@ impl DesktopView {
         let label_top = self.map.len(tl.label_top() as f32);
         let label: AnyElement = match (&renaming, &lines) {
             (Some(inp), _) => div()
+                .font_family(frame.family.clone())
                 .absolute()
                 .left(px(self.map.len(tl.text_pad as f32 / 2.0)))
                 .top(px(label_top - 2.0))
@@ -1118,6 +1129,7 @@ impl DesktopView {
             (None, Some(l)) => {
                 let lh = self.map.len(tl.line_h as f32);
                 let mut col = div()
+                    .font_family(frame.family.clone())
                     .absolute()
                     .left(px(self.map.len(tl.text_pad as f32)))
                     .top(px(label_top))
@@ -1347,7 +1359,10 @@ impl Render for DesktopView {
         }
 
         let frame = match (self.tl, self.backend.as_ref()) {
-            (Some(tl), Some(b)) => Some(Frame { p, tl, show_ext, thumbs, shadow: b.label_shadow, font: self.map.len(tl.font as f32), icon_px: tl.icon }),
+            (Some(tl), Some(b)) => {
+                let family = cx.global::<crate::settings::InterfaceFont>().0.clone();
+                Some(Frame { p, tl, show_ext, thumbs, shadow: b.label_shadow, font: self.map.len(tl.font as f32), family, icon_px: tl.icon })
+            }
             _ => None,
         };
 
@@ -1545,6 +1560,23 @@ impl Drop for DesktopView {
     fn drop(&mut self) {
         // the last half second of arranging is not lost by closing the window
         self.save_now();
+    }
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::WrapKey;
+
+    #[test]
+    fn only_the_same_name_width_size_and_family_reuse_the_line_breaks() {
+        let key = |name: &str, width, size, family: &'static str| WrapKey::new(name, width, size, &family.into());
+        let mut cache = std::collections::HashSet::new();
+        assert!(cache.insert(key("Notes.txt", 71.0, 12.0, "Segoe UI")));
+        assert!(!cache.insert(key("Notes.txt", 71.0, 12.0, "Segoe UI")));
+        assert!(cache.insert(key("Notes.txt", 71.0, 12.0, "Inal Sans")));
+        assert!(cache.insert(key("Notes.txt", 71.0, 13.0, "Segoe UI")));
+        assert!(cache.insert(key("Notes.txt", 70.0, 12.0, "Segoe UI")));
+        assert!(cache.insert(key("Other.txt", 71.0, 12.0, "Segoe UI")));
     }
 }
 
