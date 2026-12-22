@@ -193,6 +193,33 @@
         "https://raw.githubusercontent.com/ilryz/rfquickshare/v0.5.0/docs/options.png",
         "https://raw.githubusercontent.com/ilryz/rfquickshare/v0.5.0/docs/send.png"
       ]
+    },
+    {
+      "id": "rustywallpaper",
+      "name": "RustyWallpaper",
+      "version": "0.5.0",
+      "license": "MIT",
+      "by": "community",
+      "author": "pham-noah",
+      "experimental": true,
+      "source": "https://github.com/pham-noah/rustywallpaper",
+      "files": {
+        "x64": {
+          "url": "https://github.com/pham-noah/rustywallpaper/releases/download/v0.5.0/rustywallpaper-0.5.0-x64.zip",
+          "sha256": "f37085fc48587421bccc7c1b7aca86a7db2fe1a48b1790b680bdd668d8dd1413",
+          "size": 23712131
+        }
+      },
+      "icon": "https://raw.githubusercontent.com/pham-noah/rustywallpaper/v0.5.0/assets-logo/png/mark-256.png",
+      "summary": "Live wallpapers behind the desktop icons: video, pictures, GIFs, web pages and Wallpaper Engine scenes, with a studio to pick and tune them",
+      "description": "RustyWallpaper draws live wallpapers behind the desktop icons: videos, still images, GIFs and slideshows, web pages, and Wallpaper Engine scenes (a .pkg package or a scene.json project folder). One decoder per file feeds every display, with a fade or a circle-reveal between wallpapers, and each monitor can have its own wallpaper or playlist. The studio holds the library with search, filters, favourites and playlists, a full-screen selector on a global hotkey, 31 desktop widgets, day/night switching, visual adjustments, audio-reactive scenes and a performance page with quality presets and live counters. It works under Explorer and in rustyfiles' shell mode. Version 0.5.0 is the first public release.",
+      "usage": "Install it, then press Open to start the studio: the engine starts with it and picks up the wallpapers in your library. Press \"+ Add\" or drop files or folders on the window, then Apply to put the selected wallpaper on screen. The update check in Preferences only reports a newer release; nothing downloads by itself.",
+      "screenshots": [
+        "https://raw.githubusercontent.com/pham-noah/rustywallpaper/v0.5.0/docs/screenshots/studio-installed.png",
+        "https://raw.githubusercontent.com/pham-noah/rustywallpaper/v0.5.0/docs/screenshots/studio-widgets.png",
+        "https://raw.githubusercontent.com/pham-noah/rustywallpaper/v0.5.0/docs/screenshots/studio-displays.png",
+        "https://raw.githubusercontent.com/pham-noah/rustywallpaper/v0.5.0/docs/screenshots/studio-performance.png"
+      ]
     }
   ]
 }
