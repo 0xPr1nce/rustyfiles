@@ -2158,6 +2158,12 @@ fn refresh_keeps_place(location: &Location, loading: bool, has_error: bool) -> b
     !loading && !has_error && matches!(location, Location::Path(p) if !rf_win::ftp::is_remote(p) && !crate::archive_view::is_browsable_path(p))
 }
 
+/// Whether reading a pane again after a transfer takes the hard load: a server's folder that shows an error. The soft swap leaves
+/// the error on the screen, over the list that is there again.
+fn reread_is_hard(location: &Location, has_error: bool) -> bool {
+    has_error && location.path().is_some_and(|p| rf_win::ftp::is_remote(p))
+}
+
 impl FolderView {
     pub fn new(location: Location, places: Entity<Places>, images: Entity<ImageCache>, cx: &mut Context<Self>) -> Self {
         cx.observe(&places, |_, _, cx| cx.notify()).detach();
@@ -3533,8 +3539,9 @@ impl FolderView {
     }
 
     /// A transfer or a deletion is over. Read again when it changed what is shown here and no notice of that can be relied on: the folder is on a
-    /// network drive or in a WSL distribution, or its watcher could not be started. (FTP is left out: what goes there reads the
-    /// server again itself.) The side columns of the columns layout have no watcher at all.
+    /// network drive or in a WSL distribution, or its watcher could not be started. A server's folder (FTP, SFTP) never has a watcher:
+    /// it was left out here, as a paste read it again itself, but a drop did not, and what it brought stayed unlisted until F5
+    /// (issue 3412). The side columns of the columns layout have no watcher at all.
     pub(crate) fn reread_touched(&mut self, touched: &rf_core::touched::Touched, cx: &mut Context<Self>) {
         // Results from many folders (search, a tag, a library) have no watcher and are never read again: a file deleted or moved away
         // from them stayed listed until F5, and a second delete said "The system cannot find the file" (issues 1756, 1722). The items
@@ -3560,13 +3567,13 @@ impl FolderView {
         if self.column_cache.len() != columns {
             cx.notify();
         }
-        let Some(path) = self.location().path().filter(|p| !rf_win::ftp::is_remote(p)) else { return };
+        let Some(path) = self.location().path() else { return };
         let Some(remote) = touched.changed(path) else { return };
         if !remote && self._watch.is_some() {
             return;
         }
         if !self.loading {
-            self.soft_reload(cx);
+            self.reread(cx);
             return;
         }
         // It is being listed right now (a slow share, F5 during the move): that listing may have read the folder before the last item
@@ -3578,7 +3585,7 @@ impl FolderView {
                 let over = this.update(cx, |v, cx| {
                     let over = v.load_serial != serial || !v.loading;
                     if v.load_serial == serial && !v.loading {
-                        v.soft_reload(cx);
+                        v.reread(cx);
                     }
                     over
                 });
@@ -3588,6 +3595,10 @@ impl FolderView {
             }
         })
         .detach();
+    }
+
+    fn reread(&mut self, cx: &mut Context<Self>) {
+        if reread_is_hard(self.location(), self.error.is_some()) { self.load(cx) } else { self.soft_reload(cx) }
     }
 
     /// The results (search, tag, library) in folders `touched` changed that no longer exist on the disk leave the list (see
@@ -4589,6 +4600,12 @@ impl FolderView {
                     }
                 }
                 Msg::Hits(..) | Msg::Shell(..) | Msg::ShellKept(..) | Msg::ShellName(_) | Msg::ShellTrail(_) | Msg::Stage(_) | Msg::LibrarySave(..) => {}
+                // A server that does not answer has not become an empty folder: the hard load says what is wrong, or asks for the
+                // password, as it did when a paste read the folder again itself (issue 3412).
+                Msg::Done(Err(_)) if self.location().path().is_some_and(|p| rf_win::ftp::is_remote(p)) => {
+                    self.load(cx);
+                    return;
+                }
                 Msg::Done(Err(e)) if e.contains("bulunamadı") => {
                     // The folder we are showing was deleted/renamed away: step up.
                     self.soft_pending = None;
@@ -15986,7 +16003,7 @@ mod rtl_lines_tests {
 #[cfg(test)]
 mod refresh_keeps_place_tests {
     // (no `use super::*`: it brings gpui's own `test` attribute in and `#[test]` then recurses)
-    use super::refresh_keeps_place;
+    use super::{refresh_keeps_place, reread_is_hard};
     use rf_core::Location;
     use std::path::PathBuf;
 
@@ -16000,5 +16017,18 @@ mod refresh_keeps_place_tests {
         assert!(!refresh_keeps_place(&folder, false, true));
         assert!(!refresh_keeps_place(&Location::Home, false, false));
         assert!(!refresh_keeps_place(&Location::RecycleBin, false, false));
+    }
+
+    /// Issue 3412: a server's folder is read again softly after an upload, so the selection stays, unless it shows an error, which
+    /// only the hard load takes away. Folders on this PC are read again as before.
+    #[test]
+    fn only_a_servers_error_makes_the_reread_after_a_transfer_a_hard_one() {
+        for server in ["ftp://h:2121/in", r"sftp://me@h\srv"] {
+            let server = Location::Path(PathBuf::from(server));
+            assert!(!reread_is_hard(&server, false));
+            assert!(reread_is_hard(&server, true));
+        }
+        assert!(!reread_is_hard(&Location::Path(PathBuf::from(r"\\nas\share")), true));
+        assert!(!reread_is_hard(&Location::Home, true));
     }
 }
