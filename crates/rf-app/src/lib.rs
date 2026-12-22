@@ -1556,6 +1556,9 @@ pub fn main() {
             None => {
                 // (this used to end the process without a word)
                 shell::exits::log_exit(shell::exits::Exit::AnotherHost, "");
+                if std::env::var_os(rf_win::shellhost::ready::VAR).is_some() {
+                    std::process::exit(EXIT_ANOTHER_HOST);
+                }
                 return;
             }
         }
@@ -1910,6 +1913,8 @@ pub fn main() {
 
 /// The host's exit code that asks the guard to start it again without counting a crash (`rf_shellguard::machine::EXIT_RESTART`).
 const EXIT_RESTART: i32 = 77;
+/// The host's exit code when another host of the same group already runs (`rf_shellguard::machine::EXIT_ANOTHER_HOST`).
+const EXIT_ANOTHER_HOST: i32 = 79;
 
 /// A host that ended for a `restart` message starts again. Started by the guard (the Windows shell): exit code [`EXIT_RESTART`], and
 /// the guard starts the installed host again. WHY NOT a new process of our own there: the guard starts one too, and two hosts of one
