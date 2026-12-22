@@ -21,7 +21,7 @@ use crate::select_box::{Choice, select_box};
 use crate::i18n::Lang;
 use crate::settings::{
     self, AnimPref, BackdropPref, ClickPref, DatePref, DefaultView, DeletePref, DialogPlacement, FolderAnimPref, IconThemePref, IdePref, PlaceholderIconsPref,
-    ProgramCommands, RendererPref, Settings, StartupPref, ThemePref,
+    LayoutDirection, ProgramCommands, RendererPref, Settings, StartupPref, ThemePref,
 };
 use crate::settings_nav::{self as nav, Cat, Place, Sub};
 use crate::t;
@@ -2138,7 +2138,9 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     // (on Linux "System" is the date and time format of the user's locale: rf_linux::datefmt)
     #[cfg(target_os = "linux")]
     let date_help = t!("Uygulama: yakın zamanlar \"5 dakika önce\", eskileri sistemin biçiminde; Sistem: her zaman sistemin tarih ve saat biçimi; Evrensel: 2026-11-05 13:45");
-    let lang_help = s.language.resolve().is_rtl().then(|| {
+    // (the note is about the mirrored layout, so it stands under the layout's own row and shows whenever the layout is mirrored,
+    // whatever the language: issue 4866)
+    let layout_help = s.layout_direction.is_rtl(s.language).then(|| {
         t!("Sağdan sola yerleşim yeni: bazı yerler henüz soldan sağa okunabilir.")
     });
     let mut v = vec![
@@ -2146,7 +2148,7 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             p,
             L::Languages,
             t!("Dil"),
-            lang_help,
+            None,
             dropdown(
                 "lang",
                 p,
@@ -2162,6 +2164,25 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                     }))
                     .collect(),
                 |s, v| s.language = v,
+            ),
+        ),
+        // Which side the windows are laid out from, apart from the language (issue 4866: Persian menus with the sidebar on the
+        // left, as in English). Automatic is the language's own direction.
+        card(
+            p,
+            L::ArrowLeftRight,
+            t!("Yerleşim yönü"),
+            layout_help,
+            dropdown(
+                "layoutdir",
+                p,
+                s.layout_direction,
+                vec![
+                    (LayoutDirection::Auto, t!("Otomatik").into()),
+                    (LayoutDirection::Ltr, t!("Soldan sağa").into()),
+                    (LayoutDirection::Rtl, t!("Sağdan sola").into()),
+                ],
+                |s, v| s.layout_direction = v,
             ),
         ),
         card(

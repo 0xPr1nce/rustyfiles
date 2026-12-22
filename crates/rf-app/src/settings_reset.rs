@@ -167,7 +167,7 @@ pub fn changed_all(settings: &Settings) -> Vec<&'static str> {
 /// discover it from; the test also holds it against the default's table, so a serde rename fails loudly instead of silently.
 const FIELD_NAMES: &[&str] = &[
 
-    "theme", "language", "default_view", "default_row_size", "default_grid_size", "show_hidden", 
+    "theme", "language", "layout_direction", "default_view", "default_row_size", "default_grid_size", "show_hidden", 
     "preview_open", "picker_preview_open", "picker_sidebar_rail", "picker_see_through", 
     "picker_size", "sidebar_open", "sidebar_rail", "sidebar_width", "explorer_sidebar_width", 
     "sidebar_hidden", "sidebar_folded", "sidebar_text_percent", "sidebar_compact", 
@@ -256,7 +256,7 @@ const FIELD_NAMES: &[&str] = &[
 /// reset-all alone) or kept ([`KEEP_ALWAYS`] / [`KEEP_PRIVATE`]).
 const FIELDS_ON: &[(Sub, &[&str])] = &[
 
-    (Sub::GeneralLanguage, &["binary_prefixes", "date_format", "decimal_sizes", "language", "quick_setup_closed", "startup", "tips_off"]),
+    (Sub::GeneralLanguage, &["binary_prefixes", "date_format", "decimal_sizes", "language", "layout_direction", "quick_setup_closed", "startup", "tips_off"]),
     (Sub::GeneralStartup, &["quick_setup_closed", "run_in_background", "startup", "startup_pages", "tips_off"]),
     (Sub::GeneralOps, &["notify_long_ops", "sound_long_ops", "status_clear_hours", "transfer_progress"]),
     (Sub::GeneralBackup, &[]),
