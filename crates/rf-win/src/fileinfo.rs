@@ -37,32 +37,68 @@ fn ms(t: std::io::Result<std::time::SystemTime>) -> i64 {
         .unwrap_or(0)
 }
 
+/// Runs `read` (code that opens `path` to look inside it) and puts the file's Last Access time back if it changed meanwhile.
+///
+/// WHY (issue 3297): the Properties window reads the file's property store, version info and signature, and NTFS stamps the file
+/// with the time of those reads; Explorer's Properties leaves the time alone. A read cannot be told to skip the stamp from outside
+/// (only a handle of our own can ask for that, and the shell's and the signature check's handles are not ours), so the time is
+/// read first and written back after, through a handle opened for attributes only. A file that cannot be opened that way (a
+/// read-only share, no right to write attributes) is left as `read` made it.
+pub fn keeping_access_time<T>(path: &Path, read: impl FnOnce() -> T) -> T {
+    use std::os::windows::fs::OpenOptionsExt;
+    // FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES, and backup semantics so that a folder opens too
+    let keeper = std::fs::OpenOptions::new().access_mode(0x80 | 0x100).share_mode(7).custom_flags(0x0200_0000).open(path).ok();
+    let before = keeper.as_ref().and_then(|f| f.metadata().ok()).and_then(|m| m.accessed().ok());
+    let out = read();
+    if let (Some(f), Some(before)) = (keeper.as_ref(), before)
+        && f.metadata().ok().and_then(|m| m.accessed().ok()).is_some_and(|now| now != before)
+    {
+        let _ = f.set_times(std::fs::FileTimes::new().set_accessed(before));
+    }
+    out
+}
+
 pub fn info(path: &Path) -> std::io::Result<Info> {
+    let mut info = info_for_totals(path)?;
+    if !info.is_dir {
+        info.opens_with = opens_with(path);
+        info.type_name = type_name(path);
+    }
+    Ok(info)
+}
+
+/// [`info`] without the default app's and the type's names: about 2 ms each, and totals show neither.
+pub fn info_for_totals(path: &Path) -> std::io::Result<Info> {
     let m = std::fs::metadata(path)?;
     let is_dir = m.is_dir();
     Ok(Info {
         is_dir,
         size: if is_dir { 0 } else { m.len() },
-        size_on_disk: if is_dir { None } else { size_on_disk(path) },
+        size_on_disk: if is_dir { None } else { size_on_disk(path, m.len()) },
         created_ms: ms(m.created()),
         modified_ms: ms(m.modified()),
         accessed_ms: ms(m.accessed()),
         attrs: m.file_attributes(),
-        opens_with: if is_dir { None } else { opens_with(path) },
-        type_name: if is_dir { None } else { type_name(path) },
+        opens_with: None,
+        type_name: None,
     })
 }
 
-/// Bytes the file occupies: compressed size rounded up to whole clusters.
-pub fn size_on_disk(path: &Path) -> Option<u64> {
-    let raw = held_bytes(path)?;
+/// Bytes the file of `size` bytes occupies: compressed size rounded up to whole clusters (its plain size on a router's share, which
+/// is not asked for the compressed one).
+pub fn size_on_disk(path: &Path, size: u64) -> Option<u64> {
+    let raw = if crate::netprobe::on_router_share(path) { size } else { held_bytes(path)? };
     let cluster = cluster_size(path).unwrap_or(4096).max(1);
     Some(raw.div_ceil(cluster) * cluster)
 }
 
 /// What the file system holds of the file's data: less than its size for an NTFS-compressed or
-/// sparse file, its size for any other.
+/// sparse file, its size for any other. `None` when it can't be told, and always on a share of this PC's router: the question can
+/// take a router down (see netprobe's "router shares"), and the caller has the file's plain size.
 pub fn held_bytes(path: &Path) -> Option<u64> {
+    if crate::netprobe::on_router_share(path) {
+        return None;
+    }
     let w = wide(path);
     let mut high = 0u32;
     let low = unsafe { GetCompressedFileSizeW(PCWSTR(w.as_ptr()), Some(&mut high)) };
@@ -332,6 +368,27 @@ pub fn share_of(dir: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_read_that_stamps_the_access_time_is_undone() {
+        let dir = std::env::temp_dir().join(format!("rf-atime-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("x.txt");
+        std::fs::write(&file, b"x").unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(5 * 24 * 3600);
+        std::fs::File::options().write(true).open(&file).unwrap().set_times(std::fs::FileTimes::new().set_accessed(old)).unwrap();
+        let was = std::fs::metadata(&file).unwrap().accessed().unwrap();
+        // the stamp NTFS puts on a read, made by hand so the test does not depend on the volume's last-access setting
+        let out = keeping_access_time(&file, || {
+            std::fs::File::options().write(true).open(&file).unwrap().set_times(std::fs::FileTimes::new().set_accessed(std::time::SystemTime::now())).unwrap();
+            7
+        });
+        assert_eq!(out, 7);
+        assert_eq!(std::fs::metadata(&file).unwrap().accessed().unwrap(), was);
+        // a path that does not exist just runs the read
+        assert_eq!(keeping_access_time(&dir.join("none"), || 1), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A stream written to a file is listed with its size; the file's own content is not.
     #[test]
     fn named_streams_are_listed() {
@@ -449,6 +506,26 @@ mod tests {
         set_flags(&f, Some(false), Some(false)).unwrap();
         let a = info(&f).unwrap().attrs;
         assert!(a & FILE_ATTRIBUTE_READONLY.0 == 0 && a & FILE_ATTRIBUTE_HIDDEN.0 == 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The totals get what [`info`] gives a file or a folder, without the two names.
+    #[test]
+    fn totals_info_is_info_without_the_names() {
+        let dir = std::env::temp_dir().join(format!("rf-totals-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("a.txt");
+        std::fs::write(&f, vec![b'x'; 5000]).unwrap();
+        for p in [&f, &dir] {
+            let (full, light) = (info(p).unwrap(), info_for_totals(p).unwrap());
+            assert_eq!(
+                (light.is_dir, light.size, light.size_on_disk, light.attrs, light.created_ms, light.modified_ms),
+                (full.is_dir, full.size, full.size_on_disk, full.attrs, full.created_ms, full.modified_ms)
+            );
+            assert_eq!((light.opens_with, light.type_name), (None, None));
+        }
+        let full = info(&f).unwrap();
+        assert_eq!((full.opens_with, full.type_name), (opens_with(&f), type_name(&f)));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

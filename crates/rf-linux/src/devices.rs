@@ -85,7 +85,10 @@ fn unescape_udev(s: &str) -> String {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'\\' && i + 3 < b.len() && b[i + 1] == b'x' {
-            if let Ok(v) = u8::from_str_radix(&s[i + 2..i + 4], 16) {
+            if b[i + 2].is_ascii_hexdigit()
+                && b[i + 3].is_ascii_hexdigit()
+                && let Ok(v) = u8::from_str_radix(&s[i + 2..i + 4], 16)
+            {
                 out.push(v);
                 i += 4;
                 continue;
@@ -371,6 +374,12 @@ mod tests {
     #[test]
     fn udev_labels_are_unescaped() {
         assert_eq!(unescape_udev("My\\x20Disk"), "My Disk");
+    }
+
+    #[test]
+    fn a_broken_escape_before_a_non_ascii_letter_is_kept_as_it_is() {
+        assert_eq!(unescape_udev(r"\x1é"), r"\x1é");
+        assert_eq!(unescape_udev(r"My\x20é"), "My é");
     }
 
     #[test]

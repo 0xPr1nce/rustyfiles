@@ -695,11 +695,22 @@ fn hash_of(s: &str) -> usize {
 
 struct DownloadsWindow {
     view: Entity<DownloadsView>,
+    /// The window's HyperGlass when the backdrop setting is Glass (it opens on Mica and turns see-through once the engine runs).
+    glass: crate::glass_watch::WindowGlass,
 }
 
 impl Render for DownloadsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::for_window(window);
+        // (follows the setting both ways: glass when it is Glass, its Mica back when it is not or the engine gives up)
+        self.glass.sync(
+            crate::theme::window_glass(),
+            p.dark,
+            crate::theme::cleartype_material(WindowBackgroundAppearance::MicaBackdrop),
+            window,
+            cx,
+            |w: &mut DownloadsWindow| &mut w.glass,
+        );
         v_flex()
             .relative()
             .size_full()
@@ -720,25 +731,44 @@ impl Render for DownloadsWindow {
 /// HyperDownload's own window (the page's button); one at a time: a second ask brings the first forward.
 pub fn open_window(cx: &mut App) {
     if let Some(h) = cx.try_global::<OpenWindow>().and_then(|w| w.0)
-        && h.update(cx, |_, window, _| window.activate_window()).is_ok()
+        && h.update(cx, |w, window, _| {
+            window.activate_window();
+            w.glass.notify_shown();
+        })
+        .is_ok()
     {
         return;
     }
-    let bounds = WindowBounds::centered(size(px(820.), px(600.)), cx);
+    let bounds = WindowBounds::centered(None, size(px(820.), px(600.)), cx);
     let options = WindowOptions {
         window_bounds: Some(bounds),
         window_min_size: Some(size(px(560.), px(360.))),
         window_background: crate::theme::cleartype_material(WindowBackgroundAppearance::MicaBackdrop),
         ..gpui_kit::component::TitleBar::window_options()
     };
-    match cx.open_window(options, |window, cx| {
-        window.set_window_title("HyperDownload");
-        let view = cx.new(|cx| DownloadsView::new(true, cx));
-        cx.new(|_| DownloadsWindow { view })
-    }) {
-        Ok(h) => cx.set_global(OpenWindow(Some(h))),
-        Err(e) => log::warn!("downloads window: {e:#}"),
+    // (the window opens through a task, a tick later: a second ask in between must not make a second window)
+    static OPENING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if OPENING.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return;
     }
+    let opened = cx.open_window(options, |window, cx| {
+        window.set_window_title("HyperDownload");
+        // it often lies over a main window: with glass behind it, the glass must not bend its picture
+        crate::glass::keep_out_of_capture(crate::look::window::hwnd_of(window));
+        let view = cx.new(|cx| DownloadsView::new(true, cx));
+        cx.new(|_| DownloadsWindow { view, glass: Default::default() })
+    });
+    cx.spawn(async move |cx| {
+        let result = opened.await;
+        OPENING.store(false, std::sync::atomic::Ordering::Release);
+        match result {
+            Ok(h) => {
+                let _ = cx.update(|cx| cx.set_global(OpenWindow(Some(h))));
+            }
+            Err(e) => log::warn!("downloads window: {e:#}"),
+        }
+    })
+    .detach();
 }
 
 struct OpenWindow(Option<WindowHandle<DownloadsWindow>>);

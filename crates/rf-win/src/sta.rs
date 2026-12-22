@@ -118,7 +118,14 @@ fn start(name: &str, shell_thread: bool) -> ShellThread {
             }
         })
         .expect("spawn shell thread");
+    // the caller waits here for the thread's OLE set-up and window (a menu asks on the interface thread): a start that takes long
+    // is said, so a reported freeze on a right-click can be matched to it (issue 3523: a dump of the UI thread waiting there)
+    let asked = std::time::Instant::now();
     let hwnd = rx.recv().unwrap_or(0);
+    let took = asked.elapsed();
+    if took >= std::time::Duration::from_millis(200) {
+        log::warn!("sta: starting a shell thread took {} ms (the caller waited for it)", took.as_millis());
+    }
     ShellThread { hwnd, queue: Mutex::new(VecDeque::new()), busy_since: Mutex::new(None) }
 }
 
@@ -195,7 +202,16 @@ fn is_stuck(since: Option<std::time::Instant>, now: std::time::Instant, limit: s
 }
 
 fn post(t: &ShellThread, job: Job) {
-    t.queue.lock().push_back(job);
+    post_at(t, job, false);
+}
+
+/// `first`: the job goes to the front of the queue, before every job that is waiting (not before the one that runs).
+fn post_at(t: &ShellThread, job: Job, first: bool) {
+    if first {
+        t.queue.lock().push_front(job);
+    } else {
+        t.queue.lock().push_back(job);
+    }
     unsafe {
         let _ = PostMessageW(Some(HWND(t.hwnd as *mut _)), WM_RUN, WPARAM(0), LPARAM(0));
     }
@@ -223,9 +239,96 @@ pub fn call<R: Send + 'static>(limit: std::time::Duration, f: impl FnOnce() -> R
     rx.recv_timeout(limit).ok()
 }
 
+/// [`call`] for something the user just asked for (starting an app): the job goes before every job that waits on the shell thread.
+///
+/// WHY (Discord, 2026-12-16: "when i try to open an app with a missing icon, it takes about 1min or 2 to open"): Start's "All apps"
+/// puts hundreds of icon jobs on this one thread at once, and a click on an app waited behind all of them.
+pub fn call_first<R: Send + 'static>(limit: std::time::Duration, f: impl FnOnce() -> R + Send + 'static) -> Option<R> {
+    if ON_SHELL_THREAD.with(|c| c.get()) {
+        return Some(f());
+    }
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    post_at(
+        THREAD.get_or_init(|| start("rf-shell-sta", true)),
+        Box::new(move |_| {
+            let _ = tx.send(f());
+        }),
+        true,
+    );
+    rx.recv_timeout(limit).ok()
+}
+
+/// [`call`], with `limit` counted from the moment the job starts on the shell thread, not from when it was asked for: the time it
+/// waits behind other jobs is no failure. A caller still gives up after `wait_cap` in all, and a job whose caller gave up before it
+/// started is skipped rather than run for nobody.
+///
+/// WHY (Discord, 2026-12-16, "Start menu, some icons are missing", even after a restart): Start's "All apps" asks for hundreds of
+/// icons at once, and they all go to this one thread. With the limit counted from the ask, every icon deeper in the queue than four
+/// seconds of work failed before it was even tried, its answer (made later anyway) was dropped, and after a few such tries it stayed
+/// a letter for the rest of the session. A shell call that hangs is still caught: once it starts, it has `limit`.
+pub fn call_from_start<R: Send + 'static>(limit: std::time::Duration, wait_cap: std::time::Duration, f: impl FnOnce() -> R + Send + 'static) -> Option<R> {
+    if ON_SHELL_THREAD.with(|c| c.get()) {
+        return Some(f());
+    }
+    let given_up = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let job_given_up = given_up.clone();
+    let (started_tx, started_rx) = std::sync::mpsc::sync_channel::<()>(1);
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let asked = std::time::Instant::now();
+    run(move |_| {
+        if job_given_up.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
+        let _ = started_tx.send(());
+        let _ = tx.send(f());
+    });
+    if started_rx.recv_timeout(wait_cap).is_err() {
+        given_up.store(true, std::sync::atomic::Ordering::Release);
+        return None;
+    }
+    let left = wait_cap.saturating_sub(asked.elapsed());
+    rx.recv_timeout(limit.min(left.max(std::time::Duration::from_millis(1)))).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
+    #[test]
+    fn a_job_asked_first_runs_before_the_jobs_that_wait() {
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        super::run(move |_| {
+            let _ = held.recv_timeout(Duration::from_secs(5));
+        });
+        let order = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
+        for i in 0..20 {
+            let o = order.clone();
+            super::run(move |_| o.lock().push(i));
+        }
+        let o = order.clone();
+        let urgent = std::thread::spawn(move || super::call_first(Duration::from_secs(5), move || o.lock().push(99)));
+        std::thread::sleep(Duration::from_millis(100));
+        let _ = release.send(());
+        assert_eq!(urgent.join().unwrap(), Some(()));
+        assert_eq!(order.lock().first(), Some(&99), "the urgent job ran before the twenty that waited");
+    }
+
+    #[test]
+    fn a_job_that_waits_behind_others_is_not_timed_out_by_the_wait() {
+        // Start's "All apps" asked for hundreds of icons at once: the ones deep in the queue failed before they were tried
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        super::run(move |_| {
+            let _ = held.recv_timeout(Duration::from_millis(900));
+        });
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(700));
+            let _ = release.send(());
+        });
+        assert_eq!(super::call_from_start(Duration::from_millis(300), Duration::from_secs(10), || 7), Some(7), "the wait in the queue is not the job's time");
+        releaser.join().unwrap();
+        // a job that itself runs past its limit is still given up on
+        assert_eq!(super::call_from_start(Duration::from_millis(100), Duration::from_secs(10), || { std::thread::sleep(Duration::from_millis(400)); 1 }), None);
+    }
+
 
     #[test]
     fn a_clipboard_job_does_not_wait_for_the_work_of_the_shell_thread() {

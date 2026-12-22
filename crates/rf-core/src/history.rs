@@ -21,24 +21,35 @@ pub enum Location {
     DiskUsage(PathBuf),
     /// HyperDownload's page: what is downloading and what was downloaded.
     Downloads,
+    /// The "What's new" page a window shows once after an update (not saved in a session: it is only ever shown once).
+    WhatsNew,
 }
 
 impl Location {
-    /// Shell namespaces we show ourselves, as Explorer hands them over (desktop icons, Run box,
-    /// links): This PC / Home / Quick access → `Home`, Recycle Bin → `RecycleBin`.
+    pub fn this_pc() -> Self {
+        Self::Shell { parsing: THIS_PC_PARSING.into(), name: String::new() }
+    }
+
+    /// Is this the shell's This PC folder itself (not a phone or another folder under it)?
+    pub fn is_this_pc(&self) -> bool {
+        matches!(self, Self::Shell { parsing, .. } if parsing.trim_end_matches('\\').eq_ignore_ascii_case(THIS_PC_PARSING))
+    }
+
     pub fn from_shell_name(s: &str) -> Option<Location> {
         if let Some(search) = Location::from_search_ms(s) {
             return Some(search);
         }
         let s = s.trim().trim_matches('"').trim_end_matches('\\').to_ascii_lowercase();
         match s.as_str() {
-            "::{20d04fe0-3aea-1069-a2d8-08002b30309d}" | "shell:mycomputerfolder" | "::{f874310e-b6b7-47dc-bc84-b9e6b38f5903}"
-            | "::{679f85cb-0220-4080-b29b-5540cc05aab6}" | "shell:::{20d04fe0-3aea-1069-a2d8-08002b30309d}" => Some(Location::Home),
+            THIS_PC_PARSING | "shell:mycomputerfolder" | "shell:::{20d04fe0-3aea-1069-a2d8-08002b30309d}" => Some(Self::this_pc()),
+            HOME_SHELL_PARSING | "::{679f85cb-0220-4080-b29b-5540cc05aab6}" => Some(Self::Home),
             "::{645ff040-5081-101b-9f08-00aa002f954e}" | "shell:recyclebinfolder" | "shell:::{645ff040-5081-101b-9f08-00aa002f954e}" => {
                 Some(Location::RecycleBin)
             }
             // (HyperDownload's page, as a saved session names it)
             "rustyfiles:downloads" => Some(Location::Downloads),
+            // (the Settings page, as a saved session names it)
+            "rustyfiles:settings" => Some(Location::Settings),
             _ => None,
         }
     }
@@ -58,7 +69,7 @@ impl Location {
                 "query" => query = Some(v),
                 "crumb" if root.is_none() => {
                     if let Some(loc) = v.get(..9).filter(|p| p.eq_ignore_ascii_case("location:")).map(|_| &v[9..]) {
-                        root = Some(PathBuf::from(percent_decode(loc)));
+                        root = Some(PathBuf::from(loc));
                     }
                 }
                 _ => {}
@@ -87,7 +98,7 @@ impl Location {
         }
     }
 
-    /// Parent for the "Up" button. Drive roots go to Home.
+    /// Parent for the "Up" button.
     pub fn parent(&self) -> Option<Location> {
         match self {
             // `\\server\share` → `\\server` (lists the server's shares)
@@ -96,11 +107,12 @@ impl Location {
             Location::Path(p) if is_site_root(p) => Some(Location::Home),
             Location::Path(p) => match p.parent() {
                 Some(par) if !par.as_os_str().is_empty() => Some(Location::Path(par.to_path_buf())),
+                _ if p.has_root() && matches!(p.components().next(), Some(std::path::Component::Prefix(prefix)) if matches!(prefix.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_))) => Some(Self::this_pc()),
                 _ => Some(Location::Home),
             },
             Location::Search { root, .. } => Some(Location::Path(root.clone())),
             Location::DiskUsage(p) => Some(Location::Path(p.clone())),
-            Location::RecycleBin | Location::Settings | Location::Tag(_) | Location::Library { .. } | Location::Downloads => {
+            Location::RecycleBin | Location::Settings | Location::Tag(_) | Location::Library { .. } | Location::Downloads | Location::WhatsNew => {
                 Some(Location::Home)
             }
             Location::Shell { parsing, .. } => Some(shell_parent(parsing)),
@@ -116,10 +128,12 @@ impl Location {
             Location::Tag(_) => "Etiket".into(),
             Location::Search { query, .. } => crate::tr::tr("Arama: {query}").replace("{query}", query),
             Location::Library { name, .. } => name.clone(),
+            Location::Shell { parsing, name } if name.is_empty() && parsing.eq_ignore_ascii_case(THIS_PC_PARSING) => "Bu bilgisayar".into(),
             Location::Shell { parsing, name } if name.is_empty() => shell_last_segment(parsing).to_string(),
             Location::Shell { name, .. } => name.clone(),
             Location::DiskUsage(p) => crate::tr::tr("Disk kullanımı — {name}").replace("{name}", &display_name(p)),
             Location::Downloads => "HyperDownload".into(),
+            Location::WhatsNew => "Yenilikler".into(),
             Location::Path(p) => display_name(p),
         }
     }
@@ -131,6 +145,7 @@ pub fn shell_last_segment(parsing: &str) -> &str {
     t.rsplit('\\').next().unwrap_or(t)
 }
 
+pub const HOME_SHELL_PARSING: &str = "::{f874310e-b6b7-47dc-bc84-b9e6b38f5903}";
 const THIS_PC_PARSING: &str = "::{20d04fe0-3aea-1069-a2d8-08002b30309d}";
 
 /// The folder above a shell parsing name, by its text: `…\Internal storage\DCIM` →
@@ -150,8 +165,11 @@ pub fn shell_parent(parsing: &str) -> Location {
             }
         }
     };
-    if up.is_empty() || up.eq_ignore_ascii_case(THIS_PC_PARSING) {
+    if up.is_empty() {
         return Location::Home;
+    }
+    if up.eq_ignore_ascii_case(THIS_PC_PARSING) {
+        return Location::this_pc();
     }
     Location::Shell { parsing: up.to_string(), name: String::new() }
 }
@@ -286,6 +304,15 @@ impl History {
         }
         self.forward.clear();
     }
+    /// Puts `to` in the place of the current entry (nothing is cut off): a place the program never stays on, as This PC with
+    /// "This PC opens Home", is not left in the history for Back or Forward to land on. When the entry before is `to` already the
+    /// two are one (else Back would "go" nowhere).
+    pub fn replace_current(&mut self, to: Location) {
+        self.current = to.cleaned();
+        if self.back.last() == Some(&self.current) {
+            self.back.pop();
+        }
+    }
     pub fn can_back(&self) -> bool {
         !self.back.is_empty()
     }
@@ -334,11 +361,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn this_pc_is_only_the_folder_itself() {
+        assert!(Location::this_pc().is_this_pc());
+        assert!(Location::Shell { parsing: r"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\".into(), name: "Bu bilgisayar".into() }.is_this_pc());
+        assert!(!Location::Shell { parsing: r"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\\?\usb#phone".into(), name: String::new() }.is_this_pc());
+        assert!(!Location::Home.is_this_pc());
+        assert!(!Location::Path(PathBuf::from(r"C:\")).is_this_pc());
+    }
+
+    #[test]
+    fn a_replaced_entry_leaves_no_trace_for_back() {
+        let c = Location::Path(PathBuf::from(r"C:\"));
+        let mut h = History::new(Location::Home);
+        h.navigate(c.clone());
+        h.navigate(Location::this_pc());
+        h.replace_current(Location::Home);
+        assert_eq!(h.current(), &Location::Home);
+        assert!(h.back().is_some());
+        assert_eq!(h.current(), &c, "Back from Home goes to the drive, not into This PC again");
+        // Home, This PC: the replaced entry is the Home before it
+        let mut h = History::new(Location::Home);
+        h.navigate(Location::this_pc());
+        h.replace_current(Location::Home);
+        assert!(!h.can_back(), "no Home -> Home step");
+    }
+
+    #[test]
     fn desktop_icons_open_here() {
-        assert_eq!(Location::from_shell_name("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"), Some(Location::Home));
+        assert_eq!(Location::from_shell_name("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"), Some(Location::this_pc()));
         assert_eq!(Location::from_shell_name("\"::{645FF040-5081-101B-9F08-00AA002F954E}\""), Some(Location::RecycleBin));
         assert_eq!(Location::from_shell_name("shell:RecycleBinFolder"), Some(Location::RecycleBin));
-        assert_eq!(Location::from_shell_name("shell:MyComputerFolder"), Some(Location::Home));
+        assert_eq!(Location::from_shell_name("shell:MyComputerFolder"), Some(Location::this_pc()));
+        assert_eq!(Location::from_shell_name("::{679F85CB-0220-4080-B29B-5540CC05AAB6}"), Some(Location::Home));
         // Control Panel etc. stay with Explorer
         assert_eq!(Location::from_shell_name("::{26EE0668-A00A-44D7-9371-BEB064C98683}"), None);
         assert_eq!(Location::from_shell_name(r"C:\Windows"), None);
@@ -350,9 +404,8 @@ mod tests {
         let pc = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
         // a root of the namespace → Home
         assert_eq!(sh("::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}").parent(), Some(Location::Home));
-        // a device under This PC → Home (our This PC)
         let dev = format!(r"{pc}\\?\usb#vid_04e8&pid_6860#abc#{{6ac27878-a6fa-4155-ba85-f98f491d4f33}}");
-        assert_eq!(sh(&dev).parent(), Some(Location::Home));
+        assert_eq!(sh(&dev).parent(), Some(Location::this_pc()));
         // storage and folders on it go up one level at a time
         let storage = format!(r"{dev}\SID-{{10001,,128}}");
         let dcim = format!(r"{storage}\{{0001}}");
@@ -429,8 +482,8 @@ mod tests {
     #[test]
 
     #[cfg_attr(not(windows), ignore = "Windows paths and APIs; a Unix test comes when the Mac port uses this")]
-    fn parent_of_root_is_home() {
-        assert_eq!(Location::Path("C:\\".into()).parent(), Some(Location::Home));
+    fn parent_of_drive_root_is_this_pc() {
+        assert_eq!(Location::Path("C:\\".into()).parent(), Some(Location::this_pc()));
         assert_eq!(
             Location::Path("C:\\Users".into()).parent(),
             Some(Location::Path("C:\\".into()))
@@ -640,6 +693,11 @@ mod search_ms_tests {
         // plain path, other parameters, a spaced query, the first location wins
         let l = Location::from_search_ms(r#""search-ms:displayname=Ara&crumb=location:D:\İş Klasörü&query=yıl+sonu%20raporu&crumb=location:E:\""#);
         assert_eq!(l, Some(Location::Search { root: PathBuf::from(r"D:\İş Klasörü"), query: "yıl sonu raporu".into() }));
+        // the folder is decoded once: a name holding %20 or + keeps them
+        let l = Location::from_search_ms("search-ms:query=rapor&crumb=location:C%3A%5Cmy%2520folder");
+        assert_eq!(l, Some(Location::Search { root: PathBuf::from(r"C:\my%20folder"), query: "rapor".into() }));
+        let l = Location::from_search_ms("search-ms:query=rapor&crumb=location:C%3A%5Ca%2Bb");
+        assert_eq!(l, Some(Location::Search { root: PathBuf::from(r"C:\a+b"), query: "rapor".into() }));
         // through the launch parser too
         assert!(matches!(Location::from_shell_name("SEARCH-MS:query=x&crumb=location:C:%5C"), Some(Location::Search { .. })));
         // no query or no location: not a search we can show

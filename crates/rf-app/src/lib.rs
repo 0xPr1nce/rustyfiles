@@ -1,6 +1,27 @@
 //! rustyfiles ve DirectLook'un ortak kodu; iki program da bu kütüphaneyi kullanır.
 
+#[cfg(target_os = "linux")]
+extern crate rf_linux as rf_win;
+// the t! macro for the whole crate (it lives in rf-i18n): bare `t!` and `use crate::t;` both reach it
+pub(crate) use rf_i18n::t;
+#[cfg(target_os = "linux")]
+#[path = "shell/desktop/typeahead.rs"]
+pub mod desktop_typeahead;
+#[cfg(target_os = "linux")]
+mod linux_stubs;
+#[cfg(target_os = "linux")]
+mod xwayland;
+#[cfg(target_os = "linux")]
+pub use linux_stubs::{dock, shell, video_thumb};
+#[cfg(target_os = "linux")]
+pub(crate) use linux_stubs::{
+    admin_helper, convert_video_helper, cursor_blur, desktop_page, dock_page, fast_start, glass,
+    glass_watch, gpui_platform_windows, installer, picker, seer, shell_view, shellless, snip,
+    taskbar_preview, update_splash, video_thumb_helper,
+};
+
 mod actions;
+#[cfg(windows)]
 mod admin_helper;
 mod torrent_choice;
 mod state_api;
@@ -10,7 +31,9 @@ mod convert_defaults;
 mod convert_ring;
 mod convert_table;
 mod convert_video;
+#[cfg(windows)]
 mod convert_video_helper;
+#[cfg(windows)]
 mod cursor_blur;
 mod convert_documents;
 mod aliases;
@@ -18,9 +41,11 @@ mod app_icon;
 mod background;
 mod cut_marks;
 pub mod bench;
-mod fast_start;
 mod bench_view;
+#[cfg(windows)]
+mod fast_start;
 mod brand;
+mod ui_font;
 mod settings_transfer;
 mod donate;
 mod ferry;
@@ -29,6 +54,9 @@ mod addons_page;
 mod hyperdownload;
 mod hd_history;
 mod downloads_view;
+mod archive_dialog;
+mod new_folders;
+mod tc_confirm;
 mod archive_view;
 mod bookmarks;
 mod bulk_rename;
@@ -39,12 +67,19 @@ mod ctx_menu;
 mod nav_anim;
 mod disk_dupes;
 mod disk_usage;
+#[cfg(windows)]
 pub mod dock;
+#[cfg(windows)]
 mod desktop_page;
+#[cfg(windows)]
 mod dock_page;
 mod fluent_menu;
 mod flyout;
+#[cfg(windows)]
 mod glass;
+#[cfg(windows)]
+mod clip_panel;
+#[cfg(windows)]
 mod glass_watch;
 mod liquid;
 mod layout_panel;
@@ -55,7 +90,9 @@ mod hover_tip;
 mod prop_chooser;
 mod hash_panel;
 mod i18n;
-mod i18n_en;
+// the English table is compiled in rf-i18n; rf-app's tests read it here
+#[cfg(test)]
+pub(crate) use rf_i18n::i18n_en;
 mod folder_history;
 mod folder_view;
 mod icons;
@@ -67,37 +104,51 @@ mod logfile;
 mod layouts;
 pub mod look;
 mod image_cache;
+#[cfg(windows)]
 pub mod video_thumb;
+#[cfg(windows)]
 mod video_thumb_helper;
+#[cfg(windows)]
 mod installer;
 mod open_rules_page;
 mod ops;
 mod multi_rename;
 mod organizer;
+#[cfg(windows)]
 mod picker;
 mod nav_touch;
 mod ui_stall;
+mod settings_find;
 mod places;
 mod settings;
-mod settings_merge;
+mod sidebar_groups;
+#[cfg(windows)]
 mod shellless;
+#[cfg(windows)]
 pub mod shell;
+#[cfg(windows)]
 mod snip;
 mod sftp_ask;
+#[cfg(windows)]
 mod shell_view;
 mod select_box;
 mod seasonal;
 mod settings_nav;
 mod settings_related;
+mod settings_reset;
 mod spring_load;
 mod suggest;
 mod notices;
 mod settings_view;
 mod share;
+#[cfg(windows)]
 mod taskbar_preview;
+#[cfg(windows)]
 mod update_splash;
 mod shelf_view;
 mod status_center;
+mod stopped_drives;
+mod usb_hotkey;
 mod transfer_view;
 mod tags;
 mod undo;
@@ -110,6 +161,7 @@ mod quick_jump;
 mod quick_search;
 mod quicklook;
 mod run_mode;
+#[cfg(windows)]
 mod seer;
 mod run_names;
 mod settings_rows;
@@ -120,13 +172,16 @@ mod recycle_settings_view;
 mod recycle_text;
 mod recycle_view;
 mod rtl;
+mod whats_new;
 pub(crate) mod toolbar_layout;
 mod theme;
 mod themes;
+mod theme_bundle;
 mod themes_market;
 mod thumb_cache;
 mod workspace;
 
+use crate::settings::SettingsExt as _;
 use std::path::PathBuf;
 
 use gpui_kit::component::TitleBar;
@@ -259,6 +314,8 @@ pub(crate) fn install_panic_log() {
         }
         // (the shell host's process also says it in the log, where the other exit reasons are)
         shell::exits::on_panic(info);
+        // Explorer's desktop icons, if a see-through desktop of this process hid them (issue 2782)
+        rf_win::desktop::explorer_icons::show_back_now();
         prev(info);
     }));
 }
@@ -275,6 +332,37 @@ pub(crate) enum DialogReg {
     Follow,
     /// Turn it on (a fresh install, the setting).
     Enable,
+}
+
+/// The Open / Save switch as the user sets it (Settings, the quick setup, a settings import): the registration, and beside the
+/// settings file a mark of a switch turned OFF by hand. Only that mark keeps a later Setup from turning the dialogs on again
+/// (`installer::dialogs_on_by_default`, issue 3007). An uninstall takes the registration away without it, so installing again
+/// starts with the dialogs on.
+pub(crate) fn set_file_dialogs(on: bool) -> anyhow::Result<()> {
+    let r = if on { dialog_registration(DialogReg::Enable).map(|_| ()) } else { rf_win::dialog_reg::disable(rf_win::dialog_reg::CLASSES) };
+    if r.is_ok() {
+        mark_file_dialogs_off(!on);
+    }
+    r
+}
+
+fn file_dialogs_off_mark() -> Option<std::path::PathBuf> {
+    settings::path().and_then(|p| p.parent().map(|dir| dir.join("open-save-off")))
+}
+
+/// Writes or removes the mark of [`set_file_dialogs`] (an empty file; a failure only means the next Setup turns the dialogs on).
+pub(crate) fn mark_file_dialogs_off(off: bool) {
+    let Some(mark) = file_dialogs_off_mark() else { return };
+    if off {
+        let _ = std::fs::write(&mark, b"");
+    } else {
+        let _ = std::fs::remove_file(&mark);
+    }
+}
+
+/// Whether the user turned the Open / Save dialogs off by hand (see [`set_file_dialogs`]).
+pub(crate) fn file_dialogs_turned_off_by_hand() -> bool {
+    file_dialogs_off_mark().is_some_and(|mark| mark.exists())
 }
 
 /// Brings the Open/Save dialog registration in line with this build. The registered DLL is a copy of the one next to this exe,
@@ -332,7 +420,7 @@ fn delete_old_copies(root: &std::path::Path, keep: &[PathBuf]) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod dialog_copy_tests {
     use std::os::windows::fs::OpenOptionsExt as _;
 
@@ -361,6 +449,22 @@ mod dialog_copy_tests {
     }
 }
 
+/// Whether the Store edition has changed something in Windows that its uninstall would leave behind: the default file manager, the
+/// Open/Save dialogs, Start with Windows, Explorer's auto-hide turned on by the Dock, the helper for the jobs that need administrator
+/// rights, or add-ons. What the launcher outside the package undoes (crates/rf-launcher/src/open.rs).
+fn store_leaves_something() -> bool {
+    let helper = std::env::var_os("ProgramW6432")
+        .or_else(|| std::env::var_os("ProgramFiles"))
+        .is_some_and(|pf| std::path::Path::new(&pf).join(r"rustyfiles-helper\rustyfiles-elevated.exe").exists());
+    let autohide = crate::settings::path().and_then(|p| p.parent().map(|d| d.join(rf_win::taskbar_autohide::NOTE_FILE))).is_some_and(|n| n.exists());
+    rf_win::default_fm::is_enabled(rf_win::default_fm::CLASSES)
+        || rf_win::dialog_reg::any_ours(rf_win::dialog_reg::CLASSES)
+        || rf_win::dialogs::starts_with_windows()
+        || autohide
+        || helper
+        || crate::addons::root().is_some_and(|r| r.exists())
+}
+
 /// This build's copy of the dialog DLL under `root` (made when missing), with `rustyfiles-exe.txt` beside it.
 fn dialog_copy(root: &std::path::Path) -> Option<String> {
     let exe = std::env::current_exe().ok()?;
@@ -385,6 +489,7 @@ fn dialog_copy(root: &std::path::Path) -> Option<String> {
 struct FileLock(#[allow(dead_code)] Option<std::fs::File>);
 
 impl FileLock {
+    #[cfg(windows)]
     fn take(path: &std::path::Path) -> FileLock {
         use std::os::windows::fs::OpenOptionsExt as _;
         for _ in 0..60 {
@@ -395,12 +500,18 @@ impl FileLock {
         }
         FileLock(None)
     }
+
+    #[cfg(not(windows))]
+    fn take(_path: &std::path::Path) -> FileLock {
+        FileLock(None)
+    }
 }
 
 /// Packaged apps' file pickers run in PickerHost.exe, which can only load the registered DLL if
 /// app packages may read it; LocalAppData gives them no access, and the failed load makes the
 /// picker fail (Snipping Tool crashed on Save as). Read and execute for ALL APPLICATION PACKAGES
 /// and ALL RESTRICTED APPLICATION PACKAGES, inherited by the files copied in after.
+#[cfg(windows)]
 fn grant_app_packages(dir: &std::path::Path) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -413,7 +524,10 @@ fn grant_app_packages(dir: &std::path::Path) {
         .status();
 }
 
-#[cfg(test)]
+#[cfg(not(windows))]
+fn grant_app_packages(_dir: &std::path::Path) {}
+
+#[cfg(all(test, windows))]
 mod grant_tests {
     #[test]
     fn app_packages_can_read_the_dialog_folder() {
@@ -453,7 +567,11 @@ pub fn open_main_window_made(
     bounds: Option<WindowBounds>,
     cx: &mut App,
 ) -> bool {
-    open_main_window_handle(start.into(), ipc, bounds, cx).is_some()
+    let made = open_main_window_handle(start.into(), ipc, bounds, cx).is_some();
+    // (on Linux a window Wayland could not draw may be on its way through Xwayland: see `xwayland`)
+    #[cfg(target_os = "linux")]
+    let made = made || xwayland::switching();
+    made
 }
 
 /// A new main window for a key the running program caught itself (Win+E while rustyfiles is the default file manager), brought to
@@ -533,7 +651,18 @@ fn open_main_window_handle(
     bounds: Option<WindowBounds>,
     cx: &mut App,
 ) -> Option<(AnyWindowHandle, Entity<Workspace>)> {
+    // (a window asked for meanwhile would open on no display server at all and draw nothing)
+    #[cfg(target_os = "linux")]
+    if xwayland::switching() {
+        return None;
+    }
+    #[cfg(target_os = "linux")]
+    let again = ipc.is_none().then(|| (start.clone(), bounds));
     activate_main_services(cx);
+    // (a window coming up while none is open is a start for the star and coffee strips' count, also when no process started for it)
+    if !workspace::any_main_window(cx) {
+        installer::count_window_from_none(cx);
+    }
     let (bounds, display_id) = match bounds {
         Some(bounds) => (bounds, None),
         None => {
@@ -544,16 +673,48 @@ fn open_main_window_handle(
     let options = WindowOptions {
         window_bounds: Some(bounds),
         display_id,
-        window_min_size: Some(size(px(720.), px(420.))),
+        window_min_size: Some(size(px(MAIN_WINDOW_MIN_SIZE.0), px(MAIN_WINDOW_MIN_SIZE.1))),
         window_background: crate::theme::window_material(WindowBackgroundAppearance::MicaBackdrop),
+        #[cfg(target_os = "linux")]
+        app_id: Some(installer::window_app_id().into()),
         ..TitleBar::window_options()
     };
-    match gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| Workspace::new(start, ipc, window, cx))) {
-        Ok((handle, ws)) => Some((handle, ws)),
+    match crate::look::window::open_root_window_now(options, cx, move |window, cx| cx.new(|cx| Workspace::new(start, ipc, window, cx))) {
+        Ok((handle, ws)) => {
+            // (the first main window after an update opens the "What's new" tab; a window of a picker or a side process never comes here)
+            whats_new::offer(cx);
+            Some((handle, ws))
+        }
         Err(e) => {
             log::error!("open window: {e:#}");
             rf_win::handover::trace("open window: failed");
+            // Wayland without a Vulkan driver: the same window through Xwayland
+            #[cfg(target_os = "linux")]
+            if let Some((start, bounds)) = again {
+                xwayland::open_on_x11(start, bounds, cx);
+            }
             None
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+const MAIN_WINDOW_MIN_SIZE: (f32, f32) = (320., 240.);
+
+#[cfg(not(target_os = "windows"))]
+const MAIN_WINDOW_MIN_SIZE: (f32, f32) = (720., 420.);
+
+#[cfg(all(test, target_os = "windows"))]
+mod main_window_min_size_tests {
+    use super::MAIN_WINDOW_MIN_SIZE;
+
+    #[test]
+    fn narrow_columns_and_half_height_zones_fit_at_both_monitor_scales() {
+        let (minimum_width, minimum_height) = MAIN_WINDOW_MIN_SIZE;
+        assert!(minimum_width <= 330.);
+        for (width_px, height_px, dpi_scale) in [(3200., 1840., 2.), (1920., 980., 1.25)] {
+            assert!(minimum_width * dpi_scale <= width_px / 4.);
+            assert!(minimum_height * dpi_scale <= height_px / 2.);
         }
     }
 }
@@ -599,12 +760,17 @@ fn save_and_quit(cx: &mut App) {
         return;
     }
     rf_win::handover::trace("quit: leaving, requests are refused from now on");
+    // Windows that never went through `on_window_should_close` (restart, `quit_all`, a quit deferred by
+    // `quit_when_idle`) are still on screen for the settings save and the indexer's shutdown below
+    // (up to 2 s on this thread). Hide them now, after the gate: a held-back quit must not hide a
+    // window it is keeping (issue 3699).
+    workspace::hide_all_windows(cx);
     cx.global::<settings::Settings>().clone().save();
     // the search index keeps its place in the change journal (or its changes): the next start
     // then catches up instead of walking the drives; bounded, quitting must not hang on it
     let (tx, rx) = std::sync::mpsc::channel();
     // DirectLook leaves with rustyfiles unless it has work of its own (issue 440: it stayed, idle, holding 200 MB)
-    let look_leaves = !look::config::LookSettings::load().stays_alone();
+    let look_leaves = !background::one_shot() && !look::config::LookSettings::load().stays_alone();
     std::thread::spawn(move || {
         if look_leaves {
             rf_win::single_instance::send_to(&look::ipc::app_name(), &look::ipc::Msg::Quit.encode());
@@ -671,13 +837,145 @@ fn wait_for_the_old_one() {
     let Some(pid) = std::env::var(AFTER_EXIT_ENV).ok().and_then(|p| p.trim().parse::<u32>().ok()) else { return };
     // (not inherited by what this process starts)
     unsafe { std::env::remove_var(AFTER_EXIT_ENV) };
-    use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
-    // SAFETY: a handle to wait on, closed right after
-    unsafe {
-        if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
-            let _ = WaitForSingleObject(h, 10_000);
-            let _ = windows::Win32::Foundation::CloseHandle(h);
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+        // SAFETY: a handle to wait on, closed right after
+        unsafe {
+            if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+                let _ = WaitForSingleObject(h, 10_000);
+                let _ = windows::Win32::Foundation::CloseHandle(h);
+            }
         }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        std::thread::sleep(std::time::Duration::from_millis(400));
+    }
+}
+
+/// What an argument list asks for when it is nothing but one folder written in full (`D:\Photos`, `\\nas\share`): the text a running
+/// instance is sent for it. Anything else (options, Explorer's `/select,`, shell names, several folders, a relative path) is
+/// `None`, and the whole start-up decides. Pure.
+fn plain_folder_launch(args: &[String]) -> Option<String> {
+    let [arg] = args else { return None };
+    let path = arg.trim().trim_matches('"');
+    let b = path.as_bytes();
+    let in_full = (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')) || path.starts_with(r"\\");
+    // (`\\?\` and `\\.\` name devices and namespaces, not folders to open from here)
+    let device = path.starts_with(r"\\?\") || path.starts_with(r"\\.\");
+    (in_full && !device).then(|| path.to_string())
+}
+
+/// Whether a plain folder launch is handed to the running instance before the rest of the start-up: the settings, logging, the
+/// registry upkeep and the other things this process would do only to end a moment later. Not when a copy is started for a test
+/// (`RUSTYFILES_MULTI_INSTANCE`), when rustyfiles is the default file manager (the shell then names a file to select a moment after
+/// the folder, and this process waits for that: see `shell_select` in `main`), or when the path is a file (it goes to Explorer or
+/// opens as an archive: the full start-up decides). A path that did not answer in time counts as a folder, as it does there. Pure.
+fn hands_over_early(multi_instance: bool, default_file_manager: bool, is_dir: Option<bool>) -> bool {
+    !multi_instance && !default_file_manager && is_dir != Some(false)
+}
+
+/// The early hand-over of a launch that is one plain folder: true when the running instance has it and this process is done. False
+/// leaves everything to the rest of `main`, which asks again in the same way (nobody ran: this process becomes the first instance
+/// there, with its guard).
+fn early_handover() -> bool {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some(message) = plain_folder_launch(&args) else { return false };
+    let multi = std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_some();
+    let default_file_manager = !multi && rf_win::default_fm::is_enabled(rf_win::default_fm::CLASSES);
+    let is_dir = if multi || default_file_manager { None } else { is_dir_bounded(PathBuf::from(&message), std::time::Duration::from_secs(2)) };
+    if !hands_over_early(multi, default_file_manager, is_dir) {
+        return false;
+    }
+    // (a running copy that cannot be reached from here is dealt with where it always was)
+    if rf_win::single_instance::runs_elevated_elsewhere(&rf_win::single_instance::instance_name()) {
+        return false;
+    }
+    matches!(rf_win::handover::acquire(&message), rf_win::single_instance::Role::Forwarded)
+}
+
+#[cfg(test)]
+mod early_handover_tests {
+    use super::{hands_over_early, plain_folder_launch};
+
+    fn one(a: &str) -> Vec<String> {
+        vec![a.to_string()]
+    }
+
+    #[test]
+    fn only_one_folder_in_full_is_a_plain_launch() {
+        assert_eq!(plain_folder_launch(&one(r"D:\Photos")).as_deref(), Some(r"D:\Photos"));
+        assert_eq!(plain_folder_launch(&one(r#""D:\My Photos\""#)).as_deref(), Some(r"D:\My Photos\"));
+        assert_eq!(plain_folder_launch(&one("E:/")).as_deref(), Some("E:/"));
+        assert_eq!(plain_folder_launch(&one(r"\\nas\share")).as_deref(), Some(r"\\nas\share"));
+    }
+
+    #[test]
+    fn everything_else_goes_the_long_way() {
+        for a in [
+            "",
+            "Photos",
+            r"..\Photos",
+            "--new-window",
+            "--background",
+            "--pick",
+            r"/select,D:\a.txt",
+            r"-select,D:\a.txt",
+            "shell:Downloads",
+            "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}",
+            "ftp://host/dir",
+            r"search-ms:query=a&crumb=location:D:\x",
+            r"\\?\D:\x",
+            r"\\.\pipe\x",
+            "D:",
+            "D:x",
+        ] {
+            assert_eq!(plain_folder_launch(&one(a)), None, "{a:?}");
+        }
+        assert_eq!(plain_folder_launch(&[]), None);
+        assert_eq!(plain_folder_launch(&[r"D:\a".to_string(), r"D:\b".to_string()]), None, "two folders are two tabs: the full start-up opens the rest");
+        assert_eq!(plain_folder_launch(&[r"D:\a".to_string(), "--new-window".to_string()]), None);
+    }
+
+    #[test]
+    fn the_early_hand_over_leaves_the_special_launches_alone() {
+        assert!(hands_over_early(false, false, Some(true)));
+        // a share that did not answer in time is a folder, as in the full start-up
+        assert!(hands_over_early(false, false, None));
+        // a file: Explorer or the archive view decides
+        assert!(!hands_over_early(false, false, Some(false)));
+        // a copy started for a test never hands over
+        assert!(!hands_over_early(true, false, Some(true)));
+        // the shell names the file to select a moment after the folder: this process has to stay for it
+        assert!(!hands_over_early(false, true, Some(true)));
+    }
+}
+
+/// Whether a non-elevated launch beside an already running elevated instance should open a
+/// one-shot window instead of showing the "already running as administrator" dialog (issue 2591).
+///
+/// True only for interactive launches that carry an explicit target (a folder, `--select`, shell
+/// location, etc.) — e.g. Steam's "Browse local files" or `Folder\shell\open`. Empty launches
+/// (opening the app shortcut without a path) and windowless starts (`--background`, `--no-window`)
+/// keep the #1732 behavior.
+fn elevated_handoff_opens_one_shot(message: &str, background_start: bool, no_window: bool) -> bool {
+    !background_start && !no_window && !message.trim().is_empty()
+}
+
+#[cfg(test)]
+mod elevated_handoff_tests {
+    use super::elevated_handoff_opens_one_shot;
+
+    #[test]
+    fn opens_one_shot_for_explicit_targets_only() {
+        assert!(!elevated_handoff_opens_one_shot("", false, false), "empty shortcut launch keeps #1732 dialog");
+        assert!(!elevated_handoff_opens_one_shot("   ", false, false), "whitespace-only message is empty");
+        assert!(elevated_handoff_opens_one_shot(r"C:\Program Files (x86)\Steam\steamapps\common\Game", false, false), "folder launch opens one-shot window");
+        assert!(elevated_handoff_opens_one_shot(&format!("{}{}", crate::workspace::SELECT_PREFIX, r"C:\work\a.txt"), false, false), "--select opens one-shot window");
+        assert!(!elevated_handoff_opens_one_shot(crate::search_pipe::START_MSG, true, false), "background start never opens a window");
+        assert!(!elevated_handoff_opens_one_shot(crate::search_pipe::START_MSG, false, true), "--no-window never opens a window");
     }
 }
 
@@ -698,30 +996,31 @@ fn select_arg(args: &[String]) -> Option<String> {
     (lower.starts_with("/select,") || lower.starts_with("-select,")).then(|| clean(&all[8..])).flatten()
 }
 
-/// The window layer the program is built with is our fork of gpui-pre-windows, and only it.
+/// The window layer the program is built with is rf-gpui, our fork of the official GPUI, and only it.
 ///
-/// WHY. The fork takes the place of the registry's crate through `[patch.crates-io]`, and a patch only applies while its version is
-/// the one the dependency graph asks for. A `cargo update` that moves gpui-kit to a release wanting a newer gpui-pre-windows leaves
-/// the patch unused: cargo only warns, builds the registry's layer, and everything the fork adds (drawing on demand, the drag and
-/// drop fixes, the hybrid renderer) is gone without an error. That happened in a sibling project (rustyeq, 2026-12-04: a minimized
-/// window repainted for every screen refresh). gpui-kit is pinned in the root Cargo.toml for this; the test is the second lock.
+/// WHY. Every gpui crate is taken from the fork through `[patch.crates-io]`, and a patch only applies while its version is the one
+/// the dependency graph asks for. A `cargo update` that moves gpui-kit to a release wanting a newer gpui leaves the patch unused:
+/// cargo only warns, builds the registry's layer, and everything the fork adds (drawing on demand, the drag and drop effects, the
+/// hybrid renderer and the fast start) is gone without an error. That happened in a sibling project (rustyeq, 2026-12-04: a
+/// minimized window repainted for every screen refresh). The patch is in the root Cargo.toml; this test is the lock on it.
 #[cfg(test)]
 mod fork_tests {
     #[test]
     fn the_lock_file_has_one_window_layer_and_it_is_our_fork() {
         let lock = include_str!("../../../Cargo.lock");
-        let mut sources = Vec::new();
-        let mut lines = lock.lines();
-        while let Some(line) = lines.next() {
-            if line.trim() == r#"name = "gpui-pre-windows""# {
-                // (name, version, then the source; a path patch, used while the fork is being changed, has no source line)
-                let source = lines.by_ref().take(2).find(|l| l.starts_with("source = ")).unwrap_or("source = (a local path)");
-                sources.push(source.to_string());
+        for name in ["gpui", "gpui_platform", "gpui_platform_windows", "gpui_renderer_d3d11"] {
+            let mut sources = Vec::new();
+            let mut lines = lock.lines();
+            while let Some(line) = lines.next() {
+                if line.trim() == format!("name = \"{name}\"") {
+                    // (name, version, then the source; a path patch has no source line)
+                    let source = lines.by_ref().take(2).find(|l| l.starts_with("source = ")).unwrap_or("source = (a local path)");
+                    sources.push(source.to_string());
+                }
             }
+            assert_eq!(sources.len(), 1, "exactly one {name} in Cargo.lock: {sources:?}");
+            assert!(!sources[0].contains("registry+"), "{name} comes from the registry, the fork's patch is not applied: {}", sources[0]);
         }
-        assert_eq!(sources.len(), 1, "exactly one gpui-pre-windows in Cargo.lock: {sources:?}");
-        assert!(!sources[0].contains("registry+"), "gpui-pre-windows comes from the registry, the fork's patch is not applied: {}", sources[0]);
-        assert!(sources[0].contains("gelenmedya/gpui-pre-windows") || sources[0].contains("a local path"), "{}", sources[0]);
     }
 }
 
@@ -841,6 +1140,12 @@ pub(crate) fn start_mark(step: &str) {
 }
 
 pub fn main() {
+    // `--directlook ...`: DirectLook, the preview, which runs in this program since it stopped being a copy of it of its own (63 MB
+    // of the Setup). Before everything else: it is a program of its own with its own start-up (look::app::main).
+    if std::env::args().nth(1).as_deref() == Some(look::app::DISPATCH_ARG) {
+        look::app::main();
+        return;
+    }
     // `--delete-shared-desktop <path>...`: the elevated copy that deletes items of the Public Desktop after Windows' administrator
     // prompt, and nothing else: before the wait for an older copy and every other start-up step (see rf_win::desktop::shared_delete)
     if std::env::args().nth(1).as_deref() == Some(rf_win::desktop::shared_delete::ARG) {
@@ -909,22 +1214,30 @@ pub fn main() {
     }
     // Velopack (installer / updater): first, it may run an install hook and exit
     installer::startup();
+    // A folder opened while rustyfiles already runs: handed over before anything else of the start is done (see `early_handover`)
+    if early_handover() {
+        return;
+    }
     // the id Velopack gives the Start menu / taskbar shortcuts: a pin survives updates
     rf_win::window::set_app_id(installer::window_app_id());
     install_panic_log();
+    // (before any shell code is loaded: see the module)
+    rf_win::fp_guard::install();
     rf_win::shell::suppress_critical_error_dialogs();
     // before any shell icon/thumbnail work: see keep_gdiplus_alive (loader-lock deadlock)
     rf_win::thumbs::keep_gdiplus_alive();
     // Logs go to stderr and to rustyfiles.log in the settings folder; override the level with
     // RUST_LOG, or with log-filter.txt in the settings folder (`logfile::filter_override`: the shell host the guard starts gets no
-    // RUST_LOG of ours). The hybrid renderer (gpui_windows) logs its GPU/CPU switches at info level.
-    let filter = std::env::var("RUST_LOG").ok().filter(|f| !f.trim().is_empty()).or_else(logfile::filter_override).unwrap_or_else(|| "warn,gpui_windows=info,rustyfiles::start=info".to_string());
+    // RUST_LOG of ours). The hybrid renderer (gpui_platform_windows and gpui_renderer_d3d11 in the new fork, gpui_windows before) logs its GPU/CPU switches at info level.
+    let filter = std::env::var("RUST_LOG").ok().filter(|f| !f.trim().is_empty()).or_else(logfile::filter_override).unwrap_or_else(|| "warn,gpui_windows=info,gpui_platform_windows=info,gpui_renderer_d3d11=info,rustyfiles::start=info".to_string());
     env_logger::Builder::new()
         .parse_filters(&filter)
         .target(env_logger::Target::Pipe(Box::new(logfile::Tee::new())))
         .format_timestamp_millis()
         .init();
     start_mark("logging");
+    // before any desktop of ours runs: Explorer's icons left hidden by a dock that was killed are shown again (issue 2782)
+    shell::cover::recover_explorer_icons();
     // `rustyfiles --shell-restart [--log=<filter>|--log=off]`: the running shell host (or dock) ends and starts again, the guard does not
     // count it as a crash; with `--log` the new one logs with that filter (kept in log-filter.txt until `--log=off`)
     if std::env::args().nth(1).as_deref() == Some("--shell-restart") {
@@ -1008,8 +1321,8 @@ pub fn main() {
     let arg = arg.filter(|_| !new_window && !downloads_window && hd_follow.is_none());
     let win_e = arg.as_deref() == Some(workspace::WIN_E_ARG);
     let explicit_this_pc = win_e || arg.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(workspace::WIN_E_PLACE));
-    // Keep the existing This PC target when Win+E starts a fresh process.
-    let arg = if win_e { Some(workspace::WIN_E_PLACE.to_string()) } else { arg };
+    // Win+E starting a fresh process opens where File Explorer is set to open (This PC or Home).
+    let arg = if win_e { Some(workspace::win_e_place().to_string()) } else { arg };
     // several folders on the command line (issue 125): a first one that is gone (moved, renamed) is passed over, not handed to Explorer
     // with its error, and the first one that is there opens instead; `first_taken` is how many arguments that used up
     let mut first_taken = 1;
@@ -1070,7 +1383,16 @@ pub fn main() {
         } else {
             // a network server root (\\nas) isn't a "directory" to Rust, but we browse its shares
             // (an FTP address is browsed here too: it went to Explorer)
-            let server = rf_win::network::server_root(std::path::Path::new(&arg)).is_some() || rf_win::ftp::is_remote(std::path::Path::new(&arg));
+            // an empty optical or removable drive root (e.g. D:\) also answers is_dir() == false: keep
+            // it here so we show the no-media view instead of handing it to Explorer's "Insert disk" box
+            let present_drive_root = {
+                let s = arg.strip_prefix(r"\\?\").unwrap_or(&arg);
+                let b = s.trim_end_matches(['\\', '/']).as_bytes();
+                b.len() == 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && rf_win::drives::letter_present(b[0] as char)
+            };
+            let server = rf_win::network::server_root(std::path::Path::new(&arg)).is_some()
+                || rf_win::ftp::is_remote(std::path::Path::new(&arg))
+                || present_drive_root;
             let is_dir = if shell_namespace {
                 Some(false)
             } else if server {
@@ -1126,7 +1448,7 @@ pub fn main() {
     let portable_beside_installed = rf_win::portable::data_dir().is_some()
         && std::env::var_os("LOCALAPPDATA").is_some_and(|d| std::path::Path::new(&d).join(r"rustyfiles\current\rustyfiles.exe").is_file());
     let registers = pick.is_none() && !dock && !switcher_preview && std::env::var_os("RUSTYFILES_CONFIG_DIR").is_none() && !portable_beside_installed;
-    std::thread::spawn(move || {
+    let _ = std::thread::Builder::new().name("rf-start-checks".into()).spawn(move || {
         // copies opened/copied out of archives days ago, and drops from archivers a transfer never finished with
         if !dock {
             crate::archive_view::clean_temp();
@@ -1160,6 +1482,12 @@ pub fn main() {
         );
         // the switch for the jobs that need administrator rights shows whether the helper's task is there
         crate::admin_helper::refresh_state();
+        // Store edition: while something here would outlive an uninstall (which runs none of our code), the launcher outside the
+        // package looks at each sign-in whether the package is still there, and puts it all back when it is not
+        // (rf_win::package::sync_uninstall_check, notes/design/2026-12-16-store-uninstall-safety.md)
+        if registers && rf_win::package::is_packaged() {
+            rf_win::package::sync_uninstall_check(store_leaves_something());
+        }
     });
 
     // more folders on the command line (`rustyfiles.exe "C:\My Pictures" "D:\My Videos"`): each one a tab of the same window, after the
@@ -1209,6 +1537,7 @@ pub fn main() {
         _ if select.is_some() => format!("{}{}", workspace::SELECT_PREFIX, select.as_deref().unwrap_or_default()),
         _ if win_e => workspace::WIN_E_ARG.to_string(),
         Some(Location::Path(p)) => p.to_string_lossy().into_owned(),
+        Some(Location::Home) => rf_core::history::HOME_SHELL_PARSING.to_owned(),
         Some(Location::RecycleBin) => "shell:RecycleBinFolder".to_string(),
         Some(Location::Shell { parsing, .. }) => format!("{}{parsing}", workspace::SHELL_PREFIX),
         // a search link goes on to the running window as a search link
@@ -1238,11 +1567,14 @@ pub fn main() {
         None => (None, None),
     };
     rf_win::handover::trace(&format!("main: launch, request of {} bytes, multi {multi}", message.len()));
+    let mut elevated_one_shot = false;
     let _instance = if multi {
         None
     } else {
         // rustyfiles runs as administrator and this launch does not: the two cannot talk, and this one ran on as a second instance
-        // with its own DirectLook, left behind on every such launch (issue 1732). It says so when a window was asked for, and ends.
+        // with its own DirectLook, left behind on every such launch (issue 1732). For an explicit folder/file launch (e.g. Steam's
+        // "Browse local files", issue 2591), open a one-shot window that leaves no background services behind; otherwise show the
+        // existing notice and end.
         let leave_to_elevated = || {
             log::warn!("main: rustyfiles already runs as administrator and cannot be reached from this process; this one ends");
             if !background_start && !no_window {
@@ -1253,31 +1585,49 @@ pub fn main() {
                 );
             }
         };
+        let open_one_shot = elevated_handoff_opens_one_shot(&message, background_start, no_window);
         if rf_win::single_instance::runs_elevated_elsewhere(&rf_win::single_instance::instance_name()) {
-            leave_to_elevated();
-            return;
-        }
-        // (the hand-over waits for the running instance's answer, and shows the folder here when that one is leaving: see rf_win::handover)
-        match rf_win::handover::acquire(&message) {
-            rf_win::single_instance::Role::Forwarded => {
-                // the folder is on its way to the running window; the file to select follows
-                if let Some(msg) = shell_select.and_then(shell_selected) {
-                    rf_win::handover::send_followup(&msg);
-                }
-                more_folders.each_folder(|folder| {
-                    rf_win::handover::send_followup(&folder);
-                });
-                return;
-            }
-            // the hand-over found nobody to talk to: an elevated copy that the mutex did not give away is looked for among the
-            // processes (only here, so a launch that hands over pays nothing for it; issue 1732)
-            rf_win::single_instance::Role::Primary(_) if rf_win::single_instance::elevated_copy_runs() => {
+            if open_one_shot {
+                log::info!("main: rustyfiles already runs as administrator; opening a one-shot window beside it for this launch");
+                elevated_one_shot = true;
+                None
+            } else {
                 leave_to_elevated();
                 return;
             }
-            rf_win::single_instance::Role::Primary(guard) => Some(guard),
+        } else {
+            // (the hand-over waits for the running instance's answer, and shows the folder here when that one is leaving: see rf_win::handover)
+            match rf_win::handover::acquire(&message) {
+                rf_win::single_instance::Role::Forwarded => {
+                    // the folder is on its way to the running window; the file to select follows
+                    if let Some(msg) = shell_select.and_then(shell_selected) {
+                        rf_win::handover::send_followup(&msg);
+                    }
+                    more_folders.each_folder(|folder| {
+                        rf_win::handover::send_followup(&folder);
+                    });
+                    return;
+                }
+                // the hand-over found nobody to talk to: an elevated copy that the mutex did not give away is looked for among the
+                // processes (only here, so a launch that hands over pays nothing for it; issue 1732)
+                rf_win::single_instance::Role::Primary(_) if rf_win::single_instance::elevated_copy_runs() => {
+                    if open_one_shot {
+                        log::info!("main: rustyfiles already runs as administrator; opening a one-shot window beside it for this launch");
+                        elevated_one_shot = true;
+                        None
+                    } else {
+                        leave_to_elevated();
+                        return;
+                    }
+                }
+                rf_win::single_instance::Role::Primary(guard) => Some(guard),
+            }
         }
     };
+    if elevated_one_shot {
+        background::ONE_SHOT_PROCESS.store(true, std::sync::atomic::Ordering::Relaxed);
+        quick_search::disable_hotkey();
+    }
     let promotable_primary = _instance.is_some() && !multi && !bar_preview && !dock && !snip_only;
     let primary_instance = _instance.is_some() && pick.is_none() && !quick_search && !bar_preview && !dock;
     // the pointer motion blur's helper belongs to this process while the Dock is off (see cursor_blur); before the settings load,
@@ -1293,7 +1643,7 @@ pub fn main() {
     }
     {
         let tx = ipc_tx.clone();
-        std::thread::spawn(move || {
+        let _ = std::thread::Builder::new().name("rf-more-folders".into()).spawn(move || {
             more_folders.each_folder(|folder| {
                 let _ = tx.unbounded_send(folder);
             })
@@ -1310,7 +1660,7 @@ pub fn main() {
             }
         });
     }
-    if !multi {
+    if !multi && !elevated_one_shot {
         // the dock's file search has a pipe of its own (an older main app never sees its requests as launch arguments)
         search_pipe::serve(ipc_tx.clone());
         rf_win::handover::serve(move |m, ack| {
@@ -1319,9 +1669,11 @@ pub fn main() {
     }
 
     // a drag of files that live inside the source (a mail's attachment, a browser's image) is dropped as files (see rf_win::vfiles)
-    gpui_windows::dnd_hint::set_virtual_reader(rf_win::vfiles::drag_paths);
+    gpui_platform_windows::dnd_hint::set_virtual_reader(rf_win::vfiles::drag_paths);
     // (issue 590: files another program makes in %TEMP% for a drag and takes away after it are kept at the drop)
-    gpui_windows::dnd_hint::set_drop_keeper(rf_win::vfiles::keep_dropped);
+    gpui_platform_windows::dnd_hint::set_drop_keeper(rf_win::vfiles::keep_dropped);
+    // (what draws the first window, the card or the CPU: asked before the window layer makes its devices)
+    gpui_platform_windows::hybrid::set_mode(settings::start_renderer_mode(dock));
     // (the first window on the CPU renderer or on the card: what this machine was like the last time, see `fast_start`)
     fast_start::before_app(!dock && !bar_preview && pick.is_none() && !quick_search && !snip_only && !no_window && !open_look_settings);
     start_mark("before the app");
@@ -1357,6 +1709,7 @@ pub fn main() {
         settings::apply_component_theme(cx);
         settings::prewarm_icon_pack(cx);
         cx.set_global(tags::load());
+        cx.set_global(stopped_drives::StoppedDrives::default());
         // (the file manager alone tidies the tags: the dock process has its own copy of them, and one writer is enough)
         if !background::DOCK_PROCESS.load(std::sync::atomic::Ordering::Relaxed) {
             tags::prune_gone(cx);
@@ -1417,14 +1770,26 @@ pub fn main() {
                 installer::count_start(cx);
                 donate::refresh();
                 start_mark("opening the window");
-                let start = if explicit_this_pc {
+                let start = if win_e {
+                    workspace::win_e_folder(workspace::WIN_E_ARG, cx.global::<settings::Settings>()).or(start)
+                } else if explicit_this_pc {
                     start
                 } else {
                     start.filter(|l| !(*l == Location::Home && workspace::startup_folder(cx.global::<settings::Settings>()).is_some()))
                 };
-                open_main_window(if open_look_settings { Some(Location::Settings) } else { start }, None, None, cx);
-                start_mark("window opened");
+                // (the window is made from a task, as the window layer wants: made inside this start-up callback its first frame stayed
+                // on the screen while the app went on, the sidebar and the list never drawn, until something else made the window paint)
+                let first = if open_look_settings { Some(Location::Settings) } else { start };
+                cx.spawn(async move |cx| {
+                    let _ = cx.update(|cx| {
+                        open_main_window(first, None, None, cx);
+                        start_mark("window opened");
+                        // a new install: one question in this window, nothing taken over without it
+                        installer::ask_first_start(cx);
                 fast_start::remember(cx);
+                    });
+                })
+                .detach();
                 // a copy or move cut off last time: ask to carry it on
                 status_center::offer_resume(cx);
             }
@@ -1451,18 +1816,28 @@ pub fn main() {
             state_api::apply(on, cx);
         }
         // updates from GitHub Releases (installed copies only)
-        installer::set_beta_updates(cx.global::<settings::Settings>().beta_updates);
+        installer::set_update_channel(cx.global::<settings::Settings>().beta_updates);
         installer::spawn_checks(cx, |cx| cx.refresh_windows());
         // add-on updates: looked for in the background, offered in the status bar (or installed, when the user wants that)
         if !bar_preview {
             addons_page::start_checks(cx);
         }
-        // HyperDownload's browser registration, when an older rustyfiles wrote it without an extension id this one knows
+        // The add-ons move out of rustyfiles' own folder, where an update ended them (see `addons::root`); HyperDownload's browser
+        // registration then names its new place. Otherwise that registration is written again only when an older rustyfiles
+        // wrote it without an extension id this one knows.
         if std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_none() && !bar_preview {
-            let _ = std::thread::Builder::new().name("hd-host".into()).spawn(hyperdownload::refresh_host_if_stale);
+            let _ = std::thread::Builder::new().name("hd-host".into()).spawn(|| {
+                if addons::move_out_of_the_app_folder().iter().any(|id| id == hyperdownload::ID) {
+                    hyperdownload::register_host();
+                } else {
+                    hyperdownload::refresh_host_if_stale();
+                }
+                // (the windowed add-ons in Start, where a search finds them; installs from before had none)
+                addons::sync_start_entries();
+            });
         }
         // DirectLook ayrı süreç: önceden başlatılır ki ilk Boşluk beklemesin (testlerde değil)
-        if cx.global::<settings::Settings>().directlook_enabled && std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_none() && !bar_preview {
+        if cx.global::<settings::Settings>().directlook_enabled && std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_none() && !bar_preview && !elevated_one_shot {
             look::ipc::send(look::ipc::Msg::Wake, true);
         }
         // "Safely remove" / eject: let go of a drive when Windows asks (see rf_win::removal)
@@ -1509,8 +1884,12 @@ pub fn main() {
         // The last window closing ends the app (GPUI does not on its own: the process would
         // linger invisibly and swallow every later launch through the single-instance pipe).
         // With "run in the background" on, the app stays in the notification area instead.
-        background::init(cx);
+        if !elevated_one_shot {
+            background::init(cx);
+        }
+        last_window::start_gpu_log();
         quick_search::init(cx);
+        usb_hotkey::init(cx);
         // GPUI would quit by itself when the last window closes (QuitMode::Default on Windows):
         // that cut running copies in half and makes background mode impossible. We decide.
         cx.set_quit_mode(gpui_kit::QuitMode::Explicit);

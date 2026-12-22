@@ -419,7 +419,7 @@ impl FolderView {
                 continue;
             }
             let Some(path) = self.path_of(ei) else { continue };
-            if check_network && (crate::archive_view::is_browsable_path_by_name(&path) || rf_win::ftp::is_ftp(&path)) {
+            if check_network && (crate::archive_view::is_browsable_path_by_name(&path) || rf_win::ftp::is_remote(&path)) {
                 continue;
             }
             candidates.push(MediaCandidate { path, size: e.size, modified_ms: e.modified_ms });

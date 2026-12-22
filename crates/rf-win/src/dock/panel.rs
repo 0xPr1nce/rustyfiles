@@ -77,6 +77,15 @@ pub fn place_on_edge(glass: Rect, size: (f32, f32), scale: f32, side: Side, work
     }
 }
 
+/// The panel `rect` moved sideways to the middle of `work`, kept inside it. The Start panel on a bottom dock with "Start and search in
+/// the middle": Windows 11's Start opens in the middle of the screen, while the panel lined up with its island's left edge stood
+/// off to the left as soon as there were many apps beside Start (Discord, 2026-12-15).
+pub fn centred_in(rect: Rect, work: Rect) -> Rect {
+    let w = rect.width();
+    let left = (work.left + (work.width() - w) / 2).clamp(work.left, (work.right - w).max(work.left));
+    Rect::from_xywh(left, rect.top, w, rect.height())
+}
+
 /// A panel placed by [`place_on_edge`] moved inward until it also stands clear of the other islands in `others`. The side islands
 /// are shorter than the middle one and their bottoms are on one line. A wide panel lined up with a side island therefore reaches
 /// over the middle island while its foot is still below the middle island top. The two then overlap on screen (issue 2492). A panel
@@ -369,9 +378,14 @@ pub fn frame(elapsed_ms: u32, opening: bool, animate: bool) -> Frame {
 
 // ---------------------------------------------------------------- the few calls into Windows
 
-use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DWMNCRP_DISABLED, DWMWA_EXCLUDED_FROM_PEEK, DWMWA_NCRENDERING_POLICY, DwmSetWindowAttribute};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON};
-use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, HWND_TOPMOST, IsWindow, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, SetWindowPos, ShowWindow};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CallWindowProcW, DefWindowProcW, GCL_STYLE, GWLP_WNDPROC, GetClassLongPtrW, GetCursorPos, HWND_TOPMOST, IsWindow,
+    SET_WINDOW_POS_FLAGS, SW_HIDE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    SetClassLongPtrW, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_NCCALCSIZE, WM_NCDESTROY, WNDPROC,
+};
 
 /// Whether any mouse button is down right now.
 pub fn any_button_down() -> bool {
@@ -448,9 +462,18 @@ pub fn client_origin_in_window(hwnd: isize) -> (i32, i32) {
 /// 1.2.2; the close-then-open path was fixed by #1850). The re-place is not left to whether `GetDpiForWindow` reports a
 /// change: that answers for the window, and the toolkit's own scale is the one the layout follows.
 pub fn show_at(hwnd: isize, r: Rect) -> bool {
+    place_at(hwnd, r, Some(HWND_TOPMOST), SWP_NOACTIVATE | SWP_SHOWWINDOW)
+}
+
+/// Moves and sizes an existing panel without revealing or raising it.
+pub fn reposition(hwnd: isize, r: Rect) -> bool {
+    place_at(hwnd, r, None, SWP_NOACTIVATE | SWP_NOZORDER)
+}
+
+fn place_at(hwnd: isize, r: Rect, after: Option<HWND>, flags: SET_WINDOW_POS_FLAGS) -> bool {
     super::island::remember(hwnd, r);
     let h = HWND(hwnd as *mut _);
-    let set = |outer: Rect| unsafe { SetWindowPos(h, Some(HWND_TOPMOST), outer.left, outer.top, outer.width().max(1), outer.height().max(1), SWP_NOACTIVATE | SWP_SHOWWINDOW).is_ok() };
+    let set = |outer: Rect| unsafe { SetWindowPos(h, after, outer.left, outer.top, outer.width().max(1), outer.height().max(1), flags).is_ok() };
     let placed = set(outer_for_client(r, frame_insets(hwnd)));
     if !placed {
         return false;
@@ -466,6 +489,63 @@ pub fn show_at(hwnd: isize, r: Rect) -> bool {
         let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(h), WM_GPUI_REPLAY_BOUNDS, windows::Win32::Foundation::WPARAM(0), windows::Win32::Foundation::LPARAM(0));
     }
     placed
+}
+
+const CS_DROPSHADOW: usize = 0x0002_0000;
+
+static PREVIOUS_PROCS: std::sync::Mutex<Vec<(isize, isize)>> = std::sync::Mutex::new(Vec::new());
+
+fn previous_proc(hwnd: isize) -> Option<isize> {
+    PREVIOUS_PROCS.lock().unwrap_or_else(|p| p.into_inner()).iter().find(|(h, _)| *h == hwnd).map(|(_, p)| *p)
+}
+
+unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // Strip GPUI's 8 px invisible resize frame (matching `island::make_popup`) while keeping mouse/keyboard activation.
+    if msg == WM_NCCALCSIZE {
+        return LRESULT(0);
+    }
+    let key = hwnd.0 as isize;
+    let Some(prev) = previous_proc(key) else {
+        return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
+    };
+    if msg == WM_NCDESTROY {
+        PREVIOUS_PROCS.lock().unwrap_or_else(|p| p.into_inner()).retain(|(h, _)| *h != key);
+    }
+    // SAFETY: `prev` is the procedure `SetWindowLongPtrW(GWLP_WNDPROC)` returned for this window.
+    unsafe { CallWindowProcW(std::mem::transmute::<isize, WNDPROC>(prev), hwnd, msg, wp, lp) }
+}
+
+/// Aligns a dock panel window with `island::make_popup` (frameless client rect, no class drop shadow, excluded from peek,
+/// and DWM non-client rendering disabled on Windows 10) while keeping normal activation enabled. Idempotent.
+pub fn prepare_panel_window(hwnd: isize) {
+    if hwnd == 0 || !exists(hwnd) {
+        return;
+    }
+    let h = HWND(hwnd as *mut _);
+    unsafe {
+        let class_style = GetClassLongPtrW(h, GCL_STYLE);
+        if class_style & CS_DROPSHADOW != 0 {
+            SetClassLongPtrW(h, GCL_STYLE, (class_style & !CS_DROPSHADOW) as isize);
+        }
+        let first = previous_proc(hwnd).is_none();
+        if first {
+            let old = SetWindowLongPtrW(h, GWLP_WNDPROC, panel_proc as *const () as usize as isize);
+            if old != 0 {
+                PREVIOUS_PROCS.lock().unwrap_or_else(|p| p.into_inner()).push((hwnd, old));
+            } else {
+                log::warn!("dock: cannot install frameless panel procedure on {hwnd:#x}");
+            }
+        }
+        let peek: u32 = 1;
+        let _ = DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &peek as *const u32 as *const _, size_of::<u32>() as u32);
+        if !crate::osver::system_backdrops() {
+            let policy = DWMNCRP_DISABLED.0 as u32;
+            let _ = DwmSetWindowAttribute(h, DWMWA_NCRENDERING_POLICY, &policy as *const u32 as *const _, size_of::<u32>() as u32);
+        }
+        if first {
+            let _ = SetWindowPos(h, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
 }
 
 /// Gives the foreground to `hwnd` (the window that had it before the panel): this process had it a moment ago, so Windows allows it.
@@ -492,6 +572,19 @@ mod tests {
     /// A 1920x1080 monitor at 100 % with the 48 px Windows taskbar: the left island's glass is 330x48 at (12, 974).
     fn left_glass() -> Rect {
         Rect::from_xywh(12, 1032 - 10 - 48, 330, 48)
+    }
+
+    #[test]
+    fn a_centred_panel_stands_in_the_middle_of_the_work_area_and_never_leaves_it() {
+        let work = Rect::from_xywh(0, 0, 1920, 1040);
+        let at_the_left = Rect::from_xywh(200, 300, 642, 600);
+        let c = centred_in(at_the_left, work);
+        assert_eq!((c.left, c.top, c.width(), c.height()), ((1920 - 642) / 2, 300, 642, 600));
+        // a work area that does not start at 0 (a second monitor)
+        let second = Rect::from_xywh(1920, 0, 1280, 1000);
+        assert_eq!(centred_in(Rect::from_xywh(1930, 100, 642, 500), second).left, 1920 + (1280 - 642) / 2);
+        // wider than the room: it keeps its left edge on the work area
+        assert_eq!(centred_in(Rect::from_xywh(5, 0, 700, 100), Rect::from_xywh(0, 0, 600, 500)).left, 0);
     }
 
     #[test]
@@ -833,6 +926,7 @@ mod tests {
         assert_eq!(frame_insets(0), [0; 4]);
         assert!(!exists(0));
         assert!(!show_at(0, Rect::from_xywh(0, 0, 10, 10)));
+        prepare_panel_window(0);
         hide(0);
         give_back(0);
     }

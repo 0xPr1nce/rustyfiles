@@ -34,6 +34,9 @@ pub struct FolderLayout {
     pub then: rf_core::SortThen,
     pub sort_property: Option<String>,
     pub group_property: Option<String>,
+    /// The user turned grouping off in the Photos layout: entering Photos must not put the Month
+    /// grouping back on (issue 3848). A file without it reads as false.
+    pub photo_group_off: bool,
 }
 
 /// The shape in the file. `sort` is always a key every build knows; `sort_x` names a newer one.
@@ -60,6 +63,8 @@ struct FolderLayoutFile {
     sort_property: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     group_property: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    photo_group_off: bool,
 }
 
 impl From<FolderLayout> for FolderLayoutFile {
@@ -78,6 +83,7 @@ impl From<FolderLayout> for FolderLayoutFile {
             then: l.then.to_list(),
             sort_property: l.sort_property,
             group_property: l.group_property,
+            photo_group_off: l.photo_group_off,
         }
     }
 }
@@ -97,6 +103,7 @@ impl From<FolderLayoutFile> for FolderLayout {
             group: f.group,
             sort_property: f.sort_property,
             group_property: f.group_property,
+            photo_group_off: f.photo_group_off,
         }
     }
 }
@@ -198,6 +205,35 @@ pub fn set(path: &Path, layout: FolderLayout, cx: &mut App) {
         }
     }
     s.map.insert(key(path), layout);
+    write_soon(cx);
+}
+
+/// Puts the folder order of Settings into every remembered layout (issue 2949: the Folders
+/// first switch changed nothing in a folder that had been shown before, because its remembered
+/// layout still held the old order, and a restart read that back). A folder order chosen in a
+/// folder after the switch was flipped is kept as before: it stands until the switch moves again.
+pub fn set_order_everywhere(dirs_first: bool, files_first: bool, cx: &mut App) {
+    if apply_order(&mut store(cx).map, dirs_first, files_first) {
+        write_soon(cx);
+    }
+}
+
+/// The order into every layout of `map`: true when one of them changed.
+fn apply_order(map: &mut HashMap<String, FolderLayout>, dirs_first: bool, files_first: bool) -> bool {
+    let mut changed = false;
+    for l in map.values_mut() {
+        if (l.dirs_first, l.files_first) != (dirs_first, files_first) {
+            l.dirs_first = dirs_first;
+            l.files_first = files_first;
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Writes the layouts in the background, a burst of changes once.
+fn write_soon(cx: &mut App) {
+    let s = store(cx);
     s.dirty_gen += 1;
     let gen_ = s.dirty_gen;
     // coalesce bursts (sort clicks) into one write
@@ -295,10 +331,33 @@ mod tests {
     use serde::Deserialize;
 
     // (not `use super::*`: that brings gpui's `test` attribute macro into scope and #[test] then loops)
-    use super::{FolderLayout, WriteJob, default_grid, default_row, write_job, write_jobs};
+    use super::{FolderLayout, WriteJob, apply_order, default_grid, default_row, write_job, write_jobs};
 
     fn layout(sort: SortKey) -> FolderLayout {
-        FolderLayout { view: 0, sort, desc: true, dirs_first: true, files_first: false, row_size: 1, grid_size: 2, group: 0, then: rf_core::SortThen::NONE, sort_property: None, group_property: None }
+        FolderLayout { view: 0, sort, desc: true, dirs_first: true, files_first: false, row_size: 1, grid_size: 2, group: 0, then: rf_core::SortThen::NONE, sort_property: None, group_property: None, photo_group_off: false }
+    }
+
+    #[test]
+    fn grouping_off_in_photos_survives_a_round_trip_and_old_files_read_as_on() {
+        // issue 3848: the choice is in the file, and a file from before it has no such key
+        let mut l = layout(SortKey::Name);
+        l.photo_group_off = true;
+        let text = serde_json::to_string(&l).unwrap();
+        assert!(text.contains("photo_group_off"), "{text}");
+        assert_eq!(serde_json::from_str::<FolderLayout>(&text).unwrap(), l);
+        let old = r#"{"view":5,"sort":"Name","desc":true,"dirs_first":true,"group":0}"#;
+        assert!(!serde_json::from_str::<FolderLayout>(old).unwrap().photo_group_off);
+        let plain = serde_json::to_string(&layout(SortKey::Name)).unwrap();
+        assert!(!plain.contains("photo_group_off"), "{plain}");
+    }
+
+    #[test]
+    fn the_settings_order_reaches_every_remembered_layout() {
+        let mut map = HashMap::from([("c:\\a".to_string(), layout(SortKey::Name)), ("c:\\b".to_string(), FolderLayout { dirs_first: false, files_first: true, ..layout(SortKey::Size) })]);
+        assert!(apply_order(&mut map, false, false), "one layout held another order");
+        assert!(map.values().all(|l| !l.dirs_first && !l.files_first), "both layouts took the mixed order");
+        assert_eq!(map["c:\\b"].sort, SortKey::Size, "the rest of a layout is left as it was");
+        assert!(!apply_order(&mut map, false, false), "the same order again changes nothing");
     }
 
     #[test]

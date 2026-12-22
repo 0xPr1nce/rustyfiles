@@ -130,6 +130,19 @@ pub fn layout_with_field(island: Rect, panel: Rect, grown: Rect, unit: f32, scal
     } else {
         width - plan::SIDE_PAD * k
     };
+    let (field_x, field_w, field_wide) = if pins_room > 0.0 && row_right - field_x < field_w {
+        // When search is hidden/compact on the left island, pinned launchers sit right beside the logo.
+        // Place the grown Start panel's search field after the island (to the right of the pins) instead of over them.
+        let after_x = (island.right - grown.left) as f32 / s;
+        let after_w = (width - plan::SIDE_PAD * k - after_x).max(0.0);
+        if after_w >= 80.0 * k {
+            (after_x, after_w.min(field_w), after_w)
+        } else {
+            (field_x, field_w, (row_right - field_x).max(field_w))
+        }
+    } else {
+        (field_x, field_w, (row_right - field_x).max(field_w))
+    };
     Layout {
         head: Head {
             width,
@@ -152,7 +165,7 @@ pub fn layout_with_field(island: Rect, panel: Rect, grown: Rect, unit: f32, scal
         // (left.rs: padding, the logo, the gap, then the field, centred upright in the row)
         field: [field_x, row_top + (row_height - field_h) / 2.0, field_w, field_h],
         field_k: k,
-        field_wide: (row_right - field_x).max(field_w),
+        field_wide,
     }
 }
 
@@ -211,6 +224,21 @@ mod tests {
         assert!((l.field[2] - plan::SEARCH_BUTTON * k).abs() < 0.01, "closed: the button's own size");
         assert!(l.field[0] + l.field_wide <= launchers_left + 0.01, "open: stops before the launchers");
         assert!(l.field_wide > l.field[2], "it still widens over the weather");
+    }
+
+    #[test]
+    fn narrow_left_island_with_pins_places_search_field_after_island() {
+        let (island, panel_rect, grown, unit) = setup(1.0, 1.0, 220.0);
+        let pins_room = 156.0;
+        let l = layout(island, panel_rect, grown, unit, 1.0, pins_room);
+        let island_right = (island.right - grown.left) as f32;
+        assert!(
+            l.field[0] >= island_right - 0.01,
+            "narrow island search field {} must start at or after island right {}",
+            l.field[0],
+            island_right
+        );
+        assert!(l.field_wide > l.field[2] || (l.field[0] + l.field_wide + plan::SIDE_PAD * l.field_k - grown.width() as f32).abs() < 0.01);
     }
 
     use rf_win::dock::grow::{self, Corner, Spec};

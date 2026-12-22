@@ -33,6 +33,8 @@ pub use view::HyperView;
 pub enum Event {
     /// Something happened: it takes the compact place.
     Push(Activity),
+    /// Something goes on (a running operation's progress): it keeps its place (`Island::update`).
+    Update(Activity),
     /// The double click: the next activity comes round (closed included).
     Cycle,
     /// The click: the compact activity opens.
@@ -41,6 +43,8 @@ pub enum Event {
     Collapse,
     /// The playing track's cover came or changed: only drawn again.
     Cover,
+    /// The media session changed with nothing to announce: a live activity says the new state (`Island::refresh`).
+    Refresh(Activity),
 }
 
 struct Hyper {
@@ -73,6 +77,7 @@ fn hyper_mut(cx: &mut App) -> Option<&mut Hyper> {
 /// The settings were read (at the Dock's start, and whenever the file is read again): HyperIsland starts or stops with its switch.
 pub(crate) fn on_settings(cx: &mut App) {
     let want = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_hyperisland);
+    sources::set_lock_keys(cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_hyperisland_lock_keys));
     match (want, cx.has_global::<Hyper>()) {
         (true, false) => start(cx),
         (false, true) => stop(cx),
@@ -138,6 +143,20 @@ pub(crate) fn transport(t: rf_win::sysstatus::media::Transport, cx: &App) {
     }
 }
 
+/// The next program that has a media session (the expanded music form's program line).
+pub(crate) fn next_source(cx: &App) {
+    if let Some(s) = cx.try_global::<Hyper>().and_then(|h| h._sources.as_ref()) {
+        s.next_source();
+    }
+}
+
+/// A jump within the track (the expanded music form's bar).
+pub(crate) fn seek(ms: u64, cx: &App) {
+    if let Some(s) = cx.try_global::<Hyper>().and_then(|h| h._sources.as_ref()) {
+        s.seek(ms);
+    }
+}
+
 /// Whether a double click on the middle island's empty glass goes to HyperIsland: it has something, shown or closed by the user.
 pub(crate) fn takes_double_click(cx: &App) -> bool {
     cx.try_global::<Hyper>().is_some_and(|h| h.model.has_live())
@@ -165,10 +184,18 @@ pub fn apply(event: Event, cx: &mut App) {
     let Some(h) = hyper_mut(cx) else { return };
     match event {
         Event::Push(a) => h.model.push(a, now),
+        Event::Update(a) => h.model.update(a, now),
         Event::Cycle => h.model.cycle(now),
         Event::Expand => h.model.expand(),
         Event::Collapse => h.model.collapse(now),
         Event::Cover => {}
+        Event::Refresh(a) => {
+            // (nothing changed in the model: the buttons may have, so the view only draws again)
+            if !h.model.refresh(a) {
+                redraw(cx);
+                return;
+            }
+        }
     }
     refresh(cx);
 }

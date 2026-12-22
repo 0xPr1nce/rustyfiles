@@ -12,7 +12,7 @@
 //! * A password goes through the `zip` crate (WinZip AES), see [`write_aes`]: the same pool
 //!   has it seal each small file alone, so the key derivation every file needs runs in parallel.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -70,6 +70,10 @@ fn unix_secs(t: Option<SystemTime>) -> Option<u32> {
 /// Reads and compresses one file in memory (stored when Deflate doesn't help).
 fn pack(path: &Path, level: u32) -> Result<Packed> {
     let raw = std::fs::read(path).with_context(|| crate::tr::tr("Dosya okunamadı: {path}").replace("{path}", &path.display().to_string()))?;
+    pack_bytes(raw, level)
+}
+
+fn pack_bytes(raw: Vec<u8>, level: u32) -> Result<Packed> {
     let crc = crc32fast::hash(&raw);
     let size = raw.len() as u64;
     if level == 0 || raw.is_empty() {
@@ -159,16 +163,21 @@ impl<'a, T> Pool<'a, T> {
 
     /// Waits for item `i`'s result, polling `cancelled` meanwhile.
     fn take(&self, i: usize, cancelled: &dyn Fn() -> bool) -> Option<Result<T>> {
-        let mut done = self.done.lock().unwrap();
-        loop {
-            if let Some(r) = done.remove(&i) {
-                return Some(r);
-            }
-            if cancelled() {
-                return None;
-            }
-            done = self.ready.wait_timeout(done, std::time::Duration::from_millis(25)).unwrap().0;
+        wait_for(&self.done, &self.ready, i, cancelled)
+    }
+}
+
+/// Waits for result `i` in `done`, polling `cancelled` meanwhile; `None` when cancelled.
+fn wait_for<T>(done: &Mutex<BTreeMap<usize, Result<T>>>, ready: &Condvar, i: usize, cancelled: &dyn Fn() -> bool) -> Option<Result<T>> {
+    let mut done = done.lock().unwrap();
+    loop {
+        if let Some(r) = done.remove(&i) {
+            return Some(r);
         }
+        if cancelled() {
+            return None;
+        }
+        done = ready.wait_timeout(done, std::time::Duration::from_millis(25)).unwrap().0;
     }
 }
 
@@ -343,7 +352,8 @@ pub(crate) fn write(items: &[Item], part: &mut crate::Part, level: u32, ctx: &mu
                     pool.release(i);
                     ctx.done += w.size;
                 } else {
-                    stream_big(&mut out, &mut w, item, level, ctx)?;
+                    let mut src = File::open(&item.path).with_context(|| crate::tr::tr("Dosya açılamadı: {path}").replace("{path}", &item.path.display().to_string()))?;
+                    stream_big(&mut out, &mut w, &mut src, &item.path.display().to_string(), level, ctx)?;
                 }
                 ctx.emit(false);
                 written.push(w);
@@ -356,9 +366,123 @@ pub(crate) fn write(items: &[Item], part: &mut crate::Part, level: u32, ctx: &mu
         r
     });
     res?;
-    // central directory
+    central(&mut out, &written, force64)
+}
+
+/// A conversion's members as a ZIP: the small ones compressed in memory by a pool, written in order; big ones streamed.
+pub(crate) fn write_stream(s: &mut crate::convert::Stream, part: &mut crate::Part, level: u32, ctx: &mut CompressCtx) -> Result<()> {
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 32);
+    let (jobs, inbox) = std::sync::mpsc::channel::<(usize, Vec<u8>)>();
+    let inbox = Mutex::new(inbox);
+    let done = Mutex::new(BTreeMap::new());
+    let ready = Condvar::new();
+    let stop = AtomicBool::new(false);
+    let shown = part.path().display().to_string();
+    let mut out = Out { w: BufWriter::with_capacity(1 << 20, part), pos: 0 };
+    let mut q = Queue { waiting: VecDeque::new(), held: 0, written: Vec::new() };
+    std::thread::scope(|sc| -> Result<()> {
+        for _ in 0..threads {
+            sc.spawn(|| loop {
+                let job = inbox.lock().unwrap().recv();
+                let Ok((i, raw)) = job else { return };
+                if stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                let r = pack_bytes(raw, level);
+                done.lock().unwrap().insert(i, r);
+                ready.notify_all();
+            });
+        }
+        // dropped however the loop ends, so that the workers end
+        let jobs = jobs;
+        let r = (|| -> Result<()> {
+            let mut next = 0usize;
+            loop {
+                while q.put(&mut out, &done, &ready, &shown, ctx, false)? {}
+                let Some(m) = s.next_member()? else { break };
+                let t = Some(m.mtime.unwrap_or_else(SystemTime::now));
+                let name = if m.is_dir { format!("{}/", m.name) } else { m.name.clone() };
+                let mut w = Written { name: name.into_bytes(), method: STORED, crc: 0, size: 0, packed: 0, offset: 0, dos: dos_time(t), unix: unix_secs(t), is_dir: m.is_dir };
+                if m.is_dir {
+                    q.waiting.push_back((w, None));
+                } else if m.size <= IN_MEMORY {
+                    let mut raw = Vec::with_capacity(m.size as usize);
+                    s.read_to_end(&mut raw)?;
+                    let need = m.size.max(1) * 2;
+                    while q.held > 0 && q.held + need > BUDGET {
+                        q.put(&mut out, &done, &ready, &shown, ctx, true)?;
+                    }
+                    jobs.send((next, raw)).map_err(|e| io::Error::other(e.to_string()))?;
+                    q.held += need;
+                    q.waiting.push_back((w, Some((next, need))));
+                    next += 1;
+                } else {
+                    while q.put(&mut out, &done, &ready, &shown, ctx, true)? {}
+                    w.offset = out.pos;
+                    stream_big(&mut out, &mut w, s, &m.name, level, ctx)?;
+                    q.written.push(w);
+                }
+            }
+            while q.put(&mut out, &done, &ready, &shown, ctx, true)? {}
+            Ok(())
+        })();
+        stop.store(true, Ordering::Relaxed);
+        drop(jobs);
+        r
+    })?;
+    central(&mut out, &q.written, false)
+}
+
+/// A stream's members waiting for their turn: the entry, and the job and the memory of its data (none for a folder).
+struct Queue {
+    waiting: VecDeque<(Written, Option<(usize, u64)>)>,
+    held: u64,
+    written: Vec<Written>,
+}
+
+impl Queue {
+    /// Writes the front member; with `wait` also when its data is still being compressed. `false` when nothing was written.
+    fn put<W: Write + Seek>(
+        &mut self,
+        out: &mut Out<W>,
+        done: &Mutex<BTreeMap<usize, Result<Packed>>>,
+        ready: &Condvar,
+        shown: &str,
+        ctx: &mut CompressCtx,
+        wait: bool,
+    ) -> Result<bool> {
+        let Some(job) = self.waiting.front().map(|(_, job)| *job) else { return Ok(false) };
+        let packed = match job {
+            None => None,
+            Some((i, _)) if !wait && !done.lock().unwrap().contains_key(&i) => return Ok(false),
+            Some((i, need)) => {
+                let Some(p) = wait_for(done, ready, i, ctx.cancelled) else {
+                    ctx.was_cancelled = true;
+                    bail!("iptal");
+                };
+                self.held -= need;
+                Some(p?)
+            }
+        };
+        let (mut w, _) = self.waiting.pop_front().unwrap();
+        w.offset = out.pos;
+        match packed {
+            None => out.put(&local_header(&w, false))?,
+            Some(p) => {
+                (w.method, w.crc, w.size, w.packed) = (p.method, p.crc, p.size, p.data.len() as u64);
+                out.put(&local_header(&w, w.size >= U32_MAX || w.packed >= U32_MAX))?;
+                out.put(&p.data).with_context(|| crate::tr::tr("Yazılamadı: {path}").replace("{path}", shown))?;
+            }
+        }
+        self.written.push(w);
+        Ok(true)
+    }
+}
+
+/// The central directory and its end records, after the entries.
+fn central<W: Write + Seek>(out: &mut Out<W>, written: &[Written], force64: bool) -> Result<()> {
     let cd_start = out.pos;
-    for w in &written {
+    for w in written {
         out.put(&central_entry(w, force64))?;
     }
     let cd_size = out.pos - cd_start;
@@ -380,13 +504,12 @@ pub(crate) fn write(items: &[Item], part: &mut crate::Part, level: u32, ctx: &mu
 }
 
 /// A big file: Deflate-streamed by the writer, then its local header patched in place.
-fn stream_big<W: Write + Seek>(out: &mut Out<W>, w: &mut Written, item: &Item, level: u32, ctx: &mut CompressCtx) -> Result<()> {
+fn stream_big<W: Write + Seek>(out: &mut Out<W>, w: &mut Written, src: &mut dyn Read, shown: &str, level: u32, ctx: &mut CompressCtx) -> Result<()> {
     // ZIP64 header layout from the start, so the patch has room for any size
     w.method = if level == 0 { STORED } else { DEFLATE };
     let header = local_header(w, true);
     out.put(&header)?;
     let data_start = out.pos;
-    let mut src = File::open(&item.path).with_context(|| crate::tr::tr("Dosya açılamadı: {path}").replace("{path}", &item.path.display().to_string()))?;
     let mut crc = crc32fast::Hasher::new();
     let mut buf = vec![0u8; 1 << 20];
     let mut size = 0u64;
@@ -396,7 +519,7 @@ fn stream_big<W: Write + Seek>(out: &mut Out<W>, w: &mut Written, item: &Item, l
                 ctx.was_cancelled = true;
                 bail!("iptal");
             }
-            let k = src.read(&mut buf).with_context(|| crate::tr::tr("Okunamadı: {path}").replace("{path}", &item.path.display().to_string()))?;
+            let k = src.read(&mut buf).with_context(|| crate::tr::tr("Okunamadı: {path}").replace("{path}", shown))?;
             if k == 0 {
                 return Ok(());
             }

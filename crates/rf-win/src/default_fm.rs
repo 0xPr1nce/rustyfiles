@@ -8,21 +8,8 @@
 
 use windows_registry::{CURRENT_USER, Key};
 
-pub const CLASSES: &str = r"Software\Classes";
-const WIN_E_CLSID: &str = r"CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}";
-/// The Recycle Bin and This PC classes. Their desktop icons run the open verb (issue 2577).
-const RECYCLE_BIN_CLSID: &str = r"CLSID\{645FF040-5081-101B-9F08-00AA002F954E}";
-const THIS_PC_CLSID: &str = r"CLSID\{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
-/// Shell classes whose open verb points at rustyfiles with a fixed shell name. The app maps
-/// each name to its own view.
-const SHELL_CLASS_VERBS: [(&str, &str); 2] = [
-    (RECYCLE_BIN_CLSID, "shell:RecycleBinFolder"),
-    (THIS_PC_CLSID, "shell:MyComputerFolder"),
-];
-/// zip (CompressedFolder) and 7z, rar, tar, gz… (ArchiveFolder): their `open` verbs. Earlier
-/// versions pointed these at rustyfiles; no more: "Open with" then merged Windows' own handler
-/// ("File Explorer") with ours into one entry with Explorer's name. Ours are removed.
-const ARCHIVE_VERBS: [&str; 2] = [r"CompressedFolder\shell\open", r"ArchiveFolder\shell\open"];
+pub use crate::default_fm_undo::*;
+
 
 fn set_command(base: &Key, sub: &str, command: &str) -> anyhow::Result<()> {
     let k = base.create(sub)?;
@@ -49,18 +36,7 @@ pub fn enable(exe: &str, classes_root: &str) -> anyhow::Result<()> {
     register_app(exe, classes_root)
 }
 
-/// Archive types rustyfiles browses, offered in Windows' Default apps and "Open with". Which
-/// app opens them is the user's choice (Windows keeps it signed; no program may set it).
-/// (Windows types a file by its last extension: a `.tar.gz` is a `.gz` to it.)
-pub const ARCHIVE_EXTS: [&str; 13] = [".zip", ".7z", ".rar", ".tar", ".tgz", ".txz", ".tzst", ".tbz2", ".tbz", ".gz", ".bz2", ".xz", ".zst"];
-const PROGID: &str = "rustyfiles.Archive";
-/// Name under RegisteredApplications (`ms-settings:defaultapps?registeredAppUser=rustyfiles`).
-pub const APP_NAME: &str = "rustyfiles";
 
-/// `Software` for `Software\Classes` (tests use a scratch root).
-fn software_root(classes_root: &str) -> &str {
-    classes_root.strip_suffix(r"\Classes").unwrap_or(classes_root)
-}
 
 /// Registers rustyfiles as an app that opens archives (Default Programs capabilities): it
 /// can then be picked in Settings → Default apps or "Open with → Always". Changes no default.
@@ -96,21 +72,6 @@ pub fn register_app(exe: &str, classes_root: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn unregister_app(classes_root: &str) {
-    let Ok(base) = CURRENT_USER.create(classes_root) else { return };
-    let _ = base.remove_tree(PROGID);
-    for e in ARCHIVE_EXTS {
-        // (`open` is read-only in windows-registry, so removing a value through it failed silently: issue 2194)
-        if let Ok(k) = base.options().read().write().open(format!(r"{e}\OpenWithProgids")) {
-            let _ = k.remove_value(PROGID);
-        }
-    }
-    let root = software_root(classes_root);
-    let _ = CURRENT_USER.remove_tree(format!(r"{root}\rustyfiles"));
-    if let Ok(k) = CURRENT_USER.options().read().write().open(format!(r"{root}\RegisteredApplications")) {
-        let _ = k.remove_value(APP_NAME);
-    }
-}
 
 /// True when the archive app registration points at `exe`.
 /// The archives' type name as Windows shows it, in the interface's language.
@@ -132,25 +93,6 @@ fn app_registered(exe: &str, classes_root: &str) -> bool {
             .is_ok_and(|k| ARCHIVE_EXTS.iter().all(|e| k.get_string(e).is_ok_and(|p| p == PROGID)))
 }
 
-fn verb_command(classes_root: &str, verb: &str) -> Option<String> {
-    CURRENT_USER.open(format!(r"{classes_root}\{verb}\command")).and_then(|k| k.get_string("")).ok()
-}
-
-fn ours(classes_root: &str, verb: &str) -> bool {
-    verb_command(classes_root, verb).is_some_and(|v| v.to_lowercase().contains("rustyfiles"))
-}
-
-/// Our old archive verb overrides go (another app's own ones stay).
-fn remove_archive_verbs(classes_root: &str) -> bool {
-    let Ok(base) = CURRENT_USER.create(classes_root) else { return false };
-    let mut removed = false;
-    for v in ARCHIVE_VERBS {
-        if ours(classes_root, v) {
-            removed |= base.remove_tree(v).is_ok();
-        }
-    }
-    removed
-}
 
 /// Brings an older registration up to date. The archive app registration is added and the old
 /// archive verb overrides go and a missing shell class verb is written (issue 2577). A verb
@@ -185,26 +127,17 @@ pub struct OtherHandler {
     pub program_exists: bool,
 }
 
-/// The program a command line starts: the quoted first part, or up to the first space.
-fn program_of(command: &str) -> Option<std::path::PathBuf> {
-    let c = command.trim();
-    let p = match c.strip_prefix('"') {
-        Some(rest) => rest.split('"').next()?,
-        None => c.split(' ').next()?,
-    };
-    (!p.is_empty()).then(|| p.into())
-}
 
-/// The verb `Directory\shell` opens with for this user (its default value, else `open`) and that verb's command, when the user's own
+/// The verb `<class>\shell` opens with for this user (its default value, else `open`) and that verb's command, when the user's own
 /// classes have one that is not ours.
-pub fn other_folder_handler(classes_root: &str) -> Option<OtherHandler> {
+fn other_handler_of(classes_root: &str, class: &str) -> Option<OtherHandler> {
     let verb = CURRENT_USER
-        .open(format!(r"{classes_root}\Directory\shell"))
+        .open(format!(r"{classes_root}\{class}\shell"))
         .and_then(|k| k.get_string(""))
         .ok()
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_else(|| "open".into());
-    let command = verb_command(classes_root, &format!(r"Directory\shell\{verb}"))?;
+    let command = verb_command(classes_root, &format!(r"{class}\shell\{verb}"))?;
     if command.to_lowercase().contains("rustyfiles") {
         return None;
     }
@@ -213,76 +146,37 @@ pub fn other_folder_handler(classes_root: &str) -> Option<OtherHandler> {
     Some(OtherHandler { command, program, program_exists })
 }
 
-/// Where the other handler's values are kept while ours stand in their place (see [`take_over_folders`]).
-fn backup_key(classes_root: &str) -> String {
-    format!(r"{}\rustyfiles\FolderHandlerBackup", software_root(classes_root))
+/// Another program's handler for folders or for drives (see [`HANDLER_CLASSES`]): the folders' one when both are there.
+pub fn other_folder_handler(classes_root: &str) -> Option<OtherHandler> {
+    HANDLER_CLASSES.iter().find_map(|(class, ..)| other_handler_of(classes_root, class))
 }
+
 
 /// Puts our command in the place of another program's folder handler (`Directory\shell`), keeping its values to be put back by
 /// [`disable`]. This is what the "use rustyfiles anyway" choice does.
 pub fn take_over_folders(exe: &str, classes_root: &str) -> anyhow::Result<()> {
     let base = CURRENT_USER.create(classes_root)?;
-    let shell = base.create(r"Directory\shell")?;
     let backup = CURRENT_USER.create(backup_key(classes_root))?;
-    // (only the first time: a second take-over must not back up our own values)
-    if backup.get_string("Saved").is_err() {
-        backup.set_string("ShellDefault", shell.get_string("").unwrap_or_default())?;
-        backup.set_string("OpenCommand", verb_command(classes_root, r"Directory\shell\open").unwrap_or_default())?;
-        backup.set_string("Saved", "1")?;
+    for (class, default_name, open_name, saved_name) in HANDLER_CLASSES {
+        // `Directory` always, as before. `Drive` only where another program stands: with no key of the user's there, a drive opens
+        // through `Folder`, which is ours already, and a key made here would only be one more thing to undo.
+        if class != "Directory" && other_handler_of(classes_root, class).is_none() {
+            continue;
+        }
+        let shell = base.create(format!(r"{class}\shell"))?;
+        // (only the first time: a second take-over must not back up our own values)
+        if backup.get_string(saved_name).is_err() {
+            backup.set_string(default_name, shell.get_string("").unwrap_or_default())?;
+            backup.set_string(open_name, verb_command(classes_root, &format!(r"{class}\shell\open")).unwrap_or_default())?;
+            backup.set_string(saved_name, "1")?;
+        }
+        shell.set_string("", "open")?;
+        set_command(&base, &format!(r"{class}\shell\open\command"), &format!("\"{exe}\" \"%1\""))?;
     }
-    shell.set_string("", "open")?;
-    set_command(&base, r"Directory\shell\open\command", &format!("\"{exe}\" \"%1\""))?;
     Ok(())
 }
 
-/// Puts back what [`take_over_folders`] replaced (nothing when it never ran).
-fn give_back_folders(classes_root: &str) {
-    let Ok(backup) = CURRENT_USER.open(backup_key(classes_root)) else { return };
-    if backup.get_string("Saved").is_err() {
-        return;
-    }
-    let (default, open) = (backup.get_string("ShellDefault").unwrap_or_default(), backup.get_string("OpenCommand").unwrap_or_default());
-    if let Ok(base) = CURRENT_USER.create(classes_root) {
-        if open.is_empty() {
-            let _ = base.remove_tree(r"Directory\shell\open");
-        } else if let Ok(k) = base.create(r"Directory\shell\open\command") {
-            let _ = k.set_string("", &open);
-            let _ = k.remove_value("DelegateExecute");
-        }
-        if let Ok(shell) = base.create(r"Directory\shell") {
-            let _ = if default.is_empty() { shell.remove_value("") } else { shell.set_string("", &default) };
-        }
-    }
-    let _ = CURRENT_USER.remove_tree(backup_key(classes_root));
-}
 
-/// Removes our overrides (the system defaults under HKLM take over again), and gives another program's folder handler back when we
-/// had taken its place.
-pub fn disable(classes_root: &str) -> anyhow::Result<()> {
-    let base = CURRENT_USER.create(classes_root)?;
-    for sub in [r"Folder\shell\open", r"Folder\shell\explore", WIN_E_CLSID] {
-        // missing keys are fine
-        let _ = base.remove_tree(sub);
-    }
-    // Only our open verbs go. The rest of each class may hold a choice of the user.
-    for (clsid, _) in SHELL_CLASS_VERBS {
-        if ours(classes_root, &format!(r"{clsid}\shell\open")) {
-            let _ = base.remove_tree(format!(r"{clsid}\shell\open"));
-        }
-    }
-    give_back_folders(classes_root);
-    remove_archive_verbs(classes_root);
-    unregister_app(classes_root);
-    Ok(())
-}
-
-pub fn is_enabled(classes_root: &str) -> bool {
-    CURRENT_USER
-        .open(format!(r"{classes_root}\Folder\shell\open\command"))
-        .and_then(|k| k.get_string(""))
-        .map(|v| v.to_lowercase().contains("rustyfiles"))
-        .unwrap_or(false)
-}
 
 /// The exe our `Folder\shell\open` command points at (None when not enabled).
 pub fn registered_exe(classes_root: &str) -> Option<std::path::PathBuf> {
@@ -342,6 +236,9 @@ pub fn open_place_in_explorer(arg: &str) -> bool {
         ..Default::default()
     };
     crate::shell::ensure_com();
+    // This process is windowless and ends at once. Without the handover Explorer cannot take the foreground and Control Panel
+    // opens behind the window in front (issue 4557). The value is ASFW_ANY so whichever process shows the window may come forward.
+    let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(u32::MAX) };
     // SAFETY: the strings outlive the call; `info` is set up as the API asks.
     unsafe { ShellExecuteExW(&mut info) }.is_ok()
 }
@@ -397,15 +294,77 @@ mod tests {
         let base = CURRENT_USER.create(&root).unwrap();
         assert_eq!(other_folder_handler(&root), None, "nothing there");
         base.create(r"Directory\shell").unwrap().set_string("", "open").unwrap();
-        base.create(r"Directory\shell\open\command").unwrap().set_string("", r#""E:\apps\fpilot\FPilot.exe" "%1""#).unwrap();
+        // (a program that is on the disk; one that is gone is not given back, see the test after these)
+        // (not this test's own exe: its path holds "rustyfiles", which counts as ours)
+        let exe = std::path::PathBuf::from(std::env::var("WINDIR").unwrap()).join(r"System32\cmd.exe");
+        let theirs = format!(r#""{}" "%1""#, exe.display());
+        base.create(r"Directory\shell\open\command").unwrap().set_string("", &theirs).unwrap();
         let h = other_folder_handler(&root).unwrap();
-        assert_eq!(h.program, Some(std::path::PathBuf::from(r"E:\apps\fpilot\FPilot.exe")));
+        assert_eq!(h.program, Some(exe.clone()));
         take_over_folders(r"C:\x\rustyfiles.exe", &root).unwrap();
         assert_eq!(other_folder_handler(&root), None, "ours now");
         take_over_folders(r"C:\x\rustyfiles.exe", &root).unwrap();
         disable(&root).unwrap();
-        assert_eq!(other_folder_handler(&root).map(|h| h.command), Some(r#""E:\apps\fpilot\FPilot.exe" "%1""#.to_string()), "the first program's own command back");
+        assert_eq!(other_folder_handler(&root).map(|h| h.command), Some(theirs), "the first program's own command back");
         let _ = CURRENT_USER.remove_tree(root.trim_end_matches(r"\Classes"));
+    }
+
+    /// Discord, 2026-12-18: the same program's `Drive\shell\open`, left behind after `Directory` was ours, is seen, taken over and given
+    /// back too; and with no such key of the user's, none is made.
+    #[test]
+    fn another_programs_drive_handler_is_seen_taken_over_and_given_back() {
+        let root = format!(r"Software\rustyfiles-test-drive-{}\Classes", std::process::id());
+        let base = CURRENT_USER.create(&root).unwrap();
+        // no Drive key of the user's: taking over the folders makes none
+        take_over_folders(r"C:\x\rustyfiles.exe", &root).unwrap();
+        assert!(verb_command(&root, r"Drive\shell\open").is_none(), "no Drive key is made where there was none");
+        disable(&root).unwrap();
+        // the leftover: Directory is ours already, Drive still names the other program
+        base.create(r"Drive\shell").unwrap().set_string("", "open").unwrap();
+        // (not this test's own exe: its path holds "rustyfiles", which counts as ours)
+        let exe = std::path::PathBuf::from(std::env::var("WINDIR").unwrap()).join(r"System32\cmd.exe");
+        let theirs = format!(r#""{}" "%1""#, exe.display());
+        base.create(r"Drive\shell\open\command").unwrap().set_string("", &theirs).unwrap();
+        base.create(r"Directory\shell\open\command").unwrap().set_string("", r#""C:\x\rustyfiles.exe" "%1""#).unwrap();
+        let h = other_folder_handler(&root).expect("the drive's handler is seen");
+        assert_eq!(h.program, Some(exe.clone()));
+        take_over_folders(r"C:\x\rustyfiles.exe", &root).unwrap();
+        assert_eq!(other_folder_handler(&root), None, "ours now");
+        assert_eq!(verb_command(&root, r"Drive\shell\open").as_deref(), Some(r#""C:\x\rustyfiles.exe" "%1""#));
+        take_over_folders(r"C:\x\rustyfiles.exe", &root).unwrap();
+        disable(&root).unwrap();
+        assert_eq!(verb_command(&root, r"Drive\shell\open").as_deref(), Some(theirs.as_str()), "the other program's own command back");
+        let _ = CURRENT_USER.remove_tree(root.trim_end_matches(r"\Classes"));
+    }
+
+    /// Issue 4454: the other file manager was uninstalled while ours stood in its place. Its saved command names a program that is
+    /// gone; putting it back made every folder start that program, so nothing is put back and Windows' own handling takes over.
+    #[test]
+    fn a_folder_handler_whose_program_is_gone_is_not_given_back() {
+        let root = format!(r"Software\rustyfiles-test-gone-{}\Classes", std::process::id());
+        let base = CURRENT_USER.create(&root).unwrap();
+        base.create(r"Directory\shell").unwrap().set_string("", "openinfp").unwrap();
+        base.create(r"Directory\shell\openinfp\command").unwrap().set_string("", r#""Z:\uninstalled\FPilot.exe" "%1""#).unwrap();
+        base.create(r"Directory\shell\open\command").unwrap().set_string("", r#""Z:\uninstalled\FPilot.exe" "%1""#).unwrap();
+        take_over_folders(r"C:\x\rustyfiles.exe", &root).unwrap();
+        disable(&root).unwrap();
+        assert!(verb_command(&root, r"Directory\shell\open").is_none(), "no command naming the removed program");
+        let default = CURRENT_USER.open(format!(r"{root}\Directory\shell")).and_then(|k| k.get_string("")).unwrap_or_default();
+        assert!(default.is_empty(), "nor its default verb: {default:?}");
+        let _ = CURRENT_USER.remove_tree(root.trim_end_matches(r"\Classes"));
+    }
+
+    #[test]
+    fn a_saved_command_works_only_while_its_program_is_there() {
+        let exe = std::env::current_exe().unwrap();
+        assert!(command_still_works(&format!(r#""{}" "%1""#, exe.display())));
+        assert!(!command_still_works(r#""Z:\uninstalled\FPilot.exe" "%1""#));
+        assert!(!command_still_works(r"Z:\uninstalled\FPilot.exe %1"));
+        assert!(command_still_works("explorer.exe %1"), "not a full path: cannot be told, kept");
+        assert!(!command_still_works(""));
+        // %VARIABLES% are expanded first
+        let windir = std::env::var("WINDIR").unwrap();
+        assert!(command_still_works(r#""%WINDIR%\explorer.exe" "%1""#), "{windir}");
     }
 
     use super::*;

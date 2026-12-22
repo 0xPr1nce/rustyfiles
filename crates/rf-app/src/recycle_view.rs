@@ -138,6 +138,10 @@ pub struct RecycleView {
     /// The shared cache of the shell's own icons: a row asks it for the picture of the item's stored copy.
     images: Entity<ImageCache>,
     _images_sub: Subscription,
+    /// Watches on the bin's folders while this page lives, so that a bin emptied or filled from anywhere (the Dock's menu, the desktop
+    /// icon, Explorer, another program) shows here at once (issue 3193).
+    _bin_watches: Vec<rf_win::watch::DirWatch>,
+    _bin_task: Option<Task<()>>,
 }
 
 /// The rows to show: those matching `query` (name or original location, case-insensitive), by
@@ -271,9 +275,45 @@ impl RecycleView {
             _settings_sub: None,
             images,
             _images_sub,
+            _bin_watches: Vec::new(),
+            _bin_task: None,
         };
         this.reload(cx);
+        this.watch_bin(cx);
         this
+    }
+
+    /// Reads the bin again whenever its folders change (issue 3193: after the Recycle Bin was emptied from the Dock or the desktop
+    /// icon, the page that was already open kept listing the old items; only our own buttons and a tab switch read the bin again, and
+    /// the bin sends no notice we listen to). The folders are those the Dock and the desktop icon watch (`existing_bin_dirs`); a drive
+    /// whose bin folder does not exist yet has nothing to show.
+    fn watch_bin(&mut self, cx: &mut Context<Self>) {
+        let (tx, mut pokes) = futures::channel::mpsc::unbounded::<()>();
+        self._bin_task = Some(cx.spawn(async move |this, cx| {
+            // (looking at the drives is not for the interface thread)
+            let dirs = cx.background_spawn(async { rf_win::desktop::binwatch::existing_bin_dirs() }).await;
+            let watches: Vec<rf_win::watch::DirWatch> = dirs
+                .iter()
+                .filter_map(|dir| {
+                    let poke = tx.clone();
+                    rf_win::watch::watch_dir(dir, std::time::Duration::from_millis(400), move || {
+                        let _ = poke.unbounded_send(());
+                    })
+                    .map_err(|e| log::warn!("recycle bin: {} not watched: {e}", dir.display()))
+                    .ok()
+                })
+                .collect();
+            drop(tx);
+            if this.update(cx, |v, _| v._bin_watches = watches).is_err() {
+                return;
+            }
+            while pokes.next().await.is_some() {
+                // (a command of this page reads the bin again itself when it is done)
+                if this.update(cx, |v, cx| if !v.activity.busy { v.reload(cx) }).is_err() {
+                    return;
+                }
+            }
+        }));
     }
 
     /// Reads the bin again, off the UI thread and a batch at a time (issue 2113): the rows of what has been read so far are shown while the
@@ -493,10 +533,14 @@ impl RecycleView {
         if keys.is_empty() {
             return;
         }
-        let ui_thread = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
-        unsafe {
+        #[cfg(windows)]
+        let ui_thread = unsafe {
+            let tid = windows::Win32::System::Threading::GetCurrentThreadId();
             let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
-        }
+            tid
+        };
+        #[cfg(not(windows))]
+        let ui_thread = 0u32;
         self.activity.busy = true;
         cx.notify();
         rf_win::dnd::drag_asked();
@@ -834,6 +878,38 @@ fn picture_tip(images: &Entity<ImageCache>, it: &RecycleItem, cx: &App) -> Optio
 }
 
 impl RecycleView {
+    /// The selection box of item `i` (issue 3096): ticked while it is selected and shown while the pointer is over its row.
+    /// A press on it adds the item to the selection or takes it out. The bin has its own list so it never drew this box.
+    fn selection_check(&self, i: usize, selected: bool, p: &Palette, cx: &mut Context<Self>) -> Stateful<Div> {
+        div()
+            .id(("rb-chk", i))
+            .size(px(16.))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(4.))
+            .border_1()
+            .when(selected, |d| d.bg(p.accent).border_color(p.accent))
+            .when(!selected, |d| d.bg(p.card_bg).border_color(p.text_tertiary).invisible().group_hover("rbrow", |s| s.visible()))
+            .when(selected, |d| d.child(Icon::new(L::Check).size(px(11.)).text_color(p.accent_text)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.row_hit = true;
+                    if !this.selected.remove(&i) {
+                        this.selected.insert(i);
+                    }
+                    this.anchor = Some(i);
+                    this.drag_from = None;
+                    this.sweep = None;
+                    cx.notify();
+                }),
+            )
+            .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    }
+
     /// Opens DirectLook on the one selected item's stored copy (`$R...`), or closes the DirectLook that is open. False when there was
     /// nothing to do (no single item, a folder, DirectLook switched off).
     fn look_selected(&mut self, cx: &mut Context<Self>) -> bool {
@@ -927,6 +1003,7 @@ impl Render for RecycleView {
         let has_sel = !self.selected.is_empty();
         let search = self.search_box(window, cx);
         let filtered = self.order.len() != self.items.len();
+        let checkboxes = cx.global::<crate::settings::Settings>().show_checkboxes;
         let (sort_col, sort_desc) = self.sort;
         let name_width = Rc::new(Cell::new(self.name_width.unwrap_or(MIN_NAME_WIDTH)));
         let measure_name = Rc::clone(&name_width);
@@ -979,6 +1056,7 @@ impl Render for RecycleView {
             .text_color(p.text_secondary)
             .border_b_1()
             .border_color(p.divider)
+            .when(checkboxes, |d| d.child(div().w(px(16.)).flex_shrink_0()))
             .child(div().w(px(ROW_PICTURE)).flex_shrink_0())
             .child(col_head("rb-h-name", t!("Ad"), Col::Name, self.name_width, cx).child(
                 canvas(move |bounds, _, _| measure_name.set(f32::from(bounds.size.width)), |_, _, _, _| {}).absolute().inset_0(),
@@ -1074,6 +1152,7 @@ impl Render for RecycleView {
                             let tip = picture_tip(&images, it, cx);
                             h_flex()
                                 .id(("rb", i))
+                                .group("rbrow")
                                 .when_some(tip, |d, tip| d.tooltip(tip))
                                 .w_full()
                                 .h(theme::ROW_H)
@@ -1084,6 +1163,7 @@ impl Render for RecycleView {
                                 .text_sm()
                                 .when(sel, |d| d.bg(p.selection))
                                 .when(!sel, |d| d.hover(|s| s.bg(p.hover)))
+                                .when(checkboxes, |d| d.child(this.selection_check(i, sel, &p, cx)))
                                 .child(
                                     div().size(px(ROW_PICTURE)).flex_shrink_0().flex().items_center().justify_center().child(match (thumb, shell_icon) {
                                         (Some(im), _) => img(im)
@@ -1293,7 +1373,7 @@ impl Render for RecycleView {
                 // (the wheel stays on its own axis: a plain wheel turned the rows AND moved the columns sideways, which GPUI does for a box
                 // that scrolls only sideways)
                 let width = self.name_width.unwrap_or(MIN_NAME_WIDTH) + self.location_width + self.deleted_width + self.size_width;
-                let padding = 2. * (6. + 12.) + 4. * 8. + ROW_PICTURE;
+                let padding = 2. * (6. + 12.) + 4. * 8. + ROW_PICTURE + if checkboxes { 16. + 8. } else { 0. };
                 div()
                     .relative()
                     .flex_1()
