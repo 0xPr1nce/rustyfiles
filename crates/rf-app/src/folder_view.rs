@@ -34,6 +34,8 @@ mod auto_cols;
 mod file_age;
 /// Columns for any Windows property (the "Diğer sütunlar…" columns).
 pub(crate) mod prop_cols;
+/// The file list and input methods: Chinese, Japanese and Korean names typed in it.
+mod list_ime;
 /// The Photos layout: justified rows of pictures under month headers.
 mod photos;
 /// Combined duration of selected media files for the status bar.
@@ -331,6 +333,9 @@ const TIP_LABEL_W: f32 = 96.;
 /// How many items PageUp / PageDown move: Shift+PageUp / Shift+PageDown extend the selection by the same page, so that the two
 /// agree on what a page is.
 const PAGE_STEP: isize = 20;
+
+/// How long after the last letter the next one still belongs to the same name.
+const TYPEAHEAD_PAUSE: Duration = Duration::from_millis(900);
 
 /// How long the pointer rests on an item before its details card comes. The toolkit's own half second showed the card on
 /// every short stop of the pointer while moving through a folder (felt as disturbing, 2026-12-05); a second is about what File Explorer's own tip takes.
@@ -2024,6 +2029,8 @@ pub struct FolderView {
     marquee_scrolling: bool,
     /// Type-to-select buffer and when it was last extended.
     typeahead: (String, Instant),
+    /// What an input method is composing in the list.
+    composition: list_ime::Composition,
     _rename_sub: Option<Subscription>,
     /// Pending WinUI-style content transition armed on navigation and started when content arrives.
     pending_nav_anim: Option<crate::nav_anim::NavTransition>,
@@ -2379,6 +2386,7 @@ impl FolderView {
             marquee_over: 0.,
             marquee_scrolling: false,
             typeahead: (String::new(), Instant::now()),
+            composition: Default::default(),
             recycle: None,
             _bin_sub: None,
             disk_usage: None,
@@ -7924,6 +7932,14 @@ impl FolderView {
             }
         }
         let Some(ch) = ev.keystroke.key_char.as_ref().filter(|c| !c.chars().any(|c| c.is_control())) else { return };
+        if self.typed_text(ch, now, cx) {
+            cx.stop_propagation();
+        }
+    }
+
+    /// Text typed in the list: a key's character, or what an input method made of several keys (`list_ime`). False when nothing
+    /// took it.
+    fn typed_text(&mut self, ch: &str, now: Instant, cx: &mut Context<Self>) -> bool {
         // Settings → "Typing in a folder": the letters go to the search box (File Pilot's way, Discord 2026-11-30) or to the filter bar
         // (OneCommander's way, issue 106) instead of selecting the item they begin
         let (to_search, to_filter) = {
@@ -7934,21 +7950,17 @@ impl FolderView {
         if !ch.is_empty()
             && let Some(search) = typing_starts_search(to_search, to_filter, self.location().path().is_some(), in_shell, self.picking)
         {
-            cx.emit(if search { FolderEvent::StartSearch(ch.clone()) } else { FolderEvent::StartFilter(ch.clone()) });
-            cx.stop_propagation();
-            return;
+            cx.emit(if search { FolderEvent::StartSearch(ch.to_string()) } else { FolderEvent::StartFilter(ch.to_string()) });
+            return true;
         }
         // Home has no rows of its own (`visible` is what the folder before left): its tiles are searched by name instead
         if matches!(self.location(), Location::Home) {
-            if !ch.is_empty() && self.home_typeahead(ch, now, cx) {
-                cx.stop_propagation();
-            }
-            return;
+            return !ch.is_empty() && self.home_typeahead(ch, now, cx);
         }
         if ch.is_empty() || self.visible.is_empty() {
-            return;
+            return false;
         }
-        let fresh = now.duration_since(self.typeahead.1) > std::time::Duration::from_millis(900);
+        let fresh = now.duration_since(self.typeahead.1) > TYPEAHEAD_PAUSE;
         if fresh {
             self.typeahead.0.clear();
         }
@@ -7956,7 +7968,8 @@ impl FolderView {
         self.typeahead.1 = now;
         let needle = self.typeahead.0.clone();
         // Repeating one letter cycles through matches; otherwise search from the cursor.
-        let single_repeat = needle.chars().count() > 1 && needle.chars().all(|c| Some(c) == needle.chars().next());
+        // (a word an input method gives whole, 哈哈, is a word)
+        let single_repeat = ch.chars().count() == 1 && needle.chars().count() > 1 && needle.chars().all(|c| Some(c) == needle.chars().next());
         let needle = if single_repeat { needle.chars().next().unwrap().to_string() } else { needle };
         let n = self.visible.len();
         let start = match self.cursor {
@@ -7971,10 +7984,10 @@ impl FolderView {
                 self.select_only(vi);
                 self.reveal_item(vi);
                 cx.notify();
-                cx.stop_propagation();
-                return;
+                return true;
             }
         }
+        false
     }
 
     pub fn selection_paths(&self) -> Vec<PathBuf> {
@@ -13664,6 +13677,7 @@ impl Render for FolderView {
             )
             .relative()
             .child(content)
+            .children(self.input_method_layer(&p, window, cx))
             .when_some(self.autoscroll.as_ref().map(|a| a.anchor), |d, anchor| d.child(autoscroll_layer(anchor, &p, cx)))
     }
 }
