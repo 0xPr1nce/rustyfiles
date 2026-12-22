@@ -1692,6 +1692,9 @@ pub struct FolderView {
     grid_size: u8,
     /// The height of one line of a tile's name as drawn last (`tile_name_line`): it grows with the text size, and the tiles with it.
     name_line: f32,
+    /// The rows the open Grid Tiles rename box may grow to: the room from its name to the bottom of the shown list, as last drawn
+    /// (issue 4857).
+    rename_rows: usize,
     /// Index into ROW_SIZES (Details row height), the "Size" slider in Details.
     row_size: u8,
     /// Column resize in progress: (column, mouse x at start, width at start), live widths.
@@ -2262,6 +2265,7 @@ impl FolderView {
             list_fit: None,
             grid_size: DEFAULT_GRID_SIZE,
             name_line: TILE_NAME_LINE,
+            rename_rows: 0,
             row_size: DEFAULT_ROW_SIZE,
             col_drag: None,
             grid_units: Default::default(),
@@ -6707,7 +6711,29 @@ impl FolderView {
                     // a press anywhere else applies the new name, as in Explorer (issue 180)
                     .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| this.commit_rename_if_open(window, cx)))
                     .child(crate::rtl::selection(&inp, list_text, crate::text_menu::textarea(&inp).appearance(false).xsmall().text_size(list_text).line_height(px(self.name_line))));
-                div().w_full().min_h(px(self.name_line)).relative().child(deferred(box_el).with_priority(1)).into_any_element()
+                // the box grows down to the bottom of the shown list and no further: below it the end of a long name was cut off
+                // where it could not be reached (issue 4857). The room is measured where the name line is drawn; a box whose rows
+                // change is drawn again.
+                let probe = {
+                    let (this, inp, line, extra) = (cx.entity(), inp.clone(), self.name_line, extra_name_lines());
+                    canvas(
+                        move |b, window, cx| {
+                            this.update(cx, |v, cx| {
+                                let list = v.scroll.0.borrow().base_handle.bounds();
+                                let rows = grid_rename_rows_at(extra, f32::from(b.origin.y), f32::from(list.bottom()), line);
+                                if v.rename_rows != rows {
+                                    v.rename_rows = rows;
+                                    inp.update(cx, |s, cx| s.set_auto_grow(1, rows, cx));
+                                    window.request_animation_frame();
+                                }
+                            })
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_full()
+                };
+                div().w_full().min_h(px(self.name_line)).relative().child(probe).child(deferred(box_el).with_priority(1)).into_any_element()
             }
             // the text stays where the label was: centered, the label's size
             Some(RenameInput::Single(inp)) => RenameInput::Single(inp.clone()).capture_rtl_actions(div()
@@ -8537,6 +8563,13 @@ impl FolderView {
 
     pub(crate) fn uses_multiline_rename(&self) -> bool {
         self.view_mode == ViewMode::Grid && self.grid_style == GridStyle::Tiles
+    }
+
+    /// The rows a new Grid Tiles rename box starts with: the old fixed ones, until the box is drawn and the room under its name is
+    /// known (`rename_rows`, issue 4857).
+    pub(crate) fn grid_rename_max_rows(&mut self) -> usize {
+        self.rename_rows = grid_rename_max_rows_for(extra_name_lines(), 0., self.name_line);
+        self.rename_rows
     }
 
     pub(crate) fn set_renaming(
@@ -13265,13 +13298,22 @@ fn extra_name_lines() -> usize {
     crate::settings::tile_name_lines().clamp(2, 4) as usize - 2
 }
 
-/// Maximum rows the Grid Tiles rename box can auto-grow to (at least 3, or 2 + extra lines from Settings, issue 1700).
-pub(crate) fn grid_rename_max_rows_for(extra_lines: usize) -> usize {
-    (2 + extra_lines).max(3)
+/// Maximum rows the Grid Tiles rename box can auto-grow to: as many lines of `line` px as `room` px under the name hold, less one for
+/// the box's border and padding, so that a long name is seen whole while it is edited, as in Explorer (issue 4857: it stopped at
+/// three lines and the rest had to be scrolled inside the box). Never fewer than 3, or 2 + extra lines from Settings (issue 1700):
+/// with less room than that the box scrolls as before.
+pub(crate) fn grid_rename_max_rows_for(extra_lines: usize, room: f32, line: f32) -> usize {
+    let least = (2 + extra_lines).max(3);
+    if line <= 0. || !room.is_finite() || room <= 0. {
+        return least;
+    }
+    ((room / line).floor() as usize).saturating_sub(1).max(least)
 }
 
-pub(crate) fn grid_rename_max_rows() -> usize {
-    grid_rename_max_rows_for(extra_name_lines())
+/// The rows of [`grid_rename_max_rows_for`] for a rename box whose name line starts at `name_top`, in a list whose shown part ends at
+/// `list_bottom` (both from the window's top): the box grows down from the name, so only the room under it counts.
+fn grid_rename_rows_at(extra_lines: usize, name_top: f32, list_bottom: f32, line: f32) -> usize {
+    grid_rename_max_rows_for(extra_lines, list_bottom - name_top, line)
 }
 
 pub(crate) fn strip_rename_newlines(s: &str) -> String {
@@ -15706,13 +15748,34 @@ mod remote_open_dir_tests {
 }
 #[cfg(test)]
 mod grid_rename_tests {
-    use super::{archive_destination, grid_rename_max_rows_for, strip_rename_newlines};
+    use super::{archive_destination, grid_rename_max_rows_for, grid_rename_rows_at, strip_rename_newlines};
 
     #[test]
     fn grid_rename_grows_to_at_least_three_lines_or_tile_setting() {
-        assert_eq!(grid_rename_max_rows_for(0), 3);
-        assert_eq!(grid_rename_max_rows_for(1), 3);
-        assert_eq!(grid_rename_max_rows_for(2), 4);
+        // a view too low for more (or not laid out yet) still gives the box its old rows
+        assert_eq!(grid_rename_max_rows_for(0, 0., 17.), 3);
+        assert_eq!(grid_rename_max_rows_for(1, 40., 17.), 3);
+        assert_eq!(grid_rename_max_rows_for(2, 40., 17.), 4);
+    }
+
+    #[test]
+    fn grid_rename_box_grows_to_the_room_under_the_name() {
+        // issue 4857: a long name stopped at three lines and had to be scrolled inside the box; the box now takes as many lines
+        // as the room under the name holds, less one for its border and padding
+        assert_eq!(grid_rename_max_rows_for(0, 600., 17.), 34);
+        assert_eq!(grid_rename_max_rows_for(2, 340., 20.), 16);
+        assert_eq!(grid_rename_max_rows_for(0, 600., 0.), 3, "no line height: the old rows");
+        assert_eq!(grid_rename_max_rows_for(0, -30., 17.), 3, "no room: the old rows");
+    }
+
+    #[test]
+    fn grid_rename_box_stops_at_the_bottom_of_the_list() {
+        // the box grows down from the tile's name: only the room under the name to the list's bottom edge counts, or the end of a
+        // long name was cut off below the list (a list from y 100 to 700, lines of 17 px)
+        assert_eq!(grid_rename_rows_at(0, 120., 700., 17.), 33, "a tile at the top has the whole list");
+        assert_eq!(grid_rename_rows_at(0, 400., 700., 17.), 16, "a tile in the middle has the half below it");
+        assert_eq!(grid_rename_rows_at(0, 640., 700., 17.), 3, "a tile at the bottom keeps the old three rows and scrolls");
+        assert_eq!(grid_rename_rows_at(1, 720., 700., 17.), 3, "a name under the edge: the old rows");
     }
 
     #[test]
