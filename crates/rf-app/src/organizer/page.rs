@@ -1,7 +1,6 @@
 //! Settings -> Düzenleyici: the master switch of the automatic runs, the list of rules.
 
-use gpui_kit::assets::IconName as L;
-use gpui_kit::component::Icon;
+use rf_ui::{Icon, IconName as L};
 use gpui_kit::*;
 use rf_core::organize::Rule;
 use rf_core::organize::summary::summary;

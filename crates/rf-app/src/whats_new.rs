@@ -22,9 +22,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use gpui_kit::assets::IconName as L;
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
-use gpui_kit::component::Icon;
+use rf_ui::{Icon, IconName as L};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use serde::Deserialize;

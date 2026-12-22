@@ -13,10 +13,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use futures::{SinkExt, StreamExt};
-use gpui_kit::assets::IconName as L;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarHandle};
-use gpui_kit::component::Icon;
+use rf_ui::{Icon, IconName as L};
 use gpui_kit::*;
 use rf_core::format;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
@@ -1501,7 +1500,7 @@ mod tests {
     #[test]
     fn a_zip_in_the_bin_is_drawn_as_an_archive_and_a_folder_as_a_folder() {
         use super::row_icon;
-        use gpui_kit::assets::IconName as L;
+        use rf_ui::IconName as L;
         let mut z = item("belgeler.zip", r"C:\x", 1, 1);
         assert!(matches!(row_icon(&z), L::FileArchive));
         z.name = "foto.JPG".into();

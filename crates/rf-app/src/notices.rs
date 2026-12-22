@@ -8,8 +8,7 @@
 //! One notice at a time, before any tip (`suggest`), and never hidden by "Önerileri gösterme": a notice tells what changed, it does
 //! not suggest anything. Each one is answered once (either button) and does not come back.
 
-use gpui_kit::assets::IconName as L;
-use gpui_kit::component::Icon;
+use rf_ui::{Icon, IconName as L};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex};
 

@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::assets::IconName as L;
+use rf_ui::IconName as L;
 use gpui_kit::*;
 use rf_ui::FluentBuilder as _;
 use rf_win::dock::icons::icon_bgra_chain;
@@ -632,7 +632,7 @@ impl Render for SwitcherView {
                         .group_hover("switcher-card", |s| s.opacity(1.0))
                         .text_color(theme.text_secondary)
                         .hover(|s| s.bg(theme.danger).text_color(gpui_kit::white()))
-                        .child(gpui_kit::component::Icon::new(gpui_kit::assets::IconName::X).size(lg((icon_side * 7 / 10).max(8))))
+                        .child(rf_ui::Icon::new(L::X).size(lg((icon_side * 7 / 10).max(8))))
                         // (the card's own click chooses the window: the press and the click end here)
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |this, _, _, cx| {

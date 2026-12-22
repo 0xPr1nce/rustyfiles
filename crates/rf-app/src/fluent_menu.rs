@@ -18,9 +18,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::assets::IconName as L;
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
-use gpui_kit::component::Icon;
+use rf_ui::{Icon, IconName as L};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 
@@ -2141,7 +2140,7 @@ mod tests {
     /// belongs in the row's shortcut column, as the row above it has its own.
     #[test]
     fn a_side_button_made_a_row_shows_its_keys_where_rows_do() {
-        let row = Item::action("Copy item path", MenuIcon::None, |_, _| {}).side(gpui_kit::assets::IconName::Quote, "Copy in quotation marks", false, |_, _| {}).side_keys("Ctrl+Alt+C");
+        let row = Item::action("Copy item path", MenuIcon::None, |_, _| {}).side(rf_ui::IconName::Quote, "Copy in quotation marks", false, |_, _| {}).side_keys("Ctrl+Alt+C");
         let rows = expand_sides(vec![row]);
         let shown: Vec<(String, Option<String>)> = rows
             .iter()

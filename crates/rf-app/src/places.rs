@@ -2,13 +2,12 @@
 
 use std::path::PathBuf;
 
-use gpui_kit::assets::IconName as L;
+use rf_ui::IconName as L;
 use gpui_kit::*;
 use rf_win::{Drive, DriveKind, KnownFolder};
 
 /// The pictures a folder of the Drives section can have instead of the folder's (issue 408): key, picture, name.
-pub const DRIVE_PLACE_ICONS: [(&str, gpui_kit::assets::IconName, &str); 11] = {
-    use gpui_kit::assets::IconName as L;
+pub const DRIVE_PLACE_ICONS: [(&str, L, &str); 11] = {
     [
         ("folder", L::Folder, "Klasör"),
         ("drive", L::HardDrive, "Disk"),
@@ -25,7 +24,7 @@ pub const DRIVE_PLACE_ICONS: [(&str, gpui_kit::assets::IconName, &str); 11] = {
 };
 
 /// The picture chosen for a folder of the Drives section, when one is.
-pub fn drive_place_icon(path: &std::path::Path, cx: &gpui_kit::App) -> Option<gpui_kit::assets::IconName> {
+pub fn drive_place_icon(path: &std::path::Path, cx: &gpui_kit::App) -> Option<L> {
     let key = cx.global::<crate::settings::Settings>().drive_place_icons.iter().find(|(p, _)| p == path).map(|(_, k)| k.clone())?;
     DRIVE_PLACE_ICONS.iter().find(|(k, _, _)| *k == key).map(|(_, icon, _)| *icon)
 }

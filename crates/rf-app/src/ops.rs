@@ -151,7 +151,7 @@ pub(crate) async fn settle_in_use(paths: Vec<PathBuf>, why: &'static str, skip: 
 pub(crate) async fn ask_no_room(folder: PathBuf, need: u64, free: u64, handle: AnyWindowHandle, cx: &mut AsyncApp) -> fileops::NoRoom {
     use crate::prompt::{Kind, Rich};
     use fileops::NoRoom;
-    use gpui_kit::assets::IconName as L;
+    use rf_ui::IconName as L;
     let disk = folder.components().next().map(|c| c.as_os_str().to_string_lossy().into_owned()).unwrap_or_default();
     let name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| folder.display().to_string());
     let place = folder.parent().map(|d| SharedString::from(d.display().to_string()));
@@ -169,7 +169,7 @@ pub(crate) async fn ask_no_room(folder: PathBuf, need: u64, free: u64, handle: A
 
 /// The "in use" window's layout: a big lock, the item with its icon, name and folder, and the programs that hold it.
 fn in_use_rich(paths: &[PathBuf], holders: &[rf_win::lockers::Locker]) -> crate::prompt::Rich {
-    use gpui_kit::assets::IconName as L;
+    use rf_ui::IconName as L;
     let Some(path) = paths.first() else { return crate::prompt::Rich { symbol: L::Lock, item: (L::File, SharedString::default(), None), list: None } };
     let mut name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
     // (several items: the first one, and how many more)

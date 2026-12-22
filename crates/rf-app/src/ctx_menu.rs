@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use futures::channel::oneshot;
-use gpui_kit::assets::IconName as L;
+use rf_ui::IconName as L;
 use gpui_kit::*;
 use rf_core::{Location, SortDir, SortKey};
 use rf_win::ctxmenu::{MenuOutcome, ShellItem, ShellTarget};

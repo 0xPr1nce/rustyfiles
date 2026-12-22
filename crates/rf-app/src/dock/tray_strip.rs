@@ -39,8 +39,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
-use gpui_kit::assets::IconName as L;
-use gpui_kit::component::Icon;
+use rf_ui::{Icon, IconName as L};
 use gpui_kit::*;
 use rf_ui::FluentBuilder as _;
 use rf_win::dock::layout::{Rect, px as device_px};

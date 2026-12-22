@@ -7,8 +7,7 @@
 //! WHY A CARD OF ITS OWN and not entries of the Dock page (`dock_page::entries`): an entry is one control on one field, and this is a
 //! list. The page puts it at the end of the right island's section.
 
-use gpui_kit::assets::IconName as L;
-use gpui_kit::component::Icon;
+use rf_ui::{Icon, IconName as L};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_win::dock::status_order::{self, Status};
@@ -132,7 +131,7 @@ pub(crate) fn card(p: &Palette, s: &Settings, live: bool) -> Div {
 #[cfg(test)]
 mod tests {
     // (not `super::*`: the glob of the UI kit above carries its own `test` attribute)
-    use gpui_kit::assets::IconName as L;
+    use rf_ui::IconName as L;
     use rf_win::dock::status_order::Status;
 
     use super::{icon, name};

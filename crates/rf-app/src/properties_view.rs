@@ -21,9 +21,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use gpui_kit::assets::IconName as L;
+use rf_ui::{Icon, IconName as L};
 use gpui_kit::component::input::InputState;
-use gpui_kit::component::{Icon, TitleBar};
+use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 use rf_core::{Entry, EntryKind, format};
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};

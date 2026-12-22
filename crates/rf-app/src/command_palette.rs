@@ -4,9 +4,8 @@
 
 use std::path::PathBuf;
 
-use gpui_kit::assets::IconName as L;
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::Icon;
+use rf_ui::{Icon, IconName as L};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 

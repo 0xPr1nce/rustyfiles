@@ -9,8 +9,7 @@
 //! A card of its own and not an entry of the Dock page for the reason `status_card.rs` gives: an entry is one control on one field,
 //! and this is a list. The page puts it right under the switch that chooses our control centre.
 
-use gpui_kit::assets::IconName as L;
-use gpui_kit::component::Icon;
+use rf_ui::{Icon, IconName as L};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 

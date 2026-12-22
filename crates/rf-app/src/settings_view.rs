@@ -7,8 +7,7 @@ use crate::settings_find::{FIND_PEAK, FIND_PULSES, FIND_PULSE_MS, find_mark_for,
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use gpui_kit::assets::IconName as L;
-use gpui_kit::component::Icon;
+use rf_ui::{Icon, IconName as L};
 use gpui_kit::*;
 use rf_ui::tokens::{self, space, typography};
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};

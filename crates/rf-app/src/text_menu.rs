@@ -2,7 +2,7 @@
 //! Select all, as the app's own menu in the app's language. The kit's own was Windows' plain menu in English only, which looked like
 //! no menu of ours at all (issue 628: "I can't copy path with mouse but works with keyboard"; a Discord request for the rename box).
 
-use gpui_kit::assets::IconName as L;
+use rf_ui::IconName as L;
 use gpui_kit::base::input::{InputBaseState, InputModeKind};
 use gpui_kit::component::input::{Copy, Cut, Input, InputState, Paste, SelectAll, Textarea, TextareaState};
 use gpui_kit::*;

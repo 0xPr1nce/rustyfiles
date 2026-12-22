@@ -431,8 +431,7 @@ pub fn tick_slot(column: bool, checked: bool) -> TickSlot {
 
 /// The leading tick column as an element (empty when the row has no tick).
 pub fn tick_cell(slot: TickSlot, color: Hsla) -> Option<AnyElement> {
-    use gpui_kit::assets::IconName as L;
-    use gpui_kit::component::Icon;
+    use rf_ui::{Icon, IconName as L};
     use rf_ui::FluentBuilder as _;
     match slot {
         TickSlot::None => None,

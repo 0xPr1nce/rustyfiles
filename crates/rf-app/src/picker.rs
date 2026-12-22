@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use futures::StreamExt;
-use gpui_kit::component::Icon;
+use rf_ui::Icon;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use rf_core::Location;
@@ -189,7 +189,7 @@ fn use_windows_dialog(ws: &mut Workspace, window: &mut Window, cx: &mut Context<
 
 /// The button for it, beside the pin; only when the dialog named its app.
 fn windows_dialog_button(s: &PickSession, p: &Palette, cx: &mut Context<Workspace>) -> Option<AnyElement> {
-    use gpui_kit::assets::IconName as L;
+    use rf_ui::IconName as L;
     if app_key(&s.req).is_empty() {
         return None;
     }
@@ -224,7 +224,7 @@ fn app_key(req: &Request) -> String {
 /// The pin button of the dialog's strip: the app's Open / Save window always starts in the folder shown now, or (pressed again
 /// there) starts where the app asks again. Only when the dialog named its app.
 fn start_pin(ws: &Workspace, s: &PickSession, p: &Palette, cx: &mut Context<Workspace>) -> Option<AnyElement> {
-    use gpui_kit::assets::IconName as L;
+    use rf_ui::IconName as L;
     let key = app_key(&s.req);
     if key.is_empty() {
         return None;
@@ -909,7 +909,7 @@ pub(crate) fn suggest_key(s: &PickSession, ev: &KeyDownEvent, window: &mut Windo
 
 /// The list of suggestions, over the name box (the box is at the window's bottom).
 fn suggestions(s: &Rc<PickSession>, p: &Palette) -> Option<AnyElement> {
-    use gpui_kit::assets::IconName as L;
+    use rf_ui::IconName as L;
     let shown = s.suggest.borrow();
     if shown.names.is_empty() {
         return None;
@@ -1313,7 +1313,7 @@ pub(crate) fn footer(ws: &mut Workspace, s: &Rc<PickSession>, p: &Palette, windo
     // less its label), then the window's switches, the file type, and the buttons at the right.
     //   [ 🗎 name ……………………………………………………… ]
     //   [pin][Windows]  [ file type ▾ ]        [ Save ] [ Cancel ]
-    use gpui_kit::assets::IconName as L;
+    use rf_ui::IconName as L;
     let icon = if s.req.mode == Mode::Folder { L::Folder } else { L::File };
     let prefix = div().pl_1().pr_1().text_color(p.text_secondary).child(Icon::new(icon).size(px(15.)));
     let name_row = h_flex()

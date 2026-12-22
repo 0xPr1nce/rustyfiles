@@ -3006,16 +3006,6 @@ pub fn windows_placeholder_icons_for(is_dir: bool) -> bool {
     windows_placeholder_icons().applies(is_dir)
 }
 
-/// The picture of an item whose own (Windows') icon has not come yet: ours, or when `windows_placeholder_icons` applies to this item
-/// kind an empty box of its size, so that nothing of ours shows for a moment before Windows' icon.
-pub fn loading_icon(icon: gpui_kit::assets::IconName, size: Pixels, color: Hsla, is_dir: bool) -> AnyElement {
-    if windows_placeholder_icons_for(is_dir) {
-        div().size(size).flex_shrink_0().into_any_element()
-    } else {
-        gpui_kit::component::Icon::new(icon).size(size).flex_shrink_0().text_color(color).into_any_element()
-    }
-}
-
 /// Settings › Appearance › "ClearType text" (shown with the Solid material), read where there is no `App` at hand.
 pub fn solid_cleartype() -> bool {
     SOLID_CLEARTYPE.load(Ordering::Relaxed)

@@ -7,7 +7,7 @@
 //! its view.
 
 use futures::StreamExt;
-use gpui_kit::assets::IconName as L;
+use rf_ui::IconName as L;
 use gpui_kit::*;
 use rf_win::sysstatus::Subscription;
 use rf_win::sysstatus::audio::{self, AudioSnapshot};

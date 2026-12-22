@@ -7,8 +7,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
-use gpui_kit::assets::IconName;
-use gpui_kit::component::Icon;
+use rf_ui::{Icon, IconName};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 
@@ -682,7 +681,7 @@ impl DialogView {
                 .rounded(px(4.))
                 .border_1()
                 .border_color(if on { p.accent } else { p.border })
-                .when(on, |d| d.bg(p.accent).flex().items_center().justify_center().child(gpui_kit::component::Icon::new(gpui_kit::assets::IconName::Check).size(px(12.)).text_color(p.accent_text)));
+                .when(on, |d| d.bg(p.accent).flex().items_center().justify_center().child(Icon::new(IconName::Check).size(px(12.)).text_color(p.accent_text)));
             list = list.child(
                 h_flex()
                     .id(("dlg-check", i))

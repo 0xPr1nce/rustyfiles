@@ -2,11 +2,19 @@
 //! Native shell icons/thumbnails come later via rf-win; this is the instant, zero-I/O fallback.
 
 use crate::t;
-use gpui_kit::assets::IconName as L;
-#[cfg(not(target_os = "windows"))]
-use gpui_kit::component::Icon;
-use gpui_kit::{AnyElement, IntoElement, ParentElement, Pixels, Styled, div};
+use rf_ui::{Icon, IconName as L};
+use gpui_kit::{AnyElement, Hsla, IntoElement, ParentElement, Pixels, Styled, div};
 use rf_core::Entry;
+
+/// Reserve the same space while Windows loads the icon, so the row never shifts
+/// when the user has turned off our fallback for this kind of item.
+pub fn loading_icon(icon: L, size: Pixels, color: Hsla, is_dir: bool) -> AnyElement {
+    if crate::settings::windows_placeholder_icons_for(is_dir) {
+        div().size(size).flex_shrink_0().into_any_element()
+    } else {
+        Icon::new(icon).size(size).text_color(color).into_any_element()
+    }
+}
 
 pub fn windows_home_icon(size: Pixels) -> AnyElement {
     #[cfg(target_os = "windows")]
@@ -46,39 +54,35 @@ pub fn windows_theme_glyph(glyph: char, size: Pixels) -> AnyElement {
 }
 
 pub fn windows_theme_icon_glyph(icon: L) -> Option<char> {
-    let path = icon.path();
-    let name = path.strip_prefix("icons/")?.strip_suffix(".svg")?;
-    let glyph = match name {
-        "arrow-left" => 0xE72B,
-        "arrow-right" => 0xE72A,
-        "arrow-down-up" | "arrow-up-down" => 0xE8CB,
-        "chevron-down" => 0xE70D,
-        "circle-plus" | "plus" => 0xE710,
-        "clipboard-copy" => 0xE8C8,
-        "clipboard-paste" => 0xE77F,
-        "copy" => 0xE8C8,
-        "ellipsis" => 0xE712,
-        "eye" => 0xE890,
+    Some(match icon {
+        L::ArrowLeft => '\u{E72B}',
+        L::ArrowRight => '\u{E72A}',
+        L::ArrowDownUp | L::ArrowUpDown => '\u{E8CB}',
+        L::ChevronDown => '\u{E70D}',
+        L::CirclePlus | L::Plus => '\u{E710}',
+        L::ClipboardCopy | L::Copy => '\u{E8C8}',
+        L::ClipboardPaste => '\u{E77F}',
+        L::Ellipsis => '\u{E712}',
+        L::Eye => '\u{E890}',
         // (Hide: the struck-out eye in the same set as the open one, issue 443)
-        "eye-off" => 0xED1A,
-        "folder-input" | "folder-plus" | "folder-plus-2" => 0xE8F4,
-        "house" => 0xE80F,
-        "layout-grid" => 0xECA5,
-        "list-filter" | "filter" => 0xE71C,
+        L::EyeOff => '\u{ED1A}',
+        L::FolderInput | L::FolderPlus => '\u{E8F4}',
+        L::House => '\u{E80F}',
+        L::LayoutGrid => '\u{ECA5}',
+        L::ListFilter => '\u{E71C}',
         // (the preview pane: a box with a pane on its right, not the eye of "View", issue 400)
-        "panel-right" => 0xEA4C,
-        "scissors" | "cut" => 0xE8C6,
-        "share-2" => 0xE72D,
-        "text-cursor-input" => 0xE8AC,
-        "trash" | "trash-2" => 0xE74D,
-        "wrench" => 0xE946,
-        "rotate-cw" => 0xE72C,
-        "rotate-ccw" => 0xE80D,
-        "undo" | "undo-2" => 0xE7A7,
-        "redo" | "redo-2" => 0xE7A6,
+        L::PanelRight => '\u{EA4C}',
+        L::Scissors => '\u{E8C6}',
+        L::Share2 => '\u{E72D}',
+        L::TextCursorInput => '\u{E8AC}',
+        L::Trash => '\u{E74D}',
+        L::Wrench => '\u{E946}',
+        L::RotateCw => '\u{E72C}',
+        L::RotateCcw => '\u{E80D}',
+        L::Undo2 => '\u{E7A7}',
+        L::Redo2 => '\u{E7A6}',
         _ => return None,
-    };
-    char::from_u32(glyph)
+    })
 }
 
 #[cfg(test)]
@@ -87,16 +91,26 @@ mod windows_theme_tests {
 
     #[test]
     fn standard_actions_use_windows_glyphs_when_available() {
-        use gpui_kit::assets::IconName as L;
+        use rf_ui::IconName as L;
 
         for (icon, glyph) in [
             (L::ArrowLeft, '\u{E72B}'),
             (L::ArrowRight, '\u{E72A}'),
+            (L::ArrowDownUp, '\u{E8CB}'),
+            (L::ArrowUpDown, '\u{E8CB}'),
+            (L::ChevronDown, '\u{E70D}'),
+            (L::CirclePlus, '\u{E710}'),
+            (L::Plus, '\u{E710}'),
             (L::ClipboardCopy, '\u{E8C8}'),
             (L::ClipboardPaste, '\u{E77F}'),
             (L::Copy, '\u{E8C8}'),
+            (L::Ellipsis, '\u{E712}'),
             (L::Eye, '\u{E890}'),
             (L::EyeOff, '\u{ED1A}'),
+            (L::FolderInput, '\u{E8F4}'),
+            (L::FolderPlus, '\u{E8F4}'),
+            (L::LayoutGrid, '\u{ECA5}'),
+            (L::ListFilter, '\u{E71C}'),
             (L::PanelRight, '\u{EA4C}'),
             (L::House, '\u{E80F}'),
             (L::Scissors, '\u{E8C6}'),
@@ -104,6 +118,10 @@ mod windows_theme_tests {
             (L::TextCursorInput, '\u{E8AC}'),
             (L::Trash, '\u{E74D}'),
             (L::Wrench, '\u{E946}'),
+            (L::RotateCw, '\u{E72C}'),
+            (L::RotateCcw, '\u{E80D}'),
+            (L::Undo2, '\u{E7A7}'),
+            (L::Redo2, '\u{E7A6}'),
         ] {
             assert_eq!(windows_theme_icon_glyph(icon), Some(glyph), "{}", icon.path());
         }
@@ -111,7 +129,7 @@ mod windows_theme_tests {
 
     #[test]
     fn other_icons_keep_the_program_default() {
-        use gpui_kit::assets::IconName as L;
+        use rf_ui::IconName as L;
 
         for icon in [
             L::Archive,

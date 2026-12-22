@@ -6,9 +6,9 @@ use crate::gpui_platform_windows;
 use crate::t;
 use std::path::{Path, PathBuf};
 
-use gpui_kit::assets::IconName as L;
+use rf_ui::{Icon, IconName as L};
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::{Icon, TitleBar};
+use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 use rf_core::{Location, format};
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
@@ -13610,7 +13610,7 @@ mod named_session_tests {
 mod hidden_places_tests {
     use super::visible_places;
     use crate::places::Pinned;
-    use gpui_kit::assets::IconName as L;
+    use rf_ui::IconName as L;
 
     #[test]
     fn a_place_hidden_on_its_own_leaves_the_others() {

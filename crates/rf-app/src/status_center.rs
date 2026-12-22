@@ -10,9 +10,8 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use futures::channel::mpsc;
-use gpui_kit::assets::IconName as L;
 use gpui_kit::component::scroll::ScrollableElement;
-use gpui_kit::component::Icon;
+use rf_ui::{Icon, IconName as L};
 use gpui_kit::*;
 use rf_core::transfer::{self as xfer, OpStats, Outcome, Pace, Stage};
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};

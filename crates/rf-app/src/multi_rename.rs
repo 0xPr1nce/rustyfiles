@@ -158,7 +158,7 @@ impl FolderView {
     /// A right click in the leading box: what can be inserted at the cursor.
     pub(crate) fn multi_rename_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use crate::fluent_menu::{Item as MenuItem, Menu, MenuIcon};
-        use gpui_kit::assets::IconName as L;
+        use rf_ui::IconName as L;
         let me = cx.entity().downgrade();
         let row = |label: &'static str, icon: L, token: Token| {
             let me = me.clone();

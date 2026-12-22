@@ -595,7 +595,7 @@ fn close_notice(cx: &mut App) {
 
 /// The Settings page's card for the one setting.
 pub fn settings_cards(p: &crate::theme::Palette, s: &Settings) -> Vec<AnyElement> {
-    use gpui_kit::assets::IconName as L;
+    use rf_ui::IconName as L;
     vec![
         crate::settings_view::section(p, t!("Ekran alıntısı")),
         crate::settings_view::card(

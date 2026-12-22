@@ -3,8 +3,7 @@
 //! the extensions are asked for in a small dialog, a program is chosen in a file dialog or typed as a path, and the order is changed
 //! with the arrows. Only rustyfiles follows the lists; Windows' own defaults are not touched.
 
-use gpui_kit::assets::IconName as L;
-use gpui_kit::component::Icon;
+use rf_ui::{Icon, IconName as L};
 use gpui_kit::*;
 use rf_core::openrules::{self, OpenRule};
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
