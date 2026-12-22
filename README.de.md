@@ -6,6 +6,7 @@
   <a href="README.md">English</a> ·
   <a href="README.es.md">Español</a> ·
   <a href="README.fr.md">Français</a> ·
+  <a href="README.ar.md">العربية</a> ·
   <a href="README.pt-BR.md">Português (Brasil)</a> ·
   <a href="README.ru.md">Русский</a> ·
   <a href="README.tr.md">Türkçe</a>
@@ -45,7 +46,7 @@
   <a href="https://sourceforge.net/projects/rustyfiles/"><img alt="Download from SourceForge" src="https://img.shields.io/badge/SourceForge-232326?style=for-the-badge&logo=sourceforge&logoColor=white"></a>
   <br>
   <a href="https://rustyfiles.com"><img alt="Website" src="https://img.shields.io/badge/rustyfiles.com-232326?style=flat-square&logo=googlechrome&logoColor=white"></a>
-  <a href="https://discord.gg/K2banZ36zJ"><img alt="Dem Discord beitreten" src="https://img.shields.io/badge/Discord-5865F2?style=flat-square&logo=discord&logoColor=white"></a>
+  <a href="https://discord.gg/rustyfiles"><img alt="Dem Discord beitreten" src="https://img.shields.io/badge/Discord-5865F2?style=flat-square&logo=discord&logoColor=white"></a>
   <a href="https://github.com/sponsors/gelenmedya"><img alt="Auf GitHub sponsern" src="https://img.shields.io/badge/Sponsor-EA4AAA?style=flat-square&logo=githubsponsors&logoColor=white"></a>
   <a href="https://www.buymeacoffee.com/ozerguzel"><img alt="Spendier mir einen Kaffee" src="https://img.shields.io/badge/Buy_me_a_coffee-FFDD00?style=flat-square&logo=buymeacoffee&logoColor=black"></a>
   <br>
@@ -57,7 +58,7 @@
 > "Trojan:Win32/Wacatac.B!ml"). Das ist ein Fehlalarm.** Es ist eine Einschätzung per maschinellem Lernen über den kleinen Starter, den
 > das Installationsprogramm (Velopack) neben die App legt. Seit 1.1.6 ist dieser Starter unser eigener, aus diesem Repository gebaut (`crates/rf-launcher`), im Installationsprogramm, im portablen ZIP
 > und in jeder aktualisierten Kopie. Wir warten weiterhin auf ein Code-Signing-Zertifikat der SignPath Foundation, um jedes Release zu
-> signieren. Die Dateien wurden an Microsoft gemeldet. Details und Neuigkeiten in [#1200](https://github.com/gelenmedya/rustyfiles/issues/1200).
+> signieren. Die Dateien wurden an Microsoft gemeldet. Details und Neuigkeiten in [#1200](https://github.com/gelenmedya/rustyfiles/issues/1200). Wenn Defender oder Ihr Browser den Download entfernt, versuchen Sie den [SourceForge-Spiegel](https://sourceforge.net/projects/rustyfiles/): Mehrere Nutzer berichten, dass sich dieselbe Version dort ohne Warnung herunterladen lässt.
 
 > [!IMPORTANT]
 > **Holen Sie sich rustyfiles nur über die [Releases](https://github.com/gelenmedya/rustyfiles/releases) dieses Repositorys, von [rustyfiles.com](https://rustyfiles.com) (das hierher verlinkt), aus seinem [Scoop-Bucket](https://github.com/gelenmedya/scoop-rustyfiles) oder von seinem [SourceForge-Spiegel](https://sourceforge.net/projects/rustyfiles/).**
@@ -294,7 +295,7 @@ Der eigene Download-Manager von rustyfiles, ein Add-on: Einstellungen › Add-on
 
 ## Add-ons
 
-Unter Einstellungen › Add-ons gibt es zwei weitere, auf dieselbe Weise installiert und von uns gemacht (MIT): **HyperTask**, ein Task-Manager, dessen Fenster nie hängt ([Quellcode](https://github.com/gelenmedya/hypertask)), den das Dock statt des Task-Managers von Windows öffnen kann, und **inalterm**, ein GPU-Terminal für Windows (experimentell, [Quellcode](https://github.com/gelenmedya/inalterm)). Bisher nur auf main, im nächsten Release: Die Seite ist ein Store aus Karten, jede als rustyfiles oder Community gekennzeichnet, mit einem Teil Themes, der ein Farbthema installiert und anwendet.
+Unter Einstellungen › Add-ons gibt es zwei weitere, auf dieselbe Weise installiert und von uns gemacht (MIT): **HyperTask**, ein Task-Manager, dessen Fenster nie hängt ([Quellcode](https://github.com/gelenmedya/hypertask)), den das Dock statt des Task-Managers von Windows öffnen kann, und **inalterm**, ein GPU-Terminal für Windows (experimentell, [Quellcode](https://github.com/gelenmedya/inalterm)). Die Seite ist ein Store: eine Liste, deren Zeilen sich für Details öffnen, jedes Add-on als rustyfiles oder Community gekennzeichnet, mit einem Teil Themes, der ein Farbthema installiert und anwendet.
 
 ## Experimentell unter Windows: HyperGlass, das Dock und der Desktop
 
@@ -313,7 +314,7 @@ Standardmäßig aus und noch früh: gebaut und auf einem PC mit zwei Monitoren g
 - **Dock-Stil** (Einstellungen › Dock): getrennte Inseln oder eine Leiste, und die Apps können direkt neben Start und Suche sitzen.
 - **HyperIsland** (Einstellungen › Dock › HyperIsland, standardmäßig aus): Die mittlere Insel wächst nach oben und zeigt, was sich gerade geändert hat: die Lautstärke, die Helligkeit, das Lied, das begonnen hat, ein Headset, das Ladegerät, die Tastatursprache, ein USB-Laufwerk, das sicher entfernt werden kann.
 - **Als Shell.** Ohne Explorer funktionieren <kbd>Win</kbd>+<kbd>R</kbd>, <kbd>Win</kbd>+<kbd>I</kbd> und <kbd>Win</kbd>+<kbd>Space</kbd>, die Windows-Einstellungen öffnen sich, und ein Bildschirmausschnitt entsteht mit <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>, der Schaltfläche des Kontrollzentrums oder `rustyfiles --snip`; seine Meldung kann den Text des Bildes kopieren, gelesen von der eigenen OCR von Windows.
-- **HyperMouse** (bisher nur auf main, standardmäßig aus): Die Bewegung des Mauszeigers verwischt, und der Zeiger wird größer, wenn Sie die Maus schütteln.
+- **HyperMouse** (standardmäßig aus): Die Bewegung des Mauszeigers verwischt, und der Zeiger wird größer, wenn Sie die Maus schütteln.
 - **Helligkeit für jeden Monitor.** Windows hat einen Regler nur für den eigenen Bildschirm eines Laptops; das Kontrollzentrum des Docks hat einen für jeden Monitor. Externe Monitore werden über DDC/CI eingestellt, was fast jeder Desktop-Monitor der letzten fünfzehn Jahre über DisplayPort, HDMI und DVI spricht. Hat ein Monitor keinen Regler, prüfen Sie, ob DDC/CI in seinem eigenen Menü eingeschaltet ist; manche Docks, KVM-Umschalter und Adapter leiten es nicht durch.
 
 </details>
@@ -324,7 +325,7 @@ Derselbe Dateimanager, nativ mit AppKit und Liquid Glass gezeichnet, über demse
 
 ## Installation
 
-> **Lade rustyfiles nur aus den Releases dieses Repositorys, von [rustyfiles.com](https://rustyfiles.com), über winget, Scoop oder [SourceForge](https://sourceforge.net/projects/rustyfiles/) herunter.** rustyfiles.org und andere ähnlich aussehende Seiten gehören nicht zu uns: rustyfiles.org verteilt eine Kopie mit verstecktem Krypto-Miner ([#1204](https://github.com/gelenmedya/rustyfiles/issues/1204)).
+> **Lade rustyfiles nur aus den Releases dieses Repositorys, von [rustyfiles.com](https://rustyfiles.com), über Scoop oder [SourceForge](https://sourceforge.net/projects/rustyfiles/) herunter.** rustyfiles.org und andere ähnlich aussehende Seiten gehören nicht zu uns: rustyfiles.org verteilt eine Kopie mit verstecktem Krypto-Miner ([#1204](https://github.com/gelenmedya/rustyfiles/issues/1204)).
 
 **Windows.** [rustyfiles-win-Setup.exe herunterladen](https://github.com/gelenmedya/rustyfiles/releases/latest/download/rustyfiles-win-Setup.exe)
 (etwa 50 MB) und öffnen. Wenn Windows meldet „Windows hat Ihren PC geschützt“, klicken Sie auf **Weitere Informationen** und dann auf
@@ -345,7 +346,7 @@ scoop bucket add rustyfiles https://github.com/gelenmedya/scoop-rustyfiles
 scoop install rustyfiles/rustyfiles
 ```
 
-**Portabel oder ARM64:** Ein portables ZIP und ein ARM64-Installationsprogramm (`rustyfiles-win-arm64-Setup.exe`) liegen auf der Seite [Releases](https://github.com/gelenmedya/rustyfiles/releases). Windows 11 ist erforderlich (Windows 10 ist nicht getestet). Ein Linux-Port ist auf main in Arbeit; einen Linux-Download gibt es noch nicht.
+**Portabel oder ARM64:** Ein portables ZIP und ein ARM64-Installationsprogramm (`rustyfiles-win-arm64-Setup.exe`) liegen auf der Seite [Releases](https://github.com/gelenmedya/rustyfiles/releases). Windows 11 wird empfohlen; rustyfiles läuft auch unter Windows 10, wird dort aber weniger getestet, und einige Windows-11-Effekte (wie Mica) werden dort schlicht dargestellt. Experimentelle Linux-Pakete (.deb, .rpm und AppImage, für x86-64 und ARM) liegen seit 1.3.2 auf derselben Seite.
 
 **Ordner und <kbd>Win</kbd>+<kbd>E</kbd> in rustyfiles:** Schalten Sie unter Einstellungen › Erweitert › Als Standard-Dateimanager festlegen ein. Sie können es jederzeit wieder ausschalten.
 
@@ -377,7 +378,7 @@ cd rustyfiles
 
 </details>
 
-**Fragen oder Ideen?** Schauen Sie auf [Discord](https://discord.gg/K2banZ36zJ) vorbei oder besuchen Sie
+**Fragen oder Ideen?** Schauen Sie auf [Discord](https://discord.gg/rustyfiles) vorbei oder besuchen Sie
 [rustyfiles.com](https://rustyfiles.com).
 
 ## Unter der Haube
@@ -475,6 +476,14 @@ rustyfiles ist jung, und sein Autor benutzt es jeden Tag anstelle des Explorers.
 - [Awesome GPUI](https://github.com/zed-industries/awesome-gpui#productivity), im Abschnitt Productivity
 - [Awesome Rust](https://github.com/rust-unofficial/awesome-rust#file-manager), im Abschnitt File manager
 - [Scoop](https://scoop.sh), aus dem eigenen Bucket (siehe [Installation](#installation))
+
+## Mitwirkende
+
+Mehr als hundert Menschen haben Code zu rustyfiles beigetragen. Am meisten bisher: [oakawol](https://github.com/oakawol), [denfry](https://github.com/denfry), [ElectroUndead](https://github.com/ElectroUndead), [pham-noah](https://github.com/pham-noah), [MSedgeMC](https://github.com/MSedgeMC), [NKrN2](https://github.com/NKrN2), [jokwa135](https://github.com/jokwa135), [ericplane](https://github.com/ericplane), [EgeKayseri](https://github.com/EgeKayseri), [RightFS](https://github.com/RightFS), [Ruchir317](https://github.com/Ruchir317), [JosueMeserom](https://github.com/JosueMeserom).
+
+Sicherheitsprobleme haben vertraulich gemeldet, damit sie behoben werden konnten, bevor jemand anderes davon wusste: [Ruchir317](https://github.com/Ruchir317), [ericplane](https://github.com/ericplane), [nqt-mnm](https://github.com/nqt-mnm), [Liam-G](https://github.com/Liam-G), [AlvistCruise](https://github.com/AlvistCruise), [pmrochen](https://github.com/pmrochen).
+
+Auch alle, die ein Issue eröffnet, eine Beta getestet oder jemandem auf Discord geantwortet haben, gehören dazu. Die vollständige Liste steht auf [GitHub](https://github.com/gelenmedya/rustyfiles/graphs/contributors).
 
 ## Unterstützer
 

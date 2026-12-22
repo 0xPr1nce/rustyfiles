@@ -180,11 +180,11 @@ pub fn icon_ext(e: &Entry) -> &str {
 pub const KNOWN_EXTS: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "bmp", "webp", "tif", "tiff", "ico", "heic", "heif", "avif", "svg", "psd", "raw", "cr2", "cr3",
     "nef", "arw", "dng", "jfif", "exr", "jxl", "jxr", "wdp", "mp4", "mov", "mkv", "avi", "wmv", "webm", "m4v", "mpg", "mpeg",
-    "flv", "mxf", "braw", "r3d", "ts", "m2ts", "mts", "3gp", "prproj", "aep", "drp", "mp3", "wav", "flac", "aac", "ogg", "m4a", "wma",
+    "flv", "mxf", "braw", "r3d", "m2ts", "mts", "3gp", "prproj", "aep", "drp", "mp3", "wav", "flac", "aac", "ogg", "m4a", "wma",
     "opus", "aiff", "aif", "mid", "zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "xz", "zst", "cab", "iso", "img", "vhd",
-    "vhdx", "rs", "c", "h", "cpp", "hpp", "cs", "js", "jsx", "tsx", "py", "go", "java", "kt", "swift", "rb", "php", "html",
+    "vhdx", "rs", "c", "h", "cpp", "hpp", "cs", "js", "jsx", "ts", "tsx", "py", "go", "java", "kt", "swift", "rb", "php", "html",
     "htm", "css", "scss", "json", "toml", "yaml", "yml", "xml", "sh", "ps1", "bat", "cmd", "lua", "sql", "vue", "svelte",
-    "dart", "zig", "mjs", "cjs", "ini", "cfg", "lock", "doc", "docx", "odt", "rtf", "pages", "ppt", "pptx", "key", "odp", "xls",
+    "dart", "zig", "mjs", "cjs", "ini", "cfg", "lock", "doc", "docx", "odt", "rtf", "udf", "pages", "ppt", "pptx", "key", "odp", "xls",
     "xlsx", "csv", "ods", "numbers", "pdf", "exe", "msi", "appx", "msix", "dll", "sys", "lnk", "url", "com", "scr", "txt", "md",
     "log", "nfo", "srt", "vtt",
 ];
@@ -196,16 +196,18 @@ pub fn category_for_ext(ext: &str) -> Category {
         | "svg" | "psd" | "raw" | "cr2" | "cr3" | "nef" | "arw" | "dng" | "jfif" | "exr"
         // (JPEG XL, JPEG XR: pictured by the shell when a codec for them is installed, as jxl-winthumb is: issue 179)
         | "jxl" | "jxr" | "wdp" => Image,
+        // .ts is TypeScript far more often than an MPEG transport stream (issue 2237); Quick Look still probes the header for 0x47 sync bytes.
         "mp4" | "mov" | "mkv" | "avi" | "wmv" | "webm" | "m4v" | "mpg" | "mpeg" | "flv" | "mxf" | "braw"
-        | "r3d" | "ts" | "m2ts" | "mts" | "3gp" | "prproj" | "aep" | "drp" => Video,
+        | "r3d" | "m2ts" | "mts" | "3gp" | "prproj" | "aep" | "drp" => Video,
         "mp3" | "wav" | "flac" | "aac" | "ogg" | "m4a" | "wma" | "opus" | "aiff" | "aif" | "mid" => Audio,
         "zip" | "7z" | "rar" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "zst" | "cab" | "iso" | "img" | "vhd"
         | "vhdx" => Archive,
-        "rs" | "c" | "h" | "cpp" | "hpp" | "cs" | "js" | "jsx" | "ts_" | "tsx" | "py" | "go" | "java" | "kt"
+        "rs" | "c" | "h" | "cpp" | "hpp" | "cs" | "js" | "jsx" | "ts" | "tsx" | "py" | "go" | "java" | "kt"
         | "swift" | "rb" | "php" | "html" | "htm" | "css" | "scss" | "json" | "toml" | "yaml" | "yml"
         | "xml" | "sh" | "ps1" | "bat" | "cmd" | "lua" | "sql" | "vue" | "svelte" | "dart" | "zig" | "jsx_"
         | "mjs" | "cjs" | "ini" | "cfg" | "lock" => Code,
-        "doc" | "docx" | "odt" | "rtf" | "pages" | "ppt" | "pptx" | "key" | "odp" => Document,
+        // (udf: a UYAP document, the Turkish courts' own format)
+        "doc" | "docx" | "odt" | "rtf" | "udf" | "pages" | "ppt" | "pptx" | "key" | "odp" => Document,
         "xls" | "xlsx" | "csv" | "ods" | "numbers" => Spreadsheet,
         "pdf" => Pdf,
         "exe" | "msi" | "appx" | "msix" | "dll" | "sys" | "lnk" | "url" | "com" | "scr" => Executable,
@@ -217,6 +219,13 @@ pub fn category_for_ext(ext: &str) -> Category {
 /// Files the shell can render a content thumbnail for: the types of our own list, and those of `may_have_thumbnail`.
 pub fn has_thumbnail(e: &Entry) -> bool {
     has_sure_thumbnail(e) || may_have_thumbnail(e)
+}
+
+/// Files whose icon is their own picture: a program's logo, a shortcut's target icon, a `.url`'s site icon (`has_unique_icon`). Windows
+/// draws it from the file itself, so there is no content thumbnail to ask for; its icon is what the list shows in its row, and the
+/// preview pane shows that same picture instead of the type's glyph (issue 3290).
+pub fn has_own_icon(e: &Entry) -> bool {
+    !e.is_dir() && !e.is_cloud_placeholder() && rf_win::thumbs::has_unique_icon(&e.ext)
 }
 
 /// The types that are pictured as a matter of course: pictures, videos, PDFs and a few more.
@@ -289,5 +298,16 @@ pub fn type_label_of(dir: bool, ext: &str) -> String {
         "pdf" => t!("PDF Belgesi").into(),
         "zip" => t!("Sıkıştırılmış (zip) klasör").into(),
         ext => format!("{} {}", ext.to_uppercase(), t!("Dosyası")),
+    }
+}
+
+#[cfg(test)]
+mod category_tests {
+    use super::{Category, category_for_ext};
+
+    #[test]
+    fn ts_is_code_by_extension() {
+        assert_eq!(category_for_ext("ts"), Category::Code);
+        assert_eq!(category_for_ext("m2ts"), Category::Video);
     }
 }

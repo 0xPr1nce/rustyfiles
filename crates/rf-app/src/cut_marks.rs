@@ -70,9 +70,35 @@ pub fn cancel() -> bool {
             None => return false,
         }
     };
-    // OpenClipboard can wait on other apps: never on the UI thread. Reading the clipboard inside the job also covers
-    // a cut whose write is still queued ahead of it on the same thread, and one changed in between.
-    rf_win::sta::run(move |owner| {
+    empty_if_cut(paths);
+    true
+}
+
+/// A paste here moved `paths` (the clipboard's cut) into another folder. The paste does not change the clipboard, so the
+/// marks stayed: the next Esc went to cancelling a cut that was already done and the selection stayed (issue 1927's Esc
+/// needed pressing twice), and a second paste tried to move the files from where they no longer are. As Explorer does
+/// after a cut is pasted, the marks go and the clipboard is emptied, if it still holds exactly that cut.
+pub fn pasted(kind: Transfer, paths: &[PathBuf]) {
+    if kind != Transfer::Move {
+        return;
+    }
+    forget(paths);
+    empty_if_cut(paths.to_vec());
+}
+
+/// The marks go if they are of a cut that `paths` were moved out of (an earlier cut of other items keeps its own).
+fn forget(paths: &[PathBuf]) {
+    let mut m = MARKS.lock().unwrap_or_else(|e| e.into_inner());
+    if m.as_ref().is_some_and(|marks| paths.iter().any(|p| marks.paths.contains(p))) {
+        *m = None;
+    }
+}
+
+/// Empties the clipboard if it still holds exactly the cut `paths`. OpenClipboard can wait on other apps: never on the UI
+/// thread. Reading the clipboard inside the job also covers a cut whose write is still queued ahead of it on the same
+/// thread, and one changed in between.
+fn empty_if_cut(paths: Vec<PathBuf>) {
+    rf_win::sta::run_clipboard(move |owner| {
         let clip = rf_win::clipboard::get_files(owner).map_err(|e| log::warn!("clipboard: {e:#}")).ok().flatten();
         if clip.is_some_and(|(clip, kind)| is_our_cut(&clip, kind, &paths))
             && let Err(e) = rf_win::clipboard::clear(owner)
@@ -80,7 +106,6 @@ pub fn cancel() -> bool {
             log::warn!("clipboard: {e:#}");
         }
     });
-    true
 }
 
 /// Whether the clipboard still holds exactly the cut `paths` to be moved, and not a copy or another program's files.
@@ -100,5 +125,15 @@ mod tests {
         assert!(!is_our_cut(&paths, Transfer::Copy, &paths), "a copy is not a pending move");
         assert!(!is_our_cut(&paths[..1], Transfer::Move, &paths), "fewer files are another cut");
         assert!(!is_our_cut(&[PathBuf::from(r"C:\a\one.txt"), PathBuf::from(r"C:\b\three.txt")], Transfer::Move, &paths), "other files are another program's");
+    }
+
+    #[test]
+    fn a_pasted_cut_loses_its_marks_and_another_cut_keeps_them() {
+        let cut = vec![PathBuf::from(r"C:\a\one.txt"), PathBuf::from(r"C:\a\two.txt")];
+        cutting(Some(&cut));
+        forget(&[PathBuf::from(r"C:\b\other.txt")]);
+        assert!(is_cut(&cut[0]), "a paste of other items leaves this cut as it was");
+        forget(&cut);
+        assert!(!is_cut(&cut[0]) && !is_cut(&cut[1]), "once moved, the items are no longer drawn as cut");
     }
 }

@@ -85,6 +85,38 @@ fn provider_of(ext: &str) -> Option<String> {
     })
 }
 
+/// Whether the thumbnail provider the shell would load for a picture type is a DLL from outside Windows (a NAS vendor's, a codec
+/// pack's), looked up once per extension. Only then are the pictures of that type decoded here first (see `get_image`).
+///
+/// WHY (issue 3004): the shell loads a provider into this process, and one such DLL (registered by a NAS manager) crashed the whole
+/// program while thousands of JPEGs were scrolled and their thumbnails made. Windows' own provider is trusted and keeps its cache.
+fn foreign_picture_provider(ext: &str) -> bool {
+    static KNOWN: Mutex<Option<std::collections::HashMap<String, bool>>> = Mutex::new(None);
+    let ext = ext.to_ascii_lowercase();
+    if let Some(&known) = KNOWN.lock().get_or_insert_with(Default::default).get(&ext) {
+        return known;
+    }
+    let found = provider_of(&ext).is_some_and(|clsid| {
+        use windows::Win32::System::Registry::HKEY_CLASSES_ROOT;
+        let dll = crate::bench::reg_string(HKEY_CLASSES_ROOT, &format!("CLSID\\{clsid}\\InprocServer32"), "");
+        let windir = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+        dll.is_some_and(|d| dll_is_outside_windows(&d, &windir))
+    });
+    KNOWN.lock().get_or_insert_with(Default::default).insert(ext, found);
+    found
+}
+
+/// Whether a provider's `InprocServer32` value names a DLL outside the Windows folder. A bare file name (`thumbcache.dll`) is looked
+/// up in the system folder, so it is Windows'; a value with no name at all is not a foreign DLL. Pure.
+fn dll_is_outside_windows(dll: &str, windir: &str) -> bool {
+    let dll = dll.trim().trim_matches('"').replace('/', "\\").to_ascii_lowercase();
+    let windir = windir.trim_end_matches('\\').to_ascii_lowercase();
+    if dll.is_empty() || !dll.contains('\\') {
+        return false;
+    }
+    !(dll == windir || dll.starts_with(&format!("{windir}\\")))
+}
+
 /// Starts GDI+ once and never shuts it down.
 ///
 /// The shell starts and stops GDI+ around icon extraction. When the last user stops it,
@@ -222,9 +254,22 @@ pub fn get_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
     {
         let file = std::path::PathBuf::from(crate::folder_custom::expand_env(&file));
         let file = if file.is_relative() { path.join(file) } else { file };
-        if let Some(b) = crate::dock::icons::extract_resource(&file, index, size) {
+        // (never from another computer than the folder's own: `folder_custom::icon_on_another_computer`)
+        if !crate::folder_custom::icon_on_another_computer(&file, Some(path))
+            && let Some(b) = crate::dock::icons::extract_resource(&file, index, size)
+        {
             return Ok(b);
         }
+    }
+    // A picture type whose thumbnail provider is a DLL from outside Windows is decoded here first, so that DLL is not loaded into this
+    // process for a picture we can read ourselves (issue 3004: a NAS manager's provider crashed the program while a big folder of
+    // JPEGs was scrolled). A file our decoders cannot read still goes to the shell, as before.
+    if matches!(kind, Kind::Thumbnail)
+        && is_common_picture(path)
+        && path.extension().and_then(|e| e.to_str()).is_some_and(foreign_picture_provider)
+        && let Some(b) = crate::look::decode::own_picture_thumbnail(path, size)
+    {
+        return Ok(b);
     }
     keep_gdiplus_alive();
     // A provider that never answers must not hold a worker for good (issue 2193): the shell call is made on a thread of its own,
@@ -237,6 +282,13 @@ pub fn get_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
                 Ok(answer) => answer,
                 Err(why) => {
                     log::warn!("thumbnail: the shell gave no answer for {} ({why:?})", path.display());
+                    // a common picture still gets its thumbnail from our own decoders: left to the icon, every picture
+                    // asked after a stuck provider showed none, while the preview pane drew the same file
+                    if is_common_picture(path)
+                        && let Some(b) = crate::look::decode::own_picture_thumbnail(path, size)
+                    {
+                        return Ok(b);
+                    }
                     Err(anyhow::anyhow!("the shell thumbnail did not answer: {why:?}"))
                 }
             }
@@ -248,15 +300,29 @@ pub fn get_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
 fn shell_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
     ensure_com();
     let w = wide(path);
-    let factory: IShellItemImageFactory = unsafe { SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None)? };
+    let factory: IShellItemImageFactory = match unsafe { SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None) } {
+        Ok(f) => f,
+        // A phone's photo (issue 2978: every one stayed an icon, an Android phone over MTP in the report, an iPhone here): its folder
+        // does not take its parsing name back, so it is found the way a phone's folder is opened (see `shellfolder::bind`).
+        Err(e) => match path.to_str().filter(|s| s.starts_with("::")) {
+            Some(name) => windows::core::Interface::cast(&crate::shellfolder::bind(name).map_err(|_| e)?)?,
+            None => return Err(e.into()),
+        },
+    };
     let sz = SIZE { cx: size as i32, cy: size as i32 };
+    // A folder preview is drawn by the shell at 256 px. Asked at a medium tile size it can come back flattened with no
+    // see through ground and the alpha check below then takes it for a black square and shows the plain folder instead
+    // (issue 2495: previews stood at small and large grid sizes and vanished at the medium ones). It is asked at its own
+    // size here and brought to the tile by fit_to on the worker.
+    let thumb_px = thumbnail_ask_px(size, matches!(kind, Kind::Thumbnail) && path.is_dir());
+    let thumb_sz = SIZE { cx: thumb_px as i32, cy: thumb_px as i32 };
     // An icon asked at a size it has no image for (53, 105 px: a tile at 175 %) is stretched by the shell itself, with a dark rim
     // around its edges; it is asked at the next size icons are drawn at and brought down here with a proper filter (issue 253).
     let icon_px = icon_step(size);
     let icon_sz = SIZE { cx: icon_px as i32, cy: icon_px as i32 };
     let hbmp = match kind {
         Kind::Icon => unsafe { factory.GetImage(icon_sz, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)? },
-        Kind::Thumbnail => match unsafe { factory.GetImage(sz, SIIGBF(SIIGBF_THUMBNAILONLY.0 | SIIGBF_RESIZETOFIT.0 | SIIGBF_BIGGERSIZEOK.0)) } {
+        Kind::Thumbnail => match unsafe { factory.GetImage(thumb_sz, SIIGBF(SIIGBF_THUMBNAILONLY.0 | SIIGBF_RESIZETOFIT.0 | SIIGBF_BIGGERSIZEOK.0)) } {
             Ok(h) => h,
             Err(_) => {
                 // A common picture the shell gives no thumbnail for is decoded here before it falls back to its icon (issue 1440:
@@ -281,9 +347,10 @@ fn shell_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
     }
     // A folder's preview is the folder drawn with its first pictures in it, on a transparent ground. For some folders (a hidden one,
     // some with programs' pictures in them) the shell hands it over with no alpha at all, and it came out as a black square with the
-    // folder in it: such a folder gets its icon instead.
+    // folder in it; for others it hands over a small icon in the middle of a big empty picture (see `is_folder_preview`). Such a
+    // folder gets its icon instead.
     if matches!(kind, Kind::Thumbnail)
-        && r.as_ref().is_ok_and(|b| b.data.chunks_exact(4).all(|p| p[3] == 255))
+        && r.as_ref().is_ok_and(|b| !is_folder_preview(b))
         && std::fs::metadata(path).is_ok_and(|m| m.is_dir())
     {
         let hbmp = unsafe { factory.GetImage(sz, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)? };
@@ -296,6 +363,38 @@ fn shell_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
     r
 }
 
+/// Whether a picture the shell gave when asked for a folder's preview is one: the folder drawn large, on a see-through ground.
+/// Two answers are not. One has no see-through pixel at all (the black square of the comment in `get_image`). The other is a
+/// small icon in the middle of a big empty picture: measured on a folder that holds only folders (2026-12-18), whose row in Details
+/// showed a yellow dot a few pixels wide next to its neighbours' folders; rustyfiles' kept picture of it was 32 x 32 with 91 % of
+/// it see-through, the shrunk copy of such an answer (asked again later, the shell gave the black square for the same folder).
+/// A real preview fills 224 of its 256 pixels; anything drawn in less than half of the picture's longer side is not one. Pure.
+fn is_folder_preview(b: &Bgra) -> bool {
+    let (w, h) = (b.width as usize, b.height as usize);
+    if w == 0 || h == 0 || b.data.len() != w * h * 4 {
+        return false;
+    }
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0usize, 0usize);
+    let mut see_through = false;
+    for (i, p) in b.data.chunks_exact(4).enumerate() {
+        if p[3] != 255 {
+            see_through = true;
+        }
+        // (a faint rim of a shadow is not what is drawn)
+        if p[3] > 16 {
+            let (x, y) = (i % w, i / w);
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x);
+            y1 = y1.max(y);
+        }
+    }
+    if !see_through || x1 < x0 || y1 < y0 {
+        return false;
+    }
+    (x1 - x0 + 1).max(y1 - y0 + 1) * 2 >= w.max(h)
+}
+
 /// The picture types every PC can show, which our own decoders read without Windows' codecs. Pure.
 fn is_common_picture(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
@@ -305,6 +404,12 @@ fn is_common_picture(path: &Path) -> bool {
 
 /// The sizes icons come in (Windows' image lists and the usual .ico sizes): an icon asked at another size is asked at the next one up.
 const ICON_STEPS: [u32; 10] = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256];
+
+/// The size a thumbnail is asked of the shell at. A folder preview is asked at 256 px at the least so it keeps its
+/// see through ground at every tile size (issue 2495). Every other picture is asked at the size wanted. Pure.
+fn thumbnail_ask_px(size: u32, folder: bool) -> u32 {
+    if folder { size.max(256) } else { size }
+}
 
 /// The icon size to ask the shell for, for a picture `size` px big.
 fn icon_step(size: u32) -> u32 {
@@ -446,9 +551,54 @@ pub fn folder_has_own_icon(attrs: u32) -> bool {
     attrs & (READONLY | SYSTEM) != 0
 }
 
-/// Extensions whose icon differs per file (must not be cached by extension).
+/// Extensions whose icon differs per file. They must not be cached by extension. CorelDRAW gives each CDR file a picture of its own design as its icon (issue 1966). Cached by extension the first design stood for every CDR file.
+/// A type that says so in the registry is one too (issue 2692: Cimatron `.elt` files each carry an icon of their own, and the first
+/// one stood for all of them).
 pub fn has_unique_icon(ext: &str) -> bool {
-    matches!(ext, "exe" | "lnk" | "ico" | "url" | "cur" | "ani" | "scr" | "cpl" | "msc" | "appref-ms" | "website")
+    matches!(ext, "exe" | "lnk" | "ico" | "url" | "cur" | "ani" | "scr" | "cpl" | "msc" | "appref-ms" | "website" | "cdr") || registered_per_file_icon(ext)
+}
+
+/// Whether a type's registered `DefaultIcon` is `%1` (the file itself holds its icon, as an .exe does), or a program registered an
+/// icon handler for it (`ShellEx\IconHandler`, asked for each file). Read once for each extension and kept until the program ends. A
+/// type with neither keeps one shared icon for all its files, as before.
+fn registered_per_file_icon(ext: &str) -> bool {
+    static KNOWN: Mutex<Option<std::collections::HashMap<String, bool>>> = Mutex::new(None);
+    if ext.is_empty() || ext.len() > 32 || !ext.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '+' | '~')) {
+        return false;
+    }
+    if let Some(&known) = KNOWN.lock().get_or_insert_with(Default::default).get(ext) {
+        return known;
+    }
+    // (asked outside the lock, as `has_provider` does)
+    let found = icon_registration(ext);
+    KNOWN.lock().get_or_insert_with(Default::default).insert(ext.to_string(), found);
+    found
+}
+
+/// Whether the text of a `DefaultIcon` value says that the icon is in the file itself: `%1`, with or without quotes or an icon index.
+fn is_file_icon_value(text: &str) -> bool {
+    let t = text.trim().trim_matches('"');
+    let t = t.strip_prefix('@').unwrap_or(t);
+    t == "%1" || t.strip_prefix("%1,").is_some_and(|i| i.trim().trim_start_matches('-').chars().all(|c| c.is_ascii_digit()))
+}
+
+fn icon_registration(ext: &str) -> bool {
+    use windows::Win32::UI::Shell::{ASSOCF_NONE, ASSOCSTR, ASSOCSTR_DEFAULTICON, ASSOCSTR_SHELLEXTENSION, AssocQueryStringW};
+    let dotted = wide(&format!(".{ext}"));
+    let query = |what: ASSOCSTR, extra: Option<&[u16]>| -> Option<String> {
+        let mut buf = [0u16; 260];
+        let mut len = buf.len() as u32;
+        let extra = extra.map_or(PCWSTR::null(), |e| PCWSTR(e.as_ptr()));
+        // SAFETY: the strings end in a zero and `len` is the buffer's size in characters
+        let hr = unsafe { AssocQueryStringW(ASSOCF_NONE, what, PCWSTR(dotted.as_ptr()), extra, Some(windows::core::PWSTR(buf.as_mut_ptr())), &mut len) };
+        let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        (hr == windows::Win32::Foundation::S_OK && end > 0).then(|| String::from_utf16_lossy(&buf[..end]))
+    };
+    if query(ASSOCSTR_DEFAULTICON, None).is_some_and(|v| is_file_icon_value(&v)) {
+        return true;
+    }
+    // IExtractIconW: the handler a program registered to give each file its icon
+    query(ASSOCSTR_SHELLEXTENSION, Some(&wide("{000214FA-0000-0000-C000-000000000046}"))).is_some()
 }
 
 pub struct Request {
@@ -523,8 +673,47 @@ fn urgent_image(path: &Path, size: u32, kind: Kind) -> Option<Bgra> {
 /// 1.5 s after the shell host had started. Read back from a file, an icon costs well under a millisecond. A shortcut's icon can
 /// change while the shortcut file does not (its program was updated), so an icon served from the file is made again once the
 /// workers have nothing else to do (`REFRESH`), and the file then holds the new one: a changed icon is late by one start at most.
-fn make_or_read(req: &Request) -> Option<Bgra> {
-    let make = || get_image(&req.path, req.size, req.kind).ok().map(|b| fit_to(b, kept_px(req.size, req.fit)));
+/// The folders refreshed (F5) since the start: the pictures of their programs and shortcuts are made again, not read back.
+static REFRESHED: Mutex<Option<std::collections::HashSet<PathBuf>>> = Mutex::new(None);
+
+/// F5 in `dir`. A program or a shortcut replaced by another of the same name can keep its old icon twice over: in our kept
+/// pictures and in Windows' own icon cache.
+pub fn refresh_pictures_of(dir: &Path) {
+    REFRESHED.lock().get_or_insert_with(Default::default).insert(dir.to_path_buf());
+}
+
+/// Whether `name` is a file whose picture is its own (a program, an icon, a shortcut).
+pub fn has_own_picture(name: &str) -> bool {
+    Path::new(name).extension().and_then(|e| e.to_str()).is_some_and(|e| ["exe", "ico", "lnk", "url", "msi"].iter().any(|x| e.eq_ignore_ascii_case(x)))
+}
+
+/// The picture of a refreshed program or shortcut: Windows is told the file changed, and a program's icon is read from the
+/// file itself.
+fn remade(req: &Request) -> Option<Arc<Bgra>> {
+    use windows::Win32::UI::Shell::{SHCNE_UPDATEITEM, SHCNF_FLUSHNOWAIT, SHCNF_PATHW, SHChangeNotify};
+    let w = crate::wide::wide(&req.path);
+    unsafe { SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, Some(w.as_ptr().cast()), None) };
+    let ext = req.path.extension().and_then(|e| e.to_str()).unwrap_or_default();
+    let from_file = (ext.eq_ignore_ascii_case("exe") || ext.eq_ignore_ascii_case("ico"))
+        .then(|| crate::dock::icons::extract_resource(&req.path, 0, req.size))
+        .flatten();
+    let made = from_file.or_else(|| get_image(&req.path, req.size, req.kind).ok())?;
+    let made = Arc::new(fit_to(made, kept_px(req.size, req.fit)));
+    let kind = if matches!(req.kind, Kind::Icon) { 4 } else { 1 };
+    if let Some((store, key)) = crate::thumb_disk::key_for(&req.path, req.size, req.fit.unwrap_or(0), kind) {
+        crate::thumb_disk::put_later(store, key, made.clone());
+    }
+    Some(made)
+}
+
+fn make_or_read(req: &Request) -> Option<Arc<Bgra>> {
+    let make = || get_image(&req.path, req.size, req.kind).ok().map(|b| Arc::new(fit_to(b, kept_px(req.size, req.fit))));
+    if !matches!(req.kind, Kind::ThumbnailOnly)
+        && req.path.to_str().is_some_and(has_own_picture)
+        && req.path.parent().is_some_and(|d| REFRESHED.lock().as_ref().is_some_and(|r| r.contains(d)))
+    {
+        return remade(req);
+    }
     let kind = match req.kind {
         Kind::Thumbnail => 1,
         Kind::ThumbnailOnly => 2,
@@ -534,7 +723,9 @@ fn make_or_read(req: &Request) -> Option<Bgra> {
     };
     // a folder is not a file: the shell keeps no picture of it, so a tile of a folder of albums was drawn again on every
     // visit, 43 ms a tile against 1.7 ms read back (issue 1342)
-    let kind = if req.path.is_dir() { 3 } else { kind };
+    // (5 since 2026-12-18, it was 3: the folder pictures kept before `is_folder_preview` include small icons in empty pictures,
+    // which would be read back for as long as the folder does not change; under a new number they are made again)
+    let kind = if req.path.is_dir() { 5 } else { kind };
     let Some((store, key)) = crate::thumb_disk::key_for(&req.path, req.size, req.fit.unwrap_or(0), kind) else { return make() };
     if let Some(b) = crate::thumb_disk::get_safe(&store, &key) {
         if kind == 4 {
@@ -547,7 +738,7 @@ fn make_or_read(req: &Request) -> Option<Bgra> {
                 }
             }
         }
-        return Some(b);
+        return Some(Arc::new(b));
     }
     let started = std::time::Instant::now();
     let made = make();
@@ -555,7 +746,7 @@ fn make_or_read(req: &Request) -> Option<Bgra> {
     if let Some(b) = &made
         && (started.elapsed() >= crate::thumb_disk::MIN_COST || kind == 4)
     {
-        crate::thumb_disk::put_safe(&store, &key, b);
+        crate::thumb_disk::put_later(store, key, b.clone());
     }
     made
 }
@@ -573,6 +764,7 @@ fn refresh_kept_icons(stack: &Mutex<Vec<Request>>, foreground: bool) {
         unsafe {
             let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
         }
+        thumb_limit::set_background(true);
     }
     while stack.lock().is_empty() {
         let Some(req) = REFRESH.lock().pop() else { break };
@@ -586,6 +778,7 @@ fn refresh_kept_icons(stack: &Mutex<Vec<Request>>, foreground: bool) {
         unsafe {
             let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END);
         }
+        thumb_limit::set_background(false);
     }
 }
 
@@ -714,6 +907,8 @@ impl ThumbPool {
                             let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
                             let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
                         }
+                        // (the shell calls this worker makes run on threads of their own: they start in background mode too)
+                        thumb_limit::set_background(true);
                     }
                     ensure_com();
                     while rx.recv().is_ok() {
@@ -721,7 +916,7 @@ impl ThumbPool {
                             let req = take_next(&mut stack.lock(), quick_only);
                             let Some(req) = req else { break };
                             let started = std::time::Instant::now();
-                            let image = make_or_read(&req).map(Arc::new);
+                            let image = make_or_read(&req);
                             on_done(Response { key: req.key, image, dropped: false, waited: started - req.queued, took: started.elapsed(), urgent: false });
                         }
                         // (not the quick worker: refreshing a kept icon can hold it as a slow handler would)
@@ -799,6 +994,28 @@ mod tests {
     }
 
     #[test]
+    fn a_corel_design_has_an_icon_of_its_own() {
+        assert!(super::has_unique_icon("cdr"));
+        assert!(!super::has_unique_icon("txt"));
+    }
+
+    #[test]
+    fn a_type_whose_icon_is_in_the_file_has_one_per_file() {
+        // issue 2692: a registered "%1" icon is the file's own
+        assert!(super::is_file_icon_value("%1"));
+        assert!(super::is_file_icon_value("\"%1\""));
+        assert!(super::is_file_icon_value("%1,0"));
+        assert!(super::is_file_icon_value("@%1"));
+        assert!(!super::is_file_icon_value(r"%SystemRoot%\system32\imageres.dll,-102"));
+        assert!(!super::is_file_icon_value(r"C:\x\app.exe,1"));
+        assert!(!super::is_file_icon_value(""));
+        // a text file has one icon for all
+        assert!(!super::registered_per_file_icon("txt"));
+        assert!(!super::registered_per_file_icon(""));
+        assert!(!super::registered_per_file_icon(r"a\b"));
+    }
+
+    #[test]
     fn a_stand_in_has_the_type_and_nothing_a_windows_name_cannot_hold() {
         use super::stand_in;
         assert!(stand_in(true, "txt").ends_with("rustyfiles-icon-types/folder"));
@@ -826,6 +1043,18 @@ mod tests {
     }
 
     #[test]
+    fn a_provider_dll_outside_windows_is_foreign() {
+        let win = r"C:\Windows";
+        assert!(dll_is_outside_windows(r#""D:\Synology\Thumb\thumb.dll""#, win));
+        assert!(dll_is_outside_windows(r"C:\Program Files\Pack\codec.dll", win));
+        assert!(!dll_is_outside_windows(r"C:\Windows\System32\windowscodecs.dll", win));
+        assert!(!dll_is_outside_windows(r"c:\windows\system32\x.dll", r"C:\Windows\"));
+        assert!(!dll_is_outside_windows("thumbcache.dll", win));
+        assert!(!dll_is_outside_windows("", win));
+        assert!(dll_is_outside_windows(r"C:\WindowsPack\x.dll", win));
+    }
+
+    #[test]
     fn an_icon_is_asked_at_the_next_size_it_comes_in() {
         use super::icon_step;
         assert_eq!(icon_step(32), 32);
@@ -833,6 +1062,53 @@ mod tests {
         assert_eq!(icon_step(105), 128);
         assert_eq!(icon_step(168), 256);
         assert_eq!(icon_step(300), 300, "bigger than any step: as asked");
+    }
+
+    /// Issue 2495: folder previews stood at small and large grid sizes and vanished at the medium ones. A folder is
+    /// asked at the preview size the shell draws so no tile size gets a flattened copy.
+    /// What the shell hands over for a folder's preview, as measured: the real one, the black square, and the small icon in an
+    /// empty picture. Only the first is a preview.
+    #[test]
+    fn a_small_icon_in_an_empty_picture_is_no_folder_preview() {
+        let picture = |size: usize, drawn: std::ops::Range<usize>, ground: u8| {
+            let mut data = vec![0u8; size * size * 4];
+            for y in 0..size {
+                for x in 0..size {
+                    let i = (y * size + x) * 4;
+                    if drawn.contains(&x) && drawn.contains(&y) {
+                        data[i..i + 4].copy_from_slice(&[40, 200, 250, 255]);
+                    } else {
+                        data[i + 3] = ground;
+                    }
+                }
+            }
+            Bgra { width: size as u32, height: size as u32, data }
+        };
+        // the folder drawn over 224 of 256 pixels, see-through around it
+        assert!(is_folder_preview(&picture(256, 16..240, 0)));
+        // the same at a tile's size
+        assert!(is_folder_preview(&picture(96, 6..90, 0)));
+        // no see-through ground at all: the black square
+        assert!(!is_folder_preview(&picture(256, 100..140, 255)));
+        // a 48 px icon in the middle of 256 empty pixels, and a 32 px one
+        assert!(!is_folder_preview(&picture(256, 104..152, 0)));
+        assert!(!is_folder_preview(&picture(256, 112..144, 0)));
+        // nothing drawn, and a picture that is no picture
+        assert!(!is_folder_preview(&picture(64, 0..0, 0)));
+        assert!(!is_folder_preview(&Bgra { width: 4, height: 4, data: vec![0; 8] }));
+        // exactly half of the longer side still counts (a narrow folder shape); a pixel less does not
+        assert!(is_folder_preview(&picture(256, 64..192, 0)));
+        assert!(!is_folder_preview(&picture(256, 64..191, 0)));
+    }
+
+    #[test]
+    fn a_folder_preview_is_asked_at_its_own_size() {
+        use super::thumbnail_ask_px;
+        for size in [64, 80, 128, 192, 272] {
+            assert_eq!(thumbnail_ask_px(size, true), size.max(256), "{size}");
+        }
+        assert_eq!(thumbnail_ask_px(512, true), 512);
+        assert_eq!(thumbnail_ask_px(128, false), 128);
     }
 
     /// What is kept of a picture: its box's pixels when the request names them, three times the asked size otherwise.

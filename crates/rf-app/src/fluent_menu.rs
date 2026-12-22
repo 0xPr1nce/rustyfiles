@@ -10,6 +10,8 @@
 //! (`glass_watch::PopupGlass`, a plain fill until it runs), rows are 34 high, a ticked row has its tick at the leading edge and the
 //! highlight is one capsule that glides from row to row.
 
+#[cfg(target_os = "linux")]
+use crate::gpui_platform_windows;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -201,6 +203,41 @@ impl Quick {
     }
 }
 
+/// A quick button's tooltip split into the row's name and its shortcut: "Cut  (Ctrl+X)" is ("Cut", "Ctrl+X"); a tip without one
+/// ("Share") is the name alone.
+fn split_tip(tip: &str) -> (String, Option<String>) {
+    match tip.split_once("  (") {
+        Some((name, key)) if key.ends_with(')') => (name.to_string(), Some(key.trim_end_matches(')').to_string())),
+        _ => (tip.to_string(), None),
+    }
+}
+
+/// The quick buttons as ordinary rows at the top of the menu, a separator under them (`MenuPrefs::quick_as_rows`): the row of icons
+/// is gone and nothing it offered is lost. Each row keeps its button's access key, which the menu's own rows never take.
+fn quick_into_rows(menu: Menu) -> Menu {
+    if menu.quick.is_empty() {
+        return menu;
+    }
+    let mut items: Vec<Item> = menu
+        .quick
+        .into_iter()
+        .map(|q| {
+            let (name, key) = split_tip(&q.tip);
+            let run = q.run.clone();
+            let row = Item::action(name, MenuIcon::Lucide(q.icon), move |w, cx| run(w, cx)).enabled(q.enabled).mnemonic(q.key);
+            match key {
+                Some(k) => row.hint(k),
+                None => row,
+            }
+        })
+        .collect();
+    if !menu.items.is_empty() {
+        items.push(Item::Separator);
+    }
+    items.extend(menu.items);
+    Menu { quick: Vec::new(), items }
+}
+
 #[derive(Default)]
 pub struct Menu {
     pub quick: Vec<Quick>,
@@ -213,13 +250,30 @@ pub enum Pending {
     Failed,
 }
 
+/// How long a lazy submenu may stand at "Loading…" before it is given up as failed (issues
+/// 2115, 2756): a shell handler that never answers must degrade the row, not spin for good.
+const PENDING_WAIT: Duration = Duration::from_secs(5);
+
+/// Whether a pending submenu opened at `since` has waited past [`PENDING_WAIT`] by `now`.
+fn pending_expired(since: Option<Instant>, now: Instant) -> bool {
+    since.is_some_and(|t| now.saturating_duration_since(t) > PENDING_WAIT)
+}
+
 /// The menu's width: narrower with compact menus, whose text is smaller. Like the rows it follows Settings › Appearance › "Text size".
 fn menu_w() -> f32 {
     sized(if crate::settings::compact_menus() { 280. } else { 300. })
 }
-/// The quick bar's height: lower with compact menus.
-fn quick_h() -> f32 {
-    sized(if crate::settings::compact_menus() { 37. } else { 45. })
+/// The quick bar's button row height: lower with compact menus.
+fn quick_row_h() -> f32 {
+    sized(if crate::settings::compact_menus() { 36. } else { 44. })
+}
+/// Space below the quick bar's divider, matching an ordinary `Item::Separator`'s bottom half (issue 2664).
+fn quick_sep_bottom(m: &Metrics) -> f32 {
+    ((m.sep_h - 1.) / 2.).max(0.)
+}
+/// The quick bar's full height: button row, 1 px divider, and the separator's bottom space.
+fn quick_h(m: &Metrics) -> f32 {
+    quick_row_h() + 1. + quick_sep_bottom(m)
 }
 /// A measure given at the usual text size, at the one chosen in Settings › Appearance › "Text size", in whole pixels.
 fn sized(v: f32) -> f32 {
@@ -248,6 +302,8 @@ pub struct MenuView {
     /// Keyboard highlight: (level, index).
     hl: Option<(usize, usize)>,
     pending: std::collections::HashMap<&'static str, Pending>,
+    /// When each pending submenu was first opened while still loading (for [`PENDING_WAIT`]).
+    pending_since: std::collections::HashMap<&'static str, Instant>,
     /// Rows held back until their lazy items arrive (`hold_back`): added at the end, after a line, only when something came.
     held: std::collections::HashMap<&'static str, Item>,
     hover_gen: u64,
@@ -270,6 +326,9 @@ pub struct MenuView {
     glides: RefCell<BTreeMap<Vec<usize>, Glide>>,
     /// The scroll of each level's list (a level taller than the screen scrolls): a submenu opens beside its row where the row is now.
     scrolls: RefCell<Vec<ScrollHandle>>,
+    /// Per level: its whole height fitted the area it was laid out in (`layout`), so it never scrolls, whatever the window
+    /// made of that height (see `level_scrolls`).
+    fits: RefCell<Vec<bool>>,
 }
 
 /// Popup mode: each level is a borderless Acrylic window (the material of Windows 11 menus),
@@ -373,14 +432,17 @@ fn show_ex(
     let (liquid, background) = material.resolve(auto_liquid, explorer_context, crate::settings::materials_available(), crate::settings::glass_available());
     let restore = window.focused(cx);
     let main = window.window_handle();
+    let menu = if cx.global::<crate::settings::Settings>().menu.quick_as_rows { quick_into_rows(menu) } else { menu };
     let view = cx.new(|cx| MenuView {
         quick: menu.quick,
-        root: Rc::new(menu.items),
+        // (rows the settings turn off leave their separators behind: two in a row, or one at an end, issue 4351)
+        root: Rc::new(without_stray_separators(menu.items)),
         root_gen: 0,
         pos,
         open: Vec::new(),
         hl: None,
         pending: Default::default(),
+        pending_since: Default::default(),
         held: Default::default(),
         hover_gen: 0,
         focus: cx.focus_handle(),
@@ -393,6 +455,7 @@ fn show_ex(
         min_w,
         glides: RefCell::new(BTreeMap::new()),
         scrolls: RefCell::new(Vec::new()),
+        fits: RefCell::new(Vec::new()),
     });
     if let Some(key) = hold {
         view.update(cx, |m, _| m.hold_back(key));
@@ -410,7 +473,7 @@ fn show_ex(
         let wins: Wins = Default::default();
         view.update(cx, |m, _| m.popup = Some(PopupState { anchor, area, display, wins: wins.clone() }));
         cx.set_global(Host(Some(HostState { main, view: view.clone(), restore: restore.clone(), popup: true, wins, on_dismiss: Default::default() })));
-        gpui_windows::KEEP_ACTIVE_LOOK.store(true, std::sync::atomic::Ordering::Relaxed);
+        gpui_platform_windows::KEEP_ACTIVE_LOOK.store(true, std::sync::atomic::Ordering::Relaxed);
         if sync_popups(&view, cx) {
             // follow level changes (submenus opening, shell items arriving)
             cx.observe(&view, |view, cx| {
@@ -423,7 +486,7 @@ fn show_ex(
             return view;
         }
         log::warn!("menu: popup window failed, drawing in-window");
-        gpui_windows::KEEP_ACTIVE_LOOK.store(false, std::sync::atomic::Ordering::Relaxed);
+        gpui_platform_windows::KEEP_ACTIVE_LOOK.store(false, std::sync::atomic::Ordering::Relaxed);
         view.update(cx, |m, _| m.popup = None);
     }
     cx.set_global(Host(Some(HostState { main, view: view.clone(), restore, popup: false, wins: Default::default(), on_dismiss: Default::default() })));
@@ -626,7 +689,7 @@ fn close_inner(restore_window: bool, window: &mut Window, cx: &mut App) {
         window.refresh();
         return;
     }
-    gpui_windows::KEEP_ACTIVE_LOOK.store(false, std::sync::atomic::Ordering::Relaxed);
+    gpui_platform_windows::KEEP_ACTIVE_LOOK.store(false, std::sync::atomic::Ordering::Relaxed);
     let wins: Vec<AnyWindowHandle> = h.wins.borrow().iter().map(|w| w.0).collect();
     // after the current update: a window can't be removed while it is the one being updated
     cx.defer(move |cx| {
@@ -687,7 +750,7 @@ fn run_in_main(run: Run, window: &mut Window, cx: &mut App) {
     }
     let before: Vec<WindowId> = cx.windows().into_iter().map(|w| w.window_id()).collect();
     cx.set_global(Host(None));
-    gpui_windows::KEEP_ACTIVE_LOOK.store(false, std::sync::atomic::Ordering::Relaxed);
+    gpui_platform_windows::KEEP_ACTIVE_LOOK.store(false, std::sync::atomic::Ordering::Relaxed);
     let wins: Vec<AnyWindowHandle> = h.wins.borrow().iter().map(|w| w.0).collect();
     let main = h.main;
     let restore = h.restore;
@@ -784,8 +847,10 @@ fn open_level(
     cx: &mut App,
 ) -> Option<AnyWindowHandle> {
     let opaque = matches!(background, WindowBackgroundAppearance::Opaque);
-    // Settings › "ClearType text": an opaque menu's window is opaque too
-    let os_corners = crate::settings::solid_cleartype();
+    // Settings › "ClearType text": an opaque menu's window is opaque too, and Windows rounds its corners. Only Windows 11 rounds a
+    // window's corners: on Windows 10 that opaque square window showed its four corners white around the rounded panel (issue 4333),
+    // so there the menu keeps the transparent window whose corners clear, as the flyouts do.
+    let os_corners = crate::settings::solid_cleartype() && rf_win::osver::build() >= 22000;
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         display_id: display,
@@ -813,7 +878,7 @@ fn open_level(
         inactive_frame_interval: None,
         ..Default::default()
     };
-    let r = cx.open_window(opts, move |w, cx| {
+    let r = cx.open_window_sync(opts, move |w, cx| {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
         if let Ok(h) = w.window_handle() {
             if let RawWindowHandle::Win32(h) = h.as_raw() {
@@ -1042,7 +1107,7 @@ pub(crate) fn without_stray_separators(items: Vec<Item>) -> Vec<Item> {
 }
 
 fn level_height(items: &[Item], quick: bool, m: &Metrics) -> f32 {
-    m.pad_y * 2. + if quick { quick_h() } else { 0. } + items.iter().map(|i| i.height(m)).sum::<f32>()
+    m.pad_y * 2. + if quick { quick_h(m) } else { 0. } + items.iter().map(|i| i.height(m)).sum::<f32>()
 }
 
 /// The height a level's own window is opened at: `level_height` counts the content only, but the opaque panel's `border_1`
@@ -1053,12 +1118,31 @@ fn popup_height(items: &[Item], quick: bool, m: &Metrics, opaque: bool) -> f32 {
     level_height(items, quick, m) + if opaque { 2. } else { 0. }
 }
 
-/// Where the first level of a menu of height `h` stands inside `ay..=bottom` when it is opened at `py`: below the pointer when it
-/// fits there, above it when it does not, and never off the area. A click within `EDGE` of the top edge used to fall in the "does
-/// not fit below" branch and land on the *bottom* edge, a screen away from the pointer (issue 1795).
+/// Where the first level of a menu of height `h` stands inside `ay..=bottom` when it is opened at `py`: under the pointer when it
+/// fits there and only as far up as the bottom edge makes it go when it does not. Putting its bottom on the pointer instead sent
+/// the whole menu a menu height away from the click near the bottom of the screen (issue 2539). A click within `EDGE` of the top
+/// edge still hangs from the top edge (issue 1795).
 fn menu_y(ay: f32, bottom: f32, py: f32, h: f32) -> f32 {
-    let y = if py + h > bottom - EDGE { py - h } else { py };
-    y.clamp(ay + EDGE, (bottom - EDGE - h).max(ay + EDGE))
+    py.clamp(ay + EDGE, (bottom - EDGE - h).max(ay + EDGE))
+}
+
+/// How much taller than its area a level may be before it scrolls: one pixel.
+///
+/// WHY (issues 3373 and 3384, 1.3.0-beta.2: "all right-click menus show a scroll bar" on one PC and not on another, at 175% on the
+/// first). The area is the popup window's height as Windows made it, and a window is a whole number of device pixels high: at a
+/// display scaling above 100% the height asked for loses up to one device pixel, which is 0.57 of ours at 175% and 0.8 at 125%.
+/// With the half pixel allowed before, a menu whose height fell on the wrong side of that got a scroll bar for a sliver nobody
+/// could scroll. One of ours is never less than one of the device's, so a level that fits its window never scrolls.
+const FIT_SLACK: f32 = 1.0;
+
+/// Whether a level `full` high has to scroll inside an area `cap` high (none: the level is laid out at its own height). Pure.
+///
+/// `fitted`: what the layout found when it gave the level its place: `Some(true)` when the level's whole height fitted the screen's
+/// room. Such a level never scrolls, however much shorter its window came out (issue 3535, 1.3.0: at 175% scaling with a larger
+/// text size some menus still lost more than the one pixel of [`FIT_SLACK`] and showed a bar over nothing). The comparison with the
+/// area is left for a level the layout has not seen and for one the screen really cut short.
+fn level_scrolls(full: f32, cap: Option<f32>, fitted: Option<bool>) -> bool {
+    fitted != Some(true) && cap.is_some_and(|area| full > area + FIT_SLACK)
 }
 
 fn keep_open_before_inlined(open: &[usize], inlined_at: Option<usize>) -> bool {
@@ -1071,7 +1155,7 @@ fn keep_open_before_inlined(open: &[usize], inlined_at: Option<usize>) -> bool {
 impl MenuView {
     /// Replaces the top-level items (a drop-down whose content arrives late).
     pub fn set_root(&mut self, items: Vec<Item>, cx: &mut Context<Self>) {
-        self.root = Rc::new(items);
+        self.root = Rc::new(without_stray_separators(items));
         self.root_gen += 1;
         self.open.clear();
         self.hl = None;
@@ -1094,11 +1178,8 @@ impl MenuView {
                 other => root.push(other.clone()),
             }
         }
-        // no separator at the end
-        while matches!(root.last(), Some(Item::Separator)) {
-            root.pop();
-        }
-        self.root = Rc::new(root);
+        // no separator at an end or two in a row: Windows' own rows came in with separators of their own (issue 4351)
+        self.root = Rc::new(without_stray_separators(root));
         self.root_gen += 1;
         // keep an open submenu above the inlined placeholder (e.g. Sort or Group on a slow phone background while "more" arrives at
         // the end, issue 1084), as `set_pending` does when a held-back row joins at the end
@@ -1127,6 +1208,7 @@ impl MenuView {
     }
 
     pub fn set_pending(&mut self, key: &'static str, p: Pending, cx: &mut Context<Self>) {
+        self.pending_since.remove(key);
         let empty = matches!(&p, Pending::Ready(v) if v.is_empty());
         // a held-back row whose items came: it joins the menu at the end
         if !empty && matches!(p, Pending::Ready(_)) && let Some(item) = self.held.remove(key) {
@@ -1162,10 +1244,54 @@ impl MenuView {
                 (Some(Pending::Ready(v)), _) if !v.is_empty() => v.clone(),
                 (Some(Pending::Ready(_) | Pending::Failed), Some(f)) | (None, Some(f)) => f.clone(),
                 (Some(Pending::Ready(_)), None) => Rc::new(vec![placeholder(crate::t!("Başka seçenek yok"))]),
-                (None, None) => Rc::new(vec![placeholder(crate::t!("Yükleniyor…"))]),
+                (None, None) => {
+                    // A submenu opened while still loading gets a deadline (issues 2115, 2756):
+                    // past it, the row degrades to the failure text instead of spinning for good.
+                    if pending_expired(self.pending_since.get(key).copied(), Instant::now()) {
+                        Rc::new(vec![placeholder(crate::t!("Seçenekler yüklenemedi"))])
+                    } else {
+                        Rc::new(vec![placeholder(crate::t!("Yükleniyor…"))])
+                    }
+                }
                 (Some(Pending::Failed), None) => Rc::new(vec![placeholder(crate::t!("Seçenekler yüklenemedi"))]),
             }),
             _ => None,
+        }
+    }
+
+    /// Marks a pending submenu `key` as opened at `now` (its loading deadline starts), unless
+    /// it already has a mark or has arrived.
+    fn note_pending_opened(&mut self, key: &'static str) {
+        if !self.pending.contains_key(key) {
+            self.pending_since.entry(key).or_insert_with(Instant::now);
+        }
+    }
+
+    /// Schedules a repaint at the earliest pending deadline (issues 2115, 2756), so a submenu
+    /// that never arrives degrades to the failure row on time instead of only when something
+    /// else repaints.
+    fn wake_at_deadlines(&self, cx: &mut Context<Self>) {
+        let Some(next) = self.pending_since.values().min().copied() else { return };
+        let wait = (PENDING_WAIT.saturating_sub(next.elapsed())).max(Duration::from_millis(50));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+    }
+
+    fn note_open_levels(&mut self) {
+        let levels = self.levels();
+        let mut lvl = 0usize;
+        let mut items = self.root.clone();
+        while let Some(&ix) = self.open.get(lvl) {
+            let Some(item) = items.get(ix).cloned() else { break };
+            if let Item::Sub { items: Sub::Pending { key, .. }, .. } = &item {
+                self.note_pending_opened(key);
+            }
+            let Some(next) = levels.get(lvl + 1).cloned() else { break };
+            items = next;
+            lvl += 1;
         }
     }
 
@@ -1197,6 +1323,8 @@ impl MenuView {
             Item::Sub { .. } => {
                 self.open.truncate(level);
                 self.open.push(ix);
+                self.note_open_levels();
+                self.wake_at_deadlines(cx);
                 self.hl = Some((level + 1, usize::MAX));
                 self.skip_to_selectable(1, cx);
                 cx.notify();
@@ -1228,6 +1356,8 @@ impl MenuView {
                 if is_sub {
                     m.open.push(ix);
                 }
+                m.note_open_levels();
+                m.wake_at_deadlines(cx);
                 cx.notify();
             });
         })
@@ -1342,8 +1472,9 @@ impl MenuView {
     }
 
     fn render_quick(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let m = liquid::metrics(self.liquid);
         let explorer_toolbar = self.explorer_context && self.quick.len() >= 4;
-        let mut row = h_flex().h(px(quick_h() - 1.)).px_1().items_center();
+        let mut row = h_flex().h(px(quick_row_h())).px_1().items_center();
         if explorer_toolbar {
             row = row.w_full();
         } else {
@@ -1383,7 +1514,11 @@ impl MenuView {
                 row = row.child(div().w(px(1.)).h(px(sized(30.))).bg(p.divider));
             }
         }
-        v_flex().child(row).child(div().h(px(1.)).mx(px(-liquid::metrics(self.liquid).pad_x)).bg(p.divider)).into_any_element()
+        v_flex()
+            .child(row)
+            .child(div().h(px(1.)).mx(px(-m.pad_x)).bg(p.divider))
+            .child(div().h(px(quick_sep_bottom(&m))))
+            .into_any_element()
     }
 
     fn capsule_row(&self, lv: usize, items: &[Item]) -> Capsule {
@@ -1788,7 +1923,16 @@ impl MenuView {
             // a bordered panel's border sits outside its content (the in-window fallback) or inside its window (the
             // popups): only the popups need the extra 2 px, and the in-window menus keep `level_height` (issue 1877)
             let bordered = self.bordered() && self.popup.is_some() && std::env::var_os("RF_INWINDOW_MENU").is_none();
-            let h = popup_height(items, quick, &m, bordered).min(max_h);
+            let wanted = popup_height(items, quick, &m, bordered);
+            let h = wanted.min(max_h);
+            // (remembered for `render_level`: a level that was given its whole height is never one that scrolls)
+            {
+                let mut fits = self.fits.borrow_mut();
+                if fits.len() <= lv {
+                    fits.resize(lv + 1, false);
+                }
+                fits[lv] = wanted <= max_h;
+            }
             let (x, y) = match out.last() {
                 None => {
                     let (px_, py_) = (f32::from(anchor.x), f32::from(anchor.y));
@@ -1804,7 +1948,7 @@ impl MenuView {
                     let parent_quick = lv == 1 && !self.quick.is_empty();
                     // (a parent that scrolls: where the row is now; the offset is 0 or below)
                     let scrolled = f32::from(self.scroll_of(lv - 1).offset().y);
-                    let row_y = py0 + m.pad_y + if parent_quick { quick_h() } else { 0. } + parent[..ix].iter().map(|i| i.height(&m)).sum::<f32>() + scrolled;
+                    let row_y = py0 + m.pad_y + if parent_quick { quick_h(&m) } else { 0. } + parent[..ix].iter().map(|i| i.height(&m)).sum::<f32>() + scrolled;
                     let mut x = px0 + self.width() - 2.;
                     if x + self.width() > right - EDGE {
                         x = px0 - self.width() + 2.;
@@ -1843,8 +1987,8 @@ impl MenuView {
         // fills its area is not more than the content, so it must not scroll (issue 1877)
         let bordered = self.bordered() && self.popup.is_some() && std::env::var_os("RF_INWINDOW_MENU").is_none();
         let cap = max_h.map(|mh| mh - if bordered { 2. } else { 0. });
-        let scroll = cap.is_some_and(|mh| full > mh + 0.5);
-        let list_max = cap.unwrap_or(full) - 2. * m.pad_y - if quick { quick_h() } else { 0. };
+        let scroll = level_scrolls(full, cap, self.fits.borrow().get(lv).copied());
+        let list_max = cap.unwrap_or(full) - 2. * m.pad_y - if quick { quick_h(&m) } else { 0. };
         let handle = self.scroll_of(lv);
         let mut list =
             v_flex().id(("menu-list", lv)).relative().when(scroll, |d| d.max_h(px(list_max)).overflow_y_scroll().track_scroll(&handle));
@@ -1996,7 +2140,7 @@ fn mnemonic_match(items: &[Item], current_hl: Option<usize>, ch: char) -> Mnemon
 
 #[cfg(test)]
 mod tests {
-    use super::{AfterClose, Capsule, Item, MenuIcon, MnemonicMatch, after_close, capsule_target, expand_sides, level_height, mnemonic_candidates, mnemonic_match, popup_height, should_reactivate_menu_owner, without_stray_separators};
+    use super::{AfterClose, Capsule, Item, Menu, MenuIcon, Quick, quick_into_rows, split_tip, MnemonicMatch, after_close, capsule_target, expand_sides, level_height, level_scrolls, mnemonic_candidates, mnemonic_match, popup_height, should_reactivate_menu_owner, without_stray_separators};
 
     /// Issue 1400: with the side buttons shown as rows, "Copy in quotation marks (Ctrl+Alt+C)" was the row's name; the shortcut
     /// belongs in the row's shortcut column, as the row above it has its own.
@@ -2040,12 +2184,33 @@ mod tests {
     }
 
     #[test]
+    fn a_quick_buttons_tip_splits_into_the_rows_name_and_its_shortcut() {
+        assert_eq!(split_tip("Cut  (Ctrl+X)"), ("Cut".to_string(), Some("Ctrl+X".to_string())));
+        assert_eq!(split_tip("Özellikler  (Alt+Enter)"), ("Özellikler".to_string(), Some("Alt+Enter".to_string())));
+        assert_eq!(split_tip("Share"), ("Share".to_string(), None));
+        // a name with brackets of its own is not cut
+        assert_eq!(split_tip("Copy (as path)"), ("Copy (as path)".to_string(), None));
+    }
+
+    #[test]
+    fn the_quick_buttons_become_rows_above_a_separator() {
+        let menu = Menu {
+            quick: vec![Quick::new(super::L::Copy, "Copy  (Ctrl+C)", true, |_, _| {}).key('c'), Quick::new(super::L::Share2, "Share", false, |_, _| {})],
+            items: rows(2, 0),
+        };
+        let out = quick_into_rows(menu);
+        assert!(out.quick.is_empty());
+        assert_eq!(out.items.len(), 2 + 1 + 2);
+        assert!(matches!(out.items[2], Item::Separator));
+    }
+
+    #[test]
     fn the_classic_menu_keeps_its_measures() {
         let m = metrics(false);
         // 4 px above and below, 32 px rows, 9 px separators: what the menu always was
         assert_eq!(level_height(&rows(5, 2), false, &m), 8.0 + 5.0 * 32.0 + 2.0 * 9.0);
-        // the quick row of icon buttons sits on top
-        assert_eq!(level_height(&rows(1, 0), true, &m), 8.0 + 45.0 + 32.0);
+        // the quick row of icon buttons sits on top (44 px row + 1 px divider + 4 px bottom separator gap)
+        assert_eq!(level_height(&rows(1, 0), true, &m), 8.0 + 49.0 + 32.0);
     }
 
     #[test]
@@ -2177,17 +2342,57 @@ mod tests {
         assert_eq!(menu_y(ay, bottom, 100., h), 100., "past the margin the menu is under the pointer");
     }
 
-    /// The rest of the placement: under the pointer when it fits, above it when it does not, never off the area.
+    /// The rest of the placement: under the pointer when it fits and only as far up as it must go when it does not.
     #[test]
     fn a_menu_stays_inside_the_area_around_the_pointer() {
         use super::menu_y;
         let (ay, bottom) = (0., 1080.);
-        assert_eq!(menu_y(ay, bottom, 1000., 600.), 400., "near the bottom it opens upwards");
+        assert_eq!(menu_y(ay, bottom, 1000., 600.), 472., "near the bottom its foot rests on the bottom edge");
+        assert_eq!(menu_y(ay, bottom, 480., 600.), 472., "a little too low moves it up by that little only");
         assert_eq!(menu_y(ay, bottom, 500., 1064.), 8., "taller than the area: from the top edge, scrolling");
         assert_eq!(menu_y(ay, bottom, 20., 300.), 20., "room below: under the pointer");
         assert_eq!(menu_y(ay, bottom, -40., 600.), 8., "the pointer above the area: the top edge, not the bottom");
         assert_eq!(menu_y(ay, bottom, 1200., 300.), 772., "the pointer below the area: the bottom edge, above it");
         // a menu at a display that does not start at the screen's top (a monitor above the main one)
         assert_eq!(menu_y(-1200., -120., -1190., 600.), -1190., "the pointer's own display is the area");
+    }
+
+    #[test]
+    fn quick_bar_height_includes_separator_bottom_gap() {
+        let m = super::liquid::metrics(false);
+        assert_eq!(super::quick_sep_bottom(&m), (m.sep_h - 1.) / 2.);
+        assert_eq!(super::quick_h(&m), super::quick_row_h() + 1. + (m.sep_h - 1.) / 2.);
+    }
+
+    /// Issues 2115, 2756: a lazy submenu opened while loading degrades after the wait instead of
+    /// standing at "Loading…" for good.
+    #[test]
+    fn a_pending_submenu_expires_after_the_wait() {
+        use std::time::{Duration, Instant};
+        let t = Instant::now();
+        assert!(!super::pending_expired(None, t), "never opened: not expired");
+        assert!(!super::pending_expired(Some(t), t), "just opened");
+        assert!(!super::pending_expired(Some(t), t + Duration::from_secs(4)));
+        assert!(super::pending_expired(Some(t), t + super::PENDING_WAIT + Duration::from_millis(1)), "past the wait");
+    }
+    /// Issues 3373 and 3384: a popup window is a whole number of device pixels high, so the area a level gets can be up to one
+    /// device pixel less than the height it asked for. Such a level fits and must not scroll; one that is really taller does.
+    #[test]
+    fn a_level_that_lost_a_device_pixel_to_the_window_does_not_scroll() {
+        for scale in [1.0f32, 1.25, 1.5, 1.75, 2.0, 2.25, 3.0] {
+            for tenth in 0..40 {
+                let full = 480.0 + tenth as f32 * 0.173;
+                // the window Windows makes: the height asked for, cut to whole device pixels
+                let area = (full * scale).floor() / scale;
+                assert!(!level_scrolls(full, Some(area), None), "{full} in {area} at {scale}");
+            }
+        }
+        assert!(level_scrolls(700.0, Some(480.0), None), "a level taller than the screen leaves room for still scrolls");
+        assert!(level_scrolls(482.0, Some(480.0), None));
+        assert!(!level_scrolls(700.0, None, None), "no area given: laid out at its own height");
+        // a level the layout gave its whole height never scrolls, even when its window came out several pixels short (issue 3535)
+        assert!(!level_scrolls(482.0, Some(478.0), Some(true)));
+        // one the screen cut short still does
+        assert!(level_scrolls(700.0, Some(480.0), Some(false)));
     }
 }

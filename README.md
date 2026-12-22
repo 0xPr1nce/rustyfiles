@@ -4,8 +4,12 @@
   <a href="README.zh-TW.md">繁體中文</a> ·
   <a href="README.ja.md">日本語</a> ·
   <a href="README.de.md">Deutsch</a> ·
+  <a href="README.hi.md">हिंदी</a> ·
+  <a href="README.ml.md">മലയാളം</a> ·
+  <a href="README.gu.md">ગુજરાતી</a> ·
   <a href="README.es.md">Español</a> ·
   <a href="README.fr.md">Français</a> ·
+  <a href="README.ar.md">العربية</a> ·
   <a href="README.pt-BR.md">Português (Brasil)</a> ·
   <a href="README.ru.md">Русский</a> ·
   <a href="README.tr.md">Türkçe</a>
@@ -43,7 +47,7 @@
   <a href="https://sourceforge.net/projects/rustyfiles/"><img alt="Download from SourceForge" src="https://img.shields.io/badge/SourceForge-232326?style=for-the-badge&logo=sourceforge&logoColor=white"></a>
   <br>
   <a href="https://rustyfiles.com"><img alt="Website" src="https://img.shields.io/badge/rustyfiles.com-232326?style=flat-square&logo=googlechrome&logoColor=white"></a>
-  <a href="https://discord.gg/K2banZ36zJ"><img alt="Join the Discord" src="https://img.shields.io/badge/Discord-5865F2?style=flat-square&logo=discord&logoColor=white"></a>
+  <a href="https://discord.gg/rustyfiles"><img alt="Join the Discord" src="https://img.shields.io/badge/Discord-5865F2?style=flat-square&logo=discord&logoColor=white"></a>
   <a href="https://github.com/sponsors/gelenmedya"><img alt="Sponsor on GitHub" src="https://img.shields.io/badge/Sponsor-EA4AAA?style=flat-square&logo=githubsponsors&logoColor=white"></a>
   <a href="https://www.buymeacoffee.com/ozerguzel"><img alt="Buy me a coffee" src="https://img.shields.io/badge/Buy_me_a_coffee-FFDD00?style=flat-square&logo=buymeacoffee&logoColor=black"></a>
   <br>
@@ -55,7 +59,7 @@
 > This is a false positive.** It is a machine-learning guess about the small launcher that the installer (Velopack) puts next to the
 > app. Since 1.1.6 that launcher is our own, built from this repository (`crates/rf-launcher`), in the installer, the portable zip and
 > every updated copy. We are still waiting for a code-signing certificate from SignPath Foundation to sign every release. The files have
-> been reported to Microsoft. Details and updates are in [#1200](https://github.com/gelenmedya/rustyfiles/issues/1200).
+> been reported to Microsoft. Details and updates are in [#1200](https://github.com/gelenmedya/rustyfiles/issues/1200). If Defender or your browser removes the download, try the [SourceForge mirror](https://sourceforge.net/projects/rustyfiles/): several people report that the same release downloads there without the warning.
 
 > [!IMPORTANT]
 > **Get rustyfiles only from this repository's [Releases](https://github.com/gelenmedya/rustyfiles/releases), from
@@ -390,9 +394,9 @@ Install, checked against its SHA-256 first, and removable at any time.
 Settings › Add-ons has two more, installed the same way and made by us (MIT): **HyperTask**, a task
 manager whose window never hangs ([source](https://github.com/gelenmedya/hypertask)), which the Dock can
 open instead of Windows' Task Manager, and **inalterm**, a GPU terminal for Windows (experimental,
-[source](https://github.com/gelenmedya/inalterm)). Only on main so far, in the next release: the page
-is a store of cards, each marked rustyfiles or Community, with a Themes part that installs a colour
-theme and applies it.
+[source](https://github.com/gelenmedya/inalterm)). The page is a store: a list
+whose rows open for details, each add-on marked rustyfiles or Community, with a Themes part that
+installs a colour theme and applies it.
 
 ## Experimental on Windows: HyperGlass, the Dock and the desktop
 
@@ -427,7 +431,7 @@ back if something goes wrong, and uninstalling puts everything back.
   <kbd>Win</kbd>+<kbd>Space</kbd> work, Windows Settings opens, and a screen snip is taken with
   <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>, the control centre's button or `rustyfiles --snip`; its
   notice can copy the text of the picture, read by Windows' own OCR.
-- **HyperMouse** (on main so far, off by default): the pointer's motion blurs, and the pointer grows
+- **HyperMouse** (off by default): the pointer's motion blurs, and the pointer grows
   when you shake the mouse.
 - **Brightness for every monitor.** Windows has a slider only for a laptop's own screen; the Dock's
   control centre has one for each monitor. External monitors are set over DDC/CI, which almost every
@@ -447,7 +451,7 @@ its own release. Apple silicon and Intel Macs with macOS 26 (Tahoe). It updates 
 
 ## Install
 
-> **Only download rustyfiles from this repository's Releases, [rustyfiles.com](https://rustyfiles.com), winget, Scoop, Homebrew or [SourceForge](https://sourceforge.net/projects/rustyfiles/).** rustyfiles.org and other look-alike sites are not ours: rustyfiles.org serves a copy with a hidden cryptocurrency miner ([#1204](https://github.com/gelenmedya/rustyfiles/issues/1204)).
+> **Only download rustyfiles from this repository's Releases, [rustyfiles.com](https://rustyfiles.com), Scoop, Homebrew or [SourceForge](https://sourceforge.net/projects/rustyfiles/).** rustyfiles.org and other look-alike sites are not ours: rustyfiles.org serves a copy with a hidden cryptocurrency miner ([#1204](https://github.com/gelenmedya/rustyfiles/issues/1204)).
 
 **Windows.** [Download rustyfiles-win-Setup.exe](https://github.com/gelenmedya/rustyfiles/releases/latest/download/rustyfiles-win-Setup.exe)
 (about 50 MB) and open it. If Windows says "Windows protected your PC", click **More info**, then
@@ -476,8 +480,9 @@ scoop install rustyfiles/rustyfiles
 ```
 
 **Portable or ARM64:** a portable zip and an ARM64 installer (`rustyfiles-win-arm64-Setup.exe`) are
-on the [Releases](https://github.com/gelenmedya/rustyfiles/releases) page. Windows 11 is required
-(Windows 10 is untested). A Linux port is in progress on main; there is no Linux download yet.
+on the [Releases](https://github.com/gelenmedya/rustyfiles/releases) page. Windows 11 is recommended; rustyfiles
+also runs on Windows 10, where it is tested less and a few Windows 11 looks (such as Mica) fall back to a plain one.
+Experimental Linux packages (.deb, .rpm and AppImage, for x86-64 and ARM) are on the same page since 1.3.2.
 
 **Folders and <kbd>Win</kbd>+<kbd>E</kbd> in rustyfiles:** turn on Settings › Advanced › Set as
 default file manager. You can turn it off any time.
@@ -491,6 +496,15 @@ starts, this PowerShell command gives every app Windows' own dialog back:
 
 ```powershell
 Remove-Item -Recurse "HKCU:\Software\Classes\CLSID\{DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7}", "HKCU:\Software\Classes\CLSID\{C0B4E2F3-BA21-4773-8DBA-335EC946EB8B}"
+```
+
+**No folder opens any more** ("Windows cannot access the specified device, path, or file") after a
+virus scanner removed rustyfiles' files? The entry that sends folders to rustyfiles is still there and
+points at a program that is gone. Open PowerShell (Win+R, `powershell`) and give folders back to File
+Explorer:
+
+```powershell
+Remove-Item -Recurse "HKCU:\Software\Classes\Folder\shell\open", "HKCU:\Software\Classes\Folder\shell\explore", "HKCU:\Software\Classes\rustyfiles.Archive" -ErrorAction SilentlyContinue
 ```
 
 </details>
@@ -514,7 +528,7 @@ cd rustyfiles
 
 </details>
 
-**Questions or ideas?** Come say hi on [Discord](https://discord.gg/K2banZ36zJ), or visit
+**Questions or ideas?** Come say hi on [Discord](https://discord.gg/rustyfiles), or visit
 [rustyfiles.com](https://rustyfiles.com).
 
 ## Under the hood
@@ -625,6 +639,14 @@ beta on the same core, and a Linux port is growing on main. Bug reports and pull
 - [Scoop](https://scoop.sh), from its own bucket (see [Install](#install))
 - [Homebrew](https://brew.sh), from its own tap (see [Install](#install))
 
+## Contributors
+
+More than a hundred people have sent code to rustyfiles. The ones who have done the most so far: [oakawol](https://github.com/oakawol), [denfry](https://github.com/denfry), [ElectroUndead](https://github.com/ElectroUndead), [pham-noah](https://github.com/pham-noah), [MSedgeMC](https://github.com/MSedgeMC), [NKrN2](https://github.com/NKrN2), [jokwa135](https://github.com/jokwa135), [ericplane](https://github.com/ericplane), [EgeKayseri](https://github.com/EgeKayseri), [RightFS](https://github.com/RightFS), [Ruchir317](https://github.com/Ruchir317), [JosueMeserom](https://github.com/JosueMeserom).
+
+They found and reported security problems privately, so they could be fixed before anyone else knew: [Ruchir317](https://github.com/Ruchir317), [ericplane](https://github.com/ericplane), [nqt-mnm](https://github.com/nqt-mnm), [Liam-G](https://github.com/Liam-G), [AlvistCruise](https://github.com/AlvistCruise), [pmrochen](https://github.com/pmrochen).
+
+Everyone who opened an issue, tested a beta or answered someone on Discord is part of this too. The full list is on [GitHub](https://github.com/gelenmedya/rustyfiles/graphs/contributors).
+
 ## Supporters
 
 rustyfiles is free and stays free. These people support its work on [GitHub Sponsors](https://github.com/sponsors/gelenmedya) and [Buy Me a Coffee](https://buymeacoffee.com/ozerguzel). Thank you!
@@ -655,7 +677,9 @@ Built with [windows-rs](https://github.com/microsoft/windows-rs), [Velopack](htt
 [notify](https://github.com/notify-rs/notify) and many more crates. The pictures use
 [Bricolage Grotesque](https://github.com/ateliertriay/bricolage) by Atelier Triay,
 [Instrument Sans](https://fonts.google.com/specimen/Instrument+Sans) and
-[Doto](https://fonts.google.com/specimen/Doto).
+[Doto](https://fonts.google.com/specimen/Doto). The built-in interface font Inal Sans is
+[Cal Sans UI](https://github.com/calcom/sans-ui) by Mark Davis, renamed and hinted (SIL OFL 1.1, in
+`crates/rf-app/assets/fonts`).
 
 ## Code signing policy
 

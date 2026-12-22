@@ -307,7 +307,7 @@ fn uri_of(p: &Path) -> String {
 }
 
 /// A thumbnailer's `Exec=` line split into words, with its quotes.
-fn split_args(s: &str) -> Vec<String> {
+pub(crate) fn split_args(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut quote: Option<char> = None;

@@ -197,6 +197,24 @@ pub fn sign_in_error(text: &str) -> bool {
     [1326u32, 86, 1244].iter().any(|c| text == crate::listing::ListError::Os(*c).to_string())
 }
 
+/// Whether the folder at `path` should ask for a sign in after the listing error `text`.
+/// The refusals above count. Access denied inside a hidden share such as `\\remotePC\c$` counts too.
+/// An admin share belongs to the administrators of that PC. The current sign in is often refused there
+/// while another name would be let in.
+/// Explorer asks for that name (issue 2587). Access denied in an ordinary share stays a plain refusal.
+pub fn sign_in_wanted(path: &Path, text: &str) -> bool {
+    if sign_in_error(text) {
+        return true;
+    }
+    if text != crate::listing::ListError::AccessDenied.to_string() {
+        return false;
+    }
+    match sign_in_place(path) {
+        Some(SignInPlace::Share(share)) => share.rsplit('\\').next().is_some_and(|name| name.ends_with('$')),
+        _ => false,
+    }
+}
+
 /// Windows' own sign-in window for the place a refused network folder is in, and the connection made with what is typed there. True
 /// when it is connected now. Blocks until the window is answered: call it off the UI thread.
 ///
@@ -253,6 +271,17 @@ mod tests {
         assert!(!sign_in_error(&ListError::Os(87).to_string()));
         assert!(!sign_in_error(&ListError::AccessDenied.to_string()));
         assert!(!sign_in_error(&ListError::NetworkPath.to_string()));
+    }
+
+    #[test]
+    fn access_denied_in_an_admin_share_asks_for_a_sign_in() {
+        use crate::listing::ListError;
+        let denied = ListError::AccessDenied.to_string();
+        assert!(sign_in_wanted(Path::new(r"\\remotePC\c$"), &denied));
+        assert!(sign_in_wanted(Path::new(r"\\remotePC\c$\Users"), &denied));
+        assert!(!sign_in_wanted(Path::new(r"\\nas\media"), &denied));
+        assert!(!sign_in_wanted(Path::new(r"C:\Users"), &denied));
+        assert!(sign_in_wanted(Path::new(r"\\nas\media"), &ListError::Os(1326).to_string()));
     }
 
     #[test]

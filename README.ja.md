@@ -6,6 +6,7 @@
   <a href="README.de.md">Deutsch</a> ·
   <a href="README.es.md">Español</a> ·
   <a href="README.fr.md">Français</a> ·
+  <a href="README.ar.md">العربية</a> ·
   <a href="README.pt-BR.md">Português (Brasil)</a> ·
   <a href="README.ru.md">Русский</a> ·
   <a href="README.tr.md">Türkçe</a>
@@ -45,7 +46,7 @@
   <a href="https://sourceforge.net/projects/rustyfiles/"><img alt="Download from SourceForge" src="https://img.shields.io/badge/SourceForge-232326?style=for-the-badge&logo=sourceforge&logoColor=white"></a>
   <br>
   <a href="https://rustyfiles.com"><img alt="ウェブサイト" src="https://img.shields.io/badge/rustyfiles.com-232326?style=flat-square&logo=googlechrome&logoColor=white"></a>
-  <a href="https://discord.gg/K2banZ36zJ"><img alt="Discord に参加" src="https://img.shields.io/badge/Discord-5865F2?style=flat-square&logo=discord&logoColor=white"></a>
+  <a href="https://discord.gg/rustyfiles"><img alt="Discord に参加" src="https://img.shields.io/badge/Discord-5865F2?style=flat-square&logo=discord&logoColor=white"></a>
   <a href="https://github.com/sponsors/gelenmedya"><img alt="GitHub でスポンサーになる" src="https://img.shields.io/badge/Sponsor-EA4AAA?style=flat-square&logo=githubsponsors&logoColor=white"></a>
   <a href="https://www.buymeacoffee.com/ozerguzel"><img alt="コーヒーをおごる" src="https://img.shields.io/badge/Buy_me_a_coffee-FFDD00?style=flat-square&logo=buymeacoffee&logoColor=black"></a>
   <br>
@@ -55,7 +56,7 @@
 > [!WARNING]
 > **Microsoft Defender などのウイルス対策ソフトが、ダウンロードしたファイルをトロイの木馬（例: "Trojan:Win32/Wacatac.B!ml"）として検出することがあります。これは誤検知です。**
 > 機械学習による推定で、インストーラー（Velopack）がアプリの横に置く小さなランチャーが対象です。1.1.6 以降、このランチャーはこのリポジトリからビルドした独自のもの（`crates/rf-launcher`）で、インストーラー、ポータブル zip、更新済みのすべてのコピーに入っています。
-> すべてのリリースに署名するため、SignPath Foundation のコード署名証明書を引き続き待っています。ファイルは Microsoft に報告済みです。詳細と最新情報は [#1200](https://github.com/gelenmedya/rustyfiles/issues/1200) をご覧ください。
+> すべてのリリースに署名するため、SignPath Foundation のコード署名証明書を引き続き待っています。ファイルは Microsoft に報告済みです。詳細と最新情報は [#1200](https://github.com/gelenmedya/rustyfiles/issues/1200) をご覧ください。 Defender やブラウザーがダウンロードを削除する場合は、[SourceForge のミラー](https://sourceforge.net/projects/rustyfiles/)をお試しください。同じリリースがそちらでは警告なしでダウンロードできたという報告が複数あります。
 
 > [!IMPORTANT]
 > **rustyfiles は、このリポジトリの [Releases](https://github.com/gelenmedya/rustyfiles/releases)、[rustyfiles.com](https://rustyfiles.com)（ここにリンクしています）、[Scoop バケット](https://github.com/gelenmedya/scoop-rustyfiles)、または [SourceForge のミラー](https://sourceforge.net/projects/rustyfiles/) からだけ入手してください。**
@@ -283,7 +284,7 @@ rustyfiles 独自のダウンロードマネージャーで、アドオンです
 
 ## アドオン
 
-設定 › アドオンには、同じ方法でインストールできる自作のアドオンがあと2つあります（MIT）。ウィンドウが固まらないタスクマネージャー **HyperTask**（[ソース](https://github.com/gelenmedya/hypertask)）は、Dock から Windows のタスクマネージャーの代わりに開けます。もう1つは Windows 用の GPU ターミナル **inalterm**（実験的、[ソース](https://github.com/gelenmedya/inalterm)）です。今のところ main のみで、次のリリースから: このページは、rustyfiles か Community の印が付いたカードのストアになり、カラーテーマをインストールして適用するテーマの部分が加わります。
+設定 › アドオンには、同じ方法でインストールできる自作のアドオンがあと2つあります（MIT）。ウィンドウが固まらないタスクマネージャー **HyperTask**（[ソース](https://github.com/gelenmedya/hypertask)）は、Dock から Windows のタスクマネージャーの代わりに開けます。もう1つは Windows 用の GPU ターミナル **inalterm**（実験的、[ソース](https://github.com/gelenmedya/inalterm)）です。このページはストアです。行を開くと詳細が表示される一覧で、各アドオンには rustyfiles か Community の印が付き、カラーテーマをインストールして適用するテーマの部分もあります。
 
 ## Windows での実験的機能: HyperGlass、Dock、デスクトップ
 
@@ -302,7 +303,7 @@ rustyfiles 独自のダウンロードマネージャーで、アドオンです
 - **Dock のスタイル**（設定 › Dock）: 別々の島か1本のバーか。アプリをスタートと検索のすぐ隣に置くこともできます。
 - **HyperIsland**（設定 › Dock › HyperIsland、既定ではオフ）: 真ん中の島が上へ伸びて、いま変わったことを見せます。音量、明るさ、始まった曲、ヘッドセット、充電器、キーボードの言語、安全に取り外せる USB ドライブです。
 - **シェルとして。** Explorer がなくても <kbd>Win</kbd>+<kbd>R</kbd>、<kbd>Win</kbd>+<kbd>I</kbd>、<kbd>Win</kbd>+<kbd>Space</kbd> が動き、Windows の設定が開き、スクリーンショットは <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>、コントロールセンターのボタン、または `rustyfiles --snip` で撮れます。その通知は、Windows 自身の OCR で読み取った画像内の文字をコピーできます。
-- **HyperMouse**（今のところ main のみ、既定ではオフ）: ポインターの動きがぼやけ、マウスを振るとポインターが大きくなります。
+- **HyperMouse**（既定ではオフ）: ポインターの動きがぼやけ、マウスを振るとポインターが大きくなります。
 - **すべてのモニターの明るさ。** Windows は、ノートPCの画面にしかスライダーを持っていません。Dock のコントロールセンターは、モニターごとにスライダーを持ちます。外部モニターは DDC/CI で設定します。過去15年のほとんどのデスクトップモニターは、DisplayPort、HDMI、DVI 上でこれを話します。モニターにスライダーがない場合は、そのモニター自身のメニューで DDC/CI がオンかを確認してください。一部のドックや KVM スイッチ、アダプターはこれを通しません。
 
 </details>
@@ -313,7 +314,7 @@ rustyfiles 独自のダウンロードマネージャーで、アドオンです
 
 ## インストール
 
-> **rustyfiles は、このリポジトリの Releases、[rustyfiles.com](https://rustyfiles.com)、winget、Scoop、[SourceForge](https://sourceforge.net/projects/rustyfiles/) からのみダウンロードしてください。** rustyfiles.org などの似たサイトは私たちのものではありません。rustyfiles.org は隠れた暗号資産マイナー入りのコピーを配布しています（[#1204](https://github.com/gelenmedya/rustyfiles/issues/1204)）。
+> **rustyfiles は、このリポジトリの Releases、[rustyfiles.com](https://rustyfiles.com)、Scoop、[SourceForge](https://sourceforge.net/projects/rustyfiles/) からのみダウンロードしてください。** rustyfiles.org などの似たサイトは私たちのものではありません。rustyfiles.org は隠れた暗号資産マイナー入りのコピーを配布しています（[#1204](https://github.com/gelenmedya/rustyfiles/issues/1204)）。
 
 **Windows。** [rustyfiles-win-Setup.exe をダウンロード](https://github.com/gelenmedya/rustyfiles/releases/latest/download/rustyfiles-win-Setup.exe)（約 50 MB）して開きます。Windows に「Windows によって PC が保護されました」と表示されたら、**詳細情報** をクリックしてから **実行** をクリックしてください。インストーラーはまだコード署名されておらず、すべてのリリースは [VirusTotal](https://www.virustotal.com) でスキャンされています（レポートはリリースノートの末尾にリンクされています）。rustyfiles は自動で開き、スタートメニューに入ります。管理者パスワードは不要で、更新はバックグラウンドで静かにインストールされます。
 
@@ -329,7 +330,7 @@ scoop bucket add rustyfiles https://github.com/gelenmedya/scoop-rustyfiles
 scoop install rustyfiles/rustyfiles
 ```
 
-**ポータブル版または ARM64 版:** ポータブルの zip と ARM64 版インストーラー（`rustyfiles-win-arm64-Setup.exe`）が [Releases](https://github.com/gelenmedya/rustyfiles/releases) ページにあります。Windows 11 が必要です（Windows 10 では未検証）。Linux 版は main で進行中で、Linux 向けのダウンロードはまだありません。
+**ポータブル版または ARM64 版:** ポータブルの zip と ARM64 版インストーラー（`rustyfiles-win-arm64-Setup.exe`）が [Releases](https://github.com/gelenmedya/rustyfiles/releases) ページにあります。Windows 11 を推奨します。Windows 10 でも動作しますが、テストは少なめで、Mica など Windows 11 の一部の見た目は無地になります。1.3.2 から、実験的な Linux パッケージ（.deb、.rpm、AppImage、x86-64 と ARM 向け）も同じページにあります。
 
 **rustyfiles でフォルダーと <kbd>Win</kbd>+<kbd>E</kbd>:** 設定 › 詳細設定 › 既定のファイルマネージャーとして設定 をオンにします。いつでもオフにできます。
 
@@ -360,7 +361,7 @@ cd rustyfiles
 
 </details>
 
-**質問やアイデアはありますか?** [Discord](https://discord.gg/K2banZ36zJ) で声をかけてください。または [rustyfiles.com](https://rustyfiles.com) をご覧ください。
+**質問やアイデアはありますか?** [Discord](https://discord.gg/rustyfiles) で声をかけてください。または [rustyfiles.com](https://rustyfiles.com) をご覧ください。
 
 ## 内部構造
 
@@ -457,6 +458,14 @@ rustyfiles はまだ若く、作者は Explorer の代わりに毎日使って�
 - [Awesome GPUI](https://github.com/zed-industries/awesome-gpui#productivity)（Productivity の項目）
 - [Awesome Rust](https://github.com/rust-unofficial/awesome-rust#file-manager)（File manager の項目）
 - [Scoop](https://scoop.sh)（独自のバケットから。[インストール](#インストール)を参照）
+
+## コントリビューター
+
+rustyfiles には 100 人以上がコードを送ってくれました。これまでに特に多く貢献してくれた方々：[oakawol](https://github.com/oakawol), [denfry](https://github.com/denfry), [ElectroUndead](https://github.com/ElectroUndead), [pham-noah](https://github.com/pham-noah), [MSedgeMC](https://github.com/MSedgeMC), [NKrN2](https://github.com/NKrN2), [jokwa135](https://github.com/jokwa135), [ericplane](https://github.com/ericplane), [EgeKayseri](https://github.com/EgeKayseri), [RightFS](https://github.com/RightFS), [Ruchir317](https://github.com/Ruchir317), [JosueMeserom](https://github.com/JosueMeserom)。
+
+セキュリティ上の問題を見つけて非公開で報告し、ほかの誰かに知られる前に修正できるようにしてくれた方々：[Ruchir317](https://github.com/Ruchir317), [ericplane](https://github.com/ericplane), [nqt-mnm](https://github.com/nqt-mnm), [Liam-G](https://github.com/Liam-G), [AlvistCruise](https://github.com/AlvistCruise), [pmrochen](https://github.com/pmrochen)。
+
+Issue を立ててくれた方、ベータを試してくれた方、Discord で誰かに答えてくれた方も皆その一員です。全員の一覧は [GitHub](https://github.com/gelenmedya/rustyfiles/graphs/contributors) にあります。
 
 ## サポーター
 

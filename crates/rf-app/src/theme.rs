@@ -13,6 +13,8 @@ pub struct Palette {
     pub titlebar_bg: Hsla,
     pub sidebar_bg: Hsla,
     pub content_bg: Hsla,
+    /// Optional address bar background from `theme.toml` (`address_bar_bg`, issue 4162); falls back to `content_bg`.
+    pub address_bar_bg: Option<Hsla>,
     pub address_bg: Hsla,
     pub toolbar_bg: Hsla,
     /// Opaque surface for menus, dialogs and inputs that float over other content.
@@ -144,6 +146,7 @@ impl Palette {
             titlebar_bg: hexa(0xEBEBEB, 0.0),
             sidebar_bg: hexa(0xFFFFFF, 0.0),
             content_bg: hexa(0xFFFFFF, 0.50),
+            address_bar_bg: None,
             address_bg: hexa(0x000000, 0.0),
             toolbar_bg: hexa(0x000000, 0.0),
             card_bg: hex(0xF9F9F9),
@@ -175,6 +178,7 @@ impl Palette {
             titlebar_bg: hexa(0x000000, 0.0),
             sidebar_bg: hexa(0x000000, 0.0),
             content_bg: hex(0x000000),
+            address_bar_bg: None,
             address_bg: hexa(0x000000, 0.0),
             toolbar_bg: hexa(0x000000, 0.0),
             card_bg: hex(0x0A0A0A),
@@ -206,6 +210,7 @@ impl Palette {
             // darker than Fluent's LayerFill (#3A3A3A 30%), close to Explorer's content pane
             // (~#1B1B1B over Mica): calmer, less desktop tint behind the files
             content_bg: hexa(0x141414, 0.45),
+            address_bar_bg: None,
             address_bg: hexa(0x000000, 0.0),
             toolbar_bg: hexa(0x000000, 0.0),
             card_bg: hex(0x2C2C2C),
@@ -289,8 +294,9 @@ impl Palette {
             apply_explorer_light(&mut p, window.is_window_active(), material);
         }
         if crate::settings::solid_backdrop() {
-            // "Solid" material: Windows 11's plain window color instead of Mica
-            p.window_bg = if p.dark { hex(0x202020) } else { hex(0xF3F3F3) };
+            // "Solid" material: Windows 11's plain window color instead of Mica. The Black theme stays pure black:
+            // its bars and rail are clear, so a grey window ground showed through them as a tinted band (issue 2768)
+            p.window_bg = solid_window_bg(&p, crate::settings::theme_override() == crate::settings::ThemePref::Black);
         }
         // Linux (issue 2): no Mica or Acrylic is painted behind the window there; the window is see-through and the compositor's blur
         // (Hyprland, KWin) shows through it instead, so the window's own tint carries the material: nearly opaque for Mica, clearer
@@ -342,8 +348,24 @@ impl Palette {
     /// one the "Solid" material has. For the Open / Save window: it opens over another program's window, and a see-through material showed that program
     /// and the desktop through the file list.
     pub fn matte(mut self) -> Self {
-        self.window_bg = if self.dark { hex(0x202020) } else { hex(0xF3F3F3) };
+        self.window_bg = solid_window_bg(&self, black_popups());
         self
+    }
+
+    /// Address bar background: `address_bar_bg` from `theme.toml` when set, else `content_bg` (issue 4162).
+    pub fn address_bar_fill(&self) -> Hsla {
+        self.address_bar_bg.unwrap_or(self.content_bg)
+    }
+}
+
+/// The plain window ground of the "Solid" material: Windows 11's own colour, or pure black on the Black theme.
+fn solid_window_bg(p: &Palette, black_theme: bool) -> Hsla {
+    if black_theme {
+        hex(0x000000)
+    } else if p.dark {
+        hex(0x202020)
+    } else {
+        hex(0xF3F3F3)
     }
 }
 
@@ -394,6 +416,36 @@ pub fn window_material(wanted: WindowBackgroundAppearance) -> WindowBackgroundAp
 /// while the material is Solid, so that GPUI draws its text with ClearType. These windows paint their own ground in Solid anyway.
 pub fn cleartype_material(wanted: WindowBackgroundAppearance) -> WindowBackgroundAppearance {
     if cleartype_solid() { WindowBackgroundAppearance::Opaque } else { window_material(wanted) }
+}
+
+/// The material of the Properties window. On Linux there are no system materials, so [`cleartype_material`] is always opaque, yet the
+/// main window still shows Acrylic as a plain see-through window (`main_window_material`); Properties follows it, or it stayed solid
+/// beside a see-through main window. Windows keeps asking [`cleartype_material`] (Windows 10 has Acrylic in the main window only, issue 78).
+pub fn properties_material() -> WindowBackgroundAppearance {
+    if properties_acrylic() { WindowBackgroundAppearance::Blurred } else { cleartype_material(WindowBackgroundAppearance::MicaBackdrop) }
+}
+
+/// Whether Properties is see-through now: see [`properties_material`].
+pub fn properties_acrylic() -> bool {
+    properties_acrylic_for(cfg!(target_os = "linux"), crate::settings::backdrop_kind(), black_popups())
+}
+
+/// Pure check behind [`properties_acrylic`]. The Black theme stays opaque, as in the main window.
+fn properties_acrylic_for(linux: bool, kind: crate::settings::BackdropPref, black: bool) -> bool {
+    linux && !black && kind == crate::settings::BackdropPref::Acrylic
+}
+
+/// Whether the Properties and HyperDownload windows get HyperGlass now: the same switch as the main window (the Glass material, or
+/// `RUSTYFILES_GLASS=1` for one run), never in the Black theme, and only where the engine runs (Windows). They open on Mica and
+/// turn see-through once the engine has drawn (`glass_watch::WindowGlass`).
+pub fn window_glass() -> bool {
+    let kind = if crate::glass::forced() { crate::settings::BackdropPref::Glass } else { crate::settings::backdrop_kind() };
+    window_glass_for(cfg!(windows), kind, crate::settings::glass_available(), black_popups())
+}
+
+/// Pure check behind [`window_glass`].
+fn window_glass_for(windows: bool, kind: crate::settings::BackdropPref, available: bool, black: bool) -> bool {
+    windows && available && !black && kind == crate::settings::BackdropPref::Glass
 }
 
 /// Whether [`cleartype_material`] makes windows opaque now.
@@ -539,6 +591,26 @@ pub const ROW_H: Pixels = px(30.);
 pub const TITLEBAR_H: Pixels = px(40.);
 
 /// The file manager window's tab row: [`TITLEBAR_H`], or 32 with "Compact window" (the tabs are 28 high and stand at its bottom).
+/// `top` laid over `base` at `amount` (0..=1) of its opacity, as one layer is painted over another: the accent washes of the window's
+/// top (`Settings::accent_active_tab` and its neighbours). A clear `base` (a bar over Mica) gets the wash alone, so the backdrop still
+/// shows through it.
+pub fn wash(base: Hsla, top: Hsla, amount: f32) -> Hsla {
+    let (b, t) = (base.to_rgb(), top.to_rgb());
+    let a = amount.clamp(0., 1.) * t.a;
+    let out = a + b.a * (1. - a);
+    if out <= 0. {
+        return base;
+    }
+    let ch = |tc: f32, bc: f32| (tc * a + bc * b.a * (1. - a)) / out;
+    Rgba { r: ch(t.r, b.r), g: ch(t.g, b.g), b: ch(t.b, b.b), a: out }.into()
+}
+
+/// How strong the accent wash of the window's top is: light, so it tints rather than paints (a stronger one was found too much), and a
+/// little stronger in the dark theme, where a pale wash disappears.
+pub fn accent_wash_amount(p: &Palette) -> f32 {
+    if p.dark { 0.12 } else { 0.08 }
+}
+
 pub fn titlebar_h() -> Pixels {
     if crate::settings::compact_window() { px(32.) } else { TITLEBAR_H }
 }
@@ -577,7 +649,30 @@ pub fn command_bar_h(explorer: bool) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Palette, apply_explorer_light, glass_bar_wash, glass_washes};
+    use super::{Palette, apply_explorer_light, glass_bar_wash, glass_washes, hex, properties_acrylic_for, solid_window_bg, window_glass_for};
+
+    #[test]
+    fn other_windows_get_glass_only_for_the_glass_material_on_windows_outside_black() {
+        use crate::settings::BackdropPref as B;
+        assert!(window_glass_for(true, B::Glass, true, false));
+        // no engine (Linux), the plain-fallback switch, or the Black theme: the window keeps its Mica as before
+        assert!(!window_glass_for(false, B::Glass, true, false));
+        assert!(!window_glass_for(true, B::Glass, false, false));
+        assert!(!window_glass_for(true, B::Glass, true, true));
+        for kind in [B::Mica, B::MicaAlt, B::Acrylic, B::Solid] {
+            assert!(!window_glass_for(true, kind, true, false));
+        }
+    }
+
+    #[test]
+    fn properties_is_see_through_only_for_acrylic_on_linux() {
+        use crate::settings::BackdropPref as B;
+        assert!(properties_acrylic_for(true, B::Acrylic, false));
+        assert!(!properties_acrylic_for(true, B::Acrylic, true));
+        assert!(!properties_acrylic_for(true, B::Mica, false));
+        assert!(!properties_acrylic_for(true, B::Solid, false));
+        assert!(!properties_acrylic_for(false, B::Acrylic, false));
+    }
 
     #[test]
     fn primary_dialog_hover_does_not_cover_the_fill_or_focus_ring() {
@@ -666,6 +761,13 @@ mod tests {
         assert_ne!(solid_active.titlebar_bg, solid_inactive.titlebar_bg);
         assert_ne!(solid_active.tab_active, solid_inactive.tab_active);
         assert_eq!(solid_active.address_bg.a, 1.0);
+    }
+
+    #[test]
+    fn solid_material_keeps_the_black_theme_pure_black() {
+        assert_eq!(solid_window_bg(&Palette::black(), true), hex(0x000000));
+        assert_eq!(solid_window_bg(&Palette::dark(), false), hex(0x202020));
+        assert_eq!(solid_window_bg(&Palette::light(), false), hex(0xF3F3F3));
     }
 
     #[test]

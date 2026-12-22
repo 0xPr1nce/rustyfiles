@@ -148,7 +148,7 @@ impl DesktopView {
             cx.spawn(async move |_, cx| {
                 if let Ok(Some(dir)) = rx.await {
                     // (always locked: the user's profile folder is not a thing to rename or re-attribute from the desktop)
-                    cx.update(|cx| crate::properties_view::open_with(vec![dir], images, true, cx));
+                    cx.update(|cx| crate::properties_view::open_with(vec![dir], images, crate::properties_view::Lock::ReadOnly, cx));
                 }
             })
             .detach();
@@ -184,6 +184,20 @@ impl DesktopView {
 
     // ---------- shortcuts, Open with ----------
 
+    /// "Dock'a sabitle": pins the selected virtual icon, folder, shortcut, or app to the dock.
+    pub(super) fn pin_selection_to_dock(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.selection_ids().into_iter().next() else { return };
+        let Some(it) = self.item(&id).cloned() else { return };
+        let name = self.shown_name(&it, false);
+        match it.origin {
+            Origin::Virtual(kind) => crate::dock::own_pins::pin_desktop_virtual(kind, name, cx),
+            _ => {
+                let Some(path) = self.path_of(&id) else { return };
+                crate::dock::own_pins::pin_desktop_path(path, it.is_dir, name, cx);
+            }
+        }
+    }
+
     /// "Kısayol oluştur": a shortcut to each selected file or folder, on the user's own Desktop.
     pub(super) fn create_shortcuts(&mut self, cx: &mut Context<Self>) {
         if let Err(why) = policy::add_to_desktop(self.read_only()) {
@@ -205,7 +219,7 @@ impl DesktopView {
         let at = self.take_menu_point(Via::Menu);
         // GetClipboardData can block on a slow source app
         let (tx, rx) = oneshot::channel();
-        rf_win::sta::run(move |owner| {
+        rf_win::sta::run_clipboard(move |owner| {
             let _ = tx.send(rf_win::clipboard::get_files(owner).map_err(|e| log::warn!("desktop paste shortcut: {e:#}")).ok().flatten());
         });
         cx.spawn(async move |this, cx| {
@@ -301,14 +315,8 @@ impl DesktopView {
 
     pub(super) fn open_terminal_here(&mut self) {
         if let Some(dir) = self.backend.as_ref().and_then(|b| b.target_dir()) {
-            let spawned = std::thread::Builder::new().name("rf-op-terminal".into()).spawn(move || {
-                if let Err(e) = rf_win::shell::open_terminal(&dir) {
-                    log::warn!("desktop: terminal: {e:#}");
-                }
-            });
-            if let Err(e) = spawned {
-                log::warn!("desktop: could not start a terminal: {e}");
-            }
+            // (the folder view's path: inalterm when it is the terminal chosen, off the UI thread; a Discord report, 2026-12-19)
+            crate::ctx_menu::open_terminal(dir);
         }
     }
 

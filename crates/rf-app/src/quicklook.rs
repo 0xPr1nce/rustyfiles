@@ -84,6 +84,7 @@ fn start(exe: &Path) -> bool {
 
 /// The Store package is installed for this user (its key in the package repository). Asking Explorer for a package that is not
 /// there would show the user an error window.
+#[cfg(windows)]
 fn store_installed() -> bool {
     let family = STORE_AUMID.split('!').next().unwrap_or_default();
     let (name, publisher) = family.split_once('_').unwrap_or((family, ""));
@@ -92,6 +93,11 @@ fn store_installed() -> bool {
         return false;
     };
     packages.keys().is_ok_and(|mut keys| keys.any(|k| k.starts_with(name) && k.ends_with(publisher)))
+}
+
+#[cfg(not(windows))]
+fn store_installed() -> bool {
+    false
 }
 
 /// Space: QuickLook opens `path`, or closes the preview of it. Starts QuickLook when it is not running; false when it could not be
@@ -123,10 +129,30 @@ pub fn follow(path: &Path) {
 static USED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static FOLLOWED: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
 
+/// The real file QuickLook can open for `path`: an item inside an archive has no file of its own
+/// on disk so it is extracted first and the copy is handed over (issue 2998). DirectLook already
+/// did this through `archive_view::look_send`. Blocking: call it on a worker.
+fn real_path(path: PathBuf) -> Option<PathBuf> {
+    if path.exists() || crate::archive_view::split_inside(&path).is_none() {
+        return Some(path);
+    }
+    crate::archive_view::real_copy(&path)
+}
+
+/// Whether following the selection to `path` is worth extracting it: passing over a big member
+/// of an archive must not decode it on the way. The same limit DirectLook follows with.
+fn follow_worth_extracting(path: &Path, size: u64) -> bool {
+    crate::archive_view::split_inside(path).is_none() || size <= crate::archive_view::PREVIEW_EXTRACT_MAX
+}
+
 /// Space in the list with QuickLook chosen: on a worker, as everything here blocks.
 pub fn space(path: PathBuf, exe: PathBuf) {
     *FOLLOWED.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.clone());
     std::thread::spawn(move || {
+        let Some(path) = real_path(path) else {
+            log::warn!("quicklook: Space on an archive item that could not be extracted");
+            return;
+        };
         let ok = toggle(&path, &exe);
         log::info!("quicklook: Space on {} -> {}", path.display(), if ok { "sent" } else { "not reached" });
         if ok {
@@ -136,7 +162,8 @@ pub fn space(path: PathBuf, exe: PathBuf) {
 }
 
 /// The focused item of the active list (each frame): once QuickLook has been used, a new item is sent to it with `Switch`.
-pub fn selection_is(path: &Path) {
+/// An item inside an archive is extracted first so the preview can follow into an archive too.
+pub fn selection_is(path: &Path, size: u64) {
     if !USED.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
@@ -145,8 +172,15 @@ pub fn selection_is(path: &Path) {
         return;
     }
     *last = Some(path.to_path_buf());
+    if !follow_worth_extracting(path, size) {
+        return;
+    }
     let path = path.to_path_buf();
-    std::thread::spawn(move || follow(&path));
+    std::thread::spawn(move || {
+        if let Some(real) = real_path(path) {
+            follow(&real);
+        }
+    });
 }
 
 /// Whether QuickLook is installed (for the setting's description).
@@ -185,6 +219,34 @@ mod tests {
     fn looking_for_the_store_package_does_not_fail() {
         // (installed on the developer's PC, maybe not on a build machine: only that the registry walk answers)
         let _ = store_installed();
+    }
+
+    #[test]
+    fn an_archive_itself_goes_to_quicklook_as_it_is() {
+        let dir = std::env::temp_dir().join(format!("rf-ql-2998-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let zip = dir.join("paket.zip");
+        let mut eocd = b"PK\x05\x06".to_vec();
+        eocd.resize(22, 0);
+        std::fs::write(&zip, eocd).unwrap();
+        assert_eq!(real_path(zip.clone()), Some(zip.clone()));
+        // a member of an empty archive cannot be extracted so nothing is handed over
+        assert_eq!(real_path(zip.join("a.txt")), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn following_skips_a_big_archive_member() {
+        let dir = std::env::temp_dir().join(format!("rf-ql-follow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let zip = dir.join("paket.zip");
+        std::fs::write(&zip, b"PK").unwrap();
+        assert!(follow_worth_extracting(&zip.join("a.txt"), crate::archive_view::PREVIEW_EXTRACT_MAX));
+        assert!(!follow_worth_extracting(&zip.join("a.txt"), crate::archive_view::PREVIEW_EXTRACT_MAX + 1));
+        assert!(follow_worth_extracting(&dir.join("big.bin"), u64::MAX));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

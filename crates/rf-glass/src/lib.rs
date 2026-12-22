@@ -361,6 +361,7 @@ pub(crate) enum Cmd {
     SetLens { hwnd: isize, slot: u8, lens: Option<LensSpec>, animate: bool },
     /// The process-wide look changed (`set_look`): every window draws again.
     LookChanged,
+    Shown { hwnd: isize },
     /// A window's glass may (or may not) freeze while the window is not in front, see [`set_freezable`].
     Freezable { hwnd: isize, on: bool },
     /// Something that decides what a window is owed changed (the setting [`set_freeze_when_behind`], the foreground window, the pointer
@@ -387,6 +388,7 @@ impl Cmd {
             Cmd::ExtrasChanged => "extras",
             Cmd::SetLens { .. } => "set_lens",
             Cmd::LookChanged => "look",
+            Cmd::Shown { .. } => "shown",
             Cmd::Freezable { .. } => "freezable",
             Cmd::CareChanged => "care",
             Cmd::ScanNow => "scan",
@@ -398,6 +400,26 @@ impl Cmd {
 
 /// What the callers see. The engine thread updates it through `set_state`, `fail` and `forget`.
 static STATES: LazyLock<Mutex<HashMap<isize, GlassState>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Windows that are opening cloaked by their own app until their glass has drawn ([`set_opening`]).
+static OPENING: Mutex<BTreeSet<isize>> = Mutex::new(BTreeSet::new());
+
+/// Marks a window that its app keeps cloaked (`DWMWA_CLOAK`) while it opens, until its glass has drawn, or takes the mark off. The
+/// engine draws for no cloaked window, so such a window would never get its glass; with the mark its own cloak (and only that one:
+/// not another virtual desktop's or the shell's) counts as shown. WHY: a window that opened with the glass came up with its solid
+/// fill first and turned to glass about 50-70 ms later, which was seen as a black flash; cloaked meanwhile, it appears with the
+/// glass at once.
+pub fn set_opening(hwnd: isize, on: bool) {
+    let mut s = OPENING.lock().unwrap_or_else(|e| e.into_inner());
+    if on {
+        s.insert(hwnd);
+    } else {
+        s.remove(&hwnd);
+    }
+}
+
+pub(crate) fn is_opening(hwnd: isize) -> bool {
+    OPENING.lock().unwrap_or_else(|e| e.into_inner()).contains(&hwnd)
+}
 /// The mean brightness (0 to 1) of the backdrop under each window's glass, as of its last draw that looked at the backdrop. Written by
 /// the engine thread from the bytes the loop guard reads back anyway; read by the app through [`backdrop_luma`].
 static LUMAS: LazyLock<Mutex<HashMap<isize, f32>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -423,6 +445,8 @@ pub(crate) fn is_revealing() -> bool {
 pub(crate) fn set_revealing(on: bool) {
     REVEALING.store(on, Ordering::Release);
 }
+/// Per-process tint opacity override (`0.0..=1.0`, used by the Dock process so Dock opacity works independently of global `hg_tint`).
+static TINT_OPACITY_OVERRIDE: Mutex<Option<f32>> = Mutex::new(None);
 /// The setting "freeze the glass while not in front" (see [`set_freeze_when_behind`]).
 static FREEZE_BEHIND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Other windows of ours (menus, flyouts, the Properties window, the preview pane's host) that asked to stay out of the screen capture.
@@ -798,9 +822,40 @@ pub fn set_look(params: LookParams) {
     send_if_running(Cmd::LookChanged);
 }
 
+/// Ask for a fresh frame after showing a previously hidden glass window.
+pub fn shown(hwnd: isize) {
+    send_if_running(Cmd::Shown { hwnd });
+}
+
+static FLAT_MAXIMIZED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Keep the user's refraction setting for restored windows (#2755).
+pub fn set_flat_maximized(on: bool) {
+    if FLAT_MAXIMIZED.swap(on, Ordering::AcqRel) != on {
+        send_if_running(Cmd::LookChanged);
+    }
+}
+
 /// The look set by [`set_look`] (the default until then).
 pub fn look() -> LookParams {
     *look_guard()
+}
+
+/// Overrides the glass tint density (`0.0..=1.0`) for this process (used by the Dock process so Dock opacity works independently of global `hg_tint`).
+pub fn set_tint_opacity_override(opacity: Option<f32>) {
+    let next = opacity.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 1.0));
+    {
+        let mut cur = TINT_OPACITY_OVERRIDE.lock().unwrap_or_else(|p| p.into_inner());
+        if *cur == next {
+            return;
+        }
+        *cur = next;
+    }
+    send_if_running(Cmd::LookChanged);
+}
+
+pub(crate) fn tint_opacity_override() -> Option<f32> {
+    *TINT_OPACITY_OVERRIDE.lock().unwrap_or_else(|p| p.into_inner())
 }
 
 /// The setting "freeze the glass while the window is not in front" (off by default, for the whole process). It only touches windows

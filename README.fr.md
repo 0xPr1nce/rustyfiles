@@ -6,6 +6,7 @@
   <a href="README.de.md">Deutsch</a> ·
   <a href="README.es.md">Español</a> ·
   <b>Français</b> ·
+  <a href="README.ar.md">العربية</a> ·
   <a href="README.pt-BR.md">Português (Brasil)</a> ·
   <a href="README.ru.md">Русский</a> ·
   <a href="README.tr.md">Türkçe</a>
@@ -45,7 +46,7 @@
   <a href="https://sourceforge.net/projects/rustyfiles/"><img alt="Download from SourceForge" src="https://img.shields.io/badge/SourceForge-232326?style=for-the-badge&logo=sourceforge&logoColor=white"></a>
   <br>
   <a href="https://rustyfiles.com"><img alt="Site web" src="https://img.shields.io/badge/rustyfiles.com-232326?style=flat-square&logo=googlechrome&logoColor=white"></a>
-  <a href="https://discord.gg/K2banZ36zJ"><img alt="Rejoindre le Discord" src="https://img.shields.io/badge/Discord-5865F2?style=flat-square&logo=discord&logoColor=white"></a>
+  <a href="https://discord.gg/rustyfiles"><img alt="Rejoindre le Discord" src="https://img.shields.io/badge/Discord-5865F2?style=flat-square&logo=discord&logoColor=white"></a>
   <a href="https://github.com/sponsors/gelenmedya"><img alt="Sponsoriser sur GitHub" src="https://img.shields.io/badge/Sponsor-EA4AAA?style=flat-square&logo=githubsponsors&logoColor=white"></a>
   <a href="https://www.buymeacoffee.com/ozerguzel"><img alt="Offrez-moi un café" src="https://img.shields.io/badge/Buy_me_a_coffee-FFDD00?style=flat-square&logo=buymeacoffee&logoColor=black"></a>
   <br>
@@ -57,7 +58,7 @@
 > "Trojan:Win32/Wacatac.B!ml"). C'est un faux positif.** Il s'agit d'une estimation par apprentissage automatique concernant le petit
 > lanceur que l'installateur (Velopack) place à côté de l'application. Depuis la 1.1.6, ce lanceur est le nôtre, compilé à partir de ce dépôt (`crates/rf-launcher`), dans l'installateur, dans le zip portable
 > et dans chaque copie mise à jour. Nous attendons toujours un certificat de signature de code de SignPath Foundation pour signer chaque
-> version. Les fichiers ont été signalés à Microsoft. Détails et suivi dans [#1200](https://github.com/gelenmedya/rustyfiles/issues/1200).
+> version. Les fichiers ont été signalés à Microsoft. Détails et suivi dans [#1200](https://github.com/gelenmedya/rustyfiles/issues/1200). Si Defender ou votre navigateur supprime le téléchargement, essayez le [miroir SourceForge](https://sourceforge.net/projects/rustyfiles/) : plusieurs personnes rapportent que la même version s'y télécharge sans l'avertissement.
 
 > [!IMPORTANT]
 > **Téléchargez rustyfiles uniquement depuis les [Releases](https://github.com/gelenmedya/rustyfiles/releases) de ce dépôt, depuis
@@ -297,7 +298,7 @@ Le gestionnaire de téléchargement de rustyfiles, un module complémentaire : P
 
 ## Modules complémentaires
 
-Paramètres › Modules complémentaires en propose deux autres, installés de la même façon et faits par nous (MIT) : **HyperTask**, un gestionnaire de tâches dont la fenêtre ne se fige jamais ([code source](https://github.com/gelenmedya/hypertask)), que le Dock peut ouvrir à la place du Gestionnaire des tâches de Windows, et **inalterm**, un terminal GPU pour Windows (expérimental, [code source](https://github.com/gelenmedya/inalterm)). Pour l'instant seulement sur main, dans la prochaine version : la page est une boutique de cartes, chacune marquée rustyfiles ou Communauté, avec une partie Thèmes qui installe un thème de couleurs et l'applique.
+Paramètres › Modules complémentaires en propose deux autres, installés de la même façon et faits par nous (MIT) : **HyperTask**, un gestionnaire de tâches dont la fenêtre ne se fige jamais ([code source](https://github.com/gelenmedya/hypertask)), que le Dock peut ouvrir à la place du Gestionnaire des tâches de Windows, et **inalterm**, un terminal GPU pour Windows (expérimental, [code source](https://github.com/gelenmedya/inalterm)). La page est une boutique : une liste dont les lignes s'ouvrent pour les détails, chaque module marqué rustyfiles ou Communauté, avec une partie Thèmes qui installe un thème de couleurs et l'applique.
 
 ## Expérimental sous Windows : HyperGlass, le Dock et le bureau
 
@@ -316,7 +317,7 @@ Désactivé par défaut et encore jeune : construit et essayé sur un seul PC à
 - **Style du Dock** (Paramètres › Dock) : îlots séparés ou une seule barre, et les applications peuvent se placer juste à côté de Démarrer et de la recherche.
 - **HyperIsland** (Paramètres › Dock › HyperIsland, désactivé par défaut) : l'îlot du milieu grandit vers le haut pour montrer ce qui vient de changer : le volume, la luminosité, le morceau qui a démarré, un casque, le chargeur, la langue du clavier, une clé USB qu'on peut retirer sans risque.
 - **Comme shell.** Sans l'Explorateur, <kbd>Win</kbd>+<kbd>R</kbd>, <kbd>Win</kbd>+<kbd>I</kbd> et <kbd>Win</kbd>+<kbd>Space</kbd> fonctionnent, les Paramètres de Windows s'ouvrent, et une capture d'écran se fait avec <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>, le bouton du centre de contrôle ou `rustyfiles --snip` ; sa notification peut copier le texte de l'image, lu par l'OCR de Windows.
-- **HyperMouse** (pour l'instant seulement sur main, désactivé par défaut) : le mouvement du pointeur se floute, et le pointeur grossit quand vous secouez la souris.
+- **HyperMouse** (désactivé par défaut) : le mouvement du pointeur se floute, et le pointeur grossit quand vous secouez la souris.
 - **La luminosité de chaque écran.** Windows n'a un curseur que pour l'écran intégré d'un ordinateur portable ; le centre de contrôle du Dock en a un pour chaque écran. Les écrans externes se règlent par DDC/CI, que presque tous les écrans de bureau des quinze dernières années parlent par DisplayPort, HDMI et DVI. Si un écran n'a pas de curseur, vérifiez que DDC/CI est activé dans son propre menu ; certaines stations d'accueil, certains commutateurs KVM et certains adaptateurs ne le transmettent pas.
 
 </details>
@@ -327,7 +328,7 @@ Le même gestionnaire de fichiers, dessiné nativement avec AppKit et Liquid Gla
 
 ## Installation
 
-> **Téléchargez rustyfiles uniquement depuis les Releases de ce dépôt, [rustyfiles.com](https://rustyfiles.com), winget, Scoop ou [SourceForge](https://sourceforge.net/projects/rustyfiles/).** rustyfiles.org et les autres sites qui lui ressemblent ne sont pas à nous : rustyfiles.org distribue une copie contenant un mineur de cryptomonnaie caché ([#1204](https://github.com/gelenmedya/rustyfiles/issues/1204)).
+> **Téléchargez rustyfiles uniquement depuis les Releases de ce dépôt, [rustyfiles.com](https://rustyfiles.com), Scoop ou [SourceForge](https://sourceforge.net/projects/rustyfiles/).** rustyfiles.org et les autres sites qui lui ressemblent ne sont pas à nous : rustyfiles.org distribue une copie contenant un mineur de cryptomonnaie caché ([#1204](https://github.com/gelenmedya/rustyfiles/issues/1204)).
 
 **Windows.** [Télécharger rustyfiles-win-Setup.exe](https://github.com/gelenmedya/rustyfiles/releases/latest/download/rustyfiles-win-Setup.exe)
 (environ 50 MB), puis ouvrez-le. Si Windows affiche « Windows a protégé votre PC », cliquez sur **Informations complémentaires**, puis sur
@@ -348,7 +349,7 @@ scoop bucket add rustyfiles https://github.com/gelenmedya/scoop-rustyfiles
 scoop install rustyfiles/rustyfiles
 ```
 
-**Portable ou ARM64 :** une archive zip portable et un programme d'installation ARM64 (`rustyfiles-win-arm64-Setup.exe`) se trouvent sur la page des [Releases](https://github.com/gelenmedya/rustyfiles/releases). Windows 11 est requis (Windows 10 n'a pas été testé). Un portage Linux est en cours sur main ; il n'y a pas encore de téléchargement pour Linux.
+**Portable ou ARM64 :** une archive zip portable et un programme d'installation ARM64 (`rustyfiles-win-arm64-Setup.exe`) se trouvent sur la page des [Releases](https://github.com/gelenmedya/rustyfiles/releases). Windows 11 est recommandé ; rustyfiles fonctionne aussi sous Windows 10, où il est moins testé et où quelques effets de Windows 11 (comme Mica) deviennent un fond uni. Des paquets Linux expérimentaux (.deb, .rpm et AppImage, pour x86-64 et ARM) sont sur la même page depuis la 1.3.2.
 
 **Dossiers et <kbd>Win</kbd>+<kbd>E</kbd> dans rustyfiles :** activez Paramètres › Avancé › Définir comme gestionnaire de fichiers par défaut. Vous pouvez le désactiver à tout moment.
 
@@ -380,7 +381,7 @@ cd rustyfiles
 
 </details>
 
-**Des questions ou des idées ?** Passez dire bonjour sur [Discord](https://discord.gg/K2banZ36zJ), ou visitez
+**Des questions ou des idées ?** Passez dire bonjour sur [Discord](https://discord.gg/rustyfiles), ou visitez
 [rustyfiles.com](https://rustyfiles.com).
 
 ## Sous le capot
@@ -478,6 +479,14 @@ rustyfiles est jeune, et son auteur l'utilise chaque jour à la place de l'Explo
 - [Awesome GPUI](https://github.com/zed-industries/awesome-gpui#productivity), dans la section Productivity
 - [Awesome Rust](https://github.com/rust-unofficial/awesome-rust#file-manager), dans la section File manager
 - [Scoop](https://scoop.sh), depuis son propre bucket (voir [Installation](#installation))
+
+## Contributeurs
+
+Plus de cent personnes ont envoyé du code à rustyfiles. Ceux qui en ont fait le plus jusqu'ici : [oakawol](https://github.com/oakawol), [denfry](https://github.com/denfry), [ElectroUndead](https://github.com/ElectroUndead), [pham-noah](https://github.com/pham-noah), [MSedgeMC](https://github.com/MSedgeMC), [NKrN2](https://github.com/NKrN2), [jokwa135](https://github.com/jokwa135), [ericplane](https://github.com/ericplane), [EgeKayseri](https://github.com/EgeKayseri), [RightFS](https://github.com/RightFS), [Ruchir317](https://github.com/Ruchir317), [JosueMeserom](https://github.com/JosueMeserom).
+
+Ils ont trouvé et signalé en privé des problèmes de sécurité, pour qu'ils soient corrigés avant que quiconque ne le sache : [Ruchir317](https://github.com/Ruchir317), [ericplane](https://github.com/ericplane), [nqt-mnm](https://github.com/nqt-mnm), [Liam-G](https://github.com/Liam-G), [AlvistCruise](https://github.com/AlvistCruise), [pmrochen](https://github.com/pmrochen).
+
+Toutes les personnes qui ont ouvert une issue, testé une bêta ou répondu à quelqu'un sur Discord en font aussi partie. La liste complète est sur [GitHub](https://github.com/gelenmedya/rustyfiles/graphs/contributors).
 
 ## Soutiens
 

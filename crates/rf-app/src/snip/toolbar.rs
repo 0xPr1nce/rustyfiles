@@ -73,7 +73,7 @@ impl Render for ToolbarView {
         let fill = glass_watch::dock_panel_fill(self.dark, self.popup.as_ref().is_none_or(|g| g.fallback()));
         let current = self.state.read(cx).model.mode();
         let (hover, pressed) = (look.pal.hover_fill().hsla(), look.pal.pressed_fill().hsla());
-        let mut bar = h_flex().id("snip-toolbar").size_full().bg(fill).px(px(8.)).gap(px(4.)).items_center().text_color(look.pal.text().hsla()).text_size(px(13.));
+        let mut bar = h_flex().id("snip-toolbar").size_full().font_family(super::ui_font(cx)).bg(fill).px(px(8.)).gap(px(4.)).items_center().text_color(look.pal.text().hsla()).text_size(px(13.));
         for (i, (mode, icon, label)) in modes().into_iter().enumerate() {
             let on = mode == current;
             bar = bar.child(

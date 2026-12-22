@@ -256,7 +256,14 @@ fn lookup_handler_with(ext: &str, reg: &impl HandlerReg) -> HandlerLookup {
         let shellex = format!("{root}\\shellex\\{PREVIEW_HANDLER_IID}");
         if reg.hkcr_exists(&shellex) {
             return match reg.hkcr_default(&shellex) {
-                Some(raw) => validate_clsid(ext, &raw, reg),
+                // This walk only tells a broken entry from no handler. Whether a handler is used
+                // stays with AssocQueryString above, as before #2444: a valid CLSID reached only
+                // here (e.g. Windows Media Player's handler on a ProgID that the association
+                // query skips) would replace our own media player for .avi, .wmv, .aac...
+                Some(raw) => match validate_clsid(ext, &raw, reg) {
+                    HandlerLookup::Found(_) => HandlerLookup::None,
+                    broken => broken,
+                },
                 None => HandlerLookup::EmptyKey { ext },
             };
         }
@@ -284,13 +291,19 @@ pub fn handler_for(path: &Path) -> Option<GUID> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HostKind {
+    Media,
+    Handler,
+}
+
 struct Host {
     hwnd: HWND,
+    kind: HostKind,
     owner: isize,
     path: Option<PathBuf>,
     handler: Option<IPreviewHandler>,
-    /// Our own media player (Media Foundation's MFPlay) drawing into the same window, for
-    /// audio / video that have no preview handler.
+    /// Our own media player (Media Foundation's MFPlay) for audio / video that have no preview handler.
     player: Option<Player>,
 }
 
@@ -361,11 +374,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             let ready = unsafe { mp.GetMediaItem() }.is_ok();
             let started = ready && {
-                if muted_for_tests() {
-                    unsafe {
-                        let _ = mp.SetMute(true);
-                    }
-                }
+                apply_sound(&mp);
                 // (the place it was left at, once: the position can only be set when the file is open)
                 let from = HOST.with(|h| h.try_borrow_mut().ok().and_then(|mut h| h.as_mut()?.player.as_mut()?.start_at.take()));
                 if let Some(secs) = from {
@@ -387,6 +396,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     Some(p.pending_play == 0)
                 })
             });
+            if give_up == Some(true) && !started {
+                // issue 3378: the file never opened in time, so Play was never reached.
+                log::info!("media player: gave up waiting for the media item to open (black preview)");
+            }
             if started || give_up != Some(false) {
                 HOST.with(|h| {
                     if let Ok(mut h) = h.try_borrow_mut() {
@@ -426,6 +439,47 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 /// Automated UI tests set this: a test must never make a sound.
 fn muted_for_tests() -> bool {
     std::env::var_os("RUSTYFILES_MUTE").is_some()
+}
+
+/// The volume (0..1, as f32 bits) and mute the look window asked for: kept here so a file that is still opening gets
+/// them when it starts (a heavy clip played by Windows had no volume control at all, Discord "volume slider" thread).
+static SOUND_VOLUME: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
+static SOUND_MUTE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The volume to give MFPlay for `volume` (0..1) and `muted`; a test run stays silent whatever was asked.
+fn sound_level(volume: f32, muted: bool, tests: bool) -> (f32, bool) {
+    (if volume.is_finite() { volume.clamp(0.0, 1.0) } else { 1.0 }, muted || tests)
+}
+
+fn apply_sound(mp: &windows::Win32::Media::MediaFoundation::IMFPMediaPlayer) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let (v, m) = sound_level(f32::from_bits(SOUND_VOLUME.load(Relaxed)), SOUND_MUTE.load(Relaxed), muted_for_tests());
+    unsafe {
+        let _ = mp.SetVolume(v);
+        let _ = mp.SetMute(m);
+    }
+}
+
+/// Sets the volume (0..1) and mute of the video Windows plays, now and for the file that opens next. STA thread.
+pub fn media_set_sound(volume: f32, muted: bool) {
+    use std::sync::atomic::Ordering::Relaxed;
+    SOUND_VOLUME.store(volume.to_bits(), Relaxed);
+    SOUND_MUTE.store(muted, Relaxed);
+    if let Some(mp) = current_player() {
+        apply_sound(&mp);
+    }
+}
+
+#[cfg(test)]
+mod sound_tests {
+    #[test]
+    fn level_is_clamped_and_tests_stay_silent() {
+        assert_eq!(super::sound_level(0.5, false, false), (0.5, false));
+        assert_eq!(super::sound_level(1.7, false, false), (1.0, false));
+        assert_eq!(super::sound_level(-1.0, true, false), (0.0, true));
+        assert_eq!(super::sound_level(f32::NAN, false, false), (1.0, false));
+        assert_eq!(super::sound_level(0.5, false, true), (0.5, true));
+    }
 }
 
 /// Whether `path` is audio / video our own player tries (Media Foundation decides in the end).
@@ -515,19 +569,10 @@ pub fn media_play(owner: isize, path: &Path, rect: Option<RECT>) {
 /// [`media_play`] that starts a file that is not open yet at `start` seconds instead of at its beginning (the preview pane's "go
 /// on where it was left"). A file that is already open goes on from where it is, whatever `start` says.
 pub fn media_play_from(owner: isize, path: &Path, rect: Option<RECT>, start: Option<f64>) {
-    use windows::Win32::Media::MediaFoundation::{IMFPMediaPlayer, MFP_OPTION_NONE};
+    use windows::Win32::Media::MediaFoundation::{IMFPMediaPlayer, MFP_OPTION_NO_REMOTE_DESKTOP_OPTIMIZATION};
     use windows::Win32::UI::WindowsAndMessaging::SetTimer;
     use windows_core::Interface;
-    let Some(hwnd) = ensure_host_window() else { return };
-    // a shell preview handler shares the window: detach first, then unload it
-    let old = HOST.with(|h| h.borrow_mut().as_mut().and_then(|x| {
-        x.path = None;
-        x.handler.take()
-    }));
-    if old.is_some() {
-        unsafe { detach_window(hwnd) };
-        unload(old);
-    }
+    let Some(hwnd) = ensure_host_window(HostKind::Media) else { return };
     let same = HOST.with(|h| h.borrow().as_ref().is_some_and(|x| x.player.as_ref().is_some_and(|p| p.path == path)));
     if !same {
         stop_player();
@@ -538,7 +583,12 @@ pub fn media_play_from(owner: isize, path: &Path, rect: Option<RECT>, start: Opt
         let w = wide(path);
         let mut raw: *mut core::ffi::c_void = std::ptr::null_mut();
         // SAFETY: the documented MFPCreateMediaPlayer signature; `raw` receives an owned reference
-        let hr = unsafe { create(PCWSTR(w.as_ptr()), windows_core::BOOL(0), MFP_OPTION_NONE, std::ptr::null_mut(), hwnd, &mut raw) };
+        // WHY (issue 3378): MFPlay's remote-desktop optimization redirects video straight to the RDP
+        // client. In an RDP session it only initializes once per process: after the first player is
+        // Shutdown, every player re-created on this host renders black and never starts (the
+        // timeline stays put). Opting out keeps MFPlay rendering into our own window on every play.
+        // The flag is a no-op outside Remote Desktop Services.
+        let hr = unsafe { create(PCWSTR(w.as_ptr()), windows_core::BOOL(0), MFP_OPTION_NO_REMOTE_DESKTOP_OPTIMIZATION, std::ptr::null_mut(), hwnd, &mut raw) };
         if hr.is_err() || raw.is_null() {
             log::info!("media player: can't open {} ({hr:?})", path.display());
             return;
@@ -552,7 +602,7 @@ pub fn media_play_from(owner: isize, path: &Path, rect: Option<RECT>, start: Opt
         });
     }
     match rect {
-        Some(r) if is_window_alive(owner) => {
+        Some(r) if owner_can_show(owner) => {
             HOST.with(|h| {
                 if let Some(x) = h.borrow_mut().as_mut() {
                     x.owner = owner;
@@ -620,9 +670,7 @@ fn set_playing(want: Option<bool>) -> Option<bool> {
     })?;
     unsafe {
         if play && ready {
-            if muted_for_tests() {
-                let _ = mp.SetMute(true);
-            }
+            apply_sound(&mp);
             let _ = mp.Play();
             let _ = mp.UpdateVideo();
         } else if play {
@@ -710,6 +758,13 @@ fn is_window_alive(hwnd: isize) -> bool {
     hwnd != 0 && unsafe { IsWindow(Some(HWND(hwnd as *mut _))).as_bool() }
 }
 
+/// Whether `owner` exists and is not minimized: a minimized app window must never have the
+/// hosted preview window shown over the desktop (issue 4315).
+fn owner_can_show(owner: isize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::IsIconic;
+    is_window_alive(owner) && !unsafe { IsIconic(HWND(owner as *mut _)).as_bool() }
+}
+
 /// Hides `hwnd` asynchronously and clears its cross-thread owner without synchronously waiting on
 /// either thread's message queue (issues 146 and 471).
 ///
@@ -734,7 +789,13 @@ unsafe fn detach_window(hwnd: HWND) {
 /// Ensures the preview STA's host popup exists, always created unowned and hidden so creation
 /// never synchronizes with the UI thread. Ownership is attached only after a preview finishes
 /// loading (issue 471).
-fn ensure_host_window() -> Option<HWND> {
+fn ensure_host_window(kind: HostKind) -> Option<HWND> {
+    // MFPlay's last frame can survive Shutdown and hide, then stretch over a PDF until its
+    // handler paints. Keep the window across files of one kind, never across renderers.
+    let old = HOST.with(|h| h.borrow_mut().take_if(|x| x.kind != kind));
+    if let Some(old) = old {
+        destroy_host(old);
+    }
     HOST.with(|h| {
         let mut h = h.borrow_mut();
         if let Some(host) = h.as_ref() {
@@ -770,7 +831,7 @@ fn ensure_host_window() -> Option<HWND> {
             // a playing video or a document in this popup lies over the glass window: while there is glass it must not be captured and
             // bent into it (and a video would keep the glass redrawing at its frame rate)
             crate::glass::exclude_from_capture(hwnd.0 as isize, true);
-            *h = Some(Host { hwnd, owner: 0, path: None, handler: None, player: None });
+            *h = Some(Host { hwnd, kind, owner: 0, path: None, handler: None, player: None });
             SHOWN.store(hwnd.0 as isize, Ordering::SeqCst);
             SHOWN_OWNER.store(0, Ordering::SeqCst);
             Some(hwnd)
@@ -892,11 +953,10 @@ pub fn show(owner: isize, path: &Path, rect: RECT, colors: &Colors) -> bool {
 /// Like [`show`], cancelling without attaching if [`begin_show`], [`detach_for_hide`], or
 /// [`detach_from`] advanced the generation while the handler was loading (issue 471).
 pub fn show_gen(epoch: u64, owner: isize, path: &Path, rect: RECT, colors: &Colors) -> bool {
-    if GEN.load(Ordering::SeqCst) != epoch || !is_window_alive(owner) || stopped_answering(path) {
+    if GEN.load(Ordering::SeqCst) != epoch || !owner_can_show(owner) || stopped_answering(path) {
         return false;
     }
-    let Some(hwnd) = ensure_host_window() else { return false };
-    stop_player();
+    let Some(hwnd) = ensure_host_window(HostKind::Handler) else { return false };
     let same = HOST.with(|h| h.borrow().as_ref().is_some_and(|x| x.owner == owner && x.path.as_deref() == Some(path) && x.handler.is_some()));
     if same {
         attach_and_position(hwnd, owner, rect);
@@ -920,7 +980,7 @@ pub fn show_gen(epoch: u64, owner: isize, path: &Path, rect: RECT, colors: &Colo
         x.handler.take()
     }));
     unload(old);
-    if GEN.load(Ordering::SeqCst) != epoch || !is_window_alive(owner) {
+    if GEN.load(Ordering::SeqCst) != epoch || !owner_can_show(owner) {
         return false;
     }
     // Size the hidden, unowned host to the target dimensions before SetWindow/DoPreview so the
@@ -929,7 +989,7 @@ pub fn show_gen(epoch: u64, owner: isize, path: &Path, rect: RECT, colors: &Colo
     let Some(ph) = load(hwnd, path, rect, colors) else {
         return false;
     };
-    if GEN.load(Ordering::SeqCst) != epoch || !is_window_alive(owner) {
+    if GEN.load(Ordering::SeqCst) != epoch || !owner_can_show(owner) {
         unload(Some(ph));
         return false;
     }
@@ -977,6 +1037,11 @@ fn attach_and_position(hwnd: HWND, owner: isize, rect: RECT) {
         GW_HWNDPREV, GWL_EXSTYLE, GWLP_HWNDPARENT, GetWindow, GetWindowLongPtrW, GetWindowRect,
         HWND_NOTOPMOST, HWND_TOPMOST, IsWindowVisible, SetWindowLongPtrW, WS_EX_TOPMOST, SWP_NOMOVE, SWP_NOSIZE,
     };
+    if !owner_can_show(owner) {
+        unsafe { detach_window(hwnd) };
+        PLACED.with(|p| p.set(None));
+        return;
+    }
     let w = (rect.right - rect.left).max(1);
     let h = (rect.bottom - rect.top).max(1);
     let already_owned = SHOWN_OWNER.load(Ordering::SeqCst) == owner;
@@ -1123,21 +1188,26 @@ fn load(hwnd: HWND, path: &Path, rect: RECT, colors: &Colors) -> Option<IPreview
         let ph = create_handler(&clsid)?;
         let wpath = wide(path);
         let mut ok = false;
-        if let Ok(init) = ph.cast::<IInitializeWithItem>() {
-            if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(wpath.as_ptr()), None) {
-                ok = init.Initialize(&item, STGM_READ.0).is_ok();
+        // The stream goes first (issue 2631: a PDF shown in the pane could not be saved over
+        // by another program until the pane closed). Handed the path the handler opens the file
+        // itself and can hold it against writes. The stream here is opened sharing read and
+        // write. Another program can still save over the file while the preview shows it. A
+        // handler with no stream route or one that refuses the stream keeps the path routes.
+        if let Ok(init) = ph.cast::<IInitializeWithStream>() {
+            if let Ok(stream) = SHCreateStreamOnFileEx(PCWSTR(wpath.as_ptr()), (STGM_READ | STGM_SHARE_DENY_NONE).0, 0, false, None) {
+                ok = init.Initialize(&stream, STGM_READ.0).is_ok();
+            }
+        }
+        if !ok {
+            if let Ok(init) = ph.cast::<IInitializeWithItem>() {
+                if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(wpath.as_ptr()), None) {
+                    ok = init.Initialize(&item, STGM_READ.0).is_ok();
+                }
             }
         }
         if !ok {
             if let Ok(init) = ph.cast::<IInitializeWithFile>() {
                 ok = init.Initialize(PCWSTR(wpath.as_ptr()), STGM_READ.0).is_ok();
-            }
-        }
-        if !ok {
-            if let Ok(init) = ph.cast::<IInitializeWithStream>() {
-                if let Ok(stream) = SHCreateStreamOnFileEx(PCWSTR(wpath.as_ptr()), (STGM_READ | STGM_SHARE_DENY_NONE).0, 0, false, None) {
-                    ok = init.Initialize(&stream, STGM_READ.0).is_ok();
-                }
             }
         }
         if !ok {
@@ -1230,6 +1300,34 @@ pub fn detach_for_hide() {
     }
 }
 
+/// Cancels any in-flight preview load and hides/detaches the host window when `owner` currently
+/// owns or is loading it, leaving another window's preview untouched (issue 4315). Unlike
+/// [`detach_from`], keeps the reusable host window alive for when `owner` becomes visible again.
+pub fn hide_for_owner(owner: isize) {
+    if owner == 0 {
+        return;
+    }
+    let attached = SHOWN_OWNER.load(Ordering::SeqCst);
+    let pending = PENDING_OWNER.load(Ordering::SeqCst);
+    if attached != owner && pending != owner {
+        return;
+    }
+    GEN.fetch_add(1, Ordering::SeqCst);
+    let _ = PENDING_OWNER.compare_exchange(owner, 0, Ordering::SeqCst, Ordering::SeqCst);
+    let host = SHOWN.load(Ordering::SeqCst);
+    if host != 0 && attached == owner {
+        unsafe { detach_window(HWND(host as *mut _)) };
+    }
+    crate::sta::run_preview(move |_| hide_owned_by(owner));
+}
+
+fn hide_owned_by(owner: isize) {
+    let owned = HOST.with(|h| h.borrow().as_ref().is_some_and(|x| x.owner == owner));
+    if owned {
+        hide();
+    }
+}
+
 /// The app window `owner` is about to close. Call on ITS thread, before it is destroyed.
 ///
 /// WHY (issue 146: an app's Open dialog, a PDF previewed in it, "after opening the preview window stays. I have to quit the program
@@ -1262,6 +1360,10 @@ pub fn owner_closed(owner: isize) {
         if h.as_ref().is_some_and(|x| x.owner == owner) { h.take() } else { None }
     });
     let Some(old) = old else { return };
+    destroy_host(old);
+}
+
+fn destroy_host(old: Host) {
     unsafe { detach_window(old.hwnd) };
     unload(old.handler);
     if let Some(p) = old.player {
@@ -1318,6 +1420,18 @@ mod mf_tests {
         assert_ne!(GEN.load(Ordering::SeqCst), epoch);
         // Stale generation exits immediately without requiring a real HWND or handler
         assert!(!show_gen(epoch, 0x1234, Path::new(r"C:\nonexistent.pdf"), RECT { left: 0, top: 0, right: 100, bottom: 100 }, &Colors { background: 0, text: 0 }));
+    }
+
+    #[test]
+    fn a_document_never_inherits_a_hidden_video_window() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let video = ensure_host_window(HostKind::Media).unwrap();
+        hide();
+        let document = ensure_host_window(HostKind::Handler).unwrap();
+        assert!(!is_window_alive(video.0 as isize));
+        assert_eq!(SHOWN.load(Ordering::SeqCst), document.0 as isize);
+        assert_eq!(ensure_host_window(HostKind::Handler), Some(document));
+        owner_closed(0);
     }
 
     #[test]
@@ -1418,6 +1532,147 @@ mod mf_tests {
         done_rx.recv_timeout(Duration::from_secs(10)).expect("preview STA finished teardown cleanly");
         let _ = std::fs::remove_file(&pdf_path);
     }
+
+    #[test]
+    fn minimized_owner_keeps_preview_host_hidden_and_restores_cleanly() {
+        use std::time::Duration;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GW_OWNER, GetWindow, IsIconic,
+            IsWindowVisible, MSG, PM_REMOVE, PeekMessageW, RegisterClassW, SW_MINIMIZE, SW_RESTORE, ShowWindow,
+            TranslateMessage, WINDOW_EX_STYLE, WNDCLASSW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+        };
+
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let pump = |ms: u64| {
+            let until = std::time::Instant::now() + Duration::from_millis(ms);
+            while std::time::Instant::now() < until {
+                unsafe {
+                    let mut msg = MSG::default();
+                    while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                        let _ = TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let run_sta = |f: Box<dyn FnOnce() + Send>| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            crate::sta::run_preview(move |_| {
+                f();
+                let _ = tx.send(());
+            });
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while rx.try_recv().is_err() {
+                assert!(std::time::Instant::now() < deadline, "preview STA timed out");
+                pump(10);
+            }
+        };
+
+        unsafe extern "system" fn owner_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+            unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+        }
+        let owner_hwnd = unsafe {
+            let inst = GetModuleHandleW(None).unwrap();
+            let class = w!("rustyfiles-preview-minimize-test-owner");
+            let wc = WNDCLASSW { lpfnWndProc: Some(owner_wndproc), hInstance: inst.into(), lpszClassName: class, ..Default::default() };
+            RegisterClassW(&wc);
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                class,
+                w!(""),
+                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                40,
+                40,
+                400,
+                300,
+                None,
+                None,
+                Some(inst.into()),
+                None,
+            )
+            .unwrap()
+        };
+        let owner = owner_hwnd.0 as isize;
+        let rect = RECT { left: 220, top: 60, right: 420, bottom: 260 };
+        pump(50);
+
+        run_sta(Box::new(move || {
+            let hwnd = ensure_host_window(HostKind::Handler).expect("host window");
+            HOST.with(|h| {
+                if let Some(x) = h.borrow_mut().as_mut() {
+                    x.owner = owner;
+                }
+            });
+            attach_and_position(hwnd, owner, rect);
+        }));
+        pump(50);
+
+        let host = HWND(SHOWN.load(Ordering::SeqCst) as *mut _);
+        assert!(!host.0.is_null());
+        assert!(unsafe { IsWindowVisible(host).as_bool() }, "host is visible over a shown owner");
+        assert_eq!(unsafe { GetWindow(host, GW_OWNER).map(|h| h.0 as isize).unwrap_or(0) }, owner);
+
+        // Minimize the owner window (issue 4315): Windows hides the owned host.
+        unsafe {
+            let _ = ShowWindow(owner_hwnd, SW_MINIMIZE);
+        }
+        pump(100);
+        assert!(unsafe { IsIconic(owner_hwnd).as_bool() });
+        assert!(!unsafe { IsWindowVisible(host).as_bool() });
+
+        // A queued reposition / attach arriving while the owner is minimized must NOT re-show the host.
+        let host_raw = host.0 as isize;
+        run_sta(Box::new(move || {
+            attach_and_position(HWND(host_raw as *mut _), owner, rect);
+        }));
+        pump(50);
+        assert!(
+            !unsafe { IsWindowVisible(host).as_bool() },
+            "attach_and_position must never re-show the preview host over a minimized owner"
+        );
+        assert_eq!(SHOWN_OWNER.load(Ordering::SeqCst), 0);
+
+        // A show_gen starting while minimized must also decline immediately without showing.
+        let epoch = begin_show(owner);
+        let (shown_tx, shown_rx) = std::sync::mpsc::channel();
+        crate::sta::run_preview(move |_| {
+            let ok = show_gen(epoch, owner, Path::new(r"C:\nonexistent.pdf"), rect, &Colors { background: 0, text: 0 });
+            let _ = shown_tx.send(ok);
+        });
+        assert!(!shown_rx.recv_timeout(Duration::from_secs(5)).unwrap());
+        assert!(!unsafe { IsWindowVisible(host).as_bool() });
+
+        // Restoring the owner lets the host attach and show again.
+        unsafe {
+            let _ = ShowWindow(owner_hwnd, SW_RESTORE);
+        }
+        pump(100);
+        assert!(!unsafe { IsIconic(owner_hwnd).as_bool() });
+        run_sta(Box::new(move || {
+            attach_and_position(HWND(host_raw as *mut _), owner, rect);
+        }));
+        pump(50);
+        assert!(unsafe { IsWindowVisible(host).as_bool() }, "host shows again once owner is restored");
+        assert_eq!(SHOWN_OWNER.load(Ordering::SeqCst), owner);
+
+        // hide_for_owner leaves another window's preview alone, and hides its own owner's preview.
+        let before_gen = GEN.load(Ordering::SeqCst);
+        hide_for_owner(owner.wrapping_add(1));
+        assert_eq!(GEN.load(Ordering::SeqCst), before_gen);
+        assert_eq!(SHOWN_OWNER.load(Ordering::SeqCst), owner);
+        hide_for_owner(owner);
+        assert_ne!(GEN.load(Ordering::SeqCst), before_gen);
+        assert_eq!(SHOWN_OWNER.load(Ordering::SeqCst), 0);
+        run_sta(Box::new(|| {}));
+        assert!(!unsafe { IsWindowVisible(host).as_bool() });
+
+        detach_from(owner);
+        unsafe {
+            let _ = DestroyWindow(owner_hwnd);
+        }
+        run_sta(Box::new(|| {}));
+    }
 }
 
 #[cfg(test)]
@@ -1441,7 +1696,7 @@ mod watch_tests {
     fn a_handler_window_that_stops_answering_is_put_away() {
         use windows::Win32::UI::WindowsAndMessaging::*;
         use windows::core::w;
-        let host = super::ensure_host_window().expect("host window");
+        let host = super::ensure_host_window(super::HostKind::Handler).expect("host window");
         let raw = host.0 as isize;
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || unsafe {
@@ -1568,6 +1823,7 @@ mod lookup_tests {
         let mut reg = FakeReg::default();
         reg.set_default(&format!(".pdf\\shellex\\{PREVIEW_HANDLER_IID}"), SAMPLE_CLSID);
         reg.add_key(&format!("CLSID\\{SAMPLE_CLSID}\\InprocServer32"));
+        reg.assoc_handler = Some(SAMPLE_CLSID.into());
         let expected = GUID::try_from("3A84F9C2-6164-485C-A7D9-4B27F8AC009E").unwrap();
         assert_eq!(lookup_handler_with("PDF", &reg), HandlerLookup::Found(expected));
 
@@ -1575,18 +1831,35 @@ mod lookup_tests {
         local.set_default(".pdf", "PDFXEdit.PDF");
         local.set_default(&format!("PDFXEdit.PDF\\shellex\\{PREVIEW_HANDLER_IID}"), SAMPLE_CLSID);
         local.add_key(&format!("CLSID\\{SAMPLE_CLSID}\\LocalServer32"));
+        local.assoc_handler = Some(SAMPLE_CLSID.into());
         assert_eq!(lookup_handler_with("pdf", &local), HandlerLookup::Found(expected));
 
         let mut wow64 = FakeReg::default();
         wow64.set_default(&format!("SystemFileAssociations\\.pdf\\shellex\\{PREVIEW_HANDLER_IID}"), SAMPLE_CLSID);
         wow64.add_key(&format!("WOW6432Node\\CLSID\\{SAMPLE_CLSID}\\InprocServer32"));
+        wow64.assoc_handler = Some(SAMPLE_CLSID.into());
         assert_eq!(lookup_handler_with("pdf", &wow64), HandlerLookup::Found(expected));
 
         // a packaged (MSIX) COM class has no HKCR\CLSID server key: not reported as broken
         let mut packaged = FakeReg::default();
         packaged.set_default(&format!(".pdf\\shellex\\{PREVIEW_HANDLER_IID}"), SAMPLE_CLSID);
         packaged.add_key(&format!("PackagedCom\\ClassIndex\\{SAMPLE_CLSID}"));
+        packaged.assoc_handler = Some(SAMPLE_CLSID.into());
         assert_eq!(lookup_handler_with("pdf", &packaged), HandlerLookup::Found(expected));
+    }
+
+    #[test]
+    fn a_valid_handler_only_the_walk_reaches_is_not_used() {
+        // #2444 follow-up: .avi's ProgID carries Windows Media Player's preview handler, but the
+        // association query returns none, so the built-in player must keep the file.
+        let mut reg = FakeReg::default();
+        reg.set_default(".avi", "WMP11.AssocFile.AVI");
+        reg.set_value(".avi", "PerceivedType", "video");
+        reg.set_default(&format!("WMP11.AssocFile.AVI\\shellex\\{PREVIEW_HANDLER_IID}"), SAMPLE_CLSID);
+        reg.add_key(&format!("CLSID\\{SAMPLE_CLSID}\\InprocServer32"));
+        assert_eq!(lookup_handler_with("avi", &reg), HandlerLookup::None);
+        reg.set_default(&format!("SystemFileAssociations\\video\\shellex\\{PREVIEW_HANDLER_IID}"), SAMPLE_CLSID);
+        assert_eq!(lookup_handler_with("avi", &reg), HandlerLookup::None);
     }
 
     #[test]

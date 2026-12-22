@@ -72,7 +72,7 @@ pub fn apply(wanted: Option<&str>) -> usize {
 
 /// The icon file `wanted` names as a window icon of `size` pixels: an `.ico` is loaded from its file, an `.exe` or `.dll` gives its
 /// first icon. `None`: the program's own icon (resource 1 of rustyfiles.exe, the one gpui's window class starts with).
-fn load_window_icon(wanted: Option<&str>, size: i32) -> Option<windows::Win32::UI::WindowsAndMessaging::HICON> {
+pub(crate) fn load_window_icon(wanted: Option<&str>, size: i32) -> Option<windows::Win32::UI::WindowsAndMessaging::HICON> {
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Shell::ExtractIconExW;
     use windows::Win32::UI::WindowsAndMessaging::{HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LR_LOADFROMFILE, LoadImageW};
@@ -118,8 +118,11 @@ pub fn apply_to_windows(wanted: Option<&str>) -> usize {
         unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
         let mut name = [0u16; 32];
         let n = unsafe { GetClassNameW(h, &mut name) };
-        // gpui's window class; the dock's and the desktop's windows are of it too and take the icon harmlessly
-        if pid == unsafe { GetCurrentProcessId() } && String::from_utf16_lossy(&name[..n.max(0) as usize]) == "Zed::Window" {
+        // gpui's window class; the dock's and the desktop's windows are of it too and take the icon harmlessly. rf-gpui names it
+        // "GPUI::Window"; the old fork's "Zed::Window" stayed here, so no window was found and the setting changed only the shortcuts
+        // (Discord, 2026-12-20: "App icon fails to change")
+        let class = String::from_utf16_lossy(&name[..n.max(0) as usize]);
+        if pid == unsafe { GetCurrentProcessId() } && (class == "GPUI::Window" || class == "Zed::Window") {
             out.push(h.0 as isize);
         }
         BOOL(1)

@@ -451,9 +451,11 @@ impl FolderView {
     /// The cells of one row: the text of each value that has arrived, nothing for the others.
     pub(super) fn props_cells(&self, ctx: &PropRowCtx, ei: u32, p: &Palette, cx: &Context<Self>) -> Vec<AnyElement> {
         let e = &self.entries[ei as usize];
-        // a folder has a value only in the Comment column from its note (issue 2038)
+        // a folder has a value only in the Comment column from its note (issue 2038) and a
+        // folder link in the Link target column (issue 4784)
         let folder_note = ctx.cols.iter().any(|(name, _)| &**name == wp::COMMENT);
-        let path = ((!e.is_dir() || folder_note) && !e.is_cloud_placeholder()).then(|| self.path_of(ei)).flatten();
+        let folder_link = e.link && ctx.cols.iter().any(|(name, _)| &**name == wp::LINK_TARGET);
+        let path = ((!e.is_dir() || folder_note || folder_link) && !e.is_cloud_placeholder()).then(|| self.path_of(ei)).flatten();
         let guard = path.as_ref().map(|_| cache().lock());
         ctx.cols
             .iter()
@@ -511,11 +513,15 @@ impl FolderView {
             // true: nothing to read for this row (a folder, an online-only file, its values are in, or it
             // ran out of time a moment ago)
             let comment_wanted = names.iter().any(|n| &**n == wp::COMMENT);
+            let link_wanted = names.iter().any(|n| &**n == wp::LINK_TARGET);
             let done = |vi: usize| -> bool {
                 let Some(&ei) = self.visible.get(vi) else { return true };
                 let e = &self.entries[ei as usize];
-                // a folder is read only for its note and only when Explorer would honour it (issue 2038)
-                if e.is_cloud_placeholder() || (e.is_dir() && (!comment_wanted || e.attrs & (rf_core::attrs::READONLY | rf_core::attrs::SYSTEM) == 0)) {
+                // a folder is read only for its note and only when Explorer would honour it
+                // (issue 2038), and a folder link for its target (issue 4784)
+                let folder_read = (comment_wanted && e.attrs & (rf_core::attrs::READONLY | rf_core::attrs::SYSTEM) != 0)
+                    || (link_wanted && e.link);
+                if e.is_cloud_placeholder() || (e.is_dir() && !folder_read) {
                     return true;
                 }
                 match self.path_of(ei) {
@@ -628,6 +634,10 @@ impl FolderView {
         };
         self.props.sort = Some(PropSort { name: name.clone(), dir, by_column: true });
         self.props_start_job(Purpose::Sort, cx);
+        // the choice is the folder's layout from the click: reading every file's value can take
+        // a while, and leaving the folder or closing the app before the job ends used to lose
+        // the sort altogether, so the layout file kept the old key (issue 2650)
+        self.remember_layout(cx);
         cx.notify();
     }
 
@@ -638,6 +648,7 @@ impl FolderView {
         }
         self.props.sort = Some(PropSort { name, dir: self.sort.dir, by_column: false });
         self.props_start_job(Purpose::Sort, cx);
+        self.remember_layout(cx);
         cx.notify();
     }
 
@@ -692,6 +703,7 @@ impl FolderView {
         }
         self.props.group = Some(PropGroup { name, keys: None, carry: None });
         self.props_start_job(Purpose::Group, cx);
+        self.remember_layout(cx);
         cx.notify();
     }
 
@@ -923,6 +935,7 @@ impl FolderView {
         self.sort = spec;
         self.sorted_cache = None;
         self.props_start_job(Purpose::Sort, cx);
+        self.remember_layout(cx);
         true
     }
 
@@ -1102,7 +1115,9 @@ fn gather(
     for (ci, chunk) in entries.chunks(2048).enumerate() {
         let guard = cache.lock();
         for (k, e) in chunk.iter().enumerate() {
-            if e.is_cloud_placeholder() || (e.is_dir() && (&**name != wp::COMMENT || e.attrs & (rf_core::attrs::READONLY | rf_core::attrs::SYSTEM) == 0)) {
+            let folder_read = (&**name == wp::COMMENT && e.attrs & (rf_core::attrs::READONLY | rf_core::attrs::SYSTEM) != 0)
+                || (&**name == wp::LINK_TARGET && e.link);
+            if e.is_cloud_placeholder() || (e.is_dir() && !folder_read) {
                 cells.push(PropCell::empty());
                 continue;
             }
@@ -1195,7 +1210,7 @@ fn follows_property_sort(spec: SortSpec, current: SortSpec) -> bool {
 
 /// The open folder is one whose files the property system can read without a network round trip.
 pub(super) fn plain_local_path(p: &Path) -> bool {
-    !crate::archive_view::is_browsable_path(p) && !rf_win::ftp::is_ftp(p) && !rf_win::localized::is_network(p)
+    !crate::archive_view::is_browsable_path(p) && !rf_win::ftp::is_remote(p) && !rf_win::localized::is_network(p)
 }
 
 #[cfg(test)]

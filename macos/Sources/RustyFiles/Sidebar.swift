@@ -318,7 +318,18 @@ final class SidebarView: FlippedView {
     func clicked(_ item: Item) { onSelect?(item) }
 
     /// File URLs compared in their standard form; other places (Settings) as they are.
-    static func norm(_ u: URL) -> URL { u.isFileURL ? u.standardizedFileURL : u }
+    /// Standardizing stats the path on disk, so each call on a network share is a
+    /// network round trip — and layout/draw ask every pass (issue 3390: the window
+    /// sat in layout waiting on stat()). A path's standard form does not change
+    /// while the app runs, so remember it.
+    private static var normCache: [String: URL] = [:]
+    static func norm(_ u: URL) -> URL {
+        guard u.isFileURL else { return u }
+        if let cached = normCache[u.path] { return cached }
+        let standardized = u.standardizedFileURL
+        normCache[u.path] = standardized
+        return standardized
+    }
 }
 
 /// One column of sidebar items (`px_2`, `py_1`, `gap_0p5`).
@@ -551,7 +562,8 @@ final class SidebarListView: HoverView {
             } else if isSelected && !p.dark {
                 Draw.roundedRect(r, radius: 14, fill: p.tabActive.withAlphaComponent(0.60))
             } else if !isSelected && hot == i {
-                Draw.roundedRect(r, radius: Metrics.radiusSmall, fill: p.hover)
+                // The hover has the corners of the selection it would become: the glass lens's 14, else 6.
+                Draw.roundedRect(r, radius: hasLens && AppSettings.isGlass ? 14 : Metrics.radiusSmall, fill: p.hover)
             }
             // px_2, icon 16, gap_2, text_sm
             let iconColor: NSColor = (item.kind == .home || item.kind == .place || item.kind == .pinned || item.kind == .cloud) ? p.accent : p.textSecondary

@@ -607,6 +607,14 @@ impl Render for BulkRename {
             .border_color(p.border)
             .shadow_lg()
             .text_color(p.text)
+            // Escape leaves, as in every other dialog (the inputs keep their other keys; a text
+            // menu open over an input takes the first Escape for itself)
+            .capture_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| {
+                if ev.keystroke.key == "escape" && !ev.keystroke.modifiers.modified() && !crate::fluent_menu::is_open(cx) {
+                    cx.stop_propagation();
+                    cx.emit(BulkRenameEvent::Close);
+                }
+            }))
             .child(header)
             .child(top)
             .child(list_head)

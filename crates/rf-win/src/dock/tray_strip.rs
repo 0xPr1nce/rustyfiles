@@ -113,8 +113,17 @@ pub fn strip_limit(work_width: f32) -> f32 {
     MAX_STRIP_W.min(work_width * 0.25).max(CHEVRON_W)
 }
 
-/// How many cells fit a block at most `limit` logical px wide (the chevron takes its cell first).
+/// The limit that caps nothing: every icon of the strip stands in it (the "Show all tray icons" switch, `TrayState::all_icons`). The
+/// strip then grows to the left as far as its icons need and the island's width follows. The chevron goes with it when nothing waits in
+/// the overflow panel (see `layout`).
+pub const UNCAPPED: f32 = f32::INFINITY;
+
+/// How many cells fit a block at most `limit` logical px wide (the chevron takes its cell first). An [`UNCAPPED`] limit holds every
+/// cell there is.
 pub fn capacity(limit: f32) -> usize {
+    if limit.is_infinite() {
+        return usize::MAX;
+    }
     ((limit - CHEVRON_W) / cell_w()).floor().max(0.0) as usize * rows()
 }
 
@@ -125,10 +134,9 @@ pub struct Layout {
     pub visible: Vec<usize>,
     /// Present icons in the overflow panel: the ones the user hid and the ones that did not fit, in the user's order.
     pub overflow: Vec<usize>,
-    /// There is a chevron whenever there is any icon at all. It is where the icons the user has not placed wait (the usual case now:
-    /// every new icon starts there), and when the user has put every icon on the strip it stays, as the place to drop an icon to hide
-    /// it again; the empty panel then says so. (A chevron only while the panel holds something would leave an icon on the strip with no
-    /// way back.)
+    /// There is a chevron while the overflow panel holds something: an icon that did not fit the strip's room, or one the user hid. With
+    /// every icon on the strip there is no chevron: nothing waits behind it. (An icon on the strip is hidden by dropping
+    /// it on the chevron, so the panel always has a place to open when it holds anything.)
     pub chevron: bool,
 }
 
@@ -138,23 +146,32 @@ impl Layout {
         cols_for(self.visible.len(), rows()) as f32 * cell_w() + if self.chevron { CHEVRON_W } else { 0.0 }
     }
 
-    /// What the strip adds to the right island's width: the block and the separator after it. Nothing without icons.
+    /// What the strip adds to the right island's width: the block and the separator after it. Nothing without a strip (no icons and no
+    /// chevron).
     pub fn extra_width(&self) -> f32 {
-        if self.chevron { self.block_width() + 2.0 * SEP_GAP + SEP_W } else { 0.0 }
+        if self.chevron || !self.visible.is_empty() { self.block_width() + 2.0 * SEP_GAP + SEP_W } else { 0.0 }
     }
 }
 
 /// The strip for the present icons `all` (indexes, in the user's order), of which `hidden[i]` were hidden by the user, in a block at most
-/// `limit` logical px wide. The icons that do not fit are the LAST of the strip.
+/// `limit` logical px wide. The icons that do not fit are the LAST of the strip. The chevron stands when the overflow panel holds
+/// something: an icon that did not fit, or one the user hid. An [`UNCAPPED`] limit is the all icons switch: every present icon stands
+/// in the strip even one that was never placed there and nothing waits in the panel so there is no chevron.
 pub fn layout(all: &[usize], hidden: &[bool], limit: f32) -> Layout {
     if all.is_empty() {
         return Layout::default();
     }
     let is_hidden = |i: usize| hidden.get(i).copied().unwrap_or(false);
     let cap = capacity(limit);
-    let visible: Vec<usize> = all.iter().copied().filter(|&i| !is_hidden(i)).take(cap).collect();
-    let overflow: Vec<usize> = all.iter().copied().filter(|&i| is_hidden(i) || !visible.contains(&i)).collect();
-    Layout { visible, overflow, chevron: true }
+    let show_all = limit.is_infinite();
+    let visible: Vec<usize> = all.iter().copied().filter(|&i| show_all || !is_hidden(i)).take(cap).collect();
+    let overflow: Vec<usize> = if show_all {
+        Vec::new()
+    } else {
+        all.iter().copied().filter(|&i| is_hidden(i) || !visible.contains(&i)).collect()
+    };
+    let chevron = !overflow.is_empty();
+    Layout { visible, overflow, chevron }
 }
 
 // ---------------------------------------------------------------- where things are on the screen
@@ -626,8 +643,14 @@ pub enum ClickKind {
     Middle,
     /// Enter or Space on the icon.
     KeySelect,
-    /// The context-menu key or Shift+F10 on the icon.
+    /// The context menu key or Shift+F10 on the icon.
     KeyContext,
+    /// The pointer entered the icon.
+    HoverIn,
+    /// The pointer moved inside the icon.
+    HoverMove,
+    /// The pointer left the icon.
+    HoverOut,
 }
 
 /// The click a press of `button` is, given the toolkit's `click_count` for it (1 for the first press, 2 for the second of a double click,
@@ -890,13 +913,13 @@ mod tests {
     }
 
     #[test]
-    fn a_few_icons_all_fit_and_the_chevron_is_there() {
+    fn a_few_icons_all_fit_and_nothing_waits_behind_a_chevron() {
         let l = layout(&ids(3), &[false; 3], 240.0);
         assert_eq!(l.visible, vec![0, 1, 2]);
         assert!(l.overflow.is_empty());
-        assert!(l.chevron);
-        assert_eq!(l.block_width(), 3.0 * 24.0 + 24.0);
-        assert_eq!(l.extra_width(), 96.0 + 8.0 + 1.0 + 8.0);
+        assert!(!l.chevron, "the panel holds nothing: there is no chevron");
+        assert_eq!(l.block_width(), 3.0 * 24.0);
+        assert_eq!(l.extra_width(), 72.0 + 8.0 + 1.0 + 8.0);
     }
 
     #[test]
@@ -949,6 +972,29 @@ mod tests {
         assert_eq!(strip_limit(1280.0), 240.0);
         assert_eq!(strip_limit(800.0), 200.0);
         assert_eq!(strip_limit(40.0), CHEVRON_W, "never below the chevron");
+    }
+
+    #[test]
+    fn the_uncapped_limit_holds_every_icon_and_nothing_goes_to_the_overflow() {
+        // the cap of a 2560 px screen is 240 px: nine cells, and a tenth overflows
+        assert_eq!(capacity(MAX_STRIP_W), 9);
+        assert_eq!(layout(&ids(12), &[false; 12], MAX_STRIP_W).overflow, vec![9, 10, 11]);
+        // uncapped: all twelve stand, and with none hidden there is no chevron: nothing waits behind it
+        let l = layout(&ids(12), &[false; 12], UNCAPPED);
+        assert_eq!(l.visible, ids(12));
+        assert!(l.overflow.is_empty());
+        assert!(!l.chevron);
+        assert_eq!(l.block_width(), 12.0 * CELL);
+        assert_eq!(l.extra_width(), 12.0 * CELL + 2.0 * SEP_GAP + SEP_W);
+        // a hidden or never placed icon also stands in the strip while the switch is on
+        let mut hidden = vec![false; 12];
+        hidden[3] = true;
+        let l = layout(&ids(12), &hidden, UNCAPPED);
+        assert_eq!(l.visible, ids(12));
+        assert!(l.overflow.is_empty());
+        assert!(!l.chevron);
+        // an empty strip is still nothing
+        assert_eq!(layout(&[], &[], UNCAPPED), Layout::default());
     }
 
     // ---- where things are

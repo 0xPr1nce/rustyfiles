@@ -48,9 +48,19 @@ pub static DIRECTLOOK_PROCESS: AtomicBool = AtomicBool::new(false);
 /// hotkey, and does not start or stop the dock itself.
 pub static DOCK_PROCESS: AtomicBool = AtomicBool::new(false);
 
+/// This process is a one-shot window opened beside an already running elevated instance (issue 2591):
+/// it owns no tray icon, does not stay in the background when closed, and leaves machine-wide
+/// services (Dock, DirectLook, Explorer catch, handover/search pipes) to the elevated instance.
+pub static ONE_SHOT_PROCESS: AtomicBool = AtomicBool::new(false);
+
 /// A process that only helps the main rustyfiles (DirectLook, the dock) and must leave the machine-wide things to it.
 pub fn side_process() -> bool {
     DIRECTLOOK_PROCESS.load(Ordering::Relaxed) || DOCK_PROCESS.load(Ordering::Relaxed)
+}
+
+/// True when this process is a one-shot window opened beside an elevated instance.
+pub fn one_shot() -> bool {
+    ONE_SHOT_PROCESS.load(Ordering::Relaxed)
 }
 
 /// Records whether this process owns the main single-instance lock and can activate main-process services.
@@ -79,7 +89,7 @@ pub(crate) fn should_activate_main_services_at_start(is_pick: bool, quick_search
 /// becomes the primary background/main instance, `MAIN_SERVICES_ACTIVE` lifts the skip so Explorer catch turns on too.
 pub fn sync_explorer_catch(on: bool) {
     let is_pick = std::env::args().nth(1).as_deref() == Some("--pick");
-    if !explorer_catch_allowed(side_process(), is_pick, MAIN_SERVICES_ACTIVE.load(Ordering::Relaxed)) {
+    if !explorer_catch_allowed(side_process() || one_shot(), is_pick, MAIN_SERVICES_ACTIVE.load(Ordering::Relaxed)) {
         return;
     }
     rf_win::explorer_catch::set(on, |c| {
@@ -91,11 +101,19 @@ pub fn sync_explorer_catch(on: bool) {
     });
 }
 
-/// Settings changed: the tray icon is there exactly while background mode is on.
-pub fn sync_tray(on: bool) {
-    if side_process() {
+/// Pure decision: whether the main app should show its notification-area (tray) icon (issue 2504).
+/// Side processes (DirectLook, the dock) never own the main app's tray icon; otherwise it is shown
+/// while background mode is on unless the user chose to hide the tray icon.
+pub(crate) fn tray_icon_visible(run_in_background: bool, hide_tray_icon: bool, side: bool) -> bool {
+    !side && run_in_background && !hide_tray_icon
+}
+
+/// Settings changed: the tray icon is there while background mode is on and "Hide system tray icon" is off (issue 2504).
+pub fn sync_tray(run_in_background: bool, hide_tray_icon: bool) {
+    if side_process() || one_shot() {
         return;
     }
+    let on = tray_icon_visible(run_in_background, hide_tray_icon, false);
     if TRAY_ON.swap(on, Ordering::Relaxed) == on {
         return;
     }
@@ -145,15 +163,20 @@ fn on_tray(e: rf_win::tray::TrayEvent, cx: &mut App) {
         TrayEvent::Open => {
             // bring an open main window forward (not whichever window comes first: that can be a pop-up), or open one (restoring
             // the last session)
-            let first = crate::workspace::main_windows(cx).into_iter().next();
-            match first {
-                Some(w) => {
-                    let _ = w.update(cx, |_, window, _| window.activate_window());
+            // (restored too if it was minimised, as a second start brings it)
+            if !crate::workspace::bring_forward_open_window(cx) {
+                match crate::workspace::main_windows(cx).into_iter().next() {
+                    Some(w) => {
+                        let _ = w.update(cx, |_, window, _| window.activate_window());
+                    }
+                    None => crate::open_main_window(None, None, None, cx),
                 }
-                None => crate::open_main_window(None, None, None, cx),
             }
         }
-        TrayEvent::NewWindow => crate::open_main_window(Some(rf_core::Location::Home), None, None, cx),
+        TrayEvent::NewWindow => {
+            let start = crate::workspace::untargeted_launch_tab(cx.global::<crate::settings::Settings>());
+            crate::open_main_window(Some(start), None, None, cx);
+        }
         TrayEvent::Settings => {
             crate::workspace::show_settings(cx);
         }
@@ -176,6 +199,9 @@ pub fn quit_all(cx: &mut App) {
     if !crate::look::config::LookSettings::load().stays_alone() {
         rf_win::single_instance::send_to(&crate::look::ipc::app_name(), &crate::look::ipc::Msg::Quit.encode());
     }
+    // Hide first: `remove_window` below bypasses `on_window_should_close`, and the loop's last
+    // `on_window_closed` runs `save_and_quit`'s indexer wait with the windows still up (issue 3699).
+    crate::workspace::hide_all_windows(cx);
     crate::workspace::save_all_sessions(cx);
     let windows = cx.windows();
     if !crate::workspace::any_main_window(cx) {
@@ -222,7 +248,17 @@ pub fn op_finished(ops: &Entity<Ops>, id: u64, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{explorer_catch_allowed, should_activate_main_services_at_start};
+    use super::{explorer_catch_allowed, should_activate_main_services_at_start, tray_icon_visible};
+
+    #[test]
+    fn tray_icon_visibility_respects_background_hide_setting_and_side_process() {
+        assert!(tray_icon_visible(true, false, false));
+        assert!(!tray_icon_visible(true, true, false));
+        assert!(!tray_icon_visible(false, false, false));
+        assert!(!tray_icon_visible(false, true, false));
+        assert!(!tray_icon_visible(true, false, true));
+        assert!(!tray_icon_visible(true, true, true));
+    }
 
     #[test]
     fn explorer_catch_skips_side_and_unpromoted_pick_but_runs_when_promoted() {
