@@ -3055,7 +3055,7 @@ impl FolderView {
                 .border_color(p.divider)
                 .relative()
                 .child(
-                    uniform_list("col-cur", count, cx.processor(|this, range, window, cx| this.render_col_rows(range, window, cx)))
+                    restrict_column_scroll(uniform_list("col-cur", count, cx.processor(|this, range, window, cx| this.render_col_rows(range, window, cx))))
                         .track_scroll(&self.scroll)
                         .size_full()
                         .p_1(),
@@ -12896,6 +12896,13 @@ fn column_ancestors(cur: &Path, root: Option<&Path>) -> Vec<PathBuf> {
     chain[..keep].iter().rev().map(|p| p.to_path_buf()).collect()
 }
 
+/// Locks a Columns-view list to vertical scrolling so sideways wheel / touchpad input scrolls
+/// only the outer Columns strip and does not also scroll the column under the pointer (issue 4914).
+fn restrict_column_scroll(mut list: UniformList) -> UniformList {
+    list.style().restrict_scroll_to_axis = Some(true);
+    list
+}
+
 /// A read-only column (ancestor or next folder) in the columns view.
 fn static_column(
     id: ElementId,
@@ -12926,7 +12933,7 @@ fn static_column(
         Some(list) => {
             let n = list.len();
             let pal = *p;
-            uniform_list(id.clone(), n, move |range: std::ops::Range<usize>, _, cx: &mut App| {
+            restrict_column_scroll(uniform_list(id.clone(), n, move |range: std::ops::Range<usize>, _, cx: &mut App| {
                 // the same name and icon as the current column's rows: hidden extensions stay hidden (issue 242) and the icons are
                 // the ones the list uses, not the app's own beside the system's (issues 225, 265)
                 let ext = ExtDisplay::from_settings(cx.global::<crate::settings::Settings>());
@@ -13001,7 +13008,7 @@ fn static_column(
                         file_drop_target(row, drop_path, is_dir, &pal, None).into_any_element()
                     })
                     .collect::<Vec<_>>()
-            })
+            }))
             .when_some(scroll.clone(), |l, h| l.track_scroll(&h))
             .size_full()
             .p_1()
@@ -15853,5 +15860,22 @@ mod refresh_keeps_place_tests {
         assert!(!refresh_keeps_place(&folder, false, true));
         assert!(!refresh_keeps_place(&Location::Home, false, false));
         assert!(!refresh_keeps_place(&Location::RecycleBin, false, false));
+    }
+}
+
+#[cfg(test)]
+mod column_scroll_tests {
+    // (no `use super::*`: it brings gpui's own `test` attribute in and `#[test]` then recurses)
+    use super::restrict_column_scroll;
+    use gpui_kit::{Styled, div, uniform_list};
+
+    /// Issue 4914: a column list inside the horizontal Columns strip must stay on its vertical
+    /// axis so sideways wheel / touchpad scrolling moves only the strip.
+    #[test]
+    fn column_lists_restrict_scrolling_to_their_vertical_axis() {
+        let mut list = restrict_column_scroll(uniform_list("col-test", 10, |range, _, _| {
+            range.map(|_| div()).collect::<Vec<_>>()
+        }));
+        assert_eq!(list.style().restrict_scroll_to_axis, Some(true));
     }
 }
