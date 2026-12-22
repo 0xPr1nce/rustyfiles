@@ -291,9 +291,17 @@ pub fn expanded_height(kind: Kind) -> f32 {
     match kind {
         Kind::Volume | Kind::Brightness => 96.0,
         Kind::Headset | Kind::Power | Kind::Language | Kind::SafeToRemove => 120.0,
-        Kind::Music => 128.0,
+        // (the words, the track's bar and the buttons)
+        Kind::Music => 160.0,
         Kind::Transfer => 120.0,
     }
+}
+
+/// The capsule's corner radius at height `h`: a full capsule, except that the tall music form keeps less, or a long title and the
+/// times beside the bar would be cut off by the corners.
+pub fn corner_radius(kind: Kind, h: f32) -> f32 {
+    let full = h / 2.0;
+    if kind == Kind::Music { full.min(44.0) } else { full }
 }
 
 /// Where HyperIsland stands in `form`, device px. In the Dock `anchor` is the middle island's glass rectangle and the island stands
@@ -496,6 +504,13 @@ mod tests {
         let huge = content_width(&Activity::Music { title: "x".repeat(200), artist: String::new(), app: String::new(), playing: true });
         assert_eq!(huge, MAX_W, "never wider than the widest");
         assert_eq!(content_width(&Activity::Volume { level: 0.5, muted: false }), 220.0);
+    }
+
+    #[test]
+    fn only_the_tall_music_form_has_less_than_a_full_capsules_corners() {
+        assert_eq!(corner_radius(Kind::Music, COMPACT_H), 18.0);
+        assert_eq!(corner_radius(Kind::Music, expanded_height(Kind::Music)), 44.0);
+        assert_eq!(corner_radius(Kind::Headset, expanded_height(Kind::Headset)), 60.0);
     }
 
     #[test]

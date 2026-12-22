@@ -1851,7 +1851,7 @@ mod tests {
         assert_eq!(sound_device_text(&s, TR), "Hoparlör");
         assert_eq!(sound_device_text(&AudioSnapshot { available: true, ..Default::default() }, TR), "Ses aygıtı");
         assert_eq!(sound_device_text(&AudioSnapshot { available: true, ..Default::default() }, EN), "Sound device");
-        let m = MediaSession { app: "Spotify".into(), title: "Şarkı".into(), artist: "Sanatçı".into(), playing: true, can_previous: true, can_next: true, can_toggle: true, artwork: None };
+        let m = MediaSession { app: "Spotify".into(), title: "Şarkı".into(), artist: "Sanatçı".into(), playing: true, can_previous: true, can_next: true, can_toggle: true, can_seek: true, artwork: None };
         assert_eq!(media_lines(&m, TR), ("Spotify".into(), "Şarkı".into(), "Sanatçı".into()));
         let untitled = MediaSession { title: " ".into(), artist: "x".into(), ..m.clone() };
         assert_eq!(media_lines(&untitled, TR), ("Spotify".into(), "Spotify".into(), String::new()));
@@ -1975,7 +1975,7 @@ mod tests {
             let _ = signal_word(bars, EN);
         }
         let _ = sound_device_text(&AudioSnapshot::default(), EN);
-        let _ = media_lines(&MediaSession { app: String::new(), title: String::new(), artist: String::new(), playing: false, can_previous: false, can_next: false, can_toggle: false, artwork: None }, EN);
+        let _ = media_lines(&MediaSession { app: String::new(), title: String::new(), artist: String::new(), playing: false, can_previous: false, can_next: false, can_toggle: false, can_seek: false, artwork: None }, EN);
     }
 }
 

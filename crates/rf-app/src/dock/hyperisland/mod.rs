@@ -142,6 +142,13 @@ pub(crate) fn transport(t: rf_win::sysstatus::media::Transport, cx: &App) {
     }
 }
 
+/// A jump within the track (the expanded music form's bar).
+pub(crate) fn seek(ms: u64, cx: &App) {
+    if let Some(s) = cx.try_global::<Hyper>().and_then(|h| h._sources.as_ref()) {
+        s.seek(ms);
+    }
+}
+
 /// Whether a double click on the middle island's empty glass goes to HyperIsland: it has something, shown or closed by the user.
 pub(crate) fn takes_double_click(cx: &App) -> bool {
     cx.try_global::<Hyper>().is_some_and(|h| h.model.has_live())

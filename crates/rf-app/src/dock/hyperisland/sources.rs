@@ -19,7 +19,7 @@ use rf_win::dock::hyperisland::{Activity, TransferState};
 use rf_win::sysstatus::bluetooth::Device;
 use rf_win::sysstatus::power::BatterySnapshot;
 use rf_win::shellhost::appcmd::{Shell, shell_now};
-use rf_win::sysstatus::media::{self, Artwork, MediaSession, Transport};
+use rf_win::sysstatus::media::{self, Artwork, MediaSession, Timeline, Transport};
 use rf_win::sysstatus::{Subscription, audio, bluetooth, hyperwatch, power};
 
 use super::Event;
@@ -123,17 +123,30 @@ pub fn music_of(now: &MediaSession) -> Activity {
     Activity::Music { title, artist: now.artist.clone(), app: now.app.clone(), playing: now.playing }
 }
 
-/// What the expanded music form needs of the session beside the activity's words: which of the buttons the player allows.
+/// What the expanded music form needs of the session beside the activity's words: which of the buttons the player allows, and where
+/// the track is.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Player {
     pub can_previous: bool,
     pub can_next: bool,
     pub can_toggle: bool,
+    pub can_seek: bool,
+    pub playing: bool,
+    /// None: the player tells no length (a live stream), so there is no bar.
+    pub timeline: Option<Timeline>,
 }
 
 /// Pure.
-pub fn player_of(s: &MediaSession) -> Player {
-    Player { can_previous: s.can_previous, can_next: s.can_next, can_toggle: s.can_toggle }
+pub fn player_of(s: &MediaSession, timeline: Option<Timeline>) -> Player {
+    Player { can_previous: s.can_previous, can_next: s.can_next, can_toggle: s.can_toggle, can_seek: s.can_seek, playing: s.playing, timeline }
+}
+
+/// The user jumped to `ms`: the bar stands there at once, not where the track was until the player says it moved.
+pub fn sought(ms: u64) {
+    if let Some(t) = PLAYER.lock().unwrap_or_else(|e| e.into_inner()).as_mut().and_then(|p| p.timeline.as_mut()) {
+        t.position_ms = ms.min(t.duration_ms);
+        t.at = Instant::now();
+    }
 }
 
 static PLAYER: std::sync::Mutex<Option<Player>> = std::sync::Mutex::new(None);
@@ -264,6 +277,11 @@ pub struct Sources {
 }
 
 impl Sources {
+    /// A jump within the track, from the expanded form's bar.
+    pub fn seek(&self, ms: u64) {
+        self.media.seek(ms);
+    }
+
     /// Previous, play / pause or next, from the expanded music form.
     pub fn transport(&self, t: Transport) {
         self.media.transport(t);
@@ -324,7 +342,7 @@ pub fn start(cx: &mut App) -> Sources {
             let _ = media_tx.unbounded_send(Event::Cover);
             return;
         };
-        keep_player(Some(player_of(now)));
+        keep_player(Some(player_of(now, snap.timeline)));
         // (the cover first: a new track's activity finds it when it is drawn; a cover that comes later draws the island again)
         if keep_cover(now) {
             let _ = media_tx.unbounded_send(Event::Cover);
@@ -422,7 +440,7 @@ mod tests {
     use rf_win::sysstatus::media::MediaSession;
 
     fn track(title: &str, artist: &str, playing: bool) -> MediaSession {
-        MediaSession { app: "Spotify".into(), title: title.into(), artist: artist.into(), playing, can_previous: true, can_next: true, can_toggle: true, artwork: None }
+        MediaSession { app: "Spotify".into(), title: title.into(), artist: artist.into(), playing, can_previous: true, can_next: true, can_toggle: true, can_seek: true, artwork: None }
     }
 
     #[test]

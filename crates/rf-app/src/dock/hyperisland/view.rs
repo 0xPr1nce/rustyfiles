@@ -3,11 +3,14 @@
 //! user's click opens. Each frame the glass's shape and the window's region follow the capsule (sent from the message loop, as a
 //! growing panel's are).
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui_kit::assets::IconName as L;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rf_win::dock::hyperisland::{Activity, Form, TransferState};
+use rf_win::dock::hyperisland::{self as rules, Activity, Form, TransferState};
 
 use super::super::panel_parts::Look;
 use super::Event;
@@ -31,6 +34,12 @@ pub struct HyperView {
     last_music: Option<(Activity, Option<std::sync::Arc<RenderImage>>)>,
     /// The track change being shown: the old track slides out to the left while the new one comes in from the right.
     swap: Option<TrackSwap>,
+    /// Redraws the track's bar once a second while it is shown and the music plays.
+    ticker: Option<Task<()>>,
+    /// The bar while the pointer is held on it: the place it shows, 0 to 1. The player is asked on release, once.
+    scrub: Option<f32>,
+    /// Where the bar was drawn, to turn the pointer's x into a place in the track.
+    bar: Rc<Cell<Bounds<Pixels>>>,
 }
 
 /// A track change in the compact form (the user's wish: the old title leaves to the left with a motion blur, the new one comes in
@@ -45,6 +54,16 @@ struct TrackSwap {
 const SWAP_MS: f32 = 460.0;
 /// How far behind a row its fastest trail reaches, in px.
 const TRAIL_PX: f32 = 14.0;
+/// The expanded form's side padding, the width of a time beside the track's bar and the gap between them.
+const PAD: f32 = 18.0;
+const TIME_W: f32 = 48.0;
+const TIME_GAP: f32 = 8.0;
+const BAR_W: f32 = rules::EXPANDED_W - 2.0 * (PAD + TIME_W + TIME_GAP);
+
+/// Where `x` is along a bar that starts at `left` and is `width` long, 0 to 1. Pure.
+fn bar_fraction(x: f32, left: f32, width: f32) -> f32 {
+    if width <= 0.0 { 0.0 } else { ((x - left) / width).clamp(0.0, 1.0) }
+}
 
 /// Whether `next` is another track than `prev`: the title or the artist changed (a pause or a play alone is the same track).
 fn is_new_track(prev: &Activity, next: &Activity) -> bool {
@@ -82,7 +101,43 @@ impl HyperView {
             cover: None,
             last_music: None,
             swap: None,
+            ticker: None,
+            scrub: None,
+            bar: Rc::default(),
         }
+    }
+
+    /// Starts or ends the once-a-second redraw of the bar: nothing ticks while it is not shown or the music stands.
+    fn tick(&mut self, wanted: bool, cx: &mut Context<Self>) {
+        if !wanted {
+            self.ticker = None;
+        } else if self.ticker.is_none() {
+            self.ticker = Some(cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        break;
+                    }
+                }
+            }));
+        }
+    }
+
+    fn scrub_to(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        let b = self.bar.get();
+        self.scrub = Some(bar_fraction(f32::from(x), f32::from(b.origin.x), f32::from(b.size.width)));
+        cx.notify();
+    }
+
+    /// The pointer let go of the bar: the player is asked for that place.
+    fn scrub_end(&mut self, cx: &mut Context<Self>) {
+        let Some(at) = self.scrub.take() else { return };
+        if let Some(t) = super::sources::player().and_then(|p| p.timeline) {
+            let ms = (t.duration_ms as f64 * f64::from(at)) as u64;
+            super::seek(ms, cx);
+            super::sources::sought(ms);
+        }
+        cx.notify();
     }
 
     pub fn hwnd(&self) -> isize {
@@ -102,13 +157,13 @@ impl HyperView {
     }
 
     /// The glass's shape and the window's region become the capsule's (device px in the window), from the message loop.
-    fn follow(&mut self, shape: [f32; 4], dark: bool, cx: &mut Context<Self>) {
+    fn follow(&mut self, shape: [f32; 4], radius: f32, dark: bool, cx: &mut Context<Self>) {
         if self.sent == Some(shape) {
             return;
         }
         self.sent = Some(shape);
         let hwnd = self.hwnd;
-        let radius = (shape[3] / 2.0).max(0.0);
+        let radius = radius.max(0.0);
         cx.spawn(async move |_, _| {
             rf_win::glass::set_options(hwnd, rf_win::glass::GlassOptions { dark, radius_px: Some(radius), cut_corners: true, shape: Some(shape), shadow: None });
             let mut rc = windows::Win32::Foundation::RECT::default();
@@ -148,6 +203,8 @@ impl HyperView {
     pub fn on_hidden(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.last_music = None;
         self.swap = None;
+        self.ticker = None;
+        self.scrub = None;
         self.shown = false;
         self.popup = None;
         self._watch = None;
@@ -223,7 +280,9 @@ impl Render for HyperView {
         };
         let (pal, _) = super::super::host::frame_palette(&island, window);
         let look = Look::of(pal);
-        self.follow([cap[0] * scale, cap[1] * scale, cap[2] * scale, cap[3] * scale], look.dark, cx);
+        let kind = super::model(cx).and_then(|m| m.compact().map(Activity::kind));
+        let radius = kind.map_or(cap[3] / 2.0, |k| rules::corner_radius(k, cap[3]));
+        self.follow([cap[0] * scale, cap[1] * scale, cap[2] * scale, cap[3] * scale], radius * scale, look.dark, cx);
         let plain = self.popup.as_ref().is_none_or(|g| g.fallback());
         let fill = glass_watch::dock_panel_fill(look.dark, plain);
         let ink = Ink {
@@ -239,8 +298,13 @@ impl Render for HyperView {
             return div().size_full().into_any_element();
         };
         let cover = self.cover_of(&a);
+        let player = super::sources::player().filter(|_| form == Form::Expanded && matches!(a, Activity::Music { .. }));
+        self.tick(player.as_ref().is_some_and(|p| p.playing && p.timeline.is_some()), cx);
+        if player.is_none() {
+            self.scrub = None;
+        }
         let body = if form == Form::Expanded {
-            expanded(&a, cover, ink, cx)
+            expanded(&a, cover, player, self.scrub, self.bar.clone(), ink, cx)
         } else {
             self.note_track(&a, cover.clone());
             let t = self.swap.as_ref().map(|s| s.started.elapsed().as_secs_f32() * 1000.0 / SWAP_MS);
@@ -260,10 +324,18 @@ impl Render for HyperView {
             .id("hyperisland")
             .relative()
             .size_full()
-            .child(div().absolute().left(px(cap[0])).top(px(cap[1])).w(px(cap[2])).h(px(cap[3])).rounded(px(cap[3] / 2.0)).bg(fill).bg(ink.capsule))
+            .child(div().absolute().left(px(cap[0])).top(px(cap[1])).w(px(cap[2])).h(px(cap[3])).rounded(px(radius)).bg(fill).bg(ink.capsule))
             .text_size(px(13.))
             .text_color(ink.text)
             .track_focus(&self.focus)
+            // (a drag on the track's bar goes on wherever the pointer is, until the button comes up)
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                if this.scrub.is_some() {
+                    if ev.pressed_button == Some(MouseButton::Left) { this.scrub_to(ev.position.x, cx) } else { this.scrub_end(cx) }
+                }
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.scrub_end(cx)))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.scrub_end(cx)))
             .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| {
                 if ev.keystroke.key == "escape" {
                     cx.stop_propagation();
@@ -367,8 +439,45 @@ fn sliding(old: impl Fn() -> AnyElement, new: impl Fn() -> AnyElement, t: f32, w
     strip.child(at(old_x, old(), old_o)).child(at(new_x, new(), new_o)).into_any_element()
 }
 
-/// The expanded form: the activity larger and centred; the music gets its three buttons, a level its full-width line.
-fn expanded(a: &Activity, cover: Option<std::sync::Arc<RenderImage>>, ink: Ink, cx: &mut Context<HyperView>) -> AnyElement {
+/// The track's bar with the time gone and the whole length, clickable where the player allows a jump.
+fn seek_bar(p: &super::sources::Player, scrub: Option<f32>, bar: Rc<Cell<Bounds<Pixels>>>, ink: Ink, cx: &mut Context<HyperView>) -> Option<Div> {
+    use rf_win::sysstatus::media::clock;
+    let t = p.timeline?;
+    let now = std::time::Instant::now();
+    let at = scrub.unwrap_or_else(|| t.fraction_at(now, p.playing));
+    let gone = scrub.map_or_else(|| t.position_at(now, p.playing), |s| (t.duration_ms as f64 * f64::from(s)) as u64);
+    let time = |ms: u64| div().w(px(TIME_W)).flex_shrink_0().text_size(px(11.)).text_color(ink.quiet).whitespace_nowrap().child(clock(ms));
+    let can = p.can_seek;
+    let line = div()
+        .id("hi-seek")
+        .relative()
+        .w(px(BAR_W))
+        .h(px(16.))
+        .flex()
+        .items_center()
+        .when(can, |d| d.cursor_pointer())
+        .child(canvas(move |bounds, _, _| bar.set(bounds), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
+        .child(level_line(at, Some(BAR_W), ink))
+        .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+            // (a click on the bar never closes the island, whether the player takes a jump or not)
+            cx.stop_propagation();
+            if can {
+                this.scrub_to(ev.position.x, cx);
+            }
+        }));
+    Some(h_flex().gap(px(TIME_GAP)).items_center().child(time(gone).text_right()).child(line).child(time(t.duration_ms)))
+}
+
+/// The expanded form: the activity larger and centred; the music gets its track's bar and three buttons, a level its full-width line.
+fn expanded(
+    a: &Activity,
+    cover: Option<std::sync::Arc<RenderImage>>,
+    player: Option<super::sources::Player>,
+    scrub: Option<f32>,
+    bar: Rc<Cell<Bounds<Pixels>>>,
+    ink: Ink,
+    cx: &mut Context<HyperView>,
+) -> AnyElement {
     let (main, second, level) = words_of(a);
     let symbol = match cover {
         Some(c) => gpui_kit::img(c).size(px(44.)).flex_shrink_0().rounded(px(9.)).into_any_element(),
@@ -385,6 +494,8 @@ fn expanded(a: &Activity, cover: Option<std::sync::Arc<RenderImage>>, ink: Ink, 
                 .child(div().truncate().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(main))
                 .children(second.map(|s| div().truncate().text_size(px(12.)).text_color(ink.quiet).child(s))),
         );
+    // (before the buttons: their closure holds `cx`)
+    let track = player.as_ref().and_then(|p| seek_bar(p, scrub, bar, ink, cx));
     let button = |id: &'static str, icon: L, t: rf_win::sysstatus::media::Transport, big: bool, on: bool| {
         let d = if big { 36.0 } else { 30.0 };
         div()
@@ -408,10 +519,11 @@ fn expanded(a: &Activity, cover: Option<std::sync::Arc<RenderImage>>, ink: Ink, 
                 }
             }))
     };
-    let mut col = v_flex().size_full().items_center().justify_center().gap(px(12.)).px(px(18.)).child(head);
+    let gap = if matches!(a, Activity::Music { .. }) { 8. } else { 12. };
+    let mut col = v_flex().size_full().items_center().justify_center().gap(px(gap)).px(px(PAD)).child(head).children(track);
     if let Activity::Music { playing, .. } = a {
         use rf_win::sysstatus::media::Transport;
-        let can = super::sources::player().unwrap_or_default();
+        let can = player.unwrap_or_default();
         col = col.child(
             h_flex()
                 .gap(px(14.))
@@ -429,7 +541,15 @@ fn expanded(a: &Activity, cover: Option<std::sync::Arc<RenderImage>>, ink: Ink, 
 
 #[cfg(test)]
 mod tests {
-    use super::{Activity, is_new_track, swap_at};
+    use super::{Activity, bar_fraction, is_new_track, swap_at};
+
+    #[test]
+    fn the_pointer_on_the_bar_is_a_place_in_the_track() {
+        assert_eq!(bar_fraction(150.0, 100.0, 200.0), 0.25);
+        assert_eq!(bar_fraction(20.0, 100.0, 200.0), 0.0, "left of it: the start");
+        assert_eq!(bar_fraction(900.0, 100.0, 200.0), 1.0);
+        assert_eq!(bar_fraction(150.0, 100.0, 0.0), 0.0, "not drawn yet");
+    }
 
     fn song(title: &str, artist: &str, playing: bool) -> Activity {
         Activity::Music { title: title.into(), artist: artist.into(), app: "Spotify".into(), playing }
