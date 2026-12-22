@@ -10359,14 +10359,16 @@ impl Workspace {
     /// The full sidebar comes out over the content.
     fn open_rail_peek(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.rail_peek[1] {
-            // before the sidebar covers it: a column near the rail's left edge, clear of the icons
+            // before the sidebar covers it: a column near the rail's outer edge, clear of the icons (the window's right edge when the
+            // layout is right to left)
             let s = window.scale_factor();
             let height = f32::from(window.viewport_size().height);
+            let x = if gpui_kit::layout_rtl() { f32::from(window.viewport_size().width) - 3. } else { 3. };
             let at = |v: f32| (v * s) as i32;
             let dark = Palette::for_window(window).dark;
             // (over glass the screen shows the desktop behind the window, not the window's tint; before a new dialog finishes
             // presenting, it can show the caller app behind it, issue 851)
-            self.rail_peek_bg = rf_win::window::screen_color(crate::look::window::hwnd_of(window), at(3.), at(110.), at(height - 60.))
+            self.rail_peek_bg = rf_win::window::screen_color(crate::look::window::hwnd_of(window), at(x), at(110.), at(height - 60.))
                 .filter(|_| self.glass_hwnd == 0)
                 .map(|[r, g, b]| Hsla::from(gpui_kit::rgb(u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b))))
                 .filter(|c| rail_peek_color_matches(*c, dark));
@@ -10385,6 +10387,13 @@ fn rail_peek_width(full: f32, shown: f32) -> f32 {
 /// before DWM finishes presenting the dialog, `screen_color` can read the caller app behind it (issue 851).
 fn rail_peek_color_matches(c: Hsla, dark: bool) -> bool {
     if dark { c.l < 0.45 } else { c.l > 0.55 }
+}
+
+/// Places an absolutely positioned element `x` in from the edge the rail stands at: the left one, or the right one when the layout
+/// is right to left. An absolute element with a `left` or `right` of its own is not mirrored with the rest (rf-gpui's `rtl.rs`), so
+/// the floating sidebar given a plain `left` opened away from the content and out of the window in Arabic (issue 5055).
+fn from_rail_edge<E: Styled>(el: E, x: f32, rtl: bool) -> E {
+    if rtl { el.right(px(x)) } else { el.left(px(x)) }
 }
 
 /// How far the floating sidebar (`rail-peek`) extends past the rail over the content area.
@@ -11661,19 +11670,16 @@ impl Render for Workspace {
             self.set_tree_peek(false);
             self.sidebar_rail = true;
             let (full_w, opening, serial) = (self.sidebar_w, peek_wanted, self.rail_peek_serial);
-            let panel = div()
-                .id("rail-peek")
-                .absolute()
-                .top_0()
-                .left_0()
+            let rtl = gpui_kit::layout_rtl();
+            let panel = from_rail_edge(div().id("rail-peek").absolute().top_0(), 0., rtl)
                 .h_full()
                 .w(px(full_w))
                 // (the sidebar inside keeps its full width while the panel's own width moves: nothing in it is laid out anew)
                 .overflow_hidden()
                 .bg(rail_peek_bg_color(glass_on, self.rail_peek_bg.filter(|c| rail_peek_color_matches(*c, p.dark)), p.content_bg))
-                .border_r_1()
+                // (the edge over the content: borders and corners are not mirrored either)
+                .map(|d| if rtl { d.border_l_1().rounded_l(theme::RADIUS) } else { d.border_r_1().rounded_r(theme::RADIUS) })
                 .border_color(p.border)
-                .rounded_r(theme::RADIUS)
                 .shadow_lg()
                 // the content under it gets no hover, drag or press while it is out (Discord, 2026-11-30: a folder's details card,
                 // the splitter's cursor and a marquee showed through it)
@@ -12562,35 +12568,37 @@ impl Render for Workspace {
                             let full_w = self.sidebar_w;
                             let opening = peek_wanted;
                             let serial = self.rail_peek_serial;
-                            let clip_box = div().id("content-peek-clip").absolute().top_0().bottom_0().right_0().overflow_hidden();
-                            let inner_box = h_flex().id("content-peek-inner").absolute().top_0().bottom_0().right_0().child(content_card);
+                            let rtl = gpui_kit::layout_rtl();
+                            // (the far edge stays where it is, the one at the rail moves with the panel)
+                            let far_edge = move |d: Stateful<Div>| if rtl { d.left_0() } else { d.right_0() };
+                            let clip_box = far_edge(div().id("content-peek-clip").absolute().top_0().bottom_0()).overflow_hidden();
+                            let inner_box = far_edge(h_flex().id("content-peek-inner").absolute().top_0().bottom_0()).child(content_card);
                             // Clip the overlapped strip of the content card so HyperGlass shows cleanly behind the translucent peek panel
                             // instead of text/lenses bleeding through, without changing the content card's layout width.
                             let clipped = if crate::settings::animations() {
                                 let (ms, bounce) = if opening { (RAIL_OUT_MS, RAIL_BOUNCE) } else { (RAIL_IN_MS, 0.0) };
-                                let inner_el = inner_box.left_0().with_animation(
+                                let inner_el = from_rail_edge(inner_box, 0., rtl).with_animation(
                                     ("content-peek-inner", serial as usize),
                                     Animation::new(std::time::Duration::from_millis(ms)).with_easing(move |t| rf_win::dock::spring::curve_with(t, bounce)),
                                     move |el, t| {
                                         let shown = if opening { t } else { 1.0 - t };
-                                        el.left(px(-rail_peek_overlap(full_w, shown)))
+                                        from_rail_edge(el, -rail_peek_overlap(full_w, shown), rtl)
                                     },
                                 );
-                                clip_box
-                                    .left_0()
+                                from_rail_edge(clip_box, 0., rtl)
                                     .child(inner_el)
                                     .with_animation(
                                         ("content-peek-clip", serial as usize),
                                         Animation::new(std::time::Duration::from_millis(ms)).with_easing(move |t| rf_win::dock::spring::curve_with(t, bounce)),
                                         move |el, t| {
                                             let shown = if opening { t } else { 1.0 - t };
-                                            el.left(px(rail_peek_overlap(full_w, shown)))
+                                            from_rail_edge(el, rail_peek_overlap(full_w, shown), rtl)
                                         },
                                     )
                                     .into_any_element()
                             } else {
                                 let overlap = rail_peek_overlap(full_w, 1.0);
-                                clip_box.left(px(overlap)).child(inner_box.left(px(-overlap))).into_any_element()
+                                from_rail_edge(clip_box, overlap, rtl).child(from_rail_edge(inner_box, -overlap, rtl)).into_any_element()
                             };
                             div().flex_1().min_w_0().h_full().relative().child(clipped).into_any_element()
                         } else {
@@ -13095,8 +13103,8 @@ mod launch_tests {
 
 #[cfg(test)]
 mod rail_peek_tests {
-    use super::{RAIL_W, rail_peek_bg_color, rail_peek_color_matches, rail_peek_overlap, rail_peek_width};
-    use gpui_kit::Hsla;
+    use super::{RAIL_W, from_rail_edge, rail_peek_bg_color, rail_peek_color_matches, rail_peek_overlap, rail_peek_width};
+    use gpui_kit::{Hsla, Styled as _, div, px};
 
     /// The sidebar that comes out of the rail: from the rail's own width to the full one, a little past it while the spring swings,
     /// and never narrower than the rail.
@@ -13149,6 +13157,16 @@ mod rail_peek_tests {
         assert_eq!(rail_peek_overlap(240.0, -0.2), 0.0);
         assert_eq!(rail_peek_overlap(240.0, 1.0), 240.0 - RAIL_W);
         assert_eq!(rail_peek_overlap(240.0, 0.5), rail_peek_width(240.0, 0.5) - RAIL_W);
+    }
+
+    /// The sidebar comes out of the rail towards the content: held at the left edge, and at the right one when the layout is right
+    /// to left, never at both (issue 5055).
+    #[test]
+    fn the_sidebar_is_held_at_the_edge_the_rail_stands_at() {
+        let mut ltr = from_rail_edge(div(), 12., false);
+        assert_eq!((ltr.style().inset.left, ltr.style().inset.right), (Some(px(12.).into()), None));
+        let mut rtl = from_rail_edge(div(), 12., true);
+        assert_eq!((rtl.style().inset.left, rtl.style().inset.right), (None, Some(px(12.).into())));
     }
 }
 
