@@ -92,6 +92,33 @@ impl RenameInput {
             Self::Multi(s) => crate::rtl::handle_key_down(s, ev, cx),
         }
     }
+    pub(crate) fn handle_rtl_action(&self, action: &dyn Action, window: &Window, cx: &mut App) {
+        match self {
+            Self::Single(s) => crate::rtl::handle_action(s, action, window, cx),
+            Self::Multi(s) => crate::rtl::handle_action(s, action, window, cx),
+        }
+    }
+
+    fn capture_rtl_actions(&self, div: Div) -> Div {
+        use gpui_kit::base::actions::{SelectLeft, SelectRight};
+        use gpui_kit::base::input::{MoveLeft, MoveRight};
+        div.capture_action({
+            let input = self.clone();
+            move |action: &MoveLeft, window, cx| input.handle_rtl_action(action, window, cx)
+        })
+        .capture_action({
+            let input = self.clone();
+            move |action: &MoveRight, window, cx| input.handle_rtl_action(action, window, cx)
+        })
+        .capture_action({
+            let input = self.clone();
+            move |action: &SelectLeft, window, cx| input.handle_rtl_action(action, window, cx)
+        })
+        .capture_action({
+            let input = self.clone();
+            move |action: &SelectRight, window, cx| input.handle_rtl_action(action, window, cx)
+        })
+    }
 
     /// Renders this editor for single-line rename slots (Details, Columns, List, Cards, Photos).
     pub(crate) fn render_single(&self, text_size: Option<Pixels>, lift: Pixels, px_1: bool, text_xs: bool) -> AnyElement {
@@ -2868,7 +2895,7 @@ impl FolderView {
             // went to a box that was not on the screen)
             let rename_input = self.renaming.as_ref().filter(|(i, _)| *i == ei).map(|(_, inp)| inp.clone());
             let name_el: AnyElement = match rename_input {
-                Some(inp) => div()
+                Some(inp) => inp.capture_rtl_actions(div())
                     .capture_key_down({
                         let input = inp.clone();
                         cx.listener(move |_, ev: &KeyDownEvent, _, cx| input.handle_rtl_key_down(ev, cx))
@@ -6601,7 +6628,7 @@ impl FolderView {
             // Auto-growing multi-line rename box in Grid Tiles (issue 1700): floats over the bottom of the tile
             // (and any row below) without shifting neighbouring tiles.
             Some(RenameInput::Multi(inp)) => {
-                let box_el = div()
+                let box_el = RenameInput::Multi(inp.clone()).capture_rtl_actions(div()
                     .absolute()
                     .top(px(-2.))
                     .left_0()
@@ -6627,7 +6654,7 @@ impl FolderView {
                             }
                             crate::rtl::handle_key_down(&input, ev, cx);
                         })
-                    })
+                    }))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     // several items renamed at once: the right button inserts a number or a date (issue 435)
                     .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _, cx| {
@@ -6647,11 +6674,11 @@ impl FolderView {
                 div().w_full().min_h(px(self.name_line)).relative().child(deferred(box_el).with_priority(1)).into_any_element()
             }
             // the text stays where the label was: centered, the label's size
-            Some(RenameInput::Single(inp)) => div()
+            Some(RenameInput::Single(inp)) => RenameInput::Single(inp.clone()).capture_rtl_actions(div()
                 .capture_key_down({
                     let input = inp.clone();
                     cx.listener(move |_, ev: &KeyDownEvent, _, cx| crate::rtl::handle_key_down(&input, ev, cx))
-                })
+                }))
                 .w_full()
                 .h(px(24.))
                 // the label's line is shorter than the box: center the box on it
@@ -6751,7 +6778,7 @@ impl FolderView {
                 .child(
                 // the box grows both ways, by its border and padding, so the text keeps the name's place and the name's width
                 // (grown only to the left, it was 5 px too narrow and the box scrolled a name that still fitted: issue 1778)
-                div()
+                inp.capture_rtl_actions(div())
                     .flex_1()
                     .h(px(24.))
                     .ml(px(-RENAME_INSET))
@@ -6886,7 +6913,7 @@ impl FolderView {
             // F2: the name box sits along the picture's bottom edge
             .when_some(rename_input, |d, inp| {
                 d.child(
-                    div()
+                    inp.capture_rtl_actions(div()
                         .absolute()
                         .left_0()
                         .right_0()
@@ -6899,7 +6926,7 @@ impl FolderView {
                         .capture_key_down({
                             let input = inp.clone();
                             cx.listener(move |_, ev: &KeyDownEvent, _, cx| input.handle_rtl_key_down(ev, cx))
-                        })
+                        }))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         // a press anywhere else applies the new name, as in Explorer (issue 180)
                         .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| this.commit_rename_if_open(window, cx)))
@@ -10115,7 +10142,7 @@ impl FolderView {
             let hand = hand_cursor(single_click, e.is_dir());
             let name_el: AnyElement = match rename_input {
                 // the box grows to the left (border + padding) so the text keeps its place
-                Some(inp) => div()
+                Some(inp) => inp.capture_rtl_actions(div())
                     .capture_key_down({
                         let input = inp.clone();
                         cx.listener(move |_, ev: &KeyDownEvent, _, cx| input.handle_rtl_key_down(ev, cx))
