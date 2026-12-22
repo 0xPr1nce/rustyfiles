@@ -948,10 +948,39 @@ enum SelfTest {
         check(HyperSearchMatch.merge([], with: (0..<200).map { home + "/report \($0).txt" }, words: ["report"], home: home) { _ in false }.count == HyperSearchMatch.kept,
               "HyperSearch keeps the best results only")
 
+        // apps (discussion 3314: "plus apps")
+        let apps = root.appendingPathComponent("apps").path
+        for folder in ["Zen.app", "Utilities/Term.app", "Big.app/Contents/Helper.app", ".hidden/Old.app", "Chrome Apps.localized/Docs.app"] {
+            try? FileManager.default.createDirectory(atPath: apps + "/" + folder, withIntermediateDirectories: true)
+        }
+        FileManager.default.createFile(atPath: apps + "/notes.txt", contents: Data("1".utf8))
+        check(Set(HyperSearchApps.scan([apps]).keys) == [apps + "/Zen.app", apps + "/Utilities/Term.app", apps + "/Big.app", apps + "/Chrome Apps.localized/Docs.app"],
+              "HyperSearch lists the apps in the app folders and the folders inside them, not inside an app or a hidden folder")
+        let installed = HyperSearchApps.all(home: NSHomeDirectory())
+        check(installed["/System/Applications/Calculator.app"] != nil && installed["/System/Library/CoreServices/Finder.app"] != nil
+                && !installed.keys.contains { $0.hasPrefix("/System/Library/CoreServices/Finder.app/") || $0.contains("/Library/Application Support/") },
+              "HyperSearch knows this Mac's apps and Finder, and not the helpers inside apps")
+        let mixed = HyperSearchMatch.merge(
+            [], with: [home + "/notes.txt", home + "/Downloads"], apps: ["/System/Applications/Notes.app", "/Applications/Shadow Do.app"],
+            words: ["no"], home: home, appName: { $0.hasSuffix("Notes.app") ? "Bilješke" : (($0 as NSString).lastPathComponent as NSString).deletingPathExtension }) { $0.hasSuffix(".app") }
+        check(mixed.map(\.path) == ["/System/Applications/Notes.app", home + "/notes.txt"] && mixed.first?.name == "Bilješke" && mixed.first?.isApp == true,
+              "HyperSearch lists an app before a file that has the words as well, under the name macOS shows")
+        check(HyperSearchMatch.merge([], with: [home + "/Documents"], apps: ["/Applications/Shadowdo.app"], words: ["do"], home: home) { $0.hasSuffix(".app") }
+                .map(\.path) == [home + "/Documents", "/Applications/Shadowdo.app"],
+              "a name that starts with the words comes before an app that only has them inside a word")
+        check(HyperSearchMatch.merge([], with: [home + "/settings.gradle.kts", home + "/settings"], apps: ["/System/Applications/System Settings.app"],
+                                     words: ["settings"], home: home) { $0.hasSuffix(".app") }.first?.path == "/System/Applications/System Settings.app",
+              "an app with a word of its name starting with the typed word comes before the files")
+
         let dir = root.appendingPathComponent("hyper")
         let folder = dir.appendingPathComponent("Found Folder"), file = dir.appendingPathComponent("found.txt")
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         FileManager.default.createFile(atPath: file.path, contents: Data("1".utf8))
+        let tool = dir.appendingPathComponent("Tool.app")
+        try? FileManager.default.createDirectory(at: tool, withIntermediateDirectories: true)
+        let toolRow = HyperSearchRow(tool.path, name: "Tool")
+        check(toolRow?.isFolder == false && toolRow?.name == "Tool" && HyperSearchRow(file.path)?.name == "found.txt",
+              "an app in HyperSearch is started, not opened as a folder, and shows the name macOS shows")
         func waitUntil(_ ready: @escaping () -> Bool, then next: @escaping (Bool) -> Void) {
             let deadline = Date().addingTimeInterval(5)
             func poll() {
