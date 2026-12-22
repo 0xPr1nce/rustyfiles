@@ -3146,12 +3146,11 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let start = self.tabs.len();
-        // The saved layout wins: a default split would already occupy the pane we need to restore.
-        let previous = std::mem::replace(&mut self.single_pane_once, true);
+        // Add each saved tab directly without tab reuse or default auto-split so saved tab indices stay
+        // aligned with `panes` and `marks` even when `reuse_existing_tab` is on or a saved tab matches an open one (issue #4851).
         for tab in tabs {
-            self.open_tab(session_place(tab), window, cx);
+            self.add_quiet_tab(session_place(tab), window, cx);
         }
-        self.single_pane_once = previous;
         for (ix, loc, active) in panes_to_restore(panes, self.tabs.len() - start) {
             self.open_second_pane(start + ix, loc, active, window, cx);
         }
@@ -11788,9 +11787,11 @@ impl Render for Workspace {
                 .child(action("coffee-later", t!("Sonra"), 1))
                 .child(action("coffee-no", t!("Bir daha gösterme"), 2))
         });
-        // Taskbar title follows the active folder. With a plain hyphen, as Windows' own titles have ("Downloads - File Explorer");
-        // the em dash was the odd one out on the taskbar and in Alt+Tab (discussion 861).
-        let title = format!("{} - rustyfiles", self.active_tab().read(cx).title(cx));
+        // Taskbar title follows the custom tab name when set, otherwise the active folder. With a plain hyphen,
+        // as Windows' own titles have ("Downloads - File Explorer"); the em dash was the odd one out on the taskbar
+        // and in Alt+Tab (discussion 861, issue #4851).
+        let folder_title = self.active_tab().read(cx).title(cx);
+        let title = window_title_for(self.tabs[self.active].name.as_deref(), &folder_title);
         if title != self.last_title {
             window.set_window_title(&title);
             self.last_title = title;
@@ -13575,10 +13576,17 @@ mod pinned_tab_tests {
     }
 }
 
+/// Formats the OS window / taskbar title for the active tab, keeping a user-assigned custom tab name
+/// stable across dual-pane switches instead of reverting to the focused pane's folder title (issue #4851).
+fn window_title_for(custom_name: Option<&str>, active_folder_title: &str) -> String {
+    let label = custom_name.map(str::trim).filter(|n| !n.is_empty()).unwrap_or(active_folder_title);
+    format!("{label} - rustyfiles")
+}
+
 #[cfg(test)]
 mod named_session_tests {
-    use super::remember_named;
-    use crate::settings::NamedSession;
+    use super::{remember_named, window_title_for};
+    use crate::settings::{NamedSession, SessionPane, SessionTabMark, Settings};
 
     #[test]
     fn a_session_saved_again_under_its_name_replaces_the_old_one_in_place() {
@@ -13590,6 +13598,30 @@ mod named_session_tests {
         assert_eq!(list.len(), 2);
         assert_eq!((list[0].name.as_str(), list[0].tabs[0].as_str()), ("work", "C:\\B"), "same place, the new tabs");
         assert_eq!(list[1].name, "Photos");
+    }
+
+    #[test]
+    fn window_title_keeps_custom_tab_name_across_dual_pane_switches() {
+        assert_eq!(window_title_for(Some("test1"), "Downloads"), "test1 - rustyfiles");
+        assert_eq!(window_title_for(Some("test1"), "Documents"), "test1 - rustyfiles");
+        assert_eq!(window_title_for(Some("  test1  "), "Documents"), "test1 - rustyfiles");
+        assert_eq!(window_title_for(None, "Downloads"), "Downloads - rustyfiles");
+        assert_eq!(window_title_for(Some("   "), "Downloads"), "Downloads - rustyfiles");
+    }
+
+    #[test]
+    fn named_session_with_dual_pane_and_custom_tab_name_round_trips_through_toml() {
+        let session = NamedSession {
+            name: "mysession".into(),
+            tabs: vec![String::new(), r"C:\Left".into()],
+            panes: vec![SessionPane { tab: 1, location: r"D:\Right".into(), active: true }],
+            active: 1,
+            marks: vec![SessionTabMark { tab: 1, pinned: false, name: "test1".into() }],
+        };
+        let settings = Settings { saved_sessions: vec![session.clone()], ..Default::default() };
+        let text = toml::to_string_pretty(&settings).unwrap();
+        let loaded = Settings::parse_lenient_pub(&text).unwrap();
+        assert_eq!(loaded.saved_sessions, vec![session]);
     }
 }
 
