@@ -14,7 +14,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL, THREAD_MODE_BACKGROUND_BEGIN, THREAD_MODE_BACKGROUND_END};
 use windows::Win32::UI::Shell::{
     IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
-    SIIGBF_RESIZETOFIT, SIIGBF_THUMBNAILONLY,
+    SIIGBF_INCACHEONLY, SIIGBF_RESIZETOFIT, SIIGBF_THUMBNAILONLY,
 };
 use windows::core::PCWSTR;
 
@@ -38,6 +38,8 @@ pub enum Kind {
     /// The file's own picture or nothing (an error): for types that may or may not have one (see `has_provider`), where the caller
     /// has something better to show than this one file's icon.
     ThumbnailOnly,
+    /// A thumbnail that Windows already has, never a request to read the original (an online-only file).
+    CachedThumbnail,
 }
 
 /// Whether the shell has a thumbnail provider for files of this extension (lower case, no dot): one a program registered for the
@@ -276,7 +278,7 @@ pub fn get_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
     // with a time limit, and a root that gave two calls that never came back is left alone (see `thumb_limit`).
     match kind {
         Kind::Icon => shell_image(path, size, kind),
-        Kind::Thumbnail | Kind::ThumbnailOnly => {
+        Kind::Thumbnail | Kind::ThumbnailOnly | Kind::CachedThumbnail => {
             let p = path.to_path_buf();
             match thumb_limit::run(path, move || shell_image(&p, size, kind)) {
                 Ok(answer) => answer,
@@ -284,7 +286,7 @@ pub fn get_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
                     log::warn!("thumbnail: the shell gave no answer for {} ({why:?})", path.display());
                     // a common picture still gets its thumbnail from our own decoders: left to the icon, every picture
                     // asked after a stuck provider showed none, while the preview pane drew the same file
-                    if is_common_picture(path)
+                    if kind != Kind::CachedThumbnail && is_common_picture(path)
                         && let Some(b) = crate::look::decode::own_picture_thumbnail(path, size)
                     {
                         return Ok(b);
@@ -337,6 +339,7 @@ fn shell_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
             }
         },
         Kind::ThumbnailOnly => unsafe { factory.GetImage(sz, SIIGBF(SIIGBF_THUMBNAILONLY.0 | SIIGBF_RESIZETOFIT.0 | SIIGBF_BIGGERSIZEOK.0))? },
+        Kind::CachedThumbnail => unsafe { factory.GetImage(sz, SIIGBF(SIIGBF_THUMBNAILONLY.0 | SIIGBF_INCACHEONLY.0 | SIIGBF_BIGGERSIZEOK.0))? },
     };
     let r = hbitmap_to_bgra(hbmp);
     unsafe {
@@ -708,7 +711,7 @@ fn remade(req: &Request) -> Option<Arc<Bgra>> {
 
 fn make_or_read(req: &Request) -> Option<Arc<Bgra>> {
     let make = || get_image(&req.path, req.size, req.kind).ok().map(|b| Arc::new(fit_to(b, kept_px(req.size, req.fit))));
-    if !matches!(req.kind, Kind::ThumbnailOnly)
+    if !matches!(req.kind, Kind::ThumbnailOnly | Kind::CachedThumbnail)
         && req.path.to_str().is_some_and(has_own_picture)
         && req.path.parent().is_some_and(|d| REFRESHED.lock().as_ref().is_some_and(|r| r.contains(d)))
     {
@@ -717,6 +720,8 @@ fn make_or_read(req: &Request) -> Option<Arc<Bgra>> {
     let kind = match req.kind {
         Kind::Thumbnail => 1,
         Kind::ThumbnailOnly => 2,
+        // Windows already keeps these pictures. Do not query file metadata or write another disk-cache entry.
+        Kind::CachedThumbnail => return make(),
         // (4, not 3: pull request 1828 takes 3 for a folder's own picture)
         Kind::Icon if req.keep_icon => 4,
         Kind::Icon => return make(),

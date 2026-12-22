@@ -11190,6 +11190,9 @@ fn parse_location(text: &str) -> Option<Location> {
     if expanded.len() == 2 && expanded.ends_with(':') {
         p = PathBuf::from(format!("{expanded}\\"));
     }
+    if !t.ends_with(['\\', '/']) && let Some(place) = Location::from_saved_search_file(&p) {
+        return Some(place);
+    }
     Some(Location::Path(p))
 }
 

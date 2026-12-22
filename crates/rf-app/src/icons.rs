@@ -221,6 +221,12 @@ pub fn has_thumbnail(e: &Entry) -> bool {
     has_sure_thumbnail(e) || may_have_thumbnail(e)
 }
 
+/// Online-only files of types that can have a thumbnail can have a picture already in Windows' cache. They must not go
+/// through a decoder: that would download the original file just to draw its tile.
+pub fn has_cached_thumbnail(e: &Entry) -> bool {
+    cfg!(windows) && !e.is_dir() && e.is_cloud_placeholder() && (sure_thumbnail_type(e) || thumbnail_provider(e))
+}
+
 /// Files whose icon is their own picture: a program's logo, a shortcut's target icon, a `.url`'s site icon (`has_unique_icon`). Windows
 /// draws it from the file itself, so there is no content thumbnail to ask for; its icon is what the list shows in its row, and the
 /// preview pane shows that same picture instead of the type's glyph (issue 3290).
@@ -230,9 +236,10 @@ pub fn has_own_icon(e: &Entry) -> bool {
 
 /// The types that are pictured as a matter of course: pictures, videos, PDFs and a few more.
 pub fn has_sure_thumbnail(e: &Entry) -> bool {
-    if e.is_dir() || e.is_cloud_placeholder() {
-        return false;
-    }
+    !e.is_dir() && !e.is_cloud_placeholder() && sure_thumbnail_type(e)
+}
+
+fn sure_thumbnail_type(e: &Entry) -> bool {
     matches!(category(e), Category::Image | Category::Video | Category::Pdf)
         || matches!(&*e.ext, "docx" | "pptx" | "xlsx" | "psd" | "psb" | "pdd" | "blend" | "3mf" | "stl" | "glb")
         || rf_win::design::is_design_ext(&e.ext)
@@ -243,10 +250,11 @@ pub fn has_sure_thumbnail(e: &Entry) -> bool {
 /// one that has none looks as it did before. Not programs and shortcuts: those keep their own icons (a shortcut's "thumbnail"
 /// would be its target's).
 pub fn may_have_thumbnail(e: &Entry) -> bool {
-    !e.is_dir()
-        && !e.is_cloud_placeholder()
-        && !has_sure_thumbnail(e)
-        && category(e) != Category::Executable
+    !e.is_dir() && !e.is_cloud_placeholder() && !sure_thumbnail_type(e) && thumbnail_provider(e)
+}
+
+fn thumbnail_provider(e: &Entry) -> bool {
+    category(e) != Category::Executable
         && (rf_win::thumbs::has_provider(&e.ext) || PACKAGED_PROVIDERS.contains(&&*e.ext))
 }
 
@@ -304,6 +312,27 @@ pub fn type_label_of(dir: bool, ext: &str) -> String {
 #[cfg(test)]
 mod category_tests {
     use super::{Category, category_for_ext};
+
+    #[test]
+    #[cfg(windows)]
+    fn online_only_supported_types_use_cached_thumbnail_instead_of_data_decode() {
+        use rf_core::entry::{Entry, EntryKind, attrs};
+        let photo = Entry::new("camera.jpg", EntryKind::File, 100, 0, 0, attrs::RECALL_ON_DATA_ACCESS);
+        assert!(super::has_cached_thumbnail(&photo));
+        assert!(!super::has_sure_thumbnail(&photo));
+        for name in ["movie.mp4", "document.pdf", "letter.docx", "table.xlsx", "slides.pptx"] {
+            let placeholder = Entry::new(name, EntryKind::File, 100, 0, 0, attrs::RECALL_ON_DATA_ACCESS);
+            assert!(super::has_cached_thumbnail(&placeholder), "{name}");
+            assert!(!super::has_sure_thumbnail(&placeholder));
+        }
+        let program = Entry::new("program.exe", EntryKind::File, 100, 0, 0, attrs::OFFLINE);
+        assert!(!super::has_cached_thumbnail(&program));
+        let local = Entry::new("camera.jpg", EntryKind::File, 100, 0, 0, 0);
+        assert!(!super::has_cached_thumbnail(&local));
+        assert!(super::has_sure_thumbnail(&local));
+        let folder = Entry::new("photos", EntryKind::Dir, 0, 0, 0, attrs::OFFLINE);
+        assert!(!super::has_cached_thumbnail(&folder));
+    }
 
     #[test]
     fn ts_is_code_by_extension() {

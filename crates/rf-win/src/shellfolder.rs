@@ -310,6 +310,13 @@ fn enumerate_folder(item: &IShellItem, per_batch: usize, cancel: &dyn Fn() -> bo
     Ok(total)
 }
 
+/// A real file returned by a virtual search can still be an online-only placeholder. Read its attributes without opening its data.
+pub fn file_attributes(path: &Path) -> Option<u32> {
+    use windows::Win32::Storage::FileSystem::{GetFileAttributesW, INVALID_FILE_ATTRIBUTES};
+    let value = unsafe { GetFileAttributesW(PCWSTR(crate::wide::long_path(path).as_ptr())) };
+    (value != INVALID_FILE_ATTRIBUTES).then_some(value)
+}
+
 /// Lists the children of the shell folder `parsing`, in batches as the shell hands them out
 /// (a slow device shows its first items while the rest is still coming). Stops early when
 /// `cancel` turns true. Returns the number of items.
