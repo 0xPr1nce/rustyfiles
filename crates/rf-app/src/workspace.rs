@@ -970,6 +970,8 @@ pub struct Workspace {
     /// Tab being opened with an animation: (its view, a serial so each opening animates anew).
     tab_anim: Option<(Entity<FolderView>, u64)>,
     tab_anim_serial: u64,
+    /// The tab being opened is a NEW tab the user asked for (Ctrl+T, "+"): it is opened even when another tab already shows its folder.
+    asked_new_tab: bool,
     /// Settings → "dual_pane_tab_card": the card under a dual-pane tab that names its other pane's folder (see `tab_hovered`), the
     /// tab the pointer rests on while the card waits to open, and a serial so each opening or closing animates anew.
     tab_pane_card: Option<PaneCard>,
@@ -2853,6 +2855,7 @@ impl Workspace {
             tab_strip_w: 0.,
             tab_anim: None,
             tab_anim_serial: 0,
+            asked_new_tab: false,
             tab_pane_card: None,
             tab_card_wait: None,
             tab_card_serial: 0,
@@ -3580,7 +3583,9 @@ impl Workspace {
     pub fn open_tab(&mut self, loc: Location, window: &mut Window, cx: &mut Context<Self>) {
         // Settings, the Recycle Bin and HyperDownload's page are one tab per window: a second request goes to the tab that is there
         // (issues 281, 300, 1412). Home is not in this rule: a new tab IS a Home tab.
-        let reuse = should_reuse_tab(&loc, cx.global::<crate::settings::Settings>().reuse_existing_tab);
+        // (a new tab the user asked for is never "the tab already there": with new tabs opening the current folder, the tab in front
+        // showed it, and Ctrl+T only went back to it, Discord 2026-12-22)
+        let reuse = !std::mem::take(&mut self.asked_new_tab) && should_reuse_tab(&loc, cx.global::<crate::settings::Settings>().reuse_existing_tab);
         if reuse
             && let Some(ix) = self.tab_showing(&loc, cx)
         {
@@ -3930,7 +3935,10 @@ impl Workspace {
             .filter(|p| p.is_dir());
         let front = self.tabs.get(self.active).map(|t| t.view().read(cx).location().clone());
         let start = own.map(Location::Path).unwrap_or_else(|| new_tab_start(current, front));
+        // (Settings, the Recycle Bin and HyperDownload's page stay one tab per window even so)
+        self.asked_new_tab = !one_tab_per_window(&start);
         self.open_tab_beside(start, None, true, window, cx);
+        self.asked_new_tab = false;
         if cx.global::<crate::settings::Settings>().new_tab_address {
             // (on the next frame: the new tab's address bar is not drawn yet, and a focus target outside the frame is dropped)
             cx.on_next_frame(window, |this, window, cx| this.begin_address_edit(window, cx));
