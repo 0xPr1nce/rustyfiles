@@ -797,14 +797,14 @@ impl FolderView {
                 let _ = w;
             }));
         }
-        // Print, for files Windows has a print command for (issue 1125; a switch in Settings, off by default). Looked up for a short
-        // selection only: each file's type is asked.
-        if mp.print && !in_archive && !items.is_empty() && items.len() <= 32 && items.iter().all(|p| p.is_file() && rf_win::fileactions::has_verb(p, "print")) {
+        // Print, for files a program on this PC has a print command for (issue 1125; a switch in Settings, off by default). Looked up
+        // for a short selection only: each file's type is asked.
+        if mp.print && !in_archive && !items.is_empty() && items.len() <= 32 && items.iter().all(|p| p.is_file() && rf_win::fileactions::can_print(p)) {
             let files = items.to_vec();
             v.push(Item::action(t!("Yazdır"), icon(L::Printer), move |_, _| {
                 let files = files.clone();
                 rf_win::sta::run(move |owner| {
-                    if let Err(e) = rf_win::ctxmenu::invoke_verb(owner, &ShellTarget::Items(files), "print", cursor()) {
+                    if let Err(e) = rf_win::fileactions::print(owner, files, cursor()) {
                         log::warn!("print: {e:#}");
                     }
                 });
