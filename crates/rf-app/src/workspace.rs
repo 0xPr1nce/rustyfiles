@@ -8895,6 +8895,59 @@ impl Workspace {
             .child(item)
     }
 
+    #[cfg(windows)]
+    fn cloud_accounts(&self, accounts: crate::rclone::Accounts, p: &Palette, row_h: f32, cx: &App) -> Option<AnyElement> {
+        use crate::rclone::Accounts;
+        let label = match &accounts {
+            Accounts::Hidden => return None,
+            Accounts::Loading => t!("Bulut hesapları yükleniyor…"),
+            Accounts::Failed => t!("Bulut hesapları okunamadı"),
+            Accounts::Ready(names) if names.is_empty() => t!("Bulut hesabı yok"),
+            Accounts::Ready(_) => t!("Bulut hesapları"),
+        };
+        let rail = self.sidebar_rail;
+        let s = cx.global::<crate::settings::Settings>();
+        let explorer = s.windows_file_explorer_theme;
+        let scale = if s.sidebar_text_percent == 0 { 1. } else { f32::from(s.sidebar_text_percent.clamp(75, 125)) / 100. };
+        let size = if crate::settings::explorer_metrics() { 12. } else { 14. };
+        let row = || h_flex().flex_shrink_0().min_h(px(row_h)).items_center()
+            .when(rail, |d| d.justify_center())
+            .when(explorer && !rail, |d| d.pl(px(24.)).pr(px(8.)))
+            .when(!explorer || rail, |d| d.px_2())
+            .gap(if explorer { px(4.) } else { px(8.) });
+        let text = || div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis();
+        let loading = matches!(accounts, Accounts::Loading);
+        let tip = match &accounts {
+            Accounts::Failed => format!("{label} · {}", t!("Yeniden dene")),
+            Accounts::Ready(names) if names.is_empty() => format!("{label} · {}", t!("Bulut hesaplarını yenile")),
+            Accounts::Ready(_) => t!("Bulut hesaplarını yenile").to_string(),
+            _ => label.to_string(),
+        };
+        let mut list = v_flex().flex_shrink_0().child(
+            row().id("sb-rclone-refresh").text_color(p.text_secondary).text_size(px(12. * scale))
+                .aria_label(tip.clone())
+                .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                .when(!loading, |d| d.role(Role::Button).rounded(theme::RADIUS_SM).cursor_pointer()
+                    .hover(|s| s.bg(p.hover)).on_click(|_, _, cx| crate::rclone::refresh(true, cx)))
+                .when(!rail, |d| d.child(text().child(label)))
+                .child(Icon::new(if loading { L::LoaderCircle } else { L::RefreshCw }).size(px(16.)).flex_shrink_0()),
+        );
+        // A remote name is not a local folder. Keep it out of the shell icon,
+        // pin, drag and keyboard handlers until cloud locations can open.
+        if let Accounts::Ready(names) = accounts {
+            for (i, name) in names.iter().enumerate() {
+                let tip = name.clone();
+                list = list.child(
+                    row().id(("sb-rclone", i)).role(Role::ListItem).aria_label(name.clone())
+                        .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                        .child(Icon::new(L::Cloud).size(px(if rail { 18. } else { 16. })).flex_shrink_0().text_color(p.accent))
+                        .when(!rail, |d| d.child(text().text_size(px(size * scale)).text_color(p.text).child(name.clone()))),
+                );
+            }
+        }
+        Some(list.into_any_element())
+    }
+
     fn render_sidebar(&mut self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         // (the places' rows are recorded again as they are made, for the keyboard of Tab's round: see `sidebar_key`)
         self.sidebar_kb_rows.borrow_mut().clear();
@@ -9435,10 +9488,20 @@ impl Workspace {
             }
         }
         let cloud = visible_places(self.places.read(cx).cloud.clone(), &cx.global::<crate::settings::Settings>().hidden_places);
-        if !cloud.is_empty() && shown("cloud") {
+        #[cfg(windows)]
+        let accounts = if shown("cloud") && cx.global::<crate::settings::Settings>().rclone_enabled {
+            crate::rclone::accounts(cx)
+        } else {
+            crate::rclone::Accounts::Hidden
+        };
+        #[cfg(windows)]
+        let has_accounts = accounts != crate::rclone::Accounts::Hidden;
+        #[cfg(not(windows))]
+        let has_accounts = false;
+        if (!cloud.is_empty() || has_accounts) && shown("cloud") {
             col = col.child(self.sidebar_fold(header(t!("Bulut ve Linux")), t!("Bulut ve Linux"), "cloud", folded("cloud"), rail, p, cx));
         }
-        if !cloud.is_empty() && shown("cloud") && !folded("cloud") {
+        if shown("cloud") && !folded("cloud") {
             for (i, c) in cloud.into_iter().enumerate() {
                 let loc = Location::Path(c.path.clone());
                 let active = cur == loc;
@@ -9458,6 +9521,11 @@ impl Workspace {
                     names,
                     c.shell_icon.as_deref(),
                 ));
+            }
+            #[cfg(windows)]
+            if has_accounts {
+                let row_h = sidebar_row_height(if metrics && !rail { 32. } else if explorer_look || rail { 36. } else { 32. }, compact, medium, extra_compact);
+                col = col.children(self.cloud_accounts(accounts, p, row_h, cx));
             }
         }
         let libraries = self.places.read(cx).libraries.clone();

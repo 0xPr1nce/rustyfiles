@@ -48,15 +48,32 @@ impl Attempt {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Accounts {
+    #[default]
+    Hidden,
+    Loading,
+    Ready(Arc<[String]>),
+    Failed,
+}
+
+fn changes() -> u64 {
+    crate::addons::CHANGES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 #[derive(Default)]
 struct Manager {
     enabled: bool,
     changing: bool,
     generation: u64,
     attempt: Option<Arc<Attempt>>,
+    seen: Option<u64>,
+    accounts: Accounts,
 }
 
-static MANAGER: Mutex<Manager> = Mutex::new(Manager { enabled: false, changing: false, generation: 0, attempt: None });
+static MANAGER: Mutex<Manager> = Mutex::new(Manager {
+    enabled: false, changing: false, generation: 0, attempt: None, seen: None, accounts: Accounts::Hidden,
+});
 
 impl Manager {
     fn begin(&mut self) -> Result<(u64, Arc<Attempt>), CloudError> {
@@ -66,14 +83,91 @@ impl Manager {
         if self.attempt.as_ref().and_then(|a| a.ready.get()).is_some_and(Result::is_err) {
             self.invalidate();
         }
+        self.seen.get_or_insert_with(changes);
         let slot = self.attempt.get_or_insert_with(Default::default);
         Ok((self.generation, slot.clone()))
     }
 
     fn invalidate(&mut self) -> Option<Arc<Attempt>> {
         self.generation = self.generation.wrapping_add(1);
+        self.seen = None;
+        self.accounts = Accounts::Hidden;
         self.attempt.take()
     }
+
+    fn publish(&mut self, generation: u64, result: Result<Arc<[String]>, CloudError>) {
+        if generation == self.generation && self.enabled && !self.changing {
+            self.accounts = match result {
+                Ok(names) => Accounts::Ready(names),
+                Err(CloudError::NotInstalled | CloudError::Disabled) => Accounts::Hidden,
+                Err(_) => Accounts::Failed,
+            };
+        }
+    }
+
+    // The initial read belongs to launch. Only one window claims a subsequent
+    // change, even when all the sidebars repaint together.
+    fn request(&mut self, changes: u64, force: bool) -> Option<(u64, bool)> {
+        if !self.enabled || self.changing || self.accounts == Accounts::Loading || force && self.accounts == Accounts::Hidden {
+            return None;
+        }
+        if self.seen? == changes && !force {
+            return None;
+        }
+        let connected = match &self.attempt {
+            Some(a) => a.ready.get()?.is_ok(),
+            None => false,
+        };
+        self.seen = Some(changes);
+        if self.accounts != Accounts::Hidden {
+            self.accounts = Accounts::Loading;
+        }
+        Some((self.generation, connected))
+    }
+}
+
+pub fn accounts(cx: &mut gpui_kit::App) -> Accounts {
+    refresh(false, cx);
+    MANAGER.lock().accounts.clone()
+}
+
+pub fn refresh(force: bool, cx: &mut gpui_kit::App) {
+    let version = changes();
+    let Some((generation, connected)) = MANAGER.lock().request(version, force) else { return };
+    if force {
+        cx.refresh_windows();
+    }
+    let task = cx.background_spawn(async move {
+        // Launch checks the executable itself. An already running child could
+        // otherwise keep a removed add-on visible.
+        if connected && program().is_none() {
+            let old = {
+                let mut state = MANAGER.lock();
+                if state.generation != generation {
+                    return;
+                }
+                let old = state.invalidate();
+                state.seen = Some(version);
+                old
+            };
+            if let Some(old) = old {
+                old.stop();
+            }
+            return;
+        }
+        if current(generation).is_err() {
+            return;
+        }
+        // A new child already supplied its names in the signed startup probe.
+        if let Ok(client) = connect() && connected && client.generation == generation {
+            let result = client.list_remotes(None).map(Arc::from);
+            MANAGER.lock().publish(generation, result);
+        }
+    });
+    cx.spawn(async move |cx| {
+        task.await;
+        cx.update(|cx| cx.refresh_windows());
+    }).detach();
 }
 
 /// A main window needs the account list. A second window shares the first one's probe.
@@ -179,14 +273,20 @@ fn current(generation: u64) -> Result<(), CloudError> {
 /// Concurrent callers wait on the same result outside the manager lock.
 /// A later read can start over after a failed launch or an exited child.
 pub fn connect() -> Result<RcClient, CloudError> {
-    for _ in 0..2 {
+    for retry in 0..2 {
         let (generation, attempt) = MANAGER.lock().begin()?;
         let result = attempt.ready.get_or_init(|| {
-            let result = launch(generation, &attempt);
-            if result.is_err() {
-                attempt.stop();
+            match launch(generation, &attempt) {
+                Ok((client, names)) => {
+                    MANAGER.lock().publish(generation, Ok(names));
+                    Ok(client)
+                }
+                Err(error) => {
+                    attempt.stop();
+                    MANAGER.lock().publish(generation, Err(error));
+                    Err(error)
+                }
             }
-            result
         });
         current(generation)?;
         let client = result.as_ref().map_err(|e| *e)?;
@@ -198,6 +298,11 @@ pub fn connect() -> Result<RcClient, CloudError> {
             return Err(CloudError::Disconnected);
         }
         state.invalidate();
+        if retry == 1 {
+            // Both launches exited just after the probe. Leave a retry action.
+            state.seen = Some(changes());
+            state.accounts = Accounts::Failed;
+        }
     }
     Err(CloudError::Disconnected)
 }
@@ -260,11 +365,21 @@ fn remaining(deadline: Instant) -> Result<Duration, CloudError> {
     deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or(CloudError::Timeout)
 }
 
-fn launch(generation: u64, attempt: &Attempt) -> Result<RcClient, CloudError> {
-    let deadline = Instant::now() + STARTUP;
-    let exe = crate::addons::program(ID)
+fn program() -> Option<std::path::PathBuf> {
+    crate::addons::program(ID)
         .filter(|p| p.file_name().is_some_and(|s| s.eq_ignore_ascii_case(std::ffi::OsStr::new("rclone.exe"))))
-        .ok_or(CloudError::NotInstalled)?;
+}
+
+fn launch(generation: u64, attempt: &Attempt) -> Result<(RcClient, Arc<[String]>), CloudError> {
+    let deadline = Instant::now() + STARTUP;
+    let exe = program().ok_or(CloudError::NotInstalled)?;
+    {
+        let mut state = MANAGER.lock();
+        if state.generation != generation {
+            return Err(CloudError::Disconnected);
+        }
+        state.accounts = Accounts::Loading;
+    }
     let dir = crate::settings::local_data_dir().ok_or(CloudError::Startup)?.join(ID);
     let exe = std::path::absolute(exe).map_err(|_| CloudError::Startup)?;
     let dir = std::path::absolute(dir).map_err(|_| CloudError::Startup)?;
@@ -299,17 +414,17 @@ fn launch(generation: u64, attempt: &Attempt) -> Result<RcClient, CloudError> {
     let client = RcClient { generation, port, authorization: format!("Basic {basic}").into() };
     // Fail closed if this build ignored the authentication flags.
     current(generation)?;
-    check_access(client.post(false, remaining(deadline)?), || client.list_remotes(Some(deadline)))?;
+    let names = check_access(client.post(false, remaining(deadline)?), || client.list_remotes(Some(deadline)))?;
     remaining(deadline)?;
     if !attempt.alive() {
         return Err(CloudError::Startup);
     }
-    Ok(client)
+    Ok((client, names.into()))
 }
 
-fn check_access(anonymous: Result<Vec<u8>, CloudError>, signed_in: impl FnOnce() -> Result<Vec<String>, CloudError>) -> Result<(), CloudError> {
+fn check_access(anonymous: Result<Vec<u8>, CloudError>, signed_in: impl FnOnce() -> Result<Vec<String>, CloudError>) -> Result<Vec<String>, CloudError> {
     match anonymous {
-        Err(CloudError::Denied) => signed_in().map(|_| ()),
+        Err(CloudError::Denied) => signed_in(),
         Err(e) => Err(e),
         Ok(_) => Err(CloudError::Startup),
     }
@@ -343,7 +458,8 @@ fn decode_remotes(bytes: &[u8]) -> Result<Vec<String>, CloudError> {
         // An empty Go slice may be encoded as null. A missing field is an error.
         Some(Value::Null) => Ok(Vec::new()),
         Some(Value::Array(names)) => names.iter().map(|name| {
-            name.as_str().filter(|s| !s.is_empty()).map(str::to_owned).ok_or(CloudError::InvalidReply)
+            name.as_str().filter(|s| !s.trim().is_empty() && !s.chars().any(char::is_control))
+                .map(str::to_owned).ok_or(CloudError::InvalidReply)
         }).collect(),
         _ => Err(CloudError::InvalidReply),
     }
@@ -439,18 +555,65 @@ mod tests {
         assert_eq!(check_access(Err(Timeout), || panic!()), Err(Timeout));
         assert_eq!(check_access(Err(Denied), || Err(InvalidReply)), Err(InvalidReply));
         assert_eq!(check_access(Err(Denied), || Err(Denied)), Err(Denied));
-        assert_eq!(check_access(Err(Denied), || Ok(Vec::new())), Ok(()));
+        assert_eq!(check_access(Err(Denied), || Ok(vec!["work".into()])), Ok(vec!["work".into()]));
     }
 
     #[test]
     fn an_empty_config_is_not_a_failed_request() {
-        assert_eq!(decode_remotes(r#"{"remotes":["work","İzmir"]}"#.as_bytes()).unwrap(), ["work", "İzmir"]);
+        assert_eq!(decode_remotes(r#"{"remotes":["work","İzmir","Work","A B+1"]}"#.as_bytes()).unwrap(), ["work", "İzmir", "Work", "A B+1"]);
         for empty in [r#"{"remotes":[]}"#, r#"{"remotes":null}"#] {
             assert_eq!(decode_remotes(empty.as_bytes()), Ok(Vec::new()));
         }
-        for bad in ["{}", "[]", "oops", r#"{"remotes":[3]}"#, r#"{"remotes":[""]}"#, r#"{"remotes":[],"error":"private"}"#] {
+        for bad in ["{}", "[]", "oops", r#"{"remotes":[3]}"#, r#"{"remotes":[""]}"#, r#"{"remotes":["a\nb"]}"#,
+            r#"{"remotes":[" "]}"#, r#"{"remotes":[],"error":"private"}"#] {
             assert_eq!(decode_remotes(bad.as_bytes()), Err(CloudError::InvalidReply));
         }
+    }
+
+    #[test]
+    fn only_installed_enabled_accounts_reach_the_sidebar() {
+        let mut state = Manager::default();
+        let names: Arc<[String]> = vec!["work".into()].into();
+        state.publish(0, Ok(names.clone()));
+        assert_eq!(state.accounts, Accounts::Hidden);
+        state.enabled = true;
+        state.publish(0, Err(CloudError::NotInstalled));
+        assert_eq!(state.accounts, Accounts::Hidden);
+        assert_eq!(state.request(1, true), None);
+        state.publish(0, Ok(Arc::from([])));
+        assert!(matches!(&state.accounts, Accounts::Ready(list) if list.is_empty()));
+        state.publish(0, Err(CloudError::Timeout));
+        assert_eq!(state.accounts, Accounts::Failed);
+        state.publish(0, Ok(names.clone()));
+        assert_eq!(state.accounts, Accounts::Ready(names.clone()));
+        state.changing = true;
+        state.invalidate();
+        assert_eq!(state.accounts, Accounts::Hidden);
+        state.changing = false;
+        state.publish(0, Ok(names));
+        assert_eq!(state.accounts, Accounts::Hidden);
+    }
+
+    #[test]
+    fn windows_share_startup_refresh_and_retry() {
+        let mut state = Manager { enabled: true, ..Default::default() };
+        let (generation, attempt) = state.begin().unwrap();
+        let version = state.seen.unwrap();
+        let next = version.wrapping_add(1);
+        assert_eq!(state.request(next, false), None);
+        let client = RcClient { generation, port: 1, authorization: "".into() };
+        assert!(attempt.ready.set(Ok(client)).is_ok());
+        state.publish(generation, Ok(Arc::from([])));
+        assert_eq!(state.request(version, false), None);
+        assert_eq!(state.request(next, false), Some((generation, true)));
+        assert_eq!(state.accounts, Accounts::Loading);
+        assert_eq!(state.request(next, true), None);
+        state.publish(generation, Err(CloudError::InvalidReply));
+        assert_eq!(state.request(next, false), None);
+        assert_eq!(state.request(next, true), Some((generation, true)));
+        state.invalidate();
+        state.publish(generation, Err(CloudError::Timeout));
+        assert_eq!(state.accounts, Accounts::Hidden);
     }
 
     #[test]
