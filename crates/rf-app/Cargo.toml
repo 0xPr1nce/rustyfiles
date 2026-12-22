@@ -21,6 +21,7 @@ ureq = { version = "~3.5", features = ["socks-proxy", "win-system-proxy"] }
 sha2.workspace = true
 rf-core.workspace = true
 rf-i18n.workspace = true
+rf-settings.workspace = true
 # the Open/Save dialog request types (the DLL itself is a separate build output)
 rf-dialog = { path = "../rf-dialog" }
 rf-archive.workspace = true
@@ -55,7 +56,7 @@ unicode-segmentation = "1"
 rf-win.workspace = true
 rf-elevate = { path = "../rf-elevate" }
 # installer and auto-update (GitHub Releases)
-velopack = "=1.2.161"
+velopack = { version = "=1.2.161", features = ["public-utils"] }
 
 # rf-gpui's Windows layer: the program's own entry points into it (drag and drop effects, smooth wheel, frame light/dark)
 gpui_platform_windows = "=0.3.0"
