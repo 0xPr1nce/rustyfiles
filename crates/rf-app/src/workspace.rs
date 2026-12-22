@@ -3572,6 +3572,34 @@ impl Workspace {
         }
     }
 
+    /// Duplicate tab `ix` (issue 4947): both panes of a dual-pane tab come with it, left and right
+    /// in their places and the same pane in use, not only the pane that had the focus.
+    fn duplicate_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get(ix) else { return };
+        let left = tab.left.read(cx).location().clone();
+        let right = if self.picker.is_none() { tab.right.as_ref().map(|r| (r.read(cx).location().clone(), tab.right_active)) } else { None };
+        let count = self.tabs.len();
+        self.open_tab_beside(left, None, true, window, cx);
+        // (a page that is open once per window may have come to the front instead: nothing was duplicated)
+        if self.tabs.len() <= count {
+            return;
+        }
+        let Some((right, right_active)) = right else { return };
+        let ix = self.active;
+        if self.tabs[ix].right.is_some() {
+            // "Open new tabs in dual pane" already split the new tab at the left folder: its second
+            // pane is pointed at the duplicated tab's right folder instead.
+            let view = self.new_view(right, window, cx);
+            view.update(cx, |v, _| v.dual = true);
+            self.tabs[ix].right = Some(view);
+            self.tabs[ix].right_active = right_active;
+        } else {
+            self.open_second_pane(ix, right, right_active, window, cx);
+        }
+        self.focus_active(window, cx);
+        cx.notify();
+    }
+
     pub fn open_tab(&mut self, loc: Location, window: &mut Window, cx: &mut Context<Self>) {
         // Settings, the Recycle Bin and HyperDownload's page are one tab per window: a second request goes to the tab that is there
         // (issues 281, 300, 1412). Home is not in this rule: a new tab IS a Home tab.
@@ -4108,11 +4136,7 @@ impl Workspace {
         let is_pinned = flags.get(ix).copied().unwrap_or(false);
         let items = vec![
             Item::action(t!("Yeni sekme"), MenuIcon::Lucide(L::Plus), act(|ws, _, w, cx| ws.open_new_tab(w, cx))).hint("Ctrl+T"),
-            Item::action(t!("Sekmeyi çoğalt"), MenuIcon::Lucide(L::Copy), act(|ws, ix, w, cx| {
-                if let Some(loc) = ws.tabs.get(ix).map(|t| t.view().read(cx).location().clone()) {
-                    ws.open_tab_beside(loc, None, true, w, cx);
-                }
-            }))
+            Item::action(t!("Sekmeyi çoğalt"), MenuIcon::Lucide(L::Copy), act(|ws, ix, w, cx| ws.duplicate_tab(ix, w, cx)))
             .hint("Ctrl+Shift+K"),
             Item::action(t!("Yeni pencereye taşı"), MenuIcon::Lucide(L::AppWindow), act(|ws, ix, w, cx| ws.detach_tab(ix, w, cx))).enabled(n > 1),
             if is_pinned {
@@ -12248,10 +12272,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &TogglePreview, _, cx| {
                 this.toggle_preview(cx);
             }))
-            .on_action(cx.listener(|this, _: &DuplicateTab, window, cx| {
-                let loc = this.active_tab().read(cx).location().clone();
-                this.open_tab_beside(loc, None, true, window, cx);
-            }))
+            .on_action(cx.listener(|this, _: &DuplicateTab, window, cx| this.duplicate_tab(this.active, window, cx)))
             .on_action(cx.listener(|this, _: &CloseOtherTabs, window, cx| this.close_other_tabs(window, cx)))
             .on_action(cx.listener(|this, _: &CloseAllTabs, window, cx| this.close_all_tabs(window, cx)))
             .on_action(cx.listener(|this, _: &CloseTabsToRight, window, cx| this.close_tabs_to_side(this.active, true, window, cx)))
