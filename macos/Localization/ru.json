@@ -133,6 +133,7 @@
 "Show in folder": "Показать в папке",
 "Open in new tab": "Открыть в новой вкладке",
 "Copy item path": "Копировать путь элемента",
+"Copy Link to Clipboard": "Скопировать ссылку в буфер обмена",
 "The transfer stopped partway.": "Передача остановилась на полпути.",
 "That device only takes files from its trusted devices. Pair with it first.": "Это устройство принимает файлы только от доверенных устройств. Сначала выполните сопряжение с ним.",
 "The other device declined.": "Другое устройство отклонило запрос.",
