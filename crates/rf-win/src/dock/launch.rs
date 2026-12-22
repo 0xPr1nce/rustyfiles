@@ -8,9 +8,21 @@ use windows::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindow, SW_MINIMIZE, S
 
 use super::model::{ClickAction, IconSource, Launch};
 
+/// Lets the program about to be started take the foreground.
+///
+/// WHY (Microsoft Store pinned to the Dock opened behind the window in front): the Dock's islands never become the active window, and
+/// a packaged app is not started by this process but by the activation manager, so Windows' foreground lock applied to its window. A
+/// program that hands the start to a copy of it already running has the same trouble. This process has just had the user's click, so
+/// it may pass the right on, as the Start panel does before it starts an app (`let_it_come_forward`). Called right before the start:
+/// the right passed on ends with the user's next click or key.
+fn let_it_come_forward() {
+    crate::look::win::allow_any_foreground();
+}
+
 /// Starts an app (a middle click starts another instance of one that is running: the same call). Packaged apps go through the
 /// application activation manager, everything else through the shell's "open", as a double click in Explorer would.
 pub fn start(launch: &Launch) -> anyhow::Result<()> {
+    let_it_come_forward();
     match launch {
         Launch::Link(p) => open_with_shell(p.as_os_str(), "", None),
         Launch::Exe { path, args } => open_with_shell(path.as_os_str(), args, path.parent()),
@@ -25,6 +37,7 @@ pub fn start(launch: &Launch) -> anyhow::Result<()> {
 /// parameters.
 pub fn open_files(launch: &Launch, files: &[std::path::PathBuf]) -> anyhow::Result<()> {
     anyhow::ensure!(!files.is_empty(), "no files");
+    let_it_come_forward();
     let quoted = quote_all(files);
     match launch {
         Launch::Exe { path, args } => open_with_shell(path.as_os_str(), &after(args, &quoted), path.parent()),
@@ -146,6 +159,7 @@ fn start_packaged(aumid: &str) -> anyhow::Result<()> {
 /// was moved". An activation that fails only AFTER its wait (it was reported as started) runs the same shell step from its own
 /// thread, so the second step is not lost to a slow activation.
 pub fn start_packaged_with(aumid: &str, args: &str) -> anyhow::Result<()> {
+    let_it_come_forward();
     let first = match crate::activate::packaged_with(aumid, args, crate::activate::Late::Shell) {
         Ok(()) => return Ok(()),
         Err(e) => e,
@@ -346,6 +360,15 @@ mod name_tests {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn every_way_the_dock_starts_something_lets_it_come_to_the_front() {
+        let src = include_str!("launch.rs");
+        for head in ["pub fn start(", "pub fn open_files(", "pub fn start_packaged_with("] {
+            let body = src.split(head).nth(1).and_then(|rest| rest.split("\n}").next()).expect("the function is there");
+            assert!(body.contains("let_it_come_forward();"), "{head} starts a program without the right to the foreground");
+        }
+    }
 
     #[test]
     fn nothing_to_start_is_not_an_error() {
