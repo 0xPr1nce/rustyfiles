@@ -33,8 +33,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use rf_ui::FluentBuilder as _;
 use rf_win::dock::hit;
 use rf_win::dock::island;
 use rf_win::dock::layout::{self, DockEdge, Islands, Placement, Placements, radius, Rect, Widths};

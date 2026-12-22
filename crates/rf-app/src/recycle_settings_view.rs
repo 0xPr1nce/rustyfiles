@@ -9,11 +9,10 @@ use std::sync::Arc;
 use gpui_kit::assets::IconName as L;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::Icon;
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rf_core::format;
 use rf_core::recycle_bin::{self, BinSettings, BinSettingsEdit, BinSettingsStore, SaveError, SaveOutcome};
-use rf_ui::{h_flex, v_flex};
+use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 
 use crate::t;
 use crate::theme::{self, Palette};

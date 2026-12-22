@@ -433,7 +433,7 @@ pub fn tick_slot(column: bool, checked: bool) -> TickSlot {
 pub fn tick_cell(slot: TickSlot, color: Hsla) -> Option<AnyElement> {
     use gpui_kit::assets::IconName as L;
     use gpui_kit::component::Icon;
-    use gpui_kit::prelude::FluentBuilder as _;
+    use rf_ui::FluentBuilder as _;
     match slot {
         TickSlot::None => None,
         s => Some(div().w(px(TICK_COL)).flex_shrink_0().flex().items_center().when(s == TickSlot::Tick, |d| d.child(Icon::new(L::Check).size(px(14.)).text_color(color))).into_any_element()),

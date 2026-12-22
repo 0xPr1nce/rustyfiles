@@ -25,9 +25,8 @@ use std::time::Duration;
 
 use gpui_kit::assets::IconName as L;
 use gpui_kit::component::Icon;
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rf_ui::{h_flex, v_flex};
+use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_win::dock::clock::{self, ClockLines};
 use rf_win::dock::monitors::Content;
 use rf_win::dock::panel as geo;

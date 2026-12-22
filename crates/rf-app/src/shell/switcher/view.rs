@@ -12,8 +12,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName as L;
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use rf_ui::FluentBuilder as _;
 use rf_win::dock::icons::icon_bgra_chain;
 use rf_win::dock::panel as geo;
 use rf_win::dock::winmove::Screen;

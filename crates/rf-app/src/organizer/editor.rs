@@ -7,12 +7,11 @@ use std::path::PathBuf;
 use gpui_kit::assets::IconName as L;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::Icon;
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rf_core::organize::rule::parse_ext_list;
 use rf_core::organize::summary::{SizeUnit, show_path};
 use rf_core::organize::{Action, Cmp, Condition, Dest, FileFact, FileKind, Join, NameOp, ProtectedPaths, Rule, RuleProblem, TEMPLATE_VARS, TimeField};
-use rf_ui::{h_flex, v_flex};
+use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 
 use crate::select_box::{Choice, select_box_fill, select_box_h};
 use crate::t;

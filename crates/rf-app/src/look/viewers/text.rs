@@ -8,9 +8,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rf_ui::h_flex;
+use rf_ui::{FluentBuilder as _, h_flex};
 use parking_lot::RwLock;
 use rf_core::textload::TextFile;
 

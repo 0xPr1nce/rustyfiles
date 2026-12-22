@@ -26,8 +26,8 @@ use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 use gpui_kit::component::text::{MarkdownExtensions, MarkdownNode, MarkdownParseContext, markdown_ast as md};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use rf_ui::FluentBuilder as _;
 use unicode_bidi::{BidiClass, bidi_class};
 use unicode_segmentation::UnicodeSegmentation;
 

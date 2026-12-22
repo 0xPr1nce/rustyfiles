@@ -2,7 +2,7 @@
 //! (rounded corners, gentle fills, calm secondary text).
 
 use gpui_kit::*;
-use gpui_kit::prelude::FluentBuilder as _;
+use rf_ui::FluentBuilder as _;
 
 #[derive(Clone, Copy)]
 #[allow(dead_code)]

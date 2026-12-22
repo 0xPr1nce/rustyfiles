@@ -8,9 +8,8 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rf_ui::v_flex;
+use rf_ui::{FluentBuilder as _, v_flex};
 
 use crate::glass_watch::{self, PopupGlass};
 #[cfg(target_os = "linux")]

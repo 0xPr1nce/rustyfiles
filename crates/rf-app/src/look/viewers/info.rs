@@ -10,7 +10,7 @@ use gpui_kit::assets::IconName as L;
 use gpui_kit::component::Icon;
 use gpui_kit::*;
 use rf_core::{Entry, EntryKind, format};
-use rf_ui::{h_flex, v_flex};
+use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 
 use crate::image_cache::ImageCache;
 use crate::look::viewer::{Prepared, Probe, Viewer};
@@ -388,8 +388,6 @@ impl Render for InfoView {
 fn img_element(img: Arc<RenderImage>) -> impl IntoElement {
     gpui_kit::img(img).max_w(px(128.)).max_h(px(128.)).object_fit(ObjectFit::Contain)
 }
-
-use gpui_kit::prelude::FluentBuilder as _;
 
 /// Date only ("05.11.2026"), in the system's own short date.
 fn day(ms: i64) -> String {
