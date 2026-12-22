@@ -177,10 +177,32 @@ fn previews(head: &[u8]) -> Option<Previews> {
         return (!jpegs.is_empty() && main.is_some()).then_some(Previews { jpegs, orientation, main });
     }
     if head.starts_with(b"II\x2a\0") || head.starts_with(b"MM\0\x2a") {
-        let jpegs: Vec<(u64, usize)> = tiff_jpegs(head).into_iter().map(|(o, l)| (o as u64, l)).collect();
+        let mut jpegs: Vec<(u64, usize)> = tiff_jpegs(head).into_iter().map(|(o, l)| (o as u64, l)).collect();
+        jpegs.extend(cr2_preview(head));
         return (!jpegs.is_empty()).then(|| Previews { jpegs, orientation: tiff_orientation(head).unwrap_or(1), main: None });
     }
     None
+}
+
+// Canon CR2 stores its full JPEG in a single strip in IFD0. Later directories
+// can describe the sensor data with the same compression tag (see also #598).
+fn cr2_preview(head: &[u8]) -> Option<(u64, usize)> {
+    if !head.starts_with(b"II*\0\x10\0\0\0CR\x02\0") {
+        return None;
+    }
+    let tiff = Tiff::new(head)?;
+    let entries = tiff.entries(16);
+    let scalar = |tag, kind| {
+        let (_, at) = entries.iter().find(|(id, _)| *id == tag)?;
+        if tiff.u16(at + 2)? != kind || tiff.u32(at + 4)? != 1 {
+            return None;
+        }
+        if kind == 3 { tiff.u16(at + 8).map(u32::from) } else { tiff.u32(at + 8) }
+    };
+    if scalar(259, 3)? != 6 {
+        return None;
+    }
+    Some((u64::from(scalar(273, 4)?), scalar(279, 4)? as usize))
 }
 
 /// Reads numbers of a TIFF block in its own byte order. `None` for a block that does not begin as one.
@@ -325,6 +347,31 @@ mod tests {
         let p = dir.join(name);
         std::fs::write(&p, bytes).unwrap();
         p
+    }
+
+    #[test]
+    fn only_a_single_jpeg_strip_in_the_first_cr2_directory_is_a_preview() {
+        let jpeg = halves_jpeg(800, 600);
+        let mut file = b"II*\0\x10\0\0\0CR\x02\0\0\0\0\0".to_vec();
+        file.extend_from_slice(&3u16.to_le_bytes());
+        for (tag, kind, value) in [(259u16, 3u16, 6u32), (273, 4, 512), (279, 4, jpeg.len() as u32)] {
+            file.extend_from_slice(&tag.to_le_bytes());
+            file.extend_from_slice(&kind.to_le_bytes());
+            file.extend_from_slice(&1u32.to_le_bytes());
+            file.extend_from_slice(&value.to_le_bytes());
+        }
+        file.resize(512, 0);
+        file.extend_from_slice(&jpeg);
+        let path = temp("strip.cr2", &file);
+        let b = thumbnail(&path, 384).unwrap();
+        assert_eq!((b.width, b.height), (384, 288));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+
+        for (at, value) in [(8, 0), (26, 1), (34, 2), (46, 2)] {
+            let mut other = file.clone();
+            other[at] = value;
+            assert!(previews(&other).is_none());
+        }
     }
 
     /// A RAW-like file (a TIFF whose directory names a preview): the preview is found, shrunk to the size asked for and, with
