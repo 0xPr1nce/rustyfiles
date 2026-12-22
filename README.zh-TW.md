@@ -6,6 +6,7 @@
   <a href="README.de.md">Deutsch</a> ·
   <a href="README.es.md">Español</a> ·
   <a href="README.fr.md">Français</a> ·
+  <a href="README.ar.md">العربية</a> ·
   <a href="README.pt-BR.md">Português (Brasil)</a> ·
   <a href="README.ru.md">Русский</a> ·
   <a href="README.tr.md">Türkçe</a>
@@ -54,7 +55,7 @@
 
 > [!WARNING]
 > **Microsoft Defender 和部分其他防毒軟體可能會將下載的檔案判定為木馬（例如 "Trojan:Win32/Wacatac.B!ml"）。這是誤判。**
-> 這是以機器學習做出的判斷，針對的是安裝程式（Velopack）放在應用程式旁的小型啟動器。自 1.1.6 起，這個啟動器就是我們自己的，由本儲存庫建置（`crates/rf-launcher`），放在安裝程式、可攜版 zip 與每個已更新的副本中。我們仍在等待 SignPath Foundation 的程式碼簽章憑證，以便為每個版本簽章。相關檔案已回報給 Microsoft。詳情與進度請見 [#1200](https://github.com/gelenmedya/rustyfiles/issues/1200)。
+> 這是以機器學習做出的判斷，針對的是安裝程式（Velopack）放在應用程式旁的小型啟動器。自 1.1.6 起，這個啟動器就是我們自己的，由本儲存庫建置（`crates/rf-launcher`），放在安裝程式、可攜版 zip 與每個已更新的副本中。我們仍在等待 SignPath Foundation 的程式碼簽章憑證，以便為每個版本簽章。相關檔案已回報給 Microsoft。詳情與進度請見 [#1200](https://github.com/gelenmedya/rustyfiles/issues/1200)。如果 Defender 或瀏覽器刪除了下載的檔案，可以試試 [SourceForge 鏡像](https://sourceforge.net/projects/rustyfiles/)：有多位使用者回報，同一版本從那裡下載不會出現警告。
 
 > [!IMPORTANT]
 > **請只從本儲存庫的 [Releases](https://github.com/gelenmedya/rustyfiles/releases)、[rustyfiles.com](https://rustyfiles.com)（其中連結到此處）、其 [Scoop bucket](https://github.com/gelenmedya/scoop-rustyfiles) 或 [SourceForge 鏡像](https://sourceforge.net/projects/rustyfiles/) 取得 rustyfiles。**
@@ -290,7 +291,7 @@ rustyfiles 自己的下載管理員，是一個附加元件：設定 › 附加�
 
 ## 附加元件
 
-設定 › 附加元件裡還有兩個，安裝方式相同，都是我們自己做的（MIT）：**HyperTask**，視窗永不卡死的工作管理員（[原始碼](https://github.com/gelenmedya/hypertask)），Dock 可以用它取代 Windows 的工作管理員；以及 **inalterm**，Windows 上的 GPU 終端機（實驗功能，[原始碼](https://github.com/gelenmedya/inalterm)）。目前只在 main 上，將隨下一個版本推出：這一頁會成為卡片商店，每張卡片標明是 rustyfiles 出品或社群出品，並有一個「主題」部分，可安裝色彩主題並套用。
+設定 › 附加元件裡還有兩個，安裝方式相同，都是我們自己做的（MIT）：**HyperTask**，視窗永不卡死的工作管理員（[原始碼](https://github.com/gelenmedya/hypertask)），Dock 可以用它取代 Windows 的工作管理員；以及 **inalterm**，Windows 上的 GPU 終端機（實驗功能，[原始碼](https://github.com/gelenmedya/inalterm)）。這一頁是一個商店：一個清單，點開每一列可以看到詳細資料，每個附加元件都標明是 rustyfiles 出品或社群出品，並有一個「主題」部分，可安裝色彩主題並套用。
 
 ## Windows 實驗功能：HyperGlass、Dock 與桌面
 
@@ -309,7 +310,7 @@ rustyfiles 自己的下載管理員，是一個附加元件：設定 › 附加�
 - **Dock 樣式**（設定 › Dock）：分開的島或一整條列，應用程式也可以緊鄰開始與搜尋擺放。
 - **HyperIsland**（設定 › Dock › HyperIsland，預設關閉）：中間的島會向上長出，顯示剛剛發生的變化：音量、亮度、剛開始播放的歌曲、耳機、充電器、鍵盤語言，以及可安全移除的 USB 隨身碟。
 - **作為殼層。** 沒有 Explorer 時，<kbd>Win</kbd>+<kbd>R</kbd>、<kbd>Win</kbd>+<kbd>I</kbd> 與 <kbd>Win</kbd>+<kbd>Space</kbd> 仍可使用，Windows 設定可以開啟，螢幕擷取可用 <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>、控制中心的按鈕或 `rustyfiles --snip` 進行；它的通知可以複製圖片中的文字，由 Windows 內建的 OCR 辨識。
-- **HyperMouse**（目前只在 main 上，預設關閉）：指標移動時會產生模糊殘影，搖動滑鼠時指標會變大。
+- **HyperMouse**（預設關閉）：指標移動時會產生模糊殘影，搖動滑鼠時指標會變大。
 - **每個螢幕各自的亮度。** Windows 只有筆電自身螢幕的滑桿；Dock 的控制中心則為每個螢幕都提供一個。外接螢幕透過 DDC/CI 設定，過去十五年來幾乎所有桌上型螢幕都能透過 DisplayPort、HDMI 與 DVI 支援它。若某螢幕沒有滑桿，請在螢幕自己的選單中確認 DDC/CI 已開啟；有些擴充座、KVM 切換器與轉接器不會傳遞它。
 
 </details>
@@ -343,7 +344,7 @@ scoop install rustyfiles/rustyfiles
 ```
 
 **可攜式或 ARM64：** 可攜式 zip 與 ARM64 安裝程式（`rustyfiles-win-arm64-Setup.exe`）都位於 [Releases](https://github.com/gelenmedya/rustyfiles/releases) 頁面。
-需要 Windows 11（Windows 10 未經測試）。Linux 版正在 main 上進行，目前還沒有 Linux 下載。
+建議使用 Windows 11；rustyfiles 也能在 Windows 10 上執行，但在那裡測試較少，部分 Windows 11 效果（如 Mica）會顯示為純色。從 1.3.2 起，同一頁面也提供實驗性的 Linux 套件（.deb、.rpm 與 AppImage，支援 x86-64 與 ARM）。
 
 **在 rustyfiles 中開啟資料夾與 <kbd>Win</kbd>+<kbd>E</kbd>：** 開啟 設定 › 進階 › 設為預設檔案管理員。你隨時都可以關閉它。
 
