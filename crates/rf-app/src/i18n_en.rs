@@ -465,6 +465,7 @@ pub const EN: &[(&str, &str)] = &[
     ("bağlantı kesildi", "the connection was lost"),
     ("bağlantı sunucu tarafından sıfırlandı", "the server reset the connection"),
     ("sunucu isteği reddetti", "the server refused the request"),
+    ("sunucu bu addaki karakterleri desteklemiyor", "the server does not support the characters in this name"),
     ("FTP oturumu iptal edildi", "the FTP session was cancelled"),
     ("Ağ yolu bulunamadı", "Network path not found"),
     ("Sunucu cevap vermiyor", "The server does not answer"),
