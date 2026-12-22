@@ -3187,6 +3187,15 @@ pub const DEFAULT_SIDEBAR_WIDTH: f32 = 232.;
 pub const DEFAULT_EXPLORER_SIDEBAR_WIDTH: f32 = 366.;
 
 impl Settings {
+    /// What a hovered Dock icon does: `dock_magnify`, but in Performance mode a plate where it would grow. That mode turns the Dock's
+    /// animations off, so the icons would jump between sizes, and its Settings text promises a Dock that does not move.
+    pub fn dock_hover(&self) -> DockMagnify {
+        match self.dock_magnify {
+            DockMagnify::Subtle | DockMagnify::Full if self.dock_performance => DockMagnify::Highlight,
+            chosen => chosen,
+        }
+    }
+
     pub fn quick_search_file_limit(&self) -> usize {
         self.quick_search_file_limit.clamp(1, crate::MAX_FILE_RESULT_LIMIT)
     }

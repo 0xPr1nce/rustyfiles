@@ -186,7 +186,7 @@ impl Prefs {
             popup_no_glass: app_theme && s.backdrop != crate::settings::BackdropPref::Glass,
             radius: s.dock_corner_radius,
             edge_gap: s.dock_edge_gap,
-            magnify: s.dock_magnify,
+            magnify: s.dock_hover(),
             // (what is not a colour, as a hand-edited "white", is the look's own colour)
             text_color: rf_win::accent::parse_hex(&s.dock_text_color),
         }
