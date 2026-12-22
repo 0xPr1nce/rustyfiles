@@ -8964,7 +8964,7 @@ impl Workspace {
         let (drop_bg, drop_border) = (p.selection, p.accent);
         let metrics = crate::settings::explorer_metrics();
         let mut col = v_flex()
-            .id("sidebar")
+            .id(if rail { "sidebar-rail" } else { "sidebar" })
             .role(Role::List)
             .aria_label(t!("Kenar çubuğu"))
             .w_full()
@@ -11624,6 +11624,11 @@ impl Render for Workspace {
         let peek_wanted = show_sidebar && self.sidebar_rail && (self.rail_peek[0] || self.rail_peek[1]);
         if peek_wanted != self.rail_peek_open {
             self.rail_peek_open = peek_wanted;
+            if peek_wanted {
+                self.side_tree.sync_peek_from_rail();
+            } else {
+                self.side_tree.sync_rail_from_peek();
+            }
             self.rail_peek_serial += 1;
             self.rail_peek_closing = !peek_wanted && crate::settings::animations();
             if self.rail_peek_closing {
@@ -11640,6 +11645,8 @@ impl Render for Workspace {
                 })
                 .detach();
             }
+        } else if peek_wanted {
+            self.side_tree.apply_pending_peek_sync();
         }
         let peek = (peek_wanted || self.rail_peek_closing).then(|| {
             self.sidebar_rail = false;
