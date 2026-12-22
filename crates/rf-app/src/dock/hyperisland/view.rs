@@ -228,6 +228,8 @@ fn icon_of(a: &Activity) -> L {
         Activity::Transfer { state: TransferState::Running, .. } => L::Copy,
         Activity::Transfer { state: TransferState::Done, .. } => L::CircleCheck,
         Activity::Transfer { state: TransferState::Failed(_), .. } => L::CircleAlert,
+        Activity::LockKey { on: true, .. } => L::Lock,
+        Activity::LockKey { .. } => L::LockOpen,
     }
 }
 
@@ -250,6 +252,7 @@ fn words_of(a: &Activity) -> (String, Option<String>, Option<f32>) {
         Activity::Transfer { title, state: TransferState::Running, fraction: None } => (title.clone(), None, None),
         Activity::Transfer { title, state: TransferState::Done, .. } => (t!("Bitti").to_string(), Some(title.clone()), None),
         Activity::Transfer { title, state: TransferState::Failed(why), .. } => (title.clone(), Some(why.clone()), None),
+        Activity::LockKey { key, on } => (key.name().to_string(), Some(if *on { t!("Açık") } else { t!("Kapalı") }.to_string()), None),
     }
 }
 

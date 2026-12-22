@@ -30,6 +30,37 @@ pub enum Activity {
     /// A file operation of the Status Center (a copy, a move, a delete, an extraction, a HyperDownload download) that has run for a
     /// moment: its title, how far it is (0 to 1, when its engine counts), and whether it runs, ended or failed.
     Transfer { title: String, fraction: Option<f32>, state: TransferState },
+    /// A lock key was pressed: whether its lock is on now.
+    LockKey { key: LockKey, on: bool },
+}
+
+/// The keys that lock something. (Insert has none: Windows keeps no overwrite state of its own, each program has its own.)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LockKey {
+    Caps,
+    Num,
+    Scroll,
+}
+
+impl LockKey {
+    /// The key of a virtual-key code (VK_CAPITAL, VK_NUMLOCK, VK_SCROLL).
+    pub fn of(vk: u16) -> Option<LockKey> {
+        match vk {
+            0x14 => Some(LockKey::Caps),
+            0x90 => Some(LockKey::Num),
+            0x91 => Some(LockKey::Scroll),
+            _ => None,
+        }
+    }
+
+    /// The name printed on the key, the same in every language.
+    pub fn name(self) -> &'static str {
+        match self {
+            LockKey::Caps => "Caps Lock",
+            LockKey::Num => "Num Lock",
+            LockKey::Scroll => "Scroll Lock",
+        }
+    }
 }
 
 /// Where a [`Activity::Transfer`] stands.
@@ -52,6 +83,7 @@ pub enum Kind {
     SafeToRemove,
     Music,
     Transfer,
+    LockKey,
 }
 
 impl Activity {
@@ -65,6 +97,7 @@ impl Activity {
             Activity::SafeToRemove { .. } => Kind::SafeToRemove,
             Activity::Music { .. } => Kind::Music,
             Activity::Transfer { .. } => Kind::Transfer,
+            Activity::LockKey { .. } => Kind::LockKey,
         }
     }
 }
@@ -72,7 +105,7 @@ impl Activity {
 /// How long an activity of `kind` stays after it last changed, in ms.
 pub fn duration_ms(kind: Kind) -> u64 {
     match kind {
-        Kind::Volume | Kind::Brightness => 1500,
+        Kind::Volume | Kind::Brightness | Kind::LockKey => 1500,
         Kind::Headset | Kind::Power | Kind::Language | Kind::SafeToRemove | Kind::Music => 3000,
         // (a running operation is updated about once a second, each time with its time again: it stays while it runs)
         Kind::Transfer => 3000,
@@ -258,6 +291,7 @@ pub fn compact_width(kind: Kind) -> f32 {
         Kind::Headset | Kind::Power | Kind::SafeToRemove => 240.0,
         Kind::Music => 320.0,
         Kind::Transfer => 300.0,
+        Kind::LockKey => 180.0,
     }
 }
 
@@ -272,7 +306,7 @@ pub fn content_width(a: &Activity) -> f32 {
     // plate (24) + gaps and padding (8 + 10 + 16)
     let chrome = 58.0;
     let w = match a {
-        Activity::Volume { .. } | Activity::Brightness { .. } => compact_width(a.kind()),
+        Activity::Volume { .. } | Activity::Brightness { .. } | Activity::LockKey { .. } => compact_width(a.kind()),
         Activity::Language { code } => chrome + letters(code) * 9.0,
         Activity::Headset { name, battery } => chrome + letters(name) * 7.5 + battery.map_or(0.0, |_| 44.0),
         Activity::Power { percent, low, plugged } => chrome + if *plugged || *low { 92.0 } else { 46.0 } + percent.map_or(0.0, |_| 40.0),
@@ -289,7 +323,7 @@ pub fn content_width(a: &Activity) -> f32 {
 /// The expanded form's height for `kind`.
 pub fn expanded_height(kind: Kind) -> f32 {
     match kind {
-        Kind::Volume | Kind::Brightness => 96.0,
+        Kind::Volume | Kind::Brightness | Kind::LockKey => 96.0,
         Kind::Headset | Kind::Power | Kind::Language | Kind::SafeToRemove => 120.0,
         // (the words, the track's bar and the buttons)
         Kind::Music => 160.0,
@@ -399,6 +433,14 @@ mod tests {
         assert_eq!(i.form(), Form::Hidden);
         assert!(i.refresh(song(true)));
         assert_eq!(i.form(), Form::Hidden, "a closed island stays closed");
+    }
+
+    #[test]
+    fn the_three_lock_keys_and_no_other() {
+        assert_eq!([0x14, 0x90, 0x91].map(LockKey::of), [Some(LockKey::Caps), Some(LockKey::Num), Some(LockKey::Scroll)]);
+        assert_eq!(LockKey::of(0x2D), None, "Insert has no state to show");
+        let a = Activity::LockKey { key: LockKey::Caps, on: true };
+        assert_eq!((a.kind(), content_width(&a), duration_ms(a.kind())), (Kind::LockKey, 180.0, 1500));
     }
 
     #[test]

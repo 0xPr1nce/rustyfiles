@@ -9,13 +9,13 @@
 //! that shell already shows its own volume bar (issue 2698).
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use futures::StreamExt as _;
 use gpui_kit::*;
-use rf_win::dock::hyperisland::{Activity, TransferState};
+use rf_win::dock::hyperisland::{Activity, LockKey, TransferState};
 use rf_win::sysstatus::bluetooth::Device;
 use rf_win::sysstatus::power::BatterySnapshot;
 use rf_win::shellhost::appcmd::{Shell, shell_now};
@@ -158,6 +158,37 @@ pub fn player() -> Option<Player> {
 
 fn keep_player(p: Option<Player>) {
     *PLAYER.lock().unwrap_or_else(|e| e.into_inner()) = p;
+}
+
+/// Whether the lock keys are shown (their switch), read by the watch's thread.
+static LOCK_KEYS: AtomicBool = AtomicBool::new(false);
+
+/// The settings were read.
+pub fn set_lock_keys(on: bool) {
+    LOCK_KEYS.store(on, Ordering::Relaxed);
+}
+
+/// The looks at a lock's state after its key went down, ms after it: the hook hears of a key before Windows has flipped the lock.
+const LOCK_LOOKS_MS: [u64; 2] = [40, 120];
+
+/// Reads the lock a moment after its key and tells it; a second look corrects the first if the lock flipped late. Its own thread:
+/// the watch's must not sleep.
+fn tell_lock(vk: u16, tx: UnboundedSender<Event>) {
+    let Some(key) = LockKey::of(vk) else { return };
+    let spawned = std::thread::Builder::new().name("rf-hyperlock".into()).spawn(move || {
+        let mut told = None;
+        for wait in LOCK_LOOKS_MS {
+            std::thread::sleep(std::time::Duration::from_millis(wait));
+            let on = hyperwatch::lock_on(vk);
+            if told != Some(on) {
+                told = Some(on);
+                let _ = tx.unbounded_send(Event::Push(Activity::LockKey { key, on }));
+            }
+        }
+    });
+    if let Err(e) = spawned {
+        log::warn!("hyperisland: the lock key was not read: {e}");
+    }
 }
 
 /// The low battery levels announced once each while the battery runs down (design, "My calls").
@@ -362,6 +393,11 @@ pub fn start(cx: &mut App) -> Sources {
     let last_brightness = std::sync::Mutex::new(None::<u32>);
     let watch = hyperwatch::start(move |signal| match signal {
         hyperwatch::Signal::UserKey => note_key(),
+        hyperwatch::Signal::LockKey(vk) => {
+            if LOCK_KEYS.load(Ordering::Relaxed) {
+                tell_lock(vk, watch_tx.clone());
+            }
+        }
         hyperwatch::Signal::PanelBrightness(v) => {
             let mut prev = last_brightness.lock().unwrap_or_else(|e| e.into_inner());
             if brightness_changed(*prev, v) && brightness_alert(shell_now()) {

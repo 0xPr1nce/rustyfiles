@@ -1301,6 +1301,7 @@ mod dock_tests {
     #[test]
     fn hyperisland_is_off_unless_turned_on() {
         assert!(!Settings::default().dock_hyperisland);
+        assert!(!Settings::default().dock_hyperisland_lock_keys);
         let on = Settings { dock_hyperisland: true, ..Default::default() };
         let back = Settings::parse_lenient(&toml::to_string_pretty(&on).unwrap()).unwrap();
         assert!(back.dock_hyperisland, "on survives a save and a load");
