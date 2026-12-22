@@ -19,7 +19,9 @@ use rf_win::dock::hyperisland::{Activity, LockKey, TransferState};
 use rf_win::sysstatus::bluetooth::Device;
 use rf_win::sysstatus::power::BatterySnapshot;
 use rf_win::shellhost::appcmd::{Shell, shell_now};
-use rf_win::sysstatus::media::{self, Artwork, MediaSession, Timeline, Transport};
+use rf_win::sysstatus::media::{self, Artwork, MediaSession, MediaSnapshot, Timeline, Transport};
+use rf_win::dock::icons::icon_bgra_chain;
+use rf_win::dock::model::IconSource;
 use rf_win::sysstatus::{Subscription, audio, bluetooth, hyperwatch, power};
 
 use super::Event;
@@ -123,13 +125,15 @@ pub fn music_of(now: &MediaSession) -> Activity {
     Activity::Music { title, artist: now.artist.clone(), app: now.app.clone(), playing: now.playing }
 }
 
-/// What the expanded music form needs of the session beside the activity's words: which of the buttons the player allows, and where
-/// the track is.
+/// What the expanded music form needs of the session beside the activity's words: which program plays, which of the buttons it
+/// allows, and where the track is.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Player {
     pub can_previous: bool,
     pub can_next: bool,
     pub can_toggle: bool,
+    pub app: String,
+    pub aumid: String,
     pub can_seek: bool,
     pub playing: bool,
     /// None: the player tells no length (a live stream), so there is no bar.
@@ -137,8 +141,59 @@ pub struct Player {
 }
 
 /// Pure.
-pub fn player_of(s: &MediaSession, timeline: Option<Timeline>) -> Player {
-    Player { can_previous: s.can_previous, can_next: s.can_next, can_toggle: s.can_toggle, can_seek: s.can_seek, playing: s.playing, timeline }
+pub fn player_of(s: &MediaSession, snap: &MediaSnapshot) -> Player {
+    Player {
+        app: s.app.clone(),
+        aumid: snap.aumid.clone(),
+        can_previous: s.can_previous,
+        can_next: s.can_next,
+        can_toggle: s.can_toggle,
+        can_seek: s.can_seek,
+        playing: s.playing,
+        timeline: snap.timeline,
+    }
+}
+
+/// The playing program's icon (its AppUserModelID, the picture once the shell has given it).
+static APP_ICON: std::sync::Mutex<Option<(String, Option<std::sync::Arc<Artwork>>)>> = std::sync::Mutex::new(None);
+const APP_ICON_PX: u32 = 32;
+
+/// The icon of the program `aumid`, when it is the one playing and it has been read.
+pub fn app_icon(aumid: &str) -> Option<std::sync::Arc<Artwork>> {
+    APP_ICON.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(id, _)| id == aumid).and_then(|(_, a)| a.clone())
+}
+
+/// Another program plays: its icon is read on a thread of its own (the shell may be slow) and the island drawn again.
+fn keep_app_icon(aumid: &str, tx: &UnboundedSender<Event>) {
+    let mut kept = APP_ICON.lock().unwrap_or_else(|e| e.into_inner());
+    if kept.as_ref().is_some_and(|(id, _)| id == aumid) {
+        return;
+    }
+    *kept = Some((aumid.to_string(), None));
+    drop(kept);
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let (aumid, tx) = (aumid.to_string(), tx.clone());
+    let spawned = std::thread::Builder::new().name("rf-hypericon".into()).spawn(move || {
+        let Ok(icon) = icon_bgra_chain(&[IconSource::Packaged(aumid.clone())], APP_ICON_PX) else { return };
+        let art = std::sync::Arc::new(Artwork { size: APP_ICON_PX, bgra: icon.data, id: NEXT.fetch_add(1, Ordering::Relaxed) });
+        if let Some(kept) = APP_ICON.lock().unwrap_or_else(|e| e.into_inner()).as_mut().filter(|(id, _)| *id == aumid) {
+            kept.1 = Some(art);
+            let _ = tx.unbounded_send(Event::Cover);
+        }
+    });
+    if let Err(e) = spawned {
+        log::warn!("hyperisland: the player's icon was not read: {e}");
+    }
+}
+
+/// The click on the player's name or cover: its program comes forward.
+pub fn open_player() {
+    let Some(p) = player().filter(|p| !p.aumid.is_empty()) else { return };
+    // (off the interface thread: listing the windows and starting a program both wait)
+    let spawned = std::thread::Builder::new().name("rf-hyperopen".into()).spawn(move || media::open_player(&p.aumid));
+    if let Err(e) = spawned {
+        log::warn!("hyperisland: the player was not opened: {e}");
+    }
 }
 
 /// The user jumped to `ms`: the bar stands there at once, not where the track was until the player says it moved.
@@ -373,7 +428,8 @@ pub fn start(cx: &mut App) -> Sources {
             let _ = media_tx.unbounded_send(Event::Cover);
             return;
         };
-        keep_player(Some(player_of(now, snap.timeline)));
+        keep_player(Some(player_of(now, snap)));
+        keep_app_icon(&snap.aumid, &media_tx);
         // (the cover first: a new track's activity finds it when it is drawn; a cover that comes later draws the island again)
         if keep_cover(now) {
             let _ = media_tx.unbounded_send(Event::Cover);

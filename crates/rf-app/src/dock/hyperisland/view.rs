@@ -34,6 +34,8 @@ pub struct HyperView {
     last_music: Option<(Activity, Option<std::sync::Arc<RenderImage>>)>,
     /// The track change being shown: the old track slides out to the left while the new one comes in from the right.
     swap: Option<TrackSwap>,
+    /// The playing program's icon as a picture, with the number it was made from.
+    app_icon: Option<(u64, std::sync::Arc<RenderImage>)>,
     /// Redraws the track's bar once a second while it is shown and the music plays.
     ticker: Option<Task<()>>,
     /// The bar while the pointer is held on it: the place it shows, 0 to 1. The player is asked on release, once.
@@ -101,10 +103,19 @@ impl HyperView {
             cover: None,
             last_music: None,
             swap: None,
+            app_icon: None,
             ticker: None,
             scrub: None,
             bar: Rc::default(),
         }
+    }
+
+    fn app_icon_of(&mut self, aumid: &str) -> Option<std::sync::Arc<RenderImage>> {
+        let art = super::sources::app_icon(aumid)?;
+        if self.app_icon.as_ref().map(|c| c.0) != Some(art.id) {
+            self.app_icon = super::super::control_centre::art_image(&art).map(|i| (art.id, i));
+        }
+        self.app_icon.as_ref().map(|c| c.1.clone())
     }
 
     /// Starts or ends the once-a-second redraw of the bar: nothing ticks while it is not shown or the music stands.
@@ -306,8 +317,9 @@ impl Render for HyperView {
         if player.is_none() {
             self.scrub = None;
         }
+        let app_icon = player.as_ref().and_then(|p| self.app_icon_of(&p.aumid));
         let body = if form == Form::Expanded {
-            expanded(&a, cover, player, self.scrub, self.bar.clone(), ink, cx)
+            expanded(&a, cover, player, app_icon, self.scrub, self.bar.clone(), ink, cx)
         } else {
             self.note_track(&a, cover.clone());
             let t = self.swap.as_ref().map(|s| s.started.elapsed().as_secs_f32() * 1000.0 / SWAP_MS);
@@ -476,6 +488,7 @@ fn expanded(
     a: &Activity,
     cover: Option<std::sync::Arc<RenderImage>>,
     player: Option<super::sources::Player>,
+    app_icon: Option<std::sync::Arc<RenderImage>>,
     scrub: Option<f32>,
     bar: Rc<Cell<Bounds<Pixels>>>,
     ink: Ink,
@@ -486,6 +499,16 @@ fn expanded(
         Some(c) => gpui_kit::img(c).size(px(44.)).flex_shrink_0().rounded(px(9.)).into_any_element(),
         None => div().size(px(32.)).flex_shrink_0().rounded_full().bg(ink.accent.opacity(0.18)).flex().items_center().justify_center().child(Icon::new(icon_of(a)).size(px(17.)).text_color(ink.accent)).into_any_element(),
     };
+    // (which program plays, small, under the artist)
+    let app = player.as_ref().filter(|p| !p.app.is_empty()).map(|p| {
+        h_flex()
+            .gap(px(5.))
+            .items_center()
+            .text_size(px(11.))
+            .text_color(ink.quiet)
+            .children(app_icon.map(|i| gpui_kit::img(i).size(px(13.)).flex_shrink_0()))
+            .child(div().truncate().child(p.app.clone()))
+    });
     let head = h_flex()
         .gap(px(10.))
         .items_center()
@@ -495,8 +518,23 @@ fn expanded(
             v_flex()
                 .min_w_0()
                 .child(div().truncate().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(main))
-                .children(second.map(|s| div().truncate().text_size(px(12.)).text_color(ink.quiet).child(s))),
+                .children(second.map(|s| div().truncate().text_size(px(12.)).text_color(ink.quiet).child(s)))
+                .children(app),
         );
+    // (the cover and the words bring the player forward)
+    let head = match player.as_ref().is_some_and(|p| !p.aumid.is_empty()) {
+        true => head
+            .id("hi-player")
+            .max_w_full()
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| {
+                cx.stop_propagation();
+                super::sources::open_player();
+                cx.defer(|cx| super::apply(Event::Collapse, cx));
+            }))
+            .into_any_element(),
+        false => head.into_any_element(),
+    };
     // (before the buttons: their closure holds `cx`)
     let track = player.as_ref().and_then(|p| seek_bar(p, scrub, bar, ink, cx));
     let button = |id: &'static str, icon: L, t: rf_win::sysstatus::media::Transport, big: bool, on: bool| {

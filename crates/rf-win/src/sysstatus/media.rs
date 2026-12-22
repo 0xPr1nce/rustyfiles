@@ -84,6 +84,8 @@ pub struct MediaSnapshot {
     /// How many programs have a media session now, and which of them (from 0) the card shows.
     pub sources: usize,
     pub source: usize,
+    /// The shown session's AppUserModelID, to bring its program forward ([`open_player`]); empty with no session.
+    pub aumid: String,
 }
 
 /// Where a track is: how long it is, and where it stood at `at`. It moves on from there while it plays.
@@ -379,6 +381,45 @@ fn manager() -> Option<GlobalSystemMediaTransportControlsSessionManager> {
     GlobalSystemMediaTransportControlsSessionManager::RequestAsync().ok()?.join().ok()
 }
 
+/// Whether a window of the program at `exe` is the player of a session called `aumid`: programs that are no packaged apps name
+/// their session after their file ("Spotify.exe"), its name without ".exe" ("chrome") or its full path.
+pub fn is_program_of(aumid: &str, exe: &std::path::Path) -> bool {
+    let want = aumid.to_lowercase();
+    let full = exe.to_string_lossy().to_lowercase();
+    let file = full.rsplit(['\\', '/']).next().unwrap_or(&full);
+    !want.is_empty() && (want == full || want == file || Some(want.as_str()) == file.strip_suffix(".exe"))
+}
+
+/// Brings the playing program forward: its front window when it has one (matched as the Dock matches a pin to its windows), else
+/// it is started by its AppUserModelID, which wakes one that sits in the tray. Blocks: a thread of the caller's own.
+pub fn open_player(aumid: &str) {
+    use crate::dock::model::{IconSource, Launch, PinnedApp, pin_matches};
+    use crate::switcher::activate::{Win32Ops, activate};
+    init_mta();
+    let pin = PinnedApp {
+        name: String::new(),
+        aumid: Some(aumid.to_lowercase()),
+        exe: None,
+        launch: Launch::Packaged(aumid.to_string()),
+        icon: IconSource::Packaged(aumid.to_string()),
+    };
+    let groups = crate::dock::identity::running_groups();
+    let window = groups
+        .iter()
+        .find(|(group, tasks)| pin_matches(&pin, group, tasks) || tasks.iter().any(|t| t.exe.as_deref().is_some_and(|e| is_program_of(aumid, e))))
+        .and_then(|(_, tasks)| tasks.first());
+    match window {
+        Some(t) => {
+            activate(&mut Win32Ops, t.hwnd);
+        }
+        None => {
+            if let Err(e) = crate::dock::launch::start_packaged_with(aumid, "") {
+                log::warn!("media: the player {aumid} could not be opened: {e:#}");
+            }
+        }
+    }
+}
+
 /// Reads once on the calling thread (a probe). Blocks.
 pub fn read_once() -> MediaSnapshot {
     init_mta();
@@ -510,6 +551,7 @@ impl Reader {
             timeline,
             sources,
             source,
+            aumid: id,
         }
     }
 
@@ -590,6 +632,16 @@ mod tests {
         assert_eq!(next_source(1, Some(0)), Some(0));
         assert_eq!(next_source(2, None), Some(0), "the one shown is gone: the first");
         assert_eq!(next_source(0, None), None);
+    }
+
+    #[test]
+    fn a_players_window_is_found_by_its_programs_name() {
+        let exe = std::path::Path::new(r"C:\Users\a\AppData\Roaming\Spotify\Spotify.exe");
+        assert!(is_program_of("Spotify.exe", exe));
+        assert!(is_program_of("spotify", exe));
+        assert!(is_program_of(r"C:\Users\a\AppData\Roaming\Spotify\Spotify.exe", exe));
+        assert!(!is_program_of("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", exe), "a packaged app is matched by its id");
+        assert!(!is_program_of("", exe));
     }
 
     #[test]
