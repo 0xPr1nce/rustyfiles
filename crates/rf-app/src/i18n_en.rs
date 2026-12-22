@@ -2055,6 +2055,9 @@ pub const EN: &[(&str, &str)] = &[
     ("Pil tasarrufu", "Battery saver"),
     ("Şarj oluyor", "Charging"),
     ("Prize takılı", "Plugged in"),
+    // (written in English in both places, the Turkish is the maintainer's to give)
+    ("Battery as a filled block", "Battery as a filled block"),
+    ("The battery button is a rounded block filled as far as the level, with the number in it and a bolt while charging, an exclamation mark when it is nearly empty, a leaf with battery saver. Only on computers with a battery.", "The battery button is a rounded block filled as far as the level, with the number in it and a bolt while charging, an exclamation mark when it is nearly empty, a leaf with battery saver. Only on computers with a battery."),
     ("Pil", "Battery"),
     ("Ses aygıtı", "Sound device"),
     ("Şimdi çalıyor", "Now playing"),
