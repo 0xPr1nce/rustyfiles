@@ -143,6 +143,13 @@ pub(crate) fn transport(t: rf_win::sysstatus::media::Transport, cx: &App) {
     }
 }
 
+/// The next program that has a media session (the expanded music form's program line).
+pub(crate) fn next_source(cx: &App) {
+    if let Some(s) = cx.try_global::<Hyper>().and_then(|h| h._sources.as_ref()) {
+        s.next_source();
+    }
+}
+
 /// A jump within the track (the expanded music form's bar).
 pub(crate) fn seek(ms: u64, cx: &App) {
     if let Some(s) = cx.try_global::<Hyper>().and_then(|h| h._sources.as_ref()) {

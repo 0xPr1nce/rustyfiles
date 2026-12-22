@@ -134,6 +134,9 @@ pub struct Player {
     pub can_toggle: bool,
     pub app: String,
     pub aumid: String,
+    /// How many programs have a media session, and which of them (from 0) this is.
+    pub sources: usize,
+    pub source: usize,
     pub can_seek: bool,
     pub playing: bool,
     /// None: the player tells no length (a live stream), so there is no bar.
@@ -145,6 +148,8 @@ pub fn player_of(s: &MediaSession, snap: &MediaSnapshot) -> Player {
     Player {
         app: s.app.clone(),
         aumid: snap.aumid.clone(),
+        sources: snap.sources,
+        source: snap.source,
         can_previous: s.can_previous,
         can_next: s.can_next,
         can_toggle: s.can_toggle,
@@ -363,6 +368,11 @@ pub struct Sources {
 }
 
 impl Sources {
+    /// The next program that has a media session.
+    pub fn next_source(&self) {
+        self.media.next_source();
+    }
+
     /// A jump within the track, from the expanded form's bar.
     pub fn seek(&self, ms: u64) {
         self.media.seek(ms);
@@ -533,6 +543,16 @@ mod tests {
 
     fn track(title: &str, artist: &str, playing: bool) -> MediaSession {
         MediaSession { app: "Spotify".into(), title: title.into(), artist: artist.into(), playing, can_previous: true, can_next: true, can_toggle: true, can_seek: true, artwork: None }
+    }
+
+    #[test]
+    fn the_island_keeps_what_the_session_allows_and_which_of_the_players_it_is() {
+        let mut s = track("", "", false);
+        s.can_next = false;
+        let snap = rf_win::sysstatus::media::MediaSnapshot { sources: 3, source: 1, aumid: "Spotify.exe".into(), ..Default::default() };
+        let p = super::player_of(&s, &snap);
+        assert_eq!((p.sources, p.source, p.aumid.as_str(), p.can_next, p.can_previous), (3, 1, "Spotify.exe", false, true));
+        assert!(matches!(super::music_of(&s), Activity::Music { title, .. } if title == "Spotify"), "no title yet: the program's name");
     }
 
     #[test]

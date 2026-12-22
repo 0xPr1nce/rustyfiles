@@ -499,15 +499,28 @@ fn expanded(
         Some(c) => gpui_kit::img(c).size(px(44.)).flex_shrink_0().rounded(px(9.)).into_any_element(),
         None => div().size(px(32.)).flex_shrink_0().rounded_full().bg(ink.accent.opacity(0.18)).flex().items_center().justify_center().child(Icon::new(icon_of(a)).size(px(17.)).text_color(ink.accent)).into_any_element(),
     };
-    // (which program plays, small, under the artist)
+    // (which program plays, small, under the artist; with more than one, "Spotify · 2/3", and a click turns to the next)
     let app = player.as_ref().filter(|p| !p.app.is_empty()).map(|p| {
-        h_flex()
+        let line = h_flex()
             .gap(px(5.))
             .items_center()
             .text_size(px(11.))
             .text_color(ink.quiet)
             .children(app_icon.map(|i| gpui_kit::img(i).size(px(13.)).flex_shrink_0()))
-            .child(div().truncate().child(p.app.clone()))
+            .child(div().truncate().child(super::super::cc_model::media_source_line(&p.app, p.source, p.sources)));
+        if p.sources < 2 {
+            return line.into_any_element();
+        }
+        line.id("hi-source")
+            .cursor_pointer()
+            .hover(move |s| s.text_color(ink.text))
+            .child(Icon::new(L::Repeat).size(px(11.)).flex_shrink_0())
+            .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| {
+                // (not the player's click: the line turns the card, it does not open the program)
+                cx.stop_propagation();
+                super::next_source(cx);
+            }))
+            .into_any_element()
     });
     let head = h_flex()
         .gap(px(10.))
