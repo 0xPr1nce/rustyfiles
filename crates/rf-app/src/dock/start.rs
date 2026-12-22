@@ -191,6 +191,8 @@ pub struct StartView {
     /// The last reading of the app list came back empty (the shell was busy or enumeration failed).
     apps_failed: bool,
     loading: bool,
+    /// The user's name and picture are being read (`load_user`).
+    loading_user: bool,
     turkish: bool,
     pins: PinFile,
     pins_loaded: bool,
@@ -452,6 +454,7 @@ impl StartView {
             apps_ready: false,
             apps_failed: false,
             loading: false,
+            loading_user: false,
             turkish: rf_win::encoding::user_locale_is_turkish(),
             pins: PinFile::default(),
             pins_loaded: false,
@@ -727,17 +730,14 @@ impl StartView {
     fn load_data(&mut self, cx: &mut Context<Self>) {
         // (Windows' settings catalogue too, so that the first search has its rows)
         crate::settings_rows::warm();
+        self.load_user(cx);
         if self.loading {
             return;
         }
         self.loading = true;
         let turkish = self.turkish;
         let have_pins = self.pins_loaded;
-        let have_user = !self.user.is_empty();
         let last = self.source.clone();
-        // the account picture is read once for each size it is drawn at (the registry, a small file: off the UI thread)
-        let avatar_px = home::avatar_px(cx.global::<Env>().scale);
-        let want_avatar = (self.avatar_px != avatar_px).then_some(avatar_px);
         cx.spawn(async move |this, cx| {
             let work = cx.background_executor().spawn(async move {
                 let list = quick_search::apps();
@@ -749,22 +749,13 @@ impl StartView {
                     (v, rows)
                 });
                 let pins = if have_pins { None } else { load_or_seed_pins(&list) };
-                // (a domain account's display name can take a moment to come from the server: not on the UI thread)
-                let user = (!have_user).then(rf_win::dock::power::display_name);
-                let avatar = want_avatar.map(rf_win::dock::startuser::account_picture);
-                (list, sorted, pins, user, avatar)
+                (list, sorted, pins)
             });
-            let (list, sorted, pins, user, avatar) = work.await;
+            let (list, sorted, pins) = work.await;
             let _ = this.update(cx, |me, cx| {
                 me.loading = false;
-                if let Some(u) = user {
-                    me.user = u;
-                }
-                if let Some(picture) = avatar {
-                    // (also when there is none: the registry is not asked again at every opening)
-                    me.avatar_px = avatar_px;
-                    me.avatar = picture.and_then(icons::to_image);
-                }
+                // (the list of the last run was shown, and the shell's own came while this one was being sorted)
+                let newer = quick_search::apps_if_read().is_some_and(|l| !Arc::ptr_eq(&l, &list));
                 me.source = Some(list);
                 if let Some((v, rows)) = sorted {
                     me.apps_ready = !v.is_empty();
@@ -777,6 +768,43 @@ impl StartView {
                     me.pins_loaded = true;
                 }
                 me.rebuild_pin_cells();
+                cx.notify();
+                if newer && me.open() {
+                    me.load_data(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The user's name and picture, on their own: a domain account's display name can take long to come from the server, and the
+    /// list of apps stood at "Loading apps…" until it was there.
+    fn load_user(&mut self, cx: &mut Context<Self>) {
+        let want_user = self.user.is_empty();
+        // the account picture is read once for each size it is drawn at (the registry, a small file: off the UI thread)
+        let avatar_px = home::avatar_px(cx.global::<Env>().scale);
+        let want_avatar = self.avatar_px != avatar_px;
+        if self.loading_user || !(want_user || want_avatar) {
+            return;
+        }
+        self.loading_user = true;
+        cx.spawn(async move |this, cx| {
+            let work = cx.background_executor().spawn(async move {
+                let user = want_user.then(rf_win::dock::power::display_name);
+                let avatar = want_avatar.then(|| rf_win::dock::startuser::account_picture(avatar_px));
+                (user, avatar)
+            });
+            let (user, avatar) = work.await;
+            let _ = this.update(cx, |me, cx| {
+                me.loading_user = false;
+                if let Some(u) = user {
+                    me.user = u;
+                }
+                if let Some(picture) = avatar {
+                    // (also when there is none: the registry is not asked again at every opening)
+                    me.avatar_px = avatar_px;
+                    me.avatar = picture.and_then(icons::to_image);
+                }
                 cx.notify();
             });
         })

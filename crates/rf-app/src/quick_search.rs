@@ -236,13 +236,71 @@ fn read_apps_once_more() {
     if l.is_empty() {
         return;
     }
-    let mut cached = APPS.lock().unwrap();
-    if cached.as_ref().is_some_and(|(_, old)| **old == l) {
+    if apps_if_read().is_some_and(|old| *old == l) {
         return;
     }
-    *cached = Some((Instant::now(), Arc::new(l)));
-    drop(cached);
+    keep_apps(l);
     tell_apps_changed();
+}
+
+/// Holds `l` as "All apps" and, when it is not the list held before, writes it down for the next start ([`saved_apps`]).
+fn keep_apps(l: Vec<rf_win::apps::App>) -> Arc<Vec<rf_win::apps::App>> {
+    let list = Arc::new(l);
+    let before = APPS.lock().unwrap().replace((Instant::now(), list.clone()));
+    if !list.is_empty() && before.is_none_or(|(_, b)| *b != *list) {
+        save_apps(&list);
+    }
+    list
+}
+
+/// The list of "All apps" as it was last read (`apps.json` next to settings.toml).
+///
+/// WHY: the shell's listing is the slow part of Start's first opening ("Loading apps…"). The dock's process has no hotkey, so
+/// `init` warms nothing there, and the listing waits on the one shell thread behind the dock's own icons, up to the 20 s of
+/// [`read_apps`]. The list of the last run is shown at once instead, while the shell is asked behind it.
+fn apps_path() -> Option<PathBuf> {
+    crate::settings::app_dir().map(|d| d.join("apps.json"))
+}
+
+fn save_apps(list: &[rf_win::apps::App]) {
+    let Some(path) = apps_path() else { return };
+    // (one writer at a time in this process; the dock and the main app write under names of their own)
+    static WRITE: Mutex<()> = Mutex::new(());
+    let _g = WRITE.lock().unwrap();
+    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    if let Err(e) = std::fs::write(&tmp, apps_to_json(list)).and_then(|()| std::fs::rename(&tmp, &path)) {
+        log::warn!("quick search: the list of apps was not saved: {e}");
+    }
+}
+
+fn saved_apps() -> Option<Vec<rf_win::apps::App>> {
+    apps_from_json(&std::fs::read(apps_path()?).ok()?)
+}
+
+fn apps_to_json(list: &[rf_win::apps::App]) -> Vec<u8> {
+    let pairs: Vec<(&str, &str)> = list.iter().map(|a| (a.name.as_str(), a.id.as_str())).collect();
+    serde_json::to_vec(&pairs).unwrap_or_default()
+}
+
+/// `None` for a file that cannot be read or holds no app: the shell is asked then, as without a file.
+fn apps_from_json(json: &[u8]) -> Option<Vec<rf_win::apps::App>> {
+    let pairs: Vec<(String, String)> = serde_json::from_slice(json).ok()?;
+    let list: Vec<_> = pairs.into_iter().map(|(name, id)| rf_win::apps::App { name, id }).collect();
+    (!list.is_empty()).then_some(list)
+}
+
+/// The first ask of this process: the list of the last run, with a fresh one read behind it. `None` when none was saved.
+fn apps_from_last_run() -> Option<Arc<Vec<rf_win::apps::App>>> {
+    let saved = Arc::new(saved_apps()?);
+    let mut held = APPS.lock().unwrap();
+    // (the shell's own answer came in between: that one is newer)
+    if let Some((_, list)) = held.as_ref() {
+        return Some(list.clone());
+    }
+    *held = Some((Instant::now(), saved.clone()));
+    drop(held);
+    std::thread::spawn(read_apps_once_more);
+    Some(saved)
 }
 
 /// Who wants to hear that "All apps" changed after a change in the Start menu's folders (an open Start panel).
@@ -270,8 +328,7 @@ fn refresh_apps_now() -> Option<Arc<Vec<rf_win::apps::App>>> {
     }
     match read_apps() {
         Ok(l) if !l.is_empty() => {
-            let list = Arc::new(l);
-            *APPS.lock().unwrap() = Some((Instant::now(), list.clone()));
+            let list = keep_apps(l);
             APPS_DIRTY.store(false, std::sync::atomic::Ordering::Release);
             Some(list)
         }
@@ -283,6 +340,17 @@ fn refresh_apps_now() -> Option<Arc<Vec<rf_win::apps::App>>> {
 /// asks the shell becomes an apartment that never pumps, and several of those asking at once hang the shell (see `rf_win::sta::call`).
 /// The main app has always asked from its own worker threads and keeps doing so.
 fn read_apps() -> anyhow::Result<Vec<rf_win::apps::App>> {
+    let asked = Instant::now();
+    let read = ask_shell_for_apps();
+    // (said with its time: a slow "Loading apps…" can then be told from the log)
+    match &read {
+        Ok(l) => log::info!("quick search: All apps read in {} ms ({} apps)", asked.elapsed().as_millis(), l.len()),
+        Err(e) => log::warn!("quick search: All apps not read after {} ms: {e}", asked.elapsed().as_millis()),
+    }
+    read
+}
+
+fn ask_shell_for_apps() -> anyhow::Result<Vec<rf_win::apps::App>> {
     if crate::background::DOCK_PROCESS.load(std::sync::atomic::Ordering::Relaxed) {
         let limit = Duration::from_secs(20);
         return rf_win::sta::call(limit, rf_win::apps::list).unwrap_or_else(|| anyhow::bail!("the shell did not list the apps in {limit:?}"));
@@ -295,8 +363,8 @@ pub(crate) fn apps_if_read() -> Option<Arc<Vec<rf_win::apps::App>>> {
     APPS.lock().ok()?.as_ref().map(|(_, l)| l.clone())
 }
 
-/// "All apps": cached; a stale list is served while a fresh one is read. Blocks while the very first list is read (a second to
-/// start with): not on the UI thread.
+/// "All apps": cached; a stale list, or the one of the last run, is served while a fresh one is read. Blocks while the very first
+/// list on this PC is read (a second or more): not on the UI thread.
 pub(crate) fn apps() -> Arc<Vec<rf_win::apps::App>> {
     ensure_apps_watches();
     let dirty = APPS_DIRTY.load(std::sync::atomic::Ordering::Acquire);
@@ -307,14 +375,14 @@ pub(crate) fn apps() -> Arc<Vec<rf_win::apps::App>> {
                 *APPS.lock().unwrap() = Some((Instant::now(), list.clone()));
                 std::thread::spawn(|| {
                     if let Ok(l) = read_apps() {
-                        *APPS.lock().unwrap() = Some((Instant::now(), Arc::new(l)));
+                        keep_apps(l);
                     }
                 });
             }
             list
         }
         Some((_, fallback)) => refresh_apps_now().unwrap_or(fallback),
-        None => refresh_apps_now().unwrap_or_else(|| Arc::new(Vec::new())),
+        None => apps_from_last_run().or_else(refresh_apps_now).unwrap_or_else(|| Arc::new(Vec::new())),
     }
 }
 
@@ -2329,6 +2397,20 @@ mod tests {
 
     // (not `super::*`: gpui's own `test` attribute would come with it)
     use super::{Bookmark, Section, Target, WebSearch, direct_web_url, drag_path, fold, parse_bookmarks, recycle_bin_item, score, score_with, search, web_url};
+
+    #[test]
+    fn the_saved_list_of_apps_comes_back_as_it_was_and_a_broken_or_empty_one_is_no_list() {
+        use super::{apps_from_json, apps_to_json};
+        use rf_win::apps::App;
+        let list = vec![
+            App { name: "Hesap Makinesi".into(), id: "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".into() },
+            App { name: "Say \"hi\"".into(), id: r"C:\ProgramData\Start Menu\Programs\hi.lnk".into() },
+        ];
+        assert_eq!(apps_from_json(&apps_to_json(&list)), Some(list));
+        for broken in ["", "[]", "{}", r#"[["Paint","#] {
+            assert_eq!(apps_from_json(broken.as_bytes()), None, "{broken}");
+        }
+    }
 
     #[test]
     fn punctuation_in_a_web_query_does_not_bring_back_unrelated_files() {
