@@ -469,7 +469,7 @@ enum SelfTest {
                             ArchiveDrag.current = nil
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                                 check(fm.fileExists(atPath: d.appendingPathComponent("inner/note.txt").path), "a folder dragged out of an archive arrives whole")
-                                unreadable(root) { links(root) { inside(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { dropOnPicture(root) { finish(root) } } } } } } } } } } } }
+                                unreadable(root) { links(root) { inside(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { dropOnPicture(root) { dropInGap(root) { finish(root) } } } } } } } } } } } } }
                             }
                         }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
@@ -1048,6 +1048,36 @@ enum SelfTest {
         done()
     }
 
+    /// 24. a file brought from elsewhere and let go between two tiles raised an exception (issue 3800):
+    /// AppKit asks for a view to mark the gap with, and was given a group's header.
+    private static func dropInGap(_ root: URL, then done: @escaping () -> Void) {
+        let dir = root.appendingPathComponent("drop-gap"), outside = root.appendingPathComponent("drop-gap-from")
+        let fm = FileManager.default
+        try? fm.createDirectory(at: dir.appendingPathComponent("folder"), withIntermediateDirectories: true)
+        try? fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        fm.createFile(atPath: dir.appendingPathComponent("b.txt").path, contents: Data("1".utf8))
+        let file = outside.appendingPathComponent("a.txt"), arrived = dir.appendingPathComponent("a.txt")
+        for mode in [ViewMode.tiles, .cards, .list] {
+            try? fm.removeItem(at: arrived)
+            fm.createFile(atPath: file.path, contents: Data("1".utf8))
+            let (list, window) = dropList(dir, mode)
+            var between = false
+            if let first = list.tiles.layoutAttributesForItem(at: IndexPath(item: 0, section: 0))?.frame,
+               let next = list.tiles.layoutAttributesForItem(at: IndexPath(item: 1, section: 0))?.frame {
+                // the next tile is beside the first one, or under it where the view runs in one column
+                let gap = next.minY == first.minY ? NSPoint(x: (first.maxX + next.minX) / 2, y: first.midY)
+                    : NSPoint(x: first.midX, y: (first.maxY + next.minY) / 2)
+                between = list.tiles.indexPathForItem(at: gap) == nil
+                drop(file, at: list.tiles.convert(gap, to: nil), in: list, window)
+                pump(until: { fm.fileExists(atPath: arrived.path) })
+            }
+            check(between && fm.fileExists(atPath: arrived.path) && !fm.fileExists(atPath: dir.appendingPathComponent("folder/a.txt").path),
+                  "a file dropped between two tiles in \(mode) arrives in the open folder (issue 3800)")
+            window.orderOut(nil)
+        }
+        done()
+    }
+
     /// A list of its own in a window kept off the screen, so no drag test takes the focus.
     private static func dropList(_ dir: URL, _ mode: ViewMode) -> (FileListController, NSWindow) {
         let list = FileListController()
@@ -1068,7 +1098,7 @@ enum SelfTest {
         return (list, window)
     }
 
-    /// Drags `file` from the list to `point` and lets go, handed over as AppKit does it: to the
+    /// Drags `file` to `point` and lets go, handed over as AppKit does it: to the
     /// frontmost view under the point that is registered for what the drag carries.
     private static func drop(_ file: URL, at point: NSPoint, in list: FileListController, _ window: NSWindow) {
         func target(_ view: NSView, _ pb: NSPasteboard) -> NSView? {
@@ -1076,7 +1106,9 @@ enum SelfTest {
             for sub in view.subviews.reversed() { if let found = target(sub, pb) { return found } }
             return pb.availableType(from: view.registeredDraggedTypes) != nil ? view : nil
         }
-        let drag = TestDrag(window: window, at: point, from: list.viewMode == .details ? list.table : list.tiles)
+        // a file of the open folder is dragged from the list itself, any other from another program
+        let own = file.deletingLastPathComponent().lastPathComponent == list.url?.lastPathComponent
+        let drag = TestDrag(window: window, at: point, from: own ? (list.viewMode == .details ? list.table : list.tiles) : nil)
         drag.draggingPasteboard.clearContents()
         drag.draggingPasteboard.writeObjects([file as NSURL])
         defer { drag.draggingPasteboard.releaseGlobally() }
@@ -1114,7 +1146,7 @@ private final class TestDrag: NSObject, NSDraggingInfo {
     /// NSTableView keeps its answer on the drag it is given.
     @objc var _lastDragDestinationOperation: UInt = 0
 
-    init(window: NSWindow, at point: NSPoint, from source: Any) {
+    init(window: NSWindow, at point: NSPoint, from source: Any?) {
         draggingDestinationWindow = window
         draggingLocation = point
         draggingSource = source

@@ -230,6 +230,8 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         tiles.collectionViewLayout = tileLayout
         tiles.register(TileItem.self, forItemWithIdentifier: TileItem.id)
         tiles.register(GridGroupHeader.self, forSupplementaryViewOfKind: NSCollectionView.elementKindSectionHeader, withIdentifier: GridGroupHeader.id)
+        // the mark AppKit puts where a drag is between two tiles (issue 3800)
+        tiles.register(NSView.self, forSupplementaryViewOfKind: NSCollectionView.elementKindInterItemGapIndicator, withIdentifier: Self.gapID)
         tiles.isSelectable = true
         tiles.allowsMultipleSelection = true
         tiles.allowsEmptySelection = true
@@ -2810,8 +2812,15 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         return max(end - gridStarts[section], 0)
     }
 
+    private static let gapID = NSUserInterfaceItemIdentifier("gap")
+
     /// A group's header in the grid (736ae68): its title in the accent, a line after it.
     func collectionView(_ collectionView: NSCollectionView, viewForSupplementaryElementOfKind kind: NSCollectionView.SupplementaryElementKind, at indexPath: IndexPath) -> NSView {
+        // a drag between two tiles asks here too: an empty view for AppKit's gap mark, a group's
+        // header given for it raised an exception in AppKit (issue 3800)
+        if kind == NSCollectionView.elementKindInterItemGapIndicator {
+            return collectionView.makeSupplementaryView(ofKind: kind, withIdentifier: Self.gapID, for: indexPath)
+        }
         let v = collectionView.makeSupplementaryView(ofKind: kind, withIdentifier: GridGroupHeader.id, for: indexPath) as! GridGroupHeader
         let title = gridTitles.indices.contains(indexPath.section) ? gridTitles[indexPath.section] : ""
         v.title = title
