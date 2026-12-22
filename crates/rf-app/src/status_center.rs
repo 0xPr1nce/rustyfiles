@@ -70,6 +70,8 @@ pub struct OpState {
     /// The names of the items it works on, for its card's tooltip when there are several (issue 296: "aaaa + 6 more" told
     /// which seven files only of the first).
     names: Vec<String>,
+    /// How many items it works on: `names` keeps only the first [`NAMES_SHOWN`] of them, the ones its card can list.
+    names_total: usize,
     /// The user sent its card / strip away (a failure stays up until then).
     dismissed: bool,
     /// Its card is folded to a one-line pill.
@@ -121,6 +123,7 @@ impl OpState {
             bytes,
             words: None,
             names: Vec::new(),
+            names_total: 0,
             dismissed: false,
             collapsed: false,
             question: None,
@@ -1446,22 +1449,28 @@ pub fn set_names(cx: &mut App, id: u64, paths: &[std::path::PathBuf]) {
     if paths.len() < 2 {
         return;
     }
-    let names: Vec<String> = paths.iter().map(|p| rf_core::history::display_name(p)).collect();
+    // (only the names the card can show are kept: a 100,000-file copy held all its names, about 6 MB, for as long as its card
+    // stayed in the list, and up to 30 finished ones stay)
+    let names: Vec<String> = paths.iter().take(NAMES_SHOWN).map(|p| rf_core::history::display_name(p)).collect();
+    let total = paths.len();
     let Some(entity) = cx.try_global::<OpsGlobal>().map(|g| g.0.clone()) else { return };
     entity.update(cx, |ops, _| {
         if let Some(op) = ops.ops.iter_mut().find(|o| o.id == id) {
             op.names = names;
+            op.names_total = total;
         }
     });
 }
 
+/// How many of an operation's names its card lists.
+const NAMES_SHOWN: usize = 200;
+
 /// The file names of an operation, listed under its card when the card is clicked (issue 296).
-/// Shows the first 200 names and "and N more" for the rest.
-fn render_names(names: &[String], p: &Palette) -> AnyElement {
-    const MAX_SHOWN: usize = 200;
+/// Shows the first [`NAMES_SHOWN`] names and "and N more" for the rest (`total` items in all).
+fn render_names(names: &[String], total: usize, p: &Palette) -> AnyElement {
     let mut list = v_flex().gap_0p5().pt_1().text_xs().text_color(p.text_secondary);
 
-    for n in names.iter().take(MAX_SHOWN) {
+    for n in names.iter().take(NAMES_SHOWN) {
         list = list.child(
             h_flex()
                 .w_full()
@@ -1480,8 +1489,9 @@ fn render_names(names: &[String], p: &Palette) -> AnyElement {
                 ),
         );
     }
-    if names.len() > MAX_SHOWN {
-        let more = names.len() - MAX_SHOWN;
+    let shown = names.len().min(NAMES_SHOWN);
+    if total > shown {
+        let more = total - shown;
         list = list.child(
             div()
                 .pt_1()
@@ -2560,7 +2570,7 @@ fn render_op(ops: &Entity<Ops>, op: &OpState, p: &Palette, cx: &App) -> AnyEleme
                         .child(op.title.clone())
                 })
                 .when(ops.read(cx).is_expanded(op.id), |d| {
-                    d.child(render_names(&op.names, &p))
+                    d.child(render_names(&op.names, op.names_total.max(op.names.len()), &p))
                 })
                 .when_some(running.then(|| crate::downloads_view::card_bar(op.id, &p)).flatten(), |d, bar| d.child(bar))
                 .when(running && crate::downloads_view::card_bar(op.id, &p).is_none(), |d| {
