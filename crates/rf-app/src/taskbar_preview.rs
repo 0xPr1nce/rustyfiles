@@ -34,10 +34,10 @@ pub fn open(cx: &mut App) {
         Some(d) => Bounds::new(point(d.origin.x + (d.size.width - w) / 2., d.origin.y + d.size.height - h - px(64.)), size(w, h)),
         None => Bounds::new(point(px(100.), px(100.)), size(w, h)),
     };
-    let opts = WindowOptions {
+    let opts = gpui::WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_background: crate::theme::window_material(WindowBackgroundAppearance::MicaBackdrop),
-        ..gpui_kit::component::TitleBar::window_options()
+        ..rf_ui::title_bar::window_options()
     };
     let r = crate::look::window::open_root_window_now(opts, cx, |window, cx| {
         window.set_window_title("rustyfiles bar (preview)");

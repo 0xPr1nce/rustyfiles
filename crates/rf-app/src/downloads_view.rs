@@ -715,11 +715,9 @@ impl Render for DownloadsWindow {
             .size_full()
             .bg(p.content_bg)
             .child(
-                gpui_kit::component::TitleBar::new()
-                    .h(theme::TITLEBAR_H)
-                    .bg(p.titlebar_bg)
-                    .border_color(gpui_kit::transparent_black())
-                    .child(h_flex().gap_2().items_center().text_xs().text_color(p.text_secondary).child("HyperDownload")),
+                p.title_bar(theme::TITLEBAR_H, rf_ui::tokens::typography::CAPTION.apply(
+                    div().text_color(p.text_secondary).child("HyperDownload"),
+                )),
             )
             .child(div().flex_1().min_h_0().child(self.view.clone()))
             // (issue 2371: Add link asks through the prompt dialog and this window must paint it or the click shows nothing)
@@ -739,11 +737,11 @@ pub fn open_window(cx: &mut App) {
         return;
     }
     let bounds = WindowBounds::centered(None, size(px(820.), px(600.)), cx);
-    let options = WindowOptions {
+    let options = gpui::WindowOptions {
         window_bounds: Some(bounds),
         window_min_size: Some(size(px(560.), px(360.))),
         window_background: crate::theme::cleartype_material(WindowBackgroundAppearance::MicaBackdrop),
-        ..gpui_kit::component::TitleBar::window_options()
+        ..rf_ui::title_bar::window_options()
     };
     // (the window opens through a task, a tick later: a second ask in between must not make a second window)
     static OPENING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

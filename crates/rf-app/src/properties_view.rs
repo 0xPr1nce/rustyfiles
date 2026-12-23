@@ -21,9 +21,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use rf_ui::{Icon, IconName as L, tokens::icon};
+use rf_ui::{Icon, IconName as L, tokens::{caption, icon, space, typography}};
 use rf_ui::input::InputState;
-use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 use rf_core::{Entry, EntryKind, format};
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
@@ -142,12 +141,12 @@ fn open_on_display(paths: Vec<PathBuf>, images: Entity<ImageCache>, locked: Lock
     let screen = display.and_then(|id| cx.find_display(id)).or_else(|| cx.primary_display()).map(|d| d.bounds().size);
     let wanted = cx.global::<crate::settings::Settings>().props_size.unwrap_or(DEFAULT_SIZE);
     let [w, h] = fit_size(wanted, screen.map(|s| [f32::from(s.width), f32::from(s.height)]));
-    let options = WindowOptions {
+    let options = gpui::WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(display, size(px(w), px(h)), cx))),
         display_id: display,
         window_min_size: Some(size(px(MIN_SIZE[0]), px(MIN_SIZE[1]))),
         window_background: crate::theme::properties_material(),
-        ..TitleBar::window_options()
+        ..rf_ui::title_bar::window_options()
     };
     match crate::look::window::open_root_window_now(options, cx, move |window, cx| {
         // it often lies over a main window: with glass behind it, the glass must not bend its picture
@@ -2274,11 +2273,14 @@ fn section(p: &Palette, title: &'static str) -> AnyElement {
     div().pt_1().pb(px(2.)).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text_secondary).child(title).into_any_element()
 }
 
-/// Width budget for the title bar's own content so `gpui_kit::TitleBar` (whose internal `#bar`
-/// never shrinks below its child's width) does not push the window buttons off the right edge.
-fn title_bar_content_width(viewport_w: f32) -> f32 {
-    let reserved = if cfg!(target_os = "macos") { 100. } else { 130. };
-    (viewport_w - reserved).max(80.)
+/// Leave a gap between a long file name and the window buttons.
+fn title_bar_content_width(viewport_w: Pixels, rem: Pixels) -> Pixels {
+    let controls = if cfg!(target_os = "macos") {
+        caption::TRAFFIC_LIGHTS + space::XS.to_pixels(rem)
+    } else {
+        caption::START + caption::BUTTON * 3.
+    };
+    (viewport_w - controls - space::LG.to_pixels(rem)).max(caption::MIN_TITLE)
 }
 
 fn note(p: &Palette, text: &str) -> AnyElement {
@@ -2505,7 +2507,7 @@ impl Render for PropsView {
                 .child(label)
         };
         let dirty = self.dirty(cx);
-        let bar_w = title_bar_content_width(f32::from(window.viewport_size().width));
+        let bar_w = title_bar_content_width(window.viewport_size().width, window.rem_size());
 
         v_flex()
             .size_full()
@@ -2518,21 +2520,15 @@ impl Render for PropsView {
                 _ => {}
             }))
             .child(
-                TitleBar::new()
-                    .h(theme::TITLEBAR_H)
-                    .bg(p.titlebar_bg)
-                    .border_color(gpui_kit::transparent_black())
-                    .child(
-                        h_flex()
-                            .w(px(bar_w))
-                            .min_w_0()
-                            .overflow_hidden()
-                            .gap_2()
-                            .items_center()
-                            .text_xs()
-                            .child(Icon::new(L::Info).size(icon::SM))
-                            .child(div().flex_1().min_w_0().truncate().child(title.clone())),
-                    ),
+                p.title_bar(theme::TITLEBAR_H, typography::CAPTION.apply(
+                    h_flex()
+                        .w(bar_w)
+                        .min_w_0()
+                        .overflow_hidden()
+                        .gap(space::SM)
+                        .child(Icon::new(L::Info).size(icon::SM))
+                        .child(div().flex_1().min_w_0().truncate().child(title.clone())),
+                )),
             )
             .child(
                 v_flex()
@@ -2622,9 +2618,11 @@ mod tests {
 
     #[test]
     fn title_bar_content_leaves_room_for_window_controls() {
-        assert_eq!(title_bar_content_width(500.0), 370.0);
-        assert_eq!(title_bar_content_width(420.0), 290.0);
-        assert_eq!(title_bar_content_width(150.0), 80.0);
+        use gpui::px;
+        assert_eq!(title_bar_content_width(px(500.), px(16.)), px(370.));
+        assert_eq!(title_bar_content_width(px(420.), px(16.)), px(290.));
+        assert_eq!(title_bar_content_width(px(150.), px(16.)), px(80.));
+        assert_eq!(title_bar_content_width(px(500.), px(20.)), px(366.));
     }
 
     #[test]

@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 use rf_ui::scrollbar::{Scrollbar, ScrollbarMode};
 use rf_ui::{Icon, IconName as L, tokens::{icon, scroll, toolbar}};
 use rf_ui::input::{InputEvent, InputState};
-use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 use rf_core::{Location, format};
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
@@ -186,7 +185,7 @@ fn tab_column_snap_hit(cursor: (i32, i32), win_rect: [i32; 4], scale: f32, colum
 /// When `current_ix` is `Some(cur)`, only swaps with an adjacent neighbor once the cursor crosses that neighbor's midpoint (no oscillation).
 fn tab_snap_slot_from_widths(rel_x_logical: f32, widths: &[f32], current_ix: Option<usize>, pinned_count: usize, scroll_x: f32) -> usize {
     const TAB_GAP: f32 = 4.0;
-    let start_x = 12.0 + TITLEBAR_LEAD + 4.0 + scroll_x;
+    let start_x = f32::from(rf_ui::tokens::caption::START) + TITLEBAR_LEAD + TAB_GAP + scroll_x;
     if widths.is_empty() {
         return pinned_count;
     }
@@ -5947,12 +5946,9 @@ impl Workspace {
             (Some(tabs), Some(plus))
         };
 
-        TitleBar::new()
-            .h(theme::titlebar_h())
-            .bg(p.titlebar_bg)
-            .border_color(gpui_kit::transparent_black())
-            .child(
-                h_flex()
+        p.title_bar(
+            theme::titlebar_h(),
+            h_flex()
                     .h_full()
                     .w(px(titlebar_content_width(self.viewport_w, vtab_w)))
                     .min_w_0()
@@ -5984,7 +5980,7 @@ impl Workspace {
                     .children(session_label)
                     .children(tabs)
                     .children(new_tab),
-            )
+        )
     }
 
     /// How wide the column of tabs stood in this window's last frame (issue 1790), or `None` when its tabs are on the strip at the

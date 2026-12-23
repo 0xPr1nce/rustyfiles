@@ -32,6 +32,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Uygulanıyor…", "Applying…"),
     ("çakışma var, düzeltmeden uygulanamaz", "conflicts, fix them before applying"),
     ("değişecek", "will change"),
+    ("Simge durumuna küçült", "Minimize"),
+    ("Ekranı kapla", "Maximize"),
     ("Kapat", "Close"),
     ("İptal", "Cancel"),
     ("Uygula", "Apply"),

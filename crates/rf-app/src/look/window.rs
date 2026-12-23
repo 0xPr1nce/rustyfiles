@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::component::TitleBar;
+use rf_ui::tokens::{space, typography};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 
@@ -627,11 +627,9 @@ impl LookWindow {
             .tooltip(move |_, cx| rf_ui::tooltip::text(&tip, cx))
     }
 
-    /// `width`: the window's width (logical px), which the bar's own content must stay within.
-    fn render_bar(&mut self, p: &Palette, width: f32, maximized: bool, controls: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_bar(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let show_reload = cx.global::<LookSettings>().look_show_reload;
         let run_tip: SharedString = if self.is_executable() { t!("Çalıştır").into() } else { t!("Aç").into() };
-        let overlay = self.overlay_titlebar;
         let buttons = h_flex()
             .gap_0p5()
             .items_center()
@@ -680,69 +678,31 @@ impl LookWindow {
                 v.more_open = !v.more_open;
                 cx.notify();
             })));
-        let content =
+        // The name gives way to both sets of buttons, including a Linux layout
+        // with controls at either end of the bar.
+        let content = h_flex()
+            .id("look-bar")
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .gap(space::SM)
+            .pr(space::XS)
+            .overflow_hidden()
+            .child(typography::CAPTION.apply(
                 h_flex()
-                    .id("look-bar")
                     .flex_1()
                     .min_w_0()
-                    .gap_2()
-                    .items_center()
-                    .justify_between()
-                    // a long name gives way: it is cut with "…", and the buttons and the window's own controls keep their place. The
-                    // toolkit's bar row does not shrink below what is in it, so this row is held to the room left of the controls (the
-                    // bar's 12 px of padding and three 34 px controls)
-                    .max_w(px((width - 12.0 - 3.0 * 34.0 - 4.0).max(120.0)))
                     .overflow_hidden()
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .gap_2()
-                            .items_center()
-                            .text_xs()
-                            .when(self.busy, |d| d.child(Icon::new(L::LoaderCircle).size(icon::SM)))
-                            .child(div().flex_1().min_w_0().truncate().child(self.title.clone())),
-                    )
-                    .child(buttons.flex_shrink_0());
-        if overlay {
-            // The toolkit bar draws its window controls in the theme foreground. On this dark overlay that colour is
-            // near black in a light theme and the controls vanish (issue 2535). The overlay bar is drawn here instead
-            // with white controls. The content row stays the drag area and each control keeps its caption area.
-            return div()
-                .id("look-overlay-bar")
-                .flex()
-                .flex_row()
-                .items_center()
-                .h(theme::TITLEBAR_H)
-                .pl(px(12.))
-                .bg(hsla(0., 0., 0., 0.55))
-                .text_color(white())
-                .child(
-                    content
-                        .h_full()
-                        .window_control_area(WindowControlArea::Drag)
-                        .when(cfg!(target_os = "linux"), |d| d.on_click(|ev, window, _| if ev.click_count() >= 2 { window.zoom_window() }))
-                        .when(cfg!(target_os = "macos"), |d| d.on_click(|ev, window, _| if ev.click_count() >= 2 { window.titlebar_double_click() })),
-                )
-                .when(controls, |d| {
-                    d.child(overlay_control("look-minimize", L::WindowMinimize, WindowControlArea::Min, false))
-                        .child(overlay_control(
-                            "look-maximize",
-                            if maximized { L::WindowRestore } else { L::WindowMaximize },
-                            WindowControlArea::Max,
-                            false,
-                        ))
-                        .child(overlay_control("look-close", L::WindowClose, WindowControlArea::Close, true))
-                })
-                .into_any_element();
+                    .gap(space::SM)
+                    .when(self.busy, |d| d.child(Icon::new(L::LoaderCircle).size(icon::SM)))
+                    .child(div().flex_1().min_w_0().truncate().child(self.title.clone())),
+            ))
+            .child(buttons.flex_shrink_0());
+        let mut bar = p.title_bar(theme::TITLEBAR_H, content);
+        if self.overlay_titlebar {
+            bar.surface = rf_ui::title_bar::Surface::Overlay;
         }
-        TitleBar::new()
-            .h(theme::TITLEBAR_H)
-            .bg(p.titlebar_bg)
-            .border_color(gpui_kit::transparent_black())
-            .child(content)
-            .into_any_element()
+        bar.into_any_element()
     }
 
     fn render_more(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -820,38 +780,6 @@ impl LookWindow {
     }
 }
 
-/// One window control on the dark overlay bar: white like the title beside it (issue 2535). Windows acts on the
-/// caption area itself. Elsewhere the click does the same work the toolkit bar does.
-fn overlay_control(id: &'static str, icon: L, area: WindowControlArea, close: bool) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex()
-        .w(px(34.))
-        .h_full()
-        .flex_shrink_0()
-        .justify_center()
-        .items_center()
-        .text_color(white())
-        .hover(move |s| if close { s.bg(rgb(0xc42b1c)) } else { s.bg(hsla(0., 0., 1., 0.14)) })
-        .window_control_area(area)
-        .when(cfg!(target_os = "linux"), |d| {
-            d.on_mouse_down(MouseButton::Left, |_, window, cx| {
-                window.prevent_default();
-                cx.stop_propagation();
-            })
-            .on_click(move |_, window, cx| {
-                cx.stop_propagation();
-                match area {
-                    WindowControlArea::Min => window.minimize_window(),
-                    WindowControlArea::Max => window.zoom_window(),
-                    WindowControlArea::Close => window.remove_window(),
-                    WindowControlArea::Drag => {}
-                }
-            })
-        })
-        .child(Icon::new(icon).size(px(15.)))
-}
-
 /// Files shown closer together than this are a walk through the folder: the fade is not started again for each (see `fade_gen`).
 const STEPPING: Duration = Duration::from_millis(600);
 
@@ -878,13 +806,7 @@ impl Render for LookWindow {
         } else {
             content
         };
-        let width = f32::from(window.viewport_size().width);
-        let maximized = window.is_maximized();
-        // the same windows the toolkit bar draws controls for: not macOS with its traffic lights and not a Linux
-        // window whose frame the window manager already draws
-        let controls = !cfg!(target_os = "macos")
-            && (!cfg!(target_os = "linux") || matches!(window.window_decorations(), Decorations::Client { .. }));
-        let bar = show_bar.then(|| self.render_bar(&p, width, maximized, controls, cx));
+        let bar = show_bar.then(|| self.render_bar(&p, cx));
         let more = self.more_open.then(|| self.render_more(&p, cx).into_any_element());
         div()
             .id("look-root")

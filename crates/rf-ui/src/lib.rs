@@ -12,6 +12,7 @@ pub mod selection;
 pub mod size;
 pub mod text;
 pub mod theme;
+pub mod title_bar;
 pub mod toggle;
 pub mod tokens;
 pub mod tooltip;

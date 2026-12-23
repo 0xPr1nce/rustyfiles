@@ -184,7 +184,6 @@ mod workspace;
 use crate::settings::SettingsExt as _;
 use std::path::PathBuf;
 
-use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 use rf_core::Location;
 
@@ -670,14 +669,14 @@ fn open_main_window_handle(
             placed.unwrap_or_else(|| (WindowBounds::Windowed(on_primary(size(px(1280.), px(800.)), cx)), None))
         }
     };
-    let options = WindowOptions {
+    let options = gpui::WindowOptions {
         window_bounds: Some(bounds),
         display_id,
         window_min_size: Some(size(px(MAIN_WINDOW_MIN_SIZE.0), px(MAIN_WINDOW_MIN_SIZE.1))),
         window_background: crate::theme::window_material(WindowBackgroundAppearance::MicaBackdrop),
         #[cfg(target_os = "linux")]
         app_id: Some(installer::window_app_id().into()),
-        ..TitleBar::window_options()
+        ..rf_ui::title_bar::window_options()
     };
     match crate::look::window::open_root_window_now(options, cx, move |window, cx| cx.new(|cx| Workspace::new(start, ipc, window, cx))) {
         Ok((handle, ws)) => {

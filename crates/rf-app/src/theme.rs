@@ -4,6 +4,7 @@
 use gpui::*;
 use rf_ui::FluentBuilder as _;
 use rf_ui::look::{Look, Popup};
+use rf_ui::title_bar::{Labels, Surface, TitleBar};
 use rf_ui::tokens::popup as popup_colours;
 
 #[derive(Clone, Copy)]
@@ -485,7 +486,37 @@ pub fn popup(cx: &App, owner_glass: bool, explorer: bool) -> Popup {
     }
 }
 
+fn caption_labels() -> Labels {
+    use crate::t;
+    use std::cell::Cell;
+
+    thread_local! {
+        static CACHE: Cell<Option<(rf_i18n::Lang, Labels)>> = const { Cell::new(None) };
+    }
+    let language = rf_i18n::active();
+    if let Some((cached, labels)) = CACHE.get() && cached == language {
+        return labels;
+    }
+    let labels = Labels {
+        minimize: t!("Simge durumuna küçült"),
+        maximize: t!("Ekranı kapla"),
+        restore: t!("Geri yükle"),
+        close: t!("Kapat"),
+    };
+    CACHE.set(Some((language, labels)));
+    labels
+}
+
 impl Palette {
+    pub(crate) fn title_bar(&self, height: Pixels, content: impl IntoElement) -> TitleBar {
+        TitleBar {
+            surface: Surface::Window { background: self.titlebar_bg, text: self.text, hover: self.hover, pressed: self.pressed },
+            labels: caption_labels(),
+            height,
+            content: content.into_any_element(),
+        }
+    }
+
     pub(crate) fn toggle_colors(&self, idle: Hsla) -> rf_ui::toggle::Colors {
         rf_ui::toggle::Colors {
             idle, disabled: self.text_tertiary, accent: self.accent, selection: self.selection,
@@ -528,7 +559,6 @@ impl Palette {
 // reloads the stock colours, so apply the overrides together after it.
 fn sync_controls(ui: &rf_ui::Theme, mode_changed: bool, cx: &mut App) {
     use gpui_kit::component::Theme;
-    use rf_ui::tokens::window;
 
     if mode_changed {
         Theme::change(if ui.dark { WindowAppearance::Dark } else { WindowAppearance::Light }, None, cx);
@@ -537,10 +567,6 @@ fn sync_controls(ui: &rf_ui::Theme, mode_changed: bool, cx: &mut App) {
         // rf-ui-move: step 21 removes the root's fill over Mica and its inherited type.
         t.background = transparent_black();
         t.font_family = ui.font_family.clone();
-        // rf-ui-move: step 19 draws the caption buttons.
-        t.danger = rgb(window::CLOSE_HOVER).into();
-        t.danger_active = rgb(window::CLOSE_PRESSED).into();
-        t.danger_foreground = window::CLOSE_ICON;
         // rf-ui-move: step 20 replaces the dialog.
         t.popover = ui.card;
         t.tokens.popover = ui.card.into();
@@ -670,7 +696,7 @@ pub fn pill_insets(above: bool, below: bool) -> (f32, f32) {
 
 pub use rf_ui::tokens::radius::{MEDIUM as RADIUS, SMALL as RADIUS_SM};
 pub const ROW_H: Pixels = px(30.);
-pub const TITLEBAR_H: Pixels = px(40.);
+pub use rf_ui::tokens::caption::HEIGHT as TITLEBAR_H;
 
 /// The file manager window's tab row: [`TITLEBAR_H`], or 32 with "Compact window" (the tabs are 28 high and stand at its bottom).
 /// `top` laid over `base` at `amount` (0..=1) of its opacity, as one layer is painted over another: the accent washes of the window's
@@ -694,7 +720,7 @@ pub fn accent_wash_amount(p: &Palette) -> f32 {
 }
 
 pub fn titlebar_h() -> Pixels {
-    if crate::settings::compact_window() { px(32.) } else { TITLEBAR_H }
+    if crate::settings::compact_window() { rf_ui::tokens::caption::COMPACT_HEIGHT } else { TITLEBAR_H }
 }
 
 /// The address bar's row (`explorer`: the Windows File Explorer look, which keeps its own).
@@ -732,6 +758,19 @@ pub fn command_bar_h(explorer: bool) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::{Palette, apply_explorer_light, glass_bar_wash, glass_washes, hex, properties_acrylic_for, solid_window_bg, window_glass_for};
+
+    #[test]
+    fn caption_names_follow_language_changes_in_an_open_window() {
+        use rf_i18n::{Lang, active, set};
+        let previous = active();
+        set(Lang::Tr);
+        let tr = super::caption_labels();
+        set(Lang::En);
+        let en = super::caption_labels();
+        set(previous);
+        assert_eq!((tr.minimize, tr.maximize, tr.restore, tr.close), ("Simge durumuna küçült", "Ekranı kapla", "Geri yükle", "Kapat"));
+        assert_eq!((en.minimize, en.maximize, en.restore, en.close), ("Minimize", "Maximize", "Restore", "Close"));
+    }
 
     #[test]
     fn built_in_popup_colours_keep_their_original_washes() {

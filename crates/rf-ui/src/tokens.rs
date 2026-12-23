@@ -61,6 +61,23 @@ pub mod document {
     }
 }
 
+pub mod caption {
+    use gpui::{Hsla, Pixels, Rems, hsla, px, rems};
+
+    pub const HEIGHT: Pixels = px(40.);
+    pub const COMPACT_HEIGHT: Pixels = px(32.);
+    pub const BUTTON: Pixels = px(34.);
+    pub const START: Pixels = px(12.);
+    pub const MIN_TITLE: Pixels = px(80.);
+    pub const TRAFFIC_LIGHTS: Pixels = px(80.);
+    pub const LIGHT_OFFSET: Pixels = px(9.);
+    pub const ICON: Rems = rems(0.875);
+    pub const OVERLAY_ICON: Pixels = px(15.);
+    pub const OVERLAY: Hsla = hsla(0., 0., 0., 0.55);
+    pub const OVERLAY_HOVER: Hsla = hsla(0., 0., 1., 0.14);
+    pub const OVERLAY_PRESSED: Hsla = hsla(0., 0., 1., 0.20);
+}
+
 pub mod window {
     use gpui::{Hsla, hsla};
 
