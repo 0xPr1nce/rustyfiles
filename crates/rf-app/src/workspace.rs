@@ -3501,6 +3501,7 @@ impl Workspace {
                 });
             }
             FolderEvent::SftpQuestion(q) => crate::sftp_ask::ask(q.clone(), emitter.downgrade(), window, cx),
+            FolderEvent::FtpQuestion(q) => crate::ftp_ask::ask(q.clone(), emitter.downgrade(), window, cx),
             FolderEvent::BulkRename(paths) => this.open_bulk_rename(paths.clone(), window, cx),
             FolderEvent::AddToShelf(paths) => {
                 let paths = paths.clone();

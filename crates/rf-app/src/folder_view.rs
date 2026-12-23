@@ -954,6 +954,8 @@ pub enum FolderEvent {
     NeedPassword(PathBuf, bool),
     /// An SFTP server's listing waits for the user: its key to trust, or a password (issue 1379).
     SftpQuestion(rf_win::sftp::Question),
+    /// An FTP server's listing waits for a login (issues 2149, 4785).
+    FtpQuestion(rf_win::ftp::Question),
     /// Open/Save dialog: files were opened (double click, Enter): they are the answer.
     Picked(Vec<PathBuf>),
     /// Open/Save dialog: text was pasted over the list (a copied path or name): it belongs in the file name box (issue 3832).
@@ -4057,7 +4059,7 @@ impl FolderView {
             std::thread::Builder::new()
                 .name("rf-ftp".into())
                 .spawn(move || {
-                    let r = rf_win::ftp::list(&url).map(|es| {
+                    let r = rf_win::ftp::list_or_ask(&url).map(|es| {
                         let n = es.len();
                         let _ = tx.unbounded_send(Msg::Batch(es));
                         n
@@ -4437,6 +4439,9 @@ impl FolderView {
                             // an SFTP server's key to trust, or a password to type: the workspace asks, then lists again (issue 1379)
                             self.error = Some(t!("SFTP server is waiting for an answer").to_string());
                             cx.emit(FolderEvent::SftpQuestion(q));
+                        } else if let Some(q) = self.location().path().and_then(|p| rf_win::ftp::Question::decode(&e, &p.to_string_lossy())) {
+                            self.error = Some(t!("FTP server is waiting for an answer").to_string());
+                            cx.emit(FolderEvent::FtpQuestion(q));
                         } else if e != "İptal edildi" {
                             let no_media = rf_win::ListError::is_no_media_text(&e);
                             self.error = Some(e);
