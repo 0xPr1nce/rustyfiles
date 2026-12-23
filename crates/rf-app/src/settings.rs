@@ -1498,6 +1498,10 @@ dock_own_notifications = 3
         assert!(!Settings::default().dock_scroll_volume_overall);
         assert!(!Settings::parse_lenient("theme = \"dark\"\n").unwrap().dock_scroll_volume_overall);
         assert!(Settings::parse_lenient("dock_scroll_volume_overall = true\n").unwrap().dock_scroll_volume_overall);
+        // the wheel's step: each volume's own (0) for a new install and for a file from before, and the one written when there is one
+        assert_eq!(Settings::default().dock_scroll_volume_step, 0);
+        assert_eq!(Settings::parse_lenient("theme = \"dark\"\n").unwrap().dock_scroll_volume_step, 0);
+        assert_eq!(Settings::parse_lenient("dock_scroll_volume_step = 1\n").unwrap().dock_scroll_volume_step, 1);
         assert_eq!(Settings::parse_lenient("theme = \"dark\"\n").unwrap().dock_magnify, DockMagnify::Full, "a file from before has none: the default");
         // "highlight": the icons keep their size (no magnification) and the one under the pointer gets a plate, as on Windows' taskbar
         for (m, s, name) in [(DockMagnify::Off, Strength::Off, "off"), (DockMagnify::Highlight, Strength::Off, "highlight"), (DockMagnify::Subtle, Strength::Subtle, "subtle"), (DockMagnify::Full, Strength::Full, "full")] {
