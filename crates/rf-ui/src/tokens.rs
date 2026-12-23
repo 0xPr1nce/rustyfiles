@@ -76,6 +76,18 @@ pub mod toolbar {
     pub const WIDE_COMMAND_WIDTH: Pixels = px(46.);
 }
 
+pub mod scroll {
+    use gpui::{Pixels, px};
+
+    pub const STATUS_NAMES_MAX: Pixels = px(240.);
+    pub const TRACK: Pixels = px(16.);
+    pub const INSET: Pixels = px(4.);
+    pub const THUMB: Pixels = px(6.);
+    pub const ACTIVE: Pixels = px(8.);
+    pub const MIN_LENGTH: Pixels = px(48.);
+    pub const REST_OPACITY: f32 = 0.6;
+}
+
 pub mod input {
     use gpui::{Pixels, Rems, px, rems};
 
@@ -127,6 +139,7 @@ pub mod motion {
     pub const QUICK: Duration = Duration::from_millis(120);
     pub const STANDARD: Duration = Duration::from_millis(180);
     pub const REVEAL: Duration = Duration::from_millis(350);
+    pub const SCROLL_IDLE: Duration = Duration::from_secs(2);
     pub const TRANSFER_PULSE: Duration = Duration::from_millis(1200);
     pub const TRANSFER_DIM: f32 = 0.35;
 }

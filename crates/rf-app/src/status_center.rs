@@ -10,8 +10,7 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use futures::channel::mpsc;
-use gpui_kit::component::scroll::ScrollableElement;
-use rf_ui::{Icon, IconName as L, tokens::icon};
+use rf_ui::{Icon, IconName as L, scrollable, tokens::{icon, scroll, space, typography}};
 use gpui::*;
 use rf_ui::look::Popup;
 use rf_core::transfer::{self as xfer, OpStats, Outcome, Pace, Stage};
@@ -1474,15 +1473,17 @@ const NAMES_SHOWN: usize = 200;
 
 /// The file names of an operation, listed under its card when the card is clicked (issue 296).
 /// Shows the first [`NAMES_SHOWN`] names and "and N more" for the rest (`total` items in all).
-fn render_names(names: &[String], total: usize, p: &Palette) -> AnyElement {
-    let mut list = v_flex().gap_0p5().pt_1().text_xs().text_color(p.text_secondary);
+fn render_names(op: &OpState, p: &Palette) -> AnyElement {
+    let names = &op.names;
+    let total = op.names_total.max(names.len());
+    let mut list = v_flex().gap(space::XXS).pt(space::XS).text_size(typography::CAPTION.size).text_color(p.text_secondary);
 
     for n in names.iter().take(NAMES_SHOWN) {
         list = list.child(
             h_flex()
                 .w_full()
                 .min_w_0()
-                .gap_1p5()
+                .gap(space::BADGE_X)
                 .items_center()
                 .child(div().flex_shrink_0().child("•"))
                 .child(
@@ -1501,19 +1502,24 @@ fn render_names(names: &[String], total: usize, p: &Palette) -> AnyElement {
         let more = total - shown;
         list = list.child(
             div()
-                .pt_1()
+                .pt(space::XS)
                 .text_color(p.text_tertiary)
                 .child(t!("ve {n} öğe daha").replace("{n}", &more.to_string())),
         );
     }
 
     // many names: scroll inside the card instead of growing past the screen
-    let el: AnyElement = if names.len() > 8 {
-        div().max_h(px(240.)).overflow_y_scrollbar().child(list).into_any_element()
+    if names.len() > 8 {
+        scrollable::Vertical {
+            id: ("op-names", op.id).into(),
+            max_height: scroll::STATUS_NAMES_MAX,
+            content: list,
+            always: crate::settings::SCROLLBAR_ALWAYS.load(Ordering::Relaxed),
+            animate: crate::settings::animations(),
+        }.into_any_element()
     } else {
         list.into_any_element()
-    };
-    el.into_any_element()
+    }
 }
 
 /// A copy or move cut off by a crash or a shutdown: asked about once the main window is up
@@ -2577,7 +2583,7 @@ fn render_op(ops: &Entity<Ops>, op: &OpState, p: &Palette, cx: &App) -> AnyEleme
                         .child(op.title.clone())
                 })
                 .when(ops.read(cx).is_expanded(op.id), |d| {
-                    d.child(render_names(&op.names, op.names_total.max(op.names.len()), &p))
+                    d.child(render_names(op, p))
                 })
                 .when_some(running.then(|| crate::downloads_view::card_bar(op.id, &p)).flatten(), |d, bar| d.child(bar))
                 .when(running && crate::downloads_view::card_bar(op.id, &p).is_none(), |d| {
