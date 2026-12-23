@@ -3,6 +3,9 @@
 Thanks for wanting to help! rustyfiles has had pull requests from more than thirty people in its
 first month; here is what makes yours easy to take.
 
+Everyone who takes part, here, on Discord and in the add-ons' repositories, follows our
+[code of conduct](https://github.com/gelenmedya/.github/blob/main/CODE_OF_CONDUCT.md).
+
 ## Where to start
 
 - **Bugs and requests:** [open an issue](https://github.com/gelenmedya/rustyfiles/issues/new/choose).
