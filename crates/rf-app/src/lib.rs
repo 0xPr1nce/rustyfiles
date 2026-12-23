@@ -184,7 +184,7 @@ mod workspace;
 use crate::settings::SettingsExt as _;
 use std::path::PathBuf;
 
-use gpui_kit::*;
+use gpui::*;
 use rf_core::Location;
 
 use crate::workspace::Workspace;
@@ -258,7 +258,7 @@ fn next_window_bounds(of: WindowBounds, area: Option<Bounds<Pixels>>) -> WindowB
 }
 
 fn fit_window_bounds(size: Size<Pixels>, origin: Option<Point<Pixels>>, area: Bounds<Pixels>) -> Bounds<Pixels> {
-    let size = gpui_kit::size(size.width.min(area.size.width), size.height.min(area.size.height));
+    let size = gpui::size(size.width.min(area.size.width), size.height.min(area.size.height));
     let center = area.center() - point(size.width / 2., size.height / 2.);
     let origin = origin.filter(|&p| area.contains(&Bounds::new(p, size).center())).unwrap_or(center);
     Bounds::new(origin, size)
@@ -267,7 +267,7 @@ fn fit_window_bounds(size: Size<Pixels>, origin: Option<Point<Pixels>>, area: Bo
 #[cfg(test)]
 mod placement_tests {
     use super::{fit_window_bounds, next_window_bounds};
-    use gpui_kit::{Bounds, WindowBounds, point, px, size};
+    use gpui::{Bounds, WindowBounds, point, px, size};
 
     #[test]
     fn a_new_window_takes_the_open_ones_state_one_step_down() {
@@ -998,7 +998,7 @@ fn select_arg(args: &[String]) -> Option<String> {
 /// The window layer the program is built with is rf-gpui, our fork of the official GPUI, and only it.
 ///
 /// WHY. Every gpui crate is taken from the fork through `[patch.crates-io]`, and a patch only applies while its version is the one
-/// the dependency graph asks for. A `cargo update` that moves gpui-kit to a release wanting a newer gpui leaves the patch unused:
+/// the dependency graph asks for. An update that pulls in a newer gpui can leave the patch unused:
 /// cargo only warns, builds the registry's layer, and everything the fork adds (drawing on demand, the drag and drop effects, the
 /// hybrid renderer and the fast start) is gone without an error. That happened in a sibling project (rustyeq, 2026-12-04: a
 /// minimized window repainted for every screen refresh). The patch is in the root Cargo.toml; this test is the lock on it.
@@ -1136,6 +1136,17 @@ pub(crate) fn start_mark(step: &str) {
     if *ON.get_or_init(|| std::env::var_os("RUSTYFILES_TRACE_START").is_some()) {
         eprintln!("start: {step} at {} ms", rf_win::process_age_ms());
     }
+}
+
+fn run_ui(interface: rf_ui::Interface, launch: impl FnOnce(&mut App) + 'static) {
+    gpui_platform::application().with_assets(rf_ui::IconAssets).run(move |cx| {
+        // (the shell's launches go off this thread: see rf_win::shell::off_ui)
+        rf_win::shell::mark_ui_thread();
+        start_mark("app running");
+        settings::follow_system_motion(cx);
+        rf_ui::init(cx, interface);
+        launch(cx);
+    });
 }
 
 pub fn main() {
@@ -1676,12 +1687,7 @@ pub fn main() {
     // (the first window on the CPU renderer or on the card: what this machine was like the last time, see `fast_start`)
     fast_start::before_app(!dock && !bar_preview && pick.is_none() && !quick_search && !snip_only && !no_window && !open_look_settings);
     start_mark("before the app");
-    gpui_kit::application().with_assets(rf_ui::IconAssets).run(move |cx| {
-        // (the shell's launches go off this thread: see rf_win::shell::off_ui)
-        rf_win::shell::mark_ui_thread();
-        start_mark("app running");
-        gpui_kit::init(cx);
-        rf_ui::root::init(cx);
+    run_ui(rf_ui::Interface::Workspace, move |cx| {
         ui_stall::start(cx);
         // (always on and cheap: a line in the log when the window stops answering for a second or more, issue 748)
         rf_win::ui_watch::start(if dock { "dock" } else { "file manager" });
@@ -1796,13 +1802,13 @@ pub fn main() {
         }
         if snip_only {
             // nothing else of the app runs in this process; the snip quits it when it is over
-            cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
+            cx.set_quit_mode(QuitMode::Explicit);
             return;
         }
         if dock {
             // a side process: no updates, no DirectLook, no tray, no drive-eject handler, and no "last window closed" saving of
             // the settings (it only ever reads them); it ends when the dock module quits it
-            cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
+            cx.set_quit_mode(QuitMode::Explicit);
             return;
         }
         background::allow_main_services_promotion(promotable_primary);
@@ -1892,7 +1898,7 @@ pub fn main() {
         usb_hotkey::init(cx);
         // GPUI would quit by itself when the last window closes (QuitMode::Default on Windows):
         // that cut running copies in half and makes background mode impossible. We decide.
-        cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
+        cx.set_quit_mode(QuitMode::Explicit);
         cx.on_window_closed(move |cx, id| {
             workspace::save_closed_placement(id, cx);
             last_window::settle(cx, switcher_preview);

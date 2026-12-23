@@ -8,13 +8,13 @@ use unicode_segmentation::UnicodeSegmentation;
 
 gpui::actions!(rf_selection, [CopyText, SelectText]);
 
-pub fn bind_keys(cx: &mut App) {
+pub(crate) fn bindings() -> [KeyBinding; 3] {
     let context = Some("RfSelection");
-    cx.bind_keys([
+    [
         KeyBinding::new("ctrl-c", CopyText, context),
         KeyBinding::new("ctrl-insert", CopyText, context),
         KeyBinding::new("ctrl-a", SelectText, context),
-    ]);
+    ]
 }
 
 /// A block that lays out its own rows, such as a right-to-left paragraph.

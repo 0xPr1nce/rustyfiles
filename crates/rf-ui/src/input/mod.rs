@@ -20,7 +20,8 @@ use std::time::Instant;
 use textarea::Rows;
 
 pub use field::Input;
-pub use keys::{Edit, NextField, PreviousField, bind_keys};
+pub use keys::{Edit, NextField, PreviousField};
+pub(crate) use keys::bindings;
 pub use textarea::Textarea;
 pub use visual::{first_strong_is_rtl, has_rtl};
 

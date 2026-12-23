@@ -5,8 +5,6 @@ use gpui::*;
 use crate::{FluentBuilder as _, Theme, h_flex, v_flex, input::{NextField, PreviousField}, keys::{self, Answer},
     motion::fade, scrollbar::{Scrollbar, ScrollbarMode}, tokens::{self, BORDER, dialog, input, motion, radius, space, typography}};
 
-pub use crate::keys::bind_keys;
-
 /// The same window-specific fills as the owner's other prompts.
 pub struct Colors {
     pub card: Hsla,

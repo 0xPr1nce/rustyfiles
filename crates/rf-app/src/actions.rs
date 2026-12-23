@@ -1,6 +1,6 @@
-use gpui_kit::*;
+use gpui::*;
 
-gpui_kit::actions!(
+gpui::actions!(
     rustyfiles,
     [
         GoBack,
@@ -164,9 +164,18 @@ pub const DIALOG_CTX: &str = "Dialog";
 pub const PICK_NAME_CTX: &str = "PickName";
 
 /// Where our own bindings (the built-in ones and the user's) lie in the app's list of bindings: [`rebind`] takes exactly these
-/// out before it binds anew, and leaves the component library's alone.
+/// out before it binds anew, leaving rf-ui and the desktop's bindings in place.
 struct Bound(std::ops::Range<usize>);
 impl Global for Bound {}
+
+impl Bound {
+    fn remaining(&self, map: &Keymap) -> Option<Vec<KeyBinding>> {
+        if self.0.end > map.bindings().len() { return None; }
+        let before = map.bindings().take(self.0.start);
+        let after = map.bindings().skip(self.0.end);
+        Some(before.chain(after).cloned().collect())
+    }
+}
 
 /// Binds the built-in shortcuts and the user's own, from the settings and the keyboard layout as they are now: at startup, and
 /// again whenever either changes. The bindings of an earlier call are taken out first.
@@ -177,15 +186,16 @@ impl Global for Bound {}
 /// program started in (the same reporter: "Hotkeys like Ctrl+Shift+digit don't work in Russian layout reliably": Shift+2 is `@`
 /// in English and `"` in Russian, so after a switch of layouts the keys were bound to nothing).
 pub fn rebind(cx: &mut App) {
-    let all: Vec<KeyBinding> = cx.key_bindings().borrow().bindings().cloned().collect();
-    let ours = cx.try_global::<Bound>().map(|b| b.0.clone()).filter(|r| r.end <= all.len()).unwrap_or(all.len()..all.len());
-    let others: Vec<KeyBinding> = all.into_iter().enumerate().filter(|(i, _)| !ours.contains(i)).map(|(_, b)| b).collect();
-    cx.clear_key_bindings();
-    let start = others.len();
-    cx.bind_keys(others);
+    let keymap = cx.key_bindings();
+    // At startup there is nothing to replace. Keep the controls' freshly installed keys in place.
+    if let Some(others) = cx.try_global::<Bound>().and_then(|bound| bound.remaining(&keymap.borrow())) {
+        cx.clear_key_bindings();
+        cx.bind_keys(others);
+    }
+    let start = keymap.borrow().bindings().len();
     bind(cx);
     bind_user(cx);
-    let end = cx.key_bindings().borrow().bindings().len();
+    let end = keymap.borrow().bindings().len();
     cx.set_global(Bound(start..end));
 }
 
@@ -339,9 +349,6 @@ fn bind(cx: &mut App) {
         KeyBinding::new("shift-tab", FocusPrevPane, Some(PICK_NAME_CTX)),
     ]);
     bind_defaults(cx, [KeyBinding::new("tab", DialogNext, Some(DIALOG_CTX)), KeyBinding::new("shift-tab", DialogPrev, Some(DIALOG_CTX))]);
-    rf_ui::input::bind_keys(cx);
-    rf_ui::dialog::bind_keys(cx);
-    rf_ui::selection::bind_keys(cx);
     bind_defaults(cx, nav_bindings());
     bind_defaults(cx, [
         KeyBinding::new("alt-up", GoUp, None),
@@ -515,7 +522,28 @@ mod tests {
     // (not `super::*`: gpui's `test` macro would take the place of `#[test]`)
     use super::{BackspaceDecision, DuplicateItems, FOLDER_CTX, NewTab, ParentBackspace, ZoomIn, nav_bindings, parent_backspace_target, short_name, types_text, without_customized};
     use rf_core::Location;
-    use gpui_kit::{KeyBinding, Keystroke, OperatingSystem};
+    use gpui::{Action, KeyBinding, Keymap, Keystroke, OperatingSystem};
+
+    #[test]
+    fn rebinding_keeps_control_keys_and_later_window_bindings_once() {
+        let map = Keymap::new(vec![
+            KeyBinding::new("tab", rf_ui::input::NextField, Some("RfField")),
+            KeyBinding::new("ctrl-t", NewTab, None),
+            KeyBinding::new("ctrl-d", DuplicateItems, None),
+            KeyBinding::new("ctrl-+", ZoomIn, Some("DesktopView")),
+        ]);
+        let kept = super::Bound(1..3).remaining(&map).unwrap();
+        let names: Vec<_> = kept.iter().map(|b| b.action().name()).collect();
+        assert_eq!(names, ["rf_field::NextField", "rustyfiles::ZoomIn"]);
+        assert!(super::Bound(1..5).remaining(&map).is_none());
+    }
+
+    #[test]
+    fn saved_shortcuts_keep_their_action_names() {
+        assert_eq!(NewTab.name(), "rustyfiles::NewTab");
+        #[cfg(windows)]
+        assert_eq!(crate::shell::desktop::IconsLarge.name(), "rustyfiles_desktop::IconsLarge");
+    }
 
     fn key(keys: &str) -> Keystroke {
         Keystroke::parse_with_os(keys, OperatingSystem::Windows).unwrap()

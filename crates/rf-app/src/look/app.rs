@@ -5,7 +5,7 @@
 use crate::settings::SettingsExt as _;
 #[cfg(target_os = "linux")]
 use crate::gpui_platform_windows;
-use gpui_kit::*;
+use gpui::*;
 
 use super::config::LookSettings;
 use super::ipc::{Msg, ToApp, app_name};
@@ -244,10 +244,7 @@ pub fn main() {
     // (DirectLook opens on the card: the fast start is for the file manager's own window only, see `fast_start::before_app`)
     crate::fast_start::before_app(false);
     gpui_platform_windows::hybrid::set_mode(crate::settings::start_renderer_mode(false));
-    gpui_kit::application().with_assets(rf_ui::IconAssets).run(move |cx| {
-        rf_win::shell::mark_ui_thread();
-        gpui_kit::init(cx);
-        rf_ui::input::bind_keys(cx);
+    crate::run_ui(rf_ui::Interface::Viewer, move |cx| {
         // rustyfiles'ın ayarları: yalnız dil, tema, tarih biçimi için okunur, asla yazılmaz
         cx.set_global(crate::settings::Settings::load());
         if !rf_win::encoding::user_locale_is_turkish() {
@@ -258,7 +255,7 @@ pub fn main() {
         cx.set_global(LookSettings::load());
         sync_tray(cx);
         // önizleme penceresi kapanınca DirectLook çalışmayı sürdürür (arka planda bekler)
-        cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
+        cx.set_quit_mode(QuitMode::Explicit);
         // A drive that is about to be ejected: a preview of a file on it closes (issue 4225: Windows' event log named directlook.exe
         // beside rustyfiles.exe as holding the disk; the file shown, its folder's watch and the working directory are handles on it).
         // The working directory is left by `rf_win::removal` itself.

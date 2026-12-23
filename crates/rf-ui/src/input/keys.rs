@@ -1,5 +1,5 @@
 use super::{InputEvent, InputState, Rows, visual::{self, VisualDirection}};
-use gpui::{App, ClipboardItem, Context, EntityInputHandler, KeyBinding, Window};
+use gpui::{ClipboardItem, Context, EntityInputHandler, KeyBinding, Window};
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -16,10 +16,10 @@ pub enum Edit {
     Move { key: &'static str, extend: bool },
 }
 
-pub fn bind_keys(cx: &mut App) {
+pub(crate) fn bindings() -> impl Iterator<Item = KeyBinding> {
     use Edit::*;
     let field = Some("RfField");
-    cx.bind_keys([
+    let shortcuts = [
         KeyBinding::new("tab", NextField, field),
         KeyBinding::new("shift-tab", PreviousField, field),
         KeyBinding::new("enter", Enter { secondary: false, shift: false }, field),
@@ -40,28 +40,29 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-z", Undo, field),
         KeyBinding::new("ctrl-y", Redo, field),
         KeyBinding::new("ctrl-shift-z", Redo, field),
-    ]);
-    for (key, shift, ctrl, back) in [
+    ];
+    let deletions = [
         ("backspace", "shift-backspace", "ctrl-backspace", true),
         ("delete", "shift-delete", "ctrl-delete", false),
-    ] {
-        cx.bind_keys([
+    ].into_iter().flat_map(move |(key, shift, ctrl, back)| {
+        [
             KeyBinding::new(key, Delete { back, word: false }, field),
             KeyBinding::new(shift, Delete { back, word: false }, field),
             KeyBinding::new(ctrl, Delete { back, word: true }, field),
-        ]);
-    }
-    for (key, shift) in [
+        ]
+    });
+    let movements = [
         ("left", "shift-left"), ("right", "shift-right"), ("up", "shift-up"), ("down", "shift-down"),
         ("pageup", "shift-pageup"), ("pagedown", "shift-pagedown"), ("home", "shift-home"), ("end", "shift-end"),
         ("ctrl-home", "ctrl-shift-home"), ("ctrl-end", "ctrl-shift-end"),
         ("ctrl-left", "ctrl-shift-left"), ("ctrl-right", "ctrl-shift-right"),
-    ] {
-        cx.bind_keys([
+    ].into_iter().flat_map(move |(key, shift)| {
+        [
             KeyBinding::new(key, Move { key, extend: false }, field),
             KeyBinding::new(shift, Move { key, extend: true }, field),
-        ]);
-    }
+        ]
+    });
+    shortcuts.into_iter().chain(deletions).chain(movements)
 }
 
 pub(super) fn step(text: &str, at: usize, back: bool, word: bool) -> usize {

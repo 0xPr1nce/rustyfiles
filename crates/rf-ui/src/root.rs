@@ -13,13 +13,14 @@ mod frame;
 gpui::actions!(rf_root, [NextStop, PreviousStop]);
 const CONTEXT: &str = "RfRoot";
 
-/// Install once, before the application's more specific pane and dialog bindings.
-pub fn init(cx: &mut App) {
-    cx.bind_keys([
+pub(crate) fn bindings() -> [KeyBinding; 2] {
+    [
         KeyBinding::new("tab", NextStop, Some(CONTEXT)),
         KeyBinding::new("shift-tab", PreviousStop, Some(CONTEXT)),
-    ]);
+    ]
+}
 
+pub(crate) fn observe_tab(cx: &mut App) {
     // Without focus GPUI starts dispatch above the surface's key context.
     // One observer covers all these windows and leaves standalone popups alone.
     cx.observe_keystrokes(|event, window, cx| {

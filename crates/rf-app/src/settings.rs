@@ -189,6 +189,42 @@ pub fn follow_system_appearance(cx: &mut App) {
     }
 }
 
+/// GPUI animations also run in windows that never open a tab, including DirectLook.
+#[cfg(windows)]
+pub(crate) fn follow_system_motion(cx: &mut App) {
+    cx.set_reduce_motion(!rf_win::sysparams::client_area_animation());
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn follow_system_motion(cx: &mut App) {
+    use ashpd::desktop::settings::{ReducedMotion, Settings as Portal};
+    use futures::StreamExt as _;
+
+    // The desktop may have no portal. Never hold the first window up for its reply.
+    cx.spawn(async move |cx| {
+        let Ok(portal) = Portal::new().await else { return };
+        let changes = portal.receive_reduced_motion_changed().await;
+        let mut last = false;
+        let mut apply = |value| {
+            let _ = cx.try_update(|cx| {
+                // Leave an explicit change by the application in place.
+                if cx.reduce_motion() == last {
+                    last = value == ReducedMotion::ReducedMotion;
+                    cx.set_reduce_motion(last);
+                }
+            });
+        };
+        if let Ok(value) = portal.reduced_motion().await {
+            apply(value);
+        }
+        if let Ok(mut changes) = changes {
+            while let Some(value) = changes.next().await {
+                apply(value);
+            }
+        }
+    }).detach();
+}
+
 pub(crate) fn popup_material(choice: MenuMaterial) -> rf_ui::look::Material {
     use rf_ui::look::Material;
     match choice {

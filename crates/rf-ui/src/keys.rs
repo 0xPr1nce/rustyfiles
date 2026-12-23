@@ -1,16 +1,16 @@
 //! A dialog handles only keys left over after the field has handled editing and IME.
 
-use gpui::{App, KeyBinding};
+use gpui::KeyBinding;
 use crate::input::{NextField, PreviousField};
 
 pub(crate) const CONTEXT: &str = "RfDialog";
 
-pub fn bind_keys(cx: &mut App) {
+pub(crate) fn bindings() -> [KeyBinding; 2] {
     // The same actions reach us from a field and from the buttons between fields.
-    cx.bind_keys([
+    [
         KeyBinding::new("tab", NextField, Some(CONTEXT)),
         KeyBinding::new("shift-tab", PreviousField, Some(CONTEXT)),
-    ]);
+    ]
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
