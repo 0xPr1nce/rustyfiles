@@ -650,7 +650,13 @@ pub async fn redraw_while_busy(cx: &mut gpui::AsyncApp) {
 pub fn restart_to_update_saving(cx: &mut gpui::App) {
     cx.defer(|cx| {
         crate::workspace::save_all_sessions(cx);
-        std::thread::spawn(restart_to_update);
+        // (the session is one window's tabs; this is all of them, issue 5132)
+        crate::restart_windows::remember(cx);
+        std::thread::spawn(|| {
+            restart_to_update();
+            // (it only comes back here when there was no restart)
+            crate::restart_windows::forget();
+        });
     });
 }
 
