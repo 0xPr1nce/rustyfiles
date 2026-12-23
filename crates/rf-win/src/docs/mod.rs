@@ -89,7 +89,7 @@ fn read_limited(path: &Path, max: u64) -> Result<Vec<u8>> {
 fn epub(path: &Path) -> Result<String> {
     let mut notes = Vec::new();
     let doc = rf_convert::read_document(path)?;
-    Ok(rf_convert::write_document(&doc, rf_convert::DocFormat::Md, &mut notes)?)
+    Ok(String::from_utf8(rf_convert::write_document(&doc, rf_convert::DocFormat::Md, &mut notes)?)?)
 }
 
 /// One member of a zip container as text (UTF-8, as OOXML and ODF parts are); None if absent.
