@@ -4,7 +4,7 @@
 //! WinRT calls block (`.get()`): use a worker thread, never the UI thread.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use anyhow::{Context, anyhow};
 use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
@@ -68,9 +68,28 @@ fn ensure_apartment() {
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
 }
 
+/// Whether this process has opened a PDF: Windows' PDF engine is loaded then, with a device of its own on the graphics card.
+static USED: AtomicBool = AtomicBool::new(false);
+
+/// Ends this process at once with `code` when it has opened a PDF; does nothing in any other. To be called last, when everything is
+/// saved and closed.
+///
+/// WHY: such a process did not end. Windows' PDF engine lets go of its device on the graphics card only while the process is being
+/// taken down (when its DLL is unloaded), and every other thread is gone by then, those of the graphics driver too. On an Intel Iris
+/// Xe the driver then waits for them for good, turning in a loop: the program was closed, but its process stayed, kept one processor
+/// core busy, and `taskkill` could not end it. Ending the process this way skips that unloading; Windows takes back the
+/// memory, the files and the device itself.
+pub fn end_process_after_use(code: i32) {
+    use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+    if USED.load(Ordering::Acquire) {
+        let _ = unsafe { TerminateProcess(GetCurrentProcess(), code as u32) };
+    }
+}
+
 impl Pdf {
     pub fn open(path: &Path, password: Option<&str>) -> anyhow::Result<Pdf> {
         ensure_apartment();
+        USED.store(true, Ordering::Release);
         // (every failure is logged with its code: "can't be read as a PDF" was all a reporter saw for every PDF, issue 4565)
         let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path.as_os_str()))
             .and_then(|op| op.join())
@@ -296,5 +315,49 @@ mod tests {
         assert_eq!(scale_from(100, 140), None, "too narrow: rounding changes the factor");
         assert_eq!(scale_from(480, 5), None);
         assert_eq!(scale_from(480, 5000), None);
+    }
+
+    /// The process of the test below: it has a device on the graphics card, as a program with windows has, draws a page unless told
+    /// not to, and ends the way rustyfiles does.
+    #[test]
+    fn ending_child() {
+        use windows::Win32::Graphics::{Direct3D::D3D_DRIVER_TYPE_HARDWARE, Direct3D11::*};
+        let Ok(how) = std::env::var("RUSTYFILES_PDF_END_TEST") else { return };
+        let mut device = None;
+        let _ = unsafe {
+            D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE, Default::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut device), None, None)
+        };
+        if how != "no-pdf" {
+            let p = std::env::temp_dir().join(format!("rf-pdf-end-{}.pdf", std::process::id()));
+            tiny_pdf(&p);
+            Pdf::open(&p, None).unwrap().render(0, 400).unwrap();
+            let _ = std::fs::remove_file(&p);
+        }
+        end_process_after_use(7);
+        std::process::exit(3);
+    }
+
+    /// How a child that ends as `how` ended: its exit code, `None` when it was still there after ten seconds.
+    fn ended(how: &str) -> Option<i32> {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "look::pdf::tests::ending_child", "--nocapture"])
+            .env("RUSTYFILES_PDF_END_TEST", how)
+            .spawn()
+            .unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while std::time::Instant::now() < until {
+            if let Some(s) = child.try_wait().unwrap() {
+                return s.code();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let _ = child.kill();
+        None
+    }
+
+    #[test]
+    fn a_process_that_drew_a_page_ends() {
+        assert_eq!(ended("no-pdf"), Some(3), "one that drew no page goes on to its usual end");
+        assert_eq!(ended("pdf"), Some(7), "the process ends at once, with its own exit code");
     }
 }

@@ -4202,6 +4202,8 @@ pub mod look {
         }
         impl std::error::Error for PdfError {}
 
+        pub fn end_process_after_use(_code: i32) {}
+
         pub struct Pdf;
         impl Pdf {
             pub fn open(_path: &Path, _password: Option<&str>) -> anyhow::Result<Pdf> {
