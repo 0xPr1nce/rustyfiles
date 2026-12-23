@@ -1474,10 +1474,11 @@ fn addon_row(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
                         .child(badges)
                         .children(stats.filter(|_| !open).map(|s| stats_marks(p, s, false))),
                 )
-                // (one line with an ellipsis while the row is closed; opened, the whole sentence, on as many lines as it takes: issue 3643)
+                // (up to three lines with an ellipsis while the row is closed: one, then two, cut most summaries short (the user,
+                // 2026-12-23); opened, the whole sentence, on as many lines as it takes: issue 3643)
                 .child({
                     let line = div().text_xs().text_color(p.text_secondary);
-                    if open { line } else { line.truncate() }.child(summary(info))
+                    if open { line } else { line.line_clamp(3).text_ellipsis() }.child(summary(info))
                 }),
         )
         .on_click(toggle);
