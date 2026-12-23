@@ -2037,6 +2037,9 @@ pub struct Settings {
     /// The dock's network and volume symbols open our own control centre (on). Off: the old behaviour, they send Win+A (Windows' quick
     /// settings).
     pub dock_own_control_centre: bool,
+    /// Our control centre has a brightness slider for each external monitor (on). Off: external monitors are sent nothing (some
+    /// go black or reconnect when asked over DDC/CI); a laptop's own panel keeps its slider.
+    pub dock_monitor_brightness: bool,
     /// Our control centre's volume slider plays Windows' Default Beep when the volume is changed, as Windows 10's taskbar slider did
     /// (off; PR 1435).
     pub dock_volume_preview_sound: bool,
@@ -2788,6 +2791,7 @@ impl Default for Settings {
             dock_own_start: true,
             dock_start_icon: String::new(),
             dock_own_control_centre: true,
+            dock_monitor_brightness: true,
             dock_volume_preview_sound: false,
             dock_volume_mixer: false,
             dock_volume_right_click_menu: false,
