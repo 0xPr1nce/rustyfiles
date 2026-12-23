@@ -1788,6 +1788,9 @@ pub struct Settings {
     /// searches"): the folder is filtered live by the letters and Enter searches its subfolders too, as the search box always does.
     /// Wins over `type_to_filter`; Settings shows the typing modes as one choice.
     pub type_to_search: bool,
+    /// Ctrl+double-click on a folder opens it in a new tab, as a middle click does (discussion 3256). Off by default: Ctrl+double-
+    /// click keeps doing what it did, as in Explorer, until someone turns this on.
+    pub ctrl_double_new_tab: bool,
     pub double_click_up: bool,
     /// A ".." row first in the file list, the folder above, as in Total Commander: a double click or Enter on it goes up. It is no
     /// item (nothing selects, counts, drags or deletes it). Off.
@@ -2683,6 +2686,7 @@ impl Default for Settings {
             type_to_filter: false,
             filter_arrow_navigation: false,
             type_to_search: false,
+            ctrl_double_new_tab: false,
             double_click_up: true,
             parent_row: false,
             row_selection_box: true,

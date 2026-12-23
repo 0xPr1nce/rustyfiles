@@ -15,7 +15,7 @@ use std::time::Instant;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use futures::StreamExt as _;
 use gpui_kit::*;
-use rf_win::dock::hyperisland::{Activity, LockKey, TransferState};
+use rf_win::dock::hyperisland::{Activity, LockKey, TransferState, pipe};
 use rf_win::sysstatus::bluetooth::Device;
 use rf_win::sysstatus::power::BatterySnapshot;
 use rf_win::shellhost::appcmd::{Shell, shell_now};
@@ -358,6 +358,8 @@ pub fn transfer_news(
 
 /// The subscriptions; dropping them stops every source.
 pub struct Sources {
+    _pipe: Option<pipe::Server>,
+    _notices: Task<()>,
     _ops: Option<gpui_kit::Subscription>,
     _audio: Subscription,
     _watch: Subscription,
@@ -391,6 +393,16 @@ pub fn push(a: Activity, cx: &mut App) {
 
 /// Starts the sources; their news reaches `super::apply` on the Dock's thread.
 pub fn start(cx: &mut App) -> Sources {
+    // A slow frame must not leave a backlog of notices or delay the other sources.
+    let (mut post, mut notices) = futures::channel::mpsc::channel(4);
+    let server = pipe::serve(move |request| {
+        let _ = post.try_send(request);
+    });
+    let notices = cx.spawn(async move |cx| {
+        while let Some(request) = notices.next().await {
+            cx.update(|cx| super::refresh_with_notice(Some(request), cx));
+        }
+    });
     let (tx, mut rx) = unbounded::<Event>();
     let audio_tx: UnboundedSender<Event> = tx.clone();
     // (the first reading is the state at the start, not a change: it is only remembered)
@@ -489,7 +501,7 @@ pub fn start(cx: &mut App) -> Sources {
             }
         })
     });
-    Sources { _ops: ops, _audio: audio_sub, _watch: watch, _power: power_sub, _bluetooth: bt_sub, media: media_watch, _pump: pump }
+    Sources { _pipe: server, _notices: notices, _ops: ops, _audio: audio_sub, _watch: watch, _power: power_sub, _bluetooth: bt_sub, media: media_watch, _pump: pump }
 }
 
 #[cfg(test)]
