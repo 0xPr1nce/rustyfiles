@@ -2636,6 +2636,20 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     part_at(v.len(), Sub::Shortcuts);
     v.push(card(
         p,
+        L::ClipboardPaste,
+        t!("Win+V ile rustyfiles pano geçmişini aç"),
+        Some(t!("rustyfiles çalışırken kopyaladıklarınızı yalnızca bellekte tutar. Kapatınca geçmiş silinir. rustyfiles kabuğunda Windows tuşunun Başlat’ı açması gerekir.")),
+        sw("clipboard-history", p, s.shell_clip_panel, |s, v| s.shell_clip_panel = v),
+    ));
+    v.push(card(
+        p,
+        L::Keyboard,
+        t!("Win+. ile rustyfiles emoji panelini aç"),
+        Some(t!("rustyfiles çalışırken Dosya Gezgini ile birlikte de kullanabilirsiniz. Pano geçmişini açmaz.")),
+        sw("emoji-panel", p, s.emoji_panel, |s, v| s.emoji_panel = v),
+    ));
+    v.push(card(
+        p,
         L::Keyboard,
         t!("Tab ile sekmeler, kenar çubuğu ve paneller arasında dolaş"),
         Some(t!("Tab ve Shift+Tab sırayla sekme çubuğuna (Sol/Sağ sekme seçer, Enter getirir), kenar çubuğuna (klasör ağacı ya da yerler; oklar gezinir, Enter açar), sol ve sağ panele geçer. Odaklanan yer bir çerçeveyle gösterilir.")),
@@ -7436,6 +7450,22 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
             },
             cx,
         ),
+        expander(
+            "emoji-license",
+            p,
+            L::ScrollText,
+            t!("Emoji verileri"),
+            Some("Unicode License v3"),
+            None,
+            || {
+                let notice = include_str!("../assets/emoji/unicode-license.txt");
+                notice.replace("\r\n", "\n").split("\n\n").map(|paragraph| {
+                    div().px_4().py_1().whitespace_normal().text_sm().text_color(p.text)
+                        .child(paragraph.trim().replace('\n', " ")).into_any_element()
+                }).collect()
+            },
+            cx,
+        ),
     ];
     // The "What's new" tab after an update: its switch (on by default), and a row that opens the page of this version again when it has one
     let mut own_updates = own_updates;
@@ -8557,6 +8587,8 @@ mod placement_tests {
     #[test]
     fn the_settings_people_looked_for_elsewhere_are_on_the_sub_page_they_belong_to() {
         let on = |func: &str, title: &str| sub_in_source(func, title);
+        assert_eq!(on("general", "Win+V ile rustyfiles pano geçmişini aç").as_deref(), Some("Shortcuts"));
+        assert_eq!(on("general", "Win+. ile rustyfiles emoji panelini aç").as_deref(), Some("Shortcuts"));
         // Discord, Dugl: the context menu's switches are with the context menu now, not among the tabs
         assert_eq!(on("general", "Sağ tık menüsünde her zaman tüm komutlar").as_deref(), Some("ContextMenu"));
         assert_eq!(on("general", "Benzer komutlar satırın yanında düğme olarak").as_deref(), Some("ContextMenu"));

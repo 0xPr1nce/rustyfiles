@@ -520,6 +520,15 @@ mod tests {
 
     /// The clipboard panel (Win+V) is a new setting: off unless asked for, and it survives a save and a load either way.
     #[test]
+    fn emoji_panel_is_independent_and_off_for_old_settings() {
+        assert!(!Settings::default().emoji_panel);
+        assert!(!Settings::parse_lenient("").unwrap().emoji_panel);
+        let s = Settings { emoji_panel: true, ..Default::default() };
+        let back = Settings::parse_lenient(&toml::to_string_pretty(&s).unwrap()).unwrap();
+        assert!(back.emoji_panel && !back.shell_clip_panel);
+    }
+
+    #[test]
     fn shell_clip_panel_is_off_by_default() {
         assert!(!Settings::default().shell_clip_panel);
         assert!(!Settings::parse_lenient("").unwrap().shell_clip_panel, "a file from before the switch reads it as off");
