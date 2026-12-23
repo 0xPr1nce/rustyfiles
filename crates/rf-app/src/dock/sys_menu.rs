@@ -579,9 +579,7 @@ impl MenuView {
     fn open_in_shell(path: PathBuf) {
         rf_win::look::win::allow_any_foreground();
         std::thread::spawn(move || {
-            if rf_win::sta::call(Duration::from_secs(15), move || rf_win::openrules::open(&path)).and_then(Result::ok).is_none() {
-                log::warn!("dock: a system tool could not be opened");
-            }
+            super::panel_parts::open_now("dock: a system tool could not be opened", move || rf_win::openrules::open(&path));
         });
     }
 

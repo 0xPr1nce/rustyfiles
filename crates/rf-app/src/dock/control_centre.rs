@@ -1168,11 +1168,7 @@ impl CcView {
         }
         self.closing = true;
         std::thread::spawn(move || {
-            let shown = url.clone();
-            let ok = rf_win::sta::call(Duration::from_secs(15), move || rf_win::shell::open(Path::new(&url))).and_then(Result::ok);
-            if ok.is_none() {
-                log::warn!("control centre: cannot open {shown}");
-            }
+            super::panel_parts::open_now(&format!("control centre: cannot open {url}"), move || rf_win::shell::open(Path::new(&url)));
         });
         cx.defer(|cx| super::panel::close(CloseCause::Chosen, cx));
     }
@@ -2374,10 +2370,7 @@ fn wants_sign_in(cx: &App) -> bool {
 /// Opens a Windows page (`ms-settings:...`) through the shell, on the one shell thread and from a thread that may wait for it.
 fn open_uri(uri: &'static str) {
     std::thread::spawn(move || {
-        let ok = rf_win::sta::call(Duration::from_secs(15), move || rf_win::shell::open(Path::new(uri))).and_then(Result::ok);
-        if ok.is_none() {
-            log::warn!("control centre: cannot open {uri}");
-        }
+        super::panel_parts::open_now(&format!("control centre: cannot open {uri}"), move || rf_win::shell::open(Path::new(uri)));
     });
 }
 

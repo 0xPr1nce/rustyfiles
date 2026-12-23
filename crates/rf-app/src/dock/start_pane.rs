@@ -343,9 +343,7 @@ impl StartView {
                 if let Some(path) = path {
                     Self::let_it_come_forward();
                     std::thread::spawn(move || {
-                        if rf_win::sta::call(Duration::from_secs(15), move || rf_win::shell::open_with(&path)).and_then(Result::ok).is_none() {
-                            log::warn!("start: the open-with dialog could not be shown");
-                        }
+                        crate::dock::panel_parts::open_now("start: the open-with dialog could not be shown", move || rf_win::shell::open_with(&path));
                     });
                     self.finish(cx);
                 }
