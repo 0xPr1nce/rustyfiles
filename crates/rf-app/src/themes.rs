@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
-use gpui_kit::Hsla;
+use gpui::Hsla;
 
 use crate::theme::Palette;
 
@@ -25,7 +25,7 @@ pub use fonts::{personal_fonts, prepare_font};
 
 /// The palette's colours a theme may set, by their names in `theme.toml`.
 pub const COLOR_KEYS: &[&str] = &[
-    "window_bg", "titlebar_bg", "sidebar_bg", "content_bg", "card_bg", "bar_bg", "tile_bg", "tile_hover", "border", "divider", "text",
+    "window_bg", "titlebar_bg", "sidebar_bg", "content_bg", "address_bar_bg", "card_bg", "bar_bg", "tile_bg", "tile_hover", "border", "divider", "text",
     "text_secondary", "text_tertiary", "accent", "accent_text", "hover", "pressed", "selection", "selection_border", "tab_active",
     "danger",
 ];
@@ -37,6 +37,8 @@ pub struct Theme {
     pub name: String,
     dark: Vec<(String, Hsla)>,
     light: Vec<(String, Hsla)>,
+    // The dock can read just the glass tint without rebuilding a window palette.
+    cards: [Option<Hsla>; 2],
     font: Option<String>,
     text_percent: Option<u16>,
     font_started: std::sync::OnceLock<()>,
@@ -196,7 +198,9 @@ pub fn parse(text: &str) -> Result<Theme, String> {
         }
         size.map(|n| n as u16)
     });
-    Ok(Theme { dark: part("dark"), light: part("light"), font, text_percent, ..Default::default() })
+    let (light, dark) = (part("light"), part("dark"));
+    let cards = [&light, &dark].map(|set| set.iter().find(|(key, _)| key == "card_bg").map(|(_, c)| *c));
+    Ok(Theme { dark, light, cards, font, text_percent, ..Default::default() })
 }
 
 /// `#RRGGBB` or `#RRGGBBAA`. Pure.
@@ -204,18 +208,29 @@ pub fn parse_hex(s: &str) -> Option<Hsla> {
     let h = s.trim().strip_prefix('#')?;
     let v = u32::from_str_radix(h, 16).ok()?;
     match h.len() {
-        6 => Some(gpui_kit::rgb(v).into()),
-        8 => Some(gpui_kit::rgba(v).into()),
+        6 => Some(gpui::rgb(v).into()),
+        8 => Some(gpui::rgba(v).into()),
         _ => None,
     }
+}
+
+pub fn popup_card(dark: bool) -> Option<Hsla> {
+    CURRENT.read().ok()?.as_ref()?.cards[usize::from(dark)]
 }
 
 /// Puts the theme's colours over a palette (its dark or light set, as the palette is).
 pub fn apply(p: &mut Palette) {
     let Some(t) = current() else { return };
+    apply_colours(p, &t);
+}
+
+fn apply_colours(p: &mut Palette, t: &Theme) {
+    p.custom_card = t.cards[usize::from(p.dark)].is_some();
     let set = if p.dark { &t.dark } else { &t.light };
     for (k, c) in set {
-        if let Some(slot) = field(p, k) {
+        if k == "address_bar_bg" {
+            p.address_bar_bg = Some(*c);
+        } else if let Some(slot) = field(p, k) {
             *slot = *c;
         }
     }
@@ -332,6 +347,23 @@ accent = \"#4CC3FF\"
     }
 
     #[test]
+    fn only_an_explicit_card_tints_popup_glass() {
+        use rf_ui::look::Popup;
+        let theme = parse("[dark]\ncard_bg = '#2C2C2C'\n[light]\ncard_bg = '#EDDDD204'").unwrap();
+        for mut p in [Palette::light(), Palette::dark()] {
+            apply_colours(&mut p, &theme);
+            let card = theme.cards[usize::from(p.dark)].unwrap();
+            assert_eq!(p.popup_fill(Popup::Glass, None), Hsla { a: if p.dark { 0.82 } else { 0.86 }, ..card });
+            assert_eq!(p.popup_fill(Popup::Card, None), Hsla { a: 1., ..card });
+            assert_eq!(p.popup_fill(Popup::Mica, None), Hsla { a: 0.8, ..card });
+        }
+        let mut p = Palette::dark();
+        let neutral = p.popup_fill(Popup::Glass, None);
+        apply_colours(&mut p, &parse("[dark]\ntext = '#C0FFFF'").unwrap());
+        assert_eq!(p.popup_fill(Popup::Glass, None), neutral);
+    }
+
+    #[test]
     fn colours_are_read_by_the_palettes_names() {
         let Theme { dark, light, .. } = parse("[dark]\naccent = \"#88C0D0\"\nwindow_bg = \"#2E3440CC\"\nnot_a_colour = \"#FFFFFF\"\ntext = \"blue\"\n[light]\naccent = \"#5E81AC\"\n").unwrap();
         let keys: Vec<&str> = dark.iter().map(|(k, _)| k.as_str()).collect();
@@ -350,5 +382,16 @@ accent = \"#4CC3FF\"
         assert_eq!(pick_icon(&icons, false, "txt", false), Some(PathBuf::from("x.svg")), "any other file");
         assert_eq!(pick_icon(&icons, false, "exe", true), None, "a program's own icon stays");
         assert_eq!(pick_icon(&icons, false, "lnk", true), Some(PathBuf::from("lnk.svg")), "unless its extension has a picture");
+    }
+
+    #[test]
+    fn address_bar_bg_parses_and_falls_back_to_content_bg() {
+        let Theme { dark, .. } = parse("[dark]\ncontent_bg = \"#140C1BB3\"\naddress_bar_bg = \"#0C0910\"\n").unwrap();
+        assert!(dark.iter().any(|(k, _)| k == "address_bar_bg"));
+        let mut p = Palette::dark();
+        assert_eq!(p.address_bar_fill(), p.content_bg);
+        let custom = parse_hex("#0C0910").unwrap();
+        p.address_bar_bg = Some(custom);
+        assert_eq!(p.address_bar_fill(), custom);
     }
 }

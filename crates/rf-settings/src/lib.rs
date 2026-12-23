@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use gpui_kit::*;
+use gpui::{Global, Pixels, Window, px};
 use serde::{Deserialize, Serialize};
 
 pub use rf_i18n::Lang;
@@ -494,7 +494,7 @@ pub enum BackdropPref {
     MicaAlt,
     Acrylic,
     Solid,
-    /// Experimental: the screen behind the window, bent and frosted like glass (rf_win::glass).
+    /// The screen behind the window, bent and frosted like glass (rf_win::glass); drawn by the graphics card only (`glass_gpu`).
     /// An older version does not know this value and reads the field as the default (Mica);
     /// the other settings are kept (see `parse_lenient`).
     Glass,
@@ -522,35 +522,6 @@ pub enum ToolbarIconSize {
     #[default]
     Medium,
     Large,
-}
-
-impl MenuMaterial {
-    /// For the popups that are not menus (the View flyout, the Status Center: issue 380, they did not follow the setting): what a
-    /// popup that would draw `auto_liquid` glass, and an opaque card in the Explorer look (`explorer`), gets with this material.
-    /// Automatic keeps each one as it was (`None`); another choice gives (glass, backdrop, opaque card).
-    pub fn for_panel(self, auto_liquid: bool, explorer: bool, materials: bool, glass: bool) -> Option<(bool, WindowBackgroundAppearance, bool)> {
-        if self == Self::Automatic {
-            return None;
-        }
-        let (liquid, bg) = self.resolve(auto_liquid, explorer, materials, glass);
-        Some((liquid, bg, bg == WindowBackgroundAppearance::Opaque))
-    }
-
-    /// Whether to draw HyperGlass and what backdrop the popup requests before OS fallback.
-    pub fn resolve(self, auto_liquid: bool, auto_opaque: bool, materials: bool, glass: bool) -> (bool, WindowBackgroundAppearance) {
-        use WindowBackgroundAppearance::{Blurred, MicaAltBackdrop, MicaBackdrop, Opaque, Transparent};
-        match self {
-            Self::Automatic if auto_opaque => (false, Opaque),
-            Self::Automatic if auto_liquid => (true, Transparent),
-            // Keep the legacy popup fill on systems that fall back from Acrylic.
-            Self::Automatic => (false, Blurred),
-            Self::Mica if materials => (false, MicaBackdrop),
-            Self::MicaAlt if materials => (false, MicaAltBackdrop),
-            Self::Acrylic if materials => (false, Blurred),
-            Self::Glass if glass => (true, Transparent),
-            _ => (false, Opaque),
-        }
-    }
 }
 
 /// Hızlı Bakış penceresinin arka planı.
@@ -1393,6 +1364,17 @@ pub struct Settings {
     pub donate_next_ms: i64,
     pub donate_never: bool,
     pub donate_seen: u32,
+    /// A star or coffee strip answered today still has the day to itself on Home.
+    pub strip_answered_ms: i64,
+    /// The Discord invitation on Home (Unix ms). Leaving it unanswered all day counts as "Later".
+    /// The reminder date is cleared on its showing or a permanent answer.
+    pub discord_shown_ms: i64,
+    pub discord_answered_ms: i64,
+    pub discord_next_ms: i64,
+    /// SourceForge and Microsoft Store share one review invitation, independent of the Discord reminder.
+    pub review_shown_ms: i64,
+    pub review_answered_ms: i64,
+    pub review_next_ms: i64,
     /// Quick setup on Home (`suggest`): closed with its ✕ (it is opened again from Settings › Genel), and the items that cannot
     /// be read back and were clicked (the archives' default app is Windows' own choice).
     pub quick_setup_closed: bool,
@@ -1788,6 +1770,9 @@ pub struct Settings {
     /// searches"): the folder is filtered live by the letters and Enter searches its subfolders too, as the search box always does.
     /// Wins over `type_to_filter`; Settings shows the typing modes as one choice.
     pub type_to_search: bool,
+    /// Ctrl+double-click on a folder opens it in a new tab, as a middle click does (discussion 3256). Off by default: Ctrl+double-
+    /// click keeps doing what it did, as in Explorer, until someone turns this on.
+    pub ctrl_double_new_tab: bool,
     pub double_click_up: bool,
     /// Middle-clicking empty space (or a Details row outside its name when `details_name_only` is on) goes up to the parent folder (#4349). Off by default.
     pub middle_click_up: bool,
@@ -1845,6 +1830,8 @@ pub struct Settings {
     pub wsl_drop_zone: bool,
     /// Copy speed limit in MB/s (0 = none).
     pub copy_speed_limit: u32,
+    /// Run copy and move jobs one at a time in FIFO order (issue 4717).
+    pub copy_queue_one: bool,
     /// Where a running operation's progress is shown (see [`TransferProgress`]).
     pub transfer_progress: TransferProgress,
     /// Finished operations leave the Status Center this many hours after they ended; 0: they stay until cleared (discussion 700).
@@ -1870,6 +1857,10 @@ pub struct Settings {
     /// HyperDownload's page opens in its own window, not in a tab (off; Discord, 2026-12-09: "opens hyperdownload in a separate window,
     /// which could then be enabled or disabled as needed").
     pub hd_own_window: bool,
+    /// Only an installed hyperdrive may start, and only after the user opts in.
+    pub hyperdrive_enabled: bool,
+    /// Preferred drive letters by account name. Mounts only last for this session.
+    pub hyperdrive_letters: std::collections::BTreeMap<String, char>,
     /// Legacy switch migrated into `sidebar_recycle_place = "list"` on load; kept so older files still read cleanly.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub sidebar_bin_in_list: bool,
@@ -1998,6 +1989,10 @@ pub struct Settings {
     /// With nothing typed, HyperSearch lists what was opened lately; off: it shows nothing until something is typed (issue 41:
     /// "Add an option to show/hide recent searches").
     pub quick_search_recent: bool,
+    /// HyperSearch as a narrow bar with round corners that springs open in the upper part of the screen; off: the ordinary window.
+    pub quick_search_bar: bool,
+    /// How far (right, down, logical px) the user has moved that bar from its own place; `None`: not moved.
+    pub quick_search_bar_moved: Option<[f32; 2]>,
     /// The command palette (Ctrl+Shift+P) lists past folders among the commands once something is typed (`folder_history`). Off:
     /// commands only; Ctrl+P still searches past folders.
     pub palette_folder_history: bool,
@@ -2005,6 +2000,8 @@ pub struct Settings {
     /// tree when it is shown (its own keys), the left pane and the right one of a split tab. Off: Tab walks the address bar, the tree
     /// and the list, as before.
     pub tab_focus_cycle: bool,
+    /// Win+. opens our emoji panel independently of Start and clipboard history.
+    pub emoji_panel: bool,
     /// A global shortcut force-stops the first removable USB drive, or reconnects a stopped one when there is one (#3065,
     /// `usb_hotkey.rs`). Off by default: stopping a drive can lose unsaved data, so nobody gets it without asking for it.
     pub usb_stop_hotkey: bool,
@@ -2105,7 +2102,8 @@ pub struct Settings {
     /// Optional opacity override for the dock islands (`0..=100%`). `None` keeps the shipped defaults (100% opaque in solid mode, default HyperGlass tint in glass mode).
     #[serde(default)]
     pub dock_opacity: Option<u8>,
-    /// The glass's tone follows what is behind it (on): light glass with dark text over a bright page. Off: the theme alone decides,
+    /// The glass's tone follows what is behind it: light glass with dark text over a bright page (off since 1.3.4, the user's choice;
+    /// on before). Off: the theme alone decides,
     /// glass or not (issue 388: "the dark theme randomly resets to light" over a bright window).
     pub dock_adaptive_tone: bool,
     /// A soft shadow under the dock's and the tray's icons while the glass is light, so a white or light grey icon still shows (off;
@@ -2134,6 +2132,10 @@ pub struct Settings {
     /// The battery button shows the percentage under its symbol, and both take a colour when it runs low or charges (off). A user
     /// on Discord, 2026-12-05: "I forget to charge my laptop because the icon remains white and with no battery level".
     pub dock_battery_level: bool,
+    /// The battery button is a rounded block filled as far as the level, with the number and a small picture of the state (a bolt,
+    /// "!" when nearly empty, battery saver's leaf) in it, as Samsung's One UI 7 draws its battery (off): on the small symbol the state
+    /// could not be made out.
+    pub dock_battery_block: bool,
     /// The app's name under each icon of the middle island (off). Issue 137: "would really like to see app names under the icon".
     pub dock_labels: bool,
     /// One colour for the Dock's text, `#RRGGBB` (empty: the look's own, light on dark glass and dark on light glass). A user wanted
@@ -2170,6 +2172,9 @@ pub struct Settings {
     /// only lights a card, the keys keep the selection). Both ways were asked for on Discord: a hand resting on the mouse took the
     /// selection from the keys (2026-12-04, 2026-12-06), and pointing at a card was how others chose (2026-12-07).
     pub dock_switcher_hover_selects: bool,
+    /// Alt+` (the key above Tab) is left to the program in front and to other shortcuts instead of opening our switcher with only
+    /// the front app's windows (off: Alt+` stays the switcher's, as it always was; issue 4712). Alt+Tab is not changed.
+    pub dock_switcher_leave_grave: bool,
     /// Our Alt+Tab switcher stands on liquid glass (on, as it always has; issue 1874). Off, the switcher opens on a solid opaque
     /// panel instead: no glass engine, no transparency, whatever the main window's backdrop and Windows' own transparency say.
     #[serde(skip_serializing_if = "is_true")]
@@ -2207,8 +2212,7 @@ pub struct Settings {
     /// Win+S and Win+Q open the dock's search (as a click on it) instead of Windows' search, while the Windows key opens our Start.
     /// Off by default: with it off the keys are Windows' own, as they always were.
     pub dock_win_search: bool,
-    /// Win+V opens rustyfiles' own clipboard history instead of Windows' panel (shell mode only, where the keyboard layer takes
-    /// Win+V; off). The history is kept in memory only. See `clip_panel.rs`.
+    /// Win+V and in-memory clipboard history, also beside Explorer. Off independently of Win+.
     pub shell_clip_panel: bool,
     /// The tray icons of the right island stand closer together (18 px a cell instead of 24; off). Issue 34.
     pub dock_tray_compact: bool,
@@ -2230,6 +2234,8 @@ pub struct Settings {
     /// HyperIsland (notes/design/2026-12-13-hyperisland.md): the middle island grows upwards for a moment when the volume, the
     /// brightness, a headset, the charger, the keyboard language or a drive changes. Off by default (a new setting), its own switch.
     pub dock_hyperisland: bool,
+    /// HyperIsland also says whether Caps Lock, Num Lock or Scroll Lock is on when its key is pressed (off).
+    pub dock_hyperisland_lock_keys: bool,
     /// A middle click on a window's card in the hover preview asks that window to close, as on Windows' taskbar (off).
     pub dock_preview_middle_close: bool,
     /// A right click on an app's icon in the dock opens the dock's own app menu (on). Off: it does nothing, as before.
@@ -2349,7 +2355,7 @@ pub struct Settings {
     /// That turn happened and its notice (`notices`) is still to be shown.
     pub live_wallpaper_notice_due: bool,
     /// A request, taken once: the next time rustyfiles' own desktop starts, it takes the icon positions of Windows' desktop again (as the
-    /// first start does) and clears this. Off by itself afterwards.
+    /// first start does) and clears this. Off by itself afterwards; a copy that fails leaves it on for the start after.
     pub desktop_copy_windows: bool,
 
     // ---- Ferry (sending files to rustyfiles on the network's other devices; Settings -> "Ferry"; crates/rf-nearby and ferry.rs)
@@ -2503,6 +2509,13 @@ impl Default for Settings {
             donate_next_ms: 0,
             donate_never: false,
             donate_seen: 0,
+            strip_answered_ms: 0,
+            discord_shown_ms: 0,
+            discord_answered_ms: 0,
+            discord_next_ms: 0,
+            review_shown_ms: 0,
+            review_answered_ms: 0,
+            review_next_ms: 0,
             quick_setup_closed: false,
             quick_setup_clicked: Vec::new(),
             tips_off: false,
@@ -2673,6 +2686,7 @@ impl Default for Settings {
             type_to_filter: false,
             filter_arrow_navigation: false,
             type_to_search: false,
+            ctrl_double_new_tab: false,
             double_click_up: true,
             middle_click_up: false,
             parent_row: false,
@@ -2696,6 +2710,7 @@ impl Default for Settings {
             paste_image_format: PasteImageFormat::Png,
             wsl_drop_zone: false,
             copy_speed_limit: 0,
+            copy_queue_one: false,
             status_clear_hours: 0,
             transfer_progress: TransferProgress::StatusBar,
             thumb_cache_mb: None,
@@ -2706,6 +2721,8 @@ impl Default for Settings {
             sidebar_recent: 0,
             hd_pinned_top: false,
             hd_own_window: false,
+            hyperdrive_enabled: false,
+            hyperdrive_letters: Default::default(),
             sidebar_bin_in_list: false,
             sidebar_recycle_place: SidebarRecyclePlace::Bottom,
             recycle_pin_position: None,
@@ -2755,8 +2772,11 @@ impl Default for Settings {
             quick_search_bookmarks: true,
             quick_search_file_limit: crate::DEFAULT_FILE_RESULT_LIMIT,
             quick_search_recent: true,
+            quick_search_bar: false,
+            quick_search_bar_moved: None,
             palette_folder_history: true,
             tab_focus_cycle: false,
+            emoji_panel: false,
             usb_stop_hotkey: false,
             usb_stop_hotkey_keys: String::new(),
             dock_enabled: false,
@@ -2792,7 +2812,7 @@ impl Default for Settings {
             dock_reveal_delay: 0,
             dock_opaque: false,
             dock_opacity: None,
-            dock_adaptive_tone: true,
+            dock_adaptive_tone: false,
             dock_icon_shadow: false,
             dock_performance: false,
             dock_show_desktop: false,
@@ -2802,6 +2822,7 @@ impl Default for Settings {
             dock_clock_seconds: false,
             dock_clock_hide_date: false,
             dock_battery_level: false,
+            dock_battery_block: false,
             dock_labels: false,
             dock_text_color: String::new(),
             dock_pins_left: false,
@@ -2815,6 +2836,7 @@ impl Default for Settings {
             dock_running_divider: false,
             dock_recent_apps: false,
             dock_switcher_hover_selects: false,
+            dock_switcher_leave_grave: false,
             dock_switcher_glass: true,
             dock_app_badges: false,
             dock_attention_bounce: false,
@@ -2837,6 +2859,7 @@ impl Default for Settings {
             dock_magnify: DockMagnify::Full,
             dock_hover_previews: true,
             dock_hyperisland: false,
+            dock_hyperisland_lock_keys: false,
             dock_preview_middle_close: false,
             dock_app_menu: true,
             dock_gap_menu: false,
@@ -2924,7 +2947,9 @@ pub fn backdrop_kind() -> BackdropPref {
         1 => BackdropPref::MicaAlt,
         2 => BackdropPref::Acrylic,
         3 => BackdropPref::Solid,
-        4 => BackdropPref::Glass,
+        // (HyperGlass needs the graphics card: without it the windows take Acrylic, see `glass_gpu`)
+        4 if glass_gpu() => BackdropPref::Glass,
+        4 => BackdropPref::Acrylic,
         _ => BackdropPref::Mica,
     }
 }
@@ -2993,16 +3018,6 @@ pub fn windows_placeholder_icons_for(is_dir: bool) -> bool {
     windows_placeholder_icons().applies(is_dir)
 }
 
-/// The picture of an item whose own (Windows') icon has not come yet: ours, or when `windows_placeholder_icons` applies to this item
-/// kind an empty box of its size, so that nothing of ours shows for a moment before Windows' icon.
-pub fn loading_icon(icon: gpui_kit::assets::IconName, size: Pixels, color: Hsla, is_dir: bool) -> AnyElement {
-    if windows_placeholder_icons_for(is_dir) {
-        div().size(size).flex_shrink_0().into_any_element()
-    } else {
-        gpui_kit::component::Icon::new(icon).size(size).flex_shrink_0().text_color(color).into_any_element()
-    }
-}
-
 /// Settings › Appearance › "ClearType text" (shown with the Solid material), read where there is no `App` at hand.
 pub fn solid_cleartype() -> bool {
     SOLID_CLEARTYPE.load(Ordering::Relaxed)
@@ -3053,7 +3068,7 @@ pub fn main_window_only(b: BackdropPref) -> bool {
 }
 
 /// Whether Windows gives windows a material (Mica, Mica Alt, Acrylic): from Windows 11 22H2 on (`rf_win::osver`, issue 24). Where it
-/// does not, every window is the "Solid" look and every popup paints itself: see `theme::window_material` and `theme::popup_fill`.
+/// does not, every window is the "Solid" look and every popup paints itself: see `theme::window_material` and `rf_ui::look::Popup`.
 /// `RUSTYFILES_NO_BACKDROP=1` answers "no" on any Windows, to look at that state on a developer's PC. Read once.
 pub fn materials_available() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -3066,7 +3081,42 @@ pub fn materials_available() -> bool {
 /// does, issue 78). `RUSTYFILES_NO_BACKDROP=1` still turns it off for testing the plain fallback.
 pub fn glass_available() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| glass_available_for(std::env::var_os("RUSTYFILES_NO_BACKDROP").is_some()))
+    *V.get_or_init(|| glass_available_for(std::env::var_os("RUSTYFILES_NO_BACKDROP").is_some())) && glass_gpu()
+}
+
+/// HyperGlass is drawn by the graphics card only (user, 2026-12-23: "HyperGlass is GPU only; on the CPU it falls back to Acrylic").
+/// It is not while the interface is drawn by the CPU (Settings › Advanced › Performance › Renderer: CPU), and not once the glass
+/// engine found no Direct3D 11 device it can make on this PC (a DirectX 10 card: every window then tried and failed again, thousands
+/// of times in a reporter's log, each try a short freeze on a PC that is slow already). The Glass backdrop is then shown as Acrylic,
+/// and nothing asks the engine. The second reason is kept for this run only: a new run (a new graphics card) tries again, and so does
+/// choosing HyperGlass again in Settings.
+static GLASS_CPU_RENDERER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static GLASS_NO_DEVICE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether HyperGlass can be drawn now (see [`GLASS_CPU_RENDERER`]).
+pub fn glass_gpu() -> bool {
+    !GLASS_CPU_RENDERER.load(Ordering::Relaxed) && !GLASS_NO_DEVICE.load(Ordering::Relaxed)
+}
+
+/// The interface is drawn by the CPU (the renderer setting).
+pub fn set_glass_cpu_renderer(on: bool) {
+    GLASS_CPU_RENDERER.store(on, Ordering::Relaxed);
+}
+
+/// The glass engine could not make its Direct3D 11 device (`true`), or HyperGlass was chosen again and may try once more (`false`).
+pub fn set_glass_no_device(on: bool) {
+    GLASS_NO_DEVICE.store(on, Ordering::Relaxed);
+}
+
+/// Why HyperGlass is not drawn now: the CPU renderer (`Some(true)`), no usable device (`Some(false)`), or it can be (`None`).
+pub fn glass_gpu_block() -> Option<bool> {
+    if GLASS_CPU_RENDERER.load(Ordering::Relaxed) {
+        Some(true)
+    } else if GLASS_NO_DEVICE.load(Ordering::Relaxed) {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 /// Pure check behind [`glass_available`].
@@ -3185,6 +3235,15 @@ pub const DEFAULT_SIDEBAR_WIDTH: f32 = 232.;
 pub const DEFAULT_EXPLORER_SIDEBAR_WIDTH: f32 = 366.;
 
 impl Settings {
+    /// What a hovered Dock icon does: `dock_magnify`, but in Performance mode a plate where it would grow. That mode turns the Dock's
+    /// animations off, so the icons would jump between sizes, and its Settings text promises a Dock that does not move.
+    pub fn dock_hover(&self) -> DockMagnify {
+        match self.dock_magnify {
+            DockMagnify::Subtle | DockMagnify::Full if self.dock_performance => DockMagnify::Highlight,
+            chosen => chosen,
+        }
+    }
+
     pub fn quick_search_file_limit(&self) -> usize {
         self.quick_search_file_limit.clamp(1, crate::MAX_FILE_RESULT_LIMIT)
     }
@@ -3301,7 +3360,9 @@ impl Settings {
     /// The material the windows really have: the chosen one, or "Solid" on a Windows without materials. The setting itself is left
     /// as it is (the same file may be read on a Windows 11 later).
     pub fn backdrop_in_use(&self) -> BackdropPref {
-        if materials_available() || main_window_only(self.backdrop) { self.backdrop } else { BackdropPref::Solid }
+        // (HyperGlass needs the graphics card: without it the windows take Acrylic, see `glass_gpu`)
+        let chosen = if self.backdrop == BackdropPref::Glass && !glass_gpu() { BackdropPref::Acrylic } else { self.backdrop };
+        if materials_available() || main_window_only(chosen) { chosen } else { BackdropPref::Solid }
     }
 
     /// Brings settings written by older versions up to date.
