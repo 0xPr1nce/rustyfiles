@@ -1042,8 +1042,10 @@ enum SelfTest {
         let base = root.appendingPathComponent("columns-rows"), dir = base.appendingPathComponent("open")
         for d in ["a-folder", "b.app"] { try? fm.createDirectory(at: dir.appendingPathComponent(d), withIntermediateDirectories: true) }
         fm.createFile(atPath: dir.appendingPathComponent("c.txt").path, contents: Data())
-        let d = UserDefaults.standard, keys = ["viewMode", "syncLayout", "adaptiveLayout", "columnViewStartAtFolder"]
+        let d = UserDefaults.standard, keys = ["viewMode", "syncLayout", "adaptiveLayout", "columnViewStartAtFolder", "groupBy"]
         let was = keys.map { d.object(forKey: $0) }
+        // (rows grouped by date would each carry a header above the first one)
+        AppSettings.groupBy = .none
         AppSettings.columnViewStartAtFolder = false
         AppSettings.syncLayout = true
         AppSettings.adaptiveLayout = false
@@ -1192,6 +1194,7 @@ enum SelfTest {
         let fm = FileManager.default
         try? fm.createDirectory(at: dir.appendingPathComponent("folder"), withIntermediateDirectories: true)
         let file = dir.appendingPathComponent("a.txt"), moved = dir.appendingPathComponent("folder/a.txt")
+        let grouped = withoutGroups()
         for mode in [ViewMode.details, .tiles, .cards, .list] {
             for part in ["icon", "name"] {
                 try? fm.removeItem(at: moved)
@@ -1212,6 +1215,7 @@ enum SelfTest {
                 window.orderOut(nil)
             }
         }
+        grouped()
         done()
     }
 
@@ -1224,6 +1228,7 @@ enum SelfTest {
         try? fm.createDirectory(at: outside, withIntermediateDirectories: true)
         fm.createFile(atPath: dir.appendingPathComponent("b.txt").path, contents: Data("1".utf8))
         let file = outside.appendingPathComponent("a.txt"), arrived = dir.appendingPathComponent("a.txt")
+        let grouped = withoutGroups()
         for mode in [ViewMode.tiles, .cards, .list] {
             try? fm.removeItem(at: arrived)
             fm.createFile(atPath: file.path, contents: Data("1".utf8))
@@ -1242,10 +1247,19 @@ enum SelfTest {
                   "a file dropped between two tiles in \(mode) arrives in the open folder (issue 3800)")
             window.orderOut(nil)
         }
+        grouped()
         done()
     }
 
     /// A list of its own in a window kept off the screen, so no drag test takes the focus.
+    /// Turns grouping off for a test (grouped by date, the folder and the file can land in groups of their own, and
+    /// the first row carries a header) and gives back what puts the setting back.
+    private static func withoutGroups() -> () -> Void {
+        let d = UserDefaults.standard, was = d.object(forKey: "groupBy")
+        AppSettings.groupBy = .none
+        return { if let was { d.set(was, forKey: "groupBy") } else { d.removeObject(forKey: "groupBy") } }
+    }
+
     private static func dropList(_ dir: URL, _ mode: ViewMode) -> (FileListController, NSWindow) {
         let list = FileListController()
         let window = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: 900, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
