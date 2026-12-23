@@ -14,7 +14,7 @@
 //! | `tile` | where the picture and the label sit in a cell | table |
 //! | `select` | click / Ctrl / Shift / rubber band, the arrows over a sparse grid | table |
 //! | `typeahead` | type-to-select | table |
-//! | `label` | two lines, the middle of the second goes | table |
+//! | `label` | two lines normally, up to eight for the focused selection | table |
 //! | `label_shadow` | the shadow that keeps a name readable on any picture; its contrast arithmetic | table |
 //! | `names` | the name under an icon | table |
 //! | `rename_check` | what may be typed in the rename box | table |

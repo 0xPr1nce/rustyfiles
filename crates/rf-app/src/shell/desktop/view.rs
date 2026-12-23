@@ -5,7 +5,7 @@
 //! 33 ms timer asks for frames while the desktop is not covered by a full-screen program, and stops with the switch. The view repaints when something changed (a message from a worker, a
 //! mouse or key event, an icon that arrived). The wallpaper is one bitmap, made on a worker thread for the size it is shown at and
 //! uploaded once. Icons are asked of the shared `ImageCache` as they are drawn, which fetches them lazily and keeps them under its
-//! own budget, as the file list does. A label's line breaking is worked out once per (name, width, font size, family) and remembered.
+//! own budget, as the file list does. A label's line breaking is remembered by name, width, font size, family and line limit.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -30,7 +30,7 @@ use rf_core::entry::{Entry, EntryKind};
 
 use super::args::PreviewArgs;
 use super::drop::{self, Accepts, DropAction, Over, Where};use super::geometry::Mapping;
-use super::label::{self, Lines};
+use super::label;
 use super::label_shadow::{self, Area, LightGrid, Shadow, Strength};
 use super::names;
 use super::select::{Placed, Selection, rect_of};
@@ -203,13 +203,13 @@ impl PictureShadows {
 }
 
 struct LabelLayout {
-    lines: usize,
+    hit: Rect,
     area: Option<Area>,
 }
 
 #[derive(Clone)]
 struct Wrapped {
-    lines: Lines,
+    lines: Arc<[SharedString]>,
     width: f32,
 }
 
@@ -219,11 +219,12 @@ struct WrapKey {
     width: u32,
     font: u32,
     family: SharedString,
+    limit: usize,
 }
 
 impl WrapKey {
-    fn new(name: &str, width: f32, font: f32, family: &SharedString) -> Self {
-        Self { name: name.to_string(), width: (width * 4.0) as u32, font: (font * 4.0) as u32, family: family.clone() }
+    fn new(name: &str, width: f32, font: f32, family: &SharedString, limit: usize) -> Self {
+        Self { name: name.to_string(), width: (width * 4.0) as u32, font: (font * 4.0) as u32, family: family.clone(), limit }
     }
 }
 
@@ -241,6 +242,7 @@ enum Look {
 struct Frame {
     p: Palette,
     tl: TileLayout,
+    work: Rect,
     show_ext: bool,
     thumbs: bool,
     drop_y: Option<f32>,
@@ -336,6 +338,8 @@ pub struct DesktopView {
     live_active: bool,
     // misc
     wrap: HashMap<WrapKey, Wrapped>,
+    /// Painted last and tested first, without changing the grid order used for keyboard navigation.
+    pub(super) expanded: Option<ItemId>,
     /// The click area follows the line count. The next wallpaper can arrive with the shadows already in place.
     label_layout: HashMap<ItemId, LabelLayout>,
     /// The user arranged something here (see `touch_layout`).
@@ -502,6 +506,7 @@ impl DesktopView {
             wall_gen: 0,
             live_active: false,
             wrap: HashMap::new(),
+            expanded: None,
             label_layout: HashMap::new(),
             touched: false,
             ops_line: None,
@@ -1007,8 +1012,8 @@ impl DesktopView {
 
     // ---------- text ----------
 
-    fn wrap_label(&mut self, name: &str, width: f32, frame: &Frame, window: &Window) -> Wrapped {
-        let key = WrapKey::new(name, width, frame.font, &frame.family);
+    fn wrap_label(&mut self, name: &str, width: f32, limit: usize, frame: &Frame, window: &Window) -> Wrapped {
+        let key = WrapKey::new(name, width, frame.font, &frame.family, limit);
         if let Some(l) = self.wrap.get(&key) {
             return l.clone();
         }
@@ -1026,8 +1031,9 @@ impl DesktopView {
             let run = TextRun { len: s.len(), font: style_font.clone(), color: black(1.0), background_color: None, underline: None, strikethrough: None };
             f32::from(ts.layout_line(s, px(frame.font), &[run], None).width)
         };
-        let lines = label::wrap(name, width, &measure);
-        let width = measure(&lines.first).max(lines.second.as_deref().map_or(0.0, measure));
+        let lines = label::wrap(name, width, limit, &measure);
+        let width = lines.iter().map(|s| measure(s)).fold(0.0, f32::max);
+        let lines = lines.into_iter().map(SharedString::from).collect();
         let wrapped = Wrapped { lines, width };
         self.wrap.insert(key, wrapped.clone());
         wrapped
@@ -1064,9 +1070,8 @@ impl DesktopView {
 
     // ---------- drawing ----------
 
-    /// The shadow and the white letters share the same text and centring, even on a two-line name.
-    fn label_line(text: &str, w: f32, h: f32, frame: &Frame, strength: Strength) -> Div {
-        let text: SharedString = text.to_owned().into();
+    /// The shadow and the white letters share the same text and centring on every line.
+    fn label_line(text: &SharedString, w: f32, h: f32, frame: &Frame, strength: Strength) -> Div {
         let one = || div().absolute().w(px(w)).h(px(h)).flex().justify_center().whitespace_nowrap().text_size(px(frame.font)).line_height(px(h)).child(text.clone());
         let mut line = div().relative().w(px(w)).h(px(h));
         if frame.drop_y.is_some() && strength.glow > 0.0 {
@@ -1160,20 +1165,22 @@ impl DesktopView {
         let renaming = self.renaming.as_ref().filter(|r| r.id == it.id).map(|r| r.input.clone());
         let name = self.shown_name(it, frame.show_ext);
         let text_w = self.map.len(tl.text_w() as f32);
-        let lines = if renaming.is_some() { None } else { Some(self.wrap_label(&name, text_w, frame, window)) };
-        let nlines = lines.as_ref().map_or(2, |l| l.lines.count());
+        let limit = if self.expanded.as_ref() == Some(&it.id) { label::FOCUSED_LINES } else { label::NORMAL_LINES };
+        let lines = if renaming.is_some() { None } else { Some(self.wrap_label(&name, text_w, limit, frame, window)) };
+        let nlines = lines.as_ref().map_or(label::NORMAL_LINES, |l| l.lines.len());
+        let bounds = tl.bounds(cell, nlines, frame.work);
         // The moving copy keeps the original's shadow until the icon lands.
         let area = frame.drop_y.and(lines.as_ref()).map(|l| {
             let width = (l.width / self.map.unit()).ceil() as u32;
-            let left = cell.left + tl.margin as i32 + (tl.tile_w as i32 - width as i32) / 2;
-            let top = cell.top + (tl.margin + tl.label_top()) as i32;
+            let left = bounds.rect.left + (tl.tile_w as i32 - width as i32) / 2;
+            let top = bounds.rect.top + bounds.label_y as i32;
             let text = Rect::from_size(left, top, width, tl.line_h * nlines as u32);
             Area { canvas: self.map.canvas, text, font: tl.font }
         });
-        let previous = self.label_layout.insert(it.id.clone(), LabelLayout { lines: nlines, area });
-        let r = tl.rect(cell.left + shift.0, cell.top + shift.1, nlines);
+        let previous = self.label_layout.insert(it.id.clone(), LabelLayout { hit: bounds.hit, area });
+        let r = bounds.rect.offset(shift.0, shift.1);
         let (x, y, w, h) = self.map.rect(r);
-        let (icon_x, icon_y) = tl.icon_at();
+        let (icon_x, icon_y) = (tl.icon_at().0, bounds.icon_y);
         let icon_l = frame.icon_px as f32 / self.map.window_scale;
 
         let image = self.icon_for(it, frame, cx);
@@ -1184,7 +1191,7 @@ impl DesktopView {
                 Self::fallback_icon(it, icon_l, p.dark)
             }
         };
-        let label_top = self.map.len(tl.label_top() as f32);
+        let label_top = self.map.len(bounds.label_y as f32);
         let label: AnyElement = match (&renaming, &lines) {
             (Some(inp), _) => div()
                 .font_family(frame.family.clone())
@@ -1215,13 +1222,13 @@ impl DesktopView {
                     .left(px(self.map.len(tl.text_pad as f32)))
                     .top(px(label_top))
                     .w(px(text_w))
+                    .h(px(lh * nlines as f32))
                     .flex()
                     .flex_col()
                     // (a press on the name, for the slow second click that renames: the tile's own handler runs after this one)
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.label_hit = true));
-                col = col.child(Self::label_line(&l.lines.first, text_w, lh, frame, strength));
-                if let Some(second) = &l.lines.second {
-                    col = col.child(Self::label_line(second, text_w, lh, frame, strength));
+                for line in l.lines.iter() {
+                    col = col.child(Self::label_line(line, text_w, lh, frame, strength));
                 }
                 col.into_any_element()
             }
@@ -1274,6 +1281,7 @@ impl DesktopView {
             let takes = self.takes_files(it, accepts);
             let (id1, id2) = (id.clone(), id.clone());
             el = el
+                .when(nlines > label::NORMAL_LINES, |d| d.block_mouse_except_scroll())
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, window, cx| this.on_tile_down(&id1, ev, window, cx)))
                 .on_mouse_down(MouseButton::Right, cx.listener(move |this, _: &MouseDownEvent, window, cx| this.on_tile_right(&id2, window, cx)));
             // (a folder that would refuse the files is not lit as a target: the drop falls through to the desktop's own decision, which
@@ -1283,6 +1291,9 @@ impl DesktopView {
                 el = el
                     .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(Hsla { a: 0.45, ..acc }).border_color(acc))
                     .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| this.on_external_drop_on_tile(&id3, paths, window, cx)));
+            } else if nlines > label::NORMAL_LINES {
+                // The extended label hides the tile under it and the canvas's own drop handler.
+                el = el.on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.on_external_drop_background(paths, window, cx)));
             }
         }
         el.into_any_element()
@@ -1332,13 +1343,11 @@ impl DesktopView {
         )
     }
 
-    /// The click areas follow the number of lines each label has now (a two-line label's tile is taller than a one-line one's).
+    /// Reuse the exact bounds from painting, including a name that opened above its icon.
     fn refresh_hits(&mut self) {
-        let Some(tl) = self.tl else { return };
-        for i in 0..self.placed.len() {
-            let id = self.placed[i].id.clone();
-            if let (Some(c), Some(label)) = (self.cell_rect_of(&id), self.label_layout.get(&id)) {
-                self.placed[i].hit = tl.hit_for(c.left, c.top, label.lines);
+        for item in &mut self.placed {
+            if let Some(label) = self.label_layout.get(&item.id) {
+                item.hit = label.hit;
             }
         }
     }
@@ -1396,10 +1405,13 @@ impl Render for DesktopView {
         crate::shell::timing::mark("desktop: first render");
         if !std::mem::replace(&mut self.focused_once, true) {
             window.focus(&self.focus, cx);
+            cx.on_focus(&self.focus, window, |_, _, cx| cx.notify()).detach();
+            cx.on_blur(&self.focus, window, |_, _, cx| cx.notify()).detach();
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
                     this.cancel_pointer(cx);
                 }
+                cx.notify();
             })
             .detach();
         }
@@ -1439,11 +1451,17 @@ impl Render for DesktopView {
             self.want_wallpaper(want, cx);
         }
 
+        self.expanded = if window.is_window_active() && self.focus.is_focused(window) && self.renaming.is_none() {
+            self.sel.focused_selection().cloned()
+        } else {
+            None
+        };
         let frame = match (self.tl, self.backend.as_ref()) {
             (Some(tl), Some(b)) => {
                 let family = cx.global::<crate::settings::InterfaceFont>().0.clone();
                 let drop_y = label_shadow::drop_offset(b.label_shadow, self.map.window_scale);
-                Some(Frame { p, tl, show_ext, thumbs, drop_y, font: self.map.len(tl.font as f32), family, icon_px: self.map.picture_px(tl.icon) })
+                let work = b.specs.get(b.canvas).map_or(Rect::from_size(0, 0, canvas_px.w, canvas_px.h), |s| s.work);
+                Some(Frame { p, tl, work, show_ext, thumbs, drop_y, font: self.map.len(tl.font as f32), family, icon_px: self.map.picture_px(tl.icon) })
             }
             _ => None,
         };
@@ -1465,6 +1483,7 @@ impl Render for DesktopView {
         let behind = (!live_wallpaper && radius > 0.0).then(|| div().absolute().left(px(0.)).top(px(0.)).w(px(sw)).h(px(sh)).bg(gpui_kit::black()));
 
         let mut tiles: Vec<AnyElement> = Vec::new();
+        let mut front = None;
         let mut ghosts: Vec<AnyElement> = Vec::new();
         let mut outline: Option<AnyElement> = None;
         // (the landing box's place for this frame: x, y, width, height in the window, and its colour)
@@ -1482,7 +1501,12 @@ impl Render for DesktopView {
                 let Some(cell) = self.cell_rect_of(&it.id) else { continue };
                 let at_rest = !dragging.contains(&it.id);
                 let look = if at_rest { Look::Normal } else { Look::Faded };
-                tiles.push(self.tile(*ix, it, cell, (0, 0), look, hot.as_ref() == Some(&it.id), frame, window, cx));
+                let tile = self.tile(*ix, it, cell, (0, 0), look, hot.as_ref() == Some(&it.id), frame, window, cx);
+                if self.expanded.as_ref() == Some(&it.id) {
+                    front = Some(tile);
+                } else {
+                    tiles.push(tile);
+                }
                 if let (false, Some(d)) = (at_rest, self.drag.as_ref()) {
                     let delta = (d.cur.0 - d.start.0, d.cur.1 - d.start.1);
                     ghosts.push(self.tile(*ix, it, cell, delta, Look::Ghost, false, frame, window, cx));
@@ -1615,6 +1639,7 @@ impl Render for DesktopView {
             .children(wallpaper)
             .children(snow)
             .children(tiles)
+            .children(front)
             .children(outline)
             .children(ghosts)
             .children(band)
@@ -1680,11 +1705,12 @@ mod label_tests {
     }
 
     #[test]
-    fn only_the_same_name_width_size_and_family_reuse_the_line_breaks() {
-        let key = |name: &str, width, size, family: &'static str| WrapKey::new(name, width, size, &family.into());
+    fn only_the_same_name_width_size_family_and_line_limit_reuse_the_line_breaks() {
+        let key = |name: &str, width, size, family: &'static str| WrapKey::new(name, width, size, &family.into(), 2);
         let mut cache = std::collections::HashSet::new();
         assert!(cache.insert(key("Notes.txt", 71.0, 12.0, "Segoe UI")));
         assert!(!cache.insert(key("Notes.txt", 71.0, 12.0, "Segoe UI")));
+        assert!(cache.insert(WrapKey::new("Notes.txt", 71.0, 12.0, &"Segoe UI".into(), 8)));
         assert!(cache.insert(key("Notes.txt", 71.0, 12.0, "Inal Sans")));
         assert!(cache.insert(key("Notes.txt", 71.0, 13.0, "Segoe UI")));
         assert!(cache.insert(key("Notes.txt", 70.0, 12.0, "Segoe UI")));
