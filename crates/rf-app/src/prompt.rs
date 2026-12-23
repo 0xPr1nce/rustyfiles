@@ -442,11 +442,7 @@ fn make_view(parts: Parts, owner: Option<AnyWindowHandle>, window: &mut Window, 
         });
         let (input, textarea) = if multiline {
             let textarea = input.map(|(initial, placeholder)| {
-                cx.new(|cx| {
-                    let mut s = InputState::new(window, cx).auto_grow(2, 8).placeholder(placeholder);
-                    s.set_value(initial, window, cx);
-                    s
-                })
+                cx.new(|cx| InputState::new(window, cx).auto_grow(2, 8).placeholder(placeholder).default_value(initial))
             });
             (None, textarea)
         } else {
@@ -863,7 +859,10 @@ impl Render for DialogView {
                             .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(self.title.clone()))
                             .children(self.message.clone().map(|m| div().text_sm().text_color(p.text_secondary).child(m)))
                             .children(self.input.as_ref().map(|i| text_box(i, self.masked, None, if self.error.is_some() { p.danger } else { p.accent }, &p)))
-                            .children(self.textarea.as_ref().map(|t| textarea_box(t, if self.error.is_some() { p.danger } else { p.accent }, &p)))
+                            .children(self.textarea.as_ref().map(|t| {
+                                let border = if self.error.is_some() { p.danger } else { p.accent };
+                                crate::text_menu::textarea(t, &p, Some(border))
+                            }))
                             .children(self.body.as_ref().map(|b| b.view.clone()))
                             .children(self.error.clone().map(|e| div().text_xs().text_color(p.danger).child(e)))
                             .children(choice_rows)
@@ -934,18 +933,6 @@ pub(crate) fn text_box(i: &Entity<InputState>, masked: bool, suffix: Option<AnyE
     crate::text_menu::input(i).dialog(p.content_bg, border)
         .when(masked, |d| d.mask_toggle(crate::t!("Parolayı göster"), crate::t!("Parolayı gizle")))
         .when_some(suffix, |d, s| d.suffix(s))
-}
-
-/// A multiline text box as dialogs draw it (a list of addresses, one per line): it grows with its lines up to a limit.
-pub(crate) fn textarea_box(i: &Entity<InputState>, border: Hsla, p: &Palette) -> Div {
-    div()
-        .px_2()
-        .py_2()
-        .rounded(theme::RADIUS_SM)
-        .bg(p.content_bg)
-        .border_1()
-        .border_color(border)
-        .child(crate::text_menu::input(i).appearance(false).w_full())
 }
 
 /// The top of a [`Rich`] dialog: the big symbol in a tinted square on the left; the title, the item, the message and the list on

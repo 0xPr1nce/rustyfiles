@@ -1,7 +1,7 @@
 use super::{InputState, Menu, keys::word_at, layout::Text};
 use crate::{FluentBuilder as _, Icon, IconName, Theme, h_flex, tokens::{BORDER, icon, input, radius, space, typography}};
-use gpui::{AnyElement, App, Context, Entity, Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, Pixels, Refineable, Render, RenderOnce, ScrollEvent, StatefulInteractiveElement,
+use gpui::{AnyElement, App, Context, Div, Entity, Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement, Pixels, Refineable, Render, RenderOnce, Stateful, StatefulInteractiveElement,
     StyleRefinement, Styled, Window, div};
 
 enum Button {
@@ -87,14 +87,11 @@ impl RenderOnce for Input {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = self.state;
         let s = state.read(cx);
-        let multi = s.rows.is_some();
+        debug_assert!(s.rows.is_none());
         let focused = s.focus.is_focused(window);
         let theme = cx.global::<Theme>();
-        let mut frame = h_flex().id(("field", state.entity_id())).w_full().min_w_0()
-            .gap(space::BADGE_X).line_height(input::LINE).text_size(typography::BODY.size)
-            .font_family(theme.font_family.clone()).text_color(theme.text).cursor_text()
-            .px(input::FIELD_X).py(input::FIELD_Y)
-            .when(!multi, |d| d.h(input::FIELD_HEIGHT))
+        let mut frame = frame(&state, self.menu, cx)
+            .gap(space::BADGE_X).px(input::FIELD_X).py(input::FIELD_Y).h(input::FIELD_HEIGHT)
             .when(self.frame, |d| d.rounded(radius::SMALL).bg(theme.card).border(BORDER)
                 .border_color(if focused { theme.accent } else { theme.border })
                 .when(!focused, |d| d.hover(|d| d.border_color(theme.text_secondary))))
@@ -129,22 +126,31 @@ impl RenderOnce for Input {
                 })
                 .child(Icon::new(name).size(icon::SM).text_color(theme.text_secondary)));
         }
-        let mouse = state.clone();
-        let menu = self.menu;
-        let menu_enabled = s.menu_enabled;
         frame.children(self.suffix)
-            .on_any_mouse_down(move |ev, window, cx| {
-                if ev.button == MouseButton::Left || (menu_enabled && ev.button == MouseButton::Right) {
-                    mouse.update(cx, |s, cx| s.press(ev, window, cx));
-                    cx.stop_propagation();
-                }
-            })
-            .when(menu_enabled, |d| d
-                .on_mouse_up(MouseButton::Right, move |ev, window, cx| {
-                    menu(&state, ev.position, window, cx);
-                    cx.stop_propagation();
-                }))
     }
+}
+
+// Padding and glyphs belong to one hit target, even when a dialog supplies the border.
+pub(super) fn frame(state: &Entity<InputState>, menu: Menu, cx: &App) -> Stateful<Div> {
+    let theme = cx.global::<Theme>();
+    let mouse = state.clone();
+    let menu_enabled = state.read(cx).menu_enabled;
+    h_flex().id(("field", state.entity_id())).w_full().min_w_0()
+        .line_height(input::LINE).text_size(typography::BODY.size)
+        .font_family(theme.font_family.clone()).text_color(theme.text).cursor_text()
+        .on_any_mouse_down(move |ev, window, cx| {
+            if ev.button == MouseButton::Left || (menu_enabled && ev.button == MouseButton::Right) {
+                mouse.update(cx, |s, cx| s.press(ev, window, cx));
+                cx.stop_propagation();
+            }
+        })
+        .when(menu_enabled, |d| {
+            let state = state.clone();
+            d.on_mouse_up(MouseButton::Right, move |ev, window, cx| {
+                menu(&state, ev.position, window, cx);
+                cx.stop_propagation();
+            })
+        })
 }
 
 impl InputState {
@@ -156,7 +162,7 @@ impl InputState {
             if let Some(layout) = &self.layout {
                 let at = layout.hit(ev.position);
                 if !self.selected_range().contains(&at) {
-                    self.move_head(at, false, window, cx);
+                    self.move_head(at, ev.position.y, false, window, cx);
                 }
             }
             return;
@@ -164,7 +170,7 @@ impl InputState {
         window.request_virtual_keyboard();
         self.thumb_grab = None;
         let Some(l) = &self.layout else { return };
-        if let Some((track, thumb)) = l.thumb(self.scroll.y)
+        if let Some((track, thumb)) = l.thumb(self.scroll.y, self.rows)
             && track.contains(&ev.position) {
             self.thumb_grab = thumb.grab(ev.position);
             self.dragging = self.thumb_grab.is_some();
@@ -184,10 +190,14 @@ impl InputState {
             return;
         }
         match ev.click_count {
-            1 => self.move_head(at, ev.modifiers.shift, window, cx),
+            1 => self.move_head(at, ev.position.y, ev.modifiers.shift, window, cx),
             2 => {
                 let r = if self.masked { 0..self.value.text.len() } else { word_at(&self.value.text, at) };
                 self.set_selected_range(r, cx);
+                window.notify_text_selection_changed(&self.focus);
+            }
+            _ if self.rows.is_some() => {
+                self.set_selected_range(super::textarea::line_at(&self.value.text, at), cx);
                 window.notify_text_selection_changed(&self.focus);
             }
             _ => self.select_all(window, cx),
@@ -201,17 +211,6 @@ impl Render for InputState {
         let field = div().id("editor").flex_1().min_w_0()
             .key_context("Input RfField").track_focus(&self.focus)
             .on_action(cx.listener(Self::command))
-            .when(self.rows.is_some(), |d| d.on_scroll(cx.listener(|s, ev: &ScrollEvent, window, cx| {
-                let Some(l) = &s.layout else { return };
-                let delta = ev.delta.pixel_delta(window.line_height()).y;
-                let y = (s.scroll.y - delta).clamp(Pixels::ZERO, l.scroll_limit());
-                if y != s.scroll.y {
-                    s.scroll.y = y;
-                    s.reveal = false;
-                    cx.notify();
-                    cx.stop_propagation();
-                }
-            })))
             .child(Text(cx.entity()));
         self.accessible(field, window, cx)
     }

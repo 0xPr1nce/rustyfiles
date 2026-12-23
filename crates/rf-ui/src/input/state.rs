@@ -4,11 +4,13 @@ use gpui::{Bounds, ClipboardItem, Context, EntityInputHandler, Point, UTF16Selec
 use std::borrow::Cow;
 use unicode_segmentation::UnicodeSegmentation as _;
 
-fn plain(text: &str, multi: bool, paste: bool) -> Cow<'_, str> {
-    if multi {
-        if text.contains('\r') {
-            return text.replace("\r\n", "\n").replace('\r', "\n").into();
-        }
+pub(super) fn plain(text: &str, rows: Option<Rows>, paste: bool) -> Cow<'_, str> {
+    if matches!(rows, Some(Rows::Name { .. })) {
+        // Filter before replacing the selection so undo and the caret still refer
+        // to the same edit, even when the pasted name ends in a line break.
+        if text.contains(['\r', '\n']) { return text.replace(['\r', '\n'], "").into(); }
+    } else if rows.is_some() {
+        return list_text(text);
     } else if text.contains(['\n', '\r', '\t']) {
         // A pasted line break separates words, including a Windows CRLF (issue 4718).
         if paste {
@@ -17,6 +19,14 @@ fn plain(text: &str, multi: bool, paste: bool) -> Cow<'_, str> {
         return text.replace(['\r', '\n', '\t'], "").into();
     }
     Cow::Borrowed(text)
+}
+
+fn list_text(text: &str) -> Cow<'_, str> {
+    if text.contains('\r') {
+        text.replace("\r\n", "\n").replace('\r', "\n").into()
+    } else {
+        Cow::Borrowed(text)
+    }
 }
 
 fn clip(text: &str, r: Range<usize>) -> Range<usize> {
@@ -108,7 +118,7 @@ impl InputState {
         });
         Self {
             focus, _listeners: [enter, leave, activation], value: Value::default(), placeholder: SharedString::default(),
-            rows: None, submit: false, masked: false, menu_enabled: true, composition: None,
+            rows: None, masked: false, menu_enabled: true, composition: None,
             undo: Vec::new(), redo: Vec::new(), typing: None, layout: None, visual_path: Default::default(), scroll: Point::default(),
             reveal: false, goal_x: None, dragging: false, thumb_grab: None, blink: None, caret_visible: true,
         }
@@ -157,25 +167,13 @@ impl InputState {
 
     pub fn set_context_menu_enabled(&mut self, enabled: bool) { self.menu_enabled = enabled; }
 
-    pub fn rows(self, count: usize) -> Self { self.auto_grow(count, count) }
-
-    pub fn auto_grow(mut self, min: usize, max: usize) -> Self {
-        self.rows = Some((min.max(1), max.max(min).max(1)));
-        self
-    }
-
-    pub fn submit_on_enter(mut self, submit: bool) -> Self {
-        self.submit = submit;
-        self
-    }
-
     pub fn default_value(mut self, text: impl Into<SharedString>) -> Self {
         self.value.text = self.normalized(text.into());
         self
     }
 
     fn normalized(&self, text: SharedString) -> SharedString {
-        match plain(&text, self.rows.is_some(), false) {
+        match plain(&text, self.rows, false) {
             Cow::Borrowed(_) => text,
             Cow::Owned(s) => s.into(),
         }
@@ -207,6 +205,7 @@ impl InputState {
 
     pub fn set_selected_range_with_direction(&mut self, range: Range<usize>, reversed: bool, cx: &mut Context<Self>) {
         self.value.select(range, reversed);
+        if let Some(l) = &mut self.layout { l.set_upstream(None); }
         self.typing = None;
         self.goal_x = None;
         self.reveal = true;
@@ -251,10 +250,15 @@ impl InputState {
     }
 
     pub(super) fn edit(&mut self, range: Range<usize>, text: &str, typing: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let text = plain(text, self.rows, false);
+        self.apply_edit(range, &text, typing, window, cx);
+    }
+
+    fn apply_edit(&mut self, range: Range<usize>, text: &str, typing: bool, window: &mut Window, cx: &mut Context<Self>) {
         let composition = self.composition.take();
         let join = typing && composition.is_none() && range.is_empty() && range.start == self.cursor();
         let before = composition.map_or_else(|| self.value.clone(), |c| c.before);
-        self.value.replace(range, &plain(text, self.rows.is_some(), false));
+        self.value.replace(range, text);
         self.commit(before, join, window, cx);
     }
 
@@ -309,18 +313,20 @@ impl EntityInputHandler for InputState {
 
     fn paste(&mut self, item: ClipboardItem, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = item.text().filter(|s| !s.is_empty()) {
-            let text = plain(&text, self.rows.is_some(), true);
             if self.value.extra.is_some() {
+                // Match clipboard lines to carets before removing breaks from names.
+                let text = list_text(&text);
                 self.batch(&text, true, None, window, cx);
             } else {
-                self.edit(self.target(None), &text, false, window, cx);
+                let text = plain(&text, self.rows, true);
+                self.apply_edit(self.target(None), &text, false, window, cx);
             }
         }
     }
 
     fn replace_text_in_range(&mut self, range: Option<Range<usize>>, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         if range.is_none() && self.value.extra.is_some() {
-            self.batch(&plain(text, true, false), false, None, window, cx);
+            self.batch(text, false, None, window, cx);
         } else {
             self.edit(self.target(range), text, text.graphemes(true).take(2).count() == 1, window, cx);
         }
@@ -329,7 +335,7 @@ impl EntityInputHandler for InputState {
     fn replace_and_mark_text_in_range(&mut self, range: Option<Range<usize>>, text: &str, selection: Option<Range<usize>>, window: &mut Window, cx: &mut Context<Self>) {
         let target = self.target(range);
         let before = self.composition.take().map_or_else(|| self.value.clone(), |c| c.before);
-        let marked = self.value.preedit(target, &plain(text, self.rows.is_some(), false), selection);
+        let marked = self.value.preedit(target, &plain(text, self.rows, false), selection);
         self.composition = Some(Composition { before, marked });
         self.changed(window, cx);
     }
@@ -354,7 +360,7 @@ impl EntityInputHandler for InputState {
     fn text_input_configuration(&mut self, _: &mut Window, _: &mut Context<Self>) -> gpui::TextInputConfiguration {
         use gpui::TextInputAction::*;
         gpui::TextInputConfiguration {
-            input_action: if self.rows.is_some() && !self.submit { Enter } else { Done },
+            input_action: if matches!(self.rows, Some(Rows::List { .. })) { Enter } else { Done },
             autocorrect: false, suggestions: false, ..Default::default()
         }
     }
@@ -366,9 +372,20 @@ mod tests {
 
     #[test]
     fn pasted_windows_lines_remain_separate_words() {
-        assert_eq!(plain("a\r\nb\tc\nd", false, true), "a bc d");
-        assert_eq!(plain("a\r\nb\tc\nd", false, false), "abcd");
-        assert_eq!(plain("a\r\nb\tc\nd", true, true), "a\nb\tc\nd");
+        assert_eq!(plain("a\r\nb\tc\nd", None, true), "a bc d");
+        assert_eq!(plain("a\r\nb\tc\nd", None, false), "abcd");
+        assert_eq!(plain("a\r\nb\tc\nd", Some(Rows::List { min: 2, max: 8 }), true), "a\nb\tc\nd");
+    }
+
+    #[test]
+    fn wrapped_names_keep_the_caret_before_the_extension_after_paste() {
+        let rows = Some(Rows::Name { max: 3 });
+        let mut v = Value { text: "old.txt".into(), ..Default::default() };
+        v.replace(0..3, &plain("a\r\n猫\n", rows, true));
+        assert_eq!(v.text.as_str(), "a猫.txt");
+        assert_eq!(v.range(), 4..4);
+        assert_eq!(plain("a\rb\nc", rows, false), "abc");
+        assert!(matches!(plain("file.txt", rows, true), Cow::Borrowed(_)));
     }
 
     #[test]

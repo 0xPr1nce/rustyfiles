@@ -2,7 +2,7 @@
 //! before dispatching them, including during inline rename (issue 628).
 
 use rf_ui::{Icon, IconName as L, tokens::{icon, input as field}};
-use rf_ui::input::{Input, InputState, Edit};
+use rf_ui::input::{Input, InputState, Edit, Textarea};
 use gpui::*;
 
 use crate::fluent_menu::{Item, Menu, MenuIcon};
@@ -33,10 +33,13 @@ pub(crate) fn palette_input(state: &Entity<InputState>, p: &Palette, symbol: L) 
         .prefix(Icon::new(symbol).size(icon::SM).text_color(p.text_secondary))
 }
 
+pub(crate) fn textarea(state: &Entity<InputState>, p: &Palette, border: Option<Hsla>) -> Textarea {
+    Textarea::dialog(state, show_at, p.content_bg, border)
+}
+
 pub(crate) fn rename_area(name: String, window: &mut Window, cx: &mut Context<InputState>) -> InputState {
     InputState::new(window, cx)
-        .auto_grow(1, crate::folder_view::grid_rename_max_rows())
-        .submit_on_enter(true)
+        .wrapped_name(crate::folder_view::grid_rename_max_rows())
         .default_value(name)
 }
 

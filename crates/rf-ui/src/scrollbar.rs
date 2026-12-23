@@ -171,12 +171,16 @@ pub(crate) struct Thumb {
 
 impl Thumb {
     pub(crate) fn new(track: Bounds<Pixels>, axis: Axis, viewport: Pixels, extent: Pixels, offset: Pixels, inset: Pixels) -> Option<Self> {
+        Self::with_minimum(track, axis, viewport, extent, offset, inset, scroll::MIN_LENGTH)
+    }
+
+    pub(crate) fn with_minimum(track: Bounds<Pixels>, axis: Axis, viewport: Pixels, extent: Pixels, offset: Pixels, inset: Pixels, minimum: Pixels) -> Option<Self> {
         let length = track.size.along(axis);
         if extent <= px(0.) || viewport <= px(0.) || length <= inset * 2. || track.size.along(axis.invert()) <= inset {
             return None;
         }
         // The sidebar and the two intersecting tracks can differ in size from the viewport.
-        let span = (length * (viewport / (viewport + extent))).max(scroll::MIN_LENGTH).min(length);
+        let span = (length * (viewport / (viewport + extent))).max(minimum).min(length);
         let travel = length - span;
         let start = track.origin.along(axis) + inset;
         let position = start + travel * (-offset / extent).clamp(0., 1.);

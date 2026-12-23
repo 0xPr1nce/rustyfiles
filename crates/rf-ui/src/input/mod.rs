@@ -7,14 +7,18 @@ mod keys;
 mod layout;
 mod multiple;
 mod state;
+mod textarea;
 mod visual;
 
 use gpui::{Entity, EventEmitter, FocusHandle, Focusable, Pixels, SharedString, Subscription, Task};
 use std::ops::Range;
 use std::time::Instant;
 
+use textarea::Rows;
+
 pub use field::Input;
 pub use keys::{Edit, NextField, PreviousField, bind_keys};
+pub use textarea::Textarea;
 pub use visual::{first_strong_is_rtl, has_rtl};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,8 +47,7 @@ pub struct InputState {
     _listeners: [Subscription; 3],
     value: Value,
     placeholder: SharedString,
-    rows: Option<(usize, usize)>,
-    submit: bool,
+    rows: Option<Rows>,
     masked: bool,
     menu_enabled: bool,
     composition: Option<Composition>,

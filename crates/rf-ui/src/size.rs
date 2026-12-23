@@ -1,6 +1,6 @@
 //! Measurements for inline rename and the dock's search field.
 
-use gpui::{AbsoluteLength, Div, Edges, Hsla, Pixels, Rems, Styled, div};
+use gpui::{AbsoluteLength, Div, Hsla, Pixels, Rems, Styled, div};
 
 use crate::tokens::{BORDER, input, radius, space, typography};
 
@@ -45,13 +45,13 @@ impl RenameSize {
     /// A wrapped name grows by the tile's line height. If the view changes during
     /// rename, the same editor can occupy a row with the usual compact insets.
     #[inline]
-    pub fn multiline(self, tile_line: Option<Pixels>) -> (Div, Edges<Pixels>) {
-        let frame = div().w_full().px(self.inset).text_size(self.font);
-        let (frame, x, y) = match tile_line {
-            Some(line) => (frame.line_height(line), input::NAME_PAD_X, Pixels::ZERO),
-            None => (frame.line_height(input::LINE), input::PAD_X, input::PAD_Y),
-        };
-        (frame, Edges { left: x, right: x, top: y, bottom: y })
+    pub(crate) fn multiline<T: Styled>(self, field: T, tile_line: Option<Pixels>, rem: Pixels) -> T {
+        let field = field.text_size(self.font);
+        let inset = self.inset.to_pixels(rem);
+        match tile_line {
+            Some(line) => field.px(inset + input::NAME_PAD_X).line_height(line),
+            None => field.px(inset + input::PAD_X).py(input::PAD_Y).line_height(input::LINE),
+        }
     }
 }
 
@@ -75,7 +75,7 @@ pub fn dock_input<T: Styled>(field: T, font: Pixels) -> T {
 #[cfg(test)]
 mod tests {
     use super::{RenameSize, dock_input, dock_text, row_rename_frame};
-    use gpui::{Edges, Styled, black, div, px, rems, white};
+    use gpui::{Styled, black, div, px, rems, white};
 
     #[test]
     fn frame_keeps_the_label_origin_and_leaves_two_pixels_for_the_caret() {
@@ -104,12 +104,16 @@ mod tests {
     #[test]
     fn tiles_grow_by_whole_name_lines_without_vertical_padding() {
         let size = RenameSize::label(px(12.));
-        let (mut tile, padding) = size.multiline(Some(px(17.)));
+        let mut tile = size.multiline(div(), Some(px(17.)), px(16.));
         assert_eq!(tile.style().size.height, None);
         assert_eq!(tile.text_style().line_height, Some(px(17.).into()));
-        assert_eq!(padding, Edges { left: px(4.), right: px(4.), top: px(0.), bottom: px(0.) });
-        let (_, row) = size.multiline(None);
-        assert_eq!(row, Edges { left: px(8.), right: px(8.), top: px(2.), bottom: px(2.) });
+        assert_eq!(tile.style().padding.left, Some(px(4.).into()));
+        assert_eq!(tile.style().padding.top, None);
+        let mut row = size.multiline(div(), None, px(16.));
+        assert_eq!(row.style().padding.left, Some(px(8.).into()));
+        assert_eq!(row.style().padding.top, Some(px(2.).into()));
+        let mut caption = RenameSize::caption().multiline(div(), None, px(20.));
+        assert_eq!(caption.style().padding.right, Some(px(13.).into()));
     }
 
     #[test]

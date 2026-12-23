@@ -17,7 +17,7 @@ use futures::channel::mpsc;
 use rf_ui::scrollbar::{Scrollbar, ScrollbarMode};
 use rf_ui::{Icon, IconName as L, tokens::icon};
 use rf_ui::input::InputState;
-use gpui_kit::*;
+use gpui::*;
 use rf_core::entry::Filter;
 use rf_core::{Entry, History, Location, SortDir, SortKey, SortSpec, SortThen, format};
 use rf_ui::size::{RenameSize, rename_frame, row_rename_frame};
@@ -79,23 +79,14 @@ impl RenameInput {
         self.state().update(cx, |s, _| s.set_context_menu_enabled(enabled));
     }
 
-    fn render_single(&self, size: RenameSize, lift: Pixels, cx: &mut App) -> AnyElement {
+    fn render_single(&self, size: RenameSize, lift: Pixels) -> AnyElement {
         match self {
             Self::Single(inp) => {
                 let field = size.single(crate::text_menu::input(inp).appearance(false)).mt(-lift);
                 field.into_any_element()
             }
-            Self::Multi(inp) => Self::render_area(inp, size, None, lift, cx),
+            Self::Multi(inp) => rf_ui::input::Textarea::rename(inp, crate::text_menu::show_at, size, None, lift).into_any_element(),
         }
-    }
-
-    fn render_area(inp: &Entity<InputState>, size: RenameSize, tile_line: Option<Pixels>, lift: Pixels, _cx: &mut App) -> AnyElement {
-        // Use the same insets for measurement, painting and mouse hits (issue 1700).
-        let (frame, padding) = size.multiline(tile_line);
-        let mut field = crate::text_menu::input(inp).appearance(false)
-            .px(padding.left).py(padding.top).text_size(size.font);
-        if let Some(line) = tile_line { field = field.line_height(line); }
-        frame.mt(-lift).child(field).into_any_element()
     }
 }
 
@@ -2868,7 +2859,7 @@ impl FolderView {
                     }))
                     // a press anywhere else applies the new name, as in Explorer (issue 180)
                     .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| this.commit_rename_if_open(window, cx)))
-                    .child(inp.render_single(RenameSize::label(list_text), px(RENAME_TEXT_LIFT), cx))
+                    .child(inp.render_single(RenameSize::label(list_text), px(RENAME_TEXT_LIFT)))
                     .into_any_element(),
                 None => div()
                     .flex_1()
@@ -6616,7 +6607,7 @@ impl FolderView {
                     }))
                     // a press anywhere else applies the new name, as in Explorer (issue 180)
                     .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| this.commit_rename_if_open(window, cx)))
-                    .child(RenameInput::render_area(&inp, RenameSize::label(list_text), Some(px(self.name_line)), px(0.), cx));
+                    .child(rf_ui::input::Textarea::rename(&inp, crate::text_menu::show_at, RenameSize::label(list_text), Some(px(self.name_line)), px(0.)));
                 div().w_full().min_h(px(self.name_line)).relative().child(deferred(box_el).with_priority(1)).into_any_element()
             }
             // the text stays where the label was: centered, the label's size
@@ -6736,7 +6727,7 @@ impl FolderView {
                     }))
                     // a press anywhere else applies the new name, as in Explorer (issue 180)
                     .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| this.commit_rename_if_open(window, cx)))
-                    .child(inp.render_single(RenameSize::label(list_text), px(RENAME_TEXT_LIFT), cx)),
+                    .child(inp.render_single(RenameSize::label(list_text), px(RENAME_TEXT_LIFT))),
             )
         } else {
             match style {
@@ -6852,7 +6843,7 @@ impl FolderView {
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         // a press anywhere else applies the new name, as in Explorer (issue 180)
                         .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| this.commit_rename_if_open(window, cx)))
-                        .child(inp.render_single(RenameSize::caption(), px(0.), cx)),
+                        .child(inp.render_single(RenameSize::caption(), px(0.))),
                 )
             });
         // (a picture reads as any other item: its name, then what it is, its size and date)
@@ -10104,7 +10095,7 @@ impl FolderView {
                     }))
                     // a press anywhere else applies the new name, as in Explorer (issue 180)
                     .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| this.commit_rename_if_open(window, cx)))
-                    .child(inp.render_single(RenameSize::label(list_text), px(RENAME_TEXT_LIFT), cx))
+                    .child(inp.render_single(RenameSize::label(list_text), px(RENAME_TEXT_LIFT)))
                     .into_any_element(),
                 None => {
                     let plain = div()
@@ -13135,18 +13126,6 @@ pub(crate) fn strip_rename_newlines(s: &str) -> String {
     s.replace(['\r', '\n'], "")
 }
 
-/// Strips any pasted or inserted line breaks from a multi-line rename box, keeping the cursor in place.
-pub(crate) fn sanitize_textarea_newlines(state: &Entity<InputState>, window: &mut Window, cx: &mut App) {
-    let val = state.read(cx).value();
-    if val.contains('\r') || val.contains('\n') {
-        let clean = strip_rename_newlines(&val);
-        let cursor = state.read(cx).cursor().min(clean.len());
-        state.update(cx, |s, cx| {
-            s.set_value(clean, window, cx);
-            s.set_selected_range(cursor..cursor, cx);
-        });
-    }
-}
 /// The pixels a tile's picture is asked for: the size step's own, or what its box is on this screen when that is more. The box's
 /// pixels exactly, not rounded up to some step: an icon made 176 px wide and drawn into 168 (medium tiles at 175 %) has every one
 /// of its pixels spread over two of the screen's and is soft; made 168 px wide it is drawn pixel for pixel (issue 253, "this is

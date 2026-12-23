@@ -12,7 +12,7 @@
 //! The pure part (the edit, the tokens) is `rf_core::rename`; this file holds the state of one such rename and its wiring.
 
 use rf_ui::input::{InputEvent, InputState};
-use gpui_kit::*;
+use gpui::*;
 use rf_core::rename::{self, RenameError};
 
 use crate::folder_view::{FolderView, RenameInput};
@@ -107,7 +107,6 @@ impl FolderView {
             let inp = cx.new(|cx| crate::text_menu::rename_area(lead_shown.clone(), window, cx));
             let sub = cx.subscribe_in(&inp, window, |this, state, ev: &InputEvent, window, cx| match ev {
                 InputEvent::Change => {
-                    crate::folder_view::sanitize_textarea_newlines(state, window, cx);
                     crate::rtl::keep_edit_isolate(state, window, cx);
                     this.multi_sync(cx);
                 }

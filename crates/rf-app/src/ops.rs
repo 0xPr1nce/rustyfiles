@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use futures::channel::oneshot;
 use rf_ui::input::{InputEvent, InputState};
-use gpui_kit::*;
+use gpui::*;
 use rf_win::ctxmenu::MenuOutcome;
 use rf_win::fileops::{self, Transfer};
 #[cfg(windows)]
@@ -1221,7 +1221,6 @@ impl FolderView {
             let inp = cx.new(|cx| crate::text_menu::rename_area(name, window, cx));
             let sub = cx.subscribe_in(&inp, window, |this, state, ev: &InputEvent, window, cx| match ev {
                 InputEvent::Change => {
-                    crate::folder_view::sanitize_textarea_newlines(state, window, cx);
                     crate::rtl::keep_edit_isolate(state, window, cx);
                 }
                 InputEvent::PressEnter { .. } => this.commit_rename(window, cx),

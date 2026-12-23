@@ -1,4 +1,4 @@
-use super::{InputState, visual};
+use super::{InputState, Rows, visual};
 use crate::{Theme, scrollbar::Thumb, tokens::{BORDER, input, scroll}};
 use gpui::{App, AvailableSpace, Bounds, ContentMask, DecorationRun, Element, ElementId, ElementInputHandler, Entity, Font, LineLayout,
     GlobalElementId, Hsla, InspectorElementId, LayoutId, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Style, TextAlign,
@@ -40,7 +40,7 @@ struct Paragraph {
     line: WrappedLine,
     start: usize,
     y: Pixels,
-    rtl: Option<Box<OnceCell<Vec<visual::Edges>>>>,
+    rtl: OnceCell<Option<Box<[visual::Edges]>>>,
 }
 
 // A field has one ink colour. Keep GPUI's cached glyphs directly, without
@@ -51,7 +51,11 @@ enum Lines {
         text: SharedString,
         rtl: OnceCell<Option<Box<visual::Edges>>>,
     },
-    Wrapped(Vec<Paragraph>),
+    Wrapped {
+        lines: Vec<Paragraph>,
+        // The last stop on a wrapped row shares a byte with the next row's first stop.
+        upstream: Option<usize>,
+    },
 }
 
 pub(super) struct Layout {
@@ -121,18 +125,20 @@ impl InputState {
                 let mut widest = Pixels::ZERO;
                 for line in shaped {
                     let y = metrics.line * rows;
-                    let rtl = (!line.text.is_ascii() && visual::has_rtl(&line.text)).then(Box::default);
                     rows += line.row_count();
                     widest = widest.max(line.content_width());
                     let len = line.len();
-                    lines.push(Paragraph { line, start, y, rtl });
+                    lines.push(Paragraph { line, start, y, rtl: OnceCell::new() });
                     start += len + 1;
                 }
-                (Lines::Wrapped(lines), rows, widest)
+                (Lines::Wrapped { lines, upstream: None }, rows, widest)
             };
+            // Auto-grow may measure at the new width before prepaint. Keep the
+            // previous viewport until placement can reveal a rewrapped caret.
+            let view = self.layout.as_ref().map_or_else(Bounds::default, |l| l.view);
             self.layout = Some(Layout {
                 metrics: metrics.clone(), wrap, lines, mask, empty, rows, width: widest,
-                view: Bounds::default(), origin: Point::default(),
+                view, origin: Point::default(),
             });
         }
         self.layout.as_mut().unwrap()
@@ -142,23 +148,23 @@ impl InputState {
         self.shape(metrics, bounds.size.width, window);
         let l = self.layout.as_mut().unwrap();
         // The first paint after set_value deliberately shows the start of a path.
-        let resized = l.view.size.width > Pixels::ZERO && l.view.size.width != bounds.size.width;
+        let resized = l.view.size.width > Pixels::ZERO && l.view.size != bounds.size;
         l.view = bounds;
         l.origin = Point::default();
         let h = metrics.line;
         let height = h * l.rows;
         // Resizing a pane or showing the clear button can move the caret
         // outside the clip even though the text and selection haven't changed.
-        if self.reveal || (resized && self.rows.is_none() && self.focus.is_focused(window)) {
+        if self.reveal || (resized && self.focus.is_focused(window)) {
             let p = l.position(self.value.head);
             self.scroll.x = reveal(self.scroll.x, p.x, l.width, bounds.size.width, input::CARET_ROOM);
             self.scroll.y = reveal(self.scroll.y, p.y, height - h, bounds.size.height, h);
             self.reveal = false;
         }
         self.scroll.y = self.scroll.y.min((height - bounds.size.height).max(Pixels::ZERO));
-        if l.empty || l.width + input::CARET_ROOM <= bounds.size.width {
+        if l.empty || (self.rows.is_some() && l.width <= bounds.size.width) || l.width + input::CARET_ROOM <= bounds.size.width {
             self.scroll.x = Pixels::ZERO;
-        } else if resized && self.rows.is_none() {
+        } else if resized {
             self.scroll.x = self.scroll.x.min(l.width + input::CARET_ROOM - bounds.size.width);
         }
         l.origin = bounds.origin - self.scroll;
@@ -185,7 +191,16 @@ impl Layout {
         self.origin + point(inset(self.align(), self.view.size.width, self.width), Pixels::ZERO)
     }
 
+    pub(super) fn set_upstream(&mut self, byte: Option<usize>) {
+        if let Lines::Wrapped { upstream, .. } = &mut self.lines { *upstream = byte; }
+    }
+
     fn position(&self, byte: usize) -> Point<Pixels> {
+        let at_end = matches!(&self.lines, Lines::Wrapped { upstream: Some(i), .. } if *i == byte);
+        self.position_on_row(byte, if at_end { WrapAffinity::Upstream } else { WrapAffinity::Downstream })
+    }
+
+    fn position_on_row(&self, byte: usize, affinity: WrapAffinity) -> Point<Pixels> {
         let i = self.display(byte);
         let lines = match &self.lines {
             Lines::Single { line, .. } => {
@@ -194,20 +209,24 @@ impl Layout {
                 }
                 return self.line_origin() + point(line.x_for_index(i), Pixels::ZERO);
             }
-            Lines::Wrapped(lines) => lines,
+            Lines::Wrapped { lines, .. } => lines,
         };
         let ix = lines.partition_point(|l| l.start <= i).saturating_sub(1);
         let Some(p) = lines.get(ix) else { return self.origin };
         let placed = p.line.placed(self.metrics.line, self.align(), self.view.size.width);
-        let mut pos = placed.position_for_index(i - p.start, WrapAffinity::Downstream).unwrap_or_default();
+        let mut pos = placed.position_for_index(i - p.start, affinity).unwrap_or_default();
         if self.empty && self.metrics.align == TextAlign::Right { pos.x = self.view.size.width; }
         pos.y += p.y;
         self.origin + pos
     }
 
     pub(super) fn bounds(&self, r: Range<usize>) -> Bounds<Pixels> {
-        let a = self.position(r.start);
-        let b = if r.is_empty() { a } else { self.position(r.end) };
+        let (a, b) = if r.is_empty() {
+            let caret = self.position(r.start);
+            (caret, caret)
+        } else {
+            (self.position_on_row(r.start, WrapAffinity::Downstream), self.position_on_row(r.end, WrapAffinity::Upstream))
+        };
         Bounds::new(point(a.x.min(b.x), a.y), size((a.x - b.x).abs().max(BORDER), self.metrics.line))
     }
 
@@ -221,7 +240,7 @@ impl Layout {
                 } else if x >= self.width { text.len() } else { line.closest_index_for_x(x) };
                 return self.source(grapheme_stop(text, i));
             }
-            Lines::Wrapped(lines) => lines,
+            Lines::Wrapped { lines, .. } => lines,
         };
         let mut local = at - self.origin;
         let ix = lines.partition_point(|l| l.y <= local.y).saturating_sub(1);
@@ -232,35 +251,61 @@ impl Layout {
         self.source(p.start + grapheme_stop(&p.line.text, i))
     }
 
+    pub(super) fn at_row_end(&self, byte: usize, y: Pixels) -> bool {
+        self.wrap.is_some() && self.position_on_row(byte, WrapAffinity::Downstream).y > y
+            && self.position_on_row(byte, WrapAffinity::Upstream).y <= y
+    }
+
     pub(super) fn edge(&self, head: usize, start: bool) -> usize {
         let mut p = self.position(head);
         p.x = self.origin.x + if start { Pixels::ZERO } else { self.width.max(self.view.size.width) };
         self.hit(p)
     }
 
-    pub(super) fn vertical(&self, head: usize, goal: Option<Pixels>, key: &str) -> (usize, Pixels) {
+    pub(super) fn vertical(&self, head: usize, goal: Option<Pixels>, key: &str) -> (usize, Pixels, bool) {
         let mut at = self.position(head);
         let x = goal.unwrap_or(at.x - self.origin.x);
         at.x = self.origin.x + x;
         let step = if key.starts_with("page") { self.view.size.height } else { self.metrics.line };
         at.y += if key.ends_with("up") { -step } else { step };
-        (self.hit(at), x)
+        let next = self.hit(at);
+        (next, x, self.at_row_end(next, at.y))
     }
 
     // The frame already reserves a trailing inset. A thumb there leaves every
     // letter clickable and never changes the wrap width as the list grows.
-    pub(super) fn thumb(&self, y: Pixels) -> Option<(Bounds<Pixels>, Thumb)> {
-        self.wrap?;
-        let track = Bounds::new(point(self.view.right(), self.view.top()), size(input::PAD_X, self.view.size.height));
-        let thumb = Thumb::new(track, gpui::Axis::Vertical, self.view.size.height, self.scroll_limit(), -y, BORDER)?;
+    pub(super) fn thumb(&self, y: Pixels, rows: Option<Rows>) -> Option<(Bounds<Pixels>, Thumb)> {
+        let gutter = match rows? {
+            Rows::Name { .. } => input::NAME_PAD_X,
+            Rows::List { .. } => input::PAD_X,
+        };
+        let track = Bounds::new(point(self.view.right(), self.view.top()), size(gutter, self.view.size.height));
+        // The file list's minimum thumb can fill a three-row rename box (issue 1700).
+        let min = scroll::MIN_LENGTH.min(track.size.height / 2.);
+        let thumb = Thumb::with_minimum(track, gpui::Axis::Vertical, self.view.size.height, self.scroll_limit(), -y, BORDER, min)?;
         Some((track, thumb))
     }
+
+    pub(super) fn line_height(&self) -> Pixels { self.metrics.line }
 
     pub(super) fn scroll_limit(&self) -> Pixels {
         (self.metrics.line * self.rows - self.view.size.height).max(Pixels::ZERO)
     }
 
-    pub(super) fn bands(&self, range: Range<usize>, mut draw: impl FnMut(Bounds<Pixels>)) {
+    // Platform queries may request off-screen bounds. Only painting is limited
+    // to visible paragraphs, even when the user selects the entire list.
+    fn visible(&self, lines: &[Paragraph]) -> Range<usize> {
+        let top = self.view.top() - self.origin.y;
+        let start = lines.partition_point(|p| p.y <= top).saturating_sub(1);
+        let end = lines.partition_point(|p| p.y < top + self.view.size.height);
+        start.min(end)..end
+    }
+
+    pub(super) fn bands(&self, range: Range<usize>, draw: impl FnMut(Bounds<Pixels>)) {
+        self.selection(range, false, draw);
+    }
+
+    fn selection(&self, range: Range<usize>, visible_only: bool, mut draw: impl FnMut(Bounds<Pixels>)) {
         if range.is_empty() || self.empty { return; }
         let range = self.display(range.start)..self.display(range.end);
         let h = self.metrics.line;
@@ -284,22 +329,27 @@ impl Layout {
                 }
                 return;
             }
-            Lines::Wrapped(lines) => lines,
+            Lines::Wrapped { lines, .. } => lines,
         };
-        for p in lines {
+        let lines = if visible_only { &lines[self.visible(lines)] } else { lines };
+        let first = lines.partition_point(|p| p.start <= range.start).saturating_sub(1);
+        for p in &lines[first..] {
             if p.start >= range.end { break; }
             if p.start + p.line.len() < range.start { continue; }
             let a = range.start.saturating_sub(p.start);
             let b = (range.end - p.start).min(p.line.len());
             let placed = p.line.placed(h, self.align(), self.view.size.width);
             let base = self.origin + point(Pixels::ZERO, p.y);
-            if let Some(cache) = &p.rtl {
-                let edges = cache.get_or_init(|| p.line.rows().map(|row| {
+            let edges = p.rtl.get_or_init(|| {
+                if p.line.text.is_ascii() || !visual::has_rtl(&p.line.text) { return None; }
+                Some(p.line.rows().map(|row| {
                     let glyphs = row.runs().flat_map(|(_, glyphs)| glyphs.iter())
                         .map(|g| (g.index, g.position.x - row.start_x()));
                     visual::Edges::new(glyphs, row.width())
-                }).collect());
-                for (row, (line, edges)) in p.line.rows().zip(edges).enumerate() {
+                }).collect())
+            });
+            if let Some(edges) = edges {
+                for (row, (line, edges)) in p.line.rows().zip(edges.iter()).enumerate() {
                     let x = inset(self.align(), self.view.size.width, line.width());
                     edges.spans(a..b, |span| {
                         draw(Bounds::new(base + point(x + span.start, h * row), size(span.end - span.start, h)));
@@ -330,10 +380,11 @@ impl Element for Text {
         let mut style = Style::default();
         style.size.width = relative(1.).into();
         let state = self.0.read(cx);
-        let Some((min, max)) = state.rows else {
-            style.size.height = window.line_height().into();
+        let (min, max) = state.rows.map_or((1, 1), Rows::limits);
+        if min == max {
+            style.size.height = (window.line_height() * min).into();
             return (window.request_layout(style, None, cx), ());
-        };
+        }
         let metrics = Metrics::read(window, cx, state.value.text.is_empty());
         let entity = self.0.clone();
         let id = window.request_measured_layout(style, move |known, available, window, cx| {
@@ -341,7 +392,7 @@ impl Element for Text {
                 AvailableSpace::Definite(w) => w,
                 _ => Pixels::ZERO,
             });
-            let count = if min == max || width <= Pixels::ZERO { min } else {
+            let count = if width <= Pixels::ZERO { min } else {
                 entity.update(cx, |s, _| s.shape(&metrics, width, window).rows.clamp(min, max))
             };
             size(width, metrics.line * count)
@@ -358,9 +409,9 @@ impl Element for Text {
         let s = self.0.read(cx);
         window.handle_input(&s.focus, ElementInputHandler::new(bounds, self.0.clone()), cx);
         let active = s.focus.is_focused(window) && window.is_window_active();
-        if let Some((track, thumb)) = s.layout.as_ref().and_then(|l| l.thumb(s.scroll.y)) {
+        if let Some((track, thumb)) = s.layout.as_ref().and_then(|l| l.thumb(s.scroll.y, s.rows)) {
             let held = s.thumb_grab.is_some();
-            let width = if held { scroll::ACTIVE } else { scroll::THUMB };
+            let width = (if held { scroll::ACTIVE } else { scroll::THUMB }).min(track.size.width);
             let ink = cx.global::<Theme>().text_secondary.opacity(if held { 1. } else { scroll::REST_OPACITY });
             window.paint_quad(fill(thumb.bounds(track, width, true), ink).corner_radii(width / 2.));
         }
@@ -372,14 +423,14 @@ impl Element for Text {
                     drag.update(cx, |s, cx| {
                         if let Some(layout) = &s.layout {
                             if let Some(grab) = s.thumb_grab {
-                                if let Some((_, thumb)) = layout.thumb(s.scroll.y)
+                                if let Some((_, thumb)) = layout.thumb(s.scroll.y, s.rows)
                                     && let Some(y) = thumb.offset(ev.position, grab) {
                                     s.scroll.y = -y;
                                     s.reveal = false;
                                     cx.notify();
                                 }
                             } else {
-                                s.move_head(layout.hit(ev.position), true, window, cx);
+                                s.move_head(layout.hit(ev.position), ev.position.y, true, window, cx);
                             }
                         }
                     });
@@ -410,11 +461,11 @@ impl Element for Text {
                                 window.paint_quad(fill(caret, window.text_style().color));
                             }
                         } else {
-                            l.bands(a.min(b)..a.max(b), |band| window.paint_quad(fill(band, selection)));
+                            l.selection(a.min(b)..a.max(b), true, |band| window.paint_quad(fill(band, selection)));
                         }
                     }
                     if let Some(c) = &s.composition {
-                        l.bands(c.marked.clone(), |b| {
+                        l.selection(c.marked.clone(), true, |b| {
                             let bar = Bounds::new(point(b.left(), b.bottom() - BORDER), size(b.size.width, BORDER));
                             window.paint_quad(fill(bar, l.metrics.color));
                         });
@@ -427,12 +478,10 @@ impl Element for Text {
                         let _ = line.paint(l.line_origin(), l.metrics.line, TextAlign::Left, None, &[ink], window, cx);
                         return;
                     }
-                    Lines::Wrapped(lines) => lines,
+                    Lines::Wrapped { lines, .. } => lines,
                 };
-                let start = lines.partition_point(|p| l.origin.y + p.y <= bounds.top()).saturating_sub(1);
-                for p in &lines[start..] {
+                for p in &lines[l.visible(lines)] {
                     let origin = l.origin + point(Pixels::ZERO, p.y);
-                    if origin.y >= bounds.bottom() { break; }
                     let _ = p.line.paint(origin, l.metrics.line, l.align(), Some(bounds), window, cx);
                 }
             });
@@ -461,6 +510,99 @@ mod tests {
             width, rows: 1, wrap: None, mask: Vec::new(), empty: false, origin,
             view: Bounds::new(origin, size(px(80.), px(20.))),
         }
+    }
+
+    fn paragraph(text: &'static str, stops: &[usize], wrap: Option<usize>, start: usize, y: f32) -> Paragraph {
+        let Lines::Single { line: unwrapped_layout, text, .. } = single(text, stops, TextAlign::Left).lines else { panic!() };
+        let mut layout = gpui::WrappedLineLayout { unwrapped_layout, ..Default::default() };
+        if let Some(glyph_ix) = wrap {
+            layout.wrap_boundaries.push(gpui::WrapBoundary { run_ix: 0, glyph_ix });
+        }
+        let mut line = WrappedLine::default();
+        *line = Arc::new(layout);
+        line.text = text;
+        Paragraph { line, start, y: px(y), rtl: OnceCell::new() }
+    }
+
+    // "abcdef\nxy\n" wraps after c. The last empty row still accepts a caret.
+    fn wrapped() -> Layout {
+        let mut l = single("", &[], TextAlign::Left);
+        let lines = vec![
+            paragraph("abcdef", &[0, 1, 2, 3, 4, 5], Some(3), 0, 0.),
+            paragraph("xy", &[0, 1], None, 7, 40.),
+            paragraph("", &[], None, 10, 60.),
+        ];
+        l.lines = Lines::Wrapped { lines, upstream: None };
+        l.rows = 4;
+        l.width = px(30.);
+        l.wrap = Some(l.width);
+        l.view.size = size(l.width, px(40.));
+        l
+    }
+
+    #[test]
+    fn end_and_clicks_can_land_on_either_side_of_a_wrap() {
+        let mut l = wrapped();
+        let end = l.edge(1, false);
+        assert_eq!(end, 3);
+        assert_eq!(l.hit(point(px(36.), px(12.))), end);
+        assert!(l.at_row_end(end, px(12.)));
+        assert!(!l.at_row_end(end, px(27.)));
+        l.set_upstream(Some(end));
+        assert_eq!(l.bounds(end..end).origin, point(px(35.), px(7.)));
+        assert_eq!(l.edge(end, true), 0);
+        assert_eq!(l.vertical(end, None, "down"), (6, px(30.), false));
+        l.set_upstream(None);
+        assert_eq!(l.position(end), point(px(5.), px(27.)));
+        assert_eq!(l.edge(end, true), end);
+        assert_eq!(l.vertical(6, None, "up"), (3, px(30.), true));
+        assert_eq!(l.vertical(4, None, "pagedown"), (10, px(10.), false));
+        assert_eq!(l.hit(point(px(20.), px(76.))), 10);
+    }
+
+    #[test]
+    fn paint_skips_hidden_entries_but_ime_can_query_all_rows() {
+        let mut l = wrapped();
+        assert_eq!(l.scroll_limit(), px(40.));
+        l.origin.y -= l.scroll_limit();
+        assert_eq!(l.hit(point(px(15.), px(10.))), 8);
+        let mut drawn = Vec::new();
+        l.selection(1..10, true, |b| drawn.push(b));
+        assert_eq!(drawn, [Bounds::new(l.view.origin, size(px(20.), px(20.)))]);
+        let Lines::Wrapped { lines, .. } = &l.lines else { panic!() };
+        assert!(lines[0].rtl.get().is_none());
+        assert!(lines[1].rtl.get().is_some());
+        let mut all = Vec::new();
+        l.bands(1..10, |b| all.push(b));
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0].size.width, px(20.));
+        assert_eq!(all[1].size.width, px(30.));
+        assert_eq!(all[2], drawn[0]);
+        l.view.size.height = px(80.);
+        assert_eq!(l.scroll_limit(), px(0.));
+    }
+
+    #[test]
+    fn short_rename_tracks_leave_room_to_drag_without_covering_the_name() {
+        let l = wrapped();
+        let (track, thumb) = l.thumb(px(0.), Some(Rows::Name { max: 2 })).unwrap();
+        assert_eq!(track.left(), l.view.right());
+        assert_eq!(track.size.width, input::NAME_PAD_X);
+        assert_eq!(thumb.offset(point(track.left(), track.bottom()), px(1.)), Some(-l.scroll_limit()));
+    }
+
+    #[test]
+    fn rtl_selection_uses_the_scrolled_row_and_its_alignment() {
+        let mut l = wrapped();
+        l.metrics.align = TextAlign::Right;
+        l.origin.y -= px(40.);
+        let Lines::Wrapped { lines, .. } = &mut l.lines else { panic!() };
+        lines[1] = paragraph("אב", &[2, 0], None, 7, 40.);
+        lines[2].start = 12;
+        assert!(lines[1].rtl.get().is_none());
+        let mut spans = Vec::new();
+        l.bands(7..9, |b| spans.push(b));
+        assert_eq!(spans, [Bounds::new(point(px(25.), px(7.)), size(px(10.), px(20.)))]);
     }
 
     #[test]

@@ -6,12 +6,12 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use rf_ui::input::InputState;
-use gpui_kit::*;
+use gpui::*;
 use rf_core::rename::RenameError;
 
 use crate::prompt::{Body, Button, Kind};
 use crate::t;
-use crate::theme::{self, Palette};
+use crate::theme::Palette;
 
 /// Why a list of lines makes no folders.
 #[derive(Debug, PartialEq)]
@@ -54,18 +54,8 @@ struct Names {
 }
 
 impl Render for Names {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = Palette::for_window(window);
-        let focused = self.names.read(cx).focus_handle(cx).is_focused(window);
-        div()
-            .w_full()
-            .h(px(180.))
-            .p_2()
-            .rounded(theme::RADIUS_SM)
-            .bg(p.content_bg)
-            .border_1()
-            .border_color(if focused { p.accent } else { p.border })
-            .child(crate::text_menu::input(&self.names).appearance(false))
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        crate::text_menu::textarea(&self.names, &Palette::for_window(window), None)
     }
 }
 

@@ -1,4 +1,4 @@
-use super::{InputEvent, InputState, visual::{self, VisualDirection}};
+use super::{InputEvent, InputState, Rows, visual::{self, VisualDirection}};
 use gpui::{App, ClipboardItem, Context, EntityInputHandler, KeyBinding, Window};
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
@@ -83,8 +83,8 @@ pub(super) fn word_at(text: &str, at: usize) -> Range<usize> {
         .map_or(0..0, |(i, s)| i..i + s.len())
 }
 
-fn newline(multi: bool, submit: bool, secondary: bool, shift: bool) -> bool {
-    multi && !secondary && (shift || !submit)
+fn newline(rows: Option<Rows>, secondary: bool) -> bool {
+    !secondary && matches!(rows, Some(Rows::List { .. }))
 }
 
 impl InputState {
@@ -140,7 +140,7 @@ impl InputState {
                     self.unmark_text(window, cx);
                     return;
                 }
-                if newline(self.rows.is_some(), self.submit, secondary, shift) {
+                if newline(self.rows, secondary) {
                     if self.value.extra.is_some() {
                         self.batch("\n", false, None, window, cx);
                     } else {
@@ -158,21 +158,23 @@ impl InputState {
                     return;
                 }
                 let extra = self.value.extra.as_ref().map(|items| items.iter().map(|&(a, b)| {
-                    let (a, b, _) = self.moved(a, b, key, extend, None);
+                    let (a, b, _, _) = self.moved(a, b, key, extend, None);
                     (a, b)
                 }).collect());
-                let (a, b, goal) = self.moved(self.value.anchor, self.cursor(), key, extend, self.goal_x);
+                let (a, b, goal, upstream) = self.moved(self.value.anchor, self.cursor(), key, extend, self.goal_x);
                 self.set_selected_range_with_direction(a.min(b)..a.max(b), b < a, cx);
                 if let Some(extra) = extra { self.value.set_extra(extra); }
                 self.goal_x = goal;
+                if upstream && let Some(l) = &mut self.layout { l.set_upstream(Some(b)); }
                 window.notify_text_selection_changed(&self.focus);
             }
         }
     }
 
-    fn moved(&self, anchor: usize, head: usize, key: &str, extend: bool, goal: Option<gpui::Pixels>) -> (usize, usize, Option<gpui::Pixels>) {
+    fn moved(&self, anchor: usize, head: usize, key: &str, extend: bool, goal: Option<gpui::Pixels>) -> (usize, usize, Option<gpui::Pixels>, bool) {
         let range = anchor.min(head)..anchor.max(head);
         let mut column = None;
+        let mut upstream = key == "end";
         let next = match key {
             "left" | "right" => {
                 let left = key == "left";
@@ -180,7 +182,7 @@ impl InputState {
                 let path = self.visual_path.get_or_init(|| visual::path(&self.value.text));
                 if !self.masked && !path.is_empty() {
                     let (r, reversed) = visual::move_on_path(path, range, head, head < anchor, dir, extend);
-                    return if reversed { (r.end, r.start, None) } else { (r.start, r.end, None) };
+                    return if reversed { (r.end, r.start, None, false) } else { (r.start, r.end, None, false) };
                 }
                 if !extend && !range.is_empty() {
                     if left { range.start } else { range.end }
@@ -195,18 +197,21 @@ impl InputState {
                 || if key == "home" { 0 } else { self.value.text.len() },
                 |l| l.edge(head, key == "home")),
             _ => {
-                let Some(l) = self.layout.as_ref() else { return (anchor, head, goal) };
-                let (index, x) = l.vertical(head, goal, key);
+                let Some(l) = self.layout.as_ref() else { return (anchor, head, goal, false) };
+                let (index, x, at_end) = l.vertical(head, goal, key);
+                upstream = at_end;
                 column = Some(x);
                 index
             }
         };
-        (if extend { anchor } else { next }, next, column)
+        (if extend { anchor } else { next }, next, column, upstream)
     }
 
-    pub(super) fn move_head(&mut self, next: usize, extend: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn move_head(&mut self, next: usize, y: gpui::Pixels, extend: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let upstream = self.layout.as_ref().is_some_and(|l| l.at_row_end(next, y));
         let anchor = if extend { self.value.anchor } else { next };
         self.set_selected_range_with_direction(anchor.min(next)..anchor.max(next), next < anchor, cx);
+        if upstream && let Some(l) = &mut self.layout { l.set_upstream(Some(next)); }
         window.notify_text_selection_changed(&self.focus);
     }
 }
@@ -227,10 +232,10 @@ mod tests {
 
     #[test]
     fn enter_submits_a_name_and_adds_a_row_to_a_list() {
-        assert!(!newline(false, false, false, true));
-        assert!(!newline(true, true, false, false));
-        assert!(newline(true, true, false, true));
-        assert!(newline(true, false, false, false));
-        assert!(!newline(true, false, true, false));
+        let names = Some(Rows::List { min: 8, max: 8 });
+        assert!(!newline(None, false));
+        assert!(!newline(Some(Rows::Name { max: 3 }), false));
+        assert!(newline(names, false));
+        assert!(!newline(names, true));
     }
 }
