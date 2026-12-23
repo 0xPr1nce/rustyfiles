@@ -173,24 +173,24 @@ impl Panel {
                 Status::Ready if c.revision != 0 => (t!("Henüz kopyalanan bir şey yok"), t!("Metin, dosya veya resim kopyalamak için Ctrl+C’ye basın.")),
                 _ => (t!("Pano geçmişi yükleniyor…"), ""),
             };
-            return body.items_center().justify_center().gap(px(8.)).px(px(12.)).text_center()
+            return body.items_center().justify_center().gap(space::SM).px(space::MD).text_center()
                 .when(pages.layout.height > 300., |d| d.child(Icon::new(L::ClipboardPaste).size(px(26.)).text_color(p.text_secondary)))
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
                 .child(div().text_color(p.text_secondary).child(hint))
-                .when_some(c.action(), |d, action| d.child(div().id("clip-settings").mt(px(6.)).h(px(32.)).px(px(12.))
-                    .rounded(px(8.)).flex().items_center().cursor_pointer().bg(p.selection)
+                .when_some(c.action(), |d, action| d.child(div().id("clip-settings").mt(space::BADGE_X).h(px(32.)).px(space::MD)
+                    .rounded(radius::MEDIUM).flex().items_center().cursor_pointer().bg(p.selection)
                     .when(focused(Stop::Action), |d| d.border_2().border_color(p.accent))
                     .hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed)).child(action)
                     .on_click(cx.listener(|v, _, _, cx| v.clip_action(cx)))))
                 .into_any_element();
         }
-        let clear = div().id("clip-clear").h(px(TITLE)).px(px(8.)).rounded(px(6.)).flex().items_center().cursor_pointer()
+        let clear = div().id("clip-clear").h(px(TITLE)).px(space::SM).rounded(radius::SMALL).flex().items_center().cursor_pointer()
             .when(focused(Stop::Clear), |d| d.border_2().border_color(p.accent))
             .hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed))
             .child(div().truncate().child(t!("Tümünü temizle")))
-            .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Sabitlenenler kalır").to_owned()).build(window, cx))
+            .tooltip(|_, cx| tooltip::label(t!("Sabitlenenler kalır"), cx))
             .on_click(cx.listener(move |v, _, _, cx| v.clip_edit(generation, Edit::Clear, cx)));
-        body = body.child(h_flex().w_full().h(px(TITLE)).flex_none().px(px(6.)).items_center().justify_between()
+        body = body.child(h_flex().w_full().h(px(TITLE)).flex_none().px(space::BADGE_X).items_center().justify_between()
             .child(div().min_w_0().truncate().text_color(p.text_secondary).child(format!("{} · {}", t!("Pano geçmişi"), c.rows.len())))
             .when(c.rows.iter().any(|r| !r.pinned), |d| d.child(clear)));
         let mut list = v_flex().id("clip-list").w_full().relative()
@@ -220,33 +220,30 @@ impl Panel {
             };
             let small = |name: &'static str, icon: L, hint: &'static str, stop: Stop, edit: Edit, cx: &mut Context<Self>| {
                 let color = if stop == Stop::Pin && row.pinned { p.accent } else { p.text_secondary };
-                div().id((name, id as usize)).size(px(28.)).flex_none().flex().items_center().justify_center().rounded(px(6.))
+                div().id((name, id as usize)).size(px(28.)).flex_none().flex().items_center().justify_center().rounded(radius::SMALL)
                     .when(selected && focused(stop), |d| d.border_2().border_color(p.accent))
-                    .hover(move |s| s.bg(p.pressed)).child(Icon::new(icon).size(px(15.)).text_color(color))
-                    .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(hint.to_owned()).build(window, cx))
+                    .hover(move |s| s.bg(p.pressed)).child(Icon::new(icon).size(icon::SM).text_color(color))
+                    .tooltip(move |_, cx| tooltip::label(hint, cx))
                     .on_click(cx.listener(move |v, _, _, cx| {
                         cx.stop_propagation();
                         v.clip_edit(generation, edit, cx);
                     }))
             };
             let (pin, hint) = if row.pinned { (L::PinOff, t!("Sabitlemeyi kaldır")) } else { (L::Pin, t!("Sabitle")) };
-            list = list.child(h_flex().id(("clip-row", id as usize)).w_full().h(px(ROW_H)).flex_none().px(px(8.)).gap(px(4.))
-                .items_center().rounded(px(8.)).cursor_pointer()
+            list = list.child(h_flex().id(("clip-row", id as usize)).w_full().h(px(ROW_H)).flex_none().px(space::SM).gap(space::XS)
+                .items_center().rounded(radius::MEDIUM).cursor_pointer()
                 .when(selected, |d| d.bg(p.selection))
                 .when(selected && focused(Stop::List), |d| d.border_2().border_color(p.accent))
                 .hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed))
-                .child(Icon::new(icon).size(px(16.)).flex_none().text_color(p.text_secondary))
+                .child(Icon::new(icon).size(icon::MD).text_color(p.text_secondary))
                 .child(div().flex_1().min_w_0().truncate().child(label))
                 .child(small("clip-pin", pin, hint, Stop::Pin, Edit::Pin(id), cx))
                 .child(small("clip-delete", L::X, t!("Sil"), Stop::Delete, Edit::Delete(id), cx))
                 .on_click(cx.listener(move |_, _, _, cx| cx.defer(move |cx| host::choose(generation, Tab::Clipboard, host::Choice::Clipboard(id), cx)))));
         }
-        if c.rows.len() > c.page {
-            let unit = ROW_H * c.page as f32 / c.rows.len() as f32;
-            list = list.child(div().absolute().top(px(c.top as f32 * unit)).right(px(0.)).w(px(3.)).h(px(unit * c.page as f32))
-                .rounded(px(2.)).bg(p.text_secondary.opacity(0.35)));
-        }
-        body.child(list).into_any_element()
+        let bar = vertical_indicator(px(ROW_H * c.page as f32), px(ROW_H * c.rows.len() as f32),
+            px(ROW_H * c.top as f32), px(0.), p.text_secondary);
+        body.child(list.children(bar)).into_any_element()
     }
 }
 

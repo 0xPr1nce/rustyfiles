@@ -45,22 +45,23 @@ impl Panel {
         let (tab, generation) = (pages.tab, pages.generation);
         let t = if tab == Tab::Kaomoji { &pages.kaomoji } else { &pages.symbols };
         let g = &t.grid;
-        let font = crate::snip::ui_font(cx);
+        let font = cx.global::<rf_ui::Theme>().font_family.clone();
         let l = g.layout;
         let active = g.active();
         let width = if t.faces { 160. } else { CELL };
         let inset = (l.width - 2. * PAD - l.cols as f32 * width) / 2.;
+        let sample_size = if t.faces { typography::CAPTION.size.to_pixels(window.rem_size()) } else { px(17.) };
         let mut strip = h_flex().w_full().h(px(STRIP)).flex_none().items_center().justify_between();
         for (i, label) in t.names.into_iter().enumerate() {
             let sample = if t.faces { ["＾ᴗ＾", "♡", "T_T", "ಠ_ಠ", "⊙_⊙", "ᵔᴥᵔ"][i] }
                 else { ["…", "±", "→", "€", "α", "◆"][i] };
             strip = strip.child(div().id(("text-group", i)).w(px(((l.width - 2. * PAD) / 6.).min(52.))).h(px(32.))
-                .flex().items_center().justify_center().rounded(px(8.)).cursor_pointer()
-                .text_size(px(if t.faces { 12. } else { 17. })).text_color(p.text_secondary)
+                .flex().items_center().justify_center().rounded(radius::MEDIUM).cursor_pointer()
+                .text_size(sample_size).text_color(p.text_secondary)
                 .when(i == active, |d| d.bg(p.selection).text_color(p.accent))
                 .when(i == active && g.strip, |d| d.border_2().border_color(p.accent))
                 .hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed)).child(sample)
-                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(label.to_owned()).build(window, cx))
+                .tooltip(move |_, cx| tooltip::label(label, cx))
                 .on_click(cx.listener(move |v, _, _, cx| {
                     if let Some(p) = v.pages.as_mut().filter(|p| p.tab == tab && p.generation == generation) {
                         p.tabs = false;
@@ -84,7 +85,7 @@ impl Panel {
         for row in &g.rows[g.visible()] {
             let y = row.y - g.scroll;
             if row.heading {
-                viewport = viewport.child(div().absolute().top(px(y - TITLE)).left(px(inset + 4.)).right(px(4.))
+                viewport = viewport.child(div().absolute().top(px(y - TITLE)).left(px(inset) + space::XS.to_pixels(window.rem_size())).right(space::XS)
                     .h(px(TITLE)).flex().items_center().text_color(p.text_secondary)
                     .child(div().truncate().font_weight(FontWeight::MEDIUM).child(t.names[row.group])));
             }
@@ -93,11 +94,11 @@ impl Panel {
                 let item = t.items[id].clone();
                 let size = if t.faces {
                     let size = 15. * crate::settings::text_scale();
-                    size * ((width - 14.) / measure(&item, size, &font, window)).min(1.)
+                    size * ((width - 14.) / measure(&item, px(size), &font, window)).min(1.)
                 } else { 21. };
                 let selected = g.selected == id;
                 viewport = viewport.child(div().id(("text-item", id)).absolute().left(px(inset + col as f32 * width)).top(px(y))
-                    .w(px(width)).h(px(CELL)).flex().items_center().justify_center().rounded(px(8.)).cursor_pointer()
+                    .w(px(width)).h(px(CELL)).flex().items_center().justify_center().rounded(radius::MEDIUM).cursor_pointer()
                     .when(selected, |d| d.bg(p.selection))
                     .when(selected && !pages.tabs && !g.strip, |d| d.border_2().border_color(p.accent))
                     .hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed))
@@ -125,7 +126,7 @@ impl Panel {
             else if g.strip { t.names[active].to_owned() }
             else if t.faces { item.clone() }
             else { format!("{item}   U+{:04X}", item.chars().next().unwrap_or_default() as u32) };
-        let footer = div().h(px(FOOT)).w_full().border_t_1().border_color(p.divider).px(px(12.)).flex().items_center()
+        let footer = div().h(px(FOOT)).w_full().border_t(BORDER).border_color(p.divider).px(space::MD).flex().items_center()
             .child(div().truncate().child(label));
         v_flex().w_full().flex_1().min_h_0().child(strip).child(viewport).child(footer).into_any_element()
     }

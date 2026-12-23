@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use flate2::{Crc, Decompress, FlushDecompress, Status};
-use gpui_kit::{App, Task};
+use gpui::{App, Task};
 use parking_lot::Mutex;
 
 static FILES: &[(&str, &[u8])] = include!("../../assets/emoji/files.rs");

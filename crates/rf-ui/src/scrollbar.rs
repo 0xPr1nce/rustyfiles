@@ -4,10 +4,10 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Instant;
 
-use gpui::{Along, App, Axis, Bounds, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior,
+use gpui::{Along, App, Axis, Bounds, Div, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, Hsla,
     InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, Position, ScrollHandle, Style, TouchDragEvent, TouchPhase, UniformListScrollHandle, Window,
-    fill, point, px, relative, size};
+    Point, Position, ScrollHandle, Style, Styled, TouchDragEvent, TouchPhase, UniformListScrollHandle, Window,
+    div, fill, point, px, relative, size};
 
 use crate::{Theme, motion::fade, tokens::{motion::{QUICK, SCROLL_IDLE}, radius, scroll}};
 
@@ -16,6 +16,15 @@ pub enum ScrollbarMode {
     Always,
     Scrolling,
     Hover,
+}
+
+/// Virtual rows can own their scroll position and selection together. Show the
+/// same thumb without adding a scroll handle or intercepting pointer input.
+pub fn vertical_indicator(viewport: Pixels, content: Pixels, top: Pixels, minimum: Pixels, ink: Hsla) -> Option<Div> {
+    let track = Bounds::new(Point::default(), size(scroll::INDICATOR, viewport));
+    let thumb = Thumb::with_minimum(track, Axis::Vertical, viewport, content - viewport, -top, px(0.), minimum)?;
+    Some(div().absolute().right_0().top(thumb.position).w(scroll::INDICATOR).h(thumb.length)
+        .rounded(radius::PILL).bg(ink.opacity(scroll::INDICATOR_OPACITY)))
 }
 
 enum Viewport {

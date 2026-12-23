@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use futures::{StreamExt as _, channel::mpsc};
-use gpui_kit::*;
+use gpui::*;
 use rf_win::inputlang::search as keyboard;
 use rf_win::cliphist::{caret, paste};
 use rf_win::dock::panel;
@@ -43,8 +43,7 @@ impl Global for Session {}
 struct Popup {
     handle: WindowHandle<Panel>,
     hwnd: isize,
-    background: WindowBackgroundAppearance,
-    glass: bool,
+    surface: rf_ui::look::Popup,
 }
 
 impl Global for Popup {}
@@ -262,15 +261,12 @@ fn windows(view: View, generation: u64, target: isize, shared: Arc<Shared>, cx: 
     }).detach();
 }
 
-fn window_for(layout: Layout, cx: &mut App) -> Option<(WindowHandle<Panel>, isize, bool)> {
+fn window_for(layout: Layout, cx: &mut App) -> Option<(WindowHandle<Panel>, isize)> {
     let s = cx.global::<Settings>();
-    let available = crate::settings::glass_available();
-    let auto = available && s.backdrop_in_use() == crate::settings::BackdropPref::Glass;
-    let (glass, background, opaque) = s.menu_material.for_panel(auto, false, crate::settings::materials_available(), available)
-        .unwrap_or_else(|| (auto, crate::theme::popup_material(auto), false));
+    let surface = crate::theme::popup(cx, s.backdrop_in_use() == crate::settings::BackdropPref::Glass, false);
     if let Some(w) = cx.try_global::<Popup>() {
-        if w.background == background && w.glass == glass && panel::exists(w.hwnd) {
-            return Some((w.handle, w.hwnd, glass));
+        if w.surface == surface && panel::exists(w.hwnd) {
+            return Some((w.handle, w.hwnd));
         }
         let old = cx.remove_global::<Popup>();
         let _ = old.handle.update(cx, |_, window, _| window.remove_window());
@@ -288,7 +284,7 @@ fn window_for(layout: Layout, cx: &mut App) -> Option<(WindowHandle<Panel>, isiz
         is_resizable: false,
         is_minimizable: false,
         inactive_frame_interval: None,
-        window_background: background,
+        window_background: surface.background(false),
         ..Default::default()
     };
     let handle = cx.open_window_sync(opts, move |window, cx| {
@@ -296,7 +292,7 @@ fn window_for(layout: Layout, cx: &mut App) -> Option<(WindowHandle<Panel>, isiz
             cx.defer(cancel);
             false
         });
-        cx.new(|_| Panel::new(opaque))
+        cx.new(|_| Panel::new(surface))
     }).ok()?;
     let hwnd = handle.update(cx, |_, window, cx| {
         crate::theme::style_popup(window, cx, crate::theme::Palette::for_window(window).dark, false)
@@ -305,14 +301,14 @@ fn window_for(layout: Layout, cx: &mut App) -> Option<(WindowHandle<Panel>, isiz
         let _ = handle.update(cx, |_, window, _| window.remove_window());
         return None;
     }
-    cx.set_global(Popup { handle, hwnd, background, glass });
-    Some((handle, hwnd, glass))
+    cx.set_global(Popup { handle, hwnd, surface });
+    Some((handle, hwnd))
 }
 
 fn show(layout: Layout, ready: Option<Ready>, generation: u64, cx: &mut App) -> bool {
     let tab = cx.global::<Session>().tab;
     let emoji_ready = ready.is_some();
-    let Some((handle, hwnd, glass)) = window_for(layout, cx) else { return false };
+    let Some((handle, hwnd)) = window_for(layout, cx) else { return false };
     if !valid(cx.global::<Session>(), cx) || !panel::show_at(hwnd, layout.rect) {
         return false;
     }
@@ -320,7 +316,7 @@ fn show(layout: Layout, ready: Option<Ready>, generation: u64, cx: &mut App) -> 
         panel::hide(hwnd);
         return false;
     }
-    if handle.update(cx, |v, window, cx| v.show(layout, tab, ready, generation, hwnd, glass, window, cx)).is_err() {
+    if handle.update(cx, |v, window, cx| v.show(layout, tab, ready, generation, hwnd, window, cx)).is_err() {
         panel::hide(hwnd);
         return false;
     }
@@ -491,11 +487,11 @@ pub(super) fn choose(generation: u64, tab: Tab, choice: Choice, cx: &mut App) {
             // Reuse the same non-activating window. Retire the closing animation first.
             cancel(cx);
             let generation = GENERATION.load(Ordering::Acquire);
-            let Some((handle, hwnd, glass)) = window_for(layout, cx) else { return };
+            let Some((handle, hwnd)) = window_for(layout, cx) else { return };
             let mut rect = layout.rect;
             rect.bottom = rect.top + (72. * layout.scale).round() as i32;
             if !panel::show_at(hwnd, rect) { return; }
-            let _ = handle.update(cx, |v, window, cx| v.note(note, hwnd, glass, window, cx));
+            let _ = handle.update(cx, |v, window, cx| v.note(note, hwnd, window, cx));
             cx.spawn(async move |cx| {
                 cx.background_executor().timer(Duration::from_secs(3)).await;
                 cx.update(|cx| {

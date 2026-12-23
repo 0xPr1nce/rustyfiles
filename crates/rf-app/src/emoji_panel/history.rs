@@ -69,7 +69,7 @@ impl Preferences {
 #[cfg(windows)]
 pub(super) mod worker {
     use futures::{StreamExt, channel::{mpsc, oneshot}};
-    use gpui_kit::{App, Global};
+    use gpui::{App, Global};
     use super::{Emoji, Preferences};
 
     enum Request {

@@ -3,10 +3,12 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui_kit::assets::IconName as L;
-use gpui_kit::component::{Icon, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::*;
+use gpui::*;
+use rf_ui::{FluentBuilder as _, Icon, IconName as L, h_flex, v_flex};
+use rf_ui::look::Popup;
+use rf_ui::scrollbar::vertical_indicator;
+use rf_ui::tokens::{BORDER, icon, input, radius, space, typography};
+use rf_ui::tooltip;
 use rf_win::dock::panel;
 use rf_win::winkey::ClipKey;
 use rf_win::inputlang::search::{Layout as Keyboard, Stroke};
@@ -133,32 +135,32 @@ struct Pages {
 pub(super) struct Panel {
     pages: Option<Pages>,
     note: Option<&'static str>,
-    opaque: bool,
+    surface: Popup,
     content: Option<Content>,
     glass: Option<PopupGlass>,
     watch: Option<Task<()>>,
 }
 
 impl Panel {
-    pub fn new(opaque: bool) -> Self {
-        Self { opaque, pages: None, note: None, content: None, glass: None, watch: None }
+    pub fn new(surface: Popup) -> Self {
+        Self { surface, pages: None, note: None, content: None, glass: None, watch: None }
     }
 
-    fn attach(&mut self, hwnd: isize, glass: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if glass && self.glass.is_none() {
+    fn attach(&mut self, hwnd: isize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.surface.glass() && self.glass.is_none() {
             self.glass = Some(PopupGlass::start_dock_panel(hwnd, Palette::for_window(window).dark));
             self.watch = Some(glass_watch::watch(cx, |this: &mut Self| this.glass.as_mut()));
         }
     }
 
-    pub fn note(&mut self, note: &'static str, hwnd: isize, glass: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.attach(hwnd, glass, window, cx);
+    pub fn note(&mut self, note: &'static str, hwnd: isize, window: &mut Window, cx: &mut Context<Self>) {
+        self.attach(hwnd, window, cx);
         self.note = Some(note);
         cx.notify();
     }
 
-    pub fn show(&mut self, layout: Layout, tab: Tab, ready: Option<host::Ready>, generation: u64, hwnd: isize, glass: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.attach(hwnd, glass, window, cx);
+    pub fn show(&mut self, layout: Layout, tab: Tab, ready: Option<host::Ready>, generation: u64, hwnd: isize, window: &mut Window, cx: &mut Context<Self>) {
+        self.attach(hwnd, window, cx);
         self.pages = Some(Pages {
             generation, layout, tab, tabs: false, loading: true, opening: true, since: Instant::now(),
             kaomoji: TextGrid::new(layout, true), symbols: TextGrid::new(layout, false),
@@ -484,27 +486,29 @@ impl Render for Panel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_focus();
         let p = Palette::for_window(window);
-        let fill = if self.opaque {
-            p.card_bg
-        } else if let Some(glass) = &self.glass {
-            glass_watch::dock_panel_fill(p.dark, glass.fallback())
+        let fill = if self.glass.as_ref().is_some_and(PopupGlass::fallback) {
+            // A flat dock needs its solid fallback even when the menu material is glass.
+            glass_watch::dock_panel_fill(p.dark, true)
         } else {
-            crate::theme::popup_fill(&p).unwrap_or(p.card_bg)
+            p.popup_fill(self.surface, self.glass.as_ref())
         };
-        let font = crate::snip::ui_font(cx);
-        let text = 13. * crate::settings::text_scale();
-        let root = div().size_full().bg(fill).overflow_hidden().font_family(font.clone()).text_size(px(text)).text_color(p.text);
+        let rem = px(crate::settings::text_rem());
+        if window.rem_size() != rem { window.set_rem_size(rem); }
+        let font = cx.global::<rf_ui::Theme>().font_family.clone();
+        let text = typography::BODY.size.to_pixels(rem);
+        let root = div().size_full().bg(fill).overflow_hidden().font_family(font.clone()).text_size(text).text_color(p.text);
         if let Some(note) = self.note {
             let line = if note == "elevated" { t!("Kopyalandı. Bu pencere yönetici olarak çalışıyor, Ctrl+V'ye kendiniz basın.") }
                 else { t!("Kopyalandı. Yapıştırmak için Ctrl+V'ye basın.") };
-            return root.flex().items_center().px(px(16.)).child(line).into_any_element();
+            return root.flex().items_center().px(space::LG).child(line).into_any_element();
         }
         let Some(pages) = &self.pages else { return div().into_any_element() };
         let generation = pages.generation;
         let frame = panel::frame(pages.since.elapsed().as_millis() as u32, pages.opening, crate::settings::animations());
         if !frame.done { window.request_animation_frame(); }
-        let mut header = h_flex().w_full().h(px(HEAD)).flex_none().items_center().gap(px(2.));
-        let available = pages.layout.width - 2. * PAD - 38.;
+        let mut header = h_flex().w_full().h(px(HEAD)).flex_none().items_center().gap(space::XXS);
+        let close_side = px(30.);
+        let available = pages.layout.width - 2. * PAD - f32::from(close_side + space::XXS.to_pixels(rem) * 4.);
         let widths = Tab::ALL.map(|tab| measure(tab.label(), text, &font, window) + 14.);
         let total = widths.iter().sum::<f32>();
         let icons = total > available;
@@ -514,30 +518,30 @@ impl Render for Panel {
             let label = if enabled { tab.label() } else if pages.loading { t!("Emoji yükleniyor…") } else { t!("Emoji kullanılamıyor") };
             let width = if icons { available / 4. } else { widths[i] + (available - total) / 4. };
             let button = div().id(("panel-tab", i)).relative().h(px(34.)).w(px(width)).flex_none()
-                .flex().items_center().justify_center().rounded(px(8.))
+                .flex().items_center().justify_center().rounded(radius::MEDIUM)
                 .text_color(if selected { p.text } else { p.text_secondary })
                 .when(selected, |d| d.font_weight(FontWeight::MEDIUM)
-                    .child(div().absolute().bottom(px(1.)).w(px(20.)).h(px(2.)).rounded(px(1.)).bg(p.accent)))
+                    .child(div().absolute().bottom(px(1.)).w(px(20.)).h(px(2.)).rounded(radius::PILL).bg(p.accent)))
                 .when(selected && pages.tabs, |d| d.border_2().border_color(p.accent).bg(p.selection))
                 .when(!enabled, |d| d.opacity(0.55))
                 .when(enabled, |d| d.cursor_pointer().hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed))
                     .on_click(cx.listener(move |v, _, _, cx| {
                         if v.pages.as_ref().is_some_and(|p| p.generation == generation) { v.select(tab, false, cx); }
                     })))
-                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(label.to_owned()).build(window, cx));
+                .tooltip(move |_, cx| tooltip::label(label, cx));
             header = header.child(if !icons {
                 button.child(div().truncate().child(tab.label()))
             } else if tab == Tab::Kaomoji || tab == Tab::Symbols {
                 button.child(if tab == Tab::Kaomoji { "ツ" } else { "Ω" })
             } else {
                 button.child(Icon::new(if tab == Tab::Emoji { L::FaceGrinning } else { L::ClipboardPaste })
-                    .size(px(17.)).text_color(if selected { p.accent } else { p.text_secondary }))
+                    .size(icon::LG).text_color(if selected { p.accent } else { p.text_secondary }))
             });
         }
-        let close = div().id("emoji-close").size(px(30.)).flex_none().flex().items_center().justify_center()
-            .rounded(px(8.)).cursor_pointer().hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed))
-            .child(Icon::new(L::X).size(px(16.)).text_color(p.text_secondary))
-            .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Kapat").to_owned()).build(window, cx))
+        let close = div().id("emoji-close").size(close_side).flex_none().flex().items_center().justify_center()
+            .rounded(radius::MEDIUM).cursor_pointer().hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed))
+            .child(Icon::new(L::X).size(icon::MD).text_color(p.text_secondary))
+            .tooltip(|_, cx| tooltip::label(t!("Kapat"), cx))
             .on_click(cx.listener(move |_, _, _, cx| cx.defer(move |cx| host::dismiss(generation, cx))));
         let body = v_flex().size_full().p(px(PAD)).opacity(frame.opacity).mt(px(frame.drop_px)).child(header.child(close));
         let page = match pages.tab {
@@ -549,11 +553,11 @@ impl Render for Panel {
     }
 }
 
-fn measure(label: &str, size: f32, font: &SharedString, window: &Window) -> f32 {
+fn measure(label: &str, size: Pixels, font: &SharedString, window: &Window) -> f32 {
     let mut run = window.text_style().to_run(label.len());
     run.font.family = font.clone();
     run.font.weight = FontWeight::MEDIUM;
-    window.text_system().shape_line(label.to_owned().into(), px(size), &[run], None).width.into()
+    window.text_system().shape_line(label.to_owned().into(), size, &[run], None).width.into()
 }
 
 impl Panel {
@@ -569,8 +573,9 @@ impl Panel {
         let searching = c.browse.is_some();
         let typing = c.focus == Focus::Field;
         let revision = c.query.revision;
-        let mut field = h_flex().id("emoji-field").flex_1().min_w_0().h(px(32.)).items_center().pl(px(10.)).pr(px(2.))
-            .gap(px(8.)).bg(p.address_bg).rounded(px(8.)).border_1().border_color(if typing { p.accent } else { p.border })
+        // The keyboard hook supplies strokes while the document keeps native focus.
+        let mut field = h_flex().id("emoji-field").flex_1().min_w_0().h(input::FORM_HEIGHT).items_center().pl(input::FIELD_X).pr(space::XXS)
+            .gap(space::SM).bg(p.address_bg).rounded(radius::MEDIUM).border(BORDER).border_color(if typing { p.accent } else { p.border })
             .on_mouse_down(MouseButton::Left, cx.listener(|v, _, _, cx| {
                 if let Some(c) = &mut v.content {
                     c.focus = Focus::Field;
@@ -579,9 +584,9 @@ impl Panel {
                     cx.notify();
                 }
             }))
-            .child(Icon::new(L::Search).size(px(16.)).text_color(if typing { p.accent } else { p.text_secondary }));
+            .child(Icon::new(L::Search).size(icon::MD).text_color(if typing { p.accent } else { p.text_secondary }));
         let mut line = h_flex().flex_1().min_w_0().items_center().overflow_hidden().whitespace_nowrap();
-        let caret = div().w(px(1.)).h(px(16.)).flex_none().bg(p.accent);
+        let caret = div().w(BORDER).h(px(16.)).flex_none().bg(p.accent);
         if !searching && c.query.accent.is_none() {
             let prompt = if c.keyboard.ime { t!("Doğrudan yazın veya İngilizce arayın") } else { t!("Emoji ara") };
             line = line.when(typing, |d| d.child(caret))
@@ -598,14 +603,14 @@ impl Panel {
         field = field.child(line);
         if searching {
             field = field.child(div().id("emoji-clear").size(px(28.)).flex_none().flex().items_center().justify_center()
-                .rounded(px(6.)).cursor_pointer().hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed))
+                .rounded(radius::SMALL).cursor_pointer().hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed))
                 .when(c.focus == Focus::Action, |d| d.border_2().border_color(p.accent))
-                .child(Icon::new(L::X).size(px(14.)).text_color(p.text_secondary))
+                .child(Icon::new(L::X).size(icon::SM).text_color(p.text_secondary))
                 .on_hover(cx.listener(|v, on: &bool, _, cx| v.preview(Preview::Clear, *on, cx)))
                 .on_click(cx.listener(|v, _, _, cx| v.clear(cx))));
         }
-        let tone = div().id("emoji-tone").size(px(32.)).flex_none().flex().items_center().justify_center()
-            .rounded(px(8.)).bg(if picking { p.selection } else { p.address_bg }).cursor_pointer()
+        let tone = div().id("emoji-tone").size(input::FORM_HEIGHT).flex_none().flex().items_center().justify_center()
+            .rounded(radius::MEDIUM).bg(if picking { p.selection } else { p.address_bg }).cursor_pointer()
             .when(c.focus == Focus::Tone, |d| d.border_2().border_color(p.accent))
             .hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed))
             .child(div().font_family("Segoe UI Emoji").text_size(px(19.)).child(tones[c.tone as usize].0))
@@ -616,7 +621,7 @@ impl Panel {
                     cx.notify();
                 }
             }));
-        let search = h_flex().w_full().h(px(SEARCH)).flex_none().items_center().px(px(4.)).gap(px(8.)).child(field).child(tone);
+        let search = h_flex().w_full().h(px(SEARCH)).flex_none().items_center().px(space::XS).gap(space::SM).child(field).child(tone);
 
         let slots = if searching || picking { 0 } else { (((l.width - PAD * 2.) / 32.) as usize).min(groups.len()) };
         let start = active.saturating_sub(slots / 2).min(groups.len() - slots);
@@ -630,23 +635,23 @@ impl Panel {
                 let saved = tone == c.tone;
                 let focused = c.focus == Focus::Picker(tone);
                 strip = strip.child(div().id(("emoji-sample", i)).relative().w(px(width)).h(px(34.))
-                    .flex().items_center().justify_center().rounded(px(8.)).cursor_pointer()
+                    .flex().items_center().justify_center().rounded(radius::MEDIUM).cursor_pointer()
                     .when(saved, |d| d.bg(p.selection))
                     .when(focused, |d| d.border_2().border_color(p.accent))
                     .hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed))
                     .child(div().font_family("Segoe UI Emoji").text_size(px(20.)).child(hand))
                     .when(saved, |d| d.child(div().absolute().right(px(0.)).bottom(px(0.)).size(px(13.))
-                        .rounded(px(7.)).bg(p.accent).flex().items_center().justify_center()
+                        .rounded(radius::PILL).bg(p.accent).flex().items_center().justify_center()
                         .child(Icon::new(L::Check).size(px(10.)).text_color(p.accent_text))))
                     .on_hover(cx.listener(move |v, on: &bool, _, cx| v.preview(Preview::Sample(tone), *on, cx)))
-                    .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(label.to_owned()).build(window, cx))
+                    .tooltip(move |_, cx| tooltip::label(label, cx))
                     .on_click(cx.listener(move |v, _, _, cx| v.set_tone(tone, cx))));
             }
         } else if searching {
             let status = if c.query.running { t!("Emoji aranıyor…").to_owned() } else {
                 format!("{} {}", t!("Sonuçlar:"), grid.ids.len())
             };
-            strip = strip.px(px(12.)).text_color(p.text_secondary)
+            strip = strip.px(space::MD).text_color(p.text_secondary)
                 .child(div().truncate().font_weight(FontWeight::MEDIUM).child(status))
                 .when(l.width > 280., |d| d.child(div().truncate().child(t!("Esc ile temizle"))));
         }
@@ -655,11 +660,11 @@ impl Panel {
             let focused = selected && grid.strip;
             let mark = Preview::Category(group);
             strip = strip.child(div().id(("emoji-group", group)).size(px(32.)).flex().items_center().justify_center()
-                .rounded(px(8.)).cursor_pointer()
+                .rounded(radius::MEDIUM).cursor_pointer()
                 .when(selected, |d| d.bg(p.selection))
                 .when(focused, |d| d.border_2().border_color(p.accent))
                 .hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed))
-                .child(Icon::new(groups[group].0).size(px(17.)).text_color(if selected { p.accent } else { p.text_secondary }))
+                .child(Icon::new(groups[group].0).size(icon::LG).text_color(if selected { p.accent } else { p.text_secondary }))
                 .on_hover(cx.listener(move |v, on: &bool, _, cx| v.preview(mark, *on, cx)))
                 .on_click(cx.listener(move |v, _, _, cx| {
                     if let Some(c) = v.content.as_mut().filter(|c| c.browse.is_none() && c.query.revision == revision && c.generation == generation) {
@@ -683,7 +688,7 @@ impl Panel {
                 }
             }));
         if searching && !c.query.running && grid.ids.is_empty() {
-            viewport = viewport.child(v_flex().size_full().items_center().justify_center().gap(px(8.)).px(px(12.))
+            viewport = viewport.child(v_flex().size_full().items_center().justify_center().gap(space::SM).px(space::MD)
                 .when(l.viewport() > 116., |d| d.child(Icon::new(L::SearchSlash).size(px(24.)).text_color(p.text_secondary)))
                 .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(t!("Emoji bulunamadı")))
                 .when(l.viewport() > 76., |d| d.child(div().text_center().text_color(p.text_secondary)
@@ -692,16 +697,16 @@ impl Panel {
         for row in &grid.rows[grid.visible()] {
             let top = row.y - grid.scroll;
             if row.heading {
-                let mut title = div().absolute().top(px(top - TITLE)).left(px(l.inset())).right(px(4.))
+                let mut title = div().absolute().top(px(top - TITLE)).left(px(l.inset())).right(space::XS)
                     .h(px(TITLE)).flex().items_center().justify_between().text_color(p.text_secondary)
                     .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(groups[row.group].1));
                 if grid.has_recent() && row.group == 0 {
-                    title = title.child(div().id("emoji-clear-recent").h(px(TITLE)).px(px(8.)).flex_none()
-                        .flex().items_center().rounded(px(6.)).cursor_pointer()
+                    title = title.child(div().id("emoji-clear-recent").h(px(TITLE)).px(space::SM).flex_none()
+                        .flex().items_center().rounded(radius::SMALL).cursor_pointer()
                         .when(c.focus == Focus::ClearRecent, |d| d.border_2().border_color(p.accent))
                         .hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed))
                         .when(l.width > 280., |d| d.child(t!("Temizle")))
-                        .when(l.width <= 280., |d| d.child(Icon::new(L::ListX).size(px(15.)).text_color(p.text_secondary)))
+                        .when(l.width <= 280., |d| d.child(Icon::new(L::ListX).size(icon::SM).text_color(p.text_secondary)))
                         .on_hover(cx.listener(|v, on: &bool, _, cx| v.preview(Preview::ClearRecent, *on, cx)))
                         .on_click(cx.listener(|v, _, _, cx| v.clear_recent(cx))));
                 }
@@ -716,10 +721,10 @@ impl Panel {
                 let index = c.index.clone();
                 let key = if grid.recent(pos) { "emoji-recent" } else { "emoji-cell" };
                 let cell = div().id((key, id)).absolute().top(px(top)).left(px(l.inset() + col as f32 * CELL))
-                    .size(px(CELL)).flex().items_center().justify_center().cursor_pointer().rounded(px(8.))
+                    .size(px(CELL)).flex().items_center().justify_center().cursor_pointer().rounded(radius::MEDIUM)
                     .when(selected, |d| d.bg(p.selection))
                     .when(ring, |d| d.border_2().border_color(p.accent)
-                        .child(div().absolute().inset_0().rounded(px(6.)).border_1().border_color(p.card_bg)))
+                        .child(div().absolute().inset_0().rounded(radius::SMALL).border(BORDER).border_color(p.card_bg)))
                     .hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed))
                     .child(div().font_family("Segoe UI Emoji").text_size(px(24.)).line_height(px(32.))
                         .whitespace_nowrap().child(c.index.entries()[id].sequence.to_string()))
@@ -730,9 +735,9 @@ impl Panel {
                             v.preview(mark, false, cx);
                         }
                     }))
-                    .tooltip(move |window, cx| {
+                    .tooltip(move |_, cx| {
                         let name = index.words(id).map_or("", |(words, _)| words.name);
-                        gpui_kit::component::tooltip::Tooltip::new(name.to_owned()).build(window, cx)
+                        tooltip::text(name.to_owned(), cx)
                     })
                     .on_click(cx.listener(move |v, _, _, cx| {
                         if v.content.as_ref().is_some_and(|c| c.generation == generation && c.query.revision == revision
@@ -744,11 +749,8 @@ impl Panel {
             }
         }
         let full = grid.rows.last().map_or(0., |r| r.y + CELL);
-        if full > l.viewport() && l.inset() >= 4. {
-            let thumb = (l.viewport() * l.viewport() / full).max(18.);
-            let y = (l.viewport() - thumb) * grid.scroll / (full - l.viewport());
-            viewport = viewport.child(div().absolute().top(px(y)).right(px(1.)).w(px(3.)).h(px(thumb))
-                .rounded(px(2.)).bg(p.text_secondary.opacity(0.35)));
+        if l.inset() >= 4. && let Some(bar) = vertical_indicator(px(l.viewport()), px(full), px(grid.scroll), px(18.), p.text_secondary) {
+            viewport = viewport.child(bar.right(BORDER));
         }
         let current = match c.focus {
             Focus::Tabs => Preview::Empty,
@@ -770,11 +772,11 @@ impl Panel {
             Preview::Empty => "",
             Preview::Cell(id) => c.index.words(id).map_or("", |(words, _)| words.name),
         };
-        let footer = div().w_full().h(px(FOOT)).flex_shrink_0().px(px(12.)).border_t_1().border_color(p.divider)
+        let footer = div().w_full().h(px(FOOT)).flex_shrink_0().px(space::MD).border_t(BORDER).border_color(p.divider)
             .flex().items_center().overflow_hidden();
         let footer = if searching && !c.query.running && grid.ids.is_empty() && !picking
             && c.focus != Focus::Tone && c.hover != Some(Preview::Tone) {
-            footer.id("emoji-reset").justify_center().cursor_pointer().rounded(px(8.))
+            footer.id("emoji-reset").justify_center().cursor_pointer().rounded(radius::MEDIUM)
                 .hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed))
                 .child(div().truncate().font_weight(FontWeight::MEDIUM).child(t!("Emoji aramasını temizle")))
                 .on_click(cx.listener(|v, _, _, cx| v.clear(cx))).into_any_element()
