@@ -562,9 +562,35 @@ fn repair_taskbar_tab_icon(pin: &mut OwnPin) -> bool {
     true
 }
 
+/// A pin saved from a desktop shortcut before issue 3843 was fixed holds no program and no app id. Its running window had
+/// nothing to match and stood beside the pin as a second icon. The shortcut it starts is read again and what it says is
+/// kept. An icon the user chose himself is left alone. Pure with the reading given.
+fn repair_link_pins(pins: &mut [OwnPin], resolve: impl Fn(&Path, &str) -> Option<PinnedApp>) -> usize {
+    let mut count = 0;
+    for pin in pins {
+        if pin.exe.is_some() || pin.aumid.is_some() {
+            continue;
+        }
+        let LaunchRec::Link { path } = &pin.launch else { continue };
+        let path = path.clone();
+        let Some(read) = resolve(&path, &pin.name) else { continue };
+        if read.exe.is_none() && read.aumid.is_none() {
+            continue;
+        }
+        pin.exe = read.exe.clone();
+        pin.aumid = read.aumid.clone();
+        if matches!(&pin.icon, IconRec::File { path: icon } if *icon == path) {
+            pin.icon = OwnPin::from_pinned(&read).icon;
+        }
+        count += 1;
+    }
+    count
+}
+
 /// Points the pins whose program moved to a newer version folder ([`relocated`]) at it: the program it starts and the program a
 /// running window is matched by and the icon file when it was the program. It also repairs a Firefox pin saved with a taskbartabs
-/// site picture. Writes the file when something changed. Blocks on disk so it belongs on a worker thread.
+/// site picture and a desktop shortcut pin saved with no program to match its window by (issue 3843). Writes the file when
+/// something changed. Blocks on disk so it belongs on a worker thread.
 /// Returns how many pins changed.
 pub fn heal(path: &Path) -> usize {
     let _guard = LOCK.lock().unwrap_or_else(|p| p.into_inner());
@@ -573,6 +599,8 @@ pub fn heal(path: &Path) -> usize {
         std::fs::read_dir(d).map(|r| r.flatten().filter(|e| e.path().is_dir()).map(|e| e.path()).collect()).unwrap_or_default()
     };
     let mut changed = repair_store_pins(&mut file.pins, super::identity::store_id);
+    changed += repair_link_pins(&mut file.pins, super::pins::pinned_from_shortcut);
+    changed += repair_link_pins(&mut file.left, super::pins::pinned_from_shortcut);
     for pin in file.pins.iter_mut().chain(file.left.iter_mut()) {
         if repair_taskbar_tab_icon(pin) {
             log::info!("dock: the pin of {} got its own icon back", pin.name);
@@ -784,6 +812,33 @@ mod tests {
         assert_eq!(repair_store_pins(&mut pins, |_| Some(id.into())), 1);
         assert_eq!(pins[0].launch, LaunchRec::Packaged { id: id.into() });
         assert_eq!(pins[1], named("other_family!app"));
+    }
+
+    #[test]
+    fn a_desktop_shortcut_pin_saved_without_its_program_learns_it_from_the_shortcut() {
+        // issue 3843: the pin of a desktop shortcut with its own icon was saved with no program and no app id. The app
+        // running stood beside it as a second icon. The shortcut says both and its icon location too.
+        let link = PathBuf::from(r"C:\pins\YapFast.lnk");
+        let saved = OwnPin { name: "YapFast".into(), aumid: None, exe: None,
+            launch: LaunchRec::Link { path: link.clone() }, icon: IconRec::File { path: link.clone() } };
+        let known = OwnPin { exe: Some(r"c:\apps\other.exe".into()), ..saved.clone() };
+        let unreadable = OwnPin { name: "Gone".into(), launch: LaunchRec::Link { path: PathBuf::from(r"C:\pins\Gone.lnk") }, ..saved.clone() };
+        let mut pins = vec![saved, known.clone(), unreadable.clone()];
+        let read = |path: &Path, name: &str| {
+            (path == link).then(|| PinnedApp {
+                name: name.into(),
+                aumid: None,
+                exe: Some(r"c:\apps\yapfast.exe".into()),
+                launch: Launch::Link(path.to_path_buf()),
+                icon: IconSource::Resource { file: PathBuf::from(r"C:\icons\mine.ico"), index: 0 },
+            })
+        };
+        assert_eq!(repair_link_pins(&mut pins, read), 1);
+        assert_eq!(pins[0].exe.as_deref(), Some(r"c:\apps\yapfast.exe"));
+        assert_eq!(pins[0].icon, IconRec::Resource { file: PathBuf::from(r"C:\icons\mine.ico"), index: 0 }, "the chosen icon stays");
+        assert_eq!(pins[1], known, "a pin that knows its program is left alone");
+        assert_eq!(pins[2], unreadable, "a shortcut that cannot be read changes nothing");
+        assert_eq!(repair_link_pins(&mut pins, read), 0, "nothing more to repair");
     }
 
     #[test]
