@@ -6708,7 +6708,8 @@ impl Workspace {
             const TERMINAL_ADMIN: u32 = 2;
             let row = |id: u32, label: &str| rf_win::ctxmenu::ExtraItem { id, label: label.to_string(), enabled: true };
             let extra = if crate::ctx_menu::can_open_terminal(&path) {
-                vec![row(TERMINAL, crate::t!("Terminalde aç")), row(TERMINAL_ADMIN, crate::t!("Terminalde yönetici olarak aç"))]
+                let (open, admin) = crate::ctx_menu::terminal_labels();
+                vec![row(TERMINAL, open), row(TERMINAL_ADMIN, admin)]
             } else {
                 Vec::new()
             };
@@ -6805,11 +6806,8 @@ impl Workspace {
         }
         // (a folder pinned from inside an archive, a pinned FTP folder: no terminal can start there)
         if crate::ctx_menu::can_open_terminal(&path) {
-            items.push(Item::action(t!("Terminalde aç"), MenuIcon::Lucide(L::SquareTerminal), with(|_, p, _, _| crate::ctx_menu::open_terminal(p))));
-            // (Linux has no administrator terminal to open: see `ctx_menu::with_admin_terminal`)
-            if !cfg!(target_os = "linux") {
-                items.push(Item::action(t!("Terminalde yönetici olarak aç"), MenuIcon::Lucide(L::ShieldCheck), with(|_, p, _, _| crate::ctx_menu::open_terminal_admin(p))));
-            }
+            // (the file list's rows: named for the terminal chosen, "as administrator" as the row's side button)
+            items.extend(crate::ctx_menu::terminal_rows(&path));
         }
         // a drive's disk usage, in a tab of its own (it was offered only on Home: a Discord report)
         if path.parent().is_none() && !rf_win::localized::is_network(&path) {

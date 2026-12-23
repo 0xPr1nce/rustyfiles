@@ -1143,6 +1143,16 @@ fn with_admin_terminal(row: Item, dir: &std::path::Path) -> Item {
     row.side(L::ShieldCheck, terminal_labels().1, true, move |_, _| open_terminal_admin(d.clone()))
 }
 
+/// The terminal rows of a menu for `dir`: "Open in terminal" (named for the terminal chosen) with "as administrator" as its side
+/// button, and inalterm's own row where `inalterm_row` wants it. For the menus that are not the file list's (the sidebar), which
+/// had two rows of their own, always named for Windows Terminal (the user, 2026-12-23).
+pub(crate) fn terminal_rows(dir: &std::path::Path) -> Vec<Item> {
+    let d = dir.to_path_buf();
+    let mut rows = vec![with_admin_terminal(Item::action(terminal_labels().0, icon(L::SquareTerminal), move |_, _| open_terminal(d.clone())), dir)];
+    rows.extend(inalterm_row(dir));
+    rows
+}
+
 /// The "Open in inalterm" row beside the terminal's own, with its administrator button: only while inalterm is installed and is NOT
 /// the terminal chosen. When it is, the terminal row itself is inalterm's (`terminal_labels`) and a second one showed the same row
 /// twice (the user, 2026-12-23); and the row had no way to start inalterm as administrator.
