@@ -3543,7 +3543,7 @@ pub const EN: &[(&str, &str)] = &[
     // an FTP server's login (issues 2149, 4785): English in both places, the Turkish is for the maintainer
     ("FTP server is waiting for an answer", "FTP server is waiting for an answer"),
     ("Sign in to {server}", "Sign in to {server}"),
-    ("User name", "User name"),
+    ("Kullanıcı adı", "User name"),
     ("Enter a user name.", "Enter a user name."),
     ("The server did not accept this sign-in. Try again.", "The server did not accept this sign-in. Try again."),
     ("The server asks for a sign-in. It is kept until rustyfiles closes and is not saved.", "The server asks for a sign-in. It is kept until rustyfiles closes and is not saved."),

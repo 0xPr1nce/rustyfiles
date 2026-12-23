@@ -24,7 +24,7 @@ impl Form {
     fn new(with_name: bool, submit: Rc<dyn Fn(&mut Window, &mut App)>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut fields = Vec::new();
         if with_name {
-            fields.push(cx.new(|cx| InputState::new(window, cx).placeholder(t!("User name"))));
+            fields.push(cx.new(|cx| InputState::new(window, cx).placeholder(t!("Kullanıcı adı"))));
         }
         fields.push(cx.new(|cx| InputState::new(window, cx).placeholder(t!("Parola")).masked(true)));
         let subs = fields
