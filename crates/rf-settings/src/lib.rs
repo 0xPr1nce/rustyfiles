@@ -1725,6 +1725,8 @@ pub struct Settings {
     /// A click on a folder in the bookmarks bar opens it in a new tab instead of the one in front (issues 4478 and 5232). A switch of
     /// its own, not `open_folders_in_new_tab`: some want every bookmark in a tab of its own and the folders inside it to open in place.
     pub bookmarks_in_new_tab: bool,
+    /// The same for a click on a place in the sidebar, its folder tree included (issue 5232).
+    pub sidebar_in_new_tab: bool,
     pub confirm_delete: DeletePref,
     /// Delete (the key, the menu, the toolbar) sends to the Recycle Bin; off, it deletes permanently, as Shift+Delete always does
     /// (issue 458: to free the space at once). The question before a permanent delete follows `confirm_delete`.
@@ -2679,6 +2681,7 @@ impl Default for Settings {
             single_click: ClickPref::Never,
             open_folders_in_new_tab: false,
             bookmarks_in_new_tab: false,
+            sidebar_in_new_tab: false,
             confirm_delete: DeletePref::PermanentOnly,
             delete_to_bin: true,
             warn_extension_change: true,

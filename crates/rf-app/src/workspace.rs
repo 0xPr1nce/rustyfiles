@@ -2358,7 +2358,7 @@ fn same_place(a: &Location, b: &Location, this_pc_opens_home: bool) -> bool {
     norm(a) == norm(b)
 }
 
-/// Whether a plain click on a place outside the file list (a bookmark) opens a tab for `to`, with that surface's setting `on`
+/// Whether a plain click on a place outside the file list (a bookmark, the sidebar) opens a tab for `to`, with that surface's setting `on`
 /// (issue 5232). Not in an Open / Save dialog: the click says where to pick or save, and a tab left behind would look like a click that
 /// did nothing. Not for the place in front, which would only be there twice, nor for the pages a window has once, which follow
 /// `pages_in_new_tab`.
@@ -3670,7 +3670,7 @@ impl Workspace {
         self.open_tab_beside(loc, None, front, window, cx);
     }
 
-    /// A place of the sidebar in a tab of its own (the middle button or Ctrl+click).
+    /// A place of the sidebar in a tab of its own (the middle button, Ctrl+click, or a click with `sidebar_in_new_tab` on).
     fn open_place_tab(&mut self, loc: Location, shift: bool, window: &mut Window, cx: &mut Context<Self>) {
         // Home and the Recycle Bin that are open already: their tab comes forward, no second one (issue 300)
         if matches!(loc, Location::Home | Location::RecycleBin)
@@ -8897,9 +8897,10 @@ impl Workspace {
                         .child(Icon::new(L::Eject).size(icon::SM).text_color(p.text_tertiary)),
                 )
             })
-            // Ctrl: in a new tab, as in Explorer, the folder tree and the bookmarks bar (issue 5400)
+            // Ctrl: in a new tab, as in Explorer, the folder tree and the bookmarks bar (issue 5400); a plain click too with the setting
             .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
-                if !ev.modifiers().control {
+                let on = cx.global::<crate::settings::Settings>().sidebar_in_new_tab;
+                if !ev.modifiers().control && !this.click_opens_tab(on, &target, cx) {
                     this.navigate(target.clone(), window, cx);
                 } else if ev.click_count() < 2 {
                     // (not for the second click of a double click: the first one's tab is enough)
