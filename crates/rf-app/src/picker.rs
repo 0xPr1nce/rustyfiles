@@ -370,10 +370,15 @@ pub(crate) fn pasted_text(ws: &mut Workspace, text: &str, window: &mut Window, c
     if name.is_empty() {
         return;
     }
+    if let Some(u) = &s.uia {
+        u.set_name(&name);
+    }
     s.name.update(cx, |st, cx| {
         st.set_value(name, window, cx);
         st.focus(window, cx);
     });
+    // (a value set from here sends the box no Change, so the names that begin with it were never offered as when typed, issue 4350)
+    suggest(ws, cx);
 }
 
 #[cfg(test)]
