@@ -3,8 +3,10 @@
 //! Everything here can wait on another program (a window that does not answer, a shell extension), so call it from a worker thread,
 //! never from the UI thread. COM is initialised on the calling thread by the functions that need it.
 
-use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindow, SW_MINIMIZE, SW_RESTORE, ShowWindowAsync};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GW_OWNER, GetClassNameW, GetLastActivePopup, GetWindow, IsIconic, IsWindow, IsWindowVisible, PostMessageW, SC_MINIMIZE, SC_RESTORE, SW_MINIMIZE, SW_RESTORE, ShowWindowAsync, WM_SYSCOMMAND,
+};
 
 use super::model::{ClickAction, IconSource, Launch};
 
@@ -199,29 +201,136 @@ fn disable_transitions(h: HWND, disabled: bool) -> bool {
         .is_ok()
 }
 
+/// How a window should be restored or minimized (issue 4818).
+///
+/// Classic Delphi applications (such as EZDML) route taskbar minimization and restoration through a hidden/0x0 `TApplication`
+/// window (either the task window itself or the window's `GW_OWNER`). Calling `ShowWindowAsync(SW_RESTORE)` directly on
+/// `TApplication` un-minimizes that 0x0 window without running Delphi's `WM_SYSCOMMAND(SC_RESTORE)` handler
+/// (`Application.Restore`), leaving the main form hidden. Posting `WM_SYSCOMMAND` with `SC_RESTORE` (as Explorer's taskbar does)
+/// restores both `TApplication` and its owned forms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RestorePlan {
+    /// Normal Win32 window: `ShowWindowAsync(target, SW_RESTORE)` as before.
+    ShowWindow(isize),
+    /// Delphi `TApplication` window: `PostMessageW(target, WM_SYSCOMMAND, SC_RESTORE, 0)`.
+    SysCommand(isize),
+}
+
+impl RestorePlan {
+    pub(crate) fn target(self) -> isize {
+        match self {
+            RestorePlan::ShowWindow(h) | RestorePlan::SysCommand(h) => h,
+        }
+    }
+}
+
+pub(crate) fn is_delphi_app_class(class: &str) -> bool {
+    class.eq_ignore_ascii_case("TApplication")
+}
+
+/// Pure decision for [`restore_target_async`] and [`is_minimized_target`]: returns which handle to restore and how, plus whether
+/// it is currently minimized.
+pub(crate) fn plan_restore(hwnd: isize, class: &str, owner: Option<(isize, &str, bool)>, hwnd_minimized: bool) -> (RestorePlan, bool) {
+    if is_delphi_app_class(class) {
+        return (RestorePlan::SysCommand(hwnd), hwnd_minimized);
+    }
+    if let Some((owner_hwnd, owner_class, owner_minimized)) = owner
+        && owner_hwnd != 0
+        && is_delphi_app_class(owner_class)
+    {
+        return (RestorePlan::SysCommand(owner_hwnd), owner_minimized || hwnd_minimized);
+    }
+    (RestorePlan::ShowWindow(hwnd), hwnd_minimized)
+}
+
+fn class_of(h: HWND) -> String {
+    let mut buf = [0u16; 64];
+    let n = unsafe { GetClassNameW(h, &mut buf) };
+    if n <= 0 { String::new() } else { String::from_utf16_lossy(&buf[..n as usize]) }
+}
+
+/// The hidden `TApplication` window behind `h` (either `h` itself or its `GW_OWNER`), when `h` belongs to a classic Delphi app.
+fn delphi_app_window(h: HWND) -> Option<HWND> {
+    if is_delphi_app_class(&class_of(h)) {
+        return Some(h);
+    }
+    let owner = unsafe { GetWindow(h, GW_OWNER) }.ok()?;
+    if !owner.is_invalid() && is_delphi_app_class(&class_of(owner)) { Some(owner) } else { None }
+}
+
+fn inspect_restore(h: HWND) -> (RestorePlan, bool) {
+    let class = class_of(h);
+    let owner_hwnd = unsafe { GetWindow(h, GW_OWNER) }.ok().filter(|o| !o.is_invalid());
+    let owner_info = owner_hwnd.map(|o| (o.0 as isize, class_of(o), unsafe { IsIconic(o).as_bool() }));
+    let hwnd_min = unsafe { IsIconic(h).as_bool() };
+    plan_restore(h.0 as isize, &class, owner_info.as_ref().map(|(oh, c, m)| (*oh, c.as_str(), *m)), hwnd_min)
+}
+
+/// Whether `h` (or its Delphi `TApplication` owner) is minimized.
+pub(crate) fn is_minimized_target(h: HWND) -> bool {
+    inspect_restore(h).1
+}
+
+/// The handle to restore (the window itself, or its Delphi `TApplication` owner).
+pub(crate) fn restore_target(h: HWND) -> HWND {
+    HWND(inspect_restore(h).0.target() as *mut _)
+}
+
+/// Asks to restore `h` (or its Delphi `TApplication` owner via `WM_SYSCOMMAND`/`SC_RESTORE`) without blocking on the target thread.
+/// Returns `(restore_hwnd, minimized, accepted)`.
+pub(crate) fn restore_target_async(h: HWND) -> (HWND, bool, bool) {
+    let (plan, minimized) = inspect_restore(h);
+    let target = HWND(plan.target() as *mut _);
+    if !minimized {
+        return (target, false, false);
+    }
+    let accepted = match plan {
+        RestorePlan::ShowWindow(_) => unsafe { ShowWindowAsync(target, SW_RESTORE).as_bool() },
+        RestorePlan::SysCommand(_) => unsafe { PostMessageW(Some(target), WM_SYSCOMMAND, WPARAM(SC_RESTORE as usize), LPARAM(0)).is_ok() },
+    };
+    (target, true, accepted)
+}
+
+/// The visible window to give focus to after restoring `h`: for a Delphi `TApplication` window (which is 0x0), its last active
+/// visible owned form; for any other window, `h` itself.
+pub(crate) fn focus_target(h: HWND) -> HWND {
+    let Some(app) = delphi_app_window(h) else { return h };
+    let popup = unsafe { GetLastActivePopup(app) };
+    if !popup.is_invalid() && popup != app && unsafe { IsWindowVisible(popup).as_bool() } { popup } else { h }
+}
+
 /// Brings a task window to the front and gives it the keyboard; a minimised one is restored first. The restore is asked
 /// without waiting (a window that hangs must not hang the dock).
 pub fn activate(hwnd: isize) {
     let h = HWND(hwnd as *mut _);
-    let (minimized, taken, disabled) = unsafe {
+    let (restore_h, minimized, taken, disabled) = unsafe {
         if !IsWindow(Some(h)).as_bool() {
             return;
         }
-        let minimized = IsIconic(h).as_bool();
+        let (plan, minimized) = inspect_restore(h);
+        let restore_h = HWND(plan.target() as *mut _);
         // Issue 2086: no animation for the restore where it never gets on the screen (`restore_without_animation`)
         let shell = crate::shellhost::mode::detect() == crate::shellhost::ShellMode::Shell;
-        let disabled = minimized && restore_without_animation(shell, crate::osver::is_win11()) && disable_transitions(h, true);
-        (minimized, minimized && ShowWindowAsync(h, SW_RESTORE).as_bool(), disabled)
+        let disabled = minimized && restore_without_animation(shell, crate::osver::is_win11()) && disable_transitions(restore_h, true);
+        let taken = if !minimized {
+            false
+        } else {
+            match plan {
+                RestorePlan::ShowWindow(_) => ShowWindowAsync(restore_h, SW_RESTORE).as_bool(),
+                RestorePlan::SysCommand(_) => PostMessageW(Some(restore_h), WM_SYSCOMMAND, WPARAM(SC_RESTORE as usize), LPARAM(0)).is_ok(),
+            }
+        };
+        (restore_h, minimized, taken, disabled)
     };
     if taken {
         // Issue 2086: the restore is carried out by the window's own thread, later. Asked for the foreground while it is still
         // minimised, Windows gave it nothing, and the window came up behind the others until the next key or click. A short wait,
         // given up on a window that does not answer.
-        wait_restored(h, std::time::Duration::from_millis(400));
+        wait_restored(restore_h, std::time::Duration::from_millis(400));
     }
     // (the window's own animations again, once the restore is done or given up on; the attribute cannot be read, so this is "on")
     if disabled {
-        disable_transitions(h, false);
+        disable_transitions(restore_h, false);
     }
     // Issue 2086: after Show Desktop the desktop stands above the programs until one of them gets the foreground (and only a second
     // after Win+D). When Windows refused the dock that foreground, the restored window stayed under the desktop. The user asked
@@ -231,8 +340,8 @@ pub fn activate(hwnd: isize) {
         crate::desktop::cover::reinsert_all();
     }
     match way(minimized, taken) {
-        Way::AltTab => unsafe { windows::Win32::UI::WindowsAndMessaging::SwitchToThisWindow(h, true) },
-        Way::Front => crate::window::bring_to_front(hwnd),
+        Way::AltTab => unsafe { windows::Win32::UI::WindowsAndMessaging::SwitchToThisWindow(restore_h, true) },
+        Way::Front => crate::window::bring_to_front(focus_target(h).0 as isize),
     }
 }
 
@@ -246,8 +355,18 @@ fn wait_restored(h: HWND, limit: std::time::Duration) {
 
 /// Minimises a task window, without waiting for it.
 pub fn minimize(hwnd: isize) {
+    let h = HWND(hwnd as *mut _);
+    if !unsafe { IsWindow(Some(h)).as_bool() } {
+        return;
+    }
+    if let Some(app) = delphi_app_window(h) {
+        unsafe {
+            let _ = PostMessageW(Some(app), WM_SYSCOMMAND, WPARAM(SC_MINIMIZE as usize), LPARAM(0));
+        }
+        return;
+    }
     unsafe {
-        let _ = ShowWindowAsync(HWND(hwnd as *mut _), SW_MINIMIZE);
+        let _ = ShowWindowAsync(h, SW_MINIMIZE);
     }
 }
 
@@ -386,6 +505,18 @@ mod tests {
         eprintln!("explorer.exe is called {n:?}");
         assert_eq!(friendly_name(&IconSource::Window(5)), None);
         assert_eq!(friendly_name(&IconSource::Shell("shell:RecycleBinFolder".into())), None);
+    }
+
+    #[test]
+    fn delphi_tapplication_and_owned_forms_restore_through_syscommand() {
+        assert_eq!(plan_restore(10, "TApplication", None, true), (RestorePlan::SysCommand(10), true));
+        assert_eq!(plan_restore(10, "tapplication", None, false), (RestorePlan::SysCommand(10), false));
+        // Main form owned by a minimized TApplication: restore the TApplication owner via SC_RESTORE.
+        assert_eq!(plan_restore(20, "TMainForm", Some((10, "TApplication", true)), false), (RestorePlan::SysCommand(10), true));
+        assert_eq!(plan_restore(20, "TMainForm", Some((10, "TApplication", false)), true), (RestorePlan::SysCommand(10), true));
+        // Ordinary Win32 windows keep ShowWindowAsync on themselves.
+        assert_eq!(plan_restore(30, "Notepad", None, true), (RestorePlan::ShowWindow(30), true));
+        assert_eq!(plan_restore(40, "Dialog", Some((30, "Notepad", true)), false), (RestorePlan::ShowWindow(40), false));
     }
 }
 
