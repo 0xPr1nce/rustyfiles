@@ -1488,6 +1488,10 @@ pub const SHELL_PREFIX: &str = "rustyfiles-shell:";
 /// How a tab is kept in the saved session: a folder's path, a search's folder, the Recycle Bin,
 /// Downloads, Settings and shell folders (a phone…) by name; other places come back as Home ("").
 fn session_text(loc: &Location) -> String {
+    // An @ in a remote name is not the end of a URL password.
+    if let Some(folder) = loc.cloud_address().and_then(rf_core::rclone::CloudPath::parse) {
+        return folder.address().to_string_lossy().into_owned();
+    }
     match loc {
         Location::Path(p) => rf_core::history::redact_credentials(&p.to_string_lossy()),
         Location::Search { root, .. } => root.to_string_lossy().into_owned(),
@@ -2461,7 +2465,7 @@ mod new_tab_tests {
 /// the UI thread for seconds); a folder merely named like an archive goes without the button.
 pub(crate) fn tab_terminal_dir(loc: &Location) -> Option<PathBuf> {
     let Location::Path(p) = loc else { return None };
-    (!rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() && !crate::nav_touch::may_hold_archive(p))
+    (!rf_core::rclone::is_cloud(p) && !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() && !crate::nav_touch::may_hold_archive(p))
         .then(|| p.clone())
 }
 
@@ -3396,7 +3400,7 @@ impl Workspace {
             FolderEvent::ToOtherPane(kind, paths) => {
                 if let Some(other) = this.other_pane(emitter) {
                     let dest = match other.read(cx).location() {
-                        Location::Path(p) if !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() => Some(p.clone()),
+                        Location::Path(p) if !rf_core::rclone::is_cloud(p) && !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() => Some(p.clone()),
                         // a phone's (portable device's) folder: Windows' engine copies into it by its parsing name, as a paste does
                         loc @ Location::Shell { parsing, .. } if is_device_folder(loc) => Some(PathBuf::from(parsing)),
                         _ => None,
@@ -3836,7 +3840,9 @@ impl Workspace {
         self.tab_scrolled_to = None;
         // the folder the tab ended on goes to Windows' recent items, so Home's Recent list has it (issue 437: only the last one,
         // not every folder the tab passed through)
-        if let Some(Location::Path(dir)) = self.tabs.get(ix).map(|t| t.view().read(cx).location().clone()) {
+        if let Some(Location::Path(dir)) = self.tabs.get(ix).map(|t| t.view().read(cx).location().clone())
+            && !rf_core::rclone::is_cloud(&dir)
+        {
             std::thread::spawn(move || rf_win::shell::note_recent(&dir));
         }
         if self.tabs.len() <= 1 {
@@ -4594,7 +4600,7 @@ impl Workspace {
                 let kind = if k == TcKey::Copy { rf_win::fileops::Transfer::Copy } else { rf_win::fileops::Transfer::Move };
                 let (paths, renaming) = view.update(cx, |v, _| (v.selection_paths(), v.renaming.is_some()));
                 let target = self.other_pane(&view).and_then(|o| match o.read(cx).location() {
-                    Location::Path(p) if !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() => Some(p.to_string_lossy().into_owned()),
+                    Location::Path(p) if !rf_core::rclone::is_cloud(p) && !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() => Some(p.to_string_lossy().into_owned()),
                     _ => None,
                 });
                 match target {
@@ -4727,6 +4733,13 @@ impl Workspace {
                 QuickJumpEvent::TypedPath(raw) => {
                     if let Some(loc) = parse_location(raw) {
                         match loc {
+                            #[cfg(windows)]
+                            loc if loc.cloud_address().is_some() => {
+                                if this.picker.is_none() && crate::rclone::enabled() {
+                                    this.navigate(loc, window, cx);
+                                }
+                                this.focus_active(window, cx);
+                            }
                             Location::Path(p) => {
                                 let tab = this.active_tab().clone();
                                 let probe = p.clone();
@@ -4904,7 +4917,7 @@ impl Workspace {
             ShelfEvent::Transfer(kind, items) => {
                 let dest = match self.active_tab().read(cx).location() {
                     Location::Path(p)
-                        if !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() =>
+                        if !rf_core::rclone::is_cloud(p) && !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() =>
                     {
                         Some(p.clone())
                     }
@@ -5155,7 +5168,7 @@ impl Workspace {
             return;
         }
         let expanded = expand_env(text.trim());
-        if !rf_win::complete::completable(&expanded) {
+        if rf_core::rclone::is_cloud(Path::new(&expanded)) || !rf_win::complete::completable(&expanded) {
             self.clear_suggestions();
             cx.notify();
             return;
@@ -7485,6 +7498,16 @@ impl Workspace {
     }
 
     fn enter_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A cloud folder has no index root. An empty root would search every local drive.
+        if self.active_tab().read(cx).location().cloud_address().is_some() {
+            self.finish_address_edit();
+            if self.filter_bar {
+                self.filter_input.update(cx, |s, cx| s.focus(window, cx));
+            } else {
+                self.toggle_filter_bar(window, cx);
+            }
+            return;
+        }
         self.search_mode = true;
         self.search_hist_sel = None;
         self.finish_address_edit();
@@ -7536,7 +7559,7 @@ impl Workspace {
         let in_folder = tab.location().path().is_some();
         // only the count is wanted here: selection_summary walks every selected entry (100,000 after Ctrl+A) on every frame
         let sel = tab.selected.len();
-        let has_sel = sel > 0;
+        let has_sel = sel > 0 && tab.location().cloud_address().is_none();
         // inside an archive opened like a folder the Extract button stands on the bar even when it is not turned on, and extracts that
         // archive whatever is selected in it: a ZIP opened by a double click had no way out but the right click on the file outside it
         let in_archive = tab.location().path().is_some_and(|p| crate::archive_view::open_archive_by_name(p).is_some());
@@ -8200,6 +8223,7 @@ impl Workspace {
             }));
         row = row.child(home_icon);
         let chevron = |id: (&'static str, usize), dir: Option<PathBuf>, p: &Palette, cx: &mut Context<Self>| {
+            let cloud = loc.cloud_address().is_some();
             div()
                 .id(id)
                 .h(px(CRUMB_H))
@@ -8212,14 +8236,16 @@ impl Workspace {
                 .on_hover({
                     let dir = dir.clone();
                     cx.listener(move |this, hovered: &bool, window, cx| {
-                        if *hovered {
+                        if *hovered && !cloud {
                             this.crumb_hovered(dir.clone(), window, cx);
                         }
                     })
                 })
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    this.crumb_menu(dir.clone(), window, cx);
+                    if !cloud {
+                        this.crumb_menu(dir.clone(), window, cx);
+                    }
                 }))
         };
         let mut prev_dir: Option<PathBuf> = None;
@@ -8896,8 +8922,9 @@ impl Workspace {
     }
 
     #[cfg(windows)]
-    fn cloud_accounts(&self, accounts: crate::rclone::Accounts, p: &Palette, row_h: f32, cx: &App) -> Option<AnyElement> {
+    fn cloud_accounts(&self, accounts: crate::rclone::Accounts, p: &Palette, row_h: f32, cx: &Context<Self>) -> Option<AnyElement> {
         use crate::rclone::Accounts;
+        use rf_core::rclone::CloudPath;
         let label = match &accounts {
             Accounts::Hidden => return None,
             Accounts::Loading => t!("Bulut hesapları yükleniyor…"),
@@ -8932,13 +8959,25 @@ impl Workspace {
                 .when(!rail, |d| d.child(text().child(label)))
                 .child(Icon::new(if loading { L::LoaderCircle } else { L::RefreshCw }).size(px(16.)).flex_shrink_0()),
         );
-        // A remote name is not a local folder. Keep it out of the shell icon,
-        // pin, drag and keyboard handlers until cloud locations can open.
+        // The regular place row also accepts drops and offers Windows shell actions.
         if let Accounts::Ready(names) = accounts {
+            let active = self.active_tab().read(cx).location().cloud_address().and_then(CloudPath::parse);
             for (i, name) in names.iter().enumerate() {
-                let tip = name.clone();
+                let root = CloudPath::root(name);
+                let tip = if rf_core::rclone::drive_letter(name) {
+                    t!("rclone tek harfli hesap adını sürücü harfi olarak okur. Bu hesabı burada kullanmak için rclone'da yeniden adlandırın.").to_string()
+                } else {
+                    name.clone()
+                };
                 list = list.child(
                     row().id(("sb-rclone", i)).role(Role::ListItem).aria_label(name.clone())
+                        .when(root.is_none(), |d| d.opacity(0.5))
+                        .when(active.as_ref().is_some_and(|a| a.remote() == name), |d| d.bg(p.selection))
+                        .when_some(root, |d, root| d.cursor_pointer().hover(|s| s.bg(p.hover))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.navigate(Location::Path(root.address()), window, cx);
+                                this.focus_active(window, cx);
+                            })))
                         .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
                         .child(Icon::new(L::Cloud).size(px(if rail { 18. } else { 16. })).flex_shrink_0().text_color(p.accent))
                         .when(!rail, |d| d.child(text().text_size(px(size * scale)).text_color(p.text).child(name.clone()))),
@@ -9489,7 +9528,7 @@ impl Workspace {
         }
         let cloud = visible_places(self.places.read(cx).cloud.clone(), &cx.global::<crate::settings::Settings>().hidden_places);
         #[cfg(windows)]
-        let accounts = if shown("cloud") && cx.global::<crate::settings::Settings>().rclone_enabled {
+        let accounts = if self.picker.is_none() && shown("cloud") && cx.global::<crate::settings::Settings>().rclone_enabled {
             crate::rclone::accounts(cx)
         } else {
             crate::rclone::Accounts::Hidden
@@ -9832,7 +9871,7 @@ impl Workspace {
     fn render_statusbar(&mut self, p: &Palette, strip_bar_w: Option<f32>, window: AnyWindowHandle, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let in_folder = {
             let loc = self.active_tab().read(cx).location();
-            loc.path().is_some() || matches!(loc, Location::Tag(_) | Location::Library { .. })
+            loc.path().is_some() || loc.cloud_address().is_some() || matches!(loc, Location::Tag(_) | Location::Library { .. })
         };
         let dur_enabled = cx.global::<crate::settings::Settings>().statusbar_media_duration;
         self.active_tab().update(cx, |tab, cx| tab.sync_selection_duration(in_folder && dur_enabled, cx));
@@ -11174,6 +11213,16 @@ fn render_backend_badge(p: &Palette) -> impl IntoElement + use<> {
 /// "C:\Users\x" → [("C:", C:\), ("Users", C:\Users), ("x", C:\Users\x)]
 /// The address bar's crumbs: one per folder of `path`, named as Explorer names them, or with `real` as on the disk (issue 442).
 fn breadcrumbs(path: &Path, real: bool) -> Vec<(String, Location)> {
+    if rf_core::rclone::is_cloud(path) {
+        let mut crumbs = Vec::new();
+        let mut folder = rf_core::rclone::CloudPath::parse(path);
+        while let Some(c) = folder {
+            crumbs.push((c.name().to_string(), Location::Path(c.address())));
+            folder = c.parent();
+        }
+        crumbs.reverse();
+        return crumbs;
+    }
     // A server without a share (`\\synology`) is no UNC prefix to Rust: its parts are a root and a name, and rebuilt from them
     // the crumb led to `\synology`, which a pin then kept (discussion 737). It is one crumb, the server itself.
     if let Some(server) = rf_win::network::server_root(path) {
@@ -11233,6 +11282,9 @@ pub(crate) fn untargeted_launch_tab(settings: &crate::settings::Settings) -> Loc
 
 fn parse_location(text: &str) -> Option<Location> {
     let t = text.trim().trim_matches('"');
+    if cfg!(windows) && rf_core::rclone::is_cloud(Path::new(t)) {
+        return rf_core::rclone::CloudPath::parse(Path::new(t)).map(|p| Location::Path(p.address()));
+    }
     if t.is_empty() {
         return None;
     }
@@ -12800,6 +12852,22 @@ mod tests {
         assert_eq!(tab_path_shown(r"\\synology\series\a very long folder name\episode", 300., &measure), r"\\synology\series\…\episode");
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn cloud_crumbs_and_restored_tabs_keep_the_account() {
+        let loc = parse_location(r"RCLONE:Work@home:\Photos\İzmir").unwrap();
+        assert_eq!(super::session_place(&super::session_text(&loc)), loc);
+        assert!(super::tab_terminal_dir(&loc).is_none());
+        assert!(parse_location("rclone:C:Windows").is_none());
+        assert!(parse_location("rclone:work:../other").is_none());
+        let crumbs = breadcrumbs(loc.cloud_address().unwrap(), false);
+        assert_eq!(crumbs, vec![
+            ("Work@home".into(), Location::Path("rclone:Work@home:".into())),
+            ("Photos".into(), Location::Path("rclone:Work@home:Photos".into())),
+            ("İzmir".into(), loc),
+        ]);
+    }
+
     #[test]
     fn crumbs() {
         // the names are read on a worker in the app (FolderView::warm_labels); here the same call, first
@@ -13779,7 +13847,7 @@ fn dual_pane_allowed(is_picker: bool, is_settings: bool) -> bool {
 /// Whether the Sort & Group menu and the Filter bar apply to `loc`: disk folders and virtual shell folders such as a connected phone
 /// (issue 1084).
 fn can_sort_or_filter(loc: &Location) -> bool {
-    loc.path().is_some() || matches!(loc, Location::Shell { .. })
+    loc.path().is_some() || loc.cloud_address().is_some() || matches!(loc, Location::Shell { .. })
 }
 
 /// Cycles between double-click (`Never`) and single-click (`Always`) opening for the shortcut (issue 2232).

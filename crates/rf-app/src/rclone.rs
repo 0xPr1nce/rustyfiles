@@ -3,6 +3,7 @@
 
 use gpui_kit::AppContext;
 use parking_lot::Mutex;
+use rf_core::{Entry, EntryKind, attrs, rclone::CloudPath};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
@@ -14,6 +15,7 @@ pub const ID: &str = "rclone";
 const STARTUP: Duration = Duration::from_secs(15);
 const REQUEST: Duration = Duration::from_secs(20);
 const MAX_REPLY: u64 = 4 * 1024 * 1024;
+const MAX_LIST: u64 = 32 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloudError {
@@ -26,6 +28,37 @@ pub enum CloudError {
     Unsupported,
     InvalidReply,
     Disconnected,
+    Busy,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Recovery {
+    Setting,
+    Addons,
+    Retry,
+}
+
+impl CloudError {
+    pub fn recovery(self) -> Recovery {
+        match self {
+            Self::Disabled => Recovery::Setting,
+            Self::NotInstalled => Recovery::Addons,
+            _ => Recovery::Retry,
+        }
+    }
+
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Disabled => crate::t!("Bulut hesapları kapalı"),
+            Self::NotInstalled => crate::t!("rclone eklentisi kurulu değil"),
+            Self::Timeout => crate::t!("Bulut klasörü okunurken zaman aşımına uğrandı"),
+            Self::Denied => crate::t!("Bulut klasörüne erişim reddedildi"),
+            Self::Missing => crate::t!("Bulut hesabı veya klasörü bulunamadı"),
+            Self::Busy => crate::t!("Diğer bulut klasörleri yükleniyor"),
+            Self::Startup | Self::Disconnected => crate::t!("rclone yanıt vermedi"),
+            Self::Unsupported | Self::InvalidReply => crate::t!("Bulut klasörü okunamadı"),
+        }
+    }
 }
 
 // Only the launch is shared. A caller never keeps the child alive by keeping
@@ -414,7 +447,7 @@ fn launch(generation: u64, attempt: &Attempt) -> Result<(RcClient, Arc<[String]>
     let client = RcClient { generation, port, authorization: format!("Basic {basic}").into() };
     // Fail closed if this build ignored the authentication flags.
     current(generation)?;
-    let names = check_access(client.post(false, remaining(deadline)?), || client.list_remotes(Some(deadline)))?;
+    let names = check_access(client.post(Request::Probe, remaining(deadline)?), || client.list_remotes(Some(deadline)))?;
     remaining(deadline)?;
     if !attempt.alive() {
         return Err(CloudError::Startup);
@@ -475,17 +508,35 @@ fn agent(timeout: Duration) -> ureq::Agent {
         .build().into()
 }
 
+enum Request<'a> {
+    Probe,
+    Accounts,
+    List(&'a CloudPath),
+}
+
+impl Request<'_> {
+    fn parts(&self) -> (&'static str, Value, u64) {
+        match self {
+            Self::Probe | Self::Accounts => ("config/listremotes", json!({}), MAX_REPLY),
+            Self::List(folder) => ("operations/list", json!({
+                "fs": format!("{}:", folder.remote()), "remote": folder.path(), "opt": {"recurse": false}
+            }), MAX_LIST),
+        }
+    }
+}
+
 impl RcClient {
     // Only the readiness probe is allowed to send a request without credentials.
-    fn post(&self, authenticated: bool, timeout: Duration) -> Result<Vec<u8>, CloudError> {
-        let url = format!("http://127.0.0.1:{}/config/listremotes", self.port);
+    fn post(&self, request: Request<'_>, timeout: Duration) -> Result<Vec<u8>, CloudError> {
+        let (method, body, limit) = request.parts();
+        let url = format!("http://127.0.0.1:{}/{method}", self.port);
         let mut req = agent(timeout).post(url).header("Content-Type", "application/json");
-        if authenticated {
+        if !matches!(request, Request::Probe) {
             req = req.header("Authorization", self.authorization.as_ref());
         }
-        let response = req.send(json!({}).to_string()).map_err(http_error)?;
+        let response = req.send(body.to_string()).map_err(http_error)?;
         status(response.status().as_u16())?;
-        response.into_body().into_with_config().limit(MAX_REPLY).read_to_vec().map_err(http_error)
+        response.into_body().into_with_config().limit(limit).read_to_vec().map_err(http_error)
     }
 
     /// The first call shares the startup deadline. Later reads get their own budget.
@@ -501,15 +552,213 @@ impl RcClient {
             return Err(CloudError::Disconnected);
         }
         let timeout = deadline.map(remaining).transpose()?.unwrap_or(REQUEST).min(REQUEST);
-        let result = self.post(true, timeout).and_then(|bytes| decode_remotes(&bytes));
+        let result = self.post(Request::Accounts, timeout).and_then(|bytes| decode_remotes(&bytes));
         current(self.generation)?;
         result
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Listed {
+    name: String,
+    is_dir: bool,
+    size: Option<i64>,
+    mod_time: Option<String>,
+}
+
+fn decode_list(bytes: &[u8]) -> Result<Vec<Entry>, CloudError> {
+    // An empty Go slice can be null, but an absent list is a failed reply.
+    fn items<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Listed>, D::Error> {
+        use serde::Deserialize;
+        Ok(Option::<Vec<Listed>>::deserialize(d)?.unwrap_or_default())
+    }
+    #[derive(serde::Deserialize)]
+    struct Reply {
+        #[serde(deserialize_with = "items")]
+        list: Vec<Listed>,
+        error: Option<serde::de::IgnoredAny>,
+    }
+    let reply: Reply = serde_json::from_slice(bytes).map_err(|_| CloudError::InvalidReply)?;
+    if reply.error.is_some() {
+        return Err(CloudError::InvalidReply);
+    }
+    reply.list.into_iter().map(|item| {
+        // Only Name belongs to this folder. Path can contain the whole remote path.
+        if !rf_core::rclone::valid_leaf(&item.name) {
+            return Err(CloudError::InvalidReply);
+        }
+        let mut flags = if item.name.starts_with('.') { attrs::HIDDEN } else { 0 };
+        let (kind, size) = if item.is_dir {
+            flags |= attrs::DIRECTORY;
+            (EntryKind::Dir, 0)
+        } else {
+            (EntryKind::File, item.size.unwrap_or(0).max(0) as u64)
+        };
+        let modified = item.mod_time.as_deref().filter(|s| !s.starts_with("0001-01-01T00:00:00"))
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map_or(0, |t| t.timestamp_millis());
+        Ok(Entry::new(&item.name, kind, size, modified, 0, flags))
+    }).collect()
+}
+
+impl Manager {
+    fn authorize(&self, generation: u64, folder: &CloudPath) -> Result<(), CloudError> {
+        if !self.enabled || self.changing || self.generation != generation {
+            return Err(CloudError::Disabled);
+        }
+        match &self.accounts {
+            Accounts::Ready(names) if names.iter().any(|n| n == folder.remote()) => Ok(()),
+            Accounts::Ready(_) => Err(CloudError::Missing),
+            Accounts::Loading => Err(CloudError::Busy),
+            _ => Err(CloudError::Disconnected),
+        }
+    }
+}
+
+pub fn enabled() -> bool {
+    let state = MANAGER.lock();
+    state.enabled && !state.changing
+}
+
+/// A restored tab can point to an uninstalled add-on even with the switch off.
+/// Check the installation on a worker without starting a helper.
+pub fn unavailable() -> CloudError {
+    if program().is_none() { CloudError::NotInstalled } else { CloudError::Disabled }
+}
+
+// Keep stalled providers off GPUI's worker pool and leave room for job control.
+// A queued tab can be closed before its turn, without ever contacting rclone.
+type ReadFolder = Box<dyn FnOnce() + Send>;
+
+fn readers() -> &'static mpsc::SyncSender<ReadFolder> {
+    static READERS: OnceLock<mpsc::SyncSender<ReadFolder>> = OnceLock::new();
+    READERS.get_or_init(|| {
+        let (tx, rx) = mpsc::sync_channel::<ReadFolder>(32);
+        let rx = Arc::new(Mutex::new(rx));
+        for _ in 0..4 {
+            let rx = rx.clone();
+            let _ = std::thread::Builder::new().name("rf-rclone-list".into()).spawn(move || loop {
+                let next = rx.lock().recv();
+                let Ok(read) = next else { break };
+                read();
+            });
+        }
+        tx
+    })
+}
+
+pub fn is_current(generation: u64) -> bool {
+    current(generation).is_ok()
+}
+
+/// Prepare the sorted view on the same worker as the listing.
+pub async fn list<T: Send + 'static>(
+    folder: CloudPath,
+    cancel: Arc<std::sync::atomic::AtomicBool>,
+    prepare: impl FnOnce(Vec<Entry>) -> T + Send + 'static,
+) -> Result<(u64, T), CloudError> {
+    use std::sync::atomic::Ordering;
+    let initial = MANAGER.lock().generation;
+    let (tx, rx) = futures::channel::oneshot::channel();
+    readers().try_send(Box::new(move || {
+        let stopped = || cancel.load(Ordering::Relaxed) || tx.is_canceled();
+        if stopped() || current(initial).is_err() {
+            return;
+        }
+        if program().is_none() {
+            let _ = tx.send(Err(CloudError::NotInstalled));
+            return;
+        }
+        let result = connect().and_then(|client| {
+            // A failed account refresh leaves the child alive. Retry must be
+            // able to rebuild the allowlist without a trip to the sidebar.
+            if matches!(MANAGER.lock().accounts, Accounts::Failed) {
+                let names = client.list_remotes(None)?;
+                MANAGER.lock().publish(client.generation, Ok(names.into()));
+            }
+            MANAGER.lock().authorize(client.generation, &folder)?;
+            if stopped() {
+                return Err(CloudError::Disconnected);
+            }
+            let bytes = client.post(Request::List(&folder), REQUEST)?;
+            current(client.generation)?;
+            if stopped() {
+                return Err(CloudError::Disconnected);
+            }
+            let entries = decode_list(&bytes)?;
+            let view = prepare(entries);
+            MANAGER.lock().authorize(client.generation, &folder)?;
+            Ok((client.generation, view))
+        });
+        let _ = tx.send(result);
+    })).map_err(|_| CloudError::Busy)?;
+    let (generation, view) = rx.await.map_err(|_| CloudError::Disconnected)??;
+    current(generation)?;
+    Ok((generation, view))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn list_addresses_one_level_of_a_known_account() {
+        let work = CloudPath::root("Work").unwrap();
+        let (method, body, limit) = Request::List(&work).parts();
+        assert_eq!(method, "operations/list");
+        assert_eq!(body, json!({"fs":"Work:", "remote":"", "opt":{"recurse":false}}));
+        assert_eq!(limit, MAX_LIST);
+        let sub = work.child("Photos").unwrap().child("İzmir").unwrap();
+        assert_eq!(Request::List(&sub).parts().1, json!({"fs":"Work:", "remote":"Photos/İzmir", "opt":{"recurse":false}}));
+        let mut state = Manager { enabled: true, ..Default::default() };
+        state.publish(0, Ok(vec!["Work".to_string()].into()));
+        assert_eq!(state.authorize(0, &sub), Ok(()));
+        assert_eq!(state.authorize(0, &CloudPath::root("work").unwrap()), Err(CloudError::Missing));
+        state.invalidate();
+        state.publish(1, Ok(vec!["Work".to_string()].into()));
+        assert_eq!(state.authorize(0, &sub), Err(CloudError::Disabled));
+        state.enabled = false;
+        assert_eq!(state.authorize(1, &sub), Err(CloudError::Disabled));
+    }
+
+    #[test]
+    fn listings_use_leaf_names_attributes_and_unix_milliseconds() {
+        let entries = decode_list(r#"{"list":[
+            {"Name":".İzmir","IsDir":true,"Size":12,"ModTime":"0001-01-01T00:00:00Z"},
+            {"Name":"A.txt","Path":"../../other","IsDir":false,"Size":42,"ModTime":"1970-01-01T03:00:01.234567+03:00"},
+            {"Name":"empty","IsDir":false,"Size":-1},
+            {"Name":"other","IsDir":false,"ModTime":"unknown"}
+        ]}"#.as_bytes()).unwrap();
+        assert_eq!(entries.len(), 4);
+        assert!(entries[0].is_dir() && entries[0].is_hidden());
+        assert_eq!(entries[0].attrs, attrs::DIRECTORY | attrs::HIDDEN);
+        assert_eq!((entries[0].size, entries[0].modified_ms), (0, 0));
+        assert_eq!(&*entries[1].name, "A.txt");
+        assert_eq!(entries[1].kind, EntryKind::File);
+        assert_eq!((entries[1].size, entries[1].modified_ms), (42, 1234));
+        for e in &entries[2..] {
+            assert_eq!((e.size, e.modified_ms), (0, 0));
+        }
+    }
+
+    #[test]
+    fn only_an_empty_list_means_an_empty_folder() {
+        for empty in [r#"{"list":[]}"#, r#"{"list":null}"#] {
+            assert!(decode_list(empty.as_bytes()).unwrap().is_empty());
+        }
+        for invalid in ["{}", "oops", r#"{"list":[],"error":"private"}"#, r#"{"list":[{}]}"#,
+            r#"{"list":[{"IsDir":true,"Name":".."}]}"#, r#"{"list":[{"IsDir":false,"Name":"sub/item"}]}"#] {
+            assert_eq!(decode_list(invalid.as_bytes()).unwrap_err(), CloudError::InvalidReply);
+        }
+    }
+
+    #[test]
+    fn a_restored_folder_offers_the_action_that_can_reopen_it() {
+        assert_eq!(CloudError::Disabled.recovery(), Recovery::Setting);
+        assert_eq!(CloudError::NotInstalled.recovery(), Recovery::Addons);
+        assert_eq!(CloudError::Disconnected.recovery(), Recovery::Retry);
+        assert_eq!(CloudError::Timeout.recovery(), Recovery::Retry);
+    }
 
     #[test]
     fn only_the_bound_ipv4_loopback_port_is_used() {

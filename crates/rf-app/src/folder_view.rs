@@ -1819,6 +1819,10 @@ pub struct FolderView {
     pub load_ms: Option<u128>,
     cancel: Arc<AtomicBool>,
     generation: u64,
+    #[cfg(windows)]
+    cloud_generation: Option<u64>,
+    #[cfg(windows)]
+    cloud_recovery: Option<crate::rclone::Recovery>,
     /// Bumped on every navigation; a late watcher for an old folder is discarded.
     watch_gen: u64,
     load_started: Instant,
@@ -2155,7 +2159,8 @@ mod running_scan_tests {
 /// listing has a question or an error to show that the soft swap would swallow. A listing already under
 /// way and a place showing an error take the hard load, as before.
 fn refresh_keeps_place(location: &Location, loading: bool, has_error: bool) -> bool {
-    !loading && !has_error && matches!(location, Location::Path(p) if !rf_win::ftp::is_remote(p) && !crate::archive_view::is_browsable_path(p))
+    !loading && !has_error && location.cloud_address().is_none()
+        && matches!(location, Location::Path(p) if !rf_win::ftp::is_remote(p) && !crate::archive_view::is_browsable_path(p))
 }
 
 /// Whether reading a pane again after a transfer takes the hard load: a server's folder that shows an error. The soft swap leaves
@@ -2198,7 +2203,16 @@ impl FolderView {
             let s = cx.global::<crate::settings::Settings>();
             (s.folders_first, !s.folders_first && s.files_first)
         };
+        #[cfg(windows)]
+        let mut cloud_enabled = cx.global::<crate::settings::Settings>().rclone_enabled;
         cx.observe_global::<crate::settings::Settings>(move |this, cx| {
+            #[cfg(windows)]
+            {
+                let on = cx.global::<crate::settings::Settings>().rclone_enabled;
+                if std::mem::replace(&mut cloud_enabled, on) != on && this.location().cloud_address().is_some() {
+                    this.load(cx);
+                }
+            }
             let s = cx.global::<crate::settings::Settings>();
             let sizes = (s.default_row_size, s.default_grid_size);
             let before = std::mem::replace(&mut default_sizes, sizes);
@@ -2341,6 +2355,10 @@ impl FolderView {
             load_ms: None,
             cancel: Arc::new(AtomicBool::new(false)),
             generation: 0,
+            #[cfg(windows)]
+            cloud_generation: None,
+            #[cfg(windows)]
+            cloud_recovery: None,
             watch_gen: 0,
             load_started: Instant::now(),
             _load_task: None,
@@ -2468,6 +2486,7 @@ impl FolderView {
 
     /// "Bağlantıdan indir…": asks for a link (one on the clipboard is filled in) and downloads it into this folder with HyperDownload.
     pub fn download_from_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.location().cloud_address().is_some() { return }
         let Location::Path(dir) = self.location().clone() else { return };
         crate::hyperdownload::ask_link(dir, window, cx);
     }
@@ -2520,6 +2539,7 @@ impl FolderView {
             Location::DiskUsage(_) => L::ChartPie,
             Location::Downloads => L::ArrowDownToLine,
             Location::WhatsNew => L::Sparkles,
+            Location::Path(p) if rf_core::rclone::is_cloud(p) => L::Cloud,
             Location::Path(p) if rf_win::network::server_root(p).is_some() => L::Server,
             // the archive itself or a folder inside it (name check only: no disk access here, not even for a `.001` name)
             Location::Path(p) if crate::archive_view::is_browsable_path_by_name(p) => L::FileArchive,
@@ -2631,7 +2651,7 @@ impl FolderView {
         }
         // an archive browsed here: Windows' default app for archives can be rustyfiles too (a tip, once; suggest.rs)
         if let Location::Path(path) = &to {
-            if crate::archive_view::may_be_archive_name(path) {
+            if !rf_core::rclone::is_cloud(path) && crate::archive_view::may_be_archive_name(path) {
                 crate::suggest::wanted(crate::suggest::Tip::Archives, cx);
             }
         }
@@ -3469,7 +3489,9 @@ impl FolderView {
         // button it stayed on the screen over the other folder (Discord, 2026-12-10)
         crate::hover_tip::dismiss(cx);
         // every folder landed on (navigating, Back/Forward, a refresh) is remembered for the palette's folder search
-        crate::folder_history::record(self.location());
+        if self.location().cloud_address().is_none() {
+            crate::folder_history::record(self.location());
+        }
         // (Home lists the recent items, which the places read later in a start that opens a folder: see `Places::first_recent`)
         if matches!(self.location(), Location::Home) {
             self.places.update(cx, |p, cx| p.ensure_recent(cx));
@@ -3509,6 +3531,7 @@ impl FolderView {
     /// slow to answer cannot hold the window: until the answer comes the folders show under their real names.
     fn warm_labels(&self, cx: &mut Context<Self>) {
         let (Location::Path(path) | Location::Search { root: path, .. }) = self.location() else { return };
+        if rf_core::rclone::is_cloud(path) { return }
         let paths = crate::nav_touch::label_paths(path);
         if paths.iter().all(|p| rf_win::localized::is_known(p)) {
             return;
@@ -3775,6 +3798,11 @@ impl FolderView {
     }
 
     fn load_inner(&mut self, soft: bool, cx: &mut Context<Self>) {
+        #[cfg(windows)]
+        {
+            self.cloud_generation = None;
+            self.cloud_recovery = None;
+        }
         self.cancel.store(true, Ordering::Relaxed);
         self.cancel = Arc::new(AtomicBool::new(false));
         self.generation += 1;
@@ -3996,6 +4024,49 @@ impl FolderView {
                     msgs.push(m);
                 }
                 let _ = this.update(cx, |v, cx| v.apply(generation, msgs, cx));
+            }));
+            cx.notify();
+            return;
+        }
+        #[cfg(windows)]
+        if let Location::Path(address) | Location::Search { root: address, .. } = self.location()
+            && rf_core::rclone::is_cloud(address)
+        {
+            use crate::rclone::CloudError;
+            let folder = self.location().cloud_address().and_then(rf_core::rclone::CloudPath::parse);
+            let spec = (self.filter.clone(), self.sort, self.group, self.sort_then);
+            self.loading = true;
+            self.load_started = Instant::now();
+            let generation = self.generation;
+            let cancel = self.cancel.clone();
+            self._load_task = Some(cx.spawn(async move |this, cx| {
+                let result = if !crate::rclone::enabled() {
+                    Err(cx.background_spawn(async { crate::rclone::unavailable() }).await)
+                } else if let Some(folder) = folder {
+                    crate::rclone::list(folder, cancel.clone(), move |entries| {
+                        let count = entries.len();
+                        let view = compute_view(&entries, &spec.0, spec.1, spec.3, spec.2, None);
+                        vec![Msg::Batch(entries), Msg::View(view), Msg::Done(Ok(count))]
+                    }).await
+                } else {
+                    Err(CloudError::Missing)
+                };
+                let _ = this.update(cx, |v, cx| {
+                    if cancel.load(Ordering::Relaxed) || v.generation != generation {
+                        return;
+                    }
+                    let msgs = match result {
+                        Ok((service, msgs)) => {
+                            v.cloud_generation = Some(service);
+                            msgs
+                        }
+                        Err(error) => {
+                            v.cloud_recovery = Some(error.recovery());
+                            vec![Msg::Done(Err(error.message().to_string()))]
+                        }
+                    };
+                    v.apply(generation, msgs, cx);
+                });
             }));
             cx.notify();
             return;
@@ -4395,7 +4466,9 @@ impl FolderView {
                         log::info!("live: listed {} entries in {} ms", self.entries.len(), self.load_started.elapsed().as_millis());
                     }
                     if let Err(e) = r {
-                        if let Some(rest) = e.strip_prefix(crate::archive_view::PASSWORD_MARK) {
+                        if self.location().cloud_address().is_some() {
+                            self.error = Some(e);
+                        } else if let Some(rest) = e.strip_prefix(crate::archive_view::PASSWORD_MARK) {
                             // "<0|1><archive path>": ask the workspace to prompt for it
                             let wrong = rest.starts_with('1');
                             let archive = PathBuf::from(&rest[1..]);
@@ -8935,7 +9008,7 @@ impl FolderView {
     /// round for one click.
     fn middle_open(&mut self, vi: usize, shift: bool, at: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(&ei) = self.visible.get(vi) else { return };
-        let Some(p) = self.path_of(ei) else { return };
+        let Some(p) = self.cloud_child(ei).or_else(|| self.path_of(ei)) else { return };
         let front = cx.global::<crate::settings::Settings>().focus_new_tab != shift;
         let tab = move |p: PathBuf| if front { FolderEvent::OpenInFrontTab(Location::Path(p)) } else { FolderEvent::OpenInBackgroundTab(Location::Path(p)) };
         if self.entries[ei as usize].is_dir() {
@@ -9077,7 +9150,25 @@ impl FolderView {
         self.open_after_load = Some(file);
     }
 
+    // Keep the address separate from path_of: that path also feeds preview,
+    // drag, file operations and the shell's menus.
+    fn cloud_child(&self, ei: u32) -> Option<PathBuf> {
+        let folder = rf_core::rclone::CloudPath::parse(self.location().cloud_address()?)?;
+        let item = self.entries.get(ei as usize).filter(|e| e.is_dir())?;
+        Some(folder.child(&item.name)?.address())
+    }
+
     fn open_entry(&mut self, ei: u32, cx: &mut Context<Self>) {
+        if self.location().cloud_address().is_some() {
+            if let Some(path) = self.cloud_child(ei) {
+                if cx.global::<crate::settings::Settings>().open_folders_in_new_tab {
+                    cx.emit(FolderEvent::OpenInNewTab(Location::Path(path)));
+                } else {
+                    self.navigate(Location::Path(path), cx);
+                }
+            }
+            return;
+        }
         if matches!(self.location(), Location::Shell { .. }) && self.open_shell_entry(ei, cx) {
             return;
         }
@@ -9238,7 +9329,7 @@ impl FolderView {
             let mut folders = Vec::new();
             for i in sel {
                 if self.entries[i as usize].is_dir() {
-                    folders.extend(self.path_of(i));
+                    folders.extend(self.cloud_child(i).or_else(|| self.path_of(i)));
                 } else {
                     if let Some(p) = self.path_of(i) {
                         if crate::nav_touch::may_hold_archive(&p) && !p.exists() && crate::archive_view::split(&p).is_some() {
@@ -10536,7 +10627,30 @@ impl FolderView {
         // Details and Grid get a scrollbar over the list (Columns has one list per column).
         let mut list_body = false;
         let body: AnyElement = if let Some(err) = &self.error {
-            if rf_win::ListError::is_no_media_text(err) {
+            if self.location().cloud_address().is_some() {
+                #[cfg(windows)]
+                let label = match self.cloud_recovery {
+                    Some(crate::rclone::Recovery::Setting) => t!("Bulut hesabı ayarını aç"),
+                    Some(crate::rclone::Recovery::Addons) => t!("Eklenti listesini aç"),
+                    _ => t!("Yeniden dene"),
+                };
+                #[cfg(not(windows))]
+                let label = t!("Yeniden dene");
+                v_flex().size_full().items_center().justify_center().gap_2()
+                    .child(Icon::new(L::Cloud).size(px(40.)).text_color(p.text_tertiary))
+                    .child(div().text_color(p.text_secondary).child(err.clone()))
+                    .child(div().id("retry-cloud").role(Role::Button).cursor_pointer().text_color(p.accent)
+                        .child(label).on_click(cx.listener(|this, _, window, cx| {
+                            #[cfg(windows)]
+                            if let Some(action @ (crate::rclone::Recovery::Setting | crate::rclone::Recovery::Addons)) = this.cloud_recovery {
+                                crate::addons_page::show_cloud_settings(action == crate::rclone::Recovery::Setting, window, cx);
+                                cx.emit(FolderEvent::OpenInFrontTab(Location::Settings));
+                                return;
+                            }
+                            this.refresh(cx);
+                        })))
+                    .into_any_element()
+            } else if rf_win::ListError::is_no_media_text(err) {
                 let is_optical = self.location().path().and_then(|path| path.to_str()).and_then(|s| {
                     let s = s.strip_prefix(r"\\?\").unwrap_or(s);
                     let mut chars = s.chars();
@@ -12817,6 +12931,9 @@ fn this_pc_to_home(setting: bool, to: &Location) -> bool {
 }
 
 fn up_reselect_name(cur: &Location, parent: &Location, shell_title: Option<&str>) -> Option<String> {
+    if cur.cloud_address().is_some() {
+        return rf_core::history::child_toward(cur, parent);
+    }
     if let Some(p) = cur.path() {
         return p.file_name().map(|n| n.to_string_lossy().into_owned());
     }
@@ -13505,6 +13622,11 @@ pub(crate) fn open_in_background_sorted(path: PathBuf, key: SortKey, ascending: 
 
 impl Render for FolderView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A hidden tab may have missed both disabling and enabling the add-on.
+        #[cfg(windows)]
+        if self.cloud_generation.is_some_and(|g| !crate::rclone::is_current(g)) {
+            self.load_inner(false, cx);
+        }
         self.tc_on = cx.global::<crate::settings::Settings>().tc_keys;
         self.tc_unmark = cx.global::<crate::settings::Settings>().tc_arrows_unmark;
         // (the tiles' height follows the names' lines, which follow the text size: issue 841)

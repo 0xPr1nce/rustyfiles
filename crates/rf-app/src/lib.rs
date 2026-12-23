@@ -1396,7 +1396,8 @@ pub fn main() {
                 let b = s.trim_end_matches(['\\', '/']).as_bytes();
                 b.len() == 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && rf_win::drives::letter_present(b[0] as char)
             };
-            let server = rf_win::network::server_root(std::path::Path::new(&arg)).is_some()
+            let cloud = rf_core::rclone::is_cloud(std::path::Path::new(&arg));
+            let server = cloud || rf_win::network::server_root(std::path::Path::new(&arg)).is_some()
                 || rf_win::ftp::is_remote(std::path::Path::new(&arg))
                 || present_drive_root;
             let is_dir = if shell_namespace {
@@ -1407,7 +1408,7 @@ pub fn main() {
                 is_dir_bounded(PathBuf::from(&arg), std::time::Duration::from_secs(2))
             };
             // a browsable archive (DirectLook's "rustyfiles'ta aç") opens like a folder, here
-            let archive = !shell_namespace && archive_view::is_browsable(std::path::Path::new(&arg));
+            let archive = !cloud && !shell_namespace && archive_view::is_browsable(std::path::Path::new(&arg));
             if is_dir == Some(false) && !archive {
                 // Explorer opens folders through the verb we took over: what we just handed it may
                 // come straight back. Never ping-pong; a path is then shown here (with its error).
@@ -1516,7 +1517,7 @@ pub fn main() {
     // folder opens at once; the file, if one comes, is selected in it.
     const SHELL_SELECT_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
     let shell_select = match &start {
-        Some(Location::Path(dir)) if select.is_none() && std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_none() && std::env::var_os("RUSTYFILES_INSTANCE").is_none() && rf_win::default_fm::is_enabled(rf_win::default_fm::CLASSES) => {
+        Some(Location::Path(dir)) if !rf_core::rclone::is_cloud(dir) && select.is_none() && std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_none() && std::env::var_os("RUSTYFILES_INSTANCE").is_none() && rf_win::default_fm::is_enabled(rf_win::default_fm::CLASSES) => {
             let (tx, rx) = std::sync::mpsc::channel();
             let dir = dir.clone();
             std::thread::spawn(move || {

@@ -1202,6 +1202,10 @@ fn transfer_inner(
     after: Option<Box<dyn FnOnce(Vec<std::path::PathBuf>, &mut App)>>,
     paste_window: Option<AnyWindowHandle>,
 ) {
+    // A typed destination can bypass the pane. Neither endpoint may reach local or FTP transfers.
+    if rf_core::rclone::is_cloud(&dest) || sources.iter().any(|p| rf_core::rclone::is_cloud(p)) {
+        return;
+    }
     // a move takes the folders away: nothing of ours may hold one under them first (issue 1236; see `delete_ex`)
     if kind == Transfer::Move {
         cx.defer(move |cx| {

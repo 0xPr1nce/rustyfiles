@@ -627,6 +627,19 @@ pub fn open_page(page: Page, cx: &mut App) {
     open_place(nav::from_old(page), cx);
 }
 
+#[cfg(windows)]
+pub(crate) fn open_addons(window: &mut Window, cx: &mut App) {
+    open_page(Page::Addons, cx);
+    if let Some(search) = ui(cx).search.clone() {
+        search.update(cx, |s, cx| s.set_value("", window, cx));
+    }
+    PAGE_SCROLL.with(|s| {
+        if let Some(scroll) = s.borrow().as_ref() {
+            scroll.set_offset(Point::default());
+        }
+    });
+}
+
 /// Opens a place of Settings. A category with one sub-page opens that sub-page (it has no list of cards).
 pub fn open_place(place: Place, cx: &mut App) {
     let subs = nav::subs(place.cat);

@@ -391,6 +391,9 @@ impl FolderView {
 
     /// A shell folder (a phone…) is read-only here: says so and returns true.
     pub(crate) fn shell_read_only(&self, cx: &mut Context<Self>) -> bool {
+        if self.location().cloud_address().is_some() {
+            return true;
+        }
         let shell = matches!(self.location(), rf_core::Location::Shell { .. });
         if shell {
             crate::shell_view::read_only_notice(cx);

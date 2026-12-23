@@ -325,6 +325,17 @@ pub fn ensure_search(window: &mut Window, cx: &mut App) {
 
 impl Global for State {}
 
+#[cfg(windows)]
+pub(crate) fn show_cloud_settings(installed: bool, window: &mut Window, cx: &mut App) {
+    crate::settings_view::open_addons(window, cx);
+    ensure_search(window, cx);
+    let id = crate::rclone::ID;
+    state(cx).open = installed.then(|| id.to_string());
+    if let Some(search) = state(cx).addon_search.clone() {
+        search.update(cx, |s, cx| s.set_value(if installed { id } else { "" }, window, cx));
+    }
+}
+
 fn state(cx: &mut App) -> &mut State {
     if !cx.has_global::<State>() {
         cx.set_global(State::default());
