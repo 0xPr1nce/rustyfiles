@@ -678,7 +678,7 @@ fn open_main_window_handle(
         app_id: Some(installer::window_app_id().into()),
         ..rf_ui::title_bar::window_options()
     };
-    match crate::look::window::open_root_window_now(options, cx, move |window, cx| cx.new(|cx| Workspace::new(start, ipc, window, cx))) {
+    match rf_ui::root::open(options, cx, move |window, cx| cx.new(|cx| Workspace::new(start, ipc, window, cx))) {
         Ok((handle, ws)) => {
             // (the first main window after an update opens the "What's new" tab; a window of a picker or a side process never comes here)
             whats_new::offer(cx);
@@ -1681,6 +1681,7 @@ pub fn main() {
         rf_win::shell::mark_ui_thread();
         start_mark("app running");
         gpui_kit::init(cx);
+        rf_ui::root::init(cx);
         ui_stall::start(cx);
         // (always on and cheap: a line in the log when the window stops answering for a second or more, issue 748)
         rf_win::ui_watch::start(if dock { "dock" } else { "file manager" });

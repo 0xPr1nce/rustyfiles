@@ -8,6 +8,7 @@ mod keys;
 mod layout;
 pub mod look;
 pub mod motion;
+pub mod root;
 pub mod scrollable;
 pub mod scrollbar;
 pub mod selection;

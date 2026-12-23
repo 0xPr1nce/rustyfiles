@@ -544,15 +544,11 @@ impl Palette {
     pub(crate) fn install(&self, family: SharedString, cx: &mut App) {
         let material = crate::settings::popup_material(cx.global::<crate::settings::Settings>().menu_material);
         let ui = self.ui_theme(family, material);
-        let old = cx.try_global::<rf_ui::Theme>();
-        if old.is_some_and(|t| t.same_appearance(&ui)) {
-            return;
-        }
-        // rf-ui-move: step 21 removes this last projection. Only the mode
-        // and inherited font still affect the component root.
-        let mode_changed = old.is_none_or(|t| t.dark != ui.dark);
-        if mode_changed || old.is_some_and(|t| t.font_family != ui.font_family) {
-            sync_controls(&ui, mode_changed, cx);
+        if let Some(old) = cx.try_global::<rf_ui::Theme>() {
+            if old.same_appearance(&ui) {
+                return;
+            }
+            cx.refresh_windows();
         }
         cx.set_global(ui);
     }
@@ -561,21 +557,6 @@ impl Palette {
         let look = Look { dark: self.dark, card: self.card_bg, tint_glass: self.custom_card, black_ground: self.black.then_some(self.window_bg) };
         look.fill(surface, glass.is_none_or(|g| g.fallback()))
     }
-}
-
-// rf-ui-move: remove with the last component root in step 21. A mode change
-// reloads the stock colours, so apply the overrides together after it.
-fn sync_controls(ui: &rf_ui::Theme, mode_changed: bool, cx: &mut App) {
-    use gpui_kit::component::Theme;
-
-    if mode_changed {
-        Theme::change(if ui.dark { WindowAppearance::Dark } else { WindowAppearance::Light }, None, cx);
-    }
-    Theme::update(cx, |t| {
-        // rf-ui-move: step 21 removes the root's fill over Mica and its inherited type.
-        t.background = transparent_black();
-        t.font_family = ui.font_family.clone();
-    });
 }
 
 /// [`window_material`] for a MAIN window: on a Windows without materials it may still have Acrylic, the old blur behind it, when that

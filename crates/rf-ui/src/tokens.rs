@@ -24,6 +24,22 @@ pub mod space {
 
 pub const BORDER: Pixels = px(1.);
 
+#[cfg(any(target_os = "linux", test))]
+pub(crate) mod frame {
+    use gpui::{BoxShadow, Pixels, hsla, px};
+
+    pub const INSET: Pixels = px(20.);
+    pub const RESIZE: Pixels = px(4.);
+
+    pub fn shadow(active: bool) -> [BoxShadow; 2] {
+        let shade = hsla(0., 0., 0., if active { 0.18 } else { 0.126 });
+        [
+            BoxShadow::new(px(0.), px(2.), shade).blur_radius(px(10.)).spread_radius(px(-1.)),
+            BoxShadow::new(px(0.), px(1.), shade).blur_radius(px(3.)),
+        ]
+    }
+}
+
 pub mod dialog {
     use gpui::{Hsla, Pixels, hsla, px};
 

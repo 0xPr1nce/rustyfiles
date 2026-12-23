@@ -39,7 +39,7 @@ pub fn open(cx: &mut App) {
         window_background: crate::theme::window_material(WindowBackgroundAppearance::MicaBackdrop),
         ..rf_ui::title_bar::window_options()
     };
-    let r = crate::look::window::open_root_window_now(opts, cx, |window, cx| {
+    let r = rf_ui::root::open(opts, cx, |window, cx| {
         window.set_window_title("rustyfiles bar (preview)");
         let own = crate::look::window::hwnd_of(window);
         cx.new(|cx| {
