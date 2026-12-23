@@ -33,6 +33,11 @@ pub struct ITouchKeyboardExperienceManager_Vtbl {
 
 /// May wait on Windows. Call on a background thread, never in the keyboard hook or on the UI thread.
 pub fn show(view: View) -> Result<()> {
+    show_if(view, || true)
+}
+
+/// Resolving the shell service can outlast the foreground window or a second press.
+pub fn show_if(view: View, still_wanted: impl FnOnce() -> bool) -> Result<()> {
     // A stalled shell request must not tie up more workers or queue up requests for a later foreground window.
     static REQUEST: Mutex<()> = Mutex::new(());
     let Ok(_request) = REQUEST.try_lock() else { return Ok(()) };
@@ -48,7 +53,10 @@ pub fn show(view: View) -> Result<()> {
         let result = (|| {
             let shell: IServiceProvider = CoCreateInstance(&IMMERSIVE_SHELL, None, CLSCTX_LOCAL_SERVER)?;
             let manager: ITouchKeyboardExperienceManager = shell.QueryService(&ITouchKeyboardExperienceManager::IID)?;
-            (manager.vtable().on_shell_hotkey)(manager.as_raw(), view as i32).ok()
+            if still_wanted() {
+                (manager.vtable().on_shell_hotkey)(manager.as_raw(), view as i32).ok()?;
+            }
+            Ok(())
         })();
         CoUninitialize();
         result

@@ -20,7 +20,7 @@
 //! WIN+E, WIN+D AND WIN+SHIFT+S (same switch as the Windows key, `shell_win_key`): Explorer answers these chords, and without it they are
 //! dead. While the shell host runs with NO Explorer owning the shell window (`live::current()` is `Shell`), Win+E opens a rustyfiles
 //! window (This PC / Home), Win+D shows the desktop (our Show Desktop, `rf_win::desktop::showdesktop`) and Win+Shift+S starts our own
-//! screen snip (`crate::snip`). Win+. and Win+V ask the Windows input panel for its emoji and clipboard views (issue 1097).
+//! screen snip (`crate::snip`). Win+. and Win+V fall back to the Windows input panel (issue 1097).
 //! Beside Explorer these chords are left to it (`combos_wanted`). The list is in docs/design/shell-keys.md.
 //!
 //! LOGGING. Lines say what was DECIDED ("start: toggled", "switcher: opened"), never a key code. `RUSTYFILES_KEYS_LOG_ONLY=1` makes
@@ -122,10 +122,11 @@ pub trait Actions {
     fn open_task_view(&mut self) -> bool;
     /// Win+Shift+S: our screen snip.
     fn start_snip(&mut self);
-    /// Win+. or Win+V: ask Windows to show the appropriate input panel view.
+    /// Win+. or Win+V: open our panel if enabled, otherwise the corresponding Windows view.
     fn show_input_panel(&mut self, view: View);
     /// A key of our clipboard panel's list (only posted while the panel is open): moves the selection, pastes, closes or deletes.
     fn clip_key(&mut self, key: ClipKey);
+    fn emoji_key(&mut self, key: ClipKey, session: u16);
     /// Win+Space: the window in front switches to the next keyboard layout.
     fn next_layout(&mut self);
     /// Win+1 .. Win+9: the dock's n-th app (0-based), as a click on its icon.
@@ -298,6 +299,11 @@ pub fn handle(p: Posted, log_only: bool, shared: &Shared, a: &mut dyn Actions) {
                 a.next_layout();
             }
         }
+        Posted::EmojiKey { key, session } => {
+            if !log_only && session != 0 && session == shared.emoji_session() {
+                a.emoji_key(key, session);
+            }
+        }
         Posted::ClipKey(key) => {
             if log_only {
                 a.log("clipboard panel: would take a key (log only)");
@@ -428,6 +434,14 @@ impl Actions for GpuiActions<'_> {
     }
 
     fn show_input_panel(&mut self, view: View) {
+        if view == View::Emoji {
+            crate::clip_panel::close(self.cx);
+            if emoji_enabled(self.cx) {
+                crate::emoji_panel::toggle(self.shared.clone(), self.cx);
+                return;
+            }
+        }
+        crate::emoji_panel::cancel(self.cx);
         let (on, win_key) = self.cx.try_global::<Settings>().map_or((false, false), |s| (s.shell_clip_panel, s.shell_win_key));
         // (our own clipboard panel when it is switched on; when it cannot open, Windows' panel as before)
         if clip_panel_takes(view, on, win_key, super::live::current()) && crate::clip_panel::toggle(self.cx) {
@@ -441,6 +455,9 @@ impl Actions for GpuiActions<'_> {
     }
     fn clip_key(&mut self, key: ClipKey) {
         crate::clip_panel::key(key, self.cx);
+    }
+    fn emoji_key(&mut self, key: ClipKey, session: u16) {
+        crate::emoji_panel::key(key, session, self.cx);
     }
     fn next_layout(&mut self) {
         // (a message to another program's window: off the UI thread, like the input panel)
@@ -634,6 +651,15 @@ pub fn watch(cx: &mut App, role: Role) {
     .detach();
 }
 
+fn emoji_wanted(role: Role, enabled: bool, mode: Option<ShellMode>) -> bool {
+    role == Role::Dock && enabled && mode == Some(ShellMode::Shell)
+}
+
+pub(crate) fn emoji_enabled(cx: &App) -> bool {
+    ROLE.get().is_some_and(|&role| emoji_wanted(role, cx.try_global::<Settings>().is_some_and(|s| s.emoji_panel), super::live::current()))
+        && cx.try_global::<KeysHost>().is_some_and(|h| !h.log_only && h.service.installed())
+}
+
 fn apply(cx: &mut App, role: Role) {
     let _ = ROLE.set(role);
     let (win, alt) = match role {
@@ -643,7 +669,11 @@ fn apply(cx: &mut App, role: Role) {
     let dock_enabled = dock_in_charge(role, cx.try_global::<Settings>().is_some_and(|s| s.dock_enabled), DOCK_ANSWERS.load(std::sync::atomic::Ordering::Relaxed));
     let win_e = win_e_wanted(role, rf_win::default_fm::is_enabled(rf_win::default_fm::CLASSES), dock_enabled);
     let task_manager = task_manager_wanted(role, cx.try_global::<Settings>().is_some_and(|s| s.hypertask_key), hypertask_installed(), dock_enabled);
-    if !win && !alt && !win_e && !task_manager {
+    let emoji = emoji_wanted(role, cx.try_global::<Settings>().is_some_and(|s| s.emoji_panel), super::live::current());
+    if !emoji {
+        crate::emoji_panel::cancel(cx);
+    }
+    if !win && !alt && !win_e && !task_manager && !emoji {
         stop_because(cx, "both settings are off");
         if role == Role::Dock {
             note_hook(win, alt, true);
@@ -662,6 +692,7 @@ fn apply(cx: &mut App, role: Role) {
     let host = cx.global_mut::<KeysHost>();
     host.service.set_combos(combos);
     host.service.set_win_e(win_e);
+    host.service.set_emoji(emoji);
     host.service.set_task_manager(task_manager);
     host.service.set_grave_left(grave_left);
     // (the dock stands in for Windows' taskbar, whose Win+1 .. Win+9 then do nothing: issue 91, beside Explorer too)
@@ -685,6 +716,10 @@ fn apply(cx: &mut App, role: Role) {
             if task_manager {
                 // (Ctrl+Shift+Esc needs no other switch: the line says it, whatever else is on)
                 line = if win || alt || win_e { format!("{line}; Ctrl+Shift+Esc opens HyperTask") } else { "keys: ready - Ctrl+Shift+Esc opens HyperTask".to_string() };
+            }
+            if emoji {
+                line = line.replace("Win+. and Win+V ask for the Windows input panel", "Win+V asks for the input panel");
+                line.push_str(" Win+. opens our emoji panel");
             }
             if line != host.last_ready {
                 log::info!("{line}");
@@ -713,7 +748,7 @@ fn note_hook(win: bool, alt: bool, ok: bool) {
 
 /// The shell window came or went (`live::on_shell_changed`): Win+E and Win+D follow who owns it.
 pub fn shell_changed(cx: &mut App) {
-    if cx.has_global::<KeysHost>() {
+    if ROLE.get() == Some(&Role::Dock) {
         on_settings(cx);
     }
 }
@@ -728,6 +763,7 @@ fn stop_because(cx: &mut App, why: &str) {
     if !cx.has_global::<KeysHost>() {
         return;
     }
+    crate::emoji_panel::cancel(cx);
     let mut host = cx.remove_global::<KeysHost>();
     host.service.stop_because(why);
     crate::snip::set_backup_hotkey(false, cx);
@@ -787,6 +823,10 @@ fn beat_once(cx: &mut App) -> bool {
 
 fn on_posted(p: Posted, cx: &mut App) {
     let Some((log_only, shared)) = cx.try_global::<KeysHost>().and_then(|h| h.service.shared().map(|s| (h.log_only, s))) else { return };
+    if p == Posted::Lost && !log_only {
+        crate::emoji_panel::cancel(cx);
+        crate::clip_panel::close(cx);
+    }
     let mut actions = GpuiActions { cx, shared: shared.clone() };
     handle(p, log_only, &shared, &mut actions);
 }
@@ -894,6 +934,9 @@ mod tests {
         fn start_snip(&mut self) {
             self.snips += 1;
         }
+        fn emoji_key(&mut self, key: ClipKey, _: u16) {
+            self.clip_key(key);
+        }
         fn show_input_panel(&mut self, view: View) {
             self.input_panels.push(view);
         }
@@ -933,6 +976,17 @@ mod tests {
     }
 
     #[test]
+    fn emoji_requires_the_shell_host_and_its_own_switch() {
+        use super::{Role, emoji_wanted};
+        use rf_win::shellhost::ShellMode::{Beside, Shell};
+        assert!(emoji_wanted(Role::Dock, true, Some(Shell)));
+        assert!(!emoji_wanted(Role::Dock, false, Some(Shell)));
+        assert!(!emoji_wanted(Role::Main, true, Some(Shell)));
+        assert!(!emoji_wanted(Role::Dock, true, Some(Beside)));
+        assert!(!emoji_wanted(Role::Dock, true, None));
+    }
+
+    #[test]
     fn clip_panel_needs_shell_mode() {
         use rf_win::shellhost::ShellMode;
         // on, shell mode, Windows key switch on: ours, for the clipboard view only
@@ -943,6 +997,20 @@ mod tests {
         assert!(!clip_panel_takes(View::Clipboard, true, false, Some(ShellMode::Shell)));
         assert!(!clip_panel_takes(View::Clipboard, true, true, None));
         assert!(!clip_panel_takes(View::Clipboard, true, true, Some(ShellMode::Beside)));
+    }
+
+    #[test]
+    fn a_stale_emoji_choice_never_reaches_the_next_grid() {
+        let mut actions = Fake::default();
+        let shared = shared();
+        shared.set_emoji(true);
+        shared.set_emoji_session(2);
+        let choose = |session| Posted::EmojiKey { key: ClipKey::Enter, session };
+        handle(choose(1), false, &shared, &mut actions);
+        handle(choose(2), true, &shared, &mut actions);
+        assert!(actions.clip_keys.is_empty());
+        handle(choose(2), false, &shared, &mut actions);
+        assert_eq!(actions.clip_keys, vec![ClipKey::Enter]);
     }
 
     #[test]

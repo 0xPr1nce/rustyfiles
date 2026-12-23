@@ -94,6 +94,8 @@ pub struct Shared {
     /// Win+E alone is ours, beside Explorer too: rustyfiles is the default file manager, and Windows' newer Win+E starts Explorer
     /// directly without asking the registry (issue 44). The Windows key itself is left to Windows.
     win_e_on: AtomicBool,
+    emoji_on: AtomicBool,
+    delivery_failed: AtomicBool,
     /// Win+1 .. Win+9 are ours: the dock runs and stands in for Windows' taskbar, beside Explorer too (issue 91).
     digits_on: AtomicBool,
     /// Win+S and Win+Q are ours: they open the dock's search instead of Windows' (a setting, off unless asked for).
@@ -101,8 +103,8 @@ pub struct Shared {
     /// Win+A (bit 0) and Win+N (bit 1) are ours: they open the dock's control centre and notifications instead of Windows' Quick
     /// Settings and notification panel, which Explorer answers beside the dock.
     panels_on: AtomicU8,
-    /// The clipboard panel is open and its keys (arrows, Enter, Esc, Delete) are ours until this clock reading, plus one (0: closed).
-    /// Written by the interface thread only: the open and every beat refresh it, so a stalled interface lets go of the keys by itself.
+    /// The low 48 bits hold the panel deadline in ms (zero when closed). The high 16 bits
+    /// distinguish an emoji session from the clipboard list, whose lease the heartbeat renews.
     clip_until: AtomicU64,
     /// Ctrl+Shift+Esc is ours: it opens the HyperTask add-on instead of Windows' Task Manager (a setting, off unless asked for).
     task_manager_on: AtomicBool,
@@ -144,6 +146,8 @@ impl Shared {
             alt_on: AtomicBool::new(false),
             combos_on: AtomicBool::new(false),
             win_e_on: AtomicBool::new(false),
+            emoji_on: AtomicBool::new(false),
+            delivery_failed: AtomicBool::new(false),
             digits_on: AtomicBool::new(false),
             search_on: AtomicBool::new(false),
             panels_on: AtomicU8::new(0),
@@ -196,7 +200,9 @@ impl Shared {
         self.fullscreen.store(fullscreen, Ordering::Relaxed);
         self.heartbeat.store(self.clock.now_ms().saturating_add(1), Ordering::Release);
         // (the panel's keys are leased from beat to beat: written by the interface thread only, like the open and the close)
-        if self.clip_until.load(Ordering::Relaxed) != 0 {
+        // Emoji renews only from its visible window guard. An expired session stays expired.
+        let route = self.clip_until.load(Ordering::Relaxed);
+        if route != 0 && route >> 48 == 0 {
             self.set_clip_open(true, self.clock.now_ms().saturating_add(CLIP_LEASE_MS));
         }
     }
@@ -325,7 +331,36 @@ impl Shared {
     /// Whether the clipboard panel's keys are ours now: it is open and its deadline has not passed.
     pub fn clip_open(&self) -> bool {
         let until = self.clip_until.load(Ordering::Acquire);
-        until != 0 && self.clock.now_ms().saturating_add(1) < until
+        until != 0 && until >> 48 == 0 && self.clock.now_ms().saturating_add(1) < until
+    }
+
+    pub fn set_emoji(&self, on: bool) {
+        self.emoji_on.store(on, Ordering::Release);
+    }
+
+    pub fn emoji_on(&self) -> bool {
+        self.emoji_on.load(Ordering::Acquire) && !self.delivery_failed.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn delivery_failed(&self) {
+        self.delivery_failed.store(true, Ordering::Release);
+    }
+
+    // One atomic snapshot for both panels. Zero in the upper bits is the clipboard list.
+    pub fn set_emoji_session(&self, session: u16) {
+        let until = self.clock.now_ms().saturating_add(CLIP_LEASE_MS);
+        let route = if session == 0 { 0 } else { (u64::from(session) << 48) | until };
+        self.clip_until.store(route, Ordering::Release);
+    }
+
+    pub fn emoji_session(&self) -> u16 {
+        let route = self.clip_until.load(Ordering::Acquire);
+        let session = (route >> 48) as u16;
+        if session != 0 && self.emoji_on() && self.clock.now_ms() < (route & ((1 << 48) - 1)) {
+            session
+        } else {
+            0
+        }
     }
 
     /// True when the whole layer must pass every key: the heartbeat is stale or was never made (the interface's thread is not
@@ -358,10 +393,18 @@ impl Shared {
 
     /// Posts to the interface and wakes the dispatcher. Never blocks, never allocates.
     pub fn post(&self, p: Posted) {
-        self.queue.push(p);
+        self.try_post(p);
+    }
+
+    pub fn try_post(&self, p: Posted) -> bool {
+        if self.delivery_failed.load(Ordering::Acquire) {
+            return false;
+        }
+        let queued = self.queue.push(p);
         if let Some(t) = self.waker.get() {
             t.unpark();
         }
+        queued
     }
 
     /// The next opening's number (never 0).

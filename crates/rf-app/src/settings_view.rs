@@ -2617,6 +2617,13 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     v.push(card(
         p,
         L::Keyboard,
+        t!("Win+. ile rustyfiles emoji panelini aç"),
+        Some(t!("rustyfiles Windows kabuğu olarak çalışırken kullanılır. Pano geçmişini açmaz.")),
+        sw("emoji-panel", p, s.emoji_panel, |s, v| s.emoji_panel = v),
+    ));
+    v.push(card(
+        p,
+        L::Keyboard,
         t!("Tab ile sekmeler, kenar çubuğu ve paneller arasında dolaş"),
         Some(t!("Tab ve Shift+Tab sırayla sekme çubuğuna (Sol/Sağ sekme seçer, Enter getirir), kenar çubuğuna (klasör ağacı ya da yerler; oklar gezinir, Enter açar), sol ve sağ panele geçer. Odaklanan yer bir çerçeveyle gösterilir.")),
         sw("tab-focus-cycle", p, s.tab_focus_cycle, |s, v| s.tab_focus_cycle = v),

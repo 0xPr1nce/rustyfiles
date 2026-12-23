@@ -1,6 +1,18 @@
 //! English translations: (Turkish source string, English). Generated table; keep keys unique.
 
 pub const EN: &[(&str, &str)] = &[
+    ("Win+. ile rustyfiles emoji panelini aç", "Open the rustyfiles emoji panel with Win+."),
+    ("rustyfiles Windows kabuğu olarak çalışırken kullanılır. Pano geçmişini açmaz.", "Available while rustyfiles is running as the Windows shell. This does not turn on clipboard history."),
+    ("Yüzler ve duygular", "Smileys & emotion"),
+    ("İnsanlar ve vücut", "People & body"),
+    ("Hayvanlar ve doğa", "Animals & nature"),
+    ("Yiyecek ve içecek", "Food & drink"),
+    ("Seyahat ve yerler", "Travel & places"),
+    ("Etkinlikler", "Activities"),
+    ("Nesneler", "Objects"),
+    ("Simgeler", "Symbols"),
+    ("Bayraklar", "Flags"),
+    ("Emoji", "Emoji"),
     ("Yapıştırılan resmin biçimi", "Format of the pasted picture"),
     ("Panodaki resim dosya olarak yapıştırıldığında kaydedileceği biçim. PNG kayıpsız; JPG ve WebP daha küçük dosya verir.", "The format a picture from the clipboard is saved in when it is pasted as a file. PNG is lossless; JPG and WebP give smaller files."),
     ("Sistem özniteliği", "System attribute"),

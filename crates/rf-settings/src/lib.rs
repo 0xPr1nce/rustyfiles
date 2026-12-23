@@ -2005,6 +2005,8 @@ pub struct Settings {
     /// tree when it is shown (its own keys), the left pane and the right one of a split tab. Off: Tab walks the address bar, the tree
     /// and the list, as before.
     pub tab_focus_cycle: bool,
+    /// Win+. opens our emoji panel independently of Start and clipboard history.
+    pub emoji_panel: bool,
     /// A global shortcut force-stops the first removable USB drive, or reconnects a stopped one when there is one (#3065,
     /// `usb_hotkey.rs`). Off by default: stopping a drive can lose unsaved data, so nobody gets it without asking for it.
     pub usb_stop_hotkey: bool,
@@ -2767,6 +2769,7 @@ impl Default for Settings {
             quick_search_recent: true,
             palette_folder_history: true,
             tab_focus_cycle: false,
+            emoji_panel: false,
             usb_stop_hotkey: false,
             usb_stop_hotkey_keys: String::new(),
             dock_enabled: false,

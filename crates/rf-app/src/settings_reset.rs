@@ -225,7 +225,7 @@ const FIELD_NAMES: &[&str] = &[
     "terminal_profile", "terminal_arguments", "text_editor_path", "git_path", "git_integration", "show_flatten",
     "directlook_enabled", "space_quicklook", "look_pictures_open", "quick_search", 
     "quick_search_keys", "web_search", "quick_search_bookmarks", "quick_search_file_limit", 
-    "quick_search_recent", "palette_folder_history", "tab_focus_cycle", "dock_enabled", "dock_reserve",
+    "quick_search_recent", "palette_folder_history", "tab_focus_cycle", "emoji_panel", "dock_enabled", "dock_reserve",
     "dock_maximized_backdrop", "dock_backdrop_always", "dock_position", "dock_weather_city", 
     "dock_weather_location", "dock_own_start", "dock_own_control_centre", 
     "dock_volume_preview_sound", "dock_volume_right_click_menu", "dock_cc_hidden", "dock_own_calendar", "dock_own_notifications", 
@@ -280,7 +280,7 @@ const FIELDS_ON: &[(Sub, &[&str])] = &[
     (Sub::Aliases, &["folder_aliases"]),
     (Sub::FileTypes, &["open_packaged_alone", "open_rules"]),
     (Sub::ContextMenu, &["menu", "menu_show_all", "menu_side_buttons", "menu_windows_icons", "show_flatten"]),
-    (Sub::Shortcuts, &["keybindings", "palette_folder_history", "snip_autosave", "tab_focus_cycle"]),
+    (Sub::Shortcuts, &["emoji_panel", "keybindings", "palette_folder_history", "snip_autosave", "tab_focus_cycle"]),
     (Sub::Scrolling, &["smooth_scroll"]),
     // (the HyperMouse page had no row here: its "Reset to defaults" changed nothing, reported on Discord for 1.3.0)
     (Sub::HyperMouse, &["cursor_blur", "cursor_blur_hide", "cursor_blur_length", "cursor_blur_opacity", "cursor_blur_speed", "cursor_shake"]),

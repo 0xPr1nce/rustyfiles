@@ -24,11 +24,13 @@ pub enum Posted {
     WinCombo(Combo),
     /// A key of the clipboard panel's list was pressed while it is open and was taken.
     ClipKey(ClipKey),
+    /// Delivery from an earlier opening must never choose an emoji in a new one.
+    EmojiKey { key: ClipKey, session: u16 },
     /// Ctrl+Shift+Esc was pressed while the interface wants it (`Shared::task_manager_on`) and its Esc was taken: open the task manager.
     TaskManager,
 }
 
-/// The keys the clipboard panel takes while it is open (only pressed with no Ctrl, Alt, Shift or Windows key held).
+/// Shared navigation keys. Left, Right and Tab are for Emoji, Delete is for Clipboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClipKey {
     Up,
@@ -40,10 +42,13 @@ pub enum ClipKey {
     Enter,
     Esc,
     Delete,
+    Left,
+    Right,
+    Tab,
 }
 
 impl ClipKey {
-    pub const ALL: [ClipKey; 9] = [
+    pub const ALL: [ClipKey; 12] = [
         ClipKey::Up,
         ClipKey::Down,
         ClipKey::Home,
@@ -53,6 +58,9 @@ impl ClipKey {
         ClipKey::Enter,
         ClipKey::Esc,
         ClipKey::Delete,
+        ClipKey::Left,
+        ClipKey::Right,
+        ClipKey::Tab,
     ];
 
     /// The key's place in [`ClipKey::ALL`].
@@ -72,6 +80,9 @@ impl ClipKey {
             ClipKey::Enter => 0x0D,
             ClipKey::Esc => 0x1B,
             ClipKey::Delete => 0x2E,
+            ClipKey::Left => 0x25,
+            ClipKey::Right => 0x27,
+            ClipKey::Tab => 0x09,
         }
     }
 
@@ -81,7 +92,7 @@ impl ClipKey {
 
     /// Holding the key repeats the move (a list is walked that way), but never Enter, Esc or Delete.
     pub const fn repeats(self) -> bool {
-        !matches!(self, ClipKey::Enter | ClipKey::Esc | ClipKey::Delete)
+        !matches!(self, ClipKey::Enter | ClipKey::Esc | ClipKey::Delete | ClipKey::Tab)
     }
 }
 
@@ -102,8 +113,9 @@ const CODE_COMBO_SETTINGS: u32 = 19;
 /// Win+X: the system tools menu.
 const CODE_COMBO_SYSTEM_MENU: u32 = 20;
 const CODE_CHORD: u32 = 0x20;
-/// The clipboard panel's keys: this and the eight after it (above every chord code, which stop below 0x30).
+/// Navigation key codes start above the switcher chords. The high half carries the emoji session.
 const CODE_CLIP: u32 = 0x40;
+const CODE_EMOJI_KEY: u32 = 0x50;
 /// Win+S or Win+Q: the dock's search.
 const CODE_COMBO_SEARCH: u32 = 21;
 // (Win+0, the tenth app: the digits' own codes 6..=14 are full; issue 2701)
@@ -167,6 +179,7 @@ impl Posted {
             Posted::WinCombo(Combo::ControlCentre) => CODE_COMBO_CONTROL_CENTRE,
             Posted::WinCombo(Combo::Notifications) => CODE_COMBO_NOTIFICATIONS,
             Posted::ClipKey(k) => CODE_CLIP + k.index() as u32,
+            Posted::EmojiKey { key, session } => (u32::from(session) << 16) | (CODE_EMOJI_KEY + key.index() as u32),
             Posted::TaskManager => CODE_TASK_MANAGER,
             Posted::Chord { effect, seq } => (u32::from(seq) << 16) | (CODE_CHORD + effect_code(effect)),
         }
@@ -192,7 +205,8 @@ impl Posted {
             CODE_COMBO_NOTIFICATIONS => Some(Posted::WinCombo(Combo::Notifications)),
             CODE_TASK_MANAGER => Some(Posted::TaskManager),
             c @ CODE_COMBO_APP..=14 => Some(Posted::WinCombo(Combo::App((c - CODE_COMBO_APP) as u8))),
-            c @ CODE_CLIP..=0x48 => Some(Posted::ClipKey(ClipKey::ALL[(c - CODE_CLIP) as usize])),
+            c @ CODE_EMOJI_KEY..=0x5B => Some(Posted::EmojiKey { key: ClipKey::ALL[(c - CODE_EMOJI_KEY) as usize], session: (v >> 16) as u16 }),
+            c @ CODE_CLIP..=0x4B => Some(Posted::ClipKey(ClipKey::ALL[(c - CODE_CLIP) as usize])),
             c if c >= CODE_CHORD => effect_of(c - CODE_CHORD).map(|effect| Posted::Chord { effect, seq: (v >> 16) as u16 }),
             _ => None,
         }
@@ -218,14 +232,15 @@ impl Queue {
     }
 
     /// The writer's side. Never blocks and never allocates: a full ring drops the post and raises the `lost` flag.
-    pub fn push(&self, p: Posted) {
+    pub fn push(&self, p: Posted) -> bool {
         let head = self.head.load(Ordering::Relaxed);
         if head.wrapping_sub(self.tail.load(Ordering::Acquire)) >= CAPACITY {
             self.lost.store(true, Ordering::Release);
-            return;
+            return false;
         }
         self.slots[head % CAPACITY].store(p.encode(), Ordering::Relaxed);
         self.head.store(head.wrapping_add(1), Ordering::Release);
+        true
     }
 
     /// The reader's side: the oldest post, if any.
@@ -270,6 +285,8 @@ mod tests {
             let p = Posted::ClipKey(k);
             assert_eq!(Posted::decode(p.encode()), Some(p));
             assert_eq!(ClipKey::from_vk(k.vk()), Some(k));
+            let panel = Posted::EmojiKey { key: k, session: 65535 };
+            assert_eq!(Posted::decode(panel.encode()), Some(panel));
         }
         assert_eq!(ClipKey::from_vk(0x41), None);
     }

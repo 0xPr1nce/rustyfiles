@@ -30,6 +30,8 @@
 //!    moved on, and the next Enter must be a line break in what they write, not a paste.
 //!    A release of a taken key is swallowed because its press was, also after the panel closed or the layer stood down; injected
 //!    events and events told late pass.
+//!    Emoji uses the same route with a session number and Left, Right and Tab instead of Delete. Its visible
+//!    window renews the lease, so a heartbeat alone cannot revive a stalled or hidden grid.
 //! 10. Ctrl+Shift+Esc (`Shared::task_manager_on`, a setting; the interface only sets it while the HyperTask add-on is installed): the press
 //!    of Esc with Ctrl and Shift both down and no Alt or Windows key is swallowed and posted as `TaskManager`; its auto-repeats are
 //!    swallowed and not posted again; its release is swallowed because its press was (also after Ctrl or Shift came up, or the layer
@@ -82,7 +84,7 @@ pub struct KeyLayer {
     /// The mask key was sent for the current Windows-key hold because a chord of ours took a key.
     combo_masked: bool,
     /// The clipboard panel's keys whose press was swallowed and whose release is still to come, indexed by `ClipKey::index`.
-    clip_down: [bool; 9],
+    clip_down: [Option<u16>; ClipKey::ALL.len()],
     /// The Esc of Ctrl+Shift+Esc was swallowed and its release is still to come (rule 10).
     task_manager_down: bool,
     /// The keyboard's own state, asked once at the press of E or D (see `on_event`); `None` in the layer's unit tests that do not need it.
@@ -104,7 +106,7 @@ impl KeyLayer {
             remote_keys: [None; 2],
             combo_down: [false; 23],
             combo_masked: false,
-            clip_down: [false; 9],
+            clip_down: [None; ClipKey::ALL.len()],
             task_manager_down: false,
             probe: None,
         }
@@ -229,11 +231,14 @@ impl KeyLayer {
             if !self.win.any_down() {
                 self.combo_masked = false;
             }
-        } else if (win_key || self.shared.win_e_on()) && !stale && !self.shared.remote_in_front() {
+        } else if (win_key || self.shared.win_e_on() || self.shared.emoji_on()) && !stale && !self.shared.remote_in_front() {
             let shell_combos = win_key && self.shared.combos_on();
+            // The machine sees permission for this key only. Period never enables V, Tab or Space.
+            let emoji = k.vk == VK_OEM_PERIOD && self.shared.emoji_on();
+            let panel_key = if emoji { !stand_down } else { shell_combos };
             // About to decide on a chord with a Windows key believed down: ask the keyboard once.
             // If neither Windows key is down, the belief is stale, so let the typing pass.
-            if k.down && !k.injected() && combo_slot(k.vk).is_some() && (shell_combos || !matches!(k.vk, VK_OEM_PERIOD | VK_V | VK_SPACE | super::machine::VK_TAB)) &&
+            if k.down && !k.injected() && combo_slot(k.vk).is_some() && (panel_key || !matches!(k.vk, VK_OEM_PERIOD | VK_V | VK_SPACE | super::machine::VK_TAB)) &&
                 self.win.any_down() && let Some(p) = &self.probe && !p.down(VK_LWIN) && !p.down(VK_RWIN) {
                 self.win.forget_held();
                 self.held.lwin = false;
@@ -244,19 +249,24 @@ impl KeyLayer {
             let modifier_held = k.mods.shift() || k.mods.ctrl() || alt;
             // (Win+Shift+S needs to know that Shift is the ONLY modifier held)
             let shift_only = k.mods.shift() && !k.mods.ctrl() && !alt;
-            match self.win.feed_ex(k.vk, k.down, k.injected(), modifier_held, shift_only, shell_combos) {
+            match self.win.feed_ex(k.vk, k.down, k.injected(), modifier_held, shift_only, panel_key) {
                 WinOutcome::Tap if win_key => {
                     // the mask goes in BEFORE the release is let through; in log-only mode nothing is sent
                     self.send_mask(log_only);
                     self.shared.post(Posted::StartTap);
                 }
                 WinOutcome::Combo(c)
-                    if (shell_combos && !matches!(c, super::machine::Combo::Search | super::machine::Combo::ControlCentre | super::machine::Combo::Notifications))
+                    if emoji || (shell_combos && !matches!(c, super::machine::Combo::Search | super::machine::Combo::ControlCentre | super::machine::Combo::Notifications))
                         || (c == super::machine::Combo::Explorer && self.shared.win_e_on())
                         || (matches!(c, super::machine::Combo::App(_)) && win_key && self.shared.digits_on())
                         || (c == super::machine::Combo::Search && win_key && self.shared.search_on())
                         || (win_key && self.shared.panel_on(c)) =>
                 {
+                    // A failed post must leave both halves of the shortcut to Windows.
+                    let panel = matches!(c, super::machine::Combo::InputPanel(_));
+                    if panel && !self.shared.try_post(Posted::WinCombo(c)) {
+                        return false;
+                    }
                     // one mask for the hold: the system will see the Windows key go down and up with nothing between
                     if !self.combo_masked {
                         self.combo_masked = true;
@@ -265,7 +275,9 @@ impl KeyLayer {
                     if let Some(slot) = combo_slot(k.vk) {
                         self.combo_down[slot] = true;
                     }
-                    self.shared.post(Posted::WinCombo(c));
+                    if !panel {
+                        self.shared.post(Posted::WinCombo(c));
+                    }
                     taken = true;
                 }
                 _ => {}
@@ -305,41 +317,48 @@ impl KeyLayer {
 
     /// The clipboard panel's keys (rule 9). `Some(swallow)` when the event is one of its keys and was decided here, `None` otherwise.
     fn clip_step(&mut self, k: &RawKey, stale: bool, log_only: bool) -> Option<bool> {
-        let Some(key) = ClipKey::from_vk(k.vk) else {
-            // Typing goes to the program in front, and it says the user has moved on: the panel is closed, or the next Enter would
-            // paste an entry into the line being written. Shortcuts (Ctrl, Alt or the Windows key held: Ctrl+C with the panel open
-            // adds to its list) and the modifier keys themselves leave it open. The key itself always passes.
-            let modifier = matches!(k.vk, 0x10..=0x12 | 0x14 | 0x5B | 0x5C | 0x90 | 0x91 | 0xA0..=0xA5);
-            if k.down && !k.injected() && !k.late && !stale && !modifier && !k.mods.ctrl() && k.flags & LLKHF_ALTDOWN == 0 && !self.win.any_down() && self.shared.clip_open() {
-                self.shared.post(Posted::ClipKey(ClipKey::Esc));
-            }
-            return None;
-        };
-        let slot = key.index();
-        if !k.down {
-            // a release follows its press, whatever state the layer is in
-            if self.clip_down[slot] && !k.injected() {
-                self.clip_down[slot] = false;
-                return Some(!log_only);
-            }
+        if k.injected() {
             return None;
         }
-        if k.injected() || k.late {
-            return None;
-        }
-        if self.clip_down[slot] {
-            // an auto-repeat of a key we took: the moves repeat, the rest is swallowed quietly
-            if key.repeats() {
-                self.shared.post(Posted::ClipKey(key));
+        let key = ClipKey::from_vk(k.vk);
+        let session = self.shared.emoji_session();
+        let plain = !stale && !k.late && !k.mods.ctrl() && k.flags & LLKHF_ALTDOWN == 0 && !self.win.any_down();
+        if let Some(key) = key && let Some(held) = self.clip_down[key.index()] {
+            if !k.down {
+                self.clip_down[key.index()] = None;
+            } else if plain && held == session && key.repeats() {
+                if session != 0 && !self.shared.standing_down() {
+                    self.shared.post(Posted::EmojiKey { key, session });
+                } else if session == 0 && self.shared.clip_open() {
+                    self.shared.post(Posted::ClipKey(key));
+                }
             }
             return Some(!log_only);
         }
-        let alt = k.flags & LLKHF_ALTDOWN != 0;
-        if stale || !self.shared.clip_open() || k.mods.shift() || k.mods.ctrl() || alt || self.win.any_down() {
+        if !plain || !k.down {
             return None;
         }
-        self.clip_down[slot] = true;
-        self.shared.post(Posted::ClipKey(key));
+        let emoji = session != 0;
+        if (emoji && self.shared.standing_down()) || (!emoji && !self.shared.clip_open()) {
+            return None;
+        }
+        let post = |key| if emoji { Posted::EmojiKey { key, session } } else { Posted::ClipKey(key) };
+        let Some(key) = key.filter(|key| match key {
+            ClipKey::Left | ClipKey::Right | ClipKey::Tab => emoji,
+            ClipKey::Delete => !emoji,
+            _ => true,
+        }) else {
+            // Until search is available, ordinary typing dismisses the grid and reaches the target.
+            if !matches!(k.vk, 0x10..=0x12 | 0x14 | 0x5B | 0x5C | 0x90 | 0x91 | 0xA0..=0xA5) {
+                self.shared.post(post(ClipKey::Esc));
+            }
+            return None;
+        };
+        // The two focus stops (categories and grid) cycle the same way in either direction.
+        if k.mods.shift() && key != ClipKey::Tab || !self.shared.try_post(post(key)) {
+            return None;
+        }
+        self.clip_down[key.index()] = Some(session);
         Some(!log_only)
     }
 
@@ -1165,6 +1184,106 @@ mod tests {
                 assert!(r.posted().is_empty(), "beside Explorer Win+Tab stays Task View");
             }
         }
+    }
+
+    #[test]
+    fn emoji_alone_never_claims_start_clipboard_or_layout() {
+        use crate::shellhost::input_panel::View;
+        use crate::winkey::Combo;
+
+        let mut r = rig_with(false, false, false);
+        r.shared.set_emoji(true);
+        for vk in [VK_V, VK_SPACE, VK_TAB, VK_E] {
+            r.win_down(VK_LWIN);
+            assert!(!r.key(vk, 0, true, false));
+            assert!(!r.key(vk, 0, false, false));
+            r.win_up(VK_LWIN);
+        }
+        r.win_down(VK_LWIN);
+        r.win_up(VK_LWIN);
+        assert!(r.posted().is_empty());
+        r.win_down(VK_RWIN);
+        assert!(r.key(VK_OEM_PERIOD, 0x34, true, false));
+        assert!(r.key(VK_OEM_PERIOD, 0x34, true, false));
+        r.shared.set_emoji(false);
+        assert!(r.key(VK_OEM_PERIOD, 0x34, false, false));
+        r.win_up(VK_RWIN);
+        assert_eq!(r.mask.sent(), 1);
+        assert_eq!(r.posted(), vec![Posted::WinCombo(Combo::InputPanel(View::Emoji))]);
+    }
+
+    #[test]
+    fn emoji_fails_open_for_remote_stale_and_injected_input() {
+        let mut r = rig_with(false, false, false);
+        r.shared.set_emoji(true);
+        for case in 0..5 {
+            r.shared.beat(case == 0);
+            r.shared.set_remote(case == 1);
+            if case == 2 {
+                r.clock.set(r.clock.now_ms() + STALE_AFTER_MS + 1);
+            }
+            if case == 4 {
+                r.shared.delivery_failed();
+            }
+            r.win_down(VK_LWIN);
+            let flags = if case == 3 { LLKHF_INJECTED } else { 0 };
+            assert!(!r.feed.push_raw(VK_OEM_PERIOD, 0x34, flags, true));
+            assert!(!r.feed.push_raw(VK_OEM_PERIOD, 0x34, flags, false));
+            r.win_up(VK_LWIN);
+        }
+        assert_eq!(r.mask.sent(), 0);
+        assert!(r.posted().is_empty());
+    }
+
+    #[test]
+    fn an_undeliverable_period_passes_without_masking() {
+        let mut r = rig_with(false, false, false);
+        r.shared.set_emoji(true);
+        for _ in 0..super::super::queue::CAPACITY {
+            assert!(r.shared.try_post(Posted::StartTap));
+        }
+        r.win_down(VK_LWIN);
+        assert!(!r.key(VK_OEM_PERIOD, 0x34, true, false));
+        assert!(!r.key(VK_OEM_PERIOD, 0x34, false, false));
+        assert_eq!(r.mask.sent(), 0);
+    }
+
+    #[test]
+    fn only_tab_accepts_shift_in_the_grid() {
+        let mut r = rig_with(false, false, false);
+        r.shared.set_emoji(true);
+        r.shared.set_emoji_session(9);
+        assert!(!r.key(VK_LSHIFT, 0x2A, true, false));
+        assert!(!r.key(LEFT, 0x4B, true, false));
+        assert!(!r.key(LEFT, 0x4B, false, false));
+        assert!(r.key(VK_TAB, SCAN_TAB, true, false));
+        assert!(!r.key(VK_LSHIFT, 0x2A, false, false));
+        r.shared.set_emoji_session(0);
+        assert!(r.key(VK_TAB, SCAN_TAB, false, false));
+        assert_eq!(r.posted(), vec![Posted::EmojiKey { key: ClipKey::Tab, session: 9 }]);
+    }
+
+    #[test]
+    fn emoji_navigation_is_leased_and_repeats_stay_with_their_opening() {
+        let mut r = rig_with(false, false, false);
+        r.shared.set_emoji(true);
+        r.shared.set_emoji_session(7);
+        assert!(r.key(LEFT, 0, true, false));
+        r.shared.set_emoji_session(8);
+        assert!(r.key(LEFT, 0, true, false));
+        assert!(r.key(LEFT, 0, false, false));
+        assert!(r.key(VK_TAB, SCAN_TAB, true, false));
+        assert!(r.key(VK_TAB, SCAN_TAB, false, false));
+        assert!(!r.key(A, 0, true, false));
+        assert_eq!(r.posted(), vec![
+            Posted::EmojiKey { key: ClipKey::Left, session: 7 },
+            Posted::EmojiKey { key: ClipKey::Tab, session: 8 },
+            Posted::EmojiKey { key: ClipKey::Esc, session: 8 },
+        ]);
+        r.clock.set(r.clock.now_ms() + super::super::shared::CLIP_LEASE_MS);
+        r.shared.beat(false);
+        assert_eq!(r.shared.emoji_session(), 0);
+        assert!(!r.key(LEFT, 0, true, false));
     }
 
     #[test]

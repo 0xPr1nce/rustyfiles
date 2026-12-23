@@ -67,11 +67,21 @@ pub fn paste_steps(env: &dyn Env, kept: &Kept, target: isize) -> PasteResult {
 
 /// The real thing, with the listener's window as the clipboard owner.
 pub fn paste(kept: &Kept, target: isize, listener: &Listener) -> PasteResult {
-    paste_steps(&SystemEnv { listener }, kept, target)
+    paste_steps(&SystemEnv { listener: Some(listener), owner: listener.owner() }, kept, target)
+}
+
+/// The hidden panel can own an excluded text write without starting clipboard history.
+pub fn paste_text(text: String, target: isize, owner: isize, listener: Option<&Listener>) -> PasteResult {
+    let owner = listener.map_or(windows::Win32::Foundation::HWND(owner as *mut _), Listener::owner);
+    if owner.0.is_null() {
+        return PasteResult::Failed;
+    }
+    paste_steps(&SystemEnv { listener, owner }, &Kept::Text(text), target)
 }
 
 struct SystemEnv<'a> {
-    listener: &'a Listener,
+    listener: Option<&'a Listener>,
+    owner: windows::Win32::Foundation::HWND,
 }
 
 impl Env for SystemEnv<'_> {
@@ -92,9 +102,11 @@ impl Env for SystemEnv<'_> {
                 self.0.end_own_write();
             }
         }
-        self.listener.begin_own_write();
-        let _mark = Mark(self.listener);
-        write_clipboard(self.listener.owner(), kept).is_ok()
+        let _mark = self.listener.map(|listener| {
+            listener.begin_own_write();
+            Mark(listener)
+        });
+        write_clipboard(self.owner, kept).is_ok()
     }
 
     fn modifiers_down(&self) -> bool {

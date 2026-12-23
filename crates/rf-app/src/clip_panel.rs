@@ -63,7 +63,7 @@ pub fn move_selection(selected: usize, len: usize, key: ClipKey) -> usize {
         ClipKey::End => last,
         ClipKey::PageUp => selected.saturating_sub(MAX_ROWS),
         ClipKey::PageDown => (selected + MAX_ROWS).min(last),
-        ClipKey::Enter | ClipKey::Esc | ClipKey::Delete => selected.min(last),
+        ClipKey::Enter | ClipKey::Esc | ClipKey::Delete | ClipKey::Left | ClipKey::Right | ClipKey::Tab => selected.min(last),
     }
 }
 
@@ -140,6 +140,11 @@ fn history() -> &'static Mutex<Store> {
 
 static LISTENER: Mutex<Option<Arc<Listener>>> = Mutex::new(None);
 static OPENING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn listener() -> Option<Arc<Listener>> {
+    LISTENER.lock().clone()
+}
 /// The listener's thread is being started (off the interface thread): a second start must not run beside it.
 static STARTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Grows whenever the listener put something into the history: an open panel draws again when it sees a new number.
@@ -256,12 +261,18 @@ pub fn toggle(cx: &mut App) -> bool {
     if OPENING.swap(true, std::sync::atomic::Ordering::AcqRel) {
         return true;
     }
+    let generation = GENERATION.load(std::sync::atomic::Ordering::Acquire);
     let target = rf_win::window::foreground();
     cx.spawn(async move |cx| {
         // (UI Automation may take its budget: off the UI thread)
         let anchor = cx.background_executor().spawn(async move { caret::find_anchor(target) }).await;
         cx.update(|cx| {
-            show(target, anchor, cx);
+            if generation != GENERATION.load(std::sync::atomic::Ordering::Acquire) {
+                return;
+            }
+            if rf_win::window::foreground() == target {
+                show(target, anchor, cx);
+            }
             OPENING.store(false, std::sync::atomic::Ordering::Release);
         });
     })
@@ -293,16 +304,20 @@ fn ensure_window(near: Rect, scale: f32, cx: &mut App) -> Option<(WindowHandle<C
     }
     let handle = crate::dock::popup_win::open_hidden((WIDTH, height_for(0)), None, near, scale, |cx| close(cx), |window, cx| ClipPanel::new(window, cx), cx)?;
     let hwnd = handle.update(cx, |_, window, _| crate::look::window::hwnd_of(window)).ok()?;
-    if hwnd == 0 {
+    if hwnd == 0 || !rf_win::cliphist::make_no_activate(hwnd) {
+        let _ = handle.update(cx, |_, window, _| window.remove_window());
         return None;
     }
-    rf_win::cliphist::make_no_activate(hwnd);
     Some((handle, hwnd))
 }
 
 /// Puts the panel away and gives the keys back. Safe at any time.
 pub fn close(cx: &mut App) {
-    crate::shell::keylayer::set_clip_open(cx, false);
+    GENERATION.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    OPENING.store(false, std::sync::atomic::Ordering::Release);
+    if is_list_open(cx) {
+        crate::shell::keylayer::set_clip_open(cx, false);
+    }
     let Some(w) = cx.try_global::<ClipWin>() else { return };
     if w.mode == Mode::Closed {
         return;
@@ -413,6 +428,7 @@ fn choose(id: u64, cx: &mut App) {
     let Some(entry) = history().lock().get(id).cloned() else { return };
     let target = cx.global::<ClipWin>().target;
     close(cx);
+    let generation = GENERATION.load(std::sync::atomic::Ordering::Acquire);
     let Some(listener) = LISTENER.lock().clone() else { return };
     let kept = entry.kept;
     cx.spawn(async move |cx| {
@@ -421,12 +437,20 @@ fn choose(id: u64, cx: &mut App) {
             if result != PasteResult::Sent {
                 log::info!("clipboard history: the paste was not sent ({result:?})");
             }
-            if let Some(note) = note_for(result) {
+            if generation == GENERATION.load(std::sync::atomic::Ordering::Acquire) && let Some(note) = note_for(result) {
                 show_note(note, cx);
             }
         });
     })
     .detach();
+}
+
+/// Emoji uses the same short, non-interactive note even if history has never run.
+pub(crate) fn paste_note(result: PasteResult, rect: Rect, scale: f32, cx: &mut App) {
+    let Some(note) = note_for(result) else { return };
+    let Some((handle, hwnd)) = ensure_window(rect, scale, cx) else { return };
+    cx.set_global(ClipWin { handle, hwnd, mode: Mode::Closed, target: 0, rect, selected: 0, selected_id: None, seen: 0, note: None });
+    show_note(note, cx);
 }
 
 /// The one line that says the entry is on the clipboard and has to be pasted by hand. It stands where the list stood.

@@ -179,6 +179,7 @@ pub struct KeyService<F: KeyFeed> {
     combos: bool,
     /// Win+E alone is wanted (see `set_win_e`).
     win_e: bool,
+    emoji: bool,
     /// Win+1 .. Win+9 are wanted (see `set_digits`).
     digits: bool,
     /// Win+S and Win+Q are wanted (see `set_search`).
@@ -226,6 +227,7 @@ impl<F: KeyFeed> KeyService<F> {
             gave_up_at: None,
             combos: false,
             win_e: false,
+            emoji: false,
             digits: false,
             search: false,
             panels: (false, false),
@@ -267,7 +269,7 @@ impl<F: KeyFeed> KeyService<F> {
     /// removes everything when both are off. An error is a hook that could not be installed; the service keeps trying at its beats
     /// (within the limits above) as long as a setting is on.
     pub fn set_wanted(&mut self, win_key: bool, own_switcher: bool) -> anyhow::Result<()> {
-        if !win_key && !own_switcher && !self.win_e && !self.task_manager {
+        if !win_key && !own_switcher && !self.win_e && !self.emoji && !self.task_manager {
             self.stop_because("both settings are off");
             return Ok(());
         }
@@ -284,6 +286,7 @@ impl<F: KeyFeed> KeyService<F> {
             shared.set_wanted(win_key, own_switcher);
             shared.set_combos(self.combos);
             shared.set_win_e(self.win_e);
+            shared.set_emoji(self.emoji);
             shared.set_digits(self.digits);
             shared.set_search(self.search);
             shared.set_panels(self.panels.0, self.panels.1);
@@ -291,6 +294,9 @@ impl<F: KeyFeed> KeyService<F> {
             shared.set_grave_left(self.grave_left);
             let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let dispatcher = spawn_dispatcher(shared.clone(), stop.clone(), self.deliver.clone());
+            if dispatcher.is_none() {
+                shared.delivery_failed();
+            }
             // (the first beat, so that the hook does not start out failing open for a quarter of a second)
             shared.beat(false);
             self.running = Some(Running { shared, dispatcher, stop });
@@ -366,6 +372,13 @@ impl<F: KeyFeed> KeyService<F> {
         }
     }
 
+    pub fn set_emoji(&mut self, on: bool) {
+        self.emoji = on;
+        if let Some(r) = &self.running {
+            r.shared.set_emoji(on);
+        }
+    }
+
     pub fn set_win_e(&mut self, on: bool) {
         self.win_e = on;
         if let Some(r) = &self.running {
@@ -380,6 +393,9 @@ impl<F: KeyFeed> KeyService<F> {
         let now = self.clock.now_ms();
         let stalled = self.last_beat.is_some_and(|l| now.saturating_sub(l) > STALL_MS);
         self.last_beat = Some(now);
+        if self.running.as_ref().is_some_and(|r| r.dispatcher.as_ref().is_none_or(|d| d.is_finished())) {
+            shared.delivery_failed();
+        }
         shared.beat(fullscreen);
         let failures = shared.mask_failures();
         if failures > self.mask_failures_logged {
@@ -650,6 +666,20 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         got.lock().clone()
+    }
+
+    #[test]
+    fn emoji_can_keep_the_hook_without_taking_start() {
+        let mut r = rig();
+        r.svc.set_emoji(true);
+        r.svc.set_wanted(false, false).unwrap();
+        assert!(r.svc.installed());
+        let shared = r.svc.shared().unwrap();
+        assert!(shared.emoji_on() && !shared.win_on() && !shared.combos_on());
+        r.svc.set_emoji(false);
+        assert!(!shared.emoji_on());
+        r.svc.set_wanted(false, false).unwrap();
+        assert!(!r.svc.installed());
     }
 
     #[test]
