@@ -97,13 +97,17 @@ enum Resolve: Sendable {
 /// main queue until the answer, and the alert could be left ignoring clicks.
 @MainActor
 enum ConflictDialog {
-    static func ask(_ names: [String], from source: URL, to dest: URL, window: NSWindow?, reply: @escaping @MainActor @Sendable (Resolve?) -> Void) {
+    static func ask(_ names: [String], from source: URL, to dest: URL, window: NSWindow?, localDrive: Bool, reply: @escaping @MainActor @Sendable (Resolve?) -> Void) {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = names.count == 1
             ? String(localized: "“\(names[0])” already exists in “\(dest.lastPathComponent)”")
             : String(localized: "\(names.count) items already exist in “\(dest.lastPathComponent)”")
-        alert.informativeText = String(localized: "\(source.lastPathComponent) → \(dest.lastPathComponent). What is there now goes to the Trash if you replace it.")
+        // a network share may have no Trash, and macOS can't be relied on to say so
+        // before trying: word both outcomes there
+        alert.informativeText = localDrive
+            ? String(localized: "\(source.lastPathComponent) → \(dest.lastPathComponent). What is there now goes to the Trash if you replace it.")
+            : String(localized: "\(source.lastPathComponent) → \(dest.lastPathComponent). If you replace it, what is there now goes to the Trash, or is kept under a new name if this drive has none.")
         alert.addButton(withTitle: names.count == 1 ? String(localized: "Replace the file") : String(localized: "Replace the files"))
         alert.addButton(withTitle: String(localized: "Keep both"))
         alert.addButton(withTitle: names.count == 1 ? String(localized: "Skip this file") : String(localized: "Skip these files"))
@@ -281,10 +285,11 @@ final class Transfer: @unchecked Sendable {
         if !clashing.isEmpty {
             let names = clashing.map { steps[$0].target.lastPathComponent }
             let source = sources[0].deletingLastPathComponent()
+            let localDrive = (try? dest.resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal) ?? true
             let box = ConflictAnswer()
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    ConflictDialog.ask(names, from: source, to: self.dest, window: window) {
+                    ConflictDialog.ask(names, from: source, to: self.dest, window: window, localDrive: localDrive) {
                         box.value = $0
                         box.ready.signal()
                     }
@@ -318,9 +323,16 @@ final class Transfer: @unchecked Sendable {
             waitWhilePaused()
             if cancelled { break }
             if step.replace {
-                // what is replaced goes to the Trash, so the undo can bring it back
+                // what is replaced goes to the Trash, so the undo can bring it back; on a
+                // drive without one it is renamed, never deleted
                 var out: NSURL?
-                try fm.trashItem(at: step.target, resultingItemURL: &out)
+                do {
+                    try fm.trashItem(at: step.target, resultingItemURL: &out)
+                } catch let e as CocoaError where e.code == .featureUnsupported {
+                    let aside = Self.asideName(for: step.target)
+                    try fm.moveItem(at: step.target, to: aside)
+                    out = aside as NSURL
+                }
                 if let t = out as URL? {
                     undo.append(.moves([(from: t, to: step.target)]))
                     replaced.append(t)
@@ -359,6 +371,15 @@ final class Transfer: @unchecked Sendable {
         }
         // undone last-first: the copies go, then what they replaced comes back
         return Outcome(made: made, undo: undo.isEmpty ? nil : .group(undo.reversed()))
+    }
+
+    // MARK: replacing
+
+    /// "name (old 2026-12-23).ext" beside the item, numbered if that is taken too.
+    private static func asideName(for url: URL) -> URL {
+        let day = Date().formatted(.iso8601.year().month().day())
+        let stem = url.deletingPathExtension().lastPathComponent
+        return FileOps.unique("\(stem) (old \(day))", ext: url.pathExtension, in: url.deletingLastPathComponent())
     }
 
     // MARK: copying with progress
