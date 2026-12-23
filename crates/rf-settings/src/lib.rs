@@ -1686,6 +1686,9 @@ pub struct Settings {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub default_sort_then: Vec<(rf_core::SortKey, rf_core::SortDir)>,
     pub default_group: String,
+    /// The groups folded in a folder are kept for it (`layouts::set_folds`) and folded again whenever it is opened, after a restart
+    /// too (issue 3909). Off: Back and Up fold them again within a tab, any other visit opens every group.
+    pub remember_folded_groups: bool,
     pub folders_first: bool,
     /// Files before folders (ignored while `folders_first` is on).
     pub files_first: bool,
@@ -2658,6 +2661,7 @@ impl Default for Settings {
             default_sort_desc: false,
             default_sort_then: Vec::new(),
             default_group: "none".into(),
+            remember_folded_groups: false,
             folders_first: true,
             files_first: false,
             columns: ColumnPrefs::default(),
