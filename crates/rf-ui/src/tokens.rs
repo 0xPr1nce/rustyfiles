@@ -193,6 +193,8 @@ pub mod scroll {
     pub const TRACK: Pixels = px(16.);
     pub const INSET: Pixels = px(4.);
     pub const THUMB: Pixels = px(6.);
+    pub const INDICATOR: Pixels = px(3.);
+    pub const INDICATOR_OPACITY: f32 = 0.35;
     pub const ACTIVE: Pixels = px(8.);
     pub const MIN_LENGTH: Pixels = px(48.);
     pub const REST_OPACITY: f32 = 0.6;

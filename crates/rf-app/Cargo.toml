@@ -19,6 +19,7 @@ path = "src/main.rs"
 # (3.5 only: ureq 3.6 makes rustls use aws-lc-rs, a C library built with cmake, which the ARM64 build cannot assume)
 ureq = { version = "~3.5", features = ["socks-proxy", "win-system-proxy"] }
 sha2.workspace = true
+flate2.workspace = true
 rf-core.workspace = true
 rf-i18n.workspace = true
 rf-settings.workspace = true
@@ -74,7 +75,6 @@ ashpd = { version = "0.14", default-features = false, features = ["async-io", "s
 # each test thread keeps its own language (tests switch languages in parallel)
 rf-i18n = { workspace = true, features = ["test-threads"] }
 png = "0.18"
-flate2.workspace = true
 memchr = "2"
 zstd.workspace = true
 
