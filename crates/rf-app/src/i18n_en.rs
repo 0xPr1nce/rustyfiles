@@ -76,6 +76,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Önizleme paneli", "Preview pane"),
     ("Kenar çubuğu", "Sidebar"),
     ("Terminalde aç", "Open in terminal"),
+    ("inalterm'de aç", "Open in inalterm"),
+    ("inalterm'de yönetici olarak aç", "Open in inalterm as administrator"),
     ("Dosya Gezgini'nde aç", "Open in File Explorer"),
     ("Tümünü seç", "Select all"),
     ("Seçimi kaldır", "Select none"),

@@ -1456,8 +1456,8 @@ impl FolderView {
                 item(MENU_NEW_FOLDER, t!("Yeni klasör\tCtrl+Shift+N")),
                 item(MENU_NEW_TEXT, t!("Yeni metin belgesi")),
                 ExtraItem { id: MENU_PASTE, label: t!("Yapıştır\tCtrl+V").into(), enabled: rf_win::clipboard::can_paste() },
-                item(MENU_TERMINAL, t!("Terminalde aç")),
-                item(MENU_TERMINAL_ADMIN, t!("Terminalde yönetici olarak aç")),
+                item(MENU_TERMINAL, crate::ctx_menu::terminal_labels().0),
+                item(MENU_TERMINAL_ADMIN, crate::ctx_menu::terminal_labels().1),
                 item(MENU_COPY_PATH, t!("Yolu kopyala")),
                 item(MENU_COPY_NAME, t!("Adı kopyala")),
             ]
@@ -1469,8 +1469,8 @@ impl FolderView {
             if single_dir {
                 v.push(item(MENU_NEW_TAB, t!("Yeni sekmede aç")));
                 v.push(item(MENU_PIN, t!("Kenar çubuğuna sabitle")));
-                v.push(item(MENU_TERMINAL, t!("Terminalde aç")));
-                v.push(item(MENU_TERMINAL_ADMIN, t!("Terminalde yönetici olarak aç")));
+                v.push(item(MENU_TERMINAL, crate::ctx_menu::terminal_labels().0));
+                v.push(item(MENU_TERMINAL_ADMIN, crate::ctx_menu::terminal_labels().1));
             }
             v.push(item(MENU_COPY_PATH, t!("Yolu kopyala\tCtrl+Shift+C")));
             v.push(item(MENU_COPY_NAME, t!("Adı kopyala")));
