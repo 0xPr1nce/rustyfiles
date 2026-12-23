@@ -750,7 +750,7 @@ pub(crate) fn invitation(p: &Palette, now_ms: i64, cx: &mut App) -> Option<AnyEl
                         .rounded(theme::RADIUS_SM)
                         .cursor_pointer()
                         .hover(|st| st.bg(p.hover))
-                        .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Sonra")).build(w, cx))
+                        .tooltip(|_, cx| rf_ui::tooltip::label(t!("Sonra"), cx))
                         .child(Icon::new(L::X).size(px(14.)).text_color(p.text_secondary))
                         .on_click(move |_, _, cx| answer(InvitationAnswer::Later, cx)),
                 ),
