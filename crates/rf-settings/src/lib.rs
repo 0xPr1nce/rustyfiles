@@ -1578,6 +1578,10 @@ pub struct Settings {
     /// rows next to each other are told apart.
     #[serde(default)]
     pub alternating_rows: bool,
+    /// "Selected files" (Settings → Files → Display): how strongly a selected file or folder is filled with the accent colour, in
+    /// percent; 0 is the quiet grey fill (issue 5235: the selected item was hard to find in a long list). 0 by default.
+    #[serde(default)]
+    pub selection_accent: u8,
     /// "Recent changes heatmap" (Sort and group menu, Settings → Appearance): every item's box is lightly tinted by how recently it
     /// was modified or created, on One Commander's scale: red for what changed just now, through orange, yellow, green and blue, to
     /// violet for five years ago, so what changed lately stands out. Off by default.
@@ -2610,6 +2614,7 @@ impl Default for Settings {
             command_bar_height: 0,
             compact_items: false,
             alternating_rows: false,
+            selection_accent: 0,
             heatmap: false,
             heatmap_style: HeatStyle::Row,
             tile_name_lines: 2,

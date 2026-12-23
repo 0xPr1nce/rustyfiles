@@ -1225,7 +1225,7 @@ impl Render for RecycleView {
                                 .items_center()
                                 .rounded(theme::RADIUS_SM)
                                 .text_sm()
-                                .when(sel, |d| d.bg(p.selection))
+                                .when(sel, |d| d.bg(theme::selected_item(&p, cx)))
                                 .when(!sel, |d| d.hover(|s| s.bg(p.hover)))
                                 .when(checkboxes, |d| d.child(this.selection_check(i, sel, &p, cx)))
                                 .child(
