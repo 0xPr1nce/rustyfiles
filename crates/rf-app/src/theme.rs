@@ -20,6 +20,8 @@ pub struct Palette {
     pub address_bar_bg: Option<Hsla>,
     /// Optional fill of a menu's highlighted row from `theme.toml` (`menu_hover_bg`, issue 4980); falls back to the look's own.
     pub menu_hover_bg: Option<Hsla>,
+    /// Optional text colour of that row (`menu_hover_text`, issue 4980); falls back to `text`.
+    pub menu_hover_text: Option<Hsla>,
     pub address_bg: Hsla,
     pub toolbar_bg: Hsla,
     /// Opaque surface for menus, dialogs and inputs that float over other content.
@@ -158,6 +160,7 @@ impl Palette {
             content_bg: hexa(0xFFFFFF, 0.50),
             address_bar_bg: None,
             menu_hover_bg: None,
+            menu_hover_text: None,
             address_bg: hexa(0x000000, 0.0),
             toolbar_bg: hexa(0x000000, 0.0),
             card_bg: popup_colours::LIGHT,
@@ -193,6 +196,7 @@ impl Palette {
             content_bg: hex(0x000000),
             address_bar_bg: None,
             menu_hover_bg: None,
+            menu_hover_text: None,
             address_bg: hexa(0x000000, 0.0),
             toolbar_bg: hexa(0x000000, 0.0),
             card_bg: popup_colours::BLACK,
@@ -227,6 +231,7 @@ impl Palette {
             content_bg: hexa(0x141414, 0.45),
             address_bar_bg: None,
             menu_hover_bg: None,
+            menu_hover_text: None,
             address_bg: hexa(0x000000, 0.0),
             toolbar_bg: hexa(0x000000, 0.0),
             card_bg: popup_colours::DARK,
@@ -381,6 +386,11 @@ impl Palette {
     /// Fill of a menu's highlighted row: `menu_hover_bg` from `theme.toml` when set, else `hover` (issue 4980).
     pub fn menu_hover_fill(&self) -> Hsla {
         self.menu_hover_bg.unwrap_or(self.hover)
+    }
+
+    /// Text of a menu's highlighted row: `menu_hover_text` from `theme.toml` when set, else `text` (issue 4980).
+    pub fn menu_hover_ink(&self) -> Hsla {
+        self.menu_hover_text.unwrap_or(self.text)
     }
 }
 

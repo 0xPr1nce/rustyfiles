@@ -26,7 +26,7 @@ pub use fonts::{personal_fonts, prepare_font};
 /// The palette's colours a theme may set, by their names in `theme.toml`.
 pub const COLOR_KEYS: &[&str] = &[
     "window_bg", "titlebar_bg", "sidebar_bg", "content_bg", "address_bar_bg", "card_bg", "bar_bg", "tile_bg", "tile_hover", "border", "divider", "text",
-    "text_secondary", "text_tertiary", "accent", "accent_text", "hover", "menu_hover_bg", "pressed", "selection", "selection_border", "tab_active",
+    "text_secondary", "text_tertiary", "accent", "accent_text", "hover", "menu_hover_bg", "menu_hover_text", "pressed", "selection", "selection_border", "tab_active",
     "danger",
 ];
 
@@ -236,6 +236,7 @@ fn put(p: &mut Palette, set: &[(String, Hsla)]) {
             // (the ones that fall back to another colour when a theme leaves them out)
             "address_bar_bg" => p.address_bar_bg = Some(*c),
             "menu_hover_bg" => p.menu_hover_bg = Some(*c),
+            "menu_hover_text" => p.menu_hover_text = Some(*c),
             _ => {
                 if let Some(slot) = field(p, k) {
                     *slot = *c;
@@ -404,9 +405,10 @@ accent = \"#4CC3FF\"
         assert_eq!(p.address_bar_fill(), custom);
     }
 
-    /// Issue 4980: the menus' highlighted row has a fill of its own, and a theme without one keeps `hover` there.
+    /// Issue 4980: the menus' highlighted row has a fill and a text colour of its own, and a theme without them keeps `hover` and
+    /// `text` there.
     #[test]
-    fn a_menus_highlighted_row_can_have_its_own_fill() {
+    fn a_menus_highlighted_row_can_have_its_own_colours() {
         let set = |text: &str| {
             let mut p = Palette::dark();
             put(&mut p, &parse(text).unwrap().dark);
@@ -416,5 +418,9 @@ accent = \"#4CC3FF\"
         assert_eq!(set("[dark]\nhover = \"#334455\"\n").menu_hover_fill(), hover);
         let p = set("[dark]\nhover = \"#334455\"\nmenu_hover_bg = \"#FFFFFF12\"\n");
         assert_eq!((p.menu_hover_fill(), p.hover), (fill, hover), "the other lists keep `hover`");
+        assert_eq!(p.menu_hover_ink(), p.text, "one key does not need the other");
+        let ink = parse_hex("#DA8530").unwrap();
+        let q = set("[dark]\nmenu_hover_text = \"#DA8530\"\n");
+        assert_eq!((q.menu_hover_ink(), q.text, q.menu_hover_fill()), (ink, p.text, q.hover), "the other rows keep `text`");
     }
 }
