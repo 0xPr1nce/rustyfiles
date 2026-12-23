@@ -1822,7 +1822,25 @@ fn quick_search_cards(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement
             window.refresh();
         })
         .into_any_element();
-    vec![
+    let moved = s.quick_search_bar_moved.is_some();
+    let bar_place = div()
+        .id("qs-bar-place")
+        .px_3()
+        .py_1()
+        .rounded(px(4.))
+        .border_1()
+        .border_color(p.border)
+        .text_sm()
+        .text_color(if moved { p.text } else { p.text_tertiary })
+        .when(moved, |d| {
+            d.cursor_pointer().hover(|d| d.bg(p.pressed)).on_click(|_, window, cx| {
+                crate::settings::update(cx, |s| s.quick_search_bar_moved = None);
+                window.refresh();
+            })
+        })
+        .child(t!("Sıfırla"))
+        .into_any_element();
+    let mut cards = vec![
         card(
             p,
             L::Search,
@@ -1884,13 +1902,26 @@ fn quick_search_cards(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement
         ),
         card(
             p,
+            L::Sparkles,
+            t!("Çubuk görünümü"),
+            Some(t!("HyperSearch, ekranın üst kısmında açılan, yuvarlak köşeli dar bir çubuk olur")),
+            sw("qs-bar", p, s.quick_search_bar, |s, v| s.quick_search_bar = v),
+        ),
+    ];
+    if s.quick_search_bar {
+        cards.push(card(p, L::Move, t!("Çubuğun yeri"), Some(t!("Çubuğu simgesinden sürükleyin; simgeye çift tıklamak onu kendi yerine döndürür")), bar_place));
+    }
+    cards.extend([
+        card(
+            p,
             L::Usb,
             t!("USB sürücüsünü zorla durdur / yeniden bağla"),
             Some(t!("Kısayol ilk çıkarılabilir USB sürücüsünü zorla durdurur; durdurulmuş bir sürücü varsa onu yeniden bağlar. Zorla durdurma yönetici yardımcısını ister")),
             sw("usb-stop-hotkey", p, s.usb_stop_hotkey, |s, v| s.usb_stop_hotkey = v),
         ),
         card(p, L::Keyboard, t!("USB sürücüsünü durdurma kısayolu"), Some(usb_keys_desc), usb_pill),
-    ]
+    ]);
+    cards
 }
 
 /// The shell switch off: Explorer is the shell again from the next sign-in.

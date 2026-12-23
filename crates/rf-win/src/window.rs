@@ -147,6 +147,20 @@ pub fn set_rounded_no_border(hwnd: isize) {
     }
 }
 
+/// Windows draws nothing of its own around this window (no border, no rounding, no shadow): for a transparent window whose content is
+/// a card with edges of its own. Without it the frame's top line showed above the card. Unlike `dock::island::make_popup` the window
+/// still takes the keyboard.
+pub fn set_no_system_frame(hwnd: isize) {
+    use windows::Win32::Graphics::Dwm::{DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_NCRENDERING_POLICY, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute};
+    let h = HWND(hwnd as *mut _);
+    let set = |attr, value: u32| unsafe {
+        let _ = DwmSetWindowAttribute(h, attr, &value as *const u32 as _, std::mem::size_of::<u32>() as u32);
+    };
+    set(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND.0 as u32);
+    set(DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE);
+    set(DWMWA_NCRENDERING_POLICY, DWMNCRP_DISABLED.0 as u32);
+}
+
 /// The colour of the thin border Windows 11 draws around this window, as a COLORREF (0x00BBGGRR).
 pub fn set_border_color(hwnd: isize, colorref: u32) {
     use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DwmSetWindowAttribute};
