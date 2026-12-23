@@ -1475,6 +1475,10 @@ pub fn main() {
         // default file manager whose registered exe vanished (moved / rebuilt elsewhere):
         // re-point it here, or Windows can't open any folder. Not from test instances.
         if registers {
+            // The archives' type name below is written, and compared, in the interface's language. This thread runs before the
+            // language is set, and a launch that only hands its folder over never sets it: that one wrote the name in Turkish
+            // (Explorer's Type column), the next start wrote it back, and so on at every start.
+            crate::i18n::set(settings::Settings::load_readonly().map_or(crate::i18n::Lang::System, |s| s.language));
             if let Ok(me) = std::env::current_exe().map(|e| rf_win::package::launch_path(&e)) {
                 if rf_win::default_fm::heal(&me.display().to_string(), rf_win::default_fm::CLASSES) {
                     log::warn!("default file manager re-registered to {}", me.display());
