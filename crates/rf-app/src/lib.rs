@@ -53,7 +53,7 @@ mod addons;
 mod addons_page;
 mod hyperdownload;
 #[cfg(windows)]
-mod rclone;
+mod hyperdrive;
 mod hd_history;
 mod downloads_view;
 mod archive_dialog;
@@ -663,7 +663,7 @@ fn open_main_window_handle(
     activate_main_services(cx);
     #[cfg(windows)]
     if !background::side_process() && !background::one_shot() {
-        rclone::apply(cx.global::<settings::Settings>().rclone_enabled, cx);
+        hyperdrive::apply(cx.global::<settings::Settings>().hyperdrive_enabled, cx);
     }
     // (a window coming up while none is open is a start for the star and coffee strips' count, also when no process started for it)
     if !workspace::any_main_window(cx) {
@@ -1396,7 +1396,7 @@ pub fn main() {
                 let b = s.trim_end_matches(['\\', '/']).as_bytes();
                 b.len() == 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && rf_win::drives::letter_present(b[0] as char)
             };
-            let cloud = rf_core::rclone::is_cloud(std::path::Path::new(&arg));
+            let cloud = rf_core::hyperdrive::is_cloud(std::path::Path::new(&arg));
             let server = cloud || rf_win::network::server_root(std::path::Path::new(&arg)).is_some()
                 || rf_win::ftp::is_remote(std::path::Path::new(&arg))
                 || present_drive_root;
@@ -1517,7 +1517,7 @@ pub fn main() {
     // folder opens at once; the file, if one comes, is selected in it.
     const SHELL_SELECT_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
     let shell_select = match &start {
-        Some(Location::Path(dir)) if !rf_core::rclone::is_cloud(dir) && select.is_none() && std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_none() && std::env::var_os("RUSTYFILES_INSTANCE").is_none() && rf_win::default_fm::is_enabled(rf_win::default_fm::CLASSES) => {
+        Some(Location::Path(dir)) if !rf_core::hyperdrive::is_cloud(dir) && select.is_none() && std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_none() && std::env::var_os("RUSTYFILES_INSTANCE").is_none() && rf_win::default_fm::is_enabled(rf_win::default_fm::CLASSES) => {
             let (tx, rx) = std::sync::mpsc::channel();
             let dir = dir.clone();
             std::thread::spawn(move || {
@@ -1901,7 +1901,7 @@ pub fn main() {
         // that cut running copies in half and makes background mode impossible. We decide.
         cx.set_quit_mode(gpui_kit::QuitMode::Explicit);
         #[cfg(windows)]
-        cx.on_app_quit(|cx| cx.background_spawn(async { rclone::shutdown() })).detach();
+        cx.on_app_quit(|cx| cx.background_spawn(async { hyperdrive::shutdown() })).detach();
         cx.on_window_closed(move |cx, id| {
             workspace::save_closed_placement(id, cx);
             last_window::settle(cx, switcher_preview);

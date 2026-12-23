@@ -1,9 +1,9 @@
-//! The file manager's own rclone. Only the switch and cached state belong on
+//! hyperdrive runs its own rclone. Only the switch and cached state belong on
 //! the interface thread. Connect and all remote control calls are blocking.
 
 use gpui_kit::AppContext;
 use parking_lot::Mutex;
-use rf_core::{Entry, EntryKind, attrs, rclone::CloudPath};
+use rf_core::{Entry, EntryKind, attrs, hyperdrive::CloudPath};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
@@ -11,9 +11,10 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
+pub(crate) mod account;
 pub(crate) mod transfer;
 
-pub const ID: &str = "rclone";
+pub const ID: &str = "hyperdrive";
 const STARTUP: Duration = Duration::from_secs(15);
 const REQUEST: Duration = Duration::from_secs(20);
 const MAX_REPLY: u64 = 4 * 1024 * 1024;
@@ -51,14 +52,14 @@ impl CloudError {
 
     pub fn message(self) -> &'static str {
         match self {
-            Self::Disabled => crate::t!("Bulut hesapları kapalı"),
-            Self::NotInstalled => crate::t!("rclone eklentisi kurulu değil"),
-            Self::Timeout => crate::t!("Bulut klasörü okunurken zaman aşımına uğrandı"),
-            Self::Denied => crate::t!("Bulut klasörüne erişim reddedildi"),
-            Self::Missing => crate::t!("Bulut hesabı veya klasörü bulunamadı"),
-            Self::Busy => crate::t!("Diğer bulut klasörleri yükleniyor"),
-            Self::Startup | Self::Disconnected => crate::t!("rclone yanıt vermedi"),
-            Self::Unsupported | Self::InvalidReply => crate::t!("Bulut klasörü okunamadı"),
+            Self::Disabled => crate::t!("hyperdrive hesapları kapalı"),
+            Self::NotInstalled => crate::t!("hyperdrive eklentisi kurulu değil"),
+            Self::Timeout => crate::t!("hyperdrive klasörü okunurken zaman aşımına uğrandı"),
+            Self::Denied => crate::t!("hyperdrive klasörüne erişim reddedildi"),
+            Self::Missing => crate::t!("hyperdrive hesabı veya klasörü bulunamadı"),
+            Self::Busy => crate::t!("Diğer hyperdrive klasörleri yükleniyor"),
+            Self::Startup | Self::Disconnected => crate::t!("hyperdrive yanıt vermedi"),
+            Self::Unsupported | Self::InvalidReply => crate::t!("hyperdrive klasörü okunamadı"),
         }
     }
 }
@@ -109,6 +110,7 @@ fn changes() -> u64 {
 struct Manager {
     enabled: bool,
     transfers: usize,
+    configuring: bool,
     changing: bool,
     generation: u64,
     attempt: Option<Arc<Attempt>>,
@@ -117,7 +119,7 @@ struct Manager {
 }
 
 static MANAGER: Mutex<Manager> = Mutex::new(Manager {
-    enabled: false, transfers: 0, changing: false, generation: 0, attempt: None, seen: None, accounts: Accounts::Hidden,
+    enabled: false, transfers: 0, configuring: false, changing: false, generation: 0, attempt: None, seen: None, accounts: Accounts::Hidden,
 });
 
 impl Manager {
@@ -153,7 +155,7 @@ impl Manager {
     // The initial read belongs to launch. Only one window claims a subsequent
     // change, even when all the sidebars repaint together.
     fn request(&mut self, changes: u64, force: bool) -> Option<(u64, bool)> {
-        if !self.enabled || self.changing || self.accounts == Accounts::Loading || force && self.accounts == Accounts::Hidden {
+        if !self.enabled || self.changing || self.configuring || self.accounts == Accounts::Loading || force && self.accounts == Accounts::Hidden {
             return None;
         }
         if self.seen? == changes && !force {
@@ -251,8 +253,11 @@ pub fn change_files(f: impl FnOnce() -> Result<(), String>, removing: bool) -> R
     let _files = FILES.lock();
     let old = {
         let mut state = MANAGER.lock();
+        if state.configuring {
+            return Err(account::busy().into());
+        }
         if state.transfers != 0 {
-            return Err(crate::t!("Bulut aktarımı sürüyor. Bittiğinde yeniden deneyin.").into());
+            return Err(crate::t!("hyperdrive aktarımı sürüyor. Bittiğinde yeniden deneyin.").into());
         }
         state.changing = true;
         state.invalidate()
@@ -418,6 +423,12 @@ fn program() -> Option<std::path::PathBuf> {
         .filter(|p| p.file_name().is_some_and(|s| s.eq_ignore_ascii_case(std::ffi::OsStr::new("rclone.exe"))))
 }
 
+// Keep the existing config, lock and staging files together even when the
+// add-on's catalogue name changes.
+fn data_dir() -> Option<std::path::PathBuf> {
+    Some(crate::settings::local_data_dir()?.join("rclone"))
+}
+
 fn launch(generation: u64, attempt: &Attempt) -> Result<(RcClient, Arc<[String]>), CloudError> {
     let deadline = Instant::now() + STARTUP;
     let exe = program().ok_or(CloudError::NotInstalled)?;
@@ -428,7 +439,7 @@ fn launch(generation: u64, attempt: &Attempt) -> Result<(RcClient, Arc<[String]>
         }
         state.accounts = Accounts::Loading;
     }
-    let dir = crate::settings::local_data_dir().ok_or(CloudError::Startup)?.join(ID);
+    let dir = data_dir().ok_or(CloudError::Startup)?;
     let exe = std::path::absolute(exe).map_err(|_| CloudError::Startup)?;
     let dir = std::path::absolute(dir).map_err(|_| CloudError::Startup)?;
     std::fs::create_dir_all(dir.join("cache")).map_err(|_| CloudError::Startup)?;
@@ -523,9 +534,14 @@ fn agent(timeout: Duration) -> ureq::Agent {
         .build().into()
 }
 
+#[derive(Clone, Copy)]
 enum Request<'a> {
     Probe,
     Accounts,
+    Providers,
+    Create(&'a account::Setup),
+    Continue(&'a account::Setup, &'a str, &'a str),
+    StopOAuth,
     List(&'a CloudPath),
     Stat(&'a CloudPath),
     Tree(&'a CloudPath),
@@ -540,6 +556,10 @@ impl Request<'_> {
     fn parts(&self) -> (&'static str, Value, u64) {
         match self {
             Self::Probe | Self::Accounts => ("config/listremotes", json!({}), MAX_REPLY),
+            Self::Providers => ("config/providers", json!({}), MAX_LIST),
+            Self::Create(setup) => ("config/create", setup.body(None), MAX_REPLY),
+            Self::Continue(setup, state, result) => ("config/update", setup.body(Some((state, result))), MAX_REPLY),
+            Self::StopOAuth => ("config/oauthstop", json!({}), MAX_REPLY),
             Self::List(folder) => ("operations/list", json!({
                 "fs": format!("{}:", folder.remote()), "remote": folder.path(), "opt": {"recurse": false}
             }), MAX_LIST),
@@ -618,7 +638,7 @@ fn decode_list(bytes: &[u8]) -> Result<Vec<Entry>, CloudError> {
     }
     reply.list.into_iter().map(|item| {
         // Only Name belongs to this folder. Path can contain the whole remote path.
-        if !rf_core::rclone::valid_leaf(&item.name) {
+        if !rf_core::hyperdrive::valid_leaf(&item.name) {
             return Err(CloudError::InvalidReply);
         }
         let mut flags = if item.name.starts_with('.') { attrs::HIDDEN } else { 0 };
@@ -670,7 +690,7 @@ fn readers() -> &'static mpsc::SyncSender<ReadFolder> {
         let rx = Arc::new(Mutex::new(rx));
         for _ in 0..4 {
             let rx = rx.clone();
-            let _ = std::thread::Builder::new().name("rf-rclone-list".into()).spawn(move || loop {
+            let _ = std::thread::Builder::new().name("rf-hyperdrive-list".into()).spawn(move || loop {
                 let next = rx.lock().recv();
                 let Ok(read) = next else { break };
                 read();
@@ -931,6 +951,6 @@ mod tests {
 
     #[test]
     fn existing_settings_do_not_opt_in() {
-        assert!(!crate::settings::Settings::parse_lenient_pub("").unwrap().rclone_enabled);
+        assert!(!crate::settings::Settings::parse_lenient_pub("").unwrap().hyperdrive_enabled);
     }
 }

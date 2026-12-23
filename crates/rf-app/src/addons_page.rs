@@ -35,9 +35,9 @@ struct Busy {
 #[derive(Default)]
 struct State {
     /// The cloud switch stays hidden while the installed version is being checked.
-    rclone_seen: Option<u64>,
-    rclone_installed: Option<addons::Installed>,
-    rclone_checking: bool,
+    hyperdrive_seen: Option<u64>,
+    hyperdrive_installed: Option<addons::Installed>,
+    hyperdrive_checking: bool,
     manifest: Option<Result<Manifest, String>>,
     loading: bool,
     busy: HashMap<String, Busy>,
@@ -329,7 +329,7 @@ impl Global for State {}
 pub(crate) fn show_cloud_settings(installed: bool, window: &mut Window, cx: &mut App) {
     crate::settings_view::open_addons(window, cx);
     ensure_search(window, cx);
-    let id = crate::rclone::ID;
+    let id = crate::hyperdrive::ID;
     state(cx).open = installed.then(|| id.to_string());
     if let Some(search) = state(cx).addon_search.clone() {
         search.update(cx, |s, cx| s.set_value(if installed { id } else { "" }, window, cx));
@@ -344,23 +344,23 @@ fn state(cx: &mut App) -> &mut State {
 }
 
 fn installed_on_page(id: &str, cx: &mut App) -> Option<addons::Installed> {
-    if id != "rclone" {
+    if id != "hyperdrive" {
         return addons::installed(id);
     }
     let seen = addons::CHANGES.load(Ordering::Relaxed);
     let st = state(cx);
-    if st.rclone_seen == Some(seen) {
-        return st.rclone_installed.clone();
+    if st.hyperdrive_seen == Some(seen) {
+        return st.hyperdrive_installed.clone();
     }
-    if !st.rclone_checking {
-        st.rclone_checking = true;
+    if !st.hyperdrive_checking {
+        st.hyperdrive_checking = true;
         cx.spawn(async move |cx| {
-            let installed = cx.background_spawn(async { addons::installed("rclone") }).await;
+            let installed = cx.background_spawn(async { addons::installed("hyperdrive") }).await;
             cx.update(|cx| {
                 let st = state(cx);
-                st.rclone_installed = installed;
-                st.rclone_seen = Some(seen);
-                st.rclone_checking = false;
+                st.hyperdrive_installed = installed;
+                st.hyperdrive_seen = Some(seen);
+                st.hyperdrive_checking = false;
                 cx.refresh_windows();
             });
         }).detach();
@@ -561,8 +561,8 @@ fn decode_shot(bytes: &[u8]) -> Option<(Arc<RenderImage>, f32)> {
 /// running. Before this an update left the old version running until the next start of the PC or of the add-on. Blocking.
 pub(crate) fn install_blocking(info: &AddonInfo, progress: &dyn Fn(u64, u64), cancelled: &dyn Fn() -> bool) -> Result<(), String> {
     #[cfg(windows)]
-    if info.id == crate::rclone::ID {
-        return crate::rclone::change_files(|| addons::install(info, progress, cancelled).map(|_| ()), false);
+    if info.id == crate::hyperdrive::ID {
+        return crate::hyperdrive::change_files(|| addons::install(info, progress, cancelled).map(|_| ()), false);
     }
     let hd = info.id == crate::hyperdownload::ID;
     let was_running = hd
@@ -766,8 +766,8 @@ fn remove(id: String, cx: &mut App) {
         let id = id.clone();
         async move {
             #[cfg(windows)]
-            if id == crate::rclone::ID {
-                return crate::rclone::change_files(|| addons::remove(&id), true);
+            if id == crate::hyperdrive::ID {
+                return crate::hyperdrive::change_files(|| addons::remove(&id), true);
             }
             if id == crate::hyperdownload::ID {
                 crate::hyperdownload::unregister_host();
@@ -789,8 +789,8 @@ fn remove(id: String, cx: &mut App) {
         let got = task.await;
         let _ = cx.update(|cx| {
             #[cfg(windows)]
-            if got.is_ok() && id == crate::rclone::ID {
-                crate::settings::update(cx, |s| s.rclone_enabled = false);
+            if got.is_ok() && id == crate::hyperdrive::ID {
+                crate::settings::update(cx, |s| s.hyperdrive_enabled = false);
             }
             let st = state(cx);
             let gone = got.is_ok() && id == crate::ctx_menu::INALTERM;
@@ -1030,7 +1030,7 @@ fn decode_logo(bytes: &[u8], url: &str) -> Option<Arc<RenderImage>> {
 
 /// Whether an add-on has settings of its own in rustyfiles (its card gets a "Settings" button).
 fn has_settings(id: &str) -> bool {
-    id == crate::hyperdownload::ID || id == "hypertask" || id == crate::ctx_menu::INALTERM || id == "hypersnip" || (cfg!(windows) && id == "rclone")
+    id == crate::hyperdownload::ID || id == "hypertask" || id == crate::ctx_menu::INALTERM || id == "hypersnip" || (cfg!(windows) && id == "hyperdrive")
 }
 
 /// hypersnip's drawing tools as its card shows them: read from its file the first time (true, its default, until then).
@@ -1123,16 +1123,20 @@ fn addon_settings(id: &str, info: Option<&AddonInfo>, p: &Palette, cx: &mut App)
     let mut out = Vec::new();
     match id {
         #[cfg(windows)]
-        crate::rclone::ID => {
-            let on = cx.global::<crate::settings::Settings>().rclone_enabled;
-            let error = (on && crate::rclone::failed()).then(|| t!("rclone yanıt vermedi. Yeniden denemek için kapatıp açın."));
+        crate::hyperdrive::ID => {
+            let on = cx.global::<crate::settings::Settings>().hyperdrive_enabled;
+            let error = (on && crate::hyperdrive::failed()).then(|| t!("hyperdrive yanıt vermedi. Yeniden denemek için kapatıp açın."));
             out.push(card(
                 p,
                 L::Cloud,
-                t!("Bulut hesaplarını göster"),
-                error,
-                crate::settings_view::switch("rclone-enabled", p, on, move |_, cx| crate::settings::update(cx, |s| s.rclone_enabled = !on)),
+                t!("hyperdrive hesaplarını göster"),
+                error.or(Some(t!("hyperdrive, rclone kullanır. Hesap bilgileri rclone yapılandırmasında saklanır."))),
+                crate::settings_view::switch("hyperdrive-enabled", p, on, move |_, cx| crate::settings::update(cx, |s| s.hyperdrive_enabled = !on)),
             ));
+            if on && matches!(crate::hyperdrive::accounts(cx), crate::hyperdrive::Accounts::Ready(_)) {
+                out.push(card(p, L::Plus, t!("hyperdrive hesabı ekle"), None,
+                    button("hyperdrive-add", p, t!("Ekle"), crate::hyperdrive::account::show)));
+            }
         }
         crate::hyperdownload::ID => {
             out.push(heading(p, t!("HyperDownload ayarları"), None));
@@ -1362,7 +1366,7 @@ pub(crate) fn progress_bar(p: &Palette, fraction: Option<f32>) -> AnyElement {
 fn addon_row(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
     let id = info.id.clone();
     let have = installed_on_page(&id, cx);
-    if id == "rclone" && state(cx).rclone_checking {
+    if id == "hyperdrive" && state(cx).hyperdrive_checking {
         return div().into_any_element();
     }
     let busy = state(cx).busy.get(&id).map(|b| (b.done.load(Ordering::Relaxed), b.total, b.cancel.clone()));
@@ -1529,7 +1533,7 @@ fn addon_row(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
             let mut row = h_flex().gap_2().flex_wrap().items_center();
             // a program of its own (HyperTask): opened from here. It had no other way in (Discord, 2026-12-10: "I don't even know how
             // to start it"). HyperDownload is not: it runs in the background and its window is the app's Downloads page.
-            let program = (id != crate::hyperdownload::ID && id != "rclone").then(|| addons::program(&id)).flatten();
+            let program = (id != crate::hyperdownload::ID && id != "hyperdrive").then(|| addons::program(&id)).flatten();
             let can_open = program.is_some();
             if let Some(exe) = program {
                 // hypersnip's own start is its settings window, so its card says so with a Settings button, and Open takes a snip
@@ -1562,7 +1566,7 @@ fn addon_row(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
                 ));
             }
             // a desktop shortcut, only when asked for (the Start menu entry is made on its own)
-            if id != "rclone" && addons::can_add_desktop_link(&id) {
+            if id != "hyperdrive" && addons::can_add_desktop_link(&id) {
                 let did = id.clone();
                 row = row.child(action(SharedString::from(format!("addon-desktop-{id}")), p, t!("Masaüstüne kısayol"), false, move |_, cx| {
                     let did = did.clone();
@@ -1969,7 +1973,7 @@ pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
     if crate::settings_view::collecting() {
         let manifest = state(cx).manifest.clone().and_then(Result::ok);
         let mut out = Vec::new();
-        for id in [crate::hyperdownload::ID, "hypertask", crate::ctx_menu::INALTERM, "rclone"] {
+        for id in [crate::hyperdownload::ID, "hypertask", crate::ctx_menu::INALTERM, "hyperdrive"] {
             if installed_on_page(id, cx).is_some() {
                 let info = manifest.as_ref().and_then(|m| m.addons.iter().find(|i| i.id == id).cloned());
                 out.extend(addon_settings(id, info.as_ref(), p, cx));
@@ -2166,7 +2170,7 @@ mod tests {
             assert!(a.icon.as_deref().is_some_and(|u| u.starts_with("https://")), "{} has no logo", a.id);
         }
         assert!(has_settings("hyperdownload") && has_settings("hypertask") && has_settings("inalterm") && !has_settings("battray"));
-        assert_eq!(has_settings("rclone"), cfg!(windows));
+        assert_eq!(has_settings("hyperdrive"), cfg!(windows));
         // inalterm becomes the terminal when it is installed, unless a terminal was chosen by hand; no other add-on touches it
         assert_eq!(super::terminal_after_install("inalterm", ""), Some("inalterm".to_string()));
         assert_eq!(super::terminal_after_install("inalterm", "  "), Some("inalterm".to_string()));

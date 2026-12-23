@@ -22,11 +22,11 @@ use crate::folder_view::{FolderView, RenameInput};
 use rf_win::ctxmenu::ExtraItem;
 
 #[cfg(windows)]
-use crate::rclone::transfer::edit::{self, Edit};
+use crate::hyperdrive::transfer::edit::{self, Edit};
 
 #[cfg(windows)]
 fn cloud_edit(
-    view: WeakEntity<FolderView>, (generation, folder): (u64, rf_core::rclone::CloudPath), edit: Edit, cx: &mut App,
+    view: WeakEntity<FolderView>, (generation, folder): (u64, rf_core::hyperdrive::CloudPath), edit: Edit, cx: &mut App,
 ) {
     use crate::status_center;
     let address = folder.address();
@@ -49,9 +49,10 @@ fn cloud_edit(
                 }
             }
             let what = if items.len() == 1 { items[0].0.clone() } else { crate::i18n::items(items.len()) };
-            format!("{} — {what}", t!("Buluttan siliniyor"))
+            format!("{} — {what}", t!("Siliniyor"))
         }
     };
+    let title = format!("hyperdrive · {title}");
     let rename = matches!(&edit, Edit::Create { .. }) && crate::settings::starts_rename_after_create(cx.global::<crate::settings::Settings>());
     let (tx, rx) = std::sync::mpsc::channel();
     let id = status_center::start_with_id(cx, title, move |tracker| {
@@ -60,7 +61,7 @@ fn cloud_edit(
         if let Some(name) = selected { let _ = tx.send(name); }
         result
     }, Some(Box::new(move |ok, cx| {
-        if ok && crate::rclone::is_current(generation) && let Ok(name) = rx.try_recv() {
+        if ok && crate::hyperdrive::is_current(generation) && let Ok(name) = rx.try_recv() {
             let _ = view.update(cx, |v, _| {
                 if v.location().cloud_address() == Some(address.as_path()) {
                     v.expect_new_item_listed(name, rename);
@@ -90,7 +91,7 @@ static CLOUD_CLIP: parking_lot::Mutex<Option<CloudClip>> = parking_lot::Mutex::n
 #[cfg(windows)]
 fn current_clip() -> parking_lot::MutexGuard<'static, Option<CloudClip>> {
     let mut clip = CLOUD_CLIP.lock();
-    if clip.as_ref().is_some_and(|c| c.sequence != rf_win::clipboard::sequence() || !crate::rclone::is_current(c.generation)) {
+    if clip.as_ref().is_some_and(|c| c.sequence != rf_win::clipboard::sequence() || !crate::hyperdrive::is_current(c.generation)) {
         *clip = None;
     }
     clip
@@ -512,7 +513,7 @@ impl FolderView {
     pub fn copy_to_clipboard(&mut self, kind: Transfer, _window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(windows)]
         if self.location().cloud_address().is_some() {
-            let Some(generation) = crate::rclone::transfer::generation() else { return };
+            let Some(generation) = crate::hyperdrive::transfer::generation() else { return };
             let paths = self.transfer_sources();
             if paths.is_empty() { return }
             crate::cut_marks::cutting(None);
@@ -873,13 +874,13 @@ impl FolderView {
             let private = if server { None } else { cloud_paste() };
             let _ = tx.send(private.or_else(|| rf_win::clipboard::get_files(owner).map_err(|e| log::warn!("paste: {e:#}")).ok().flatten()));
         });
-        if rf_core::rclone::is_cloud(&dir) {
+        if rf_core::hyperdrive::is_cloud(&dir) {
             // No shell, text, image or virtual-file fallback for a cloud destination.
             cx.spawn(async move |_, cx| {
                 if let Ok(Some((paths, kind))) = rx.await {
                     let cut = paths.clone();
                     cx.update(|cx| crate::status_center::transfer_paste(cx, origin, kind, paths, dir, move |arrived, _| {
-                        if !arrived.is_empty() && !cut.iter().any(|p| rf_core::rclone::is_cloud(p)) {
+                        if !arrived.is_empty() && !cut.iter().any(|p| rf_core::hyperdrive::is_cloud(p)) {
                             crate::cut_marks::pasted(kind, &cut);
                         }
                     }));
@@ -961,7 +962,7 @@ impl FolderView {
                     });
                 };
                 match clip {
-                    Some((paths, kind)) if paths.iter().any(|p| rf_core::rclone::is_cloud(p)) => {
+                    Some((paths, kind)) if paths.iter().any(|p| rf_core::hyperdrive::is_cloud(p)) => {
                         crate::status_center::transfer_paste(cx, origin, kind, paths, dir, select);
                     }
                     // items cut in the Recycle Bin: the shell restores them here under their own names (`rf_win::recycle::cut`)
@@ -1057,7 +1058,7 @@ impl FolderView {
                 message.push_str(t!("Seçili klasörlerin tüm içeriği de silinecek."));
             }
             let view = cx.entity().downgrade();
-            crate::prompt::show(t!("Buluttan silinsin mi?"), Some(message), None, vec![
+            crate::prompt::show(t!("hyperdrive üzerinden silinsin mi?"), Some(message), None, vec![
                 crate::prompt::Button::new(t!("Sil"), crate::prompt::Kind::Danger, move |_, _, cx| {
                     cloud_edit(view.clone(), target.clone(), Edit::Delete(items.clone()), cx);
                     Ok(())

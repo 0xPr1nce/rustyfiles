@@ -24,7 +24,7 @@ const SHOWN: usize = 200;
 pub type Reply = Sender<Option<Vec<Resolve>>>;
 
 pub(crate) fn cloud_folder(c: &Conflict) -> bool {
-    (c.src_dir || c.dst_dir) && (rf_core::rclone::is_cloud(&c.src) || rf_core::rclone::is_cloud(&c.dst))
+    (c.src_dir || c.dst_dir) && (rf_core::hyperdrive::is_cloud(&c.src) || rf_core::hyperdrive::is_cloud(&c.dst))
 }
 
 pub(crate) fn folder_note() -> &'static str {
@@ -382,7 +382,7 @@ impl Render for ConflictView {
         let n = self.list.len();
         let folders = self.list.iter().any(cloud_folder);
         let place = |c: Option<&Conflict>, dst: bool| {
-            if let Some(p) = c.and_then(|c| rf_core::rclone::CloudPath::parse(if dst { &c.dst } else { &c.src })).and_then(|p| p.parent()) {
+            if let Some(p) = c.and_then(|c| rf_core::hyperdrive::CloudPath::parse(if dst { &c.dst } else { &c.src })).and_then(|p| p.parent()) {
                 return p.name().to_owned();
             }
             c.and_then(|c| if dst { c.dst.parent() } else { c.src.parent() }).map(rf_core::history::display_name).unwrap_or_default()

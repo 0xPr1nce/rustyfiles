@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use crate::rclone::{CloudPath, is_cloud};
+use crate::hyperdrive::{CloudPath, is_cloud};
 
 /// Where a tab is pointing.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

@@ -15,7 +15,7 @@ enum Method {
 }
 
 // Only a single child can be the target, even at the root of an account.
-pub(in crate::rclone) struct Change {
+pub(in crate::hyperdrive) struct Change {
     method: Method,
     item: CloudPath,
 }
@@ -25,7 +25,7 @@ impl Change {
         Ok(Self { method, item: parent.child(name).ok_or_else(unsafe_path)? })
     }
 
-    pub(in crate::rclone) fn parts(&self) -> (&'static str, Value, u64) {
+    pub(in crate::hyperdrive) fn parts(&self) -> (&'static str, Value, u64) {
         let method = match self.method {
             Method::Mkdir => "operations/mkdir",
             Method::DeleteFile => "operations/deletefile",
@@ -45,7 +45,7 @@ fn random_id() -> Option<u128> {
 impl EmptyFile {
     fn create() -> Result<Self> {
         let failed = || anyhow!(t!("Boş dosya oluşturulamadı."));
-        let dir = crate::settings::local_data_dir().ok_or_else(failed)?.join(crate::rclone::ID);
+        let dir = crate::hyperdrive::data_dir().ok_or_else(failed)?;
         let id = random_id().ok_or_else(failed)?;
         let path = std::path::absolute(dir).map_err(|_| failed())?.join(format!("new-{id:x}.tmp"));
         std::fs::File::create_new(&path).map_err(|_| failed())?;

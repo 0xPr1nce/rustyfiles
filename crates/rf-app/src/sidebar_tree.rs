@@ -1347,7 +1347,7 @@ impl Workspace {
             return col.child(heading);
         }
         let path = match cur {
-            Location::Path(p) if !rf_core::rclone::is_cloud(p) => Some(p.clone()),
+            Location::Path(p) if !rf_core::hyperdrive::is_cloud(p) => Some(p.clone()),
             _ => None,
         };
         // Over glass the selected row of the sidebar is a lens. No other row has it this frame (they were built first or are known

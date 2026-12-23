@@ -279,8 +279,8 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
         crate::state_api::apply(s.state_api, cx);
     }
     #[cfg(windows)]
-    if s.rclone_enabled != old.rclone_enabled && !crate::background::side_process() && !crate::background::one_shot() {
-        crate::rclone::apply(s.rclone_enabled, cx);
+    if s.hyperdrive_enabled != old.hyperdrive_enabled && !crate::background::side_process() && !crate::background::one_shot() {
+        crate::hyperdrive::apply(s.hyperdrive_enabled, cx);
     }
     s.apply_side_effects();
     apply_component_theme(cx);

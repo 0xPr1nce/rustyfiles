@@ -1822,7 +1822,7 @@ pub struct FolderView {
     #[cfg(windows)]
     cloud_generation: Option<u64>,
     #[cfg(windows)]
-    cloud_recovery: Option<crate::rclone::Recovery>,
+    cloud_recovery: Option<crate::hyperdrive::Recovery>,
     /// Bumped on every navigation; a late watcher for an old folder is discarded.
     watch_gen: u64,
     load_started: Instant,
@@ -2204,11 +2204,11 @@ impl FolderView {
             (s.folders_first, !s.folders_first && s.files_first)
         };
         #[cfg(windows)]
-        let mut cloud_enabled = cx.global::<crate::settings::Settings>().rclone_enabled;
+        let mut cloud_enabled = cx.global::<crate::settings::Settings>().hyperdrive_enabled;
         cx.observe_global::<crate::settings::Settings>(move |this, cx| {
             #[cfg(windows)]
             {
-                let on = cx.global::<crate::settings::Settings>().rclone_enabled;
+                let on = cx.global::<crate::settings::Settings>().hyperdrive_enabled;
                 if std::mem::replace(&mut cloud_enabled, on) != on && this.location().cloud_address().is_some() {
                     this.load(cx);
                 }
@@ -2539,7 +2539,7 @@ impl FolderView {
             Location::DiskUsage(_) => L::ChartPie,
             Location::Downloads => L::ArrowDownToLine,
             Location::WhatsNew => L::Sparkles,
-            Location::Path(p) if rf_core::rclone::is_cloud(p) => L::Cloud,
+            Location::Path(p) if rf_core::hyperdrive::is_cloud(p) => L::Cloud,
             Location::Path(p) if rf_win::network::server_root(p).is_some() => L::Server,
             // the archive itself or a folder inside it (name check only: no disk access here, not even for a `.001` name)
             Location::Path(p) if crate::archive_view::is_browsable_path_by_name(p) => L::FileArchive,
@@ -2651,7 +2651,7 @@ impl FolderView {
         }
         // an archive browsed here: Windows' default app for archives can be rustyfiles too (a tip, once; suggest.rs)
         if let Location::Path(path) = &to {
-            if !rf_core::rclone::is_cloud(path) && crate::archive_view::may_be_archive_name(path) {
+            if !rf_core::hyperdrive::is_cloud(path) && crate::archive_view::may_be_archive_name(path) {
                 crate::suggest::wanted(crate::suggest::Tip::Archives, cx);
             }
         }
@@ -3531,7 +3531,7 @@ impl FolderView {
     /// slow to answer cannot hold the window: until the answer comes the folders show under their real names.
     fn warm_labels(&self, cx: &mut Context<Self>) {
         let (Location::Path(path) | Location::Search { root: path, .. }) = self.location() else { return };
-        if rf_core::rclone::is_cloud(path) { return }
+        if rf_core::hyperdrive::is_cloud(path) { return }
         let paths = crate::nav_touch::label_paths(path);
         if paths.iter().all(|p| rf_win::localized::is_known(p)) {
             return;
@@ -4035,10 +4035,10 @@ impl FolderView {
         }
         #[cfg(windows)]
         if let Location::Path(address) | Location::Search { root: address, .. } = self.location()
-            && rf_core::rclone::is_cloud(address)
+            && rf_core::hyperdrive::is_cloud(address)
         {
-            use crate::rclone::CloudError;
-            let folder = self.location().cloud_address().and_then(rf_core::rclone::CloudPath::parse);
+            use crate::hyperdrive::CloudError;
+            let folder = self.location().cloud_address().and_then(rf_core::hyperdrive::CloudPath::parse);
             // Keep a new item's editor with this read. Navigating away during
             // a slow refresh must not open a rename box in the next folder.
             let rename = std::mem::take(&mut self.rename_after_load);
@@ -4049,10 +4049,10 @@ impl FolderView {
             let generation = self.generation;
             let cancel = self.cancel.clone();
             self._load_task = Some(cx.spawn(async move |this, cx| {
-                let result = if !crate::rclone::enabled() {
-                    Err(cx.background_spawn(async { crate::rclone::unavailable() }).await)
+                let result = if !crate::hyperdrive::enabled() {
+                    Err(cx.background_spawn(async { crate::hyperdrive::unavailable() }).await)
                 } else if let Some(folder) = folder {
-                    crate::rclone::list(folder, cancel.clone(), move |entries| {
+                    crate::hyperdrive::list(folder, cancel.clone(), move |entries| {
                         let count = entries.len();
                         let view = compute_view(&entries, &spec.0, spec.1, spec.3, spec.2, None);
                         vec![Msg::Batch(entries), Msg::View(view), Msg::Done(Ok(count))]
@@ -8141,12 +8141,12 @@ impl FolderView {
     }
 
     #[cfg(windows)]
-    pub(crate) fn cloud_target(&self) -> Option<(u64, rf_core::rclone::CloudPath)> {
+    pub(crate) fn cloud_target(&self) -> Option<(u64, rf_core::hyperdrive::CloudPath)> {
         let generation = self.cloud_generation?;
-        if self.loading || self.error.is_some() || crate::rclone::transfer::generation() != Some(generation) {
+        if self.loading || self.error.is_some() || crate::hyperdrive::transfer::generation() != Some(generation) {
             return None;
         }
-        Some((generation, rf_core::rclone::CloudPath::parse(self.location().cloud_address()?)?))
+        Some((generation, rf_core::hyperdrive::CloudPath::parse(self.location().cloud_address()?)?))
     }
 
     #[cfg(windows)]
@@ -8161,7 +8161,7 @@ impl FolderView {
     /// names, which Windows' engine takes (such items have no file-system path).
     pub fn transfer_sources(&self) -> Vec<PathBuf> {
         if let Some(address) = self.location().cloud_address() {
-            let Some(folder) = rf_core::rclone::CloudPath::parse(address) else { return Vec::new() };
+            let Some(folder) = rf_core::hyperdrive::CloudPath::parse(address) else { return Vec::new() };
             return self.acted_on().into_iter().filter_map(|i| {
                 Some(folder.child(&self.entries.get(i as usize)?.name)?.address())
             }).collect();
@@ -9190,7 +9190,7 @@ impl FolderView {
     // Keep the address separate from path_of: that path also feeds preview,
     // drag, file operations and the shell's menus.
     fn cloud_child(&self, ei: u32) -> Option<PathBuf> {
-        let folder = rf_core::rclone::CloudPath::parse(self.location().cloud_address()?)?;
+        let folder = rf_core::hyperdrive::CloudPath::parse(self.location().cloud_address()?)?;
         let item = self.entries.get(ei as usize).filter(|e| e.is_dir())?;
         Some(folder.child(&item.name)?.address())
     }
@@ -10667,8 +10667,8 @@ impl FolderView {
             if self.location().cloud_address().is_some() {
                 #[cfg(windows)]
                 let label = match self.cloud_recovery {
-                    Some(crate::rclone::Recovery::Setting) => t!("Bulut hesabı ayarını aç"),
-                    Some(crate::rclone::Recovery::Addons) => t!("Eklenti listesini aç"),
+                    Some(crate::hyperdrive::Recovery::Setting) => t!("hyperdrive hesabı ayarını aç"),
+                    Some(crate::hyperdrive::Recovery::Addons) => t!("Eklenti listesini aç"),
                     _ => t!("Yeniden dene"),
                 };
                 #[cfg(not(windows))]
@@ -10679,8 +10679,8 @@ impl FolderView {
                     .child(div().id("retry-cloud").role(Role::Button).cursor_pointer().text_color(p.accent)
                         .child(label).on_click(cx.listener(|this, _, window, cx| {
                             #[cfg(windows)]
-                            if let Some(action @ (crate::rclone::Recovery::Setting | crate::rclone::Recovery::Addons)) = this.cloud_recovery {
-                                crate::addons_page::show_cloud_settings(action == crate::rclone::Recovery::Setting, window, cx);
+                            if let Some(action @ (crate::hyperdrive::Recovery::Setting | crate::hyperdrive::Recovery::Addons)) = this.cloud_recovery {
+                                crate::addons_page::show_cloud_settings(action == crate::hyperdrive::Recovery::Setting, window, cx);
                                 cx.emit(FolderEvent::OpenInFrontTab(Location::Settings));
                                 return;
                             }
@@ -13661,7 +13661,7 @@ impl Render for FolderView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // A hidden tab may have missed both disabling and enabling the add-on.
         #[cfg(windows)]
-        if self.cloud_generation.is_some_and(|g| !crate::rclone::is_current(g)) {
+        if self.cloud_generation.is_some_and(|g| !crate::hyperdrive::is_current(g)) {
             self.load_inner(false, cx);
         }
         self.tc_on = cx.global::<crate::settings::Settings>().tc_keys;

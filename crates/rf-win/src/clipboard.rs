@@ -339,7 +339,7 @@ pub fn get_files(owner: HWND) -> anyhow::Result<Option<(Vec<PathBuf>, Transfer)>
         }
         // Cloud cuts live only in the application. A CF_HDROP from another
         // program must never be taken for permission to move a remote file.
-        if out.iter().any(|p| rf_core::rclone::is_cloud(p)) { return Ok(None); }
+        if out.iter().any(|p| rf_core::hyperdrive::is_cloud(p)) { return Ok(None); }
         Ok(Some((out, kind)))
     }
 }

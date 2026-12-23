@@ -1503,7 +1503,7 @@ pub const SHELL_PREFIX: &str = "rustyfiles-shell:";
 /// Downloads, Settings and shell folders (a phone…) by name; other places come back as Home ("").
 fn session_text(loc: &Location) -> String {
     // An @ in a remote name is not the end of a URL password.
-    if let Some(folder) = loc.cloud_address().and_then(rf_core::rclone::CloudPath::parse) {
+    if let Some(folder) = loc.cloud_address().and_then(rf_core::hyperdrive::CloudPath::parse) {
         return folder.address().to_string_lossy().into_owned();
     }
     match loc {
@@ -2479,7 +2479,7 @@ mod new_tab_tests {
 /// the UI thread for seconds); a folder merely named like an archive goes without the button.
 pub(crate) fn tab_terminal_dir(loc: &Location) -> Option<PathBuf> {
     let Location::Path(p) = loc else { return None };
-    (!rf_core::rclone::is_cloud(p) && !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() && !crate::nav_touch::may_hold_archive(p))
+    (!rf_core::hyperdrive::is_cloud(p) && !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() && !crate::nav_touch::may_hold_archive(p))
         .then(|| p.clone())
 }
 
@@ -3415,7 +3415,7 @@ impl Workspace {
                 if let Some(other) = this.other_pane(emitter) {
                     let dest = match other.read(cx).location() {
                         loc if loc.cloud_address().is_some() => loc.cloud_address().map(Path::to_path_buf),
-                        Location::Path(p) if !rf_core::rclone::is_cloud(p) && !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() => Some(p.clone()),
+                        Location::Path(p) if !rf_core::hyperdrive::is_cloud(p) && !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() => Some(p.clone()),
                         // a phone's (portable device's) folder: Windows' engine copies into it by its parsing name, as a paste does
                         loc @ Location::Shell { parsing, .. } if is_device_folder(loc) => Some(PathBuf::from(parsing)),
                         _ => None,
@@ -3856,7 +3856,7 @@ impl Workspace {
         // the folder the tab ended on goes to Windows' recent items, so Home's Recent list has it (issue 437: only the last one,
         // not every folder the tab passed through)
         if let Some(Location::Path(dir)) = self.tabs.get(ix).map(|t| t.view().read(cx).location().clone())
-            && !rf_core::rclone::is_cloud(&dir)
+            && !rf_core::hyperdrive::is_cloud(&dir)
         {
             std::thread::spawn(move || rf_win::shell::note_recent(&dir));
         }
@@ -4619,7 +4619,7 @@ impl Workspace {
                 });
                 let target = self.other_pane(&view).and_then(|o| match o.read(cx).location() {
                     loc if loc.cloud_address().is_some() => loc.cloud_address().map(|p| p.to_string_lossy().into_owned()),
-                    Location::Path(p) if !rf_core::rclone::is_cloud(p) && !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() => Some(p.to_string_lossy().into_owned()),
+                    Location::Path(p) if !rf_core::hyperdrive::is_cloud(p) && !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() => Some(p.to_string_lossy().into_owned()),
                     _ => None,
                 });
                 match target {
@@ -4754,7 +4754,7 @@ impl Workspace {
                         match loc {
                             #[cfg(windows)]
                             loc if loc.cloud_address().is_some() => {
-                                if this.picker.is_none() && crate::rclone::enabled() {
+                                if this.picker.is_none() && crate::hyperdrive::enabled() {
                                     this.navigate(loc, window, cx);
                                 }
                                 this.focus_active(window, cx);
@@ -4936,7 +4936,7 @@ impl Workspace {
             ShelfEvent::Transfer(kind, items) => {
                 let dest = match self.active_tab().read(cx).location() {
                     Location::Path(p)
-                        if !rf_core::rclone::is_cloud(p) && !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() =>
+                        if !rf_core::hyperdrive::is_cloud(p) && !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() =>
                     {
                         Some(p.clone())
                     }
@@ -5187,7 +5187,7 @@ impl Workspace {
             return;
         }
         let expanded = expand_env(text.trim());
-        if rf_core::rclone::is_cloud(Path::new(&expanded)) || !rf_win::complete::completable(&expanded) {
+        if rf_core::hyperdrive::is_cloud(Path::new(&expanded)) || !rf_win::complete::completable(&expanded) {
             self.clear_suggestions();
             cx.notify();
             return;
@@ -8947,15 +8947,15 @@ impl Workspace {
     }
 
     #[cfg(windows)]
-    fn cloud_accounts(&self, accounts: crate::rclone::Accounts, p: &Palette, row_h: f32, cx: &Context<Self>) -> Option<AnyElement> {
-        use crate::rclone::Accounts;
-        use rf_core::rclone::CloudPath;
+    fn cloud_accounts(&self, accounts: crate::hyperdrive::Accounts, p: &Palette, row_h: f32, cx: &Context<Self>) -> Option<AnyElement> {
+        use crate::hyperdrive::Accounts;
+        use rf_core::hyperdrive::CloudPath;
         let label = match &accounts {
             Accounts::Hidden => return None,
-            Accounts::Loading => t!("Bulut hesapları yükleniyor…"),
-            Accounts::Failed => t!("Bulut hesapları okunamadı"),
-            Accounts::Ready(names) if names.is_empty() => t!("Bulut hesabı yok"),
-            Accounts::Ready(_) => t!("Bulut hesapları"),
+            Accounts::Loading => t!("hyperdrive hesapları yükleniyor…"),
+            Accounts::Failed => t!("hyperdrive hesapları okunamadı"),
+            Accounts::Ready(names) if names.is_empty() => t!("hyperdrive hesabı yok"),
+            Accounts::Ready(_) => t!("hyperdrive hesapları"),
         };
         let rail = self.sidebar_rail;
         let s = cx.global::<crate::settings::Settings>();
@@ -8971,31 +8971,40 @@ impl Workspace {
         let loading = matches!(accounts, Accounts::Loading);
         let tip = match &accounts {
             Accounts::Failed => format!("{label} · {}", t!("Yeniden dene")),
-            Accounts::Ready(names) if names.is_empty() => format!("{label} · {}", t!("Bulut hesaplarını yenile")),
-            Accounts::Ready(_) => t!("Bulut hesaplarını yenile").to_string(),
+            Accounts::Ready(names) if names.is_empty() => format!("{label} · {}", t!("hyperdrive hesaplarını yenile")),
+            Accounts::Ready(_) => t!("hyperdrive hesaplarını yenile").to_string(),
             _ => label.to_string(),
         };
         let mut list = v_flex().flex_shrink_0().child(
-            row().id("sb-rclone-refresh").text_color(p.text_secondary).text_size(px(12. * scale))
+            row().id("sb-hyperdrive-refresh").text_color(p.text_secondary).text_size(px(12. * scale))
                 .aria_label(tip.clone())
                 .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
                 .when(!loading, |d| d.role(Role::Button).rounded(theme::RADIUS_SM).cursor_pointer()
-                    .hover(|s| s.bg(p.hover)).on_click(|_, _, cx| crate::rclone::refresh(true, cx)))
+                    .hover(|s| s.bg(p.hover)).on_click(|_, _, cx| crate::hyperdrive::refresh(true, cx)))
                 .when(!rail, |d| d.child(text().child(label)))
                 .child(Icon::new(if loading { L::LoaderCircle } else { L::RefreshCw }).size(px(16.)).flex_shrink_0()),
         );
         // The regular place row also accepts drops and offers Windows shell actions.
         if let Accounts::Ready(names) = accounts {
+            let add = t!("hyperdrive hesabı ekle");
+            list = list.child(
+                row().id("sb-hyperdrive-add").role(Role::Button).aria_label(add)
+                    .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(add).build(w, cx))
+                    .rounded(theme::RADIUS_SM).cursor_pointer().hover(|s| s.bg(p.hover))
+                    .on_click(|_, w, cx| crate::hyperdrive::account::show(w, cx))
+                    .child(Icon::new(L::Plus).size(px(16.)).flex_shrink_0().text_color(p.accent))
+                    .when(!rail, |d| d.child(text().text_size(px(size * scale)).text_color(p.text).child(add))),
+            );
             let active = self.active_tab().read(cx).location().cloud_address().and_then(CloudPath::parse);
             for (i, name) in names.iter().enumerate() {
                 let root = CloudPath::root(name);
-                let tip = if rf_core::rclone::drive_letter(name) {
-                    t!("rclone tek harfli hesap adını sürücü harfi olarak okur. Bu hesabı burada kullanmak için rclone'da yeniden adlandırın.").to_string()
+                let tip = if rf_core::hyperdrive::drive_letter(name) {
+                    t!("rclone tek harfli hesap adını sürücü harfi olarak okur. Bu hesabı hyperdrive ile kullanmak için rclone'da yeniden adlandırın.").to_string()
                 } else {
                     name.clone()
                 };
                 list = list.child(
-                    row().id(("sb-rclone", i)).role(Role::ListItem).aria_label(name.clone())
+                    row().id(("sb-hyperdrive", i)).role(Role::ListItem).aria_label(name.clone())
                         .when(root.is_none(), |d| d.opacity(0.5))
                         .when(active.as_ref().is_some_and(|a| a.remote() == name), |d| d.bg(p.selection))
                         .when_some(root, |d, root| d.cursor_pointer().hover(|s| s.bg(p.hover))
@@ -9553,13 +9562,13 @@ impl Workspace {
         }
         let cloud = visible_places(self.places.read(cx).cloud.clone(), &cx.global::<crate::settings::Settings>().hidden_places);
         #[cfg(windows)]
-        let accounts = if self.picker.is_none() && shown("cloud") && cx.global::<crate::settings::Settings>().rclone_enabled {
-            crate::rclone::accounts(cx)
+        let accounts = if self.picker.is_none() && shown("cloud") && cx.global::<crate::settings::Settings>().hyperdrive_enabled {
+            crate::hyperdrive::accounts(cx)
         } else {
-            crate::rclone::Accounts::Hidden
+            crate::hyperdrive::Accounts::Hidden
         };
         #[cfg(windows)]
-        let has_accounts = accounts != crate::rclone::Accounts::Hidden;
+        let has_accounts = accounts != crate::hyperdrive::Accounts::Hidden;
         #[cfg(not(windows))]
         let has_accounts = false;
         if (!cloud.is_empty() || has_accounts) && shown("cloud") {
@@ -11238,9 +11247,9 @@ fn render_backend_badge(p: &Palette) -> impl IntoElement + use<> {
 /// "C:\Users\x" → [("C:", C:\), ("Users", C:\Users), ("x", C:\Users\x)]
 /// The address bar's crumbs: one per folder of `path`, named as Explorer names them, or with `real` as on the disk (issue 442).
 fn breadcrumbs(path: &Path, real: bool) -> Vec<(String, Location)> {
-    if rf_core::rclone::is_cloud(path) {
+    if rf_core::hyperdrive::is_cloud(path) {
         let mut crumbs = Vec::new();
-        let mut folder = rf_core::rclone::CloudPath::parse(path);
+        let mut folder = rf_core::hyperdrive::CloudPath::parse(path);
         while let Some(c) = folder {
             crumbs.push((c.name().to_string(), Location::Path(c.address())));
             folder = c.parent();
@@ -11307,8 +11316,8 @@ pub(crate) fn untargeted_launch_tab(settings: &crate::settings::Settings) -> Loc
 
 fn parse_location(text: &str) -> Option<Location> {
     let t = text.trim().trim_matches('"');
-    if cfg!(windows) && rf_core::rclone::is_cloud(Path::new(t)) {
-        return rf_core::rclone::CloudPath::parse(Path::new(t)).map(|p| Location::Path(p.address()));
+    if cfg!(windows) && rf_core::hyperdrive::is_cloud(Path::new(t)) {
+        return rf_core::hyperdrive::CloudPath::parse(Path::new(t)).map(|p| Location::Path(p.address()));
     }
     if t.is_empty() {
         return None;
