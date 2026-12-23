@@ -3470,6 +3470,15 @@ impl Workspace {
                     crate::picker::cancel(this, window);
                 }
             }
+            FolderEvent::ClearFilter => {
+                emitter.update(cx, |v, cx| v.set_query(String::new(), cx));
+                // the search box keeps what was typed into it after a click took the keyboard away
+                this.search.update(cx, |s, cx| s.set_value("", window, cx));
+                if this.filter_bar {
+                    this.toggle_filter_bar(window, cx);
+                }
+                cx.notify();
+            }
             FolderEvent::StartFilter(text) => {
                 // the first letter opens the bar with it; the next ones are typed into the bar, which has the focus now
                 let q = format!("{}{text}", emitter.read(cx).filter.query);

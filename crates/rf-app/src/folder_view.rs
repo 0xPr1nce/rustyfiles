@@ -950,6 +950,9 @@ pub enum FolderEvent {
     CloseDirectLook,
     /// Escape with nothing of the list's own to undo (no rename, no DirectLook): an Open / Save dialog closes on it (issue 389).
     Escape,
+    /// Escape in the list with a name filter on and nothing selected: the filter goes, with the bar or box that holds its text
+    /// (issue 5204).
+    ClearFilter,
     /// Browsing into a protected archive: (archive, the given password was wrong).
     NeedPassword(PathBuf, bool),
     /// An SFTP server's listing waits for the user: its key to trust, or a password (issue 1379).
@@ -12867,6 +12870,17 @@ mod tile_tests {
         assert!(!tags_col_shown(true, false, true, false));
         assert!(!tags_col_shown(true, true, true, true));
     }
+
+    #[test]
+    fn escape_in_the_list_clears_a_filter_once_nothing_is_selected() {
+        use super::escape_clears_filter;
+
+        // issue 5204: the filter box is out of reach once a click put the keyboard in the list
+        assert!(escape_clears_filter(0, "AB"));
+        // a selection goes first, as before; the next press finds nothing selected
+        assert!(!escape_clears_filter(2, "AB"));
+        assert!(!escape_clears_filter(0, ""));
+    }
 }
 
 /// Key under which a folder keeps its own layout and Details columns (`layouts.json`, `folder-columns.json`; issue 1084).
@@ -12911,6 +12925,12 @@ fn typing_starts_search(to_search: bool, to_filter: bool, has_path: bool, in_she
         return None;
     }
     Some(to_search && !in_shell)
+}
+
+/// Does Escape in the list take the folder's name filter away (issue 5204)? Only the filter box used to, and a click or a drop
+/// into the list leaves that box. A selection goes first, the filter with the next press. Pure.
+fn escape_clears_filter(selected: usize, query: &str) -> bool {
+    selected == 0 && !query.is_empty()
 }
 
 /// The entry numbers a command acts on, in the order the list shows them (`visible`): the marked ones, else (`cursor_acts`: Total
@@ -13830,6 +13850,11 @@ impl Render for FolderView {
                 // moved, and the selection stays for whatever comes next; a second Esc clears it
                 if crate::cut_marks::cancel() {
                     cx.notify();
+                    return;
+                }
+                // with nothing selected, a live filter is what Esc takes back next (issue 5204)
+                if escape_clears_filter(this.selected.len(), &this.filter.query) {
+                    cx.emit(FolderEvent::ClearFilter);
                     return;
                 }
                 this.selected.clear();
