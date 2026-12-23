@@ -12862,6 +12862,7 @@ impl Render for Workspace {
             .children(self.palette.clone())
             .children(self.quick_jump.clone())
             .children(if self.dialog.is_none() { menu.take() } else { None })
+            .children(crate::select_box::overlay(window, cx))
             .children(crate::prompt::current(window, cx))
             .children(crate::prop_chooser::overlay(window, cx))
             .children(crate::torrent_choice::overlay(window, cx))
