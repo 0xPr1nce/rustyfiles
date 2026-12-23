@@ -10544,7 +10544,7 @@ impl Workspace {
             // layout is right to left)
             let s = window.scale_factor();
             let height = f32::from(window.viewport_size().height);
-            let x = if gpui_kit::layout_rtl() { f32::from(window.viewport_size().width) - 3. } else { 3. };
+            let x = if gpui::layout_rtl() { f32::from(window.viewport_size().width) - 3. } else { 3. };
             let at = |v: f32| (v * s) as i32;
             let dark = Palette::for_window(window).dark;
             // (over glass the screen shows the desktop behind the window, not the window's tint; before a new dialog finishes
@@ -11890,7 +11890,7 @@ impl Render for Workspace {
             self.set_tree_peek(false);
             self.sidebar_rail = true;
             let (full_w, opening, serial) = (self.sidebar_w, peek_wanted, self.rail_peek_serial);
-            let rtl = gpui_kit::layout_rtl();
+            let rtl = gpui::layout_rtl();
             let panel = from_rail_edge(div().id("rail-peek").absolute().top_0(), 0., rtl)
                 .h_full()
                 .w(px(full_w))
@@ -12785,7 +12785,7 @@ impl Render for Workspace {
                             let full_w = self.sidebar_w;
                             let opening = peek_wanted;
                             let serial = self.rail_peek_serial;
-                            let rtl = gpui_kit::layout_rtl();
+                            let rtl = gpui::layout_rtl();
                             // (the far edge stays where it is, the one at the rail moves with the panel)
                             let far_edge = move |d: Stateful<Div>| if rtl { d.left_0() } else { d.right_0() };
                             let clip_box = far_edge(div().id("content-peek-clip").absolute().top_0().bottom_0()).overflow_hidden();
@@ -13366,7 +13366,7 @@ mod launch_tests {
 #[cfg(test)]
 mod rail_peek_tests {
     use super::{RAIL_W, from_rail_edge, rail_peek_bg_color, rail_peek_color_matches, rail_peek_overlap, rail_peek_width};
-    use gpui_kit::{Hsla, Styled as _, div, px};
+    use gpui::{Hsla, Styled as _, div, px};
 
     /// The sidebar that comes out of the rail: from the rail's own width to the full one, a little past it while the spring swings,
     /// and never narrower than the rail.
