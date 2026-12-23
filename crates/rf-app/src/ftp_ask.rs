@@ -4,9 +4,9 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::v_flex;
-use gpui_kit::*;
+use rf_ui::input::{InputEvent, InputState};
+use rf_ui::v_flex;
+use gpui::*;
 use rf_win::ftp::Question;
 
 use crate::folder_view::FolderView;
