@@ -2322,6 +2322,13 @@ fn new_tab_start(current_folder: bool, front: Option<Location>) -> Location {
     }
 }
 
+/// The tab that is still the new tab it was opened as: every pane of it shows `start`, where new tabs open (issue 3717). The tab in
+/// front when it is one, else the first. A dual-pane tab with a folder in its other pane is in use, not a new tab.
+fn untouched_new_tab(tabs: &[Vec<Location>], active: usize, start: &Location, this_pc_opens_home: bool) -> Option<usize> {
+    let is_new = |panes: &Vec<Location>| !panes.is_empty() && panes.iter().all(|l| same_place(l, start, this_pc_opens_home));
+    if tabs.get(active).is_some_and(is_new) { Some(active) } else { tabs.iter().position(is_new) }
+}
+
 /// The tabs (their places in `keys`, ascending) that show what an earlier one shows: the same place in each pane. Of each such group
 /// the tab in front (`active`) stays, else the first.
 fn duplicate_tabs<K: PartialEq>(keys: &[K], active: usize) -> Vec<usize> {
@@ -3947,10 +3954,24 @@ impl Workspace {
             .filter(|p| p.is_dir());
         let front = self.tabs.get(self.active).map(|t| t.view().read(cx).location().clone());
         let start = own.map(Location::Path).unwrap_or_else(|| new_tab_start(current, front));
-        // (Settings, the Recycle Bin and HyperDownload's page stay one tab per window even so)
-        self.asked_new_tab = !one_tab_per_window(&start);
-        self.open_tab_beside(start, None, true, window, cx);
-        self.asked_new_tab = false;
+        let there = {
+            let s = cx.global::<crate::settings::Settings>();
+            // (not with "the current folder": the tab in front shows it, and no tab would ever open)
+            (s.reuse_new_tab && !current).then_some(s.this_pc_opens_home)
+        }
+        .and_then(|pc_home| {
+            let panes: Vec<Vec<Location>> =
+                self.tabs.iter().map(|t| std::iter::once(&t.left).chain(t.right.as_ref()).map(|v| v.read(cx).location().clone()).collect()).collect();
+            untouched_new_tab(&panes, self.active, &start, pc_home)
+        });
+        if let Some(ix) = there {
+            self.activate(ix, window, cx);
+        } else {
+            // (Settings, the Recycle Bin and HyperDownload's page stay one tab per window even so)
+            self.asked_new_tab = !one_tab_per_window(&start);
+            self.open_tab_beside(start, None, true, window, cx);
+            self.asked_new_tab = false;
+        }
         if cx.global::<crate::settings::Settings>().new_tab_address {
             // (on the next frame: the new tab's address bar is not drawn yet, and a focus target outside the frame is dropped)
             cx.on_next_frame(window, |this, window, cx| this.begin_address_edit(window, cx));
@@ -13927,6 +13948,21 @@ mod picker_single_pane_tests {
             assert!(super::should_reuse_tab(&page, false));
             assert!(super::should_reuse_tab(&page, true));
         }
+    }
+
+    #[test]
+    fn a_new_tab_asked_for_goes_to_the_one_that_is_still_new() {
+        let at = |p: &str| Location::Path(PathBuf::from(p));
+        let find = |tabs: &[Vec<Location>], active, start: &Location| super::untouched_new_tab(tabs, active, start, false);
+        let tabs = vec![vec![at(r"C:\a")], vec![Location::Home], vec![Location::Home]];
+        assert_eq!(find(&tabs, 0, &Location::Home), Some(1), "the first one");
+        assert_eq!(find(&tabs, 2, &Location::Home), Some(2), "the one in front stays in front");
+        assert_eq!(find(&tabs, 0, &at(r"D:\new")), None, "new tabs open a folder that no tab shows");
+        assert_eq!(find(&tabs, 1, &at(r"C:\a")), Some(0), "and one that a tab shows");
+        // two panes: new only while both show it
+        assert_eq!(find(&[vec![Location::Home, at(r"C:\a")]], 0, &Location::Home), None);
+        assert_eq!(find(&[vec![Location::Home, Location::Home]], 0, &Location::Home), Some(0));
+        assert_eq!(find(&[], 0, &Location::Home), None);
     }
 }
 
