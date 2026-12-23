@@ -1528,7 +1528,8 @@ impl FolderView {
         // the box holds the name in the isolate the row shows it in (issue 3527: the extension stood on the other side in the box)
         let (name, name_at) = crate::rtl::edit_text(&name);
         let (input, sub) = if self.uses_multiline_rename() {
-            let inp = cx.new(|cx| crate::text_menu::rename_area(name, window, cx));
+            let max_rows = self.grid_rename_max_rows();
+            let inp = cx.new(|cx| crate::text_menu::rename_area(name, max_rows, window, cx));
             let sub = cx.subscribe_in(&inp, window, |this, state, ev: &InputEvent, window, cx| match ev {
                 InputEvent::Change => {
                     crate::rtl::keep_edit_isolate(state, window, cx);
