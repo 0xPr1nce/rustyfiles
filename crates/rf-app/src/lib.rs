@@ -691,6 +691,7 @@ fn open_main_window_handle(
         Ok((handle, ws)) => {
             // (the first main window after an update opens the "What's new" tab; a window of a picker or a side process never comes here)
             whats_new::offer(cx);
+            app_icon::on_window_opened(cx);
             Some((handle, ws))
         }
         Err(e) => {
