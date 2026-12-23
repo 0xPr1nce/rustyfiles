@@ -13,14 +13,15 @@ use rf_win::inputlang::search::{Layout as Keyboard, Stroke};
 use super::query::Query;
 
 use super::data::Index;
-use super::grid::{CELL, FOOT, GROUPS, Grid, HEAD, PAD, SEARCH, STRIP, TITLE};
+use super::grid::{CELL, FOOT, Grid, HEAD, PAD, SEARCH, STRIP, TITLE};
+use super::history::worker::History;
 use super::host;
 use crate::glass_watch::{self, PopupGlass};
 use crate::theme::Palette;
 use crate::t;
 
-fn categories() -> [(L, &'static str); GROUPS] {
-    [
+fn categories(recent: bool) -> Vec<(L, &'static str)> {
+    let mut groups = vec![
         (L::FaceGrinning, t!("Yüzler ve duygular")),
         (L::Users, t!("İnsanlar ve vücut")),
         (L::PawPrint, t!("Hayvanlar ve doğa")),
@@ -30,6 +31,21 @@ fn categories() -> [(L, &'static str); GROUPS] {
         (L::Lightbulb, t!("Nesneler")),
         (L::Heart, t!("Simgeler")),
         (L::Flag, t!("Bayraklar")),
+    ];
+    if recent {
+        groups.insert(0, (L::Clock, t!("Son kullanılanlar")));
+    }
+    groups
+}
+
+fn tones() -> [(&'static str, &'static str); 6] {
+    [
+        ("👋", t!("Varsayılan")),
+        ("👋🏻", t!("Açık cilt tonu")),
+        ("👋🏼", t!("Orta açık cilt tonu")),
+        ("👋🏽", t!("Orta cilt tonu")),
+        ("👋🏾", t!("Orta koyu cilt tonu")),
+        ("👋🏿", t!("Koyu cilt tonu")),
     ]
 }
 
@@ -39,6 +55,9 @@ enum Preview {
     Category(usize),
     Close,
     Clear,
+    ClearRecent,
+    Tone,
+    Sample(u8),
     Empty,
 }
 
@@ -46,19 +65,22 @@ enum Preview {
 enum Focus {
     Field,
     Action,
+    Tone,
+    Picker(u8),
+    ClearRecent,
     Grid,
 }
 
 impl Focus {
-    fn cycle(self, back: bool, cells: bool) -> Self {
+    fn cycle(self, back: bool, searching: bool, cells: bool, recent: bool) -> Self {
         use Focus::*;
-        match (self, back) {
-            (Field, false) | (Grid, true) => Action,
-            (Action, true) | (Grid, false) => Field,
-            (Field, true) if !cells => Action,
-            (Action, false) if !cells => Field,
-            _ => Grid,
-        }
+        let mut stops = if searching { vec![Field, Action, Tone] } else { vec![Field, Tone, Action] };
+        if recent { stops.push(ClearRecent); }
+        if cells { stops.push(Grid); }
+        let here = if matches!(self, Picker(_)) { Tone } else { self };
+        let pos = stops.iter().position(|&f| f == here).unwrap_or(0);
+        let step = if back { stops.len() - 1 } else { 1 };
+        stops[(pos + step) % stops.len()]
     }
 }
 
@@ -67,12 +89,27 @@ struct Content {
     grid: Grid,
     browse: Option<Grid>,
     focus: Focus,
+    tone: u8,
     keyboard: Keyboard,
     query: Query,
     generation: u64,
     hover: Option<Preview>,
     opening: bool,
     since: Instant,
+}
+
+impl Content {
+    fn choice(&self, pos: usize) -> usize {
+        self.grid.choice(&self.index, pos, self.tone)
+    }
+
+    fn toggle_picker(&mut self) {
+        self.focus = if matches!(self.focus, Focus::Picker(_)) { Focus::Tone } else { Focus::Picker(self.tone) };
+        self.grid.strip = false;
+        self.hover = None;
+        self.query.accent = None;
+        self.query.waiting.clear();
+    }
 }
 
 pub(super) struct Panel {
@@ -87,13 +124,13 @@ impl Panel {
         Self { opaque, content: None, glass: None, watch: None }
     }
 
-    pub fn show(&mut self, index: Arc<Index>, grid: Grid, keyboard: Keyboard, generation: u64, hwnd: isize, glass: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn show(&mut self, index: Arc<Index>, grid: Grid, tone: u8, keyboard: Keyboard, generation: u64, hwnd: isize, glass: bool, window: &mut Window, cx: &mut Context<Self>) {
         if glass && self.glass.is_none() {
             self.glass = Some(PopupGlass::start_dock_panel(hwnd, Palette::for_window(window).dark));
             self.watch = Some(glass_watch::watch(cx, |this: &mut Self| this.glass.as_mut()));
         }
         self.content = Some(Content {
-            index, grid, generation, keyboard, browse: None, query: Query::default(), focus: Focus::Field,
+            index, grid, tone, generation, keyboard, browse: None, query: Query::default(), focus: Focus::Field,
             hover: None, opening: true, since: Instant::now(),
         });
         cx.notify();
@@ -137,7 +174,26 @@ impl Panel {
         let Some(c) = self.content.as_ref().filter(|c| c.opening) else { return };
         let generation = c.generation;
         let text = c.index.entries()[id].sequence.to_string();
-        cx.defer(move |cx| host::choose(generation, text, cx));
+        cx.defer(move |cx| host::choose(generation, id, text, cx));
+    }
+
+    fn set_tone(&mut self, tone: u8, cx: &mut Context<Self>) {
+        let Some(c) = self.content.as_mut().filter(|c| c.opening && matches!(c.focus, Focus::Picker(_))) else { return };
+        c.tone = tone;
+        c.toggle_picker();
+        cx.global::<History>().tone(tone);
+        cx.notify();
+    }
+
+    fn clear_recent(&mut self, cx: &mut Context<Self>) {
+        let Some(c) = self.content.as_mut().filter(|c| c.opening && c.grid.has_recent()) else { return };
+        c.grid.clear_recent();
+        c.grid.strip = false;
+        c.focus = Focus::Grid;
+        c.hover = None;
+        c.query.edited();
+        cx.global::<History>().clear();
+        cx.notify();
     }
 
     fn clear(&mut self, cx: &mut Context<Self>) {
@@ -224,12 +280,15 @@ impl Panel {
                 self.edited(cx);
             }
             Stroke::Backspace => {
+                if matches!(c.focus, Focus::Picker(_)) { c.focus = Focus::Field; }
                 if c.query.backspace() {
                     self.edited(cx);
                 }
             }
             Stroke::Nav(ClipKey::Esc) => {
-                if c.query.text.is_empty() && c.query.accent.is_none() {
+                if matches!(c.focus, Focus::Picker(_)) {
+                    c.toggle_picker();
+                } else if c.query.text.is_empty() && c.query.accent.is_none() {
                     cx.defer(move |cx| host::dismiss(generation, cx));
                 } else {
                     self.clear(cx);
@@ -237,13 +296,23 @@ impl Panel {
             }
             Stroke::Nav(ClipKey::Tab) | Stroke::BackTab => {
                 c.query.accent = None;
-                c.focus = c.focus.cycle(matches!(stroke, Stroke::BackTab), !c.grid.ids.is_empty());
+                c.query.waiting.clear();
+                let clear_recent = c.grid.has_recent() && c.grid.scroll == 0.;
+                c.focus = c.focus.cycle(matches!(stroke, Stroke::BackTab), c.browse.is_some(), !c.grid.ids.is_empty(), clear_recent);
                 c.grid.strip = c.focus == Focus::Action && c.browse.is_none();
             }
+            Stroke::Nav(ClipKey::Enter) if c.focus == Focus::Tone => c.toggle_picker(),
+            Stroke::Nav(ClipKey::Enter) if c.focus == Focus::ClearRecent => self.clear_recent(cx),
             Stroke::Nav(ClipKey::Enter) if c.focus == Focus::Action && c.browse.is_some() => self.clear(cx),
             Stroke::Nav(key) => {
                 c.query.accent = None;
-                if c.query.running && c.browse.is_some() {
+                if let Focus::Picker(tone) = c.focus {
+                    if key == ClipKey::Enter {
+                        self.set_tone(tone, cx);
+                    } else {
+                        c.focus = Focus::Picker(move_tone(tone, key, rf_i18n::active().is_rtl()));
+                    }
+                } else if c.query.running && c.browse.is_some() {
                     c.query.waiting.push(key);
                 } else {
                     self.navigate(key, cx);
@@ -259,7 +328,7 @@ impl Panel {
             return;
         }
         if key == ClipKey::Enter && !c.grid.strip {
-            let id = c.grid.ids[c.grid.selected];
+            let id = c.choice(c.grid.selected);
             self.choose(id, cx);
             return;
         }
@@ -270,6 +339,18 @@ impl Panel {
         };
         c.grid.navigate(key);
         c.focus = if c.grid.strip { Focus::Action } else { Focus::Grid };
+    }
+}
+
+fn move_tone(tone: u8, key: ClipKey, rtl: bool) -> u8 {
+    use ClipKey::*;
+    match key {
+        Home | PageUp => 0,
+        End | PageDown => 5,
+        Left | Right if (key == Left) != rtl => tone.saturating_sub(1),
+        Up => tone.saturating_sub(1),
+        Left | Right | Down => (tone + 1).min(5),
+        _ => tone,
     }
 }
 
@@ -291,7 +372,9 @@ impl Render for Panel {
         }
         let grid = &c.grid;
         let l = grid.layout;
-        let groups = categories();
+        let groups = categories(grid.has_recent());
+        let tones = tones();
+        let picking = matches!(c.focus, Focus::Picker(_));
         let active = grid.active();
         let font = crate::snip::ui_font(cx);
         let text = 13. * crate::settings::text_scale();
@@ -307,7 +390,7 @@ impl Render for Panel {
         let searching = c.browse.is_some();
         let typing = c.focus == Focus::Field;
         let revision = c.query.revision;
-        let mut field = h_flex().id("emoji-field").w_full().h(px(32.)).items_center().pl(px(10.)).pr(px(2.))
+        let mut field = h_flex().id("emoji-field").flex_1().min_w_0().h(px(32.)).items_center().pl(px(10.)).pr(px(2.))
             .gap(px(8.)).bg(p.address_bg).rounded(px(8.)).border_1().border_color(if typing { p.accent } else { p.border })
             .on_mouse_down(MouseButton::Left, cx.listener(|v, _, _, cx| {
                 if let Some(c) = &mut v.content {
@@ -342,12 +425,45 @@ impl Render for Panel {
                 .on_hover(cx.listener(|v, on: &bool, _, cx| v.preview(Preview::Clear, *on, cx)))
                 .on_click(cx.listener(|v, _, _, cx| v.clear(cx))));
         }
-        let search = h_flex().w_full().h(px(SEARCH)).flex_none().items_center().px(px(4.)).child(field);
+        let tone = div().id("emoji-tone").size(px(32.)).flex_none().flex().items_center().justify_center()
+            .rounded(px(8.)).bg(if picking { p.selection } else { p.address_bg }).cursor_pointer()
+            .when(c.focus == Focus::Tone, |d| d.border_2().border_color(p.accent))
+            .hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed))
+            .child(div().font_family("Segoe UI Emoji").text_size(px(19.)).child(tones[c.tone as usize].0))
+            .on_hover(cx.listener(|v, on: &bool, _, cx| v.preview(Preview::Tone, *on, cx)))
+            .on_click(cx.listener(|v, _, _, cx| {
+                if let Some(c) = v.content.as_mut().filter(|c| c.opening) {
+                    c.toggle_picker();
+                    cx.notify();
+                }
+            }));
+        let search = h_flex().w_full().h(px(SEARCH)).flex_none().items_center().px(px(4.)).gap(px(8.)).child(field).child(tone);
 
-        let slots = if searching { 0 } else { (((l.width - PAD * 2.) / 32.) as usize).min(GROUPS) };
-        let start = active.saturating_sub(slots / 2).min(GROUPS - slots);
+        let slots = if searching || picking { 0 } else { (((l.width - PAD * 2.) / 32.) as usize).min(groups.len()) };
+        let start = active.saturating_sub(slots / 2).min(groups.len() - slots);
         let mut strip = h_flex().w_full().h(px(STRIP)).flex_shrink_0().justify_between().items_center();
-        if searching {
+        if picking {
+            // Borrow the strip so the grid, scroll position and caret stay still.
+            let width = ((l.width - PAD * 2.) / 6.).min(48.);
+            strip = strip.justify_center();
+            for (i, (hand, label)) in tones.into_iter().enumerate() {
+                let tone = i as u8;
+                let saved = tone == c.tone;
+                let focused = c.focus == Focus::Picker(tone);
+                strip = strip.child(div().id(("emoji-sample", i)).relative().w(px(width)).h(px(34.))
+                    .flex().items_center().justify_center().rounded(px(8.)).cursor_pointer()
+                    .when(saved, |d| d.bg(p.selection))
+                    .when(focused, |d| d.border_2().border_color(p.accent))
+                    .hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed))
+                    .child(div().font_family("Segoe UI Emoji").text_size(px(20.)).child(hand))
+                    .when(saved, |d| d.child(div().absolute().right(px(0.)).bottom(px(0.)).size(px(13.))
+                        .rounded(px(7.)).bg(p.accent).flex().items_center().justify_center()
+                        .child(Icon::new(L::Check).size(px(10.)).text_color(p.accent_text))))
+                    .on_hover(cx.listener(move |v, on: &bool, _, cx| v.preview(Preview::Sample(tone), *on, cx)))
+                    .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(label.to_owned()).build(window, cx))
+                    .on_click(cx.listener(move |v, _, _, cx| v.set_tone(tone, cx))));
+            }
+        } else if searching {
             let status = if c.query.running { t!("Emoji aranıyor…").to_owned() } else {
                 format!("{} {}", t!("Sonuçlar:"), grid.ids.len())
             };
@@ -367,7 +483,7 @@ impl Render for Panel {
                 .child(Icon::new(groups[group].0).size(px(17.)).text_color(if selected { p.accent } else { p.text_secondary }))
                 .on_hover(cx.listener(move |v, on: &bool, _, cx| v.preview(mark, *on, cx)))
                 .on_click(cx.listener(move |v, _, _, cx| {
-                    if let Some(c) = v.content.as_mut().filter(|c| c.browse.is_none()) {
+                    if let Some(c) = v.content.as_mut().filter(|c| c.browse.is_none() && c.query.revision == revision && c.generation == generation) {
                         c.focus = Focus::Grid;
                         c.query.accent = None;
                         c.grid.jump(group);
@@ -381,6 +497,7 @@ impl Render for Panel {
         let mut viewport = div().id("emoji-grid").relative().w_full().h(px(l.viewport())).flex_shrink_0().overflow_hidden()
             .on_scroll(cx.listener(|v, ev: &ScrollEvent, _, cx| {
                 if let Some(c) = &mut v.content {
+                    if c.focus == Focus::ClearRecent { c.focus = Focus::Grid; }
                     c.grid.scroll_to(c.grid.scroll - f32::from(ev.delta.pixel_delta(px(CELL)).y));
                     c.hover = None;
                     cx.notify();
@@ -396,18 +513,30 @@ impl Render for Panel {
         for row in &grid.rows[grid.visible()] {
             let top = row.y - grid.scroll;
             if row.heading {
-                viewport = viewport.child(div().absolute().top(px(top - TITLE)).left(px(l.inset())).right(px(4.))
-                    .h(px(TITLE)).flex().items_center().text_color(p.text_secondary)
-                    .child(div().truncate().font_weight(FontWeight::MEDIUM).child(groups[row.group].1)));
+                let mut title = div().absolute().top(px(top - TITLE)).left(px(l.inset())).right(px(4.))
+                    .h(px(TITLE)).flex().items_center().justify_between().text_color(p.text_secondary)
+                    .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(groups[row.group].1));
+                if grid.has_recent() && row.group == 0 {
+                    title = title.child(div().id("emoji-clear-recent").h(px(TITLE)).px(px(8.)).flex_none()
+                        .flex().items_center().rounded(px(6.)).cursor_pointer()
+                        .when(c.focus == Focus::ClearRecent, |d| d.border_2().border_color(p.accent))
+                        .hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed))
+                        .when(l.width > 280., |d| d.child(t!("Temizle")))
+                        .when(l.width <= 280., |d| d.child(Icon::new(L::ListX).size(px(15.)).text_color(p.text_secondary)))
+                        .on_hover(cx.listener(|v, on: &bool, _, cx| v.preview(Preview::ClearRecent, *on, cx)))
+                        .on_click(cx.listener(|v, _, _, cx| v.clear_recent(cx))));
+                }
+                viewport = viewport.child(title);
             }
             for col in 0..row.len {
                 let pos = row.first + col;
-                let id = grid.ids[pos];
+                let id = c.choice(pos);
                 let selected = pos == grid.selected;
                 let mark = Preview::Cell(id);
                 let ring = selected && c.focus == Focus::Grid;
                 let index = c.index.clone();
-                let cell = div().id(("emoji-cell", id)).absolute().top(px(top)).left(px(l.inset() + col as f32 * CELL))
+                let key = if grid.recent(pos) { "emoji-recent" } else { "emoji-cell" };
+                let cell = div().id((key, id)).absolute().top(px(top)).left(px(l.inset() + col as f32 * CELL))
                     .size(px(CELL)).flex().items_center().justify_center().cursor_pointer().rounded(px(8.))
                     .when(selected, |d| d.bg(p.selection))
                     .when(ring, |d| d.border_2().border_color(p.accent)
@@ -427,7 +556,8 @@ impl Render for Panel {
                         gpui_kit::component::tooltip::Tooltip::new(name.to_owned()).build(window, cx)
                     })
                     .on_click(cx.listener(move |v, _, _, cx| {
-                        if v.content.as_ref().is_some_and(|c| c.generation == generation && c.query.revision == revision) {
+                        if v.content.as_ref().is_some_and(|c| c.generation == generation && c.query.revision == revision
+                            && pos < c.grid.ids.len() && c.choice(pos) == id) {
                             v.choose(id, cx);
                         }
                     }));
@@ -441,23 +571,29 @@ impl Render for Panel {
             viewport = viewport.child(div().absolute().top(px(y)).right(px(1.)).w(px(3.)).h(px(thumb))
                 .rounded(px(2.)).bg(p.text_secondary.opacity(0.35)));
         }
-        let current = if grid.strip {
-            Preview::Category(active)
-        } else if searching && c.focus == Focus::Action {
-            Preview::Clear
-        } else {
-            grid.ids.get(grid.selected).copied().map_or(Preview::Empty, Preview::Cell)
+        let current = match c.focus {
+            Focus::Tone => Preview::Tone,
+            Focus::Picker(tone) => Preview::Sample(tone),
+            Focus::ClearRecent => Preview::ClearRecent,
+            Focus::Action if searching => Preview::Clear,
+            Focus::Action => Preview::Category(active),
+            _ if grid.ids.is_empty() => Preview::Empty,
+            _ => Preview::Cell(c.choice(grid.selected)),
         };
         let name = match c.hover.unwrap_or(current) {
-            Preview::Category(i) => groups[i].1,
+            Preview::Category(i) => groups.get(i).map_or("", |group| group.1),
             Preview::Close => t!("Kapat"),
             Preview::Clear => t!("Emoji aramasını temizle"),
+            Preview::ClearRecent => t!("Son kullanılan emojileri temizle"),
+            Preview::Tone => t!("Cilt tonu"),
+            Preview::Sample(tone) => tones[tone as usize].1,
             Preview::Empty => "",
             Preview::Cell(id) => c.index.words(id).map_or("", |(words, _)| words.name),
         };
         let footer = div().w_full().h(px(FOOT)).flex_shrink_0().px(px(12.)).border_t_1().border_color(p.divider)
             .flex().items_center().overflow_hidden();
-        let footer = if searching && !c.query.running && grid.ids.is_empty() {
+        let footer = if searching && !c.query.running && grid.ids.is_empty() && !picking
+            && c.focus != Focus::Tone && c.hover != Some(Preview::Tone) {
             footer.id("emoji-reset").justify_center().cursor_pointer().rounded(px(8.))
                 .hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed))
                 .child(div().truncate().font_weight(FontWeight::MEDIUM).child(t!("Emoji aramasını temizle")))
@@ -476,16 +612,31 @@ impl Render for Panel {
 #[cfg(test)]
 mod tests {
     use super::Focus::*;
+    use super::{move_tone, ClipKey};
 
     #[test]
     fn tab_and_shift_tab_skip_a_grid_without_choices() {
-        assert!(Field.cycle(false, true) == Action);
-        assert!(Action.cycle(false, true) == Grid);
-        assert!(Grid.cycle(false, true) == Field);
-        assert!(Field.cycle(true, true) == Grid);
-        assert!(Grid.cycle(true, true) == Action);
-        assert!(Action.cycle(true, true) == Field);
-        assert!(Action.cycle(false, false) == Field);
-        assert!(Field.cycle(true, false) == Action);
+        for (searching, cells, recent, stops) in [
+            (false, true, false, vec![Field, Tone, Action, Grid]),
+            (false, true, true, vec![Field, Tone, Action, ClearRecent, Grid]),
+            (true, true, false, vec![Field, Action, Tone, Grid]),
+            (true, false, false, vec![Field, Action, Tone]),
+        ] {
+            for (i, &stop) in stops.iter().enumerate() {
+                let next = stops[(i + 1) % stops.len()];
+                assert!(stop.cycle(false, searching, cells, recent) == next);
+                assert!(next.cycle(true, searching, cells, recent) == stop);
+            }
+        }
+    }
+
+    #[test]
+    fn picker_clamps_at_the_edges_and_mirrors_horizontal_arrows() {
+        assert_eq!(move_tone(0, ClipKey::Left, false), 0);
+        assert_eq!(move_tone(5, ClipKey::Right, false), 5);
+        assert_eq!(move_tone(1, ClipKey::Left, true), 2);
+        assert_eq!(move_tone(1, ClipKey::Right, true), 0);
+        assert_eq!(move_tone(1, ClipKey::End, true), 5);
+        assert_eq!(move_tone(4, ClipKey::Home, false), 0);
     }
 }

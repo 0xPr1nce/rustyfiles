@@ -1,6 +1,7 @@
 //! Packed by scripts/emoji_data.py. IDs are positions in Unicode order and only valid for this list.
 //! Keep the exact sequence for drawing, pasting and saving a choice across versions.
 
+use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use flate2::{Crc, Decompress, FlushDecompress, Status};
@@ -20,6 +21,7 @@ pub(crate) struct Emoji {
 struct Shared {
     identity: String,
     entries: Vec<Emoji>,
+    tones: HashMap<(usize, u8), usize>,
     english: Vec<Box<str>>,
 }
 
@@ -48,8 +50,14 @@ impl<'a> Words<'a> {
 }
 
 impl Index {
-    pub fn entries(&self) -> &[Emoji] {
+    pub fn entries(&self) -> &'static [Emoji] {
         &self.shared.entries
+    }
+
+    /// Only base choices follow the preference. An explicit search hit keeps its spelling.
+    pub fn toned(&self, id: usize, tone: u8) -> usize {
+        if tone == 0 { return id; }
+        self.shared.tones.get(&(id, tone)).copied().unwrap_or(id)
     }
 
     /// The display name is always in the first result. Search both sets of words.
@@ -171,7 +179,17 @@ impl Shared {
             entries.push(Emoji { sequence: sequence.into(), group, subgroup, family });
         }
         let english = language(en, "en", identity, count)?;
-        Some(Self { identity: identity.into(), entries, english })
+        let mut tones = HashMap::new();
+        for (id, entry) in entries.iter().enumerate() {
+            // Family links already account for selector changes and the two-hand
+            // spelling of a handshake. Mixed pairs are exact choices only.
+            let mut modifiers = entry.sequence.chars().filter(|c| ('🏻'..='🏿').contains(c));
+            if let Some(first) = modifiers.next() && modifiers.all(|c| c == first) {
+                let tone = (first as u32 - '🏻' as u32 + 1) as u8;
+                tones.insert((entry.family, tone), id);
+            }
+        }
+        Some(Self { identity: identity.into(), entries, tones, english })
     }
 
     fn translated(&'static self, code: &'static str, bytes: Option<&[u8]>) -> Index {
@@ -215,6 +233,20 @@ mod tests {
         assert_eq!(rows[id(&index, "🇹🇷")].group, 8);
         for (variant, base) in [("🫱🏿‍🫲🏼", "🤝"), ("👩🏽‍💻", "👩‍💻"), ("👩🏻‍🤝‍👨🏿", "👫"), ("✌🏽", "✌️")] {
             assert_eq!(rows[id(&index, variant)].family, id(&index, base));
+        }
+    }
+
+    #[test]
+    fn preference_uses_only_listed_variants_with_one_uniform_tone() {
+        let index = cached("en").unwrap();
+        for (source, result) in [
+            ("👋", "👋🏿"), ("✌️", "✌🏿"), ("👩‍💻", "👩🏿‍💻"), ("🤝", "🤝🏿"),
+            ("🧑‍🤝‍🧑", "🧑🏿‍🤝‍🧑🏿"), ("🇹🇷", "🇹🇷"), ("👨‍👩‍👧", "👨‍👩‍👧"),
+            ("🫱🏿‍🫲🏼", "🫱🏿‍🫲🏼"), ("👋🏻", "👋🏻"),
+        ] {
+            let base = id(&index, source);
+            assert_eq!(index.toned(base, 0), base);
+            assert_eq!(index.toned(base, 5), id(&index, result));
         }
     }
 

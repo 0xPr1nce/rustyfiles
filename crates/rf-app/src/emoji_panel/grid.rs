@@ -72,14 +72,20 @@ pub struct Grid {
     pub selected: usize,
     pub strip: bool,
     pub scroll: f32,
-    starts: [usize; GROUPS],
+    starts: Vec<usize>,
 }
 
 impl Grid {
-    pub fn new(layout: Layout, items: impl Iterator<Item = (usize, usize)>) -> Option<Self> {
+    pub fn new(layout: Layout, recent: Vec<usize>, items: impl Iterator<Item = (usize, usize)>) -> Option<Self> {
+        let offset = usize::from(!recent.is_empty());
+        let items = recent.into_iter().map(|id| (id, 0)).chain(items.map(|(id, group)| (id, group + offset)));
+        Self::sections(layout, items, GROUPS + offset)
+    }
+
+    fn sections(layout: Layout, items: impl Iterator<Item = (usize, usize)>, groups: usize) -> Option<Self> {
         let mut ids = Vec::new();
         let mut rows = Vec::new();
-        let mut starts = [0; GROUPS];
+        let mut starts = vec![0; groups];
         let mut items = items.peekable();
         let mut y = 0.;
         for (group, start) in starts.iter_mut().enumerate() {
@@ -105,7 +111,37 @@ impl Grid {
         let rows = (0..ids.len()).step_by(layout.cols).enumerate().map(|(i, first)| Row {
             group: 0, first, len: (ids.len() - first).min(layout.cols), y: i as f32 * CELL, heading: false,
         }).collect();
-        Self { layout, ids, rows, starts: [0; GROUPS], selected: 0, strip: false, scroll: 0. }
+        Self { layout, ids, rows, starts: Vec::new(), selected: 0, strip: false, scroll: 0. }
+    }
+
+    pub fn has_recent(&self) -> bool {
+        self.starts.len() > GROUPS
+    }
+
+    pub fn recent(&self, pos: usize) -> bool {
+        self.has_recent() && pos < self.rows[self.starts[1]].first
+    }
+
+    pub fn choice(&self, index: &super::data::Index, pos: usize, tone: u8) -> usize {
+        let id = self.ids[pos];
+        if self.recent(pos) { id } else { index.toned(id, tone) }
+    }
+
+    pub fn clear_recent(&mut self) {
+        if !self.has_recent() { return; }
+        let end = self.starts[1];
+        let first = self.rows[end].first;
+        let height = self.rows[end].start();
+        self.ids.drain(..first);
+        self.rows.drain(..end);
+        self.starts.remove(0);
+        for start in &mut self.starts { *start -= end; }
+        for row in &mut self.rows {
+            row.first -= first;
+            row.group -= 1;
+            row.y -= height;
+        }
+        self.jump(0);
     }
 
     fn row(&self) -> usize {
@@ -151,7 +187,7 @@ impl Grid {
             self.selected = selected;
         } else if self.layout.cols != layout.cols {
             let items = self.rows.iter().flat_map(|r| self.ids[r.first..r.first + r.len].iter().map(move |&id| (id, r.group)));
-            let Some(rebuilt) = Grid::new(layout, items) else { return };
+            let Some(rebuilt) = Grid::sections(layout, items, self.starts.len()) else { return };
             self.rows = rebuilt.rows;
             self.starts = rebuilt.starts;
         }
@@ -164,16 +200,16 @@ impl Grid {
         use ClipKey::*;
         if self.ids.is_empty() { return; }
         if key == Tab {
-            self.strip = !self.strip;
+            self.strip = !self.starts.is_empty() && !self.strip;
             return;
         }
         if self.strip {
             let group = self.active();
             match key {
                 Left | Up | PageUp => self.jump(group.saturating_sub(1)),
-                Right | Down | PageDown => self.jump((group + 1).min(GROUPS - 1)),
+                Right | Down | PageDown => self.jump((group + 1).min(self.starts.len() - 1)),
                 Home => self.jump(0),
-                End => self.jump(GROUPS - 1),
+                End => self.jump(self.starts.len() - 1),
                 Enter => {
                     self.jump(group);
                     self.strip = false;
@@ -233,7 +269,7 @@ mod tests {
     #[test]
     fn a_smaller_work_area_keeps_the_same_choice_visible() {
         let l = fit(1.5);
-        let mut g = Grid::new(l, (0..900).map(|i| (i, i / 100))).unwrap();
+        let mut g = Grid::new(l, vec![], (0..900).map(|i| (i, i / 100))).unwrap();
         g.selected = 407;
         g.resize(Layout::at(&l.anchor, 2., (-520, 0, 0, 560)).unwrap());
         assert_eq!(g.layout.cols, 6);
@@ -262,8 +298,42 @@ mod tests {
     }
 
     #[test]
+    fn only_browse_and_unmodified_search_hits_follow_the_tone() {
+        let index = crate::emoji_panel::data::cached("tr").unwrap();
+        let id = |s: &str| index.entries().iter().position(|e| e.sequence.as_ref() == s).unwrap();
+        let wave = id("👋");
+        let g = Grid::new(fit(1.), vec![wave], (0..GROUPS).map(|group| (wave, group))).unwrap();
+        assert_eq!(g.choice(&index, 0, 3), wave);
+        assert_eq!(g.choice(&index, 1, 3), id("👋🏽"));
+        let g = Grid::results(fit(1.), vec![wave, id("👋🏻")]);
+        assert_eq!(g.choice(&index, 0, 3), id("👋🏽"));
+        assert_eq!(g.choice(&index, 1, 3), id("👋🏻"));
+        assert_eq!(index.words(g.choice(&index, 0, 3)).unwrap().0.name, "el sallama: orta cilt tonu");
+    }
+
+    #[test]
+    fn recent_is_a_separate_section_even_when_a_choice_also_appears_below() {
+        let l = fit(1.);
+        let mut g = Grid::new(l, (0..9).collect(), (0..900).map(|i| (i, i / 100))).unwrap();
+        assert!(g.recent(8) && !g.recent(9));
+        assert_eq!(g.rows[2].start(), TITLE + 2. * CELL);
+        g.navigate(ClipKey::Tab);
+        g.navigate(ClipKey::Right);
+        assert_eq!((g.active(), g.selected, g.ids[g.selected]), (1, 9, 0));
+        g.resize(Layout::at(&l.anchor, 2., (-400, 0, 0, 560)).unwrap());
+        assert!(g.recent(8) && !g.recent(9));
+        g.navigate(ClipKey::End);
+        assert_eq!((g.active(), g.selected), (9, 809));
+        g.clear_recent();
+        assert!(!g.has_recent());
+        assert_eq!((g.active(), g.selected, g.scroll, g.rows[0].y), (0, 0, 0., TITLE));
+        g.navigate(ClipKey::End);
+        assert_eq!((g.active(), g.selected), (8, 800));
+    }
+
+    #[test]
     fn a_short_row_clamps_the_column_and_headings_are_skipped() {
-        let mut g = Grid::new(fit(1.), (0..900).map(|i| (i, i / 100))).unwrap();
+        let mut g = Grid::new(fit(1.), vec![], (0..900).map(|i| (i, i / 100))).unwrap();
         g.selected = 95;
         g.navigate(ClipKey::Down);
         assert_eq!(g.selected, 99);

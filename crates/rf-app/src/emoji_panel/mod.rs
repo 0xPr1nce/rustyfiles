@@ -2,6 +2,7 @@
 
 pub(crate) mod data;
 mod search;
+mod history;
 #[cfg(windows)]
 mod grid;
 #[cfg(windows)]

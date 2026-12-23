@@ -15,6 +15,7 @@ use rf_win::winkey::{EmojiKey, Shared};
 
 use super::data;
 use super::grid::{Grid, Layout};
+use super::history::worker::History;
 use super::view::Panel;
 use crate::settings::Settings;
 use crate::shell::keylayer;
@@ -81,17 +82,27 @@ pub(crate) fn toggle(shared: Arc<Shared>, cx: &mut App) {
         return;
     }
     let names = data::load(cx);
+    let history = History::start(cx);
     let placement = cx.background_executor().spawn(async move {
         Layout::monitor(caret::find_anchor(target))
     });
     cx.spawn(async move |cx| {
         let layout = placement.await;
         let index = names.await;
+        let executor = cx.background_executor().clone();
         let ready = cx.background_executor().spawn(async move {
             let index = index?;
-            let grid = Grid::new(layout?, index.entries().iter().enumerate()
+            // A slow portable drive must not hold up the panel.
+            let read = history.open(index.entries());
+            let timeout = executor.timer(Duration::from_millis(150));
+            futures::pin_mut!(read, timeout);
+            let prefs = match futures::future::select(read, timeout).await {
+                futures::future::Either::Left((prefs, _)) => prefs,
+                futures::future::Either::Right(_) => Default::default(),
+            };
+            let grid = Grid::new(layout?, prefs.recent, index.entries().iter().enumerate()
                 .filter(|(id, e)| *id == e.family).map(|(id, e)| (id, usize::from(e.group))))?;
-            Some((index, grid, keyboard::layout(target)?))
+            Some((index, grid, prefs.tone, keyboard::layout(target)?))
         }).await;
         cx.update(|cx| {
             if !current(generation, cx) {
@@ -101,8 +112,8 @@ pub(crate) fn toggle(shared: Arc<Shared>, cx: &mut App) {
                 cancel(cx);
                 return;
             }
-            if let Some((index, grid, keyboard)) = ready && index.code == rf_i18n::active().code()
-                && show(index, grid, keyboard, generation, cx) {
+            if let Some((index, grid, tone, keyboard)) = ready && index.code == rf_i18n::active().code()
+                && show(index, grid, tone, keyboard, generation, cx) {
                 // One ordered stream per opening. Navigation waits for the preceding translation,
                 // while the dispatcher and all other windows keep running.
                 cx.spawn(async move |cx| {
@@ -198,7 +209,7 @@ fn window_for(layout: Layout, cx: &mut App) -> Option<(WindowHandle<Panel>, isiz
     Some((handle, hwnd, glass))
 }
 
-fn show(index: Arc<data::Index>, grid: Grid, keyboard: keyboard::Layout, generation: u64, cx: &mut App) -> bool {
+fn show(index: Arc<data::Index>, grid: Grid, tone: u8, keyboard: keyboard::Layout, generation: u64, cx: &mut App) -> bool {
     let layout = grid.layout;
     let Some((handle, hwnd, glass)) = window_for(layout, cx) else { return false };
     if !valid(cx.global::<Session>(), cx) || !panel::show_at(hwnd, layout.rect) {
@@ -208,7 +219,7 @@ fn show(index: Arc<data::Index>, grid: Grid, keyboard: keyboard::Layout, generat
         panel::hide(hwnd);
         return false;
     }
-    if handle.update(cx, |v, window, cx| v.show(index, grid, keyboard, generation, hwnd, glass, window, cx)).is_err() {
+    if handle.update(cx, |v, window, cx| v.show(index, grid, tone, keyboard, generation, hwnd, glass, window, cx)).is_err() {
         panel::hide(hwnd);
         return false;
     }
@@ -325,7 +336,7 @@ pub(crate) fn key(key: EmojiKey, session: u16, cx: &mut App) {
     }
 }
 
-pub(super) fn choose(generation: u64, text: String, cx: &mut App) {
+pub(super) fn choose(generation: u64, id: usize, text: String, cx: &mut App) {
     if !current(generation, cx) {
         return;
     }
@@ -340,11 +351,12 @@ pub(super) fn choose(generation: u64, text: String, cx: &mut App) {
         return;
     }
     let (target, owner) = (s.target, cx.global::<Popup>().hwnd);
+    let history = cx.global::<History>().clone();
     dismiss(generation, cx);
     cx.spawn(async move |cx| {
         let result = cx.background_executor().spawn(async move {
             let listener = crate::clip_panel::listener();
-            paste::paste_text(text, target, owner, listener.as_deref())
+            paste::paste_text_with(text, target, owner, listener.as_deref(), || history.pick(id))
         }).await;
         cx.update(|cx| {
             if GENERATION.load(Ordering::Acquire) == generation {
