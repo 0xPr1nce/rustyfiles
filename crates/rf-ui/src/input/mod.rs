@@ -10,6 +10,9 @@ mod state;
 mod textarea;
 mod visual;
 
+pub(crate) use visual::Edges;
+pub(crate) use accessibility::text_runs;
+
 use gpui::{Entity, EventEmitter, FocusHandle, Focusable, Pixels, SharedString, Subscription, Task};
 use std::ops::Range;
 use std::time::Instant;

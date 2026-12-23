@@ -24,6 +24,17 @@ pub mod space {
 
 pub const BORDER: Pixels = px(1.);
 
+pub mod selection {
+    use gpui::{Pixels, Point, px};
+
+    pub const SCROLL_EDGE: Pixels = px(20.);
+    const CLICK_SLOP: Pixels = px(3.);
+
+    pub fn dragged(delta: Point<Pixels>) -> bool {
+        delta.x.abs() > CLICK_SLOP || delta.y.abs() > CLICK_SLOP
+    }
+}
+
 pub mod window {
     use gpui::{Hsla, hsla};
 

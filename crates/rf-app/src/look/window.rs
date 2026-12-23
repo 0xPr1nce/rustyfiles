@@ -795,15 +795,17 @@ impl LookWindow {
     }
 
     /// Görüntüleyicinin içeriği; gövdeden sürükleme dosyayı dışarı sürükler.
-    fn render_content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_content(&mut self, selection: rf_ui::selection::Selection, markdown: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let inner = self.viewer.render(window, cx);
         v_flex()
             .id("look-content")
             .size_full()
             // dosyayı pencereden sürükleyip bırakma (Explorer'a, masaüstüne…)
-            .on_mouse_down(MouseButton::Left, cx.listener(|v, ev: &MouseDownEvent, window, cx| {
+            .on_mouse_down(MouseButton::Left, cx.listener(move |v, ev: &MouseDownEvent, window, cx| {
                 // a press on text that can be selected (Markdown, an e-mail) selects it: the drag is not the file's
-                let on_text = gpui_kit::base::TextSelection::is_selectable_at(ev.position, window, cx);
+                // rf-ui-move: step 18 registers the remaining Markdown blocks directly.
+                let on_text = selection.is_selectable_at(ev.position, window)
+                    || (markdown && gpui_kit::base::TextSelection::is_selectable_at(ev.position, window, cx));
                 v.drag_from = (v.drag_by_body && ev.click_count == 1 && !on_text).then_some(ev.position);
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|v, _: &MouseUpEvent, _, _| v.drag_from = None))
@@ -866,7 +868,9 @@ impl Render for LookWindow {
         let p = Palette::for_window(window);
         let overlay = self.overlay_titlebar;
         let show_bar = !overlay || self.chrome_shown || self.more_open;
-        let content = self.render_content(window, cx);
+        let selection = rf_ui::selection::Selection::for_window(window, cx).viewer();
+        let markdown = matches!(self.viewer.name(), "markdown" | "document");
+        let content = self.render_content(selection.clone(), markdown, window, cx);
         // geçiş: yeni içerik kısa bir solmayla gelir
         let content = if cx.global::<LookSettings>().look_transition {
             div()
@@ -895,29 +899,29 @@ impl Render for LookWindow {
             .text_color(p.text)
             .when(!overlay, |d| d.bg(p.window_bg))
             .when_some(cx.global::<LookSettings>().look_backdrop_color, |d, c| d.bg(rgb(c)))
-            // where the window's text selection lives: without it, text the toolkit draws as selectable cannot be selected (the
-            // file manager's windows have it from the toolkit's Root, which this window does not use)
-            .child(gpui_kit::base::TextSelectionLayer)
+            // rf-ui-move: step 18 removes the layer for blocks still drawn by the Markdown renderer.
+            // Native paragraphs handle the press first in bubble order.
+            .when(markdown, |d| d.child(gpui_kit::base::TextSelectionLayer))
+            .child(selection.clone())
             .on_mouse_move(cx.listener(|v, ev: &MouseMoveEvent, window, cx| v.pointer_moved(ev.position, window, cx)))
-            .on_key_down(cx.listener(|v, ev: &KeyDownEvent, window, cx| {
+            .on_key_down(cx.listener(move |v, ev: &KeyDownEvent, window, cx| {
                 let k = ev.keystroke.key.as_str();
                 let m = &ev.keystroke.modifiers;
                 if m.control || m.alt || m.shift || m.platform {
-                    if v.viewer.on_key(k, m, window, cx) {
+                    let ctrl = m.control && !m.alt && !m.shift && !m.platform;
+                    if ctrl && k == "a" && v.viewer.name() == "email" {
+                        selection.select_document("dl-email-body".into(), window);
+                    } else if v.viewer.on_key(k, m, window, cx) {
+                        if ctrl && k == "a" { selection.clear(window); }
                         cx.notify();
                     } else if k == "w" && m.control && !m.alt && !m.shift && !m.platform {
                         // Ctrl+W closes what is being looked at, as in a browser or an image viewer (issue 2292)
                         window.remove_window();
-                    } else if k == "c" && m.control && !m.alt && !m.shift && !m.platform {
-                        // Ctrl+C copies what is selected in the text the toolkit draws (Markdown, an e-mail); the toolkit's own Ctrl+C
-                        // works only while that text has the keyboard focus, which this window's own focus can take back (when it comes to the
-                        // front, for one)
-                        use gpui_kit::base::TextSelection;
-                        if TextSelection::has_selection(window, cx) {
-                            let text = TextSelection::selected_text(window, cx);
-                            if !text.is_empty() {
-                                cx.write_to_clipboard(ClipboardItem::new_string(text));
-                            }
+                    } else if ctrl && matches!(k, "c" | "insert") {
+                        // rf-ui-move: step 18 removes the fallback for Markdown after a focus change.
+                        if !selection.copy(cx) && markdown {
+                            let text = gpui_kit::base::TextSelection::selected_text(window, cx);
+                            if !text.is_empty() { cx.write_to_clipboard(ClipboardItem::new_string(text)); }
                         }
                     }
                     return;

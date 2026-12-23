@@ -340,6 +340,7 @@ fn bind(cx: &mut App) {
     ]);
     bind_defaults(cx, [KeyBinding::new("tab", DialogNext, Some(DIALOG_CTX)), KeyBinding::new("shift-tab", DialogPrev, Some(DIALOG_CTX))]);
     rf_ui::input::bind_keys(cx);
+    rf_ui::selection::bind_keys(cx);
     bind_defaults(cx, nav_bindings());
     bind_defaults(cx, [
         KeyBinding::new("alt-up", GoUp, None),

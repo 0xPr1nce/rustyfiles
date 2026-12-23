@@ -1,4 +1,4 @@
-use super::{InputState, Value};
+use super::InputState;
 use gpui::{A11ySubtreeBuilder, Context, Div, Role, Stateful, StatefulInteractiveElement, Window, accesskit};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -37,16 +37,15 @@ impl InputState {
                 }
             }).collect::<Vec<_>>()
         });
-        field.a11y_synthetic_children(move |builder| runs(builder, &value, full, geometry.as_deref()))
+        field.a11y_synthetic_children(move |builder| text_runs(builder, &value.text, value.anchor, value.head, full, geometry.as_deref()))
     }
 }
 
 // UI Automation's Text pattern needs text runs even for an empty editor.
 // Character lengths and word starts are bytes in the AccessKit protocol.
-fn runs(builder: &mut A11ySubtreeBuilder, value: &Value, full: bool, geometry: Option<&[accesskit::Rect]>) {
-    let text = &value.text;
-    let mut start = if full { 0 } else { text.floor_char_boundary(value.head.saturating_sub(2048)) };
-    let end = if full { text.len() } else { text.ceil_char_boundary((value.head + 2048).min(text.len())) };
+pub(crate) fn text_runs(builder: &mut A11ySubtreeBuilder, text: &str, from: usize, to: usize, full: bool, geometry: Option<&[accesskit::Rect]>) {
+    let mut start = if full { 0 } else { text.floor_char_boundary(to.saturating_sub(2048)) };
+    let end = if full { text.len() } else { text.ceil_char_boundary((to + 2048).min(text.len())) };
     let mut anchor = None;
     let mut focus = None;
     let mut run = 0usize;
@@ -70,8 +69,8 @@ fn runs(builder: &mut A11ySubtreeBuilder, value: &Value, full: bool, geometry: O
                 node: id, character_index: chunk.grapheme_indices(true).take_while(|(i, _)| start + i < offset).count(),
             })
         };
-        anchor = position(value.anchor).or(anchor);
-        focus = position(value.head).or(focus);
+        anchor = position(from).or(anchor);
+        focus = position(to).or(focus);
         let mut node = accesskit::Node::new(Role::TextRun);
         node.set_value(chunk);
         node.set_character_lengths(lengths.as_slice());

@@ -8,6 +8,7 @@ pub mod look;
 pub mod motion;
 pub mod scrollable;
 pub mod scrollbar;
+pub mod selection;
 pub mod size;
 pub mod theme;
 pub mod toggle;

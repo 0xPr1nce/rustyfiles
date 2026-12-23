@@ -171,11 +171,6 @@ thread_local! {
     /// The descriptions opened in full by a click (their settings' titles). Cleared when another page is opened: a page shows its
     /// long descriptions shortened again.
     static DESC_OPEN: std::cell::RefCell<HashSet<String>> = std::cell::RefCell::new(HashSet::new());
-    /// Whether each long description fits whole in two lines at its last drawn width, per Settings view (two windows can show a
-    /// page at two widths) and per title.
-    static DESC_FITS: std::cell::RefCell<std::collections::HashMap<(Option<EntityId>, String), bool>> = std::cell::RefCell::new(std::collections::HashMap::new());
-    /// The view whose Settings page is being built (set by every [`render`]), for the keys of `DESC_FITS`.
-    static DESC_OWNER: std::cell::Cell<Option<EntityId>> = const { std::cell::Cell::new(None) };
 }
 
 /// A description this long or shorter is shown whole; a longer one is cut between `DESC_CUT_FROM` and here (the user, 2026-12-07:
@@ -188,20 +183,23 @@ const DESC_HIDDEN_MIN: usize = 40;
 /// Where a long description is cut, as the length in bytes of the part shown (on a character boundary); `None`: shown whole. At the
 /// last sentence end between the 120th and the 160th character, else at the last space there, else at the 160th character.
 pub(crate) fn desc_cut(text: &str) -> Option<usize> {
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
-    let total = chars.len();
-    if total <= DESC_FULL {
-        return None;
+    let mut sentence = None;
+    let mut space = None;
+    let mut punctuation = false;
+    let mut limit = None;
+    for (i, (byte, c)) in text.char_indices().enumerate() {
+        if i >= DESC_CUT_FROM && c.is_whitespace() {
+            if punctuation { sentence = Some(byte); }
+            space = Some(byte);
+        }
+        if i == DESC_FULL {
+            limit = Some(byte);
+            break;
+        }
+        punctuation = matches!(c, '.' | '!' | '?');
     }
-    let sentence = (DESC_CUT_FROM - 1..DESC_FULL)
-        .rev()
-        .find(|&i| matches!(chars[i].1, '.' | '!' | '?') && chars.get(i + 1).is_some_and(|c| c.1.is_whitespace()))
-        .map(|i| i + 1);
-    let n = sentence.or_else(|| (DESC_CUT_FROM..=DESC_FULL).rev().find(|&i| chars[i].1.is_whitespace())).unwrap_or(DESC_FULL);
-    if total - n < DESC_HIDDEN_MIN {
-        return None;
-    }
-    Some(chars.get(n).map_or(text.len(), |c| c.0))
+    let byte = sentence.or(space).unwrap_or(limit?);
+    text[byte..].chars().nth(DESC_HIDDEN_MIN - 1).map(|_| byte)
 }
 
 /// The shown part of a cut description: `…` after it when the cut is inside a sentence; none after a full stop (the "More" after it
@@ -217,99 +215,105 @@ fn never_cut(title: &str) -> bool {
     [t!("Yönetici izni gereken özellikler"), t!("Windows kabuğu olarak rustyfiles (deneysel)")].contains(&title)
 }
 
-/// `text` written so that Markdown shows it as it is: every punctuation mark Markdown could read is escaped, and a line break stays
-/// one. Pure.
-fn md_literal(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 16);
-    for c in text.chars() {
-        match c {
-            '\\' | '`' | '*' | '_' | '{' | '}' | '[' | ']' | '(' | ')' | '#' | '+' | '-' | '.' | '!' | '|' | '<' | '>' | '~' | '&' => {
-                out.push('\\');
-                out.push(c);
-            }
-            // (a backslash at the end of a line is Markdown's line break)
-            '\n' => out.push_str("\\\n"),
-            _ => out.push(c),
-        }
-    }
-    out
+/// The inline link is part of the same selectable string as the path or
+/// description before it. No punctuation needs quoting, even in a file name.
+fn disclosure(desc: &str, at: usize, open: bool, label: &str) -> (SharedString, usize) {
+    let mut shown = if open { desc.to_string() } else { desc_short(desc, at) };
+    shown.push(' ');
+    let link = shown.len();
+    shown.push_str(label);
+    (shown.into(), link)
 }
 
-/// A setting's description as text that can be selected and copied (the user, 2026-12-08: "buradaki adres kopyalanamıyor veya
-/// seçilemiyor. hiç bir açıklama seçilemiyor": the add-on's folder path, written in its description, could not be copied).
-fn selectable(id: String, text: &str) -> AnyElement {
-    gpui_kit::component::text::TextView::markdown(SharedString::from(id), md_literal(text)).selectable(true).into_any_element()
+#[derive(::gpui::IntoElement)]
+struct Description {
+    title: SharedString,
+    desc: SharedString,
+    cut: usize,
+    link: Hsla,
 }
 
-/// A setting's description: whole when short or when it fits in two lines, else cut (`desc_cut`) with "More" after it, which opens
-/// or closes the rest. A setting a search result was picked for shows its description whole.
-fn desc_view(p: &Palette, title: &str, desc: SharedString) -> AnyElement {
-    let text = typography::CAPTION.apply(div()).text_color(p.text_secondary);
-    let Some(at) = desc_cut(&desc).filter(|_| !never_cut(title)) else {
-        return text.child(selectable(format!("desc-text-{title}"), &desc)).into_any_element();
-    };
-    // Whether it fits is known only after layout: measured there, for the next frame.
-    let fits_key = (DESC_OWNER.with(|o| o.get()), title.to_string());
-    let measure_key = fits_key.clone();
-    let measured = desc.clone();
-    let probe = canvas(
-        move |bounds, window, _| {
+struct Measured {
+    source: SharedString,
+    width: Pixels,
+    style: TextStyle,
+    size: Pixels,
+    fits: bool,
+    shown: Option<(bool, &'static str, SharedString, usize)>,
+}
+
+impl RenderOnce for Description {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        use rf_ui::selection::SelectableText;
+        let Self { title, desc, cut, link } = self;
+        let found = FIND.with(|f| f.borrow().as_ref().is_some_and(|t| t.title == title.as_str()));
+        let open = DESC_OPEN.with(|o| o.borrow().contains(title.as_str()));
+        let label = if open { t!("Daha az") } else { t!("Devamı") };
+        let (measure, shown) = window.with_global_id(title.clone().into(), |id, window| {
+            window.with_element_state_mut(id, |slot: &mut Option<std::rc::Rc<std::cell::RefCell<Measured>>>, _| {
+                let measure = slot.get_or_insert_with(|| std::rc::Rc::new(std::cell::RefCell::new(Measured {
+                    source: desc.clone(), width: px(0.), style: TextStyle::default(), size: px(0.), fits: false, shown: None,
+                })));
+                let mut m = measure.borrow_mut();
+                if m.source != desc {
+                    m.source = desc.clone();
+                    m.size = px(0.);
+                    m.shown = None;
+                }
+                let shown = if found || m.fits { None } else {
+                    if m.shown.as_ref().is_none_or(|(was, last, ..)| *was != open || *last != label) {
+                        let (text, start) = disclosure(&desc, cut, open, label);
+                        m.shown = Some((open, label, text, start));
+                    }
+                    m.shown.as_ref().map(|(_, _, text, start)| (text.clone(), *start))
+                };
+                (measure.clone(), shown)
+            })
+        });
+        let probe = canvas(move |bounds, window, _| {
             let style = window.text_style();
             let size = style.font_size.to_pixels(window.rem_size());
-            let lines = window
-                .text_system()
-                .shape_text(measured.clone(), size, &[style.to_run(measured.len())], Some(bounds.size.width), None)
-                .map_or(usize::MAX, |lines| lines.iter().map(|l| l.wrap_boundaries().len() + 1).sum());
-            let fits = lines <= 2;
-            // A refresh asked for while the window draws is dropped, so it gets a frame of its own.
-            if DESC_FITS.with(|f| f.borrow_mut().insert(measure_key.clone(), fits)) != Some(fits) {
+            let mut m = measure.borrow_mut();
+            if m.width == bounds.size.width && m.size == size && m.style == style { return; }
+            m.width = bounds.size.width;
+            m.size = size;
+            m.style = style;
+            let fits = window.text_system().shape_text(m.source.clone(), size, &[m.style.to_run(m.source.len())], Some(m.width), None)
+                .is_ok_and(|lines| lines.iter().map(|l| l.row_count()).sum::<usize>() <= 2);
+            if m.fits != fits {
+                m.fits = fits;
                 window.request_animation_frame();
             }
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .size_full();
-    let found = FIND.with(|f| f.borrow().as_ref().is_some_and(|t| t.title == title));
-    if found || DESC_FITS.with(|f| f.borrow().get(&fits_key).copied()).unwrap_or(false) {
-        return text.relative().child(probe).child(selectable(format!("desc-text-{title}"), &desc)).into_any_element();
-    }
-    let open = DESC_OPEN.with(|o| o.borrow().contains(title));
-    let shown = if open {
-        format!("{} [{}](less)", md_literal(&desc), md_literal(t!("Daha az")))
-    } else {
-        format!("{} [{}](more)", md_literal(&desc_short(&desc, at)), md_literal(t!("Devamı")))
-    };
-    let key = title.to_string();
-    let link_key = key.clone();
-    let words = gpui_kit::component::text::TextView::markdown(SharedString::from(format!("desc-text-{title}")), shown)
-        .selectable(true)
-        .on_link_click(move |_, _, window, _| {
-            desc_toggle(&link_key);
-            window.refresh();
-        });
-    div()
-        .id(SharedString::from(format!("desc-{title}")))
-        .cursor_pointer()
-        .on_click(move |ev, window, cx| {
-            // The press started a text selection, which the window's selection layer ends on this same mouse-up; stopping the event
-            // here kept it from getting there, so the selection went on following the pointer with no button held (issue 1518). It is
-            // ended first.
-            gpui_kit::base::TextSelection::end(window, cx);
-            // (the row around it may have a click of its own, an expander's header: this one is the description's: review)
-            cx.stop_propagation();
-            // a drag or a double click selects words in it: that does not fold it
-            if let ClickEvent::Mouse(m) = ev {
-                let moved = m.up.position - m.down.position;
-                if moved.x.abs() > px(3.) || moved.y.abs() > px(3.) || m.up.click_count > 1 {
-                    return;
+        }, |_, _, _, _| {}).absolute().size_full();
+        let row = div().id(title.clone()).relative().child(probe);
+        let Some((shown, start)) = shown else {
+            return row.child(SelectableText::new("description", desc));
+        };
+        row.cursor_pointer()
+            .on_click(move |ev, window, cx| {
+                // A drag or double click selects text without folding the description
+                // or invoking an expander around it. The layer ended the drag in capture (#1518).
+                cx.stop_propagation();
+                if let ClickEvent::Mouse(m) = ev {
+                    let moved = m.up.position - m.down.position;
+                    if tokens::selection::dragged(moved) || m.up.click_count > 1 || m.down.modifiers.shift { return; }
                 }
-            }
-            desc_toggle(&key);
-            window.refresh();
-        })
-        .child(text.relative().child(probe).child(words))
-        .into_any_element()
+                if matches!(ev, ClickEvent::Touch(t) if t.long_press) { return; }
+                desc_toggle(&title);
+                window.refresh();
+            })
+            .child(SelectableText::new("description", shown).link_from(start, link))
+    }
+}
+
+/// Warnings and search results stay whole. Short descriptions need no measurement state.
+fn desc_view(p: &Palette, title: SharedString, desc: SharedString) -> AnyElement {
+    let text = typography::CAPTION.apply(div()).text_color(p.text_secondary).whitespace_normal();
+    if let Some(cut) = desc_cut(&desc).filter(|_| !never_cut(&title)) {
+        text.child(Description { title, desc, cut, link: p.text }).into_any_element()
+    } else {
+        text.child(rf_ui::selection::SelectableText::new(title, desc)).into_any_element()
+    }
 }
 
 /// Opens a shortened description whole, or shortens it again.
@@ -981,7 +985,7 @@ pub(crate) fn card_body_marked(p: &Palette, icon: L, title: SharedString, experi
                                 .child(typography::BODY.apply(div()).flex_1().min_w_0().whitespace_normal().child(title.clone()))
                                 .when(experimental, |r| r.child(experimental_pill(p))),
                         )
-                        .children(desc.map(|d| desc_view(p, &title, d))),
+                        .children(desc.map(|d| desc_view(p, title.clone(), d))),
                 ),
         )
         .children(control.map(beside));
@@ -1165,7 +1169,7 @@ pub(crate) fn sub(p: &Palette, title: &str, desc: Option<&str>, control: AnyElem
                 .flex_1()
                 .min_w(px(WORDS_MIN))
                 .child(div().min_w_0().whitespace_normal().text_sm().child(title.to_string()))
-                .children(desc.map(|d| desc_view(p, title, d.to_string().into()))),
+                .children(desc.map(|d| desc_view(p, SharedString::new(title), SharedString::new(d)))),
         )
         .child(beside(control));
     found_mark(title, p, row).into_any_element()
@@ -1190,7 +1194,7 @@ fn sub_icon(p: &Palette, icon: L, title: &str, desc: Option<&str>, control: AnyE
                 .flex_1()
                 .min_w(px(WORDS_MIN))
                 .child(div().min_w_0().whitespace_normal().text_sm().child(title.to_string()))
-                .children(desc.map(|d| desc_view(p, title, d.to_string().into()))),
+                .children(desc.map(|d| desc_view(p, SharedString::new(title), SharedString::new(d)))),
         )
         .child(beside(control));
     found_mark(title, p, row).into_any_element()
@@ -1265,8 +1269,6 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
     let at = ui(cx).at;
     let page = at.sub.and_then(old_page_of);
     PAGE_SCROLL.with(|h| *h.borrow_mut() = Some(scroll.clone()));
-    // (the page is built while its tab's view is drawn: that view)
-    DESC_OWNER.with(|o| o.set(Some(window.current_view())));
     if page == Some(Page::Addons) {
         // (the store's theme search is an input, which needs the window)
         crate::addons_page::ensure_search(window, cx);
@@ -6492,9 +6494,13 @@ mod ext_tests {
     /// A description is shown as written: a path's backslashes, a list-like start and an asterisk are not read as Markdown.
     #[test]
     fn a_description_stays_as_written() {
-        assert_eq!(super::md_literal(r"C:\Users\x"), r"C:\\Users\\x");
-        assert_eq!(super::md_literal("1. a *b*"), r"1\. a \*b\*");
-        assert_eq!(super::md_literal("one\ntwo"), "one\\\ntwo");
+        let source = "C:\\Users\\x\n1. a *b*";
+        let (shown, at) = super::disclosure(source, 0, true, "Less");
+        assert_eq!(&shown[..at], format!("{source} "));
+        assert_eq!(&shown[at..], "Less");
+        let (shown, at) = super::disclosure("Üç satır", "Üç".len(), false, "Devamı");
+        assert_eq!(&shown[..at], "Üç… ");
+        assert_eq!(&shown[at..], "Devamı");
     }
 
     /// The Dock's "Dock settings" opened DirectLook's page while rustyfiles ran: the page's name has to reach the running copy.

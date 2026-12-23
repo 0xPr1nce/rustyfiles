@@ -12,23 +12,19 @@
 //! are ours as well (drawn as the toolkit draws them), so that a selection can run through all of them. Everything else stays
 //! with the toolkit.
 //!
-//! Selecting: the toolkit takes a plugin's block whole (once a drag crosses it, and with Ctrl+A). So each paragraph of ours
-//! takes part in the window's text selection on its own (a public toolkit API: `TextSelectionHandle`), and works out which
-//! letters a drag covers from where it drew them: a drag inside our text, or from one of our paragraphs to another, selects
-//! letter by letter, and a double click takes a word, a triple click the paragraph. A drag that starts or ends in a block the
-//! toolkit draws (a picture, a paragraph with a picture in it) leaves ours to the toolkit, which takes them whole. Copying
-//! gives the plain text, without the invisible direction marks.
+//! The shared selection layer asks each paragraph for the caret nearest the pointer. Hit testing, bands and links use
+//! the same shaped glyphs. Copy uses the source text without the direction marks added for drawing.
 
-use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 use gpui_kit::component::text::{MarkdownExtensions, MarkdownNode, MarkdownParseContext, markdown_ast as md};
-use gpui_kit::*;
+use gpui::*;
+use rf_ui::selection::{Registration, Selection, TextBlock};
 use rf_ui::FluentBuilder as _;
-use rf_ui::tokens::{radius, space, typography};
+use rf_ui::tokens::{self, radius, space, typography};
 use unicode_bidi::{BidiClass, bidi_class};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -64,6 +60,9 @@ pub(crate) struct Rich {
 }
 
 impl Rich {
+    #[cfg(test)]
+    pub(super) fn literal(&self) -> &str { &self.text }
+
     fn push(&mut self, s: &str, marks: Marks) {
         if s.is_empty() {
             return;
@@ -374,7 +373,7 @@ pub(crate) fn extensions() -> MarkdownExtensions {
 }
 
 /// Rich text inherits the window ink, including a preview pane's override.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Colors {
     text: Hsla,
     link: Hsla,
@@ -392,6 +391,33 @@ impl Colors {
 fn render(node: &MarkdownNode, window: &mut Window, cx: &mut App) -> AnyElement {
     let Some(block) = node.data::<Block>() else { return div().into_any_element() };
     render_block(block, Colors::of(window, cx), px(0.), None, window, cx)
+}
+
+/// Mail is literal text. Keep hard breaks and indentation, starting a new
+/// paragraph after a blank line so it can choose its own base direction.
+pub(super) fn mail_paragraphs(text: &str) -> Vec<Arc<Rich>> {
+    let mut paragraphs = Vec::new();
+    let mut rich = Rich::default();
+    for (i, line) in text.lines().enumerate() {
+        if i > 0 {
+            if rich.text.ends_with('\n') && !line.trim().is_empty() {
+                paragraphs.push(Arc::new(rich));
+                rich = Rich { at: i, ..Default::default() };
+            } else {
+                rich.push("\n", Marks::default());
+            }
+        }
+        rich.push(line, Marks::default());
+    }
+    paragraphs.push(Arc::new(rich));
+    paragraphs
+}
+
+pub(super) fn mail_body(paragraphs: &[Arc<Rich>], window: &Window, cx: &App) -> AnyElement {
+    let colors = Colors::of(window, cx);
+    div().w_full().flex().flex_col()
+        .children(paragraphs.iter().map(|p| RtlText::new(p.clone(), colors).literal().right(p.is_rtl())))
+        .into_any_element()
 }
 
 /// Plain text (a text file in the file manager's preview pane), each line in its own direction: a line whose first strong
@@ -413,7 +439,7 @@ pub(crate) fn plain_text(text: &SharedString, window: &Window, cx: &App) -> AnyE
                 // the row ran past the right edge)
                 let line = line.trim_end().replace('\t', "    ");
                 let rich = Rich { spans: vec![(0..line.len(), Marks::default())], text: line, links: vec![], at };
-                RtlText::new(Arc::new(rich), colors).into_any_element()
+                RtlText::new(Arc::new(rich), colors).literal().into_any_element()
             } else {
                 // (an empty line keeps its height)
                 div().child(if line.is_empty() { " ".to_string() } else { line.to_string() }).into_any_element()
@@ -669,51 +695,8 @@ fn runs(rich: &Rich, range: Range<usize>, base: &TextRun, colors: Colors, embed:
 
 // The links clicked in our blocks: the link pressed (by the address of its text and its number), so that the release opens it
 // only if it comes on the same link. One interface thread, one mouse.
-// And our paragraphs in the window's text selection, by their participant: a drag between two of them is ours to draw, one
-// that ends in the toolkit's text is the toolkit's.
 thread_local! {
-    static PRESSED: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
-    static OURS: RefCell<HashSet<EntityId>> = RefCell::new(HashSet::new());
-}
-
-/// Our paragraphs' order in the window's selection: after the toolkit's text views (which number themselves from 1 as they are
-/// painted), by where they start in the source.
-const ORDER: u64 = 1 << 40;
-
-/// A paragraph of ours in the window's text selection, kept with the element from frame to frame.
-#[derive(Clone)]
-struct Pick {
-    handle: base::TextSelectionHandle,
-    /// What the selection takes in of the paragraph, for copying (worked out when it is painted).
-    copy: Rc<RefCell<String>>,
-    /// What a double click (a word) or a triple click (the paragraph) selected, until the next press.
-    unit: Rc<RefCell<Option<Range<usize>>>>,
-    _refresh: Rc<Subscription>,
-}
-
-impl Pick {
-    fn new(window: &mut Window, cx: &mut App) -> Self {
-        let handle = base::TextSelectionHandle::new(String::new(), cx);
-        let copy = Rc::new(RefCell::new(String::new()));
-        let unit = Rc::new(RefCell::new(None));
-        handle.copy_with(
-            {
-                let copy = copy.clone();
-                move |_| copy.borrow().clone()
-            },
-            cx,
-        );
-        handle.clear_with(
-            {
-                let unit = unit.clone();
-                move |_| *unit.borrow_mut() = None
-            },
-            cx,
-        );
-        let refresh = Rc::new(handle.refresh_window_on_change(window, cx));
-        OURS.with_borrow_mut(|ours| ours.insert(handle.entity_id()));
-        Pick { handle, copy, unit, _refresh: refresh }
-    }
+    static PRESSED: Cell<Option<(usize, usize, Point<Pixels>)>> = const { Cell::new(None) };
 }
 
 /// The direction of a letter: right to left (Hebrew, Arabic), left to right (Latin, and digits, which stand left to right inside
@@ -767,7 +750,7 @@ fn caret(rich: &Rich, laid: &Laid, bounds: Bounds<Pixels>, pos: Point<Pixels>) -
         let at = (row.range.start + i).checked_sub(row.shift)?;
         rich.text.get(at..)?.chars().next().and_then(char_rtl)
     };
-    let i = row_caret(&row.glyphs(), f32::from(row.line.width()), x, row.shift > 0, start, end, dir);
+    let i = row_caret(row.glyphs(), f32::from(row.line.width()), x, row.shift > 0, start, end, dir);
     row.range.start + i - row.shift
 }
 
@@ -789,36 +772,56 @@ struct Row {
     line: ShapedLine,
     /// The bytes the shaped text has before the piece: the RLE, if it is laid out right to left.
     shift: usize,
+    edges: OnceCell<Vec<(usize, f32)>>,
+    marks: OnceCell<Vec<(Marks, Range<f32>)>>,
 }
 
 impl Row {
     /// The glyphs of the row by their place from its left edge: (the byte of the text the glyph is for, its place), left to right.
-    fn glyphs(&self) -> Vec<(usize, f32)> {
-        let mut g: Vec<(usize, f32)> = self.line.runs.iter().flat_map(|r| &r.glyphs).map(|g| (g.index, f32::from(g.position.x))).collect();
-        g.sort_by(|a, b| a.1.total_cmp(&b.1));
-        g
+    fn glyphs(&self) -> &[(usize, f32)] {
+        self.edges.get_or_init(|| {
+            let mut g: Vec<_> = self.line.runs.iter().flat_map(|r| &r.glyphs).map(|g| (g.index, f32::from(g.position.x))).collect();
+            g.sort_by(|a, b| a.1.total_cmp(&b.1));
+            g
+        })
+    }
+
+    fn marked(&self, rich: &Rich) -> &[(Marks, Range<f32>)] {
+        self.marks.get_or_init(|| {
+            let mut pieces = Vec::new();
+            for (r, m) in &rich.spans {
+                if !m.code && !m.strike && m.link.is_none() { continue; }
+                let (a, b) = (r.start.max(self.range.start), r.end.min(self.range.end));
+                if a < b {
+                    let shaped = a - self.range.start + self.shift..b - self.range.start + self.shift;
+                    visit_pieces(self.glyphs(), f32::from(self.line.width()), shaped, |x| pieces.push((*m, x)));
+                }
+            }
+            pieces
+        })
     }
 }
 
 /// Where the letters of `range` (bytes of a shaped row) stand, from the row's left edge: one piece for each run of them that
 /// stands side by side (a right-to-left run puts them right to left, and a mixed one can split them). `glyphs` come left to
 /// right (see [`Row::glyphs`]); a glyph ends where the next one starts, the last one at the row's end.
-pub(crate) fn pieces_x(glyphs: &[(usize, f32)], row_width: f32, range: Range<usize>) -> Vec<Range<f32>> {
-    let mut out: Vec<Range<f32>> = Vec::new();
-    let mut open = false;
-    for (k, &(index, x)) in glyphs.iter().enumerate() {
-        let right = glyphs.get(k + 1).map_or(row_width, |g| g.1);
-        if !range.contains(&index) {
-            open = false;
-            continue;
+fn visit_pieces(glyphs: &[(usize, f32)], row_width: f32, range: Range<usize>, mut emit: impl FnMut(Range<f32>)) {
+    let mut left = None;
+    for &(index, x) in glyphs {
+        if range.contains(&index) {
+            left.get_or_insert(x);
+        } else if let Some(start) = left.take() {
+            emit(start..x);
         }
-        match out.last_mut() {
-            Some(last) if open => last.end = last.end.max(right),
-            _ => out.push(x..right),
-        }
-        open = true;
     }
-    out
+    if let Some(start) = left { emit(start..row_width); }
+}
+
+#[cfg(test)]
+fn pieces_x(glyphs: &[(usize, f32)], row_width: f32, range: Range<usize>) -> Vec<Range<f32>> {
+    let mut pieces = Vec::new();
+    visit_pieces(glyphs, row_width, range, |x| pieces.push(x));
+    pieces
 }
 
 #[derive(Default)]
@@ -830,17 +833,51 @@ struct Laid {
     right: bool,
 }
 
-/// A paragraph of ours: cut into rows in reading order and drawn against the right edge.
+/// A change to the selection alone must not rewrap a paragraph or sort its glyphs again.
+struct Paragraph {
+    rich: Arc<Rich>,
+    colors: Colors,
+    base: TextRun,
+    size: Pixels,
+    height: Pixels,
+    direction: (bool, bool),
+    bounds: Cell<Bounds<Pixels>>,
+    laid: RefCell<Laid>,
+}
+
+impl Paragraph {
+    fn measure(&self, width: Option<Pixels>, window: &Window) {
+        if self.laid.borrow().as_ref_if(width).is_none() {
+            *self.laid.borrow_mut() = lay_out(&self.rich, &self.base, self.colors, self.size, self.height, width, self.direction, window);
+        }
+    }
+}
+
+impl TextBlock for Paragraph {
+    fn text(&self) -> &str { &self.rich.text }
+
+    fn contains(&self, pos: Point<Pixels>) -> bool {
+        let bounds = self.bounds.get();
+        let laid = self.laid.borrow();
+        if !bounds.contains(&pos) || laid.line_height <= px(0.) { return false; }
+        let Some(row) = laid.rows.get(((pos.y - bounds.top()) / laid.line_height).floor() as usize) else { return false };
+        let x = pos.x - laid.left(bounds, row);
+        x >= px(0.) && x < row.line.width()
+    }
+
+    fn caret(&self, pos: Point<Pixels>) -> usize {
+        caret(&self.rich, &self.laid.borrow(), self.bounds.get(), pos)
+    }
+
+    fn unit(&self, at: usize, clicks: usize) -> Range<usize> { unit_at(self.text(), at, clicks) }
+}
+
 struct RtlText {
     rich: Arc<Rich>,
     colors: Colors,
-    laid: Rc<RefCell<Laid>>,
-    /// The surrounding text style, font size and line height, once laid out.
-    shaping: Option<(TextRun, Pixels, Pixels)>,
     hitbox: Option<Hitbox>,
-    pick: Option<Pick>,
-    /// How far above and below its text the paragraph takes a selection's end: over the gaps around it, which belong to the
-    /// toolkit's view and would leave the paragraph to it (to be selected whole).
+    literal: bool,
+    /// The gaps above and below the paragraph belong to it during a drag.
     reach: (Pixels, Pixels),
     /// And how far beside it (a table cell's padding).
     sides: Pixels,
@@ -852,7 +889,12 @@ struct RtlText {
 
 impl RtlText {
     fn new(rich: Arc<Rich>, colors: Colors) -> Self {
-        Self { embed: rich.is_rtl(), rich, colors, laid: Rc::default(), shaping: None, hitbox: None, pick: None, reach: (px(0.), px(0.)), sides: px(0.), right: true }
+        Self { embed: rich.is_rtl(), rich, colors, hitbox: None, literal: false, reach: (px(0.), px(0.)), sides: px(0.), right: true }
+    }
+
+    fn literal(mut self) -> Self {
+        self.literal = true;
+        self
     }
 
     fn right(mut self, right: bool) -> Self {
@@ -874,38 +916,6 @@ impl RtlText {
         self.reach = (up, down);
         self
     }
-
-    /// What of the paragraph is selected: a word or the paragraph a multi-click took, or what a drag covers when both its ends
-    /// are in paragraphs of ours (one that ends in the toolkit's text leaves this paragraph to the toolkit).
-    fn selected(&self, bounds: Bounds<Pixels>, cx: &App) -> Option<Range<usize>> {
-        use base::TextSelectionCoverage as Coverage;
-        let pick = self.pick.as_ref()?;
-        if let Some(unit) = pick.unit.borrow().clone() {
-            return Some(unit);
-        }
-        let snapshot = pick.handle.snapshot(cx)?;
-        let ours = |e: base::TextSelectionEndpoint| e.entity_id().is_some_and(|id| OURS.with_borrow(|o| o.contains(&id)));
-        if !ours(snapshot.anchor()) || !ours(snapshot.cursor()) {
-            return None;
-        }
-        let points = snapshot.window_points()?;
-        let laid = self.laid.borrow();
-        let at = |p: Point<Pixels>| caret(&self.rich, &laid, bounds, p);
-        let mine = if snapshot.anchor().entity_id() == Some(pick.handle.entity_id()) { points.anchor() } else { points.cursor() };
-        let len = self.rich.text.len();
-        let range = match snapshot.coverage() {
-            Coverage::Full => 0..len,
-            Coverage::FromStart => 0..at(mine),
-            Coverage::ToEnd => at(mine)..len,
-            Coverage::Bounded => {
-                let (a, b) = (at(points.anchor()), at(points.cursor()));
-                a.min(b)..a.max(b)
-            }
-        };
-        // (a place worked out from the glyphs: never slice the text with one that is not on a letter's edge, that would panic)
-        let text = &self.rich.text;
-        (!range.is_empty() && range.end <= text.len() && text.is_char_boundary(range.start) && text.is_char_boundary(range.end)).then_some(range)
-    }
 }
 
 /// A paragraph cut into rows for `width` (unwrapped without one) and laid out row by row.
@@ -917,7 +927,7 @@ fn lay_out(rich: &Rich, base: &TextRun, colors: Colors, font_size: Pixels, line_
     };
     let ranges = cut_rows(&rich.text, width.map_or(f32::MAX, f32::from), |r| f32::from(shape(r, false).width()));
     let shift = if embed { RLE.len() } else { 0 };
-    let rows = ranges.into_iter().map(|r| Row { line: shape(r.clone(), embed), range: r, shift }).collect();
+    let rows = ranges.into_iter().map(|r| Row { line: shape(r.clone(), embed), range: r, shift, edges: OnceCell::new(), marks: OnceCell::new() }).collect();
     Laid { width, rows, line_height, right }
 }
 
@@ -940,8 +950,8 @@ fn link_at(rich: &Rich, laid: &Laid, bounds: Bounds<Pixels>, pos: Point<Pixels>)
 }
 
 impl Element for RtlText {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
+    type RequestLayoutState = Rc<Paragraph>;
+    type PrepaintState = Registration;
 
     fn id(&self) -> Option<ElementId> {
         // (the paragraph keeps its place in the window's selection from frame to frame by this)
@@ -952,18 +962,30 @@ impl Element for RtlText {
         None
     }
 
-    fn request_layout(&mut self, id: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
-        if let Some(id) = id {
-            self.pick = Some(window.with_element_state(id, |pick: Option<Pick>, window| {
-                let pick = pick.unwrap_or_else(|| Pick::new(window, cx));
-                (pick.clone(), pick)
-            }));
-        }
+    // The enclosing Markdown document already publishes its text runs.
+    fn a11y_role(&self) -> Option<Role> { self.literal.then_some(Role::Document) }
+
+    fn a11y_synthetic_children(&mut self, registration: &mut Registration, builder: &mut A11ySubtreeBuilder) {
+        registration.accessible(builder);
+    }
+
+    fn request_layout(&mut self, id: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, _: &mut App) -> (LayoutId, Rc<Paragraph>) {
         let style = window.text_style();
-        let font_size = style.font_size.to_pixels(window.rem_size());
-        let line_height = window.pixel_snap(style.line_height.to_pixels(font_size.into(), window.rem_size()));
+        let size_px = style.font_size.to_pixels(window.rem_size());
+        let height = window.pixel_snap(style.line_height.to_pixels(size_px.into(), window.rem_size()));
         let base = style.to_run(0);
-        let (rich, laid, colors, run, dir) = (self.rich.clone(), self.laid.clone(), self.colors, base.clone(), (self.embed, self.right));
+        let direction = (self.embed, self.right);
+        let paragraph = window.with_element_state_mut(id.unwrap(), |slot: &mut Option<Rc<Paragraph>>, _| {
+            if let Some(p) = slot && Arc::ptr_eq(&p.rich, &self.rich) && p.base == base && p.colors == self.colors
+                && p.size == size_px && p.height == height && p.direction == direction {
+                return p.clone();
+            }
+            slot.insert(Rc::new(Paragraph {
+                rich: self.rich.clone(), colors: self.colors, base, size: size_px, height, direction,
+                bounds: Cell::default(), laid: RefCell::default(),
+            })).clone()
+        });
+        let p = paragraph.clone();
         let mut layout_style = Style::default();
         layout_style.size.width = relative(1.).into();
         let id = window.request_measured_layout(layout_style, move |known, available, window, _| {
@@ -971,150 +993,112 @@ impl Element for RtlText {
                 AvailableSpace::Definite(w) => Some(w),
                 _ => None,
             });
-            if laid.borrow().as_ref_if(width).is_none() {
-                *laid.borrow_mut() = lay_out(&rich, &run, colors, font_size, line_height, width, dir, window);
-            }
-            let l = laid.borrow();
-            size(width.unwrap_or_else(|| l.widest()), line_height * l.rows.len().max(1) as f32)
+            p.measure(width, window);
+            let l = p.laid.borrow();
+            size(width.unwrap_or_else(|| l.widest()), height * l.rows.len().max(1) as f32)
         });
-        self.shaping = Some((base, font_size, line_height));
-        (id, ())
+        (id, paragraph)
     }
 
-    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) {
-        // (the layout may have asked last for the text's width unwrapped, or another width than it gave: cut it for the real one)
-        if let Some((base, font_size, line_height)) = &self.shaping
-            && self.laid.borrow().as_ref_if(Some(bounds.size.width)).is_none()
-        {
-            let l = lay_out(&self.rich, base, self.colors, *font_size, *line_height, Some(bounds.size.width), (self.embed, self.right), window);
-            *self.laid.borrow_mut() = l;
-        }
+    fn prepaint(&mut self, id: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, paragraph: &mut Rc<Paragraph>, window: &mut Window, cx: &mut App) -> Registration {
+        // The last measurement may have been for the unwrapped width.
+        paragraph.measure(Some(bounds.size.width), window);
+        paragraph.bounds.set(bounds);
         let area = Bounds::from_corners(
             point(bounds.left() - self.sides, bounds.top() - self.reach.0),
             point(bounds.right() + self.sides, bounds.bottom() + self.reach.1),
         );
         let hitbox = window.insert_hitbox(area, HitboxBehavior::Normal);
-        if let Some(pick) = &self.pick {
-            // where the letters stand, row by row: a press there starts a selection, one beside them does not
-            let laid = self.laid.borrow();
-            let lh = laid.line_height;
-            let text_bounds = laid
-                .rows
-                .iter()
-                .enumerate()
-                .map(|(i, r)| Bounds::new(point(laid.left(bounds, r), bounds.top() + lh * i as f32), size(r.line.width(), lh)))
-                .collect();
-            let registration = base::TextSelectionRegistration::new(hitbox.clone(), area)
-                .with_document_order(ORDER + self.rich.at as u64)
-                .with_text_bounds(text_bounds)
-                .with_rendered_element(&pick.handle, window, cx);
-            pick.handle.register(registration, window, cx);
-        }
-        self.hitbox = Some(hitbox);
+        self.hitbox = Some(hitbox.clone());
+        Selection::for_window(window, cx).register_block(id.unwrap(), hitbox, paragraph.clone())
     }
 
-    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), _: &mut (), window: &mut Window, cx: &mut App) {
-        let selected = self.selected(bounds, cx);
-        if let Some(pick) = &self.pick {
-            *pick.copy.borrow_mut() = selected.clone().map(|r| self.rich.text[r].to_string()).unwrap_or_default();
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, paragraph: &mut Rc<Paragraph>, registration: &mut Registration, window: &mut Window, cx: &mut App) {
+        // rf-ui-move: step 18 removes this handoff. A drag into an image
+        // or a paragraph with media needs the enclosing document's selection.
+        if !self.literal && registration.embed() {
+            let selection = Selection::for_window(window, cx);
+            window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
+                if phase.capture() && selection.leaving_blocks(ev.position, window)
+                    && gpui_kit::base::TextSelection::is_selectable_at(ev.position, window, cx) {
+                    selection.clear(window);
+                }
+            });
         }
+        let selected = registration.range();
         let selection = cx.global::<rf_ui::Theme>().selection();
-        let laid = self.laid.borrow();
+        let laid = paragraph.laid.borrow();
         let lh = laid.line_height;
+        let clip = window.content_mask().bounds;
         for (i, row) in laid.rows.iter().enumerate() {
             let origin = point(bounds.left(), bounds.top() + lh * i as f32);
+            if origin.y >= clip.bottom() { break; }
+            if origin.y + lh <= clip.top() { continue; }
             let left = laid.left(bounds, row);
-            let glyphs = row.glyphs();
+            // Code has its own opaque background. Paint the selection over it.
+            let marked = row.marked(&self.rich);
+            for (_, x) in marked.iter().filter(|(m, _)| m.code) {
+                let pad = tokens::BORDER * 2.;
+                let b = Bounds::new(point(left + px(x.start) - pad, origin.y + lh * 0.08), size(px(x.end - x.start) + pad * 2., lh * 0.84));
+                window.paint_quad(fill(b, self.colors.code_bg).corner_radii(radius::SMALL / 2.));
+            }
             // the selection behind the letters, where they stand (a right-to-left row puts them right to left)
             if let Some(sel) = &selected {
                 let (start, end) = (sel.start.max(row.range.start), sel.end.min(row.range.end));
                 if start < end {
                     let shaped = start - row.range.start + row.shift..end - row.range.start + row.shift;
-                    for x in pieces_x(&glyphs, f32::from(row.line.width()), shaped) {
+                    visit_pieces(row.glyphs(), f32::from(row.line.width()), shaped, |x| {
                         window.paint_quad(fill(Bounds::new(point(left + px(x.start), origin.y), size(px(x.end - x.start), lh)), selection));
-                    }
+                    });
                 }
-            }
-            // the marked pieces on this row, by their place on screen
-            let marked: Vec<(Marks, Range<f32>)> = self
-                .rich
-                .spans
-                .iter()
-                .filter(|(_, m)| m.code || m.strike || m.link.is_some())
-                .filter_map(|(r, m)| {
-                    let (start, end) = (r.start.max(row.range.start), r.end.min(row.range.end));
-                    (start < end).then(|| (*m, start - row.range.start + row.shift..end - row.range.start + row.shift))
-                })
-                .flat_map(|(m, r)| pieces_x(&glyphs, f32::from(row.line.width()), r).into_iter().map(move |x| (m, x)))
-                .collect();
-            for (_, x) in marked.iter().filter(|(m, _)| m.code) {
-                let b = Bounds::new(point(left + px(x.start) - px(2.), origin.y + lh * 0.08), size(px(x.end - x.start) + px(4.), lh * 0.84));
-                window.paint_quad(fill(b, self.colors.code_bg).corner_radii(px(3.)));
             }
             let align = if laid.right { TextAlign::Right } else { TextAlign::Left };
             let _ = row.line.paint(origin, lh, align, Some(bounds.size.width), window, cx);
             let (ascent, descent) = (row.line.ascent, row.line.descent);
-            for (m, x) in &marked {
+            for (m, x) in marked {
                 let at = |y: Pixels| point(left + px(x.start), origin.y + y);
                 let w = px(x.end - x.start);
                 if m.link.is_some() {
-                    let style = UnderlineStyle { thickness: px(1.), color: Some(self.colors.link), wavy: false };
+                    let style = UnderlineStyle { thickness: tokens::BORDER, color: Some(self.colors.link), wavy: false };
                     window.paint_underline(at(underline_y_offset(lh, ascent, descent)), w, &style);
                 }
                 if m.strike {
                     // (through the middle of the small letters: a third of the way up from the baseline)
                     let baseline = (lh - ascent - descent) / 2. + ascent;
-                    window.paint_strikethrough(at(baseline - ascent * 0.3), w, &StrikethroughStyle { thickness: px(1.), color: Some(self.colors.text) });
+                    window.paint_strikethrough(at(baseline - ascent * 0.3), w, &StrikethroughStyle { thickness: tokens::BORDER, color: Some(self.colors.text) });
                 }
             }
         }
         drop(laid);
         let Some(hitbox) = self.hitbox.clone() else { return };
-        if let Some(pick) = self.pick.clone() {
-            // a double click takes the word under it, a triple click the paragraph: the window's selection takes these by the
-            // toolkit's own text layout, which ours is not. Set once the press is handled, as the window clears every selection
-            // when a press starts.
-            window.on_mouse_event({
-                let (rich, laid, hitbox) = (self.rich.clone(), self.laid.clone(), hitbox.clone());
-                move |ev: &MouseDownEvent, phase, window, cx| {
-                    if phase != DispatchPhase::Bubble || ev.button != MouseButton::Left || ev.click_count < 2 || !hitbox.is_hovered(window) {
-                        return;
-                    }
-                    let unit = unit_at(&rich.text, caret(&rich, &laid.borrow(), bounds, ev.position), ev.click_count);
-                    let (pick, text) = (pick.clone(), rich.text[unit.clone()].to_string());
-                    window.defer(cx, move |window, cx| {
-                        *pick.unit.borrow_mut() = Some(unit);
-                        *pick.copy.borrow_mut() = text;
-                        pick.handle.set_local_selection(true, cx);
-                        window.refresh();
-                    });
-                }
-            });
+        if hitbox.is_hovered(window) && paragraph.contains(window.mouse_position()) {
+            window.set_cursor_style(CursorStyle::IBeam, &hitbox);
         }
         if self.rich.links.is_empty() {
             return;
         }
         let key = Arc::as_ptr(&self.rich) as usize;
-        if hitbox.is_hovered(window) && link_at(&self.rich, &self.laid.borrow(), bounds, window.mouse_position()).is_some() {
+        if hitbox.is_hovered(window) && link_at(&self.rich, &paragraph.laid.borrow(), bounds, window.mouse_position()).is_some() {
             window.set_cursor_style(CursorStyle::PointingHand, &hitbox);
         }
         window.on_mouse_event({
-            let (rich, laid, hitbox) = (self.rich.clone(), self.laid.clone(), hitbox.clone());
+            let (rich, paragraph, hitbox) = (self.rich.clone(), paragraph.clone(), hitbox.clone());
             move |ev: &MouseDownEvent, phase, window, _| {
                 if phase == DispatchPhase::Bubble && ev.button == MouseButton::Left && hitbox.is_hovered(window) {
-                    PRESSED.set(link_at(&rich, &laid.borrow(), bounds, ev.position).map(|k| (key, k)));
+                    let link = link_at(&rich, &paragraph.laid.borrow(), bounds, ev.position);
+                    PRESSED.set(link.filter(|_| ev.click_count == 1 && !ev.modifiers.shift).map(|k| (key, k, ev.position)));
                 }
             }
         });
         window.on_mouse_event({
-            let (rich, laid) = (self.rich.clone(), self.laid.clone());
+            let (rich, paragraph) = (self.rich.clone(), paragraph.clone());
             move |ev: &MouseUpEvent, phase, window, cx| {
                 if phase != DispatchPhase::Bubble || ev.button != MouseButton::Left || !hitbox.is_hovered(window) {
                     return;
                 }
-                let k = link_at(&rich, &laid.borrow(), bounds, ev.position);
-                if k.is_some() && PRESSED.get() == k.map(|k| (key, k)) {
-                    PRESSED.set(None);
+                let k = link_at(&rich, &paragraph.laid.borrow(), bounds, ev.position);
+                if let Some((owner, link, down)) = PRESSED.take()
+                    && owner == key && k == Some(link) && !tokens::selection::dragged(ev.position - down) {
                     if let Some(url) = k.and_then(|k| rich.links.get(k)) {
                         // (as the toolkit's paragraphs open theirs: see `open_link`)
                         open_link(url, window, cx);
@@ -1197,7 +1181,7 @@ mod tests {
 
     // (not `super::*`: that brings in GPUI's own `test` attribute, which `#[test]` would then be)
     use super::{Block, Colors, List, Marks, PDF, RLE, Rich, block_of, block_of_in, cut_rows, md, pieces_x, row_caret, runs, unit_at};
-    use gpui_kit::{FontWeight, Hsla, TextRun, font};
+    use gpui::{FontWeight, Hsla, TextRun, font};
     use std::ops::Range;
 
     fn text(s: &str) -> md::Node {

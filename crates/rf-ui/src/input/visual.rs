@@ -162,7 +162,7 @@ pub(super) fn move_on_path(
 
 // A shaper may return glyphs in reading order. Sort their physical edges
 // once, only when a right-to-left paragraph has a selection (issue 3527).
-pub(super) struct Edges {
+pub(crate) struct Edges {
     glyphs: Vec<(usize, Pixels)>,
     width: Pixels,
 }

@@ -12110,15 +12110,7 @@ impl Render for Workspace {
             // one press there still steps once.
             .on_mouse_down(MouseButton::Navigate(NavigationDirection::Back), cx.listener(|this, _: &MouseDownEvent, window, cx| this.nav_history(window, cx, |v, cx| v.back(cx))))
             .on_mouse_down(MouseButton::Navigate(NavigationDirection::Forward), cx.listener(|this, _: &MouseDownEvent, window, cx| this.nav_history(window, cx, |v, cx| v.forward(cx))))
-            // A press on the title bar starts a text selection (the toolkit's selection listens to every press of the window), and
-            // Windows' own move loop then takes the release, so the selection went on with the button up: moving over Settings' text
-            // selected it until the next click (a Discord report, 2026-12-10). A move with no button held ends such a selection; with
-            // none going on it costs nothing.
-            .on_mouse_move(|ev: &MouseMoveEvent, window, cx| {
-                if ev.pressed_button.is_none() {
-                    base::TextSelection::end(window, cx);
-                }
-            })
+            .child(rf_ui::selection::Selection::for_window(window, cx))
             // a tab let go of outside the window goes into the window under the pointer, or into a new one (issue 305; the capture
             // phase's listeners run only for a pointer over the element, this one for a pointer outside it)
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, ev: &MouseUpEvent, window, cx| this.tab_released_outside(ev, window, cx)))
