@@ -2684,6 +2684,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Önizlemede orta tıkla pencereyi kapat", "Middle click closes a window in the preview"),
     ("Pencere önizlemesinde bir pencerenin üzerine farenin orta tuşuyla (tekerlek) tıklamak, Windows görev çubuğundaki gibi o pencereyi kapatmasını ister.", "A middle click (the wheel) on a window in the preview asks that window to close, as on the Windows taskbar."),
     ("Simge sağ tık menüsü", "Right-click menu on icons"),
+    ("Sağ tık menüsünde gösterilenler", "Shown in the right-click menu"),
+    ("İşaretli satırlar simgelerin sağ tık menüsünde görünür; gizlemek ya da geri getirmek için üzerine tıklayın. Bir uygulamaya uymayan satır zaten gösterilmez.", "The marked rows are shown in the right-click menu of the icons; click one to hide it or bring it back. A row that does not apply to an app is not shown anyway."),
     ("Dock'taki bir uygulamanın simgesine sağ tıklayınca rustyfiles'ın kendi menüsü açılır: uygulamanın adı, Dock'a sabitle / Dock'tan kaldır ve pencereleri kapat. Dock'un sabitleme listesi kendisinindir; Windows'un görev çubuğu sabitlerine yazılmaz.", "A right click on an app's icon in the dock opens rustyfiles' own menu: the app's name, pin to / remove from the dock, and close windows. The dock keeps its own list of pins; the Windows taskbar's pins are never written."),
     ("Sık kullanılanlar", "Frequent"),
     ("Görevler", "Tasks"),

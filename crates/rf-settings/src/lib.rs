@@ -2238,6 +2238,9 @@ pub struct Settings {
     pub dock_preview_middle_close: bool,
     /// A right click on an app's icon in the dock opens the dock's own app menu (on). Off: it does nothing, as before.
     pub dock_app_menu: bool,
+    /// The rows of that menu the user hid (Settings > Dock): names of `rf_win::dock::appmenu::Hideable`. Empty: every row the app has
+    /// is shown.
+    pub dock_app_menu_hidden: Vec<String>,
     /// A right click in the room between two islands of the dock, or between the dock and the edge it stands at, opens the dock's own
     /// menu, the one of the empty glass (off). Off: the click goes to what is behind the dock, the desktop's menu on the bare desktop.
     /// On, that room takes every other click too.
@@ -2859,6 +2862,7 @@ impl Default for Settings {
             dock_hyperisland_lock_keys: false,
             dock_preview_middle_close: false,
             dock_app_menu: true,
+            dock_app_menu_hidden: Vec::new(),
             dock_gap_menu: false,
             dock_thin_when_maximized: true,
             dock_keep_thin_on_hover: false,
