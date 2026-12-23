@@ -18,6 +18,8 @@ pub struct Palette {
     pub content_bg: Hsla,
     /// Optional address bar background from `theme.toml` (`address_bar_bg`, issue 4162); falls back to `content_bg`.
     pub address_bar_bg: Option<Hsla>,
+    /// Optional fill of a menu's highlighted row from `theme.toml` (`menu_hover_bg`, issue 4980); falls back to the look's own.
+    pub menu_hover_bg: Option<Hsla>,
     pub address_bg: Hsla,
     pub toolbar_bg: Hsla,
     /// Opaque surface for menus, dialogs and inputs that float over other content.
@@ -155,6 +157,7 @@ impl Palette {
             sidebar_bg: hexa(0xFFFFFF, 0.0),
             content_bg: hexa(0xFFFFFF, 0.50),
             address_bar_bg: None,
+            menu_hover_bg: None,
             address_bg: hexa(0x000000, 0.0),
             toolbar_bg: hexa(0x000000, 0.0),
             card_bg: popup_colours::LIGHT,
@@ -189,6 +192,7 @@ impl Palette {
             sidebar_bg: hexa(0x000000, 0.0),
             content_bg: hex(0x000000),
             address_bar_bg: None,
+            menu_hover_bg: None,
             address_bg: hexa(0x000000, 0.0),
             toolbar_bg: hexa(0x000000, 0.0),
             card_bg: popup_colours::BLACK,
@@ -222,6 +226,7 @@ impl Palette {
             // (~#1B1B1B over Mica): calmer, less desktop tint behind the files
             content_bg: hexa(0x141414, 0.45),
             address_bar_bg: None,
+            menu_hover_bg: None,
             address_bg: hexa(0x000000, 0.0),
             toolbar_bg: hexa(0x000000, 0.0),
             card_bg: popup_colours::DARK,
@@ -371,6 +376,11 @@ impl Palette {
     /// Address bar background: `address_bar_bg` from `theme.toml` when set, else `content_bg` (issue 4162).
     pub fn address_bar_fill(&self) -> Hsla {
         self.address_bar_bg.unwrap_or(self.content_bg)
+    }
+
+    /// Fill of a menu's highlighted row: `menu_hover_bg` from `theme.toml` when set, else `hover` (issue 4980).
+    pub fn menu_hover_fill(&self) -> Hsla {
+        self.menu_hover_bg.unwrap_or(self.hover)
     }
 }
 

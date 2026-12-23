@@ -71,7 +71,10 @@ accent = "#5E81AC"
 
 The keys: `window_bg`, `titlebar_bg`, `sidebar_bg`, `content_bg`, `address_bar_bg`, `card_bg`, `bar_bg`, `tile_bg`,
 `tile_hover`, `border`, `divider`, `text`, `text_secondary`, `text_tertiary`, `accent`, `accent_text`,
-`hover`, `pressed`, `selection`, `selection_border`, `tab_active`, `danger`.
+`hover`, `menu_hover_bg`, `pressed`, `selection`, `selection_border`, `tab_active`, `danger`.
+
+`menu_hover_bg` is the fill of the highlighted row in menus, with the mouse and with the keyboard. Without it
+the row has `hover`, or the glass look's own highlight.
 
 With Mica or HyperGlass as the background material, the backgrounds stay partly see-through;
 choose Settings › Appearance › Background material › Solid to see a theme's backgrounds as they are.
