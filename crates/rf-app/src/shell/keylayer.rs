@@ -39,7 +39,7 @@ use rf_win::shellhost::ShellMode;
 use rf_win::shellhost::input_panel::{self, View};
 use rf_win::switcher::chord::{Effect, Scope};
 use rf_win::switcher::hook::LowLevelHook;
-use rf_win::winkey::{Beat, ClipKey, Combo, Deliver, HEARTBEAT_EVERY_MS, KeyService, Posted, Shared};
+use rf_win::winkey::{Beat, ClipKey, Combo, Deliver, EmojiKey, HEARTBEAT_EVERY_MS, KeyService, Posted, Shared};
 
 use super::switcher::{self, Closing, OpenRequest};
 use crate::dock::parts::Part;
@@ -126,7 +126,7 @@ pub trait Actions {
     fn show_input_panel(&mut self, view: View);
     /// A key of our clipboard panel's list (only posted while the panel is open): moves the selection, pastes, closes or deletes.
     fn clip_key(&mut self, key: ClipKey);
-    fn emoji_key(&mut self, key: ClipKey, session: u16);
+    fn emoji_key(&mut self, key: EmojiKey, session: u16);
     /// Win+Space: the window in front switches to the next keyboard layout.
     fn next_layout(&mut self);
     /// Win+1 .. Win+9: the dock's n-th app (0-based), as a click on its icon.
@@ -456,7 +456,7 @@ impl Actions for GpuiActions<'_> {
     fn clip_key(&mut self, key: ClipKey) {
         crate::clip_panel::key(key, self.cx);
     }
-    fn emoji_key(&mut self, key: ClipKey, session: u16) {
+    fn emoji_key(&mut self, key: EmojiKey, session: u16) {
         crate::emoji_panel::key(key, session, self.cx);
     }
     fn next_layout(&mut self) {
@@ -855,7 +855,7 @@ mod tests {
     use rf_win::shellhost::input_panel::View;
     use rf_win::switcher::chord::{Effect, Scope};
     use rf_win::winkey::fakes::FakeCanary;
-    use rf_win::winkey::{ClipKey, Combo, Deliver, KeyService, Posted, Shared};
+    use rf_win::winkey::{ClipKey, Combo, Deliver, EmojiKey, KeyService, Posted, Shared};
     use std::sync::Arc;
     use std::time::Duration;
     use rf_win::switcher::chord::Dir;
@@ -934,8 +934,8 @@ mod tests {
         fn start_snip(&mut self) {
             self.snips += 1;
         }
-        fn emoji_key(&mut self, key: ClipKey, _: u16) {
-            self.clip_key(key);
+        fn emoji_key(&mut self, key: EmojiKey, _: u16) {
+            if let EmojiKey::Nav(key) = key { self.clip_key(key); }
         }
         fn show_input_panel(&mut self, view: View) {
             self.input_panels.push(view);
@@ -1005,7 +1005,7 @@ mod tests {
         let shared = shared();
         shared.set_emoji(true);
         shared.set_emoji_session(2);
-        let choose = |session| Posted::EmojiKey { key: ClipKey::Enter, session };
+        let choose = |session| Posted::EmojiKey { key: EmojiKey::Nav(ClipKey::Enter), session };
         handle(choose(1), false, &shared, &mut actions);
         handle(choose(2), true, &shared, &mut actions);
         assert!(actions.clip_keys.is_empty());

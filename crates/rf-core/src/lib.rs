@@ -11,6 +11,7 @@ pub mod hotkey;
 pub mod media_duration;
 pub mod tr;
 pub mod namefilter;
+pub mod emoji;
 pub mod navtree;
 pub mod openrules;
 pub mod organize;

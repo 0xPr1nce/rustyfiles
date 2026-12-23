@@ -5,11 +5,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use futures::{StreamExt as _, channel::mpsc};
 use gpui_kit::*;
+use rf_win::inputlang::search as keyboard;
 use rf_win::cliphist::{caret, paste};
 use rf_win::dock::panel;
 use rf_win::shellhost::input_panel::{self, View};
-use rf_win::winkey::{ClipKey, Shared};
+use rf_win::winkey::{EmojiKey, Shared};
 
 use super::data;
 use super::grid::{Grid, Layout};
@@ -24,6 +26,9 @@ struct Session {
     target: isize,
     shared: Arc<Shared>,
     shown: Option<Layout>,
+    input: mpsc::Sender<EmojiKey>,
+    pending_edits: usize,
+    language: &'static str,
 }
 
 impl Global for Session {}
@@ -51,7 +56,7 @@ fn current(generation: u64, cx: &App) -> bool {
 }
 
 fn valid(s: &Session, cx: &App) -> bool {
-    keylayer::emoji_enabled(cx) && s.shared.emoji_on() && !s.shared.standing_down()
+    s.language == rf_i18n::active().code() && keylayer::emoji_enabled(cx) && s.shared.emoji_on() && !s.shared.standing_down()
         && rf_win::window::foreground() == s.target
         && (s.shown.is_none() || s.shared.emoji_session() == token(s.generation))
 }
@@ -69,7 +74,8 @@ pub(crate) fn toggle(shared: Arc<Shared>, cx: &mut App) {
     hide(cx);
     let generation = GENERATION.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
     let target = rf_win::window::foreground();
-    cx.set_global(Session { generation, target, shared, shown: None });
+    let (input, mut keys) = mpsc::channel(rf_win::winkey::queue::CAPACITY);
+    cx.set_global(Session { generation, target, shared, shown: None, input, pending_edits: 0, language: rf_i18n::active().code() });
     if target == 0 {
         fallback(generation, target, cx);
         return;
@@ -85,7 +91,7 @@ pub(crate) fn toggle(shared: Arc<Shared>, cx: &mut App) {
             let index = index?;
             let grid = Grid::new(layout?, index.entries().iter().enumerate()
                 .filter(|(id, e)| *id == e.family).map(|(id, e)| (id, usize::from(e.group))))?;
-            Some((index, grid))
+            Some((index, grid, keyboard::layout(target)?))
         }).await;
         cx.update(|cx| {
             if !current(generation, cx) {
@@ -95,8 +101,36 @@ pub(crate) fn toggle(shared: Arc<Shared>, cx: &mut App) {
                 cancel(cx);
                 return;
             }
-            if let Some((index, grid)) = ready && index.code == rf_i18n::active().code()
-                && show(index, grid, generation, cx) {
+            if let Some((index, grid, keyboard)) = ready && index.code == rf_i18n::active().code()
+                && show(index, grid, keyboard, generation, cx) {
+                // One ordered stream per opening. Navigation waits for the preceding translation,
+                // while the dispatcher and all other windows keep running.
+                cx.spawn(async move |cx| {
+                    while let Some(key) = keys.next().await {
+                        if GENERATION.load(Ordering::Acquire) != generation {
+                            break;
+                        }
+                        let stroke = cx.background_executor().spawn(async move { keyboard::translate(target, key) }).await;
+                        if !cx.update(|cx| {
+                            if !current(generation, cx) {
+                                return false;
+                            }
+                            if let Some((layout, stroke)) = stroke && valid(cx.global::<Session>(), cx) {
+                                if edits(key) {
+                                    cx.global_mut::<Session>().pending_edits -= 1;
+                                }
+                                let handle = cx.global::<Popup>().handle;
+                                if handle.update(cx, |v, _, cx| v.input(layout, stroke, cx)).is_ok() {
+                                    return true;
+                                }
+                            }
+                            cancel(cx);
+                            false
+                        }) {
+                            break;
+                        }
+                    }
+                }).detach();
                 return;
             }
             fallback(generation, target, cx);
@@ -164,7 +198,7 @@ fn window_for(layout: Layout, cx: &mut App) -> Option<(WindowHandle<Panel>, isiz
     Some((handle, hwnd, glass))
 }
 
-fn show(index: Arc<data::Index>, grid: Grid, generation: u64, cx: &mut App) -> bool {
+fn show(index: Arc<data::Index>, grid: Grid, keyboard: keyboard::Layout, generation: u64, cx: &mut App) -> bool {
     let layout = grid.layout;
     let Some((handle, hwnd, glass)) = window_for(layout, cx) else { return false };
     if !valid(cx.global::<Session>(), cx) || !panel::show_at(hwnd, layout.rect) {
@@ -174,7 +208,7 @@ fn show(index: Arc<data::Index>, grid: Grid, generation: u64, cx: &mut App) -> b
         panel::hide(hwnd);
         return false;
     }
-    if handle.update(cx, |v, window, cx| v.show(index, grid, generation, hwnd, glass, window, cx)).is_err() {
+    if handle.update(cx, |v, window, cx| v.show(index, grid, keyboard, generation, hwnd, glass, window, cx)).is_err() {
         panel::hide(hwnd);
         return false;
     }
@@ -207,7 +241,10 @@ fn show(index: Arc<data::Index>, grid: Grid, generation: u64, cx: &mut App) -> b
                     cancel(cx);
                     return false;
                 };
-                s.shared.set_emoji_session(token(generation));
+                if !s.shared.renew_emoji(token(generation)) {
+                    cancel(cx);
+                    return false;
+                }
                 if next != layout {
                     if !panel::reposition(hwnd, next.rect) || handle.update(cx, |v, _, cx| v.resize(next, cx)).is_err() {
                         cancel(cx);
@@ -267,7 +304,11 @@ pub(super) fn dismiss(generation: u64, cx: &mut App) {
     }).detach();
 }
 
-pub(crate) fn key(key: ClipKey, session: u16, cx: &mut App) {
+fn edits(key: EmojiKey) -> bool {
+    matches!(key, EmojiKey::Text { .. } | EmojiKey::Backspace)
+}
+
+pub(crate) fn key(key: EmojiKey, session: u16, cx: &mut App) {
     let Some(s) = cx.try_global::<Session>() else { return };
     if s.shown.is_none() || token(s.generation) != session {
         return;
@@ -276,9 +317,11 @@ pub(crate) fn key(key: ClipKey, session: u16, cx: &mut App) {
         cancel(cx);
         return;
     }
-    let handle = cx.global::<Popup>().handle;
-    if handle.update(cx, |v, _, cx| v.key(key, cx)).is_err() {
+    let s = cx.global_mut::<Session>();
+    if s.input.try_send(key).is_err() {
         cancel(cx);
+    } else if edits(key) {
+        s.pending_edits += 1;
     }
 }
 
@@ -288,6 +331,10 @@ pub(super) fn choose(generation: u64, text: String, cx: &mut App) {
     }
     let s = cx.global::<Session>();
     let Some(layout) = s.shown else { return };
+    // A mouse click or a delayed Enter can race the worker translating a new letter.
+    if s.pending_edits != 0 {
+        return;
+    }
     if !valid(s, cx) {
         cancel(cx);
         return;

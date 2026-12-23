@@ -65,6 +65,9 @@ pub type Deliver = Arc<dyn Fn(Posted) + Send + Sync>;
 pub trait KeyProbe: Send + Sync {
     /// Whether the key is down right now.
     fn down(&self, vk: u32) -> bool;
+    fn lock_on(&self, _vk: u16) -> bool {
+        false
+    }
     /// Whether the window in front belongs to a program the hook gets no keys from: one that runs elevated while this process does
     /// not, or whose token this process may not read. Its keys reach the keyboard's state and never the hook, so a held key there
     /// is no sign of a lost hook.
@@ -81,6 +84,10 @@ impl KeyProbe for SystemProbe {
         use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
         // SAFETY: a plain query of the keyboard state.
         (unsafe { GetAsyncKeyState(vk as i32) } as u16 & 0x8000) != 0
+    }
+
+    fn lock_on(&self, vk: u16) -> bool {
+        crate::sysstatus::hyperwatch::lock_on(vk)
     }
 
     fn front_out_of_reach(&self) -> bool {
@@ -514,6 +521,8 @@ impl<F: KeyFeed> KeyService<F> {
         let (l, r) = (self.probe.down(VK_LWIN), self.probe.down(VK_RWIN));
         let (lalt, ralt) = (self.probe.down(VK_LMENU), self.probe.down(VK_RMENU));
         let mut layer = KeyLayer::new(shared.clone(), self.mask.clone(), l, r).with_alt_held(lalt, ralt).with_probe(self.probe.clone());
+        // Seed once on the message thread. The hook tracks subsequent toggles without layout calls.
+        layer.seed_locks(self.probe.lock_on(0x14), self.probe.lock_on(0x90));
         shared.set_chord_held(false);
         let _ = shared.take_reset();
         let _ = shared.take_forget_alt();

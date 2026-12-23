@@ -27,6 +27,7 @@ pub(crate) struct Index {
     pub code: &'static str,
     shared: &'static Shared,
     local: Option<Vec<Box<str>>>,
+    pub(super) search: OnceLock<super::search::Search>,
 }
 
 /// One row per language. Keep multi-word keywords together without allocating a string for each.
@@ -81,7 +82,7 @@ fn packed(code: &str) -> Option<&'static [u8]> {
 }
 
 // Only workers ever take the lock. Two openings can share a single inflation.
-fn cached(code: &'static str) -> Option<Arc<Index>> {
+pub(super) fn cached(code: &'static str) -> Option<Arc<Index>> {
     static SHARED: OnceLock<Option<Shared>> = OnceLock::new();
     static CURRENT: Mutex<Option<Arc<Index>>> = Mutex::new(None);
     let shared = SHARED.get_or_init(|| Shared::read(packed("list")?, packed("en")?)).as_ref()?;
@@ -176,7 +177,7 @@ impl Shared {
     fn translated(&'static self, code: &'static str, bytes: Option<&[u8]>) -> Index {
         let local = bytes.filter(|_| code != "en")
             .and_then(|data| language(data, code, &self.identity, self.entries.len()));
-        Index { code, shared: self, local }
+        Index { code, shared: self, local, search: OnceLock::new() }
     }
 }
 

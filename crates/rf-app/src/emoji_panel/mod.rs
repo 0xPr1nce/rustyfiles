@@ -1,8 +1,11 @@
 //! The packed data is also tested on hosts without the Windows keyboard layer.
 
 pub(crate) mod data;
+mod search;
 #[cfg(windows)]
 mod grid;
+#[cfg(windows)]
+mod query;
 #[cfg(windows)]
 mod host;
 #[cfg(windows)]

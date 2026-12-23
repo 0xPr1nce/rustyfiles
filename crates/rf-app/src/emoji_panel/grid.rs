@@ -7,11 +7,12 @@ use rf_win::winkey::ClipKey;
 pub const CELL: f32 = 40.;
 pub const PAD: f32 = 8.;
 pub const HEAD: f32 = 40.;
+pub const SEARCH: f32 = 40.;
 pub const STRIP: f32 = 36.;
 pub const TITLE: f32 = 24.;
 pub const FOOT: f32 = 36.;
 pub const GROUPS: usize = 9;
-const CHROME: f32 = 2. * PAD + HEAD + STRIP + FOOT;
+const CHROME: f32 = 2. * PAD + HEAD + SEARCH + STRIP + FOOT;
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Layout {
@@ -100,11 +101,19 @@ impl Grid {
         Some(Self { layout, ids, rows, starts, selected: 0, strip: false, scroll: 0. })
     }
 
+    pub fn results(layout: Layout, ids: Vec<usize>) -> Self {
+        let rows = (0..ids.len()).step_by(layout.cols).enumerate().map(|(i, first)| Row {
+            group: 0, first, len: (ids.len() - first).min(layout.cols), y: i as f32 * CELL, heading: false,
+        }).collect();
+        Self { layout, ids, rows, starts: [0; GROUPS], selected: 0, strip: false, scroll: 0. }
+    }
+
     fn row(&self) -> usize {
         self.rows.partition_point(|r| r.first <= self.selected) - 1
     }
 
     pub fn active(&self) -> usize {
+        if self.rows.first().is_none_or(|r| !r.heading) { return 0; }
         self.starts.partition_point(|&i| self.rows[i].start() <= self.scroll).saturating_sub(1)
     }
 
@@ -115,7 +124,7 @@ impl Grid {
     }
 
     pub fn scroll_to(&mut self, top: f32) {
-        let last = self.rows.last().unwrap().y + CELL;
+        let Some(last) = self.rows.last().map(|r| r.y + CELL) else { return };
         self.scroll = top.clamp(0., (last - self.layout.viewport()).max(0.));
         // Keep Enter on a visible cell even after a wheel or touchpad gesture.
         let row = &self.rows[self.row()];
@@ -132,7 +141,15 @@ impl Grid {
     }
 
     pub fn resize(&mut self, layout: Layout) {
-        if self.layout.cols != layout.cols {
+        if self.rows.is_empty() {
+            self.layout = layout;
+            return;
+        }
+        if self.layout.cols != layout.cols && !self.rows[0].heading {
+            let selected = self.selected;
+            *self = Self::results(layout, std::mem::take(&mut self.ids));
+            self.selected = selected;
+        } else if self.layout.cols != layout.cols {
             let items = self.rows.iter().flat_map(|r| self.ids[r.first..r.first + r.len].iter().map(move |&id| (id, r.group)));
             let Some(rebuilt) = Grid::new(layout, items) else { return };
             self.rows = rebuilt.rows;
@@ -145,6 +162,7 @@ impl Grid {
 
     pub fn navigate(&mut self, key: ClipKey) {
         use ClipKey::*;
+        if self.ids.is_empty() { return; }
         if key == Tab {
             self.strip = !self.strip;
             return;
@@ -223,6 +241,24 @@ mod tests {
         let r = &g.rows[g.row()];
         assert!(r.y >= g.scroll && r.y + CELL <= g.scroll + g.layout.viewport());
         assert!(Layout::at(&l.anchor, 2., (0, 0, 160, 160)).is_none());
+    }
+
+    #[test]
+    fn empty_and_short_results_have_no_category_offsets() {
+        let l = fit(1.);
+        assert_eq!(l.height, 432.);
+        let mut g = Grid::results(l, Vec::new());
+        g.navigate(ClipKey::End);
+        g.scroll_to(12.);
+        g.resize(l);
+        assert!(g.visible().is_empty());
+        let mut g = Grid::results(l, (0..10).collect());
+        assert_eq!(g.rows[0].y, 0.);
+        g.selected = 5;
+        g.navigate(ClipKey::Down);
+        assert_eq!(g.selected, 9);
+        g.resize(Layout::at(&l.anchor, 2., (-520, 0, 0, 560)).unwrap());
+        assert_eq!((g.selected, g.rows[1].first), (9, 6));
     }
 
     #[test]

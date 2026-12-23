@@ -353,6 +353,21 @@ impl Shared {
         self.clip_until.store(route, Ordering::Release);
     }
 
+    /// A mode key or a dropped post can revoke capture between a guard check and its renewal.
+    pub fn renew_emoji(&self, session: u16) -> bool {
+        let route = self.clip_until.load(Ordering::Acquire);
+        let now = self.clock.now_ms();
+        let tag = u64::from(session) << 48;
+        session != 0 && route >> 48 == u64::from(session) && now < (route & ((1 << 48) - 1))
+            && self.clip_until.compare_exchange(route, tag | now.saturating_add(CLIP_LEASE_MS), Ordering::AcqRel, Ordering::Acquire).is_ok()
+    }
+
+    pub(super) fn revoke_emoji(&self, session: u16) {
+        let _ = self.clip_until.fetch_update(Ordering::AcqRel, Ordering::Acquire, |route| {
+            (session != 0 && route >> 48 == u64::from(session)).then_some(0)
+        });
+    }
+
     pub fn emoji_session(&self) -> u16 {
         let route = self.clip_until.load(Ordering::Acquire);
         let session = (route >> 48) as u16;
@@ -401,6 +416,9 @@ impl Shared {
             return false;
         }
         let queued = self.queue.push(p);
+        if !queued && let Posted::EmojiKey { session, .. } = p {
+            self.revoke_emoji(session);
+        }
         if let Some(t) = self.waker.get() {
             t.unpark();
         }
