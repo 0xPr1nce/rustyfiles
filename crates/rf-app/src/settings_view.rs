@@ -6451,6 +6451,7 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         card(p, L::CircleX, t!("Başka pencereye geçince kapat"), Some(t!("Sabitlenmiş pencereler açık kalır")), lsw("look-lostfocus", p, l.look_close_on_lost_focus, |s, v| s.look_close_on_lost_focus = v)),
         card(p, L::Zap, t!("Geçiş animasyonu"), None, lsw("look-transition", p, l.look_transition, |s, v| s.look_transition = v)),
         card(p, L::RefreshCw, t!("Yeniden yükle düğmesi"), None, lsw("look-reload", p, l.look_show_reload, |s, v| s.look_show_reload = v)),
+        card(p, L::Maximize2, t!("Pencere her dosyaya uysun"), Some(t!("Ok tuşlarıyla başka bir dosyaya geçince pencere o dosyanın boyutunu alır. Kendiniz boyutlandırdığınız ya da ekranı kaplayan bir pencere olduğu gibi kalır. Kapalıyken pencere boyutunu korur.")), lsw("look-fit-each", p, l.look_fit_each_file, |s, v| s.look_fit_each_file = v)),
         card(p, L::FolderSync, t!("Dosya değişince yeniden yükle"), None, lsw("look-autoreload", p, l.look_auto_reload, |s, v| s.look_auto_reload = v)),
     ]);
     part_at(v.len(), Sub::LookContent);

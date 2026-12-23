@@ -499,7 +499,10 @@ impl LookWindow {
         self.other = None;
         // Another picture in the same window keeps the window as it is: stepping through a folder resized (and re-centred) it on every
         // file, so the full screen the user had shrank to the size of the next picture.
-        self.reload_viewer(false, window, cx);
+        // WHY A SETTING (issue 4759): a PDF then leaves its narrow window to the workbook after it. With it on the window takes each
+        // file's size; a maximized window and a size the user dragged to are kept all the same (`apply`).
+        let fit = cx.global::<LookSettings>().look_fit_each_file;
+        self.reload_viewer(fit, window, cx);
     }
 
     /// Shows two files side by side; the next `set_path` goes back to one.

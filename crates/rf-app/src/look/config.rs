@@ -31,6 +31,8 @@ pub struct LookSettings {
     pub look_close_on_lost_focus: bool,
     pub look_show_reload: bool,
     pub look_auto_reload: bool,
+    /// Another file shown in the open window gives it that file's size (off; issue 4759). Off: the window keeps its size (PR 1773).
+    pub look_fit_each_file: bool,
     pub look_focus_on_open: bool,
     pub look_transition: bool,
     pub look_software_render: bool,
@@ -64,6 +66,7 @@ impl Default for LookSettings {
             look_close_on_lost_focus: false,
             look_show_reload: false,
             look_auto_reload: false,
+            look_fit_each_file: false,
             look_focus_on_open: false,
             look_transition: true,
             look_software_render: false,
@@ -185,7 +188,7 @@ mod tests {
     #[test]
     fn defaults_follow_quicklook() {
         let s = LookSettings::default();
-        assert!(!s.look_topmost && !s.look_system_wide && s.look_hold_to_close && s.look_transition && !s.look_focus_on_open);
+        assert!(!s.look_topmost && !s.look_system_wide && !s.look_fit_each_file && s.look_hold_to_close && s.look_transition && !s.look_focus_on_open);
         assert_eq!(s.look_ext_blocklist, ".insv");
         assert_eq!(s.look_volume, 1.0);
     }
