@@ -206,7 +206,7 @@ struct Frame {
     tl: TileLayout,
     show_ext: bool,
     thumbs: bool,
-    shadow: bool,
+    shadow: Option<label_shadow::Shadow>,
     /// Font size of the labels in logical pixels.
     font: f32,
     family: SharedString,
@@ -325,23 +325,6 @@ fn now_ms() -> i64 {
 fn rgb_of(c: Rgb) -> Hsla {
     gpui_kit::rgb((u32::from(c.0) << 16) | (u32::from(c.1) << 8) | u32::from(c.2)).into()
 }
-
-/// The offsets (in units of one scaled pixel) and strengths of the dark copies under a label's text: see `label_line`. Explorer's
-/// shadow is one copy shifted right and down with a blur pass — a soft blob hugging the glyphs on every side, deepest at the
-/// bottom right. GPUI has no blur, so the blob is nine unshifted-and-slightly-shifted copies at under a pixel: together they
-/// darken the glyph footprint (and a hair past its top and left edges), which a few sharp copies pushed a full pixel or two
-/// away cannot do — those left a pale top edge that melted into a light wallpaper and a displaced ghost at the bottom right.
-const LABEL_HALO: [(f32, f32, f32); 9] = [
-    (0.0, 0.0, 0.50),
-    (0.5, 0.5, 0.42),
-    (-0.5, 0.5, 0.22),
-    (0.5, -0.5, 0.16),
-    (-0.5, -0.5, 0.10),
-    (0.8, 0.8, 0.14),
-    (0.0, 0.8, 0.20),
-    (0.8, 0.0, 0.10),
-    (-0.8, 0.0, 0.06),
-];
 
 fn white(a: f32) -> Hsla {
     hsla(0.0, 0.0, 1.0, a)
@@ -1009,20 +992,17 @@ impl DesktopView {
 
     // ---------- drawing ----------
 
-    /// One line of a label with the soft shadow that keeps it readable on any wallpaper: the text, and under it a few faint copies
-    /// of it in translucent black at sub-pixel shifts (`LABEL_HALO`; GPUI has no text shadow of its own), stacking to a soft dark
-    /// blob under the glyphs, deepest to the bottom right like Explorer's blurred drop shadow. The desktop is drawn again only
-    /// when something changes, so the copies cost nothing at rest.
-    fn label_line(text: &str, w: f32, h: f32, font: f32, shadow: bool, scale: f32) -> Div {
-        let one = |text: String| div().w(px(w)).h(px(h)).flex().justify_center().whitespace_nowrap().text_size(px(font)).line_height(px(h)).child(text);
+    /// The shadow and the white letters share the same text and centring, even on a two-line name.
+    fn label_line(text: &str, w: f32, h: f32, frame: &Frame) -> Div {
+        let text: SharedString = text.to_owned().into();
+        let one = || div().absolute().w(px(w)).h(px(h)).flex().justify_center().whitespace_nowrap().text_size(px(frame.font)).line_height(px(h)).child(text.clone());
         let mut line = div().relative().w(px(w)).h(px(h));
-        if shadow {
-            let d = (scale).max(0.6);
-            for (dx, dy, a) in LABEL_HALO {
-                line = line.child(one(text.to_string()).absolute().left(px(dx * d)).top(px(dy * d)).text_color(black(a)));
+        if let Some(shadow) = &frame.shadow {
+            for layer in shadow {
+                line = line.child(one().left(px(layer.dx)).top(px(layer.dy)).text_color(black(layer.alpha)));
             }
         }
-        line.child(one(text.to_string()).absolute().left(px(0.)).top(px(0.)).text_color(white(label_shadow::TEXT_ALPHA)))
+        line.child(one().left(px(0.)).top(px(0.)).text_color(white(label_shadow::TEXT_ALPHA)))
     }
 
     fn icon_for(&mut self, it: &DesktopItem, frame: &Frame, box_px: u32, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
@@ -1086,7 +1066,6 @@ impl DesktopView {
         let ghost = look == Look::Ghost;
         let tl = frame.tl;
         let p = &frame.p;
-        let u = self.map.unit();
         let selected = self.sel.is_selected(&it.id) && !ghost;
         let renaming = self.renaming.as_ref().filter(|r| r.id == it.id).map(|r| r.input.clone());
         let name = self.shown_name(it, frame.show_ext);
@@ -1138,9 +1117,9 @@ impl DesktopView {
                     .flex_col()
                     // (a press on the name, for the slow second click that renames: the tile's own handler runs after this one)
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.label_hit = true));
-                col = col.child(Self::label_line(&l.first, text_w, lh, frame.font, frame.shadow, u));
+                col = col.child(Self::label_line(&l.first, text_w, lh, frame));
                 if let Some(second) = &l.second {
-                    col = col.child(Self::label_line(second, text_w, lh, frame.font, frame.shadow, u));
+                    col = col.child(Self::label_line(second, text_w, lh, frame));
                 }
                 col.into_any_element()
             }
@@ -1361,7 +1340,8 @@ impl Render for DesktopView {
         let frame = match (self.tl, self.backend.as_ref()) {
             (Some(tl), Some(b)) => {
                 let family = cx.global::<crate::settings::InterfaceFont>().0.clone();
-                Some(Frame { p, tl, show_ext, thumbs, shadow: b.label_shadow, font: self.map.len(tl.font as f32), family, icon_px: tl.icon })
+                let shadow = label_shadow::layers(b.label_shadow, self.map.window_scale);
+                Some(Frame { p, tl, show_ext, thumbs, shadow, font: self.map.len(tl.font as f32), family, icon_px: tl.icon })
             }
             _ => None,
         };
