@@ -11906,7 +11906,7 @@ impl Render for Workspace {
                                 let _ = rf_win::shell::open(std::path::Path::new(crate::installer::REPO));
                             });
                         }
-                        crate::settings::update(cx, |s| s.star_asked = true);
+                        crate::settings::update(cx, crate::suggest::star_answered);
                     })
             };
             h_flex()
@@ -11956,10 +11956,13 @@ impl Render for Workspace {
                                 let _ = rf_win::shell::open(std::path::Path::new(crate::installer::DONATE));
                             });
                         }
-                        crate::settings::update(cx, |s| match kind {
-                            0 => crate::installer::donate_answered(s, true),
-                            1 => crate::installer::donate_answered(s, false),
-                            _ => s.donate_never = true,
+                        crate::settings::update(cx, |s| {
+                            s.strip_answered_ms = chrono::Utc::now().timestamp_millis();
+                            match kind {
+                                0 => crate::installer::donate_answered(s, true),
+                                1 => crate::installer::donate_answered(s, false),
+                                _ => s.donate_never = true,
+                            }
                         });
                     })
             };
