@@ -2477,6 +2477,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Uygulamayı başlat", "Start the app"),
     ("Dock'a sabitle", "Pin to the dock"),
     ("Alt+Tab'da fare kartı seçsin", "Alt+Tab: the mouse chooses a card"),
+    ("Win+sayı diğer programlara kalsın", "Leave Win+number to other programs"),
+    ("Açıkken Win+1 … Win+9 ve Win+0 Dock'taki uygulamaları açmaz: tuşlar diğer programların kısayollarına gider. Windows tuşunun diğer işlevleri değişmez.", "When on, Win+1 to Win+9 and Win+0 do not open the Dock's apps: the keys go to other programs' shortcuts. The rest of the Windows key does not change."),
     ("Alt+` diğer programlara kalsın", "Leave Alt+` to other programs"),
     ("Açıkken Alt+` (Tab'ın üstündeki tuş) yalnızca öndeki uygulamanın pencerelerini gösteren değiştiriciyi açmaz: tuş öndeki programa ve diğer kısayollara gider. Alt+Tab değişmez.", "When on, Alt+` (the key above Tab) does not open the switcher with only the front app's windows: the key goes to the program in front and to other shortcuts. Alt+Tab is not changed."),
     ("Alt+Tab açıkken fareyle üzerine gelinen kart seçilir ve Alt bırakılınca o pencereye geçilir. Kapalıyken fare kartı yalnızca aydınlatır, seçim tuşlarda kalır.", "While Alt+Tab is open, the card under the pointer is selected and letting go of Alt goes to that window. Off, the mouse only lights a card and the selection stays with the keys."),

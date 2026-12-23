@@ -60,6 +60,11 @@ pub fn wanted(s: &Settings) -> (bool, bool) {
     (crate::dock::parts::runs(s, Part::WinKey) && s.dock_own_start, crate::dock::parts::runs(s, Part::Switcher))
 }
 
+/// Whether Win+1 .. Win+0 open the dock's apps: the dock stands in for the taskbar, unless they are left to other programs.
+pub fn digits_wanted(role: Role, win_key: bool, dock_enabled: bool, leave: bool) -> bool {
+    role == Role::Dock && win_key && dock_enabled && !leave
+}
+
 /// Whether the replacement-shell chords are ours: the Windows-key switch is on and Explorer is absent
 /// (`mode` is what the host last saw; `None` leaves them to Windows).
 pub fn combos_wanted(win_key: bool, mode: Option<ShellMode>) -> bool {
@@ -659,13 +664,15 @@ fn apply(cx: &mut App, role: Role) {
     crate::snip::set_backup_hotkey(combos, cx);
     // (Alt+` left to the program in front: issue 4712)
     let grave_left = cx.try_global::<Settings>().is_some_and(|s| s.dock_switcher_leave_grave);
+    // (a window manager's workspaces on Win+1 .. Win+0: discussion 1622)
+    let leave_digits = cx.try_global::<Settings>().is_some_and(|s| s.dock_leave_digits);
     let host = cx.global_mut::<KeysHost>();
     host.service.set_combos(combos);
     host.service.set_win_e(win_e);
     host.service.set_task_manager(task_manager);
     host.service.set_grave_left(grave_left);
     // (the dock stands in for Windows' taskbar, whose Win+1 .. Win+9 then do nothing: issue 91, beside Explorer too)
-    host.service.set_digits(role == Role::Dock && win && dock_enabled);
+    host.service.set_digits(digits_wanted(role, win, dock_enabled, leave_digits));
     // (Win+S and Win+Q only when asked for: Windows' search is what they always opened)
     host.service.set_search(role == Role::Dock && win && dock_enabled && win_search);
     // (Win+A and Win+N, beside Explorer too: its Quick Settings and notification panel are not the dock's. Each only while the dock's
@@ -810,6 +817,15 @@ mod win_e_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_dock_takes_win_and_a_digit_unless_they_are_left_to_others() {
+        use super::{Role, digits_wanted};
+        assert!(digits_wanted(Role::Dock, true, true, false));
+        assert!(!digits_wanted(Role::Dock, true, true, true), "left to other programs");
+        assert!(!digits_wanted(Role::Dock, false, true, false));
+        assert!(!digits_wanted(Role::Dock, true, false, false));
+    }
+
     // (explicit names: `super::*` would bring in the toolkit's own `test` attribute, which replaces the standard one)
     use super::{Actions, Settings, clip_panel_takes, combos_wanted, handle, is_windows_start, log_only_from, ready_line, wanted, windows_switcher_takes_full_screen};
     use rf_win::shellhost::input_panel::View;
