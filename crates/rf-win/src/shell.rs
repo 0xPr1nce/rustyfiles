@@ -293,6 +293,24 @@ fn no_app_opens(path: &Path) -> bool {
     !has_class(&ext)
 }
 
+/// Whether `ext` (no dot) is a file type Windows knows: `HKEY_CLASSES_ROOT\.<ext>` is there. The Save dialog adds the chosen type's
+/// extension to a name whose last part is none, as Windows' own does: the ".0" of "report_v2.0" is no type (issue 2567).
+pub fn is_known_ext(ext: &str) -> bool {
+    use windows::Win32::System::Registry::{HKEY, HKEY_CLASSES_ROOT, KEY_READ, RegCloseKey, RegOpenKeyExW};
+    if ext.is_empty() {
+        return false;
+    }
+    let key = wide(&format!(".{ext}"));
+    let mut h = HKEY::default();
+    if unsafe { RegOpenKeyExW(HKEY_CLASSES_ROOT, PCWSTR(key.as_ptr()), Some(0), KEY_READ, &mut h) }.is_err() {
+        return false;
+    }
+    unsafe {
+        let _ = RegCloseKey(h);
+    }
+    true
+}
+
 /// Whether the extension `ext` (".lnk") names a class of its own (`HKEY_CLASSES_ROOT\.lnk` = "lnkfile").
 fn has_class(ext: &str) -> bool {
     use windows::Win32::System::Registry::{HKEY_CLASSES_ROOT, RRF_RT_REG_SZ, RegGetValueW};
