@@ -1643,6 +1643,10 @@ fn archive_stem(items: &[PathBuf]) -> Option<(PathBuf, String)> {
             first.file_stem().map(|s| s.to_string_lossy().into_owned())
         }
         .unwrap_or_else(|| t!("Arşiv").into())
+    } else if dir.file_name().is_none() {
+        // a drive or filesystem root has no folder name to borrow: "A:" is not a file name, and the
+        // archive came out as a bare ".zip" (issue 5380), so it takes the same fallback as one item
+        t!("Arşiv").into()
     } else {
         rf_core::history::display_name(&dir)
     };
@@ -3487,6 +3491,17 @@ mod shell_group_menu_tests {
         assert!(super::inalterm_row_wanted(true, false));
         assert!(!super::inalterm_row_wanted(true, true));
         assert!(!super::inalterm_row_wanted(false, false));
+    }
+
+    #[test]
+    fn several_items_at_a_root_get_a_real_archive_name() {
+        // issue 5380: the root has no folder name, so the stem must not be the root itself
+        let items = [std::path::PathBuf::from("/1"), std::path::PathBuf::from("/2.txt")];
+        let (dir, stem) = super::archive_stem(&items).unwrap();
+        assert_eq!(dir, std::path::PathBuf::from("/"));
+        assert!(!stem.is_empty() && !stem.contains(['\\', '/', ':']), "{stem}");
+        let items = [std::path::PathBuf::from("/x/1"), std::path::PathBuf::from("/x/2.txt")];
+        assert_eq!(super::archive_stem(&items).unwrap().1, "x");
     }
 
     use super::group_keys;
