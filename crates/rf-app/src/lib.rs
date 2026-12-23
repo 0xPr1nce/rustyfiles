@@ -79,6 +79,8 @@ mod flyout;
 mod glass;
 #[cfg(windows)]
 mod clip_panel;
+#[cfg(any(windows, test))]
+mod emoji_panel;
 #[cfg(windows)]
 mod glass_watch;
 mod liquid;

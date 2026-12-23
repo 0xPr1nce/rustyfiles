@@ -7329,6 +7329,22 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
             },
             cx,
         ),
+        expander(
+            "emoji-license",
+            p,
+            L::ScrollText,
+            t!("Emoji verileri"),
+            Some("Unicode License v3"),
+            None,
+            || {
+                let notice = include_str!("../assets/emoji/unicode-license.txt");
+                notice.replace("\r\n", "\n").split("\n\n").map(|paragraph| {
+                    div().px_4().py_1().whitespace_normal().text_sm().text_color(p.text)
+                        .child(paragraph.trim().replace('\n', " ")).into_any_element()
+                }).collect()
+            },
+            cx,
+        ),
     ];
     // The "What's new" tab after an update: its switch (on by default), and a row that opens the page of this version again when it has one
     let mut own_updates = own_updates;

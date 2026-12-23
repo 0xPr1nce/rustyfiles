@@ -1423,6 +1423,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Kayıt ve ayar klasörünü aç", "Open log and settings folder"),
     ("Açık kaynak", "Open source"),
     ("Üçüncü taraf kütüphaneler", "Third-party libraries"),
+    ("Emoji verileri", "Emoji data"),
     ("Programlar", "Programs"),
     ("Ayar dosyası", "Settings file"),
     ("Genel", "General"),
