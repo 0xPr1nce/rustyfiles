@@ -1005,14 +1005,15 @@ impl DesktopView {
         line.child(one().left(px(0.)).top(px(0.)).text_color(white(label_shadow::TEXT_ALPHA)))
     }
 
-    fn icon_for(&mut self, it: &DesktopItem, frame: &Frame, box_px: u32, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+    fn icon_for(&mut self, it: &DesktopItem, frame: &Frame, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
         let b = self.backend.clone()?;
+        let px = frame.icon_px;
         match it.origin {
             Origin::Virtual(k) => {
                 // The Recycle Bin has a picture for full and one for empty: the state is part of the key, so the shell is asked again
                 // when it changes, and the old picture stays up until the new one has come (no flash of the stand-in).
                 let state = it.recycle_full.map_or(0u8, |full| if full { 2 } else { 1 });
-                let got = self.images.update(cx, |c, cx| c.shell_icon_state(&k.parsing_name(), frame.icon_px, state, cx));
+                let got = self.images.update(cx, |c, cx| c.shell_icon_state(&k.parsing_name(), px, state, Some(px), cx));
                 match got {
                     Some(img) => {
                         self.last_virtual.insert(k, img.clone());
@@ -1024,20 +1025,14 @@ impl DesktopView {
             o => {
                 let dir = b.dir_of(o)?;
                 let e = Entry::new(&it.name, if it.is_dir { EntryKind::Dir } else { EntryKind::File }, it.size, it.modified_ms, 0, it.attrs);
-                let (thumbs, placeholder, px) = (frame.thumbs, it.cloud_placeholder, frame.icon_px);
                 // an online-only file is shown by its icon, never read for a thumbnail (that would download it)
                 self.images.update(cx, |c, cx| {
-                    if thumbs && !placeholder {
-                        // The picture is drawn one to one on the screen, so it is made the icon's own pixels here, not merely asked
-                        // for at the size the shell likes: a shortcut's icon (or a program's) can come back bigger than asked
-                        // (`SIIGBF_BIGGERSIZEOK`; the cache leaves it up to three times the ask), and drawn as it came it ran under
-                        // the label and out of the tile on a scaled display (the desktop's LibreWolf icon, 2026-12-13). The grid's
-                        // tiles ask this way (see `ImageCache::thumbnail_fit`).
-                        c.thumbnail_fit(&dir, &e, px, box_px, cx)
-                    } else if crate::settings::icon_theme() == crate::settings::IconThemePref::Freedesktop {
-                        c.icon_sized(&dir, &e, px, cx)
+                    if frame.thumbs && !it.cloud_placeholder {
+                        // Even a small preview shows the same folder pictures. Fit the shell's answer on the worker.
+                        c.thumbnail_fit(&dir, &e, frame.tl.icon, px, cx)
                     } else {
-                        c.icon_sized(&dir, &e, crate::image_cache::ICON_PX, cx)
+                        // The list's 32 px icon was stretched even at 100 % (a medium desktop icon is 48 px).
+                        c.icon_sized(&dir, &e, px, cx)
                     }
                 })
             }
@@ -1076,9 +1071,9 @@ impl DesktopView {
         let r = tl.rect(cell.left + shift.0, cell.top + shift.1, nlines);
         let (x, y, w, h) = self.map.rect(r);
         let (icon_x, icon_y) = tl.icon_at();
-        let icon_l = self.map.len(tl.icon as f32);
+        let icon_l = frame.icon_px as f32 / self.map.window_scale;
 
-        let image = self.icon_for(it, frame, (icon_l * window.scale_factor()).ceil().max(1.0) as u32, cx);
+        let image = self.icon_for(it, frame, cx);
         let visual: AnyElement = match image {
             Some(im) => img(im).size(px(icon_l)).object_fit(ObjectFit::Contain).into_any_element(),
             None => {
@@ -1341,7 +1336,7 @@ impl Render for DesktopView {
             (Some(tl), Some(b)) => {
                 let family = cx.global::<crate::settings::InterfaceFont>().0.clone();
                 let shadow = label_shadow::layers(b.label_shadow, self.map.window_scale);
-                Some(Frame { p, tl, show_ext, thumbs, shadow, font: self.map.len(tl.font as f32), family, icon_px: tl.icon })
+                Some(Frame { p, tl, show_ext, thumbs, shadow, font: self.map.len(tl.font as f32), family, icon_px: self.map.picture_px(tl.icon) })
             }
             _ => None,
         };
