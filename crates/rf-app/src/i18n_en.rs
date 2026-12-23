@@ -1175,6 +1175,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Bu ad hedefte zaten var", "This name already exists here"),
     ("öğe hedefte zaten var", "items already exist here"),
     ("Hedef:", "Destination:"),
+    ("Kaynak:", "Source:"),
+    ("Birden çok klasör", "Several folders"),
     ("Hepsini değiştir", "Replace all"),
     ("Hepsini atla", "Skip all"),
     ("Hepsinde ikisini de tut", "Keep both for all"),

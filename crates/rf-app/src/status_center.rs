@@ -72,6 +72,8 @@ pub struct OpState {
     names: Vec<String>,
     /// How many items it works on: `names` keeps only the first [`NAMES_SHOWN`] of them, the ones its card can list.
     names_total: usize,
+    /// The whole paths it copies or moves between: its title has only names (issue 5104).
+    route: Route,
     /// The user sent its card / strip away (a failure stays up until then).
     dismissed: bool,
     /// Its card is folded to a one-line pill.
@@ -125,6 +127,7 @@ impl OpState {
             words: None,
             names: Vec::new(),
             names_total: 0,
+            route: Route::default(),
             dismissed: false,
             collapsed: false,
             question: None,
@@ -1227,12 +1230,13 @@ fn transfer_inner(
 /// entries or Ctrl+C / Ctrl+V already extracted them.
 fn copy_out_of_archive(cx: &mut App, sources: Vec<std::path::PathBuf>, dest: std::path::PathBuf) {
     let title = format!("{} {} → {}", t!("Arşivden kopyalanıyor:"), named(&sources), short(&dest));
+    let route = route_of(&sources, &dest);
     let (reread, noted) = reread_after();
     let on_done: OnDone = Box::new(move |_, cx: &mut App| {
         reread(cx);
         cx.refresh_windows();
     });
-    start_with(
+    let id = start_with_id(
         cx,
         title,
         move |t| {
@@ -1248,6 +1252,7 @@ fn copy_out_of_archive(cx: &mut App, sources: Vec<std::path::PathBuf>, dest: std
         },
         Some(on_done),
     );
+    set_route(cx, id, route);
 }
 
 fn transfer_now(
@@ -1283,6 +1288,7 @@ fn transfer_now(
     if rf_win::ftp::is_remote(&dest) {
         let url = dest.to_string_lossy().replace('\\', "/");
         let title = format!("{}: {} → {}", t!("Kopyalanıyor"), named(&sources), short(&dest));
+        let route = route_of(&sources, &dest);
         let (reread, noted) = reread_after();
         let on_done: OnDone = Box::new(move |_, cx: &mut App| {
             if let Some(f) = after {
@@ -1290,7 +1296,7 @@ fn transfer_now(
             }
             reread(cx);
         });
-        start_tracked(
+        let id = start_tracked(
             cx,
             title,
             move |t| {
@@ -1317,6 +1323,7 @@ fn transfer_now(
             Some(on_done),
             paste_window,
         );
+        set_route(cx, id, route);
         return;
     }
     let verb = match kind {
@@ -1357,6 +1364,7 @@ fn transfer_now(
     let mark = Arc::new(std::sync::Mutex::new(None::<std::path::PathBuf>));
     let marker = mark.clone();
     let listed = sources.clone();
+    let route = route_of(&sources, &dest);
     let queue_slot = transfer_queue().reserve();
     let id = start_tracked(cx, title, move |t| {
         let _queue_slot = queue_slot;
@@ -1404,6 +1412,7 @@ fn transfer_now(
     }, Some(on_done), paste_window);
     set_extras(cx, id, Some(words), Some(open_dest), record.then_some(mark));
     set_names(cx, id, &listed);
+    set_route(cx, id, route);
 }
 
 #[cfg(windows)]
@@ -1419,6 +1428,7 @@ fn cloud_transfer(
     let queue_one = cx.global::<crate::settings::Settings>().copy_queue_one;
     let slot = transfer_queue().reserve();
     let listed = sources.clone();
+    let route = route_of(&sources, &dest);
     let arrived = Arc::new(parking_lot::Mutex::new(Vec::new()));
     let landed = arrived.clone();
     let (reread, noted) = reread_after();
@@ -1452,6 +1462,7 @@ fn cloud_transfer(
     }, Some(on_done), paste_window);
     mark_cloud(cx, id);
     set_names(cx, id, &listed);
+    set_route(cx, id, route);
 }
 
 #[cfg(windows)]
@@ -1551,6 +1562,84 @@ pub fn set_names(cx: &mut App, id: u64, paths: &[std::path::PathBuf]) {
             op.names_total = total;
         }
     });
+}
+
+/// Where a copy or a move takes its items from and where it puts them, as the user reads it. A side is `None` when there is no path
+/// to show: a phone's folder has only Windows' own name for it.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Route {
+    from: Option<String>,
+    to: Option<String>,
+}
+
+/// A path in full, without the password an FTP address may carry.
+fn whole_path(p: &Path) -> Option<String> {
+    // (an @ in a cloud account's name is not the end of a password)
+    if let Some(folder) = rf_core::hyperdrive::CloudPath::parse(p) {
+        return Some(folder.address().to_string_lossy().into_owned());
+    }
+    let text = p.to_string_lossy();
+    if rf_win::ftp::is_remote(p) {
+        return Some(rf_core::history::redact_credentials(&text.replace('\\', "/")));
+    }
+    (!text.starts_with("::")).then(|| text.into_owned())
+}
+
+/// The paths the Status Center shows for a transfer (issue 5104): the one item itself, the folder several items are in, or that they
+/// come from several folders; and the folder they go to.
+fn route_of(sources: &[std::path::PathBuf], dest: &Path) -> Route {
+    let from = match sources {
+        [] => None,
+        [one] => whole_path(one),
+        // (a paste can bring 100,000 items: their folders are compared as text, without reading the path's parts again)
+        [first, rest @ ..] => match first.parent() {
+            Some(dir) if rest.iter().all(|p| p.parent().is_some_and(|d| d.as_os_str() == dir.as_os_str())) => whole_path(dir),
+            _ => Some(t!("Birden çok klasör").to_string()),
+        },
+    };
+    Route { from, to: whole_path(dest) }
+}
+
+fn set_route(cx: &mut App, id: u64, route: Route) {
+    let Some(entity) = cx.try_global::<OpsGlobal>().map(|g| g.0.clone()) else { return };
+    entity.update(cx, |ops, cx| {
+        if let Some(op) = ops.ops.iter_mut().find(|o| o.id == id) {
+            op.route = route;
+        }
+        cx.notify();
+    });
+}
+
+/// A path as a card shows it: it wraps after a folder's name (a zero-width space there, as in the preview pane's "Location"), and a
+/// very long one loses its middle, never the drive or the last folder, which tell the most.
+fn path_lines(path: &str) -> String {
+    xfer::middle_truncate(path, 100).replace('\\', "\\\u{200B}").replace('/', "/\u{200B}")
+}
+
+/// "Source: C:\Users\x\file.zip" and "Destination: D:\Backup" under an operation's title. The whole path is shown under the
+/// pointer.
+fn render_route(op: &OpState, p: &Palette) -> Vec<AnyElement> {
+    [("op-from", t!("Kaynak:"), &op.route.from), ("op-to", t!("Hedef:"), &op.route.to)]
+        .into_iter()
+        .filter_map(|(key, label, path)| {
+            let path = path.clone()?;
+            let shown = crate::rtl::display_text(&path_lines(&path));
+            Some(
+                h_flex()
+                    .id((key, op.id as usize))
+                    .w_full()
+                    .min_w_0()
+                    .gap_1()
+                    .items_start()
+                    .text_xs()
+                    .text_color(p.text_secondary)
+                    .tooltip(move |_, cx| rf_ui::tooltip::text(&path, cx))
+                    .child(div().flex_shrink_0().text_color(p.text_tertiary).child(label))
+                    .child(div().flex_1().min_w_0().child(shown))
+                    .into_any_element(),
+            )
+        })
+        .collect()
 }
 
 /// How many of an operation's names its card lists.
@@ -2688,6 +2777,7 @@ fn render_op(ops: &Entity<Ops>, op: &OpState, p: &Palette, cx: &App) -> AnyEleme
                 .when(ops.read(cx).is_expanded(op.id), |d| {
                     d.child(render_names(op, p))
                 })
+                .children(render_route(op, p))
                 .when_some(running.then(|| crate::downloads_view::card_bar(op.id, &p)).flatten(), |d, bar| d.child(bar))
                 .when(running && crate::downloads_view::card_bar(op.id, &p).is_none(), |d| {
                     d.child(
@@ -2883,6 +2973,34 @@ mod tests {
         assert_eq!(t(3_600_000), "1 h");
         assert_eq!(t(3_720_000), "1 h 2 min");
         assert_eq!(super::took_text_with(4249, ("sn", "dk", "sa"), ','), "4,2 sn");
+    }
+
+    #[test]
+    fn a_transfer_says_the_whole_paths_it_works_between() {
+        use std::path::Path;
+        let dir = Path::new("disk").join("Downloads");
+        let to = Path::new("backup").join("2026");
+        let text = |p: &Path| Some(p.to_string_lossy().into_owned());
+        let one = super::route_of(&[dir.join("file.zip")], &to);
+        assert_eq!((one.from, one.to), (text(&dir.join("file.zip")), text(&to)), "one item is named itself");
+        let two = super::route_of(&[dir.join("a.txt"), dir.join("b.txt")], &to);
+        assert_eq!(two.from, text(&dir), "several items: the folder they are in");
+        let apart = super::route_of(&[dir.join("a.txt"), to.join("b.txt")], &dir);
+        assert_eq!(apart.from.as_deref(), Some(crate::t!("Birden çok klasör")), "a search's results can come from anywhere");
+        assert_eq!(super::route_of(&[], &to).from, None);
+        // an FTP address may carry a password, and a phone's folder has no path to read
+        let ftp = super::route_of(&[dir.join("a.txt")], Path::new("ftp://me:secret@host/pub"));
+        assert_eq!(ftp.to.as_deref(), Some("ftp://me@host/pub"));
+        let phone = Path::new("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}").join("a.jpg");
+        assert_eq!(super::route_of(&[phone], &to), super::Route { from: None, to: text(&to) });
+    }
+
+    #[test]
+    fn a_long_path_keeps_its_drive_and_its_last_folder() {
+        assert_eq!(super::path_lines("D:\\Backup"), "D:\\\u{200B}Backup", "it may wrap after a folder only");
+        let deep = format!("C:\\{}Backup", "a long folder name\\".repeat(12));
+        let shown = super::path_lines(&deep).replace('\u{200B}', "");
+        assert!(shown.chars().count() <= 100 && shown.starts_with("C:\\") && shown.ends_with("\\Backup"), "{shown}");
     }
 
     #[test]
