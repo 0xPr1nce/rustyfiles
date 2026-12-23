@@ -8985,7 +8985,9 @@ impl Workspace {
                 .child(Icon::new(if loading { L::LoaderCircle } else { L::RefreshCw }).size(px(16.)).flex_shrink_0()),
         );
         // The regular place row also accepts drops and offers Windows shell actions.
-        if let Accounts::Ready(names) = accounts {
+        let extra = crate::hyperdrive::mount::extra_rows(&accounts);
+        let names: &[String] = match &accounts { Accounts::Ready(names) => names, _ => &[] };
+        if matches!(accounts, Accounts::Ready(_)) {
             let add = t!("hyperdrive hesabı ekle");
             list = list.child(
                 row().id("sb-hyperdrive-add").role(Role::Button).aria_label(add)
@@ -8995,16 +8997,18 @@ impl Workspace {
                     .child(Icon::new(L::Plus).size(px(16.)).flex_shrink_0().text_color(p.accent))
                     .when(!rail, |d| d.child(text().text_size(px(size * scale)).text_color(p.text).child(add))),
             );
+        }
+        if !names.is_empty() || !extra.is_empty() {
             let active = self.active_tab().read(cx).location().cloud_address().and_then(CloudPath::parse);
-            for (i, name) in names.iter().enumerate() {
-                let root = CloudPath::root(name);
+            for (i, name) in names.iter().chain(&extra).enumerate() {
+                // An account removed during an upload still needs its unmount button.
+                let root = CloudPath::root(name).filter(|_| i < names.len());
                 let tip = if rf_core::hyperdrive::drive_letter(name) {
                     t!("rclone tek harfli hesap adını sürücü harfi olarak okur. Bu hesabı hyperdrive ile kullanmak için rclone'da yeniden adlandırın.").to_string()
                 } else {
                     name.clone()
                 };
-                list = list.child(
-                    row().id(("sb-hyperdrive", i)).role(Role::ListItem).aria_label(name.clone())
+                let account = row().id(("sb-hyperdrive", i)).role(Role::ListItem).aria_label(name.clone())
                         .when(root.is_none(), |d| d.opacity(0.5))
                         .when(active.as_ref().is_some_and(|a| a.remote() == name), |d| d.bg(p.selection))
                         .when_some(root, |d, root| d.cursor_pointer().hover(|s| s.bg(p.hover))
@@ -9014,8 +9018,24 @@ impl Workspace {
                             })))
                         .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
                         .child(Icon::new(L::Cloud).size(px(if rail { 18. } else { 16. })).flex_shrink_0().text_color(p.accent))
-                        .when(!rail, |d| d.child(text().text_size(px(size * scale)).text_color(p.text).child(name.clone()))),
-                );
+                        .when(!rail, |d| d.child(text().text_size(px(size * scale)).text_color(p.text).child(name.clone())));
+                if let Some(control) = crate::hyperdrive::mount::control(name) {
+                    let tip = control.label(name);
+                    let icon = if control.busy() { L::LoaderCircle } else if control.letter.is_some() { L::Eject } else { L::HardDrive };
+                    let name = name.clone();
+                    let button = h_flex().id(("sb-hyperdrive-drive", i)).role(Role::Button).aria_label(tip.clone())
+                        .justify_center().gap_1().min_h(px(row_h)).px_2().flex_shrink_0().rounded(theme::RADIUS_SM)
+                        .text_color(p.text_secondary).text_size(px(12. * scale))
+                        .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                        .when(!control.busy(), |d| d.cursor_pointer().hover(|s| s.bg(p.hover))
+                            .on_click(move |_, w, cx| control.click(&name, w, cx)))
+                        .when_some(control.letter.filter(|_| !rail), |d, letter| d.child(format!("{letter}:")))
+                        .child(Icon::new(icon).size(px(15.)));
+                    list = list.child(div().flex().when(rail, |d| d.flex_col())
+                        .child(account.when(!rail, |d| d.flex_1().min_w_0())).child(button));
+                } else {
+                    list = list.child(account);
+                }
             }
         }
         Some(list.into_any_element())

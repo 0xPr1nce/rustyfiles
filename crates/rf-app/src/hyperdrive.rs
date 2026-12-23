@@ -12,6 +12,7 @@ use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 pub(crate) mod account;
+pub(crate) mod mount;
 pub(crate) mod transfer;
 
 pub const ID: &str = "hyperdrive";
@@ -69,6 +70,7 @@ impl CloudError {
 #[derive(Default)]
 struct Attempt {
     ready: OnceLock<Result<RcClient, CloudError>>,
+    cache_lock: OnceLock<std::fs::File>,
     jobs: Mutex<std::collections::HashSet<u64>>,
     // Disable and removal can stop the child even while the probe is waiting on HTTP.
     child: Mutex<Option<OwnedChild>>,
@@ -116,10 +118,12 @@ struct Manager {
     attempt: Option<Arc<Attempt>>,
     seen: Option<u64>,
     accounts: Accounts,
+    drives: mount::Drives,
 }
 
 static MANAGER: Mutex<Manager> = Mutex::new(Manager {
     enabled: false, transfers: 0, configuring: false, changing: false, generation: 0, attempt: None, seen: None, accounts: Accounts::Hidden,
+    drives: mount::Drives::new(),
 });
 
 impl Manager {
@@ -139,6 +143,7 @@ impl Manager {
         self.generation = self.generation.wrapping_add(1);
         self.seen = None;
         self.accounts = Accounts::Hidden;
+        self.drives = mount::Drives::new();
         self.attempt.take()
     }
 
@@ -166,6 +171,8 @@ impl Manager {
             None => false,
         };
         self.seen = Some(changes);
+        self.drives.probed = false;
+        self.drives.available = false;
         if self.accounts != Accounts::Hidden {
             self.accounts = Accounts::Loading;
         }
@@ -175,6 +182,7 @@ impl Manager {
 
 pub fn accounts(cx: &mut gpui_kit::App) -> Accounts {
     refresh(false, cx);
+    mount::probe(cx);
     MANAGER.lock().accounts.clone()
 }
 
@@ -191,6 +199,10 @@ pub fn refresh(force: bool, cx: &mut gpui_kit::App) {
             let old = {
                 let mut state = MANAGER.lock();
                 if state.generation != generation {
+                    return;
+                }
+                if state.drives.active() {
+                    state.accounts = Accounts::Failed;
                     return;
                 }
                 let old = state.invalidate();
@@ -213,7 +225,10 @@ pub fn refresh(force: bool, cx: &mut gpui_kit::App) {
     });
     cx.spawn(async move |cx| {
         task.await;
-        cx.update(|cx| cx.refresh_windows());
+        cx.update(|cx| {
+            mount::reconcile(generation, cx);
+            cx.refresh_windows();
+        });
     }).detach();
 }
 
@@ -255,6 +270,9 @@ pub fn change_files(f: impl FnOnce() -> Result<(), String>, removing: bool) -> R
         let mut state = MANAGER.lock();
         if state.configuring {
             return Err(account::busy().into());
+        }
+        if state.drives.active() {
+            return Err(crate::t!("Önce hyperdrive sürücülerini ayırın.").into());
         }
         if state.transfers != 0 {
             return Err(crate::t!("hyperdrive aktarımı sürüyor. Bittiğinde yeniden deneyin.").into());
@@ -542,6 +560,11 @@ enum Request<'a> {
     Create(&'a account::Setup),
     Continue(&'a account::Setup, &'a str, &'a str),
     StopOAuth,
+    Mount(&'a str, char, bool),
+    Unmount(char),
+    Mounts,
+    VfsStats(&'a str),
+    VfsQueue(&'a str),
     List(&'a CloudPath),
     Stat(&'a CloudPath),
     Tree(&'a CloudPath),
@@ -560,6 +583,15 @@ impl Request<'_> {
             Self::Create(setup) => ("config/create", setup.body(None), MAX_REPLY),
             Self::Continue(setup, state, result) => ("config/update", setup.body(Some((state, result))), MAX_REPLY),
             Self::StopOAuth => ("config/oauthstop", json!({}), MAX_REPLY),
+            Self::Mount(name, letter, read_only) => ("mount/mount", json!({
+                "fs": format!("{name}:"), "mountPoint": format!("{letter}:"),
+                "network_mode": true, "volname": format!("hyperdrive-{letter}"),
+                "read_only": read_only, "vfs_cache_mode": if *read_only { "off" } else { "writes" }
+            }), MAX_REPLY),
+            Self::Unmount(letter) => ("mount/unmount", json!({"mountPoint": format!("{letter}:")}), MAX_REPLY),
+            Self::Mounts => ("mount/listmounts", json!({}), MAX_REPLY),
+            Self::VfsStats(name) => ("vfs/stats", json!({"fs": format!("{name}:")}), MAX_REPLY),
+            Self::VfsQueue(name) => ("vfs/queue", json!({"fs": format!("{name}:")}), MAX_REPLY),
             Self::List(folder) => ("operations/list", json!({
                 "fs": format!("{}:", folder.remote()), "remote": folder.path(), "opt": {"recurse": false}
             }), MAX_LIST),

@@ -266,6 +266,11 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
     let old = cx.global::<Settings>().clone();
     let explorer_theme_before = old.windows_file_explorer_theme;
     cx.update_global::<Settings, _>(|s, _| f(s));
+    #[cfg(windows)]
+    if old.hyperdrive_enabled && !cx.global::<Settings>().hyperdrive_enabled
+        && crate::hyperdrive::mount::defer(crate::hyperdrive::mount::End::Disable, cx) {
+        cx.update_global::<Settings, _>(|s, _| s.hyperdrive_enabled = true);
+    }
     let s = cx.global::<Settings>().clone();
     // (DirectLook reads both from the file: the explorer theme, and background/tray settings for whether it shows its own tray icon)
     let directlook_reload = s.windows_file_explorer_theme != explorer_theme_before
