@@ -12,6 +12,9 @@ use rf_win::fileops::{Names, Transfer};
 #[derive(Debug, Clone)]
 pub enum UndoOp {
     Renamed { from: PathBuf, to: PathBuf },
+    /// Several items of `dir` renamed by one command, as (old, new) names. One record: undone one by one, a new name could still be
+    /// taken by the next item, and a large batch pushed everything else off the stack (issue 5265).
+    RenamedAll { dir: PathBuf, pairs: Vec<(String, String)> },
     Created { path: PathBuf },
     /// Several items made by one command (the shortcuts of "Paste shortcut" or "Create shortcut"): one Ctrl+Z takes them all away.
     CreatedAll { paths: Vec<PathBuf> },
@@ -118,7 +121,7 @@ pub fn push(op: UndoOp) {
 /// A short name for what an operation did, for a menu entry that says what it would undo ("Geri al: Silme").
 fn label(op: &UndoOp) -> &'static str {
     match op {
-        UndoOp::Renamed { .. } => t!("Yeniden adlandırma"),
+        UndoOp::Renamed { .. } | UndoOp::RenamedAll { .. } => t!("Yeniden adlandırma"),
         UndoOp::Created { .. } | UndoOp::CreatedAll { .. } => t!("Oluşturma"),
         UndoOp::Transferred { kind: Transfer::Copy, .. } => t!("Kopyalama"),
         UndoOp::Transferred { kind: Transfer::Move, .. } => t!("Taşıma"),
@@ -272,8 +275,22 @@ fn by_folder(pairs: impl Iterator<Item = (PathBuf, PathBuf)>) -> std::collection
     groups
 }
 
+/// The renames that take a batch back.
+pub(crate) fn reversed(pairs: &[(String, String)]) -> Vec<(String, String)> {
+    pairs.iter().map(|(old, new)| (new.clone(), old.clone())).collect()
+}
+
+fn rename_batch(title: &str, dir: PathBuf, pairs: Vec<(String, String)>, cx: &mut App) {
+    crate::status_center::start(cx, format!("{title} {}", crate::i18n::items(pairs.len())), move |_| {
+        let (_, errors) = crate::bulk_rename::rename_all(&dir, &pairs);
+        anyhow::ensure!(errors.is_empty(), "{}", errors.join("\n"));
+        Ok(true)
+    });
+}
+
 fn undo_op(op: UndoOp, cx: &mut App) {
     match op {
+        UndoOp::RenamedAll { dir, pairs } => rename_batch(t!("Geri alınıyor: yeniden adlandırma →"), dir, reversed(&pairs), cx),
         UndoOp::Renamed { from, to } => {
             let name = from.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             crate::status_center::start(cx, format!("{} {name}", t!("Geri alınıyor: yeniden adlandırma →")), move |_| {
@@ -326,6 +343,7 @@ fn undo_op(op: UndoOp, cx: &mut App) {
 pub fn redo(cx: &mut App) {
     let Some(op) = HISTORY.lock().begin(Replay::Redo) else { return };
     match op {
+        UndoOp::RenamedAll { dir, pairs } => rename_batch(t!("Yineleniyor: yeniden adlandırma →"), dir, pairs, cx),
         UndoOp::Renamed { from, to } => {
             let name = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             crate::status_center::start(cx, format!("{} {name}", t!("Yineleniyor: yeniden adlandırma →")), move |_| {
