@@ -1696,6 +1696,16 @@ pub(crate) fn while_turkish(body: impl Fn()) {
 }
 
 
+/// How rustyfiles runs, in the English words of a bug report ("shell mode", "Dock beside Explorer", "file manager"). Here because the
+/// Dock's switch is read on this page alone (see the test below); the bug form in Settings › About asks for it.
+pub(crate) fn run_mode_words(s: &Settings) -> &'static str {
+    match crate::shell::live::current() {
+        Some(rf_win::shellhost::mode::ShellMode::Shell) => "shell mode",
+        _ if s.dock_enabled => "Dock beside Explorer",
+        _ => "file manager",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;

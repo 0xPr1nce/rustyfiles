@@ -22,8 +22,8 @@ pub struct HyperView {
     _watch: Option<Task<()>>,
     shown: bool,
     focus: FocusHandle,
-    /// A first click waits out the double-click time before it opens the expanded form: a double click only cycles.
-    pending_expand: Option<Task<()>>,
+    /// Wait before expanding or following a notice, since a double click only cycles.
+    pending_click: Option<Task<()>>,
     _activation: Option<Subscription>,
     /// The capsule's shape last sent to the glass and the region (window device px, x y w h): nothing is sent while it stands.
     sent: Option<[f32; 4]>,
@@ -96,7 +96,7 @@ impl HyperView {
             _watch: None,
             shown: false,
             focus: cx.focus_handle(),
-            pending_expand: None,
+            pending_click: None,
             _activation: Some(activation),
             sent: None,
             cover: None,
@@ -224,6 +224,7 @@ impl HyperView {
 
 /// The symbol of an activity.
 fn icon_of(a: &Activity) -> L {
+    use rules::notice::Icon as NoticeIcon;
     match a {
         Activity::Volume { muted: true, .. } => L::VolumeX,
         Activity::Volume { level, .. } if *level < 0.5 => L::Volume,
@@ -240,6 +241,16 @@ fn icon_of(a: &Activity) -> L {
         Activity::Transfer { state: TransferState::Failed(_), .. } => L::CircleAlert,
         Activity::LockKey { on: true, .. } => L::Lock,
         Activity::LockKey { .. } => L::LockOpen,
+        Activity::AddOn(n) => match n.icon {
+            NoticeIcon::Check => L::CircleCheck,
+            NoticeIcon::Copy => L::Copy,
+            NoticeIcon::Image => L::Image,
+            NoticeIcon::Video => L::Video,
+            NoticeIcon::Download => L::Download,
+            NoticeIcon::Info => L::Info,
+            NoticeIcon::Warning => L::TriangleAlert,
+            NoticeIcon::Error => L::CircleX,
+        },
     }
 }
 
@@ -263,6 +274,7 @@ fn words_of(a: &Activity) -> (String, Option<String>, Option<f32>) {
         Activity::Transfer { title, state: TransferState::Done, .. } => (t!("Bitti").to_string(), Some(title.clone()), None),
         Activity::Transfer { title, state: TransferState::Failed(why), .. } => (title.clone(), Some(why.clone()), None),
         Activity::LockKey { key, on } => (key.name().to_string(), Some(if *on { t!("Açık") } else { t!("Kapalı") }.to_string()), None),
+        Activity::AddOn(n) => (n.title.clone(), n.subtitle.clone(), None),
     }
 }
 
@@ -317,7 +329,16 @@ impl Render for HyperView {
             self.scrub = None;
         }
         let app_icon = player.as_ref().and_then(|p| self.app_icon_of(&p.aumid));
-        let body = if form == Form::Expanded {
+        let notice_id = match &a {
+            Activity::AddOn(n) if n.v == 2 && form != Form::Hidden => cx.global::<super::Hyper>().notice_id,
+            _ => 0,
+        };
+        // Keep the compact row until the spring has made room for both lines and their hit boxes.
+        let body = if let Activity::AddOn(n) = &a && !n.actions.is_empty() && notice_id != 0 && cap[3] >= 96.0 {
+            self.note_track(&a, None);
+            let head = capsule(&a, None, minimal.as_ref(), ink);
+            notice_card(head, notice_id, &n.actions, &look, cx)
+        } else if form == Form::Expanded {
             expanded(&a, cover, player, app_icon, self.scrub, self.bar.clone(), ink, cx)
         } else {
             self.note_track(&a, cover.clone());
@@ -359,26 +380,39 @@ impl Render for HyperView {
             .child(
                 // (the content fades in as the capsule opens: nothing is squeezed while it is still a pill)
                 div().absolute().left(px(cap[0])).top(px(cap[1])).w(px(cap[2])).h(px(cap[3])).overflow_hidden().opacity(if cap[3] < 20.0 { 0.0 } else { 1.0 }).child(body)
-                .id("hyperisland-body")
+                .id(("hyperisland-body", notice_id))
                 .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                .when(notice_id != 0, |d| d.on_hover(move |over, _, cx| super::hover_notice(notice_id, *over, cx)))
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     if ev.click_count >= 2 {
                         // (the first click's opening is called off: a double click only brings the next activity round)
-                        this.pending_expand = None;
+                        this.pending_click = None;
                         cx.defer(|cx| super::apply(Event::Cycle, cx));
                         return;
                     }
-                    let expanded = super::model(cx).is_some_and(|m| m.form() == Form::Expanded);
-                    if expanded {
+                    // Keep what was drawn under the pointer. Another notice can arrive before the timer fires.
+                    let notice = match &a {
+                        Activity::AddOn(n) if form != Form::Hidden && cap[3] >= 20.0 && n.open.is_some() => Some(n.clone()),
+                        Activity::AddOn(_) => return,
+                        _ => None,
+                    };
+                    if notice.is_none() && form == Form::Expanded {
                         cx.defer(|cx| super::apply(Event::Collapse, cx));
                         return;
                     }
                     let wait = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() };
-                    this.pending_expand = Some(cx.spawn_in(window, async move |this, cx| {
+                    this.pending_click = Some(cx.spawn_in(window, async move |this, cx| {
                         cx.background_executor().timer(std::time::Duration::from_millis(u64::from(wait))).await;
                         let _ = this.update_in(cx, |this, window, cx| {
-                            this.pending_expand = None;
+                            this.pending_click = None;
+                            if let Some(n) = notice {
+                                cx.background_executor().spawn(async move { super::open::follow(n, None) }).detach();
+                                return;
+                            }
+                            if matches!(super::model(cx).and_then(|m| m.compact()), Some(Activity::AddOn(_))) {
+                                return;
+                            }
                             // (the expanded form takes the keyboard, so that Escape puts it back)
                             rf_win::window::bring_to_front_quietly(this.hwnd);
                             window.focus(&this.focus, cx);
@@ -389,6 +423,45 @@ impl Render for HyperView {
             )
             .into_any_element()
     }
+}
+
+/// Give the words and the buttons separate lines, inset from the round ends even at maximum label length.
+fn notice_card(head: AnyElement, id: usize, actions: &[rules::notice::Action], look: &Look, cx: &mut Context<HyperView>) -> AnyElement {
+    let (hover, pressed) = (look.pal.hover_fill().hsla(), look.pal.pressed_fill().hsla());
+    let mut buttons = h_flex().w_full().gap(px(8.)).justify_center();
+    for (i, action) in actions.iter().enumerate() {
+        let action = action.clone();
+        let button = div()
+            // A second check can finish during a press and change which action is first.
+            .id(("hi-action", actions.len() * 2 + i))
+            .min_w_0()
+            .max_w(relative(if actions.len() == 2 { 0.48 } else { 1.0 }))
+            .h(px(28.))
+            .px(px(12.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .cursor_pointer()
+            .bg(look.pal.field_fill().hsla())
+            .hover(move |s| s.bg(hover))
+            .active(move |s| s.bg(pressed))
+            .child(div().min_w_0().truncate().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(action.label.clone()))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.pending_click = None;
+            }))
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.stop_propagation();
+                let action = action.clone();
+                cx.defer(move |cx| super::press_notice(id, action, cx));
+            }));
+        buttons = buttons.child(button);
+    }
+    v_flex().size_full().px(px(28.)).justify_center().gap(px(10.))
+        .child(div().w_full().h(px(rules::COMPACT_H)).flex_shrink_0().child(head))
+        .child(buttons)
+        .into_any_element()
 }
 
 /// The level as a line: the part that is filled in the accent colour. `None` width: it takes the room it is given.
@@ -417,9 +490,18 @@ fn capsule(a: &Activity, cover: Option<std::sync::Arc<RenderImage>>, minimal: Op
     if let Activity::Transfer { title, state: TransferState::Running, fraction: Some(_) } = a {
         row = row.child(div().max_w(px(165.)).min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(title.clone()));
     }
-    row = match level {
-        Some(l) => row.child(level_line(l, None, ink)).child(div().min_w(px(36.)).flex_shrink_0().whitespace_nowrap().text_right().font_weight(FontWeight::SEMIBOLD).child(main)),
-        None => row.child(
+    row = match (a, level) {
+        (_, Some(l)) => row.child(level_line(l, None, ink)).child(div().min_w(px(36.)).flex_shrink_0().whitespace_nowrap().text_right().font_weight(FontWeight::SEMIBOLD).child(main)),
+        (Activity::AddOn(n), None) => {
+            // The sender comes first on the quiet line so a long file name never hides it.
+            let detail = second.map_or_else(|| n.app.clone(), |s| format!("{} · {s}", n.app));
+            row.child(
+                v_flex().flex_1().min_w_0()
+                    .child(div().w_full().truncate().line_height(px(16.)).font_weight(FontWeight::SEMIBOLD).child(main))
+                    .child(div().w_full().truncate().text_size(px(11.)).line_height(px(13.)).text_color(ink.quiet).child(detail)),
+            )
+        }
+        (_, None) => row.child(
             h_flex()
                 .flex_1()
                 .min_w_0()
@@ -432,6 +514,13 @@ fn capsule(a: &Activity, cover: Option<std::sync::Arc<RenderImage>>, minimal: Op
     };
     row.children(minimal.map(|m| {
         div().size(px(22.)).flex_shrink_0().rounded_full().bg(ink.track).flex().items_center().justify_center().child(Icon::new(icon_of(m)).size(px(11.)).text_color(ink.quiet))
+            // The circle has no label and belongs to a different activity from the words beside it.
+            .id("hi-minimal")
+            .when(matches!(a, Activity::AddOn(_)) || matches!(m, Activity::AddOn(_)), |d| d.on_mouse_down(MouseButton::Left, |ev, _, cx| {
+                if ev.click_count == 1 {
+                    cx.stop_propagation();
+                }
+            }))
     }))
     .into_any_element()
 }
@@ -521,10 +610,15 @@ fn expanded(
             }))
             .into_any_element()
     });
+    let app = match a {
+        Activity::AddOn(n) => Some(div().truncate().text_size(px(11.)).text_color(ink.quiet).child(n.app.clone()).into_any_element()),
+        _ => app,
+    };
     let head = h_flex()
         .gap(px(10.))
         .items_center()
         .justify_center()
+        .when(matches!(a, Activity::AddOn(_)), |d| d.max_w_full())
         .child(symbol)
         .child(
             v_flex()

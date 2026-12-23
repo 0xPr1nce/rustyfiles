@@ -236,6 +236,7 @@ impl PopupGlass {
                 _ => "the glass engine did not accept the window".into(),
             };
             log::warn!("popup glass: {why}");
+            crate::glass::note_failure(&why);
             rf_win::glass::detach(hwnd); // clears the failed entry
         }
         g
@@ -259,6 +260,7 @@ impl PopupGlass {
             GlassState::Starting => PopupPhase::Starting,
             GlassState::Failed(why) => {
                 log::warn!("popup glass: {why}");
+                crate::glass::note_failure(&why);
                 PopupPhase::Failed
             }
             GlassState::Off => {
@@ -422,6 +424,7 @@ impl WindowGlass {
 
     fn give_up<T: 'static>(&mut self, why: String, window: &mut Window, cx: &mut Context<T>) {
         log::warn!("window glass: giving up on this window, its own material is used: {why}");
+        crate::glass::note_failure(&why);
         self.stop(window);
         self.failed = true;
         cx.notify();
