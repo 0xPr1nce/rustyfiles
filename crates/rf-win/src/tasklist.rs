@@ -88,11 +88,17 @@ impl Task {
 
 /// The style rules alone (testable without windows): owner, extended style.
 pub fn style_is_task(has_owner: bool, ex_style: u32) -> bool {
-    let app = ex_style & WS_EX_APPWINDOW.0 != 0;
-    if app {
+    let tool = ex_style & WS_EX_TOOLWINDOW.0 != 0;
+    let no_activate = ex_style & WS_EX_NOACTIVATE.0 != 0;
+    // A toast banner carries both of these. It is an overlay that never takes focus, so it
+    // gets no button even when it also carries WS_EX_APPWINDOW (issue 5025).
+    if tool && no_activate {
+        return false;
+    }
+    if ex_style & WS_EX_APPWINDOW.0 != 0 {
         return true;
     }
-    !has_owner && ex_style & WS_EX_TOOLWINDOW.0 == 0 && ex_style & WS_EX_NOACTIVATE.0 == 0
+    !has_owner && !tool && !no_activate
 }
 
 /// An untitled window of no size is a helper, not a button (Explorer skips them too). A MINIMIZED one is not: a window without a
@@ -444,6 +450,7 @@ mod tests {
         assert!(style_is_task(true, app), "APPWINDOW forces a button, even owned");
         assert!(style_is_task(false, tool | app), "APPWINDOW wins over TOOLWINDOW");
         assert!(!style_is_task(false, WS_EX_NOACTIVATE.0));
+        assert!(!style_is_task(false, tool | WS_EX_NOACTIVATE.0 | app), "a toast banner gets no button");
     }
 
     #[test]
