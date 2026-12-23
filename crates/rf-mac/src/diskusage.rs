@@ -83,7 +83,9 @@ impl DiskScan {
             .spawn(move || {
                 let root = Path::new(&root);
                 let dev = std::fs::metadata(root).map(|m| m.dev()).unwrap_or(0);
-                let w = Walk { dev, cancelled, entries, bytes, unreadable, linked: Mutex::new(HashSet::new()) };
+                let firmlinks = std::fs::read_to_string("/usr/share/firmlinks").unwrap_or_default();
+                let skip = data_copies(&firmlinks, root);
+                let w = Walk { dev, skip, cancelled, entries, bytes, unreadable, linked: Mutex::new(HashSet::new()) };
                 let name = root.file_name().map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned());
                 let mut node = w.dir(root, name);
                 if !w.cancelled.load(Ordering::Relaxed) {
@@ -204,8 +206,23 @@ fn sort(n: &mut Node, cancelled: &AtomicBool) {
     n.children.par_iter_mut().for_each(|child| sort(child, cancelled));
 }
 
+/// The Data volume's own paths to folders the walk already reaches under `root` through a
+/// firmlink: /Users is also /System/Volumes/Data/Users, on the same device as far as `stat`
+/// says, and counting both doubled the disk. `firmlinks` is /usr/share/firmlinks,
+/// "path<TAB>path on the Data volume" per line.
+fn data_copies(firmlinks: &str, root: &Path) -> HashSet<PathBuf> {
+    firmlinks
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .filter(|(link, _)| Path::new(link).starts_with(root))
+        .map(|(_, target)| Path::new("/System/Volumes/Data").join(target))
+        .collect()
+}
+
 struct Walk {
     dev: u64,
+    /// Folders not walked: the second paths of firmlinked folders (`data_copies`).
+    skip: HashSet<PathBuf>,
     cancelled: Arc<AtomicBool>,
     entries: Arc<AtomicU64>,
     bytes: Arc<AtomicU64>,
@@ -242,7 +259,7 @@ impl Walk {
             let n = e.file_name().to_string_lossy().into_owned();
             if m.is_dir() {
                 // a folder still in the cloud is not walked: that would download it
-                if m.dev() == self.dev && m.st_flags() & SF_DATALESS == 0 {
+                if m.dev() == self.dev && m.st_flags() & SF_DATALESS == 0 && !self.skip.contains(&e.path()) {
                     dirs.push((e.path(), n));
                 }
             } else {
@@ -338,5 +355,19 @@ mod tests {
         assert_eq!(root.size, single);
         assert_eq!(s.unreadable(), 1);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_data_volume_is_not_counted_twice() {
+        let links = "/Users\tUsers\n/usr/local\tusr/local\n";
+        let skipped = |root: &str| {
+            let mut v: Vec<String> = data_copies(links, Path::new(root)).iter().map(|p| p.display().to_string()).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(skipped("/"), ["/System/Volumes/Data/Users", "/System/Volumes/Data/usr/local"]);
+        assert_eq!(skipped("/usr"), ["/System/Volumes/Data/usr/local"]);
+        assert!(skipped("/System").is_empty());
+        assert!(skipped("/System/Volumes/Data").is_empty());
     }
 }
