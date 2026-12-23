@@ -547,6 +547,8 @@ pub(crate) struct OpView {
     pub can_undo: bool,
     pub action: Option<ResultAction>,
     pub brief: xfer::Brief,
+    /// How long it ran, once it has ended.
+    pub took_ms: Option<u64>,
 }
 
 impl OpState {
@@ -584,6 +586,7 @@ impl OpState {
             can_undo,
             action: self.action.clone(),
             brief: xfer::Brief { running, noticed: ran_ms >= xfer::CARD_APPEAR_MS, asking: question.is_some(), failed: matches!(self.phase, OpPhase::Failed(_)), dismissed: self.dismissed },
+            took_ms: self.ended.map(|_| ran_ms),
         }
     }
 }
@@ -2530,7 +2533,10 @@ fn render_op(ops: &Entity<Ops>, op: &OpState, p: &Palette, cx: &App) -> AnyEleme
             };
             (text, p.text_secondary, L::LoaderCircle)
         }
-        OpPhase::Done => (t!("Tamamlandı").to_string(), p.accent, L::CircleCheck),
+        OpPhase::Done => (match op.ended {
+            Some(end) => completed_in(end.duration_since(op.started).as_millis() as u64),
+            None => t!("Tamamlandı").to_string(),
+        }, p.accent, L::CircleCheck),
         OpPhase::Cancelled => (t!("İptal edildi").to_string(), p.text_secondary, L::CircleSlash),
         OpPhase::Failed(e) => (format!("{} {}", t!("Hata:"), crate::i18n::td(e)), p.danger, L::CircleAlert),
     };
@@ -2679,6 +2685,35 @@ pub(crate) fn fmt_duration(secs: f32) -> String {
     fmt_duration_with(secs, (crate::t!("sn"), crate::t!("dk"), crate::t!("sa")))
 }
 
+/// "200 ms içinde tamamlandı": a finished job says how long it took (the owner, 2026-12-23), as one text with the time inside it for
+/// the same reason as `time_left`.
+pub(crate) fn completed_in(ms: u64) -> String {
+    crate::t!("{t} içinde tamamlandı").replace("{t}", &took_text_with(ms, (crate::t!("sn"), crate::t!("dk"), crate::t!("sa")), rf_core::format::decimal_mark()))
+}
+
+/// The exact time a finished job ran: milliseconds under a second, one decimal under ten seconds, then whole seconds, minutes
+/// and hours. Unlike `fmt_duration` it is a measurement, not an estimate, so no "~". Pure: unit labels and the decimal separator
+/// are parameters.
+fn took_text_with(ms: u64, (sec, min, hour): (&str, &str, &str), dec: char) -> String {
+    if ms < 1000 {
+        return format!("{ms} ms");
+    }
+    if ms < 10_000 {
+        let tenths = (ms + 50) / 100;
+        return format!("{}{dec}{} {sec}", tenths / 10, tenths % 10);
+    }
+    let s = (ms + 500) / 1000;
+    match s {
+        0..=59 => format!("{s} {sec}"),
+        60..=3599 if s % 60 == 0 => format!("{} {min}", s / 60),
+        60..=3599 => format!("{} {min} {} {sec}", s / 60, s % 60),
+        _ => {
+            let m = (s + 30) / 60;
+            if m % 60 == 0 { format!("{} {hour}", m / 60) } else { format!("{} {hour} {} {min}", m / 60, m % 60) }
+        }
+    }
+}
+
 /// "~3 dk kaldı": the time a job still needs. One text with the time inside it, so each language puts its word where it belongs
 /// ("Noch ~3 Min"). WHY (issue 314): the word alone, "left" in English, came back from the translations as the left SIDE
 /// ("3 min Gauche"), in some thirty languages.
@@ -2708,6 +2743,24 @@ mod tests {
     use rf_core::transfer::{self as xfer, Stage};
     use rf_win::fastcopy::Resolve;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_finished_job_says_how_long_it_took() {
+        let t = |ms| super::took_text_with(ms, ("s", "min", "h"), '.');
+        assert_eq!(t(0), "0 ms");
+        assert_eq!(t(200), "200 ms");
+        assert_eq!(t(999), "999 ms");
+        assert_eq!(t(1000), "1.0 s");
+        assert_eq!(t(4249), "4.2 s");
+        assert_eq!(t(9_960), "10.0 s");
+        assert_eq!(t(10_000), "10 s");
+        assert_eq!(t(42_400), "42 s");
+        assert_eq!(t(60_000), "1 min");
+        assert_eq!(t(185_000), "3 min 5 s");
+        assert_eq!(t(3_600_000), "1 h");
+        assert_eq!(t(3_720_000), "1 h 2 min");
+        assert_eq!(super::took_text_with(4249, ("sn", "dk", "sa"), ','), "4,2 sn");
+    }
 
     #[test]
     fn the_verifying_label_is_translated_and_a_file_name_is_left_alone() {

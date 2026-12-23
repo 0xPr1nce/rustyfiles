@@ -1598,6 +1598,21 @@ fn is_device_folder(loc: &Location) -> bool {
     matches!(loc, Location::Shell { parsing, .. } if parsing.starts_with("::") && !loc.is_this_pc())
 }
 
+/// Drives appear in This PC under a localized label. Keep the root as the key for that row.
+pub(crate) fn selection_for(p: &Path) -> Option<(Location, String)> {
+    if let (Some(dir), Some(name)) = (p.parent(), p.file_name()) {
+        return Some((Location::Path(dir.to_path_buf()), name.to_string_lossy().into_owned()));
+    }
+    #[cfg(windows)]
+    if p.is_absolute() && p.parent().is_none()
+        && let Some(std::path::Component::Prefix(prefix)) = p.components().next()
+        && let std::path::Prefix::Disk(letter) | std::path::Prefix::VerbatimDisk(letter) = prefix.kind()
+    {
+        return Some((Location::this_pc(), format!("{}:\\", letter as char)));
+    }
+    None
+}
+
 /// What a launch message opens: a folder (or Home), and maybe a name to select there.
 pub fn parse_launch(msg: &str) -> (Location, Option<String>) {
     let m = msg.trim();
@@ -1613,11 +1628,8 @@ pub fn parse_launch(msg: &str) -> (Location, Option<String>) {
     if m.starts_with("::") {
         return (Location::Shell { parsing: m.to_string(), name: String::new() }, None);
     }
-    if let Some(file) = m.strip_prefix(SELECT_PREFIX) {
-        let p = PathBuf::from(file);
-        if let (Some(dir), Some(name)) = (p.parent(), p.file_name()) {
-            return (Location::Path(dir.to_path_buf()), Some(name.to_string_lossy().into_owned()));
-        }
+    if let Some((parent, name)) = m.strip_prefix(SELECT_PREFIX).and_then(|file| selection_for(Path::new(file))) {
+        return (parent, Some(name));
     }
     if m.is_empty() { (Location::Home, None) } else { (Location::Path(PathBuf::from(m)), None) }
 }
@@ -1962,7 +1974,7 @@ fn launch_window_start(msg: &str, has_browser_window: bool, loc: Location, prefs
         // A Win+E that names a place must not replace the saved tabs when reopening from the background (issue 1516).
         // Clicking This PC asks for the same place by another name (issue 3333): the saved tabs come back and the
         // clicked place is the tab in front, instead of the last tab standing in for it.
-        if (msg.trim() == WIN_E_ARG || loc == Location::this_pc()) && can_restore_win_e_session(prefs) {
+        if (msg.trim() == WIN_E_ARG || loc == Location::this_pc() && !msg.starts_with(SELECT_PREFIX)) && can_restore_win_e_session(prefs) {
             return WindowStart::RestoreAndAdd(loc);
         }
     }
@@ -1985,7 +1997,7 @@ pub(crate) fn names_no_folder(msg: &str) -> bool {
 /// buttons, a shortcut to `shell:MyComputerFolder` or `::{20D04FE0-...}`): This PC opens as Home then, so such a request has nothing
 /// to show that Home does not, and it got a Home tab per start.
 pub(crate) fn names_no_folder_for(msg: &str, this_pc_opens_home: bool) -> bool {
-    names_no_folder(msg) || (this_pc_opens_home && parse_launch(msg).0.is_this_pc())
+    names_no_folder(msg) || (this_pc_opens_home && !msg.starts_with(SELECT_PREFIX) && parse_launch(msg).0.is_this_pc())
 }
 
 pub fn route_ipc(msg: String, cx: &mut App) {
@@ -11330,7 +11342,8 @@ impl Workspace {
     /// The glass is not kept: the engine lets go of the window, the settings page gets the reason and the next render puts Mica on. The
     /// saved setting stays; choosing it again (or another one and back) tries again.
     fn give_up_glass(&mut self, why: String, cx: &mut Context<Self>) {
-        log::warn!("glass: giving up on this window, Mica is used: {why}");
+        log::warn!("glass: giving up on this window, Acrylic is used: {why}");
+        crate::glass::note_failure(&why);
         if std::mem::take(&mut self.glass_cloaked) && self.glass_hwnd != 0 {
             rf_win::glass::set_opening(self.glass_hwnd, false);
             rf_win::window::set_cloaked(self.glass_hwnd, false);
@@ -11457,7 +11470,8 @@ impl Render for Workspace {
             self.glass_failed = false;
         }
         let backdrop = if crate::glass::forced() { BackdropPref::Glass } else { backdrop };
-        let backdrop = if backdrop == BackdropPref::Glass && self.glass_failed { BackdropPref::Mica } else { backdrop };
+        // (a window whose glass failed, or HyperGlass without the graphics card: Acrylic, the nearest material, see `rf_settings::glass_gpu`)
+        let backdrop = if backdrop == BackdropPref::Glass && (self.glass_failed || !crate::settings::glass_gpu()) { BackdropPref::Acrylic } else { backdrop };
         // (and it asks for no glass, Acrylic or tinted Mica of its own: the palette paints it; so does the pure black theme, whose
         // black must not let anything through)
         let black = crate::settings::theme_override() == crate::settings::ThemePref::Black;
@@ -12931,6 +12945,16 @@ mod launch_tests {
 
     use rf_core::Location;
     use std::path::PathBuf;
+
+    #[test]
+    #[cfg(windows)]
+    fn selecting_a_drive_names_its_row_even_when_this_pc_opens_home() {
+        let msg = format!(r"{SELECT_PREFIX}D:\");
+        assert_eq!(parse_launch(&msg), (Location::this_pc(), Some(r"D:\".into())));
+        assert!(!super::names_no_folder_for(&msg, true));
+        assert_eq!(super::selection_for(std::path::Path::new(r"\\server\share")), None);
+        assert_eq!(parse_launch(&format!(r"{SELECT_PREFIX}D:\snips\")), (Location::Path(r"D:\".into()), Some("snips".into())));
+    }
 
     #[test]
     fn select_messages() {
