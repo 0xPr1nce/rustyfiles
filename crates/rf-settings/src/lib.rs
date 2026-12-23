@@ -2353,7 +2353,7 @@ pub struct Settings {
     /// That turn happened and its notice (`notices`) is still to be shown.
     pub live_wallpaper_notice_due: bool,
     /// A request, taken once: the next time rustyfiles' own desktop starts, it takes the icon positions of Windows' desktop again (as the
-    /// first start does) and clears this. Off by itself afterwards.
+    /// first start does) and clears this. Off by itself afterwards; a copy that fails leaves it on for the start after.
     pub desktop_copy_windows: bool,
 
     // ---- Ferry (sending files to rustyfiles on the network's other devices; Settings -> "Ferry"; crates/rf-nearby and ferry.rs)
