@@ -245,13 +245,29 @@ pub(crate) fn popup_material(choice: MenuMaterial) -> rf_ui::look::Material {
 
 /// Resolve the same palette as the windows, including the theme folder's accent.
 pub fn apply_window_theme(cx: &mut App) {
+    let family = refresh_interface_font(cx);
+    #[cfg(windows)]
+    if let Some(panel) = crate::dock::panel_theme(cx) {
+        return panel.install(family, cx);
+    }
+    let mut p = crate::theme::Palette::for_appearance(cx.global::<Settings>().theme, || cx.window_appearance());
+    crate::themes::apply(&mut p);
+    p.install(family, cx);
+}
+
+/// The dock can change the component theme for its own panels. Keep the desktop's copy of the interface font independent of it.
+pub(crate) struct InterfaceFont(pub SharedString);
+impl Global for InterfaceFont {}
+
+/// The interface font as Settings choose it (a theme's own, the chosen family, Explorer's Segoe UI or the system's), kept as the
+/// desktop's own copy too.
+pub(crate) fn refresh_interface_font(cx: &mut App) -> SharedString {
     // A theme overrides the chosen family only while it is active and the family is available.
-    let explorer_font = {
-        let s = cx.global::<Settings>();
-        s.windows_file_explorer_theme && s.explorer_metrics
-    };
     crate::themes::prepare_font(cx);
-    let family = if let Some(f) = crate::themes::font().or_else(|| cx.global::<Settings>().font.clone()) {
+    let s = cx.global::<Settings>();
+    let explorer_font = s.windows_file_explorer_theme && s.explorer_metrics;
+    let chosen = crate::themes::font().or_else(|| s.font.clone());
+    let family: SharedString = if let Some(f) = chosen {
         // the built-in Inal Sans is loaded only when it is the chosen font
         crate::ui_font::prepare(&f, cx);
         f.into()
@@ -262,13 +278,8 @@ pub fn apply_window_theme(cx: &mut App) {
     } else {
         rf_ui::theme::system_font(cx)
     };
-    #[cfg(windows)]
-    if let Some(panel) = crate::dock::panel_theme(cx) {
-        return panel.install(family, cx);
-    }
-    let mut p = crate::theme::Palette::for_appearance(cx.global::<Settings>().theme, || cx.window_appearance());
-    crate::themes::apply(&mut p);
-    p.install(family, cx);
+    cx.set_global(InterfaceFont(family.clone()));
+    family
 }
 
 /// Rasterize the common pack icons before the next paint. A new pack (or a new light/dark variant)

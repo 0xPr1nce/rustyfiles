@@ -2641,6 +2641,10 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
     fresh.apply_side_effects();
     let new = Prefs::of(&fresh);
     cx.set_global(fresh);
+    // The desktop follows the file manager's font, even while a dock panel has its own input theme.
+    if super::parts::runs(cx.global::<Settings>(), super::parts::Part::Desktop) {
+        crate::settings::refresh_interface_font(cx);
+    }
     // the accent the user chose for rustyfiles is the dock's too: its colours are read again when it changed
     if let Some(env) = cx.try_global::<Env>()
         && env.accent != rf_win::accent::color()
