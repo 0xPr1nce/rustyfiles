@@ -330,7 +330,16 @@ impl Render for HyperView {
             self.scrub = None;
         }
         let app_icon = player.as_ref().and_then(|p| self.app_icon_of(&p.aumid));
-        let body = if form == Form::Expanded {
+        let notice_id = match &a {
+            Activity::AddOn(n) if n.v == 2 && form != Form::Hidden => cx.global::<super::Hyper>().notice_id,
+            _ => 0,
+        };
+        // Keep the compact row until the spring has made room for both lines and their hit boxes.
+        let body = if let Activity::AddOn(n) = &a && !n.actions.is_empty() && notice_id != 0 && cap[3] >= 96.0 {
+            self.note_track(&a, None);
+            let head = capsule(&a, None, minimal.as_ref(), ink);
+            notice_card(head, notice_id, &n.actions, &look, cx)
+        } else if form == Form::Expanded {
             expanded(&a, cover, player, app_icon, self.scrub, self.bar.clone(), ink, cx)
         } else {
             self.note_track(&a, cover.clone());
@@ -372,8 +381,9 @@ impl Render for HyperView {
             .child(
                 // (the content fades in as the capsule opens: nothing is squeezed while it is still a pill)
                 div().absolute().left(px(cap[0])).top(px(cap[1])).w(px(cap[2])).h(px(cap[3])).overflow_hidden().opacity(if cap[3] < 20.0 { 0.0 } else { 1.0 }).child(body)
-                .id("hyperisland-body")
+                .id(("hyperisland-body", notice_id))
                 .cursor_pointer()
+                .when(notice_id != 0, |d| d.on_hover(move |over, _, cx| super::hover_notice(notice_id, *over, cx)))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     if ev.click_count >= 2 {
@@ -398,7 +408,7 @@ impl Render for HyperView {
                         let _ = this.update_in(cx, |this, window, cx| {
                             this.pending_click = None;
                             if let Some(n) = notice {
-                                cx.background_executor().spawn(async move { super::open::follow(n) }).detach();
+                                cx.background_executor().spawn(async move { super::open::follow(n, None) }).detach();
                                 return;
                             }
                             if matches!(super::model(cx).and_then(|m| m.compact()), Some(Activity::AddOn(_))) {
@@ -414,6 +424,45 @@ impl Render for HyperView {
             )
             .into_any_element()
     }
+}
+
+/// Give the words and the buttons separate lines, inset from the round ends even at maximum label length.
+fn notice_card(head: AnyElement, id: usize, actions: &[rules::notice::Action], look: &Look, cx: &mut Context<HyperView>) -> AnyElement {
+    let (hover, pressed) = (look.pal.hover_fill().hsla(), look.pal.pressed_fill().hsla());
+    let mut buttons = h_flex().w_full().gap(px(8.)).justify_center();
+    for (i, action) in actions.iter().enumerate() {
+        let action = action.clone();
+        let button = div()
+            // A second check can finish during a press and change which action is first.
+            .id(("hi-action", actions.len() * 2 + i))
+            .min_w_0()
+            .max_w(relative(if actions.len() == 2 { 0.48 } else { 1.0 }))
+            .h(px(28.))
+            .px(px(12.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .cursor_pointer()
+            .bg(look.pal.field_fill().hsla())
+            .hover(move |s| s.bg(hover))
+            .active(move |s| s.bg(pressed))
+            .child(div().min_w_0().truncate().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(action.label.clone()))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.pending_click = None;
+            }))
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.stop_propagation();
+                let action = action.clone();
+                cx.defer(move |cx| super::press_notice(id, action, cx));
+            }));
+        buttons = buttons.child(button);
+    }
+    v_flex().size_full().px(px(28.)).justify_center().gap(px(10.))
+        .child(div().w_full().h(px(rules::COMPACT_H)).flex_shrink_0().child(head))
+        .child(buttons)
+        .into_any_element()
 }
 
 /// The level as a line: the part that is filled in the accent colour. `None` width: it takes the room it is given.

@@ -21,6 +21,7 @@ use std::time::Duration;
 
 use gpui_kit::*;
 use rf_win::dock::hyperisland::{self as rules, Activity, Form, Island};
+use rf_win::dock::hyperisland::notice::{Action, Notice};
 use rf_win::dock::layout::Rect;
 use rf_win::dock::panel as geo;
 
@@ -52,6 +53,7 @@ struct Hyper {
     window: WindowHandle<HyperView>,
     hwnd: isize,
     model: Island,
+    notice_id: usize,
     /// The window is on the screen (or on its way out).
     shown: bool,
     /// The closing motion is running: the window is hidden when it ends.
@@ -110,6 +112,7 @@ fn start(cx: &mut App) {
         window,
         hwnd,
         model: Island::new(),
+        notice_id: 0,
         shown: false,
         closing: false,
         timer: None,
@@ -213,6 +216,59 @@ fn refresh(cx: &mut App) {
     refresh_with_notice(None, cx);
 }
 
+fn show_notice(mut notice: Notice, now: u64, cx: &mut App) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    // A lookup can outlive even the Dock window. Never attach its result to a later snip.
+    static NEXT: AtomicUsize = AtomicUsize::new(1);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let actions = std::mem::take(&mut notice.actions);
+    let app = notice.app.clone();
+    let Some(h) = hyper_mut(cx) else { return };
+    h.notice_id = id;
+    h.model.tick(now);
+    h.model.push(Activity::AddOn(notice), now);
+
+    // The pipe has its answer already. A slow share must not hold up the other button.
+    for (index, action) in actions.into_iter().enumerate() {
+        let app = app.clone();
+        cx.spawn(async move |cx| {
+            let checked = cx.background_executor().spawn(async move {
+                open::available(&app, &action).then_some(action)
+            }).await;
+            let Some(action) = checked else { return };
+            cx.update(|cx| {
+                let Some(h) = hyper_mut(cx) else { return };
+                if h.notice_id != id || !h.model.add_notice_action(index, action) {
+                    return;
+                }
+                // Only the first button changes the size. Let the spring finish its trip.
+                if let Some(Activity::AddOn(n)) = h.model.compact() && h.model.form() != Form::Hidden {
+                    if n.actions.len() == 1 { refresh(cx) } else { redraw(cx) }
+                }
+            });
+        }).detach();
+    }
+}
+
+fn hover_notice(id: usize, over: bool, cx: &mut App) {
+    if let Some(h) = hyper_mut(cx) && h.notice_id == id {
+        h.model.hover_notice(over, backdrop::now_ms());
+        schedule(cx);
+    }
+}
+
+fn press_notice(id: usize, action: Action, cx: &mut App) {
+    let Some(h) = hyper_mut(cx) else { return };
+    let Some(Activity::AddOn(n)) = h.model.compact() else { return };
+    if h.notice_id != id || h.model.form() == Form::Hidden || !n.actions.contains(&action) {
+        return;
+    }
+    let notice = n.clone();
+    h.model.dismiss_notice(backdrop::now_ms());
+    cx.background_executor().spawn(async move { open::follow(notice, Some(action)) }).detach();
+    refresh(cx);
+}
+
 /// Decide on the same monitor and full-screen rule as the other alerts. Dropping a request
 /// before accepting it answers "off" and leaves nothing to pop up later.
 fn refresh_with_notice(request: Option<rules::pipe::Request>, cx: &mut App) {
@@ -258,14 +314,14 @@ fn refresh_with_notice(request: Option<rules::pipe::Request>, cx: &mut App) {
         if host::island_glass(Kind::Middle, cx).is_none() {
             return;
         }
-        let Some(h) = hyper_mut(cx) else { return };
         let Some(notice) = request.accept() else { return };
-        h.model.tick(now);
-        h.model.push(Activity::AddOn(notice), now);
+        show_notice(notice, now, cx);
     }
     let Some(model) = model(cx) else { return };
     let Some(a) = model.compact() else { return };
-    let target = rules::rect_sized(model.form(), a.kind(), rules::content_width(a), anchor, scale, full_screen);
+    // Borrow the expanded form's space for the button row without taking focus or freezing all timers.
+    let size = if matches!(a, Activity::AddOn(n) if !n.actions.is_empty()) { Form::Expanded } else { model.form() };
+    let target = rules::rect_sized(size, a.kind(), rules::content_width(a), anchor, scale, full_screen);
     // the window: centred on the capsule's place, as large as the largest capsule, standing on the same bottom edge
     let (fw, fh) = frame_size();
     let (fw, fh) = ((fw * scale).round() as i32, (fh * scale).round() as i32);
