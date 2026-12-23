@@ -144,6 +144,7 @@ pub enum Form {
 pub struct Island {
     live: Vec<(Activity, u64)>,
     expanded: bool,
+    notice_hovered: bool,
     /// The user closed it with a double click: the activities stay (and their times run), nothing shows until the next double click
     /// or the next news.
     closed: bool,
@@ -158,6 +159,7 @@ impl Island {
 
     /// `a` happened at `now_ms`: it takes the compact place (replacing one of its kind) and its time starts again.
     pub fn push(&mut self, a: Activity, now_ms: u64) {
+        self.hover_notice(false, now_ms);
         let kind = a.kind();
         self.live.retain(|(x, _)| x.kind() != kind);
         let until = now_ms + a.lifetime();
@@ -190,13 +192,46 @@ impl Island {
         }
     }
 
+    /// The checks can finish in either order, even while another activity is in front.
+    pub fn add_notice_action(&mut self, index: usize, action: notice::Action) -> bool {
+        for (a, _) in &mut self.live {
+            if let Activity::AddOn(n) = a {
+                n.actions.insert(index.min(n.actions.len()), action);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Only the notice under the pointer gets more time. Other activities keep their deadlines.
+    pub fn hover_notice(&mut self, over: bool, now_ms: u64) {
+        if over == self.notice_hovered || self.closed {
+            return;
+        }
+        if let Some((Activity::AddOn(n), until)) = self.live.first_mut() && n.v == 2 {
+            self.notice_hovered = over;
+            if !over {
+                *until = now_ms + n.ms;
+            }
+        }
+    }
+
+    pub fn dismiss_notice(&mut self, now_ms: u64) {
+        if !self.closed && matches!(self.compact(), Some(Activity::AddOn(_))) {
+            self.collapse(now_ms);
+            self.live.remove(0);
+            self.notice_hovered = false;
+            self.turns = 0;
+        }
+    }
+
     /// Lets the times run to `now_ms`: what is over goes. True when something went. Nothing goes while expanded.
     pub fn tick(&mut self, now_ms: u64) -> bool {
         if self.expanded {
             return false;
         }
         let before = self.live.len();
-        self.live.retain(|(_, until)| *until > now_ms);
+        self.live.retain(|(a, until)| *until > now_ms || (self.notice_hovered && matches!(a, Activity::AddOn(_))));
         if self.live.is_empty() {
             self.closed = false;
             self.turns = 0;
@@ -234,6 +269,7 @@ impl Island {
         if self.live.is_empty() {
             return;
         }
+        self.hover_notice(false, now_ms);
         self.expanded = false;
         if self.closed {
             self.closed = false;
@@ -272,12 +308,13 @@ impl Island {
 
     /// When the next activity is over (`None`: nothing will change by itself: empty, or expanded).
     pub fn next_deadline(&self) -> Option<u64> {
-        if self.expanded { None } else { self.live.iter().map(|(_, until)| *until).min() }
+        if self.expanded { None } else { self.live.iter().skip(usize::from(self.notice_hovered)).map(|(_, until)| *until).min() }
     }
 
     /// Everything goes at once (the switch turned off, the Dock closing).
     pub fn clear(&mut self) {
         self.live.clear();
+        self.notice_hovered = false;
         self.expanded = false;
         self.closed = false;
         self.turns = 0;
