@@ -57,10 +57,14 @@ fn fit(w: u32, h: u32, max_side: u32) -> (u32, u32) {
 }
 
 fn shrink_fast(img: RgbaImage, max_side: u32, use_alpha: bool, filter: fast_image_resize::FilterType) -> RgbaImage {
+    let (nw, nh) = fit(img.width(), img.height(), max_side);
+    shrink_to(img, nw, nh, use_alpha, filter)
+}
+
+fn shrink_to(img: RgbaImage, nw: u32, nh: u32, use_alpha: bool, filter: fast_image_resize::FilterType) -> RgbaImage {
     use fast_image_resize::{PixelType, ResizeAlg, ResizeOptions, Resizer, images};
 
     let (w, h) = img.dimensions();
-    let (nw, nh) = fit(w, h, max_side);
     if (nw, nh) == (w, h) {
         return img;
     }
@@ -507,9 +511,14 @@ pub(crate) fn bgra_within(img: RgbaImage, max_side: u32) -> Bgra {
 }
 
 pub(crate) fn raw_jpeg_within(img: RgbaImage, max_side: u32) -> Bgra {
-    // Embedded JPEGs are opaque. Keep fine edges in the thumbnail without
-    // changing the faster first frame in DirectLook.
-    to_bgra(shrink_fast(img, max_side, false, fast_image_resize::FilterType::CatmullRom))
+    use fast_image_resize::FilterType::CatmullRom;
+
+    // Each pass rounds and clips to eight bits. Fit rows first to match
+    // horizontal-first bicubic sampling at fine colour edges (#5178).
+    let h = img.height();
+    let (nw, nh) = fit(img.width(), h, max_side);
+    let rows = shrink_to(img, nw, h, false, CatmullRom);
+    to_bgra(shrink_to(rows, nw, nh, false, CatmullRom))
 }
 
 fn psd(bytes: &[u8], max_side: u32) -> anyhow::Result<Decoded> {
@@ -1047,6 +1056,17 @@ mod tests {
         assert_eq!(out.dimensions(), (8, 50));
         assert_eq!(*out.get_pixel(4, 5), image::Rgba([220, 20, 30, 255]));
         assert_eq!(out.get_pixel(4, 45).0[3], 0);
+    }
+
+    #[test]
+    fn raw_thumbnail_fits_rows_before_columns() {
+        let img = RgbaImage::from_fn(4, 4, |x, y| {
+            let red = if (y < 3 && x == 3) || (y == 3 && x == 0) { 255 } else { 0 };
+            image::Rgba([red, 0, 0, 255])
+        });
+        let small = raw_jpeg_within(img, 2);
+        let reds: Vec<_> = small.data.chunks_exact(4).map(|p| p[2]).collect();
+        assert_eq!(reds, [0, 121, 54, 63]);
     }
 
     #[test]
