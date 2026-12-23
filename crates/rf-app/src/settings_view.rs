@@ -7384,7 +7384,7 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
                 let _ = rf_win::shell::open(std::path::Path::new(&url));
             });
         }),
-        link_row(p, "gh-idea", L::Lightbulb, t!("Öneride bulun"), None, |_, _| open_url(IDEAS_URL)),
+        link_row(p, "gh-idea", L::Sparkles, t!("Öneride bulun"), None, |_, _| open_url(IDEAS_URL)),
         link_row(p, "gh-notes", L::ScrollText, t!("Sürüm notları"), None, |_, _| open_url(RELEASES_URL)),
         section(p, t!("Topluluk")),
         link_row(p, "site", L::Globe, t!("Web sitesi"), Some("rustyfiles.com"), |_, _| open_url(SITE_URL)),
