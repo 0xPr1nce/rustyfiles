@@ -6122,7 +6122,17 @@ impl Workspace {
                     )
                     .children(session_label)
                     .children(tabs)
-                    .children(new_tab),
+                    .children(new_tab)
+                    // a tab let go of on the bar's empty part, after the last tab, goes to the end (Discord, 2026-12-23: it did
+                    // nothing). A tab under the pointer takes the drop first; this is no window-moving hitbox (no occlude). Not with
+                    // the tabs in a column: those are not on this bar.
+                    .when(!vertical_tabs, |d| {
+                        d.on_drop(cx.listener(|this, d: &TabDrag, window, cx| {
+                            hide_tab_drag_popup(cx);
+                            let last = this.tabs.len().saturating_sub(1);
+                            this.move_tab(d.ix, last, window, cx)
+                        }))
+                    }),
         )
     }
 
