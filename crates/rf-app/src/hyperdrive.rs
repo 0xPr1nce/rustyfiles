@@ -438,7 +438,6 @@ fn remaining(deadline: Instant) -> Result<Duration, CloudError> {
 
 fn program() -> Option<std::path::PathBuf> {
     crate::addons::program(ID)
-        .filter(|p| p.file_name().is_some_and(|s| s.eq_ignore_ascii_case(std::ffi::OsStr::new("rclone.exe"))))
 }
 
 // Keep the existing config, lock and staging files together even when the

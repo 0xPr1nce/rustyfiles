@@ -396,6 +396,8 @@ fn refresh_list(cx: &mut App) {
     }
     st.refreshing = true;
     st.refresh_error = None;
+    // Refresh also picks up a helper restored or removed outside this window.
+    st.hyperdrive_seen = None;
     st.up_to_date.clear();
     cx.refresh_windows();
     cx.spawn(async move |cx| {
@@ -427,6 +429,7 @@ fn refresh_list(cx: &mut App) {
 /// What the add-on is for, in the user's language (the list's own words are English).
 fn description(id: &str) -> Option<&'static str> {
     match id {
+        "hyperdrive" => Some(t!("Google Drive, OneDrive, Dropbox ve diğer bulut hesaplarınızdaki klasörlere göz atın ve dosya aktarın.")),
         "hyperdownload" => Some(t!("İndirme yöneticisi: bir dosyayı birçok bağlantıyla birden indirir, duraklatılıp kaldığı yerden sürdürülür; torrent ve magnet bağlantılarını da indirir")),
         "hypertask" => Some(t!("Görev yöneticisi: çalışan işlemler, hizmetler ve işlemci, bellek, disk, ağ ve ekran kartı kullanımı")),
         "inalterm" => Some(t!("Terminal: bölünmüş paneller, dosya ağacı, HyperGlass ve Zed temaları")),
@@ -437,6 +440,7 @@ fn description(id: &str) -> Option<&'static str> {
 /// What the add-on does, at length: our own words for our own add-ons (in the user's language), else the list's.
 fn details(info: &AddonInfo) -> Option<String> {
     let own = match info.id.as_str() {
+        "hyperdrive" => Some(t!("hyperdrive, rclone kullanır. Bulut klasörlerini sekmelerde açabilir, aktarımları Durum Merkezi'nde izleyebilirsiniz. hyperdrive'ı kaldırsanız da hesaplarınız rclone yapılandırmasında kalır.")),
         "hyperdownload" => Some(t!("Tarayıcının indirmelerini devralan indirme yöneticisi. Bir dosyayı birçok bağlantıya bölerek indirir; duraklatılan ya da kesilen indirme kaldığı yerden sürer. Torrent dosyalarını ve magnet bağlantılarını da indirir. İndirilenler rustyfiles'ın içinde, kendi sayfasında listelenir.")),
         "hypertask" => Some(t!("Windows Görev Yöneticisi'nin yerine geçebilen görev yöneticisi: çalışan işlemleri ve hizmetleri listeler; işlemci, bellek, disk, ağ ve ekran kartı kullanımını gösterir.")),
         "inalterm" => Some(t!("Bir terminal: panelleri bölünebilir, yanında bir dosya ağacı vardır; HyperGlass zeminini ve Zed temalarını kullanır.")),
@@ -448,6 +452,7 @@ fn details(info: &AddonInfo) -> Option<String> {
 /// How the add-on is used once it is installed: our own words for our own add-ons, else the list's.
 fn usage(info: &AddonInfo) -> Option<String> {
     let own = match info.id.as_str() {
+        "hyperdrive" => Some(t!("Kurulumdan sonra aşağıdaki “hyperdrive hesaplarını göster” seçeneğini açın. Bir hesap ekleyip kenar çubuğundan seçin.")),
         "hyperdownload" => Some(t!("Kurulunca kenar çubuğuna HyperDownload satırı gelir; indirmeler orada görünür. Tarayıcıdan indirme alması için aşağıdaki tarayıcı uzantısını tarayıcınıza yükleyin. İndirme klasörünü ve sayfanın sekmede mi ayrı pencerede mi açılacağını aşağıdaki ayarlardan seçersiniz.")),
         "hypertask" => Some(t!("Aç düğmesiyle ya da Başlat menüsünden başlatılır; isterseniz masaüstüne kısayolu konur. Aşağıdaki ayar açıkken Dock'un sağ tık menüsündeki ve Başlat'taki Görev Yöneticisi de HyperTask'ı açar.")),
         "inalterm" => Some(t!("Aç düğmesiyle ya da Başlat menüsünden başlatılır. Kuruluyken rustyfiles'ın terminal seçiminde de yer alır: \"Terminalde aç\" komutu klasörü inalterm'de açabilir.")),
@@ -559,10 +564,16 @@ fn decode_shot(bytes: &[u8]) -> Option<(Arc<RenderImage>, f32)> {
 /// Installs or updates `info` with the add-on stopped for it. HyperDownload, when it runs, is asked to end (it saves its list of
 /// downloads and takes them up again when it starts), the new version goes in beside the old one, and it is started again when it was
 /// running. Before this an update left the old version running until the next start of the PC or of the add-on. Blocking.
-pub(crate) fn install_blocking(info: &AddonInfo, progress: &dyn Fn(u64, u64), cancelled: &dyn Fn() -> bool) -> Result<(), String> {
+pub(crate) fn install_blocking(info: &AddonInfo, update_only: bool, progress: &dyn Fn(u64, u64), cancelled: &dyn Fn() -> bool) -> Result<(), String> {
     #[cfg(windows)]
     if info.id == crate::hyperdrive::ID {
-        return crate::hyperdrive::change_files(|| addons::install(info, progress, cancelled).map(|_| ()), false);
+        return crate::hyperdrive::change_files(|| {
+            // A queued update can outlive removal. Check again under the same lock as Remove.
+            if update_only && !newer_than_installed(info, addons::installed(&info.id).as_ref()) {
+                return Ok(());
+            }
+            addons::install(info, progress, cancelled).map(|_| ())
+        }, false);
     }
     let hd = info.id == crate::hyperdownload::ID;
     let was_running = hd
@@ -617,11 +628,15 @@ fn hd_busy() -> bool {
         .is_some_and(|list| downloading(&list))
 }
 
+fn newer_than_installed(info: &AddonInfo, have: Option<&addons::Installed>) -> bool {
+    have.is_some_and(|h| addons::newer(&info.version, &h.version))
+}
+
 /// The installed add-ons the list has a newer version of, for this processor.
 fn updates_in(m: &Manifest, mut installed: impl FnMut(&str) -> Option<addons::Installed>) -> Vec<AddonInfo> {
     m.addons
         .iter()
-        .filter(|i| i.file().is_some() && installed(&i.id).is_some_and(|h| addons::newer(&i.version, &h.version)))
+        .filter(|i| i.file().is_some() && newer_than_installed(i, installed(&i.id).as_ref()))
         .cloned()
         .collect()
 }
@@ -695,13 +710,13 @@ fn update_now(info: AddonInfo, cx: &mut App) {
         title,
         move |t| {
             let progress = |done: u64, total: u64| (t.on_progress)((total / 1024) as u32, (done / 1024) as u32, None);
-            install_blocking(&info, &progress, &|| t.cancel.load(Ordering::Relaxed)).map(|_| true).map_err(|e| anyhow::anyhow!(e))
+            install_blocking(&info, true, &progress, &|| t.cancel.load(Ordering::Relaxed)).map(|_| true).map_err(|e| anyhow::anyhow!(e))
         },
         Some(on_done),
     );
 }
 
-fn install(info: AddonInfo, cx: &mut App) {
+fn install(info: AddonInfo, update_only: bool, cx: &mut App) {
     let id = info.id.clone();
     let done = Arc::new(AtomicU64::new(0));
     let cancel = Arc::new(AtomicBool::new(false));
@@ -730,7 +745,7 @@ fn install(info: AddonInfo, cx: &mut App) {
         let (d, c) = (done.clone(), cancel.clone());
         let installed_id = info.id.clone();
         let got = cx
-            .background_spawn(async move { install_blocking(&info, &|n, _| d.store(n, Ordering::Relaxed), &|| c.load(Ordering::Relaxed)) })
+            .background_spawn(async move { install_blocking(&info, update_only, &|n, _| d.store(n, Ordering::Relaxed), &|| c.load(Ordering::Relaxed)) })
             .await;
         cx.update(|cx| {
             if got.is_ok() {
@@ -790,6 +805,10 @@ fn remove(id: String, cx: &mut App) {
         let _ = cx.update(|cx| {
             #[cfg(windows)]
             if got.is_ok() && id == crate::hyperdrive::ID {
+                // A pending status bar update must not reinstall a removed helper.
+                if let Ok(mut waiting) = WAITING.lock() {
+                    waiting.retain(|i| i.id != id);
+                }
                 crate::settings::update(cx, |s| s.hyperdrive_enabled = false);
             }
             let st = state(cx);
@@ -1099,7 +1118,7 @@ fn check_one(id: String, cx: &mut App) {
             match got {
                 Ok(m) => {
                     let newer = m.addons.iter().find(|i| i.id == id).is_some_and(|i| {
-                        i.file().is_some() && installed.is_some_and(|h| addons::newer(&i.version, &h.version))
+                        i.file().is_some() && newer_than_installed(i, installed.as_ref())
                     });
                     if !newer {
                         st.up_to_date.insert(id.clone());
@@ -1213,6 +1232,7 @@ fn addon_settings(id: &str, info: Option<&AddonInfo>, p: &Palette, cx: &mut App)
 
 fn symbol(id: &str) -> L {
     match id {
+        "hyperdrive" => L::Cloud,
         "hyperdownload" => L::CloudDownload,
         "hypertask" => L::Activity,
         "inalterm" => L::SquareTerminal,
@@ -1372,7 +1392,7 @@ fn addon_row(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
     let busy = state(cx).busy.get(&id).map(|b| (b.done.load(Ordering::Relaxed), b.total, b.cancel.clone()));
     let error = state(cx).errors.get(&id).cloned();
     let available = info.file().is_some();
-    let update = available && have.as_ref().is_some_and(|h| addons::newer(&info.version, &h.version));
+    let update = available && newer_than_installed(info, have.as_ref());
     let open = state(cx).open.as_deref() == Some(id.as_str());
     let stats = state(cx).stats.get(&id).copied();
 
@@ -1456,10 +1476,10 @@ fn addon_row(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
     if busy.is_none() && !open {
         if update {
             let i = info.clone();
-            stand = stand.child(action(SharedString::from(format!("addon-quick-update-{id}")), p, t!("Güncelle"), true, move |_, cx| install(i.clone(), cx)));
+            stand = stand.child(action(SharedString::from(format!("addon-quick-update-{id}")), p, t!("Güncelle"), true, move |_, cx| install(i.clone(), true, cx)));
         } else if have.is_none() && available {
             let i = info.clone();
-            stand = stand.child(action(SharedString::from(format!("addon-quick-install-{id}")), p, t!("Kur"), true, move |_, cx| install(i.clone(), cx)));
+            stand = stand.child(action(SharedString::from(format!("addon-quick-install-{id}")), p, t!("Kur"), true, move |_, cx| install(i.clone(), false, cx)));
         }
     }
 
@@ -1552,7 +1572,7 @@ fn addon_row(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
             }
             if update {
                 let i = info.clone();
-                row = row.child(action(SharedString::from(format!("addon-update-{id}")), p, t!("Güncelle"), true, move |_, cx| install(i.clone(), cx)));
+                row = row.child(action(SharedString::from(format!("addon-update-{id}")), p, t!("Güncelle"), true, move |_, cx| install(i.clone(), true, cx)));
             } else {
                 // each add-on can be asked about now, apart from the background check every six hours
                 let checking = state(cx).checking.contains(&id);
@@ -1586,7 +1606,7 @@ fn addon_row(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
         }
         (None, None) if available => {
             let i = info.clone();
-            h_flex().child(action(SharedString::from(format!("addon-install-{id}")), p, t!("Kur"), true, move |_, cx| install(i.clone(), cx))).into_any_element()
+            h_flex().child(action(SharedString::from(format!("addon-install-{id}")), p, t!("Kur"), true, move |_, cx| install(i.clone(), false, cx))).into_any_element()
         }
         (None, None) => div().text_xs().text_color(p.text_secondary).child(t!("Bu işlemci için henüz bir sürümü yok.")).into_any_element(),
     };
@@ -2032,7 +2052,7 @@ pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
         let all = waiting.clone();
         buttons = buttons.child(action("addons-update-all", p, format!("{} ({})", t!("Tümünü güncelle"), waiting.len()), true, move |_, cx| {
             for info in all.clone() {
-                install(info, cx);
+                install(info, true, cx);
             }
         }));
     }
@@ -2164,6 +2184,29 @@ mod tests {
     }
 
     #[test]
+    fn hyperdrive_has_a_pinned_windows_package_for_each_processor() {
+        let list: crate::addons::Manifest = serde_json::from_slice(&std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../addons.json")).unwrap()).unwrap();
+        let info = list.addons.iter().find(|i| i.id == "hyperdrive").unwrap();
+        assert_eq!(info.name, "hyperdrive");
+        assert_eq!(info.license, "MIT");
+        assert_eq!(info.maker(), crate::addons::Maker::Community);
+        assert!(info.file().is_some());
+        for (arch, cpu) in [("x64", "amd64"), ("arm64", "arm64")] {
+            let file = &info.files[arch];
+            let v = &info.version;
+            assert_eq!(file.url, format!("https://downloads.rclone.org/v{v}/rclone-v{v}-windows-{cpu}.zip"));
+            assert!(file.size > 0);
+            assert!(file.sha256.len() == 64 && file.sha256.bytes().all(|b| b.is_ascii_hexdigit()));
+        }
+        assert_ne!(info.files["x64"].sha256, info.files["arm64"].sha256);
+        let mut have = crate::addons::Installed { version: "0.0.1".into(), exe: "rclone.exe".into() };
+        assert!(super::newer_than_installed(info, Some(&have)));
+        have.version = info.version.clone();
+        assert!(!super::newer_than_installed(info, Some(&have)));
+        assert!(!super::newer_than_installed(info, None), "an update cannot reinstall a removed helper");
+    }
+
+    #[test]
     fn every_listed_add_on_names_a_logo_and_the_ones_with_settings_have_the_button() {
         let list: crate::addons::Manifest = serde_json::from_slice(&std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../addons.json")).unwrap()).unwrap();
         for a in &list.addons {
@@ -2221,6 +2264,8 @@ mod tests {
         assert_eq!(ids("").len(), list.addons.len());
         assert_eq!(ids("   ").len(), list.addons.len());
         assert_eq!(ids("HYPERTASK"), ["hypertask"]);
+        assert_eq!(ids("rclone"), ["hyperdrive"]);
+        assert_eq!(ids("Dropbox"), ["hyperdrive"]);
         assert_eq!(ids("hyper"), ["hyperdownload", "hyperdrive", "hypertask", "hypersnip"]);
         assert!(ids("hyper task download").is_empty(), "every word has to match");
         assert_eq!(ids("task hyper"), ["hypertask"], "in any order");
