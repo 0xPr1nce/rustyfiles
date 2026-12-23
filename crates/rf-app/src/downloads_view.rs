@@ -261,15 +261,17 @@ impl DownloadsView {
 
     /// Removes a finished download's row and sends its file to the Recycle Bin, asking first per Settings → "Confirm before deleting".
     fn delete_entry(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        if !path.exists() {
+        // (what the last look at the disk found: no file check on the interface thread)
+        let there = self.history.iter().position(|e| e.path == path).and_then(|i| self.there.get(i).copied()).unwrap_or(true);
+        if !there {
             self.forget_entry(&path, cx);
             return;
         }
         let pref = cx.global::<crate::settings::Settings>().confirm_delete;
         if !should_ask_recycle(pref, rf_win::recycle_settings::windows_asks_before_recycling()) {
-            self.forget_entry(&path, cx);
             // reuse rustyfiles' Recycle Bin path so progress, undo and bin refresh behave like every other view
-            crate::status_center::delete(cx, vec![path], false);
+            crate::status_center::delete(cx, vec![path.clone()], false);
+            self.forget_when_gone(path, cx);
             return;
         }
         let me = cx.entity().downgrade();
@@ -280,11 +282,8 @@ impl DownloadsView {
             None,
             vec![
                 crate::prompt::Button::new(t!("Sil"), crate::prompt::Kind::Primary, move |_, _, cx| {
-                    let exists = path.exists();
-                    let _ = me.update(cx, |v, cx| v.forget_entry(&path, cx));
-                    if exists {
-                        crate::status_center::delete(cx, vec![path.clone()], false);
-                    }
+                    crate::status_center::delete(cx, vec![path.clone()], false);
+                    let _ = me.update(cx, |v, cx| v.forget_when_gone(path.clone(), cx));
                     Ok(())
                 }),
                 crate::prompt::Button::cancel(),
@@ -292,6 +291,23 @@ impl DownloadsView {
             window,
             cx,
         );
+    }
+
+    /// Takes the row away once its file has really left the disk. The recycle runs in the Status Center and can fail or be
+    /// cancelled; forgetting the row first lost a file that was still there. Looked at off the interface thread for a while; a
+    /// file still there after that keeps its row.
+    fn forget_when_gone(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            for _ in 0..240 {
+                cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                let p = path.clone();
+                if !cx.background_executor().spawn(async move { p.exists() }).await {
+                    let _ = this.update(cx, |v, cx| v.forget_entry(&path, cx));
+                    return;
+                }
+            }
+        })
+        .detach();
     }
 
     /// Deletes the currently selected finished download to the Recycle Bin (returns false if nothing is selected).
