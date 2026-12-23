@@ -13706,9 +13706,12 @@ impl Render for FolderView {
             }))
             .on_action(cx.listener(|this, _: &ExtendNext, _, cx| if !this.bin_key_move(1, true, cx) { this.move_cursor(this.row_step(), true, cx) }))
             .on_action(cx.listener(|this, _: &ExtendPrev, _, cx| if !this.bin_key_move(-1, true, cx) { this.move_cursor(-this.row_step(), true, cx) }))
-            .on_action(cx.listener(|this, _: &SelectLeft, _, cx| match this.view_mode {
+            .on_action(cx.listener(|this, _: &SelectLeft, _, cx| {
                 // the Recycle Bin's own list takes the arrow first
-                _ if this.bin_key_move(-1, false, cx) => {}
+                if this.bin_key_move(-1, false, cx) {
+                    return;
+                }
+                match this.view_mode {
                 _ if this.renaming.is_some() => {}
                 _ if matches!(this.location(), Location::Home) => {
                     this.home_arrow(HomeMove::Left, cx);
@@ -13716,10 +13719,14 @@ impl Render for FolderView {
                 ViewMode::Grid => this.key_move(-this.side_step(), cx),
                 ViewMode::Columns => this.up(cx),
                 ViewMode::Details => {}
+            }
             }))
-            .on_action(cx.listener(|this, _: &SelectRight, _, cx| match this.view_mode {
+            .on_action(cx.listener(|this, _: &SelectRight, _, cx| {
                 // the Recycle Bin's own list takes the arrow first
-                _ if this.bin_key_move(1, false, cx) => {}
+                if this.bin_key_move(1, false, cx) {
+                    return;
+                }
+                match this.view_mode {
                 _ if this.renaming.is_some() => {}
                 _ if matches!(this.location(), Location::Home) => {
                     this.home_arrow(HomeMove::Right, cx);
@@ -13731,6 +13738,7 @@ impl Render for FolderView {
                     }
                 }
                 ViewMode::Details => {}
+            }
             }))
             .on_action(cx.listener(|this, _: &ExtendLeft, _, cx| {
                 if this.bin_key_move(-1, true, cx) {
