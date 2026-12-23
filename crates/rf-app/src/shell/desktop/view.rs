@@ -998,6 +998,29 @@ impl DesktopView {
         let one = || div().absolute().w(px(w)).h(px(h)).flex().justify_center().whitespace_nowrap().text_size(px(frame.font)).line_height(px(h)).child(text.clone());
         let mut line = div().relative().w(px(w)).h(px(h));
         if let Some(shadow) = &frame.shadow {
+            // the soft glow first, under everything: the words' own width, blurred (label_shadow::glow)
+            let (blur, spread, pad) = label_shadow::glow(frame.font);
+            let glow = gpui::BoxShadow {
+                color: black(label_shadow::GLOW_ALPHA),
+                offset: gpui::point(px(0.), px(frame.font * 0.08)),
+                blur_radius: px(blur),
+                spread_radius: px(spread),
+                inset: false,
+            };
+            line = line.child(
+                div().absolute().left(px(0.)).top(px(0.)).w(px(w)).h(px(h)).flex().justify_center().items_center().child(
+                    div()
+                        .px(px(pad))
+                        .h(px(h * 0.7))
+                        .rounded(px(h))
+                        .shadow(vec![glow])
+                        .whitespace_nowrap()
+                        .text_size(px(frame.font))
+                        .line_height(px(h * 0.7))
+                        .text_color(black(0.0))
+                        .child(text.clone()),
+                ),
+            );
             for layer in shadow {
                 line = line.child(one().left(px(layer.dx)).top(px(layer.dy)).text_color(black(layer.alpha)));
             }

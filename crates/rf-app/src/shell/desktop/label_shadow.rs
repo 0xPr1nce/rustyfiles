@@ -29,6 +29,21 @@ const LAYERS: Shadow = [
 
 pub const TEXT_ALPHA: f32 = 1.0;
 
+/// The soft glow under each line of a name: a blurred, rounded dark patch the size of the words. The edge copies
+/// above keep each stroke readable, but over a busy light picture (carved stone, foliage) the picture between
+/// the letters still fought with them (the owner, 2026-12-23: "softer and bigger, not disturbing, but readable").
+/// Explorer's own labels sit on such a blurred patch; this is the same idea drawn by the GPU's box shadow, with
+/// no texture per name. Sizes are in ems of the label's font, so they follow the text size and the scale.
+pub const GLOW_ALPHA: f32 = 0.42;
+const GLOW_BLUR_EM: f32 = 0.6;
+const GLOW_SPREAD_EM: f32 = 0.08;
+const GLOW_PAD_EM: f32 = 0.2;
+
+/// (blur radius, spread, horizontal padding) of the glow for a font of `font` logical pixels.
+pub fn glow(font: f32) -> (f32, f32, f32) {
+    (font * GLOW_BLUR_EM, font * GLOW_SPREAD_EM, font * GLOW_PAD_EM)
+}
+
 /// Convert once for all labels in the frame. Even in a scaled-down preview the nearest visible neighbour
 /// is one pixel of the window's display.
 pub fn layers(enabled: bool, window_scale: f32) -> Option<Shadow> {
@@ -150,6 +165,16 @@ mod tests {
             assert!(offsets.contains(&(0, 2)));
             assert!(shadow.iter().all(|l| l.alpha > 0.0 && l.alpha < 1.0));
         }
+    }
+
+    #[test]
+    fn the_glow_is_soft_and_follows_the_text_size() {
+        let (blur, spread, pad) = glow(12.0);
+        assert!(blur >= 6.0 && blur <= 9.0, "soft enough to read as a halo, not a box: {blur}");
+        assert!(spread < blur / 4.0, "mostly blur, hardly any solid edge");
+        assert!(pad > 0.0 && pad < 4.0);
+        assert_eq!(glow(24.0).0, 2.0 * blur, "twice the text, twice the blur");
+        assert!(GLOW_ALPHA > 0.3 && GLOW_ALPHA < 0.55, "darkens the picture under the words without hiding it");
     }
 
     #[test]
