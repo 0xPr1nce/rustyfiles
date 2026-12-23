@@ -466,6 +466,8 @@ final class NameCellView: NSTableCellView {
         super.init(frame: frame)
         let icon = NSImageView()
         icon.imageScaling = .scaleProportionallyUpOrDown
+        // or a drop on a folder's icon goes to the image view and is lost (issue 3800)
+        icon.unregisterDraggedTypes()
         let text = NSTextField(labelWithString: "")
         text.font = Metrics.textSm
         text.lineBreakMode = .byTruncatingTail

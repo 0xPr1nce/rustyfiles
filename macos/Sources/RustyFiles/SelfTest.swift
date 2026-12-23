@@ -469,7 +469,7 @@ enum SelfTest {
                             ArchiveDrag.current = nil
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                                 check(fm.fileExists(atPath: d.appendingPathComponent("inner/note.txt").path), "a folder dragged out of an archive arrives whole")
-                                unreadable(root) { links(root) { inside(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { columnsRows(root) { scrollBars(root) { finish(root) } } } } } } } } } } } } }
+                                unreadable(root) { links(root) { inside(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { columnsRows(root) { scrollBars(root) { dropOnPicture(root) { dropInGap(root) { finish(root) } } } } } } } } } } } } } } }
                             }
                         }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
@@ -1184,4 +1184,142 @@ enum SelfTest {
             }
         }
     }
+
+    /// 23. a drag let go on a folder's icon goes into the folder, as one let go on its name does
+    /// (issue 3800): the picture's view took the drag itself, so nothing happened.
+    private static func dropOnPicture(_ root: URL, then done: @escaping () -> Void) {
+        let dir = root.appendingPathComponent("drop-icon")
+        let fm = FileManager.default
+        try? fm.createDirectory(at: dir.appendingPathComponent("folder"), withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent("a.txt"), moved = dir.appendingPathComponent("folder/a.txt")
+        for mode in [ViewMode.details, .tiles, .cards, .list] {
+            for part in ["icon", "name"] {
+                try? fm.removeItem(at: moved)
+                fm.createFile(atPath: file.path, contents: Data("1".utf8))
+                let (list, window) = dropList(dir, mode)
+                var view: NSView?, label: NSView?
+                if mode == .details {
+                    let cell = list.table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? NSTableCellView
+                    (view, label) = (cell?.imageView, cell?.textField)
+                } else if let item = list.tiles.item(at: IndexPath(item: 0, section: 0)) as? TileItem {
+                    (view, label) = (item.tile.picture, item.tile.label)
+                }
+                let on = part == "icon" ? view : label
+                if let on { drop(file, at: on.convert(NSPoint(x: on.bounds.midX, y: on.bounds.midY), to: nil), in: list, window) }
+                pump(until: { fm.fileExists(atPath: moved.path) })
+                check(fm.fileExists(atPath: moved.path) && !fm.fileExists(atPath: file.path),
+                      "a file dropped on a folder's \(part) in \(mode) moves into it (issue 3800)")
+                window.orderOut(nil)
+            }
+        }
+        done()
+    }
+
+    /// 24. a file brought from elsewhere and let go between two tiles raised an exception (issue 3800):
+    /// AppKit asks for a view to mark the gap with, and was given a group's header.
+    private static func dropInGap(_ root: URL, then done: @escaping () -> Void) {
+        let dir = root.appendingPathComponent("drop-gap"), outside = root.appendingPathComponent("drop-gap-from")
+        let fm = FileManager.default
+        try? fm.createDirectory(at: dir.appendingPathComponent("folder"), withIntermediateDirectories: true)
+        try? fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        fm.createFile(atPath: dir.appendingPathComponent("b.txt").path, contents: Data("1".utf8))
+        let file = outside.appendingPathComponent("a.txt"), arrived = dir.appendingPathComponent("a.txt")
+        for mode in [ViewMode.tiles, .cards, .list] {
+            try? fm.removeItem(at: arrived)
+            fm.createFile(atPath: file.path, contents: Data("1".utf8))
+            let (list, window) = dropList(dir, mode)
+            var between = false
+            if let first = list.tiles.layoutAttributesForItem(at: IndexPath(item: 0, section: 0))?.frame,
+               let next = list.tiles.layoutAttributesForItem(at: IndexPath(item: 1, section: 0))?.frame {
+                // the next tile is beside the first one, or under it where the view runs in one column
+                let gap = next.minY == first.minY ? NSPoint(x: (first.maxX + next.minX) / 2, y: first.midY)
+                    : NSPoint(x: first.midX, y: (first.maxY + next.minY) / 2)
+                between = list.tiles.indexPathForItem(at: gap) == nil
+                drop(file, at: list.tiles.convert(gap, to: nil), in: list, window)
+                pump(until: { fm.fileExists(atPath: arrived.path) })
+            }
+            check(between && fm.fileExists(atPath: arrived.path) && !fm.fileExists(atPath: dir.appendingPathComponent("folder/a.txt").path),
+                  "a file dropped between two tiles in \(mode) arrives in the open folder (issue 3800)")
+            window.orderOut(nil)
+        }
+        done()
+    }
+
+    /// A list of its own in a window kept off the screen, so no drag test takes the focus.
+    private static func dropList(_ dir: URL, _ mode: ViewMode) -> (FileListController, NSWindow) {
+        let list = FileListController()
+        let window = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: 900, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = list.card
+        window.orderBack(nil)
+        // with one layout everywhere the view picked becomes the default: put the setting back after
+        let d = UserDefaults.standard, was = d.object(forKey: "viewMode")
+        if let folder = try? Folder.open(path: dir.path, column: .name, ascending: true, foldersFirst: true, showHidden: false) {
+            list.show(folder, at: dir, selecting: [])
+        }
+        list.setViewMode(mode, byHand: false)
+        if let was { d.set(was, forKey: "viewMode") } else { d.removeObject(forKey: "viewMode") }
+        list.card.layoutSubtreeIfNeeded()
+        list.tiles.layoutSubtreeIfNeeded()
+        pump(until: { false }, seconds: 0.15)
+        return (list, window)
+    }
+
+    /// Drags `file` to `point` and lets go, handed over as AppKit does it: to the
+    /// frontmost view under the point that is registered for what the drag carries.
+    private static func drop(_ file: URL, at point: NSPoint, in list: FileListController, _ window: NSWindow) {
+        func target(_ view: NSView, _ pb: NSPasteboard) -> NSView? {
+            guard !view.isHidden, view.bounds.contains(view.convert(point, from: nil)) else { return nil }
+            for sub in view.subviews.reversed() { if let found = target(sub, pb) { return found } }
+            return pb.availableType(from: view.registeredDraggedTypes) != nil ? view : nil
+        }
+        // a file of the open folder is dragged from the list itself, any other from another program
+        let own = file.deletingLastPathComponent().lastPathComponent == list.url?.lastPathComponent
+        let drag = TestDrag(window: window, at: point, from: own ? (list.viewMode == .details ? list.table : list.tiles) : nil)
+        drag.draggingPasteboard.clearContents()
+        drag.draggingPasteboard.writeObjects([file as NSURL])
+        defer { drag.draggingPasteboard.releaseGlobally() }
+        guard let view = target(list.card, drag.draggingPasteboard) else { return }
+        var operation = view.draggingEntered(drag)
+        if view.responds(to: #selector(NSView.draggingUpdated(_:))) { operation = view.draggingUpdated(drag) }
+        if operation == [] {
+            if view.responds(to: #selector(NSView.draggingExited(_:))) { view.draggingExited(drag) }
+        } else if view.prepareForDragOperation(drag), view.performDragOperation(drag) {
+            view.concludeDragOperation(drag)
+        }
+        if view.responds(to: #selector(NSView.draggingEnded(_:))) { view.draggingEnded(drag) }
+    }
+
+    private static func pump(until ready: () -> Bool, seconds: TimeInterval = 4) {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !ready() && Date() < deadline { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05)) }
+    }
+}
+
+/// A drag made up for the tests: no mouse is moved.
+private final class TestDrag: NSObject, NSDraggingInfo {
+    let draggingDestinationWindow: NSWindow?
+    let draggingLocation: NSPoint
+    let draggingSource: Any?
+    let draggingPasteboard = NSPasteboard.withUniqueName()
+    let draggingSequenceNumber = Int.random(in: 1...1_000_000)
+    var draggingSourceOperationMask: NSDragOperation { [.copy, .move] }
+    var draggedImageLocation: NSPoint { draggingLocation }
+    var draggedImage: NSImage? { nil }
+    var draggingFormation: NSDraggingFormation = .default
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+    /// NSTableView keeps its answer on the drag it is given.
+    @objc var _lastDragDestinationOperation: UInt = 0
+
+    init(window: NSWindow, at point: NSPoint, from source: Any?) {
+        draggingDestinationWindow = window
+        draggingLocation = point
+        draggingSource = source
+    }
+
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions = [], for view: NSView?, classes: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:], using block: @escaping (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+    func resetSpringLoading() {}
 }
