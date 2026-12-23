@@ -918,9 +918,10 @@ impl FolderView {
                 &d,
             ));
         }
-        if single_dir && can_open_terminal(&target_dir) && crate::addons::installed(INALTERM).is_some() {
-            let d = target_dir.clone();
-            v.push(Item::action(t!("inalterm'de aç"), icon(L::SquareTerminal), move |_, _| open_in_inalterm(d.clone())));
+        if single_dir && can_open_terminal(&target_dir) {
+            if let Some(row) = inalterm_row(&target_dir) {
+                v.push(row);
+            }
         }
         if self.home_target().is_some() {
             // Home's recent items: take one off this list (issue 2360). The file stays, and Windows' own recent items are left
@@ -1053,9 +1054,8 @@ impl FolderView {
                 .hint(crate::keymap_editor::menu_keys("Ctrl+Shift+`", cx)),
                 &d,
             ));
-            if crate::addons::installed(INALTERM).is_some() {
-                let d = dir.to_path_buf();
-                v.push(Item::action(t!("inalterm'de aç"), icon(L::SquareTerminal), move |_, _| open_in_inalterm(d.clone())));
+            if let Some(row) = inalterm_row(dir) {
+                v.push(row);
             }
         }
         // the folder organizer: only where the folder has rules
@@ -1114,6 +1114,25 @@ fn with_admin_terminal(row: Item, dir: &std::path::Path) -> Item {
     }
     let d = dir.to_path_buf();
     row.side(L::ShieldCheck, terminal_labels().1, true, move |_, _| open_terminal_admin(d.clone()))
+}
+
+/// The "Open in inalterm" row beside the terminal's own, with its administrator button: only while inalterm is installed and is NOT
+/// the terminal chosen. When it is, the terminal row itself is inalterm's (`terminal_labels`) and a second one showed the same row
+/// twice (the user, 2026-12-23); and the row had no way to start inalterm as administrator.
+fn inalterm_row(dir: &std::path::Path) -> Option<Item> {
+    if !inalterm_row_wanted(crate::addons::installed(INALTERM).is_some(), rf_win::shell::is_inalterm_selected()) {
+        return None;
+    }
+    let (d, a) = (dir.to_path_buf(), dir.to_path_buf());
+    Some(
+        Item::action(t!("inalterm'de aç"), icon(L::SquareTerminal), move |_, _| open_in_inalterm(d.clone()))
+            .side(L::ShieldCheck, t!("inalterm'de yönetici olarak aç"), true, move |_, _| open_in_inalterm_admin(a.clone())),
+    )
+}
+
+/// Whether the menus get a row of inalterm's own next to the terminal row (see `inalterm_row`).
+fn inalterm_row_wanted(installed: bool, chosen_terminal: bool) -> bool {
+    installed && !chosen_terminal
 }
 
 /// The terminal rows' names: "Open in inalterm" while inalterm is rustyfiles' terminal (it replaces Windows Terminal's own row in
@@ -2208,21 +2227,26 @@ pub(crate) fn open_in_inalterm(d: PathBuf) {
     });
 }
 
+/// "Open in inalterm as administrator" (Windows asks for permission). Off the UI thread, as [`open_in_inalterm`].
+pub(crate) fn open_in_inalterm_admin(d: PathBuf) {
+    let args: Vec<String> = inalterm_args(&d, crate::i18n::active().code(), crate::settings::theme_override()).iter().map(|a| a.to_string_lossy().into_owned()).collect();
+    std::thread::spawn(move || {
+        if !can_open_terminal(&d) {
+            return;
+        }
+        let Some(exe) = crate::addons::program(INALTERM) else { return };
+        if let Err(e) = rf_win::shell::run_elevated(&exe, &args, &d) {
+            log::warn!("inalterm (admin): could not start {}: {e:#}", exe.display());
+        }
+    });
+}
+
 /// "Open in Terminal as administrator" (Windows asks for permission). Off the UI thread, as [`open_terminal`].
 pub(crate) fn open_terminal_admin(d: PathBuf) {
     // inalterm as the terminal chosen: it is the one that starts as administrator (the user, 2026-12-18: the row opened Windows
     // Terminal whatever was chosen)
     if rf_win::shell::is_inalterm_selected() && crate::addons::installed(INALTERM).is_some() {
-        let args: Vec<String> = inalterm_args(&d, crate::i18n::active().code(), crate::settings::theme_override()).iter().map(|a| a.to_string_lossy().into_owned()).collect();
-        std::thread::spawn(move || {
-            if !can_open_terminal(&d) {
-                return;
-            }
-            let Some(exe) = crate::addons::program(INALTERM) else { return };
-            if let Err(e) = rf_win::shell::run_elevated(&exe, &args, &d) {
-                log::warn!("inalterm (admin): could not start {}: {e:#}", exe.display());
-            }
-        });
+        open_in_inalterm_admin(d);
         return;
     }
     std::thread::spawn(move || {
@@ -3419,6 +3443,14 @@ mod first_wait_tests {
 
 #[cfg(test)]
 mod shell_group_menu_tests {
+    #[test]
+    fn inalterm_gets_a_row_of_its_own_only_when_it_is_not_the_terminal() {
+        // (when it is the terminal chosen, the terminal row already is inalterm's: a second one doubled it, the user 2026-12-23)
+        assert!(super::inalterm_row_wanted(true, false));
+        assert!(!super::inalterm_row_wanted(true, true));
+        assert!(!super::inalterm_row_wanted(false, false));
+    }
+
     use super::group_keys;
     use crate::folder_view::GroupBy;
 
