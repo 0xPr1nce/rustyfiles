@@ -7115,6 +7115,21 @@ impl FolderView {
             self.properties(cx);
             return;
         }
+        // Ctrl+double-click on a folder opens a new tab through the middle-click path (discussion 3256); on a file it is the
+        // ordinary double-click open. Computed before any &mut call, so the borrow of the entry stays before them.
+        let folderish = self.path_of(ei).is_some_and(|p| self.entries[ei as usize].is_dir() || is_lnk(&p));
+        match ctrl_double_action(cx.global::<crate::settings::Settings>().ctrl_double_new_tab, ev.modifiers.control, double, self.picking, folderish) {
+            CtrlDouble::NewTab => {
+                self.middle_open(vi, ev.modifiers.shift, ev.position, cx);
+                return;
+            }
+            CtrlDouble::OpenEntry => {
+                self.select_only(vi);
+                self.open_entry(ei, cx);
+                return;
+            }
+            CtrlDouble::Ordinary => {}
+        }
         if plain && double {
             // with "open with a single click" the first release has opened it already: a double click out of habit must not start
             // a program twice
@@ -7522,8 +7537,12 @@ impl FolderView {
     }
 
     /// A click on a row of a column beside the list's own (`second`: the second of a double click).
-    fn column_row_click(&mut self, dir: PathBuf, name: String, is_dir: bool, second: bool, cx: &mut Context<Self>) {
-        if second {
+    fn column_row_click(&mut self, dir: PathBuf, name: String, is_dir: bool, second: bool, ctrl: bool, cx: &mut Context<Self>) {
+        // Ctrl+double-click on a folder opens a new tab (discussion 3256), as the column's middle click does: always in front
+        if second && ctrl && is_dir {
+            self.col_pick = None;
+            cx.emit(FolderEvent::OpenInNewTab(Location::Path(dir.join(name))));
+        } else if second {
             self.finish_col_pick(cx);
         } else if hand_cursor(cx.global::<crate::settings::Settings>().single_click, is_dir) {
             // Settings → "Open items with a single click": a folder opens, as it does in the list
@@ -7551,7 +7570,7 @@ impl FolderView {
             self.navigate(Location::Path(dir), cx);
         } else if !double {
             self.finish_col_pick(cx);
-        } else if cx.global::<crate::settings::Settings>().double_click_up {
+        } else if cx.global::<crate::settings::Settings>().double_click_up && !(ev.modifiers.control && cx.global::<crate::settings::Settings>().ctrl_double_new_tab) {
             self.up(cx);
         }
     }
@@ -10687,7 +10706,7 @@ impl FolderView {
                             } else if !double && this.finish_col_pick(cx) {
                                 return;
                             }
-                            if double && cx.global::<crate::settings::Settings>().double_click_up {
+                            if double && cx.global::<crate::settings::Settings>().double_click_up && !(ev.modifiers.control && cx.global::<crate::settings::Settings>().ctrl_double_new_tab) {
                                 this.up(cx);
                                 return;
                             }
@@ -13166,7 +13185,8 @@ fn static_column(
                                 let (dir, name) = (dir.clone(), e.name.to_string());
                                 move |ev: &ClickEvent, _, cx| {
                                     let second = is_second_click(ev.click_count());
-                                    view.update(cx, |v, cx| v.column_row_click(dir.clone(), name.clone(), is_dir, second, cx));
+                                    let ctrl = ev.modifiers().control && cx.global::<crate::settings::Settings>().ctrl_double_new_tab;
+                                    view.update(cx, |v, cx| v.column_row_click(dir.clone(), name.clone(), is_dir, second, ctrl, cx));
                                 }
                             });
                         file_drop_target(row, drop_path, is_dir, &pal, None).into_any_element()
@@ -14601,6 +14621,30 @@ mod insert_key_tests {
     }
 }
 
+/// What a press does under Ctrl, decided before any state changes (discussion 3256).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CtrlDouble {
+    /// A folder: open it in a new tab, as a middle click does.
+    NewTab,
+    /// A file: fall through to the ordinary double-click open.
+    OpenEntry,
+    /// Not a Ctrl double click at all: the ordinary press handling applies.
+    Ordinary,
+}
+
+/// Ctrl alone only picks items, as in Explorer, so the tab gesture is the second click of a pair (discussion 3256): a folder
+/// opens in a new tab, while a file falls through to the ordinary open. An Open/Save picker is never intercepted, and neither
+/// is the gesture when the user turned it off in Settings: then Ctrl keeps picking only, as in Explorer.
+fn ctrl_double_action(enabled: bool, control: bool, double: bool, picking: bool, folderish: bool) -> CtrlDouble {
+    if !(enabled && control && double && !picking) {
+        CtrlDouble::Ordinary
+    } else if folderish {
+        CtrlDouble::NewTab
+    } else {
+        CtrlDouble::OpenEntry
+    }
+}
+
 #[cfg(test)]
 mod marquee_tests {
     use super::{can_marquee, marquee_reach, marquee_scroll_speed};
@@ -14737,7 +14781,7 @@ mod column_tests {
 
 #[cfg(test)]
 mod double_click_tests {
-    use super::{FirstClick, completes_double, is_second_click};
+    use super::{CtrlDouble, FirstClick, completes_double, ctrl_double_action, is_second_click};
 
     #[test]
     fn quick_clicks_pair_up_as_windows_counts_them() {
@@ -14762,6 +14806,40 @@ mod double_click_tests {
         assert!(completes_double(Some(&on_empty), 7, None));
         assert!(!completes_double(Some(&on_empty), 8, None), "the folder was just opened: it is not left again");
         assert!(!completes_double(Some(&on_msi), 7, None) && !completes_double(Some(&on_empty), 7, Some("MSI")), "a row and the empty area are not the same thing");
+    }
+
+    #[test]
+    fn ctrl_double_on_a_folder_opens_a_new_tab_discussion_3256() {
+        assert_eq!(ctrl_double_action(true, true, true, false, true), CtrlDouble::NewTab, "discussion 3256: Ctrl+double-click on a folder opens a new tab");
+    }
+
+    #[test]
+    fn ctrl_double_on_a_file_falls_through_to_the_ordinary_open_discussion_3256() {
+        assert_eq!(ctrl_double_action(true, true, true, false, false), CtrlDouble::OpenEntry, "discussion 3256: Ctrl+double-click on a file is the ordinary open");
+    }
+
+    #[test]
+    fn ctrl_double_in_a_picker_is_not_intercepted_discussion_3256() {
+        assert_eq!(ctrl_double_action(true, true, true, true, true), CtrlDouble::Ordinary, "discussion 3256: an Open/Save picker keeps its ordinary behaviour");
+        assert_eq!(ctrl_double_action(true, true, true, true, false), CtrlDouble::Ordinary, "discussion 3256: an Open/Save picker keeps its ordinary behaviour");
+    }
+
+    #[test]
+    fn without_ctrl_there_is_no_ctrl_double_gesture_discussion_3256() {
+        assert_eq!(ctrl_double_action(true, false, true, false, true), CtrlDouble::Ordinary, "discussion 3256: a plain double-click is not a Ctrl gesture");
+        assert_eq!(ctrl_double_action(true, false, true, false, false), CtrlDouble::Ordinary, "discussion 3256: a plain double-click is not a Ctrl gesture");
+    }
+
+    #[test]
+    fn ctrl_double_needs_the_second_click_a_single_ctrl_click_only_picks_discussion_3256() {
+        assert_eq!(ctrl_double_action(true, true, false, false, true), CtrlDouble::Ordinary, "discussion 3256: Ctrl alone only picks items, as in Explorer");
+        assert_eq!(ctrl_double_action(true, true, false, false, false), CtrlDouble::Ordinary, "discussion 3256: Ctrl alone only picks items, as in Explorer");
+    }
+
+    #[test]
+    fn ctrl_double_turned_off_in_settings_is_no_gesture_discussion_3256() {
+        assert_eq!(ctrl_double_action(false, true, true, false, true), CtrlDouble::Ordinary, "discussion 3256: with the gesture off, Ctrl+double-click on a folder only picks, as in Explorer");
+        assert_eq!(ctrl_double_action(false, true, true, false, false), CtrlDouble::Ordinary, "discussion 3256: with the gesture off, Ctrl+double-click on a file is not intercepted either");
     }
 }
 
