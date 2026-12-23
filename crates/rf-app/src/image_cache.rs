@@ -138,10 +138,13 @@ const FOLDER_PREVIEW_MIN: u32 = ICON_PX;
 /// The key of a file's picture. The preview pane's picture (made by the pool's urgent lane) has a key space of its own:
 /// were it the list's key, a tile the list had already queued at the same size would answer the pane's request
 /// "pending" and the pane would wait behind the list again (no size is shared today; this keeps it so).
-fn file_picture_key(pane: bool, dir: &Path, name: &str, modified_ms: &impl Hash, size: impl Hash) -> u64 {
+/// Includes both `file_size` and the folder's F5 refresh generation alongside `modified_ms` so external tools that
+/// rewrite images while preserving `Date Modified` (issue #4192) get fresh thumbnails and previews.
+fn file_picture_key(pane: bool, dir: &Path, name: &str, modified_ms: &impl Hash, file_size: u64, size: impl Hash) -> u64 {
     // (a program's or a shortcut's picture is asked for again after F5, as its row icon is)
     let generation = if rf_win::thumbs::has_own_picture(name) { FOLDER_ICON_GEN.load(std::sync::atomic::Ordering::Relaxed) } else { 0 };
-    key_of(&[&(if pane { "pane" } else { "thumb" }), &dir, &name, modified_ms, &size, &generation])
+    let dir_gen = rf_win::thumbs::refresh_generation(dir);
+    key_of(&[&(if pane { "pane" } else { "thumb" }), &dir, &name, modified_ms, &file_size, &size, &generation, &dir_gen])
 }
 
 fn shell_state_key(parsing: &str, px: u32, state: u8, fit: Option<u32>) -> u64 {
@@ -1023,7 +1026,7 @@ impl ImageCache {
         // for any other file (the theme's, the pack's or the type's icon, below); the pane, which asks urgently, shows its own.
         // (not on an FTP server: every file would be downloaded to look for a picture in it)
         if crate::icons::may_have_thumbnail(e) && !rf_win::ftp::is_remote(dir) {
-            let key = file_picture_key(urgent, dir, &e.name, &e.modified_ms, key_size);
+            let key = file_picture_key(urgent, dir, &e.name, &e.modified_ms, e.size, key_size);
             let path = dir.join(&*e.name);
             let own = self.lookup(
                 key,
@@ -1073,7 +1076,7 @@ impl ImageCache {
             let generation = FOLDER_ICON_GEN.load(std::sync::atomic::Ordering::Relaxed);
             key_of(&[&"dirpathL", &dir, &&*e.name, &e.modified_ms, &e.attrs, &key_size, &generation])
         } else if per_file {
-            file_picture_key(urgent && wants_thumb, dir, &e.name, &e.modified_ms, key_size)
+            file_picture_key(urgent && wants_thumb, dir, &e.name, &e.modified_ms, e.size, key_size)
         } else if e.is_dir() {
             key_of(&[&"dirL", &key_size])
         } else {
@@ -1359,12 +1362,30 @@ mod tests {
     #[test]
     fn the_pane_has_keys_of_its_own() {
         let dir = Path::new(r"C:\pics");
-        let list = file_picture_key(false, dir, "a.jpg", &5u64, 384);
-        let pane = file_picture_key(true, dir, "a.jpg", &5u64, 384);
+        let list = file_picture_key(false, dir, "a.jpg", &5u64, 1024, 384);
+        let pane = file_picture_key(true, dir, "a.jpg", &5u64, 1024, 384);
         assert_ne!(list, pane);
-        assert_eq!(pane, file_picture_key(true, dir, "a.jpg", &5u64, 384));
-        assert_ne!(pane, file_picture_key(true, dir, "a.jpg", &6u64, 384), "a changed file is a new picture");
-        assert_ne!(pane, file_picture_key(true, dir, "a.jpg", &5u64, 1280), "another size is another picture");
+        assert_eq!(pane, file_picture_key(true, dir, "a.jpg", &5u64, 1024, 384));
+        assert_ne!(pane, file_picture_key(true, dir, "a.jpg", &6u64, 1024, 384), "a changed mtime is a new picture");
+        assert_ne!(pane, file_picture_key(true, dir, "a.jpg", &5u64, 2048, 384), "a changed file size is a new picture");
+        assert_ne!(pane, file_picture_key(true, dir, "a.jpg", &5u64, 1024, 1280), "another size is another picture");
+    }
+
+    /// Issue #4192: pressing F5 invalidates in-memory thumbnail and preview keys for that folder even when both mtime
+    /// and byte size stay unchanged, without disturbing unrelated folders.
+    #[test]
+    fn f5_refresh_invalidates_picture_keys_for_that_folder_only() {
+        let dir = std::path::PathBuf::from(format!(r"C:\rf-key-f5-{}\output", std::process::id()));
+        let other = std::path::PathBuf::from(format!(r"C:\rf-key-f5-{}\other", std::process::id()));
+        let list_before = file_picture_key(false, &dir, "photo.jpg", &100u64, 4096, (256u32, Some(256u32)));
+        let pane_before = file_picture_key(true, &dir, "photo.jpg", &100u64, 4096, (640u32, None::<u32>));
+        let other_before = file_picture_key(false, &other, "photo.jpg", &100u64, 4096, (256u32, Some(256u32)));
+
+        rf_win::thumbs::refresh_pictures_of(&dir);
+
+        assert_ne!(list_before, file_picture_key(false, &dir, "photo.jpg", &100u64, 4096, (256u32, Some(256u32))));
+        assert_ne!(pane_before, file_picture_key(true, &dir, "photo.jpg", &100u64, 4096, (640u32, None::<u32>)));
+        assert_eq!(other_before, file_picture_key(false, &other, "photo.jpg", &100u64, 4096, (256u32, Some(256u32))));
     }
     /// A preview picture that failed once is asked for again after its rest (issue 2494). Before the rest ends it
     /// stays failed so a picture that cannot be made is not queued again on every draw.

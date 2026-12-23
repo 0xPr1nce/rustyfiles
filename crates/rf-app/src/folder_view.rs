@@ -3287,6 +3287,10 @@ impl FolderView {
             self.shell_merge_soon(cx);
             return;
         }
+        // Re-notify observers (such as the preview pane) and drop cached Photos aspect ratios so images edited in place
+        // (even with preserved mtime/size, issue #4192) re-request fresh thumbnails and previews immediately on F5.
+        self.photo_aspects.clear();
+        self.images.update(cx, |_, cx| cx.notify());
         self.invalidate_columns();
         // F5 measures folder sizes afresh (deep changes don't move a folder's own date)
         if let Some(p) = self.location().path() {
