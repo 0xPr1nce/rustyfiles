@@ -292,10 +292,14 @@ fn ensure_editable(archive: &Path) -> Result<()> {
 /// one is done. Both edits would otherwise share the same `.part` file. The second edit would
 /// remove the first edit part file as a stale leftover. The first edit would then rename the
 /// half written second part file over the archive and report success. Each edit also has to
-/// read the entries the edit before it left behind. A waiting edit can still be cancelled.
-struct Editing(PathBuf);
+/// read the entries the edit before it left behind. Waiting edits keep the order they came in.
+/// Each edit takes a ticket and only the first ticket for its archive may run. A rename from
+/// one name to the next name then sees the name the edit before it made. A waiting edit can
+/// still be cancelled and its ticket leaves the queue.
+struct Editing(u64);
 
-static EDITING: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+static EDITING: std::sync::Mutex<Vec<(PathBuf, u64)>> = std::sync::Mutex::new(Vec::new());
+static NEXT_TICKET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 impl Editing {
     fn wait(archive: &Path, cancelled: &dyn Fn() -> bool) -> Result<Editing> {
@@ -303,15 +307,18 @@ impl Editing {
         // Windows paths name the same file in any letter case.
         #[cfg(windows)]
         let key = PathBuf::from(key.to_string_lossy().to_lowercase());
+        let ticket = NEXT_TICKET.fetch_add(1, Ordering::Relaxed);
+        EDITING.lock().unwrap_or_else(|e| e.into_inner()).push((key.clone(), ticket));
         loop {
             {
-                let mut busy = EDITING.lock().unwrap_or_else(|e| e.into_inner());
-                if !busy.contains(&key) {
-                    busy.push(key.clone());
-                    return Ok(Editing(key));
+                let queue = EDITING.lock().unwrap_or_else(|e| e.into_inner());
+                let first = queue.iter().find(|(path, _)| *path == key).map(|(_, t)| *t);
+                if first == Some(ticket) {
+                    return Ok(Editing(ticket));
                 }
             }
             if cancelled() {
+                EDITING.lock().unwrap_or_else(|e| e.into_inner()).retain(|(_, t)| *t != ticket);
                 return Err(Cancelled.into());
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
@@ -321,7 +328,7 @@ impl Editing {
 
 impl Drop for Editing {
     fn drop(&mut self) {
-        EDITING.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| *p != self.0);
+        EDITING.lock().unwrap_or_else(|e| e.into_inner()).retain(|(_, t)| *t != self.0);
     }
 }
 
@@ -965,6 +972,67 @@ mod tests {
         assert!(n.contains(&"a.bin".to_string()), "{n:?}");
         assert!(n.contains(&"proje/a.txt".to_string()), "{n:?}");
         assert!(!n.contains(&"b.bin".to_string()), "{n:?}");
+        let _ = fs::remove_dir_all(&out);
+    }
+
+    /// Waiting edits of one archive run in the order they came in. The third edit must not
+    /// pass the second edit. A cancelled waiting edit leaves the queue and frees the next edit.
+    #[test]
+    fn waiting_edits_of_one_archive_keep_their_order() {
+        let out = tmp("order");
+        let arch = out.join("order.zip");
+        fs::write(&arch, b"zip").unwrap();
+        let key = fs::canonicalize(&arch).unwrap();
+        #[cfg(windows)]
+        let key = PathBuf::from(key.to_string_lossy().to_lowercase());
+        let queued = |want: usize| {
+            for _ in 0..200 {
+                let queue = EDITING.lock().unwrap_or_else(|e| e.into_inner());
+                let count = queue.iter().filter(|(path, _)| *path == key).count();
+                drop(queue);
+                if count == want {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("queue did not reach {want}");
+        };
+        let holder = Editing::wait(&arch, &|| false).unwrap();
+        let (order_tx, order_rx) = mpsc::channel::<&'static str>();
+        let waiter = |name: &'static str, cancel: std::sync::Arc<AtomicBool>| {
+            let arch = arch.clone();
+            let order_tx = order_tx.clone();
+            std::thread::spawn(move || {
+                let edit = Editing::wait(&arch, &move || cancel.load(Ordering::Relaxed));
+                if edit.is_ok() {
+                    let _ = order_tx.send(name);
+                }
+                edit.map(|_| ()).map_err(|e| format!("{e:#}"))
+            })
+        };
+        let never = || std::sync::Arc::new(AtomicBool::new(false));
+        let second = waiter("second", never());
+        queued(2);
+        let third = waiter("third", never());
+        queued(3);
+        drop(holder);
+        assert_eq!(order_rx.recv().unwrap(), "second");
+        assert_eq!(order_rx.recv().unwrap(), "third");
+        assert_eq!(second.join().unwrap(), Ok(()));
+        assert_eq!(third.join().unwrap(), Ok(()));
+
+        let holder = Editing::wait(&arch, &|| false).unwrap();
+        let cancel = never();
+        let cancelled = waiter("cancelled", cancel.clone());
+        queued(2);
+        let next = waiter("next", never());
+        queued(3);
+        cancel.store(true, Ordering::Relaxed);
+        queued(2);
+        drop(holder);
+        assert_eq!(order_rx.recv().unwrap(), "next");
+        assert!(cancelled.join().unwrap().is_err());
+        assert_eq!(next.join().unwrap(), Ok(()));
         let _ = fs::remove_dir_all(&out);
     }
 
