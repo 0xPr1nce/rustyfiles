@@ -2271,6 +2271,17 @@ impl Render for QuickSearch {
                 })
             })
             .text_color(p.text)
+            // The search box binds Right to its own cursor, and a key that a binding took never reaches `capture_key_down`, so Right
+            // opens the menu from here (the Menu key and Shift+F10 are not bound there). Only when it has nowhere to go in the text: after
+            // Left or Home to fix a typo it moves the caret, as in any other field.
+            .capture_action(cx.listener(move |this, edit: &rf_ui::input::Edit, window, cx| {
+                let right = *edit == rf_ui::input::Edit::Move { key: "right", extend: false };
+                if right && !this.input.read(cx).right_moves() && !this.dragging && crate::fluent_menu::current(window, cx).is_none() && (n > 0 || this.items_generation != this.generation) {
+                    cx.stop_propagation();
+                    this.menu_requested = true;
+                    cx.notify();
+                }
+            }))
             .capture_key_down(cx.listener(move |this, ev: &KeyDownEvent, window, cx| {
                 if this.dragging {
                     cx.stop_propagation();
