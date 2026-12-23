@@ -47,6 +47,15 @@ pub const PRIVACY_PAGE: &str = "ms-settings:privacy-notifications";
 pub const MAX_TITLE: usize = 160;
 pub const MAX_BODY: usize = 600;
 
+/// Extracts `(title, body)` from a toast's text elements, skipping blank/whitespace-only entries (issue 5189).
+/// Returns `None` when nothing readable remains so zero-content toasts are omitted from both panel and badge.
+pub fn toast_texts(elements: impl IntoIterator<Item = String>) -> Option<(String, String)> {
+    let mut kept = elements.into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let title: String = kept.next()?.chars().take(MAX_TITLE).collect();
+    let body: String = kept.collect::<Vec<_>>().join("\n").chars().take(MAX_BODY).collect();
+    Some((title, body))
+}
+
 /// One notification as the panel draws it.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Toast {
@@ -710,6 +719,25 @@ mod tests {
         assert_eq!(readable_count([Some(1), None, Some(2)].into_iter()), 2);
         assert_eq!(readable_count([None, None].into_iter()), 0);
         assert_eq!(readable_count(std::iter::empty::<Option<u32>>()), 0);
+    }
+
+    #[test]
+    fn zero_content_toasts_and_blank_leading_elements_are_skipped() {
+        // Edge toast with only newlines and tabs has no visible text.
+        assert_eq!(toast_texts(["\n\t\t\t".into(), "\n\t\t".into()]), None);
+        assert_eq!(toast_texts(Vec::<String>::new()), None);
+        // Leading whitespace-only elements do not leave an empty title above real text.
+        assert_eq!(
+            toast_texts(["\n\t".into(), "  Title  ".into(), "   ".into(), " Body ".into()]),
+            Some(("Title".into(), "Body".into()))
+        );
+        assert_eq!(toast_texts(["Only title".into()]), Some(("Only title".into(), String::new())));
+        // Character clamping handles multi-byte Turkish characters without splitting UTF-8.
+        let long_title = "ş".repeat(MAX_TITLE + 20);
+        let long_body = "ğ".repeat(MAX_BODY + 20);
+        let (t, b) = toast_texts([long_title, long_body]).unwrap();
+        assert_eq!(t.chars().count(), MAX_TITLE);
+        assert_eq!(b.chars().count(), MAX_BODY);
     }
 
     /// The call that makes Windows show a consent prompt must not be in this module's code (it may be named in a comment, which is

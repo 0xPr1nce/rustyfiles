@@ -18,7 +18,7 @@ use windows::UI::Notifications::{NotificationKinds, UserNotification};
 use windows::core::HSTRING;
 
 use super::hint::{db_stamp, log_notice, notifications_dir};
-use super::{Access, Fake, HintTimer, MAX_BODY, MAX_TITLE, PanelWait, REMOVE_ENV, RawAccess, RemoveWatch, Snapshot, Toast, access_of, fake_from_env, fake_toasts, now_unix, panel_wait, readable_count, removal_enabled, take_turn, unix_from_ticks};
+use super::{Access, Fake, HintTimer, PanelWait, REMOVE_ENV, RawAccess, RemoveWatch, Snapshot, Toast, access_of, fake_from_env, fake_toasts, now_unix, panel_wait, readable_count, removal_enabled, take_turn, unix_from_ticks};
 use crate::sysstatus::{Subscription, init_mta};
 use crate::watch::DirWatch;
 
@@ -264,15 +264,45 @@ fn read_toast(n: &UserNotification) -> Option<Toast> {
             (0..count).filter_map(|i| elements.GetAt(i).ok()).filter_map(|t| t.Text().ok()).filter_map(|s| super::restext::real(s.to_string(), &package)).collect()
         })
         .unwrap_or_default();
-    // the first text of a toast is its title, the rest is the body
-    let mut it = texts.into_iter();
-    let title = cut(it.next().unwrap_or_default().trim(), MAX_TITLE);
-    let body = cut(&it.collect::<Vec<_>>().join("\n"), MAX_BODY);
+    let (title, body) = super::toast_texts(texts)?;
     Some(Toast { id, app_id, app, title, body, created })
 }
 
-fn cut(s: &str, max: usize) -> String {
-    s.chars().take(max).collect()
+/// Whether a toast has at least one readable text element after trimming and `ms-resource:` lookup (issue 5189).
+/// Package metadata is queried lazily only when a text element is actually a resource reference.
+fn has_visible_text(n: &UserNotification) -> bool {
+    let Ok(elements) = n
+        .Notification()
+        .and_then(|x| x.Visual())
+        .and_then(|v| v.GetBinding(&HSTRING::from("ToastGeneric")))
+        .and_then(|b| b.GetTextElements())
+    else {
+        return false;
+    };
+    let count = elements.Size().unwrap_or(0);
+    let mut package: Option<String> = None;
+    for i in 0..count {
+        let Ok(raw) = elements.GetAt(i).and_then(|t| t.Text()) else { continue };
+        let s = raw.to_string();
+        if s.trim().is_empty() {
+            continue;
+        }
+        if !super::restext::is_reference(&s) {
+            return true;
+        }
+        let pkg = package.get_or_insert_with(|| {
+            n.AppInfo()
+                .and_then(|info| info.Package())
+                .and_then(|p| p.Id())
+                .and_then(|id| id.FullName())
+                .map(|s| s.to_string())
+                .unwrap_or_default()
+        });
+        if super::restext::real(s, pkg).is_some_and(|r| !r.trim().is_empty()) {
+            return true;
+        }
+    }
+    false
 }
 
 /// The number of notifications in the list, for the bell's dot, read once on the calling thread (a worker; it starts COM as MTA).
@@ -290,7 +320,7 @@ pub fn count_now() -> Option<(Access, usize)> {
     }
     let list = l.GetNotificationsAsync(NotificationKinds::Toast).ok()?.join().ok()?;
     let n = list.Size().ok()?;
-    // The panel leaves out an item it cannot read or cannot get a number for. The badge counts those same items and no others
-    // so a list the panel shows as empty wears no count (issue 4843). Only the numbers are read here. No text is touched.
-    Some((access, readable_count((0..n).map(|i| list.GetAt(i).ok().and_then(|item| item.Id().ok())))))
+    // The panel leaves out an item it cannot read, cannot get a number for, or that has no visible text.
+    // The badge counts those same items and no others so the two cannot disagree (issues 4843, 5189).
+    Some((access, readable_count((0..n).map(|i| list.GetAt(i).ok().filter(has_visible_text).and_then(|item| item.Id().ok())))))
 }
