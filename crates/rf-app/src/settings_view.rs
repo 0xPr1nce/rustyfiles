@@ -3067,6 +3067,11 @@ fn accent_card(p: &Palette, s: &Settings) -> AnyElement {
     )
 }
 
+/// "HyperGlass (GPU only)": the product name, and that it is drawn by the graphics card only.
+fn glass_choice_label() -> String {
+    format!("HyperGlass ({})", t!("yalnızca GPU"))
+}
+
 fn backdrop_card(p: &Palette, s: &Settings) -> AnyElement {
     // On a Windows without materials (before Windows 11 22H2, issue 24) the windows are "Solid" whatever was chosen, and that is the
     // one choice shown: a list of four materials that all look the same would be a lie.
@@ -3076,19 +3081,34 @@ fn backdrop_card(p: &Palette, s: &Settings) -> AnyElement {
             (BackdropPref::MicaAlt, "Mica Alt".into()),
             (BackdropPref::Acrylic, t!("Akrilik").into()),
             (BackdropPref::Solid, t!("Düz").into()),
-            // a product name: only the "(experimental)" is translated
-            (BackdropPref::Glass, "HyperGlass".into()),
+            // a product name: only the "(GPU only)" is translated
+            (BackdropPref::Glass, glass_choice_label()),
         ]
     } else {
         // Windows 10: Acrylic and HyperGlass for the main window only (issue 78); Mica left the window see-through there
         vec![
             (BackdropPref::Solid, t!("Düz").into()),
             (BackdropPref::Acrylic, t!("Akrilik").into()),
-            (BackdropPref::Glass, "HyperGlass".into()),
+            (BackdropPref::Glass, glass_choice_label()),
         ]
     };
-    let control = dropdown("backdrop", p, s.backdrop_in_use(), choices, |s, v| s.backdrop = v);
+    // (HyperGlass stays the shown choice while the graphics card is missing and Acrylic stands in for it; choosing it again tries the
+    // glass once more, see `rf_settings::glass_gpu`)
+    let shown = if s.backdrop == BackdropPref::Glass { BackdropPref::Glass } else { s.backdrop_in_use() };
+    let control = dropdown("backdrop", p, shown, choices, |s, v| {
+        if v == BackdropPref::Glass {
+            crate::settings::set_glass_no_device(false);
+        }
+        s.backdrop = v
+    });
     let mut notes: Vec<String> = Vec::new();
+    if s.backdrop == BackdropPref::Glass {
+        match crate::settings::glass_gpu_block() {
+            Some(true) => notes.push(t!("HyperGlass yalnızca ekran kartıyla çizilir. Arayüz işlemciyle çizilirken (Gelişmiş › Performans › Çizim yöntemi) yerine Akrilik kullanılır.").to_string()),
+            Some(false) => notes.push(t!("Bu bilgisayarın ekran kartı HyperGlass'ı çizemiyor (Direct3D 11 gerekir); yerine Akrilik kullanılıyor. HyperGlass'ı yeniden seçmek bir kez daha dener.").to_string()),
+            None => {}
+        }
+    }
     if !crate::settings::materials_available() && s.backdrop_in_use() != BackdropPref::Solid {
         notes.push(t!("Bu Windows sürümünde malzeme yalnızca ana pencereye uygulanır; menüler ve açılır pencereler düz kalır.").to_string());
     }
@@ -3101,7 +3121,7 @@ fn backdrop_card(p: &Palette, s: &Settings) -> AnyElement {
             notes.push(t!("Bu Windows sürümünde ya da ekran görüntüsü kenarlığı izni kapalıyken rustyfiles pencereleri ekran görüntülerinde, kayıtlarda ve ekran paylaşımında görünmez.").to_string());
         }
         if let Some(why) = crate::glass::failure() {
-            notes.push(t!("Cam başlatılamadı: {reason}. Mica kullanılıyor.").replace("{reason}", &why));
+            notes.push(t!("Cam başlatılamadı: {reason}. Akrilik kullanılıyor.").replace("{reason}", &why));
         }
     }
     shell(p)

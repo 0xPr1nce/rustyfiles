@@ -11342,7 +11342,8 @@ impl Workspace {
     /// The glass is not kept: the engine lets go of the window, the settings page gets the reason and the next render puts Mica on. The
     /// saved setting stays; choosing it again (or another one and back) tries again.
     fn give_up_glass(&mut self, why: String, cx: &mut Context<Self>) {
-        log::warn!("glass: giving up on this window, Mica is used: {why}");
+        log::warn!("glass: giving up on this window, Acrylic is used: {why}");
+        crate::glass::note_failure(&why);
         if std::mem::take(&mut self.glass_cloaked) && self.glass_hwnd != 0 {
             rf_win::glass::set_opening(self.glass_hwnd, false);
             rf_win::window::set_cloaked(self.glass_hwnd, false);
@@ -11469,7 +11470,8 @@ impl Render for Workspace {
             self.glass_failed = false;
         }
         let backdrop = if crate::glass::forced() { BackdropPref::Glass } else { backdrop };
-        let backdrop = if backdrop == BackdropPref::Glass && self.glass_failed { BackdropPref::Mica } else { backdrop };
+        // (a window whose glass failed, or HyperGlass without the graphics card: Acrylic, the nearest material, see `rf_settings::glass_gpu`)
+        let backdrop = if backdrop == BackdropPref::Glass && (self.glass_failed || !crate::settings::glass_gpu()) { BackdropPref::Acrylic } else { backdrop };
         // (and it asks for no glass, Acrylic or tinted Mica of its own: the palette paints it; so does the pure black theme, whose
         // black must not let anything through)
         let black = crate::settings::theme_override() == crate::settings::ThemePref::Black;

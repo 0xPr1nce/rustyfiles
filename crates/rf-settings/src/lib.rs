@@ -494,7 +494,7 @@ pub enum BackdropPref {
     MicaAlt,
     Acrylic,
     Solid,
-    /// Experimental: the screen behind the window, bent and frosted like glass (rf_win::glass).
+    /// The screen behind the window, bent and frosted like glass (rf_win::glass); drawn by the graphics card only (`glass_gpu`).
     /// An older version does not know this value and reads the field as the default (Mica);
     /// the other settings are kept (see `parse_lenient`).
     Glass,
@@ -2941,7 +2941,9 @@ pub fn backdrop_kind() -> BackdropPref {
         1 => BackdropPref::MicaAlt,
         2 => BackdropPref::Acrylic,
         3 => BackdropPref::Solid,
-        4 => BackdropPref::Glass,
+        // (HyperGlass needs the graphics card: without it the windows take Acrylic, see `glass_gpu`)
+        4 if glass_gpu() => BackdropPref::Glass,
+        4 => BackdropPref::Acrylic,
         _ => BackdropPref::Mica,
     }
 }
@@ -3083,7 +3085,42 @@ pub fn materials_available() -> bool {
 /// does, issue 78). `RUSTYFILES_NO_BACKDROP=1` still turns it off for testing the plain fallback.
 pub fn glass_available() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| glass_available_for(std::env::var_os("RUSTYFILES_NO_BACKDROP").is_some()))
+    *V.get_or_init(|| glass_available_for(std::env::var_os("RUSTYFILES_NO_BACKDROP").is_some())) && glass_gpu()
+}
+
+/// HyperGlass is drawn by the graphics card only (user, 2026-12-23: "HyperGlass is GPU only; on the CPU it falls back to Acrylic").
+/// It is not while the interface is drawn by the CPU (Settings › Advanced › Performance › Renderer: CPU), and not once the glass
+/// engine found no Direct3D 11 device it can make on this PC (a DirectX 10 card: every window then tried and failed again, thousands
+/// of times in a reporter's log, each try a short freeze on a PC that is slow already). The Glass backdrop is then shown as Acrylic,
+/// and nothing asks the engine. The second reason is kept for this run only: a new run (a new graphics card) tries again, and so does
+/// choosing HyperGlass again in Settings.
+static GLASS_CPU_RENDERER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static GLASS_NO_DEVICE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether HyperGlass can be drawn now (see [`GLASS_CPU_RENDERER`]).
+pub fn glass_gpu() -> bool {
+    !GLASS_CPU_RENDERER.load(Ordering::Relaxed) && !GLASS_NO_DEVICE.load(Ordering::Relaxed)
+}
+
+/// The interface is drawn by the CPU (the renderer setting).
+pub fn set_glass_cpu_renderer(on: bool) {
+    GLASS_CPU_RENDERER.store(on, Ordering::Relaxed);
+}
+
+/// The glass engine could not make its Direct3D 11 device (`true`), or HyperGlass was chosen again and may try once more (`false`).
+pub fn set_glass_no_device(on: bool) {
+    GLASS_NO_DEVICE.store(on, Ordering::Relaxed);
+}
+
+/// Why HyperGlass is not drawn now: the CPU renderer (`Some(true)`), no usable device (`Some(false)`), or it can be (`None`).
+pub fn glass_gpu_block() -> Option<bool> {
+    if GLASS_CPU_RENDERER.load(Ordering::Relaxed) {
+        Some(true)
+    } else if GLASS_NO_DEVICE.load(Ordering::Relaxed) {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 /// Pure check behind [`glass_available`].
@@ -3318,7 +3355,9 @@ impl Settings {
     /// The material the windows really have: the chosen one, or "Solid" on a Windows without materials. The setting itself is left
     /// as it is (the same file may be read on a Windows 11 later).
     pub fn backdrop_in_use(&self) -> BackdropPref {
-        if materials_available() || main_window_only(self.backdrop) { self.backdrop } else { BackdropPref::Solid }
+        // (HyperGlass needs the graphics card: without it the windows take Acrylic, see `glass_gpu`)
+        let chosen = if self.backdrop == BackdropPref::Glass && !glass_gpu() { BackdropPref::Acrylic } else { self.backdrop };
+        if materials_available() || main_window_only(chosen) { chosen } else { BackdropPref::Solid }
     }
 
     /// Brings settings written by older versions up to date.
