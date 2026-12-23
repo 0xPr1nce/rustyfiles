@@ -154,7 +154,7 @@ impl Prefs {
     pub fn of(s: &Settings) -> Prefs {
         let app_theme = follows_app_theme(s);
         // (the pop-ups above the icons leave room for the icon's growth: only as much as this setting lets it grow)
-        rf_win::dock::preview::set_magnify_peak(s.dock_magnify.strength().peak());
+        rf_win::dock::preview::set_magnify_peak(s.dock_hover().strength().peak());
         Prefs {
             reserve: s.dock_reserve,
             maximized_backdrop: s.dock_maximized_backdrop,
