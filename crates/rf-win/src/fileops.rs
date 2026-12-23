@@ -38,16 +38,21 @@ fn item(p: &Path) -> anyhow::Result<IShellItem> {
     }
 }
 
+pub(crate) fn dialog_owner() -> Option<windows::Win32::Foundation::HWND> {
+    let owner = DIALOG_OWNER.load(std::sync::atomic::Ordering::Relaxed);
+    if owner == 0 {
+        return None;
+    }
+    let hwnd = windows::Win32::Foundation::HWND(owner as *mut _);
+    unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(hwnd)) }.as_bool().then_some(hwnd)
+}
+
 pub(crate) fn new_op(flags: u32) -> anyhow::Result<IFileOperation> {
     ensure_com();
     let op: IFileOperation = unsafe { CoCreateInstance(&FileOperation, None, CLSCTX_ALL)? };
     unsafe { op.SetOperationFlags(FILEOPERATION_FLAGS(flags))? };
-    let owner = DIALOG_OWNER.load(std::sync::atomic::Ordering::Relaxed);
-    if owner != 0 {
-        let hwnd = windows::Win32::Foundation::HWND(owner as *mut _);
-        if unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(hwnd)) }.as_bool() {
-            let _ = unsafe { op.SetOwnerWindow(hwnd) };
-        }
+    if let Some(hwnd) = dialog_owner() {
+        let _ = unsafe { op.SetOwnerWindow(hwnd) };
     }
     Ok(op)
 }

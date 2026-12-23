@@ -485,8 +485,24 @@ impl rf_core::recycle_bin::BinBackend for ShellBin {
 pub fn empty(confirm: bool) -> anyhow::Result<()> {
     ensure_com();
     let flags = if confirm { 0 } else { SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND };
-    unsafe { SHEmptyRecycleBinW(None, PCWSTR::null(), flags)? };
+    unsafe { SHEmptyRecycleBinW(crate::fileops::dialog_owner(), PCWSTR::null(), flags)? };
     Ok(())
+}
+
+/// Empties the bin on all drives and verifies the remaining item count before and after (issue 5160).
+pub fn empty_verified(confirm: bool) -> rf_core::recycle_bin::EmptyReport {
+    struct SystemEmpty {
+        confirm: bool,
+    }
+    impl rf_core::recycle_bin::EmptyBackend for SystemEmpty {
+        fn count(&self) -> anyhow::Result<u64> {
+            info().map(|(n, _)| n)
+        }
+        fn empty(&self) -> anyhow::Result<()> {
+            empty(self.confirm)
+        }
+    }
+    rf_core::recycle_bin::empty_through(&SystemEmpty { confirm })
 }
 
 /// `(item_count, total_bytes)` across all drives.

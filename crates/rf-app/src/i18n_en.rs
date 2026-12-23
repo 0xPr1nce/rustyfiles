@@ -950,6 +950,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Klasörü düzleştir", "Flatten folder"),
     ("Kalıcı olarak silinsin mi?", "Delete permanently?"),
     ("Geri Dönüşüm Kutusu boşaltılsın mı?", "Empty the Recycle Bin?"),
+    ("Geri Dönüşüm Kutusu boşaltıldı mı doğrulanamadı", "Could not verify whether the Recycle Bin was emptied"),
+    ("Geri Dönüşüm Kutusu boşaltılamadı", "Could not empty the Recycle Bin"),
     ("Kutudaki tüm öğeler kalıcı olarak silinecek. Bu geri alınamaz.", "Everything in the bin will be deleted permanently. This cannot be undone."),
     ("Boşalt", "Empty"),
     ("geri alınamayacak şekilde silinecek.", "will be deleted and can't be recovered."),
