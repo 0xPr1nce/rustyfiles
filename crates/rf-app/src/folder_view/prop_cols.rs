@@ -635,6 +635,9 @@ impl FolderView {
             _ => SortDir::Asc,
         };
         self.props.sort = Some(PropSort { name: name.clone(), dir, by_column: true });
+        // (only the folders' end: the direction itself comes with the finished sort)
+        let SortSpec { dirs_first, files_first, .. } = super::folders_follow(SortSpec { dir, ..self.sort }, cx.global());
+        self.sort = SortSpec { dirs_first, files_first, ..self.sort };
         self.props_start_job(Purpose::Sort, cx);
         // the choice is the folder's layout from the click: reading every file's value can take
         // a while, and leaving the folder or closing the app before the job ends used to lose

@@ -577,6 +577,9 @@ pub const EN: &[(&str, &str)] = &[
     ("Kopyala  (Ctrl+C)", "Copy  (Ctrl+C)"),
     ("Öğe yolunu kopyala", "Copy item path"),
     ("Önce klasörler", "Folders first"),
+    // (issue 5179)
+    ("Klasörler sıralamayla birlikte döner", "Folders turn with the sort"),
+    ("Azalan sırada klasörler Dosya Gezgini'ndeki gibi listenin sonuna geçer, artan sırada başa döner.", "In descending order the folders go to the end of the list, as in File Explorer, and in ascending order back to the top."),
     ("Önizleme bölmesi  (Alt+P)", "Preview pane  (Alt+P)"),
     ("Özellikler  (Alt+Enter)", "Properties  (Alt+Enter)"),
     ("Paylaş", "Share"),
