@@ -1449,6 +1449,9 @@ pub fn toggle(cx: &mut App) {
             }
         }
         crate::glass::keep_out_of_capture(hwnd);
+        // (the dock is another process: it finds the open search by this, issue 5321)
+        #[cfg(windows)]
+        rf_win::dock::searchmark::mark(hwnd);
         // summoned from another app: take the keyboard (the hotkey press allows it)
         if !test {
             rf_win::window::bring_to_front(hwnd);

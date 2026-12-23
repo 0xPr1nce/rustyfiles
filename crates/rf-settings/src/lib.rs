@@ -2096,6 +2096,9 @@ pub struct Settings {
     /// With auto-hide on: the dock hides only while a window lies where it stands, and comes back up when that window is minimised,
     /// closed or moved away (off: it hides whenever the pointer leaves it). A user on Discord, 2026-11-20.
     pub dock_autohide_windows: bool,
+    /// With auto-hide on: the dock comes up while HyperSearch is open, on the search's monitor (off: the pointer alone brings it up;
+    /// issue 5321).
+    pub dock_autohide_search: bool,
     /// With auto-hide on: how long the pointer may be away before the dock goes down, in tenths of a second (9 = 0.9 s, as before;
     /// 0 = at once). Pa.One1 on Discord, 2026-12-05: "remove the 1 sec wait after moving cursor away from the taskbar".
     pub dock_autohide_delay: u8,
@@ -2824,6 +2827,7 @@ impl Default for Settings {
             dock_side_size: 100,
             dock_autohide: false,
             dock_autohide_windows: false,
+            dock_autohide_search: false,
             dock_autohide_delay: 9,
             dock_autohide_slide: true,
             dock_start_main_only: false,
