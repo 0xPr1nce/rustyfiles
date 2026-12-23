@@ -888,6 +888,8 @@ pub enum FolderEvent {
     NeedPassword(PathBuf, bool),
     /// An SFTP server's listing waits for the user: its key to trust, or a password (issue 1379).
     SftpQuestion(rf_win::sftp::Question),
+    /// An FTP server's listing waits for a login (issues 2149, 4785).
+    FtpQuestion(rf_win::ftp::Question),
     /// Open/Save dialog: files were opened (double click, Enter): they are the answer.
     Picked(Vec<PathBuf>),
     /// Open/Save dialog: text was pasted over the list (a copied path or name): it belongs in the file name box (issue 3832).
@@ -4063,7 +4065,7 @@ impl FolderView {
             std::thread::Builder::new()
                 .name("rf-ftp".into())
                 .spawn(move || {
-                    let r = rf_win::ftp::list(&url).map(|es| {
+                    let r = rf_win::ftp::list_or_ask(&url).map(|es| {
                         let n = es.len();
                         let _ = tx.unbounded_send(Msg::Batch(es));
                         n
@@ -4445,6 +4447,9 @@ impl FolderView {
                             // an SFTP server's key to trust, or a password to type: the workspace asks, then lists again (issue 1379)
                             self.error = Some(t!("SFTP server is waiting for an answer").to_string());
                             cx.emit(FolderEvent::SftpQuestion(q));
+                        } else if let Some(q) = self.location().path().and_then(|p| rf_win::ftp::Question::decode(&e, &p.to_string_lossy())) {
+                            self.error = Some(t!("FTP server is waiting for an answer").to_string());
+                            cx.emit(FolderEvent::FtpQuestion(q));
                         } else if e != "İptal edildi" {
                             let no_media = rf_win::ListError::is_no_media_text(&e);
                             self.error = Some(e);
@@ -11914,7 +11919,8 @@ impl FolderView {
                         if dx * dx + dy * dy > 36.0 {
                             let path = path.clone();
                             this.home_press = None;
-                            crate::ops::drag_paths_out(recent_drag_paths(&path, &this.recent_selected));
+                            let shown = this.home_groups.iter().find(|g| g.kind == 5).map(|g| g.items.as_slice()).unwrap_or(&[]);
+                            crate::ops::drag_paths_out(recent_drag_paths(&path, &this.recent_selected, shown));
                         }
                     }))
                     // a right click: the item selected and Windows' menu for it (copy, delete, Open with, Properties…), issue 440
@@ -12289,14 +12295,26 @@ fn sorted_recent_paths(selected: &HashSet<PathBuf>) -> Vec<PathBuf> {
     paths
 }
 
-/// Dragging a checked recent row drags the whole checked group; dragging an unchecked row drags
-/// only that row.
-fn recent_drag_paths(pressed: &Path, selected: &HashSet<PathBuf>) -> Vec<PathBuf> {
-    if !selected.is_empty() && selected.contains(pressed) {
-        sorted_recent_paths(selected)
-    } else {
-        vec![pressed.to_path_buf()]
+/// Dragging a checked recent row drags the whole checked group in displayed order, rotated to
+/// start at the grabbed row (issue 5139, discussion 4612). Any checked item not currently shown
+/// trails in sorted path order. Dragging an unchecked row drags only that row.
+fn recent_drag_paths(pressed: &Path, selected: &HashSet<PathBuf>, shown: &[(PathBuf, bool)]) -> Vec<PathBuf> {
+    if selected.is_empty() || !selected.contains(pressed) {
+        return vec![pressed.to_path_buf()];
     }
+    let mut seen = HashSet::new();
+    let mut out: Vec<PathBuf> = shown
+        .iter()
+        .filter(|(p, _)| selected.contains(p) && seen.insert(p.clone()))
+        .map(|(p, _)| p.clone())
+        .collect();
+    if out.len() < selected.len() {
+        let mut rest: Vec<PathBuf> = selected.iter().filter(|p| !seen.contains(*p)).cloned().collect();
+        rest.sort();
+        out.extend(rest);
+    }
+    let pressed = pressed.to_path_buf();
+    crate::ops::from_grabbed(out, Some(&pressed))
 }
 
 /// Checked recent items in list order, deduplicated by target path, carrying each item's `is_dir`.
@@ -12516,21 +12534,59 @@ mod tile_tests {
 
     #[test]
     fn recent_drag_paths_uses_checked_group_only_when_pressed_is_checked() {
-        let mut selected = HashSet::new();
-        selected.insert(PathBuf::from("b.txt"));
-        selected.insert(PathBuf::from("a.txt"));
+        let shown = vec![
+            (PathBuf::from("1.txt"), false),
+            (PathBuf::from("2.txt"), false),
+            (PathBuf::from("3.txt"), false),
+            (PathBuf::from("2.txt"), false),
+            (PathBuf::from("10.txt"), false),
+            (PathBuf::from("11.txt"), false),
+        ];
+        let selected: HashSet<PathBuf> = ["1.txt", "2.txt", "3.txt", "10.txt", "11.txt"]
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
 
         assert_eq!(
-            super::recent_drag_paths(Path::new("b.txt"), &selected),
-            vec![PathBuf::from("a.txt"), PathBuf::from("b.txt")]
+            super::recent_drag_paths(Path::new("1.txt"), &selected, &shown),
+            vec![
+                PathBuf::from("1.txt"),
+                PathBuf::from("2.txt"),
+                PathBuf::from("3.txt"),
+                PathBuf::from("10.txt"),
+                PathBuf::from("11.txt"),
+            ]
         );
         assert_eq!(
-            super::recent_drag_paths(Path::new("c.txt"), &selected),
+            super::recent_drag_paths(Path::new("3.txt"), &selected, &shown),
+            vec![
+                PathBuf::from("3.txt"),
+                PathBuf::from("10.txt"),
+                PathBuf::from("11.txt"),
+                PathBuf::from("1.txt"),
+                PathBuf::from("2.txt"),
+            ]
+        );
+        assert_eq!(
+            super::recent_drag_paths(Path::new("c.txt"), &selected, &shown),
             vec![PathBuf::from("c.txt")]
         );
         assert_eq!(
-            super::recent_drag_paths(Path::new("a.txt"), &HashSet::new()),
+            super::recent_drag_paths(Path::new("a.txt"), &HashSet::new(), &shown),
             vec![PathBuf::from("a.txt")]
+        );
+        let mut with_hidden = selected;
+        with_hidden.insert(PathBuf::from("99.txt"));
+        assert_eq!(
+            super::recent_drag_paths(Path::new("1.txt"), &with_hidden, &shown),
+            vec![
+                PathBuf::from("1.txt"),
+                PathBuf::from("2.txt"),
+                PathBuf::from("3.txt"),
+                PathBuf::from("10.txt"),
+                PathBuf::from("11.txt"),
+                PathBuf::from("99.txt"),
+            ]
         );
     }
 
@@ -12869,6 +12925,20 @@ mod tile_tests {
         // a marked entry the filter hides comes after the shown ones
         let with_hidden: HashSet<u32> = [7, 2, 9].into_iter().collect();
         assert_eq!(super::acted_on_of(&with_hidden, false, None, &[9, 1, 2]), vec![9, 2, 7]);
+    }
+
+    #[test]
+    fn numbered_files_drag_in_view_order_and_rotate_from_grabbed() {
+        // (issue 5139) entries in NTFS read order [1, 10, 11, 2, 3], shown in natural order [1, 2, 3, 10, 11]
+        use std::collections::HashSet;
+        let read_names = ["1.txt", "10.txt", "11.txt", "2.txt", "3.txt"];
+        let selected: HashSet<u32> = (0..5).collect();
+        let visible = [0, 3, 4, 1, 2];
+        let paths = |order: Vec<u32>| -> Vec<&'static str> { order.into_iter().map(|i| read_names[i as usize]).collect() };
+
+        let base = super::acted_on_of(&selected, false, None, &visible);
+        assert_eq!(paths(crate::ops::from_grabbed(base.clone(), Some(&0))), vec!["1.txt", "2.txt", "3.txt", "10.txt", "11.txt"]);
+        assert_eq!(paths(crate::ops::from_grabbed(base, Some(&4))), vec!["3.txt", "10.txt", "11.txt", "1.txt", "2.txt"]);
     }
 
     #[test]

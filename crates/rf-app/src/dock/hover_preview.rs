@@ -464,10 +464,31 @@ fn middle_closes(cx: &App) -> bool {
     cx.try_global::<Settings>().is_some_and(|s| s.dock_preview_middle_close)
 }
 
-/// The x of a card, or a middle click on it: the window is asked to close. Its card goes when the window has (the next look).
-fn close_window(win: WinRef) {
+/// The x of a card, or a middle click on it: the window is asked to close, and its card goes at once.
+fn close_window(win: WinRef, cx: &mut App) {
     if !winops::close_window(win) {
         log::debug!("dock: a window could not be asked to close");
+        return;
+    }
+    let Some(key) = cx.try_global::<PreviewHost>().and_then(|h| h.machine.shown().cloned()) else { return };
+    let host = host_g(cx);
+    let before = host.refs.len();
+    host.refs.retain(|w| *w != win);
+    if host.refs.len() == before {
+        return;
+    }
+    if host.refs.is_empty() {
+        dismiss(cx);
+    } else {
+        // The close request does not destroy a window at once: Chrome keeps it visible (with nothing left to draw) while it
+        // tears it down. Waiting for `is_still` in the 100 ms look left its card blank under the pointer after an X click; a
+        // fresh hover was the only thing that rebuilt the cards from the task list (issue 5175). Take the card out here.
+        // (Like `act`: update the window from the message loop, not from inside this mouse event's update.)
+        let started = Instant::now();
+        cx.spawn(async move |cx| {
+            cx.update(|cx| show_now(key, started, cx));
+        })
+        .detach();
     }
 }
 
@@ -694,7 +715,7 @@ impl Render for PreviewView {
                         // the preview, and the x never got it; the window closed only at a second try (issue 132)
                         .on_mouse_down(MouseButton::Left, cx.listener(move |_, _, _, cx| {
                             cx.stop_propagation();
-                            close_window(win);
+                            close_window(win, cx);
                         })),
                 );
             root = root.child(
@@ -713,7 +734,7 @@ impl Render for PreviewView {
                     // on the release, as the taskbar does
                     .on_mouse_up(MouseButton::Middle, cx.listener(move |_, _, _, cx| {
                         if middle_closes(cx) {
-                            close_window(win);
+                            close_window(win, cx);
                         }
                     }))
                     .child(picture_box)

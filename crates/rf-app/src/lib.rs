@@ -132,6 +132,7 @@ mod shellless;
 pub mod shell;
 #[cfg(windows)]
 mod snip;
+mod ftp_ask;
 mod sftp_ask;
 #[cfg(windows)]
 mod shell_view;

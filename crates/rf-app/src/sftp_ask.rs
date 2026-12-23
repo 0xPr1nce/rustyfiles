@@ -80,6 +80,6 @@ pub fn ask(q: Question, view: WeakEntity<FolderView>, window: &mut Window, cx: &
 }
 
 /// The folder of a question answered "no" or put away: it says so, in place of "waiting for an answer".
-fn cancelled(view: &WeakEntity<FolderView>, cx: &mut AsyncApp) {
+pub(crate) fn cancelled(view: &WeakEntity<FolderView>, cx: &mut AsyncApp) {
     let _ = view.update(cx, |v, cx| v.show_error(t!("Sign-in cancelled. Refresh to try again.").to_string(), cx));
 }

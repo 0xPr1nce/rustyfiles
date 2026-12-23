@@ -417,7 +417,7 @@ impl DesktopView {
     fn begin_drag(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.slow_click = None;
         let Some(press) = self.press.take() else { return };
-        let ids: Vec<ItemId> = if self.sel.is_selected(&press.id) { self.sel.selected.iter().cloned().collect() } else { vec![press.id.clone()] };
+        let ids = self.sel.drag_ids(&press.id, &self.placed);
         if ids.is_empty() {
             return;
         }
