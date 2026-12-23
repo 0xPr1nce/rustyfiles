@@ -820,6 +820,11 @@ struct Marquee {
 
 /// The selection a box gives: the items under it (`band`) join `base`, or with Ctrl (`toggle`) flip against it (issue 4633).
 fn marquee_selection(base: &HashSet<u32>, band: HashSet<u32>, toggle: bool) -> HashSet<u32> {
+    // With no initial selection the box's set is already the result, with or without Ctrl.
+    // Keep it rather than allocating and hashing every item a second time on each mouse move.
+    if base.is_empty() {
+        return band;
+    }
     if toggle { base.symmetric_difference(&band).copied().collect() } else { base.union(&band).copied().collect() }
 }
 
@@ -836,6 +841,16 @@ fn marquee_pitch(contents_h: Option<f32>, lines: usize, nominal: f32) -> f32 {
 mod marquee_ctrl_tests {
     use super::{marquee_pitch, marquee_selection};
     use std::collections::HashSet;
+
+    #[test]
+    fn a_box_with_no_initial_selection_keeps_just_the_items_it_touches() {
+        let base = HashSet::new();
+        for band in [HashSet::new(), [4, 17, 99, u32::MAX].into(), (0..10_000).map(|i| i * 3).collect()] {
+            assert_eq!(marquee_selection(&base, band.clone(), false), band);
+            assert_eq!(marquee_selection(&base, band.clone(), true), band);
+        }
+        assert!(base.is_empty());
+    }
 
     #[test]
     fn a_ctrl_box_over_selected_items_takes_them_off() {
