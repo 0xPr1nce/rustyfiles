@@ -1830,7 +1830,14 @@ pub fn main() {
         }
         match pick.clone() {
             // started only to answer a dialog: no main window
-            Some(pipe) => picker::begin(pipe, cx),
+            Some(pipe) => {
+                picker::begin(pipe, cx);
+                // On Linux the picker is a stub that only logs the request (issue 5411), so this
+                // process has nothing to show and ends here instead of lingering with no window.
+                // A forwarded `--pick` never reaches this site, so the running instance stays.
+                #[cfg(target_os = "linux")]
+                cx.quit();
+            }
             None if desktop_preview => {
                 let args: Vec<String> = std::env::args().skip(1).collect();
                 shell::desktop::open_preview(shell::desktop::args::parse(&args, std::env::var(shell::desktop::args::ENV_DIR).ok().as_deref()), cx)
