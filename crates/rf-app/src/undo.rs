@@ -221,6 +221,10 @@ mod tests {
         assert_eq!(names[&p("b/photo (2).jpg")], "photo.jpg");
         assert_eq!(groups[&p("c")].1[&p("b/note as asked.txt")], "note.txt");
         assert!(groups[&p("::{phone}")].1.is_empty(), "a phone's id is not a name");
+        // and Redo takes it to the name it was given there
+        let again = by_folder(pairs.iter().map(|(was, is)| (p(was), p(is))));
+        assert_eq!(again[&p("b")].1[&p("a/photo.jpg")], "photo (2).jpg");
+        assert_eq!(again[&p("b")].1.len(), 2);
     }
 
     #[test]
@@ -330,14 +334,9 @@ pub fn redo(cx: &mut App) {
         }
         UndoOp::Created { .. } | UndoOp::CreatedAll { .. } => {}
         UndoOp::Transferred { kind, pairs } => {
-            let mut groups: std::collections::BTreeMap<PathBuf, Vec<PathBuf>> = Default::default();
-            for (src, dst) in pairs {
-                if let Some(parent) = dst.parent() {
-                    groups.entry(parent.to_path_buf()).or_default().push(src);
-                }
-            }
-            for (dir, items) in groups {
-                crate::status_center::transfer_replayed(cx, kind, items, dir, Default::default());
+            // (under the names they had there: asked again, another answer would leave this record naming an item that is not there)
+            for (dir, (items, names)) in by_folder(pairs.into_iter()) {
+                crate::status_center::transfer_replayed(cx, kind, items, dir, names);
             }
         }
         UndoOp::Recycled { pairs } => {
