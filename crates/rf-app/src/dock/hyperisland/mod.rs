@@ -400,6 +400,23 @@ fn hide_now(cx: &mut App) {
     let _ = window.update(cx, |v, window, cx| v.on_hidden(window, cx));
 }
 
+/// How often a held notice checks that the pointer is still on it.
+const HOVER_CHECK_MS: u64 = 400;
+
+/// A notice held by the pointer lets go when the pointer is no longer over the capsule.
+fn release_unheld_hover(cx: &mut App) {
+    let now = backdrop::now_ms();
+    let Some(h) = hyper_mut(cx) else { return };
+    if !h.model.notice_hovered() {
+        return;
+    }
+    let cap = h.motion.at(now);
+    let over = rf_win::dock::panel::cursor().is_some_and(|(x, y)| x >= cap.left && x < cap.right && y >= cap.top && y < cap.bottom);
+    if !over {
+        h.model.hover_notice(false, now);
+    }
+}
+
 /// One timer, to the model's next deadline (none while nothing will change by itself).
 fn schedule(cx: &mut App) {
     let Some(h) = cx.try_global::<Hyper>() else { return };
@@ -409,10 +426,21 @@ fn schedule(cx: &mut App) {
         }
         return;
     };
-    let wait = at.saturating_sub(backdrop::now_ms()) + 5;
+    let mut wait = at.saturating_sub(backdrop::now_ms()) + 5;
+    // While a notice waits for the pointer resting on it, look where the pointer really is now and then: the island never takes
+    // the focus, and a quick move off it can leave no "pointer out" behind, which held the notice on the screen.
+    let held = h.model.notice_hovered();
+    if held {
+        wait = wait.min(HOVER_CHECK_MS);
+    }
     let task = cx.spawn(async move |cx| {
         cx.background_executor().timer(Duration::from_millis(wait)).await;
-        cx.update(refresh);
+        cx.update(|cx| {
+            if held {
+                release_unheld_hover(cx);
+            }
+            refresh(cx);
+        });
     });
     if let Some(h) = hyper_mut(cx) {
         h.timer = Some(task);
