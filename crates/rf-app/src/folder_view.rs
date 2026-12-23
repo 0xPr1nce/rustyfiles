@@ -12018,6 +12018,7 @@ impl FolderView {
                 v_flex()
                     .p_6()
                     .gap_4()
+                    .when(!self.picking, |d| d.children(crate::suggest::invitation(p, now_ms, cx)))
                     // what makes the most of rustyfiles, until closed (suggest.rs)
                     .when(crate::suggest::quick_setup_shown(cx), |d| d.child(crate::suggest::quick_setup(p, avail, cx)).child(div().h_2()))
                     .when(shown("quick"), |d| d.child(section(t!("Hızlı Erişim"))).child(pinned_grid).child(div().h_2()))

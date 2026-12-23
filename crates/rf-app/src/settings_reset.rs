@@ -32,6 +32,8 @@ use crate::settings_nav::Sub;
 /// - `flight_offered`: the one-time turn of the minimize flight on was looked at.
 /// - `live_wallpaper_offered`, `live_wallpaper_notice_due`: the same for the live-wallpaper turn-on.
 /// - `donate_never`, `donate_next_ms`, `donate_seen`: the coffee strip's own schedule and "never again".
+/// - `strip_answered_ms`: the day kept for the star or coffee strip.
+/// - `discord_shown_ms`, `discord_answered_ms`, `discord_next_ms`: the invitation and its one possible reminder.
 /// - `first_start_ms`, `star_asked`, `starts`: when this copy first ran, whether the star strip was answered, how often it ran.
 /// - `quick_setup_clicked`: the setup suggestions a hand already clicked.
 /// - `seasonal_notice`, `seasonal_strip_seen`: the seasons whose notice was already answered or sent.
@@ -41,6 +43,7 @@ use crate::settings_nav::Sub;
 /// - `parts_unnamed_in_old_file`: serde-skipped, the migration's working set; never in the file to begin with.
 const KEEP_ALWAYS: &[&str] = &[
 
+    "strip_answered_ms", "discord_shown_ms", "discord_answered_ms", "discord_next_ms",
     "adaptive_offered", "background_notice_due", "background_offered", "dock_one_switch", "flight_offered", 
     "donate_never", "donate_next_ms", "donate_seen", "first_start_ms", "live_wallpaper_notice_due", 
     "live_wallpaper_offered", "parts_unnamed_in_old_file", "quick_setup_clicked", 
@@ -181,7 +184,9 @@ const FIELD_NAMES: &[&str] = &[
     "folder_aliases", "hidden_drives", "hidden_places", "accent_color", "open_rules", 
     "open_packaged_alone", "run_in_background", "show_perf_info", "notify_long_ops", 
     "sound_long_ops", "auto_update", "beta_updates", "first_start_ms", "starts", "star_asked", 
-    "donate_next_ms", "donate_never", "donate_seen", "quick_setup_closed", "quick_setup_clicked", 
+    "donate_next_ms", "donate_never", "donate_seen",
+    "strip_answered_ms", "discord_shown_ms", "discord_answered_ms", "discord_next_ms",
+    "quick_setup_closed", "quick_setup_clicked",
     "tips_off", "tips_done", "tips_waiting", "tip_answered_ms", "adaptive_offered", 
     "background_offered", "background_notice_due", "flight_offered", "show_extensions", "hide_shortcut_extensions", "hide_shortcut_arrows", 
     "keybindings", "dialog_folders", "dialog_last_folders", "dialog_windows_apps", "window", 
@@ -356,6 +361,10 @@ mod tests {
         s.delete_to_bin = false;
         s.language = crate::i18n::Lang::En;
         s.starts = 42;
+        s.strip_answered_ms = 100;
+        s.discord_shown_ms = 200;
+        s.discord_answered_ms = 300;
+        s.discord_next_ms = 400;
         s.tips_done = vec!["x".into()];
         s.search_history = vec!["secret".into()];
         s.session_tabs = vec!["C:\\".into()];
@@ -364,6 +373,8 @@ mod tests {
         assert!(s.delete_to_bin);
         assert_eq!(s.language, crate::i18n::Lang::En);
         assert_eq!(s.starts, 42, "the bookkeeping stayed");
+        assert_eq!(s.strip_answered_ms, 100);
+        assert_eq!((s.discord_shown_ms, s.discord_answered_ms, s.discord_next_ms), (200, 300, 400));
         assert_eq!(s.tips_done, vec![String::from("x")]);
         assert_eq!(s.search_history, vec![String::from("secret")], "the history stayed");
         assert_eq!(s.session_tabs, vec![String::from("C:\\")], "the saved tabs stayed (issue 2143)");

@@ -7033,7 +7033,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     out
 }
 
-fn open_url(url: &'static str) {
+pub(crate) fn open_url(url: &'static str) {
     std::thread::spawn(move || {
         let _ = rf_win::shell::open(std::path::Path::new(url));
     });
@@ -7194,7 +7194,7 @@ fn download_update_now(cx: &mut App) {
 
 const REPO_URL: &str = "https://github.com/gelenmedya/rustyfiles";
 const SITE_URL: &str = "https://rustyfiles.com";
-const DISCORD_URL: &str = "https://discord.gg/rustyfiles";
+pub(crate) const DISCORD_URL: &str = "https://discord.gg/rustyfiles";
 const REDDIT_URL: &str = "https://www.reddit.com/r/rustyfilesapp/";
 const ISSUES_URL: &str = "https://github.com/gelenmedya/rustyfiles/issues/new";
 const RELEASES_URL: &str = "https://github.com/gelenmedya/rustyfiles/releases";

@@ -1216,9 +1216,9 @@ fn star_card(p: &Palette, r: &Results) -> AnyElement {
                 .flex_wrap()
                 .child(button("bench-star", p, L::Star, t!("Yıldız ver"), true, |_, cx| {
                     open_url(REPO.into());
-                    settings::update(cx, |s| s.star_asked = true);
+                    settings::update(cx, crate::suggest::star_answered);
                 }))
-                .child(button("bench-starred", p, L::Check, t!("Verdim"), false, |_, cx| settings::update(cx, |s| s.star_asked = true))),
+                .child(button("bench-starred", p, L::Check, t!("Verdim"), false, |_, cx| settings::update(cx, crate::suggest::star_answered))),
         )
         .into_any_element()
 }

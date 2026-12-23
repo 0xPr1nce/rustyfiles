@@ -1393,6 +1393,13 @@ pub struct Settings {
     pub donate_next_ms: i64,
     pub donate_never: bool,
     pub donate_seen: u32,
+    /// A star or coffee strip answered today still has the day to itself on Home.
+    pub strip_answered_ms: i64,
+    /// The Discord invitation on Home (Unix ms). Leaving it unanswered all day counts as "Later".
+    /// The reminder date is cleared on its showing or a permanent answer.
+    pub discord_shown_ms: i64,
+    pub discord_answered_ms: i64,
+    pub discord_next_ms: i64,
     /// Quick setup on Home (`suggest`): closed with its ✕ (it is opened again from Settings › Genel), and the items that cannot
     /// be read back and were clicked (the archives' default app is Windows' own choice).
     pub quick_setup_closed: bool,
@@ -2513,6 +2520,10 @@ impl Default for Settings {
             donate_next_ms: 0,
             donate_never: false,
             donate_seen: 0,
+            strip_answered_ms: 0,
+            discord_shown_ms: 0,
+            discord_answered_ms: 0,
+            discord_next_ms: 0,
             quick_setup_closed: false,
             quick_setup_clicked: Vec::new(),
             tips_off: false,
