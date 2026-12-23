@@ -495,12 +495,14 @@ impl StartButton {
                 &mut self.scale,
                 now,
                 true,
+                self.speed,
                 &[(0, PRESS_MS, PRESS_SCALE, Ease::Out), (0, RELEASE_UP_MS, OVERSHOOT, Ease::Out), (0, RELEASE_SETTLE_MS, rest, Ease::InOut)],
             );
             go_wave(
                 &mut self.spread,
                 now,
                 true,
+                self.speed,
                 &[
                     (0, SPREAD_PRESS_MS, SPREAD_PRESSED, Ease::Out),
                     (PRESS_MS.saturating_sub(SPREAD_PRESS_MS), RELEASE_UP_MS, SPREAD_OVERSHOOT, Ease::Out),
