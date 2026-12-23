@@ -438,6 +438,10 @@ fn tiff_previews(file: &mut std::fs::File, header: &[u8; 16]) -> Option<(Vec<(u3
 
 /// Prefer a bounded read of the JPEG over developing the RAW for a screen preview.
 pub fn decode_raw_preview(path: &Path, max_side: u32) -> Option<Decoded> {
+    camera_jpeg(path, max_side, None)
+}
+
+fn camera_jpeg(path: &Path, max_side: u32, detail: Option<(u8, (u32, u32))>) -> Option<Decoded> {
     let mut file = std::fs::File::open(path).ok()?;
     let mut header = [0; 16];
     file.read_exact(&mut header).ok()?;
@@ -461,6 +465,13 @@ pub fn decode_raw_preview(path: &Path, max_side: u32) -> Option<Decoded> {
         let reader = image::ImageReader::with_format(Cursor::new(head), image::ImageFormat::Jpeg);
         if let Ok((w, h)) = reader.into_dimensions() {
             if w.max(h) >= 1024 && u64::from(w) * u64::from(h) <= 100_000_000 {
+                if let Some((orientation, size)) = detail {
+                    let dims = if (5..=8).contains(&orientation) { (h, w) } else { (w, h) };
+                    // Avoid trading full detail for a second small preview or a different crop.
+                    if !same_raw_aspect(size, dims) || w.max(h) < size.0.max(size.1).saturating_mul(2) {
+                        continue;
+                    }
+                }
                 candidates.push((u64::from(w) * u64::from(h), offset, len));
             }
         }
@@ -469,9 +480,20 @@ pub fn decode_raw_preview(path: &Path, max_side: u32) -> Option<Decoded> {
     // the smaller usable image avoids allocating and resizing the larger one.
     candidates.sort_unstable();
     candidates.dedup();
+    if detail.is_some() {
+        candidates.reverse();
+    }
     for (_, offset, len) in candidates {
         let mut bytes = vec![0; len as usize];
         if read_at(&mut file, u64::from(offset), &mut bytes).is_ok() {
+            if let Some((orientation, size)) = detail {
+                let mut decoded = with_image_crate_frames(&bytes, max_side, orientation, shrink_raw_preview, false, true).ok()?;
+                if decoded.orientation != orientation || !same_raw_aspect(size, (decoded.width, decoded.height)) {
+                    return None;
+                }
+                decoded.source = DecodedSource::EmbeddedJpeg;
+                return Some(decoded);
+            }
             if let Ok(mut decoded) = with_image_crate_oriented(&bytes, max_side, raw_orientation.unwrap_or(1), shrink_raw_preview) {
                 decoded.source = DecodedSource::EmbeddedJpeg;
                 return Some(decoded);
@@ -672,6 +694,13 @@ pub fn decode_raw_whole(path: &Path) -> anyhow::Result<Decoded> {
 }
 
 pub fn decode_raw_detail(path: &Path, max_side: u32, preview_orientation: u8, preview_size: (u32, u32)) -> anyhow::Result<Decoded> {
+    // A Sony ARW can carry both screen and large camera JPEGs. Switching from
+    // the first to Windows' RAW rendering can change exposure and colour (#598).
+    if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("arw"))
+        && let Some(detail) = camera_jpeg(path, max_side, Some((preview_orientation, preview_size)))
+    {
+        return Ok(detail);
+    }
     decode_full_with_orientation(path, max_side, Some((preview_orientation, preview_size)), None)
 }
 
@@ -932,6 +961,35 @@ mod tests {
         assert_eq!(decoded.source, DecodedSource::EmbeddedJpeg);
         assert_eq!((decoded.width, decoded.height, decoded.orientation), (800, 1200, 6));
         assert_eq!((decoded.frames[0].0.width, decoded.frames[0].0.height), (683, 1024));
+    }
+
+    #[test]
+    fn arw_detail_needs_a_larger_jpeg_with_the_same_crop() {
+        let path = std::env::temp_dir().join(format!("rf-camera-detail-{}.arw", std::process::id()));
+        let mut bytes = b"II\x2a\0\x08\0\0\0".to_vec();
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
+            .encode(&vec![64; 2400 * 1600 * 3], 2400, 1600, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        bytes.extend(2_u16.to_le_bytes());
+        for (tag, value) in [(513_u16, 38_u32), (514, jpeg.len() as u32)] {
+            bytes.extend(tag.to_le_bytes());
+            bytes.extend(4_u16.to_le_bytes());
+            bytes.extend(1_u32.to_le_bytes());
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend(jpeg);
+        std::fs::write(&path, bytes).unwrap();
+        let portrait = decode_raw_detail(&path, 2048, 6, (800, 1200));
+        let crop = camera_jpeg(&path, 2048, Some((1, (1024, 768))));
+        let small = camera_jpeg(&path, 2048, Some((1, (1600, 1067))));
+        std::fs::remove_file(path).unwrap();
+        let d = portrait.unwrap();
+        assert_eq!(d.source, DecodedSource::EmbeddedJpeg);
+        assert_eq!((d.width, d.height, d.orientation), (1600, 2400, 6));
+        assert_eq!((d.frames[0].0.width, d.frames[0].0.height), (1365, 2048));
+        assert!(crop.is_none() && small.is_none());
     }
 
     #[test]
