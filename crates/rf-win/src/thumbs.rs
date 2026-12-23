@@ -623,13 +623,16 @@ pub struct Request {
     pub fit: Option<u32>,
     /// A per-file icon (a shortcut's, a program's, a `.url`'s) that may be kept in our thumbnail files (`make_or_read`).
     pub keep_icon: bool,
+    /// If `path` turns out to be a folder, its icon is wanted and not the pictures in it (issue 4899). Asked of the worker: whoever
+    /// draws a bookmark or a pin has only its path, and looking on the disk what it is could hold up the window.
+    pub plain_folder: bool,
     /// When it was handed to the pool (for `Response::waited`).
     queued: std::time::Instant,
 }
 
 impl Request {
     pub fn new(key: u64, path: PathBuf, size: u32, kind: Kind) -> Self {
-        Self { key, path, size, kind, urgent: false, fit: None, keep_icon: false, queued: std::time::Instant::now() }
+        Self { key, path, size, kind, urgent: false, fit: None, keep_icon: false, plain_folder: false, queued: std::time::Instant::now() }
     }
 }
 
@@ -815,6 +818,9 @@ fn make_or_read_with_cache(
     req: &Request,
     disk_key: impl FnOnce(&Path, u32, u32, u8) -> Option<(Arc<crate::thumb_disk::Store>, crate::thumb_disk::Key)>,
 ) -> Option<Arc<Bgra>> {
+    if req.plain_folder && req.path.is_dir() {
+        return get_image(&req.path, req.size, Kind::Icon).ok().map(|b| Arc::new(fit_to(b, kept_px(req.size, req.fit))));
+    }
     let make = || get_image(&req.path, req.size, req.kind).ok().map(|b| Arc::new(fit_to(b, kept_px(req.size, req.fit))));
     let dir_gen = req.path.parent().map(refresh_generation).unwrap_or(0);
     if !matches!(req.kind, Kind::ThumbnailOnly)
@@ -1532,6 +1538,27 @@ mod tests {
         assert!(!folder_has_own_icon(a_plain) && folder_has_own_icon(a_own), "plain {a_plain:#x}, customised {a_own:#x}");
         assert!(i_plain.data != i_own.data, "the customised folder's picture is the plain folder's");
         assert!(t_plain.data != t_own.data, "the customised folder's thumbnail must keep its custom icon");
+    }
+
+    /// A request that wants a folder plain gets the folder's icon though it asks for a thumbnail; a file asked for the same way
+    /// keeps its picture (issue 4899: a bookmark is either).
+    #[test]
+    fn a_plain_folder_request_gets_the_icon_of_a_folder_and_the_picture_of_a_file() {
+        let base = std::env::temp_dir().join(format!("rf-plainfolder-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let photo = base.join("photo.png");
+        image::RgbaImage::from_pixel(64, 64, image::Rgba([200, 30, 30, 255])).save(&photo).unwrap();
+        let ask = |path: &Path| {
+            let mut r = Request::new(1, path.to_path_buf(), 32, Kind::Thumbnail);
+            r.plain_folder = true;
+            make_or_read(&r).unwrap()
+        };
+        let (folder, icon) = (ask(&base), get_image(&base, 32, Kind::Icon).unwrap());
+        let (file, picture) = (ask(&photo), get_image(&photo, 32, Kind::Thumbnail).unwrap());
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(folder.data == icon.data, "the folder is not its plain icon");
+        assert!(file.data == picture.data, "the file lost its picture");
     }
 
     /// A desktop.ini in a folder that is neither read-only nor a system folder is not read, as the shell does not read it: the
