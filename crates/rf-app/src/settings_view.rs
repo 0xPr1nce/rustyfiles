@@ -2618,14 +2618,14 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         p,
         L::ClipboardPaste,
         t!("Win+V ile rustyfiles pano geçmişini aç"),
-        Some(t!("Kopyaladıklarınızı yalnızca bellekte tutar. Kapattığınızda geçmiş silinir. rustyfiles kabuğunda Windows tuşuyla Başlat açılırken çalışır.")),
+        Some(t!("rustyfiles çalışırken kopyaladıklarınızı yalnızca bellekte tutar. Kapatınca geçmiş silinir. rustyfiles kabuğunda Windows tuşunun Başlat’ı açması gerekir.")),
         sw("clipboard-history", p, s.shell_clip_panel, |s, v| s.shell_clip_panel = v),
     ));
     v.push(card(
         p,
         L::Keyboard,
         t!("Win+. ile rustyfiles emoji panelini aç"),
-        Some(t!("rustyfiles Windows kabuğu olarak çalışırken kullanılır. Pano geçmişini açmaz.")),
+        Some(t!("rustyfiles çalışırken Dosya Gezgini ile birlikte de kullanabilirsiniz. Pano geçmişini açmaz.")),
         sw("emoji-panel", p, s.emoji_panel, |s, v| s.emoji_panel = v),
     ));
     v.push(card(

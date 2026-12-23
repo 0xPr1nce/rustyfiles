@@ -131,9 +131,7 @@ pub fn listener(cx: &App) -> Option<Arc<Listener>> {
 }
 
 fn wanted(cx: &App) -> bool {
-    crate::shell::keylayer::takes_shell_chords(cx)
-        && cx.try_global::<Settings>().is_some_and(|s| crate::shell::keylayer::clip_panel_takes(
-            rf_win::shellhost::input_panel::View::Clipboard, s.shell_clip_panel, crate::shell::keylayer::wanted(s).0, crate::shell::live::current()))
+    crate::shell::keylayer::history_enabled(cx)
 }
 
 pub fn status(cx: &App) -> Status {
@@ -185,6 +183,7 @@ pub fn sync(cx: &mut App) {
                 Ok(recording) => recording.listener.stop(),
                 Err(e) => log::warn!("clipboard history: the listener could not start: {e:#}"),
             }
+            crate::shell::keylayer::history_changed(cx);
         });
     }).detach();
 }

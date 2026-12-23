@@ -288,7 +288,7 @@ impl Keys {
             window_titles: s.dock_window_titles,
             maximized_backdrop: s.dock_maximized_backdrop,
             backdrop_always: s.dock_backdrop_always,
-            app_theme: (s.emoji_panel || crate::dock::host::follows_app_theme(s)).then(|| (s.theme, s.theme_folder.clone(), s.accent_color.clone(), s.backdrop)),
+            app_theme: (s.emoji_panel || s.shell_clip_panel || crate::dock::host::follows_app_theme(s)).then(|| (s.theme, s.theme_folder.clone(), s.accent_color.clone(), s.backdrop)),
             start_recommended: s.dock_start_recommended,
             power_skip_confirmation: s.dock_power_skip_confirmation,
             start_app_overview: s.dock_start_app_overview,
@@ -761,7 +761,7 @@ mod tests {
         // the surface wash is the app's own business: the dock has none
         let mut told = Some(k.clone());
         assert!(!needs_reload(&mut told, Keys::of(&Settings { hg_surface: 99, ..base.clone() })));
-        // the app's theme reaches the dock only while the One bar follows it
+        // The One bar and the input panel can each need the app theme.
         let themed = |s: Settings| [
             Settings { theme: crate::settings::ThemePref::Dark, ..s.clone() },
             Settings { theme_folder: "custom".into(), ..s.clone() },
@@ -771,6 +771,12 @@ mod tests {
         for change in themed(base.clone()) {
             let mut told = Some(k.clone());
             assert!(!needs_reload(&mut told, Keys::of(&change)), "{:?}", Keys::of(&change));
+        }
+        for panel in [Settings { emoji_panel: true, ..base.clone() }, Settings { shell_clip_panel: true, ..base.clone() }] {
+            for change in themed(panel.clone()) {
+                let mut told = Some(Keys::of(&panel));
+                assert!(needs_reload(&mut told, Keys::of(&change)));
+            }
         }
         let mut bar = base;
         bar.set_dock_backdrop_always(true);

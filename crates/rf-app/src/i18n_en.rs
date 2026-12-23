@@ -2,7 +2,7 @@
 
 pub const EN: &[(&str, &str)] = &[
     ("Win+. ile rustyfiles emoji panelini aç", "Open the rustyfiles emoji panel with Win+."),
-    ("rustyfiles Windows kabuğu olarak çalışırken kullanılır. Pano geçmişini açmaz.", "Available while rustyfiles is running as the Windows shell. This does not turn on clipboard history."),
+    ("rustyfiles çalışırken Dosya Gezgini ile birlikte de kullanabilirsiniz. Pano geçmişini açmaz.", "Works while rustyfiles is running, including alongside File Explorer. Does not turn on clipboard history."),
     ("Yüzler ve duygular", "Smileys & emotion"),
     ("İnsanlar ve vücut", "People & body"),
     ("Hayvanlar ve doğa", "Animals & nature"),
@@ -13,7 +13,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Simgeler", "Symbols"),
     ("Bayraklar", "Flags"),
     ("Win+V ile rustyfiles pano geçmişini aç", "Open rustyfiles clipboard history with Win+V"),
-    ("Kopyaladıklarınızı yalnızca bellekte tutar. Kapattığınızda geçmiş silinir. rustyfiles kabuğunda Windows tuşuyla Başlat açılırken çalışır.", "Keeps copies in memory until you turn history off. Requires the rustyfiles shell with the Windows key set to open Start."),
+    ("rustyfiles çalışırken kopyaladıklarınızı yalnızca bellekte tutar. Kapatınca geçmiş silinir. rustyfiles kabuğunda Windows tuşunun Başlat’ı açması gerekir.", "Keeps copies in memory while rustyfiles is running. Turning it off clears history. In shell mode, the Windows key must open Start."),
     ("Kaomoji", "Kaomoji"),
     ("Semboller", "Symbols"),
     ("Pano", "Clipboard"),

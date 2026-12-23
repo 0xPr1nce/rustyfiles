@@ -106,6 +106,8 @@ pub struct Shared {
     /// directly without asking the registry (issue 44). The Windows key itself is left to Windows.
     win_e_on: AtomicBool,
     emoji_on: AtomicBool,
+    history_on: AtomicBool,
+    panel_failures: AtomicU8,
     delivery_failed: AtomicBool,
     /// Win+1 .. Win+9 are ours: the dock runs and stands in for Windows' taskbar, beside Explorer too (issue 91).
     digits_on: AtomicBool,
@@ -158,6 +160,8 @@ impl Shared {
             combos_on: AtomicBool::new(false),
             win_e_on: AtomicBool::new(false),
             emoji_on: AtomicBool::new(false),
+            history_on: AtomicBool::new(false),
+            panel_failures: AtomicU8::new(0),
             delivery_failed: AtomicBool::new(false),
             digits_on: AtomicBool::new(false),
             search_on: AtomicBool::new(false),
@@ -261,6 +265,16 @@ impl Shared {
         self.queue.pop()
     }
 
+    /// A slow third-party hook can stall SendInput. For panel chords the
+    /// dispatcher sends the mask at key-down, before forwarding the opening.
+    pub(super) fn dispatch(&self, sender: &dyn super::mask::MaskSender) -> Option<Posted> {
+        let (post, mask) = self.queue.pop_with_mask()?;
+        if mask && !sender.send() {
+            self.note_mask_failed();
+        }
+        Some(post)
+    }
+
     pub fn take_lost(&self) -> bool {
         self.queue.take_lost()
     }
@@ -353,6 +367,27 @@ impl Shared {
         self.emoji_on.load(Ordering::Acquire) && !self.delivery_failed.load(Ordering::Relaxed)
     }
 
+    pub fn set_history(&self, ready: bool) {
+        self.history_on.store(ready, Ordering::Release);
+    }
+
+    pub fn history_on(&self) -> bool {
+        self.history_on.load(Ordering::Acquire) && !self.delivery_failed.load(Ordering::Relaxed)
+    }
+
+    pub fn delivery_available(&self) -> bool {
+        !self.delivery_failed.load(Ordering::Acquire)
+    }
+
+    /// If even Windows' fallback failed, leave this shortcut to Explorer for the rest of this hook.
+    pub fn panel_failed(&self, view: crate::shellhost::input_panel::View) {
+        self.panel_failures.fetch_or(1 << view as u8, Ordering::Release);
+    }
+
+    pub fn panel_available(&self, view: crate::shellhost::input_panel::View) -> bool {
+        self.panel_failures.load(Ordering::Acquire) & (1 << view as u8) == 0
+    }
+
     pub(super) fn delivery_failed(&self) {
         self.delivery_failed.store(true, Ordering::Release);
     }
@@ -442,10 +477,14 @@ impl Shared {
     }
 
     pub fn try_post(&self, p: Posted) -> bool {
+        self.try_post_with_mask(p, false)
+    }
+
+    pub(super) fn try_post_with_mask(&self, p: Posted, mask: bool) -> bool {
         if self.delivery_failed.load(Ordering::Acquire) {
             return false;
         }
-        let queued = self.queue.push(p);
+        let queued = self.queue.push_with_mask(p, mask && !self.log_only());
         if !queued && let Posted::EmojiKey { session, .. } = p {
             self.revoke_emoji(session);
         }

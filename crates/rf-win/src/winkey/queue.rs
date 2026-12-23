@@ -247,6 +247,9 @@ impl Posted {
 /// The ring's size. A chord and a few taps never come near it; it exists so that a reader that is stuck cannot make the writer wait.
 pub const CAPACITY: usize = 64;
 
+// Bit 63 travels with a panel press so a rejected post can never send a Start mask.
+const MASK_START: u64 = 1 << 63;
+
 pub struct Queue {
     slots: [AtomicU64; CAPACITY],
     /// Written by the hook thread only.
@@ -264,18 +267,26 @@ impl Queue {
 
     /// The writer's side. Never blocks and never allocates: a full ring drops the post and raises the `lost` flag.
     pub fn push(&self, p: Posted) -> bool {
+        self.push_with_mask(p, false)
+    }
+
+    pub(super) fn push_with_mask(&self, p: Posted, mask: bool) -> bool {
         let head = self.head.load(Ordering::Relaxed);
         if head.wrapping_sub(self.tail.load(Ordering::Acquire)) >= CAPACITY {
             self.lost.store(true, Ordering::Release);
             return false;
         }
-        self.slots[head % CAPACITY].store(p.encode(), Ordering::Relaxed);
+        self.slots[head % CAPACITY].store(p.encode() | if mask { MASK_START } else { 0 }, Ordering::Relaxed);
         self.head.store(head.wrapping_add(1), Ordering::Release);
         true
     }
 
     /// The reader's side: the oldest post, if any.
     pub fn pop(&self) -> Option<Posted> {
+        self.pop_with_mask().map(|(post, _)| post)
+    }
+
+    pub(super) fn pop_with_mask(&self) -> Option<(Posted, bool)> {
         let tail = self.tail.load(Ordering::Relaxed);
         if tail == self.head.load(Ordering::Acquire) {
             return None;
@@ -283,7 +294,7 @@ impl Queue {
         // Once delivered, a text snapshot should not linger until the next trip around the ring.
         let v = self.slots[tail % CAPACITY].swap(0, Ordering::Relaxed);
         self.tail.store(tail.wrapping_add(1), Ordering::Release);
-        Posted::decode(v)
+        Posted::decode(v & !MASK_START).map(|post| (post, v & MASK_START != 0))
     }
 
     /// Whether a post was dropped since the last call (and forgets it).

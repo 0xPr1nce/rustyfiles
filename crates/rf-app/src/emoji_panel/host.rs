@@ -121,7 +121,7 @@ pub(crate) fn toggle(view: View, ours: bool, shared: Arc<Shared>, cx: &mut App) 
         }
         Press::Windows => {
             cancel(cx);
-            windows(view, GENERATION.load(Ordering::Acquire), rf_win::window::foreground(), cx);
+            windows(view, GENERATION.load(Ordering::Acquire), rf_win::window::foreground(), shared, cx);
             return;
         }
         Press::Open => {}
@@ -249,13 +249,14 @@ pub(super) fn switch(generation: u64, tab: Tab, keyboard: bool, cx: &mut App) ->
 fn fallback(generation: u64, target: isize, cx: &mut App) {
     if !current(generation, cx) { return; }
     let s = cx.remove_global::<Session>();
-    windows(s.origin, generation, target, cx);
+    windows(s.origin, generation, target, s.shared, cx);
 }
 
-fn windows(view: View, generation: u64, target: isize, cx: &mut App) {
+fn windows(view: View, generation: u64, target: isize, shared: Arc<Shared>, cx: &mut App) {
     cx.background_executor().spawn(async move {
         let current_target = || request_windows(generation, GENERATION.load(Ordering::Acquire), target, rf_win::window::foreground());
-        if current_target() && let Err(e) = input_panel::show_if(view, current_target) {
+        if current_target() && let Err(e) = input_panel::show_after_capture(view, current_target) && current_target() {
+            shared.panel_failed(view);
             log::warn!("{}: Windows could not open its input panel: {e}", view.shortcut());
         }
     }).detach();

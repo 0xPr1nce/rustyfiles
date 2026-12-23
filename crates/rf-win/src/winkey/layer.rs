@@ -2,7 +2,7 @@
 //! the CALLBACK of the one hook; it runs on the hook thread and obeys the hook's rules:
 //!
 //! * it never blocks, allocates, logs, takes a lock or touches COM: it reads and writes the atomics of [`Shared`], its own `Copy`
-//!   fields, and posts a `u32` to the queue; the one outward act is the mask key's `SendInput`, which does not wait for anybody;
+//!   fields, and posts to the queue. Panel presses carry the mask request to the dispatcher.
 //! * it decides from the event alone and from state it keeps itself, so it cannot be held up by the interface thread;
 //! * a test scans this file for allocation, locks and logging (`mod.rs`).
 //!
@@ -23,6 +23,7 @@
 //!    alone down before it (or of S, with Shift also down and nothing else), is swallowed and posted; its auto-repeats are swallowed; its release is swallowed because its press was (also after the
 //!    layer stood down); ONE mask key is sent for the hold, so that Windows' own Start does not open when the Windows key comes up
 //!    (the system never saw a key between the press and the release). The Windows key itself is still never swallowed.
+//!    Beside Explorer only the enabled panel shortcuts use this route. Win+V waits for the listener.
 //! 9. While the clipboard panel is open (`Shared::clip_open`, a lease the interface renews at each beat): Up, Down, Home, End, PageUp,
 //!    PageDown, Enter, Esc and Delete, pressed with no Ctrl, Shift, Alt or Windows key held, are swallowed and posted as `ClipKey`
 //!    (Enter, Esc and Delete once per press; the moves repeat). Every other key passes, so typing goes to the program in front;
@@ -250,11 +251,16 @@ impl KeyLayer {
             if !self.win.any_down() {
                 self.combo_masked = false;
             }
-        } else if (win_key || self.shared.win_e_on() || self.shared.emoji_on()) && !stale && !self.shared.remote_in_front() {
+        } else if (win_key || self.shared.win_e_on() || self.shared.emoji_on() || self.shared.history_on()) && !stale && !self.shared.remote_in_front() {
             let shell_combos = win_key && self.shared.combos_on();
-            // The machine sees permission for this key only. Period never enables V, Tab or Space.
-            let emoji = k.vk == VK_OEM_PERIOD && self.shared.emoji_on();
-            let panel_key = if emoji { !stand_down } else { shell_combos };
+            // A permission for one key must never enable the other, Win+Tab or Win+Space.
+            use crate::shellhost::input_panel::View;
+            let own_panel = match k.vk {
+                VK_OEM_PERIOD => self.shared.emoji_on() && (shell_combos || self.shared.panel_available(View::Emoji)),
+                VK_V => self.shared.history_on() && (shell_combos || self.shared.panel_available(View::Clipboard)),
+                _ => false,
+            };
+            let panel_key = if own_panel { !stand_down } else { shell_combos };
             // About to decide on a chord with a Windows key believed down: ask the keyboard once.
             // If neither Windows key is down, the belief is stale, so let the typing pass.
             if k.down && !k.injected() && combo_slot(k.vk).is_some() && (panel_key || !matches!(k.vk, VK_OEM_PERIOD | VK_V | VK_SPACE | super::machine::VK_TAB)) &&
@@ -275,7 +281,7 @@ impl KeyLayer {
                     self.shared.post(Posted::StartTap);
                 }
                 WinOutcome::Combo(c)
-                    if emoji || (shell_combos && !matches!(c, super::machine::Combo::Search | super::machine::Combo::ControlCentre | super::machine::Combo::Notifications))
+                    if own_panel || (shell_combos && !matches!(c, super::machine::Combo::Search | super::machine::Combo::ControlCentre | super::machine::Combo::Notifications))
                         || (c == super::machine::Combo::Explorer && self.shared.win_e_on())
                         || (matches!(c, super::machine::Combo::App(_)) && win_key && self.shared.digits_on())
                         || (c == super::machine::Combo::Search && win_key && self.shared.search_on())
@@ -283,13 +289,14 @@ impl KeyLayer {
                 {
                     // A failed post must leave both halves of the shortcut to Windows.
                     let panel = matches!(c, super::machine::Combo::InputPanel(_));
-                    if panel && !self.shared.try_post(Posted::WinCombo(c)) {
+                    if panel && !self.shared.try_post_with_mask(Posted::WinCombo(c), !self.combo_masked) {
+                        self.shared.revoke_emoji(self.shared.emoji_session());
                         return false;
                     }
                     // one mask for the hold: the system will see the Windows key go down and up with nothing between
                     if !self.combo_masked {
                         self.combo_masked = true;
-                        self.send_mask(log_only);
+                        if !panel { self.send_mask(log_only); }
                     }
                     if let Some(slot) = combo_slot(k.vk) {
                         self.combo_down[slot] = true;
@@ -314,6 +321,14 @@ impl KeyLayer {
         if taken {
             // the press is swallowed (in log-only mode nothing is: the layer only says what it would do)
             return !log_only;
+        }
+
+        // A shortcut left to Explorer must not leave our search field taking its typing.
+        if k.down && !k.late && !k.injected() && self.win.any_down() && matches!(k.vk, VK_OEM_PERIOD | VK_V) {
+            let session = self.shared.emoji_session();
+            if session != 0 {
+                self.shared.revoke_emoji(session);
+            }
         }
 
         // ---- the clipboard panel's keys
@@ -642,7 +657,7 @@ mod tests {
             self.key(VK_TAB, SCAN_TAB, false, true)
         }
         fn posted(&self) -> Vec<Posted> {
-            std::iter::from_fn(|| self.shared.pop()).collect()
+            std::iter::from_fn(|| self.shared.dispatch(self.mask.as_ref())).collect()
         }
     }
 
@@ -1264,8 +1279,9 @@ mod tests {
         r.shared.set_emoji(false);
         assert!(r.key(VK_OEM_PERIOD, 0x34, false, false));
         r.win_up(VK_RWIN);
-        assert_eq!(r.mask.sent(), 1);
+        assert_eq!(r.mask.sent(), 0, "the hook only posts");
         assert_eq!(r.posted(), vec![Posted::WinCombo(Combo::InputPanel(View::Emoji))]);
+        assert_eq!(r.mask.sent(), 1);
     }
 
     #[test]
@@ -1413,7 +1429,71 @@ mod tests {
     }
 
     #[test]
-    fn both_input_panel_shortcuts_are_taken_once_only_in_shell_mode() {
+    fn explorer_shortcuts_are_independent_and_a_release_follows_its_press() {
+        use crate::shellhost::input_panel::View;
+        use crate::winkey::Combo;
+        for emoji in [false, true] {
+            for history in [false, true] {
+                for (vk, take, view) in [(VK_OEM_PERIOD, emoji, View::Emoji), (VK_V, history, View::Clipboard)] {
+                    let mut r = rig_with(false, false, false);
+                    r.shared.set_emoji(emoji);
+                    r.shared.set_history(history);
+                    assert!(!r.win_down(VK_LWIN));
+                    assert_eq!(r.key(vk, 0, true, false), take);
+                    r.shared.set_history(false);
+                    r.shared.set_emoji(false);
+                    assert_eq!(r.key(vk, 0, true, false), take);
+                    assert_eq!(r.key(vk, 0, false, false), take);
+                    assert!(!r.win_up(VK_LWIN));
+                    let expected = take.then_some(Posted::WinCombo(Combo::InputPanel(view)));
+                    assert_eq!(r.posted(), expected.into_iter().collect::<Vec<_>>());
+                    assert_eq!(r.mask.sent(), u32::from(take));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn clipboard_beside_explorer_passes_when_delivery_is_unsafe() {
+        for case in 0..5 {
+            let mut r = rig_with(false, false, case == 0);
+            r.shared.set_history(true);
+            match case {
+                1 => r.shared.set_remote(true),
+                2 => r.shared.beat(true),
+                3 => r.clock.set(r.clock.now_ms() + STALE_AFTER_MS + 1),
+                4 => r.shared.delivery_failed(),
+                _ => {}
+            }
+            r.win_down(VK_LWIN);
+            assert!(!r.key(VK_V, 0, true, false));
+            assert!(!r.key(VK_V, 0, false, false));
+            r.win_up(VK_LWIN);
+            assert_eq!(r.posted().len(), usize::from(case == 0));
+            assert_eq!(r.mask.sent(), 0);
+        }
+    }
+
+    #[test]
+    fn a_failed_fallback_yields_only_its_own_shortcut_and_ends_capture() {
+        use crate::shellhost::input_panel::View;
+        let mut r = rig_with(false, false, false);
+        r.shared.set_emoji(true);
+        r.shared.set_history(true);
+        r.shared.panel_failed(View::Emoji);
+        r.shared.set_emoji_session(4);
+        r.win_down(VK_LWIN);
+        assert!(!r.key(VK_OEM_PERIOD, 0, true, false));
+        assert!(!r.key(VK_OEM_PERIOD, 0, false, false));
+        assert!(!r.shared.renew_emoji(4));
+        r.win_up(VK_LWIN);
+        r.win_down(VK_LWIN);
+        assert!(r.key(VK_V, 0, true, false));
+        assert!(r.key(VK_V, 0, false, false));
+    }
+
+    #[test]
+    fn without_overrides_only_the_shell_takes_the_panel_shortcuts() {
         use crate::shellhost::input_panel::View;
         use crate::winkey::Combo;
 
