@@ -188,7 +188,7 @@ impl DesktopView {
                     || it.is_dir
                     || std::path::Path::new(&it.name)
                         .extension()
-                        .is_some_and(|e| e.eq_ignore_ascii_case("lnk") || e.eq_ignore_ascii_case("exe"))
+                        .is_some_and(|e| e.eq_ignore_ascii_case("lnk") || e.eq_ignore_ascii_case("exe") || e.eq_ignore_ascii_case("url"))
             });
         let ctx = ItemCtx { read_only: self.read_only(), bin_full, bin_locked: self.is_scratch(), compress: cx.global::<crate::settings::Settings>().menu.compress, dock_pin };
         let items: Vec<Item> = item_menu(&kinds, ctx)
