@@ -982,6 +982,14 @@ impl FolderView {
             self.delete_in_shell(window, cx);
             return;
         }
+        if !permanent && matches!(self.location(), rf_core::Location::Downloads) {
+            if let Some(dv) = self.downloads.clone() {
+                dv.update(cx, |v, cx| {
+                    v.delete_selected(window, cx);
+                });
+            }
+            return;
+        }
         let paths = match (self.location(), self.analysis()) {
             (rf_core::Location::DiskUsage(_), Some(dv)) => dv.read(cx).selected_path().into_iter().collect(),
             _ => self.selection_paths(),
