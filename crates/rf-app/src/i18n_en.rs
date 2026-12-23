@@ -416,6 +416,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Dosya adı uzantısı", "File name extension"),
     ("Dosya adı uzantısını değiştirirseniz dosya kullanılamaz hale gelebilir. Değiştirmek istediğinizden emin misiniz?", "If you change a file name extension, the file might become unusable. Are you sure you want to change it?"),
     ("{t} kaldı", "{t} left"),
+    ("{t} içinde tamamlandı", "Completed in {t}"),
     ("dk", "min"),
     ("sa", "h"),
     ("Yeni pencerede aç", "Open in new window"),
