@@ -1400,7 +1400,7 @@ pub fn toggle(cx: &mut App) {
     } else {
         (point(px(work[0] + (work[2] - WIDTH) / 2.), px(work[1] + work[3] * 0.22)), (work[3] * 0.78 - 24.).max(200.))
     };
-    let first = if bar { size(px(bar_look::WIDTH + 2. * bar_look::MARGIN), px(bar_look::FIELD_H + 2. * bar_look::MARGIN)) } else { size(px(WIDTH), px(64.)) };
+    let first = if bar { size(px(bar_look::WIDTH + 2. * bar_look::MARGIN), px(bar_look::FIELD_H + 2. * bar_look::MARGIN)) } else { size(px(WIDTH), px(60.)) };
     let display_id = cx
         .displays()
         .into_iter()
@@ -1973,6 +1973,12 @@ fn img_el(i: Arc<RenderImage>) -> impl IntoElement {
     gpui::img(i).size(px(28.)).object_fit(ObjectFit::Contain)
 }
 
+/// Whether the result list has room under it: with results, and under the note that the index is being built (the bar's note has
+/// none). With neither, the room was an empty strip under the search box, and the field stood above the middle of the window.
+fn list_has_foot(bar: bool, n: usize, index_building: bool) -> bool {
+    n > 0 || (index_building && !bar)
+}
+
 /// How tall the result list may grow: the screen sets one limit and [`LIST_ROWS`] the other, and the
 /// section titles get room on top of the rows, so a raised entry count still shows [`LIST_ROWS`]
 /// results instead of fewer (issue 2287).
@@ -2006,8 +2012,8 @@ impl Render for QuickSearch {
         let bar = self.bar;
         let query = self.input.read(cx).value().to_string();
         let n = self.items.len();
-        // (the bar: no empty strip under the field, and room above an answer, which has no title over it)
-        let mut list = v_flex().px_2().when(!bar || n > 0, |d| d.pb_2()).when(bar && self.items.first().is_some_and(|i| i.section == Section::Calc), |d| d.pt_2());
+        // (the bar: room above an answer, which has no title over it)
+        let mut list = v_flex().px_2().when(list_has_foot(bar, n, self.index_building), |d| d.pb_2()).when(bar && self.items.first().is_some_and(|i| i.section == Section::Calc), |d| d.pt_2());
         let mut last: Option<Section> = None;
         let items = self.items.clone();
         // the selected row's place among the list's children (section headers in between)
@@ -2384,6 +2390,16 @@ mod tests {
         // a short screen still sets the height, and two rows stay
         assert!(list_height(400., 0., titles) <= 400. - 61. - 31.);
         assert_eq!(list_height(150., 26., titles), ROW_H * 2.);
+    }
+
+    #[test]
+    fn an_empty_list_takes_no_room_under_the_search_box() {
+        use super::list_has_foot;
+        for bar in [false, true] {
+            assert!(!list_has_foot(bar, 0, false), "nothing under the box: the field stands in the middle of the window, bar {bar}");
+            assert!(list_has_foot(bar, 1, false), "room under the last result, bar {bar}");
+        }
+        assert!(list_has_foot(false, 0, true), "the note that the index is being built does not touch the window's edge");
     }
 
     #[test]
