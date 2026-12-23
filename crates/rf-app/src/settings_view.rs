@@ -7263,11 +7263,7 @@ const IDEAS_URL: &str = "https://github.com/gelenmedya/rustyfiles/discussions/ca
 /// folders, and nothing of them is sent without being seen; the person reads and edits every field before posting.
 fn bug_report_url(window: &Window, cx: &App) -> String {
     let s = cx.global::<Settings>();
-    let mode = match crate::shell::live::current() {
-        Some(rf_win::shellhost::mode::ShellMode::Shell) => "shell mode",
-        _ if s.dock_enabled => "Dock beside Explorer",
-        _ => "file manager",
-    };
+    let mode = crate::dock_page::run_mode_words(s);
     let setup = setup_line(
         rf_win::osver::is_win11(),
         rf_win::osver::build(),
