@@ -1,5 +1,6 @@
 //! Shared GPUI controls and layout for rustyfiles.
 
+mod assets;
 pub mod dialog;
 pub mod glass;
 mod icons;
@@ -21,7 +22,8 @@ pub mod tokens;
 pub mod tooltip;
 pub mod winapi;
 
+pub use assets::IconAssets;
 pub use gpui::prelude::FluentBuilder;
-pub use icons::{Icon, IconAssets, IconName, LoadingIcon};
+pub use icons::{Icon, IconName, LoadingIcon};
 pub use layout::{h_flex, v_flex};
 pub use theme::Theme;

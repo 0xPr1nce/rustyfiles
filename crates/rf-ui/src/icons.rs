@@ -1,9 +1,7 @@
 //! The paths are also GPUI's keys for cached SVGs. Keep them static across frames.
 
-use std::borrow::Cow;
-
 use gpui::{
-    App, AssetSource, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, LayoutId,
+    App, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, LayoutId,
     Pixels, Radians, SharedString, Style, Styled, Svg, TextStyle, TimedTransformation, Transformation,
     TransformationMatrix, Window, radians, size, svg,
 };
@@ -15,7 +13,7 @@ macro_rules! icons {
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
         pub enum IconName { $($name,)+ }
 
-        static ICONS: &[(&str, &[u8])] = &[
+        pub(super) static ICONS: &[(&str, &[u8])] = &[
             $((concat!("icons/", $stem, ".svg"), include_bytes!(concat!("../assets/icons/", $stem, ".svg"))),)+
         ];
 
@@ -79,8 +77,6 @@ icons! {
     ClipboardCopy => "clipboard-copy",
     ClipboardPaste => "clipboard-paste",
     Clock => "clock",
-    // The clear button in text fields and the dialog close button request this path.
-    Close => "close",
     CloudDownload => "cloud-download",
     CloudDrizzle => "cloud-drizzle",
     CloudFog => "cloud-fog",
@@ -312,19 +308,11 @@ impl IconName {
     pub fn path(self) -> &'static str {
         ICONS[self as usize].0
     }
-}
 
-/// Shared by the file manager and DirectLook.
-pub struct IconAssets;
-
-impl AssetSource for IconAssets {
-    fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
-        let index = ICONS.binary_search_by(|(key, _)| key.cmp(&path));
-        Ok(index.ok().map(|i| Cow::Borrowed(ICONS[i].1)))
-    }
-
-    fn list(&self, prefix: &str) -> gpui::Result<Vec<SharedString>> {
-        Ok(ICONS.iter().filter(|(key, _)| key.starts_with(prefix)).map(|&(key, _)| key.into()).collect())
+    // Converting a &str with Into copies the path and allocates for longer names on every paint.
+    #[inline]
+    fn shared_path(self) -> SharedString {
+        SharedString::new_static(self.path())
     }
 }
 
@@ -376,7 +364,7 @@ fn paint_icon(name: IconName, bounds: Bounds<Pixels>, transform: TransformationM
         return;
     }
     // A failed atlas upload can leave the slot empty for this frame. Keep painting the row.
-    let _ = window.paint_svg(bounds, name.path().into(), None, transform, tint, cx);
+    let _ = window.paint_svg(bounds, name.shared_path(), None, transform, tint, cx);
 }
 
 /// Buttons and rows own the hit target and accessible label. The icon only needs
@@ -423,7 +411,7 @@ impl Icon {
         let pulse = TimedTransformation::new(motion::TRANSFER_PULSE)
             .to(Transformation::alpha(motion::TRANSFER_DIM))
             .alternate();
-        svg().path(name.path()).size(side).flex_shrink_0().text_color(tint).with_timed_transformation(pulse)
+        svg().path(name.shared_path()).size(side).flex_shrink_0().text_color(tint).with_timed_transformation(pulse)
     }
 
     fn layout(&self, inherited: impl FnOnce() -> TextStyle) -> (Style, Hsla) {
@@ -479,7 +467,9 @@ impl Element for Icon {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{blue, point, px, red, rems};
+    use crate::IconAssets;
+    use gpui::{AssetSource, blue, point, px, red, rems};
+    use std::borrow::Cow;
 
     #[test]
     fn each_name_loads_its_own_embedded_svg() {
@@ -487,6 +477,7 @@ mod tests {
         assert_eq!(IconAssets.list("icons/").unwrap().len(), NAMES.len());
         for &name in NAMES {
             let path = name.path();
+            assert_eq!(name.shared_path().as_ptr(), path.as_ptr(), "{path}");
             let Some(Cow::Borrowed(bytes)) = IconAssets.load(path).unwrap() else {
                 panic!("missing embedded icon {path}");
             };
