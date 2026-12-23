@@ -566,6 +566,20 @@ pub fn heal(path: &Path) -> usize {
         }
         let LaunchRec::Exe { path: old, .. } = &pin.launch else { continue };
         if old.exists() {
+            // the program is still there but the installer folder its icon was taken from is gone (an MSI update removes the
+            // folder named after the old product code, issue 5128): the program's own icon stands in for it. Only that folder:
+            // a picture the user chose himself may be on a drive that is away for now and must not be replaced
+            let icon_gone = match &pin.icon {
+                IconRec::File { path } | IconRec::Resource { file: path, .. } => {
+                    path != old && !path.exists() && path.to_string_lossy().replace('/', "\\").to_lowercase().contains("\\microsoft\\installer\\")
+                }
+                _ => false,
+            };
+            if icon_gone {
+                pin.icon = IconRec::File { path: old.clone() };
+                log::info!("dock: the pin of {} lost its icon file, the program's own icon stands in", pin.name);
+                changed += 1;
+            }
             continue;
         }
         let Some(new) = relocated(old, list_dirs, |f| f.exists()) else { continue };
@@ -1181,6 +1195,37 @@ mod relocate_tests {
         assert_eq!(f.pins[0].icon, IconRec::File { path: firefox });
         assert_eq!(f.pins[1].icon, IconRec::File { path: custom }, "a chosen picture stays");
         assert!(matches!(&f.pins[2].icon, IconRec::File { path } if path.to_string_lossy().ends_with("site.ico")), "another program is left alone");
+        assert_eq!(heal(&file_path), 0, "nothing more to repair");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn heal_stands_the_program_in_for_a_missing_icon_file() {
+        // issue 5128: an MSI update removed the installer folder the pin's icon lived in, the program itself stayed
+        use super::{IconRec, LaunchRec, Loaded, OwnPin, PinFile, heal, load_checked, save};
+        let root = std::env::temp_dir().join(format!("rf-heal-icon-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let program = root.join("frame-rust.exe");
+        std::fs::write(&program, b"x").unwrap();
+        let kept_icon = root.join("mine.ico");
+        std::fs::write(&kept_icon, b"x").unwrap();
+        let pin = |name: &str, icon: PathBuf| OwnPin {
+            name: name.into(),
+            aumid: None,
+            exe: Some(program.to_string_lossy().to_lowercase()),
+            launch: LaunchRec::Exe { path: program.clone(), args: String::new() },
+            icon: IconRec::File { path: icon },
+        };
+        let gone = root.join("Microsoft").join("Installer").join("{old-product}").join("AppIcon.ico");
+        let pins = vec![pin("Gone", gone), pin("Kept", kept_icon.clone()), pin("Chosen", root.join("mine-gone.ico"))];
+        let file_path = root.join("dock-pins.json");
+        save(&file_path, &PinFile { version: 1, seeded: true, pins, left: Vec::new() }).unwrap();
+        assert_eq!(heal(&file_path), 1);
+        let Loaded::Found(f) = load_checked(&file_path) else { panic!("the file is gone") };
+        assert_eq!(f.pins[0].icon, IconRec::File { path: program });
+        assert_eq!(f.pins[1].icon, IconRec::File { path: kept_icon }, "an icon file that is still there stays");
+        assert!(matches!(&f.pins[2].icon, IconRec::File { path } if path.ends_with("mine-gone.ico")), "a chosen picture that is away for now stays");
         assert_eq!(heal(&file_path), 0, "nothing more to repair");
         let _ = std::fs::remove_dir_all(&root);
     }
