@@ -1540,6 +1540,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Renkli etiketlerle dosyaları klasörlerden bağımsız gruplayın. Renge tıklayarak değiştirin.", "Group files independently of folders using colored tags. Click a color to change it."),
     ("Yeni etiket", "New tag"),
     ("Etiketi yeniden adlandır", "Rename tag"),
+    ("Renk", "Color"),
     ("Etiket adı", "Tag name"),
     ("Kaydet", "Save"),
     ("Bir ad yazın", "Enter a name"),

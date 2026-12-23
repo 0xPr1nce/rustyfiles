@@ -2236,8 +2236,9 @@ impl FolderView {
             // (a sort by tag makes its ranks again; any other key: one comparison)
             this.sortx_tags_changed(cx);
             if let Location::Tag(id) = this.location().clone() {
-                let now = cx.global::<crate::tags::Tags>().0.paths_with(id);
-                if now != this.tag_paths {
+                let tags = &cx.global::<crate::tags::Tags>().0;
+                // (a tag deleted while its page is open: `load` takes the tab Home)
+                if tags.def(id).is_none() || tags.paths_with(id) != this.tag_paths {
                     this.load(cx);
                     return;
                 }
@@ -3539,6 +3540,13 @@ impl FolderView {
         // This PC reached by Back, Forward, a saved session or a pane made on it (not by `navigate`): Home takes its place in the
         // history, so Back does not land on it again and again
         if this_pc_to_home(cx.global::<crate::settings::Settings>().this_pc_opens_home, self.location()) {
+            self.history.replace_current(Location::Home);
+        }
+        // A tag that was deleted (its row in the sidebar offers that, issue 4932), open at the moment or reached by Back: an empty page
+        // with no name would be shown
+        if let Location::Tag(id) = self.location()
+            && cx.global::<crate::tags::Tags>().0.def(*id).is_none()
+        {
             self.history.replace_current(Location::Home);
         }
         // The Downloads page is let go when the tab leaves it: it asks the add-on every 600 ms for
