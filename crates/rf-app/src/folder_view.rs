@@ -1555,9 +1555,9 @@ fn extend_range(anchor: usize, to: usize) -> std::ops::RangeInclusive<usize> {
 
 // A marquee or Select All can leave the cursor outside the selection.
 // Keep the preview in display order without moving the keyboard cursor.
-fn selected_picture(visible: &[u32], selected: &HashSet<u32>, entries: &[Entry]) -> Option<u32> {
+fn selected_picture_row(visible: &[u32], selected: &HashSet<u32>, entries: &[Entry]) -> Option<usize> {
     if selected.len() < 2 { return None; }
-    visible.iter().copied().find(|i| {
+    visible.iter().position(|i| {
         selected.contains(i) && entries.get(*i as usize).is_some_and(|e| matches!(icons::category(e), Category::Image))
     })
 }
@@ -5787,6 +5787,12 @@ impl FolderView {
 
     /// The selection moves to the next or the previous item (DirectLook's arrow keys, see `workspace::step_quick_look`).
     pub(crate) fn step_selection(&mut self, forward: bool, cx: &mut Context<Self>) {
+        // Start DirectLook at the picture the pane picked, even after a marquee left the cursor elsewhere.
+        if self.renaming.is_none() && self.cursor_entry().is_none()
+            && let Some(row) = selected_picture_row(&self.visible, &self.selected, &self.entries)
+        {
+            self.cursor = Some(row);
+        }
         self.move_cursor(if forward { 1 } else { -1 }, false, cx);
     }
 
@@ -8684,7 +8690,10 @@ impl FolderView {
             let name = path.file_name()?.to_string_lossy().into_owned();
             return Some((path, Entry::new(&name, rf_core::EntryKind::File, 0, 0, 0, 0)));
         }
-        let ei = self.cursor_entry().or_else(|| selected_picture(&self.visible, &self.selected, &self.entries))?;
+        let ei = self.cursor_entry().or_else(|| {
+            let row = selected_picture_row(&self.visible, &self.selected, &self.entries)?;
+            self.visible.get(row).copied()
+        })?;
         let e = self.entries.get(ei as usize)?;
         // (a rename that has landed on the disk but not yet in the listing: the row already shows
         // the new name, so the pane carries it too instead of Entry.name's old one — issue 3526)
@@ -15766,8 +15775,18 @@ fn within<T: Send + 'static>(limit: Duration, f: impl FnOnce() -> T + Send + 'st
 
 #[cfg(test)]
 mod selected_picture_tests {
-    use super::selected_picture;
+    use super::selected_picture_row;
     use rf_core::{Entry, EntryKind};
+
+    #[test]
+    fn directlook_steps_from_the_displayed_row_even_in_reverse_order() {
+        let entries = ["a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg"]
+            .map(|name| Entry::new(name, EntryKind::File, 1, 1, 1, 0));
+        let visible = [4, 3, 2, 1, 0];
+        let row = selected_picture_row(&visible, &[0, 3].into_iter().collect(), &entries).unwrap();
+        assert_eq!(visible[row], 3);
+        assert_eq!((visible[row - 1], visible[row + 1]), (4, 2));
+    }
 
     #[test]
     fn a_selection_without_a_cursor_previews_the_first_visible_picture() {
@@ -15775,11 +15794,11 @@ mod selected_picture_tests {
             Entry::new(name, EntryKind::File, 1, 1, 1, 0)
         });
         let selected = [0, 1, 2, 3].into_iter().collect();
-        assert_eq!(selected_picture(&[1, 2, 0], &selected, &entries), Some(2));
-        assert_eq!(selected_picture(&[0, 2], &selected, &entries), Some(0));
-        assert_eq!(selected_picture(&[1], &selected, &entries), None);
-        assert_eq!(selected_picture(&[0, 2], &[0, 3].into_iter().collect(), &entries), Some(0));
-        assert_eq!(selected_picture(&[0, 2], &Default::default(), &entries), None);
+        assert_eq!(selected_picture_row(&[1, 2, 0], &selected, &entries), Some(1));
+        assert_eq!(selected_picture_row(&[0, 2], &selected, &entries), Some(0));
+        assert_eq!(selected_picture_row(&[1], &selected, &entries), None);
+        assert_eq!(selected_picture_row(&[0, 2], &[0, 3].into_iter().collect(), &entries), Some(0));
+        assert_eq!(selected_picture_row(&[0, 2], &Default::default(), &entries), None);
     }
 }
 
