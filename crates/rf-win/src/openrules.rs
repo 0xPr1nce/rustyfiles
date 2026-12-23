@@ -78,6 +78,9 @@ pub fn open(path: &Path) -> anyhow::Result<Opened> {
 /// files in this order, so its Previous and Next walk the folder as the list does (`neighbours`, issue 70), unless the settings ask
 /// for the file alone.
 pub fn open_in_order(path: &Path, key: rf_core::sort::SortKey, ascending: bool) -> anyhow::Result<Opened> {
+    // Issue 5076: resolve trailing-dot/space paths once before checking rules, packaged-app neighbours, or the shell default.
+    let path = crate::wide::openable_path(path)?;
+    let path = path.as_path();
     let Some(program) = default_for(path, &rules(), |p| p.is_dir()) else {
         if opens_with_its_folder(path) {
             match crate::neighbours::launch(path, crate::neighbours::sort_property(key), ascending) {
@@ -113,9 +116,17 @@ pub fn together_or_alone(files: Vec<std::path::PathBuf>, own: impl Fn(&Path) -> 
 /// player that keeps one copy running gets them all, not the first one or two: issue 1363), the others one by one. Blocks: call off
 /// the UI thread.
 pub fn open_many(files: Vec<std::path::PathBuf>, sort: SortSpec) {
+    // Issue 5076: resolve trailing-dot/space paths before the shell menu or individual launches see them.
+    let mut resolved = Vec::with_capacity(files.len());
+    for f in files {
+        match crate::wide::openable_path(&f) {
+            Ok(p) => resolved.push(p),
+            Err(e) => log::warn!("open {f:?}: {e:#}"),
+        }
+    }
     let rules = rules();
     let own = |f: &Path| default_for(f, &rules, |p| p.is_dir()).is_some() || opens_with_its_folder(f);
-    let (together, alone) = together_or_alone(files, own);
+    let (together, alone) = together_or_alone(resolved, own);
     let together = if together.is_empty() {
         together
     } else {
@@ -157,7 +168,9 @@ fn open_each(files: impl Iterator<Item = std::path::PathBuf>, sort: SortSpec, mu
 
 /// Starts `program` with the file as its argument, in the file's folder (what "Open with" does for a program the user chose).
 pub fn open_in(program: &str, file: &Path) -> anyhow::Result<()> {
-    crate::shell::run_program(Path::new(program), &openrules::file_argument(file), file.parent())
+    // Issue 5076: direct "Open with" calls bypass `open_in_order`, so resolve trailing-dot/space paths here too.
+    let file = crate::wide::openable_path(file)?;
+    crate::shell::run_program(Path::new(program), &openrules::file_argument(&file), file.parent())
 }
 
 #[cfg(test)]
