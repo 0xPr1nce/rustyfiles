@@ -1822,7 +1822,25 @@ fn quick_search_cards(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement
             window.refresh();
         })
         .into_any_element();
-    vec![
+    let moved = s.quick_search_bar_moved.is_some();
+    let bar_place = div()
+        .id("qs-bar-place")
+        .px_3()
+        .py_1()
+        .rounded(px(4.))
+        .border_1()
+        .border_color(p.border)
+        .text_sm()
+        .text_color(if moved { p.text } else { p.text_tertiary })
+        .when(moved, |d| {
+            d.cursor_pointer().hover(|d| d.bg(p.pressed)).on_click(|_, window, cx| {
+                crate::settings::update(cx, |s| s.quick_search_bar_moved = None);
+                window.refresh();
+            })
+        })
+        .child(t!("Sıfırla"))
+        .into_any_element();
+    let mut cards = vec![
         card(
             p,
             L::Search,
@@ -1884,13 +1902,26 @@ fn quick_search_cards(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement
         ),
         card(
             p,
+            L::Sparkles,
+            t!("Çubuk görünümü"),
+            Some(t!("HyperSearch, ekranın üst kısmında açılan, yuvarlak köşeli dar bir çubuk olur")),
+            sw("qs-bar", p, s.quick_search_bar, |s, v| s.quick_search_bar = v),
+        ),
+    ];
+    if s.quick_search_bar {
+        cards.push(card(p, L::Move, t!("Çubuğun yeri"), Some(t!("Çubuğu simgesinden sürükleyin; simgeye çift tıklamak onu kendi yerine döndürür")), bar_place));
+    }
+    cards.extend([
+        card(
+            p,
             L::Usb,
             t!("USB sürücüsünü zorla durdur / yeniden bağla"),
             Some(t!("Kısayol ilk çıkarılabilir USB sürücüsünü zorla durdurur; durdurulmuş bir sürücü varsa onu yeniden bağlar. Zorla durdurma yönetici yardımcısını ister")),
             sw("usb-stop-hotkey", p, s.usb_stop_hotkey, |s, v| s.usb_stop_hotkey = v),
         ),
         card(p, L::Keyboard, t!("USB sürücüsünü durdurma kısayolu"), Some(usb_keys_desc), usb_pill),
-    ]
+    ]);
+    cards
 }
 
 /// The shell switch off: Explorer is the shell again from the next sign-in.
@@ -7224,6 +7255,50 @@ const SITE_URL: &str = "https://rustyfiles.com";
 const DISCORD_URL: &str = "https://discord.gg/rustyfiles";
 const REDDIT_URL: &str = "https://www.reddit.com/r/rustyfilesapp/";
 const ISSUES_URL: &str = "https://github.com/gelenmedya/rustyfiles/issues/new";
+const IDEAS_URL: &str = "https://github.com/gelenmedya/rustyfiles/discussions/categories/ideas";
+
+/// The bug form on GitHub with what a reporter rarely writes and we always ask for filled in: the version and build, and the
+/// setup around it (Windows build, architecture, scale, mode, material, language). Many reports waited for a "which version?"
+/// round trip (2026-12-23: 32 open issues lacked exactly this). The log and paths are left out on purpose: they name the person's
+/// folders, and nothing of them is sent without being seen; the person reads and edits every field before posting.
+fn bug_report_url(window: &Window, cx: &App) -> String {
+    let s = cx.global::<Settings>();
+    let mode = crate::dock_page::run_mode_words(s);
+    let setup = setup_line(
+        rf_win::osver::is_win11(),
+        rf_win::osver::build(),
+        std::env::consts::ARCH,
+        (window.scale_factor() * 100.0).round() as u32,
+        mode,
+        &format!("{:?}", s.backdrop),
+        crate::i18n::active().code(),
+    );
+    bug_report_url_with(&crate::installer::version_full(), &setup)
+}
+
+/// "Windows 11, build 26300, x86_64, 150 %, shell mode, Glass, tr": one line, in English, as the form's other fields are. Pure.
+fn setup_line(win11: bool, build: u32, arch: &str, scale_pct: u32, mode: &str, material: &str, lang: &str) -> String {
+    format!("Windows {}, build {build}, {arch}, {scale_pct} %, {mode}, {material}, {lang}", if win11 { 11 } else { 10 })
+}
+
+/// The address of the bug form with its `version` and `windows` fields set (GitHub fills issue-form fields from query
+/// parameters named after their ids). Pure.
+fn bug_report_url_with(version: &str, setup: &str) -> String {
+    format!("{ISSUES_URL}?template=bug_report.yml&version={}&windows={}", query_value(version), query_value(setup))
+}
+
+/// Percent-encodes everything but unreserved URL characters, so spaces, "·" and "%" survive the trip. Pure.
+fn query_value(v: &str) -> String {
+    let mut out = String::with_capacity(v.len());
+    for b in v.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
 const RELEASES_URL: &str = "https://github.com/gelenmedya/rustyfiles/releases";
 
 /// The About page's top: the logo beside the name (the brand wordmark, as on rustyfiles.com and the speed test card), drawn once per
@@ -7303,7 +7378,13 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
         section(p, "GitHub"),
         link_row(p, "gh-star", L::Star, t!("GitHub'da yıldız ver"), Some(t!("rustyfiles işinize yarıyorsa başkalarının da bulmasına yardım eder.")), |_, _| open_url(REPO_URL)),
         link_row(p, "coffee", L::Coffee, t!("Geliştiriciye bir kahve ısmarla"), Some(t!("rustyfiles'ı tek başıma geliştiriyorum; her destek, devam etmeme yardım eder.")), |_, _| open_url(crate::installer::DONATE)),
-        link_row(p, "gh-issue", L::MessageSquare, t!("Hata bildir ya da öneride bulun"), None, |_, _| open_url(ISSUES_URL)),
+        link_row(p, "gh-issue", L::MessageSquare, t!("Hata bildir"), Some(t!("Sürüm ve sistem bilgileri forma eklenir; göndermeden önce görüp değiştirebilirsin.")), |window, cx| {
+            let url = bug_report_url(window, cx);
+            std::thread::spawn(move || {
+                let _ = rf_win::shell::open(std::path::Path::new(&url));
+            });
+        }),
+        link_row(p, "gh-idea", L::Lightbulb, t!("Öneride bulun"), None, |_, _| open_url(IDEAS_URL)),
         link_row(p, "gh-notes", L::ScrollText, t!("Sürüm notları"), None, |_, _| open_url(RELEASES_URL)),
         section(p, t!("Topluluk")),
         link_row(p, "site", L::Globe, t!("Web sitesi"), Some("rustyfiles.com"), |_, _| open_url(SITE_URL)),
@@ -8494,5 +8575,19 @@ mod placement_tests {
         let without_rt = super::shell_prompt_body(false);
         assert!(!with_rt.contains("ShellAppRuntime.exe"));
         assert!(without_rt.contains("ShellAppRuntime.exe"));
+    }
+}
+
+#[cfg(test)]
+mod bug_report_tests {
+    #[test]
+    fn the_bug_form_comes_with_the_version_and_the_setup_filled_in() {
+        let setup = super::setup_line(true, 26300, "x86_64", 150, "shell mode", "Glass", "tr");
+        assert_eq!(setup, "Windows 11, build 26300, x86_64, 150 %, shell mode, Glass, tr");
+        let url = super::bug_report_url_with("1.3.4-beta.1 · e19b908 · 2026.12.23 05:10", &setup);
+        assert!(url.starts_with("https://github.com/gelenmedya/rustyfiles/issues/new?template=bug_report.yml&version=1.3.4-beta.1%20%C2%B7%20e19b908"), "{url}");
+        assert!(url.contains("&windows=Windows%2011%2C%20build%2026300%2C%20x86_64%2C%20150%20%25%2C%20shell%20mode"), "{url}");
+        assert!(!url.contains(' ') && !url.contains('·'), "everything is encoded: {url}");
+        assert_eq!(super::query_value("a-b_c.d~e"), "a-b_c.d~e");
     }
 }
