@@ -4812,14 +4812,6 @@ impl Workspace {
                 .child(
                     div()
                         .w(px(200.))
-                        .h(px(30.))
-                        .px_2()
-                        .flex()
-                        .items_center()
-                        .rounded(theme::RADIUS_SM)
-                        .bg(p.hover)
-                        .border_1()
-                        .border_color(p.border)
                         // Only the opt-in typing mode takes vertical arrows from the filter input.
                         .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                             let k = &ev.keystroke;
@@ -4836,7 +4828,8 @@ impl Workspace {
                             }
                         }))
                         // (right-to-left text: the selection is drawn where its letters are, as in the rename boxes, issue 2015)
-                        .child(crate::text_menu::input(&self.filter_input).appearance(false).clear_button(crate::t!("Temizle"))),
+                        .child(crate::text_menu::input(&self.filter_input).form(p.hover)
+                            .h(rf_ui::tokens::input::TOOLBAR_HEIGHT).clear_button(t!("Temizle"))),
                 )
                 .into_any_element(),
         )
@@ -7266,10 +7259,13 @@ impl Workspace {
         // The Omnibar shows the search box only while it is being typed in; afterwards the path
         // comes back and a small chip keeps the active query visible (and clearable).
         let searching = self.search_mode;
-        let live_query = self.search.read(cx).value().to_string();
-        let active_query: Option<String> = match &loc {
-            Location::Search { query, .. } => Some(query.clone()),
-            _ => (!live_query.is_empty()).then_some(live_query),
+        let active_query: Option<SharedString> = match &loc {
+            _ if searching => None,
+            Location::Search { query, .. } => Some(query.as_str().into()),
+            _ => {
+                let text = self.search.read(cx).value();
+                (!text.is_empty()).then_some(text)
+            }
         };
 
         let suggestions = if self.search_mode { self.render_search_history(p, cx) } else { self.render_suggestions(p, cx) };
@@ -7282,7 +7278,7 @@ impl Workspace {
             self.render_breadcrumb(&loc, p, window, cx).into_any_element()
         };
         let focused = self.editing_address || searching;
-        let chip = active_query.filter(|_| !searching).map(|q| {
+        let chip = active_query.map(|q| {
             h_flex()
                 .id("search-chip")
                 .when(!chrome.compact, |d| d.flex_shrink_0())
@@ -8049,18 +8045,7 @@ impl Workspace {
                 div().text_xs().min_w_0().ml_2().truncate().text_color(if *problem { p.danger } else { p.text_secondary }).child(s.clone())
             }))
             .child(div().flex_1())
-            .child(
-                h_flex()
-                    .w(px(220.))
-                    .h(px(30.))
-                    .px_2()
-                    .gap_1()
-                    .items_center()
-                    .rounded(theme::RADIUS_SM)
-                    .bg(p.hover)
-                    .child(Icon::new(L::Search).size(icon::SM).text_color(p.text_secondary))
-                    .child(crate::text_menu::input(&search).appearance(false).clear_button(crate::t!("Temizle"))),
-            )
+            .child(crate::text_menu::bin_search(&search, p))
             .child(
                 cmd("rb-settings", L::Settings, "Geri Dönüşüm Kutusu ayarları", true)
                     .on_click(cx.listener(|this, _, window, cx| {

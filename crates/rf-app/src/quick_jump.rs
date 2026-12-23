@@ -639,20 +639,7 @@ impl Render for QuickJump {
                             _ => {}
                         }
                     }))
-                    .child(
-                        div()
-                            .h(px(38.))
-                            .px_2()
-                            .flex()
-                            .items_center()
-                            .rounded(theme::RADIUS_SM)
-                            .bg(p.hover)
-                            .child(
-                                crate::text_menu::input(&self.input)
-                                    .appearance(false)
-                                    .prefix(Icon::new(L::Search).size(icon::SM).text_color(p.text_secondary)),
-                            ),
-                    )
+                    .child(crate::text_menu::palette_input(&self.input, &p, L::Search))
                     .child(div().relative().child(list).when(scrolls, |d| {
                         d.child(
                             Scrollbar::vertical("quick-jump-scrollbar", &self.scroll, ScrollbarMode::Always),

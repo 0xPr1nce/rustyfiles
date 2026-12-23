@@ -1299,18 +1299,7 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
     let mut nav = v_flex().id("settings-nav").w(px(if strip { NAV_STRIP_W } else { NAV_W })).flex_shrink_0().h_full().overflow_y_scroll().px_3().pt_5().gap_0p5();
     if !strip {
         nav = nav.child(typography::TITLE.apply(div()).px(space::SM).pb(space::MD).child(t!("Ayarlar"))).child(
-            h_flex()
-                .h(px(32.))
-                .mb_2()
-                .px_2()
-                .gap_1()
-                .items_center()
-                .rounded(theme::RADIUS_SM)
-                .bg(p.hover)
-                .border_1()
-                .border_color(p.border)
-                .child(Icon::new(L::Search).size(icon::SM).text_color(p.text_secondary))
-                .child(crate::text_menu::input(&search).appearance(false).clear_button(crate::t!("Temizle"))),
+            crate::text_menu::search(&search, p).mb_2(),
         );
     }
     // Over glass the selected entry is a lens the engine draws behind the scene (slot 1): no fill and no accent bar, a probe that

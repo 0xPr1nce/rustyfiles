@@ -1085,18 +1085,7 @@ impl Render for RecycleView {
                         div().text_xs().text_color(if *problem { p.danger } else { p.text_secondary }).child(s.clone())
                     })),
             )
-            .child(
-                h_flex()
-                    .w(px(220.))
-                    .h(px(30.))
-                    .px_2()
-                    .gap_1()
-                    .items_center()
-                    .rounded(theme::RADIUS_SM)
-                    .bg(p.hover)
-                    .child(Icon::new(L::Search).size(icon::SM).text_color(p.text_secondary))
-                    .child(crate::text_menu::input(&search).appearance(false).clear_button(crate::t!("Temizle"))),
-            )
+            .child(crate::text_menu::bin_search(&search, &p))
             .child(
                 button("rb-restore", L::Undo2, t!("Geri yükle"), has_sel && !self.activity.blocked(), &p)
                     .when(has_sel && !self.activity.blocked(), |b| b.on_click(cx.listener(|this, _, _, cx| this.restore_selected(cx)))),

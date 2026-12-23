@@ -1,8 +1,24 @@
 use super::{InputState, Menu, keys::word_at, layout::Text};
 use crate::{FluentBuilder as _, Icon, IconName, Theme, h_flex, tokens::{BORDER, icon, input, radius, space, typography}};
-use gpui::{AnyElement, App, Context, Entity, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, Pixels, Refineable, Render, RenderOnce, ScrollEvent, SharedString, StatefulInteractiveElement,
+use gpui::{AnyElement, App, Context, Entity, Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement, Pixels, Refineable, Render, RenderOnce, ScrollEvent, StatefulInteractiveElement,
     StyleRefinement, Styled, Window, div};
+
+enum Button {
+    Clear(&'static str),
+    Password { show: &'static str, hide: &'static str },
+}
+
+impl Button {
+    fn presentation(&self, empty: bool, masked: bool) -> Option<(IconName, &'static str)> {
+        match *self {
+            Self::Clear(_) if empty => None,
+            Self::Clear(label) => Some((IconName::CircleX, label)),
+            Self::Password { show, .. } if masked => Some((IconName::Eye, show)),
+            Self::Password { hide, .. } => Some((IconName::EyeOff, hide)),
+        }
+    }
+}
 
 #[derive(IntoElement)]
 pub struct Input {
@@ -11,8 +27,7 @@ pub struct Input {
     prefix: Option<AnyElement>,
     suffix: Option<AnyElement>,
     frame: bool,
-    clear: Option<SharedString>,
-    reveal: Option<(SharedString, SharedString)>,
+    button: Option<Button>,
     menu: Menu,
 }
 
@@ -24,13 +39,27 @@ impl Input {
     pub fn new(state: &Entity<InputState>, menu: Menu) -> Self {
         Self {
             state: state.clone(), style: StyleRefinement::default(), prefix: None, suffix: None,
-            frame: true, clear: None, reveal: None, menu,
+            frame: true, button: None, menu,
         }
     }
 
     pub fn appearance(mut self, frame: bool) -> Self {
         self.frame = frame;
         self
+    }
+
+    pub fn form(self, background: Hsla) -> Self {
+        self.h(input::FORM_HEIGHT).py(input::PAD_Y).bg(background)
+    }
+
+    /// A single hit target includes the padding around the text and icons.
+    pub fn filled(self, height: Pixels, background: Hsla) -> Self {
+        self.appearance(false).h(height).py(input::PAD_Y).rounded(radius::SMALL).bg(background)
+    }
+
+    /// Dialog validation owns the outline, even while the mouse is over it.
+    pub fn dialog(self, background: Hsla, border: Hsla) -> Self {
+        self.filled(input::DIALOG_HEIGHT, background).border(BORDER).border_color(border)
     }
 
     pub fn prefix(mut self, item: impl IntoElement) -> Self {
@@ -43,13 +72,13 @@ impl Input {
         self
     }
 
-    pub fn clear_button(mut self, label: impl Into<SharedString>) -> Self {
-        self.clear = Some(label.into());
+    pub fn clear_button(mut self, label: &'static str) -> Self {
+        self.button = Some(Button::Clear(label));
         self
     }
 
-    pub fn mask_toggle(mut self, show: impl Into<SharedString>, hide: impl Into<SharedString>) -> Self {
-        self.reveal = Some((show.into(), hide.into()));
+    pub fn mask_toggle(mut self, show: &'static str, hide: &'static str) -> Self {
+        self.button = Some(Button::Password { show, hide });
         self
     }
 }
@@ -73,12 +102,9 @@ impl RenderOnce for Input {
             .child(state.clone());
         frame.style().refine(&self.style);
 
-        let button = if let Some((show, hide)) = self.reveal {
-            Some(if s.masked { (IconName::Eye, show, false) } else { (IconName::EyeOff, hide, false) })
-        } else {
-            self.clear.filter(|_| !s.value.text.is_empty()).map(|label| (IconName::CircleX, label, true))
-        };
-        if let Some((name, label, clear)) = button {
+        if let Some(button) = self.button
+            && let Some((name, label)) = button.presentation(s.value.text.is_empty(), s.masked) {
+            let clear = matches!(button, Button::Clear(_));
             let input = state.clone();
             let hover = theme.text.opacity(input::HOVER);
             let pressed = theme.text.opacity(input::PRESS);
@@ -105,16 +131,16 @@ impl RenderOnce for Input {
         }
         let mouse = state.clone();
         let menu = self.menu;
+        let menu_enabled = s.menu_enabled;
         frame.children(self.suffix)
-            .on_mouse_down(MouseButton::Left, move |ev, window, cx| {
-                mouse.update(cx, |s, cx| s.press(ev, window, cx));
-                cx.stop_propagation();
+            .on_any_mouse_down(move |ev, window, cx| {
+                if ev.button == MouseButton::Left || (menu_enabled && ev.button == MouseButton::Right) {
+                    mouse.update(cx, |s, cx| s.press(ev, window, cx));
+                    cx.stop_propagation();
+                }
             })
-            .when(s.menu_enabled, |d| d
-                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .when(menu_enabled, |d| d
                 .on_mouse_up(MouseButton::Right, move |ev, window, cx| {
-                    // Dismissing the menu should give the keyboard back to this field.
-                    state.read(cx).focus.clone().focus(window, cx);
                     menu(&state, ev.position, window, cx);
                     cx.stop_propagation();
                 }))
@@ -124,6 +150,17 @@ impl RenderOnce for Input {
 impl InputState {
     fn press(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.focus(window, cx);
+        if ev.button == MouseButton::Right {
+            // Keep the selection for Copy. Outside it, Paste belongs where
+            // the menu was opened, including in a scrolled path.
+            if let Some(layout) = &self.layout {
+                let at = layout.hit(ev.position);
+                if !self.selected_range().contains(&at) {
+                    self.move_head(at, false, window, cx);
+                }
+            }
+            return;
+        }
         window.request_virtual_keyboard();
         self.thumb_grab = None;
         let Some(l) = &self.layout else { return };
@@ -177,5 +214,20 @@ impl Render for InputState {
             })))
             .child(Text(cx.entity()));
         self.accessible(field, window, cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn buttons_show_the_action_available_now() {
+        let clear = Button::Clear("clear");
+        assert_eq!(clear.presentation(true, false), None);
+        assert_eq!(clear.presentation(false, false), Some((IconName::CircleX, "clear")));
+        let eye = Button::Password { show: "show", hide: "hide" };
+        assert_eq!(eye.presentation(true, true), Some((IconName::Eye, "show")));
+        assert_eq!(eye.presentation(false, false), Some((IconName::EyeOff, "hide")));
     }
 }

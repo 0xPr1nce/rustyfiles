@@ -531,8 +531,8 @@ fn button(id: &'static str, label: &'static str, primary: bool, p: &Palette) -> 
         .child(label)
 }
 
-fn input_box(input: &Entity<InputState>, p: &Palette) -> Div {
-    div().h(px(32.)).px_2().flex().items_center().rounded(theme::RADIUS_SM).bg(p.content_bg).border_1().border_color(p.border).child(crate::text_menu::input(input).appearance(false))
+fn input_box(input: &Entity<InputState>, p: &Palette) -> rf_ui::input::Input {
+    crate::text_menu::input(input).form(p.content_bg)
 }
 
 fn label(p: &Palette, text: &'static str) -> Div {

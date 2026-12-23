@@ -503,24 +503,7 @@ impl Render for CommandPalette {
                             _ => {}
                         }
                     }))
-                    .child(
-                        div()
-                            .h(px(38.))
-                            .px_2()
-                            .flex()
-                            .items_center()
-                            .rounded(theme::RADIUS_SM)
-                            .bg(p.hover)
-                            .child(
-                                crate::text_menu::input(&self.input)
-                                    .appearance(false)
-                                    .prefix(
-                                        Icon::new(if self.mode == PaletteMode::Folders { L::Clock } else { L::Command })
-                                            .size(icon::SM)
-                                            .text_color(p.text_secondary),
-                                    ),
-                            ),
-                    )
+                    .child(crate::text_menu::palette_input(&self.input, &p, if self.mode == PaletteMode::Folders { L::Clock } else { L::Command }))
                     .child(div().relative().child(list).when(scrolls, |d| {
                         d.child(Scrollbar::vertical("palette-scrollbar", &self.scroll, ScrollbarMode::Always))
                     }))

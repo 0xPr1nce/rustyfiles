@@ -930,17 +930,10 @@ fn fit_window(card: Bounds<Pixels>, keep_top: bool, window: &mut Window, cx: &mu
 
 /// A text box as dialogs draw it, with `suffix` at its end. A masked one has the eye button and can't be copied or cut while
 /// hidden (issue 204).
-pub(crate) fn text_box(i: &Entity<InputState>, masked: bool, suffix: Option<AnyElement>, border: Hsla, p: &Palette) -> Div {
-    div()
-        .h(px(34.))
-        .px_2()
-        .flex()
-        .items_center()
-        .rounded(theme::RADIUS_SM)
-        .bg(p.content_bg)
-        .border_1()
-        .border_color(border)
-        .child(crate::text_menu::input(i).appearance(false).when(masked, |d| d.mask_toggle(crate::t!("Parolayı göster"), crate::t!("Parolayı gizle"))).when_some(suffix, |d, s| d.suffix(s)))
+pub(crate) fn text_box(i: &Entity<InputState>, masked: bool, suffix: Option<AnyElement>, border: Hsla, p: &Palette) -> rf_ui::input::Input {
+    crate::text_menu::input(i).dialog(p.content_bg, border)
+        .when(masked, |d| d.mask_toggle(crate::t!("Parolayı göster"), crate::t!("Parolayı gizle")))
+        .when_some(suffix, |d, s| d.suffix(s))
 }
 
 /// A multiline text box as dialogs draw it (a list of addresses, one per line): it grows with its lines up to a limit.

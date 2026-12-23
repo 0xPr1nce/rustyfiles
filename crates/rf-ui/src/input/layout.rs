@@ -1,10 +1,11 @@
 use super::{InputState, visual};
 use crate::{Theme, scrollbar::Thumb, tokens::{BORDER, input, scroll}};
-use gpui::{App, AvailableSpace, Bounds, ContentMask, Element, ElementId, ElementInputHandler, Entity, Font,
+use gpui::{App, AvailableSpace, Bounds, ContentMask, DecorationRun, Element, ElementId, ElementInputHandler, Entity, Font, LineLayout,
     GlobalElementId, Hsla, InspectorElementId, LayoutId, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Style, TextAlign,
     TextRun, Window, WrapAffinity, WrappedLine, fill, point, relative, size};
 use std::cell::OnceCell;
 use std::ops::Range;
+use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
 
 pub(super) struct Text(pub Entity<InputState>);
@@ -29,6 +30,10 @@ impl Metrics {
             scale: window.scale_factor(),
         }
     }
+
+    fn same_glyphs(&self, other: &Self) -> bool {
+        self.scale == other.scale && self.em == other.em && self.font == other.font
+    }
 }
 
 struct Paragraph {
@@ -38,10 +43,21 @@ struct Paragraph {
     rtl: Option<Box<OnceCell<Vec<visual::Edges>>>>,
 }
 
+// A field has one ink colour. Keep GPUI's cached glyphs directly, without
+// allocating paragraph, wrap and decoration lists for every keystroke.
+enum Lines {
+    Single {
+        line: Arc<LineLayout>,
+        text: SharedString,
+        rtl: OnceCell<Option<Box<visual::Edges>>>,
+    },
+    Wrapped(Vec<Paragraph>),
+}
+
 pub(super) struct Layout {
     metrics: Metrics,
     wrap: Option<Pixels>,
-    lines: Vec<Paragraph>,
+    lines: Lines,
     mask: Vec<usize>,
     empty: bool,
     rows: usize,
@@ -63,29 +79,57 @@ fn reveal(offset: Pixels, at: Pixels, extent: Pixels, viewport: Pixels, room: Pi
     offset.min(at).max(at - end).min((extent - end).max(Pixels::ZERO)).max(Pixels::ZERO)
 }
 
+fn inset(align: TextAlign, available: Pixels, width: Pixels) -> Pixels {
+    let spare = (available - width).max(Pixels::ZERO);
+    match align {
+        TextAlign::Left => Pixels::ZERO,
+        TextAlign::Center => spare / 2.,
+        TextAlign::Right => spare,
+    }
+}
+
+fn grapheme_stop(text: &str, byte: usize) -> usize {
+    if byte >= text.len() { return text.len(); }
+    if byte == 0 || text.is_ascii() { return byte; }
+    text.grapheme_indices(true).map(|(i, _)| i).find(|&i| i >= byte).unwrap_or(text.len())
+}
+
 impl InputState {
     fn shape(&mut self, metrics: &Metrics, width: Pixels, window: &Window) -> &mut Layout {
         let wrap = self.rows.map(|_| width.max(BORDER));
-        if !self.layout.as_ref().is_some_and(|l| &l.metrics == metrics && l.wrap == wrap) {
+        // The single-line painter supplies colour and alignment at paint time.
+        if let Some(l) = &mut self.layout
+            && wrap.is_none() && l.wrap.is_none() && l.metrics.same_glyphs(metrics) {
+            l.metrics.color = metrics.color;
+            l.metrics.align = metrics.align;
+            l.metrics.line = metrics.line;
+        } else if !self.layout.as_ref().is_some_and(|l| &l.metrics == metrics && l.wrap == wrap) {
             let empty = self.value.text.is_empty();
             let (text, mask) = if empty { (self.placeholder.clone(), Vec::new()) }
                 else if self.masked { mask(&self.value.text) } else { (self.value(), Vec::new()) };
             let run = TextRun { len: text.len(), font: metrics.font.clone(), color: metrics.color,
                 background_color: None, underline: None, strikethrough: None };
-            let shaped = window.text_system().shape_text(text, metrics.em, &[run], wrap, None).unwrap_or_default();
-            let mut lines = Vec::with_capacity(shaped.len());
-            let mut start = 0;
-            let mut rows = 0usize;
-            let mut widest = Pixels::ZERO;
-            for line in shaped {
-                let y = metrics.line * rows;
-                let rtl = (!line.text.is_ascii() && visual::has_rtl(&line.text)).then(Box::default);
-                rows += line.row_count();
-                widest = widest.max(line.content_width());
-                let len = line.len();
-                lines.push(Paragraph { line, start, y, rtl });
-                start += len + 1;
-            }
+            let (lines, rows, widest) = if wrap.is_none() {
+                let line = window.text_system().layout_line(&text, metrics.em, &[run], None);
+                let width = line.width;
+                (Lines::Single { line, text, rtl: OnceCell::new() }, 1, width)
+            } else {
+                let shaped = window.text_system().shape_text(text, metrics.em, &[run], wrap, None).unwrap_or_default();
+                let mut lines = Vec::with_capacity(shaped.len());
+                let mut start = 0;
+                let mut rows = 0usize;
+                let mut widest = Pixels::ZERO;
+                for line in shaped {
+                    let y = metrics.line * rows;
+                    let rtl = (!line.text.is_ascii() && visual::has_rtl(&line.text)).then(Box::default);
+                    rows += line.row_count();
+                    widest = widest.max(line.content_width());
+                    let len = line.len();
+                    lines.push(Paragraph { line, start, y, rtl });
+                    start += len + 1;
+                }
+                (Lines::Wrapped(lines), rows, widest)
+            };
             self.layout = Some(Layout {
                 metrics: metrics.clone(), wrap, lines, mask, empty, rows, width: widest,
                 view: Bounds::default(), origin: Point::default(),
@@ -97,18 +141,26 @@ impl InputState {
     fn place(&mut self, bounds: Bounds<Pixels>, metrics: &Metrics, window: &Window) {
         self.shape(metrics, bounds.size.width, window);
         let l = self.layout.as_mut().unwrap();
+        // The first paint after set_value deliberately shows the start of a path.
+        let resized = l.view.size.width > Pixels::ZERO && l.view.size.width != bounds.size.width;
         l.view = bounds;
         l.origin = Point::default();
         let h = metrics.line;
         let height = h * l.rows;
-        if self.reveal {
+        // Resizing a pane or showing the clear button can move the caret
+        // outside the clip even though the text and selection haven't changed.
+        if self.reveal || (resized && self.rows.is_none() && self.focus.is_focused(window)) {
             let p = l.position(self.value.head);
             self.scroll.x = reveal(self.scroll.x, p.x, l.width, bounds.size.width, input::CARET_ROOM);
             self.scroll.y = reveal(self.scroll.y, p.y, height - h, bounds.size.height, h);
             self.reveal = false;
         }
         self.scroll.y = self.scroll.y.min((height - bounds.size.height).max(Pixels::ZERO));
-        if l.empty || l.width + input::CARET_ROOM <= bounds.size.width { self.scroll.x = Pixels::ZERO; }
+        if l.empty || l.width + input::CARET_ROOM <= bounds.size.width {
+            self.scroll.x = Pixels::ZERO;
+        } else if resized && self.rows.is_none() {
+            self.scroll.x = self.scroll.x.min(l.width + input::CARET_ROOM - bounds.size.width);
+        }
         l.origin = bounds.origin - self.scroll;
         if self.rows.is_none() { l.origin.y += (bounds.size.height - h) / 2.; }
     }
@@ -129,10 +181,23 @@ impl Layout {
         if self.width > self.view.size.width { TextAlign::Left } else { self.metrics.align }
     }
 
+    fn line_origin(&self) -> Point<Pixels> {
+        self.origin + point(inset(self.align(), self.view.size.width, self.width), Pixels::ZERO)
+    }
+
     fn position(&self, byte: usize) -> Point<Pixels> {
         let i = self.display(byte);
-        let ix = self.lines.partition_point(|l| l.start <= i).saturating_sub(1);
-        let Some(p) = self.lines.get(ix) else { return self.origin };
+        let lines = match &self.lines {
+            Lines::Single { line, .. } => {
+                if self.empty && self.metrics.align == TextAlign::Right {
+                    return self.origin + point(self.view.size.width, Pixels::ZERO);
+                }
+                return self.line_origin() + point(line.x_for_index(i), Pixels::ZERO);
+            }
+            Lines::Wrapped(lines) => lines,
+        };
+        let ix = lines.partition_point(|l| l.start <= i).saturating_sub(1);
+        let Some(p) = lines.get(ix) else { return self.origin };
         let placed = p.line.placed(self.metrics.line, self.align(), self.view.size.width);
         let mut pos = placed.position_for_index(i - p.start, WrapAffinity::Downstream).unwrap_or_default();
         if self.empty && self.metrics.align == TextAlign::Right { pos.x = self.view.size.width; }
@@ -142,22 +207,29 @@ impl Layout {
 
     pub(super) fn bounds(&self, r: Range<usize>) -> Bounds<Pixels> {
         let a = self.position(r.start);
-        let b = self.position(r.end);
+        let b = if r.is_empty() { a } else { self.position(r.end) };
         Bounds::new(point(a.x.min(b.x), a.y), size((a.x - b.x).abs().max(BORDER), self.metrics.line))
     }
 
     pub(super) fn hit(&self, at: Point<Pixels>) -> usize {
         if self.empty { return 0; }
+        let lines = match &self.lines {
+            Lines::Single { line, text, .. } => {
+                let x = at.x - self.line_origin().x;
+                let i = if x < Pixels::ZERO {
+                    line.runs.iter().find_map(|r| r.glyphs.first()).map_or(0, |g| g.index)
+                } else if x >= self.width { text.len() } else { line.closest_index_for_x(x) };
+                return self.source(grapheme_stop(text, i));
+            }
+            Lines::Wrapped(lines) => lines,
+        };
         let mut local = at - self.origin;
-        let ix = self.lines.partition_point(|l| l.y <= local.y).saturating_sub(1);
-        let Some(p) = self.lines.get(ix) else { return 0 };
+        let ix = lines.partition_point(|l| l.y <= local.y).saturating_sub(1);
+        let Some(p) = lines.get(ix) else { return 0 };
         local.y = (local.y - p.y).clamp(Pixels::ZERO, (self.metrics.line * p.line.row_count() - BORDER).max(Pixels::ZERO));
         let placed = p.line.placed(self.metrics.line, self.align(), self.view.size.width);
         let i = placed.closest_index_for_position(local).unwrap_or_else(|i| i).min(p.line.len());
-        let i = if p.line.text.is_ascii() { i } else {
-            p.line.text.grapheme_indices(true).map(|(i, _)| i).chain([p.line.len()]).find(|&b| b >= i).unwrap_or(i)
-        };
-        self.source(p.start + i)
+        self.source(p.start + grapheme_stop(&p.line.text, i))
     }
 
     pub(super) fn edge(&self, head: usize, start: bool) -> usize {
@@ -192,7 +264,29 @@ impl Layout {
         if range.is_empty() || self.empty { return; }
         let range = self.display(range.start)..self.display(range.end);
         let h = self.metrics.line;
-        for p in &self.lines {
+        let lines = match &self.lines {
+            Lines::Single { line, text, rtl } => {
+                let base = self.line_origin();
+                // Typing alone needs neither a direction scan nor a glyph sort (issue 2015).
+                let edges = rtl.get_or_init(|| {
+                    if text.is_ascii() || !visual::has_rtl(text) { return None; }
+                    let glyphs = line.runs.iter().flat_map(|run| run.glyphs.iter()).map(|g| (g.index, g.position.x));
+                    Some(Box::new(visual::Edges::new(glyphs, self.width)))
+                });
+                if let Some(edges) = edges {
+                    edges.spans(range, |span| {
+                        draw(Bounds::new(base + point(span.start, Pixels::ZERO), size(span.end - span.start, h)));
+                    });
+                } else {
+                    let left = line.x_for_index(range.start);
+                    let right = line.x_for_index(range.end);
+                    draw(Bounds::new(base + point(left, Pixels::ZERO), size((right - left).max(BORDER), h)));
+                }
+                return;
+            }
+            Lines::Wrapped(lines) => lines,
+        };
+        for p in lines {
             if p.start >= range.end { break; }
             if p.start + p.line.len() < range.start { continue; }
             let a = range.start.saturating_sub(p.start);
@@ -206,12 +300,7 @@ impl Layout {
                     visual::Edges::new(glyphs, row.width())
                 }).collect());
                 for (row, (line, edges)) in p.line.rows().zip(edges).enumerate() {
-                    let space = self.view.size.width - line.width();
-                    let x = match self.align() {
-                        TextAlign::Center => space / 2.,
-                        TextAlign::Right => space,
-                        TextAlign::Left => Pixels::ZERO,
-                    };
+                    let x = inset(self.align(), self.view.size.width, line.width());
                     edges.spans(a..b, |span| {
                         draw(Bounds::new(base + point(x + span.start, h * row), size(span.end - span.start, h)));
                     });
@@ -241,11 +330,11 @@ impl Element for Text {
         let mut style = Style::default();
         style.size.width = relative(1.).into();
         let state = self.0.read(cx);
-        let metrics = Metrics::read(window, cx, state.value.text.is_empty());
         let Some((min, max)) = state.rows else {
-            style.size.height = metrics.line.into();
+            style.size.height = window.line_height().into();
             return (window.request_layout(style, None, cx), ());
         };
+        let metrics = Metrics::read(window, cx, state.value.text.is_empty());
         let entity = self.0.clone();
         let id = window.request_measured_layout(style, move |known, available, window, cx| {
             let width = known.width.unwrap_or_else(|| match available.width {
@@ -316,6 +405,7 @@ impl Element for Text {
                         if a == b {
                             if s.caret_visible {
                                 let mut caret = l.bounds(b..b);
+                                if caret.origin.x > bounds.right() { continue; }
                                 caret.origin.x = caret.origin.x.min(bounds.right() - BORDER);
                                 window.paint_quad(fill(caret, window.text_style().color));
                             }
@@ -330,9 +420,17 @@ impl Element for Text {
                         });
                     }
                 }
-                let start = l.lines.partition_point(|p| l.origin.y + p.y <= bounds.top()).saturating_sub(1);
-                for i in start..l.lines.len() {
-                    let p = &l.lines[i];
+                let lines = match &l.lines {
+                    Lines::Single { line, .. } => {
+                        let ink = DecorationRun { len: line.len as u32, color: l.metrics.color,
+                            background_color: None, underline: None, strikethrough: None };
+                        let _ = line.paint(l.line_origin(), l.metrics.line, TextAlign::Left, None, &[ink], window, cx);
+                        return;
+                    }
+                    Lines::Wrapped(lines) => lines,
+                };
+                let start = lines.partition_point(|p| l.origin.y + p.y <= bounds.top()).saturating_sub(1);
+                for p in &lines[start..] {
                     let origin = l.origin + point(Pixels::ZERO, p.y);
                     if origin.y >= bounds.bottom() { break; }
                     let _ = p.line.paint(origin, l.metrics.line, l.align(), Some(bounds), window, cx);
@@ -345,7 +443,87 @@ impl Element for Text {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::px;
+    use gpui::{FontId, GlyphId, ShapedGlyph, ShapedRun, px};
+
+    // One ten-pixel glyph per stop, in the order the platform painted them.
+    fn single(text: &'static str, stops: &[usize], align: TextAlign) -> Layout {
+        let width = px(10. * stops.len() as f32);
+        let glyphs = stops.iter().enumerate().map(|(i, &index)| ShapedGlyph {
+            id: GlyphId(0), index, position: point(px(i as f32 * 10.), px(0.)), is_emoji: false,
+        }).collect();
+        let line = Arc::new(LineLayout {
+            width, len: text.len(), runs: vec![ShapedRun { font_id: FontId(0), glyphs }], ..Default::default()
+        });
+        let origin = point(px(5.), px(7.));
+        Layout {
+            metrics: Metrics { font: Font::default(), em: px(14.), line: px(20.), color: gpui::black(), align, scale: 1. },
+            lines: Lines::Single { line, text: text.into(), rtl: OnceCell::new() },
+            width, rows: 1, wrap: None, mask: Vec::new(), empty: false, origin,
+            view: Bounds::new(origin, size(px(80.), px(20.))),
+        }
+    }
+
+    #[test]
+    fn clicks_caret_and_highlight_share_the_aligned_origin() {
+        for (align, left) in [(TextAlign::Left, 5.), (TextAlign::Center, 30.), (TextAlign::Right, 55.)] {
+            let l = single("abc", &[0, 1, 2], align);
+            assert_eq!(l.position(1), point(px(left + 10.), px(7.)));
+            assert_eq!(l.hit(point(px(left + 16.), px(9.))), 2);
+            assert_eq!(l.hit(point(px(left - 2.), px(9.))), 0);
+            assert_eq!(l.hit(point(px(left + 32.), px(9.))), 3);
+            let mut bands = Vec::new();
+            l.bands(1..3, |b| bands.push(b));
+            assert_eq!(bands, [Bounds::new(point(px(left + 10.), px(7.)), size(px(20.), px(20.)))]);
+            assert_eq!(l.bounds(1..3), bands[0]);
+        }
+    }
+
+    #[test]
+    fn a_scrolled_line_does_not_apply_alignment_twice() {
+        let mut l = single("abcd", &[0, 1, 2, 3], TextAlign::Right);
+        l.view.size.width = px(22.);
+        l.origin.x -= px(20.);
+        assert_eq!(l.hit(l.view.origin), 2);
+        assert_eq!(l.position(4).x, px(25.));
+        assert_eq!(l.edge(2, true), 0);
+        assert_eq!(l.edge(2, false), 4);
+    }
+
+    #[test]
+    fn selection_uses_physical_glyphs_only_when_needed() {
+        let l = single("aאב", &[0, 3, 1], TextAlign::Right);
+        let Lines::Single { rtl: cache, .. } = &l.lines else { panic!() };
+        l.bands(0..0, |_| panic!());
+        assert!(cache.get().is_none());
+        let mut spans = Vec::new();
+        l.bands(0..3, |b| spans.push(b.left()..b.right()));
+        assert_eq!(spans, [px(55.)..px(65.), px(75.)..px(85.)]);
+        assert!(matches!(cache.get(), Some(Some(_))));
+    }
+
+    #[test]
+    fn password_hits_and_ime_bounds_refer_to_the_original_graphemes() {
+        let mut l = single("•••", &[0, 3, 6], TextAlign::Left);
+        l.mask = mask("a👩‍💻b").1;
+        assert_eq!(l.hit(point(px(24.), px(10.))), 12);
+        assert_eq!(l.bounds(1..12).size.width, px(10.));
+        assert_eq!(grapheme_stop("e\u{301}b", 1), 3);
+        assert_eq!(grapheme_stop("👩‍💻b", 4), 11);
+    }
+
+    #[test]
+    fn colour_and_alignment_do_not_change_the_glyph_cache_key() {
+        let l = single("a", &[0], TextAlign::Left);
+        let mut m = l.metrics.clone();
+        m.color = gpui::white();
+        m.align = TextAlign::Right;
+        assert!(l.metrics.same_glyphs(&m));
+        m.em = px(16.);
+        assert!(!l.metrics.same_glyphs(&m));
+        m.em = l.metrics.em;
+        m.scale = 1.5;
+        assert!(!l.metrics.same_glyphs(&m));
+    }
 
     #[test]
     fn mask_offsets_follow_graphemes() {

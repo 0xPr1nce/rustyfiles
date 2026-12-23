@@ -1,15 +1,36 @@
 //! Keep the text commands in the app's language and return focus to the field
 //! before dispatching them, including during inline rename (issue 628).
 
-use rf_ui::IconName as L;
+use rf_ui::{Icon, IconName as L, tokens::{icon, input as field}};
 use rf_ui::input::{Input, InputState, Edit};
 use gpui::*;
 
 use crate::fluent_menu::{Item, Menu, MenuIcon};
 use crate::t;
+use crate::theme::Palette;
 
 pub fn input(state: &Entity<InputState>) -> Input {
     Input::new(state, show_at)
+}
+
+fn search_field(state: &Entity<InputState>, p: &Palette) -> Input {
+    input(state)
+        .prefix(Icon::new(L::Search).size(icon::SM).text_color(p.text_secondary))
+        .clear_button(t!("Temizle"))
+}
+
+pub(crate) fn search(state: &Entity<InputState>, p: &Palette) -> Input {
+    search_field(state, p).form(p.hover)
+}
+
+/// The same box moves between the page and the command bar.
+pub(crate) fn bin_search(state: &Entity<InputState>, p: &Palette) -> Input {
+    search_field(state, p).filled(field::TOOLBAR_HEIGHT, p.hover).w(px(220.))
+}
+
+pub(crate) fn palette_input(state: &Entity<InputState>, p: &Palette, symbol: L) -> Input {
+    input(state).filled(field::PALETTE_HEIGHT, p.hover)
+        .prefix(Icon::new(symbol).size(icon::SM).text_color(p.text_secondary))
 }
 
 pub(crate) fn rename_area(name: String, window: &mut Window, cx: &mut Context<InputState>) -> InputState {

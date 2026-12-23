@@ -148,6 +148,11 @@ pub mod input {
     use gpui::{Pixels, Rems, px, rems};
 
     pub const FIELD_HEIGHT: Rems = rems(2.);
+    // These fields share a row with fixed-height controls.
+    pub const TOOLBAR_HEIGHT: Pixels = px(30.);
+    pub const FORM_HEIGHT: Pixels = px(32.);
+    pub const DIALOG_HEIGHT: Pixels = px(34.);
+    pub const PALETTE_HEIGHT: Pixels = px(38.);
     pub const FIELD_X: Pixels = px(10.);
     pub const FIELD_Y: Pixels = px(6.);
     pub const BUTTON: Rems = rems(1.25);
