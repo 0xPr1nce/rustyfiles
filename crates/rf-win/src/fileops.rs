@@ -170,8 +170,10 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path) -> anyhow:
 fn transfer_through_engine(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, flags: u32, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
     let op_kind = if kind == Transfer::Copy { Op::Copy } else { Op::Move };
     needs_shell(op_kind)?;
+    // (taken here: a quiet pass runs with a tracker of its own)
+    let names = tracker.names.lock().unwrap().clone();
     let run = move |sources: &[PathBuf], extra: u32, tracker: Arc<Tracker>| {
-        let (sources, dest_dir) = (sources.to_vec(), dest_dir.to_path_buf());
+        let (sources, dest_dir, names) = (sources.to_vec(), dest_dir.to_path_buf(), names.clone());
         engine(op_kind, move |life| {
             let op = new_op(flags | extra)?;
             let dest = item(&dest_dir)?;
@@ -181,10 +183,12 @@ fn transfer_through_engine(kind: Transfer, sources: &[PathBuf], dest_dir: &Path,
                 }
                 let it = item(s)?;
                 life.beat();
+                let name = names.get(s).map(|n| windows::core::HSTRING::from(n.as_os_str()));
+                let name = name.as_ref().map_or(PCWSTR::null(), |n| PCWSTR(n.as_ptr()));
                 unsafe {
                     match kind {
-                        Transfer::Copy => op.CopyItem(&it, &dest, PCWSTR::null(), None)?,
-                        Transfer::Move => op.MoveItem(&it, &dest, PCWSTR::null(), None)?,
+                        Transfer::Copy => op.CopyItem(&it, &dest, name, None)?,
+                        Transfer::Move => op.MoveItem(&it, &dest, name, None)?,
                     }
                 }
             }
@@ -724,6 +728,9 @@ impl ByteProgress {
     }
 }
 
+/// New names for some items of a transfer, by their path before it (see [`Tracker::names`]).
+pub type Names = std::collections::HashMap<PathBuf, std::ffi::OsString>;
+
 /// Progress reporting for one operation. `on_progress(total, done, current_item)`;
 /// `total`/`done` are the shell's abstract work units (use done/total as a fraction).
 pub struct Tracker {
@@ -761,6 +768,9 @@ pub struct Tracker {
     /// stopped at.
     pub spare_unrecyclable: AtomicBool,
     pub unrecyclable: std::sync::Mutex<Vec<PathBuf>>,
+    /// The names items arrive under when that is not the name they have now, by where they are now (issue 5266: Undo of a move that
+    /// kept both). A name that is taken is a conflict like any other.
+    pub names: std::sync::Mutex<Names>,
 }
 
 /// A delete or a move whose items another program held were skipped in the app's "in use" window: everything else was done.
@@ -825,6 +835,7 @@ impl Tracker {
             retitle: None,
             spare_unrecyclable: AtomicBool::new(false),
             unrecyclable: Default::default(),
+            names: Default::default(),
         }
     }
 }
@@ -1263,6 +1274,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// Issue 5266: Windows' engine too gives an item the name asked for, by a copy as by a move, and leaves the others theirs.
+    #[test]
+    fn the_shell_engine_gives_an_item_the_name_asked_for() {
+        let d = scratch("names");
+        std::fs::create_dir_all(d.join("dst")).unwrap();
+        std::fs::write(d.join("photo (2).jpg"), b"mine").unwrap();
+        std::fs::write(d.join("other.jpg"), b"other").unwrap();
+        for kind in [Transfer::Copy, Transfer::Move] {
+            let t = quiet_tracker();
+            t.names.lock().unwrap().insert(d.join("photo (2).jpg"), "photo.jpg".into());
+            assert!(transfer_tracked(kind, &[d.join("photo (2).jpg"), d.join("other.jpg")], &d.join("dst"), t.clone()).unwrap());
+            assert_eq!(std::fs::read(d.join("dst").join("photo.jpg")).unwrap(), b"mine", "{kind:?}");
+            assert!(d.join("dst").join("other.jpg").exists() && !d.join("dst").join("photo (2).jpg").exists(), "{kind:?}");
+            assert!(t.results.lock().unwrap().iter().any(|(_, made)| made.ends_with("photo.jpg")), "{kind:?}");
+            assert_eq!(d.join("photo (2).jpg").exists(), kind == Transfer::Copy);
+            std::fs::remove_dir_all(d.join("dst")).unwrap();
+            std::fs::create_dir_all(d.join("dst")).unwrap();
+        }
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// A file called `nul` (made by its `\\?\` name) was listed and could not be deleted: its plain path means the NUL device.
