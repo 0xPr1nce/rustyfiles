@@ -13,6 +13,7 @@
 //!
 //! WHAT RUNS. Nothing while nothing is shown: one timer to the model's next deadline, frames only while the capsule moves.
 
+pub(crate) mod open;
 pub(crate) mod sources;
 mod view;
 

@@ -23,8 +23,8 @@ pub struct HyperView {
     _watch: Option<Task<()>>,
     shown: bool,
     focus: FocusHandle,
-    /// A first click waits out the double-click time before it opens the expanded form: a double click only cycles.
-    pending_expand: Option<Task<()>>,
+    /// Wait before expanding or following a notice, since a double click only cycles.
+    pending_click: Option<Task<()>>,
     _activation: Option<Subscription>,
     /// The capsule's shape last sent to the glass and the region (window device px, x y w h): nothing is sent while it stands.
     sent: Option<[f32; 4]>,
@@ -97,7 +97,7 @@ impl HyperView {
             _watch: None,
             shown: false,
             focus: cx.focus_handle(),
-            pending_expand: None,
+            pending_click: None,
             _activation: Some(activation),
             sent: None,
             cover: None,
@@ -374,24 +374,36 @@ impl Render for HyperView {
                 div().absolute().left(px(cap[0])).top(px(cap[1])).w(px(cap[2])).h(px(cap[3])).overflow_hidden().opacity(if cap[3] < 20.0 { 0.0 } else { 1.0 }).child(body)
                 .id("hyperisland-body")
                 .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     if ev.click_count >= 2 {
                         // (the first click's opening is called off: a double click only brings the next activity round)
-                        this.pending_expand = None;
+                        this.pending_click = None;
                         cx.defer(|cx| super::apply(Event::Cycle, cx));
                         return;
                     }
-                    let expanded = super::model(cx).is_some_and(|m| m.form() == Form::Expanded);
-                    if expanded {
+                    // Keep what was drawn under the pointer. Another notice can arrive before the timer fires.
+                    let notice = match &a {
+                        Activity::AddOn(n) if form != Form::Hidden && cap[3] >= 20.0 && n.open.is_some() => Some(n.clone()),
+                        Activity::AddOn(_) => return,
+                        _ => None,
+                    };
+                    if notice.is_none() && form == Form::Expanded {
                         cx.defer(|cx| super::apply(Event::Collapse, cx));
                         return;
                     }
                     let wait = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() };
-                    this.pending_expand = Some(cx.spawn_in(window, async move |this, cx| {
+                    this.pending_click = Some(cx.spawn_in(window, async move |this, cx| {
                         cx.background_executor().timer(std::time::Duration::from_millis(u64::from(wait))).await;
                         let _ = this.update_in(cx, |this, window, cx| {
-                            this.pending_expand = None;
+                            this.pending_click = None;
+                            if let Some(n) = notice {
+                                cx.background_executor().spawn(async move { super::open::follow(n) }).detach();
+                                return;
+                            }
+                            if matches!(super::model(cx).and_then(|m| m.compact()), Some(Activity::AddOn(_))) {
+                                return;
+                            }
                             // (the expanded form takes the keyboard, so that Escape puts it back)
                             rf_win::window::bring_to_front_quietly(this.hwnd);
                             window.focus(&this.focus, cx);
@@ -454,6 +466,13 @@ fn capsule(a: &Activity, cover: Option<std::sync::Arc<RenderImage>>, minimal: Op
     };
     row.children(minimal.map(|m| {
         div().size(px(22.)).flex_shrink_0().rounded_full().bg(ink.track).flex().items_center().justify_center().child(Icon::new(icon_of(m)).size(px(11.)).text_color(ink.quiet))
+            // The circle has no label and belongs to a different activity from the words beside it.
+            .id("hi-minimal")
+            .when(matches!(a, Activity::AddOn(_)) || matches!(m, Activity::AddOn(_)), |d| d.on_mouse_down(MouseButton::Left, |ev, _, cx| {
+                if ev.click_count == 1 {
+                    cx.stop_propagation();
+                }
+            }))
     }))
     .into_any_element()
 }

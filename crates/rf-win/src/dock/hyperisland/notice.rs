@@ -1,7 +1,7 @@
 //! The add-on's one line. No disk or program lookup here, even when the notice names a file.
 //! See notes/design/2026-12-23-hyperisland-addon-notices.md.
 
-use std::path::Path;
+use std::path::{Component, Path, Prefix};
 
 use super::{Kind, duration_ms};
 
@@ -101,7 +101,7 @@ pub fn parse(line: &[u8]) -> Option<Notice> {
     })
 }
 
-/// The decision for a future click. Only a file or directory may be selected, and only the installed
+/// The decision for a click. Only a file or directory may be selected, and only the installed
 /// program for this id may receive an address. Both facts must be checked afresh at click time.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Target<'a> {
@@ -114,6 +114,16 @@ impl Notice {
         let value = self.open.as_deref()?;
         let path = Path::new(value);
         if path.is_absolute() {
+            // Windows also calls device names and named pipes absolute. Neither is a folder entry.
+            let Some(Component::Prefix(prefix)) = path.components().next() else { return None };
+            match prefix.kind() {
+                Prefix::Disk(_) | Prefix::VerbatimDisk(_) => {}
+                Prefix::UNC(_, _) | Prefix::VerbatimUNC(_, _) if path.file_name().is_some() => {}
+                _ => return None,
+            }
+            if path.components().any(|c| matches!(c, Component::Normal(s) if s.to_string_lossy().contains(':'))) {
+                return None; // A data stream has no row of its own.
+            }
             return file_or_folder(path).then_some(Target::Select(path));
         }
         let (scheme, _) = value.split_once(':')?;
@@ -189,6 +199,19 @@ mod tests {
         for other in ["other:history", "hypersnip-other:1", r"snips\demo.exe", r"C:demo.exe"] {
             n.open = Some(other.into());
             assert_eq!(n.target(|_| true, |_| true), None);
+        }
+    }
+
+    #[test]
+    fn drive_roots_and_items_in_shares_have_a_place_but_devices_and_share_roots_do_not() {
+        let mut n = read(r#"{"v":1,"app":"hypersnip","title":"ok"}"#).unwrap();
+        for path in [r"D:\", r"C:\snips\", r"\\host\share\file.cmd", r"\\?\C:\snips\file.gif"] {
+            n.open = Some(path.into());
+            assert_eq!(n.target(|_| true, |_| panic!()), Some(Target::Select(Path::new(path))));
+        }
+        for path in [r"\\host\share", r"\\host\share\", r"\\.\pipe\test", r"\\?\GLOBALROOT\Device\test", r"C:\a:stream"] {
+            n.open = Some(path.into());
+            assert_eq!(n.target(|_| panic!(), |_| panic!()), None);
         }
     }
 
