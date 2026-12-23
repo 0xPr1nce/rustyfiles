@@ -297,12 +297,16 @@ impl Track {
     }
 }
 
-/// The same steps for the three diagonals, each [`STAGGER_MS`] after the one before (all at once with animations off).
-fn go_wave(tracks: &mut [Track; DIAGONALS], now: u64, animate: bool, steps: &[(u32, u32, f32, Ease)]) {
+/// The same steps for the three diagonals, each [`STAGGER_MS`] after the one before (all at once with animations off), at `speed`
+/// percent of the usual speed.
+fn go_wave(tracks: &mut [Track; DIAGONALS], now: u64, animate: bool, speed: u8, steps: &[(u32, u32, f32, Ease)]) {
     for (d, track) in tracks.iter_mut().enumerate() {
         let mut steps = steps.to_vec();
         if animate && let Some(first) = steps.first_mut() {
             first.0 += d as u32 * STAGGER_MS;
+        }
+        for step in &mut steps {
+            (step.0, step.1) = (super::plan::paced(step.0, speed), super::plan::paced(step.1, speed));
         }
         track.go(now, &steps);
     }
@@ -336,6 +340,8 @@ pub struct StartButton {
     /// The glow the tracks are heading for (not to start the same fade again).
     glow_goal: f32,
     last_press: Option<u64>,
+    /// How fast the motions that start from now on run, in percent (`Settings::dock_animation_speed`).
+    speed: u8,
 }
 
 impl Default for StartButton {
@@ -356,6 +362,7 @@ impl StartButton {
             glow: std::array::from_fn(|_| Track::at_rest(0.0)),
             glow_goal: 0.0,
             last_press: None,
+            speed: 100,
         }
     }
 
@@ -383,6 +390,11 @@ impl StartButton {
         self.hovered
     }
 
+    /// The dock's animation speed, in percent. A motion under way ends as it began.
+    pub fn set_speed(&mut self, speed: u8) {
+        self.speed = speed;
+    }
+
     /// Whether hovering grows the squares to [`HOVER_SCALE`]. Off when dock icon magnification is disabled.
     pub fn set_hover_grow(&mut self, grow: bool, now: u64, animate: bool) {
         if self.hover_grow == grow {
@@ -392,7 +404,7 @@ impl StartButton {
         if self.hovered && !self.pressed {
             let target = self.rest();
             let ease = if target > 1.0 { Ease::Out } else { Ease::InOut };
-            go_wave(&mut self.scale, now, animate, &[(0, if animate { HOVER_MS } else { 0 }, target, ease)]);
+            go_wave(&mut self.scale, now, animate, self.speed, &[(0, if animate { HOVER_MS } else { 0 }, target, ease)]);
         }
     }
 
@@ -409,14 +421,14 @@ impl StartButton {
         }
         self.glow_goal = goal;
         let ease = if goal > 0.0 { Ease::Out } else { Ease::InOut };
-        go_wave(&mut self.glow, now, animate, &[(0, if animate { GLOW_MS } else { 0 }, goal, ease)]);
+        go_wave(&mut self.glow, now, animate, self.speed, &[(0, if animate { GLOW_MS } else { 0 }, goal, ease)]);
     }
 
     /// The squares burst out from where they are, a little past their place, and close again at the size at rest.
     fn burst(&mut self, now: u64) {
         let rest = self.rest();
-        go_wave(&mut self.scale, now, true, &[(0, RELEASE_UP_MS, OVERSHOOT, Ease::Out), (0, RELEASE_SETTLE_MS, rest, Ease::InOut)]);
-        go_wave(&mut self.spread, now, true, &[(0, RELEASE_UP_MS, SPREAD_OVERSHOOT, Ease::Out), (0, RELEASE_SETTLE_MS, 0.0, Ease::InOut)]);
+        go_wave(&mut self.scale, now, true, self.speed, &[(0, RELEASE_UP_MS, OVERSHOOT, Ease::Out), (0, RELEASE_SETTLE_MS, rest, Ease::InOut)]);
+        go_wave(&mut self.spread, now, true, self.speed, &[(0, RELEASE_UP_MS, SPREAD_OVERSHOOT, Ease::Out), (0, RELEASE_SETTLE_MS, 0.0, Ease::InOut)]);
     }
 
     /// The pointer came onto the button: the squares grow a little, in a wave (not while a press holds them small or hover growth is off).
@@ -426,7 +438,7 @@ impl StartButton {
         }
         self.hovered = true;
         if !self.pressed && self.hover_grow {
-            go_wave(&mut self.scale, now, animate, &[(0, if animate { HOVER_MS } else { 0 }, HOVER_SCALE, Ease::Out)]);
+            go_wave(&mut self.scale, now, animate, self.speed, &[(0, if animate { HOVER_MS } else { 0 }, HOVER_SCALE, Ease::Out)]);
         }
     }
 
@@ -438,7 +450,7 @@ impl StartButton {
         }
         self.hovered = false;
         if !self.pressed && self.hover_grow {
-            go_wave(&mut self.scale, now, animate, &[(0, if animate { HOVER_MS } else { 0 }, 1.0, Ease::InOut)]);
+            go_wave(&mut self.scale, now, animate, self.speed, &[(0, if animate { HOVER_MS } else { 0 }, 1.0, Ease::InOut)]);
         }
     }
 
@@ -449,8 +461,8 @@ impl StartButton {
         }
         self.pressed = true;
         self.last_press = Some(now);
-        go_wave(&mut self.scale, now, animate, &[(0, if animate { PRESS_MS } else { 0 }, PRESS_SCALE, Ease::Out)]);
-        go_wave(&mut self.spread, now, animate, &[(0, if animate { SPREAD_PRESS_MS } else { 0 }, SPREAD_PRESSED, Ease::Out)]);
+        go_wave(&mut self.scale, now, animate, self.speed, &[(0, if animate { PRESS_MS } else { 0 }, PRESS_SCALE, Ease::Out)]);
+        go_wave(&mut self.spread, now, animate, self.speed, &[(0, if animate { SPREAD_PRESS_MS } else { 0 }, SPREAD_PRESSED, Ease::Out)]);
     }
 
     /// The mouse button went up: inside the button the squares burst out and close again; outside they ease back into their place.
@@ -464,8 +476,8 @@ impl StartButton {
         } else {
             let ms = if animate { OUTSIDE_MS } else { 0 };
             let rest = self.rest();
-            go_wave(&mut self.scale, now, animate, &[(0, ms, rest, Ease::InOut)]);
-            go_wave(&mut self.spread, now, animate, &[(0, ms, 0.0, Ease::InOut)]);
+            go_wave(&mut self.scale, now, animate, self.speed, &[(0, ms, rest, Ease::InOut)]);
+            go_wave(&mut self.spread, now, animate, self.speed, &[(0, ms, 0.0, Ease::InOut)]);
         }
     }
 
@@ -990,6 +1002,23 @@ mod tests {
         b.panel_changed(false, end + 20, ON);
         b.panel_changed(true, end + 5000, ON);
         assert!(b.moving(end + 5010));
+    }
+
+    #[test]
+    fn the_animation_speed_stretches_the_logo_s_motions() {
+        let settle = |speed: u8| {
+            let mut b = StartButton::new();
+            b.set_speed(speed);
+            b.enter(0, ON);
+            (0..5_000).find(|&ms| !b.moving(ms)).unwrap()
+        };
+        let usual = settle(100);
+        assert!(settle(50).abs_diff(2 * usual) <= 3 && settle(200).abs_diff(usual / 2) <= 3);
+        // the animations off stay off at any speed
+        let mut b = StartButton::new();
+        b.set_speed(50);
+        b.enter(0, OFF);
+        assert!(!b.moving(0));
     }
 
     #[test]

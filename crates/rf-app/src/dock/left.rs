@@ -261,6 +261,7 @@ impl LeftIsland {
 
     fn sync_hover_grow(&mut self, cx: &App) {
         let grow = cx.try_global::<crate::settings::Settings>().is_none_or(|s| start_hover_grows(s.dock_magnify));
+        self.button.set_speed(super::plan::animation_speed(cx.try_global::<crate::settings::Settings>()));
         self.button.set_hover_grow(grow, self.now_ms(), crate::settings::animations());
     }
 
@@ -301,6 +302,7 @@ impl LeftIsland {
     /// when it was opened by the keyboard or the search field.
     pub fn panel_changed(&mut self, open: bool, cx: &mut Context<Self>) {
         let (now, animate) = (self.now_ms(), crate::settings::animations());
+        self.button.set_speed(super::plan::animation_speed(cx.try_global::<crate::settings::Settings>()));
         self.button.panel_changed(open, now, animate);
         cx.notify();
     }
