@@ -1069,9 +1069,7 @@ impl StartView {
         Self::let_it_come_forward();
         std::thread::spawn(move || {
             // (the path is not logged: it can be a document from the user's recent files)
-            if rf_win::sta::call(Duration::from_secs(15), move || rf_win::openrules::open(&path)).and_then(Result::ok).is_none() {
-                log::warn!("start: a file or folder could not be opened");
-            }
+            super::panel_parts::open_now("start: a file or folder could not be opened", move || rf_win::openrules::open(&path));
         });
     }
 
@@ -1271,9 +1269,7 @@ impl StartView {
                         let launch = launch.clone();
                         Self::let_it_come_forward();
                         std::thread::spawn(move || {
-                            if rf_win::sta::call(Duration::from_secs(15), move || crate::settings_rows::open(&launch)).and_then(Result::ok).is_none() {
-                                log::warn!("start: a settings page could not be opened");
-                            }
+                            super::panel_parts::open_now("start: a settings page could not be opened", move || crate::settings_rows::open(&launch));
                         });
                         self.finish(cx);
                     }
