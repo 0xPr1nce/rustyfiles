@@ -21,6 +21,59 @@ use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 use crate::folder_view::{FolderView, RenameInput};
 use rf_win::ctxmenu::ExtraItem;
 
+#[cfg(windows)]
+use crate::rclone::transfer::edit::{self, Edit};
+
+#[cfg(windows)]
+fn cloud_edit(
+    view: WeakEntity<FolderView>, (generation, folder): (u64, rf_core::rclone::CloudPath), edit: Edit, cx: &mut App,
+) {
+    use crate::status_center;
+    let address = folder.address();
+    let mut folders = std::collections::HashSet::from([address.clone()]);
+    let mut listed = Vec::new();
+    let title = match &edit {
+        Edit::Create { base, .. } => format!("{base} — {}", folder.name()),
+        Edit::Rename { old, new, dir } => {
+            if *dir {
+                folders.extend(folder.child(old).map(|p| p.address()));
+                folders.extend(folder.child(new).map(|p| p.address()));
+            }
+            format!("{} — {old} → {new}", t!("Yeniden adlandır"))
+        }
+        Edit::Delete(items) => {
+            for (name, dir) in items {
+                if let Some(p) = folder.child(name) {
+                    if *dir { folders.insert(p.address()); }
+                    listed.push(p.address());
+                }
+            }
+            let what = if items.len() == 1 { items[0].0.clone() } else { crate::i18n::items(items.len()) };
+            format!("{} — {what}", t!("Buluttan siliniyor"))
+        }
+    };
+    let rename = matches!(&edit, Edit::Create { .. }) && crate::settings::starts_rename_after_create(cx.global::<crate::settings::Settings>());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let id = status_center::start_with_id(cx, title, move |tracker| {
+        let mut selected = None;
+        let result = edit::run(generation, folder, edit, &tracker, &mut selected);
+        if let Some(name) = selected { let _ = tx.send(name); }
+        result
+    }, Some(Box::new(move |ok, cx| {
+        if ok && crate::rclone::is_current(generation) && let Ok(name) = rx.try_recv() {
+            let _ = view.update(cx, |v, _| {
+                if v.location().cloud_address() == Some(address.as_path()) {
+                    v.expect_new_item_listed(name, rename);
+                }
+            });
+        }
+        // A cancelled move or purge can already have changed part of the tree.
+        crate::workspace::reread_cloud(&folders, cx);
+    })));
+    status_center::mark_cloud(cx, id);
+    status_center::set_names(cx, id, &listed);
+}
+
 // A cloud copy is private to this process. The clipboard thread orders it
 // with ordinary cuts and pastes, including a Ctrl+V immediately after Ctrl+X.
 #[cfg(windows)]
@@ -992,6 +1045,27 @@ impl FolderView {
 
     /// Deletes the selection, asking first per Settings → "Confirm before deleting".
     pub fn delete_selected(&mut self, permanent: bool, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(windows)]
+        if self.location().cloud_address().is_some() {
+            let Some(target) = self.cloud_target() else { return };
+            let items = self.cloud_selection();
+            if items.is_empty() { return }
+            let what = if items.len() == 1 { format!("“{}”", items[0].0) } else { crate::i18n::items(items.len()) };
+            let mut message = format!("{what} — {}\n\n{}", target.1.address().display(), t!("Silinen öğeler Windows Geri Dönüşüm Kutusu'na taşınmaz. Bu işlem rustyfiles içinde geri alınamaz."));
+            if items.iter().any(|(_, dir)| *dir) {
+                message.push(' ');
+                message.push_str(t!("Seçili klasörlerin tüm içeriği de silinecek."));
+            }
+            let view = cx.entity().downgrade();
+            crate::prompt::show(t!("Buluttan silinsin mi?"), Some(message), None, vec![
+                crate::prompt::Button::new(t!("Sil"), crate::prompt::Kind::Danger, move |_, _, cx| {
+                    cloud_edit(view.clone(), target.clone(), Edit::Delete(items.clone()), cx);
+                    Ok(())
+                }),
+                crate::prompt::Button::cancel(),
+            ], window, cx);
+            return;
+        }
         if self.shell_dest().is_some() {
             self.delete_in_shell(window, cx);
             return;
@@ -1161,6 +1235,13 @@ impl FolderView {
 
     /// New folder or text file in a folder of the file system (or an archive, or an FTP server), then its rename box.
     pub fn create_new_here(&mut self, folder: bool, cx: &mut Context<Self>) {
+        #[cfg(windows)]
+        if self.location().cloud_address().is_some() {
+            let Some(target) = self.cloud_target() else { return };
+            let base = if folder { t!("Yeni klasör") } else { t!("Yeni metin belgesi") }.to_string();
+            cloud_edit(cx.entity().downgrade(), target, Edit::Create { base, dir: folder }, cx);
+            return;
+        }
         if self.shell_read_only(cx) {
             return;
         }
@@ -1281,6 +1362,17 @@ fn tell_new_item_failed(e: impl std::fmt::Display, cx: &mut AsyncApp) {
     });
 }
 
+// Keep the question in the window instead of behind it (issue 30).
+fn confirm_extension_change(old: &str, new: &str, dir: bool, window: &mut Window, cx: &mut App) -> Option<oneshot::Receiver<bool>> {
+    let ext = |n: &str| std::path::Path::new(n).extension().map(|e| e.to_string_lossy().to_lowercase());
+    if cx.global::<crate::settings::Settings>().warn_extension_change && !dir && ext(old).is_some() && ext(old) != ext(new) {
+        let msg = t!("Dosya adı uzantısını değiştirirseniz dosya kullanılamaz hale gelebilir. Değiştirmek istediğinizden emin misiniz?").to_string();
+        Some(crate::prompt::ask(t!("Dosya adı uzantısı"), msg, window, cx))
+    } else {
+        None
+    }
+}
+
 impl FolderView {
 
     /// "Flatten folder": every file in the subfolders of `dir` moves up into `dir` (unique
@@ -1312,7 +1404,10 @@ impl FolderView {
     }
 
     pub fn begin_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.shell_read_only(cx) {
+        if self.location().cloud_address().is_some() {
+            #[cfg(windows)]
+            if self.cloud_target().is_none() || self.selected.len() > 1 { return }
+        } else if self.shell_read_only(cx) {
             return;
         }
         let Some(ei) = self.cursor_entry() else { return };
@@ -1423,6 +1518,20 @@ impl FolderView {
             cx.notify();
             return false;
         }
+        #[cfg(windows)]
+        if self.location().cloud_address().is_some() {
+            cx.notify();
+            let Some(target) = self.cloud_target() else { return false };
+            if new_name.is_empty() || new_name == old { return true }
+            let dir = self.entry(ei).is_dir();
+            let confirm = confirm_extension_change(&old, &new_name, dir, window, cx);
+            cx.spawn(async move |this, cx| {
+                if let Some(reply) = confirm && !reply.await.unwrap_or(false) { return }
+                let edit = Edit::Rename { old, new: new_name, dir };
+                let _ = cx.update(|cx| cloud_edit(this, target, edit, cx));
+            }).detach();
+            return false;
+        }
         // Inside an archive: rewrite the archive with the new name. An archive file ITSELF splits as its own root, with an empty
         // inner path, and is a plain file to rename (issue 36: "after zip something, I couldn't rename the .zip", with "not found"
         // in the Status Center: the .zip was asked to rename "" inside itself. The same mistake as issue 11's delete).
@@ -1451,18 +1560,8 @@ impl FolderView {
                 self.set_reselect_renamed(new_name.clone());
                 // (the row shows the new name at once, not the old one until the watcher has seen the rename)
                 self.show_renamed(&old, &new_name);
-                // Explorer-style warning when a file's extension changes.
-                let ext = |n: &str| std::path::Path::new(n).extension().map(|e| e.to_string_lossy().to_lowercase());
-                let warn = cx.global::<crate::settings::Settings>().warn_extension_change;
-                // (a dialog of our own, in the window: it was a Windows message box, which opened behind the window, issue 30)
-                let asks = warn && !self.entry(ei).is_dir() && ext(&old).is_some() && ext(&old) != ext(&new_name);
-                quiet = !asks;
-                let confirm_rx = if asks {
-                    let msg = crate::t!("Dosya adı uzantısını değiştirirseniz dosya kullanılamaz hale gelebilir. Değiştirmek istediğinizden emin misiniz?").to_string();
-                    Some(crate::prompt::ask(crate::t!("Dosya adı uzantısı"), msg, window, cx))
-                } else {
-                    None
-                };
+                let confirm_rx = confirm_extension_change(&old, &new_name, self.entry(ei).is_dir(), window, cx);
+                quiet = confirm_rx.is_none();
                 let handle = window.window_handle();
                 let (f2, n2) = (from.clone(), new_name.clone());
                 cx.spawn(async move |this, cx| {

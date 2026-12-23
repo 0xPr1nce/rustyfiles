@@ -1444,6 +1444,12 @@ fn cloud_transfer(
         }
         transfer::run(generation, kind, &sources, &dest, &t, |p| landed.lock().push(p))
     }, Some(on_done), paste_window);
+    mark_cloud(cx, id);
+    set_names(cx, id, &listed);
+}
+
+#[cfg(windows)]
+pub(crate) fn mark_cloud(cx: &mut App, id: u64) {
     // RC has stop, but no way to pause an individual job.
     if let Some(entity) = cx.try_global::<OpsGlobal>().map(|g| g.0.clone()) {
         entity.update(cx, |ops, _| {
@@ -1452,7 +1458,6 @@ fn cloud_transfer(
             }
         });
     }
-    set_names(cx, id, &listed);
 }
 
 /// What an operation's worker found the operation may change, for the panes to be read again when it is over (see [`reread_after`]).

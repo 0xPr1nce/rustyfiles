@@ -166,9 +166,15 @@ impl FolderView {
             // Never ask a shell extension for verbs on a cloud address.
             let me = cx.entity().downgrade();
             let mut menu = Menu::default();
-            if !background {
+            if background {
+                menu.items.extend([own_new_folder(&me), own_new_text(&me)]);
+            } else {
                 menu.items.push(Item::action(t!("Kes"), icon(L::Scissors), act(&me, |v, w, cx| v.copy_to_clipboard(Transfer::Move, w, cx))));
                 menu.items.push(Item::action(t!("Kopyala"), icon(L::Copy), act(&me, |v, w, cx| v.copy_to_clipboard(Transfer::Copy, w, cx))));
+                if self.selected.len() == 1 {
+                    menu.items.push(Item::action(t!("Yeniden adlandır"), icon(L::TextCursorInput), act(&me, |v, w, cx| v.begin_rename(w, cx))).hint("F2"));
+                }
+                menu.items.push(Item::action(t!("Sil"), icon(L::Trash), act(&me, |v, w, cx| v.delete_selected(false, w, cx))).hint("Del"));
             }
             if background || self.selected_is_single_dir() {
                 menu.items.push(Item::action(t!("Yapıştır"), icon(L::ClipboardPaste), act(&me, move |v, w, cx| {
@@ -1299,6 +1305,7 @@ impl FolderView {
         let original_icons = explorer_theme && (new_menu || sort_menu || layout_menu);
         let context_style = matches!(&which, BarMenu::More) || original_icons;
         let items = match which {
+            BarMenu::New if self.location().cloud_address().is_some() => vec![own_new_folder(&me), own_new_text(&me)],
             BarMenu::New => {
                 let Some(dir) = self.current_dir() else { return };
                 let menu = Menu { quick: Vec::new(), items: own_new_items(&me) };

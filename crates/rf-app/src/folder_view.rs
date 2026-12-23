@@ -3800,6 +3800,11 @@ impl FolderView {
     fn load_inner(&mut self, soft: bool, cx: &mut Context<Self>) {
         #[cfg(windows)]
         {
+            // Disabling the add-on can clear the rows while an inline editor is open.
+            if self.cloud_generation.is_some() {
+                self.set_renaming(None, None);
+                self.pending_rename = false;
+            }
             self.cloud_generation = None;
             self.cloud_recovery = None;
         }
@@ -4034,6 +4039,10 @@ impl FolderView {
         {
             use crate::rclone::CloudError;
             let folder = self.location().cloud_address().and_then(rf_core::rclone::CloudPath::parse);
+            // Keep a new item's editor with this read. Navigating away during
+            // a slow refresh must not open a rename box in the next folder.
+            let rename = std::mem::take(&mut self.rename_after_load);
+            let created = if rename { self.reselect.take() } else { None };
             let spec = (self.filter.clone(), self.sort, self.group, self.sort_then);
             self.loading = true;
             self.load_started = Instant::now();
@@ -4058,6 +4067,9 @@ impl FolderView {
                     let msgs = match result {
                         Ok((service, msgs)) => {
                             v.cloud_generation = Some(service);
+                            if let Some(name) = created {
+                                v.expect_new_item_listed(name, true);
+                            }
                             msgs
                         }
                         Err(error) => {
@@ -4066,6 +4078,8 @@ impl FolderView {
                         }
                     };
                     v.apply(generation, msgs, cx);
+                    // There is no watcher to retry a filtered or missing name.
+                    if v.rename_after_load { v.clear_reselect(); }
                 });
             }));
             cx.notify();
@@ -8124,6 +8138,23 @@ impl FolderView {
             return vec![p];
         }
         self.acted_on().into_iter().filter_map(|i| self.path_of(i)).collect()
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn cloud_target(&self) -> Option<(u64, rf_core::rclone::CloudPath)> {
+        let generation = self.cloud_generation?;
+        if self.loading || self.error.is_some() || crate::rclone::transfer::generation() != Some(generation) {
+            return None;
+        }
+        Some((generation, rf_core::rclone::CloudPath::parse(self.location().cloud_address()?)?))
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn cloud_selection(&self) -> Vec<(String, bool)> {
+        self.acted_on().into_iter().map(|i| {
+            let e = self.entry(i);
+            (e.name.to_string(), e.is_dir())
+        }).collect()
     }
 
     /// What F5, F6 and "to the other pane" copy or move: the selection's paths, or in a shell folder (a phone) the items' parsing
@@ -13918,7 +13949,9 @@ impl Render for FolderView {
                 }
             }))
             .on_action(cx.listener(|this, _: &RenameItem, window, cx| {
-                if this.selected.len() > 1 {
+                if this.location().cloud_address().is_some() {
+                    this.begin_rename(window, cx);
+                } else if this.selected.len() > 1 {
                     // in place, when the setting says so and it can be (issue 435); the bulk rename window otherwise
                     let in_place = cx.global::<crate::settings::Settings>().rename_several_in_place;
                     if !(in_place && this.renaming.is_none() && this.begin_multi_rename(window, cx)) {

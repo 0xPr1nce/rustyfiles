@@ -1,4 +1,4 @@
-//! Only transfer commands turn a cloud selection into addresses. The shell,
+//! Cloud operations share one job tracker. The shell,
 //! previews and drag sources still see no Windows path for these entries.
 use super::{Attempt, CloudError, CloudPath, MANAGER, MAX_REPLY, REQUEST, RcClient, Request, connect, current, decode_list, program};
 use crate::t;
@@ -13,12 +13,14 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime};
 
+pub(crate) mod edit;
+
 fn unsafe_path() -> anyhow::Error {
     anyhow!(t!("Bu ad veya konum bulut aktarımı için kullanılamaz."))
 }
 
 fn lost() -> anyhow::Error {
-    anyhow!(t!("Aktarımın sonucu doğrulanamadı. Yeniden denemeden önce iki klasörü de kontrol edin."))
+    anyhow!(t!("Bulut işleminin sonucu doğrulanamadı. Yeniden denemeden önce ilgili klasörleri kontrol edin."))
 }
 
 fn message(e: CloudError) -> anyhow::Error {
@@ -164,8 +166,8 @@ impl Active {
             || (self.moving || other.moving) && touches(&self.src, &other.src)
     }
 
-    fn reserve(job: &Job) -> Result<Reservation> {
-        let item = Self { src: Self::key(&job.src), dst: Self::key(&job.dst), moving: job.kind == Transfer::Move };
+    fn reserve(src: &Endpoint, dst: &Endpoint, moving: bool) -> Result<Reservation> {
+        let item = Self { src: Self::key(src), dst: Self::key(dst), moving };
         let mut active = ACTIVE.lock();
         ensure!(!active.iter().any(|other| item.overlaps(other)), "{}", t!("Bulut aktarımı sürüyor. Bittiğinde yeniden deneyin."));
         let guard = Reservation(item.dst.clone());
@@ -433,7 +435,7 @@ fn follow(
         match state {
             Some(State::Finished(true)) => return Ok(true),
             Some(State::Finished(false)) if acknowledged => return Ok(false),
-            Some(State::Finished(false)) => bail!("{}", t!("Bulut aktarımı başarısız oldu. Bazı öğeler aktarılmış olabilir.")),
+            Some(State::Finished(false)) => bail!("{}", t!("Bulut işlemi başarısız oldu. Bazı değişiklikler uygulanmış olabilir.")),
             Some(State::Running) => {
                 failures = 0;
                 if stopping.is_none() && !tracker.cancel.load(Ordering::Relaxed) && let Ok(stats) = call(Request::Stats(&group)) {
@@ -454,6 +456,19 @@ fn follow(
         }
         if stopping.is_some_and(|at| at.elapsed() >= Duration::from_secs(15)) { return Err(lost()); }
         wait();
+    }
+}
+
+impl Session {
+    fn submit(&self, request: Request<'_>, tracker: &Tracker, report: impl FnMut(&Value)) -> Result<bool> {
+        if tracker.cancel.load(Ordering::Relaxed) { return Ok(false); }
+        let submitted = self.call(request).map_err(|_| lost())?;
+        let id = submitted["jobid"].as_u64().filter(|n| *n > 0).ok_or_else(lost)?;
+        self.attempt.jobs.lock().insert(id);
+        let done = follow(id, submitted["executeId"].as_str(), tracker, |req| self.call(req), report,
+            || std::thread::sleep(Duration::from_millis(500)));
+        self.attempt.jobs.lock().remove(&id);
+        done
     }
 }
 
@@ -489,7 +504,7 @@ pub(crate) fn run(
         tracker.bytes.set(0, 0);
         (tracker.on_progress)(count, i as u32, Some(job.src.name()?.to_owned()));
         // A second paste can have filled a formerly free name during the dialog.
-        let _reservation = Active::reserve(job)?;
+        let _reservation = Active::reserve(&job.src, &job.dst, kind == Transfer::Move)?;
         let existing = session.inspect(&job.dst)?;
         if existing.is_some() != job.replace || existing.is_some_and(|info| info.dir) { return Err(unsafe_path()); }
         if tracker.cancel.load(Ordering::Relaxed) { return Ok(false); }
@@ -502,18 +517,13 @@ pub(crate) fn run(
                 }
             }
         }
-        if tracker.cancel.load(Ordering::Relaxed) { return Ok(false); }
-        let submitted = session.call(Request::Submit(job)).map_err(|_| lost())?;
-        let id = submitted["jobid"].as_u64().filter(|n| *n > 0).ok_or_else(lost)?;
-        session.attempt.jobs.lock().insert(id);
         let mut size = job.size.unwrap_or(0);
-        let done = follow(id, submitted["executeId"].as_str(), tracker, |req| session.call(req), |stats| {
+        let done = session.submit(Request::Submit(job), tracker, |stats| {
             if let Some(n) = stats["totalBytes"].as_u64().filter(|n| *n > 0) { size = n; }
             let (d, t) = progress(before, stats, after).unwrap_or_default();
             tracker.bytes.set(d, t);
             (tracker.on_progress)(count, i as u32, None);
-        }, || std::thread::sleep(Duration::from_millis(500)));
-        session.attempt.jobs.lock().remove(&id);
+        });
         if !done? { return Ok(false); }
         before = before.saturating_add(size);
         arrived(job.dst.address());

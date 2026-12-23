@@ -530,6 +530,7 @@ enum Request<'a> {
     Stat(&'a CloudPath),
     Tree(&'a CloudPath),
     Submit(&'a transfer::Job),
+    Change(&'a transfer::edit::Change),
     Status(u64),
     Stop(u64),
     Stats(&'a str),
@@ -549,6 +550,7 @@ impl Request<'_> {
                 "fs": format!("{}:{}", folder.remote(), folder.path()), "remote": "", "opt": {"recurse": true}
             }), MAX_LIST),
             Self::Submit(job) => job.parts(),
+            Self::Change(change) => change.parts(),
             Self::Status(id) => ("job/status", json!({"jobid": id}), MAX_REPLY),
             Self::Stop(id) => ("job/stop", json!({"jobid": id}), MAX_REPLY),
             Self::Stats(group) => ("core/stats", json!({"group": group, "short": true}), MAX_REPLY),
