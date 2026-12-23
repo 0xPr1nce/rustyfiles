@@ -168,6 +168,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Geri al", "Undo"),
     ("Yolu kopyala", "Copy path"),
     ("Adı kopyala", "Copy name"),
+    ("\"Öğe yolunu kopyala\" kapalıyken bu da görünmez", "Hidden too while \"Copy item path\" is off"),
     ("Adı uzantısız kopyala", "Copy name without extension"),
     ("Tırnak içinde kopyala (Ctrl+Alt+C)", "Copy in quotation marks (Ctrl+Alt+C)"),
     ("Tırnak içinde kopyala", "Copy in quotation marks"),

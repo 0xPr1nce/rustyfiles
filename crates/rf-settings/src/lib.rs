@@ -894,6 +894,9 @@ pub struct MenuPrefs {
     pub group_by: bool,
     /// Show "Show disk usage", there and in a folder's own menu.
     pub disk_usage: bool,
+    /// Show "Copy name" there and in an item's menu. It went with `copy_path` before it had a switch and still does, so whoever
+    /// turned that one off does not get the row back.
+    pub copy_name: bool,
 }
 
 impl Default for MenuPrefs {
@@ -932,6 +935,7 @@ impl Default for MenuPrefs {
             sort: true,
             group_by: true,
             disk_usage: true,
+            copy_name: true,
         }
     }
 }
