@@ -1,63 +1,35 @@
-//! GPUI snaps absolute offsets to device pixels, rounding half a pixel towards zero. The old half-pixel copies
-//! landed under the white ink and left the tops of letters bare on a light picture. Use the eight neighbouring
-//! pixels instead, with lighter corners and a faint second row below for the soft edge of the drop.
-//!
-//! The same nine copies work over the wallpaper and the selection fill, without sampling the picture or
-//! blurring a texture per name.
+//! The wallpaper worker measures the light behind each name. The glow gives the white letters contrast.
+//! Copies on every side made an outline, so only one faint copy remains, directly below the ink.
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Layer {
-    pub dx: f32,
-    pub dy: f32,
-    pub alpha: f32,
-}
-
-pub type Shadow = [Layer; 9];
-
-/// Offsets in physical pixels. Keep the sides balanced so thin strokes stay centred.
-const LAYERS: Shadow = [
-    Layer { dx: -1.0, dy: -1.0, alpha: 0.18 },
-    Layer { dx: 0.0, dy: -1.0, alpha: 0.34 },
-    Layer { dx: 1.0, dy: -1.0, alpha: 0.18 },
-    Layer { dx: -1.0, dy: 0.0, alpha: 0.36 },
-    Layer { dx: 1.0, dy: 0.0, alpha: 0.36 },
-    Layer { dx: -1.0, dy: 1.0, alpha: 0.26 },
-    Layer { dx: 0.0, dy: 1.0, alpha: 0.50 },
-    Layer { dx: 1.0, dy: 1.0, alpha: 0.26 },
-    Layer { dx: 0.0, dy: 2.0, alpha: 0.18 },
-];
+use rf_core::desktop::geom::{Rect, Size};
+use rf_win::thumbs::Bgra;
 
 pub const TEXT_ALPHA: f32 = 1.0;
+const COPY_ALPHA: f32 = 0.26;
+pub(super) const SELECTION_ALPHA: f32 = 0.34;
+// White at 4.5:1 allows (1 + 0.05) / 4.5 - 0.05 behind it.
+const LIGHT_LIMIT: f32 = 0.183;
 
-/// The soft glow under each line of a name: a blurred, rounded dark patch the size of the words. The edge copies
-/// above keep each stroke readable, but over a busy light picture (carved stone, foliage) the picture between
-/// the letters still fought with them (the owner, 2026-12-23: "softer and bigger, not disturbing, but readable").
-/// Explorer's own labels sit on such a blurred patch; this is the same idea drawn by the GPU's box shadow, with
-/// no texture per name. Sizes are in ems of the label's font, so they follow the text size and the scale.
+/// The soft glow under each line is a rounded shadow the width of the words. Keep the original
+/// strength when the picture is unavailable, for instance when a live wallpaper draws behind us.
 pub const GLOW_ALPHA: f32 = 0.42;
 const GLOW_BLUR_EM: f32 = 0.6;
 const GLOW_SPREAD_EM: f32 = 0.08;
 const GLOW_PAD_EM: f32 = 0.2;
+const GLOW_DROP_EM: f32 = 0.08;
+
+pub fn glow_drop(font: f32) -> f32 {
+    font * GLOW_DROP_EM
+}
 
 /// (blur radius, spread, horizontal padding) of the glow for a font of `font` logical pixels.
 pub fn glow(font: f32) -> (f32, f32, f32) {
     (font * GLOW_BLUR_EM, font * GLOW_SPREAD_EM, font * GLOW_PAD_EM)
 }
 
-/// Convert once for all labels in the frame. Even in a scaled-down preview the nearest visible neighbour
-/// is one pixel of the window's display.
-pub fn layers(enabled: bool, window_scale: f32) -> Option<Shadow> {
-    enabled.then(|| LAYERS.map(|l| Layer { dx: l.dx / window_scale, dy: l.dy / window_scale, ..l }))
-}
-
-/// Darkness one pixel beside a long, one-pixel-wide stroke. Only the copies that reach that row or
-/// column contribute. Counting all nine copies hid the missing shadow above the text.
-fn darkness_at(dx: f32, dy: f32) -> f32 {
-    1.0 - LAYERS.iter().filter(|l| l.dx * dx + l.dy * dy == 1.0).map(|l| 1.0 - l.alpha).product::<f32>()
-}
-
-pub fn edge_darkness() -> f32 {
-    darkness_at(0.0, -1.0).min(darkness_at(0.0, 1.0)).min(darkness_at(-1.0, 0.0)).min(darkness_at(1.0, 0.0))
+/// GPUI snaps absolute offsets to device pixels. Half-pixel copies landed under the white ink.
+pub fn drop_offset(enabled: bool, window_scale: f32) -> Option<f32> {
+    enabled.then(|| 1.0 / window_scale)
 }
 
 fn linear(c: f32) -> f32 {
@@ -66,7 +38,140 @@ fn linear(c: f32) -> f32 {
 
 /// Relative luminance (WCAG) of an sRGB colour, each channel 0..1.
 pub fn luminance(rgb: (f32, f32, f32)) -> f32 {
-    0.2126 * linear(rgb.0) + 0.7152 * linear(rgb.1) + 0.0722 * linear(rgb.2)
+    relative(linear(rgb.0), linear(rgb.1), linear(rgb.2))
+}
+
+fn relative(r: f32, g: f32, b: f32) -> f32 {
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/// The wallpaper is already composited over the monitor's background colour and opaque.
+fn bgra_light([b, g, r, _]: [u8; 4]) -> f64 {
+    static LINEAR: std::sync::LazyLock<[f32; 256]> = std::sync::LazyLock::new(|| std::array::from_fn(|i| linear(i as f32 / 255.0)));
+    let table = &*LINEAR;
+    relative(table[r as usize], table[g as usize], table[b as usize]) as f64
+}
+
+/// Keep the second moment too: averaging each block first would make a fine checkerboard look calm.
+const BLOCK: u32 = 8;
+
+pub(super) struct LightGrid {
+    size: Size,
+    blocks: Vec<(f64, f64)>,
+}
+
+impl LightGrid {
+    pub(super) fn new(bitmap: &Bgra) -> Self {
+        let size = Size::new(bitmap.width, bitmap.height);
+        let stride = size.w.div_ceil(BLOCK) as usize;
+        let mut blocks = vec![(0.0, 0.0); stride * size.h.div_ceil(BLOCK) as usize];
+        for (y, row) in bitmap.data.as_chunks::<4>().0.chunks(size.w.max(1) as usize).enumerate() {
+            let start = y / BLOCK as usize * stride;
+            for (x, pixels) in row.chunks(BLOCK as usize).enumerate() {
+                let (sum, squares) = &mut blocks[start + x];
+                for &pixel in pixels {
+                    let l = bgra_light(pixel);
+                    *sum += l;
+                    *squares += l * l;
+                }
+            }
+        }
+        Self { size, blocks }
+    }
+
+    /// Mean and standard deviation in bitmap pixels. Weight partial blocks by how much of the name they cover.
+    fn sample(&self, rect: Rect) -> Option<(f32, f32)> {
+        let bounds = Rect::from_size(0, 0, self.size.w, self.size.h);
+        let r = rect.intersect(&bounds);
+        if r.is_empty() {
+            return None;
+        }
+        let stride = self.size.w.div_ceil(BLOCK);
+        let (mut sum, mut squares) = (0.0, 0.0);
+        for y in r.top as u32 / BLOCK..(r.bottom as u32).div_ceil(BLOCK) {
+            for x in r.left as u32 / BLOCK..(r.right as u32).div_ceil(BLOCK) {
+                let block = Rect::from_size((x * BLOCK) as i32, (y * BLOCK) as i32, BLOCK, BLOCK).intersect(&bounds);
+                let weight = block.intersect(&r).area() as f64 / block.area() as f64;
+                let (s, q) = self.blocks[(y * stride + x) as usize];
+                sum += s * weight;
+                squares += q * weight;
+            }
+        }
+        let mean = sum / r.area() as f64;
+        let variance = squares / r.area() as f64 - mean * mean;
+        Some((mean as f32, variance.max(0.0).sqrt() as f32))
+    }
+}
+
+/// The same canvas can be shown at different sizes in the preview. The bitmap fills the shown rectangle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct Area {
+    pub canvas: Size,
+    pub text: Rect,
+    pub font: u32,
+}
+
+impl Area {
+    fn on_picture(self, size: Size) -> Rect {
+        let (blur, spread, pad) = glow(self.font as f32);
+        let drop = glow_drop(self.font as f32);
+        let reach = blur + spread;
+        let sx = size.w as f32 / self.canvas.w.max(1) as f32;
+        let sy = size.h as f32 / self.canvas.h.max(1) as f32;
+        Rect::new(
+            ((self.text.left as f32 - pad - reach) * sx).floor() as i32,
+            ((self.text.top as f32 + drop - reach) * sy).floor() as i32,
+            ((self.text.right as f32 + pad + reach) * sx).ceil() as i32,
+            ((self.text.bottom as f32 + drop + reach) * sy).ceil() as i32,
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Strength {
+    pub glow: f32,
+    pub copy: f32,
+}
+
+impl Strength {
+    fn choose(mean: f32, spread: f32) -> Self {
+        let needed = 1.0 - LIGHT_LIMIT / mean.max(LIGHT_LIMIT);
+        Self::quantised(needed + spread)
+    }
+
+    fn quantised(alpha: f32) -> Self {
+        // Round up so a step never costs contrast. Above the cap we rely on the renderer
+        // blending black over encoded channels, which darkens the picture more than linear blending.
+        const MAX: f32 = 0.6;
+        let glow = (alpha * 20.0).ceil().clamp(0.0, MAX * 20.0) / 20.0;
+        Self { glow, copy: COPY_ALPHA * (0.5 + 0.5 * glow / MAX) }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Shadow {
+    pub normal: Strength,
+    pub selected: Strength,
+}
+
+impl Shadow {
+    const FALLBACK: Strength = Strength { glow: GLOW_ALPHA, copy: COPY_ALPHA };
+    pub const FIXED: Self = Self { normal: Self::FALLBACK, selected: Self::FALLBACK };
+
+    pub fn for_area(grid: &LightGrid, area: Area) -> Self {
+        let Some((mean, spread)) = grid.sample(area.on_picture(grid.size)) else { return Self::FIXED };
+        Self::choose(mean, spread)
+    }
+
+    fn choose(mean: f32, spread: f32) -> Self {
+        let normal = Strength::choose(mean, spread);
+        // A pale selection can brighten a mid-tone enough to lose contrast. Allow for the lightest
+        // accent in encoded sRGB so a selection or theme change never has to sample the picture again.
+        let encoded = |l: f32| if l <= 0.0031308 { 12.92 * l } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 };
+        let fill = encoded(mean) * (1.0 - SELECTION_ALPHA) + SELECTION_ALPHA;
+        let selected = Strength::quantised(normal.glow.max(1.0 - encoded(LIGHT_LIMIT) / fill));
+        Self { normal, selected }
+    }
 }
 
 /// WCAG contrast ratio of two luminances.
@@ -75,16 +180,14 @@ pub fn contrast(a: f32, b: f32) -> f32 {
     (hi + 0.05) / (lo + 0.05)
 }
 
-/// A comparison in linear light. The renderer blends over encoded channels (see [`contrast_encoded_blend`]).
-/// Both models assume full glyph coverage along a straight edge. Curves and antialiasing need a screen check.
-pub fn contrast_beside_strokes(bg: (f32, f32, f32)) -> f32 {
-    let under = luminance(bg) * (1.0 - edge_darkness());
-    contrast(luminance((TEXT_ALPHA, TEXT_ALPHA, TEXT_ALPHA)), under)
+/// The renderer blends black over encoded channels. Check the glow under the words alone,
+/// without counting the faint copy below them towards contrast.
+pub fn contrast_encoded_blend(bg: (f32, f32, f32)) -> f32 {
+    contrast_under_glow(bg, Strength::choose(luminance(bg), 0.0).glow)
 }
 
-/// The same contrast with the shadow blended the way the renderer does it: translucent black over the sRGB-encoded channels.
-pub fn contrast_encoded_blend(bg: (f32, f32, f32)) -> f32 {
-    let keep = 1.0 - edge_darkness();
+fn contrast_under_glow(bg: (f32, f32, f32), glow: f32) -> f32 {
+    let keep = 1.0 - glow;
     contrast(luminance((TEXT_ALPHA, TEXT_ALPHA, TEXT_ALPHA)), luminance((bg.0 * keep, bg.1 * keep, bg.2 * keep)))
 }
 
@@ -103,20 +206,86 @@ mod tests {
     const BLACK: (f32, f32, f32) = (0.0, 0.0, 0.0);
 
     #[test]
-    fn the_halo_reaches_every_side_and_falls_off_below_the_letters() {
-        let top = darkness_at(0.0, -1.0);
-        let side = darkness_at(-1.0, 0.0);
-        let bottom = darkness_at(0.0, 1.0);
-        assert!(top >= 0.55 && top < side && side < bottom, "{top} {side} {bottom}");
-        assert_eq!(side, darkness_at(1.0, 0.0));
-        assert!(bottom < 0.8, "keep some of the picture visible");
-        assert!(LAYERS.iter().all(|l| l.dy < 2.0 || l.alpha <= 0.2), "no second dark edge");
+    fn the_wallpaper_is_bgra_and_light_is_linear() {
+        for (pixel, expected) in [
+            ([0, 0, 0, 255], 0.0),
+            ([255, 255, 255, 255], 1.0),
+            ([0, 0, 255, 255], 0.2126),
+            ([0, 255, 0, 255], 0.7152),
+            ([255, 0, 0, 255], 0.0722),
+            ([10, 10, 10, 255], 0.00303527),
+            ([128, 128, 128, 255], 0.2158605),
+        ] {
+            assert!((bgra_light(pixel) - expected).abs() < 1e-6, "{pixel:?}");
+        }
+    }
+
+    #[test]
+    fn a_rectangle_counts_only_its_part_of_the_picture_even_at_the_last_short_block() {
+        let mut data = Vec::new();
+        for y in 0..11 {
+            for x in 0..13 {
+                let c = if x >= 8 && y >= 8 { 255 } else { 0 };
+                data.extend([c, c, c, 255]);
+            }
+        }
+        let grid = LightGrid::new(&Bgra { width: 13, height: 11, data });
+        assert_eq!(grid.sample(Rect::new(-5, -2, 8, 11)), Some((0.0, 0.0)));
+        assert_eq!(grid.sample(Rect::new(8, 8, 20, 20)), Some((1.0, 0.0)));
+        assert_eq!(grid.sample(Rect::new(3, 8, 13, 11)), Some((0.5, 0.5)));
+        assert_eq!(grid.sample(Rect::new(13, 0, 16, 10)), None);
+        let (mean, spread) = grid.sample(Rect::new(6, 6, 10, 10)).unwrap();
+        assert_eq!(mean, 0.25);
+        assert!((spread - 0.1875f32.sqrt()).abs() < 1e-6);
+    }
+
+    #[test]
+    fn fine_texture_needs_more_glow_than_a_flat_patch_of_the_same_brightness() {
+        let data = (0..64).flat_map(|i| {
+            let c = if i % 8 == 0 { 255 } else { 0 };
+            [c, c, c, 255]
+        }).collect();
+        let grid = LightGrid::new(&Bgra { width: 8, height: 8, data });
+        let text = Rect::new(0, 0, 8, 8);
+        let (mean, spread) = grid.sample(text).unwrap();
+        assert_eq!(mean, 0.125);
+        assert!((spread - (mean * (1.0 - mean)).sqrt()).abs() < 1e-6);
+        let busy = Shadow::for_area(&grid, Area { canvas: grid.size, text, font: 12 }).normal;
+        let calm = Strength::choose(mean, 0.0);
+        assert!(busy.glow > calm.glow && busy.copy > calm.copy);
+    }
+
+    #[test]
+    fn the_preview_scales_the_words_and_the_glow_together() {
+        let area = Area { canvas: Size::new(200, 100), text: Rect::new(40, 30, 80, 60), font: 12 };
+        assert_eq!(area.on_picture(area.canvas), Rect::new(29, 22, 91, 70));
+        assert_eq!(area.on_picture(Size::new(100, 50)), Rect::new(14, 11, 46, 35));
+    }
+
+    #[test]
+    fn glow_rounds_up_to_twentieths_and_the_copy_keeps_at_least_half_its_strength() {
+        assert_eq!(Strength::choose(0.0, 0.0), Strength { glow: 0.0, copy: 0.13 });
+        assert_eq!(Strength::choose(1.0, 0.0), Strength { glow: 0.6, copy: 0.26 });
+        assert_eq!(Strength::choose(luminance(MID), 0.0).glow, 0.15);
+        assert_eq!(Strength::choose(0.2, 0.0).glow, 0.10);
+        assert_eq!(Strength::choose(0.201, 0.0).glow, 0.10);
+        for i in 0..=1000 {
+            let mean = i as f32 / 1000.0;
+            for spread in [0.0, 0.1, 0.5] {
+                let s = Strength::choose(mean, spread);
+                assert!((0.0..=0.6).contains(&s.glow) && (0.13..=0.26).contains(&s.copy));
+                assert!((s.glow * 20.0).fract().abs() < 1e-5);
+                if mean * 0.4 <= 0.183 {
+                    assert!(contrast(1.0, mean * (1.0 - s.glow)) >= 4.5, "{mean} {s:?}");
+                }
+            }
+        }
     }
 
     #[test]
     fn the_name_reads_on_white_on_a_mid_tone_and_on_black() {
         assert!(contrast_encoded_blend(WHITE) >= 4.5, "{}", contrast_encoded_blend(WHITE));
-        assert!(contrast_encoded_blend(MID) >= 7.0, "{}", contrast_encoded_blend(MID));
+        assert!(contrast_encoded_blend(MID) >= 4.5, "{}", contrast_encoded_blend(MID));
         assert!(contrast_encoded_blend(BLACK) >= 15.0, "{}", contrast_encoded_blend(BLACK));
         // and the shadow is no worse for any grey in between
         for g in 0..=20 {
@@ -134,36 +303,31 @@ mod tests {
         // Blending black over encoded values darkens a grey at least as much as blending in linear light.
         for g in 0..=20 {
             let v = g as f32 / 20.0;
-            assert!(contrast_encoded_blend((v, v, v)) >= contrast_beside_strokes((v, v, v)) - 1e-4, "grey {v}");
+            let mean = luminance((v, v, v));
+            let under = mean * (1.0 - Strength::choose(mean, 0.0).glow);
+            assert!(contrast_encoded_blend((v, v, v)) >= contrast(1.0, under) - 1e-4, "grey {v}");
         }
     }
 
     #[test]
     fn the_ink_does_not_depend_on_the_theme_and_the_selection_fill_keeps_it_readable() {
         // light-theme and dark-theme accents of Windows (a deep blue, a light blue) over a white and a mid-grey picture
-        for accent in [(0.0, 0.47, 0.83), (0.38, 0.80, 1.0), (0.85, 0.2, 0.2)] {
-            for bg in [WHITE, MID, BLACK] {
-                let fill = selected_over(bg, accent, 0.34);
-                assert!(contrast_encoded_blend(fill) >= 4.5, "accent {accent:?} over {bg:?}");
+        for accent in [(0.0, 0.47, 0.83), (0.38, 0.80, 1.0), (0.85, 0.2, 0.2), WHITE] {
+            for g in 0..=100 {
+                let v = g as f32 / 100.0;
+                let bg = (v, v, v);
+                let fill = selected_over(bg, accent, SELECTION_ALPHA);
+                let shadow = Shadow::choose(luminance(bg), 0.0);
+                assert!(contrast_under_glow(fill, shadow.selected.glow) >= 4.5, "accent {accent:?} over {bg:?}");
             }
         }
     }
 
     #[test]
-    fn the_offsets_survive_gpui_pixel_snapping_at_each_display_scale() {
+    fn the_single_copy_is_one_device_pixel_below_the_letters_at_every_scale() {
         for scale in [1.0, 1.25, 1.5, 1.75, 2.0, 3.0] {
-            let snap = |v: f32| ((v * scale).abs() - 0.5).ceil().copysign(v) as i32;
-            let shadow = layers(true, scale).unwrap();
-            let offsets = shadow.map(|l| (snap(l.dx), snap(l.dy)));
-            for y in -1..=1 {
-                for x in -1..=1 {
-                    if (x, y) != (0, 0) {
-                        assert!(offsets.contains(&(x, y)), "missing ({x}, {y}) at {scale}");
-                    }
-                }
-            }
-            assert!(offsets.contains(&(0, 2)));
-            assert!(shadow.iter().all(|l| l.alpha > 0.0 && l.alpha < 1.0));
+            let dy = drop_offset(true, scale).unwrap();
+            assert_eq!((dy * scale - 0.5).ceil(), 1.0);
         }
     }
 
@@ -179,7 +343,7 @@ mod tests {
 
     #[test]
     fn turning_off_listview_shadow_leaves_only_the_white_text() {
-        assert!(layers(false, 1.0).is_none());
+        assert!(drop_offset(false, 1.0).is_none());
         assert_eq!(TEXT_ALPHA, 1.0);
     }
 }

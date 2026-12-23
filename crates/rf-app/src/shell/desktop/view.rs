@@ -31,7 +31,7 @@ use rf_core::entry::{Entry, EntryKind};
 use super::args::PreviewArgs;
 use super::drop::{self, Accepts, DropAction, Over, Where};use super::geometry::Mapping;
 use super::label::{self, Lines};
-use super::label_shadow;
+use super::label_shadow::{self, Area, LightGrid, Shadow, Strength};
 use super::names;
 use super::select::{Placed, Selection, rect_of};
 use super::shared::{Peers, SharedStore};
@@ -174,6 +174,43 @@ pub(super) struct Renaming {
 struct WallImage {
     image: Arc<RenderImage>,
     size: Size,
+    shadows: Option<PictureShadows>,
+}
+
+struct PictureShadows {
+    grid: Arc<LightGrid>,
+    strengths: HashMap<Area, Shadow>,
+    pending: Vec<Area>,
+}
+
+impl PictureShadows {
+    fn new(grid: LightGrid, areas: Vec<Area>) -> Self {
+        let strengths = areas.into_iter().map(|area| (area, Shadow::for_area(&grid, area))).collect();
+        Self { grid: Arc::new(grid), strengths, pending: Vec::new() }
+    }
+
+    fn lookup(picture: Option<&mut Self>, area: Area, previous: Option<Area>) -> Shadow {
+        let Some(picture) = picture else { return Shadow::FIXED };
+        if let Some(&s) = picture.strengths.get(&area) {
+            return s;
+        }
+        // Hold the old strength until the worker answers. A second paint must not queue the same move again.
+        let last = previous.and_then(|p| picture.strengths.get(&p).copied()).unwrap_or(Shadow::FIXED);
+        picture.strengths.insert(area, last);
+        picture.pending.push(area);
+        last
+    }
+}
+
+struct LabelLayout {
+    lines: usize,
+    area: Option<Area>,
+}
+
+#[derive(Clone)]
+struct Wrapped {
+    lines: Lines,
+    width: f32,
 }
 
 #[derive(Hash, PartialEq, Eq)]
@@ -206,7 +243,7 @@ struct Frame {
     tl: TileLayout,
     show_ext: bool,
     thumbs: bool,
-    shadow: Option<label_shadow::Shadow>,
+    drop_y: Option<f32>,
     /// Font size of the labels in logical pixels.
     font: f32,
     family: SharedString,
@@ -298,9 +335,9 @@ pub struct DesktopView {
     /// this view leaves its background transparent instead of drawing the static wallpaper.
     live_active: bool,
     // misc
-    wrap: HashMap<WrapKey, Lines>,
-    /// How many lines each item's label has in the last frame (its click area follows).
-    line_counts: HashMap<ItemId, usize>,
+    wrap: HashMap<WrapKey, Wrapped>,
+    /// The click area follows the line count. The next wallpaper can arrive with the shadows already in place.
+    label_layout: HashMap<ItemId, LabelLayout>,
     /// The user arranged something here (see `touch_layout`).
     touched: bool,
     /// The newest running file operation, for the strip (this window has no Status Center button), and the last failure shown.
@@ -465,7 +502,7 @@ impl DesktopView {
             wall_gen: 0,
             live_active: false,
             wrap: HashMap::new(),
-            line_counts: HashMap::new(),
+            label_layout: HashMap::new(),
             touched: false,
             ops_line: None,
             ops_busy: false,
@@ -682,7 +719,7 @@ impl DesktopView {
         let shown: Vec<ItemId> = items.iter().map(|i| i.id.clone()).collect();
         let resolved = self.store.edit().resolve(&b.specs, Listing { shown: &shown, kept: &model.kept, complete: model.complete }, now_ms());
         self.by_id = items.iter().enumerate().map(|(i, it)| (it.id.clone(), i)).collect();
-        self.line_counts.retain(|id, _| self.by_id.contains_key(id));
+        self.label_layout.retain(|id, _| self.by_id.contains_key(id));
         self.items = items;
         self.resolved = resolved;
         let arrived = self.place_arrivals(&b);
@@ -879,6 +916,7 @@ impl DesktopView {
         let cache_name = self.wall_cache;
         let cache_dir = crate::settings::local_data_dir().map(|d| d.join(cache_name));
         let cover = self.cover.is_some();
+        let shadow = b.label_shadow;
         let target = b.infos.get(b.canvas).map(|m| (m.rect, m.device_key.clone()));
         self.wall_busy = true;
         cx.spawn(async move |this, cx| {
@@ -894,14 +932,16 @@ impl DesktopView {
                     }
                 }
             }
-            let Ok(Some(want)) = this.update(cx, |v, _| v.wall_asked) else {
+            let Ok(Some((want, areas))) = this.update(cx, |v, _| {
+                v.wall_asked.map(|size| (size, v.label_layout.values().filter_map(|l| l.area).collect()))
+            }) else {
                 let _ = this.update(cx, |v, _| v.wall_busy = false);
                 return;
             };
             let canvas = b.canvas;
             // the primary monitor's picture gives the colour Windows paints a bare desktop with (see rf-win's `desktop_colour`)
             let primary = target.as_ref().is_none_or(|(r, _)| r.left == 0 && r.top == 0);
-            let rendered = cx
+            let (rendered, shadows) = cx
                 .background_spawn(async move {
                     let rendered = match (cover, target) {
                         (true, Some((rect, device))) => wall::render_cover(&wp, rect, &device, canvas, want, cache_dir),
@@ -916,7 +956,8 @@ impl DesktopView {
                     {
                         log::info!("desktop: the bare desktop's colour is the wallpaper's now ({})", rf_win::desktop_colour::format(rgb));
                     }
-                    rendered
+                    let shadows = shadow.then(|| PictureShadows::new(LightGrid::new(&rendered.bitmap), areas));
+                    (rendered, shadows)
                 })
                 .await;
             let _ = this.update(cx, |v, cx| {
@@ -927,7 +968,7 @@ impl DesktopView {
                         log::warn!("desktop wallpaper: {note}");
                     }
                     if let Some(image) = to_render_image(&rendered.bitmap)
-                        && let Some(old) = v.wall.replace(WallImage { image, size: want })
+                        && let Some(old) = v.wall.replace(WallImage { image, size: want, shadows })
                     {
                         // the GPU atlas keeps an uploaded image until it is told to let go
                         cx.defer(move |cx| cx.drop_image(old.image, None));
@@ -966,7 +1007,7 @@ impl DesktopView {
 
     // ---------- text ----------
 
-    fn wrap_label(&mut self, name: &str, width: f32, frame: &Frame, window: &Window) -> Lines {
+    fn wrap_label(&mut self, name: &str, width: f32, frame: &Frame, window: &Window) -> Wrapped {
         let key = WrapKey::new(name, width, frame.font, &frame.family);
         if let Some(l) = self.wrap.get(&key) {
             return l.clone();
@@ -986,23 +1027,54 @@ impl DesktopView {
             f32::from(ts.layout_line(s, px(frame.font), &[run], None).width)
         };
         let lines = label::wrap(name, width, &measure);
-        self.wrap.insert(key, lines.clone());
-        lines
+        let width = measure(&lines.first).max(lines.second.as_deref().map_or(0.0, measure));
+        let wrapped = Wrapped { lines, width };
+        self.wrap.insert(key, wrapped.clone());
+        wrapped
+    }
+
+    /// Only a move or a change to the text box needs another look at the same picture.
+    fn update_label_shadows(&mut self, cx: &mut Context<Self>) {
+        let Some(shadows) = self.wall.as_mut().and_then(|w| w.shadows.as_mut()) else { return };
+        if shadows.pending.is_empty() {
+            return;
+        }
+        // Free placement can leave an arbitrary number of old positions on the same wallpaper.
+        if shadows.strengths.len() > self.label_layout.len() * 2 + 128 {
+            let visible: std::collections::HashSet<_> = self.label_layout.values().filter_map(|l| l.area).collect();
+            shadows.strengths.retain(|area, _| visible.contains(area));
+        }
+        let pending = std::mem::take(&mut shadows.pending);
+        let grid = shadows.grid.clone();
+        cx.spawn(async move |this, cx| {
+            let (grid, measured) = cx.background_spawn(async move {
+                let measured: Vec<_> = pending.into_iter().map(|area| (area, Shadow::for_area(&grid, area))).collect();
+                (grid, measured)
+            }).await;
+            let _ = this.update(cx, |v, cx| {
+                if let Some(current) = v.wall.as_mut().and_then(|w| w.shadows.as_mut())
+                    && Arc::ptr_eq(&grid, &current.grid)
+                {
+                    current.strengths.extend(measured);
+                    cx.notify();
+                }
+            });
+        }).detach();
     }
 
     // ---------- drawing ----------
 
     /// The shadow and the white letters share the same text and centring, even on a two-line name.
-    fn label_line(text: &str, w: f32, h: f32, frame: &Frame) -> Div {
+    fn label_line(text: &str, w: f32, h: f32, frame: &Frame, strength: Strength) -> Div {
         let text: SharedString = text.to_owned().into();
         let one = || div().absolute().w(px(w)).h(px(h)).flex().justify_center().whitespace_nowrap().text_size(px(frame.font)).line_height(px(h)).child(text.clone());
         let mut line = div().relative().w(px(w)).h(px(h));
-        if let Some(shadow) = &frame.shadow {
+        if frame.drop_y.is_some() && strength.glow > 0.0 {
             // the soft glow first, under everything: the words' own width, blurred (label_shadow::glow)
             let (blur, spread, pad) = label_shadow::glow(frame.font);
             let glow = gpui::BoxShadow {
-                color: black(label_shadow::GLOW_ALPHA),
-                offset: gpui::point(px(0.), px(frame.font * 0.08)),
+                color: black(strength.glow),
+                offset: gpui::point(px(0.), px(label_shadow::glow_drop(frame.font))),
                 blur_radius: px(blur),
                 spread_radius: px(spread),
                 inset: false,
@@ -1021,9 +1093,9 @@ impl DesktopView {
                         .child(text.clone()),
                 ),
             );
-            for layer in shadow {
-                line = line.child(one().left(px(layer.dx)).top(px(layer.dy)).text_color(black(layer.alpha)));
-            }
+        }
+        if let Some(dy) = frame.drop_y {
+            line = line.child(one().left(px(0.)).top(px(dy)).text_color(black(strength.copy)));
         }
         line.child(one().left(px(0.)).top(px(0.)).text_color(white(label_shadow::TEXT_ALPHA)))
     }
@@ -1089,8 +1161,16 @@ impl DesktopView {
         let name = self.shown_name(it, frame.show_ext);
         let text_w = self.map.len(tl.text_w() as f32);
         let lines = if renaming.is_some() { None } else { Some(self.wrap_label(&name, text_w, frame, window)) };
-        let nlines = if renaming.is_some() { 2 } else { lines.as_ref().map_or(1, Lines::count) };
-        self.line_counts.insert(it.id.clone(), nlines);
+        let nlines = lines.as_ref().map_or(2, |l| l.lines.count());
+        // The moving copy keeps the original's shadow until the icon lands.
+        let area = frame.drop_y.and(lines.as_ref()).map(|l| {
+            let width = (l.width / self.map.unit()).ceil() as u32;
+            let left = cell.left + tl.margin as i32 + (tl.tile_w as i32 - width as i32) / 2;
+            let top = cell.top + (tl.margin + tl.label_top()) as i32;
+            let text = Rect::from_size(left, top, width, tl.line_h * nlines as u32);
+            Area { canvas: self.map.canvas, text, font: tl.font }
+        });
+        let previous = self.label_layout.insert(it.id.clone(), LabelLayout { lines: nlines, area });
         let r = tl.rect(cell.left + shift.0, cell.top + shift.1, nlines);
         let (x, y, w, h) = self.map.rect(r);
         let (icon_x, icon_y) = tl.icon_at();
@@ -1125,6 +1205,10 @@ impl DesktopView {
                 .into_any_element(),
             (None, Some(l)) => {
                 let lh = self.map.len(tl.line_h as f32);
+                let shadow = area.map_or(Shadow::FIXED, |area| {
+                    PictureShadows::lookup(self.wall.as_mut().and_then(|w| w.shadows.as_mut()), area, previous.and_then(|l| l.area))
+                });
+                let strength = if selected || drop_target { shadow.selected } else { shadow.normal };
                 let mut col = div()
                     .font_family(frame.family.clone())
                     .absolute()
@@ -1135,9 +1219,9 @@ impl DesktopView {
                     .flex_col()
                     // (a press on the name, for the slow second click that renames: the tile's own handler runs after this one)
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.label_hit = true));
-                col = col.child(Self::label_line(&l.first, text_w, lh, frame));
-                if let Some(second) = &l.second {
-                    col = col.child(Self::label_line(second, text_w, lh, frame));
+                col = col.child(Self::label_line(&l.lines.first, text_w, lh, frame, strength));
+                if let Some(second) = &l.lines.second {
+                    col = col.child(Self::label_line(second, text_w, lh, frame, strength));
                 }
                 col.into_any_element()
             }
@@ -1165,7 +1249,7 @@ impl DesktopView {
         });
         let id = it.id.clone();
         let radius = px(self.map.len(6.0 * self.scale_percent() as f32 / 100.0).max(3.0));
-        let sel_bg = Hsla { a: 0.34, ..p.accent };
+        let sel_bg = Hsla { a: label_shadow::SELECTION_ALPHA, ..p.accent };
         let mut el = div()
             .id(("dtile", ix + if ghost { 100_000 } else { 0 }))
             .absolute()
@@ -1253,8 +1337,8 @@ impl DesktopView {
         let Some(tl) = self.tl else { return };
         for i in 0..self.placed.len() {
             let id = self.placed[i].id.clone();
-            if let (Some(c), Some(n)) = (self.cell_rect_of(&id), self.line_counts.get(&id).copied()) {
-                self.placed[i].hit = tl.hit_for(c.left, c.top, n);
+            if let (Some(c), Some(label)) = (self.cell_rect_of(&id), self.label_layout.get(&id)) {
+                self.placed[i].hit = tl.hit_for(c.left, c.top, label.lines);
             }
         }
     }
@@ -1358,8 +1442,8 @@ impl Render for DesktopView {
         let frame = match (self.tl, self.backend.as_ref()) {
             (Some(tl), Some(b)) => {
                 let family = cx.global::<crate::settings::InterfaceFont>().0.clone();
-                let shadow = label_shadow::layers(b.label_shadow, self.map.window_scale);
-                Some(Frame { p, tl, show_ext, thumbs, shadow, font: self.map.len(tl.font as f32), family, icon_px: self.map.picture_px(tl.icon) })
+                let drop_y = label_shadow::drop_offset(b.label_shadow, self.map.window_scale);
+                Some(Frame { p, tl, show_ext, thumbs, drop_y, font: self.map.len(tl.font as f32), family, icon_px: self.map.picture_px(tl.icon) })
             }
             _ => None,
         };
@@ -1405,6 +1489,7 @@ impl Render for DesktopView {
                 }
             }
             crate::shell::timing::frame_done(order.len());
+            self.update_label_shadows(cx);
             // where the grabbed icon would land, outlined, unless the pointer is over something that takes the files
             if let (Some(d), Some(g)) = (self.drag.as_ref(), self.grid.as_ref())
                 && let Some(cell) = self.cell_rect_of(&d.grabbed)
@@ -1563,7 +1648,36 @@ impl Drop for DesktopView {
 
 #[cfg(test)]
 mod label_tests {
-    use super::WrapKey;
+    use super::{Area, LightGrid, PictureShadows, Rect, Size, Shadow, Strength, WrapKey};
+
+    #[test]
+    fn a_move_uses_the_last_shadow_until_the_new_position_has_been_measured_once() {
+        let canvas = Size::new(128, 48);
+        let left = Area { canvas, text: Rect::new(16, 16, 48, 31), font: 12 };
+        let right = Area { text: left.text.offset(64, 0), ..left };
+        let fallback = PictureShadows::lookup(None, left, None);
+        assert_eq!(fallback.normal, Strength { glow: 0.42, copy: 0.26 });
+        assert_eq!(fallback.selected, fallback.normal);
+
+        let data = (0..canvas.w * canvas.h).flat_map(|i| {
+            let c = if i % canvas.w < 64 { 0 } else { 255 };
+            [c, c, c, 255]
+        }).collect();
+        let grid = LightGrid::new(&rf_win::thumbs::Bgra { width: canvas.w, height: canvas.h, data });
+        let mut picture = PictureShadows::new(grid, vec![left]);
+        let dark = PictureShadows::lookup(Some(&mut picture), left, None);
+        assert_eq!(dark.normal.glow, 0.0);
+        assert!(picture.pending.is_empty());
+        assert_eq!(PictureShadows::lookup(Some(&mut picture), right, Some(left)), dark);
+        assert_eq!(PictureShadows::lookup(Some(&mut picture), right, Some(right)), dark);
+        assert_eq!(picture.pending, [right]);
+        for area in picture.pending.drain(..) {
+            picture.strengths.insert(area, Shadow::for_area(&picture.grid, area));
+        }
+        assert_eq!(PictureShadows::lookup(Some(&mut picture), right, None).normal.glow, 0.6);
+        assert_eq!(PictureShadows::lookup(Some(&mut picture), left, Some(right)), dark);
+        assert!(picture.pending.is_empty());
+    }
 
     #[test]
     fn only_the_same_name_width_size_and_family_reuse_the_line_breaks() {
