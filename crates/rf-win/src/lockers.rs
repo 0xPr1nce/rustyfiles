@@ -136,7 +136,10 @@ fn push_locker(list: &mut Vec<Locker>, l: Locker) {
 /// then says whether a program really holds it. A missing file does not.
 fn held_open(file: &Path) -> bool {
     use std::os::windows::fs::OpenOptionsExt;
-    match std::fs::OpenOptions::new().read(true).share_mode(0).open(file) {
+    // FILE_FLAG_OPEN_NO_RECALL: a cloud file kept online only (OneDrive and the like) must not be downloaded just to be asked
+    // about; reading access is needed for the sharing check, and without this flag opening it can start its download.
+    const FILE_FLAG_OPEN_NO_RECALL: u32 = 0x0010_0000;
+    match std::fs::OpenOptions::new().read(true).share_mode(0).custom_flags(FILE_FLAG_OPEN_NO_RECALL).open(file) {
         Ok(_) => false,
         Err(e) => e.kind() != std::io::ErrorKind::NotFound,
     }
