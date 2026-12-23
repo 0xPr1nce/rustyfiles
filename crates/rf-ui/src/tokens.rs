@@ -77,7 +77,7 @@ pub mod toolbar {
 }
 
 pub mod scroll {
-    use gpui::{Pixels, px};
+    use gpui::{Hsla, Pixels, hsla, px};
 
     pub const STATUS_NAMES_MAX: Pixels = px(240.);
     pub const TRACK: Pixels = px(16.);
@@ -86,6 +86,30 @@ pub mod scroll {
     pub const ACTIVE: Pixels = px(8.);
     pub const MIN_LENGTH: Pixels = px(48.);
     pub const REST_OPACITY: f32 = 0.6;
+    pub const CLASSIC_TRACK: Pixels = px(20.);
+    pub const CLASSIC_INSET: Pixels = px(6.);
+
+    #[derive(Clone, Copy)]
+    pub struct Classic {
+        pub track: Hsla,
+        pub thumb: Hsla,
+        pub active: Hsla,
+    }
+
+    // Let the sidebar colour or picture show through the Explorer greys (issue 321).
+    pub fn classic(dark: bool) -> &'static Classic {
+        const DARK: Classic = Classic {
+            track: hsla(0., 0., 1., 0.072),
+            thumb: hsla(0., 0., 1., 0.232),
+            active: hsla(0., 0., 1., 0.541),
+        };
+        const LIGHT: Classic = Classic {
+            track: hsla(0., 0., 0., 0.059),
+            thumb: hsla(0., 0., 0., 0.233),
+            active: hsla(0., 0., 0., 0.608),
+        };
+        if dark { &DARK } else { &LIGHT }
+    }
 }
 
 pub mod input {

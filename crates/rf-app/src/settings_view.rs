@@ -7,6 +7,7 @@ use crate::settings_find::{FIND_PEAK, FIND_PULSES, FIND_PULSE_MS, find_mark_for,
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use rf_ui::scrollbar::{Scrollbar, ScrollbarMode};
 use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_ui::tokens::{self, space, typography};
@@ -1526,9 +1527,7 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
                     // Always drawn while the page is longer than the window (issue 3175: "show a scroll bar at the right side"): the
                     // lists show theirs only while scrolling, as Windows does, but a settings page that is only a wheel turn away
                     // from more settings should show that there is more
-                    gpui_kit::component::scroll::Scrollbar::vertical(scroll)
-                        .id("settings-scrollbar")
-                        .mode(gpui_kit::component::scroll::ScrollbarMode::Always),
+                    Scrollbar::vertical("settings-scrollbar", scroll, ScrollbarMode::Always),
                 ),
         )
         .into_any_element()

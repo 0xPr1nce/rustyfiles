@@ -6,7 +6,8 @@ use crate::gpui_platform_windows;
 use crate::t;
 use std::path::{Path, PathBuf};
 
-use rf_ui::{Icon, IconName as L, tokens::{icon, toolbar}};
+use rf_ui::scrollbar::{Scrollbar, ScrollbarMode};
+use rf_ui::{Icon, IconName as L, tokens::{icon, scroll, toolbar}};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
@@ -8886,14 +8887,8 @@ impl Workspace {
         } else {
             gpui_kit::rgb(0xD1D1D1).into()
         };
-        // The Windows look's scrollbar, as washes over the sidebar instead of greys of their own: on the plain window they come out
-        // as the greys they were (track 303030 / F0F0F0, thumb 606060 / B8B8B8, under the pointer A0A0A0 / 5E5E5E), and over a
-        // background colour or picture they take its tone (issue 321: a grey strip stood on a green window).
-        let wash = |dark: f32, light: f32| if p.dark { gpui_kit::hsla(0., 0., 1., dark) } else { gpui_kit::hsla(0., 0., 0., light) };
-        let scrollbar_track = wash(0.072, 0.059);
-        let scrollbar_thumb = wash(0.232, 0.233);
-        let scrollbar_thumb_hover = wash(0.541, 0.608);
-        let no_fill = gpui_kit::hsla(0., 0., 0., 0.);
+        let colors = scroll::classic(p.dark);
+        let bar_id = if rail { "sidebar-scrollbar-rail" } else { "sidebar-scrollbar" };
         let sidebar_scroll = self.side_tree.scroll_handle().clone();
         let sidebar_scrollable = sidebar_scroll.max_offset().y > px(0.);
         // The Windows look's wide scrollbar with its track and arrows only where Windows itself draws scrollbars always (Settings ›
@@ -8902,7 +8897,7 @@ impl Workspace {
         let classic_bar = explorer_look && !rail && sidebar_scrollable && rf_win::scrollbars::always_shown();
         // the room at the right is the wide scrollbar's track: the thin one is drawn over the rows and needs none, and with room kept
         // for it anyway the rows, their highlight and the drives' bars stopped 20 px short of the sidebar's edge (issue 4608)
-        let bar_room = if classic_bar { SIDEBAR_BAR_ROOM } else { 0. };
+        let bar_room = if classic_bar { f32::from(scroll::CLASSIC_TRACK) } else { 0. };
         let header = |t: &'static str| {
             if rail {
                 let d = div().mx_2().my(px(if extra_compact { 4. } else { 8. })).h(px(1.));
@@ -9574,15 +9569,12 @@ impl Workspace {
                     .children(pins_top)
                     .child(col)
                     // the folder tree's sideways bar, while a deep row has the tree moved or able to move (issue 359)
-                    .children((!rail).then(|| self.tree_sideways_bar(if classic_bar { 20. } else { 0. }, scrollbar_thumb, scrollbar_thumb_hover, cx)).flatten())
+                    .children((!rail).then(|| self.tree_sideways_bar(bar_room, colors.thumb, colors.active, cx)).flatten())
                     // the thin scrollbar, in every look, only while there is something to scroll (issue 229: it stood there with nothing
                     // to scroll, a thumb drawn on an empty track; issue 419: outside the Windows look the sidebar had none at all)
                     .when(sidebar_scrollable && !classic_bar, |d| {
                         d.child(
-                            gpui_kit::component::scroll::Scrollbar::vertical(&sidebar_scroll)
-                                .id(if rail { "sidebar-scrollbar-rail" } else { "sidebar-scrollbar" })
-                                .mode(crate::folder_view::scrollbar_mode())
-                                .viewport_from_layout(),
+                            Scrollbar::vertical(bar_id, &sidebar_scroll, crate::folder_view::scrollbar_mode()).in_layout(),
                         )
                     })
                     .when(classic_bar, |d| d.child(
@@ -9592,30 +9584,15 @@ impl Workspace {
                             .top_0()
                             .bottom_0()
                             .right_0()
-                            .w(px(20.))
-                            .bg(scrollbar_track)
+                            .w(scroll::CLASSIC_TRACK)
+                            .bg(colors.track)
                             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                                 if this.sidebar_scroll_hovered != *hovered {
                                     this.sidebar_scroll_hovered = *hovered;
                                     cx.notify();
                                 }
                             }))
-                            .child(
-                                gpui_kit::component::scroll::Scrollbar::vertical(&sidebar_scroll)
-                                    .id(if rail { "sidebar-scrollbar-rail" } else { "sidebar-scrollbar" })
-                                    .mode(gpui_kit::component::scroll::ScrollbarMode::Always)
-                                    .viewport_from_layout()
-                                    .styles(|styles| {
-                                        styles
-                                            // (the strip under it is the track: a second wash here would double it)
-                                            .track(|track| track.width(px(20.)).bg(no_fill))
-                                            .track_hover(|track| track.width(px(20.)).bg(no_fill))
-                                            .track_active(|track| track.width(px(20.)).bg(no_fill))
-                                            .thumb(|thumb| thumb.width(px(6.)).inset(px(7.)).bg(scrollbar_thumb))
-                                            .thumb_hover(|thumb| thumb.width(px(8.)).inset(px(6.)).bg(scrollbar_thumb_hover))
-                                            .thumb_active(|thumb| thumb.width(px(8.)).inset(px(6.)).bg(scrollbar_thumb_hover))
-                                    }),
-                            )
+                            .child(Scrollbar::vertical(bar_id, &sidebar_scroll, ScrollbarMode::Always).in_layout().classic(colors))
                             .when(self.sidebar_scroll_hovered, |d| {
                                 d.child(
                                     div()
@@ -10231,8 +10208,6 @@ mod recycle_pin_order_tests {
             [PathBuf::from("B"), PathBuf::from("A")]);
     }
 }
-/// The room the Explorer look's sidebar keeps at its right for the scrollbar's track.
-const SIDEBAR_BAR_ROOM: f32 = 20.;
 
 /// The four density choices reduce the look's base height by 0, 4, 8 or 12 px.
 fn sidebar_row_height(base: f32, compact: bool, medium: bool, extra_compact: bool) -> f32 {

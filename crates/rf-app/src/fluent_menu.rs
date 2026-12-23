@@ -18,7 +18,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
+use rf_ui::scrollbar::{Scrollbar, ScrollbarMode};
 use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui::*;
 use rf_ui::look::Popup;
@@ -1970,7 +1970,7 @@ impl MenuView {
             div()
                 .relative()
                 .child(list)
-                .child(Scrollbar::vertical(&handle).id(("menu-scrollbar", lv)).mode(ScrollbarMode::Always))
+                .child(Scrollbar::vertical(("menu-scrollbar", lv), &handle, ScrollbarMode::Always))
                 .into_any_element()
         } else {
             list.into_any_element()

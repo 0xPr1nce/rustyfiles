@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 
 use gpui_kit::component::input::{InputEvent, InputState};
+use rf_ui::scrollbar::{Scrollbar, ScrollbarMode};
 use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
@@ -521,7 +522,7 @@ impl Render for CommandPalette {
                             ),
                     )
                     .child(div().relative().child(list).when(scrolls, |d| {
-                        d.child(gpui_kit::component::scroll::Scrollbar::vertical(&self.scroll).id("palette-scrollbar").mode(gpui_kit::component::scroll::ScrollbarMode::Always))
+                        d.child(Scrollbar::vertical("palette-scrollbar", &self.scroll, ScrollbarMode::Always))
                     }))
                     .when(self.rows() == 0, |d| {
                         let none = match self.mode {

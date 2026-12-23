@@ -6,6 +6,7 @@ mod layout;
 pub mod look;
 pub mod motion;
 pub mod scrollable;
+pub mod scrollbar;
 pub mod size;
 pub mod toggle;
 pub mod tokens;

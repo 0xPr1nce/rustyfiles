@@ -11,6 +11,8 @@ pub struct Theme {
     pub text_secondary: Hsla,
     pub border: Hsla,
     pub font_family: SharedString,
+    /// System animation preferences can change while a window is open.
+    pub animations: fn() -> bool,
 }
 
 impl Global for Theme {}

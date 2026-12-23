@@ -4,6 +4,7 @@
 use crate::t;
 use std::path::{Path, PathBuf};
 
+use rf_ui::scrollbar::Scrollbar;
 use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_core::{Entry, format};
@@ -1805,7 +1806,7 @@ impl Preview {
             .relative()
             .size_full()
             .child(body)
-            .child(gpui_kit::component::scroll::Scrollbar::vertical(&self.scroll).id("preview-scrollbar").mode(crate::folder_view::scrollbar_mode()))
+            .child(Scrollbar::vertical("preview-scrollbar", &self.scroll, crate::folder_view::scrollbar_mode()))
             .into_any_element()
     }
 }

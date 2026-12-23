@@ -488,7 +488,7 @@ impl Palette {
     }
 
     pub(crate) fn ui_theme(&self, font_family: SharedString) -> rf_ui::Theme {
-        rf_ui::Theme { card: self.popup_fill(Popup::Card, None), text: self.text, text_secondary: self.text_secondary, border: self.border, font_family }
+        rf_ui::Theme { card: self.popup_fill(Popup::Card, None), text: self.text, text_secondary: self.text_secondary, border: self.border, font_family, animations: crate::settings::animations }
     }
 
     pub fn popup_fill(&self, surface: Popup, glass: Option<&crate::glass_watch::PopupGlass>) -> Hsla {

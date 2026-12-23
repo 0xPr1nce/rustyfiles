@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
+use rf_ui::scrollbar::{Scrollbar, ScrollbarMode};
 use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
@@ -334,7 +334,7 @@ pub fn render(p: &Palette, cx: &App, scroll: &ScrollHandle) -> AnyElement {
                 .track_scroll(scroll)
                 .child(h_flex().w_full().justify_center().child(column)),
         )
-        .child(Scrollbar::vertical(scroll).id("whats-new-scrollbar").mode(ScrollbarMode::Always))
+        .child(Scrollbar::vertical("whats-new-scrollbar", scroll, ScrollbarMode::Always))
         .into_any_element()
 }
 

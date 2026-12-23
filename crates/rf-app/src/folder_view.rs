@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use futures::channel::mpsc;
-use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
+use rf_ui::scrollbar::{Scrollbar, ScrollbarMode};
 use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::*;
@@ -3069,7 +3069,7 @@ impl FolderView {
                         .p_1(),
                 )
                 // the thin scrollbar of the other layouts (issue 560)
-                .when(count > 0, |d| d.child(Scrollbar::vertical(&self.scroll).id("col-cur-scrollbar").mode(scrollbar_mode()))),
+                .when(count > 0, |d| d.child(Scrollbar::list("col-cur-scrollbar", &self.scroll, scrollbar_mode()))),
         );
         if let Some(nd) = next_dir {
             let list = self.column_cache.get(&nd).cloned();
@@ -3085,7 +3085,7 @@ impl FolderView {
             .size_full()
             .child(strip)
             .child(
-                Scrollbar::horizontal(&self.col_scroll).id("columns-hscrollbar").mode(match scrollbar_mode() {
+                Scrollbar::horizontal("columns-hscrollbar", &self.col_scroll, match scrollbar_mode() {
                     ScrollbarMode::Always => ScrollbarMode::Always,
                     _ => ScrollbarMode::Hover,
                 }),
@@ -10541,7 +10541,7 @@ impl FolderView {
         // Keep Details column headers and scrollbars fixed in place while only the scrollable body slides and fades.
         let body = self.wrap_nav_anim(body, self.view_mode != ViewMode::Columns);
         // Photos: the month and year of the top of the view float at the top right once the list has moved off its first header (the
-        // years along the scrollbar, as a label that follows the scroll: the scrollbar is the kit's and has no marks to hang them on)
+        // years along the scrollbar, as a label that follows the scroll: the scrollbar has no marks to hang them on)
         let photo_pill = (list_body && self.photos())
             .then(|| {
                 let off = -f32::from(self.scroll.0.borrow().base_handle.offset().y);
@@ -10935,11 +10935,10 @@ impl FolderView {
                     // so it doesn't sit over the right-aligned Size column; always, when Windows is
                     // told to keep scrollbars shown (issue 86)
                     .when(list_body && cx.global::<crate::settings::Settings>().show_scrollbar, |d| {
-                        d.child(Scrollbar::vertical(&self.scroll).id("list-scrollbar").mode(scrollbar_mode()))
+                        d.child(Scrollbar::list("list-scrollbar", &self.scroll, scrollbar_mode()))
                     })
                     .when(side_bar && cx.global::<crate::settings::Settings>().show_scrollbar, |d| {
-                        let base = self.scroll.0.borrow().base_handle.clone();
-                        d.child(Scrollbar::horizontal(&base).id("list-hscrollbar").mode(scrollbar_mode()))
+                        d.child(Scrollbar::horizontal("list-hscrollbar", &self.scroll.0.borrow().base_handle, scrollbar_mode()))
                     })
                     .children(sideways),
             )
@@ -11934,7 +11933,7 @@ impl FolderView {
         // draws nothing by itself, and the bar was attached to the lists and the Settings page only). Always drawn while the page is
         // taller than the window, as on the Settings page (issue 3175): like it, Home is a page that is a wheel turn away from more,
         // not a list, and a bar that shows only while scrolling says nothing of that. Not when Settings → "Show scrollbar" is off.
-        let scrollbar = cx.global::<crate::settings::Settings>().show_scrollbar.then(|| Scrollbar::vertical(&self.home_scroll).id("home-scrollbar").mode(ScrollbarMode::Always));
+        let scrollbar = cx.global::<crate::settings::Settings>().show_scrollbar.then(|| Scrollbar::vertical("home-scrollbar", &self.home_scroll, ScrollbarMode::Always));
         div().id("home-page").size_full().relative().child(
         div()
             .id("home")
@@ -13144,7 +13143,7 @@ fn static_column(
         // the same thin scrollbar as the other layouts (issue 560: "add scroll bar on the column view list")
         .relative()
         .child(body)
-        .children(scroll.filter(|_| has_rows).map(|h| Scrollbar::vertical(&h).id(("col-bar", bar_key)).mode(scrollbar_mode())))
+        .children(scroll.filter(|_| has_rows).map(|h| Scrollbar::list(("col-bar", bar_key), &h, scrollbar_mode())))
 }
 
 const GRID_GAP: Pixels = px(4.);

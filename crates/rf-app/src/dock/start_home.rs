@@ -9,7 +9,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use gpui_kit::component::scroll::Scrollbar;
+use rf_ui::scrollbar::Scrollbar;
 use rf_core::format::Relative;
 use rf_win::dock::clock;
 use rf_win::dock::startrecent::{self, Pick, Source, When};
@@ -519,7 +519,7 @@ impl StartView {
             .child(v_flex().relative().flex_1().min_h_0()
                 .child(list)
                 .when(cx.global::<crate::settings::Settings>().show_scrollbar, |d| {
-                    d.child(Scrollbar::vertical(&self.list_scroll).id("start-apps-scrollbar").mode(crate::folder_view::scrollbar_mode()))
+                    d.child(Scrollbar::list("start-apps-scrollbar", &self.list_scroll, crate::folder_view::scrollbar_mode()))
                 }))
             .child(div().h(px(12.)).flex_shrink_0())
     }

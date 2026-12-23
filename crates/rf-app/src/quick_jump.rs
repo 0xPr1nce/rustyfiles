@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui_kit::component::input::{InputEvent, InputState};
+use rf_ui::scrollbar::{Scrollbar, ScrollbarMode};
 use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
@@ -654,9 +655,7 @@ impl Render for QuickJump {
                     )
                     .child(div().relative().child(list).when(scrolls, |d| {
                         d.child(
-                            gpui_kit::component::scroll::Scrollbar::vertical(&self.scroll)
-                                .id("quick-jump-scrollbar")
-                                .mode(gpui_kit::component::scroll::ScrollbarMode::Always),
+                            Scrollbar::vertical("quick-jump-scrollbar", &self.scroll, ScrollbarMode::Always),
                         )
                     }))
                     .when(total == 0, |d| {

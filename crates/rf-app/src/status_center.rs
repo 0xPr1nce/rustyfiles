@@ -1514,8 +1514,7 @@ fn render_names(op: &OpState, p: &Palette) -> AnyElement {
             id: ("op-names", op.id).into(),
             max_height: scroll::STATUS_NAMES_MAX,
             content: list,
-            always: crate::settings::SCROLLBAR_ALWAYS.load(Ordering::Relaxed),
-            animate: crate::settings::animations(),
+            mode: crate::folder_view::scrollbar_mode(),
         }.into_any_element()
     } else {
         list.into_any_element()
