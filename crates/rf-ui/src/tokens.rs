@@ -35,6 +35,32 @@ pub mod selection {
     }
 }
 
+pub mod document {
+    use gpui::{FontWeight, Pixels, px};
+
+    pub const STRONG: FontWeight = FontWeight::BOLD;
+    pub const RULE: Pixels = px(3.);
+    pub const CELL_Y: Pixels = px(7.);
+    pub const CODE_Y: Pixels = px(14.);
+    pub const CODE_LINE: f32 = 1.6;
+    pub const TABLE_SCALE: f32 = 14. / 15.;
+    pub const INDENT: f32 = 1.4;
+    pub const MARKER_GAP: f32 = 0.42;
+    pub const ITEM_GAP: f32 = 0.25;
+
+    /// Size relative to the surrounding text, line height and space above in em.
+    pub fn heading(level: u8) -> (f32, f32, f32) {
+        match level {
+            1 => (1.8, 1.25, 1.1),
+            2 => (4. / 3., 1.35, 1.6),
+            3 => (17. / 15., 1.35, 1.4),
+            4 => (1., 1.35, 1.4),
+            5 => (TABLE_SCALE, 1.35, 1.4),
+            _ => (13. / 15., 1.35, 1.4),
+        }
+    }
+}
+
 pub mod window {
     use gpui::{Hsla, hsla};
 

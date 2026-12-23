@@ -14,7 +14,7 @@ const READ_MAX: u64 = 32 << 20;
 #[derive(Default)]
 pub struct EmailViewer {
     mail: Option<Mail>,
-    paragraphs: Vec<std::sync::Arc<super::rtl_markdown::Rich>>,
+    paragraphs: Vec<std::sync::Arc<rf_ui::text::Rich>>,
     error: Option<String>,
 }
 
@@ -77,7 +77,7 @@ impl Viewer for EmailViewer {
                 Some(m) => {
                     // Keep the existing limit on custom wrapping for very large messages.
                     self.paragraphs = if m.body.len() <= 2 << 20 && crate::rtl::has_rtl(&m.body) {
-                        super::rtl_markdown::mail_paragraphs(&m.body)
+                        rf_ui::text::mail_paragraphs(&m.body)
                     } else { Vec::new() };
                     self.mail = Some(m);
                 }
@@ -152,7 +152,7 @@ impl Viewer for EmailViewer {
                     .child(if self.paragraphs.is_empty() {
                         SelectableText::new("dl-email-text", m.body.clone()).into_any_element()
                     } else {
-                        super::rtl_markdown::mail_body(&self.paragraphs, window, cx)
+                        rf_ui::text::mail_body(&self.paragraphs, window, cx)
                     }),
             )
             .into_any_element()
@@ -169,7 +169,7 @@ mod tests {
     #[test]
     fn mixed_direction_mail_keeps_literal_punctuation_and_indentation() {
         let source = "שלום רות,\r\n\r\n# not a heading\r\n- a *b* [c](d)\r\n  indented\r\n\r\nתודה,\r\nדני";
-        let paragraphs = super::super::rtl_markdown::mail_paragraphs(source);
+        let paragraphs = rf_ui::text::mail_paragraphs(source);
         assert_eq!(paragraphs.len(), 3);
         assert_eq!(paragraphs.iter().map(|p| p.literal()).collect::<Vec<_>>().join("\n"), source.replace("\r\n", "\n"));
     }

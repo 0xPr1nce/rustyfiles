@@ -10,6 +10,7 @@ pub mod scrollable;
 pub mod scrollbar;
 pub mod selection;
 pub mod size;
+pub mod text;
 pub mod theme;
 pub mod toggle;
 pub mod tokens;

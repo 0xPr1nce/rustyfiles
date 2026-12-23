@@ -47,9 +47,15 @@ pub fn size_cache() -> &'static rf_win::foldersize::FolderSizeCache {
     rf_win::foldersize::shared_cache()
 }
 
+#[derive(Clone)]
+enum PreviewText {
+    Plain(SharedString),
+    Markdown(rf_ui::text::Markdown),
+}
+
 pub struct Preview {
     target: Option<(PathBuf, Entry)>,
-    text: Option<(PathBuf, SharedString)>,
+    text: Option<(PathBuf, PreviewText)>,
     /// The code colours of the text above, made off the UI thread by the same highlighter the Space preview uses
     /// (issue 3679). None while they are on their way and for a file that is not code.
     spans: Option<(PathBuf, std::sync::Arc<crate::look::viewers::text::Spans>)>,
@@ -447,12 +453,12 @@ impl Preview {
                 .rounded(theme::RADIUS_SM)
                 .bg(p.content_bg)
                 .text_sm()
-                // (right-to-left lines and Markdown blocks are drawn by `rtl_markdown`: the toolkit lays them out left to right)
-                .when(is_table(&e), |d| d.child(table_preview("ql-table", &text, &e.ext, &p)))
-                .when(!is_markdown(&e) && !is_table(&e), |d| {
-                        d.font_family("Cascadia Mono").child(code_text(&text, self.spans.as_ref().filter(|(sp, _)| *sp == path).map(|(_, s)| s.as_ref()), window, cx))
-                    })
-                .when(is_markdown(&e), |d| d.child(gpui_kit::component::text::TextView::markdown("ql-md", text.clone()).markdown_extensions(crate::look::viewers::rtl_markdown::extensions())))
+                .map(|d| match text {
+                    PreviewText::Markdown(doc) => doc.in_pane(d, window),
+                    PreviewText::Plain(t) if is_table(&e) => d.child(table_preview("ql-table", &t, &e.ext, &p)),
+                    PreviewText::Plain(t) => d.font_family("Cascadia Mono")
+                        .child(code_text(&t, self.spans.as_ref().filter(|(sp, _)| *sp == path).map(|(_, s)| s.as_ref()), window, cx)),
+                })
                 .into_any_element()
         } else {
             self.hide_host();
@@ -1235,7 +1241,7 @@ impl Preview {
                     let (is_video, text, spans) = read.await;
                     let _ = this.update(cx, |v, cx| {
                         v.ts_video = Some((path.clone(), is_video));
-                        v.text = text.map(|t| (path.clone(), t.into()));
+                        v.text = text.map(|t| (path.clone(), PreviewText::Plain(t.into())));
                         v.spans = spans.map(|s| (path, std::sync::Arc::new(s)));
                         cx.notify();
                     });
@@ -1250,12 +1256,11 @@ impl Preview {
                     // (Markdown without HTML blocks: they close the app, see `html_blocks_as_text`; GitHub's alerts as titled quotes,
                     // as DirectLook shows them, Discord 2026-12-09)
                     real.and_then(|r| read_text_head(&r)).map(|t| {
-                        use crate::look::viewers::markdown::{github_alerts, html_blocks_as_text};
                         if md {
-                            (html_blocks_as_text(&github_alerts(&t)), None)
+                            (PreviewText::Markdown(crate::look::viewers::markdown::parse(&t)), None)
                         } else {
                             let spans = crate::look::viewers::text::syntax_highlight(&p2, &t, dark);
-                            (t, spans)
+                            (PreviewText::Plain(t.into()), spans)
                         }
                     })
                 });
@@ -1266,7 +1271,7 @@ impl Preview {
                             Some((t, s)) => (Some(t), s),
                             None => (None, None),
                         };
-                        v.text = text.map(|t| (path.clone(), t.into()));
+                        v.text = text.map(|t| (path.clone(), t));
                         v.spans = spans.map(|s| (path, std::sync::Arc::new(s)));
                         cx.notify();
                     });
@@ -1363,13 +1368,13 @@ pub(crate) fn item_property_rows(
 
 /// The text of the pane with its code colours, from the same highlighter the Space preview uses (issue 3679: the pane showed
 /// a code file as plain text while the Space preview coloured it). Plain text and text with right to left letters keep the
-/// plain drawing: its right to left rows are laid out by `rtl_markdown`, which knows nothing of the colours.
+/// plain drawing: its right to left rows are laid out by rf-ui, which knows nothing of the colours.
 fn code_text(text: &SharedString, spans: Option<&crate::look::viewers::text::Spans>, window: &Window, cx: &App) -> AnyElement {
     let Some(spans) = spans.filter(|s| !s.is_empty()) else {
-        return crate::look::viewers::rtl_markdown::plain_text(text, window, cx);
+        return rf_ui::text::plain_text(text, window, cx);
     };
     if crate::rtl::has_rtl(text) {
-        return crate::look::viewers::rtl_markdown::plain_text(text, window, cx);
+        return rf_ui::text::plain_text(text, window, cx);
     }
     div()
         .w_full()
@@ -1718,7 +1723,6 @@ impl Preview {
 
         if let Some((tp, text)) = &self.text {
             if *tp == path {
-                let md = is_markdown(&e);
                 col = col.child(
                     div()
                         .id("preview-text")
@@ -1731,14 +1735,12 @@ impl Preview {
                         .border_1()
                         .border_color(p.border)
                         .text_xs()
-                        // (right-to-left lines and Markdown blocks are drawn by `rtl_markdown`: the toolkit lays them out left to right)
-                        .when(is_table(&e), |d| d.p_0().child(table_preview("pv-table", text, &e.ext, &p)))
-                        .when(!md && !is_table(&e), |d| {
-                            d.font_family("Cascadia Mono")
-                                .text_color(p.text_secondary)
-                                .child(code_text(text, self.spans.as_ref().filter(|(sp, _)| *sp == path).map(|(_, s)| s.as_ref()), window, cx))
-                        })
-                        .when(md, |d| d.child(gpui_kit::component::text::TextView::markdown("pv-md", text.clone()).markdown_extensions(crate::look::viewers::rtl_markdown::extensions()))),
+                        .map(|d| match text {
+                            PreviewText::Markdown(doc) => doc.in_pane(d, window),
+                            PreviewText::Plain(t) if is_table(&e) => d.p_0().child(table_preview("pv-table", t, &e.ext, &p)),
+                            PreviewText::Plain(t) => d.font_family("Cascadia Mono").text_color(p.text_secondary)
+                                .child(code_text(t, self.spans.as_ref().filter(|(sp, _)| *sp == path).map(|(_, s)| s.as_ref()), window, cx)),
+                        }),
                 );
             }
         }

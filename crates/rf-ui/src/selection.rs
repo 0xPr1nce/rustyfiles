@@ -21,6 +21,7 @@ pub fn bind_keys(cx: &mut App) {
 /// Both hits and clipboard offsets refer to the original, unshaped string.
 pub trait TextBlock {
     fn text(&self) -> &str;
+    fn separator(&self) -> &'static str { "\n" }
     fn contains(&self, position: Point<Pixels>) -> bool;
     fn caret(&self, position: Point<Pixels>) -> usize;
     fn unit(&self, at: usize, clicks: usize) -> Range<usize>;
@@ -37,6 +38,13 @@ impl Content {
         match self {
             Self::Plain(text, _) => text,
             Self::Custom(block) => block.text(),
+        }
+    }
+
+    fn separator(&self) -> &'static str {
+        match self {
+            Self::Plain(..) => "\n",
+            Self::Custom(block) => block.separator(),
         }
     }
 
@@ -102,7 +110,6 @@ struct Block {
     id: GlobalElementId,
     hit: Hitbox,
     content: Content,
-    embedded: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -139,13 +146,18 @@ impl Span {
         (start < end && end <= len).then_some(start..end)
     }
 
-    fn copy<'a>(&self, blocks: impl Iterator<Item = &'a str>) -> String {
+    fn copy<'a>(&self, blocks: impl Iterator<Item = (&'a str, &'static str)>) -> String {
         let mut text = String::new();
-        for (i, source) in blocks.enumerate() {
-            if let Some(part) = self.range(i, source.len()).and_then(|r| source.get(r)) {
-                if !text.is_empty() { text.push('\n'); }
-                text.push_str(part);
-            }
+        let first = self.anchor.block.min(self.head.block);
+        let last = self.anchor.block.max(self.head.block);
+        let mut started = false;
+        for (i, (source, separator)) in blocks.enumerate().take(last + 1).skip(first) {
+            let part = self.range(i, source.len()).and_then(|r| source.get(r));
+            // Empty cells still occupy a column when pasted into a sheet.
+            if part.is_none() && !source.is_empty() { continue; }
+            if started { text.push_str(separator); }
+            text.push_str(part.unwrap_or_default());
+            started = true;
         }
         text
     }
@@ -159,14 +171,11 @@ struct State {
     scroll_pending: bool,
     pointer: Point<Pixels>,
     scrolled: bool,
-    nested: bool,
-    first_embedded: Option<usize>,
 }
 
 impl State {
     fn clear(&mut self) -> bool {
         self.dragging = false;
-        self.nested = false;
         self.scrolled = false;
         self.span.take().is_some()
     }
@@ -229,20 +238,18 @@ impl Selection {
         self
     }
 
-    /// A drag into another kind of content can pass to the enclosing document.
-    pub fn leaving_blocks(&self, p: Point<Pixels>, window: &Window) -> bool {
-        let state = self.state.borrow();
-        state.dragging && state.nested && !state.blocks.iter().any(|b| b.hit.bounds.contains(&p) && b.hit.is_hovered(window))
-    }
-
     pub fn is_selectable_at(&self, p: Point<Pixels>, window: &Window) -> bool {
         self.state.borrow().hit(p, window).is_some()
+    }
+
+    pub(crate) fn block_bounds(&self, id: &ElementId) -> Option<Bounds<Pixels>> {
+        self.state.borrow().blocks.iter().find(|b| b.id.contains(id)).map(|b| b.hit.bounds)
     }
 
     pub fn copy(&self, cx: &mut App) -> bool {
         let state = self.state.borrow();
         let Some(span) = &state.span else { return false };
-        let text = span.copy(state.blocks.iter().map(|b| b.content.text()));
+        let text = span.copy(state.blocks.iter().map(|b| (b.content.text(), b.content.separator())));
         drop(state);
         if text.is_empty() { return false; }
         cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -270,6 +277,11 @@ impl Selection {
         let mut state = self.state.borrow_mut();
         let Some(span) = &state.span else { return false };
         let block = span.anchor.block;
+        let document = ElementId::from(crate::text::DOCUMENT);
+        if state.blocks[block].id.contains(&document) {
+            drop(state);
+            return self.select_document(document, window);
+        }
         let len = state.blocks[block].content.text().len();
         state.span = Some(Span::all(block, block, len));
         state.dragging = false;
@@ -280,7 +292,7 @@ impl Selection {
     fn register(&self, id: &GlobalElementId, hit: Hitbox, content: Content) -> Registration {
         let mut state = self.state.borrow_mut();
         let index = state.blocks.len();
-        state.blocks.push(Block { id: id.clone(), hit, content, embedded: false });
+        state.blocks.push(Block { id: id.clone(), hit, content });
         Registration { state: self.state.clone(), index }
     }
 
@@ -303,18 +315,9 @@ impl Selection {
             }
             let hit = selection.state.borrow().hit(e.position, window);
             if let Some(block) = hit {
-                let nested = e.click_count == 1 && !e.modifiers.shift && selection.state.borrow().blocks[block].embedded;
                 selection.begin(block, e.position, e.click_count, e.modifiers.shift, window);
-                selection.state.borrow_mut().nested = nested;
-                if nested {
-                    // Let the document remember the press. Its own focus change
-                    // runs in bubble order, so claim the keyboard after it.
-                    let focus = selection.focus.clone();
-                    window.defer(cx, move |window, cx| window.focus(&focus, cx));
-                } else {
-                    window.focus(&selection.focus, cx);
-                    cx.stop_propagation();
-                }
+                window.focus(&selection.focus, cx);
+                cx.stop_propagation();
             }
         });
         let selection = self.clone();
@@ -333,13 +336,10 @@ impl Selection {
         // A control may consume the release (#1518), or Windows may take it
         // during a move. End the gesture before a child can stop propagation.
         let selection = self.clone();
-        window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+        window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, _| {
+            if !phase.capture() { return; }
             let mut state = selection.state.borrow_mut();
             if !state.dragging { return; }
-            if phase.bubble() {
-                if state.nested { cx.stop_propagation(); }
-                return;
-            }
             if e.pressed_button != Some(MouseButton::Left) {
                 state.dragging = false;
             } else {
@@ -349,11 +349,10 @@ impl Selection {
             }
         });
         let state = self.state.clone();
-        window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
+        window.on_mouse_event(move |_: &ScrollEvent, phase, _, _| {
             let mut state = state.borrow_mut();
             if !state.dragging { return; }
             if phase.capture() { state.scrolled = true; }
-            else if state.nested { cx.stop_propagation(); }
         });
         let state = self.state.clone();
         window.on_mouse_event(move |_: &MouseUpEvent, phase, _, _| {
@@ -411,14 +410,6 @@ pub struct Registration {
 }
 
 impl Registration {
-    /// Let the surrounding document see the press, then keep moves here until
-    /// it takes over. Only the first such block needs to install a listener.
-    pub fn embed(&self) -> bool {
-        let mut state = self.state.borrow_mut();
-        state.blocks[self.index].embedded = true;
-        *state.first_embedded.get_or_insert(self.index) == self.index
-    }
-
     pub fn accessible(&self, builder: &mut A11ySubtreeBuilder) {
         let range = self.range().unwrap_or_default();
         let state = self.state.borrow();
@@ -459,7 +450,6 @@ impl Element for Selection {
             (b.id.clone(), b.content.clone())
         })));
         state.blocks.clear();
-        state.first_embedded = None;
         previous
     }
 
@@ -629,8 +619,8 @@ mod tests {
     fn clipboard_uses_source_bytes_and_separates_blocks_once() {
         let s = Span { anchor: End { block: 2, bytes: 4..4 }, head: End { block: 0, bytes: 2..2 }, clicks: 1 };
         let blocks = ["a Şule", r"C:\one * two", "שלום", "ignored"];
-        assert_eq!(s.copy(blocks.into_iter()), "Şule\nC:\\one * two\nשל");
-        assert_eq!(s.copy(["x", "y", "z"].into_iter()), "y");
+        assert_eq!(s.copy(blocks.into_iter().map(|s| (s, "\n"))), "Şule\nC:\\one * two\nשל");
+        assert_eq!(s.copy(["x", "y", "z"].into_iter().map(|s| (s, "\n"))), "y");
     }
 
     #[test]
@@ -644,12 +634,26 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_stays_in_its_sentence_and_cells_paste_in_columns() {
+        let blocks = [("See ", "\n"), ("logo", ""), (" here", ""), ("رأس", "\n"), ("Price", "\t")];
+        assert_eq!(Span::all(0, 4, 5).copy(blocks.into_iter()), "See logo here\nرأس\tPrice");
+    }
+
+    #[test]
+    fn empty_table_cells_occupy_columns_even_in_reverse() {
+        let cells = [("", "\n"), ("b", "\t"), ("", "\t"), ("d", "\t"), ("", "\t")];
+        let mut span = Span::all(0, 4, 0);
+        std::mem::swap(&mut span.anchor, &mut span.head);
+        assert_eq!(span.copy(cells.into_iter()), "\tb\t\td\t");
+    }
+
+    #[test]
     fn shift_after_select_all_moves_only_the_far_end() {
         let mut span = Span::all(1, 1, 9);
         assert_eq!(span.range(1, 9), Some(0..9));
         span.head.bytes = 4..4;
         assert_eq!(span.range(1, 9), Some(0..4));
-        assert_eq!(Span::all(1, 2, 2).copy(["skip", "one", "two"].into_iter()), "one\ntw");
+        assert_eq!(Span::all(1, 2, 2).copy(["skip", "one", "two"].into_iter().map(|s| (s, "\n"))), "one\ntw");
     }
 
     #[test]

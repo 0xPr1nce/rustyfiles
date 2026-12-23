@@ -537,13 +537,11 @@ fn sync_controls(ui: &rf_ui::Theme, mode_changed: bool, cx: &mut App) {
         // rf-ui-move: step 21 removes the root's fill over Mica and its inherited type.
         t.background = transparent_black();
         t.font_family = ui.font_family.clone();
-        // rf-ui-move: step 18 removes the selection colour for Markdown.
-        t.selection = ui.selection();
         // rf-ui-move: step 19 draws the caption buttons.
         t.danger = rgb(window::CLOSE_HOVER).into();
         t.danger_active = rgb(window::CLOSE_PRESSED).into();
         t.danger_foreground = window::CLOSE_ICON;
-        // rf-ui-move: steps 18 and 20 replace Markdown surfaces and the dialog.
+        // rf-ui-move: step 20 replaces the dialog.
         t.popover = ui.card;
         t.tokens.popover = ui.card.into();
         t.popover_foreground = ui.text;
