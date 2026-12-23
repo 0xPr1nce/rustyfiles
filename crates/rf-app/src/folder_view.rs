@@ -7189,8 +7189,11 @@ impl FolderView {
             .when(selected && !renaming_here, |d| d.bg(p.selection).border_1().border_color(p.selection_border))
             .when(selected && renaming_here, |d| d.bg(p.selection).border_1().border_color(transparent_black()))
             .when(!selected, |d| d.border_1().border_color(transparent_black()))
-            // the keyboard focus walked off the selection (Ctrl+arrows): the outline alone
-            .when(is_cursor && !selected && self.focus_walk, |d| d.border_1().border_color(p.selection_border))
+            // the keyboard cursor during a Ctrl+arrow walk: an inner accent ring, and a stronger accent wash on a selected item (see
+            // `focus_ring`); laid inside the tile, so nothing in it moves
+            .when(is_cursor && self.focus_walk && !renaming_here, |d| {
+                d.when(selected, |d| d.bg(focus_walk_fill(&p))).relative().child(focus_ring(&p, theme::RADIUS))
+            })
             // the "Recent changes heatmap" (Sort and group menu): the tile's whole box, under the hover
             .when_some(g.heat_now.filter(|_| !selected).and_then(|now| entry_heat(e, now, p.dark)), |d, h| d.bg(h))
             .when(!selected && part.is_none(), |d| d.hover(|s| s.bg(hover)))
@@ -10581,9 +10584,14 @@ impl FolderView {
                 // the "Recent changes heatmap" (Sort and group menu): over the stripe, under the hover
                 .when_some(heat.filter(|_| !selected), |d, h| d.bg(h))
                 .when(!selected, |d| d.hover(|s| s.bg(if alternating { p.stripe_hover() } else { p.hover })))
-                // the focused one of several: an outline laid over the row, not a border of it, which moved the row's content and its
-                // pill a pixel (issue 276)
-                .when(cursor_outline(is_cursor, selected, self.selected.len(), self.focus_walk, self.tc_on), |d| {
+                // the keyboard cursor during a Ctrl+arrow walk: an inner accent ring laid over the row, so it never shifts the row's
+                // content or pill (issue 276), and a stronger accent wash on a selected row (see `focus_ring`)
+                .when(is_cursor && self.focus_walk, |d| {
+                    d.when(selected, |d| d.bg(focus_walk_fill(&p))).child(focus_ring(&p, theme::RADIUS_SM))
+                })
+                // the focused one of several outside a focus walk: quiet accent outline, an overlay as above (issue 276)
+                // (with Total Commander's keys the arrows walk too, so the ring above covers its cursor)
+                .when(!self.focus_walk && cursor_outline(is_cursor, selected, self.selected.len(), false, self.tc_on), |d| {
                     d.child(div().absolute().inset_0().rounded(theme::RADIUS_SM).border_1().border_color(p.selection_border))
                 })
                 .on_mouse_down(
@@ -13741,6 +13749,19 @@ fn empty_state(p: &Palette, icon: L, title: String, sub: &'static str) -> impl I
         .when(!sub.is_empty(), |d| d.child(div().text_xs().text_color(p.text_tertiary).child(sub)))
 }
 
+/// The keyboard cursor of a Ctrl+arrow walk: a 2 px ring in the accent, 2 px inside the item's edge, so after Ctrl+A it reads apart
+/// from the selection's own thin outline (and from a Photos picture's 2 px selection ring at the edge), and it follows the user's
+/// accent and the light and dark themes. Absolutely placed: the item's content does not move.
+fn focus_ring(p: &Palette, radius: Pixels) -> Div {
+    div().absolute().top(px(2.)).bottom(px(2.)).left(px(2.)).right(px(2.)).rounded(radius - px(2.)).border_2().border_color(p.accent)
+}
+
+/// A selected item under the walking cursor: the selection's fill with a little more of the accent, a step above its selected
+/// neighbours (a little more in the dark theme, where a pale wash disappears, as in `theme::accent_wash_amount`).
+fn focus_walk_fill(p: &Palette) -> Hsla {
+    theme::wash(p.selection, p.accent, if p.dark { 0.16 } else { 0.12 })
+}
+
 /// How far the rename field is lifted: the field's line sat 2 px lower than the row drew the same name, so the
 /// name jumped down when F2 opened the box (issue 1146). Measured in Details (rows of 22 to 52 px), List and Columns.
 const RENAME_TEXT_LIFT: f32 = 2.;
@@ -14111,6 +14132,7 @@ impl Render for FolderView {
                     if !this.selected.remove(&ei) {
                         this.selected.insert(ei);
                     }
+                    this.focus_walk = true;
                     cx.notify();
                 }
             }))
