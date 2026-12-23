@@ -256,6 +256,22 @@ impl Selection {
             }
         }
     }
+
+    /// The items a drag starting on `pressed` carries, in the order `items` shows them.
+    /// Any selected item not in `items` (such as one on another monitor) trails in id order.
+    /// The selection is a `BTreeSet<ItemId>`, whose string order puts `10` and `11` before `2`
+    /// instead of following the desktop's visual order (issue 5139).
+    pub fn drag_ids(&self, pressed: &ItemId, items: &[Placed]) -> Vec<ItemId> {
+        if !self.is_selected(pressed) {
+            return vec![pressed.clone()];
+        }
+        let mut out: Vec<ItemId> = items.iter().filter(|p| self.selected.contains(&p.id)).map(|p| p.id.clone()).collect();
+        if out.len() < self.selected.len() {
+            let shown: BTreeSet<&ItemId> = out.iter().collect();
+            out.extend(self.selected.iter().filter(|id| !shown.contains(id)).cloned());
+        }
+        out
+    }
 }
 
 #[cfg(test)]
@@ -477,5 +493,33 @@ mod tests {
         s.renamed(&id("a"), &id("a2"));
         assert_eq!(names(&s.selected), ["a2"]);
         assert_eq!((s.cursor, s.anchor), (Some(id("a2")), Some(id("a2"))));
+    }
+
+    #[test]
+    fn numbered_items_drag_in_placed_order_and_rotate_from_grabbed() {
+        // (issue 5139) `BTreeSet<ItemId>` orders these as 1, 10, 11, 2, 3 instead of the view's 1, 2, 3, 10, 11.
+        let it = grid(&[("1.txt", 0, 0), ("2.txt", 0, 1), ("3.txt", 0, 2), ("10.txt", 0, 3), ("11.txt", 0, 4)]);
+        let mut s = Selection::default();
+        s.select_all(&it);
+        assert_eq!(names(&s.selected), ["1.txt", "10.txt", "11.txt", "2.txt", "3.txt"]);
+
+        let base = s.drag_ids(&id("1.txt"), &it);
+        assert_eq!(base, vec![id("1.txt"), id("2.txt"), id("3.txt"), id("10.txt"), id("11.txt")]);
+
+        // Grabbing the 3rd visible file keeps the discussion 4612 / PR #4740 rotation over the view order, not lexicographic order.
+        let rotated = crate::ops::from_grabbed(s.drag_ids(&id("3.txt"), &it), Some(&id("3.txt")));
+        assert_eq!(rotated, vec![id("3.txt"), id("10.txt"), id("11.txt"), id("1.txt"), id("2.txt")]);
+
+        // Dragging an unselected item carries only that item.
+        s.only(&id("2.txt"));
+        assert_eq!(s.drag_ids(&id("10.txt"), &it), vec![id("10.txt")]);
+
+        // A selected item not on this monitor (`items`) trails in id order.
+        s.select_all(&it);
+        s.selected.insert(id("99.txt"));
+        assert_eq!(
+            s.drag_ids(&id("1.txt"), &it),
+            vec![id("1.txt"), id("2.txt"), id("3.txt"), id("10.txt"), id("11.txt"), id("99.txt")]
+        );
     }
 }
