@@ -225,6 +225,7 @@ impl HyperView {
 
 /// The symbol of an activity.
 fn icon_of(a: &Activity) -> L {
+    use rules::notice::Icon as NoticeIcon;
     match a {
         Activity::Volume { muted: true, .. } => L::VolumeX,
         Activity::Volume { level, .. } if *level < 0.5 => L::Volume,
@@ -241,6 +242,16 @@ fn icon_of(a: &Activity) -> L {
         Activity::Transfer { state: TransferState::Failed(_), .. } => L::CircleAlert,
         Activity::LockKey { on: true, .. } => L::Lock,
         Activity::LockKey { .. } => L::LockOpen,
+        Activity::AddOn(n) => match n.icon {
+            NoticeIcon::Check => L::CircleCheck,
+            NoticeIcon::Copy => L::Copy,
+            NoticeIcon::Image => L::Image,
+            NoticeIcon::Video => L::Video,
+            NoticeIcon::Download => L::Download,
+            NoticeIcon::Info => L::Info,
+            NoticeIcon::Warning => L::TriangleAlert,
+            NoticeIcon::Error => L::CircleX,
+        },
     }
 }
 
@@ -264,6 +275,7 @@ fn words_of(a: &Activity) -> (String, Option<String>, Option<f32>) {
         Activity::Transfer { title, state: TransferState::Done, .. } => (t!("Bitti").to_string(), Some(title.clone()), None),
         Activity::Transfer { title, state: TransferState::Failed(why), .. } => (title.clone(), Some(why.clone()), None),
         Activity::LockKey { key, on } => (key.name().to_string(), Some(if *on { t!("Açık") } else { t!("Kapalı") }.to_string()), None),
+        Activity::AddOn(n) => (n.title.clone(), n.subtitle.clone(), None),
     }
 }
 
@@ -418,9 +430,18 @@ fn capsule(a: &Activity, cover: Option<std::sync::Arc<RenderImage>>, minimal: Op
     if let Activity::Transfer { title, state: TransferState::Running, fraction: Some(_) } = a {
         row = row.child(div().max_w(px(165.)).min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(title.clone()));
     }
-    row = match level {
-        Some(l) => row.child(level_line(l, None, ink)).child(div().min_w(px(36.)).flex_shrink_0().whitespace_nowrap().text_right().font_weight(FontWeight::SEMIBOLD).child(main)),
-        None => row.child(
+    row = match (a, level) {
+        (_, Some(l)) => row.child(level_line(l, None, ink)).child(div().min_w(px(36.)).flex_shrink_0().whitespace_nowrap().text_right().font_weight(FontWeight::SEMIBOLD).child(main)),
+        (Activity::AddOn(n), None) => {
+            // The sender comes first on the quiet line so a long file name never hides it.
+            let detail = second.map_or_else(|| n.app.clone(), |s| format!("{} · {s}", n.app));
+            row.child(
+                v_flex().flex_1().min_w_0()
+                    .child(div().w_full().truncate().line_height(px(16.)).font_weight(FontWeight::SEMIBOLD).child(main))
+                    .child(div().w_full().truncate().text_size(px(11.)).line_height(px(13.)).text_color(ink.quiet).child(detail)),
+            )
+        }
+        (_, None) => row.child(
             h_flex()
                 .flex_1()
                 .min_w_0()
@@ -522,10 +543,15 @@ fn expanded(
             }))
             .into_any_element()
     });
+    let app = match a {
+        Activity::AddOn(n) => Some(div().truncate().text_size(px(11.)).text_color(ink.quiet).child(n.app.clone()).into_any_element()),
+        _ => app,
+    };
     let head = h_flex()
         .gap(px(10.))
         .items_center()
         .justify_center()
+        .when(matches!(a, Activity::AddOn(_)), |d| d.max_w_full())
         .child(symbol)
         .child(
             v_flex()
