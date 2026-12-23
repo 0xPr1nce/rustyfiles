@@ -37,7 +37,7 @@ impl Change {
 
 struct EmptyFile(PathBuf);
 
-fn random_id() -> Option<u128> {
+pub(super) fn random_id() -> Option<u128> {
     let bytes = rf_win::helper::secret()?;
     Some(u128::from_le_bytes(bytes[..16].try_into().ok()?))
 }

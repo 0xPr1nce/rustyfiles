@@ -26,6 +26,9 @@ pub(crate) mod sidebar_tree;
 // the preview pane under the file list (setting `preview_position` = bottom)
 #[path = "preview_dock.rs"]
 mod preview_dock;
+#[cfg(windows)]
+#[path = "cloud_preview.rs"]
+mod cloud_preview;
 // commands typed into the address field (setting `address_commands`): what the Enter handler does with text that is not a place
 #[path = "address_cmd.rs"]
 mod address_cmd;
@@ -853,6 +856,8 @@ pub struct Workspace {
     images: Entity<ImageCache>,
     ops: Entity<crate::status_center::Ops>,
     preview: Entity<Preview>,
+    #[cfg(windows)]
+    cloud_preview: Option<cloud_preview::CloudPreview>,
     preview_open: bool,
     /// The window has no room for the open preview pane, which then hides (`preview_room`): the toolbar's button shows it off, and a
     /// press closes the preview (issue 1458: the button stayed lit while the pane was gone).
@@ -1683,7 +1688,12 @@ fn step_quick_look(forward: bool, cx: &mut App) {
     // window, so with a second tab or window opened since (or looked at) it moved that one's selection instead — and when
     // nothing was selected there, nothing happened at all and the picture stayed however many times an arrow was pressed.
     let targets: Vec<Option<PathBuf>> =
-        lists.iter().map(|(_, v)| v.read(cx).preview_target().map(|(p, _)| p)).collect();
+        lists.iter().map(|(_, v)| {
+            let tab = v.read(cx);
+            #[cfg(windows)]
+            if let Some((_, _, file, _, _)) = tab.cloud_file() { return Some(file.address()); }
+            tab.preview_target().map(|(p, _)| p)
+        }).collect();
     if let Some(ix) = look_owner_index(showing.as_deref(), &targets) {
         let owner = lists.remove(ix);
         lists.insert(0, owner);
@@ -1691,7 +1701,11 @@ fn step_quick_look(forward: bool, cx: &mut App) {
     let Some((handle, view)) = lists.into_iter().next() else { return };
     let done = handle
         .update(cx, |_, _, cx| {
-            view.update(cx, |v, cx| v.step_selection(forward, cx));
+            view.update(cx, |v, cx| {
+                v.step_selection(forward, cx);
+                #[cfg(windows)]
+                if v.cloud_file().is_some() { cx.emit(FolderEvent::CloudFollow); }
+            });
             view.read(cx).preview_target()
         })
         .ok();
@@ -2801,6 +2815,8 @@ impl Workspace {
             images,
             ops,
             preview,
+            #[cfg(windows)]
+            cloud_preview: None,
             quick_look: None,
             preview_open: prefs.preview_open,
             preview_no_room: false,
@@ -3208,6 +3224,20 @@ impl Workspace {
         self.tabs[self.active].view()
     }
 
+    fn pane_target(&self, cx: &App) -> Option<(PathBuf, rf_core::Entry)> {
+        #[cfg(windows)]
+        if let Some(preview) = &self.cloud_preview { return preview.target(); }
+        self.active_tab().read(cx).preview_target()
+    }
+
+    fn pane_content(&self, _p: &Palette, _cx: &Context<Self>) -> AnyElement {
+        #[cfg(windows)]
+        if let Some(panel) = self.cloud_preview.as_ref().and_then(|pv| pv.placeholder(_p, _cx)) {
+            return panel;
+        }
+        self.preview.clone().into_any_element()
+    }
+
     /// The two files the preview pane offers to compare (issue 1915): two selected in the active pane, or, in a split tab, one
     /// selected in each pane, the left (or top) pane's first, as the panes are laid out.
     pub(crate) fn preview_pair(&self, cx: &App) -> Option<(PathBuf, PathBuf)> {
@@ -3470,6 +3500,19 @@ impl Workspace {
                 });
             }
             FolderEvent::QuickLook => this.toggle_quick_look(cx),
+            #[cfg(windows)]
+            FolderEvent::CloudDirectLook => {
+                if emitter.entity_id() == this.active_tab().entity_id() {
+                    this.request_cloud_preview(cloud_preview::Action::DirectLook, cx);
+                }
+            }
+            #[cfg(windows)]
+            FolderEvent::CloudFollow => {
+                if emitter.entity_id() == this.active_tab().entity_id() {
+                    this.sync_cloud_preview(false, true, cx);
+                    cx.notify();
+                }
+            }
             FolderEvent::CloseDirectLook => this.close_direct_look(cx),
             // (Windows' own Open / Save dialog closes on Escape: ours too, issue 389)
             FolderEvent::Escape => {
@@ -4345,7 +4388,7 @@ impl Workspace {
         if ev.is_held {
             return;
         }
-        if list.read(cx).preview_target().is_some() || crate::folder_view::QUICK_LOOK_OPEN.load(std::sync::atomic::Ordering::Relaxed) {
+        if list.read(cx).can_preview() || crate::folder_view::QUICK_LOOK_OPEN.load(std::sync::atomic::Ordering::Relaxed) {
             self.toggle_quick_look(cx);
         }
     }
@@ -4353,6 +4396,10 @@ impl Workspace {
     /// Boşluk: DirectLook'a (ayrı süreç) aç/kapat iletisi. DirectLook kapalıyken bir şey yapmaz.
     fn toggle_quick_look(&mut self, cx: &mut Context<Self>) {
         use std::sync::atomic::Ordering;
+        #[cfg(windows)]
+        if self.active_tab().read(cx).cloud_file().is_some() {
+            return self.request_cloud_preview(cloud_preview::Action::Space, cx);
+        }
         // Settings › DirectLook › "Space opens QuickLook": the file goes to QuickLook. A file
         // inside an archive is extracted first so QuickLook gets a real copy (issue 2998).
         let settings = cx.global::<crate::settings::Settings>();
@@ -12171,7 +12218,7 @@ impl Render for Workspace {
         // the pane shows them too, issue 2351)
         let previewable = {
             let loc = self.active_tab().read(cx).location();
-            loc.path().is_some() || matches!(loc, Location::Search { .. })
+            loc.path().is_some() || loc.cloud_address().is_some() || matches!(loc, Location::Search { .. })
         };
         let content_left_border_w = if windows_theme { 0. } else { CONTENT_BORDER_W };
         let content_right_inset_w = if !windows_theme && !compact { CONTENT_BORDER_W + CONTENT_CARD_RIGHT_MARGIN_W } else { 0. };
@@ -12182,6 +12229,8 @@ impl Render for Workspace {
             && normal_narrow_preview_fits(preview_bottom, room_for_preview, main_row_width);
         let has_room = room_for_preview || floating_preview || force_normal_preview;
         let pane_shown = self.preview_open && self.compact.is_none() && has_room && previewable;
+        #[cfg(windows)]
+        self.sync_cloud_preview(pane_shown, window.is_window_active(), cx);
         let right_preview_width = docked_right_preview_width(
             pane_shown,
             preview_bottom,
@@ -12284,7 +12333,7 @@ impl Render for Workspace {
             // name) takes the keyboard, and the rename box closed (issue 653: Tab renaming stopped with the preview pane open). It
             // follows once the rename ends.
             if self.active_tab().read(cx).renaming.is_none() {
-                let target = self.active_tab().read(cx).preview_target();
+                let target = self.pane_target(cx);
                 self.preview.update(cx, |pv, cx| pv.set_target(target, cx));
             }
             let pair = self.preview_pair(cx);
@@ -12302,7 +12351,7 @@ impl Render for Workspace {
                         .shadow_lg()
                         .border_l_1()
                         .border_color(p.divider)
-                        .child(self.preview.clone())
+                        .child(self.pane_content(&p, cx))
                         .on_key_down(cx.listener(Self::preview_key))
                         .child(resize_handle("preview-resize", ResizePreview, true)),
                 )
@@ -12315,7 +12364,7 @@ impl Render for Workspace {
                         .relative()
                         .border_l_1()
                         .border_color(p.divider)
-                        .child(self.preview.clone())
+                        .child(self.pane_content(&p, cx))
                         .on_key_down(cx.listener(Self::preview_key))
                         .child(resize_handle("preview-resize", ResizePreview, true)),
                 )

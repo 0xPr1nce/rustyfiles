@@ -169,6 +169,7 @@ impl FolderView {
             if background {
                 menu.items.extend([own_new_folder(&me), own_new_text(&me)]);
             } else {
+                menu.items.push(Item::action(t!("Aç"), icon(L::FolderOpen), act(&me, |v, _, cx| v.open_from_menu(cx))).hint(crate::keymap_editor::menu_keys("Enter", cx)));
                 menu.items.push(Item::action(t!("Kes"), icon(L::Scissors), act(&me, |v, w, cx| v.copy_to_clipboard(Transfer::Move, w, cx))));
                 menu.items.push(Item::action(t!("Kopyala"), icon(L::Copy), act(&me, |v, w, cx| v.copy_to_clipboard(Transfer::Copy, w, cx))));
                 if self.selected.len() == 1 {

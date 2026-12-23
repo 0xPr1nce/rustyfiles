@@ -1463,6 +1463,8 @@ pub fn main() {
         // copies opened/copied out of archives days ago, and drops from archivers a transfer never finished with
         if !dock {
             crate::archive_view::clean_temp();
+            #[cfg(windows)]
+            hyperdrive::transfer::temp::clean();
             crate::workspace::sweep_old_drops(&std::env::temp_dir());
         }
         // default file manager whose registered exe vanished (moved / rebuilt elsewhere):

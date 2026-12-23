@@ -122,6 +122,25 @@ pub fn drag_out_copy_only(owner: HWND, ui_thread: u32, items: &[PathBuf]) -> any
     r
 }
 
+/// Capture the physical button so a later press on the other button cannot start a delayed drag.
+pub fn held_drag_button() -> Option<u16> {
+    [VK_LBUTTON.0, VK_RBUTTON.0].into_iter().find(|&key| drag_button_down(key))
+}
+
+pub fn drag_button_down(key: u16) -> bool {
+    (unsafe { GetAsyncKeyState(key as i32) } as u16 & 0x8000) != 0
+}
+
+/// A shortcut to a temporary download would break when the copy expires.
+pub fn drag_downloads(owner: HWND, ui_thread: u32, items: &[PathBuf], button: u16) -> anyhow::Result<DROPEFFECT> {
+    let data = data_object(items)?;
+    if !drag_button_down(button) { return Ok(DROPEFFECT(0)); }
+    mark_copy_only(items, DRAG_LIMIT);
+    let result = drag_data(owner, ui_thread, data, DROPEFFECT_COPY);
+    mark_copy_only(items, AFTER_DRAG);
+    result
+}
+
 /// Runs a modal OLE drag immediately while `ready` extracts the files on a background thread.
 ///
 /// WHY (issue 2365): archive drags used to extract first and only then start `SHDoDragDrop`.

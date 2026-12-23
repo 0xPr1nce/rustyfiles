@@ -1449,6 +1449,12 @@ fn cloud_transfer(
 }
 
 #[cfg(windows)]
+pub(crate) fn cloud_cancel(cx: &App, id: u64) -> Option<Arc<AtomicBool>> {
+    let ops = cx.try_global::<OpsGlobal>()?.0.read(cx);
+    Some(ops.ops.iter().find(|op| op.id == id)?.cancel.clone())
+}
+
+#[cfg(windows)]
 pub(crate) fn mark_cloud(cx: &mut App, id: u64) {
     // RC has stop, but no way to pause an individual job.
     if let Some(entity) = cx.try_global::<OpsGlobal>().map(|g| g.0.clone()) {

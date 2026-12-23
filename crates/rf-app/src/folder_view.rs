@@ -927,6 +927,10 @@ pub enum FolderEvent {
     OpenInNewWindow(Location),
     /// Space toggles the user's chosen previewer for the focused item.
     QuickLook,
+    #[cfg(windows)]
+    CloudDirectLook,
+    #[cfg(windows)]
+    CloudFollow,
     /// Esc closes the DirectLook window even when Space belongs to QuickLook (issue 1929).
     CloseDirectLook,
     /// Escape with nothing of the list's own to undo (no rename, no DirectLook): an Open / Save dialog closes on it (issue 389).
@@ -1822,6 +1826,8 @@ pub struct FolderView {
     #[cfg(windows)]
     cloud_generation: Option<u64>,
     #[cfg(windows)]
+    cloud_unknown_sizes: HashSet<String>,
+    #[cfg(windows)]
     cloud_recovery: Option<crate::hyperdrive::Recovery>,
     /// Bumped on every navigation; a late watcher for an old folder is discarded.
     watch_gen: u64,
@@ -2357,6 +2363,8 @@ impl FolderView {
             generation: 0,
             #[cfg(windows)]
             cloud_generation: None,
+            #[cfg(windows)]
+            cloud_unknown_sizes: HashSet::new(),
             #[cfg(windows)]
             cloud_recovery: None,
             watch_gen: 0,
@@ -3806,6 +3814,7 @@ impl FolderView {
                 self.pending_rename = false;
             }
             self.cloud_generation = None;
+            self.cloud_unknown_sizes.clear();
             self.cloud_recovery = None;
         }
         self.cancel.store(true, Ordering::Relaxed);
@@ -4065,7 +4074,8 @@ impl FolderView {
                         return;
                     }
                     let msgs = match result {
-                        Ok((service, msgs)) => {
+                        Ok((service, msgs, unknown)) => {
+                            v.cloud_unknown_sizes = unknown;
                             v.cloud_generation = Some(service);
                             if let Some(name) = created {
                                 v.expect_new_item_listed(name, true);
@@ -5903,7 +5913,7 @@ impl FolderView {
         if self.renaming.is_some() {
             return false;
         }
-        if self.preview_target().is_some() || QUICK_LOOK_OPEN.load(Ordering::Relaxed) {
+        if self.can_preview() || QUICK_LOOK_OPEN.load(Ordering::Relaxed) {
             cx.emit(FolderEvent::QuickLook);
             return true;
         }
@@ -8066,7 +8076,7 @@ impl FolderView {
                     return;
                 }
                 // Home keeps its selection in home_selected and has no folder cursor (issue 3024): ask what the preview would show instead.
-                if self.preview_target().is_some() || QUICK_LOOK_OPEN.load(Ordering::Relaxed) {
+                if self.can_preview() || QUICK_LOOK_OPEN.load(Ordering::Relaxed) {
                     self.space_hold = (!QUICK_LOOK_OPEN.load(Ordering::Relaxed)).then_some(now);
                     cx.emit(FolderEvent::QuickLook);
                     cx.stop_propagation();
@@ -8608,6 +8618,21 @@ impl FolderView {
         let e = self.entries.get(ei as usize)?;
         let d = self.parent_of(ei)?.to_path_buf();
         self.images.update(cx, |c, cx| c.icon(&d, e, cx))
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn cloud_file(&self) -> Option<(u64, u64, rf_core::hyperdrive::CloudPath, Option<u64>, Entry)> {
+        if self.picking { return None; }
+        let (service, folder) = self.cloud_target()?;
+        let e = self.entries.get(self.cursor_entry()? as usize).filter(|e| !e.is_dir())?;
+        let size = (!self.cloud_unknown_sizes.contains(e.name.as_ref())).then_some(e.size);
+        Some((service, self.generation, folder.child(&e.name)?, size, e.clone()))
+    }
+
+    pub(crate) fn can_preview(&self) -> bool {
+        #[cfg(windows)]
+        if self.location().cloud_address().is_some() { return self.cloud_file().is_some(); }
+        self.preview_target().is_some()
     }
 
     /// Item shown in the preview pane.
@@ -9155,6 +9180,11 @@ impl FolderView {
         if matches!(self.location(), Location::Home | Location::Shell { .. }) || self.parent_row_focused(cx) {
             return false;
         }
+        #[cfg(windows)]
+        if self.cloud_file().is_some() {
+            cx.emit(FolderEvent::CloudDirectLook);
+            return true;
+        }
         let Some((path, e)) = self.preview_target() else { return false };
         if e.is_dir() {
             return false;
@@ -9197,6 +9227,15 @@ impl FolderView {
 
     fn open_entry(&mut self, ei: u32, cx: &mut Context<Self>) {
         if self.location().cloud_address().is_some() {
+            #[cfg(windows)]
+            if !self.picking && let Some(e) = self.entries.get(ei as usize).filter(|e| !e.is_dir()) {
+                if self.cursor_entry() == Some(ei) && crate::workspace::opens_in_look(Path::new(&*e.name), cx) {
+                    cx.emit(FolderEvent::CloudDirectLook);
+                } else {
+                    self.open_cloud_files(&[ei], cx);
+                }
+                return;
+            }
             if let Some(path) = self.cloud_child(ei) {
                 if cx.global::<crate::settings::Settings>().open_folders_in_new_tab {
                     cx.emit(FolderEvent::OpenInNewTab(Location::Path(path)));
@@ -9358,6 +9397,16 @@ impl FolderView {
                 cx.emit(FolderEvent::Picked(files));
             }
         } else {
+            #[cfg(windows)]
+            if self.location().cloud_address().is_some() {
+                self.open_cloud_files(&sel, cx);
+                for i in sel {
+                    if let Some(path) = self.cloud_child(i) {
+                        cx.emit(FolderEvent::OpenInBackgroundTab(Location::Path(path)));
+                    }
+                }
+                return;
+            }
             let mut in_archive = Vec::new();
             // plain files go to their programs together, as File Explorer hands a selection over (issue 1363: of several songs a
             // player that keeps one copy running took one or two, each having been started on its own)

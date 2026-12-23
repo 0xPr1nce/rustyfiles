@@ -653,6 +653,10 @@ struct Listed {
 }
 
 fn decode_list(bytes: &[u8]) -> Result<Vec<Entry>, CloudError> {
+    decode_listing(bytes, &mut Default::default())
+}
+
+fn decode_listing(bytes: &[u8], unknown: &mut std::collections::HashSet<String>) -> Result<Vec<Entry>, CloudError> {
     // An empty Go slice can be null, but an absent list is a failed reply.
     fn items<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Listed>, D::Error> {
         use serde::Deserialize;
@@ -678,6 +682,8 @@ fn decode_list(bytes: &[u8]) -> Result<Vec<Entry>, CloudError> {
             flags |= attrs::DIRECTORY;
             (EntryKind::Dir, 0)
         } else {
+            // Entry uses zero for both an empty file and an unknown size.
+            if item.size.is_none_or(|n| n < 0) { unknown.insert(item.name.clone()); }
             (EntryKind::File, item.size.unwrap_or(0).max(0) as u64)
         };
         let modified = item.mod_time.as_deref().filter(|s| !s.starts_with("0001-01-01T00:00:00"))
@@ -741,7 +747,7 @@ pub async fn list<T: Send + 'static>(
     folder: CloudPath,
     cancel: Arc<std::sync::atomic::AtomicBool>,
     prepare: impl FnOnce(Vec<Entry>) -> T + Send + 'static,
-) -> Result<(u64, T), CloudError> {
+) -> Result<(u64, T, std::collections::HashSet<String>), CloudError> {
     use std::sync::atomic::Ordering;
     let initial = MANAGER.lock().generation;
     let (tx, rx) = futures::channel::oneshot::channel();
@@ -770,16 +776,17 @@ pub async fn list<T: Send + 'static>(
             if stopped() {
                 return Err(CloudError::Disconnected);
             }
-            let entries = decode_list(&bytes)?;
+            let mut unknown = Default::default();
+            let entries = decode_listing(&bytes, &mut unknown)?;
             let view = prepare(entries);
             MANAGER.lock().authorize(client.generation, &folder)?;
-            Ok((client.generation, view))
+            Ok((client.generation, view, unknown))
         });
         let _ = tx.send(result);
     })).map_err(|_| CloudError::Busy)?;
-    let (generation, view) = rx.await.map_err(|_| CloudError::Disconnected)??;
-    current(generation)?;
-    Ok((generation, view))
+    let result = rx.await.map_err(|_| CloudError::Disconnected)??;
+    current(result.0)?;
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -902,6 +909,14 @@ mod tests {
             r#"{"remotes":[" "]}"#, r#"{"remotes":[],"error":"private"}"#] {
             assert_eq!(decode_remotes(bad.as_bytes()), Err(CloudError::InvalidReply));
         }
+    }
+
+    #[test]
+    fn unknown_sizes_do_not_authorize_an_automatic_preview() {
+        let mut unknown = std::collections::HashSet::new();
+        decode_listing(br#"{"list":[{"Name":"zero","IsDir":false,"Size":0},
+            {"Name":"missing","IsDir":false},{"Name":"negative","IsDir":false,"Size":-1}]}"#, &mut unknown).unwrap();
+        assert_eq!(unknown, std::collections::HashSet::from(["missing".into(), "negative".into()]));
     }
 
     #[test]

@@ -1,5 +1,4 @@
-//! Cloud operations share one job tracker. The shell,
-//! previews and drag sources still see no Windows path for these entries.
+//! Cloud operations and temporary downloads share one job tracker.
 use super::{Attempt, CloudError, CloudPath, MANAGER, MAX_REPLY, REQUEST, RcClient, Request, connect, current, decode_list, program};
 use crate::t;
 use anyhow::{Result, anyhow, bail, ensure};
@@ -14,6 +13,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime};
 
 pub(crate) mod edit;
+pub(crate) mod temp;
 
 fn unsafe_path() -> anyhow::Error {
     anyhow!(t!("Bu ad veya konum hyperdrive aktarımı için kullanılamaz."))
@@ -466,7 +466,14 @@ impl Session {
         let id = submitted["jobid"].as_u64().filter(|n| *n > 0).ok_or_else(lost)?;
         self.attempt.jobs.lock().insert(id);
         let done = follow(id, submitted["executeId"].as_str(), tracker, |req| self.call(req), report,
-            || std::thread::sleep(Duration::from_millis(500)));
+            || {
+                // Wake promptly on a selection change. Once stopping, keep the normal poll interval.
+                let stopping = tracker.cancel.load(Ordering::Relaxed);
+                for _ in 0..10 {
+                    std::thread::sleep(Duration::from_millis(50));
+                    if !stopping && tracker.cancel.load(Ordering::Relaxed) { break; }
+                }
+            });
         self.attempt.jobs.lock().remove(&id);
         done
     }

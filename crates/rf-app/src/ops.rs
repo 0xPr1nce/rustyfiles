@@ -1893,8 +1893,88 @@ impl FolderView {
         .detach();
     }
 
+    #[cfg(windows)]
+    pub(crate) fn open_cloud_files(&self, items: &[u32], cx: &mut Context<Self>) {
+        let Some((generation, folder)) = self.cloud_target() else { return };
+        let files: Vec<_> = items.iter().filter_map(|&i| {
+            let entry = self.entries.get(i as usize).filter(|e| !e.is_dir())?;
+            folder.child(&entry.name)
+        }).collect();
+        if files.is_empty() { return; }
+        let sort = self.sort;
+        let view = cx.entity().downgrade();
+        crate::hyperdrive::transfer::temp::tracked(generation, files, cx, move |result, cx| {
+            let Some(mut copies) = result else { return };
+            let Some(view) = view.upgrade() else { return };
+            if view.read(cx).cloud_target() != Some((generation, folder)) { return; }
+            std::thread::spawn(move || {
+                if crate::hyperdrive::transfer::generation() != Some(generation) { return; }
+                copies.retain();
+                if copies.paths.len() == 1 {
+                    if rf_win::openrules::open_in_order(&copies.paths[0], sort.key, sort.dir == rf_core::SortDir::Asc).is_err() {
+                        log::warn!("hyperdrive: could not open the downloaded file");
+                    }
+                } else {
+                    rf_win::openrules::open_many(std::mem::take(&mut copies.paths), sort);
+                }
+            });
+        });
+    }
+
+    #[cfg(windows)]
+    fn drag_cloud_files(&self, grabbed: u32, window: &mut Window, cx: &mut Context<Self>) {
+        use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+        let Some((generation, folder)) = self.cloud_target() else { return };
+        let Some(button) = rf_win::dnd::held_drag_button() else { return };
+        let items = self.cloud_selection();
+        if items.iter().any(|(_, dir)| *dir) {
+            crate::prompt::notice(t!("hyperdrive dosya aktarımı"), t!("Klasörleri aktarmak için Kopyala ve Yapıştır komutlarını kullanın.").to_string(), window, cx);
+            return;
+        }
+        let Some(entry) = self.entries.get(grabbed as usize) else { return };
+        let Some(first) = folder.child(&entry.name) else { return };
+        let files: Vec<_> = items.into_iter().filter_map(|(name, _)| folder.child(&name)).collect();
+        if !files.contains(&first) { return; }
+        let files = from_grabbed(files, Some(&first));
+        let ui_thread = unsafe {
+            let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+            windows::Win32::System::Threading::GetCurrentThreadId()
+        };
+        let finished = Arc::new(AtomicBool::new(false));
+        let done = finished.clone();
+        let cancel = crate::hyperdrive::transfer::temp::tracked(generation, files, cx, move |result, _| {
+            done.store(true, Ordering::Relaxed);
+            let Some(mut copies) = result else { return };
+            // The first drag waits for the STA's hidden window to be created.
+            std::thread::spawn(move || rf_win::sta::run_drag(move |owner| {
+                if crate::hyperdrive::transfer::generation() != Some(generation) || !rf_win::dnd::drag_button_down(button) { return; }
+                match rf_win::dnd::drag_downloads(owner, ui_thread, &copies.paths, button) {
+                    Ok(effect) if effect.0 != 0 => copies.retain(),
+                    Ok(_) => {}
+                    Err(_) => log::warn!("hyperdrive: could not drag downloaded files"),
+                }
+            }));
+        });
+        if let Some(cancel) = cancel {
+            // A release over another window never reaches our mouse-up handler.
+            cx.spawn(async move |_, cx| {
+                while !finished.load(Ordering::Relaxed) && !cancel.load(Ordering::Relaxed) {
+                    if !rf_win::dnd::drag_button_down(button) {
+                        cancel.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                    cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
+                }
+            }).detach();
+        }
+    }
+
     /// Starts an OLE drag of the selection (to Explorer, the desktop, another tab…). `grabbed`: the entry the press was on.
     pub fn start_drag_out(&mut self, grabbed: u32, _window: &mut Window, _cx: &mut Context<Self>) {
+        #[cfg(windows)]
+        if self.location().cloud_address().is_some() {
+            return self.drag_cloud_files(grabbed, _window, _cx);
+        }
         let items = from_grabbed(self.selection_paths(), self.path_of(grabbed).as_ref());
         // Members of an archive: Windows' own ZIP folder would hand them over as virtual files, which our windows (and many programs)
         // cannot take, so a drop on the sidebar did nothing. Up to a size they are extracted first and dragged as real files, as WinRAR
