@@ -1953,6 +1953,9 @@ impl FolderView {
                         let dir = first.parent().map(|p| p.to_path_buf()).unwrap_or_default();
                         let stem = if tag_items.len() == 1 {
                             first.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| t!("Arşiv").into())
+                        } else if dir.file_name().is_none() {
+                            // (a drive's root has no name of its own: "A:" made a bare ".zip", issue 5380, as in ctx_menu::archive_stem)
+                            t!("Arşiv").into()
                         } else {
                             rf_core::history::display_name(&dir)
                         };
