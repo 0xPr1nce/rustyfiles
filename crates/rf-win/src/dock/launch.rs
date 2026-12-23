@@ -20,6 +20,46 @@ pub fn start(launch: &Launch) -> anyhow::Result<()> {
     }
 }
 
+/// Starts an executable and asks for its task window to come forward. The shell's `SW_SHOWNORMAL` request can leave the window
+/// behind the app that had the keyboard when a global shortcut was pressed.
+pub fn start_and_activate(launch: &Launch, front: isize) -> anyhow::Result<()> {
+    let Launch::Exe { path, .. } = launch else { return start(launch) };
+    start(launch)?;
+    let path = path.clone();
+    // The shell thread is free to serve its other callers while HyperTask creates its window.
+    if let Err(e) = std::thread::Builder::new().name("dock-activate-program".into()).spawn(move || {
+        let target = wait_for_program_window(front, super::foreground_root, || crate::tasklist::window_for_program(&path), || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        });
+        if let Some(hwnd) = target
+            && crate::tasklist::window_for_program(&path) == Some(hwnd)
+            && super::foreground_root() == front
+        {
+            use crate::switcher::activate::{activate, Win32Ops};
+            let _ = activate(&mut Win32Ops, hwnd);
+        }
+    }) {
+        log::debug!("dock: cannot start the activation worker: {e}");
+    }
+    Ok(())
+}
+
+/// Give the program up to a second to create a window. If the user has moved to a different window, leave the focus there.
+fn wait_for_program_window(front: isize, mut foreground: impl FnMut() -> isize, mut find: impl FnMut() -> Option<isize>, mut wait: impl FnMut()) -> Option<isize> {
+    for attempt in 0..=20 {
+        if foreground() != front {
+            return None;
+        }
+        if let Some(hwnd) = find() {
+            return (hwnd != front && foreground() == front).then_some(hwnd);
+        }
+        if attempt < 20 {
+            wait();
+        }
+    }
+    None
+}
+
 /// Opens `files` with an app, as dropping them on its dock icon does (issue 41: "drag-and-drop support for files onto running
 /// applications in the Dock"). A program gets them as arguments after its own; a shortcut's program the same way, the shortcut's
 /// arguments first; a packaged app, and a shortcut that leads to one, through the activation manager's "open" for files. A
@@ -531,5 +571,34 @@ mod open_files_tests {
         assert_eq!(quote_all(&files), r#""C:\My Files\a.txt" "D:\\""#, "a root's backslash is doubled before the quote");
         assert_eq!(after("--profile work", &quote_all(&files[..1])), r#"--profile work "C:\My Files\a.txt""#);
         assert_eq!(after("  ", r#""x""#), r#""x""#);
+    }
+}
+
+#[cfg(test)]
+mod program_window_tests {
+    use super::wait_for_program_window;
+    use std::cell::Cell;
+
+    #[test]
+    fn a_window_that_appears_after_launch_can_be_activated() {
+        let waits = Cell::new(0);
+        let hwnd = wait_for_program_window(1, || 1, || (waits.get() == 2).then_some(2), || waits.set(waits.get() + 1));
+        assert_eq!(hwnd, Some(2));
+        assert_eq!(waits.get(), 2);
+    }
+
+    #[test]
+    fn an_already_open_window_can_be_activated_but_one_in_front_is_left_alone() {
+        assert_eq!(wait_for_program_window(1, || 1, || Some(2), || panic!("no wait")), Some(2));
+        assert_eq!(wait_for_program_window(1, || 1, || Some(1), || panic!("no wait")), None);
+    }
+
+    #[test]
+    fn changing_foreground_cancels_the_request_and_a_missing_window_times_out() {
+        let front = Cell::new(1);
+        assert_eq!(wait_for_program_window(1, || front.get(), || None, || front.set(3)), None);
+        let waits = Cell::new(0);
+        assert_eq!(wait_for_program_window(1, || 1, || None, || waits.set(waits.get() + 1)), None);
+        assert_eq!(waits.get(), 20);
     }
 }
