@@ -1575,6 +1575,15 @@ fn remapped_place(at: Option<(usize, Option<u32>)>, visible: &[u32]) -> Option<u
     Some(entry.and_then(|ei| visible.iter().position(|&i| i == ei)).unwrap_or_else(|| index.min(last)))
 }
 
+/// Restores a cursor or anchor row after `entries` have been swapped for a new listing (issue 3659).
+///
+/// Follows the item by `name` when it is still visible; otherwise keeps the pre-swap `old_index` clamped to the new list
+/// length, rather than matching a stale entry index from the previous `entries` vector against the new one.
+fn restored_place(name: Option<&str>, old_index: Option<usize>, entries: &[Entry], visible: &[u32]) -> Option<usize> {
+    name.and_then(|n| visible.iter().position(|&i| &*entries[i as usize].name == n))
+        .or_else(|| old_index.filter(|_| !visible.is_empty()).map(|i| i.min(visible.len() - 1)))
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum FilterEnter {
     SelectFirst,
@@ -4773,6 +4782,8 @@ impl FolderView {
         let old_selected: Vec<u32> = if patched.is_some() { self.selected.iter().copied().collect() } else { Vec::new() };
         let selected_names: HashSet<Arc<str>> =
             self.selected.iter().map(|&i| self.entries[i as usize].name.clone()).collect();
+        let old_cursor = self.cursor;
+        let old_anchor = self.anchor;
         let cursor_name = self.cursor.and_then(|c| self.visible.get(c)).map(|&i| self.entries[i as usize].name.clone());
         let anchor_name = self.anchor.and_then(|a| self.visible.get(a)).map(|&i| self.entries[i as usize].name.clone());
         let renaming_name = self.renaming.as_ref().map(|(i, _)| self.entries[*i as usize].name.clone());
@@ -4813,6 +4824,9 @@ impl FolderView {
                 .collect(),
         };
         self.focus_walk = false;
+        // the cursor's file renamed or deleted in the background: keep the pre-swap place, not the stale-index remap from `install_view` (issue 3659)
+        self.cursor = restored_place(cursor_name.as_deref(), old_cursor, &self.entries, &self.visible);
+        self.anchor = restored_place(anchor_name.as_deref(), old_anchor, &self.entries, &self.visible);
         if trace_live() {
             log::info!(
                 "live: update of {} entries, relisted in {} ms, applied in {} ms; selected {} of {}, cursor {:?}",
@@ -4824,15 +4838,6 @@ impl FolderView {
                 self.cursor
             );
         }
-        // the cursor's file renamed or deleted in the background: keep the place, not lose it
-        let old_cursor = self.cursor;
-        self.cursor = cursor_name
-            .and_then(|n| self.visible.iter().position(|&i| self.entries[i as usize].name == n))
-            .or_else(|| old_cursor.filter(|_| !self.visible.is_empty()).map(|c| c.min(self.visible.len() - 1)));
-        let old_anchor = self.anchor;
-        self.anchor = anchor_name
-            .and_then(|n| self.visible.iter().position(|&i| self.entries[i as usize].name == n))
-            .or_else(|| old_anchor.filter(|_| !self.visible.is_empty()).map(|a| a.min(self.visible.len() - 1)));
         if let Some(n) = renaming_name {
             match self.entries.iter().position(|e| e.name == n) {
                 Some(i) => {
@@ -14679,7 +14684,7 @@ mod filter_enter_tests {
 mod extend_selection_tests {
     use std::collections::HashSet;
 
-    use super::{add_between, extend_range, remapped_place, select_between};
+    use super::{Entry, add_between, extend_range, patch_entries, remapped_place, restored_place, select_between};
 
     #[test]
     fn ctrl_shift_adds_a_second_run_to_the_first() {
@@ -14736,6 +14741,30 @@ mod extend_selection_tests {
         assert_eq!(remapped_place(Some((2, Some(2))), &[0, 1]), Some(1));
         assert_eq!(remapped_place(Some((2, Some(2))), &[]), None);
         assert_eq!(remapped_place(None, &[0, 1]), None);
+    }
+
+    #[test]
+    fn deleting_a_focused_file_keeps_the_pre_swap_row_instead_of_following_the_reused_entry_index() {
+        // Issue 3659: `old_entries` is in disk order ("a.txt" at 0, "z.txt" at 1, "b.txt" at 2, "c.txt" at 3),
+        // sorted by name as visible = [0 ("a.txt"), 2 ("b.txt"), 3 ("c.txt"), 1 ("z.txt")].
+        // Removing "a.txt" shifts "z.txt" into entry index 0, which stands at the END of `new_visible`.
+        let file = |name| Entry::new(name, rf_core::EntryKind::File, 1, 1, 0, 0);
+        let old_entries = vec![file("a.txt"), file("z.txt"), file("b.txt"), file("c.txt")];
+        let patch = patch_entries(&old_entries, vec![("a.txt".into(), None)], None);
+        // Sorted by name after patch: "b.txt" (1), "c.txt" (2), "z.txt" (0).
+        let new_visible = [1u32, 2, 0];
+        // Looking up the old entry index (0) in `new_visible` via `remapped_place` jumps to the end (row 2, "z.txt").
+        assert_eq!(remapped_place(Some((0, Some(0))), &new_visible), Some(2));
+        // Restoring from the pre-swap row stays at row 0 ("b.txt").
+        assert_eq!(restored_place(Some("a.txt"), Some(0), &patch.fresh, &new_visible), Some(0));
+        // Deleting the last visible item clamps to the new last row.
+        assert_eq!(restored_place(Some("removed.txt"), Some(3), &patch.fresh, &new_visible), Some(2));
+        // A surviving item follows its name even when its row shifts.
+        assert_eq!(restored_place(Some("z.txt"), Some(3), &patch.fresh, &new_visible), Some(2));
+        assert_eq!(restored_place(Some("b.txt"), Some(1), &patch.fresh, &new_visible), Some(0));
+        // Empty new list or absent prior cursor yields None.
+        assert_eq!(restored_place(Some("a.txt"), Some(0), &patch.fresh, &[]), None);
+        assert_eq!(restored_place(None, None, &patch.fresh, &new_visible), None);
     }
 
     #[test]
