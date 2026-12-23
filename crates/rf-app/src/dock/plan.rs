@@ -447,17 +447,15 @@ pub fn picture(frame: &Frame, slots: &[Slot], margins: [f32; 4], baseline: f32) 
     let glass = [ml + frame.left, mt, frame.width, MIDDLE_HEIGHT];
     let items: Vec<(f32, f32)> = frame.spans.iter().map(|&(x, w)| (ml + x, w)).collect();
     let bottom = mt + MIDDLE_HEIGHT - baseline;
-    let icons: Vec<[f32; 4]> =
-        slots.iter().zip(&items).filter(|(s, _)| **s == Slot::Icon).map(|(_, &(x, w))| [x, bottom - w, w, w]).collect();
+    let icons = slots.iter().zip(&items).filter(|(s, _)| **s == Slot::Icon).map(|(_, &(x, w))| [x, bottom - w, w, w]);
     // The space between two neighbours, up to the lower one's top. Without it a pointer going from one icon to the next above the glass
     // left the window in the gap: the icons shrank, and grew again on the next icon. Nothing is added outside the outermost icons.
-    let between = icons.windows(2).map(|pair| {
-        let (a, b) = (pair[0], pair[1]);
+    let between = icons.clone().zip(icons.clone().skip(1)).map(|(a, b)| {
         let x = a[0] + a[2];
         let h = a[3].min(b[3]);
         [x, bottom - h, b[0] - x, h]
     });
-    let out_of_glass = icons.iter().copied().chain(between).filter(|b| b[1] < mt).collect();
+    let out_of_glass = icons.chain(between).filter(|b| b[1] < mt).collect();
     DockPicture { glass, items, out_of_glass }
 }
 
