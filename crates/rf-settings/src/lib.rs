@@ -1844,6 +1844,10 @@ pub struct Settings {
     /// HyperDownload's page opens in its own window, not in a tab (off; Discord, 2026-12-09: "opens hyperdownload in a separate window,
     /// which could then be enabled or disabled as needed").
     pub hd_own_window: bool,
+    /// Only an installed hyperdrive may start, and only after the user opts in.
+    pub hyperdrive_enabled: bool,
+    /// Preferred drive letters by account name. Mounts only last for this session.
+    pub hyperdrive_letters: std::collections::BTreeMap<String, char>,
     /// Legacy switch migrated into `sidebar_recycle_place = "list"` on load; kept so older files still read cleanly.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub sidebar_bin_in_list: bool,
@@ -2695,6 +2699,8 @@ impl Default for Settings {
             sidebar_recent: 0,
             hd_pinned_top: false,
             hd_own_window: false,
+            hyperdrive_enabled: false,
+            hyperdrive_letters: Default::default(),
             sidebar_bin_in_list: false,
             sidebar_recycle_place: SidebarRecyclePlace::Bottom,
             recycle_pin_position: None,

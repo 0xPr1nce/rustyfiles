@@ -409,7 +409,7 @@ impl FolderView {
     /// The folder this pane compares: a plain folder, not a search, an archive or a place of the shell.
     pub(crate) fn compared_folder(&self) -> Option<&Path> {
         match self.location() {
-            Location::Path(p) if !crate::archive_view::is_browsable_path(p) => Some(p),
+            Location::Path(p) if !rf_core::hyperdrive::is_cloud(p) && !crate::archive_view::is_browsable_path(p) => Some(p),
             _ => None,
         }
     }

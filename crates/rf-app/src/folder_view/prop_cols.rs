@@ -256,6 +256,7 @@ impl FolderView {
     /// Whether the properties of this folder's files are read at all (a local folder): what a sort by a property needs, in any layout.
     pub(super) fn props_local(&self) -> bool {
         let Location::Path(p) = self.location() else { return false };
+        if rf_core::hyperdrive::is_cloud(p) { return false }
         // (network shares are left out: a handler opening files over the network is slow, and the
         // reader's attribute check has no time limit of its own. Asked once per folder, not per frame.)
         let mut memo = self.props.local.borrow_mut();

@@ -543,6 +543,12 @@ pub fn current(window: &Window, cx: &App) -> Option<AnyElement> {
     })
 }
 
+/// A provider can ask its next question after another window has opened a dialog.
+#[cfg(windows)]
+pub(crate) fn active_id(cx: &App) -> Option<EntityId> {
+    Some(cx.try_global::<Host>()?.0.as_ref()?.1.entity_id())
+}
+
 pub fn close(window: &mut Window, cx: &mut App) {
     let Some(Some((owner, _, restore, popup))) = cx.try_global::<Host>().map(|h| h.0.clone()) else { return };
     cx.set_global(Host(None));

@@ -52,6 +52,8 @@ mod ferry;
 mod addons;
 mod addons_page;
 mod hyperdownload;
+#[cfg(windows)]
+mod hyperdrive;
 mod hd_history;
 mod downloads_view;
 mod archive_dialog;
@@ -658,6 +660,10 @@ fn open_main_window_handle(
     #[cfg(target_os = "linux")]
     let again = ipc.is_none().then(|| (start.clone(), bounds));
     activate_main_services(cx);
+    #[cfg(windows)]
+    if !background::side_process() && !background::one_shot() {
+        hyperdrive::apply(cx.global::<settings::Settings>().hyperdrive_enabled, cx);
+    }
     // (a window coming up while none is open is a start for the star and coffee strips' count, also when no process started for it)
     if !workspace::any_main_window(cx) {
         installer::count_window_from_none(cx);
@@ -750,6 +756,8 @@ pub(crate) fn quit_when_idle(cx: &mut App) {
 /// The session/placement save on window close runs on a helper thread; write once more here,
 /// synchronously, so quitting cannot cut it off (a small file, only at exit).
 fn save_and_quit(cx: &mut App) {
+    #[cfg(windows)]
+    if hyperdrive::mount::defer(hyperdrive::mount::End::Idle, cx) { return; }
     // The quit and a second launch's request meet here (GitHub issue 15): a request that was taken and is not acted on yet stops the
     // quit (it opens a window, and that keeps the process); once the quit goes ahead, requests are refused with `leaving` and the
     // second launch shows its folder itself. Without this a folder opened while the app was quitting was forwarded to a process
@@ -807,6 +815,8 @@ const AFTER_EXIT_ENV: &str = "RUSTYFILES_AFTER_EXIT";
 /// DirectLook back as the settings say. WHY (after a morning where the dock came up empty): there was no way to start everything afresh short of ending the processes by
 /// hand. Ctrl+Alt+Shift+R and the command palette.
 pub(crate) fn restart(cx: &mut App) {
+    #[cfg(windows)]
+    if hyperdrive::mount::defer(hyperdrive::mount::End::Restart, cx) { return; }
     let Ok(me) = std::env::current_exe() else { return };
     let pid = std::process::id().to_string();
     std::thread::spawn(move || {
@@ -1418,7 +1428,8 @@ pub fn main() {
                 let b = s.trim_end_matches(['\\', '/']).as_bytes();
                 b.len() == 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && rf_win::drives::letter_present(b[0] as char)
             };
-            let server = rf_win::network::server_root(std::path::Path::new(&arg)).is_some()
+            let cloud = rf_core::hyperdrive::is_cloud(std::path::Path::new(&arg));
+            let server = cloud || rf_win::network::server_root(std::path::Path::new(&arg)).is_some()
                 || rf_win::ftp::is_remote(std::path::Path::new(&arg))
                 || present_drive_root;
             let is_dir = if shell_namespace {
@@ -1429,7 +1440,7 @@ pub fn main() {
                 is_dir_bounded(PathBuf::from(&arg), std::time::Duration::from_secs(2))
             };
             // a browsable archive (DirectLook's "rustyfiles'ta aç") opens like a folder, here
-            let archive = !shell_namespace && archive_view::is_browsable(std::path::Path::new(&arg));
+            let archive = !cloud && !shell_namespace && archive_view::is_browsable(std::path::Path::new(&arg));
             if is_dir == Some(false) && !archive {
                 // Explorer opens folders through the verb we took over: what we just handed it may
                 // come straight back. Never ping-pong; a path is then shown here (with its error).
@@ -1480,6 +1491,8 @@ pub fn main() {
         // copies opened/copied out of archives days ago, and drops from archivers a transfer never finished with
         if !dock {
             crate::archive_view::clean_temp();
+            #[cfg(windows)]
+            hyperdrive::transfer::temp::clean();
             crate::workspace::sweep_old_drops(&std::env::temp_dir());
         }
         // default file manager whose registered exe vanished (moved / rebuilt elsewhere):
@@ -1538,7 +1551,7 @@ pub fn main() {
     // folder opens at once; the file, if one comes, is selected in it.
     const SHELL_SELECT_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
     let shell_select = match &start {
-        Some(Location::Path(dir)) if select.is_none() && std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_none() && std::env::var_os("RUSTYFILES_INSTANCE").is_none() && rf_win::default_fm::is_enabled(rf_win::default_fm::CLASSES) => {
+        Some(Location::Path(dir)) if !rf_core::hyperdrive::is_cloud(dir) && select.is_none() && std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_none() && std::env::var_os("RUSTYFILES_INSTANCE").is_none() && rf_win::default_fm::is_enabled(rf_win::default_fm::CLASSES) => {
             let (tx, rx) = std::sync::mpsc::channel();
             let dir = dir.clone();
             std::thread::spawn(move || {
@@ -1910,6 +1923,8 @@ pub fn main() {
         // With "run in the background" on, the app stays in the notification area instead.
         if !elevated_one_shot {
             background::init(cx);
+            #[cfg(windows)]
+            hyperdrive::mount::guard_sign_out(cx);
         }
         last_window::start_gpu_log();
         quick_search::init(cx);
@@ -1917,6 +1932,8 @@ pub fn main() {
         // GPUI would quit by itself when the last window closes (QuitMode::Default on Windows):
         // that cut running copies in half and makes background mode impossible. We decide.
         cx.set_quit_mode(QuitMode::Explicit);
+        #[cfg(windows)]
+        cx.on_app_quit(|cx| cx.background_spawn(async { hyperdrive::shutdown() })).detach();
         cx.on_window_closed(move |cx, id| {
             workspace::save_closed_placement(id, cx);
             last_window::settle(cx, switcher_preview);

@@ -26,6 +26,9 @@ pub(crate) mod sidebar_tree;
 // the preview pane under the file list (setting `preview_position` = bottom)
 #[path = "preview_dock.rs"]
 mod preview_dock;
+#[cfg(windows)]
+#[path = "cloud_preview.rs"]
+mod cloud_preview;
 // commands typed into the address field (setting `address_commands`): what the Enter handler does with text that is not a place
 #[path = "address_cmd.rs"]
 mod address_cmd;
@@ -853,6 +856,8 @@ pub struct Workspace {
     images: Entity<ImageCache>,
     ops: Entity<crate::status_center::Ops>,
     preview: Entity<Preview>,
+    #[cfg(windows)]
+    cloud_preview: Option<cloud_preview::CloudPreview>,
     preview_open: bool,
     /// The window has no room for the open preview pane, which then hides (`preview_room`): the toolbar's button shows it off, and a
     /// press closes the preview (issue 1458: the button stayed lit while the pane was gone).
@@ -1326,6 +1331,20 @@ pub(crate) fn open_analyses(cx: &App) -> Vec<Entity<crate::disk_usage::DiskUsage
     found
 }
 
+#[cfg(windows)]
+pub(crate) fn reread_cloud(folders: &std::collections::HashSet<PathBuf>, cx: &mut App) {
+    let list = cx.try_global::<OpenWorkspaces>().map(|g| g.0.clone()).unwrap_or_default();
+    for (_, ws) in list {
+        let Some(ws) = ws.upgrade() else { continue };
+        let views: Vec<_> = ws.read(cx).tabs.iter().flat_map(|t| std::iter::once(t.left.clone()).chain(t.right.clone())).collect();
+        for view in views {
+            if view.read(cx).location().cloud_address().is_some_and(|p| folders.contains(p)) {
+                view.update(cx, |v, cx| v.refresh(cx));
+            }
+        }
+    }
+}
+
 /// A transfer or a deletion is over: every pane (of any tab, of any window) that shows a folder it changed reads it again where the system's change
 /// notices can't be relied on, and so does the folder tree.
 pub(crate) fn reread_touched(touched: &rf_core::touched::Touched, cx: &mut App) {
@@ -1506,6 +1525,10 @@ pub const SHELL_PREFIX: &str = "rustyfiles-shell:";
 /// How a tab is kept in the saved session: a folder's path, a search's folder, the Recycle Bin,
 /// Downloads, Settings and shell folders (a phone…) by name; other places come back as Home ("").
 fn session_text(loc: &Location) -> String {
+    // An @ in a remote name is not the end of a URL password.
+    if let Some(folder) = loc.cloud_address().and_then(rf_core::hyperdrive::CloudPath::parse) {
+        return folder.address().to_string_lossy().into_owned();
+    }
     match loc {
         Location::Path(p) => rf_core::history::redact_credentials(&p.to_string_lossy()),
         Location::Search { root, .. } => root.to_string_lossy().into_owned(),
@@ -1695,7 +1718,12 @@ fn step_quick_look(forward: bool, cx: &mut App) {
     // window, so with a second tab or window opened since (or looked at) it moved that one's selection instead — and when
     // nothing was selected there, nothing happened at all and the picture stayed however many times an arrow was pressed.
     let targets: Vec<Option<PathBuf>> =
-        lists.iter().map(|(_, v)| v.read(cx).preview_target().map(|(p, _)| p)).collect();
+        lists.iter().map(|(_, v)| {
+            let tab = v.read(cx);
+            #[cfg(windows)]
+            if let Some((_, _, file, _, _)) = tab.cloud_file() { return Some(file.address()); }
+            tab.preview_target().map(|(p, _)| p)
+        }).collect();
     if let Some(ix) = look_owner_index(showing.as_deref(), &targets) {
         let owner = lists.remove(ix);
         lists.insert(0, owner);
@@ -1703,7 +1731,11 @@ fn step_quick_look(forward: bool, cx: &mut App) {
     let Some((handle, view)) = lists.into_iter().next() else { return };
     let done = handle
         .update(cx, |_, _, cx| {
-            view.update(cx, |v, cx| v.step_selection(forward, cx));
+            view.update(cx, |v, cx| {
+                v.step_selection(forward, cx);
+                #[cfg(windows)]
+                if v.cloud_file().is_some() { cx.emit(FolderEvent::CloudFollow); }
+            });
             view.read(cx).preview_target()
         })
         .ok();
@@ -2491,7 +2523,7 @@ mod new_tab_tests {
 /// the UI thread for seconds); a folder merely named like an archive goes without the button.
 pub(crate) fn tab_terminal_dir(loc: &Location) -> Option<PathBuf> {
     let Location::Path(p) = loc else { return None };
-    (!rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() && !crate::nav_touch::may_hold_archive(p))
+    (!rf_core::hyperdrive::is_cloud(p) && !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() && !crate::nav_touch::may_hold_archive(p))
         .then(|| p.clone())
 }
 
@@ -2813,6 +2845,8 @@ impl Workspace {
             images,
             ops,
             preview,
+            #[cfg(windows)]
+            cloud_preview: None,
             quick_look: None,
             preview_open: prefs.preview_open,
             preview_no_room: false,
@@ -3221,6 +3255,20 @@ impl Workspace {
         self.tabs[self.active].view()
     }
 
+    fn pane_target(&self, cx: &App) -> Option<(PathBuf, rf_core::Entry)> {
+        #[cfg(windows)]
+        if let Some(preview) = &self.cloud_preview { return preview.target(); }
+        self.active_tab().read(cx).preview_target()
+    }
+
+    fn pane_content(&self, _p: &Palette, _cx: &Context<Self>) -> AnyElement {
+        #[cfg(windows)]
+        if let Some(panel) = self.cloud_preview.as_ref().and_then(|pv| pv.placeholder(_p, _cx)) {
+            return panel;
+        }
+        self.preview.clone().into_any_element()
+    }
+
     /// The two files the preview pane offers to compare (issue 1915): two selected in the active pane, or, in a split tab, one
     /// selected in each pane, the left (or top) pane's first, as the panes are laid out.
     pub(crate) fn preview_pair(&self, cx: &App) -> Option<(PathBuf, PathBuf)> {
@@ -3427,7 +3475,8 @@ impl Workspace {
             FolderEvent::ToOtherPane(kind, paths) => {
                 if let Some(other) = this.other_pane(emitter) {
                     let dest = match other.read(cx).location() {
-                        Location::Path(p) if !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() => Some(p.clone()),
+                        loc if loc.cloud_address().is_some() => loc.cloud_address().map(Path::to_path_buf),
+                        Location::Path(p) if !rf_core::hyperdrive::is_cloud(p) && !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() => Some(p.clone()),
                         // a phone's (portable device's) folder: Windows' engine copies into it by its parsing name, as a paste does
                         loc @ Location::Shell { parsing, .. } if is_device_folder(loc) => Some(PathBuf::from(parsing)),
                         _ => None,
@@ -3482,6 +3531,19 @@ impl Workspace {
                 });
             }
             FolderEvent::QuickLook => this.toggle_quick_look(cx),
+            #[cfg(windows)]
+            FolderEvent::CloudDirectLook => {
+                if emitter.entity_id() == this.active_tab().entity_id() {
+                    this.request_cloud_preview(cloud_preview::Action::DirectLook, cx);
+                }
+            }
+            #[cfg(windows)]
+            FolderEvent::CloudFollow => {
+                if emitter.entity_id() == this.active_tab().entity_id() {
+                    this.sync_cloud_preview(false, true, cx);
+                    cx.notify();
+                }
+            }
             FolderEvent::CloseDirectLook => this.close_direct_look(cx),
             // (Windows' own Open / Save dialog closes on Escape: ours too, issue 389)
             FolderEvent::Escape => {
@@ -3867,7 +3929,9 @@ impl Workspace {
         self.tab_scrolled_to = None;
         // the folder the tab ended on goes to Windows' recent items, so Home's Recent list has it (issue 437: only the last one,
         // not every folder the tab passed through)
-        if let Some(Location::Path(dir)) = self.tabs.get(ix).map(|t| t.view().read(cx).location().clone()) {
+        if let Some(Location::Path(dir)) = self.tabs.get(ix).map(|t| t.view().read(cx).location().clone())
+            && !rf_core::hyperdrive::is_cloud(&dir)
+        {
             std::thread::spawn(move || rf_win::shell::note_recent(&dir));
         }
         if self.tabs.len() <= 1 {
@@ -4355,7 +4419,7 @@ impl Workspace {
         if ev.is_held {
             return;
         }
-        if list.read(cx).preview_target().is_some() || crate::folder_view::QUICK_LOOK_OPEN.load(std::sync::atomic::Ordering::Relaxed) {
+        if list.read(cx).can_preview() || crate::folder_view::QUICK_LOOK_OPEN.load(std::sync::atomic::Ordering::Relaxed) {
             self.toggle_quick_look(cx);
         }
     }
@@ -4363,6 +4427,10 @@ impl Workspace {
     /// Boşluk: DirectLook'a (ayrı süreç) aç/kapat iletisi. DirectLook kapalıyken bir şey yapmaz.
     fn toggle_quick_look(&mut self, cx: &mut Context<Self>) {
         use std::sync::atomic::Ordering;
+        #[cfg(windows)]
+        if self.active_tab().read(cx).cloud_file().is_some() {
+            return self.request_cloud_preview(cloud_preview::Action::Space, cx);
+        }
         // Settings › DirectLook › "Space opens QuickLook": the file goes to QuickLook. A file
         // inside an archive is extracted first so QuickLook gets a real copy (issue 2998).
         let settings = cx.global::<crate::settings::Settings>();
@@ -4623,9 +4691,13 @@ impl Workspace {
         match k {
             TcKey::Copy | TcKey::Move if dual && cx.global::<crate::settings::Settings>().tc_confirm_ops => {
                 let kind = if k == TcKey::Copy { rf_win::fileops::Transfer::Copy } else { rf_win::fileops::Transfer::Move };
-                let (paths, renaming) = view.update(cx, |v, _| (v.selection_paths(), v.renaming.is_some()));
+                let (paths, renaming) = view.update(cx, |v, _| {
+                    let paths = if v.location().cloud_address().is_some() { v.transfer_sources() } else { v.selection_paths() };
+                    (paths, v.renaming.is_some())
+                });
                 let target = self.other_pane(&view).and_then(|o| match o.read(cx).location() {
-                    Location::Path(p) if !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() => Some(p.to_string_lossy().into_owned()),
+                    loc if loc.cloud_address().is_some() => loc.cloud_address().map(|p| p.to_string_lossy().into_owned()),
+                    Location::Path(p) if !rf_core::hyperdrive::is_cloud(p) && !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() => Some(p.to_string_lossy().into_owned()),
                     _ => None,
                 });
                 match target {
@@ -4758,6 +4830,13 @@ impl Workspace {
                 QuickJumpEvent::TypedPath(raw) => {
                     if let Some(loc) = parse_location(raw) {
                         match loc {
+                            #[cfg(windows)]
+                            loc if loc.cloud_address().is_some() => {
+                                if this.picker.is_none() && crate::hyperdrive::enabled() {
+                                    this.navigate(loc, window, cx);
+                                }
+                                this.focus_active(window, cx);
+                            }
                             Location::Path(p) => {
                                 let tab = this.active_tab().clone();
                                 let probe = p.clone();
@@ -4928,7 +5007,7 @@ impl Workspace {
             ShelfEvent::Transfer(kind, items) => {
                 let dest = match self.active_tab().read(cx).location() {
                     Location::Path(p)
-                        if !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() =>
+                        if !rf_core::hyperdrive::is_cloud(p) && !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() =>
                     {
                         Some(p.clone())
                     }
@@ -5179,7 +5258,7 @@ impl Workspace {
             return;
         }
         let expanded = expand_env(text.trim());
-        if !rf_win::complete::completable(&expanded) {
+        if rf_core::hyperdrive::is_cloud(Path::new(&expanded)) || !rf_win::complete::completable(&expanded) {
             self.clear_suggestions();
             cx.notify();
             return;
@@ -7475,6 +7554,16 @@ impl Workspace {
     }
 
     fn enter_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A cloud folder has no index root. An empty root would search every local drive.
+        if self.active_tab().read(cx).location().cloud_address().is_some() {
+            self.finish_address_edit();
+            if self.filter_bar {
+                self.filter_input.update(cx, |s, cx| s.focus(window, cx));
+            } else {
+                self.toggle_filter_bar(window, cx);
+            }
+            return;
+        }
         self.search_mode = true;
         self.search_hist_sel = None;
         self.finish_address_edit();
@@ -7526,7 +7615,7 @@ impl Workspace {
         let in_folder = tab.location().path().is_some();
         // only the count is wanted here: selection_summary walks every selected entry (100,000 after Ctrl+A) on every frame
         let sel = tab.selected.len();
-        let has_sel = sel > 0;
+        let has_sel = sel > 0 && tab.location().cloud_address().is_none();
         // inside an archive opened like a folder the Extract button stands on the bar even when it is not turned on, and extracts that
         // archive whatever is selected in it: a ZIP opened by a double click had no way out but the right click on the file outside it
         let in_archive = tab.location().path().is_some_and(|p| crate::archive_view::open_archive_by_name(p).is_some());
@@ -7540,7 +7629,6 @@ impl Workspace {
         let in_shell = matches!(tab.location(), Location::Shell { .. });
         let can_organize = can_sort_or_filter(tab.location());
         let writable_sel = has_sel;
-        let renamable_sel = has_sel && !in_shell;
         // Ferry sends files from the disk: not a phone's items, nor an archive's (by the name alone: nothing is asked of the disk here)
         let ferry_sel = has_sel && in_folder && !in_shell && !tab.location().path().is_some_and(crate::archive_view::is_browsable_path_by_name);
         let preview_open = self.preview_open && !self.preview_no_room;
@@ -7550,7 +7638,14 @@ impl Workspace {
         let view_label = (windows_theme && self.viewport_w >= 1200.).then(|| crate::i18n::tx("Görünüm", "View"));
         let filter_on = self.filter_bar;
         let can_filter = filter_button_enabled(filter_on, tab.location());
-        let paste_ok = (in_folder || in_shell) && rf_win::clipboard::can_paste();
+        let cloud = tab.location().cloud_address().is_some() && !tab.loading && tab.error.is_none();
+        let renamable_sel = has_sel && !in_shell || cloud && sel == 1;
+        let transfer_sel = has_sel || cloud && sel > 0;
+        let paste_ok = if cloud {
+            crate::ops::cloud_clipboard() || rf_win::clipboard::has_files()
+        } else {
+            in_folder && crate::ops::cloud_clipboard() || (in_folder || in_shell) && rf_win::clipboard::can_paste()
+        };
         // (Settings > Appearance > Toolbar buttons: the pictures' size, issue 248)
         let icon_px = px(crate::toolbar_layout::icon_px(cx.global::<crate::settings::Settings>().toolbar_icon_size));
         // (Windows' own pictures in the Explorer look, and in the other one when asked for: issue 382)
@@ -7700,19 +7795,19 @@ impl Workspace {
                 }
                 "new" => on("new").then(|| {
                     let label = if windows_theme { crate::i18n::tx("Yeni", "New") } else { crate::i18n::t("Yeni") };
-                    drop("cb-new", L::CirclePlus, Some(label), "Yeni öğe", in_folder, look("new"), cx, |_, _| crate::ctx_menu::BarMenu::New).into_any_element()
+                    drop("cb-new", L::CirclePlus, Some(label), "Yeni öğe", in_folder || cloud, look("new"), cx, |_, _| crate::ctx_menu::BarMenu::New).into_any_element()
                 }),
                 "newfolder" => extra("newfolder").then(|| {
-                    cmd("cb-newfolder", L::FolderPlus, "Yeni klasör  (Ctrl+Shift+N)", in_folder, look("newfolder"), cx, |_, w, cx| w.dispatch_action(Box::new(NewFolder), cx)).into_any_element()
+                    cmd("cb-newfolder", L::FolderPlus, "Yeni klasör  (Ctrl+Shift+N)", in_folder || cloud, look("newfolder"), cx, |_, w, cx| w.dispatch_action(Box::new(NewFolder), cx)).into_any_element()
                 }),
                 "cut" => on("cut").then(|| {
-                    cmd("cb-cut", L::Scissors, "Kes  (Ctrl+X)", writable_sel, look("cut"), cx, |this, w, cx| {
+                    cmd("cb-cut", L::Scissors, "Kes  (Ctrl+X)", transfer_sel, look("cut"), cx, |this, w, cx| {
                         this.with_tab(cx, |v, cx| v.copy_to_clipboard(rf_win::fileops::Transfer::Move, w, cx))
                     })
                     .into_any_element()
                 }),
                 "copy" => on("copy").then(|| {
-                    cmd("cb-copy", L::Copy, "Kopyala  (Ctrl+C)", has_sel, look("copy"), cx, |this, w, cx| {
+                    cmd("cb-copy", L::Copy, "Kopyala  (Ctrl+C)", transfer_sel, look("copy"), cx, |this, w, cx| {
                         this.with_tab(cx, |v, cx| v.copy_to_clipboard(rf_win::fileops::Transfer::Copy, w, cx))
                     })
                     .into_any_element()
@@ -7726,7 +7821,7 @@ impl Workspace {
                 // the devices nearby in one click, as the right-click menu's "Ferry ile gönder" (off unless asked for)
                 "ferry" => extra("ferry").then(|| drop("cb-ferry", L::Send, None, "Ferry ile gönder", ferry_sel, look("ferry"), cx, |_, _| crate::ctx_menu::BarMenu::Ferry).into_any_element()),
                 "delete" => on("delete").then(|| {
-                    cmd("cb-delete", L::Trash, "Sil  (Del)", writable_sel, look("delete"), cx, |this, w, cx| this.with_tab(cx, |v, cx| v.delete_selected(false, w, cx))).into_any_element()
+                    cmd("cb-delete", L::Trash, "Sil  (Del)", transfer_sel, look("delete"), cx, |this, w, cx| this.with_tab(cx, |v, cx| v.delete_selected(false, w, cx))).into_any_element()
                 }),
                 "props" => on("props").then(|| {
                     cmd("cb-props", L::Wrench, "Özellikler  (Alt+Enter)", in_folder, look("props"), cx, |this, _, cx| {
@@ -8161,6 +8256,7 @@ impl Workspace {
             }));
         row = row.child(home_icon);
         let chevron = |id: (&'static str, usize), dir: Option<PathBuf>, p: &Palette, cx: &mut Context<Self>| {
+            let cloud = loc.cloud_address().is_some();
             div()
                 .id(id)
                 .h(px(CRUMB_H))
@@ -8173,14 +8269,16 @@ impl Workspace {
                 .on_hover({
                     let dir = dir.clone();
                     cx.listener(move |this, hovered: &bool, window, cx| {
-                        if *hovered {
+                        if *hovered && !cloud {
                             this.crumb_hovered(dir.clone(), window, cx);
                         }
                     })
                 })
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    this.crumb_menu(dir.clone(), window, cx);
+                    if !cloud {
+                        this.crumb_menu(dir.clone(), window, cx);
+                    }
                 }))
         };
         let mut prev_dir: Option<PathBuf> = None;
@@ -8856,6 +8954,101 @@ impl Workspace {
             .child(item)
     }
 
+    #[cfg(windows)]
+    fn cloud_accounts(&self, accounts: crate::hyperdrive::Accounts, p: &Palette, row_h: f32, cx: &Context<Self>) -> Option<AnyElement> {
+        use crate::hyperdrive::Accounts;
+        use rf_core::hyperdrive::CloudPath;
+        let label = match &accounts {
+            Accounts::Hidden => return None,
+            Accounts::Loading => t!("hyperdrive hesapları yükleniyor…"),
+            Accounts::Failed => t!("hyperdrive hesapları okunamadı"),
+            Accounts::Ready(names) if names.is_empty() => t!("hyperdrive hesabı yok"),
+            Accounts::Ready(_) => t!("hyperdrive hesapları"),
+        };
+        let rail = self.sidebar_rail;
+        let s = cx.global::<crate::settings::Settings>();
+        let explorer = s.windows_file_explorer_theme;
+        let scale = if s.sidebar_text_percent == 0 { 1. } else { f32::from(s.sidebar_text_percent.clamp(75, 125)) / 100. };
+        let size = if crate::settings::explorer_metrics() { 12. } else { 14. };
+        let row = || h_flex().flex_shrink_0().min_h(px(row_h)).items_center()
+            .when(rail, |d| d.justify_center())
+            .when(explorer && !rail, |d| d.pl(px(24.)).pr(px(8.)))
+            .when(!explorer || rail, |d| d.px_2())
+            .gap(if explorer { px(4.) } else { px(8.) });
+        let text = || div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis();
+        let loading = matches!(accounts, Accounts::Loading);
+        let tip = match &accounts {
+            Accounts::Failed => format!("{label} · {}", t!("Yeniden dene")),
+            Accounts::Ready(names) if names.is_empty() => format!("{label} · {}", t!("hyperdrive hesaplarını yenile")),
+            Accounts::Ready(_) => t!("hyperdrive hesaplarını yenile").to_string(),
+            _ => label.to_string(),
+        };
+        let mut list = v_flex().flex_shrink_0().child(
+            row().id("sb-hyperdrive-refresh").text_color(p.text_secondary).text_size(px(12. * scale))
+                .aria_label(tip.clone())
+                .tooltip(move |_, cx| rf_ui::tooltip::text(tip.clone(), cx))
+                .when(!loading, |d| d.role(Role::Button).rounded(theme::RADIUS_SM).cursor_pointer()
+                    .hover(|s| s.bg(p.hover)).on_click(|_, _, cx| crate::hyperdrive::refresh(true, cx)))
+                .when(!rail, |d| d.child(text().child(label)))
+                .child(Icon::new(if loading { L::LoaderCircle } else { L::RefreshCw }).size(px(16.))),
+        );
+        // The regular place row also accepts drops and offers Windows shell actions.
+        let extra = crate::hyperdrive::mount::extra_rows(&accounts);
+        let names: &[String] = match &accounts { Accounts::Ready(names) => names, _ => &[] };
+        if matches!(accounts, Accounts::Ready(_)) {
+            let add = t!("hyperdrive hesabı ekle");
+            list = list.child(
+                row().id("sb-hyperdrive-add").role(Role::Button).aria_label(add)
+                    .tooltip(move |_, cx| rf_ui::tooltip::text(add, cx))
+                    .rounded(theme::RADIUS_SM).cursor_pointer().hover(|s| s.bg(p.hover))
+                    .on_click(|_, w, cx| crate::hyperdrive::account::show(w, cx))
+                    .child(Icon::new(L::Plus).size(px(16.)).text_color(p.accent))
+                    .when(!rail, |d| d.child(text().text_size(px(size * scale)).text_color(p.text).child(add))),
+            );
+        }
+        if !names.is_empty() || !extra.is_empty() {
+            let active = self.active_tab().read(cx).location().cloud_address().and_then(CloudPath::parse);
+            for (i, name) in names.iter().chain(&extra).enumerate() {
+                // An account removed during an upload still needs its unmount button.
+                let root = CloudPath::root(name).filter(|_| i < names.len());
+                let tip = if rf_core::hyperdrive::drive_letter(name) {
+                    t!("rclone tek harfli hesap adını sürücü harfi olarak okur. Bu hesabı hyperdrive ile kullanmak için rclone'da yeniden adlandırın.").to_string()
+                } else {
+                    name.clone()
+                };
+                let account = row().id(("sb-hyperdrive", i)).role(Role::ListItem).aria_label(name.clone())
+                        .when(root.is_none(), |d| d.opacity(0.5))
+                        .when(active.as_ref().is_some_and(|a| a.remote() == name), |d| d.bg(p.selection))
+                        .when_some(root, |d, root| d.cursor_pointer().hover(|s| s.bg(p.hover))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.navigate(Location::Path(root.address()), window, cx);
+                                this.focus_active(window, cx);
+                            })))
+                        .tooltip(move |_, cx| rf_ui::tooltip::text(tip.clone(), cx))
+                        .child(Icon::new(L::Cloud).size(px(if rail { 18. } else { 16. })).text_color(p.accent))
+                        .when(!rail, |d| d.child(text().text_size(px(size * scale)).text_color(p.text).child(name.clone())));
+                if let Some(control) = crate::hyperdrive::mount::control(name) {
+                    let tip = control.label(name);
+                    let icon = if control.busy() { L::LoaderCircle } else if control.letter.is_some() { L::Eject } else { L::HardDrive };
+                    let name = name.clone();
+                    let button = h_flex().id(("sb-hyperdrive-drive", i)).role(Role::Button).aria_label(tip.clone())
+                        .justify_center().gap_1().min_h(px(row_h)).px_2().flex_shrink_0().rounded(theme::RADIUS_SM)
+                        .text_color(p.text_secondary).text_size(px(12. * scale))
+                        .tooltip(move |_, cx| rf_ui::tooltip::text(tip.clone(), cx))
+                        .when(!control.busy(), |d| d.cursor_pointer().hover(|s| s.bg(p.hover))
+                            .on_click(move |_, w, cx| control.click(&name, w, cx)))
+                        .when_some(control.letter.filter(|_| !rail), |d, letter| d.child(format!("{letter}:")))
+                        .child(Icon::new(icon).size(px(15.)));
+                    list = list.child(div().flex().when(rail, |d| d.flex_col())
+                        .child(account.when(!rail, |d| d.flex_1().min_w_0())).child(button));
+                } else {
+                    list = list.child(account);
+                }
+            }
+        }
+        Some(list.into_any_element())
+    }
+
     fn render_sidebar(&mut self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         // (the places' rows are recorded again as they are made, for the keyboard of Tab's round: see `sidebar_key`)
         self.sidebar_kb_rows.borrow_mut().clear();
@@ -9390,10 +9583,20 @@ impl Workspace {
             }
         }
         let cloud = visible_places(self.places.read(cx).cloud.clone(), &cx.global::<crate::settings::Settings>().hidden_places);
-        if !cloud.is_empty() && shown("cloud") {
+        #[cfg(windows)]
+        let accounts = if self.picker.is_none() && shown("cloud") && cx.global::<crate::settings::Settings>().hyperdrive_enabled {
+            crate::hyperdrive::accounts(cx)
+        } else {
+            crate::hyperdrive::Accounts::Hidden
+        };
+        #[cfg(windows)]
+        let has_accounts = accounts != crate::hyperdrive::Accounts::Hidden;
+        #[cfg(not(windows))]
+        let has_accounts = false;
+        if (!cloud.is_empty() || has_accounts) && shown("cloud") {
             col = col.child(self.sidebar_fold(header(t!("Bulut ve Linux")), t!("Bulut ve Linux"), "cloud", folded("cloud"), rail, p, cx));
         }
-        if !cloud.is_empty() && shown("cloud") && !folded("cloud") {
+        if shown("cloud") && !folded("cloud") {
             for (i, c) in cloud.into_iter().enumerate() {
                 let loc = Location::Path(c.path.clone());
                 let active = cur == loc;
@@ -9413,6 +9616,11 @@ impl Workspace {
                     names,
                     c.shell_icon.as_deref(),
                 ));
+            }
+            #[cfg(windows)]
+            if has_accounts {
+                let row_h = sidebar_row_height(if metrics && !rail { 32. } else if explorer_look || rail { 36. } else { 32. }, compact, medium, extra_compact);
+                col = col.children(self.cloud_accounts(accounts, p, row_h, cx));
             }
         }
         let libraries = self.places.read(cx).libraries.clone();
@@ -9701,7 +9909,7 @@ impl Workspace {
     fn render_statusbar(&mut self, p: &Palette, strip_bar_w: Option<f32>, window: AnyWindowHandle, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let in_folder = {
             let loc = self.active_tab().read(cx).location();
-            loc.path().is_some() || matches!(loc, Location::Tag(_) | Location::Library { .. })
+            loc.path().is_some() || loc.cloud_address().is_some() || matches!(loc, Location::Tag(_) | Location::Library { .. })
         };
         let dur_enabled = cx.global::<crate::settings::Settings>().statusbar_media_duration;
         self.active_tab().update(cx, |tab, cx| tab.sync_selection_duration(in_folder && dur_enabled, cx));
@@ -11061,6 +11269,16 @@ fn render_backend_badge(p: &Palette) -> impl IntoElement + use<> {
 /// "C:\Users\x" → [("C:", C:\), ("Users", C:\Users), ("x", C:\Users\x)]
 /// The address bar's crumbs: one per folder of `path`, named as Explorer names them, or with `real` as on the disk (issue 442).
 fn breadcrumbs(path: &Path, real: bool) -> Vec<(String, Location)> {
+    if rf_core::hyperdrive::is_cloud(path) {
+        let mut crumbs = Vec::new();
+        let mut folder = rf_core::hyperdrive::CloudPath::parse(path);
+        while let Some(c) = folder {
+            crumbs.push((c.name().to_string(), Location::Path(c.address())));
+            folder = c.parent();
+        }
+        crumbs.reverse();
+        return crumbs;
+    }
     // A server without a share (`\\synology`) is no UNC prefix to Rust: its parts are a root and a name, and rebuilt from them
     // the crumb led to `\synology`, which a pin then kept (discussion 737). It is one crumb, the server itself.
     if let Some(server) = rf_win::network::server_root(path) {
@@ -11120,6 +11338,9 @@ pub(crate) fn untargeted_launch_tab(settings: &crate::settings::Settings) -> Loc
 
 fn parse_location(text: &str) -> Option<Location> {
     let t = text.trim().trim_matches('"');
+    if cfg!(windows) && rf_core::hyperdrive::is_cloud(Path::new(t)) {
+        return rf_core::hyperdrive::CloudPath::parse(Path::new(t)).map(|p| Location::Path(p.address()));
+    }
     if t.is_empty() {
         return None;
     }
@@ -11954,7 +12175,7 @@ impl Render for Workspace {
         // the pane shows them too, issue 2351)
         let previewable = {
             let loc = self.active_tab().read(cx).location();
-            loc.path().is_some() || matches!(loc, Location::Search { .. })
+            loc.path().is_some() || loc.cloud_address().is_some() || matches!(loc, Location::Search { .. })
         };
         let content_left_border_w = if windows_theme { 0. } else { CONTENT_BORDER_W };
         let content_right_inset_w = if !windows_theme && !compact { CONTENT_BORDER_W + CONTENT_CARD_RIGHT_MARGIN_W } else { 0. };
@@ -11965,6 +12186,8 @@ impl Render for Workspace {
             && normal_narrow_preview_fits(preview_bottom, room_for_preview, main_row_width);
         let has_room = room_for_preview || floating_preview || force_normal_preview;
         let pane_shown = self.preview_open && self.compact.is_none() && has_room && previewable;
+        #[cfg(windows)]
+        self.sync_cloud_preview(pane_shown, window.is_window_active(), cx);
         let right_preview_width = docked_right_preview_width(
             pane_shown,
             preview_bottom,
@@ -12067,7 +12290,7 @@ impl Render for Workspace {
             // name) takes the keyboard, and the rename box closed (issue 653: Tab renaming stopped with the preview pane open). It
             // follows once the rename ends.
             if self.active_tab().read(cx).renaming.is_none() {
-                let target = self.active_tab().read(cx).preview_target();
+                let target = self.pane_target(cx);
                 self.preview.update(cx, |pv, cx| pv.set_target(target, cx));
             }
             let pair = self.preview_pair(cx);
@@ -12085,7 +12308,7 @@ impl Render for Workspace {
                         .shadow_lg()
                         .border_l_1()
                         .border_color(p.divider)
-                        .child(self.preview.clone())
+                        .child(self.pane_content(&p, cx))
                         .on_key_down(cx.listener(Self::preview_key))
                         .child(resize_handle("preview-resize", ResizePreview, true)),
                 )
@@ -12098,7 +12321,7 @@ impl Render for Workspace {
                         .relative()
                         .border_l_1()
                         .border_color(p.divider)
-                        .child(self.preview.clone())
+                        .child(self.pane_content(&p, cx))
                         .on_key_down(cx.listener(Self::preview_key))
                         .child(resize_handle("preview-resize", ResizePreview, true)),
                 )
@@ -12699,6 +12922,22 @@ mod tests {
         assert_eq!(tab_path_shown(r"C:\a\abcdefghijklmnopqrstuvwxyz", 150., &measure), r"C:\…pqrstuvwxyz");
         // a share keeps its server and share names
         assert_eq!(tab_path_shown(r"\\synology\series\a very long folder name\episode", 300., &measure), r"\\synology\series\…\episode");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cloud_crumbs_and_restored_tabs_keep_the_account() {
+        let loc = parse_location(r"RCLONE:Work@home:\Photos\İzmir").unwrap();
+        assert_eq!(super::session_place(&super::session_text(&loc)), loc);
+        assert!(super::tab_terminal_dir(&loc).is_none());
+        assert!(parse_location("rclone:C:Windows").is_none());
+        assert!(parse_location("rclone:work:../other").is_none());
+        let crumbs = breadcrumbs(loc.cloud_address().unwrap(), false);
+        assert_eq!(crumbs, vec![
+            ("Work@home".into(), Location::Path("rclone:Work@home:".into())),
+            ("Photos".into(), Location::Path("rclone:Work@home:Photos".into())),
+            ("İzmir".into(), loc),
+        ]);
     }
 
     #[test]
@@ -13692,7 +13931,7 @@ fn dual_pane_allowed(is_picker: bool, is_settings: bool) -> bool {
 /// Whether the Sort & Group menu and the Filter bar apply to `loc`: disk folders and virtual shell folders such as a connected phone
 /// (issue 1084).
 fn can_sort_or_filter(loc: &Location) -> bool {
-    loc.path().is_some() || matches!(loc, Location::Shell { .. })
+    loc.path().is_some() || loc.cloud_address().is_some() || matches!(loc, Location::Shell { .. })
 }
 
 /// Cycles between double-click (`Never`) and single-click (`Always`) opening for the shortcut (issue 2232).

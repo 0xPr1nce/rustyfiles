@@ -151,13 +151,23 @@ impl Workspace {
             cx.notify();
             return;
         };
+        // Even a disabled account must never reach relative resolution or the command runner.
+        if loc.cloud_address().is_some() {
+            #[cfg(windows)]
+            if self.picker.is_none() && crate::hyperdrive::enabled() {
+                self.navigate(loc, window, cx);
+            }
+            self.focus_active(window, cx);
+            cx.notify();
+            return;
+        }
         let typed = match &loc {
             Location::Path(p) => p.clone(),
             _ => PathBuf::new(),
         };
         let tab = self.active_tab().clone();
         let open_dir = match tab.read(cx).location() {
-            Location::Path(p) if !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() && crate::archive_view::split(p).is_none() => Some(p.clone()),
+            Location::Path(p) if !rf_core::hyperdrive::is_cloud(p) && !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() && crate::archive_view::split(p).is_none() => Some(p.clone()),
             _ => None,
         };
         if self.picker.is_some() {

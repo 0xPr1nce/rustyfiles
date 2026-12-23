@@ -310,6 +310,11 @@ pub(crate) fn window_theme_changed(old: &Settings, new: &Settings) -> bool {
 pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
     let old = cx.global::<Settings>().clone();
     cx.update_global::<Settings, _>(|s, _| f(s));
+    #[cfg(windows)]
+    if old.hyperdrive_enabled && !cx.global::<Settings>().hyperdrive_enabled
+        && crate::hyperdrive::mount::defer(crate::hyperdrive::mount::End::Disable, cx) {
+        cx.update_global::<Settings, _>(|s, _| s.hyperdrive_enabled = true);
+    }
     let s = cx.global::<Settings>().clone();
     let window_changed = window_theme_changed(&old, &s);
     let directlook_reload = window_changed
@@ -321,6 +326,10 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
     }
     if s.state_api != old.state_api {
         crate::state_api::apply(s.state_api, cx);
+    }
+    #[cfg(windows)]
+    if s.hyperdrive_enabled != old.hyperdrive_enabled && !crate::background::side_process() && !crate::background::one_shot() {
+        crate::hyperdrive::apply(s.hyperdrive_enabled, cx);
     }
     s.apply_side_effects();
     if window_changed {
