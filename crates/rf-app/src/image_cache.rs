@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use futures::StreamExt;
 use futures::channel::mpsc;
-use gpui_kit::*;
+use gpui::*;
 use rf_core::Entry;
 use rf_win::thumbs::{Bgra, Kind, Request, Response, ThumbPool, folder_has_own_icon, has_unique_icon};
 
@@ -28,6 +28,12 @@ const FAILED_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(3
 
 fn failed_retry_due(failed_at: std::time::Instant, now: std::time::Instant) -> bool {
     now.duration_since(failed_at) >= FAILED_RETRY_AFTER
+}
+
+/// Whether a picture that could not be made is asked for again: the one in the preview pane every time, a tile's or a row's
+/// once. One refusal from the shell left a file's tile without its picture until the program was started again.
+fn retries(urgent: bool, is_thumb: bool, retried: &mut HashSet<u64>, key: u64) -> bool {
+    urgent || (is_thumb && retried.insert(key))
 }
 
 /// Result of a freedesktop-pack lookup. `Native` hands the row back to the shell icon path;
@@ -62,14 +68,32 @@ pub struct ImageCache {
     tick: u64,
     /// Evicted images whose GPU atlas tiles must be released (see `release_evicted`).
     evicted: Vec<Arc<RenderImage>>,
+    /// The tiles and rows whose picture failed once and was given its second try (see `retries`).
+    retried: HashSet<u64>,
     /// Pixel budget for thumbnails: Settings → Advanced → thumbnail cache (64 MB unless the user
     /// chose another). By bytes, not count: a 4K screen of small tiles shows hundreds at once (a
     /// count cap would evict on-screen images every frame), large tiles cost ~300 KB each.
     budget: usize,
     /// What the settings page shows about this cache (see `thumb_cache`).
     stats: Arc<crate::thumb_cache::CacheStats>,
+    /// The keys of the pictures of a phone's items asked for so far ([`Self::device_thumb`]): the ones that failed are asked again
+    /// after the folder is read again ([`Self::retry_failed_device_thumbs`]).
+    device_keys: std::collections::HashSet<u64>,
     _task: Task<()>,
     _settings_sub: Subscription,
+}
+
+/// How many pictures of a phone's items were asked of the shell in this process ([`ImageCache::device_thumb`]); the log of a folder
+/// read again says how many were asked since, so a test can tell that the unchanged items' pictures were kept.
+pub static DEVICE_THUMB_REQUESTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The cache key of the picture of a phone's item (an item of a shell folder with no file on disk): its parsing name, which holds the
+/// phone's object id and stays the same while the object is there, its size and time, and the pixels asked for. WHY not the
+/// `"shell"` key of [`ImageCache::shell_icon`]: that one holds the folder icons' generation, which every F5 moves on, so a refresh of
+/// a phone's folder asked the phone again for every picture in it, one by one over USB, and the user waited for the whole folder
+/// again after deleting one photo. A changed item (another size or time) gets a new picture; an unchanged one keeps its own.
+pub(crate) fn device_thumb_key(parsing: &str, size: u64, modified_ms: i64, px: u32) -> u64 {
+    key_of(&[&"device-thumb", &parsing, &size, &modified_ms, &px])
 }
 
 fn cost(bytes: usize) -> usize {
@@ -115,7 +139,13 @@ const FOLDER_PREVIEW_MIN: u32 = ICON_PX;
 /// were it the list's key, a tile the list had already queued at the same size would answer the pane's request
 /// "pending" and the pane would wait behind the list again (no size is shared today; this keeps it so).
 fn file_picture_key(pane: bool, dir: &Path, name: &str, modified_ms: &impl Hash, size: impl Hash) -> u64 {
-    key_of(&[&(if pane { "pane" } else { "thumb" }), &dir, &name, modified_ms, &size])
+    // (a program's or a shortcut's picture is asked for again after F5, as its row icon is)
+    let generation = if rf_win::thumbs::has_own_picture(name) { FOLDER_ICON_GEN.load(std::sync::atomic::Ordering::Relaxed) } else { 0 };
+    key_of(&[&(if pane { "pane" } else { "thumb" }), &dir, &name, modified_ms, &size, &generation])
+}
+
+fn shell_state_key(parsing: &str, px: u32, state: u8, fit: Option<u32>) -> u64 {
+    key_of(&[&"shell-state", &parsing, &px, &state, &fit])
 }
 
 /// Changes when the icons of customised folders are to be asked for again (`refresh_folder_icons`).
@@ -324,7 +354,17 @@ impl ImageCache {
                                     }
                                     Slot::Ready(img)
                                 }
-                                None if r.urgent => Slot::FailedAt(std::time::Instant::now()),
+                                None if retries(r.urgent, c.thumb_use.contains_key(&r.key), &mut c.retried, r.key) => {
+                                    // (nothing else may draw again by then: the retry is made by the next draw)
+                                    if !r.urgent {
+                                        cx.spawn(async move |this, cx| {
+                                            cx.background_executor().timer(FAILED_RETRY_AFTER).await;
+                                            let _ = this.update(cx, |_, cx| cx.notify());
+                                        })
+                                        .detach();
+                                    }
+                                    Slot::FailedAt(std::time::Instant::now())
+                                }
                                 None => Slot::Failed,
                             };
                             c.map.insert(r.key, slot);
@@ -360,8 +400,10 @@ impl ImageCache {
             thumb_ready: 0,
             tick: 0,
             evicted: Vec::new(),
+            retried: HashSet::new(),
             budget: crate::thumb_cache::budget(cx),
             stats,
+            device_keys: std::collections::HashSet::new(),
             _task: task,
             _settings_sub: sub,
         }
@@ -395,6 +437,7 @@ impl ImageCache {
                 false
             }
         });
+        self.retried.clear();
         let mut bytes = 0usize;
         for k in dropped_keys {
             if let Some((_, b)) = self.thumb_use.remove(&k) {
@@ -885,16 +928,59 @@ impl ImageCache {
 
     /// [`shell_icon_state`](Self::shell_icon_state) for a picture drawn `px` big in the interface's pixels (see [`Self::shell_icon_ui`]).
     pub fn shell_icon_state_ui(&mut self, parsing: &str, px: u32, state: u8, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
-        self.shell_icon_state(parsing, ui_px(px), state, cx)
+        self.shell_icon_state(parsing, ui_px(px), state, None, cx)
+    }
+
+    /// The thumbnail of a phone's photo or video in the file list, by its parsing name (see [`device_thumb_key`]): kept across the
+    /// folder's listings, so that reading the folder again after a delete or F5 asks the phone only for new or changed items.
+    pub fn device_thumb(&mut self, parsing: &str, size: u64, modified_ms: i64, px: u32, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+        let key = device_thumb_key(parsing, size, modified_ms, px);
+        self.device_keys.insert(key);
+        let asked = !self.map.contains_key(&key);
+        let path = std::path::PathBuf::from(parsing);
+        let r = self.lookup(key, || Request::new(key, path, px, Kind::Thumbnail), true);
+        if asked && matches!(self.map.get(&key), Some(Slot::Pending)) {
+            let n = DEVICE_THUMB_REQUESTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            log::debug!("device thumb: asked the shell for {parsing} at {px} px ({n} so far)");
+        }
+        self.evict_over_budget();
+        self.release_evicted(cx);
+        r
+    }
+
+    /// The phone's pictures that could not be made are asked again when they are drawn next: called after the folder was read again
+    /// (a picture that failed while the phone was busy stayed an icon for good). The ones that were made are kept. The limits of
+    /// `rf_win::thumb_limit` still apply to the new asks. How many were let go.
+    pub fn retry_failed_device_thumbs(&mut self) -> usize {
+        let before = self.map.len();
+        let keys = &self.device_keys;
+        self.map.retain(|k, s| !(keys.contains(k) && matches!(s, Slot::Failed | Slot::FailedAt(_))));
+        before - self.map.len()
     }
 
     /// [`shell_icon`](Self::shell_icon) for a place whose picture depends on a state the shell keeps (the Recycle Bin: full or empty).
     /// The state is part of the key, so a picture made for one state is never shown for the other and a change of state asks the
     /// shell again; `shell_icon` itself keeps one picture for ever.
-    pub fn shell_icon_state(&mut self, parsing: &str, px: u32, state: u8, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
-        let key = key_of(&[&"shell-state", &parsing, &px, &state]);
-        let path = std::path::PathBuf::from(parsing);
-        let r = self.lookup(key, || Request::new(key, path, px, Kind::Thumbnail), true);
+    /// The desktop gives the box in physical pixels so even a larger shell bitmap is filtered before painting.
+    pub fn shell_icon_state(&mut self, parsing: &str, px: u32, state: u8, fit: Option<u32>, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+        let key = shell_state_key(parsing, px, state, fit);
+        let r = self.lookup(key, || {
+            let mut req = Request::new(key, PathBuf::from(parsing), px, Kind::Thumbnail);
+            req.fit = fit;
+            req
+        }, true);
+        self.evict_over_budget();
+        self.release_evicted(cx);
+        r
+    }
+
+    /// A folder's icon for its tab, `px` big in the interface's pixels. Never its preview: that of a big folder takes seconds,
+    /// and the tab showed the stand-in picture meanwhile.
+    pub fn tab_icon(&mut self, path: PathBuf, px: u32, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+        let px = ui_px(px);
+        let generation = FOLDER_ICON_GEN.load(std::sync::atomic::Ordering::Relaxed);
+        let key = key_of(&[&"tab-icon", &path, &px, &generation]);
+        let r = self.lookup(key, || Request::new(key, path, px, Kind::Icon), true);
         self.evict_over_budget();
         self.release_evicted(cx);
         r
@@ -1068,6 +1154,13 @@ fn is_windows_default_folder_resource(dll_lower: &str, index: i32) -> bool {
     }
 }
 
+/// Whether an icon out of `OneDrive.exe` is a folder colour the user picked in OneDrive's "Folder colour" menu (issue 4699), not
+/// OneDrive's own sync stamp (issue 2496). In OneDrive 26.218, as the reporter listed them: icons 0-7 are the stamps, 8-67 the
+/// colours, 68 the Microsoft 365 logo (not checked on this PC, which has no OneDrive).
+fn onedrive_folder_colour(index: i32) -> bool {
+    (8..=67).contains(&index)
+}
+
 /// Whether `info` from `desktop.ini` represents a real, present user-chosen folder icon rather than
 /// a built-in Windows folder type (`Music`, `Pictures`, ...) or OneDrive's automatic sync stamp.
 fn folder_icon_is_real(info: &rf_win::folder_custom::FolderIcon, folder: &Path) -> bool {
@@ -1081,7 +1174,8 @@ fn folder_icon_is_real(info: &rf_win::folder_custom::FolderIcon, folder: &Path) 
         return false;
     }
     let file_name = raw.file_name().and_then(|n| n.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
-    if file_name == "onedrive.exe" {
+    // (OneDrive's sync stamp is left out; a folder colour picked in OneDrive's menu goes through the same checks as any icon)
+    if file_name == "onedrive.exe" && !onedrive_folder_colour(info.index) {
         return false;
     }
     let is_sys_dll = matches!(file_name.as_str(), "imageres.dll" | "shell32.dll" | "windows.storage.dll");
@@ -1159,6 +1253,22 @@ mod tests {
     use super::{FAILED_RETRY_AFTER, cost, failed_retry_due, file_picture_key, folder_icon_is_real, folder_icon_shows_on_pin, folder_keeps_shell_icon, forget_pending, refresh_folder_icons, row_icon_px, set_ui_scale, shell_own_picture};
     use crate::settings::IconThemePref;
 
+    /// A phone's picture keeps its key across the folder's listings and across F5 (the folder icons' generation is not in it), and
+    /// gets a new one when the item changed or another size is asked.
+    #[test]
+    fn a_phones_picture_keeps_its_key_until_the_item_changes() {
+        use super::device_thumb_key;
+        let photo = r"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\\\?\usb#phone\SID-{10001,,114154254336}\{88C035FA-0000-0000-0000-000000000000}";
+        let k = device_thumb_key(photo, 2_048_000, 1_700_000_000_000, 160);
+        refresh_folder_icons();
+        assert_eq!(device_thumb_key(photo, 2_048_000, 1_700_000_000_000, 160), k, "F5 keeps it");
+        assert_ne!(device_thumb_key(photo, 2_048_001, 1_700_000_000_000, 160), k, "another size: changed");
+        assert_ne!(device_thumb_key(photo, 2_048_000, 1_700_000_000_001, 160), k, "another time: changed");
+        assert_ne!(device_thumb_key(photo, 2_048_000, 1_700_000_000_000, 256), k, "another size of picture");
+        let other = photo.replace("88C035FA", "88C035FB");
+        assert_ne!(device_thumb_key(&other, 2_048_000, 1_700_000_000_000, 160), k, "another object");
+    }
+
     /// Native mode keeps per-folder keys for any READONLY/SYSTEM folder so `Music`, `Videos` and custom folders
     /// never share or poison the plain folder slot (`"dir"` / `"dirL"`).
     #[test]
@@ -1174,6 +1284,17 @@ mod tests {
     }
     use std::collections::HashMap;
     use std::path::Path;
+
+    #[test]
+    fn a_fitted_system_icon_keeps_its_own_size_and_state() {
+        use super::shell_state_key;
+        let key = shell_state_key("bin", 48, 1, Some(48));
+        assert_eq!(key, shell_state_key("bin", 48, 1, Some(48)));
+        assert_ne!(key, shell_state_key("bin", 48, 1, None));
+        assert_ne!(key, shell_state_key("bin", 48, 1, Some(36)));
+        assert_ne!(key, shell_state_key("bin", 60, 1, Some(60)));
+        assert_ne!(key, shell_state_key("bin", 48, 2, Some(48)));
+    }
 
     /// A row's icon is asked at the pixels it is drawn at, so that Windows hands over the drawing made for that size.
     #[test]
@@ -1352,6 +1473,15 @@ mod tests {
 
     /// F5/Properties must reread the ini: removing an icon frees the folder for the pack.
     #[test]
+    fn a_tile_that_failed_is_asked_for_once_more() {
+        let mut retried = std::collections::HashSet::new();
+        assert!(super::retries(false, true, &mut retried, 1));
+        assert!(!super::retries(false, true, &mut retried, 1), "once only");
+        assert!(super::retries(true, true, &mut retried, 1), "the preview pane every time");
+        assert!(!super::retries(false, false, &mut retried, 2), "a generic icon is not a picture");
+    }
+
+    #[test]
     fn refreshing_rereads_a_removed_icon() {
         use rf_core::{Entry, EntryKind};
         let root = std::env::temp_dir().join(format!("rf-icon-refresh-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
@@ -1412,5 +1542,14 @@ mod tests {
         assert!(!folder_icon_shows_on_pin(&icon(r"%SystemRoot%\System32\shell32.dll", 3, false), root), "the plain folder");
         assert!(!folder_icon_shows_on_pin(&icon(r"C:\Program Files\Microsoft OneDrive\OneDrive.exe", 7, false), root), "the OneDrive stamp");
         assert!(!folder_icon_shows_on_pin(&icon(r"D:\gone\my.ico", 0, false), root), "a missing icon file");
+    }
+
+    /// Issue 4699: a colour picked in OneDrive's "Folder colour" menu is an icon of OneDrive.exe too, but not its sync stamp.
+    #[test]
+    fn a_onedrive_folder_colour_is_not_taken_for_its_sync_stamp() {
+        assert!(super::onedrive_folder_colour(45), "the reporter's colour, OneDrive.exe,45");
+        assert!(super::onedrive_folder_colour(8) && super::onedrive_folder_colour(67));
+        assert!(!super::onedrive_folder_colour(7) && !super::onedrive_folder_colour(0), "the stamps");
+        assert!(!super::onedrive_folder_colour(68), "the Microsoft 365 logo");
     }
 }

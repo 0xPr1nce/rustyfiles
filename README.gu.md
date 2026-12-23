@@ -6,6 +6,7 @@
   <a href="README.de.md">Deutsch</a> ·
   <a href="README.es.md">Español</a> ·
   <a href="README.fr.md">Français</a> ·
+  <a href="README.ar.md">العربية</a> ·
   <a href="README.pt-BR.md">Português (Brasil)</a> ·
   <a href="README.ru.md">Русский</a> ·
   <a href="README.tr.md">Türkçe</a> ·
@@ -54,6 +55,9 @@
   <sub>આ એક જ વ્યક્તિ દ્વારા વિકસાવવામાં આવે છે. જો rustyfiles તમારું રોજિંદું ફાઇલ મેનેજર બની જાય, તો કોઈપણ સહયોગ મદદરૂપ થશે.</sub>
 </p>
 
+> [!WARNING]
+> **Microsoft Defender અને કેટલાક અન્ય એન્ટીવાયરસ પ્રોગ્રામ ડાઉનલોડને ટ્રોજન તરીકે બતાવી શકે છે. આ ખોટી ચેતવણી (false positive) છે.** જો Defender અથવા તમારું બ્રાઉઝર ડાઉનલોડ કરેલી ફાઇલ દૂર કરે, તો [SourceForge મિરર](https://sourceforge.net/projects/rustyfiles/) અજમાવો: ઘણા લોકોએ જણાવ્યું છે કે એ જ રિલીઝ ત્યાંથી ચેતવણી વિના ડાઉનલોડ થાય છે. વિગતો: [#1200](https://github.com/gelenmedya/rustyfiles/issues/1200).
+
 > [!IMPORTANT]
 > **rustyfiles ફક્ત આ રિપોઝીટરીના [Releases](https://github.com/gelenmedya/rustyfiles/releases),
 > [rustyfiles.com](https://rustyfiles.com) (જે અહીં લિંક કરે છે) અથવા તેના [Scoop બકેટ](https://github.com/gelenmedya/scoop-rustyfiles) પરથી જ મેળવો.**
@@ -92,7 +96,7 @@
   <img alt="ટૅબ્સ, પાથ બાર અને સાઇડબારમાં પિન કરેલા ફોલ્ડર્સ સાથે ડિટેલ્સ વ્યૂમાં Projects ફોલ્ડર બતાવતું rustyfiles; ડેસ્કટોપ વૉલપેપર પર વિન્ડો કાચ જેવી દેખાય છે" src="docs/readme/projects-light.png" width="100%">
 </picture>
 
-<sub>પ્રાયોગિક HyperGlass બેકગ્રાઉન્ડ સાથે Windows (સેટિંગ્સ › દેખાવ). ડિફોલ્ટ રૂપે એક્સપ્લોરરની જેમ Mica હોય છે.</sub>
+<sub>HyperGlass બેકગ્રાઉન્ડ સાથે Windows, ફક્ત GPU (સેટિંગ્સ › દેખાવ). ડિફોલ્ટ રૂપે એક્સપ્લોરરની જેમ Mica હોય છે.</sub>
 
 ## ઝડપ (Speed)
 
@@ -290,7 +294,7 @@ AirDrop ની જેમ જ, એક જ નેટવર્ક પર તમા�
 
 rustyfiles નું પોતાનું ડાઉનલોડ મેનેજર, એક ઍડ-ઑન: સેટિંગ્સ › ઍડ-ઑન્સ › HyperDownload › **ઇન્સ્ટોલ કરો**. એક જ સમયે અનેક કનેક્શન્સ દ્વારા એક ફાઇલ, જ્યાં અટક્યું હતું ત્યાંથી રોકવું અને ફરીથી શરૂ કરવું, ટોરેન્ટ્સ અને મેગ્નેટ લિંક્સ, એક ડાઉનલોડ પૃષ્ઠ, અને એવા વીડિયો જે ડાઉનલોડ પૂર્ણ થાય તે પહેલાં DirectLook માં ચાલવા લાગે છે. આ એક અલગ પ્રોગ્રામ છે ([સોર્સ કોડ](https://github.com/gelenmedya/hyperdownload), MIT), જે ફક્ત ત્યારે જ ડાઉનલોડ થાય છે જ્યારે તમે 'ઇન્સ્ટોલ કરો' પર ક્લિક કરો છો, પહેલા તેના SHA-256 થી તેની તપાસ કરવામાં આવે છે અને તેને કોઈપણ સમયે દૂર કરી શકાય છે.
 
-## Windows પર પ્રાયોગિક: HyperGlass, Dock અને ડેસ્કટોપ
+## Windows પર: HyperGlass (ફક્ત GPU), અને પ્રાયોગિક Dock અને ડેસ્કટોપ
 
 ડિફોલ્ટ રૂપે બંધ અને પ્રારંભિક તબક્કામાં: બે મોનિટરવાળા કમ્પ્યુટર પર નિર્મિત અને પરીક્ષણ કરાયેલ. થોડી ખામીઓની અપેક્ષા રાખો અને કૃપા કરીને અમને જણાવો કે તમને શું મળે છે. એક્સપ્લોરર નીચે ચાલતું રહે છે; ડિસ્ક પર Windows ની કોઈપણ વસ્તુને દૂર કરવામાં કે બદલવામાં આવતી નથી.
 
@@ -314,7 +318,7 @@ rustyfiles નું પોતાનું ડાઉનલોડ મેનેજ
 
 ## ઇન્સ્ટોલેશન (Installation)
 
-> **rustyfiles ને ફક્ત આ રિપોઝીટરીના Releases, [rustyfiles.com](https://rustyfiles.com), winget અથવા Scoop પરથી જ ડાઉનલોડ કરો.** rustyfiles.org અને આ પ્રકારની અન્ય સાઇટ્સ અમારી નથી: rustyfiles.org એક છુપાયેલા ક્રિપ્ટોકરન્સી માઇનર ([#1204](https://github.com/gelenmedya/rustyfiles/issues/1204)) સાથે એક નકલનું વિતરણ કરે છે.
+> **rustyfiles ને ફક્ત આ રિપોઝીટરીના Releases, [rustyfiles.com](https://rustyfiles.com) અથવા Scoop પરથી જ ડાઉનલોડ કરો.** rustyfiles.org અને આ પ્રકારની અન્ય સાઇટ્સ અમારી નથી: rustyfiles.org એક છુપાયેલા ક્રિપ્ટોકરન્સી માઇનર ([#1204](https://github.com/gelenmedya/rustyfiles/issues/1204)) સાથે એક નકલનું વિતરણ કરે છે.
 
 **Windows.** [rustyfiles-win-Setup.exe ડાઉનલોડ કરો](https://github.com/gelenmedya/rustyfiles/releases/latest/download/rustyfiles-win-Setup.exe)
 (આશરે 50 MB) અને તેને ખોલો. જો Windows કહે «Windows protected your PC», તો **વધુ માહિતી (More info)** પર ક્લિક કરો અને પછી **તેમ છતાં ચલાવો (Run anyway)** પર: ઇન્સ્ટોલર પાસે હજુ સુધી કોડ સહી નથી, અને દરેક સંસ્કરણને [VirusTotal](https://www.virustotal.com) પર સ્કેન કરવામાં આવે છે (રિપોર્ટ્સ તેના રિલીઝ નોટ્સના અંતે લિંક કરેલા છે). rustyfiles આપમેળે ખુલે છે અને તમારા સ્ટાર્ટ મેનૂમાં દેખાય છે. એડમિનિસ્ટ્રેટર પાસવર્ડની જરૂર નથી; અપડેટ્સ બેકગ્રાઉન્ડમાં શાંતિથી ઇન્સ્ટોલ થઈ જાય છે.
@@ -331,7 +335,7 @@ scoop bucket add rustyfiles https://github.com/gelenmedya/scoop-rustyfiles
 scoop install rustyfiles/rustyfiles
 ```
 
-**પોર્ટેબલ અથવા ARM64:** એક પોર્ટેબલ ઝિપ અને એક ARM64 ઇન્સ્ટોલર (`rustyfiles-win-arm64-Setup.exe`) [Releases](https://github.com/gelenmedya/rustyfiles/releases) પૃષ્ઠ પર ઉપલબ્ધ છે. Windows 11 જરૂરી છે (Windows 10 પર પરીક્ષણ કરવામાં આવ્યું નથી). Linux નું આયોજન છે.
+**પોર્ટેબલ અથવા ARM64:** એક પોર્ટેબલ ઝિપ અને એક ARM64 ઇન્સ્ટોલર (`rustyfiles-win-arm64-Setup.exe`) [Releases](https://github.com/gelenmedya/rustyfiles/releases) પૃષ્ઠ પર ઉપલબ્ધ છે. Windows 11 ભલામણપાત્ર છે; rustyfiles Windows 10 પર પણ ચાલે છે, જ્યાં તેનું પરીક્ષણ ઓછું થાય છે અને Windows 11ના કેટલાક દેખાવ (જેમ કે Mica) સાદા દેખાય છે. 1.3.2 થી એ જ પૃષ્ઠ પર પ્રાયોગિક Linux પેકેજ (.deb, .rpm અને AppImage, x86-64 અને ARM માટે) છે.
 
 **rustyfiles માં ફોલ્ડર્સ અને <kbd>Win</kbd>+<kbd>E</kbd>:** સેટિંગ્સ › એડવાન્સ્ડ › ડિફોલ્ટ ફાઇલ મેનેજર તરીકે સેટ કરો ને સક્ષમ કરો. તમે તેને કોઈપણ સમયે બંધ કરી શકો છો.
 
@@ -465,7 +469,7 @@ rustyfiles અન્ય લોકોના કાર્ય પર આધાર�
 
 [Files](https://github.com/files-community/Files) એ બતાવ્યું કે Windows માટે આધુનિક ફાઇલ મેનેજર કેવું હોઈ શકે છે. તેની સુવિધાઓનો સેટ અમારી ચેકલિસ્ટ હતી, તેના સેટિંગ્સ અને તેના લેઆઉટે અમારા સેટિંગ્સને આકાર આપ્યો, અને ડિફોલ્ટ ફાઇલ મેનેજર તરીકે એક્સપ્લોરરને બદલવાના તેના અભિગમે અમને માર્ગદર્શન આપ્યું. Files સમુદાયનો આભાર.
 
-[GPUI](https://gpui.rs), [Zed](https://github.com/zed-industries/zed) એડિટરનું ઇન્ટરફેસ ફ્રેમવર્ક, GPU પર Windows માં rustyfiles ના દરેક પિક્સેલને દોરે છે અને આટલી ઝડપી વિન્ડો શક્ય બનાવે છે. તેને બનાવવા અને શેર કરવા બદલ Zed ટીમનો આભાર, અને જે ઘટકો પર અમે નિર્માણ કર્યું છે તે gpui-kit માટે [Longbridge](https://github.com/longbridge/gpui-kit) નો આભાર.
+[GPUI](https://gpui.rs), [Zed](https://github.com/zed-industries/zed) એડિટરનું ઇન્ટરફેસ ફ્રેમવર્ક, GPU પર Windows માં rustyfiles ના દરેક પિક્સેલને દોરે છે અને આટલી ઝડપી વિન્ડો શક્ય બનાવે છે. તેને બનાવવા અને શેર કરવા બદલ Zed ટીમનો આભાર, અને અગાઉનાં સંસ્કરણોમાં અમે વાપરેલા ઘટકો માટે [Longbridge](https://github.com/longbridge) નો આભાર.
 
 DirectLook macOS ના Quick Look અને Paddy Xu ના [QuickLook](https://github.com/QL-Win/QuickLook) ના વિચારને અનુસરે છે, જેઓ તેને સૌથી પહેલા Windows પર લાવ્યા હતા. rarchive એ Alexander Roshal ના UnRAR સોર્સ કોડમાંથી RAR ફોર્મેટ શીખ્યું.
 
