@@ -259,7 +259,7 @@ impl LeftIsland {
     }
 
     fn sync_hover_grow(&mut self, cx: &App) {
-        let grow = cx.try_global::<crate::settings::Settings>().is_none_or(|s| start_hover_grows(s.dock_magnify));
+        let grow = cx.try_global::<crate::settings::Settings>().is_none_or(|s| start_hover_grows(s.dock_hover()));
         self.button.set_hover_grow(grow, self.now_ms(), crate::settings::animations());
     }
 
