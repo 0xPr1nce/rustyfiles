@@ -10808,10 +10808,14 @@ pub fn open_in_ide(dir: PathBuf, ide: String) {
         use std::os::windows::process::CommandExt;
         #[cfg(windows)]
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        #[cfg(windows)]
+        use rf_win::editors::folder_args;
+        #[cfg(not(windows))]
+        let folder_args = |_: &std::path::Path, dir: &PathBuf| [dir.clone()];
         let r = if ide.is_empty() {
             // "automatic": the first of the editors we know that is installed (`rf_win::editors`; looked for here, on this thread)
             match rf_win::editors::installed().first() {
-                Some(editor) => std::process::Command::new(&editor.exe).arg(&dir).spawn(),
+                Some(editor) => std::process::Command::new(&editor.exe).args(folder_args(&editor.exe, &dir)).spawn(),
                 // None of them: `code` on the PATH, as it always was. Looked for on the PATH only and started by its full path, with the
                 // folder as an argument: `cmd /c code .` run inside the folder found a `code.cmd` or `code.exe` IN that folder first (cmd
                 // searches the current folder before the PATH), so opening a downloaded folder could run a program it carried
@@ -10828,7 +10832,7 @@ pub fn open_in_ide(dir: PathBuf, ide: String) {
                 },
             }
         } else {
-            std::process::Command::new(&ide).arg(&dir).spawn()
+            std::process::Command::new(&ide).args(folder_args(std::path::Path::new(&ide), &dir)).spawn()
         };
         if let Err(e) = r {
             log::warn!("open in editor: {e}");
