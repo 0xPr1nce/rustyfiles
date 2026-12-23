@@ -173,23 +173,22 @@
     {
       "id": "rustyisland",
       "name": "rustyisland",
-      "version": "0.7.2",
+      "version": "0.7.3",
       "license": "MIT",
       "by": "community",
       "author": "CHEYCKIT",
-      "experimental": true,
       "source": "https://github.com/CHEYCKIT/rustyisland",
       "icon": "https://raw.githubusercontent.com/CHEYCKIT/rustyisland/main/assets/rustyisland.svg",
       "files": {
         "x64": {
-          "url": "https://github.com/CHEYCKIT/rustyisland/releases/download/v0.7.2/rustyisland-0.7.2-x64.zip",
-          "sha256": "aa308616dabb0766a04247b9af50286fcd1b17345a2276b02bbe93f58d58bc1c",
-          "size": 6927526
+          "url": "https://github.com/CHEYCKIT/rustyisland/releases/download/v0.7.3/rustyisland-0.7.3-x64.zip",
+          "sha256": "225a1f35074055903a7c33dfdb071df669d7b4bcb77fb7d3165daa14a4320a95",
+          "size": 6992855
         }
       },
       "summary": "A notch at the top of the screen: Windows notifications, music controls and a clipboard history",
-      "description": "A notch or pill at the top edge of the screen that opens when you hover it. Windows toasts appear in it, what is playing shows with play/pause, previous, next and a progress bar, and the clipboard history lives there with pins (click an entry to copy it again). It hides while a program is full screen, and optionally while a window is maximized. The clipboard history stays in memory unless you turn on keeping it, and copies that password managers mark as sensitive are never recorded. Nothing leaves the PC.",
-      "usage": "Install it, then Open it. Hover the top edge of the screen. To avoid seeing each notification twice, turn off Windows' own banners: Settings > System > Notifications. Windows asks once to let it read notifications. Settings are in %APPDATA%\\rustyisland\\settings.toml."
+      "description": "A notch or pill at the top edge of the screen that opens when you hover it. Windows toasts appear in it, what is playing shows with play/pause, previous, next and a progress bar, and the clipboard history lives there with pins (click an entry to copy it again). It hides while a program is full screen, and optionally while a window is maximized. The clipboard history stays in memory unless you turn on keeping it, and copies that password managers mark as sensitive are never recorded. For a website's notification it looks up the site and the browser's saved icon in Windows' notification database, and only fetches the icon from the site if none was saved. Nothing you copy, play or receive is sent anywhere.",
+      "usage": "Install it, then Open it. Hover the top edge of the screen. To avoid seeing each notification twice, turn off Windows' own banners: Settings > System > Notifications; the island's own settings have a Sound switch if you still want to hear them. Windows asks once to let it read notifications. Settings are in %APPDATA%\\rustyisland\\settings.toml."
     },
     {
       "id": "rfquickshare",
