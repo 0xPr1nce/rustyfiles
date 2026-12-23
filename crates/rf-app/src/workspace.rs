@@ -6,7 +6,7 @@ use crate::gpui_platform_windows;
 use crate::t;
 use std::path::{Path, PathBuf};
 
-use rf_ui::{Icon, IconName as L, tokens::icon};
+use rf_ui::{Icon, IconName as L, tokens::{icon, toolbar}};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
@@ -715,7 +715,7 @@ struct ToolbarChrome {
     pad_x_px: f32,
     gap_px: f32,
     nav_button_px: f32,
-    mode_button_px: f32,
+    mode_button_px: Pixels,
     omnibar_margin_x_px: f32,
     omnibar_min_w_px: f32,
 }
@@ -731,7 +731,7 @@ fn toolbar_chrome(available_width: f32, explorer_look: bool, has_settings_button
             pad_x_px: 8.,
             gap_px: full_gap_px,
             nav_button_px: 32.,
-            mode_button_px: 28.,
+            mode_button_px: toolbar::MODE,
             omnibar_margin_x_px: 4.,
             omnibar_min_w_px: 160.,
         }
@@ -741,7 +741,7 @@ fn toolbar_chrome(available_width: f32, explorer_look: bool, has_settings_button
             pad_x_px: 4.,
             gap_px: 2.,
             nav_button_px: 24.,
-            mode_button_px: 24.,
+            mode_button_px: toolbar::COMPACT_MODE,
             omnibar_margin_x_px: 0.,
             omnibar_min_w_px: 0.,
         }
@@ -7314,26 +7314,14 @@ impl Workspace {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(|this, _, window, cx| this.enter_search(window, cx)))
         });
-        let mode_btn_px = chrome.mode_button_px;
+        let modes = p.toggle_colors(p.text_secondary);
         let mode_btn = |id: &'static str, icon: L, on: bool, tip: &'static str, cx: &mut Context<Self>, f: fn(&mut Self, &mut Window, &mut Context<Self>)| {
-            div()
-                .id(id)
-                .role(Role::Button)
-                .aria_label(accessible_name(&crate::i18n::t_tip(tip)))
-                .aria_toggled(if on { Toggled::True } else { Toggled::False })
-                .size(px(mode_btn_px))
+            let icon = Icon::new(icon).size(toolbar::MODE_ICON).into_any_element();
+            modes.button(id, button_name(tip), on, true, Some(icon), cx.listener(move |this, _, window, cx| f(this, window, cx)))
+                .size(chrome.mode_button_px)
                 .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(theme::RADIUS_SM)
-                .text_color(if on { p.accent } else { p.text_secondary })
-                .when(on, |d| d.bg(p.selection))
-                .hover(|s| s.bg(p.hover))
-                .when(!popups_open, |d| d.tooltip(move |_, cx| rf_ui::tooltip::label(crate::i18n::t(tip), cx)))
-                .child(Icon::new(icon).size(px(15.)))
+                .when(!popups_open, |d| d.tooltip(move |_, cx| rf_ui::tooltip::label(tip, cx)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |this, _, window, cx| f(this, window, cx)))
         };
         let omnibar = h_flex()
             .id("omnibar")
@@ -7401,7 +7389,7 @@ impl Workspace {
             // (issue 736: while searching, the globe widens the scope to every indexed drive —
             // the scope a search on Home already has; the chip of a live everywhere-search is the same thing)
             .when(searching, |d| {
-                d.child(mode_btn("omni-scope", L::Network, self.search_everywhere, "Her yerde ara", cx, |this, _, cx| {
+                d.child(mode_btn("omni-scope", L::Network, self.search_everywhere, t!("Her yerde ara"), cx, |this, _, cx| {
                     this.search_everywhere = !this.search_everywhere;
                     if this.picker().is_some() {
                         let on = this.search_everywhere;
@@ -7411,12 +7399,12 @@ impl Workspace {
                 }))
             })
             .when(!chrome.compact, |d| {
-                d.child(mode_btn("omni-cmd", L::SquareChevronRight, self.palette.is_some(), "Komut paleti  (Ctrl+Shift+P)", cx, |this, window, cx| {
+                d.child(mode_btn("omni-cmd", L::SquareChevronRight, self.palette.is_some(), t!("Komut paleti  (Ctrl+Shift+P)"), cx, |this, window, cx| {
                     this.toggle_command_palette(window, cx)
                 }))
             })
             .when(!chrome.compact || !searching, |d| {
-                d.child(mode_btn("omni-search", L::Search, searching, "Ara  (Ctrl+F)", cx, |this, window, cx| this.enter_search(window, cx)))
+                d.child(mode_btn("omni-search", L::Search, searching, t!("Ara  (Ctrl+F)"), cx, |this, window, cx| this.enter_search(window, cx)))
             })
             .on_click(cx.listener(|this, _, window, cx| {
                 if !this.editing_address && !this.search_mode {
@@ -7537,7 +7525,7 @@ impl Workspace {
         let ferry_sel = has_sel && in_folder && !in_shell && !tab.location().path().is_some_and(crate::archive_view::is_browsable_path_by_name);
         let preview_open = self.preview_open && !self.preview_no_room;
         let windows_theme = cx.global::<crate::settings::Settings>().windows_file_explorer_theme;
-        let command_width = if windows_theme && self.viewport_w >= 1200. { px(46.) } else { px(36.) };
+        let command_width = if windows_theme && self.viewport_w >= 1200. { toolbar::WIDE_COMMAND_WIDTH } else { toolbar::COMMAND_WIDTH };
         let sort_label = (windows_theme && self.viewport_w >= 1200.).then(|| crate::i18n::tx("Sırala", "Sort"));
         let view_label = (windows_theme && self.viewport_w >= 1200.).then(|| crate::i18n::tx("Görünüm", "View"));
         let filter_on = self.filter_bar;
@@ -7596,6 +7584,21 @@ impl Workspace {
         };
         let (ext_shown, dual_on, shelf_on) = (cx.global::<crate::settings::Settings>().show_extensions, self.tabs[self.active].right.is_some(), self.shelf_open);
         let popups_open = self.popups_open(cx);
+        let toggles = p.toggle_colors(if accent_icons { p.accent } else { p.text });
+        let rem = window.rem_size();
+        let toggle = |id: &'static str, icon: L, tip: &'static str, selected: bool, enabled: bool, look: crate::toolbar_layout::Look,
+                      cx: &mut Context<Self>, run: fn(&mut Self, &mut Window, &mut Context<Self>)| {
+            let name = button_name(tip);
+            let icon = look.icon().then(|| toolbar_icon(icon));
+            let button = toggles.button(id, name, selected, enabled, icon, cx.listener(move |this, _, window, cx| run(this, window, cx)))
+                .h(px(theme::command_button_px()))
+                .when(!popups_open, |d| d.tooltip(move |_, cx| crate::preview::clear_of_preview(rf_ui::tooltip::label(tip, cx), cx)));
+            if look.word_shown(false) {
+                rf_ui::toggle::labelled(button, name, if enabled { p.text } else { p.text_tertiary }, rem)
+            } else {
+                button.w(command_width)
+            }
+        };
         let drop = |id: &'static str, icon: L, label: Option<&'static str>, tip: &'static str, enabled: bool, look: crate::toolbar_layout::Look, cx: &mut Context<Self>, which: fn(&Self, &App) -> crate::ctx_menu::BarMenu| {
             // (a word of its own, or the tooltip's: "Sırala ve gruplandır")
             let label: Option<SharedString> = look.word_shown(label.is_some()).then(|| label.map(SharedString::from).unwrap_or_else(|| crate::i18n::t(tip).into()));
@@ -7735,32 +7738,29 @@ impl Workspace {
                 // the button shows whether hidden items are shown: an open eye on the selected fill while they are, a struck-out one
                 // while they are not (issue 277: it looked switched on either way)
                 "hidden" => extra("hidden").then(|| {
-                    cmd("cb-hidden", if hidden_shown { L::Eye } else { L::EyeOff }, "Gizli öğeleri göster/gizle  (Ctrl+H)", in_folder, look("hidden"), cx, |_, w, cx| {
-                        w.dispatch_action(Box::new(ToggleHidden), cx)
-                    })
-                    .when(hidden_shown && in_folder, |d| d.bg(p.selection))
-                    .into_any_element()
+                    toggle("cb-hidden", if hidden_shown { L::Eye } else { L::EyeOff }, t!("Gizli öğeleri göster/gizle  (Ctrl+H)"),
+                        hidden_shown && in_folder, in_folder, look("hidden"), cx, |_, w, cx| w.dispatch_action(Box::new(ToggleHidden), cx))
+                        .flex_shrink_0().into_any_element()
                 }),
                 // the View menu's switches as buttons of their own, on the selected fill while on (off unless asked for: issue 405)
                 "extensions" => extra("extensions").then(|| {
                     // (the picture says which: a file with its type while extensions show, a plain one while they do not, issue 443)
-                    cmd("cb-extensions", if ext_shown { L::FileType } else { L::File }, "Dosya uzantıları", true, look("extensions"), cx, |_, w, cx| {
+                    toggle("cb-extensions", if ext_shown { L::FileType } else { L::File }, t!("Dosya uzantıları"), ext_shown, true, look("extensions"), cx, |_, w, cx| {
                         let v = !cx.global::<crate::settings::Settings>().show_extensions;
                         crate::settings::update(cx, |s| s.show_extensions = v);
                         w.refresh();
                     })
-                    .when(ext_shown, |d| d.bg(p.selection))
+                    .flex_shrink_0()
                     .into_any_element()
                 }),
                 "dual" => (self.picker.is_none() && extra("dual")).then(|| {
-                    cmd("cb-dual", L::Columns2, "Çift panel  (Ctrl+Shift+D)", true, look("dual"), cx, |_, w, cx| w.dispatch_action(Box::new(ToggleDualPane), cx))
-                        .when(dual_on, |d| d.bg(p.selection))
-                        .into_any_element()
+                    toggle("cb-dual", L::Columns2, t!("Çift panel  (Ctrl+Shift+D)"), dual_on, true, look("dual"), cx, |_, w, cx| {
+                        w.dispatch_action(Box::new(ToggleDualPane), cx)
+                    }).flex_shrink_0().into_any_element()
                 }),
                 "shelf" => extra("shelf").then(|| {
-                    cmd("cb-shelf", L::Inbox, "Raf", true, look("shelf"), cx, |_, w, cx| w.dispatch_action(Box::new(ToggleShelf), cx))
-                        .when(shelf_on, |d| d.bg(p.selection))
-                        .into_any_element()
+                    toggle("cb-shelf", L::Inbox, t!("Raf"), shelf_on, true, look("shelf"), cx, |_, w, cx| w.dispatch_action(Box::new(ToggleShelf), cx))
+                        .flex_shrink_0().into_any_element()
                 }),
                 "refresh" => extra("refresh").then(|| cmd("cb-refresh", L::RotateCw, "Yenile  (F5)", true, look("refresh"), cx, |_, w, cx| w.dispatch_action(Box::new(Refresh), cx)).into_any_element()),
                 // (off unless asked for; issue 258: "keep the Repeat/Undo button visible in the navigation bar")
@@ -7928,49 +7928,19 @@ impl Workspace {
                 for key in order {
                     let el: Option<AnyElement> = match key.as_str() {
                         "filter" => on("filter").then(|| {
-                div()
-                    .id("cb-filter")
-                    .role(Role::Button)
-                    .aria_label(t!("Filtrele"))
-                    .aria_toggled(if filter_on { Toggled::True } else { Toggled::False })
-                    .h(px(theme::command_button_px()))
-                    .w(command_width)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(theme::RADIUS_SM)
-                    .tooltip(|_, cx| crate::preview::clear_of_preview(rf_ui::tooltip::label(t!("Filtrele"), cx), cx))
-                    .when(filter_on, |d| d.bg(p.selection).text_color(p.accent))
-                    .when(!filter_on, |d| d.hover(|s| s.bg(p.hover)))
-                    .when(can_filter, |d| d.on_click(cx.listener(|this, _, window, cx| this.toggle_filter_bar(window, cx))))
-                    .when(!can_filter, |d| d.text_color(p.text_tertiary))
-                    .child(div().flex().when(accent_icons, |d| d.text_color(p.accent)).child(toolbar_icon(L::ListFilter)))
-                        .into_any_element()}),
+                            toggle("cb-filter", L::ListFilter, t!("Filtrele"), filter_on, can_filter, crate::toolbar_layout::Look::Icon, cx, Self::toggle_filter_bar)
+                                .into_any_element()
+                        }),
                         "sort" => (!windows_theme && on("sort")).then(|| drop("cb-sort", L::ArrowUpDown, None, "Sırala ve gruplandır", can_organize, look("sort"), cx, |_, _| crate::ctx_menu::BarMenu::Sort).into_any_element()),
                         "view" => (!windows_theme && on("view")).then(|| {
                             drop("cb-view", L::LayoutGrid, None, "Görünüm", true, look("view"), cx, move |this, _| crate::ctx_menu::BarMenu::View { dual: this.tabs[this.active].right.is_some(), shelf: this.shelf_open }).into_any_element()
                         }),
                         // (the line before it stays with it, wherever it stands)
-                        "preview" => on("preview").then(|| h_flex().items_center().child(sep()).child({
-                div()
-                    .id("cb-preview")
-                    .role(Role::Button)
-                    .aria_label(accessible_name(t!("Önizleme bölmesi  (Alt+P)")))
-                    .aria_toggled(if preview_open { Toggled::True } else { Toggled::False })
-                    .h(px(theme::command_button_px()))
-                    .w(command_width)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(theme::RADIUS_SM)
-                    .tooltip(|_, cx| crate::preview::clear_of_preview(rf_ui::tooltip::label(t!("Önizleme bölmesi  (Alt+P)"), cx), cx))
-                    .when(preview_open, |d| d.bg(p.selection).text_color(p.accent))
-                    .when(!preview_open, |d| d.hover(|s| s.bg(p.hover)))
-                    .child(div().flex().when(accent_icons, |d| d.text_color(p.accent)).child(toolbar_icon(L::PanelRight)))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.toggle_preview(cx);
-                    }))
-                        }).into_any_element()),
+                        "preview" => on("preview").then(|| {
+                            let button = toggle("cb-preview", L::PanelRight, t!("Önizleme bölmesi  (Alt+P)"), preview_open, true,
+                                crate::toolbar_layout::Look::Icon, cx, |this, _, cx| this.toggle_preview(cx));
+                            h_flex().child(sep()).child(button).into_any_element()
+                        }),
                         _ => None,
                     };
                     els.extend(el);
@@ -10057,8 +10027,15 @@ fn bar_menu_pos(button: Bounds<Pixels>, windows_theme: bool) -> Point<Pixels> {
 #[cfg(test)]
 mod bar_menu_tests {
     // (not `use super::*` nor `use gpui_kit::*`: either brings gpui's `test` attribute in, and `#[test]` expands into itself)
-    use super::{bar_menu_pos, crumb_width};
+    use super::{bar_menu_pos, button_name, crumb_width};
     use gpui_kit::{Bounds, point, px, size};
+
+    #[test]
+    fn toolbar_names_leave_the_shortcut_in_the_hint() {
+        assert_eq!(button_name("Çift panel  (Ctrl+Shift+D)"), "Çift panel");
+        assert_eq!(button_name("لوحة المعاينة  (Alt+P)"), "لوحة المعاينة");
+        assert_eq!(button_name("Filter (active)"), "Filter (active)");
+    }
 
     /// Issue 1876: the menu of the bar's "More" and "New" buttons used to open where the cursor was, so clicking the button's right
     /// end put the menu there. It stands on the button's left edge, so the same button always opens the menu in the same place.
@@ -10528,8 +10505,12 @@ pub(crate) fn tab_hints(paths: &[Option<PathBuf>]) -> Vec<Option<String>> {
 
 /// What a screen reader says for an icon-only button: its tooltip without the key ("Geri  (Alt+←)" is "Geri"), the same words a
 /// sighted user gets on hover.
+fn button_name(tooltip: &str) -> &str {
+    tooltip.split("  (").next().unwrap_or_default().trim()
+}
+
 fn accessible_name(tooltip: &str) -> SharedString {
-    tooltip.split("  (").next().unwrap_or_default().trim().to_string().into()
+    SharedString::new(button_name(tooltip))
 }
 
 /// Toolbar tooltips (with shortcuts).
@@ -13293,6 +13274,7 @@ mod responsive_chrome_tests {
                 for vtab_w in [0., VTAB_COLLAPSED_W] {
                     let available = 320. - vtab_w;
                     let chrome = toolbar_chrome(available, explorer_look, has_settings);
+                    assert_eq!(chrome.mode_button_px, gpui::px(24.));
                     let nav_count = 4. + if has_settings { 1. } else { 0. };
                     let gap_count = nav_count + 1.;
                     let outer = 2. * chrome.pad_x_px
@@ -13307,6 +13289,7 @@ mod responsive_chrome_tests {
                 let wide = toolbar_chrome(700., explorer_look, has_settings);
                 assert!(!wide.compact);
                 assert_eq!(wide.nav_button_px, 32.);
+                assert_eq!(wide.mode_button_px, gpui::px(28.));
                 assert_eq!(wide.omnibar_min_w_px, 160.);
             }
         }

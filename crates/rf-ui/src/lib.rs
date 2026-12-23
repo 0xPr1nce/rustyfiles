@@ -6,6 +6,7 @@ mod layout;
 pub mod look;
 pub mod motion;
 pub mod size;
+pub mod toggle;
 pub mod tokens;
 pub mod tooltip;
 pub mod winapi;

@@ -480,6 +480,13 @@ pub fn popup(cx: &App, owner_glass: bool, explorer: bool) -> Popup {
 }
 
 impl Palette {
+    pub(crate) fn toggle_colors(&self, idle: Hsla) -> rf_ui::toggle::Colors {
+        rf_ui::toggle::Colors {
+            idle, disabled: self.text_tertiary, accent: self.accent, selection: self.selection,
+            selection_border: self.selection_border, hover: self.hover, pressed: self.pressed,
+        }
+    }
+
     pub(crate) fn ui_theme(&self, font_family: SharedString) -> rf_ui::Theme {
         rf_ui::Theme { card: self.popup_fill(Popup::Card, None), text: self.text, text_secondary: self.text_secondary, border: self.border, font_family }
     }

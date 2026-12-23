@@ -66,6 +66,16 @@ pub mod icon {
     pub const PHOTO_PLACEHOLDER: Pixels = px(40.);
 }
 
+pub mod toolbar {
+    use gpui::{Pixels, px};
+
+    pub const MODE: Pixels = px(28.);
+    pub const COMPACT_MODE: Pixels = px(24.);
+    pub const MODE_ICON: Pixels = px(15.);
+    pub const COMMAND_WIDTH: Pixels = px(36.);
+    pub const WIDE_COMMAND_WIDTH: Pixels = px(46.);
+}
+
 pub mod input {
     use gpui::{Pixels, Rems, px, rems};
 
