@@ -1019,10 +1019,14 @@ impl FolderView {
         let mp = cx.global::<crate::settings::Settings>().menu.clone();
         let mut v: Vec<Item> = Vec::new();
         v.push(Item::sub(t!("Sayfa düzeni"), icon(L::LayoutGrid), layout_items(me, mode, self.grid_style, cx)));
-        v.push(Item::sub(t!("Sırala"), icon(L::ArrowUpDown), sort_items(me, sort, self.sort_offers(cx), self.property_sort_items(me, cx))));
-        let mut group_menu = group_items(me, group, self.items_have_paths());
-        group_menu.extend(self.property_group_items(me, cx));
-        v.push(Item::sub(t!("Gruplandır"), icon(L::ListTree), group_menu));
+        if mp.sort {
+            v.push(Item::sub(t!("Sırala"), icon(L::ArrowUpDown), sort_items(me, sort, self.sort_offers(cx), self.property_sort_items(me, cx))));
+        }
+        if mp.group_by {
+            let mut group_menu = group_items(me, group, self.items_have_paths());
+            group_menu.extend(self.property_group_items(me, cx));
+            v.push(Item::sub(t!("Gruplandır"), icon(L::ListTree), group_menu));
+        }
         if mp.refresh {
             v.push(Item::action(t!("Yenile"), icon(L::RotateCw), act(me, |v, _, cx| v.refresh(cx))).hint(crate::keymap_editor::menu_keys("Ctrl+R", cx)));
         }
