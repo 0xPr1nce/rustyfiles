@@ -762,7 +762,17 @@ pub(crate) fn switch(id: impl Into<ElementId>, p: &Palette, on: bool, toggle: im
     h_flex()
         .gap_3()
         .items_center()
-        .child(div().text_sm().text_color(p.text_secondary).child(if on { t!("Açık") } else { t!("Kapalı") }))
+        // (the box is as wide as the longer of the two words: if it changed with the switch, the words beside the control would wrap
+        // anew and the row would jump. The other word is there for its width only: unseen, and no height)
+        .child(
+            v_flex()
+                .items_end()
+                .text_sm()
+                .text_color(p.text_secondary)
+                .whitespace_nowrap()
+                .child(if on { t!("Açık") } else { t!("Kapalı") })
+                .child(div().h(px(0.)).overflow_hidden().invisible().child(if on { t!("Kapalı") } else { t!("Açık") })),
+        )
         .child(track)
         .into_any_element()
 }
