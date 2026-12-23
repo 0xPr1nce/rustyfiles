@@ -2358,6 +2358,14 @@ fn same_place(a: &Location, b: &Location, this_pc_opens_home: bool) -> bool {
     norm(a) == norm(b)
 }
 
+/// Whether a plain click on a place outside the file list (a bookmark) opens a tab for `to`, with that surface's setting `on`
+/// (issue 5232). Not in an Open / Save dialog: the click says where to pick or save, and a tab left behind would look like a click that
+/// did nothing. Not for the place in front, which would only be there twice, nor for the pages a window has once, which follow
+/// `pages_in_new_tab`.
+fn click_opens_tab(on: bool, dialog: bool, front: &Location, to: &Location, this_pc_opens_home: bool) -> bool {
+    on && !dialog && !one_tab_per_window(to) && !same_place(front, to, this_pc_opens_home)
+}
+
 fn should_reuse_tab(loc: &Location, reuse_existing_tab: bool) -> bool {
     one_tab_per_window(loc) || (!matches!(loc, Location::Home) && reuse_existing_tab)
 }
@@ -3672,6 +3680,12 @@ impl Workspace {
             return;
         }
         self.open_tab_as_set(loc, shift, window, cx);
+    }
+
+    /// [`click_opens_tab`] for this window as it is now.
+    fn click_opens_tab(&self, on: bool, to: &Location, cx: &App) -> bool {
+        let this_pc_opens_home = cx.global::<crate::settings::Settings>().this_pc_opens_home;
+        click_opens_tab(on, self.picker.is_some(), self.active_tab().read(cx).location(), to, this_pc_opens_home)
     }
 
     /// A tab the user opens in this window, shown at once (`front`) or left behind, with `select` selected in it. "New tabs open
@@ -14245,6 +14259,19 @@ mod picker_single_pane_tests {
         assert!(same_place(&Location::Home, &this_pc, true));
         assert!(!same_place(&folder, &Location::Home, true));
         assert!(!same_place(&folder, &this_pc, true));
+    }
+
+    #[test]
+    fn a_click_opens_a_tab_only_with_the_setting_and_for_a_place_not_in_front() {
+        let (here, there) = (Location::Path(PathBuf::from(r"C:\Users")), Location::Path(PathBuf::from(r"D:\Work")));
+        assert!(super::click_opens_tab(true, false, &here, &there, false));
+        assert!(!super::click_opens_tab(false, false, &here, &there, false), "the setting is off");
+        assert!(!super::click_opens_tab(true, true, &here, &there, false), "an Open / Save dialog goes there");
+        assert!(!super::click_opens_tab(true, false, &here, &here, false), "the place in front");
+        assert!(super::click_opens_tab(true, false, &here, &Location::Home, false));
+        for page in [Location::Settings, Location::RecycleBin, Location::Downloads, Location::WhatsNew] {
+            assert!(!super::click_opens_tab(true, false, &here, &page, false));
+        }
     }
 
     #[test]
