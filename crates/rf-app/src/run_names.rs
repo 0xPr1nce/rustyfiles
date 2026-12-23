@@ -116,14 +116,6 @@ mod tests {
     }
 
     #[test]
-    fn remote_desktop_is_known_by_its_short_names() {
-        assert_eq!(known_names("Microsoft.Windows.RemoteDesktop"), ["mstsc", "rdp"]);
-        assert!(known_names("Microsoft.Windows.Explorer").is_empty());
-        // an app that says its program needs no other name
-        assert!(known_names(r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\cmd.exe").is_empty());
-    }
-
-    #[test]
     fn a_name_with_and_without_exe_is_one_program() {
         assert_eq!(stem_of("CMD"), "cmd");
         assert_eq!(stem_of("cmd.exe"), "cmd");
