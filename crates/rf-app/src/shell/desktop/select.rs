@@ -267,7 +267,7 @@ impl Selection {
         }
         let mut out: Vec<ItemId> = items.iter().filter(|p| self.selected.contains(&p.id)).map(|p| p.id.clone()).collect();
         if out.len() < self.selected.len() {
-            let shown: BTreeSet<&ItemId> = out.iter().collect();
+            let shown: BTreeSet<&ItemId> = items.iter().map(|p| &p.id).collect();
             out.extend(self.selected.iter().filter(|id| !shown.contains(id)).cloned());
         }
         out
