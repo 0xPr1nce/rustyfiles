@@ -1325,8 +1325,7 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
     let count = cats.len();
     for (i, (cat, icon, label)) in cats.into_iter().enumerate() {
         let on = cat == at.cat;
-        // (the row is drawn inside its hit area, so its hover comes from the area)
-        let group: SharedString = format!("set-nav-{i}").into();
+        // (the row is drawn inside its hit area, so its hover comes from the area: the nearest group of this name is its own)
         let row = h_flex()
             .h(px(36.))
             .when(!strip, |d| d.px_3())
@@ -1341,7 +1340,7 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
                 d.child(crate::glass::lens_stand_in(p.dark, 36.))
             })
             .when(on && lens, |d| d.child(crate::glass::lens_probe(crate::glass::SLOT_SETTINGS, crate::glass::key_of(&i))))
-            .when(!on, |d| d.group_hover(group.clone(), |s| s.bg(p.hover)))
+            .when(!on, |d| d.group_hover("set-nav-row", |s| s.bg(p.hover)))
             .child(Icon::new(icon).size(px(16.)).text_color(if on { p.accent } else { p.text_secondary }))
             .when(!strip, |d| {
                 // (the pill never shrinks; a long page name gives way, with "…": the Russian pill was cut, a Discord report)
@@ -1356,7 +1355,7 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
         nav = nav.child(
             v_flex()
                 .id(("set-nav", i))
-                .group(group)
+                .group("set-nav-row")
                 // (none under the last row: the list would scroll 1 px further)
                 .pt(rems(0.0625))
                 .when(i + 1 < count, |d| d.pb(rems(0.0625)))
