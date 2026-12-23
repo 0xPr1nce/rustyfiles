@@ -980,12 +980,11 @@ impl CcView {
             Ev::Media(m) => {
                 // the picture GPUI draws is made once per artwork, here (the pixels were decoded and cut down on the media thread)
                 let id = m.session.as_ref().and_then(|s| s.artwork.as_ref()).map(|a| a.id);
-                match (id, self.art.as_ref().map(|a| a.0)) {
-                    (None, _) => self.art = None,
-                    (Some(id), cur) if cur != Some(id) => {
-                        self.art = m.session.as_ref().and_then(|s| s.artwork.as_deref()).and_then(art_image).map(|i| (id, i));
-                    }
-                    _ => {}
+                if id != self.art.as_ref().map(|a| a.0) {
+                    let new = id.and_then(|id| m.session.as_ref().and_then(|s| s.artwork.as_deref()).and_then(art_image).map(|i| (id, i)));
+                    // (this window is hidden and used again, never closed: every track's artwork stayed in its sprite atlas)
+                    let old = std::mem::replace(&mut self.art, new);
+                    super::tray_strip::retire(old.map(|(_, i)| i).into_iter().collect(), cx);
                 }
                 self.media = Some(m);
             }

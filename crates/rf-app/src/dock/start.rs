@@ -763,7 +763,8 @@ impl StartView {
                 if let Some(picture) = avatar {
                     // (also when there is none: the registry is not asked again at every opening)
                     me.avatar_px = avatar_px;
-                    me.avatar = picture.and_then(icons::to_image);
+                    let old = std::mem::replace(&mut me.avatar, picture.and_then(icons::to_image));
+                    super::tray_strip::retire(old.into_iter().collect(), cx);
                 }
                 me.source = Some(list);
                 if let Some((v, rows)) = sorted {
