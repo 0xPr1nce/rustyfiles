@@ -2181,7 +2181,8 @@ mod tests {
         let info = list.addons.iter().find(|i| i.id == "hyperdrive").unwrap();
         assert_eq!(info.name, "hyperdrive");
         assert_eq!(info.license, "MIT");
-        assert_eq!(info.maker(), crate::addons::Maker::Community);
+        // (rustyfiles' own add-on: rclone is the program it downloads and runs)
+        assert_eq!(info.maker(), crate::addons::Maker::Rustyfiles);
         assert!(info.file().is_some());
         for (arch, cpu) in [("x64", "amd64"), ("arm64", "arm64")] {
             let file = &info.files[arch];
