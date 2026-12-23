@@ -13266,7 +13266,9 @@ impl Render for FolderView {
             }))
             .on_action(cx.listener(|this, _: &ExtendNext, _, cx| if !this.bin_key_move(1, true, cx) { this.move_cursor(this.row_step(), true, cx) }))
             .on_action(cx.listener(|this, _: &ExtendPrev, _, cx| if !this.bin_key_move(-1, true, cx) { this.move_cursor(-this.row_step(), true, cx) }))
-            .on_action(cx.listener(|this, _: &SelectLeft, _, cx| if this.bin_key_move(-1, false, cx) {} else match this.view_mode {
+            .on_action(cx.listener(|this, _: &SelectLeft, _, cx| match this.view_mode {
+                // the Recycle Bin's own list takes the arrow first
+                _ if this.bin_key_move(-1, false, cx) => {}
                 _ if this.renaming.is_some() => {}
                 _ if matches!(this.location(), Location::Home) => {
                     this.home_arrow(HomeMove::Left, cx);
@@ -13275,7 +13277,9 @@ impl Render for FolderView {
                 ViewMode::Columns => this.up(cx),
                 ViewMode::Details => {}
             }))
-            .on_action(cx.listener(|this, _: &SelectRight, _, cx| if this.bin_key_move(1, false, cx) {} else match this.view_mode {
+            .on_action(cx.listener(|this, _: &SelectRight, _, cx| match this.view_mode {
+                // the Recycle Bin's own list takes the arrow first
+                _ if this.bin_key_move(1, false, cx) => {}
                 _ if this.renaming.is_some() => {}
                 _ if matches!(this.location(), Location::Home) => {
                     this.home_arrow(HomeMove::Right, cx);
