@@ -1699,6 +1699,9 @@ pub struct Settings {
     /// With thumbnails on, the List layout shows them too; off, its small rows keep the file type's icon while Tiles and Cards
     /// still show pictures (where an icon says more than a 16 px picture).
     pub list_thumbnails: bool,
+    /// Folders are drawn with their plain icon, not with the pictures that are in them, while files keep their thumbnails
+    /// (issue 4899). Off: a folder shows what is in it, as in Explorer.
+    pub hide_folder_thumbnails: bool,
     /// Until an item's own picture comes, Windows' icon for its type (a folder's, a file type's, a custom one) instead of ours;
     /// while Windows' icon is on its way, nothing (issue 695).
     pub windows_placeholder_icons: PlaceholderIconsPref,
@@ -2665,6 +2668,7 @@ impl Default for Settings {
             show_dot_files: true,
             show_thumbnails: true,
             list_thumbnails: true,
+            hide_folder_thumbnails: false,
             windows_placeholder_icons: PlaceholderIconsPref::Off,
             windows_preview_icons: None,
             bookmarks_bar: false,
@@ -3267,6 +3271,12 @@ impl Settings {
         self.quick_search_file_limit.clamp(1, crate::MAX_FILE_RESULT_LIMIT)
     }
 
+    /// Whether an item of a list gets a picture of what is in it: `show_thumbnails`, less the folders when they are to keep their
+    /// plain icon (`hide_folder_thumbnails`).
+    pub fn thumbnails_for(&self, is_dir: bool) -> bool {
+        self.show_thumbnails && !(is_dir && self.hide_folder_thumbnails)
+    }
+
     /// Whether a sidebar section is folded shut (`sidebar_folded`).
     pub fn sidebar_section_folded(&self, key: &str) -> bool {
         self.sidebar_folded.iter().any(|k| k == key)
@@ -3643,4 +3653,22 @@ pub fn app_dir() -> Option<std::path::PathBuf> {
         return Some(d);
     }
     dirs::config_dir().map(|d| d.join("rustyfiles"))
+}
+
+#[cfg(test)]
+mod thumbnail_tests {
+    use super::Settings;
+
+    #[test]
+    fn folders_can_keep_their_plain_icon_while_files_show_pictures() {
+        let mut s = Settings::default();
+        assert!(s.thumbnails_for(true) && s.thumbnails_for(false), "as before the setting: a folder shows what is in it");
+        s.hide_folder_thumbnails = true;
+        assert!(!s.thumbnails_for(true) && s.thumbnails_for(false));
+        // (the switch for all of them still turns off all of them)
+        s.show_thumbnails = false;
+        assert!(!s.thumbnails_for(true) && !s.thumbnails_for(false));
+        s.hide_folder_thumbnails = false;
+        assert!(!s.thumbnails_for(true) && !s.thumbnails_for(false));
+    }
 }
