@@ -549,6 +549,13 @@ pub mod apps {
 }
 
 
+/// The emoji panel asks which emojis Windows' emoji font draws; Linux has no such check yet, so every emoji is kept.
+pub mod emoji {
+    pub fn mapped(_characters: impl Iterator<Item = char>) -> Option<std::collections::HashSet<char>> {
+        None
+    }
+}
+
 pub mod clipboard {
     use std::path::PathBuf;
     use crate::fileops::Transfer;

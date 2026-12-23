@@ -792,11 +792,13 @@ fn remove(id: String, cx: &mut App) {
             if id == crate::hyperdrive::ID {
                 return crate::hyperdrive::change_files(|| addons::remove(&id), true);
             }
-            // (it may end the running copy itself, and saves what it has; it is not waited on for more than 5 s)
+            // (it may end the running copy itself, and saves what it has. It is waited on for up to 2 minutes: undoing a change
+            // under HKLM asks through the UAC prompt (HyperTask's Task Manager replacement), and the folder's programs are ended
+            // right after this wait, which ended the prompt's helper before the person had answered it)
             if let (Some(arg), Some(exe)) = (&undo, addons::program(&id))
                 && let Ok(mut child) = std::process::Command::new(&exe).arg(arg).spawn()
             {
-                let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
                 while std::time::Instant::now() < until && matches!(child.try_wait(), Ok(None)) {
                     std::thread::sleep(std::time::Duration::from_millis(100));
                 }
