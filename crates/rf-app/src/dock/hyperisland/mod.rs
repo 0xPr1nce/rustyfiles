@@ -13,6 +13,7 @@
 //!
 //! WHAT RUNS. Nothing while nothing is shown: one timer to the model's next deadline, frames only while the capsule moves.
 
+pub(crate) mod open;
 pub(crate) mod sources;
 mod view;
 
@@ -127,7 +128,7 @@ fn start(cx: &mut App) {
 }
 
 /// Stops HyperIsland (the switch turned off, the Dock closing): the window goes.
-fn stop(cx: &mut App) {
+pub(super) fn stop(cx: &mut App) {
     if !cx.has_global::<Hyper>() {
         return;
     }
@@ -209,19 +210,28 @@ fn seed_of(target: Rect, scale: f32) -> Rect {
 
 /// Shows what the model says: rises, changes size, or shrinks back.
 fn refresh(cx: &mut App) {
+    refresh_with_notice(None, cx);
+}
+
+/// Decide on the same monitor and full-screen rule as the other alerts. Dropping a request
+/// before accepting it answers "off" and leaves nothing to pop up later.
+fn refresh_with_notice(request: Option<rules::pipe::Request>, cx: &mut App) {
     let now = backdrop::now_ms();
     let Some(h) = hyper_mut(cx) else { return };
-    h.model.tick(now);
-    let form = h.model.form();
-    let compact = h.model.compact().cloned();
     let (hwnd, shown, closing) = (h.hwnd, h.shown, h.closing);
-    if form == Form::Hidden {
-        if shown && !closing {
-            close(cx);
+    if request.is_some() {
+        if hwnd == 0 || h.model.form() == Form::Expanded {
+            return;
         }
-        return;
+    } else {
+        h.model.tick(now);
+        if h.model.form() == Form::Hidden {
+            if shown && !closing {
+                close(cx);
+            }
+            return;
+        }
     }
-    let Some(a) = compact else { return };
     // the monitor the user is looking at: the one of the window in front (unless a panel is open on another monitor's dock)
     let docks: Vec<(host::MonId, Rect)> = host::dock_monitors(cx).into_iter().map(|(m, info)| (m, info.rect)).collect();
     let rects: Vec<Rect> = docks.iter().map(|(_, r)| *r).collect();
@@ -244,7 +254,18 @@ fn refresh(cx: &mut App) {
         let Some(glass) = host::visible_glass_rect(Kind::Middle, cx) else { return };
         glass
     };
-    let target = rules::rect_sized(form, a.kind(), rules::content_width(&a), anchor, scale, full_screen);
+    if let Some(request) = request {
+        if host::island_glass(Kind::Middle, cx).is_none() {
+            return;
+        }
+        let Some(h) = hyper_mut(cx) else { return };
+        let Some(notice) = request.accept() else { return };
+        h.model.tick(now);
+        h.model.push(Activity::AddOn(notice), now);
+    }
+    let Some(model) = model(cx) else { return };
+    let Some(a) = model.compact() else { return };
+    let target = rules::rect_sized(model.form(), a.kind(), rules::content_width(a), anchor, scale, full_screen);
     // the window: centred on the capsule's place, as large as the largest capsule, standing on the same bottom edge
     let (fw, fh) = frame_size();
     let (fw, fh) = ((fw * scale).round() as i32, (fh * scale).round() as i32);

@@ -4511,7 +4511,15 @@ impl FolderView {
             self.reselect = None;
         }
         if let Some(name) = self.reselect.take() {
-            if let Some(vi) = self.visible.iter().position(|&i| &*self.entries[i as usize].name == name) {
+            // A drive selected from HyperIsland is identified by its root, independent of its label.
+            let drive = self.location().is_this_pc() && Path::new(&name).is_absolute();
+            if let Some(vi) = self.visible.iter().position(|&i| {
+                if drive {
+                    self.shell_items.get(i as usize).and_then(|item| item.fs_path.as_deref()) == Some(Path::new(&name))
+                } else {
+                    &*self.entries[i as usize].name == name
+                }
+            }) {
                 self.select_only(vi);
                 let place = self.place_row.take().filter(|(n, _)| *n == name && self.view_mode == ViewMode::Details && !self.grouped());
                 if let Some((_, from_top)) = place {
@@ -8598,6 +8606,12 @@ impl FolderView {
     }
 
     pub(crate) fn set_reselect(&mut self, name: String) {
+        // When This PC opens Home, the drive is a tile and there is no row listing to wait for.
+        if matches!(self.location(), Location::Home) && Path::new(&name).is_absolute() {
+            self.home_tile = None;
+            self.home_selected = Some(PathBuf::from(name));
+            return;
+        }
         self.reselect = Some(name);
         self.reselect_renamed = false;
     }
@@ -8611,7 +8625,7 @@ impl FolderView {
 
     /// Selects `name` and scrolls to it: now when the folder is listed, or once it is.
     pub(crate) fn select_now(&mut self, name: String, cx: &mut Context<Self>) {
-        self.reselect = Some(name);
+        self.set_reselect(name);
         if !self.loading {
             self.apply_reselect(cx);
         }

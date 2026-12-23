@@ -9,6 +9,9 @@
 //!   until it is put back (the times start again then, so nothing vanishes the moment it is let go).
 //! * THE TIMES (design, "My calls"): volume and brightness 1.5 s after the last change, the other phase-1 alerts 3 s.
 
+pub mod notice;
+pub mod pipe;
+
 /// Something HyperIsland shows.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Activity {
@@ -32,6 +35,8 @@ pub enum Activity {
     Transfer { title: String, fraction: Option<f32>, state: TransferState },
     /// A lock key was pressed: whether its lock is on now.
     LockKey { key: LockKey, on: bool },
+    /// All add-ons share one place, so a burst never fills the island.
+    AddOn(notice::Notice),
 }
 
 /// The keys that lock something. (Insert has none: Windows keeps no overwrite state of its own, each program has its own.)
@@ -84,6 +89,7 @@ pub enum Kind {
     Music,
     Transfer,
     LockKey,
+    AddOn,
 }
 
 impl Activity {
@@ -98,6 +104,14 @@ impl Activity {
             Activity::Music { .. } => Kind::Music,
             Activity::Transfer { .. } => Kind::Transfer,
             Activity::LockKey { .. } => Kind::LockKey,
+            Activity::AddOn(_) => Kind::AddOn,
+        }
+    }
+
+    fn lifetime(&self) -> u64 {
+        match self {
+            Activity::AddOn(n) => n.ms,
+            _ => duration_ms(self.kind()),
         }
     }
 }
@@ -109,6 +123,7 @@ pub fn duration_ms(kind: Kind) -> u64 {
         Kind::Headset | Kind::Power | Kind::Language | Kind::SafeToRemove | Kind::Music => 3000,
         // (a running operation is updated about once a second, each time with its time again: it stays while it runs)
         Kind::Transfer => 3000,
+        Kind::AddOn => 4000,
     }
 }
 
@@ -145,7 +160,8 @@ impl Island {
     pub fn push(&mut self, a: Activity, now_ms: u64) {
         let kind = a.kind();
         self.live.retain(|(x, _)| x.kind() != kind);
-        self.live.insert(0, (a, now_ms + duration_ms(kind)));
+        let until = now_ms + a.lifetime();
+        self.live.insert(0, (a, until));
         self.closed = false;
         self.turns = 0;
     }
@@ -154,8 +170,9 @@ impl Island {
     /// to the front or opening an island the user closed; an activity of a kind not there yet is news, as [`Island::push`].
     pub fn update(&mut self, a: Activity, now_ms: u64) {
         let kind = a.kind();
+        let until = now_ms + a.lifetime();
         match self.live.iter_mut().find(|(x, _)| x.kind() == kind) {
-            Some(slot) => *slot = (a, now_ms + duration_ms(kind)),
+            Some(slot) => *slot = (a, until),
             None => self.push(a, now_ms),
         }
     }
@@ -232,8 +249,7 @@ impl Island {
             self.live.rotate_left(1);
             self.turns += 1;
         }
-        let kind = self.live[0].0.kind();
-        self.live[0].1 = self.live[0].1.max(now_ms + duration_ms(kind));
+        self.live[0].1 = self.live[0].1.max(now_ms + self.live[0].0.lifetime());
     }
 
     /// The user's click: the compact activity opens and nothing times out until [`Island::collapse`].
@@ -250,7 +266,7 @@ impl Island {
         }
         self.expanded = false;
         for (a, until) in &mut self.live {
-            *until = now_ms + duration_ms(a.kind());
+            *until = now_ms + a.lifetime();
         }
     }
 
@@ -290,7 +306,7 @@ pub fn compact_width(kind: Kind) -> f32 {
         Kind::Language => 96.0,
         Kind::Headset | Kind::Power | Kind::SafeToRemove => 240.0,
         Kind::Music => 320.0,
-        Kind::Transfer => 300.0,
+        Kind::Transfer | Kind::AddOn => 300.0,
         Kind::LockKey => 180.0,
     }
 }
@@ -312,6 +328,7 @@ pub fn content_width(a: &Activity) -> f32 {
         Activity::Power { percent, low, plugged } => chrome + if *plugged || *low { 92.0 } else { 46.0 } + percent.map_or(0.0, |_| 40.0),
         Activity::SafeToRemove { label, .. } => chrome + 90.0 + letters(label) * 6.5,
         Activity::Music { title, artist, .. } => chrome + letters(title) * 7.5 + letters(artist) * 6.5 + 24.0,
+        Activity::AddOn(n) => chrome + (letters(&n.title) * 7.5).max(letters(&n.app) * 6.5 + n.subtitle.as_deref().map_or(0.0, |s| 10.0 + letters(s) * 6.5)),
         // (running: the title, at most about 22 letters of it, then a level bar and the percent)
         Activity::Transfer { title, state: TransferState::Running, .. } => chrome + letters(title).min(22.0) * 7.5 + 130.0,
         Activity::Transfer { title, state: TransferState::Done, .. } => chrome + 44.0 + letters(title) * 6.5,
@@ -327,7 +344,7 @@ pub fn expanded_height(kind: Kind) -> f32 {
         Kind::Headset | Kind::Power | Kind::Language | Kind::SafeToRemove => 120.0,
         // (the words, the track's bar and the buttons)
         Kind::Music => 160.0,
-        Kind::Transfer => 120.0,
+        Kind::Transfer | Kind::AddOn => 120.0,
     }
 }
 
