@@ -3660,6 +3660,18 @@ impl Workspace {
         self.open_tab_beside(loc, None, front, window, cx);
     }
 
+    /// A place of the sidebar in a tab of its own (the middle button or Ctrl+click).
+    fn open_place_tab(&mut self, loc: Location, shift: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // Home and the Recycle Bin that are open already: their tab comes forward, no second one (issue 300)
+        if matches!(loc, Location::Home | Location::RecycleBin)
+            && let Some(ix) = self.tab_showing(&loc, cx)
+        {
+            self.activate(ix, window, cx);
+            return;
+        }
+        self.open_tab_as_set(loc, shift, window, cx);
+    }
+
     /// A tab the user opens in this window, shown at once (`front`) or left behind, with `select` selected in it. "New tabs open
     /// beside the current one" puts it right after the tab in front instead of at the end (#1783).
     fn open_tab_beside(&mut self, loc: Location, select: Option<String>, front: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -8857,7 +8869,15 @@ impl Workspace {
                         .child(Icon::new(L::Eject).size(icon::SM).text_color(p.text_tertiary)),
                 )
             })
-            .on_click(cx.listener(move |this, _, window, cx| this.navigate(target.clone(), window, cx)))
+            // Ctrl: in a new tab, as in Explorer, the folder tree and the bookmarks bar (issue 5400)
+            .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+                if !ev.modifiers().control {
+                    this.navigate(target.clone(), window, cx);
+                } else if ev.click_count() < 2 {
+                    // (not for the second click of a double click: the first one's tab is enough)
+                    this.open_place_tab(target.clone(), ev.modifiers().shift, window, cx);
+                }
+            }))
             .when(recycle_icon_watch, |d| {
                 d.on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                     this.places.update(cx, |places, cx| places.set_recycle_icon_hovered(*hovered, cx));
@@ -8892,16 +8912,7 @@ impl Workspace {
             })
             .on_mouse_down(
                 MouseButton::Middle,
-                cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                    // Home and the Recycle Bin that are open already: their tab comes forward, no second one (issue 300)
-                    if matches!(target2, Location::Home | Location::RecycleBin)
-                        && let Some(ix) = this.tab_showing(&target2, cx)
-                    {
-                        this.activate(ix, window, cx);
-                        return;
-                    }
-                    this.open_tab_as_set(target2.clone(), ev.modifiers.shift, window, cx);
-                }),
+                cx.listener(move |this, ev: &MouseDownEvent, window, cx| this.open_place_tab(target2.clone(), ev.modifiers.shift, window, cx)),
             )
             .when_some(drop_dir, |d, dir| {
                 let row = dir.clone();
