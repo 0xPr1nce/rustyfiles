@@ -1400,6 +1400,10 @@ pub struct Settings {
     pub discord_shown_ms: i64,
     pub discord_answered_ms: i64,
     pub discord_next_ms: i64,
+    /// SourceForge and Microsoft Store share one review invitation, independent of the Discord reminder.
+    pub review_shown_ms: i64,
+    pub review_answered_ms: i64,
+    pub review_next_ms: i64,
     /// Quick setup on Home (`suggest`): closed with its ✕ (it is opened again from Settings › Genel), and the items that cannot
     /// be read back and were clicked (the archives' default app is Windows' own choice).
     pub quick_setup_closed: bool,
@@ -2524,6 +2528,9 @@ impl Default for Settings {
             discord_shown_ms: 0,
             discord_answered_ms: 0,
             discord_next_ms: 0,
+            review_shown_ms: 0,
+            review_answered_ms: 0,
+            review_next_ms: 0,
             quick_setup_closed: false,
             quick_setup_clicked: Vec::new(),
             tips_off: false,

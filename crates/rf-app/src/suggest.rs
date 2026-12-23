@@ -109,49 +109,88 @@ fn same_day(a: i64, b: i64) -> bool {
     a > 0 && day(a) == day(b)
 }
 
-/// An unanswered invitation stays on Home for every visit that day, even after a restart.
-fn discord_due(s: &Settings, f: &Facts) -> bool {
-    if s.tips_off || f.busy || f.other_strip || same_day(s.strip_answered_ms, f.now_ms) {
-        return false;
-    }
-    if s.first_start_ms <= 0 || s.starts < 5 || f.now_ms.saturating_sub(s.first_start_ms) < 5 * DAY_MS {
-        return false;
-    }
-    s.discord_shown_ms == 0
-        || (s.discord_next_ms > 0 && f.now_ms >= s.discord_next_ms)
-        || (s.discord_answered_ms < s.discord_shown_ms && same_day(s.discord_shown_ms, f.now_ms))
-}
-
-fn discord_shown(s: &mut Settings, now_ms: i64) {
-    // Reserve the one reminder now: the app need not be running when an unanswered day ends.
-    s.discord_next_ms = if s.discord_shown_ms == 0 {
-        let tomorrow = chrono::DateTime::from_timestamp_millis(now_ms)
-            .and_then(|d| d.with_timezone(&chrono::Local).date_naive().succ_opt())
-            .and_then(|d| d.and_hms_opt(0, 0, 0))
-            .and_then(|d| d.and_local_timezone(chrono::Local).earliest());
-        tomorrow.map_or(now_ms.saturating_add(DAY_MS), |d| d.timestamp_millis()).saturating_add(30 * DAY_MS)
-    } else {
-        0
-    };
-    s.discord_shown_ms = now_ms;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Invitation {
+    Discord,
+    Review,
 }
 
 #[derive(Clone, Copy)]
-enum DiscordAnswer {
-    Join,
+enum InvitationAnswer {
+    Open,
     Later,
     Never,
 }
 
-fn discord_answered(s: &mut Settings, answer: DiscordAnswer, now_ms: i64) {
-    // A clock correction while Home was open must not make an answer look older than the card.
-    let now_ms = now_ms.max(s.discord_shown_ms);
-    s.discord_next_ms = if matches!(answer, DiscordAnswer::Later) && s.discord_next_ms > 0 {
-        now_ms.saturating_add(30 * DAY_MS)
-    } else {
-        0
+/// One place on Home. An unanswered invitation keeps it for every visit that local day, even after a restart.
+fn invitation_due(s: &Settings, f: &Facts) -> Option<Invitation> {
+    if s.tips_off || f.busy || f.other_strip || same_day(s.strip_answered_ms, f.now_ms) {
+        return None;
+    }
+    let age = f.now_ms.saturating_sub(s.first_start_ms);
+    if s.first_start_ms <= 0 || s.starts < 5 || age < 5 * DAY_MS {
+        return None;
+    }
+    let ready = |shown, answered, next| {
+        shown == 0 || (next > 0 && f.now_ms >= next) || (answered < shown && same_day(shown, f.now_ms))
     };
-    s.discord_answered_ms = now_ms;
+    // A Discord reminder can fall due partway through the review's day, even after the review was answered.
+    if ready(s.discord_shown_ms, s.discord_answered_ms, s.discord_next_ms)
+        && !same_day(s.review_shown_ms.max(s.review_answered_ms), f.now_ms)
+    {
+        return Some(Invitation::Discord);
+    }
+    // If both were waiting, leave a week after the Discord reminder too.
+    let discord = s.discord_shown_ms.max(s.discord_answered_ms);
+    if age >= 14 * DAY_MS && discord > 0 && f.now_ms.saturating_sub(discord) >= 7 * DAY_MS
+        && ready(s.review_shown_ms, s.review_answered_ms, s.review_next_ms)
+    {
+        return Some(Invitation::Review);
+    }
+    None
+}
+
+impl Invitation {
+    fn shown(self, s: &mut Settings, now_ms: i64) {
+        let (shown, next) = match self {
+            Self::Discord => (&mut s.discord_shown_ms, &mut s.discord_next_ms),
+            Self::Review => (&mut s.review_shown_ms, &mut s.review_next_ms),
+        };
+        // Reserve the one reminder now: the app need not be running when an unanswered day ends.
+        *next = if *shown == 0 {
+            let tomorrow = chrono::DateTime::from_timestamp_millis(now_ms)
+                .and_then(|d| d.with_timezone(&chrono::Local).date_naive().succ_opt())
+                .and_then(|d| d.and_hms_opt(0, 0, 0))
+                .and_then(|d| d.and_local_timezone(chrono::Local).earliest());
+            tomorrow.map_or(now_ms.saturating_add(DAY_MS), |d| d.timestamp_millis()).saturating_add(30 * DAY_MS)
+        } else {
+            0
+        };
+        *shown = now_ms;
+    }
+
+    fn answered(self, s: &mut Settings, answer: InvitationAnswer, now_ms: i64) {
+        let (shown, answered, next) = match self {
+            Self::Discord => (s.discord_shown_ms, &mut s.discord_answered_ms, &mut s.discord_next_ms),
+            Self::Review => (s.review_shown_ms, &mut s.review_answered_ms, &mut s.review_next_ms),
+        };
+        // A clock correction while Home was open must not make an answer look older than the card.
+        *answered = now_ms.max(shown);
+        *next = if matches!(answer, InvitationAnswer::Later) && *next > 0 {
+            answered.saturating_add(30 * DAY_MS)
+        } else {
+            0
+        };
+    }
+
+    fn url(self, packaged: bool) -> &'static str {
+        use crate::settings_view::{DISCORD_URL, SOURCEFORGE_REVIEW_URL, STORE_REVIEW_URL};
+        match self {
+            Self::Discord => DISCORD_URL,
+            Self::Review if packaged => STORE_REVIEW_URL,
+            Self::Review => SOURCEFORGE_REVIEW_URL,
+        }
+    }
 }
 
 /// The speed test page can answer the star strip too, even before the strip is due.
@@ -181,7 +220,7 @@ pub fn answered(t: Tip, s: &mut Settings, now_ms: i64) {
 #[cfg(test)]
 mod tests {
     use super::{DAY_MS, Facts, Tip, answered, due, note_wanted};
-    use super::{DiscordAnswer, discord_answered, discord_due, discord_shown};
+    use super::{Invitation, Invitation::{Discord, Review}, InvitationAnswer, invitation_due};
     use crate::settings::Settings;
 
     const NOW: i64 = 1_800_000_000_000;
@@ -211,13 +250,13 @@ mod tests {
     #[test]
     fn discord_waits_five_days_and_five_starts_with_or_without_quick_setup() {
         let mut s = used_for(5, 5);
-        assert!(!discord_due(&s, &at(NOW - 1)));
-        assert!(!discord_due(&used_for(20, 4), &at(NOW)));
-        assert!(discord_due(&s, &at(NOW)));
+        assert_eq!(invitation_due(&s, &at(NOW - 1)), None);
+        assert_eq!(invitation_due(&used_for(20, 4), &at(NOW)), None);
+        assert_eq!(invitation_due(&s, &at(NOW)), Some(Discord));
         s.quick_setup_closed = false;
-        assert!(discord_due(&s, &at(NOW)));
+        assert_eq!(invitation_due(&s, &at(NOW)), Some(Discord));
         s.first_start_ms = 0;
-        assert!(!discord_due(&s, &at(NOW)));
+        assert_eq!(invitation_due(&s, &at(NOW)), None);
     }
 
     #[test]
@@ -225,56 +264,133 @@ mod tests {
         use chrono::TimeZone;
         let noon = chrono::Local.with_ymd_and_hms(2026, 12, 15, 12, 0, 0).unwrap().timestamp_millis();
         let mut s = Settings { first_start_ms: noon - 20 * DAY_MS, starts: 50, ..Default::default() };
-        assert!(!discord_due(&s, &Facts { busy: true, ..at(noon) }));
-        assert!(!discord_due(&s, &Facts { other_strip: true, ..at(noon) }));
+        assert_eq!(invitation_due(&s, &Facts { busy: true, ..at(noon) }), None);
+        assert_eq!(invitation_due(&s, &Facts { other_strip: true, ..at(noon) }), None);
         s.strip_answered_ms = noon;
-        assert!(!discord_due(&s, &at(noon + DAY_MS / 3)));
-        assert!(discord_due(&s, &at(noon + DAY_MS)));
+        assert_eq!(invitation_due(&s, &at(noon + DAY_MS / 3)), None);
+        assert_eq!(invitation_due(&s, &at(noon + DAY_MS)), Some(Discord));
         s.tips_off = true;
-        assert!(!discord_due(&s, &at(noon + DAY_MS)));
+        assert_eq!(invitation_due(&s, &at(noon + DAY_MS)), None);
     }
 
     #[test]
-    fn discord_stays_for_the_day_and_join_or_never_ends_it() {
-        for answer in [DiscordAnswer::Join, DiscordAnswer::Never] {
-            let mut s = used_for(5, 5);
-            discord_shown(&mut s, NOW);
-            assert!(discord_due(&s, &at(NOW + 1)), "a redraw");
-            discord_answered(&mut s, answer, NOW + 1);
-            assert!(!discord_due(&s, &at(NOW + 1)));
-            assert!(!discord_due(&s, &at(NOW + 60 * DAY_MS)));
+    fn review_waits_two_weeks_and_a_week_from_discords_answer_or_showing() {
+        let mut s = used_for(14, 5);
+        assert_eq!(invitation_due(&s, &at(NOW)), Some(Discord), "the first Home visit");
+        let shown = NOW - 7 * DAY_MS;
+        Discord.shown(&mut s, shown);
+        assert_eq!(invitation_due(&s, &at(NOW - 1)), None);
+        assert_eq!(invitation_due(&s, &at(NOW)), Some(Review), "Discord went unanswered");
+        s.first_start_ms += 1;
+        assert_eq!(invitation_due(&s, &at(NOW)), None, "not quite two weeks");
+        s.first_start_ms -= 1;
+        Discord.answered(&mut s, InvitationAnswer::Never, shown + 100);
+        assert_eq!(invitation_due(&s, &at(NOW + 99)), None);
+        assert_eq!(invitation_due(&s, &at(NOW + 100)), Some(Review));
+    }
+
+    #[test]
+    fn review_waits_out_a_copy_and_the_day_of_a_star_or_coffee_strip() {
+        let mut s = used_for(20, 50);
+        Discord.shown(&mut s, NOW - 10 * DAY_MS);
+        assert_eq!(invitation_due(&s, &Facts { busy: true, ..at(NOW) }), None);
+        assert_eq!(invitation_due(&s, &Facts { other_strip: true, ..at(NOW) }), None);
+        s.strip_answered_ms = NOW;
+        assert_eq!(invitation_due(&s, &at(NOW)), None);
+        assert_eq!(invitation_due(&s, &at(NOW + 2 * DAY_MS)), Some(Review));
+        s.quick_setup_closed = false;
+        assert_eq!(invitation_due(&s, &at(NOW + 2 * DAY_MS)), Some(Review));
+        s.tips_off = true;
+        assert_eq!(invitation_due(&s, &at(NOW + 2 * DAY_MS)), None);
+    }
+
+    #[test]
+    fn the_first_invitation_on_home_keeps_the_day_even_after_an_answer() {
+        use chrono::TimeZone;
+        let noon = chrono::Local.with_ymd_and_hms(2026, 12, 15, 12, 0, 0).unwrap().timestamp_millis();
+        let mut s = Settings { first_start_ms: noon - 40 * DAY_MS, starts: 5, ..Default::default() };
+        Discord.shown(&mut s, noon - 30 * DAY_MS);
+        Discord.answered(&mut s, InvitationAnswer::Later, noon - 30 * DAY_MS);
+        assert_eq!(invitation_due(&s, &at(noon - 1)), Some(Review));
+        let mut morning = s.clone();
+        Review.shown(&mut morning, noon - 1);
+        assert_eq!(invitation_due(&morning, &at(noon)), Some(Review), "Discord became due at noon");
+        Review.answered(&mut morning, InvitationAnswer::Open, noon);
+        assert_eq!(invitation_due(&morning, &at(noon + 1)), None);
+        assert_eq!(invitation_due(&morning, &at(noon + DAY_MS)), Some(Discord));
+
+        assert_eq!(invitation_due(&s, &at(noon)), Some(Discord), "both were waiting");
+        Discord.shown(&mut s, noon);
+        Discord.answered(&mut s, InvitationAnswer::Later, noon);
+        assert_eq!(invitation_due(&s, &at(noon + 1)), None);
+        assert_eq!(invitation_due(&s, &at(noon + 7 * DAY_MS)), Some(Review));
+    }
+
+    fn ready_for(card: Invitation, now: i64) -> Settings {
+        let mut s = Settings { first_start_ms: now - 20 * DAY_MS, starts: 5, ..Default::default() };
+        if card == Review {
+            Discord.shown(&mut s, now - 10 * DAY_MS);
+            Discord.answered(&mut s, InvitationAnswer::Never, now - 10 * DAY_MS);
+        }
+        assert_eq!(invitation_due(&s, &at(now)), Some(card));
+        s
+    }
+
+    #[test]
+    fn opening_or_declining_either_invitation_ends_it() {
+        for card in [Discord, Review] {
+            for answer in [InvitationAnswer::Open, InvitationAnswer::Never] {
+                let mut s = ready_for(card, NOW);
+                card.shown(&mut s, NOW);
+                assert_eq!(invitation_due(&s, &at(NOW + 1)), Some(card), "a redraw");
+                card.answered(&mut s, answer, NOW + 1);
+                assert_eq!(invitation_due(&s, &at(NOW + 1)), None);
+                assert_ne!(invitation_due(&s, &at(NOW + 60 * DAY_MS)), Some(card));
+            }
         }
     }
 
     #[test]
-    fn later_on_discord_allows_one_more_showing_a_month_after_the_answer() {
-        let mut s = used_for(5, 5);
-        discord_shown(&mut s, NOW);
-        discord_answered(&mut s, DiscordAnswer::Later, NOW + 100);
-        let again = NOW + 100 + 30 * DAY_MS;
-        assert!(!discord_due(&s, &at(again - 1)));
-        assert!(discord_due(&s, &at(again)));
-        discord_shown(&mut s, again);
-        assert!(discord_due(&s, &at(again)));
-        assert!(!discord_due(&s, &at(again + 31 * DAY_MS)), "the reminder was seen");
-        discord_answered(&mut s, DiscordAnswer::Later, again + 1);
-        assert!(!discord_due(&s, &at(again + 31 * DAY_MS)));
+    fn later_allows_one_more_showing_a_month_after_the_answer() {
+        for card in [Discord, Review] {
+            let mut s = ready_for(card, NOW);
+            card.shown(&mut s, NOW);
+            card.answered(&mut s, InvitationAnswer::Later, NOW + 100);
+            let again = NOW + 100 + 30 * DAY_MS;
+            assert_ne!(invitation_due(&s, &at(again - 1)), Some(card));
+            assert_eq!(invitation_due(&s, &at(again)), Some(card));
+            card.shown(&mut s, again);
+            assert_eq!(invitation_due(&s, &at(again)), Some(card));
+            assert_ne!(invitation_due(&s, &at(again + 31 * DAY_MS)), Some(card), "the reminder was seen");
+            card.answered(&mut s, InvitationAnswer::Later, again + 1);
+            assert_ne!(invitation_due(&s, &at(again + 31 * DAY_MS)), Some(card));
+        }
     }
 
     #[test]
-    fn ignoring_discord_gets_one_more_day_after_a_month() {
+    fn ignoring_an_invitation_gets_one_more_day_after_a_month() {
         use chrono::TimeZone;
         let midnight = chrono::Local.with_ymd_and_hms(2026, 12, 16, 0, 0, 0).unwrap().timestamp_millis();
-        let mut s = Settings { first_start_ms: midnight - 10 * DAY_MS, starts: 5, ..Default::default() };
-        discord_shown(&mut s, midnight - DAY_MS / 2);
-        assert!(discord_due(&s, &at(midnight - 1)), "back on Home that evening");
-        assert!(!discord_due(&s, &at(midnight)));
-        let again = midnight + 30 * DAY_MS;
-        assert!(!discord_due(&s, &at(again - 1)));
-        assert!(discord_due(&s, &at(again)));
-        discord_shown(&mut s, again);
-        assert!(discord_due(&s, &at(again + 1)));
-        assert!(!discord_due(&s, &at(again + 60 * DAY_MS)), "no third day");
+        for card in [Discord, Review] {
+            let mut s = ready_for(card, midnight - DAY_MS / 2);
+            card.shown(&mut s, midnight - DAY_MS / 2);
+            assert_eq!(invitation_due(&s, &at(midnight - 1)), Some(card), "back on Home that evening");
+            assert_eq!(invitation_due(&s, &at(midnight)), None);
+            let again = midnight + 30 * DAY_MS;
+            assert_ne!(invitation_due(&s, &at(again - 1)), Some(card));
+            assert_eq!(invitation_due(&s, &at(again)), Some(card));
+            card.shown(&mut s, again);
+            assert_eq!(invitation_due(&s, &at(again + 1)), Some(card));
+            assert_ne!(invitation_due(&s, &at(again + 60 * DAY_MS)), Some(card), "no third day");
+        }
+    }
+
+    #[test]
+    fn only_the_review_link_changes_in_the_store_edition() {
+        assert_eq!(Review.url(false), "https://sourceforge.net/projects/rustyfiles/reviews/");
+        assert_eq!(Review.url(true), "ms-windows-store://review/?ProductId=9N240DPGLG00");
+        assert_eq!(Discord.url(false), crate::settings_view::DISCORD_URL);
+        assert_eq!(Discord.url(true), Discord.url(false));
     }
 
     #[test]
@@ -580,14 +696,6 @@ fn home_card(p: &Palette) -> Div {
         .border_color(p.border)
 }
 
-fn answer_discord(answer: DiscordAnswer, cx: &mut App) {
-    let now = chrono::Utc::now().timestamp_millis();
-    settings::update(cx, |s| discord_answered(s, answer, now));
-    if matches!(answer, DiscordAnswer::Join) {
-        crate::settings_view::open_url(crate::settings_view::DISCORD_URL);
-    }
-}
-
 /// Home has this spot even after Quick setup was closed.
 pub(crate) fn invitation(p: &Palette, now_ms: i64, cx: &mut App) -> Option<AnyElement> {
     use crate::settings_view::button;
@@ -598,42 +706,64 @@ pub(crate) fn invitation(p: &Palette, now_ms: i64, cx: &mut App) -> Option<AnyEl
         other_strip: crate::installer::star_due(s) || crate::installer::donate_due(s),
         ..Default::default()
     };
-    if !discord_due(s, &facts) {
-        return None;
-    }
-    if !same_day(s.discord_shown_ms, now_ms) {
+    let card = invitation_due(s, &facts)?;
+    let packaged = rf_win::package::is_packaged();
+    let (shown, icon, title, line, action) = match card {
+        Invitation::Discord => (
+            s.discord_shown_ms,
+            L::Users,
+            t!("rustyfiles Discord sunucusu"),
+            t!("Sorularını sor, fikirlerini paylaş ve yeni özellikleri ilk deneyenlerden ol."),
+            t!("Discord'a katıl"),
+        ),
+        Invitation::Review => (
+            s.review_shown_ms,
+            L::Star,
+            if packaged { t!("rustyfiles'ı Microsoft Store'da değerlendir") } else { t!("rustyfiles'ı SourceForge'da değerlendir") },
+            t!("Deneyimini paylaşarak başkalarının da rustyfiles'ı keşfetmesine yardımcı olabilirsin."),
+            t!("Değerlendir"),
+        ),
+    };
+    if !same_day(shown, now_ms) {
         // Remember the day before another pane draws it, without reapplying settings on a render.
-        cx.update_global::<Settings, _>(|s, _| discord_shown(s, now_ms));
+        cx.update_global::<Settings, _>(|s, _| card.shown(s, now_ms));
         let snapshot = cx.global::<Settings>().clone();
         std::thread::spawn(move || snapshot.save());
     }
+    let answer = move |choice: InvitationAnswer, cx: &mut App| {
+        let now = chrono::Utc::now().timestamp_millis();
+        settings::update(cx, |s| card.answered(s, choice, now));
+        if matches!(choice, InvitationAnswer::Open) {
+            crate::settings_view::open_url(card.url(packaged));
+        }
+    };
     Some(home_card(p)
         .child(
             h_flex()
                 .gap_2()
                 .items_center()
-                .child(Icon::new(L::Users).size(px(16.)).text_color(p.accent))
-                .child(div().flex_1().min_w_0().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(t!("rustyfiles Discord sunucusu")))
+                .child(Icon::new(icon).size(px(16.)).text_color(p.accent))
+                .child(div().flex_1().min_w_0().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(title))
                 .child(
                     div()
-                        .id("discord-close")
+                        .id(("invitation-close", card as usize))
                         .p_1()
                         .rounded(theme::RADIUS_SM)
                         .cursor_pointer()
                         .hover(|st| st.bg(p.hover))
                         .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Sonra")).build(w, cx))
                         .child(Icon::new(L::X).size(px(14.)).text_color(p.text_secondary))
-                        .on_click(|_, _, cx| answer_discord(DiscordAnswer::Later, cx)),
+                        .on_click(move |_, _, cx| answer(InvitationAnswer::Later, cx)),
                 ),
         )
-        .child(div().text_xs().text_color(p.text_secondary).child(t!("Sorularını sor, fikirlerini paylaş ve yeni özellikleri ilk deneyenlerden ol.")))
+        .child(div().text_xs().text_color(p.text_secondary).child(line))
         .child(
             h_flex()
                 .gap_2()
                 .flex_wrap()
-                .child(button("discord-join", p, t!("Discord'a katıl"), |_, cx| answer_discord(DiscordAnswer::Join, cx)))
-                .child(button("discord-later", p, t!("Sonra"), |_, cx| answer_discord(DiscordAnswer::Later, cx)))
-                .child(button("discord-never", p, t!("Bir daha gösterme"), |_, cx| answer_discord(DiscordAnswer::Never, cx))),
+                .child(button(("invitation-open", card as usize), p, action, move |_, cx| answer(InvitationAnswer::Open, cx)))
+                .child(button(("invitation-later", card as usize), p, t!("Sonra"), move |_, cx| answer(InvitationAnswer::Later, cx)))
+                .child(button(("invitation-never", card as usize), p, t!("Bir daha gösterme"), move |_, cx| answer(InvitationAnswer::Never, cx))),
         )
         .into_any_element())
 }
