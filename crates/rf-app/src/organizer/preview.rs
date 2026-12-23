@@ -303,7 +303,7 @@ impl Render for PreviewView {
                                     .id(("pv-row", i))
                                     .w_full()
                                     .h(px(44.))
-                                    .when(!full.is_empty(), |d| d.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(full.clone()).build(w, cx)))
+                                    .when(!full.is_empty(), |d| d.tooltip(move |_, cx| rf_ui::tooltip::text(&full, cx)))
                                     .px_3()
                                     .gap_3()
                                     .items_center()

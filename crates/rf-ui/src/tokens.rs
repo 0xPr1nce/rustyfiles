@@ -24,6 +24,18 @@ pub mod space {
 
 pub const BORDER: Pixels = px(1.);
 
+pub mod tooltip {
+    use super::{BORDER, radius, space};
+    use gpui::{Rems, Styled};
+
+    // The hosted preview leaves exactly this much room around the card (issue 1164).
+    pub const INSET: Rems = space::MD;
+
+    pub fn card<T: Styled>(element: T) -> T {
+        element.rounded(radius::SMALL).border(BORDER).shadow_md().px(space::SM).py(space::XXS)
+    }
+}
+
 pub mod popup {
     use gpui::{Hsla, hsla};
 

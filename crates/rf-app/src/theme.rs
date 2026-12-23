@@ -480,6 +480,10 @@ pub fn popup(cx: &App, owner_glass: bool, explorer: bool) -> Popup {
 }
 
 impl Palette {
+    pub(crate) fn ui_theme(&self, font_family: SharedString) -> rf_ui::Theme {
+        rf_ui::Theme { card: self.popup_fill(Popup::Card, None), text: self.text, text_secondary: self.text_secondary, border: self.border, font_family }
+    }
+
     pub fn popup_fill(&self, surface: Popup, glass: Option<&crate::glass_watch::PopupGlass>) -> Hsla {
         let look = Look { dark: self.dark, card: self.card_bg, tint_glass: self.custom_card, black_ground: self.black.then_some(self.window_bg) };
         look.fill(surface, glass.is_none_or(|g| g.fallback()))
@@ -685,6 +689,22 @@ mod tests {
             assert_eq!(fallback.a, if p.dark { 0.82 } else { 0.86 });
             let expected = if p.dark { hex(0x1C1C1E) } else { hex(0xF5F5F7) };
             assert!((fallback.l - expected.l).abs() < 0.0001 && (fallback.s - expected.s).abs() < 0.0001);
+        }
+    }
+
+    #[test]
+    fn tooltip_cards_keep_the_palette_and_selected_family_together() {
+        let mut custom = Palette::dark();
+        custom.card_bg = hex(0x37253B).opacity(0.4);
+        custom.text = hex(0xFFE4E8);
+        custom.border = hex(0x775680);
+        for p in [Palette::light(), Palette::dark(), Palette::black(), custom] {
+            let theme = p.ui_theme("Inal Sans".into());
+            assert_eq!(theme.card, gpui::Hsla { a: 1., ..p.card_bg });
+            assert_eq!(theme.text, p.text);
+            assert_eq!(theme.text_secondary, p.text_secondary);
+            assert_eq!(theme.border, p.border);
+            assert_eq!(theme.font_family.as_str(), "Inal Sans");
         }
     }
 

@@ -240,7 +240,7 @@ fn icon_button(id: impl Into<ElementId>, p: &Palette, icon: L, tip: &'static str
         .rounded(theme::RADIUS_SM)
         .text_color(p.text_secondary)
         .cursor_pointer()
-        .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip).build(w, cx))
+        .tooltip(move |_, cx| rf_ui::tooltip::label(tip, cx))
         .hover(|s| s.bg(p.pressed).text_color(p.text))
         .child(Icon::new(icon).size(icon::XS))
         .on_click(move |_, window, cx| {
@@ -389,7 +389,7 @@ pub(crate) fn strip(ops: &Entity<Ops>, p: &Palette, avail: f32, window: AnyWindo
             .rounded(theme::RADIUS_SM)
             .cursor_pointer()
             .hover(|s| s.bg(p.hover))
-            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+            .tooltip(move |_, cx| rf_ui::tooltip::text(&tip, cx))
             .on_click(center.clone())
     };
     let words = |s: String, color: Hsla| div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().text_color(color).child(s);
@@ -473,7 +473,7 @@ pub(crate) fn strip(ops: &Entity<Ops>, p: &Palette, avail: f32, window: AnyWindo
             .font_weight(FontWeight::SEMIBOLD)
             .cursor_pointer()
             .hover(|s| s.opacity(0.9))
-            .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Durum Merkezi")).build(w, cx))
+            .tooltip(|_, cx| rf_ui::tooltip::label(t!("Durum Merkezi"), cx))
             .child(format!("+{others}"))
             .on_click(move |_, window, cx| {
                 cx.stop_propagation();
@@ -530,7 +530,7 @@ pub(crate) fn cards(ops: &Entity<Ops>, p: &Palette, bottom: f32, window: AnyWind
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
                 .cursor_pointer()
-                .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Durum Merkezi")).build(w, cx))
+                .tooltip(|_, cx| rf_ui::tooltip::label(t!("Durum Merkezi"), cx))
                 .child(format!("+{}", stack.more))
                 .on_click(move |_, window, cx| open_center(&ops, window, cx)),
         );

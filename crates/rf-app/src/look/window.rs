@@ -624,7 +624,7 @@ impl LookWindow {
             // arrives; the rest of the bar still drags the window.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(Icon::new(icon).size(icon::MD).when(active, |i| i.text_color(p.accent_text)))
-            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+            .tooltip(move |_, cx| rf_ui::tooltip::text(&tip, cx))
     }
 
     /// `width`: the window's width (logical px), which the bar's own content must stay within.

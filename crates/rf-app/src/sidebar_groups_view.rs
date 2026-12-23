@@ -85,7 +85,7 @@ impl Workspace {
                 .justify_center()
                 .rounded(px(4.))
                 .hover(|d| d.bg(p.hover))
-                .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip).build(w, cx))
+                .tooltip(move |_, cx| rf_ui::tooltip::label(tip, cx))
                 // (a press on a button is not a press on the heading: it does not fold the group)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(Icon::new(icon).size(icon::SM).text_color(p.text_tertiary))

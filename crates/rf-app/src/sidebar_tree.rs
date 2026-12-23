@@ -1004,7 +1004,7 @@ impl SidebarTree {
             .when(covers, |d| d.bg(p.hover))
             .when(cursor && !selected, |d| d.bg(p.pressed))
             .when(!selected && !covers && !cursor, |d| d.hover(|s| s.bg(p.hover)))
-            .when_some(full_name, |d, name| d.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(name.clone()).build(w, cx)))
+            .when_some(full_name, |d, name| d.tooltip(move |_, cx| rf_ui::tooltip::text(&name, cx)))
             .child(
                 div()
                     .id(("tree-chev", id as usize))
@@ -1063,7 +1063,7 @@ impl SidebarTree {
                         .justify_center()
                         .rounded(theme::RADIUS_SM)
                         .hover(move |s| s.bg(eject_hover))
-                        .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(crate::i18n::t("Güvenle çıkar")).build(w, cx))
+                        .tooltip(|_, cx| rf_ui::tooltip::label(crate::i18n::t("Güvenle çıkar"), cx))
                         .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                             cx.stop_propagation();
                             cx.emit(TreeEvent::Eject(letter));

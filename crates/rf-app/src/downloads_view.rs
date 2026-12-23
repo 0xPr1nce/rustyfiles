@@ -283,7 +283,7 @@ fn icon_button(id: impl Into<ElementId>, icon: L, tip: &'static str, p: &Palette
         .rounded(theme::RADIUS_SM)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
-        .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip).build(w, cx))
+        .tooltip(move |_, cx| rf_ui::tooltip::label(tip, cx))
         .child(Icon::new(icon).size(px(15.)).text_color(p.text_secondary))
 }
 
@@ -658,7 +658,7 @@ fn done_row(i: usize, e: &Entry, there: bool, p: &Palette) -> AnyElement {
                 .when(!there, |d| d.text_color(p.text_tertiary).line_through())
                 .when(!e.source.is_empty() && !is_gid(&e.source), |d| {
                     let src: SharedString = source_tip(&e.source).into();
-                    d.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(src.clone()).build(w, cx))
+                    d.tooltip(move |_, cx| rf_ui::tooltip::text(&src, cx))
                 })
                 .child(e.name.clone()),
         )

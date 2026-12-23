@@ -28,7 +28,7 @@ fn small_button(id: impl Into<ElementId>, icon: L, tip: &'static str, p: &Palett
         .cursor_pointer()
         .tab_index(0)
         .hover(|s| s.bg(p.pressed))
-        .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip).build(w, cx))
+        .tooltip(move |_, cx| rf_ui::tooltip::label(tip, cx))
         .child(Icon::new(icon).size(icon::SM))
         .on_click(move |_, window, cx| run(window, cx))
         .into_any_element()

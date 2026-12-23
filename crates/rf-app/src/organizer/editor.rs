@@ -719,7 +719,7 @@ impl Render for EditorView {
                             .cursor_pointer()
                             .tab_index(0)
                             .hover(|s| s.bg(p.hover))
-                            .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Koşulu kaldır")).build(w, cx))
+                            .tooltip(|_, cx| rf_ui::tooltip::label(t!("Koşulu kaldır"), cx))
                             .child(Icon::new(L::X).size(icon::SM))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if i < this.conds.len() {

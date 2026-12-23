@@ -326,7 +326,7 @@ impl CalView {
             .focus_visible(move |s| s.border_color(ring))
             .hover(move |s| s.bg(hover))
             .active(move |s| s.bg(pressed))
-            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Bugüne dön")).build(w, cx))
+            .tooltip(move |_, cx| rf_ui::tooltip::label(t!("Bugüne dön"), cx))
             .child(labels.month_title().to_owned())
             .on_click(cx.listener(|this, _, _, cx| {
                 this.model.go_today();

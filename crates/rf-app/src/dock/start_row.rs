@@ -81,7 +81,7 @@ impl StartView {
             .when(on, |d| d.bg(pressed))
             .when(!on, |d| d.hover(move |s| s.bg(hover)))
             .active(move |s| s.bg(pressed))
-            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip).build(w, cx))
+            .tooltip(move |_, cx| rf_ui::tooltip::label(tip, cx))
             .child(Icon::new(icon).size(px(icon_size)).text_color(pal.text().hsla()))
     }
 

@@ -664,19 +664,20 @@ impl Render for DiskUsageView {
             // clicks, which is the same folder either way
             let label_color = if is_dir { p.text } else { gpui::white() };
             let weight = t.weight(id, metric);
-            let share = t.parent(id).map(|up| t.weight(up, metric)).and_then(|whole| share_text(weight, whole));
+            let share = || t.parent(id).and_then(|up| share_text(weight, t.weight(up, metric)));
             // a folder shows its size and share after its name as far as they fit, the share first to go (issue 1217); the strip is
             // semibold, measured in the regular weight, hence the slack
-            let fits = |room: f32| {
+            let fits = |room: f32, share: Option<&str>| {
                 let (name, size) = (measure(t.name(id)), measure(&format::size(weight)));
-                label_parts(name + 4., size, share.as_deref().map_or(f32::INFINITY, measure), 6., room)
+                label_parts(name + 4., size, share.map_or(f32::INFINITY, measure), 6., room)
             };
             if head {
-                let (_, with_share) = fits(r.w - 12.);
+                let share = share();
+                let (_, with_share) = fits(r.w - 12., share.as_deref());
                 cell = cell.px_1p5().flex().items_center().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(label_color).whitespace_nowrap().child(div().min_w_0().overflow_hidden().text_ellipsis().child(t.name(id).to_string()))
                     // (the size keeps its room: in a narrow column it was the part cut off, issue 1217)
                     .child(div().flex_shrink_0().ml_1p5().child(format::size(weight)))
-                    .when_some(share.clone().filter(|_| with_share), |d, s| d.child(div().flex_shrink_0().ml_1p5().opacity(0.7).child(s)));
+                    .when_some(share.filter(|_| with_share), |d, s| d.child(div().flex_shrink_0().ml_1p5().opacity(0.7).child(s)));
             } else if !is_dir && r.w > 44. && r.h > 20. {
                 // the size first and the name under it when there is room: a small tile showed a cut name and no size (issue 1217)
                 let two = r.h > 36.;
@@ -689,7 +690,8 @@ impl Render for DiskUsageView {
             } else if is_dir && !head && !cells.iter().any(|&(i2, _, h2, _)| h2 && i2 == id) && r.w > 44. && r.h > 20. {
                 // a folder without room for its children (or one inside another folder): its name, and its size and share when they fit
                 // (issue 1217: a 40 px high folder read just "z")
-                let (with_size, with_share) = fits(r.w - 10.);
+                let share = share();
+                let (with_size, with_share) = fits(r.w - 10., share.as_deref());
                 cell = cell
                     .p_1()
                     .flex()
@@ -699,14 +701,19 @@ impl Render for DiskUsageView {
                     .whitespace_nowrap()
                     .child(div().min_w_0().overflow_hidden().text_ellipsis().child(t.name(id).to_string()))
                     .when(with_size, |d| d.child(div().flex_shrink_0().ml_1p5().child(format::size(weight))))
-                    .when_some(share.clone().filter(|_| with_share), |d, s| d.child(div().flex_shrink_0().ml_1p5().opacity(0.7).child(s)));
+                    .when_some(share.filter(|_| with_share), |d, s| d.child(div().flex_shrink_0().ml_1p5().opacity(0.7).child(s)));
             }
             // every tile tells its name, size and share of its folder under the pointer, however small it is (issue 1217)
-            let tip = match share {
-                Some(share) => format!("{}\n{}  ·  {share}", t.name(id), format::size(weight)),
-                None => format!("{}\n{}", t.name(id), format::size(weight)),
-            };
-            cell = cell.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx));
+            // Keep the scan free to change in place. Only the hovered tile needs its text.
+            let tree = Arc::downgrade(t);
+            cell = cell.tooltip(move |_, cx| {
+                let Some(t) = tree.upgrade() else { return cx.new(|_| gpui::EmptyView).into() };
+                let tip = match t.parent(id).and_then(|up| share_text(weight, t.weight(up, metric))) {
+                    Some(share) => format!("{}\n{}  ·  {share}", t.name(id), format::size(weight)),
+                    None => format!("{}\n{}", t.name(id), format::size(weight)),
+                };
+                rf_ui::tooltip::text(tip, cx)
+            });
             map = map.child(cell);
         }
         let this = cx.entity();

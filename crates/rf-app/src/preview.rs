@@ -1903,18 +1903,19 @@ struct ClearTip {
 #[cfg(windows)]
 impl Render for ClearTip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        use rf_ui::tokens::tooltip::INSET;
         let id = self.id;
         div().relative().child(self.tip.clone()).child(
-            // over the tooltip's box only: gpui_kit's Tooltip leaves a margin of 0.75 rem (`m_3`) around it, where the preview stays
+            // Keep the preview visible under the shadow around the card (issue 1164).
             canvas(|_, _, _| (), move |bounds, _, window, _| {
                 let (win, at) = (window.window_handle().window_id().as_u64(), screen_rect(bounds, window));
                 with_tips(|t| t.painted(id, win, at));
             })
             .absolute()
-            .top(rems(0.75))
-            .left(rems(0.75))
-            .right(rems(0.75))
-            .bottom(rems(0.75)),
+            .top(INSET)
+            .left(INSET)
+            .right(INSET)
+            .bottom(INSET),
         )
     }
 }

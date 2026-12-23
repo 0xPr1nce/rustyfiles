@@ -358,7 +358,7 @@ pub(crate) fn badge(mark: Mark, vi: usize) -> Stateful<Div> {
         .flex_shrink_0()
         .px_0p5()
         .child(Icon::new(icon).size(px(13.)).text_color(color))
-        .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(words).build(w, cx))
+        .tooltip(move |_, cx| rf_ui::tooltip::label(words, cx))
 }
 
 /// The two files DirectLook compares for an item with `mark` (issue 1912), the left (or top) pane's on the left whichever pane
@@ -399,7 +399,7 @@ pub(crate) fn summary_chips(s: &panecompare::Summary, busy: bool, p: &Palette) -
                 .text_color(p.text_secondary)
                 .child(Icon::new(icon).size(icon::XS).text_color(color))
                 .child(n.to_string())
-                .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(words).build(w, cx))
+                .tooltip(move |_, cx| rf_ui::tooltip::label(words, cx))
                 .into_any_element()
         })
         .collect()
@@ -528,7 +528,7 @@ impl FolderView {
                 .text_color(p.text_secondary)
                 .child(Icon::new(icon).size(icon::XS).text_color(color))
                 .child(words)
-                .when_some(tip, |el, tip| el.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)))
+                .when_some(tip, |el, tip| el.tooltip(move |_, cx| rf_ui::tooltip::text(&tip, cx)))
                 .into_any_element()
         };
         if t.pending.is_some() || t.found.is_none() {

@@ -10130,10 +10130,11 @@ impl FolderView {
             });
             let cloud_badge = if col_sync { None } else {
                 use rf_core::sortkeys::{SYNC_ALWAYS_HERE, SYNC_ONLINE_ONLY, sync_rank};
-                let (icon, color, tip) = match sync_rank(e) {
-                    SYNC_ONLINE_ONLY => (Some(L::Cloud), p.accent, t!("Yalnızca çevrimiçi")),
-                    SYNC_ALWAYS_HERE => (Some(L::CircleCheck), gpui_kit::rgb(0x2EA043).into(), t!("Her zaman bu cihazda")),
-                    _ => (None, p.text, ""),
+                let rank = sync_rank(e);
+                let (icon, color) = match rank {
+                    SYNC_ONLINE_ONLY => (Some(L::Cloud), p.accent),
+                    SYNC_ALWAYS_HERE => (Some(L::CircleCheck), gpui::rgb(0x2EA043).into()),
+                    _ => (None, p.text),
                 };
                 icon.map(|ic| {
                     div()
@@ -10141,7 +10142,10 @@ impl FolderView {
                         .flex_shrink_0()
                         .px_1()
                         .child(Icon::new(ic).size(icon::SM).text_color(color))
-                        .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip).build(w, cx))
+                        .tooltip(move |_, cx| {
+                            let tip = if rank == SYNC_ONLINE_ONLY { t!("Yalnızca çevrimiçi") } else { t!("Her zaman bu cihazda") };
+                            rf_ui::tooltip::label(tip, cx)
+                        })
                 })
             };
             let rename_input = self.renaming.as_ref().filter(|(i, _)| *i == ei).map(|(_, inp)| inp.clone());
@@ -11327,7 +11331,7 @@ impl FolderView {
                                         .overflow_hidden()
                                         .text_ellipsis()
                                         .whitespace_nowrap()
-                                        .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                                        .tooltip(move |_, cx| rf_ui::tooltip::text(&tip, cx))
                                         .child(full),
                                 ),
                         )
@@ -11353,7 +11357,7 @@ impl FolderView {
                                 .justify_center()
                                 .rounded(theme::RADIUS_SM)
                                 .hover(|s| s.bg(p.hover))
-                                .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Disk kullanımını göster")).build(w, cx))
+                                .tooltip(|_, cx| rf_ui::tooltip::label(t!("Disk kullanımını göster"), cx))
                                 .on_click(cx.listener(move |_, _, _, cx| {
                                     cx.stop_propagation();
                                     cx.emit(FolderEvent::OpenInNewTab(Location::DiskUsage(usage_root.clone())))
@@ -11399,7 +11403,7 @@ impl FolderView {
                                             .overflow_hidden()
                                             .text_ellipsis()
                                             .whitespace_nowrap()
-                                            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                                            .tooltip(move |_, cx| rf_ui::tooltip::text(&tip, cx))
                                             .child(full)
                                     })
                                     .when(!cloud_mount, |tile| tile.child(
@@ -11435,7 +11439,7 @@ impl FolderView {
                                     .justify_center()
                                     .rounded(theme::RADIUS_SM)
                                     .hover(|s| s.bg(p.hover))
-                                    .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Disk kullanımını göster")).build(w, cx))
+                                    .tooltip(|_, cx| rf_ui::tooltip::label(t!("Disk kullanımını göster"), cx))
                                     .on_click(cx.listener(move |_, _, _, cx| {
                                         cx.stop_propagation();
                                         cx.emit(FolderEvent::OpenInNewTab(Location::DiskUsage(usage_root.clone())))
@@ -11989,8 +11993,8 @@ impl FolderView {
                                         .text_color(p.text_secondary)
                                         .cursor_pointer()
                                         .hover(|s| s.bg(p.hover).text_color(p.text))
-                                        .tooltip(|w, cx| {
-                                            gpui_kit::component::tooltip::Tooltip::new(t!("Listeyi boşaltır; Windows'un kendi son kullanılanlar listesine dokunulmaz")).build(w, cx)
+                                        .tooltip(|_, cx| {
+                                            rf_ui::tooltip::label(t!("Listeyi boşaltır; Windows'un kendi son kullanılanlar listesine dokunulmaz"), cx)
                                         })
                                         .child(t!("Temizle"))
                                         .on_click(cx.listener(|this, _, _, cx| {

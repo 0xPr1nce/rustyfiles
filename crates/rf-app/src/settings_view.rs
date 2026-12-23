@@ -920,7 +920,7 @@ fn icon_button(id: impl Into<ElementId>, p: &Palette, icon: L, tip: impl Into<Sh
             .hover(|s| s.bg(p.pressed))
     };
     styled
-        .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+        .tooltip(move |_, cx| rf_ui::tooltip::text(&tip, cx))
         .child(Icon::new(icon).size(icon::MD).text_color(p.text_secondary))
         .on_click(move |_, window, cx| run(window, cx))
         .into_any_element()
@@ -1325,8 +1325,7 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
                 .h(px(36.))
                 .when(!strip, |d| d.px_3())
                 .when(strip, |d| {
-                    let tip: SharedString = crate::i18n::t(label).into();
-                    d.justify_center().tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                    d.justify_center().tooltip(move |_, cx| rf_ui::tooltip::label(crate::i18n::t(label), cx))
                 })
                 .gap_3()
                 .items_center()
@@ -2931,7 +2930,7 @@ fn hidden_commands_card(p: &Palette, s: &Settings) -> AnyElement {
                 .when(off, |d| d.text_color(p.text_secondary))
                 .cursor_pointer()
                 .hover(|d| d.bg(p.pressed))
-                .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                .tooltip(move |_, cx| rf_ui::tooltip::text(&tip, cx))
                 .child(Icon::new(if off { L::EyeOff } else { L::Eye }).size(icon::SM))
                 .child(div().max_w(px(260.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(shown))
                 .on_click(move |_, _, cx| {
@@ -5591,7 +5590,7 @@ fn shortcut_grid(p: &Palette, entries: Vec<(&'static str, &'static str, String)>
                                 .child(shown),
                         )
                         .when_some(clash.filter(|_| !waiting), |d, tip| {
-                            d.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                            d.tooltip(move |_, cx| rf_ui::tooltip::text(&tip, cx))
                         })
                         .when(custom.is_some() && !waiting, |d| {
                             d.child(

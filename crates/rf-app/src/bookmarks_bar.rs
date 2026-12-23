@@ -261,7 +261,7 @@ impl Workspace {
             // and a bigger one sat low, as the glyph does in its line
             .child(Icon::new(L::ChevronRight).size(icon::MD).text_color(p.text_secondary))
             .child(div().ml(px(-10.)).child(Icon::new(L::ChevronRight).size(icon::MD).text_color(p.text_secondary)))
-            .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Daha fazla yer imi")).build(w, cx))
+            .tooltip(|_, cx| rf_ui::tooltip::label(t!("Daha fazla yer imi"), cx))
             .on_click(cx.listener(move |_, ev: &ClickEvent, window, cx| {
                 let items = bookmarks::items(cx);
                 let Some(rest) = items.get(from..) else { return };
@@ -414,7 +414,7 @@ impl Workspace {
             .cursor_pointer()
             .hover(|st| st.bg(p.hover))
             .active(|st| st.bg(p.pressed))
-            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+            .tooltip(move |_, cx| rf_ui::tooltip::text(&tip, cx))
             .child(icon)
             .child(label)
             // dragged along the bar it changes place; onto the sidebar's pinned folders it is pinned

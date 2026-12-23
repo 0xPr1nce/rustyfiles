@@ -2233,7 +2233,7 @@ fn value_cell(p: &Palette, group: SharedString, v: String) -> AnyElement {
                     .invisible()
                     .group_hover(group, |s| s.visible())
                     .hover(|s| s.bg(p.hover))
-                    .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Kopyala")).build(w, cx))
+                    .tooltip(|_, cx| rf_ui::tooltip::label(t!("Kopyala"), cx))
                     .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(unbreakable(&copy))))
                     .child(Icon::new(L::Copy).size(px(13.))),
             )

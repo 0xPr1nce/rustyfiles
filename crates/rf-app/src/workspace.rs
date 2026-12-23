@@ -5551,15 +5551,6 @@ impl Workspace {
             } else {
                 tab_w
             };
-            let tab_tip: Option<String> = if pinned {
-                Some(match (&tab_dir, &custom) {
-                    (Some(d), Some(name)) => format!("{name} - {}", d.display()),
-                    (Some(d), None) => d.display().to_string(),
-                    _ => shown.to_string(),
-                })
-            } else {
-                tab_dir.as_ref().map(|d| d.display().to_string())
-            };
             rendered_tab_widths.push(tab_w);
             let active = i == self.active;
             let tab_h = if self.tab_lens { 32. } else { 28. };
@@ -5670,8 +5661,8 @@ impl Workspace {
                     // the folder's whole path on hover (issue 162: "I am unable to see a way to see the full path on tabs")
                     // (a pinned tab shows no name, so its tooltip is the name, and the folder when the name is not the folder's)
                     // (the card under a dual-pane tab takes the place of the tooltip, which would stand over it)
-                    .when_some(tab_tip.filter(|_| !popups_open && other_pane.is_none()), |d, tip| {
-                        d.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                    .when(!popups_open && other_pane.is_none() && (pinned || tab_dir.is_some()), |d| {
+                        d.tooltip(move |_, cx| rf_ui::tooltip::text(tab_tip(location.path(), pinned, custom.as_deref(), &shown), cx))
                     })
                     .when(other_pane.is_some(), |d| d.on_hover(cx.listener(move |this, on: &bool, _, cx| this.tab_hovered(card_key, *on, cx))))
                     .when_some(pane_card.zip(other_pane.clone()), |d, (card, name)| d.child(tab_pane_card(card, name, tab_w, tab_h, &p)))
@@ -5691,8 +5682,8 @@ impl Workspace {
                                 .group_hover("tab", |s| s.visible())
                                 .hover(|s| s.bg(p.pressed).text_color(p.text))
                                 .when(!popups_open, |d| {
-                                    d.tooltip(|w, cx| {
-                                        gpui_kit::component::tooltip::Tooltip::new(t!("Terminalde aç")).build(w, cx)
+                                    d.tooltip(|_, cx| {
+                                        rf_ui::tooltip::label(t!("Terminalde aç"), cx)
                                     })
                                 })
                                 .child(Icon::new(L::SquareTerminal).size(icon::XS))
@@ -5852,7 +5843,7 @@ impl Workspace {
             .aria_label(t!("Yeni sekme"))
             .flex_shrink_0()
             .ml(px(control_margin))
-            .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Yeni sekme  (Ctrl+T) · sağ tık: tüm sekmeler")).build(w, cx))
+            .tooltip(|_, cx| rf_ui::tooltip::label(t!("Yeni sekme  (Ctrl+T) · sağ tık: tüm sekmeler"), cx))
             .size(px(TITLEBAR_NEW_TAB_SIZE))
             // (level with the tabs and the tab actions button in both looks: issue 168)
             .mb(px(2.))
@@ -5949,7 +5940,7 @@ impl Workspace {
                     .border_color(p.border)
                     .text_xs()
                     .text_color(p.text_secondary)
-                    .when(!popups_open, |d| d.tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Kayıtlı oturum")).build(w, cx)))
+                    .when(!popups_open, |d| d.tooltip(|_, cx| rf_ui::tooltip::label(t!("Kayıtlı oturum"), cx)))
                     .child(Icon::new(L::Layers).size(px(SESSION_ICON_SIZE)).text_color(p.accent))
                     .child(div().min_w_0().truncate().child(name))
             })
@@ -5990,7 +5981,7 @@ impl Workspace {
                                 .rounded(theme::RADIUS_SM)
                                 .text_color(p.text_secondary)
                                 .hover(|s| s.bg(p.hover))
-                                .when(!popups_open, |d| d.tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Sekme eylemleri")).build(w, cx)))
+                                .when(!popups_open, |d| d.tooltip(|_, cx| rf_ui::tooltip::label(t!("Sekme eylemleri"), cx)))
                                 .child(Icon::new(if self.compact.is_some() { L::PictureInPicture2 } else { L::PanelLeft }).size(icon::MD))
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(cx.listener(|this, _, window, cx| this.tab_actions_menu(window, cx))),
@@ -6058,7 +6049,7 @@ impl Workspace {
                 .rounded(theme::RADIUS_SM)
                 .text_color(p.text_secondary)
                 .hover(|s| s.bg(p.hover))
-                .when(!popups_open, |d| d.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(label).build(w, cx)))
+                .when(!popups_open, |d| d.tooltip(move |_, cx| rf_ui::tooltip::label(label, cx)))
                 .child(Icon::new(icon).size(icon::SM))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         };
@@ -6098,7 +6089,7 @@ impl Workspace {
             .text_color(p.text_secondary)
             .hover(|s| s.bg(p.hover))
             .when(!popups_open, |d| {
-                d.tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Yeni sekme  (Ctrl+T) · sağ tık: tüm sekmeler")).build(w, cx))
+                d.tooltip(|_, cx| rf_ui::tooltip::label(t!("Yeni sekme  (Ctrl+T) · sağ tık: tüm sekmeler"), cx))
             })
             .when(collapsed, |d| d.justify_center())
             .when(!collapsed, |d| d.px_2().gap_2())
@@ -6184,15 +6175,6 @@ impl Workspace {
             Some((l, r, _)) => format!("{l} | {r}").into(),
             None => path_title.clone().unwrap_or_else(|| title.clone().into()),
         };
-        let tab_tip: Option<String> = if pinned {
-            Some(match (&tab_dir, &custom) {
-                (Some(d), Some(name)) => format!("{name} - {}", d.display()),
-                (Some(d), None) => d.display().to_string(),
-                _ => shown.to_string(),
-            })
-        } else {
-            tab_dir.as_ref().map(|d| d.display().to_string())
-        };
         let active = i == self.active;
         let drag = TabDrag {
             ix: i,
@@ -6264,8 +6246,8 @@ impl Workspace {
                 )
             })
             // the folder's whole path on hover (issue 162), as on the strip at the top
-            .when_some(tab_tip.filter(|_| !popups_open), |d, tip| {
-                d.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+            .when(!popups_open && (pinned || tab_dir.is_some()), |d| {
+                d.tooltip(move |_, cx| rf_ui::tooltip::text(tab_tip(location.path(), pinned, custom.as_deref(), &shown), cx))
             })
             .when_some(term_dir.filter(|_| !collapsed), |d, dir| {
                 d.child(
@@ -6282,7 +6264,7 @@ impl Workspace {
                         .group_hover("vtab", |s| s.visible())
                         .hover(|s| s.bg(p.pressed).text_color(p.text))
                         .when(!popups_open, |d| {
-                            d.tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Terminalde aç")).build(w, cx))
+                            d.tooltip(|_, cx| rf_ui::tooltip::label(t!("Terminalde aç"), cx))
                         })
                         .child(Icon::new(L::SquareTerminal).size(icon::XS))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -7251,7 +7233,7 @@ impl Workspace {
             .id(id)
             .role(Role::Button)
             .aria_label(accessible_name(tooltip_text(id)))
-            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tooltip_text(id)).build(w, cx))
+            .tooltip(move |_, cx| rf_ui::tooltip::label(tooltip_text(id), cx))
             .size(px(button_px))
             .flex_shrink_0()
             .flex()
@@ -7312,7 +7294,7 @@ impl Workspace {
                 .rounded(theme::RADIUS_SM)
                 .bg(p.selection)
                 .text_xs()
-                .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Aramayı düzenle")).build(w, cx))
+                .tooltip(|_, cx| rf_ui::tooltip::label(t!("Aramayı düzenle"), cx))
                 .child(Icon::new(L::Search).size(icon::XS).text_color(p.accent))
                 .child(div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(q))
                 .child(
@@ -7348,7 +7330,7 @@ impl Workspace {
                 .text_color(if on { p.accent } else { p.text_secondary })
                 .when(on, |d| d.bg(p.selection))
                 .hover(|s| s.bg(p.hover))
-                .when(!popups_open, |d| d.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(crate::i18n::t(tip)).build(w, cx)))
+                .when(!popups_open, |d| d.tooltip(move |_, cx| rf_ui::tooltip::label(crate::i18n::t(tip), cx)))
                 .child(Icon::new(icon).size(px(15.)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| f(this, window, cx)))
@@ -7598,7 +7580,7 @@ impl Workspace {
                 .items_center()
                 .rounded(theme::RADIUS_SM)
                 .text_color(if enabled { p.text } else { p.text_tertiary })
-                .tooltip(move |w, cx| crate::preview::clear_of_preview(gpui_kit::component::tooltip::Tooltip::new(crate::i18n::t_tip(tip)).build(w, cx), cx))
+                .tooltip(move |_, cx| crate::preview::clear_of_preview(rf_ui::tooltip::text(crate::i18n::t_tip(tip), cx), cx))
                 .when(enabled, |d| {
                     d.hover(|s| s.bg(p.hover))
                         .active(|s| s.bg(p.pressed))
@@ -7633,7 +7615,7 @@ impl Workspace {
                 .rounded(theme::RADIUS_SM)
                 .text_sm()
                 .text_color(if enabled { p.text } else { p.text_tertiary })
-                .when(!popups_open, |d| d.tooltip(move |w, cx| crate::preview::clear_of_preview(gpui_kit::component::tooltip::Tooltip::new(crate::i18n::t(tip)).build(w, cx), cx)))
+                .when(!popups_open, |d| d.tooltip(move |_, cx| crate::preview::clear_of_preview(rf_ui::tooltip::label(crate::i18n::t(tip), cx), cx)))
                 .when(look.icon(), |d| d.child(div().flex().when(accent_icons && enabled, |d| d.text_color(p.accent)).child(toolbar_icon(icon))))
                 .children(label.map(|l| div().whitespace_nowrap().child(l)))
                 // (Explorer's "See more" has no arrow, issue 229; nor with Windows' pictures in the other look, issue 403)
@@ -7857,7 +7839,7 @@ impl Workspace {
                 d.child(
                     h_flex().id("cb-quick-commands").min_w_0().overflow_x_scroll().gap_1().children(
                         inline_commands.into_iter().map(|(i, command, picture)| {
-                            let tip = command.tooltip_text().to_owned();
+                            let tip = SharedString::from(command.tooltip_text());
                             let label = command.button_label().map(str::to_owned);
                             let icon = if let Some(picture) = picture {
                                 img(picture).size(px(18.)).object_fit(ObjectFit::Contain).flex_shrink_0().into_any_element()
@@ -7881,7 +7863,7 @@ impl Workspace {
                                 .cursor_pointer()
                                 .hover(|s| s.bg(p.hover))
                                 .active(|s| s.bg(p.pressed))
-                                .tooltip(move |w, cx| crate::preview::clear_of_preview(gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx), cx))
+                                .tooltip(move |_, cx| crate::preview::clear_of_preview(rf_ui::tooltip::text(&tip, cx), cx))
                                 .when(label.is_none(), |d| d.w(command_width).justify_center())
                                 .child(icon)
                                 .children(label.map(|label| div().truncate().child(label)))
@@ -7904,7 +7886,7 @@ impl Workspace {
                         .h(px(theme::command_button_px())).px_2().gap_1().flex_shrink_0().items_center()
                         .rounded(theme::RADIUS_SM).tab_index(0).cursor_pointer()
                         .hover(|s| s.bg(p.hover)).active(|s| s.bg(p.pressed))
-                        .when(!popups_open, |d| d.tooltip(move |w, cx| crate::preview::clear_of_preview(gpui_kit::component::tooltip::Tooltip::new(menu_name).build(w, cx), cx)))
+                        .when(!popups_open, |d| d.tooltip(move |_, cx| crate::preview::clear_of_preview(rf_ui::tooltip::label(menu_name, cx), cx)))
                         .child(Icon::new(L::Layers).size(icon::MD))
                         .child(Icon::new(L::ChevronDown).size(icon::XS).text_color(p.text_secondary))
                         .child(canvas(move |b, _, _| reported.set(b), |_, _, _, _| ()).absolute().top_0().left_0().size_full())
@@ -7931,7 +7913,7 @@ impl Workspace {
                         .justify_center()
                         .rounded(theme::RADIUS_SM)
                         .hover(|s| s.bg(p.hover))
-                        .tooltip(move |w, cx| crate::preview::clear_of_preview(gpui_kit::component::tooltip::Tooltip::new(format!("{tip}  (Ctrl+Shift+G)")).build(w, cx), cx))
+                        .tooltip(move |_, cx| crate::preview::clear_of_preview(rf_ui::tooltip::text(format!("{tip}  (Ctrl+Shift+G)"), cx), cx))
                         .on_click(cx.listener(|this, _, _, cx| {
                             let tab = this.active_tab().clone();
                             tab.update(cx, |v, cx| v.toggle_all_groups(cx));
@@ -7957,7 +7939,7 @@ impl Workspace {
                     .items_center()
                     .justify_center()
                     .rounded(theme::RADIUS_SM)
-                    .tooltip(|w, cx| crate::preview::clear_of_preview(gpui_kit::component::tooltip::Tooltip::new(t!("Filtrele")).build(w, cx), cx))
+                    .tooltip(|_, cx| crate::preview::clear_of_preview(rf_ui::tooltip::label(t!("Filtrele"), cx), cx))
                     .when(filter_on, |d| d.bg(p.selection).text_color(p.accent))
                     .when(!filter_on, |d| d.hover(|s| s.bg(p.hover)))
                     .when(can_filter, |d| d.on_click(cx.listener(|this, _, window, cx| this.toggle_filter_bar(window, cx))))
@@ -7981,7 +7963,7 @@ impl Workspace {
                     .items_center()
                     .justify_center()
                     .rounded(theme::RADIUS_SM)
-                    .tooltip(|w, cx| crate::preview::clear_of_preview(gpui_kit::component::tooltip::Tooltip::new(t!("Önizleme bölmesi  (Alt+P)")).build(w, cx), cx))
+                    .tooltip(|_, cx| crate::preview::clear_of_preview(rf_ui::tooltip::label(t!("Önizleme bölmesi  (Alt+P)"), cx), cx))
                     .when(preview_open, |d| d.bg(p.selection).text_color(p.accent))
                     .when(!preview_open, |d| d.hover(|s| s.bg(p.hover)))
                     .child(div().flex().when(accent_icons, |d| d.text_color(p.accent)).child(toolbar_icon(L::PanelRight)))
@@ -8036,7 +8018,7 @@ impl Workspace {
                 .items_center()
                 .rounded(theme::RADIUS_SM)
                 .text_color(if enabled { p.text } else { p.text_tertiary })
-                .tooltip(move |w, cx| crate::preview::clear_of_preview(gpui_kit::component::tooltip::Tooltip::new(crate::i18n::t_tip(tip)).build(w, cx), cx))
+                .tooltip(move |_, cx| crate::preview::clear_of_preview(rf_ui::tooltip::text(crate::i18n::t_tip(tip), cx), cx))
                 .when(enabled, |d| d.hover(|s| s.bg(p.hover)).active(|s| s.bg(p.pressed)))
                 .child(div().flex().when(accent_icons && enabled, |d| d.text_color(p.accent)).child(toolbar_icon(icon)))
                 .child(div().whitespace_nowrap().child(word))
@@ -8759,7 +8741,7 @@ impl Workspace {
                         .justify_center()
                         .rounded(theme::RADIUS_SM)
                         .hover(move |s| s.bg(eject_hover))
-                        .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(crate::i18n::t("Güvenle çıkar")).build(w, cx))
+                        .tooltip(|_, cx| rf_ui::tooltip::label(crate::i18n::t("Güvenle çıkar"), cx))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             this.eject_drive(letter, window, cx);
@@ -9190,7 +9172,7 @@ impl Workspace {
                 head = head.child(
                     div()
                         .id(tip.clone())
-                        .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                        .tooltip(move |_, cx| rf_ui::tooltip::text(&tip, cx))
                         .child(self.sidebar_item(("sb-recent", i).into(), L::Folder, p.accent, name, loc, active, false, None, p, cx, crate::icon_theme::FOLDER_NAMES)),
                 );
             }
@@ -9795,7 +9777,7 @@ impl Workspace {
                     .items_center()
                     .rounded(theme::RADIUS_SM)
                     .hover(|s| s.bg(p.hover).text_color(p.text))
-                    .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Klasörü düzenleyicide aç")).build(w, cx))
+                    .tooltip(|_, cx| rf_ui::tooltip::label(t!("Klasörü düzenleyicide aç"), cx))
                     .child(Icon::new(L::Code).size(icon::XS))
                     .child(t!("Aç"))
                     .on_click(move |_, _, _| open_in_ide(dir.clone(), ide.clone()))
@@ -9827,7 +9809,7 @@ impl Workspace {
                                 .rounded(theme::RADIUS_SM)
                                 .cursor_pointer()
                                 .hover(|s| s.bg(p.hover).text_color(p.text))
-                                .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Karşılaştırmayı bitir")).build(w, cx))
+                                .tooltip(|_, cx| rf_ui::tooltip::label(t!("Karşılaştırmayı bitir"), cx))
                                 .child(Icon::new(L::X).size(icon::XS))
                                 .on_click(|_, window, cx| window.dispatch_action(Box::new(ComparePanes), cx)),
                         ),
@@ -9901,7 +9883,7 @@ impl Workspace {
                             .children(changes)
                             .child(
                                 pill("git-sync")
-                                    .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Çek / Gönder / Eşitle")).build(w, cx))
+                                    .tooltip(|_, cx| rf_ui::tooltip::label(t!("Çek / Gönder / Eşitle"), cx))
                                     .child(Icon::new(L::ArrowDownUp).size(icon::XS))
                                     .child(format!("{behind} / {ahead}"))
                                     .on_click(move |ev: &ClickEvent, window, cx| {
@@ -9910,7 +9892,7 @@ impl Workspace {
                             )
                             .child(
                                 pill("git-branch")
-                                    .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Dallar")).build(w, cx))
+                                    .tooltip(|_, cx| rf_ui::tooltip::label(t!("Dallar"), cx))
                                     .child(Icon::new(L::GitBranch).size(icon::XS))
                                     .child(g.branch.clone())
                                     .on_click(move |ev: &ClickEvent, window, cx| {
@@ -9932,7 +9914,7 @@ impl Workspace {
                             .hover(|s| s.bg(p.hover))
                             .child(Icon::new(L::RefreshCw).size(icon::XS))
                             .child(t!("Güncelleme hazır"))
-                            .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Yeniden başlat ve güncelle")).build(w, cx))
+                            .tooltip(|_, cx| rf_ui::tooltip::label(t!("Yeniden başlat ve güncelle"), cx))
                             .on_click(|_, _, cx| {
                                 crate::installer::restart_to_update_saving(cx);
                             })
@@ -9950,7 +9932,7 @@ impl Workspace {
                             .hover(|s| s.bg(p.hover))
                             .child(Icon::new(L::ArrowDownToLine).size(icon::XS))
                             .child(what)
-                            .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Eklentinin yeni sürümünü kur")).build(w, cx))
+                            .tooltip(|_, cx| rf_ui::tooltip::label(t!("Eklentinin yeni sürümünü kur"), cx))
                             .on_click(|_, _, cx| crate::addons_page::update_waiting_now(cx))
                     }))
                     .children(ms.filter(|_| in_folder && perf).map(|ms| format!("{ms} ms")))
@@ -10457,6 +10439,15 @@ fn resize_handle<T: Clone + 'static>(id: &'static str, payload: T, left: bool) -
         // and dropped the previewed file (issue 202: "Resizing the preview pane ... starts selecting things and cancels the preview")
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_drag(payload, |_, _, _, cx| cx.new(|_| ResizeGhost))
+}
+
+/// Format the full path only when the pointer rests on a tab (issue 162).
+fn tab_tip(path: Option<&Path>, pinned: bool, custom: Option<&str>, shown: &SharedString) -> SharedString {
+    match (path, pinned, custom) {
+        (Some(dir), true, Some(name)) => format!("{name} - {}", dir.display()).into(),
+        (Some(dir), _, _) => dir.to_string_lossy().as_ref().into(),
+        (None, _, _) => shown.clone(),
+    }
 }
 
 /// A folder path as a tab shows it (issue 3323): whole while it fits, else its root and as much of its end as fits, with an
@@ -11872,7 +11863,7 @@ impl Render for Workspace {
                                 .id((id, usize::from(is_right)))
                                 .role(Role::Button)
                                 .aria_label(accessible_name(tip))
-                                .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip).build(w, cx))
+                                .tooltip(move |_, cx| rf_ui::tooltip::label(tip, cx))
                                 .size(px(20.))
                                 .flex_none()
                                 .flex()
@@ -12712,6 +12703,17 @@ mod tests {
         assert_eq!(vertical_tabs_width(9999.0, false), VTAB_MAX_W);
         // a collapsed column is the narrow strip whatever width it had
         assert_eq!(vertical_tabs_width(200.0, true), VTAB_COLLAPSED_W);
+    }
+
+    #[test]
+    fn tab_hints_keep_the_whole_path_and_name_a_pinned_tab() {
+        let shown = "Home".into();
+        let path = Some(Path::new(r"C:\work\files"));
+        let tip = |dir, pinned, name| super::tab_tip(dir, pinned, name, &shown);
+        assert_eq!(tip(path, false, Some("Docs")), r"C:\work\files");
+        assert_eq!(tip(path, true, None), r"C:\work\files");
+        assert_eq!(tip(path, true, Some("Docs")), r"Docs - C:\work\files");
+        assert_eq!(tip(None, true, None), "Home");
     }
 
     #[test]

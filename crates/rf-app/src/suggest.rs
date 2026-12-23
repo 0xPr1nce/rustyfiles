@@ -498,7 +498,7 @@ pub fn quick_setup(p: &Palette, width: f32, cx: &App) -> AnyElement {
                         .rounded(theme::RADIUS_SM)
                         .cursor_pointer()
                         .hover(|st| st.bg(p.hover))
-                        .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Kapat; Ayarlar › Genel'den yeniden açılır")).build(w, cx))
+                        .tooltip(|_, cx| rf_ui::tooltip::label(t!("Kapat; Ayarlar › Genel'den yeniden açılır"), cx))
                         .child(Icon::new(L::X).size(icon::SM).text_color(p.text_secondary))
                         .on_click(|_, _, cx| settings::update(cx, |s| s.quick_setup_closed = true)),
                 ),

@@ -746,7 +746,7 @@ impl Render for QuestionView {
                             .rounded(crate::theme::RADIUS_SM)
                             .cursor_pointer()
                             .hover(|s| s.bg(p.hover))
-                            .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Kapat")).build(w, cx))
+                            .tooltip(|_, cx| rf_ui::tooltip::label(t!("Kapat"), cx))
                             .child(Icon::new(L::X).size(icon::SM).text_color(p.text_secondary))
                             .on_click(move |_, _, cx| answer(&qx, false, cx)),
                     ),

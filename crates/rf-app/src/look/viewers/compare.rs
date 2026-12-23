@@ -473,7 +473,7 @@ fn tool_button(id: &'static str, icon: L, tip: SharedString, enabled: bool, p: &
         .when(enabled, |d| d.hover(|s| s.bg(p.hover)).active(|s| s.bg(p.pressed)))
         .when(!enabled, |d| d.opacity(0.4))
         .child(Icon::new(icon).size(px(15.)))
-        .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+        .tooltip(move |_, cx| rf_ui::tooltip::text(&tip, cx))
 }
 
 fn bar(p: &Palette) -> Div {

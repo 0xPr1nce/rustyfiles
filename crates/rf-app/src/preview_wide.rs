@@ -155,7 +155,7 @@ impl Preview {
                     .text_sm()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(full_name.clone())
-                    .when(cut, |d| d.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(full_name.clone()).build(w, cx))),
+                    .when(cut, |d| d.tooltip(move |_, cx| rf_ui::tooltip::text(&full_name, cx))),
             )
             .child(h_flex().gap(px(pp::PROP_COL_GAP)).items_start().children(columns))
             .children(hash_under);

@@ -1459,7 +1459,7 @@ impl MenuView {
                     .items_center()
                     .justify_center()
                     .rounded(px(4.))
-                    .tooltip(move |w, cx| menu_tooltip(tip.clone(), w, cx))
+                    .tooltip(move |_, cx| menu_tooltip(tip.clone(), cx))
                     .text_color(if q.enabled { p.text } else { p.text_tertiary })
                     .when(q.enabled, |d| {
                         d.hover(|s| s.bg(p.hover))
@@ -1760,7 +1760,7 @@ fn side_button(level: usize, ix: usize, s: &Side, p: &Palette, cx: &mut Context<
         .cursor_pointer()
         .hover(|d| d.bg(p.pressed))
         .child(div().relative().size(px(16.)).child(Icon::new(s.icon).size(icon::MD).text_color(accent)).children(shimmer))
-        .tooltip(move |window, cx| menu_tooltip(tip.clone(), window, cx))
+        .tooltip(move |_, cx| menu_tooltip(tip.clone(), cx))
         // (the row under it must not take the press as its own)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(move |_, _, window, cx| {
@@ -1832,12 +1832,8 @@ fn row_content(
 
 /// A tooltip in a menu: with compact menus its text is the menu's 12 px, not the tooltips' usual 14. It folds inside the panel: a menu's
 /// window is the menu and nothing more, so a tip wider than the menu was cut off at the window's edge (issue 1878).
-fn menu_tooltip(tip: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> AnyView {
-    let tip = tip.into();
-    // (the panel's width less the tip's own margin and padding, and a little slack)
-    let room = px(menu_w() - 48.);
-    let tooltip = gpui_kit::component::tooltip::Tooltip::element(move |_, _| div().max_w(room).child(tip.clone()));
-    if crate::settings::compact_menus() { tooltip.text_size(compact_text()).build(window, cx) } else { tooltip.build(window, cx) }
+fn menu_tooltip(tip: SharedString, cx: &mut App) -> AnyView {
+    rf_ui::tooltip::menu(tip, px(menu_w()), crate::settings::compact_menus(), cx)
 }
 
 fn lucide_menu_icon(icon: L, explorer_context: bool, original_icons: bool, tint: Option<Hsla>) -> AnyElement {

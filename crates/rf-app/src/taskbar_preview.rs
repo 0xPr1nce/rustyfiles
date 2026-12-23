@@ -146,7 +146,7 @@ impl Render for BarPreview {
         for (ix, g) in self.groups.iter().enumerate() {
             let active = g.windows.iter().any(|w| w.hwnd == self.front);
             let title: SharedString = g.windows.first().map(|w| w.title.clone()).unwrap_or_default().into();
-            let tip = g.windows.iter().map(|w| w.title.clone()).collect::<Vec<_>>().join("\n");
+            let bar = cx.entity().downgrade();
             let icon: AnyElement = match g.exe.as_ref().and_then(|e| self.icons.get(e)).cloned().flatten() {
                 Some(img) => gpui_kit::img(img).size(px(24.)).into_any_element(),
                 None => div()
@@ -172,7 +172,11 @@ impl Render for BarPreview {
                     .when(active, |d| d.bg(p.hover))
                     .hover(|s| s.bg(p.hover))
                     .active(|s| s.bg(p.pressed))
-                    .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                    .tooltip(move |_, cx| {
+                        let Some(group) = bar.upgrade().and_then(|b| b.read(cx).groups.get(ix)) else { return cx.new(|_| gpui::EmptyView).into() };
+                        let tip = group.windows.iter().map(|w| w.title.as_str()).collect::<Vec<_>>().join("\n");
+                        rf_ui::tooltip::text(tip, cx)
+                    })
                     .child(icon)
                     // running mark: wide and accent when in front, a dot otherwise; a number
                     // for more than one window

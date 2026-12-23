@@ -830,20 +830,15 @@ const TIP_PICTURE: u32 = 192;
 
 impl Render for BinPictureTip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = Palette::for_window(window);
-        let (dir, entry) = (self.dir.clone(), self.entry.clone());
-        let picture = self.images.update(cx, |c, cx| c.thumbnail(&dir, &entry, TIP_PICTURE, cx));
-        v_flex()
-            .p_2()
-            .gap_1()
-            .max_w(px(TIP_PICTURE as f32 + 16.))
-            .rounded(theme::RADIUS_SM)
-            .border_1()
-            .border_color(p.border)
-            // (solid: the rows showed through the window's see-through fill)
-            .bg(p.popup_fill(rf_ui::look::Popup::Plain, None))
-            .text_xs()
-            .text_color(p.text_secondary)
+        use rf_ui::tokens::{space, typography};
+        let picture = self.images.update(cx, |c, cx| c.thumbnail(&self.dir, &self.entry, TIP_PICTURE, cx));
+        typography::CAPTION.apply(rf_ui::tooltip::card(cx))
+            .flex()
+            .flex_col()
+            .py(space::SM)
+            .gap(space::XS)
+            .max_w(px(TIP_PICTURE as f32) + space::SM.to_pixels(window.rem_size()) * 2.)
+            .text_color(cx.global::<rf_ui::Theme>().text_secondary)
             .child(match picture {
                 Some(im) => img(im).max_w(px(TIP_PICTURE as f32)).max_h(px(TIP_PICTURE as f32)).object_fit(ObjectFit::Contain).into_any_element(),
                 None => div().size(px(TIP_PICTURE as f32 / 2.)).into_any_element(),
@@ -853,20 +848,25 @@ impl Render for BinPictureTip {
 }
 
 /// The tip for a row, when its item is a picture or a video with a stored copy and thumbnails are on.
-fn picture_tip(images: &Entity<ImageCache>, it: &RecycleItem, cx: &App) -> Option<impl Fn(&mut Window, &mut App) -> AnyView + 'static> {
+fn picture_tip(images: &Entity<ImageCache>, rows: &Rows, i: usize, cx: &App) -> Option<impl Fn(&mut Window, &mut App) -> AnyView + 'static> {
     use crate::icons::Category;
+    let it = &rows[i];
     if it.is_dir || !matches!(row_category(it), Category::Image | Category::Video) || !cx.global::<crate::settings::Settings>().show_thumbnails {
         return None;
     }
-    let path = std::path::PathBuf::from(&it.parsing_path);
-    let (dir, name) = (path.parent()?.to_path_buf(), path.file_name()?.to_str()?.to_string());
-    let entry = rf_core::Entry::new(&name, rf_core::EntryKind::File, 0, 0, 0, 0);
-    let (images, label) = (images.clone(), SharedString::from(it.name.clone()));
+    // The immutable batch keeps the right item through a sort. Build the cache key only on hover.
+    let batch = rows.batches[i / BATCH].clone();
+    let images = images.clone();
     Some(move |_: &mut Window, cx: &mut App| -> AnyView {
-        let (images, dir, entry, name) = (images.clone(), dir.clone(), entry.clone(), label.clone());
+        let item = &batch[i % BATCH];
+        let path = std::path::Path::new(&item.parsing_path);
+        let (Some(dir), Some(file)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else {
+            return cx.new(|_| gpui::EmptyView).into();
+        };
+        let entry = rf_core::Entry::new(file, rf_core::EntryKind::File, 0, 0, 0, 0);
         cx.new(|cx| {
             cx.observe(&images, |_, _, cx| cx.notify()).detach();
-            BinPictureTip { images, dir, entry, name }
+            BinPictureTip { images: images.clone(), dir: dir.to_path_buf(), entry, name: SharedString::from(&item.name) }
         })
         .into()
     })
@@ -1144,7 +1144,7 @@ impl Render for RecycleView {
                             let sel = this.selected.contains(&i);
                             let shell_icon = bin_icon(&images, it, cx);
                             let thumb = bin_thumb(&images, it, cx);
-                            let tip = picture_tip(&images, it, cx);
+                            let tip = picture_tip(&images, &this.items, i, cx);
                             h_flex()
                                 .id(("rb", i))
                                 .group("rbrow")

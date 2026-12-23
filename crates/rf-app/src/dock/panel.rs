@@ -689,6 +689,15 @@ fn open_panel(id: PanelId, cx: &mut App) {
         p.serial
     };
     start_state_changed(id, true, cx);
+    // Only one panel is open. Its hints follow its tone even before Start first opens.
+    let palette = if super::look::follows_app_theme() {
+        super::look::app_theme(dark)
+    } else if dark {
+        crate::theme::Palette::dark()
+    } else {
+        crate::theme::Palette::light()
+    };
+    cx.set_global(palette.ui_theme(cx.global::<rf_ui::Theme>().font_family.clone()));
     if reversal {
         hooks.on_reopen(dark, cx);
     } else {

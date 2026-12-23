@@ -592,7 +592,7 @@ impl DialogView {
             .text_color(p.text)
             .hover(|s| s.opacity(0.9))
             .active(|s| s.opacity(0.8))
-            .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+            .tooltip(move |_, cx| rf_ui::tooltip::text(&tip, cx))
             .child(Icon::new(side.icon).size(icon::MD))
             .on_click(cx.listener(|this, _, _, cx| {
                 let Some(run) = this.side.as_ref().map(|s| s.run.clone()) else { return };

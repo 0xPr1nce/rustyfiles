@@ -613,7 +613,7 @@ impl NotifView {
                     .focus_visible(move |s| s.border_color(ring))
                     .hover(move |s| s.bg(hover))
                     .active(move |s| s.bg(pressed))
-                    .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Rahatsız etmeyin")).build(w, cx))
+                    .tooltip(|_, cx| rf_ui::tooltip::label(t!("Rahatsız etmeyin"), cx))
                     // only the bell: crossed out while the notifications are muted
                     .child(Icon::new(if muted { L::BellOff } else { L::Bell }).size(icon::MD))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_mute(cx))),

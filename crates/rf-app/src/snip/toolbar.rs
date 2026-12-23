@@ -102,7 +102,7 @@ impl Render for ToolbarView {
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .active(move |s| s.bg(pressed))
-                .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Kapat")).build(w, cx))
+                .tooltip(move |_, cx| rf_ui::tooltip::label(t!("Kapat"), cx))
                 .child(Icon::new(L::X).size(icon::MD))
                 .on_click(cx.listener(|_, _, _, cx| cx.defer(super::cancel))),
         )

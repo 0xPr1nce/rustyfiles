@@ -1351,7 +1351,7 @@ impl CcView {
             .border_color(transparent_black())
             .cursor_pointer()
             .when_some(focus, |d, f| d.track_focus(f).focus_visible(move |s| s.border_color(ring)))
-            .when_some(tip, |d, tip| d.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip).build(w, cx)))
+            .when_some(tip, |d, tip| d.tooltip(move |_, cx| rf_ui::tooltip::label(tip, cx)))
             .when(lit, |d| d.bg(look.accent))
             .when(!lit, |d| d.bg(look.pal.field_fill().hsla()).hover(move |s| s.bg(hover)).active(move |s| s.bg(pressed)))
             .child(Icon::new(icon).size(px(size * 0.45)).text_color(glyph))
@@ -1491,7 +1491,7 @@ impl CcView {
                 .border_color(transparent_black())
                 .focus_visible(move |s| s.border_color(ring))
                 .hover(move |s| s.text_color(hover))
-                .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Sonraki kaynak")).build(w, cx))
+                .tooltip(|_, cx| rf_ui::tooltip::label(t!("Sonraki kaynak"), cx))
                 .on_click(cx.listener(|this, _, _, _| this.next_source()))
         });
         let time = media.timeline.map(|t| cc_model::media_time(&t, s.playing, now));
@@ -1534,7 +1534,7 @@ impl CcView {
                 .border_2()
                 .border_color(transparent_black())
                 // (a button that cannot be pressed is not a keyboard stop either)
-                .when(on, |d| d.track_focus(&focus).focus_visible(move |s| s.border_color(ring)).tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip).build(w, cx)))
+                .when(on, |d| d.track_focus(&focus).focus_visible(move |s| s.border_color(ring)).tooltip(move |_, cx| rf_ui::tooltip::label(tip, cx)))
                 .when(on, |d| d.cursor_pointer().hover(move |s| s.bg(hover)).active(move |s| s.bg(pressed)))
                 .child(Icon::new(icon).size(icon::MD).text_color(c))
                 .when(on, |d| d.on_click(cx.listener(move |this, _, _, _| this.transport(t))))
@@ -1628,13 +1628,13 @@ impl CcView {
             .tooltip({
                 // (read as it is drawn: it follows the wheel and a drag while it is up)
                 let me = cx.entity().downgrade();
-                move |w, cx| {
+                move |_, cx| {
                     let me = me.clone();
-                    gpui_kit::component::tooltip::Tooltip::element(move |_, cx| {
+                    let mut level = None;
+                    rf_ui::tooltip::live(move |cx| {
                         let now = me.upgrade().and_then(|e| e.read(cx).slider_state(which, cx)).map_or(frac, |(f, _)| f);
-                        format!("{} %", (now * 100.0).round() as i32)
-                    })
-                    .build(w, cx)
+                        slider_label(now, &mut level)
+                    }, cx)
                 }
             })
             .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, _, cx| {
@@ -1950,7 +1950,7 @@ impl CcView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                    .tooltip(move |_, cx| rf_ui::tooltip::text(&tip, cx))
                     .child(picture),
             )
             .child(self.slider_of(SL_APP + slot, frac, slider_width, look, cx))
@@ -2471,9 +2471,28 @@ fn volume_preview_wanted(cx: &App) -> bool {
     cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_volume_preview_sound)
 }
 
+// Dragging can repaint the whole panel several times within one displayed percentage.
+fn slider_label(fraction: f32, last: &mut Option<(i32, SharedString)>) -> SharedString {
+    let percent = (fraction * 100.).round() as i32;
+    if let Some((old, label)) = last && *old == percent {
+        return label.clone();
+    }
+    let label: SharedString = format!("{percent} %").into();
+    *last = Some((percent, label.clone()));
+    label
+}
+
 #[cfg(test)]
 mod tests {
     use super::{MIXER_MIN_SLIDER_W, MIXER_SLIDER_W, cc_model, mixer_slider_width};
+
+    #[test]
+    fn slider_hint_tracks_the_rounded_level_in_both_directions() {
+        let mut last = None;
+        for (fraction, expected) in [(0., "0 %"), (0.496, "50 %"), (0.504, "50 %"), (1., "100 %"), (0.25, "25 %")] {
+            assert_eq!(super::slider_label(fraction, &mut last).as_str(), expected);
+        }
+    }
 
     #[test]
     fn mixer_slider_width_tracks_the_current_panel_width_between_icon_and_value() {

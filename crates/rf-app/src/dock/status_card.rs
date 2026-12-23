@@ -74,7 +74,7 @@ fn arrow(id: SharedString, p: &Palette, icon: L, tip: &'static str, run: Option<
             // Tab reaches the arrow, Enter / Space presses it
             .tab_index(0)
             .hover(move |s| s.bg(pressed))
-            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip).build(w, cx))
+            .tooltip(move |_, cx| rf_ui::tooltip::label(tip, cx))
             .on_click(move |_, _, cx| run(cx))
             .into_any_element(),
         None => base.opacity(0.3).into_any_element(),

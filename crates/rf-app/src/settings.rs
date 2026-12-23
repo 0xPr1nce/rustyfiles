@@ -180,7 +180,7 @@ pub fn start_renderer_mode(dock: bool) -> gpui_platform_windows::hybrid::Rendere
     renderer_mode(pref, dock)
 }
 
-/// Windows switched between light and dark. With the system's theme the toolkit's widgets (the tooltips' card, menus, inputs) must
+/// Windows switched between light and dark. With the system's theme the tooltips, menus and inputs must
 /// follow as our palette does: their colours were set once, by [`apply_component_theme`] at start, and a hover tooltip kept the
 /// old background under the new text (issue 954).
 pub fn follow_system_appearance(cx: &mut App) {
@@ -223,39 +223,39 @@ pub fn apply_component_theme(cx: &mut App) {
         t.danger_active = gpui::rgb(0xB3271A).into();
         t.danger_foreground = gpui::white();
     });
-    // Tooltips use the same opaque card and text as the window's menus.
-    let black = cx.global::<Settings>().theme == ThemePref::Black;
-    Theme::update(cx, |t| {
-        let mut p = match (black, t.mode.is_dark()) {
-            (true, _) => crate::theme::Palette::black(),
-            (false, true) => crate::theme::Palette::dark(),
-            (false, false) => crate::theme::Palette::light(),
-        };
-        crate::themes::apply(&mut p);
-        let card = p.popup_fill(rf_ui::look::Popup::Card, None);
-        t.popover = card;
-        t.tokens.popover = card.into();
-        t.popover_foreground = p.text;
-    });
+    let mut p = match (cx.global::<Settings>().theme, Theme::global(cx).mode.is_dark()) {
+        (ThemePref::Black, _) => crate::theme::Palette::black(),
+        (_, true) => crate::theme::Palette::dark(),
+        (_, false) => crate::theme::Palette::light(),
+    };
+    crate::themes::apply(&mut p);
     // A theme overrides the chosen family only while it is active and the family is available.
     let explorer_font = {
         let s = cx.global::<Settings>();
         s.windows_file_explorer_theme && s.explorer_metrics
     };
     crate::themes::prepare_font(cx);
-    if let Some(f) = crate::themes::font().or_else(|| cx.global::<Settings>().font.clone()) {
+    let family = if let Some(f) = crate::themes::font().or_else(|| cx.global::<Settings>().font.clone()) {
         // the built-in Inal Sans is loaded only when it is the chosen font
         crate::ui_font::prepare(&f, cx);
-        Theme::update(cx, |t| t.font_family = f.into());
+        f.into()
     } else if explorer_font {
         // with Explorer's measures, its typeface too: the classic File Explorer writes in Segoe UI, not in Windows 11's Segoe UI
         // Variable (other shapes, side by side)
-        Theme::update(cx, |t| t.font_family = "Segoe UI".into());
+        "Segoe UI".into()
     } else if std::path::Path::new(r"C:\Windows\Fonts\SegUIVar.ttf").exists() {
-        Theme::update(cx, |t| t.font_family = "Segoe UI Variable Text".into());
+        "Segoe UI Variable Text".into()
     } else {
-        Theme::update(cx, |t| t.font_family = ".SystemUIFont".into());
-    }
+        ".SystemUIFont".into()
+    };
+    let ui = p.ui_theme(family);
+    Theme::update(cx, |t| {
+        t.font_family = ui.font_family.clone();
+        t.popover = ui.card;
+        t.tokens.popover = ui.card.into();
+        t.popover_foreground = ui.text;
+    });
+    cx.set_global(ui);
 }
 
 /// Rasterize the common pack icons before the next paint. A new pack (or a new light/dark variant)
