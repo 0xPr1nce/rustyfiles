@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use futures::channel::oneshot;
-use gpui_kit::component::input::{InputEvent, InputState};
+use rf_ui::input::{InputEvent, InputState};
 use gpui_kit::*;
 use rf_core::Location;
 use rf_core::desktop::items::{ItemId, Origin};

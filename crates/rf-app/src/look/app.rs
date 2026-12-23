@@ -247,6 +247,7 @@ pub fn main() {
     gpui_kit::application().with_assets(rf_ui::IconAssets).run(move |cx| {
         rf_win::shell::mark_ui_thread();
         gpui_kit::init(cx);
+        rf_ui::input::bind_keys(cx);
         // rustyfiles'ın ayarları: yalnız dil, tema, tarih biçimi için okunur, asla yazılmaz
         cx.set_global(crate::settings::Settings::load());
         if !rf_win::encoding::user_locale_is_turkish() {

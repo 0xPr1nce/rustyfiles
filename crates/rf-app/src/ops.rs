@@ -7,7 +7,7 @@ use crate::t;
 use std::path::PathBuf;
 
 use futures::channel::oneshot;
-use gpui_kit::component::input::{InputEvent, InputState};
+use rf_ui::input::{InputEvent, InputState};
 use gpui_kit::*;
 use rf_win::ctxmenu::MenuOutcome;
 use rf_win::fileops::{self, Transfer};

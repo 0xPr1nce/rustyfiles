@@ -60,7 +60,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
-use gpui_kit::component::input::{InputEvent, InputState};
+use rf_ui::input::{InputEvent, InputState};
 use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
@@ -2105,7 +2105,7 @@ impl CcView {
                         .border_color(mark)
                         .bg(look.pal.hover_fill().hsla())
                         .text_sm()
-                        .child(crate::text_menu::input(input).appearance(false)),
+                        .child(crate::text_menu::input(input).appearance(false).font_family(rf_ui::theme::system_font(cx))),
                 )
                 .child(self.round_button("cc-wifi-join", L::ArrowRight, 26.0, true, look, (Some(&stop), Some(tip))).on_click(cx.listener(|this, _, window, cx| this.submit_wifi_password(window, cx))))
                 .into_any_element(),

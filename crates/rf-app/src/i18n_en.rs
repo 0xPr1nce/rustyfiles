@@ -1883,6 +1883,8 @@ pub const EN: &[(&str, &str)] = &[
     ("tar biçimleri parola desteklemez; ZIP ya da 7z seçin", "tar formats don't support passwords; choose ZIP or 7z"),
     ("tar biçimleri parola desteklemez; ZIP, 7z ya da RAR seçin", "tar formats don't support passwords; choose ZIP, 7z or RAR"),
     ("Parola ile koru", "Protect with a password"),
+    ("Parolayı göster", "Show password"),
+    ("Parolayı gizle", "Hide password"),
     ("Parolayı doğrula", "Confirm password"),
     ("ZIP dosya adlarını gizlemez; 7z gizler.", "ZIP doesn't hide the file names; 7z does."),
     ("Dosya adları da gizlenir.", "The file names are hidden too."),

@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use gpui_kit::component::input::{InputEvent, InputState};
+use rf_ui::input::{InputEvent, InputState};
 use gpui_kit::*;
 use rf_ui::v_flex;
 use rf_win::fileops::Transfer;

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use rf_ui::scrollbar::{Scrollbar, ScrollbarMode};
 use rf_ui::{Icon, IconName as L, tokens::{icon, scroll, toolbar}};
-use gpui_kit::component::input::{InputEvent, InputState};
+use rf_ui::input::{InputEvent, InputState};
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 use rf_core::{Location, format};
@@ -4836,7 +4836,7 @@ impl Workspace {
                             }
                         }))
                         // (right-to-left text: the selection is drawn where its letters are, as in the rename boxes, issue 2015)
-                        .child(crate::rtl::selection(&self.filter_input, rems(0.875), crate::text_menu::input(&self.filter_input).appearance(false).cleanable(true))),
+                        .child(crate::text_menu::input(&self.filter_input).appearance(false).clear_button(crate::t!("Temizle"))),
                 )
                 .into_any_element(),
         )
@@ -7275,9 +7275,9 @@ impl Workspace {
         let suggestions = if self.search_mode { self.render_search_history(p, cx) } else { self.render_suggestions(p, cx) };
         let field: AnyElement = if searching {
             // (Arabic or Persian typed here: Ctrl+A lit one letter, issue 2015; the rename boxes' way draws the whole selection)
-            crate::rtl::selection(&self.search, rems(0.875), crate::text_menu::input(&self.search).appearance(false).cleanable(true)).into_any_element()
+            crate::text_menu::input(&self.search).appearance(false).clear_button(crate::t!("Temizle")).into_any_element()
         } else if self.editing_address {
-            crate::rtl::selection(&self.address, rems(0.875), crate::text_menu::input(&self.address).appearance(false)).into_any_element()
+            crate::text_menu::input(&self.address).appearance(false).into_any_element()
         } else {
             self.render_breadcrumb(&loc, p, window, cx).into_any_element()
         };
@@ -7365,17 +7365,13 @@ impl Workspace {
                     return;
                 }
                 if this.search_mode {
-                    crate::rtl::handle_key_down(&this.search, ev, cx);
                     this.search_history_key(ev, cx);
                 } else {
-                    if this.editing_address {
-                        crate::rtl::handle_key_down(&this.address, ev, cx);
-                    }
                     this.address_key(ev, window, cx)
                 }
             }))
-            .on_action(cx.listener(|this, _: &gpui_kit::component::input::IndentInline, window, cx| this.accept_suggestion(window, cx)))
-            .on_action(cx.listener(|this, _: &gpui_kit::component::input::OutdentInline, window, cx| {
+            .on_action(cx.listener(|this, _: &rf_ui::input::NextField, window, cx| this.accept_suggestion(window, cx)))
+            .on_action(cx.listener(|this, _: &rf_ui::input::PreviousField, window, cx| {
                 if this.editing_address {
                     this.cycle_focus(false, window, cx);
                 } else {
@@ -8063,7 +8059,7 @@ impl Workspace {
                     .rounded(theme::RADIUS_SM)
                     .bg(p.hover)
                     .child(Icon::new(L::Search).size(icon::SM).text_color(p.text_secondary))
-                    .child(crate::rtl::selection(&search, rems(0.875), crate::text_menu::input(&search).appearance(false).cleanable(true))),
+                    .child(crate::text_menu::input(&search).appearance(false).clear_button(crate::t!("Temizle"))),
             )
             .child(
                 cmd("rb-settings", L::Settings, "Geri Dönüşüm Kutusu ayarları", true)

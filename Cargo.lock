@@ -7971,6 +7971,8 @@ name = "rf-ui"
 version = "1.3.4-beta.1"
 dependencies = [
  "gpui",
+ "unicode-bidi",
+ "unicode-segmentation",
 ]
 
 [[package]]

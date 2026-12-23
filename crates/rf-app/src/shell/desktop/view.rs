@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use futures::channel::mpsc;
-use gpui_kit::component::input::InputState;
+use rf_ui::input::InputState;
 use rf_ui::{Icon, IconName as L};
 use gpui_kit::*;
 use rf_ui::FluentBuilder as _;

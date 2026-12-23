@@ -301,7 +301,7 @@ pub mod picker {
     use std::cell::Cell;
     use std::path::PathBuf;
     use std::rc::Rc;
-    use gpui_kit::component::input::InputState;
+    use rf_ui::input::InputState;
     use gpui_kit::*;
     use rustyfiles_dialog::proto::{Mode, Request};
     use crate::folder_view::FolderView;

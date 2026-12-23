@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use futures::StreamExt;
 use rf_ui::{Icon, tokens::icon};
-use gpui_kit::component::input::{InputEvent, InputState};
+use rf_ui::input::{InputEvent, InputState};
 use gpui_kit::*;
 use rf_core::Location;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
@@ -1327,7 +1327,7 @@ pub(crate) fn footer(ws: &mut Workspace, s: &Rc<PickSession>, p: &Palette, windo
         .border_color(p.border)
         .child(div().flex_1().min_w_0().child(
             // (right-to-left names: the selection lit where the letters are, as in the other boxes, #2015)
-            crate::rtl::selection(&s.name, rems(0.875), crate::text_menu::input(&s.name).appearance(false).prefix(prefix)),
+            crate::text_menu::input(&s.name).appearance(false).prefix(prefix),
         ))
         .relative()
         .key_context(crate::actions::PICK_NAME_CTX)

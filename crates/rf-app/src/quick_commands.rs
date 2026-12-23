@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui_kit::component::input::InputState;
+use rf_ui::input::InputState;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::*;
 use rf_ui::{h_flex, v_flex};

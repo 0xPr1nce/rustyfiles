@@ -1,48 +1,22 @@
-//! The right-click menu of a text box (the address bar, a rename box, the search box, a dialog's field ...): Cut, Copy, Paste and
-//! Select all, as the app's own menu in the app's language. The kit's own was Windows' plain menu in English only, which looked like
-//! no menu of ours at all (issue 628: "I can't copy path with mouse but works with keyboard"; a Discord request for the rename box).
+//! Keep the text commands in the app's language and return focus to the field
+//! before dispatching them, including during inline rename (issue 628).
 
 use rf_ui::IconName as L;
-use gpui_kit::base::input::{InputBaseState, InputModeKind};
-use gpui_kit::component::input::{Copy, Cut, Input, InputState, Paste, SelectAll, Textarea, TextareaState};
-use gpui_kit::*;
+use rf_ui::input::{Input, InputState, Edit};
+use gpui::*;
 
 use crate::fluent_menu::{Item, Menu, MenuIcon};
 use crate::t;
 
-/// `Input::new(state)` with our right-click menu instead of the kit's.
 pub fn input(state: &Entity<InputState>) -> Input {
-    let st = state.clone();
-    Input::new(state).context_menu(move |nothing, window, cx| {
-        show_mode(&st, window, cx);
-        // (the kit shows nothing for an empty menu: ours is the one on the screen)
-        nothing
-    })
+    Input::new(state, show_at)
 }
 
-/// `Textarea::new(state)` with our right-click menu instead of the kit's.
-pub fn textarea(state: &Entity<TextareaState>) -> Textarea {
-    let st = state.clone();
-    Textarea::new(state).context_menu(move |nothing, window, cx| {
-        show_mode(&st, window, cx);
-        nothing
-    })
-}
-
-/// Inline rename lays out the editor directly. Install its menu once, without keeping the editor alive after rename.
-pub(crate) fn rename_area(name: String, window: &mut Window, cx: &mut Context<TextareaState>) -> TextareaState {
-    let mut state = TextareaState::new(window, cx)
+pub(crate) fn rename_area(name: String, window: &mut Window, cx: &mut Context<InputState>) -> InputState {
+    InputState::new(window, cx)
         .auto_grow(1, crate::folder_view::grid_rename_max_rows())
         .submit_on_enter(true)
-        .default_value(name);
-    state.set_accessibility(gpui_kit::base::input::InputAccessibility::new(Some(Role::MultilineTextInput)));
-    let input = cx.weak_entity();
-    state.on_context_menu(std::rc::Rc::new(move |_, _, _, window, cx| {
-        if let Some(input) = input.upgrade() {
-            show_mode(&input, window, cx);
-        }
-    }));
-    state
+        .default_value(name)
 }
 
 /// What the menu offers for a box: whether it can be changed, and whether it has a selection that may be copied.
@@ -51,35 +25,23 @@ fn offers(editable: bool, masked: bool, selected: bool) -> (bool, bool, bool) {
     (copy && editable, copy, editable)
 }
 
-fn show_mode<M: InputModeKind>(state: &Entity<InputBaseState<M>>, window: &mut Window, cx: &mut App) {
-    show_at_mode(state, window.mouse_position(), window, cx);
-}
-
 pub(crate) fn show_at(state: &Entity<InputState>, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
-    show_at_mode(state, at, window, cx);
-}
-
-fn show_at_mode<M: InputModeKind>(state: &Entity<InputBaseState<M>>, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
-    let (editable, masked, selected) = {
-        let s = state.read(cx);
-        let p = s.presentation();
-        (p.is_editable(), p.is_masked(), !s.selected_range().is_empty())
-    };
-    let (cut, copy, paste) = offers(editable, masked, selected);
+    let s = state.read(cx);
+    let (cut, copy, paste) = offers(true, s.is_masked(), !s.selected_range().is_empty());
     // each command goes to the box itself: it takes the keyboard back first (the menu had it)
-    let act = |action: fn() -> Box<dyn Action>| {
+    let act = |action: Edit| {
         let st = state.clone();
         move |window: &mut Window, cx: &mut App| {
             st.update(cx, |s, cx| s.focus(window, cx));
-            window.dispatch_action(action(), cx);
+            window.dispatch_action(Box::new(action), cx);
         }
     };
     let items = vec![
-        Item::action(t!("Kes"), MenuIcon::Lucide(L::Scissors), act(|| Box::new(Cut))).hint("Ctrl+X").enabled(cut),
-        Item::action(t!("Kopyala"), MenuIcon::Lucide(L::Copy), act(|| Box::new(Copy))).hint("Ctrl+C").enabled(copy),
-        Item::action(t!("Yapıştır"), MenuIcon::Lucide(L::ClipboardPaste), act(|| Box::new(Paste))).hint("Ctrl+V").enabled(paste),
+        Item::action(t!("Kes"), MenuIcon::Lucide(L::Scissors), act(Edit::Cut)).hint("Ctrl+X").enabled(cut),
+        Item::action(t!("Kopyala"), MenuIcon::Lucide(L::Copy), act(Edit::Copy)).hint("Ctrl+C").enabled(copy),
+        Item::action(t!("Yapıştır"), MenuIcon::Lucide(L::ClipboardPaste), act(Edit::Paste)).hint("Ctrl+V").enabled(paste),
         Item::Separator,
-        Item::action(t!("Tümünü seç"), MenuIcon::None, act(|| Box::new(SelectAll))).hint("Ctrl+A"),
+        Item::action(t!("Tümünü seç"), MenuIcon::None, act(Edit::SelectAll)).hint("Ctrl+A"),
     ];
     crate::fluent_menu::show(Menu { quick: Vec::new(), items }, at, window, cx);
 }

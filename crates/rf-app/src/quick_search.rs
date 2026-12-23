@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::component::input::{InputEvent, InputState};
+use rf_ui::input::{InputEvent, InputState};
 use gpui::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use serde::{Deserialize, Serialize};

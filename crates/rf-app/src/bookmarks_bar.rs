@@ -4,7 +4,6 @@
 
 use crate::bookmarks::{self, Bookmark};
 use crate::fluent_menu::{Item, Menu, MenuIcon};
-use gpui_kit::component::input::Input;
 use rf_ui::size::{RenameSize, rename_frame};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -399,7 +398,7 @@ impl Workspace {
                         cx.notify();
                     }
                 }))
-                .child(RenameSize::label(m.text).single(Input::new(input).appearance(false)))
+                .child(RenameSize::label(m.text).single(crate::text_menu::input(input).appearance(false)))
                 .into_any_element(),
             _ => div().max_w(px(180.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(b.name().to_string()).into_any_element(),
         };
@@ -599,7 +598,7 @@ impl Workspace {
         let input = cx.new(|cx| InputState::new(window, cx));
         input.update(cx, |st, cx| st.set_value(name, window, cx));
         let sub = cx.subscribe_in(&input, window, |_, input, ev: &InputEvent, _, cx| {
-            if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+            if matches!(ev, InputEvent::PressEnter { .. }) || matches!(ev, InputEvent::Blur) && !crate::fluent_menu::is_open(cx) {
                 let typed = input.read(cx).value().to_string();
                 // (after this event: the field and its subscription go away with the edit)
                 cx.spawn(async move |this, cx| {

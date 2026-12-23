@@ -11,7 +11,7 @@
 //!
 //! The pure part (the edit, the tokens) is `rf_core::rename`; this file holds the state of one such rename and its wiring.
 
-use gpui_kit::component::input::{InputEvent, InputState};
+use rf_ui::input::{InputEvent, InputState};
 use gpui_kit::*;
 use rf_core::rename::{self, RenameError};
 

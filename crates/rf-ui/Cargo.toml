@@ -7,3 +7,5 @@ publish.workspace = true
 
 [dependencies]
 gpui.workspace = true
+unicode-bidi = "0.3"
+unicode-segmentation = "1"

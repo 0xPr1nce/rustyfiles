@@ -98,7 +98,7 @@ struct Ui {
     result_for: Option<String>,
     open: HashSet<&'static str>,
     /// The search box above the pages (made at the first draw: it needs a window).
-    search: Option<Entity<gpui_kit::component::input::InputState>>,
+    search: Option<Entity<rf_ui::input::InputState>>,
     /// One focus handle per HyperGlass slider (made at the first draw, kept so the arrow keys have something to be focused on).
     hg_focus: Vec<FocusHandle>,
     /// How wide the Settings pane was at its last paint, logical px (0: not painted yet). The list of pages is drawn as a strip of
@@ -694,8 +694,8 @@ fn show_results(cx: &mut App) {
 
 /// Whether what happened in the search box asks for the results again: Enter, or the box being clicked into (typing does it already:
 /// a changed query is no picked one).
-fn shows_results_again(ev: &gpui_kit::component::input::InputEvent) -> bool {
-    use gpui_kit::component::input::InputEvent;
+fn shows_results_again(ev: &rf_ui::input::InputEvent) -> bool {
+    use rf_ui::input::InputEvent;
     matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Focus)
 }
 
@@ -1261,7 +1261,7 @@ fn link_row(p: &Palette, id: &'static str, icon: L, title: &str, desc: Option<&s
 
 /// `lens_owner`: this page owns the window's settings lens (see `FolderView::lens_owner`); only then is the selected entry glass.
 pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, scroll: &ScrollHandle) -> AnyElement {
-    use gpui_kit::component::input::InputState;
+    use rf_ui::input::InputState;
     let at = ui(cx).at;
     let page = at.sub.and_then(old_page_of);
     PAGE_SCROLL.with(|h| *h.borrow_mut() = Some(scroll.clone()));
@@ -1280,7 +1280,7 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
             cx.observe(&e, |_, cx| cx.refresh_windows()).detach();
             // Enter in the box, or a click into it, shows the results of what is in it again (issue 3166: after a result was picked
             // the box kept its text and the page, and only deleting the text and typing it again brought the results back)
-            cx.subscribe(&e, |_, ev: &gpui_kit::component::input::InputEvent, cx| {
+            cx.subscribe(&e, |_, ev: &rf_ui::input::InputEvent, cx| {
                 if shows_results_again(ev) {
                     show_results(cx);
                     cx.refresh_windows();
@@ -1310,7 +1310,7 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
                 .border_1()
                 .border_color(p.border)
                 .child(Icon::new(L::Search).size(icon::SM).text_color(p.text_secondary))
-                .child(crate::text_menu::input(&search).appearance(false).cleanable(true)),
+                .child(crate::text_menu::input(&search).appearance(false).clear_button(crate::t!("Temizle"))),
         );
     }
     // Over glass the selected entry is a lens the engine draws behind the scene (slot 1): no fill and no accent bar, a probe that
@@ -8361,7 +8361,7 @@ mod placement_tests {
     /// the box do not.
     #[test]
     fn enter_and_a_click_in_the_search_box_show_the_results_again() {
-        use gpui_kit::component::input::InputEvent;
+        use rf_ui::input::InputEvent;
         assert!(super::shows_results_again(&InputEvent::PressEnter { secondary: false, shift: false }));
         assert!(super::shows_results_again(&InputEvent::Focus));
         assert!(!super::shows_results_again(&InputEvent::Change));

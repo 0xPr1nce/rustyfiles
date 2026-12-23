@@ -533,17 +533,11 @@ fn sync_controls(ui: &rf_ui::Theme, mode_changed: bool, cx: &mut App) {
     if mode_changed {
         Theme::change(if ui.dark { WindowAppearance::Dark } else { WindowAppearance::Light }, None, cx);
     }
-    // rf-ui-move: step 15 gives Start its own system typeface without changing hints or snips.
-    let family = if crate::background::DOCK_PROCESS.load(std::sync::atomic::Ordering::Relaxed) {
-        rf_ui::theme::system_font(cx)
-    } else {
-        ui.font_family.clone()
-    };
     Theme::update(cx, |t| {
         // rf-ui-move: step 21 removes the root's fill over Mica and its inherited type.
         t.background = transparent_black();
-        t.font_family = family;
-        // rf-ui-move: steps 15-18 replace selection in inputs and selectable text.
+        t.font_family = ui.font_family.clone();
+        // rf-ui-move: steps 17-18 replace selection in selectable text.
         t.selection = ui.selection();
         // rf-ui-move: step 19 draws the caption buttons.
         t.danger = rgb(window::CLOSE_HOVER).into();

@@ -160,7 +160,7 @@ impl Element for Scrollbar {
 }
 
 #[derive(Clone, Copy)]
-struct Thumb {
+pub(crate) struct Thumb {
     axis: Axis,
     start: Pixels,
     position: Pixels,
@@ -170,7 +170,7 @@ struct Thumb {
 }
 
 impl Thumb {
-    fn new(track: Bounds<Pixels>, axis: Axis, viewport: Pixels, extent: Pixels, offset: Pixels, inset: Pixels) -> Option<Self> {
+    pub(crate) fn new(track: Bounds<Pixels>, axis: Axis, viewport: Pixels, extent: Pixels, offset: Pixels, inset: Pixels) -> Option<Self> {
         let length = track.size.along(axis);
         if extent <= px(0.) || viewport <= px(0.) || length <= inset * 2. || track.size.along(axis.invert()) <= inset {
             return None;
@@ -183,7 +183,7 @@ impl Thumb {
         Some(Self { axis, start, position, length: span - inset * 2., travel, extent })
     }
 
-    fn bounds(self, track: Bounds<Pixels>, width: Pixels, classic: bool) -> Bounds<Pixels> {
+    pub(crate) fn bounds(self, track: Bounds<Pixels>, width: Pixels, classic: bool) -> Bounds<Pixels> {
         match self.axis {
             Axis::Vertical => {
                 let x = if classic { track.center().x - width / 2. } else { track.right() - scroll::INSET - width };
@@ -193,12 +193,12 @@ impl Thumb {
         }
     }
 
-    fn grab(self, pointer: Point<Pixels>) -> Option<Pixels> {
+    pub(crate) fn grab(self, pointer: Point<Pixels>) -> Option<Pixels> {
         let distance = pointer.along(self.axis) - self.position;
         (px(0.)..=self.length).contains(&distance).then_some(distance)
     }
 
-    fn offset(self, pointer: Point<Pixels>, grab: Pixels) -> Option<Pixels> {
+    pub(crate) fn offset(self, pointer: Point<Pixels>, grab: Pixels) -> Option<Pixels> {
         // A very short track can be entirely occupied by the minimum thumb.
         let distance = pointer.along(self.axis) - grab - self.start;
         (self.travel > px(0.)).then(|| -self.extent * (distance / self.travel).clamp(0., 1.))

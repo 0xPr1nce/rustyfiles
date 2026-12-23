@@ -22,7 +22,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::component::input::InputState;
+use rf_ui::input::InputState;
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 use rf_core::{Entry, EntryKind, format};

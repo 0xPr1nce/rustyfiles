@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use futures::{SinkExt, StreamExt};
-use gpui_kit::component::input::{InputEvent, InputState};
+use rf_ui::input::{InputEvent, InputState};
 use rf_ui::scrollbar::Scrollbar;
 use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui::*;
@@ -1095,7 +1095,7 @@ impl Render for RecycleView {
                     .rounded(theme::RADIUS_SM)
                     .bg(p.hover)
                     .child(Icon::new(L::Search).size(icon::SM).text_color(p.text_secondary))
-                    .child(crate::text_menu::input(&search).appearance(false).cleanable(true)),
+                    .child(crate::text_menu::input(&search).appearance(false).clear_button(crate::t!("Temizle"))),
             )
             .child(
                 button("rb-restore", L::Undo2, t!("Geri yükle"), has_sel && !self.activity.blocked(), &p)

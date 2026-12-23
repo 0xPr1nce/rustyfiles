@@ -147,6 +147,13 @@ pub mod scroll {
 pub mod input {
     use gpui::{Pixels, Rems, px, rems};
 
+    pub const FIELD_HEIGHT: Rems = rems(2.);
+    pub const FIELD_X: Pixels = px(10.);
+    pub const FIELD_Y: Pixels = px(6.);
+    pub const BUTTON: Rems = rems(1.25);
+    pub const HOVER: f32 = 0.08;
+    pub const PRESS: f32 = 0.14;
+    pub const BLINK: std::time::Duration = std::time::Duration::from_millis(500);
     pub const HEIGHT: Rems = rems(1.5);
     pub const LINE: Rems = rems(1.25);
     // The slot in a file row stays fixed as the editor's text scales.

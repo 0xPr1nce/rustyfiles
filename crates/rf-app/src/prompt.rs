@@ -6,7 +6,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
+use rf_ui::input::{InputEvent, InputState};
 use rf_ui::{Icon, IconName, tokens::icon};
 use gpui::*;
 use rf_ui::look::Popup;
@@ -81,7 +81,7 @@ pub struct DialogView {
     error: Option<SharedString>,
     input: Option<Entity<InputState>>,
     /// The multiline text box (a list of addresses, one per line); `input` is then empty.
-    textarea: Option<Entity<TextareaState>>,
+    textarea: Option<Entity<InputState>>,
     /// The text box hides what is typed (a password): it has an eye button that shows it, and while shown it can be copied (issue
     /// 204: "A button to see what is being typed when extracting or creating a password protected compressed file").
     masked: bool,
@@ -443,7 +443,7 @@ fn make_view(parts: Parts, owner: Option<AnyWindowHandle>, window: &mut Window, 
         let (input, textarea) = if multiline {
             let textarea = input.map(|(initial, placeholder)| {
                 cx.new(|cx| {
-                    let mut s = TextareaState::new(window, cx).auto_grow(2, 8).soft_wrap(true).placeholder(placeholder);
+                    let mut s = InputState::new(window, cx).auto_grow(2, 8).placeholder(placeholder);
                     s.set_value(initial, window, cx);
                     s
                 })
@@ -931,21 +931,7 @@ fn fit_window(card: Bounds<Pixels>, keep_top: bool, window: &mut Window, cx: &mu
 /// A text box as dialogs draw it, with `suffix` at its end. A masked one has the eye button and can't be copied or cut while
 /// hidden (issue 204).
 pub(crate) fn text_box(i: &Entity<InputState>, masked: bool, suffix: Option<AnyElement>, border: Hsla, p: &Palette) -> Div {
-    let hidden = |i: &Entity<InputState>, cx: &App| i.read(cx).presentation().is_masked();
-    let (ic, ix) = (i.clone(), i.clone());
     div()
-        .when(masked, |d| {
-            d.capture_action(move |_: &gpui_kit::component::input::Copy, _, cx| {
-                if hidden(&ic, cx) {
-                    cx.stop_propagation();
-                }
-            })
-            .capture_action(move |_: &gpui_kit::component::input::Cut, _, cx| {
-                if hidden(&ix, cx) {
-                    cx.stop_propagation();
-                }
-            })
-        })
         .h(px(34.))
         .px_2()
         .flex()
@@ -954,11 +940,11 @@ pub(crate) fn text_box(i: &Entity<InputState>, masked: bool, suffix: Option<AnyE
         .bg(p.content_bg)
         .border_1()
         .border_color(border)
-        .child(crate::text_menu::input(i).appearance(false).when(masked, |d| d.mask_toggle()).when_some(suffix, |d, s| d.suffix(s)))
+        .child(crate::text_menu::input(i).appearance(false).when(masked, |d| d.mask_toggle(crate::t!("Parolayı göster"), crate::t!("Parolayı gizle"))).when_some(suffix, |d, s| d.suffix(s)))
 }
 
 /// A multiline text box as dialogs draw it (a list of addresses, one per line): it grows with its lines up to a limit.
-pub(crate) fn textarea_box(i: &Entity<TextareaState>, border: Hsla, p: &Palette) -> Div {
+pub(crate) fn textarea_box(i: &Entity<InputState>, border: Hsla, p: &Palette) -> Div {
     div()
         .px_2()
         .py_2()
@@ -966,7 +952,7 @@ pub(crate) fn textarea_box(i: &Entity<TextareaState>, border: Hsla, p: &Palette)
         .bg(p.content_bg)
         .border_1()
         .border_color(border)
-        .child(crate::text_menu::textarea(i).appearance(false).w_full())
+        .child(crate::text_menu::input(i).appearance(false).w_full())
 }
 
 /// The top of a [`Rich`] dialog: the big symbol in a tinted square on the left; the title, the item, the message and the list on

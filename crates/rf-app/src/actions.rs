@@ -216,7 +216,7 @@ fn bind_user(cx: &mut App) {
 /// WHY (issue 1031: "I set F as the shortcut for New folder; typing F in the new folder's name creates another one"). A binding is
 /// matched before the text box is asked, and the box has no binding of its own for a letter, so the shortcut took every F typed.
 pub(crate) fn user_binding(keys: &str, action: Box<dyn Action>, cx: &App) -> Result<KeyBinding, InvalidKeystrokeError> {
-    // ("Input" is the component library's context for every text box; a rule with `!` is false when it is anywhere on the focus path)
+    // ("Input" is the context for every text box; a rule with `!` is false when it is anywhere on the focus path)
     let outside_text = if types_text(keys) { KeyBindingContextPredicate::parse("!Input").ok().map(std::rc::Rc::new) } else { None };
     KeyBinding::load(keys, action, outside_text, false, None, cx)
 }
@@ -339,12 +339,7 @@ fn bind(cx: &mut App) {
         KeyBinding::new("shift-tab", FocusPrevPane, Some(PICK_NAME_CTX)),
     ]);
     bind_defaults(cx, [KeyBinding::new("tab", DialogNext, Some(DIALOG_CTX)), KeyBinding::new("shift-tab", DialogPrev, Some(DIALOG_CTX))]);
-    // Issue 2037: the library binds Ctrl+C and Ctrl+V in text boxes but not the old Windows chords, so those fell through
-    // to the file list and copied or pasted files while the address bar, rename box or search box had the keyboard.
-    bind_defaults(cx, [
-        KeyBinding::new("ctrl-insert", gpui_kit::base::input::Copy, Some("Input")),
-        KeyBinding::new("shift-insert", gpui_kit::base::input::Paste, Some("Input")),
-    ]);
+    rf_ui::input::bind_keys(cx);
     bind_defaults(cx, nav_bindings());
     bind_defaults(cx, [
         KeyBinding::new("alt-up", GoUp, None),

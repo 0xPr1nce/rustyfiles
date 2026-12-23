@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-use gpui_kit::component::input::TextareaState;
+use rf_ui::input::InputState;
 use gpui_kit::*;
 use rf_core::rename::RenameError;
 
@@ -50,7 +50,7 @@ fn say(e: &ListError) -> String {
 
 /// The dialog's own box: a text area for the names.
 struct Names {
-    names: Entity<TextareaState>,
+    names: Entity<InputState>,
 }
 
 impl Render for Names {
@@ -65,16 +65,16 @@ impl Render for Names {
             .bg(p.content_bg)
             .border_1()
             .border_color(if focused { p.accent } else { p.border })
-            .child(crate::text_menu::textarea(&self.names).appearance(false))
+            .child(crate::text_menu::input(&self.names).appearance(false))
     }
 }
 
 /// Opens the dialog for the folder `dir`; `done` is told when the folders are made (the list is read again).
 pub(crate) fn show(dir: PathBuf, done: Rc<dyn Fn(&mut App)>, window: &mut Window, cx: &mut App) {
-    let names: Rc<std::cell::RefCell<Option<Entity<TextareaState>>>> = Rc::default();
+    let names: Rc<std::cell::RefCell<Option<Entity<InputState>>>> = Rc::default();
     let made = names.clone();
     let body: crate::prompt::MakeBody = Box::new(move |_submit, window, cx| {
-        let state = cx.new(|cx| TextareaState::new(window, cx).rows(8).placeholder(t!("Her satıra bir ad")));
+        let state = cx.new(|cx| InputState::new(window, cx).rows(8).placeholder(t!("Her satıra bir ad")));
         let handle = state.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
         *made.borrow_mut() = Some(state.clone());

@@ -17,7 +17,7 @@ use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui_kit::*;
 use rf_ui::{h_flex, v_flex};
 
-use gpui_kit::component::input::InputState;
+use rf_ui::input::InputState;
 
 use crate::addons::{self, AddonInfo, Manifest};
 use crate::themes_market::{self, ThemeInfo, ThemeList};
@@ -1798,7 +1798,7 @@ fn theme_toolbar(p: &Palette, search: Option<&Entity<InputState>>, filter: Theme
                 .border_1()
                 .border_color(p.border)
                 .child(Icon::new(L::Search).size(icon::SM).text_color(p.text_secondary))
-                .child(crate::text_menu::input(e).appearance(false).cleanable(true))
+                .child(crate::text_menu::input(e).appearance(false).clear_button(crate::t!("Temizle")))
         }))
         .child(
             h_flex()
@@ -2010,7 +2010,7 @@ pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
                         .border_1()
                         .border_color(p.border)
                         .child(Icon::new(L::Search).size(icon::SM).text_color(p.text_secondary))
-                        .child(crate::text_menu::input(e).appearance(false).cleanable(true))
+                        .child(crate::text_menu::input(e).appearance(false).clear_button(crate::t!("Temizle")))
                 }))
                 .child(
                     h_flex()
