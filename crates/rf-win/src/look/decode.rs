@@ -56,8 +56,8 @@ fn fit(w: u32, h: u32, max_side: u32) -> (u32, u32) {
     (((w as f64 * s).round() as u32).max(1), ((h as f64 * s).round() as u32).max(1))
 }
 
-fn shrink_fast(img: RgbaImage, max_side: u32, use_alpha: bool) -> RgbaImage {
-    use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer, images};
+fn shrink_fast(img: RgbaImage, max_side: u32, use_alpha: bool, filter: fast_image_resize::FilterType) -> RgbaImage {
+    use fast_image_resize::{PixelType, ResizeAlg, ResizeOptions, Resizer, images};
 
     let (w, h) = img.dimensions();
     let (nw, nh) = fit(w, h, max_side);
@@ -67,7 +67,7 @@ fn shrink_fast(img: RgbaImage, max_side: u32, use_alpha: bool) -> RgbaImage {
 
     if let Ok(src) = images::ImageRef::new(w, h, img.as_raw(), PixelType::U8x4) {
         let mut dst = images::Image::new(nw, nh, PixelType::U8x4);
-        let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Bilinear)).use_alpha(use_alpha);
+        let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(filter)).use_alpha(use_alpha);
         if Resizer::new().resize(&src, &mut dst, &options).is_ok() {
             if let Some(resized) = RgbaImage::from_raw(nw, nh, dst.into_vec()) {
                 return resized;
@@ -78,12 +78,12 @@ fn shrink_fast(img: RgbaImage, max_side: u32, use_alpha: bool) -> RgbaImage {
 }
 
 fn shrink(img: RgbaImage, max_side: u32) -> RgbaImage {
-    shrink_fast(img, max_side, true)
+    shrink_fast(img, max_side, true, fast_image_resize::FilterType::Bilinear)
 }
 
 fn shrink_raw_preview(img: RgbaImage, max_side: u32) -> RgbaImage {
     // Embedded JPEGs are opaque, so alpha multiplication can be skipped.
-    shrink_fast(img, max_side, false)
+    shrink_fast(img, max_side, false, fast_image_resize::FilterType::Bilinear)
 }
 
 fn exif_fields(raw: &[u8], default_orientation: u8) -> (u8, Vec<(String, String)>) {
@@ -504,6 +504,12 @@ fn design(path: &Path, max_side: u32) -> Option<Decoded> {
 /// `img` in BGRA, its long side at most `max_side` (never enlarged).
 pub(crate) fn bgra_within(img: RgbaImage, max_side: u32) -> Bgra {
     to_bgra(shrink(img, max_side))
+}
+
+pub(crate) fn raw_jpeg_within(img: RgbaImage, max_side: u32) -> Bgra {
+    // Embedded JPEGs are opaque. Keep fine edges in the thumbnail without
+    // changing the faster first frame in DirectLook.
+    to_bgra(shrink_fast(img, max_side, false, fast_image_resize::FilterType::CatmullRom))
 }
 
 fn psd(bytes: &[u8], max_side: u32) -> anyhow::Result<Decoded> {
@@ -1041,6 +1047,14 @@ mod tests {
         assert_eq!(out.dimensions(), (8, 50));
         assert_eq!(*out.get_pixel(4, 5), image::Rgba([220, 20, 30, 255]));
         assert_eq!(out.get_pixel(4, 45).0[3], 0);
+    }
+
+    #[test]
+    fn raw_thumbnail_preserves_opaque_colour_and_orientation() {
+        let img = RgbaImage::from_pixel(17, 31, image::Rgba([200, 100, 40, 255]));
+        let small = raw_jpeg_within(img, 13);
+        assert_eq!((small.width, small.height), (7, 13));
+        assert!(small.data.chunks_exact(4).all(|pixel| pixel == [40, 100, 200, 255]));
     }
 
     #[test]

@@ -80,6 +80,7 @@ pub fn thumbnail(path: &Path, size: u32) -> Option<Bgra> {
     let mut jpeg = vec![0u8; len];
     file.seek(SeekFrom::Start(at)).ok()?;
     file.read_exact(&mut jpeg).ok()?;
+    let raw = found.main.is_none();
     let orientation = found.orientation;
     // (a broken preview must not take the worker down: a decoder's panic is an answer of "none" here)
     std::panic::catch_unwind(move || {
@@ -107,6 +108,9 @@ pub fn thumbnail(path: &Path, size: u32) -> Option<Bgra> {
                     return Some(crate::look::decode::bgra_within(rgba, size));
                 }
             }
+        }
+        if raw {
+            return Some(crate::look::decode::raw_jpeg_within(img.into_rgba8(), size));
         }
         Some(crate::look::decode::bgra_within(img.into_rgba8(), size))
     })
