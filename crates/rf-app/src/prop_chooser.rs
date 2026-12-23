@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use rf_ui::input::{InputEvent, InputState};
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
 use rf_core::propcols::{self as pc, Category, ChooserRow, ChosenColumns};
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_win::propcols::{Listing, PropInfo};

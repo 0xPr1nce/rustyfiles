@@ -33,7 +33,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::*;
+use gpui::*;
 use rf_win::dock::grow::Corner;
 use rf_win::dock::grow_panels;
 use rf_win::dock::layout::Rect;

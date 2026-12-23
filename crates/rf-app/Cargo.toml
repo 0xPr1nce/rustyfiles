@@ -32,7 +32,6 @@ rf-player.workspace = true
 rustdecoder.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
-gpui-kit.workspace = true
 anyhow.workspace = true
 log.workspace = true
 env_logger = "0.11"

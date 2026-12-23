@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use futures::channel::oneshot;
 use rf_ui::IconName as L;
-use gpui_kit::*;
+use gpui::*;
 use rf_core::desktop::grid::IconSize;
 use rf_core::desktop::items::{ItemId, Origin};
 use rf_core::desktop::store::SortName;

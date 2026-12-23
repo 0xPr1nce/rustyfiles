@@ -1,7 +1,7 @@
 //! Settings -> Düzenleyici: the master switch of the automatic runs, the list of rules.
 
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
 use rf_core::organize::Rule;
 use rf_core::organize::summary::summary;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};

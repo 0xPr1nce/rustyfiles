@@ -703,7 +703,7 @@ fn bookmark_items(me: WeakEntity<Workspace>, list: &[Bookmark]) -> Vec<Item> {
 #[cfg(test)]
 mod tests {
     use super::bookmarks_that_fit;
-    use gpui_kit::px;
+    use gpui::px;
 
     #[test]
     fn the_bookmarks_past_the_bars_end_go_behind_the_overflow_button() {

@@ -14,7 +14,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_win::dock::panel::{self as geo, CloseCause};
 
@@ -266,7 +266,7 @@ impl Render for EjectView {
         let list = state.drives.clone();
         let (text, secondary) = (look.pal.text().hsla(), look.pal.text_secondary().hsla());
         let (hover, pressed, field) = (look.pal.hover_fill().hsla(), look.pal.press_plate().hsla(), look.pal.field_fill().hsla());
-        let danger: Hsla = gpui_kit::rgb(0xE5484D).into();
+        let danger: Hsla = gpui::rgb(0xE5484D).into();
 
         let mut body = v_flex().size_full().p(px(PAD)).opacity(frame.opacity).mt(px(frame.drop_px));
         if list.is_empty() {

@@ -7,7 +7,7 @@
 //! switches in the registry, read-only (`rf_win::weather_location::windows_permission_cached`).
 
 use rf_ui::IconName as L;
-use gpui_kit::*;
+use gpui::*;
 use rf_win::weather_location::{Permission, SETTINGS_PAGE};
 
 use crate::settings::{self, Settings};

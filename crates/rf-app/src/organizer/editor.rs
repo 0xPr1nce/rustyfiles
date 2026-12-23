@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use rf_ui::input::{InputEvent, InputState};
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
 use rf_core::organize::rule::parse_ext_list;
 use rf_core::organize::summary::{SizeUnit, show_path};
 use rf_core::organize::{Action, Cmp, Condition, Dest, FileFact, FileKind, Join, NameOp, ProtectedPaths, Rule, RuleProblem, TEMPLATE_VARS, TimeField};
@@ -944,7 +944,7 @@ impl Render for EditorView {
 
 #[cfg(test)]
 mod tests {
-    // (not `super::*`: the glob of the UI kit above carries its own `test` attribute)
+    // Explicit imports keep GPUI's test attribute from shadowing #[test].
     use super::{FIELD_COL, Field, UNIT_COL, value_hint};
 
     /// Each field's example is what is typed for that field: a number for a size and for a number of days, nothing for the kinds

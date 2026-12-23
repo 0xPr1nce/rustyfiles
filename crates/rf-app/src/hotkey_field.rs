@@ -11,7 +11,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::*;
+use gpui::*;
 use rf_core::hotkey::{self, Decision, Held, Refusal};
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 

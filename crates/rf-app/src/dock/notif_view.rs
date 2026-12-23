@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_win::apps::App as AppEntry;
 use rf_win::dock::IconSource;
@@ -464,7 +464,7 @@ impl NotifView {
         let key = format!("n:{app_id}@{px_size}");
         if !app_id.is_empty() {
             if let Some(img) = self.icons.get(&key) {
-                return gpui_kit::img(img).size(px(ICON)).into_any_element();
+                return gpui::img(img).size(px(ICON)).into_any_element();
             }
             if self.icons.start_loading(&key, Instant::now()) {
                 let (k, src) = (key.clone(), IconSource::Packaged(app_id.to_string()));

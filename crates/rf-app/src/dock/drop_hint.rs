@@ -6,7 +6,7 @@
 //! The drags switch it on and off ([`show`], [`clear`]); the islands draw it ([`overlay`], one call in each one's render). It is
 //! two small values and nothing else: at rest nothing is drawn and no frame is asked for.
 
-use gpui_kit::*;
+use gpui::*;
 
 use super::look::Palette;
 

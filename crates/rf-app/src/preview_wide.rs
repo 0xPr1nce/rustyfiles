@@ -61,7 +61,7 @@ impl Preview {
                 .h(px(vh))
                 .flex_shrink_0()
                 .rounded(theme::RADIUS)
-                .bg(gpui_kit::black())
+                .bg(gpui::black())
                 .child(
                     canvas(
                         move |bounds, window, cx| {

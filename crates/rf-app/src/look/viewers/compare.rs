@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
 use rf_core::filediff::{self, LineDiff, RowKind};
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 

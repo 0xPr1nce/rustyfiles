@@ -14,7 +14,7 @@ use std::time::Instant;
 
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use futures::StreamExt as _;
-use gpui_kit::*;
+use gpui::*;
 use rf_win::dock::hyperisland::{Activity, LockKey, TransferState};
 use rf_win::sysstatus::bluetooth::Device;
 use rf_win::sysstatus::power::BatterySnapshot;
@@ -358,7 +358,7 @@ pub fn transfer_news(
 
 /// The subscriptions; dropping them stops every source.
 pub struct Sources {
-    _ops: Option<gpui_kit::Subscription>,
+    _ops: Option<gpui::Subscription>,
     _audio: Subscription,
     _watch: Subscription,
     _power: Subscription,

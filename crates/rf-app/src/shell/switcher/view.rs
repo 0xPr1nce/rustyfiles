@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rf_ui::IconName as L;
-use gpui_kit::*;
+use gpui::*;
 use rf_ui::FluentBuilder as _;
 use rf_win::dock::icons::icon_bgra_chain;
 use rf_win::dock::panel as geo;
@@ -110,7 +110,7 @@ pub struct SwitcherView {
     pointer_free: bool,
     /// Closing has been asked for; further keys and clicks do nothing.
     closing: bool,
-    _subs: Vec<gpui_kit::Subscription>,
+    _subs: Vec<gpui::Subscription>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -605,7 +605,7 @@ impl Render for SwitcherView {
                 .items_center()
                 .justify_center()
                 // (a live picture is drawn over this box by DWM; the large icon is for the windows that have none)
-                .when(!live, |d| d.when_some(icon.clone(), |d, img| d.child(gpui_kit::img(img).size(lg(big)))));
+                .when(!live, |d| d.when_some(icon.clone(), |d, img| d.child(gpui::img(img).size(lg(big)))));
             let row = div()
                 .absolute()
                 .left(lg(label.left - card.left))
@@ -615,7 +615,7 @@ impl Render for SwitcherView {
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .child(div().size(lg(icon_side)).flex_shrink_0().when_some(icon, |d, img| d.child(gpui_kit::img(img).size(lg(icon_side)))))
+                .child(div().size(lg(icon_side)).flex_shrink_0().when_some(icon, |d, img| d.child(gpui::img(img).size(lg(icon_side)))))
                 .child(div().flex_1().min_w_0().truncate().text_size(px(font)).child(title))
                 // The close button, in the card's upper right corner, on the selected card and on the card under the pointer.
                 // Its room is kept on every card, so that a title does not move when the selection does.
@@ -631,7 +631,7 @@ impl Render for SwitcherView {
                         .opacity(if is_selected { 1.0 } else { 0.0 })
                         .group_hover("switcher-card", |s| s.opacity(1.0))
                         .text_color(theme.text_secondary)
-                        .hover(|s| s.bg(theme.danger).text_color(gpui_kit::white()))
+                        .hover(|s| s.bg(theme.danger).text_color(gpui::white()))
                         .child(rf_ui::Icon::new(L::X).size(lg((icon_side * 7 / 10).max(8))))
                         // (the card's own click chooses the window: the press and the click end here)
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

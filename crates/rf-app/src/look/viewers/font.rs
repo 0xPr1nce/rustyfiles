@@ -4,7 +4,7 @@
 
 use std::borrow::Cow;
 
-use gpui_kit::*;
+use gpui::*;
 use rf_ui::v_flex;
 
 use crate::look::viewer::{Prepared, Probe, Viewer};

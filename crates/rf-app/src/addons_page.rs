@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
 use rf_ui::{h_flex, v_flex};
 
 use rf_ui::input::InputState;
@@ -1347,7 +1347,7 @@ fn addon_row(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
         .tab_index(0)
         .rounded(crate::theme::RADIUS_SM)
         .border_1()
-        .border_color(gpui_kit::transparent_black())
+        .border_color(gpui::transparent_black())
         .focus_visible(move |s| s.border_color(ring))
         .child(Icon::new(if open { L::ChevronDown } else { L::ChevronRight }).size(icon::SM).text_color(p.text_tertiary))
         .child(mark)
@@ -1594,7 +1594,7 @@ fn theme_card(info: &ThemeInfo, p: &Palette, cx: &mut App) -> AnyElement {
     let busy = state(cx).busy.contains_key(&key);
     let error = state(cx).errors.get(&key).cloned();
 
-    let colors: Vec<gpui_kit::Hsla> = info.colors.iter().filter_map(|c| crate::themes::parse_hex(c)).collect();
+    let colors: Vec<gpui::Hsla> = info.colors.iter().filter_map(|c| crate::themes::parse_hex(c)).collect();
     let strip = h_flex()
         .w_full()
         .h(px(52.))

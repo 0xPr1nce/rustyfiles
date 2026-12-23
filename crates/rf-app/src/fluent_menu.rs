@@ -1005,7 +1005,7 @@ pub fn shell_menu_icon(icon: &rf_win::ctxmenu::ShellIcon, cx: &mut App) -> MenuI
 /// Tints a monochrome BGRA mask (`alpha = 0` transparent background, `alpha = 255` foreground ink)
 /// in `color`, returning straight-alpha BGRA bytes for GPUI `RenderImage`.
 fn tint_monochrome_bgra(mask_bgra: &[u8], color: Hsla) -> Vec<u8> {
-    let c: gpui_kit::Rgba = color.into();
+    let c: gpui::Rgba = color.into();
     let ch = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     let (r, g, b, a) = (ch(c.r), ch(c.g), ch(c.b), ch(c.a));
     let mut out = Vec::with_capacity(mask_bgra.len());
@@ -1022,7 +1022,7 @@ fn tint_monochrome_bgra(mask_bgra: &[u8], color: Hsla) -> Vec<u8> {
 
 fn shell_mask_image(icon: &rf_win::ctxmenu::ShellIcon, color: Hsla, cx: &mut App) -> Option<Arc<RenderImage>> {
     use std::hash::{Hash, Hasher};
-    let c: gpui_kit::Rgba = color.into();
+    let c: gpui::Rgba = color.into();
     let ch = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     let rgba_key = (ch(c.r), ch(c.g), ch(c.b), ch(c.a));
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -1720,7 +1720,7 @@ fn side_button(level: usize, ix: usize, s: &Side, p: &Palette, cx: &mut Context<
     let id = level * 1000 + ix;
     // the shimmer (the gradient moves inside the icon): a light copy of the icon seen through narrow windows that
     // slide across it, so the light runs inside the icon's own lines; three windows of falling strength make the band a gradient
-    let light = gpui_kit::Hsla { l: (accent.l + 0.28).min(0.95), s: (accent.s * 0.7).min(1.0), ..accent };
+    let light = gpui::Hsla { l: (accent.l + 0.28).min(0.95), s: (accent.s * 0.7).min(1.0), ..accent };
     let cycle = Duration::from_millis(2400);
     let shimmer: Option<AnyElement> = moving.then(|| {
         let mut layer = div().absolute().top_0().left_0().size(px(16.)).overflow_hidden();
@@ -1794,12 +1794,12 @@ fn row_content(
         MenuIcon::Tinted(l, c) => lucide_menu_icon(l, explorer_context, original_icons, Some(c)),
         MenuIcon::Image(img) => div()
             .when(!enabled, |d| d.opacity(0.45))
-            .child(gpui_kit::img(img).size(icon_size()))
+            .child(gpui::img(img).size(icon_size()))
             .into_any_element(),
         MenuIcon::Mask(mask) => {
             let color = if enabled { p.text } else { p.text_tertiary };
             match shell_mask_image(&mask, color, cx) {
-                Some(img) => div().child(gpui_kit::img(img).size(icon_size())).into_any_element(),
+                Some(img) => div().child(gpui::img(img).size(icon_size())).into_any_element(),
                 None => div().into_any_element(),
             }
         }

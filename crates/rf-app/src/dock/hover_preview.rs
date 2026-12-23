@@ -31,7 +31,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
 use rf_ui::FluentBuilder as _;
 use rf_win::dock::island;
 use rf_win::dock::layout::Rect;
@@ -663,7 +663,7 @@ impl Render for PreviewView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .when(!live, |d| d.bg(icon_tile).when_some(self.icon.clone(), |d, img| d.child(gpui_kit::img(img).size(px(48.)))));
+                .when(!live, |d| d.bg(icon_tile).when_some(self.icon.clone(), |d, img| d.child(gpui::img(img).size(px(48.)))));
             // the title row, above the picture: the small icon, the title, and the x at the card's top right corner, on every card and
             // all the time (not over the picture: DWM's picture is drawn over everything of ours that lies on it)
             let row = div()
@@ -676,7 +676,7 @@ impl Render for PreviewView {
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .child(div().size(px(16.)).flex_shrink_0().when_some(self.icon_small.clone(), |d, img| d.child(gpui_kit::img(img).size(px(16.)))))
+                .child(div().size(px(16.)).flex_shrink_0().when_some(self.icon_small.clone(), |d, img| d.child(gpui::img(img).size(px(16.)))))
                 .child(div().flex_1().min_w_0().truncate().child(title))
                 .child(
                     div()
@@ -740,7 +740,7 @@ mod tests {
 
     #[test]
     fn a_wash_keeps_its_colour_and_takes_the_opacity() {
-        let c = with_alpha(gpui_kit::rgb(0x000000).into(), 0.28);
+        let c = with_alpha(gpui::rgb(0x000000).into(), 0.28);
         assert!((c.a - 0.28).abs() < 1e-6);
         assert_eq!(c.l, 0.0);
     }

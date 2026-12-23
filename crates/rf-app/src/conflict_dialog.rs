@@ -9,7 +9,7 @@ use std::sync::mpsc::Sender;
 use std::time::SystemTime;
 
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_win::fastcopy::{Conflict, Resolve};
 
@@ -264,7 +264,7 @@ impl ConflictView {
                     .items_center()
                     .rounded(theme::RADIUS_SM)
                     .border_1()
-                    .border_color(if on { p.border } else { gpui_kit::transparent_black() })
+                    .border_color(if on { p.border } else { gpui::transparent_black() })
                     .when(on, |d| d.bg(p.hover))
                     .hover(|s| s.bg(p.hover))
                     .active(|s| s.bg(p.pressed))

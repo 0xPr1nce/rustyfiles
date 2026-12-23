@@ -35,7 +35,7 @@ use std::time::{Duration, Instant};
 use futures::future::{Either, select};
 use rf_ui::input::{InputEvent, InputState};
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_win::apps::App as AppEntry;
 use rf_win::dock::IconSource;
@@ -1738,7 +1738,7 @@ impl StartView {
         let px_size = self.icon_px(logical);
         let key = format!("{key}@{px_size}");
         if let Some(img) = self.icons.get(&key) {
-            return gpui_kit::img(img).size(px(logical)).into_any_element();
+            return gpui::img(img).size(px(logical)).into_any_element();
         }
         if self.icons.start_loading(&key, Instant::now()) {
             let k = key.clone();
@@ -2306,7 +2306,7 @@ mod tests {
     }
 
     fn menu(location: Option<&str>) -> AppMenu {
-        AppMenu { app: rf_win::apps::App { name: "Paint".into(), id: "p!App".into() }, at: gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(0.)), location: location.map(Into::into), pinned_dock: false, in_folder: false }
+        AppMenu { app: rf_win::apps::App { name: "Paint".into(), id: "p!App".into() }, at: gpui::point(gpui::px(0.), gpui::px(0.)), location: location.map(Into::into), pinned_dock: false, in_folder: false }
     }
 
     /// The field in the island's row shows the word the island's own field shows (a long sentence was cut mid-word in the 220 unit pill:

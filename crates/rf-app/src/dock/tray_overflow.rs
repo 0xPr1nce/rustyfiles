@@ -21,7 +21,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
 
-use gpui_kit::*;
+use gpui::*;
 use rf_ui::FluentBuilder as _;
 use rf_win::dock::panel::{self as geo, CloseCause};
 use rf_win::dock::tray_strip as ts;

@@ -6511,7 +6511,7 @@ impl FolderView {
             let play = div()
                 .size(mark)
                 .rounded_full()
-                .bg(gpui_kit::black().opacity(0.55))
+                .bg(gpui::black().opacity(0.55))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -6822,7 +6822,7 @@ impl FolderView {
                         .bottom(px(6.))
                         .size(px(22.))
                         .rounded_full()
-                        .bg(gpui_kit::black().opacity(0.55))
+                        .bg(gpui::black().opacity(0.55))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -10035,7 +10035,7 @@ impl FolderView {
                 use rf_core::sortkeys::{SYNC_ALWAYS_HERE, SYNC_AVAILABLE, SYNC_ONLINE_ONLY, sync_rank};
                 let state = match sync_rank(e) {
                     SYNC_ONLINE_ONLY => Some((L::Cloud, p.accent, t!("Yalnızca çevrimiçi"))),
-                    SYNC_ALWAYS_HERE => Some((L::CircleCheck, gpui_kit::rgb(0x2EA043).into(), t!("Her zaman bu cihazda"))),
+                    SYNC_ALWAYS_HERE => Some((L::CircleCheck, gpui::rgb(0x2EA043).into(), t!("Her zaman bu cihazda"))),
                     SYNC_AVAILABLE => Some((L::CircleCheck, p.text_tertiary, t!("Bu cihazda kullanılabilir"))),
                     _ => None,
                 };
@@ -12377,7 +12377,7 @@ mod tile_tests {
     #[test]
     fn a_tiles_picture_is_asked_for_at_the_boxs_own_pixels() {
         use super::picture_px;
-        use gpui_kit::px;
+        use gpui::px;
         assert_eq!(picture_px(128, px(96.), 1.0), 128, "100 %: the step's own");
         assert_eq!(picture_px(128, px(96.), 1.25), 128, "125 %: the box is 120 px, the step's 128 cover it");
         assert_eq!(picture_px(128, px(96.), 1.5), 144);
@@ -15802,7 +15802,7 @@ mod library_file_tests {
 mod rtl_lines_tests {
     // (no `use super::*`: it brings gpui's own `test` attribute in and `#[test]` then recurses)
     use super::rtl_lines;
-    use gpui_kit::px;
+    use gpui::px;
 
     /// Issue 3315: a right-to-left name takes as many lines as the grid gives a name, not two whatever the setting says.
     #[test]
@@ -15875,7 +15875,7 @@ mod refresh_keeps_place_tests {
 mod column_scroll_tests {
     // (no `use super::*`: it brings gpui's own `test` attribute in and `#[test]` then recurses)
     use super::restrict_column_scroll;
-    use gpui_kit::{Styled, div, uniform_list};
+    use gpui::{Styled, div, uniform_list};
 
     /// Issue 4914: a column list inside the horizontal Columns strip must stay on its vertical
     /// axis so sideways wheel / touchpad scrolling moves only the strip.

@@ -14,7 +14,7 @@
 //! lose what the first one wrote. They are on the desktop's own right-click menu, and the page says so.
 
 use rf_ui::IconName as L;
-use gpui_kit::*;
+use gpui::*;
 use rf_core::desktop::virtuals::{IconChoice, VirtualKind};
 
 use crate::dock::parts::{self, Part};

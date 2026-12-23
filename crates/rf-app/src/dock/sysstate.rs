@@ -8,7 +8,7 @@
 
 use futures::StreamExt;
 use rf_ui::IconName as L;
-use gpui_kit::*;
+use gpui::*;
 use rf_win::sysstatus::Subscription;
 use rf_win::sysstatus::audio::{self, AudioSnapshot};
 use rf_win::sysstatus::network::{self, NetworkSnapshot};

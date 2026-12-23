@@ -1807,7 +1807,7 @@ impl QuickSearch {
 }
 
 fn img_el(i: Arc<RenderImage>) -> impl IntoElement {
-    gpui_kit::img(i).size(px(28.)).object_fit(ObjectFit::Contain)
+    gpui::img(i).size(px(28.)).object_fit(ObjectFit::Contain)
 }
 
 /// How tall the result list may grow: the screen sets one limit and [`LIST_ROWS`] the other, and the
@@ -1827,7 +1827,7 @@ fn hypersearch_logo() -> Option<AnyElement> {
             .flex_shrink_0()
             .opacity(0.85)
             .tooltip(|_, cx| rf_ui::tooltip::label("rustyfiles HyperSearch", cx))
-            .child(gpui_kit::img(img).size(px(20.)).object_fit(ObjectFit::Contain))
+            .child(gpui::img(img).size(px(20.)).object_fit(ObjectFit::Contain))
             .into_any_element(),
     )
 }
@@ -2499,7 +2499,7 @@ mod pick_tests {
     #[test]
     fn drag_starts_only_past_the_threshold() {
         use super::moved_past_drag_threshold;
-        use gpui_kit::{point, px};
+        use gpui::{point, px};
         let origin = point(px(100.), px(200.));
         assert!(!moved_past_drag_threshold(origin, origin));
         assert!(!moved_past_drag_threshold(origin, point(px(108.), px(200.))));

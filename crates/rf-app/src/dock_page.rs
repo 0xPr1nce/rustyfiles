@@ -12,7 +12,7 @@
 //! window: no setting left out, none twice, every switch wired to its own field, the dependency on the dock.
 
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 
 use crate::dock::{parts, parts_status};
@@ -1545,7 +1545,7 @@ fn color_picker(p: &Palette, current: &str, set: fn(&mut Settings, String)) -> A
                 .id(("dock-text-color-choice", i))
                 .size(px(24.))
                 .rounded_full()
-                .bg(gpui_kit::rgb(c))
+                .bg(gpui::rgb(c))
                 .border_2()
                 // (a thin ring around the others too: the white one would not show on a light page)
                 .border_color(if chosen == Some(c) { p.accent } else { p.border })
@@ -1700,7 +1700,7 @@ pub(crate) fn while_turkish(body: impl Fn()) {
 mod tests {
     use std::collections::HashSet;
 
-    // (not `super::*`: the glob of gpui_kit up there brings a `test` of its own that would shadow `#[test]`)
+    // Explicit imports keep GPUI's test attribute from shadowing #[test].
     use super::{Control, Entry, Needs, RowState, Section, apps_where_choices, city_line, entries, grouped, intro, magnify_choices, maximized_backdrop_choices, page, row_state, search_choices, while_turkish};
     use crate::dock::parts::{self, Part};
     use crate::dock::size_pref::DockSizePref;

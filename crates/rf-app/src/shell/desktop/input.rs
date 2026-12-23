@@ -13,7 +13,7 @@
 
 use std::path::PathBuf;
 
-use gpui_kit::*;
+use gpui::*;
 use rf_core::desktop::items::{ItemId, Origin};
 
 use super::drop::{self, Accepts, DropAction, Effect, Over, Where, Why};

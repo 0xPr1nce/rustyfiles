@@ -202,7 +202,7 @@ mod tests {
 use std::sync::atomic::Ordering::Relaxed;
 
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 
 use crate::settings::{self, BackdropPref};

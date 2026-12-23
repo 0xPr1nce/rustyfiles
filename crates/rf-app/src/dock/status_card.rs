@@ -8,7 +8,7 @@
 //! list. The page puts it at the end of the right island's section.
 
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_win::dock::status_order::{self, Status};
 
@@ -130,7 +130,7 @@ pub(crate) fn card(p: &Palette, s: &Settings, live: bool) -> Div {
 
 #[cfg(test)]
 mod tests {
-    // (not `super::*`: the glob of the UI kit above carries its own `test` attribute)
+    // Explicit imports keep GPUI's test attribute from shadowing #[test].
     use rf_ui::IconName as L;
     use rf_win::dock::status_order::Status;
 

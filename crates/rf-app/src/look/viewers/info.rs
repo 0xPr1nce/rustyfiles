@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use rf_ui::{Icon, IconName as L};
-use gpui_kit::*;
+use gpui::*;
 use rf_core::{Entry, EntryKind, format};
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 
@@ -385,7 +385,7 @@ impl Render for InfoView {
 }
 
 fn img_element(img: Arc<RenderImage>) -> impl IntoElement {
-    gpui_kit::img(img).max_w(px(128.)).max_h(px(128.)).object_fit(ObjectFit::Contain)
+    gpui::img(img).max_w(px(128.)).max_h(px(128.)).object_fit(ObjectFit::Contain)
 }
 
 /// Date only ("05.11.2026"), in the system's own short date.

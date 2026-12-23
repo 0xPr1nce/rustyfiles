@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use rf_ui::scrollbar::{Scrollbar, ScrollbarMode};
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
 use rf_ui::tokens::{self, space, typography};
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 #[cfg(windows)]
@@ -3020,9 +3020,9 @@ fn accent_card(p: &Palette, s: &Settings) -> AnyElement {
                 .id(("accent-choice", i))
                 .size(px(24.))
                 .rounded_full()
-                .bg(gpui_kit::rgb(c))
+                .bg(gpui::rgb(c))
                 .border_2()
-                .border_color(if on { p.text } else { gpui_kit::transparent_black() })
+                .border_color(if on { p.text } else { gpui::transparent_black() })
                 .cursor_pointer()
                 .on_click(move |_, _, cx| settings::update(cx, move |s| s.accent_color = rf_win::accent::to_hex(c))),
         );
@@ -7203,7 +7203,7 @@ const RELEASES_URL: &str = "https://github.com/gelenmedya/rustyfiles/releases";
 /// theme at twice its size so it stays sharp up to 200 % scaling.
 fn about_wordmark(p: &Palette) -> AnyElement {
     use std::sync::{Arc, Mutex};
-    static DRAWN: Mutex<[Option<Arc<gpui_kit::RenderImage>>; 2]> = Mutex::new([None, None]);
+    static DRAWN: Mutex<[Option<Arc<gpui::RenderImage>>; 2]> = Mutex::new([None, None]);
     const HEIGHT: f32 = 44.0;
     let ink = if p.dark { crate::brand::WORDMARK_INK } else { "#1b1a1f" };
     let image = {
@@ -7219,7 +7219,7 @@ fn about_wordmark(p: &Palette) -> AnyElement {
         .px_1()
         .pt_2()
         .pb_3()
-        .child(gpui_kit::img(image).h(px(HEIGHT)).w(px(HEIGHT * crate::brand::wordmark_aspect())))
+        .child(gpui::img(image).h(px(HEIGHT)).w(px(HEIGHT * crate::brand::wordmark_aspect())))
         .into_any_element()
 }
 
@@ -7315,7 +7315,6 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
             move || {
                 [
                     ("GPUI", "Apache-2.0"),
-                    ("gpui-kit", "Apache-2.0"),
                     ("Velopack", "MIT"),
                     ("windows-rs", "MIT / Apache-2.0"),
                     ("Lucide icons", "ISC"),

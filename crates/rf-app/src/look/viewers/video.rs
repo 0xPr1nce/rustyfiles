@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_player::{AudioSink, Player, PlayerState};
 
@@ -1120,7 +1120,7 @@ impl Render for MediaView {
             }
         } else if let Some(img) = self.image.clone() {
             root = root.child(
-                gpui_kit::img(img)
+                gpui::img(img)
                     .absolute()
                     .left(px(((aw - dw) / 2.0).floor()))
                     .top(px(((ah - dh) / 2.0).floor()))
@@ -1174,7 +1174,7 @@ impl MediaView {
             .items_center()
             .justify_center()
             .map(|d| match cover {
-                Some(c) => d.child(gpui_kit::img(c).size_full().object_fit(ObjectFit::Cover)).into_any_element(),
+                Some(c) => d.child(gpui::img(c).size_full().object_fit(ObjectFit::Cover)).into_any_element(),
                 // the view's own art: the accent's tint with a note, quiet enough to sit beside any title
                 None => d
                     .bg(accent.opacity(0.16))

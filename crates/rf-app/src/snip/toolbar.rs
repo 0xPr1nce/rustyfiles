@@ -6,7 +6,7 @@
 //! It never takes the foreground (see `mod.rs`): a click on a button is a click, and nothing changes hands.
 
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
 use rf_ui::{FluentBuilder as _, h_flex};
 use rf_win::snip::model::Mode;
 

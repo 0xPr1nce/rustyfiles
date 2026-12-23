@@ -107,13 +107,9 @@ pub(crate) fn github_alerts(md: &str) -> String {
 
 /// The HTML blocks of a Markdown text (a README's `<p align="center">` with its links and badges) as plain Markdown (issue 955).
 ///
-/// gpui-base 0.9.0 draws an HTML block through its own HTML parser, and every paragraph that parser makes gets the same element id
-/// (`"p"`, it has no place in the source to tell them apart). Two of them share one layout state, the second reads the first one's
-/// cached lines, and `inline_flow.rs:498` indexes past the end: a panic, so the app closes (`panic = "abort"`). Every README with
-/// a centred header did it. gpui-base 0.9.1 fixes it but needs gpui-pre 0.3.12, and our GPUI fork is 0.3.11; until then no HTML
-/// block reaches the parser. Links stay links (`[text](url)`), `<b>` / `<i>` stay bold / italic, `<h1>`..`<h6>` stay headings,
-/// a picture leaves its alt text, every other tag and every comment goes. HTML inside an ordinary paragraph is left alone (that
-/// paragraph has its place in the source, so its id is its own), and so is anything inside a fenced code block.
+/// The preview renders Markdown, so convert centred README headers and badges before parsing.
+/// Links stay links (`[text](url)`), `<b>` / `<i>` stay bold / italic, `<h1>`..`<h6>` stay headings,
+/// a picture leaves its alt text, every other tag and every comment goes. Leave inline HTML and fenced code blocks alone.
 pub(crate) fn html_blocks_as_text(md: &str) -> String {
     let mut out = String::with_capacity(md.len());
     let (mut fence, mut in_block, mut in_comment, mut prev_blank) = (None::<&str>, false, false, true);

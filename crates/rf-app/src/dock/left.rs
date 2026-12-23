@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use rf_ui::{Icon, IconName as L};
-use gpui_kit::*;
+use gpui::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_win::dock::monitors::{Content, Search};
 use rf_win::weather::{Observation, Outcome};
@@ -53,7 +53,7 @@ pub struct LeftIsland {
     icon_timer_armed: bool,
     /// A launcher that is pressed, and in the hand once the pointer has moved: what a drag to the middle island carries.
     carry: Option<Carry>,
-    carry_watch: Option<gpui_kit::Task<()>>,
+    carry_watch: Option<gpui::Task<()>>,
     /// The release that ended a carry is not a click on the launcher it began on.
     swallow_click: bool,
 }
@@ -811,7 +811,7 @@ impl Render for LeftIsland {
                     let (dw, dh) = super::look::running_dot_size(in_front);
                     let dot = pal.running_dot(in_front).hsla();
                     let face: AnyElement = match picture {
-                        Some(im) => gpui_kit::img(im).size(px(24. * k)).into_any_element(),
+                        Some(im) => gpui::img(im).size(px(24. * k)).into_any_element(),
                         None => text_14(div(), k).child(plan::initial(&app.name)).into_any_element(),
                     };
                     row = row.child(
@@ -909,7 +909,7 @@ mod tests {
 
     #[test]
     fn only_primary_clicks_activate_start_and_search() {
-        use gpui_kit::{ClickEvent, KeyboardClickEvent, MouseButton, MouseClickEvent, MouseDownEvent, MouseUpEvent, TouchClickEvent};
+        use gpui::{ClickEvent, KeyboardClickEvent, MouseButton, MouseClickEvent, MouseDownEvent, MouseUpEvent, TouchClickEvent};
         let mouse = |down, up| {
             ClickEvent::Mouse(MouseClickEvent {
                 down: MouseDownEvent { button: down, ..Default::default() },

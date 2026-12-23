@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui_kit::*;
+use gpui::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_win::tasklist::{self, Task};
 
@@ -148,7 +148,7 @@ impl Render for BarPreview {
             let title: SharedString = g.windows.first().map(|w| w.title.clone()).unwrap_or_default().into();
             let bar = cx.entity().downgrade();
             let icon: AnyElement = match g.exe.as_ref().and_then(|e| self.icons.get(e)).cloned().flatten() {
-                Some(img) => gpui_kit::img(img).size(px(24.)).into_any_element(),
+                Some(img) => gpui::img(img).size(px(24.)).into_any_element(),
                 None => div()
                     .size(px(24.))
                     .rounded(px(6.))

@@ -220,8 +220,8 @@ pub struct SidebarTree {
     pending_watch: HashSet<String>,
     wanted: HashSet<String>,
     tx: mpsc::UnboundedSender<Msg>,
-    _rx_task: gpui_kit::Task<()>,
-    _subs: Vec<gpui_kit::Subscription>,
+    _rx_task: gpui::Task<()>,
+    _subs: Vec<gpui::Subscription>,
 }
 
 impl EventEmitter<TreeEvent> for SidebarTree {}
@@ -238,7 +238,7 @@ pub struct Holder {
     peek_scroll: ScrollHandle,
     /// The rail's hover peek draws a second sidebar; the rail itself shows no tree and neither does its peek.
     in_peek: bool,
-    sub: Option<gpui_kit::Subscription>,
+    sub: Option<gpui::Subscription>,
     /// The sideways bar's track in the window (its left edge and its width, measured at every paint), for a click on it.
     bar_track: Rc<Cell<(f32, f32)>>,
     /// Where in the thumb a drag of it took hold, so that the thumb stays under the pointer as it was grabbed.

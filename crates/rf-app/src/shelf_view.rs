@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
 use rf_core::shelf::Shelf;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_win::fileops::Transfer;
@@ -229,7 +229,7 @@ impl Render for ShelfView {
             .p_3()
             .rounded(theme::RADIUS)
             .border_1()
-            .border_color(gpui_kit::transparent_black())
+            .border_color(gpui::transparent_black())
             .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(drop_fill).border_color(drop_line))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 let added = this.add(paths.paths().to_vec(), cx);

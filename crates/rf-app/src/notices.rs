@@ -9,7 +9,7 @@
 //! not suggest anything. Each one is answered once (either button) and does not come back.
 
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
 use rf_ui::{FluentBuilder as _, h_flex};
 
 use crate::settings::{self, Settings};

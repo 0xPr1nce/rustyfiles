@@ -1324,7 +1324,7 @@ impl Render for RecycleView {
                             let view = me.clone();
                             window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
                                 // (over the list its own listener hears the move again: the same point twice changes nothing)
-                                if phase == gpui_kit::DispatchPhase::Capture {
+                                if phase == gpui::DispatchPhase::Capture {
                                     let _ = view.update(cx, |v, cx| v.band_moved(ev, cx));
                                 }
                             });

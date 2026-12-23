@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use gpui_kit::*;
+use gpui::*;
 
 use crate::status_center::{OpPhase, Ops};
 use crate::t;

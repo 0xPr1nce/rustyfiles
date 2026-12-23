@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use rf_ui::IconName as L;
-use gpui_kit::*;
+use gpui::*;
 use rf_win::git::{self, CheckoutMode};
 
 use crate::fluent_menu::{self, Item, Menu, MenuIcon};

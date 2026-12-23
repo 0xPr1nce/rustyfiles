@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use rf_ui::IconName as L;
-use gpui_kit::*;
+use gpui::*;
 use rf_win::{Drive, DriveKind, KnownFolder};
 
 /// The pictures a folder of the Drives section can have instead of the folder's (issue 408): key, picture, name.
@@ -24,13 +24,13 @@ pub const DRIVE_PLACE_ICONS: [(&str, L, &str); 11] = {
 };
 
 /// The picture chosen for a folder of the Drives section, when one is.
-pub fn drive_place_icon(path: &std::path::Path, cx: &gpui_kit::App) -> Option<L> {
+pub fn drive_place_icon(path: &std::path::Path, cx: &gpui::App) -> Option<L> {
     let key = cx.global::<crate::settings::Settings>().drive_place_icons.iter().find(|(p, _)| p == path).map(|(_, k)| k.clone())?;
     DRIVE_PLACE_ICONS.iter().find(|(k, _, _)| *k == key).map(|(_, icon, _)| *icon)
 }
 
 /// Gives a folder of the Drives section the picture `key` ("folder": its own again).
-pub fn set_drive_place_icon(path: std::path::PathBuf, key: &'static str, cx: &mut gpui_kit::App) {
+pub fn set_drive_place_icon(path: std::path::PathBuf, key: &'static str, cx: &mut gpui::App) {
     crate::settings::update(cx, move |s| {
         s.drive_place_icons.retain(|(p, _)| *p != path);
         if key != "folder" {
@@ -180,7 +180,7 @@ pub struct Recent {
 }
 
 /// Adds `path` to the sidebar's Drives section, or takes it out when it is there (issue 408).
-pub fn toggle_drive_place(path: PathBuf, cx: &mut gpui_kit::App) {
+pub fn toggle_drive_place(path: PathBuf, cx: &mut gpui::App) {
     crate::settings::update(cx, |s| {
         if let Some(i) = s.drive_places.iter().position(|p| *p == path) {
             s.drive_places.remove(i);

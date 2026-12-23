@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
 use rf_core::format;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use serde_json::{Value, json};

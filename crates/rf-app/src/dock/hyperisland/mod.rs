@@ -18,7 +18,7 @@ mod view;
 
 use std::time::Duration;
 
-use gpui_kit::*;
+use gpui::*;
 use rf_win::dock::hyperisland::{self as rules, Activity, Form, Island};
 use rf_win::dock::layout::Rect;
 use rf_win::dock::panel as geo;

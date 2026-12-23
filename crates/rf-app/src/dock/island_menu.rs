@@ -23,7 +23,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_win::dock::layout::Rect;
 use rf_win::dock::panel::{self as geo, CloseCause};
@@ -898,7 +898,7 @@ impl Render for MenuView {
             window.request_animation_frame();
         }
         let (hover, text, secondary, line) = (pal.hover_fill().hsla(), pal.text().hsla(), pal.text_secondary().hsla(), pal.separator().hsla());
-        let accent: Hsla = gpui_kit::rgb(cx.try_global::<super::look::Env>().map_or(0x0078D4, |e| e.accent)).into();
+        let accent: Hsla = gpui::rgb(cx.try_global::<super::look::Env>().map_or(0x0078D4, |e| e.accent)).into();
         let mut column = v_flex().size_full().p(px(PAD)).opacity(frame.opacity).mt(px(frame.drop_px));
         for item in self.items.clone() {
             column = column.child(match item {
@@ -911,7 +911,7 @@ impl Render for MenuView {
                     let lang = ime.and_then(|m| m.langs.get(ix)).cloned().unwrap_or_default();
                     let code = ime.and_then(|m| m.codes.get(ix)).cloned().unwrap_or_default();
                     let lead: AnyElement = match ime.and_then(|m| m.icons.get(ix).cloned().flatten()) {
-                        Some(icon) => gpui_kit::img(icon).size(px(20.)).into_any_element(),
+                        Some(icon) => gpui::img(icon).size(px(20.)).into_any_element(),
                         None if !code.is_empty() => div().text_size(px(12.)).font_weight(gpui::FontWeight::SEMIBOLD).child(code).into_any_element(),
                         None => Icon::new(L::Keyboard).size(icon::LG).text_color(text).into_any_element(),
                     };

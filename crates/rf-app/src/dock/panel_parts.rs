@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use rf_ui::{Icon, IconName as L};
-use gpui_kit::*;
+use gpui::*;
 use rf_ui::FluentBuilder as _;
 
 use super::look::Palette;

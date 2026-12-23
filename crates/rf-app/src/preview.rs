@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use rf_ui::scrollbar::Scrollbar;
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
 use rf_core::{Entry, format};
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 
@@ -417,7 +417,7 @@ impl Preview {
             let hp = path.clone();
             div()
                 .size_full()
-                .bg(gpui_kit::black())
+                .bg(gpui::black())
                 .child(
                     canvas(
                         move |bounds, window, cx| {
@@ -1617,7 +1617,7 @@ impl Preview {
                 .h(px(if fill { 232. } else { picture_h }))
                 .flex_shrink_0()
                 .rounded(theme::RADIUS)
-                .bg(gpui_kit::black())
+                .bg(gpui::black())
                 .child(
                     canvas(
                         move |bounds, window, cx| {
@@ -2255,7 +2255,7 @@ mod tests {
 
     #[test]
     fn clipped_bounds_hides_scrolled_off_previews_and_clips_partial_overflow() {
-        use gpui_kit::{Bounds, point, px, size};
+        use gpui::{Bounds, point, px, size};
         let pane = Bounds::new(point(px(688.), px(142.)), size(px(243.), px(474.)));
 
         // Fully inside the preview pane

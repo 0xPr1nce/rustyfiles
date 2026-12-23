@@ -34,8 +34,6 @@ filmcraft-time = { git = "https://github.com/storytold/filmcraft", rev = "c2f658
 # Every GPUI crate comes from rf-gpui, patched in below.
 gpui = { version = "=0.3.0", default-features = false }
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["image", "wayland", "x11"] }
-# Remaining GPUI imports in rf-app. No component registration or icon catalogue.
-gpui-kit = { version = "1.0.0", default-features = false, features = ["gpui-pre"] }
 anyhow = "1"
 thiserror = "2"
 log = "0.4"

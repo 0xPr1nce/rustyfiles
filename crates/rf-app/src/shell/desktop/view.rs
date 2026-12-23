@@ -15,7 +15,7 @@ use futures::StreamExt;
 use futures::channel::mpsc;
 use rf_ui::input::InputState;
 use rf_ui::{Icon, IconName as L};
-use gpui_kit::*;
+use gpui::*;
 use rf_ui::FluentBuilder as _;
 use rf_ui::size::{RenameSize, rename_frame};
 use rf_core::desktop::geom::{Rect, Rgb, Size};
@@ -315,7 +315,7 @@ fn now_ms() -> i64 {
 }
 
 fn rgb_of(c: Rgb) -> Hsla {
-    gpui_kit::rgb((u32::from(c.0) << 16) | (u32::from(c.1) << 8) | u32::from(c.2)).into()
+    gpui::rgb((u32::from(c.0) << 16) | (u32::from(c.1) << 8) | u32::from(c.2)).into()
 }
 
 /// The offsets (in units of one scaled pixel) and strengths of the dark copies under a label's text: see `label_line`. Explorer's
@@ -1361,7 +1361,7 @@ impl Render for DesktopView {
         let snow: Option<AnyElement> = (crate::seasonal::desktop_snow_on(cx) && crate::settings::animations())
             .then(|| crate::seasonal::falling_snow(cx.global::<crate::settings::Settings>().snow(), self.boot.elapsed().as_secs_f32()));
         // (what shows behind a rounded corner: black, as a screen's own corner would be)
-        let behind = (!live_wallpaper && radius > 0.0).then(|| div().absolute().left(px(0.)).top(px(0.)).w(px(sw)).h(px(sh)).bg(gpui_kit::black()));
+        let behind = (!live_wallpaper && radius > 0.0).then(|| div().absolute().left(px(0.)).top(px(0.)).w(px(sw)).h(px(sh)).bg(gpui::black()));
 
         let mut tiles: Vec<AnyElement> = Vec::new();
         let mut ghosts: Vec<AnyElement> = Vec::new();

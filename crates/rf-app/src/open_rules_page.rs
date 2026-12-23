@@ -4,7 +4,7 @@
 //! with the arrows. Only rustyfiles follows the lists; Windows' own defaults are not touched.
 
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
 use rf_core::openrules::{self, OpenRule};
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 
@@ -302,7 +302,7 @@ pub fn page(p: &Palette, s: &Settings) -> Vec<AnyElement> {
 
 #[cfg(test)]
 mod tests {
-    // (not `super::*`: the glob of the UI kit above carries its own `test` attribute)
+    // Explicit imports keep GPUI's test attribute from shadowing #[test].
     use rf_core::openrules::OpenRule;
 
     use super::{exts_answer, rule_line};

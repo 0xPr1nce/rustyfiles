@@ -9,7 +9,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui_kit::*;
+use gpui::*;
 
 /// The kept rows of `key`, when there are `n` of them (a dialog whose rows changed since does not get stale ones).
 pub fn rows(cx: &App, key: &str, n: usize) -> Option<Vec<usize>> {

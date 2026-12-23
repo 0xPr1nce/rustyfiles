@@ -1,7 +1,7 @@
 //! What an SFTP server's listing waits on (issue 1379), asked in the app's own dialogs: the server's key the first time it is met,
 //! and a password when none of the user's keys was taken. Answered, the folder is listed again.
 
-use gpui_kit::*;
+use gpui::*;
 use rf_win::sftp::Question;
 
 use crate::folder_view::FolderView;

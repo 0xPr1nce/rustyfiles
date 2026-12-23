@@ -12,7 +12,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
 use rf_core::format;
 use rf_core::transfer::{self as xfer, Outcome, Ring, Stage, Strip};
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
@@ -581,7 +581,7 @@ fn card(ops: &Entity<Ops>, p: &Palette, v: &OpView) -> Stateful<Div> {
         let vid = v.id;
         icon_button(("card-cancel", id), p, L::X, t!("İptal"), move |_, cx| ops.update(cx, |o, cx| o.cancel_op(vid, cx)))
     };
-    let green: Hsla = gpui_kit::rgb(0x30D158).into();
+    let green: Hsla = gpui::rgb(0x30D158).into();
     match v.stage {
         Stage::Result(Outcome::Failed) => {
             let details = {
@@ -700,7 +700,7 @@ mod tests {
     // (not `use super::*`: the toolkit's glob brings an attribute named `test` that shadows the real one)
     use super::{RingCache, Surface, bytes_text, question_in_dialog, ring_picture, speed_text, surface};
     use crate::settings::TransferProgress;
-    use gpui_kit::rgb;
+    use gpui::rgb;
     use rf_core::{format, transfer as xfer};
     use std::sync::Arc;
 
@@ -733,7 +733,7 @@ mod tests {
 
     #[test]
     fn a_full_ring_cache_hands_back_what_it_gave_up() {
-        let pic = || Arc::new(gpui_kit::RenderImage::new(vec![image::Frame::new(image::RgbaImage::new(1, 1))]));
+        let pic = || Arc::new(gpui::RenderImage::new(vec![image::Frame::new(image::RgbaImage::new(1, 1))]));
         let mut c = RingCache::default();
         let a = c.get((1, 0, 0), 2, pic);
         let b = c.get((2, 0, 0), 2, pic);

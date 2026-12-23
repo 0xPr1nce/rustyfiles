@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use futures::channel::oneshot;
 use rf_ui::IconName as L;
-use gpui_kit::*;
+use gpui::*;
 use rf_core::{Location, SortDir, SortKey};
 use rf_win::ctxmenu::{MenuOutcome, ShellItem, ShellTarget};
 use rf_win::fileops::Transfer;
@@ -2608,7 +2608,7 @@ mod terminal_tests {
 
     #[test]
     fn only_ctrl_shift_click_opens_the_terminal_as_administrator() {
-        use gpui_kit::Modifiers;
+        use gpui::Modifiers;
         let held = |control, shift, alt| Modifiers { control, shift, alt, ..Default::default() };
         assert_eq!(super::wants_admin_terminal(&held(true, true, false)), !cfg!(target_os = "linux"));
         assert_eq!(super::wants_admin_terminal(&held(true, true, true)), !cfg!(target_os = "linux"));

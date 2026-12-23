@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
 use rf_core::format;
 use rf_core::treemap::{Rect, squarify};
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
@@ -646,7 +646,7 @@ impl Render for DiskUsageView {
                     } else if is_dir && !nested {
                         p.border
                     } else {
-                        gpui_kit::transparent_black()
+                        gpui::transparent_black()
                     })
                 })
                 .cursor_pointer()

@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use rf_ui::input::{InputEvent, InputState};
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
 use rf_core::format;
 use rf_core::recycle_bin::{self, BinSettings, BinSettingsEdit, BinSettingsStore, SaveError, SaveOutcome};
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};

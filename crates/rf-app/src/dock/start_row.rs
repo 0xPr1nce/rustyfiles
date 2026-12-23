@@ -21,7 +21,7 @@ impl StartView {
         let letter = size * 13.0 / 28.0;
         let picture = match &self.avatar {
             // (the radius is on the picture itself: a parent's overflow_hidden clips to a rectangle and would leave it square)
-            Some(img) => div().size(px(size)).flex_shrink_0().child(gpui_kit::img(img.clone()).size(px(size)).rounded_full()).into_any_element(),
+            Some(img) => div().size(px(size)).flex_shrink_0().child(gpui::img(img.clone()).size(px(size)).rounded_full()).into_any_element(),
             None => div()
                 .size(px(size))
                 .flex_shrink_0()

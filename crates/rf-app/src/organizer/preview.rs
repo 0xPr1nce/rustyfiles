@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
 use rf_core::organize::summary::show_path;
 use rf_core::organize::{Dest, Plan, Rule};
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};

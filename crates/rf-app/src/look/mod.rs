@@ -14,7 +14,7 @@ pub mod window;
 
 use std::path::PathBuf;
 
-use gpui_kit::*;
+use gpui::*;
 
 use crate::look::config::LookSettings;
 use crate::settings::LookBackdrop;

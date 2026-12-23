@@ -11,7 +11,7 @@ use std::rc::Rc;
 use futures::StreamExt;
 use rf_ui::{Icon, tokens::icon};
 use rf_ui::input::{InputEvent, InputState};
-use gpui_kit::*;
+use gpui::*;
 use rf_core::Location;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rustyfiles_dialog::proto::{Mode, Request, Response, first_ext, read_msg, write_msg};
@@ -401,7 +401,7 @@ mod size_tests {
 
     // (not `super::*`: GPUI's own `test` attribute would come with it)
     use super::{picker_size_for, placement_bounds};
-    use gpui_kit::{Bounds, point, px, size};
+    use gpui::{Bounds, point, px, size};
 
     #[test]
     fn the_pointer_snaps_only_in_the_save_dialog() {

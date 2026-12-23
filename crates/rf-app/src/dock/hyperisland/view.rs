@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use rf_ui::{Icon, IconName as L};
-use gpui_kit::*;
+use gpui::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_win::dock::hyperisland::{self as rules, Activity, Form, TransferState};
 
@@ -303,7 +303,7 @@ impl Render for HyperView {
             quiet: look.pal.text_secondary().hsla(),
             accent: look.accent,
             // (the capsule IS the glass now: a faint deepening of it, so the island reads as one object on any wallpaper)
-            capsule: if look.dark { gpui_kit::black().opacity(0.28) } else { gpui_kit::white().opacity(0.35) },
+            capsule: if look.dark { gpui::black().opacity(0.28) } else { gpui::white().opacity(0.35) },
             track: look.pal.text_secondary().hsla().opacity(0.25),
         };
         let (form, compact, minimal) = super::model(cx).map_or((Form::Hidden, None, None), |m| (m.form(), m.compact().cloned(), m.minimal().cloned()));
@@ -407,7 +407,7 @@ fn capsule(a: &Activity, cover: Option<std::sync::Arc<RenderImage>>, minimal: Op
     let (main, second, level) = words_of(a);
     let plate = match cover {
         // (the track's cover, when it has one, in place of the symbol)
-        Some(c) => gpui_kit::img(c).size(px(24.)).flex_shrink_0().rounded(px(6.)).into_any_element(),
+        Some(c) => gpui::img(c).size(px(24.)).flex_shrink_0().rounded(px(6.)).into_any_element(),
         None => div().size(px(24.)).flex_shrink_0().rounded_full().bg(ink.accent.opacity(0.20)).flex().items_center().justify_center().child(Icon::new(icon_of(a)).size(px(13.)).text_color(ink.accent)).into_any_element(),
     };
     let mut row = h_flex().size_full().pl(px(6.)).pr(px(14.)).gap(px(10.)).items_center().justify_center().child(plate);
@@ -495,7 +495,7 @@ fn expanded(
 ) -> AnyElement {
     let (main, second, level) = words_of(a);
     let symbol = match cover {
-        Some(c) => gpui_kit::img(c).size(px(44.)).flex_shrink_0().rounded(px(9.)).into_any_element(),
+        Some(c) => gpui::img(c).size(px(44.)).flex_shrink_0().rounded(px(9.)).into_any_element(),
         None => div().size(px(32.)).flex_shrink_0().rounded_full().bg(ink.accent.opacity(0.18)).flex().items_center().justify_center().child(Icon::new(icon_of(a)).size(px(17.)).text_color(ink.accent)).into_any_element(),
     };
     // (which program plays, small, under the artist; with more than one, "Spotify · 2/3", and a click turns to the next)
@@ -505,7 +505,7 @@ fn expanded(
             .items_center()
             .text_size(px(11.))
             .text_color(ink.quiet)
-            .children(app_icon.map(|i| gpui_kit::img(i).size(px(13.)).flex_shrink_0()))
+            .children(app_icon.map(|i| gpui::img(i).size(px(13.)).flex_shrink_0()))
             .child(div().truncate().child(super::super::cc_model::media_source_line(&p.app, p.source, p.sources)));
         if p.sources < 2 {
             return line.into_any_element();
@@ -560,10 +560,10 @@ fn expanded(
             .justify_center()
             // (play / pause: a white disc with a black symbol, as the switches' white knob, readable on any accent and any cover;
             // the accent fill with a white symbol was faint on light accents)
-            .when(big, |b| b.bg(gpui_kit::white()))
+            .when(big, |b| b.bg(gpui::white()))
             // (what the player does not allow is dimmed; it still takes the click, which would otherwise close the island)
             .when(!on, |b| b.opacity(0.35).cursor_default())
-            .when(on, |b| b.hover(move |s| s.bg(if big { gpui_kit::white().opacity(0.85) } else { ink.track })))
+            .when(on, |b| b.hover(move |s| s.bg(if big { gpui::white().opacity(0.85) } else { ink.track })))
             .child(Icon::new(icon).size(px(if big { 17. } else { 15. })).text_color(if big { Hsla::black() } else { ink.text }))
             .on_mouse_down(MouseButton::Left, cx.listener(move |_, _, _, cx| {
                 cx.stop_propagation();

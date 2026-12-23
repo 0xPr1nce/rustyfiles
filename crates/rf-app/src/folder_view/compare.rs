@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
 use rf_ui::FluentBuilder as _;
 use rf_core::Location;
 use rf_core::panecompare::{self, ContentCheck, ContentChecks, Item, Mark, Marks};

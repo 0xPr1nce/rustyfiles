@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use rf_ui::input::{InputEvent, InputState};
-use gpui_kit::*;
+use gpui::*;
 use rf_ui::v_flex;
 use rf_win::fileops::Transfer;
 

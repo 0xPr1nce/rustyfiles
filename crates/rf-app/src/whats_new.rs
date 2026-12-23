@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use rf_ui::scrollbar::{Scrollbar, ScrollbarMode};
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use serde::Deserialize;
 
@@ -439,7 +439,7 @@ fn older_release(p: &Palette, index: usize, release: &Release, turkish: bool) ->
 
 #[cfg(test)]
 mod tests {
-    // (not `use super::*`: it would bring in gpui_kit's own `test` attribute, which shadows the standard one and never stops expanding)
+    // Explicit imports keep GPUI's test attribute from shadowing #[test].
     use super::{FILES, ITEM_MS, NEW_INSTALL_MS, Release, TOTAL_MS, Text, Decision, action_place, core_of, decide, entrance, icon_named, is_existing_install, pages, releases};
 
     fn page(version: &str) -> Release {

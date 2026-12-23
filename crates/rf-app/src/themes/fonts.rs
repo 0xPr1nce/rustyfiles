@@ -5,7 +5,7 @@ use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 
-use gpui_kit::{App, AppContext};
+use gpui::{App, AppContext};
 
 use super::{Theme, current, dir, match_family};
 
@@ -19,7 +19,7 @@ fn active_family<'a>(request: &'a Arc<Theme>, active: Option<&Arc<Theme>>) -> Op
 
 #[derive(Default)]
 struct Embedded(Vec<String>);
-impl gpui_kit::Global for Embedded {}
+impl gpui::Global for Embedded {}
 
 pub fn personal_fonts(cx: &App) -> Vec<String> {
     let mut names = cx.text_system().all_font_names();

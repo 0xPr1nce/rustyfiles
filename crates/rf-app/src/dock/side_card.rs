@@ -7,7 +7,7 @@
 use std::rc::Rc;
 
 use rf_ui::IconName as L;
-use gpui_kit::*;
+use gpui::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_win::dock::size_live as live;
 

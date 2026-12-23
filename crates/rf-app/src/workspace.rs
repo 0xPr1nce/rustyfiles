@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use rf_ui::scrollbar::{Scrollbar, ScrollbarMode};
 use rf_ui::{Icon, IconName as L, tokens::{icon, scroll, toolbar}};
 use rf_ui::input::{InputEvent, InputState};
-use gpui_kit::*;
+use gpui::*;
 use rf_core::{Location, format};
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 
@@ -2259,7 +2259,7 @@ fn tc_key(key: &Keystroke) -> Option<TcKey> {
 #[cfg(test)]
 mod tc_key_tests {
     use super::{TcKey, tc_key};
-    use gpui_kit::{Keystroke, OperatingSystem};
+    use gpui::{Keystroke, OperatingSystem};
 
     #[test]
     fn only_the_bare_keys_are_total_commanders() {
@@ -7499,7 +7499,7 @@ impl Workspace {
     /// The line under and over the command bar: with the Windows look in light, Explorer's own grey (`DDE2E6`), else the divider.
     /// The bookmarks bar's line is the same.
     pub(super) fn bar_border(&self, p: &Palette, windows_theme: bool) -> Hsla {
-        if !windows_theme || p.dark || self.glass_shown || theme::light_explorer_uses_material() { p.divider } else { gpui_kit::rgb(0xDDE2E6).into() }
+        if !windows_theme || p.dark || self.glass_shown || theme::light_explorer_uses_material() { p.divider } else { gpui::rgb(0xDDE2E6).into() }
     }
 
     fn render_commandbar(&mut self, p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -7832,7 +7832,7 @@ impl Workspace {
             .h(px(theme::command_bar_h(windows_theme)))
             .when(windows_theme, |d| d.bg(p.toolbar_bg))
             // the accent wash (Settings › Appearance › Theme), over the Explorer look's bar colour or over nothing
-            .when(accent_bar, |d| d.bg(theme::wash(if windows_theme { p.toolbar_bg } else { gpui_kit::transparent_black() }, p.accent, theme::accent_wash_amount(p))))
+            .when(accent_bar, |d| d.bg(theme::wash(if windows_theme { p.toolbar_bg } else { gpui::transparent_black() }, p.accent, theme::accent_wash_amount(p))))
             .when(windows_theme, |d| d.px_1())
             .when(!windows_theme, |d| d.px_2())
             .gap_0p5()
@@ -8027,7 +8027,7 @@ impl Workspace {
             .h(px(theme::command_bar_h(windows_theme)))
             .when(windows_theme, |d| d.bg(p.toolbar_bg))
             // the accent wash (Settings › Appearance › Theme), over the Explorer look's bar colour or over nothing
-            .when(accent_bar, |d| d.bg(theme::wash(if windows_theme { p.toolbar_bg } else { gpui_kit::transparent_black() }, p.accent, theme::accent_wash_amount(p))))
+            .when(accent_bar, |d| d.bg(theme::wash(if windows_theme { p.toolbar_bg } else { gpui::transparent_black() }, p.accent, theme::accent_wash_amount(p))))
             .when(windows_theme, |d| d.px_1())
             .when(!windows_theme, |d| d.px_2())
             .gap_0p5()
@@ -8881,7 +8881,7 @@ impl Workspace {
         let section_divider = if p.dark || self.glass_shown || theme::light_explorer_uses_material() {
             p.divider
         } else {
-            gpui_kit::rgb(0xD1D1D1).into()
+            gpui::rgb(0xD1D1D1).into()
         };
         let colors = scroll::classic(p.dark);
         let bar_id = if rail { "sidebar-scrollbar-rail" } else { "sidebar-scrollbar" };
@@ -9999,9 +9999,9 @@ fn bar_menu_pos(button: Bounds<Pixels>, windows_theme: bool) -> Point<Pixels> {
 
 #[cfg(test)]
 mod bar_menu_tests {
-    // (not `use super::*` nor `use gpui_kit::*`: either brings gpui's `test` attribute in, and `#[test]` expands into itself)
+    // (not `use super::*` nor `use gpui::*`: either brings gpui's `test` attribute in, and `#[test]` expands into itself)
     use super::{bar_menu_pos, button_name, crumb_width};
-    use gpui_kit::{Bounds, point, px, size};
+    use gpui::{Bounds, point, px, size};
 
     #[test]
     fn toolbar_names_leave_the_shortcut_in_the_hint() {
@@ -10298,7 +10298,7 @@ impl Workspace {
             // presenting, it can show the caller app behind it, issue 851)
             self.rail_peek_bg = rf_win::window::screen_color(crate::look::window::hwnd_of(window), at(3.), at(110.), at(height - 60.))
                 .filter(|_| self.glass_hwnd == 0)
-                .map(|[r, g, b]| Hsla::from(gpui_kit::rgb(u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b))))
+                .map(|[r, g, b]| Hsla::from(gpui::rgb(u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b))))
                 .filter(|c| rail_peek_color_matches(*c, dark));
         }
         self.rail_peek[0] = true;
@@ -11329,7 +11329,7 @@ impl Render for Workspace {
         // each window's first render in the hand-over's time marks (a window now and then showed 115 ms later than the others
         // in twenty handed-over opens, 2026-12-11: whether its render or its showing is late)
         if rf_win::handover::tracing() {
-            static SEEN: std::sync::Mutex<Vec<gpui_kit::EntityId>> = std::sync::Mutex::new(Vec::new());
+            static SEEN: std::sync::Mutex<Vec<gpui::EntityId>> = std::sync::Mutex::new(Vec::new());
             let id = cx.entity_id();
             let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
             if !seen.contains(&id) {
@@ -13051,7 +13051,7 @@ mod launch_tests {
 #[cfg(test)]
 mod rail_peek_tests {
     use super::{RAIL_W, rail_peek_bg_color, rail_peek_color_matches, rail_peek_overlap, rail_peek_width};
-    use gpui_kit::Hsla;
+    use gpui::Hsla;
 
     /// The sidebar that comes out of the rail: from the rail's own width to the full one, a little past it while the spring swings,
     /// and never narrower than the rail.
@@ -13066,9 +13066,9 @@ mod rail_peek_tests {
 
     #[test]
     fn sampled_rail_color_must_match_theme_polarity() {
-        let dark_mica = Hsla::from(gpui_kit::rgb(0x202228));
-        let light_app = Hsla::from(gpui_kit::rgb(0xf3f3f3));
-        let mid_grey = Hsla::from(gpui_kit::rgb(0x808080));
+        let dark_mica = Hsla::from(gpui::rgb(0x202228));
+        let light_app = Hsla::from(gpui::rgb(0xf3f3f3));
+        let mid_grey = Hsla::from(gpui::rgb(0x808080));
 
         assert!(rail_peek_color_matches(dark_mica, true));
         assert!(!rail_peek_color_matches(light_app, true));
@@ -13081,9 +13081,9 @@ mod rail_peek_tests {
 
     #[test]
     fn rail_peek_uses_glass_wash_over_hyperglass_and_opaque_over_other_backdrops() {
-        let mut content_bg: gpui_kit::Hsla = gpui_kit::rgb(0x141414).into();
+        let mut content_bg: gpui::Hsla = gpui::rgb(0x141414).into();
         content_bg.a = 0.22;
-        let sampled: gpui_kit::Hsla = gpui_kit::rgb(0x2A3B4C).into();
+        let sampled: gpui::Hsla = gpui::rgb(0x2A3B4C).into();
 
         // Over HyperGlass: keeps content_bg's translucent surface wash even if a stale sampled color was present.
         assert_eq!(rail_peek_bg_color(true, None, content_bg), content_bg);
@@ -13309,7 +13309,7 @@ mod responsive_chrome_tests {
 
     #[test]
     fn session_text_is_measured_only_when_shaping_inputs_change() {
-        use gpui_kit::{font, px, FontWeight};
+        use gpui::{font, px, FontWeight};
         let regular = font("Segoe UI");
         let mut bold = regular.clone();
         bold.weight = FontWeight::BOLD;
@@ -13732,7 +13732,7 @@ mod picker_single_pane_tests {
     #[test]
     fn tab_drag_popup_rect_clamps_grab_offset_to_pill() {
         use super::tab_drag_popup_rect;
-        use gpui_kit::{Point, px, size};
+        use gpui::{Point, px, size};
 
         let pill = size(px(80.), px(34.));
         // Grabbed near middle at 1x scale.

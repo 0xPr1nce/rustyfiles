@@ -9,7 +9,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use rf_ui::{Icon, IconName as L};
-use gpui_kit::*;
+use gpui::*;
 use rf_ui::{FluentBuilder as _, v_flex};
 use rf_win::look::pdf::{Pdf, PdfError};
 use rf_win::thumbs::Bgra;
@@ -276,10 +276,10 @@ impl PdfView {
                 div()
                     .w(px(w))
                     .h(px(h))
-                    .bg(gpui_kit::rgb(0xFFFFFF))
+                    .bg(gpui::rgb(0xFFFFFF))
                     .shadow_md()
                     // an older, smaller render stretches until the sharp one arrives
-                    .when_some(have, |d, (_, img)| d.child(gpui_kit::img(img).size_full())),
+                    .when_some(have, |d, (_, img)| d.child(gpui::img(img).size_full())),
             )
             .into_any_element()
     }
@@ -299,7 +299,7 @@ impl Render for PdfView {
         }
         div()
             .size_full()
-            .bg(gpui_kit::rgb(0x2B2B2B))
+            .bg(gpui::rgb(0x2B2B2B))
             .child(list(self.list.clone(), cx.processor(|this, ix, window, cx| this.render_page(ix, window, cx))).size_full())
             .into_any_element()
     }

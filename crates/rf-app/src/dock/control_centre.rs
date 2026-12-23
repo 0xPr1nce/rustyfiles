@@ -62,7 +62,7 @@ use std::time::{Duration, Instant};
 use futures::StreamExt;
 use rf_ui::input::{InputEvent, InputState};
 use rf_ui::{Icon, IconName as L, tokens::icon};
-use gpui_kit::*;
+use gpui::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_win::appvolume::{self, MixerApp, MixerDevice};
 use rf_win::dock::IconSource;
@@ -279,7 +279,7 @@ pub struct CcView {
 }
 
 /// GPUI's observer handle (named apart from `rf_win::sysstatus::Subscription`).
-type Subscription2 = gpui_kit::Subscription;
+type Subscription2 = gpui::Subscription;
 
 /// The wish for a detail from outside the panel, with when it was made: the list of output devices (a right click on the island's
 /// volume symbol), or the mixer (a click on it, with the setting "Ses simgesi uygulama seslerini açsın" on). The control centre that
@@ -1508,7 +1508,7 @@ impl CcView {
                 .child(div().h_full().w(relative(t.fraction_at(now, s.playing).clamp(0.0, 1.0))).rounded_full().bg(fill))
         });
         let art = match &self.art {
-            Some((_, img)) => gpui_kit::img(img.clone()).size(px(56.)).rounded(px(10.)).into_any_element(),
+            Some((_, img)) => gpui::img(img.clone()).size(px(56.)).rounded(px(10.)).into_any_element(),
             None => div()
                 .size(px(56.))
                 .rounded(px(10.))
@@ -1974,7 +1974,7 @@ impl CcView {
         let px_size = (MIXER_ICON * scale.max(1.0)).ceil() as u32;
         let key = format!("{src:?}@{px_size}");
         if let Some(img) = self.icons.borrow().get(&key) {
-            return gpui_kit::img(img).size(px(MIXER_ICON)).into_any_element();
+            return gpui::img(img).size(px(MIXER_ICON)).into_any_element();
         }
         if self.icons.borrow_mut().start_loading(&key, Instant::now()) {
             cx.spawn(async move |this, cx| {
@@ -2083,7 +2083,7 @@ impl CcView {
     fn wifi_password_row(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
         let input = self.wifi_input.as_ref()?;
         let stop = self.stop("cc-wifi-join", 0, cx);
-        let (tip, mark) = if self.wifi_bad { (t!("Şifre 8-63 karakter olmalı"), gpui_kit::rgb(0xE81123).into()) } else { (t!("Bağlan"), transparent_black()) };
+        let (tip, mark) = if self.wifi_bad { (t!("Şifre 8-63 karakter olmalı"), gpui::rgb(0xE81123).into()) } else { (t!("Bağlan"), transparent_black()) };
         Some(
             h_flex()
                 .h(px(cc_model::DETAIL_ROW_H))

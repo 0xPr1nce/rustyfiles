@@ -43,7 +43,7 @@ mod toolbar;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use gpui_kit::*;
+use gpui::*;
 use rf_core::desktop::geom::Rect;
 use rf_win::desktop::monitors::MonitorInfo;
 use rf_win::snip::capture::Captured;

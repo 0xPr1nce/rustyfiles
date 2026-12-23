@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use rf_ui::{Icon, IconName as L, tokens::{caption, icon, space, typography}};
 use rf_ui::input::InputState;
-use gpui_kit::*;
+use gpui::*;
 use rf_core::{Entry, EntryKind, format};
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_win::compat::Compat;
@@ -2441,7 +2441,7 @@ impl Render for PropsView {
                 .text_sm()
                 .border_b_2()
                 .when(on, |d| d.border_color(p.accent).text_color(p.text).font_weight(FontWeight::SEMIBOLD))
-                .when(!on, |d| d.border_color(gpui_kit::transparent_black()).text_color(p.text_secondary).hover(|s| s.text_color(p.text)))
+                .when(!on, |d| d.border_color(gpui::transparent_black()).text_color(p.text_secondary).hover(|s| s.text_color(p.text)))
                 .child(label)
                 .on_click(cx.listener(move |v, _, _, cx| {
                     v.page = pg;

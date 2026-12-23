@@ -113,7 +113,7 @@ pub(crate) mod weather_card;
 mod weather_text;
 
 use futures::channel::mpsc::UnboundedReceiver;
-use gpui_kit::App;
+use gpui::App;
 
 /// The command-line argument that makes this process the dock.
 pub const ARG: &str = "--dock";
