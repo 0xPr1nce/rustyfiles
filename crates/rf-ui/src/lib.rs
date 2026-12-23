@@ -1,8 +1,10 @@
 //! Shared GPUI controls and layout for rustyfiles.
 
+pub mod dialog;
 pub mod glass;
 mod icons;
 pub mod input;
+mod keys;
 mod layout;
 pub mod look;
 pub mod motion;

@@ -947,6 +947,7 @@ pub struct Workspace {
     session_name: Option<String>,
     session_label_cache: Option<SessionLabelCache>,
     palette: Option<Entity<crate::command_palette::CommandPalette>>,
+    dialog: Option<AnyView>,
     quick_jump: Option<Entity<crate::quick_jump::QuickJump>>,
     quick_jump_return_to_name: bool,
     bulk: Option<Entity<crate::bulk_rename::BulkRename>>,
@@ -1037,6 +1038,23 @@ pub struct Workspace {
 #[derive(Default)]
 pub struct OpenWorkspaces(Vec<(AnyWindowHandle, WeakEntity<Workspace>)>);
 impl Global for OpenWorkspaces {}
+
+pub(crate) fn show_dialog(title: &'static str, form: impl rf_ui::dialog::Form, window: &mut Window, cx: &mut App) {
+    let Some(owner) = cx.try_global::<OpenWorkspaces>().and_then(|all| all.0.iter()
+        .find(|(handle, _)| *handle == window.window_handle()).and_then(|(_, ws)| ws.upgrade())) else { return };
+    owner.update(cx, |this, cx| {
+        if this.dialog.is_some() { return; }
+        let owner = cx.weak_entity();
+        this.dialog = Some(rf_ui::dialog::Dialog::open(form, title, t!("İptal"), t!("Tamam"),
+            crate::folder_view::scrollbar_mode(), window, cx, move |cx| {
+                let _ = owner.update(cx, |this, cx| {
+                    this.dialog = None;
+                    cx.notify();
+                });
+            }));
+        cx.notify();
+    });
+}
 
 /// The windows that are an Open / Save dialog. Kept outside the workspaces on purpose: `browser_windows` runs while a workspace is
 /// being drawn or updated, and GPUI panics when an entity is read in that state (the program closed on its first frame, issue 4948).
@@ -2840,6 +2858,7 @@ impl Workspace {
             session_name: None,
             session_label_cache: None,
             palette: None,
+            dialog: None,
             quick_jump: None,
             quick_jump_return_to_name: false,
             bulk: None,
@@ -11959,7 +11978,7 @@ impl Render for Workspace {
         }
         // the hosted preview handler is a separate window: hide it whenever something of ours
         // could be under it (pane closed, a dialog or the Status Center open, palette, bulk rename)
-        let overlay_open = crate::prompt::current(window, cx).is_some() || crate::conflict_dialog::current(window, cx).is_some() || self.ops.read(cx).open || self.palette.is_some() || self.quick_jump.is_some() || self.bulk.is_some() || crate::organizer::is_open(window, cx) || crate::prop_chooser::is_open(window, cx) || crate::torrent_choice::is_open(window, cx);
+        let overlay_open = self.dialog.is_some() || crate::prompt::current(window, cx).is_some() || crate::conflict_dialog::current(window, cx).is_some() || self.ops.read(cx).open || self.palette.is_some() || self.quick_jump.is_some() || self.bulk.is_some() || crate::organizer::is_open(window, cx) || crate::prop_chooser::is_open(window, cx) || crate::torrent_choice::is_open(window, cx);
         let covered = !pane_shown || overlay_open || self.quick_look.is_some();
         self.preview.update(cx, |pv, _| pv.set_occluded(covered));
         // the window the shell engine's questions belong to (issue 187: they opened behind it)
@@ -12094,7 +12113,8 @@ impl Render for Workspace {
             h_flex().flex_1().min_h_0().relative().child(list_slot).children(shelf).children(preview).into_any_element()
         };
 
-        v_flex()
+        let mut menu = crate::fluent_menu::current(window, cx);
+        let workspace = v_flex()
             .id("workspace")
             // Release at the workspace level so navigation, redraws and focus changes
             // between the filter and list do not lose the press state.
@@ -12552,7 +12572,7 @@ impl Render for Workspace {
             .children(quick_look_layer)
             .children(self.palette.clone())
             .children(self.quick_jump.clone())
-            .children(crate::fluent_menu::current(window, cx))
+            .children(if self.dialog.is_none() { menu.take() } else { None })
             .children(crate::prompt::current(window, cx))
             .children(crate::prop_chooser::overlay(window, cx))
             .children(crate::torrent_choice::overlay(window, cx))
@@ -12573,7 +12593,15 @@ impl Render for Workspace {
                     .occlude()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(br)
-            }))
+            }));
+        // Keep workspace shortcuts out of the form's dispatch path. Paint
+        // it and its text menus above the sidebar peek and suggestions.
+        if let Some(dialog) = &self.dialog {
+            let layer = div().absolute().inset_0().child(dialog.clone()).children(menu);
+            div().relative().size_full().child(workspace).child(deferred(layer).with_priority(3)).into_any_element()
+        } else {
+            workspace.into_any_element()
+        }
     }
 }
 

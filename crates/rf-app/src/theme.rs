@@ -524,6 +524,15 @@ impl Palette {
         }
     }
 
+    pub(crate) fn dialog_colors(&self) -> rf_ui::dialog::Colors {
+        rf_ui::dialog::Colors {
+            card: self.card_bg, text: self.text, border: self.border, danger: self.danger,
+            normal: [self.hover, self.dialog_button_hover(), self.dialog_button_pressed()],
+            accent: [self.accent, self.dialog_colored_button(self.accent, false), self.dialog_colored_button(self.accent, true)],
+            accent_text: self.accent_text,
+        }
+    }
+
     fn ui_theme(&self, font_family: SharedString, material: rf_ui::look::Material) -> rf_ui::Theme {
         rf_ui::Theme {
             dark: self.dark, material, card: self.popup_fill(Popup::Card, None), text: self.text,
@@ -539,11 +548,10 @@ impl Palette {
         if old.is_some_and(|t| t.same_appearance(&ui)) {
             return;
         }
-        // rf-ui-move: step 21 removes this last projection. A change to the
-        // material or tooltip border alone needs no component style rebuild.
+        // rf-ui-move: step 21 removes this last projection. Only the mode
+        // and inherited font still affect the component root.
         let mode_changed = old.is_none_or(|t| t.dark != ui.dark);
-        if mode_changed || old.is_some_and(|t| t.card != ui.card || t.text != ui.text
-            || t.selection() != ui.selection() || t.font_family != ui.font_family) {
+        if mode_changed || old.is_some_and(|t| t.font_family != ui.font_family) {
             sync_controls(&ui, mode_changed, cx);
         }
         cx.set_global(ui);
@@ -567,10 +575,6 @@ fn sync_controls(ui: &rf_ui::Theme, mode_changed: bool, cx: &mut App) {
         // rf-ui-move: step 21 removes the root's fill over Mica and its inherited type.
         t.background = transparent_black();
         t.font_family = ui.font_family.clone();
-        // rf-ui-move: step 20 replaces the dialog.
-        t.popover = ui.card;
-        t.tokens.popover = ui.card.into();
-        t.popover_foreground = ui.text;
     });
 }
 

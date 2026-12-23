@@ -24,6 +24,14 @@ pub mod space {
 
 pub const BORDER: Pixels = px(1.);
 
+pub mod dialog {
+    use gpui::{Hsla, Pixels, hsla, px};
+
+    pub const WIDTH: Pixels = px(500.);
+    pub const TOP: f32 = 0.1;
+    pub const VEIL: Hsla = hsla(0., 0., 0., 0.35);
+}
+
 pub mod selection {
     use gpui::{Pixels, Point, px};
 
