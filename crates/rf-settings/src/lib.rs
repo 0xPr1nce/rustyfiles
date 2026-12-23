@@ -892,6 +892,8 @@ pub struct MenuPrefs {
     pub sort: bool,
     /// Show "Group by" there.
     pub group_by: bool,
+    /// Show "Show disk usage", there and in a folder's own menu.
+    pub disk_usage: bool,
 }
 
 impl Default for MenuPrefs {
@@ -929,6 +931,7 @@ impl Default for MenuPrefs {
             show_hidden: true,
             sort: true,
             group_by: true,
+            disk_usage: true,
         }
     }
 }
