@@ -469,7 +469,7 @@ enum SelfTest {
                             ArchiveDrag.current = nil
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                                 check(fm.fileExists(atPath: d.appendingPathComponent("inner/note.txt").path), "a folder dragged out of an archive arrives whole")
-                                unreadable(root) { links(root) { inside(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { columnsRows(root) { finish(root) } } } } } } } } } } } }
+                                unreadable(root) { links(root) { inside(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { columnsRows(root) { scrollBars(root) { finish(root) } } } } } } } } } } } } }
                             }
                         }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
@@ -1105,6 +1105,82 @@ enum SelfTest {
                 for (key, value) in zip(keys, was) { if let value { d.set(value, forKey: key) } else { d.removeObject(forKey: key) } }
                 wc.close()
                 done()
+            }
+        }
+    }
+
+    /// 23. the file list's scroll bars: they stay overlay when macOS switches to the legacy
+    /// style, show only when there is something to scroll, and follow Show scroll bars.
+    private static func scrollBars(_ root: URL, then done: @escaping () -> Void) {
+        let fm = FileManager.default
+        let base = root.appendingPathComponent("scroll-bars"), short = base.appendingPathComponent("short"), long = base.appendingPathComponent("long")
+        for d in [short, long] { try? fm.createDirectory(at: d, withIntermediateDirectories: true) }
+        fm.createFile(atPath: short.appendingPathComponent("only.txt").path, contents: Data())
+        for i in 0..<300 { fm.createFile(atPath: long.appendingPathComponent("\(i).txt").path, contents: Data()) }
+        let d = UserDefaults.standard, keys = ["viewMode", "syncLayout", "adaptiveLayout", "columnViewStartAtFolder", "showScrollBars"]
+        let was = keys.map { d.object(forKey: $0) }
+        AppSettings.columnViewStartAtFolder = false
+        AppSettings.syncLayout = true
+        AppSettings.adaptiveLayout = false
+        AppSettings.showScrollBars = true
+        let wc = AppDelegate.shared.openWindow(at: short)
+        wc.window?.setContentSize(NSSize(width: 1700, height: 700))
+        let list = wc.list
+        /// after the listing and the layout have settled
+        func later(_ next: @escaping @MainActor () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { MainActor.assumeIsolated {
+                wc.window?.contentView?.layoutSubtreeIfNeeded()
+                next()
+            } }
+        }
+        /// what macOS does to every scroll view when a mouse is attached
+        @MainActor func switchToLegacy(_ s: NSScrollView) {
+            s.scrollerStyle = .legacy
+            s.tile()
+            s.layoutSubtreeIfNeeded()
+        }
+        @MainActor func barShown(_ s: NSScrollView) -> Bool { s.hasVerticalScroller && s.verticalScroller?.isHidden == false }
+        @MainActor func checkBars(_ what: String, _ s: NSScrollView?, shown: Bool) {
+            guard let s else { return check(false, "scroll bars: \(what) has a scroll view") }
+            switchToLegacy(s)
+            check(s.scrollerStyle == .overlay && s.contentSize.width == s.frame.width,
+                  "scroll bars: \(what) stays overlay and keeps its width after macOS switches to legacy (got style \(s.scrollerStyle.rawValue), \(s.contentSize.width) of \(s.frame.width))")
+            check(barShown(s) == shown, "scroll bars: \(what) \(shown ? "has a bar" : "has no bar")")
+        }
+        list.setViewMode(.details)
+        later {
+            checkBars("a short folder in Details", list.table.enclosingScrollView, shown: false)
+            list.setViewMode(.tiles)
+            later {
+                checkBars("a short folder in Tiles", list.tiles.enclosingScrollView, shown: false)
+                list.setViewMode(.columns)
+                later {
+                    checkBars("a short folder in Columns", list.table.enclosingScrollView, shown: false)
+                    checkBars("a side column", list.millerLeft.last(where: { $0.dir != nil }), shown: false)
+                    wc.navigate(to: long)
+                    later {
+                        checkBars("a long folder in Columns", list.table.enclosingScrollView, shown: true)
+                        list.setViewMode(.tiles)
+                        later {
+                            checkBars("a long folder in Tiles", list.tiles.enclosingScrollView, shown: true)
+                            AppSettings.showScrollBars = false
+                            later {
+                                checkBars("Tiles with Show scroll bars off", list.tiles.enclosingScrollView, shown: false)
+                                list.setViewMode(.details)
+                                later {
+                                    checkBars("Details with Show scroll bars off", list.table.enclosingScrollView, shown: false)
+                                    AppSettings.showScrollBars = true
+                                    later {
+                                        checkBars("Details with Show scroll bars on again", list.table.enclosingScrollView, shown: true)
+                                        for (key, value) in zip(keys, was) { if let value { d.set(value, forKey: key) } else { d.removeObject(forKey: key) } }
+                                        wc.close()
+                                        done()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

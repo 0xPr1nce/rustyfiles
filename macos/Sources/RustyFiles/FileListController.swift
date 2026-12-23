@@ -214,6 +214,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         listLens.isHidden = true
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
         scroll.automaticallyAdjustsContentInsets = false
         scroll.contentInsets = NSEdgeInsets(top: 4, left: 0, bottom: 4 + Self.tailRoom, right: 0)
@@ -244,6 +245,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         tileScroll.drawsBackground = false
         tileScroll.hasVerticalScroller = true
         tileScroll.hasHorizontalScroller = true
+        tileScroll.autohidesScrollers = true
         tileScroll.scrollerStyle = .overlay
 
         header.table = table
