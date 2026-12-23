@@ -285,13 +285,16 @@ fn answer_buttons(ops: &Entity<Ops>, p: &Palette, v: &OpView) -> Vec<AnyElement>
         text_button((name, id as usize), p, label, primary, move |_, cx| ops.update(cx, |o, cx| o.answer(id, r.clone(), cx)))
     };
     let one = v.question == Some(1);
-    let mut v_out = vec![
-        ans("q-replace", t!("Değiştir"), Resolve::Replace, false),
+    let mut v_out = Vec::new();
+    if !v.folder_conflict {
+        v_out.push(ans("q-replace", t!("Değiştir"), Resolve::Replace, false));
+    }
+    v_out.extend([
         ans("q-skip", t!("Atla"), Resolve::Skip, false),
         ans("q-both", t!("İkisini de tut"), Resolve::KeepBoth, true),
-    ];
+    ]);
     // one item only: keep both, the arriving one under a name the user types (discussion 1194)
-    if one {
+    if one && !v.cloud_transfer {
         let ops2 = ops.clone();
         v_out.push(text_button(("q-as", id as usize), p, t!("Başka adla…"), false, move |window, cx| ask_name_for(&ops2, id, window, cx)));
     }
@@ -337,6 +340,9 @@ fn ask_name_for(ops: &Entity<Ops>, id: u64, window: &mut Window, cx: &mut App) {
 }
 
 fn question_text(v: &OpView) -> String {
+    if v.folder_conflict {
+        return crate::conflict_dialog::folder_note().to_owned();
+    }
     format!("{} ({})", t!("Hedefte aynı adlı öğeler var"), v.question.unwrap_or(0))
 }
 
@@ -493,7 +499,7 @@ pub(crate) fn strip(ops: &Entity<Ops>, p: &Palette, avail: f32, window: AnyWindo
                     .children(speed.map(|s| div().w(px(xfer::SPEED_W)).flex_shrink_0().text_right().whitespace_nowrap().child(s)))
                     .children(eta.map(|s| div().w(px(xfer::ETA_W)).flex_shrink_0().whitespace_nowrap().overflow_hidden().text_ellipsis().child(s))),
             )
-            .when(fit.buttons, |d| d.child(pause).child(cancel))
+            .when(fit.buttons, |d| d.when(!v.cloud_transfer, |d| d.child(pause)).child(cancel))
             .when(fit.chip, |d| d.child(chip))
             .into_any_element(),
     )
@@ -693,7 +699,7 @@ fn running_card(ops: &Entity<Ops>, p: &Palette, v: &OpView, shell: Stateful<Div>
                 .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(totals.unwrap_or_default()))
                 .child(div().flex_shrink_0().child(if v.paused { t!("Duraklatıldı").to_string() } else { pace })),
         )
-        .child(h_flex().gap_2().items_end().child(div().flex_1().children(bars)).child(pause).child(cancel))
+        .child(h_flex().gap_2().items_end().child(div().flex_1().children(bars)).when(!v.cloud_transfer, |d| d.child(pause)).child(cancel))
 }
 
 #[cfg(test)]

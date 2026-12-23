@@ -1308,6 +1308,20 @@ pub(crate) fn open_analyses(cx: &App) -> Vec<Entity<crate::disk_usage::DiskUsage
     found
 }
 
+#[cfg(windows)]
+pub(crate) fn reread_cloud(folders: &std::collections::HashSet<PathBuf>, cx: &mut App) {
+    let list = cx.try_global::<OpenWorkspaces>().map(|g| g.0.clone()).unwrap_or_default();
+    for (_, ws) in list {
+        let Some(ws) = ws.upgrade() else { continue };
+        let views: Vec<_> = ws.read(cx).tabs.iter().flat_map(|t| std::iter::once(t.left.clone()).chain(t.right.clone())).collect();
+        for view in views {
+            if view.read(cx).location().cloud_address().is_some_and(|p| folders.contains(p)) {
+                view.update(cx, |v, cx| v.refresh(cx));
+            }
+        }
+    }
+}
+
 /// A transfer or a deletion is over: every pane (of any tab, of any window) that shows a folder it changed reads it again where the system's change
 /// notices can't be relied on, and so does the folder tree.
 pub(crate) fn reread_touched(touched: &rf_core::touched::Touched, cx: &mut App) {
@@ -3400,6 +3414,7 @@ impl Workspace {
             FolderEvent::ToOtherPane(kind, paths) => {
                 if let Some(other) = this.other_pane(emitter) {
                     let dest = match other.read(cx).location() {
+                        loc if loc.cloud_address().is_some() => loc.cloud_address().map(Path::to_path_buf),
                         Location::Path(p) if !rf_core::rclone::is_cloud(p) && !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() => Some(p.clone()),
                         // a phone's (portable device's) folder: Windows' engine copies into it by its parsing name, as a paste does
                         loc @ Location::Shell { parsing, .. } if is_device_folder(loc) => Some(PathBuf::from(parsing)),
@@ -4598,8 +4613,12 @@ impl Workspace {
         match k {
             TcKey::Copy | TcKey::Move if dual && cx.global::<crate::settings::Settings>().tc_confirm_ops => {
                 let kind = if k == TcKey::Copy { rf_win::fileops::Transfer::Copy } else { rf_win::fileops::Transfer::Move };
-                let (paths, renaming) = view.update(cx, |v, _| (v.selection_paths(), v.renaming.is_some()));
+                let (paths, renaming) = view.update(cx, |v, _| {
+                    let paths = if v.location().cloud_address().is_some() { v.transfer_sources() } else { v.selection_paths() };
+                    (paths, v.renaming.is_some())
+                });
                 let target = self.other_pane(&view).and_then(|o| match o.read(cx).location() {
+                    loc if loc.cloud_address().is_some() => loc.cloud_address().map(|p| p.to_string_lossy().into_owned()),
                     Location::Path(p) if !rf_core::rclone::is_cloud(p) && !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() => Some(p.to_string_lossy().into_owned()),
                     _ => None,
                 });
@@ -7583,7 +7602,13 @@ impl Workspace {
         let view_label = (windows_theme && self.viewport_w >= 1200.).then(|| crate::i18n::tx("Görünüm", "View"));
         let filter_on = self.filter_bar;
         let can_filter = filter_button_enabled(filter_on, tab.location());
-        let paste_ok = (in_folder || in_shell) && rf_win::clipboard::can_paste();
+        let cloud = tab.location().cloud_address().is_some() && !tab.loading && tab.error.is_none();
+        let transfer_sel = has_sel || cloud && sel > 0;
+        let paste_ok = if cloud {
+            crate::ops::cloud_clipboard() || rf_win::clipboard::has_files()
+        } else {
+            in_folder && crate::ops::cloud_clipboard() || (in_folder || in_shell) && rf_win::clipboard::can_paste()
+        };
         // (Settings > Appearance > Toolbar buttons: the pictures' size, issue 248)
         let icon_px = px(crate::toolbar_layout::icon_px(cx.global::<crate::settings::Settings>().toolbar_icon_size));
         // (Windows' own pictures in the Explorer look, and in the other one when asked for: issue 382)
@@ -7724,13 +7749,13 @@ impl Workspace {
                     cmd("cb-newfolder", L::FolderPlus, "Yeni klasör  (Ctrl+Shift+N)", in_folder, look("newfolder"), cx, |_, w, cx| w.dispatch_action(Box::new(NewFolder), cx)).into_any_element()
                 }),
                 "cut" => on("cut").then(|| {
-                    cmd("cb-cut", L::Scissors, "Kes  (Ctrl+X)", writable_sel, look("cut"), cx, |this, w, cx| {
+                    cmd("cb-cut", L::Scissors, "Kes  (Ctrl+X)", transfer_sel, look("cut"), cx, |this, w, cx| {
                         this.with_tab(cx, |v, cx| v.copy_to_clipboard(rf_win::fileops::Transfer::Move, w, cx))
                     })
                     .into_any_element()
                 }),
                 "copy" => on("copy").then(|| {
-                    cmd("cb-copy", L::Copy, "Kopyala  (Ctrl+C)", has_sel, look("copy"), cx, |this, w, cx| {
+                    cmd("cb-copy", L::Copy, "Kopyala  (Ctrl+C)", transfer_sel, look("copy"), cx, |this, w, cx| {
                         this.with_tab(cx, |v, cx| v.copy_to_clipboard(rf_win::fileops::Transfer::Copy, w, cx))
                     })
                     .into_any_element()

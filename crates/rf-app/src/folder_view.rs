@@ -8129,6 +8129,12 @@ impl FolderView {
     /// What F5, F6 and "to the other pane" copy or move: the selection's paths, or in a shell folder (a phone) the items' parsing
     /// names, which Windows' engine takes (such items have no file-system path).
     pub fn transfer_sources(&self) -> Vec<PathBuf> {
+        if let Some(address) = self.location().cloud_address() {
+            let Some(folder) = rf_core::rclone::CloudPath::parse(address) else { return Vec::new() };
+            return self.acted_on().into_iter().filter_map(|i| {
+                Some(folder.child(&self.entries.get(i as usize)?.name)?.address())
+            }).collect();
+        }
         if matches!(self.location(), Location::Shell { .. }) {
             return self
                 .acted_on()
@@ -13842,7 +13848,7 @@ impl Render for FolderView {
                 }
                 // Esc cancels a pending cut before it clears the selection (issue 1927): the items stop waiting to be
                 // moved, and the selection stays for whatever comes next; a second Esc clears it
-                if crate::cut_marks::cancel() {
+                if crate::ops::cancel_cloud_cut() || crate::cut_marks::cancel() {
                     cx.notify();
                     return;
                 }

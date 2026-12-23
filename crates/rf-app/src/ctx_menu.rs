@@ -161,6 +161,26 @@ fn cursor() -> (i32, i32) {
 impl FolderView {
     /// Opens our context menu for the selection (or the folder background) at the mouse.
     pub fn show_context_menu(&mut self, background: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.location().cloud_address().is_some() {
+            if self.loading || self.error.is_some() { return }
+            // Never ask a shell extension for verbs on a cloud address.
+            let me = cx.entity().downgrade();
+            let mut menu = Menu::default();
+            if !background {
+                menu.items.push(Item::action(t!("Kes"), icon(L::Scissors), act(&me, |v, w, cx| v.copy_to_clipboard(Transfer::Move, w, cx))));
+                menu.items.push(Item::action(t!("Kopyala"), icon(L::Copy), act(&me, |v, w, cx| v.copy_to_clipboard(Transfer::Copy, w, cx))));
+            }
+            if background || self.selected_is_single_dir() {
+                menu.items.push(Item::action(t!("Yapıştır"), icon(L::ClipboardPaste), act(&me, move |v, w, cx| {
+                    if background { v.paste(w, cx); } else { v.paste_into_selected(w, cx); }
+                })).enabled(crate::ops::cloud_clipboard() || rf_win::clipboard::has_files()));
+            }
+            if background {
+                menu.items.push(Item::action(t!("Yenile"), icon(L::RotateCw), act(&me, |v, _, cx| v.refresh(cx))));
+            }
+            fluent_menu::show_context(menu, window.mouse_position(), window, cx);
+            return;
+        }
         if matches!(self.location(), rf_core::history::Location::Shell { .. }) {
             if shift_down() {
                 self.show_shell_folder_menu(background, cx);
@@ -428,7 +448,7 @@ impl FolderView {
     }
 
     fn quick_clipboard(&self, me: &Me, with_items: bool) -> Vec<Quick> {
-        let paste_ok = rf_win::clipboard::can_paste();
+        let paste_ok = crate::ops::cloud_clipboard() || rf_win::clipboard::can_paste();
         if !with_items {
             return vec![
                 Quick::new(L::ClipboardPaste, t!("Yapıştır  (Ctrl+V)"), paste_ok, act(me, |v, w, cx| v.paste(w, cx))).key('p'),
@@ -573,7 +593,7 @@ impl FolderView {
                 click: None,
             });
         }
-        if explorer_theme && rf_win::clipboard::can_paste() {
+        if explorer_theme && (crate::ops::cloud_clipboard() || rf_win::clipboard::can_paste()) {
             v.push(
                 Item::action(
                     t!("Yapıştır"),

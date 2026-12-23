@@ -11,6 +11,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
+pub(crate) mod transfer;
+
 pub const ID: &str = "rclone";
 const STARTUP: Duration = Duration::from_secs(15);
 const REQUEST: Duration = Duration::from_secs(20);
@@ -66,12 +68,21 @@ impl CloudError {
 #[derive(Default)]
 struct Attempt {
     ready: OnceLock<Result<RcClient, CloudError>>,
+    jobs: Mutex<std::collections::HashSet<u64>>,
     // Disable and removal can stop the child even while the probe is waiting on HTTP.
     child: Mutex<Option<OwnedChild>>,
 }
 
 impl Attempt {
     fn stop(&self) {
+        if let Some(Ok(client)) = self.ready.get() {
+            let jobs = std::mem::take(&mut *self.jobs.lock());
+            let until = Instant::now() + Duration::from_secs(5);
+            for id in jobs {
+                let Ok(left) = remaining(until) else { break };
+                let _ = client.post(Request::Stop(id), left);
+            }
+        }
         let child = self.child.lock().take();
         drop(child);
     }
@@ -97,6 +108,7 @@ fn changes() -> u64 {
 #[derive(Default)]
 struct Manager {
     enabled: bool,
+    transfers: usize,
     changing: bool,
     generation: u64,
     attempt: Option<Arc<Attempt>>,
@@ -105,7 +117,7 @@ struct Manager {
 }
 
 static MANAGER: Mutex<Manager> = Mutex::new(Manager {
-    enabled: false, changing: false, generation: 0, attempt: None, seen: None, accounts: Accounts::Hidden,
+    enabled: false, transfers: 0, changing: false, generation: 0, attempt: None, seen: None, accounts: Accounts::Hidden,
 });
 
 impl Manager {
@@ -239,6 +251,9 @@ pub fn change_files(f: impl FnOnce() -> Result<(), String>, removing: bool) -> R
     let _files = FILES.lock();
     let old = {
         let mut state = MANAGER.lock();
+        if state.transfers != 0 {
+            return Err(crate::t!("Bulut aktarımı sürüyor. Bittiğinde yeniden deneyin.").into());
+        }
         state.changing = true;
         state.invalidate()
     };
@@ -512,6 +527,12 @@ enum Request<'a> {
     Probe,
     Accounts,
     List(&'a CloudPath),
+    Stat(&'a CloudPath),
+    Tree(&'a CloudPath),
+    Submit(&'a transfer::Job),
+    Status(u64),
+    Stop(u64),
+    Stats(&'a str),
 }
 
 impl Request<'_> {
@@ -521,6 +542,16 @@ impl Request<'_> {
             Self::List(folder) => ("operations/list", json!({
                 "fs": format!("{}:", folder.remote()), "remote": folder.path(), "opt": {"recurse": false}
             }), MAX_LIST),
+            Self::Stat(item) => ("operations/stat", json!({
+                "fs": format!("{}:", item.remote()), "remote": item.path()
+            }), MAX_REPLY),
+            Self::Tree(folder) => ("operations/list", json!({
+                "fs": format!("{}:{}", folder.remote(), folder.path()), "remote": "", "opt": {"recurse": true}
+            }), MAX_LIST),
+            Self::Submit(job) => job.parts(),
+            Self::Status(id) => ("job/status", json!({"jobid": id}), MAX_REPLY),
+            Self::Stop(id) => ("job/stop", json!({"jobid": id}), MAX_REPLY),
+            Self::Stats(group) => ("core/stats", json!({"group": group, "short": true}), MAX_REPLY),
         }
     }
 }

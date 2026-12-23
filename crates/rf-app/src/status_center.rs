@@ -52,6 +52,7 @@ pub struct OpState {
     cancel: Arc<AtomicBool>,
     /// Our copy engine waits while set (the shell engine ignores it).
     paused: Arc<AtomicBool>,
+    cloud_transfer: bool,
     /// The worker waits for an answer: a name that exists, a file in use.
     asking: Arc<AtomicBool>,
     started: Instant,
@@ -114,6 +115,7 @@ impl OpState {
             phase: OpPhase::Running,
             cancel,
             paused,
+            cloud_transfer: false,
             asking: Default::default(),
             started: Instant::now(),
             action: None,
@@ -408,7 +410,7 @@ impl Ops {
     // them are the thin callers the buttons use.
 
     fn pause_toggled(&mut self, id: u64) {
-        if let Some(op) = self.ops.iter_mut().find(|o| o.id == id) {
+        if let Some(op) = self.ops.iter_mut().find(|o| o.id == id && !o.cloud_transfer) {
             let now_paused = !op.paused.load(Ordering::Relaxed);
             op.paused.store(now_paused, Ordering::Relaxed);
             if now_paused {
@@ -539,6 +541,8 @@ pub(crate) struct OpView {
     /// The last minute's speed, 0 ..= 1 a bar.
     pub bars: Vec<f32>,
     pub paused: bool,
+    pub cloud_transfer: bool,
+    pub folder_conflict: bool,
     /// Names waiting for an answer: how many.
     pub question: Option<usize>,
     pub stage: Stage,
@@ -577,6 +581,8 @@ impl OpState {
             pace,
             bars: if stage == Stage::Running { self.stats.bars(self.secs()) } else { Vec::new() },
             paused,
+            cloud_transfer: self.cloud_transfer,
+            folder_conflict: self.cloud_transfer && self.question.as_ref().is_some_and(|q| q.list.iter().any(crate::conflict_dialog::cloud_folder)),
             question,
             stage,
             collapsed: self.collapsed,
@@ -1202,12 +1208,8 @@ fn transfer_inner(
     after: Option<Box<dyn FnOnce(Vec<std::path::PathBuf>, &mut App)>>,
     paste_window: Option<AnyWindowHandle>,
 ) {
-    // A typed destination can bypass the pane. Neither endpoint may reach local or FTP transfers.
-    if rf_core::rclone::is_cloud(&dest) || sources.iter().any(|p| rf_core::rclone::is_cloud(p)) {
-        return;
-    }
     // a move takes the folders away: nothing of ours may hold one under them first (issue 1236; see `delete_ex`)
-    if kind == Transfer::Move {
+    if kind == Transfer::Move && !sources.iter().any(|p| rf_core::rclone::is_cloud(p)) {
         cx.defer(move |cx| {
             crate::workspace::release_paths(&sources, cx);
             transfer_now(cx, kind, sources, dest, record, after, paste_window);
@@ -1254,6 +1256,12 @@ fn transfer_now(
     after: Option<Box<dyn FnOnce(Vec<std::path::PathBuf>, &mut App)>>,
     paste_window: Option<AnyWindowHandle>,
 ) {
+    // Check both sides before any archive probe, shell dispatch or local undo record.
+    if rf_core::rclone::is_cloud(&dest) || sources.iter().any(|p| rf_core::rclone::is_cloud(p)) {
+        #[cfg(windows)]
+        cloud_transfer(cx, kind, sources, dest, after, paste_window);
+        return;
+    }
     // into a folder inside an archive: add to the archive (copy semantics; RAR/ISO refuse)
     if let Some((archive, inner)) = crate::archive_view::split(&dest) {
         crate::archive_view::add_into(cx, archive, inner, sources);
@@ -1389,6 +1397,61 @@ fn transfer_now(
         r
     }, Some(on_done), paste_window);
     set_extras(cx, id, Some(words), Some(open_dest), record.then_some(mark));
+    set_names(cx, id, &listed);
+}
+
+#[cfg(windows)]
+fn cloud_transfer(
+    cx: &mut App, kind: Transfer, sources: Vec<std::path::PathBuf>, dest: std::path::PathBuf,
+    after: Option<Box<dyn FnOnce(Vec<std::path::PathBuf>, &mut App)>>, paste_window: Option<AnyWindowHandle>,
+) {
+    use crate::rclone::transfer;
+    use rf_core::rclone::{CloudPath, is_cloud};
+    let Some(generation) = transfer::generation() else { return };
+    let verb = if kind == Transfer::Move { t!("Taşınıyor") } else { t!("Kopyalanıyor") };
+    let title = format!("{verb}: {} → {}", named(&sources), short(&dest));
+    let queue_one = cx.global::<crate::settings::Settings>().copy_queue_one;
+    let slot = transfer_queue().reserve();
+    let listed = sources.clone();
+    let arrived = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let landed = arrived.clone();
+    let (reread, noted) = reread_after();
+    let mut folders = HashSet::new();
+    if let Some(p) = CloudPath::parse(&dest) {
+        folders.insert(p.address());
+    }
+    for p in &sources {
+        if let Some(parent) = CloudPath::parse(p).and_then(|p| p.parent()) {
+            folders.insert(parent.address());
+        }
+    }
+    let on_done: OnDone = Box::new(move |_, cx| {
+        if let Some(f) = after {
+            f(std::mem::take(&mut *arrived.lock()), cx);
+        }
+        reread(cx);
+        crate::workspace::reread_cloud(&folders, cx);
+    });
+    let id = start_tracked(cx, title, move |t| {
+        let _slot = slot;
+        if queue_one && !_slot.wait_turn(&t.cancel, || (t.on_progress)(0, 0, Some(t!("Sırada bekliyor…").into()))) {
+            return Ok(false);
+        }
+        if !is_cloud(&dest) && dest.is_absolute() {
+            noted.note_made(std::slice::from_ref(&dest));
+        } else if kind == Transfer::Move && sources.iter().all(|s| s.is_absolute() && !is_cloud(s)) {
+            noted.note_delete(&sources);
+        }
+        transfer::run(generation, kind, &sources, &dest, &t, |p| landed.lock().push(p))
+    }, Some(on_done), paste_window);
+    // RC has stop, but no way to pause an individual job.
+    if let Some(entity) = cx.try_global::<OpsGlobal>().map(|g| g.0.clone()) {
+        entity.update(cx, |ops, _| {
+            if let Some(op) = ops.ops.iter_mut().find(|o| o.id == id) {
+                op.cloud_transfer = true;
+            }
+        });
+    }
     set_names(cx, id, &listed);
 }
 
@@ -2629,7 +2692,7 @@ fn render_op(ops: &Entity<Ops>, op: &OpState, p: &Palette, cx: &App) -> AnyEleme
                         })),
                 ),
         )
-        .when(running, |d| {
+        .when(running && !op.cloud_transfer, |d| {
             d.child(
                 div()
                     .id(("op-pause", op.id as usize))

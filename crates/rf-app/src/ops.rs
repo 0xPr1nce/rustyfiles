@@ -21,6 +21,61 @@ use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 use crate::folder_view::{FolderView, RenameInput};
 use rf_win::ctxmenu::ExtraItem;
 
+// A cloud copy is private to this process. The clipboard thread orders it
+// with ordinary cuts and pastes, including a Ctrl+V immediately after Ctrl+X.
+#[cfg(windows)]
+struct CloudClip {
+    sequence: u32,
+    generation: u64,
+    paths: Vec<PathBuf>,
+    kind: Transfer,
+}
+
+#[cfg(windows)]
+static CLOUD_CLIP: parking_lot::Mutex<Option<CloudClip>> = parking_lot::Mutex::new(None);
+
+#[cfg(windows)]
+fn current_clip() -> parking_lot::MutexGuard<'static, Option<CloudClip>> {
+    let mut clip = CLOUD_CLIP.lock();
+    if clip.as_ref().is_some_and(|c| c.sequence != rf_win::clipboard::sequence() || !crate::rclone::is_current(c.generation)) {
+        *clip = None;
+    }
+    clip
+}
+
+pub(crate) fn cloud_clipboard() -> bool {
+    #[cfg(windows)]
+    { current_clip().is_some() }
+    #[cfg(not(windows))]
+    { false }
+}
+
+pub(crate) fn cancel_cloud_cut() -> bool {
+    #[cfg(windows)]
+    {
+        let mut clip = current_clip();
+        if clip.as_ref().is_some_and(|c| c.kind == Transfer::Move) {
+            *clip = None;
+            return true;
+        }
+    }
+    false
+}
+
+fn cloud_paste() -> Option<(Vec<PathBuf>, Transfer)> {
+    #[cfg(windows)]
+    {
+        let mut clip = current_clip();
+        let c = clip.as_ref()?;
+        if c.kind == Transfer::Move {
+            return Some((clip.take()?.paths, Transfer::Move));
+        }
+        Some((c.paths.clone(), c.kind))
+    }
+    #[cfg(not(windows))]
+    { None }
+}
+
 const MENU_NEW_TAB: u32 = 1;
 const MENU_PIN: u32 = 2;
 const MENU_COPY_PATH: u32 = 3;
@@ -402,6 +457,25 @@ impl FolderView {
     }
 
     pub fn copy_to_clipboard(&mut self, kind: Transfer, _window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(windows)]
+        if self.location().cloud_address().is_some() {
+            let Some(generation) = crate::rclone::transfer::generation() else { return };
+            let paths = self.transfer_sources();
+            if paths.is_empty() { return }
+            crate::cut_marks::cutting(None);
+            let (tx, rx) = oneshot::channel();
+            rf_win::sta::run_clipboard(move |owner| {
+                if let Ok(sequence) = rf_win::clipboard::clear_with_sequence(owner) {
+                    *CLOUD_CLIP.lock() = Some(CloudClip { sequence, generation, paths, kind });
+                }
+                let _ = tx.send(());
+            });
+            cx.spawn(async move |_, cx| {
+                let _ = rx.await;
+                cx.update(|cx| cx.refresh_windows());
+            }).detach();
+            return;
+        }
         if matches!(self.location(), rf_core::Location::Shell { .. }) {
             // items of a phone: copied out with the shell's engine; a cut deletes them from the device once they were pasted
             crate::shell_view::copy_items(cx, self.selection_shell(), kind == rf_win::fileops::Transfer::Move);
@@ -657,6 +731,10 @@ impl FolderView {
     }
 
     pub fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(dir) = self.location().cloud_address().map(std::path::Path::to_path_buf) {
+            if !self.loading && self.error.is_none() { self.paste_to(dir, window, cx); }
+            return;
+        }
         if let Some(dest) = self.shell_dest() {
             self.paste_into_shell(dest, cx);
             return;
@@ -670,6 +748,14 @@ impl FolderView {
 
     /// Ctrl+Shift+V: paste into the selected folder (falls back to the current one).
     pub fn paste_into_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.location().cloud_address().is_some() {
+            if self.selected_is_single_dir() && let Some(dir) = self.transfer_sources().into_iter().next() {
+                self.paste_to(dir, window, cx);
+            } else {
+                self.paste(window, cx);
+            }
+            return;
+        }
         if self.shell_read_only(cx) {
             return;
         }
@@ -729,9 +815,25 @@ impl FolderView {
     fn paste_now(&mut self, dir: PathBuf, origin: AnyWindowHandle, cx: &mut Context<Self>) {
         // GetClipboardData can block on a slow source app (delayed rendering).
         let (tx, rx) = oneshot::channel();
+        let server = rf_win::ftp::is_remote(&dir);
         rf_win::sta::run_clipboard(move |owner| {
-            let _ = tx.send(rf_win::clipboard::get_files(owner).map_err(|e| log::warn!("paste: {e:#}")).ok().flatten());
+            let private = if server { None } else { cloud_paste() };
+            let _ = tx.send(private.or_else(|| rf_win::clipboard::get_files(owner).map_err(|e| log::warn!("paste: {e:#}")).ok().flatten()));
         });
+        if rf_core::rclone::is_cloud(&dir) {
+            // No shell, text, image or virtual-file fallback for a cloud destination.
+            cx.spawn(async move |_, cx| {
+                if let Ok(Some((paths, kind))) = rx.await {
+                    let cut = paths.clone();
+                    cx.update(|cx| crate::status_center::transfer_paste(cx, origin, kind, paths, dir, move |arrived, _| {
+                        if !arrived.is_empty() && !cut.iter().any(|p| rf_core::rclone::is_cloud(p)) {
+                            crate::cut_marks::pasted(kind, &cut);
+                        }
+                    }));
+                }
+            }).detach();
+            return;
+        }
         if rf_win::ftp::is_remote(&dir) {
             // FTP or SFTP: upload the clipboard files, folders with all they hold (the panes there are read again when it is over)
             let url = dir.to_string_lossy().into_owned();
@@ -806,6 +908,9 @@ impl FolderView {
                     });
                 };
                 match clip {
+                    Some((paths, kind)) if paths.iter().any(|p| rf_core::rclone::is_cloud(p)) => {
+                        crate::status_center::transfer_paste(cx, origin, kind, paths, dir, select);
+                    }
                     // items cut in the Recycle Bin: the shell restores them here under their own names (`rf_win::recycle::cut`)
                     Some((paths, _)) if paths.iter().any(|p| rf_win::recycle::in_bin(p)) => {
                         let target = rf_win::ctxmenu::ShellTarget::Background(dir.clone());
@@ -1458,7 +1563,7 @@ impl FolderView {
                 item(MENU_REFRESH, t!("Yenile\tCtrl+R")),
                 item(MENU_NEW_FOLDER, t!("Yeni klasör\tCtrl+Shift+N")),
                 item(MENU_NEW_TEXT, t!("Yeni metin belgesi")),
-                ExtraItem { id: MENU_PASTE, label: t!("Yapıştır\tCtrl+V").into(), enabled: rf_win::clipboard::can_paste() },
+                ExtraItem { id: MENU_PASTE, label: t!("Yapıştır\tCtrl+V").into(), enabled: cloud_clipboard() || rf_win::clipboard::can_paste() },
                 item(MENU_TERMINAL, t!("Terminalde aç")),
                 item(MENU_TERMINAL_ADMIN, t!("Terminalde yönetici olarak aç")),
                 item(MENU_COPY_PATH, t!("Yolu kopyala")),
@@ -1565,7 +1670,7 @@ impl FolderView {
             });
             // Read the clipboard right here on the shell thread; the UI starts the transfer.
             let clip = if r == MenuOutcome::Custom(MENU_PASTE) {
-                rf_win::clipboard::get_files(owner).ok().flatten()
+                cloud_paste().or_else(|| rf_win::clipboard::get_files(owner).ok().flatten())
             } else {
                 None
             };
