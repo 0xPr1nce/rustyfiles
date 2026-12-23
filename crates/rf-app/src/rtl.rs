@@ -354,14 +354,15 @@ impl<M: InputModeKind> Element for RtlSelection<M> {
     fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), _: &mut (), window: &mut Window, cx: &mut App) {
         // (after the box's prepaint, which placed its text for this frame, and before its paint, so the band lies under the letters)
         if let Some((bands, view)) = self.bands(window, cx) {
-            let color = gpui_kit::component::theme::Theme::global(cx).selection;
+            let theme = cx.global::<rf_ui::Theme>();
+            let color = theme.selection();
             // (a long name scrolled in its box: only the part inside the box)
             window.with_content_mask(Some(ContentMask { bounds: view }), |window| {
                 for band in bands {
                     window.paint_quad(fill(band, color));
                 }
             });
-            let style = kit_input_style(Hsla { a: 0.001, ..color }, cx);
+            let style = kit_input_style(theme, Hsla { a: 0.001, ..color });
             self.state.update(cx, |s, _| s.set_editor_style(style));
         }
         self.child.paint(window, cx);
@@ -397,28 +398,26 @@ impl<M: InputModeKind> RtlSelection<M> {
     }
 }
 
-/// A rename editor and its selection overlay share the same palette. The editor only accepts a complete style.
-pub(crate) fn kit_input_style(selection: Hsla, cx: &App) -> gpui_kit::base::input::InputEditorStyle {
-    let t = gpui_kit::component::theme::Theme::global(cx);
-    let hl = &t.highlight_theme;
-    gpui_kit::base::input::InputEditorStyle {
-        foreground: t.foreground,
-        muted_foreground: t.muted_foreground,
-        background: hl.style.editor_background.unwrap_or_else(|| t.input_background()),
-        border: t.border,
+/// These fields edit plain text. Share the empty highlighter so rebuilding a
+/// selection or a wrapped rename never allocates one per frame.
+pub(crate) fn kit_input_style(theme: &rf_ui::Theme, selection: Hsla) -> gpui_kit::base::input::InputEditorStyle {
+    use gpui_kit::base::input::{InputEditorStyle, SharedHighlightStyleResolver};
+    static PLAIN: std::sync::LazyLock<SharedHighlightStyleResolver> =
+        std::sync::LazyLock::new(|| InputEditorStyle::default().highlight_styles);
+
+    let doc = theme.document();
+    InputEditorStyle {
+        foreground: doc.ink,
+        muted_foreground: doc.muted,
+        background: doc.paper,
+        border: doc.rule,
         selection,
-        caret: t.caret,
-        diagnostics: gpui_kit::base::input::DiagnosticColors {
-            error: hl.style.status.error(cx),
-            warning: hl.style.status.warning(cx),
-            info: hl.style.status.info(cx),
-            hint: hl.style.status.hint(cx),
-        },
-        highlight_styles: hl.clone(),
-        editor_invisible: hl.style.editor_invisible,
-        editor_active_line: hl.style.editor_active_line,
-        editor_gutter_background: hl.style.editor_gutter_background,
-        // (a name has nothing to fold)
+        caret: doc.ink,
+        diagnostics: Default::default(),
+        highlight_styles: PLAIN.clone(),
+        editor_invisible: None,
+        editor_active_line: None,
+        editor_gutter_background: None,
         fold_icon_renderer: None,
     }
 }

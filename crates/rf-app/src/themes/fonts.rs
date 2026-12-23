@@ -51,7 +51,7 @@ pub fn prepare_font(cx: &mut App) {
             let _ = theme.resolved_font.set(found);
             if available {
                 log::info!("theme {}: loaded embedded font {family:?}", theme.name);
-                crate::settings::apply_component_theme(cx);
+                crate::settings::apply_window_theme(cx);
                 cx.refresh_windows();
             } else {
                 log::warn!("theme {}: font {family:?} unavailable, using personal font", theme.name);

@@ -2669,6 +2669,7 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
     super::look::set_text_color(new.text_color);
     host.prefs = new.clone();
     let left = host.home().left.clone();
+    crate::settings::apply_window_theme(cx);
     if popup_changed {
         // (an open panel keeps the surface it opened with: it opens again with the new one)
         let cause = rf_win::dock::panel::CloseCause::LayoutChanged;

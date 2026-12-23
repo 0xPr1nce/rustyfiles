@@ -83,6 +83,7 @@ pub(crate) mod own_pins;
 pub(crate) mod parts;
 pub(crate) mod parts_status;
 mod panel;
+pub(crate) use panel::panel_theme;
 pub(crate) mod panel_parts;
 mod plan;
 pub(crate) mod popup_win;

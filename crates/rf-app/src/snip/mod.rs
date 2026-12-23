@@ -492,18 +492,9 @@ pub fn cancel(cx: &mut App) {
     }
 }
 
-/// The typeface the snip's windows write in: the one chosen in Settings (as the file manager's windows do), else the component
-/// theme's. In the Dock's process that theme is the Dock's own (Segoe UI Variable), so the setting is read first (2026-12-15: "the
-/// snip does not have rustyfiles' chosen font").
+/// Even in the dock process a snip uses the chosen family, independent of Start's search field.
 pub(crate) fn ui_font(cx: &App) -> gpui::SharedString {
-    crate::themes::font()
-        .or_else(|| cx.try_global::<Settings>().and_then(|s| s.font.clone()))
-        .map(|f| {
-            // (the built-in Inal Sans is loaded only where it is asked for; this process may not have applied the app's theme)
-            crate::ui_font::prepare(&f, cx);
-            f.into()
-        })
-        .unwrap_or_else(|| gpui_kit::component::theme::Theme::global(cx).font_family.clone())
+    cx.global::<rf_ui::Theme>().font_family.clone()
 }
 
 /// The user took `region` (device px of the virtual screen): the overlay goes away at once and the rest happens on a thread.

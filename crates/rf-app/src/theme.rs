@@ -131,7 +131,10 @@ pub fn follow_system_accent(cx: &mut App) {
             while rx.try_recv().is_ok() {}
             if reread_system_accent() {
                 log::info!("theme: Windows' accent colour changed");
-                let _ = cx.update(|cx| cx.refresh_windows());
+                let _ = cx.update(|cx| {
+                    crate::settings::apply_window_theme(cx);
+                    cx.refresh_windows();
+                });
             }
         }
     })
@@ -277,8 +280,8 @@ impl Palette {
         base.blend(tint.into()).into()
     }
 
-    pub fn for_window(window: &Window) -> Self {
-        let mut p = match crate::settings::theme_override() {
+    pub(crate) fn for_appearance(pref: crate::settings::ThemePref, _appearance: impl FnOnce() -> WindowAppearance) -> Self {
+        match pref {
             crate::settings::ThemePref::Light => Self::light(),
             crate::settings::ThemePref::Dark => Self::dark(),
             crate::settings::ThemePref::Black => Self::black(),
@@ -288,11 +291,14 @@ impl Palette {
                 if rf_win::accent::apps_use_dark() { Self::dark() } else { Self::light() }
             }
             #[cfg(not(target_os = "linux"))]
-            crate::settings::ThemePref::System => match window.appearance() {
-                WindowAppearance::Dark | WindowAppearance::VibrantDark => Self::dark(),
-                _ => Self::light(),
-            },
-        };
+            crate::settings::ThemePref::System => {
+                if rf_ui::theme::dark(_appearance()) { Self::dark() } else { Self::light() }
+            }
+        }
+    }
+
+    pub fn for_window(window: &Window) -> Self {
+        let mut p = Self::for_appearance(crate::settings::theme_override(), || window.appearance());
         let explorer_look = crate::settings::windows_file_explorer_theme();
         // with Explorer's measures, its black text (the classic File Explorer draws names in black, not 1A1A1A)
         if explorer_look && !p.dark && crate::settings::explorer_metrics() {
@@ -470,7 +476,7 @@ pub fn black_popups() -> bool {
 /// Resolve once so the window, its controls and its paint agree even if the
 /// preference changes between opening and drawing (issues 380 and 3660).
 pub fn popup(cx: &App, owner_glass: bool, explorer: bool) -> Popup {
-    let choice = crate::settings::popup_material(cx.global::<crate::settings::Settings>().menu_material);
+    let choice = cx.global::<rf_ui::Theme>().material;
     let surface = choice.resolve(owner_glass, explorer, crate::settings::materials_available(),
         cfg!(windows) && crate::settings::glass_available());
     match surface {
@@ -487,14 +493,67 @@ impl Palette {
         }
     }
 
-    pub(crate) fn ui_theme(&self, font_family: SharedString) -> rf_ui::Theme {
-        rf_ui::Theme { card: self.popup_fill(Popup::Card, None), text: self.text, text_secondary: self.text_secondary, border: self.border, font_family, animations: crate::settings::animations }
+    fn ui_theme(&self, font_family: SharedString, material: rf_ui::look::Material) -> rf_ui::Theme {
+        rf_ui::Theme {
+            dark: self.dark, material, card: self.popup_fill(Popup::Card, None), text: self.text,
+            text_secondary: self.text_secondary, border: self.border, accent: self.accent,
+            font_family, animations: crate::settings::animations,
+        }
+    }
+
+    pub(crate) fn install(&self, family: SharedString, cx: &mut App) {
+        let material = crate::settings::popup_material(cx.global::<crate::settings::Settings>().menu_material);
+        let ui = self.ui_theme(family, material);
+        let old = cx.try_global::<rf_ui::Theme>();
+        if old.is_some_and(|t| t.same_appearance(&ui)) {
+            return;
+        }
+        // rf-ui-move: step 21 removes this last projection. A change to the
+        // material or tooltip border alone needs no component style rebuild.
+        let mode_changed = old.is_none_or(|t| t.dark != ui.dark);
+        if mode_changed || old.is_some_and(|t| t.card != ui.card || t.text != ui.text
+            || t.selection() != ui.selection() || t.font_family != ui.font_family) {
+            sync_controls(&ui, mode_changed, cx);
+        }
+        cx.set_global(ui);
     }
 
     pub fn popup_fill(&self, surface: Popup, glass: Option<&crate::glass_watch::PopupGlass>) -> Hsla {
         let look = Look { dark: self.dark, card: self.card_bg, tint_glass: self.custom_card, black_ground: self.black.then_some(self.window_bg) };
         look.fill(surface, glass.is_none_or(|g| g.fallback()))
     }
+}
+
+// rf-ui-move: remove with the last component root in step 21. A mode change
+// reloads the stock colours, so apply the overrides together after it.
+fn sync_controls(ui: &rf_ui::Theme, mode_changed: bool, cx: &mut App) {
+    use gpui_kit::component::Theme;
+    use rf_ui::tokens::window;
+
+    if mode_changed {
+        Theme::change(if ui.dark { WindowAppearance::Dark } else { WindowAppearance::Light }, None, cx);
+    }
+    // rf-ui-move: step 15 gives Start its own system typeface without changing hints or snips.
+    let family = if crate::background::DOCK_PROCESS.load(std::sync::atomic::Ordering::Relaxed) {
+        rf_ui::theme::system_font(cx)
+    } else {
+        ui.font_family.clone()
+    };
+    Theme::update(cx, |t| {
+        // rf-ui-move: step 21 removes the root's fill over Mica and its inherited type.
+        t.background = transparent_black();
+        t.font_family = family;
+        // rf-ui-move: steps 15-18 replace selection in inputs and selectable text.
+        t.selection = ui.selection();
+        // rf-ui-move: step 19 draws the caption buttons.
+        t.danger = rgb(window::CLOSE_HOVER).into();
+        t.danger_active = rgb(window::CLOSE_PRESSED).into();
+        t.danger_foreground = window::CLOSE_ICON;
+        // rf-ui-move: steps 18 and 20 replace Markdown surfaces and the dialog.
+        t.popover = ui.card;
+        t.tokens.popover = ui.card.into();
+        t.popover_foreground = ui.text;
+    });
 }
 
 /// [`window_material`] for a MAIN window: on a Windows without materials it may still have Acrylic, the old blur behind it, when that
@@ -700,13 +759,28 @@ mod tests {
     }
 
     #[test]
+    fn fixed_themes_ignore_the_system_and_black_keeps_its_own_card() {
+        use crate::settings::ThemePref;
+        for (pref, dark, black) in [(ThemePref::Light, false, false), (ThemePref::Dark, true, false), (ThemePref::Black, true, true)] {
+            let palette = Palette::for_appearance(pref, || panic!("fixed theme queried the system"));
+            assert_eq!((palette.dark, palette.black), (dark, black));
+        }
+        assert_ne!(Palette::black().card_bg, Palette::dark().card_bg);
+    }
+
+    #[test]
     fn tooltip_cards_keep_the_palette_and_selected_family_together() {
         let mut custom = Palette::dark();
         custom.card_bg = hex(0x37253B).opacity(0.4);
         custom.text = hex(0xFFE4E8);
         custom.border = hex(0x775680);
+        custom.accent = hex(0x9966DD);
         for p in [Palette::light(), Palette::dark(), Palette::black(), custom] {
-            let theme = p.ui_theme("Inal Sans".into());
+            let theme = p.ui_theme("Inal Sans".into(), rf_ui::look::Material::Mica);
+            assert_eq!(theme.dark, p.dark);
+            assert_eq!(theme.material, rf_ui::look::Material::Mica);
+            assert_eq!(theme.accent, p.accent);
+            assert_eq!(theme.selection(), gpui::Hsla { a: if p.dark { 0.45 } else { 0.32 }, ..p.accent });
             assert_eq!(theme.card, gpui::Hsla { a: 1., ..p.card_bg });
             assert_eq!(theme.text, p.text);
             assert_eq!(theme.text_secondary, p.text_secondary);

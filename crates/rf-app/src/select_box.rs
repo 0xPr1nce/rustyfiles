@@ -634,7 +634,7 @@ impl Render for SelectView {
             .py(px(m.pad_y))
             .bg(p.popup_fill(self.surface, self.glass.as_ref()))
             // (a window of its own, opened without the main window's root: the font chosen in Settings is set here, issue 913)
-            .font_family(gpui_kit::component::theme::Theme::global(cx).font_family.clone())
+            .font_family(cx.global::<rf_ui::Theme>().font_family.clone())
             .text_color(p.text)
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| this.on_key(ev, cx)))

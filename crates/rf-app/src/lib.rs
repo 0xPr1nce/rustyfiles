@@ -1706,7 +1706,7 @@ pub fn main() {
         if !rf_win::encoding::user_locale_is_turkish() {
             rf_core::textload::set_locale_hint(None);
         }
-        settings::apply_component_theme(cx);
+        settings::apply_window_theme(cx);
         settings::prewarm_icon_pack(cx);
         cx.set_global(tags::load());
         cx.set_global(stopped_drives::StoppedDrives::default());

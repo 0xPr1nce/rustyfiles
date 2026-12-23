@@ -181,11 +181,11 @@ pub fn start_renderer_mode(dock: bool) -> gpui_platform_windows::hybrid::Rendere
 }
 
 /// Windows switched between light and dark. With the system's theme the tooltips, menus and inputs must
-/// follow as our palette does: their colours were set once, by [`apply_component_theme`] at start, and a hover tooltip kept the
+/// follow as our palette does: their colours were set once, by [`apply_window_theme`] at start, and a hover tooltip kept the
 /// old background under the new text (issue 954).
 pub fn follow_system_appearance(cx: &mut App) {
     if matches!(cx.global::<Settings>().theme, ThemePref::System) {
-        apply_component_theme(cx);
+        apply_window_theme(cx);
     }
 }
 
@@ -201,34 +201,8 @@ pub(crate) fn popup_material(choice: MenuMaterial) -> rf_ui::look::Material {
     }
 }
 
-/// Keeps the remaining toolkit controls in the same light/dark mode as our palette.
-pub fn apply_component_theme(cx: &mut App) {
-    use gpui_kit::component::theme::{Theme, ThemeMode};
-    match cx.global::<Settings>().theme {
-        ThemePref::Light => Theme::change(ThemeMode::Light, None, cx),
-        ThemePref::Dark | ThemePref::Black => Theme::change(ThemeMode::Dark, None, cx),
-        ThemePref::System => Theme::sync_system_appearance(None, cx),
-    }
-    // The component root paints the theme background under every window; keep it clear so
-    // the Mica backdrop shows through (our own surfaces bring their own fills).
-    Theme::update(cx, |t| t.background = gpui::transparent_black());
-    // Selected text in the inputs (the address bar, rename, search) in the accent: the toolkit's own light selection was all but
-    // invisible on our light surfaces (issue 726).
-    Theme::update(cx, |t| {
-        let dark = t.mode.is_dark();
-        let p = if dark { crate::theme::Palette::dark() } else { crate::theme::Palette::light() };
-        t.selection = p.accent.opacity(if dark { 0.45 } else { 0.32 });
-        // Match Windows 11's close button (#C42B1C hover, white X): gpui-component's dark default is pastel red-400 / red-600.
-        t.danger = gpui::rgb(0xC42B1C).into();
-        t.danger_active = gpui::rgb(0xB3271A).into();
-        t.danger_foreground = gpui::white();
-    });
-    let mut p = match (cx.global::<Settings>().theme, Theme::global(cx).mode.is_dark()) {
-        (ThemePref::Black, _) => crate::theme::Palette::black(),
-        (_, true) => crate::theme::Palette::dark(),
-        (_, false) => crate::theme::Palette::light(),
-    };
-    crate::themes::apply(&mut p);
+/// Resolve the same palette as the windows, including the theme folder's accent.
+pub fn apply_window_theme(cx: &mut App) {
     // A theme overrides the chosen family only while it is active and the family is available.
     let explorer_font = {
         let s = cx.global::<Settings>();
@@ -243,19 +217,16 @@ pub fn apply_component_theme(cx: &mut App) {
         // with Explorer's measures, its typeface too: the classic File Explorer writes in Segoe UI, not in Windows 11's Segoe UI
         // Variable (other shapes, side by side)
         "Segoe UI".into()
-    } else if std::path::Path::new(r"C:\Windows\Fonts\SegUIVar.ttf").exists() {
-        "Segoe UI Variable Text".into()
     } else {
-        ".SystemUIFont".into()
+        rf_ui::theme::system_font(cx)
     };
-    let ui = p.ui_theme(family);
-    Theme::update(cx, |t| {
-        t.font_family = ui.font_family.clone();
-        t.popover = ui.card;
-        t.tokens.popover = ui.card.into();
-        t.popover_foreground = ui.text;
-    });
-    cx.set_global(ui);
+    #[cfg(windows)]
+    if let Some(panel) = crate::dock::panel_theme(cx) {
+        return panel.install(family, cx);
+    }
+    let mut p = crate::theme::Palette::for_appearance(cx.global::<Settings>().theme, || cx.window_appearance());
+    crate::themes::apply(&mut p);
+    p.install(family, cx);
 }
 
 /// Rasterize the common pack icons before the next paint. A new pack (or a new light/dark variant)
@@ -275,14 +246,20 @@ pub fn prewarm_icon_pack(cx: &mut App) {
     .detach();
 }
 
+/// DirectLook is a separate process and may already be showing a preview.
+pub(crate) fn window_theme_changed(old: &Settings, new: &Settings) -> bool {
+    old.theme != new.theme || old.theme_folder != new.theme_folder || old.accent_color != new.accent_color
+        || old.menu_material != new.menu_material || old.font != new.font || old.text_percent != new.text_percent
+        || old.windows_file_explorer_theme != new.windows_file_explorer_theme || old.explorer_metrics != new.explorer_metrics
+}
+
 /// Mutates the global settings, applies side effects, saves in the background and refreshes windows.
 pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
     let old = cx.global::<Settings>().clone();
-    let explorer_theme_before = old.windows_file_explorer_theme;
     cx.update_global::<Settings, _>(|s, _| f(s));
     let s = cx.global::<Settings>().clone();
-    // (DirectLook reads both from the file: the explorer theme, and background/tray settings for whether it shows its own tray icon)
-    let directlook_reload = s.windows_file_explorer_theme != explorer_theme_before
+    let window_changed = window_theme_changed(&old, &s);
+    let directlook_reload = window_changed
         || s.run_in_background != old.run_in_background
         || s.hide_tray_icon != old.hide_tray_icon;
     // the dialog DLL reads its per-app list from a file of its own (issue 371)
@@ -293,7 +270,9 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
         crate::state_api::apply(s.state_api, cx);
     }
     s.apply_side_effects();
-    apply_component_theme(cx);
+    if window_changed {
+        apply_window_theme(cx);
+    }
     let icon_pack_changed = s.icon_theme != old.icon_theme || s.icon_theme_pack != old.icon_theme_pack || s.theme_folder != old.theme_folder;
     let theme_changed = s.theme != old.theme;
     std::thread::spawn(move || {
@@ -328,6 +307,7 @@ pub fn update_live(cx: &mut App, f: impl FnOnce(&mut Settings)) {
     cx.global::<Settings>().apply_side_effects();
     let look_changed = old.theme != cx.global::<Settings>().theme;
     if look_changed {
+        apply_window_theme(cx);
         crate::icon_theme::clear_caches();
         crate::image_cache::clear_for_pack_change(cx);
         prewarm_icon_pack(cx);
@@ -359,6 +339,19 @@ pub fn starts_rename_after_create(s: &Settings) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn theme_updates_include_fonts_and_accents_but_skip_unrelated_switches() {
+        let old = Settings::default();
+        let mut new = old.clone();
+        new.rename_new_item = !new.rename_new_item;
+        assert!(!super::window_theme_changed(&old, &new));
+        new.font = Some("Inal Sans".into());
+        assert!(super::window_theme_changed(&old, &new));
+        new.font = None;
+        new.accent_color = "#348CAB".into();
+        assert!(super::window_theme_changed(&old, &new));
+    }
+
     /// Discussion 2907: renaming a new item right away is on by default (matching Explorer), stays on in a file that never
     /// named it, and survives a save and load once turned off.
     #[test]

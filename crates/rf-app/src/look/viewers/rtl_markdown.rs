@@ -28,6 +28,7 @@ use std::sync::{Arc, LazyLock};
 use gpui_kit::component::text::{MarkdownExtensions, MarkdownNode, MarkdownParseContext, markdown_ast as md};
 use gpui_kit::*;
 use rf_ui::FluentBuilder as _;
+use rf_ui::tokens::{radius, space, typography};
 use unicode_bidi::{BidiClass, bidi_class};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -372,7 +373,7 @@ pub(crate) fn extensions() -> MarkdownExtensions {
     EXT.clone()
 }
 
-/// The colours the toolkit draws rich text with (from the same theme).
+/// Rich text inherits the window ink, including a preview pane's override.
 #[derive(Clone, Copy)]
 struct Colors {
     text: Hsla,
@@ -383,8 +384,8 @@ struct Colors {
 
 impl Colors {
     fn of(window: &Window, cx: &App) -> Self {
-        let theme = cx.global::<gpui_kit::component::Theme>();
-        Colors { text: window.text_style().color, link: theme.link, muted: theme.muted_foreground, code_bg: theme.accent }
+        let doc = cx.global::<rf_ui::Theme>().document();
+        Colors { text: window.text_style().color, link: doc.ink, muted: doc.muted, code_bg: doc.code }
     }
 }
 
@@ -426,7 +427,7 @@ pub(crate) fn plain_text(text: &SharedString, window: &Window, cx: &App) -> AnyE
 fn render_block(block: &Block, colors: Colors, up: Pixels, inside: Option<bool>, window: &mut Window, cx: &App) -> AnyElement {
     let body = window.text_style().font_size.to_pixels(window.rem_size());
     // (the gap the toolkit leaves below a block)
-    let below = rems(0.75).to_pixels(window.rem_size());
+    let below = space::MD.to_pixels(window.rem_size());
     match block {
         Block::Para(r) => RtlText::new(r.clone(), colors).right(inside.unwrap_or(r.is_rtl())).reach(up, below).into_any_element(),
         Block::Heading { level, text, first } => {
@@ -441,7 +442,7 @@ fn render_block(block: &Block, colors: Colors, up: Pixels, inside: Option<bool>,
             };
             let size = body * scale;
             // (the block above already leaves a paragraph's gap; the toolkit leaves a paragraph's gap below our block)
-            let top = if *first { px(0.) } else { (size * gap - rems(0.75).to_pixels(window.rem_size())).max(px(0.)) };
+            let top = if *first { px(0.) } else { (size * gap - space::MD.to_pixels(window.rem_size())).max(px(0.)) };
             div()
                 .w_full()
                 .pt(top)
@@ -492,13 +493,13 @@ fn render_block(block: &Block, colors: Colors, up: Pixels, inside: Option<bool>,
         Block::Table(rows) => {
             // as the toolkit draws a table (its frame, header row, cell padding and smaller text), with the columns from the right.
             // A column's width follows its longest text, as the toolkit measures them; a long text wraps in its cell.
-            let tokens = &base::Theme::global(cx).tokens.colors;
-            let (border, head, surface) = (tokens.border, tokens.accent, tokens.surface);
+            let theme = cx.global::<rf_ui::Theme>();
+            let (border, head, surface) = (theme.document().rule, colors.code_bg, theme.card);
             let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
             let weight: Vec<f32> = (0..columns)
                 .map(|c| rows.iter().filter_map(|r| r.get(c)).map(|cell| cell.text.chars().count().min(60)).max().unwrap_or(0) as f32 + 4.)
                 .collect();
-            let (pad_x, pad_y) = (rems(0.75).to_pixels(window.rem_size()), px(7.));
+            let (pad_x, pad_y) = (space::MD.to_pixels(window.rem_size()), px(7.));
             let count = rows.len();
             let rtl = table_is_rtl(rows);
             div()
@@ -507,7 +508,7 @@ fn render_block(block: &Block, colors: Colors, up: Pixels, inside: Option<bool>,
                 .bg(surface)
                 .border_1()
                 .border_color(border)
-                .rounded(px(6.))
+                .rounded(radius::SMALL)
                 .overflow_hidden()
                 .children(rows.iter().enumerate().map(|(r, row)| {
                     div()
@@ -537,9 +538,8 @@ fn render_block(block: &Block, colors: Colors, up: Pixels, inside: Option<bool>,
         Block::Code { text, lang } => {
             // as the toolkit draws a code block (its padding, frame, mono font and the language in the corner), the lines laid out
             // left to right as it lays them out
-            let theme = base::Theme::global(cx);
-            let (tokens, type_) = (&theme.tokens.colors, &theme.tokens.typography);
-            let pad_x = rems(1.).to_pixels(window.rem_size());
+            let theme = cx.global::<rf_ui::Theme>();
+            let pad_x = space::LG.to_pixels(window.rem_size());
             div()
                 .w_full()
                 .min_w_0()
@@ -547,12 +547,12 @@ fn render_block(block: &Block, colors: Colors, up: Pixels, inside: Option<bool>,
                 .px(pad_x)
                 .pt(px(if lang.is_some() { 28. } else { 14. }))
                 .pb(px(14.))
-                .bg(tokens.accent)
+                .bg(colors.code_bg)
                 .border_1()
-                .border_color(tokens.border)
-                .rounded(px(6.))
-                .font_family(type_.mono.clone())
-                .text_size(type_.mono_md.size)
+                .border_color(theme.document().rule)
+                .rounded(radius::SMALL)
+                .font_family(rf_ui::theme::mono_font(cx))
+                .text_size(typography::CODE)
                 .line_height(relative(1.6))
                 .child(RtlText::new(text.clone(), colors).right(false).embed(false).reach(px(14.), px(14.)).sides(pad_x))
                 .when_some(lang.clone(), |d, lang| {
@@ -560,10 +560,10 @@ fn render_block(block: &Block, colors: Colors, up: Pixels, inside: Option<bool>,
                         div()
                             .absolute()
                             .top(px(7.))
-                            .right(rems(0.75))
-                            .font_family(type_.sans.clone())
-                            .text_size(type_.xs.size)
-                            .line_height(px(16.))
+                            .right(space::MD)
+                            .font_family(theme.font_family.clone())
+                            .text_size(typography::CODE_LABEL)
+                            .line_height(typography::CODE_LABEL_HEIGHT)
                             .text_color(colors.muted)
                             .child(lang),
                     )
@@ -1018,7 +1018,7 @@ impl Element for RtlText {
         if let Some(pick) = &self.pick {
             *pick.copy.borrow_mut() = selected.clone().map(|r| self.rich.text[r].to_string()).unwrap_or_default();
         }
-        let selection = base::Theme::global(cx).tokens.colors.selection;
+        let selection = cx.global::<rf_ui::Theme>().selection();
         let laid = self.laid.borrow();
         let lh = laid.line_height;
         for (i, row) in laid.rows.iter().enumerate() {

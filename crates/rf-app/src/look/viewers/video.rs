@@ -874,7 +874,7 @@ impl MediaView {
         let playing = playing || self.scrub_resume;
         let fg: Hsla = if light_text { white().into() } else { rgb(0x1a1a1a).into() };
         let track: Hsla = if light_text { hsla(0., 0., 1., 0.3) } else { hsla(0., 0., 0., 0.2) };
-        let accent = cx.global::<gpui_kit::component::Theme>().primary;
+        let accent = cx.global::<rf_ui::Theme>().accent;
         let bar = self.bar.clone();
         let btn = |id: &'static str, icon: L, active: bool| {
             div()
@@ -1156,7 +1156,6 @@ impl MediaView {
     /// sung, then the waveform as the timeline and the transport row under it.
     fn render_audio_inner(&mut self, cover: Option<Arc<RenderImage>>, window: &mut Window, cx: &mut Context<Self>, lyric: Option<String>) -> AnyElement {
         let p = crate::theme::Palette::for_window(window);
-        // (the system's accent, as the app's selection: DirectLook's own theme colour is a neutral grey)
         let accent = p.accent;
         let field = |k: &str| self.meta.iter().find(|(l, _)| *l == k).map(|(_, v)| v.clone()).filter(|v| !v.trim().is_empty());
         let title = field("Başlık").unwrap_or_else(|| {

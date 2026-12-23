@@ -1,21 +1,8 @@
 //! Choose a material once at open. Paint it with the window's current palette.
 
-use gpui::{Global, Hsla, SharedString, Styled, WindowBackgroundAppearance};
+use gpui::{Hsla, Styled, WindowBackgroundAppearance};
 
 use crate::tokens::popup;
-
-/// In-window cards draw outside the owner's text style, even in a window with no root view.
-pub struct Theme {
-    pub card: Hsla,
-    pub text: Hsla,
-    pub text_secondary: Hsla,
-    pub border: Hsla,
-    pub font_family: SharedString,
-    /// System animation preferences can change while a window is open.
-    pub animations: fn() -> bool,
-}
-
-impl Global for Theme {}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Material {

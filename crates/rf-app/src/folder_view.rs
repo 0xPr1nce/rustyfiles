@@ -139,9 +139,9 @@ impl RenameInput {
         // The editor needs the insets for wrapping and scrolling (issue 1700). A styled textarea
         // would overwrite them during layout, so put the editing entity straight in the frame.
         let (frame, padding) = size.multiline(tile_line);
-        let theme = gpui_kit::component::theme::Theme::global(cx);
-        let style = crate::rtl::kit_input_style(theme.selection, cx);
-        let frame = frame.mt(-lift).text_color(theme.foreground).child(inp.clone());
+        let theme = cx.global::<rf_ui::Theme>();
+        let style = crate::rtl::kit_input_style(theme, theme.selection());
+        let frame = frame.mt(-lift).text_color(style.foreground).child(inp.clone());
         inp.update(cx, |s, _| {
             s.set_editor_paddings(padding);
             s.set_editor_style(style);

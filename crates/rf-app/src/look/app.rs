@@ -152,9 +152,10 @@ fn handle(msg: Msg, cx: &mut App) {
             cx.set_global(LookSettings::load());
             // rustyfiles' settings too: language, theme, and whether it has a tray icon
             let settings = crate::settings::Settings::load();
-            let explorer_theme_changed = cx.global::<crate::settings::Settings>().windows_file_explorer_theme != settings.windows_file_explorer_theme;
+            let changed = crate::settings::window_theme_changed(cx.global::<crate::settings::Settings>(), &settings);
             cx.set_global(settings);
-            if explorer_theme_changed {
+            if changed {
+                crate::settings::apply_window_theme(cx);
                 cx.refresh_windows();
             }
             sync_tray(cx);
@@ -251,7 +252,8 @@ pub fn main() {
         if !rf_win::encoding::user_locale_is_turkish() {
             rf_core::textload::set_locale_hint(None);
         }
-        crate::settings::apply_component_theme(cx);
+        crate::settings::apply_window_theme(cx);
+        crate::theme::follow_system_accent(cx);
         cx.set_global(LookSettings::load());
         sync_tray(cx);
         // önizleme penceresi kapanınca DirectLook çalışmayı sürdürür (arka planda bekler)

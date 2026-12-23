@@ -1721,7 +1721,7 @@ fn install_theme(info: ThemeInfo, cx: &mut App) {
                 crate::themes::set("");
                 crate::themes::set(&id);
                 cx.global::<crate::settings::Settings>().apply_text_size();
-                crate::settings::apply_component_theme(cx);
+                crate::settings::apply_window_theme(cx);
             }
             let st = cx.global_mut::<State>();
             st.busy.remove(&key);

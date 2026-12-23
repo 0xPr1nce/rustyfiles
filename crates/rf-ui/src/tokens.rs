@@ -24,6 +24,38 @@ pub mod space {
 
 pub const BORDER: Pixels = px(1.);
 
+pub mod window {
+    use gpui::{Hsla, hsla};
+
+    pub const SELECTION_LIGHT: f32 = 0.32;
+    pub const SELECTION_DARK: f32 = 0.45;
+    // Windows caption colours stay the same over either backdrop.
+    pub const CLOSE_HOVER: u32 = 0xC42B1C;
+    pub const CLOSE_PRESSED: u32 = 0xB3271A;
+    pub const CLOSE_ICON: Hsla = gpui::white();
+
+    /// Opaque ink and paper for editing and rich text, independent of the glass wash.
+    #[derive(Clone, Copy)]
+    pub struct Document {
+        pub ink: Hsla,
+        pub muted: Hsla,
+        pub paper: Hsla,
+        pub code: Hsla,
+        pub rule: Hsla,
+    }
+
+    const fn gray(level: u8) -> Hsla {
+        hsla(0., 0., level as f32 / 255., 1.)
+    }
+
+    pub const LIGHT: Document = Document {
+        ink: gray(10), muted: gray(115), paper: gray(255), code: gray(245), rule: gray(229),
+    };
+    pub const DARK: Document = Document {
+        ink: gray(250), muted: gray(163), paper: gray(10), code: gray(38), rule: gray(38),
+    };
+}
+
 pub mod tooltip {
     use super::{BORDER, radius, space};
     use gpui::{Rems, Styled};
@@ -134,7 +166,11 @@ pub fn raised<T: Styled>(panel: T) -> T {
 }
 
 pub mod typography {
-    use gpui::{DefiniteLength, FontWeight, Rems, Styled, phi, rems};
+    use gpui::{DefiniteLength, FontWeight, Pixels, Rems, Styled, phi, px, rems};
+
+    pub const CODE: Pixels = px(13.);
+    pub const CODE_LABEL: Pixels = px(12.);
+    pub const CODE_LABEL_HEIGHT: Pixels = px(16.);
 
     #[derive(Clone, Copy)]
     pub struct Text {
