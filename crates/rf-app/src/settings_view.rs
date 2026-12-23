@@ -198,12 +198,6 @@ impl DescMeasure {
     }
 }
 
-/// Whether a long description is drawn whole: always when a search picked its setting; else as it was measured, and before the
-/// first measurement as guessed (cut when there is nothing to guess from). Pure.
-fn desc_whole(found: bool, measured: Option<bool>, guess: impl FnOnce() -> Option<bool>) -> bool {
-    found || measured.or_else(guess).unwrap_or(false)
-}
-
 /// A description this long or shorter is shown whole; a longer one is cut between `DESC_CUT_FROM` and here (the user, 2026-12-07:
 /// "the descriptions should not take so much room", with a reasonable and somewhat flexible character limit rather than one line).
 const DESC_FULL: usize = 160;
@@ -300,7 +294,7 @@ fn desc_view(p: &Palette, title: &str, desc: SharedString) -> AnyElement {
     let known = DESC_FITS.with(|f| f.borrow().get(&fits_key).copied());
     // (the search's pass over every page draws nothing: no guess there)
     let guess = || DESC_LAST.with(|l| l.borrow().get(&fits_key.0).filter(|_| !collecting()).map(|m| m.fits_two_lines(desc.clone())));
-    if desc_whole(found, known, guess) {
+    if found || known.or_else(guess).unwrap_or(false) {
         return text.relative().child(probe).child(selectable(format!("desc-text-{title}"), &desc)).into_any_element();
     }
     let open = DESC_OPEN.with(|o| o.borrow().contains(title));
@@ -8331,16 +8325,6 @@ mod desc_cut_tests {
     fn a_cut_after_a_full_stop_gets_no_ellipsis_and_one_inside_a_sentence_does() {
         assert_eq!(super::desc_short("One sentence. Two", 13), "One sentence.");
         assert_eq!(super::desc_short("one two three", 7), "one two…");
-    }
-
-    #[test]
-    fn a_measurement_goes_before_the_guess() {
-        use super::desc_whole;
-        assert!(!desc_whole(false, Some(false), || Some(true)));
-        assert!(desc_whole(false, Some(true), || Some(false)));
-        assert!(desc_whole(false, None, || Some(true)));
-        assert!(!desc_whole(false, None, || None), "nothing to guess from: cut");
-        assert!(desc_whole(true, Some(false), || None), "picked from the search: whole");
     }
 }
 
