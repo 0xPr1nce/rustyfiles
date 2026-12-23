@@ -20,7 +20,6 @@ use windows::core::HSTRING;
 use super::hint::{db_stamp, log_notice, notifications_dir};
 use super::{Access, Fake, HintTimer, PanelWait, REMOVE_ENV, RawAccess, RemoveWatch, Snapshot, Toast, access_of, fake_from_env, fake_toasts, now_unix, panel_wait, readable_count, removal_enabled, take_turn, unix_from_ticks};
 use crate::sysstatus::{Subscription, init_mta};
-use crate::watch::DirWatch;
 
 enum Msg {
     /// Read again now (explicit refresh, or after a remove/clear).
@@ -35,7 +34,6 @@ enum Msg {
 /// The open panel's reader. Dropping it ends the thread and the folder watch.
 pub struct Watch {
     tx: Sender<Msg>,
-    _watch: Option<DirWatch>,
     _end: Subscription,
 }
 
@@ -65,16 +63,17 @@ pub fn watch(poll: Duration, callback: impl Fn(&Snapshot) + Send + 'static) -> W
     let fake = fake_from_env();
     let dir = fake.is_none().then(|| notifications_dir().filter(|d| d.is_dir())).flatten();
     let hint_tx = tx.clone();
-    let dir_watch = dir.as_ref().and_then(|d| {
-        crate::watch::watch_dir(d, Duration::from_millis(300), move || {
-            let _ = hint_tx.send(Msg::Hint(Instant::now()));
-        })
-        .map_err(|e| log::debug!("notifications (panel): the folder cannot be watched ({e}); falling back to polling"))
-        .ok()
-    });
-    let hinted = dir_watch.is_some();
     let spawned = std::thread::Builder::new().name("rf-toasts".into()).spawn(move || {
         init_mta();
+        // Start the folder watch on the reader thread so opening the panel never blocks the UI thread (issue 5190).
+        let _dir_watch = dir.as_ref().and_then(|d| {
+            crate::watch::watch_dir(d, Duration::from_millis(300), move || {
+                let _ = hint_tx.send(Msg::Hint(Instant::now()));
+            })
+            .map_err(|e| log::debug!("notifications (panel): the folder cannot be watched ({e}); falling back to polling"))
+            .ok()
+        });
+        let hinted = _dir_watch.is_some();
         // (in the made-up mode Windows is not asked at all, so there is no listener to remove anything from)
         let listener = if fake.is_some() { None } else { UserNotificationListener::Current().ok() };
         let mut fake_list = matches!(fake, Some(Fake::Many | Fake::Arriving)).then(|| fake_toasts(now_unix()));
@@ -192,7 +191,6 @@ pub fn watch(poll: Duration, callback: impl Fn(&Snapshot) + Send + 'static) -> W
     let quit = tx.clone();
     Watch {
         tx,
-        _watch: dir_watch,
         _end: Subscription::new(move || {
             let _ = quit.send(Msg::Quit);
         }),
@@ -229,7 +227,32 @@ fn read(listener: Option<&UserNotificationListener>) -> Option<Snapshot> {
     }
     let list = l.GetNotificationsAsync(NotificationKinds::Toast).ok().and_then(|op| op.join().ok())?;
     let n = list.Size().unwrap_or(0);
-    let toasts = (0..n).filter_map(|i| list.GetAt(i).ok()).filter_map(|item| read_toast(&item)).collect();
+    let items: Vec<UserNotification> = (0..n).filter_map(|i| list.GetAt(i).ok()).collect();
+    let workers = super::read_worker_count(items.len());
+    let toasts = if workers <= 1 {
+        items.iter().filter_map(read_toast).collect()
+    } else {
+        // Fan out per-item WinRT metadata reads (notably `AppInfo`) across bounded MTA threads (issue 5190).
+        let chunk_size = items.len().div_ceil(workers);
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = items
+                .chunks(chunk_size)
+                .map(|chunk| {
+                    scope.spawn(move || {
+                        init_mta();
+                        chunk.iter().filter_map(read_toast).collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            let mut out = Vec::with_capacity(items.len());
+            for h in handles {
+                if let Ok(part) = h.join() {
+                    out.extend(part);
+                }
+            }
+            out
+        })
+    };
     Some(Snapshot { access, toasts, remove_refused: false })
 }
 

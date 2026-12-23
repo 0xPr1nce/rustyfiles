@@ -46,6 +46,15 @@ pub const PRIVACY_PAGE: &str = "ms-settings:privacy-notifications";
 /// The longest title and body kept (characters). A toast's text can be anything a program sends; the panel shows three lines.
 pub const MAX_TITLE: usize = 160;
 pub const MAX_BODY: usize = 600;
+/// Minimum toast count before `read()` fans out WinRT property queries across MTA worker threads (issue 5190).
+pub const READ_PARALLEL_MIN: usize = 16;
+/// Maximum MTA worker threads used to read toast metadata concurrently (issue 5190).
+pub const READ_MAX_WORKERS: usize = 8;
+
+/// How many MTA threads to use when reading `items` notifications (pure).
+pub fn read_worker_count(items: usize) -> usize {
+    if items < READ_PARALLEL_MIN { 1 } else { (items / 8).clamp(1, READ_MAX_WORKERS) }
+}
 
 /// Extracts `(title, body)` from a toast's text elements, skipping blank/whitespace-only entries (issue 5189).
 /// Returns `None` when nothing readable remains so zero-content toasts are omitted from both panel and badge.
@@ -1164,6 +1173,17 @@ mod tests {
         assert_eq!(unix_from_ticks(116_444_736_000_000_000), 0);
         assert_eq!(unix_from_ticks(116_444_736_000_000_000 + 10_000_000 * 86_400), 86_400);
         assert_eq!(unix_from_ticks(116_444_736_000_000_000 - 10_000_000), -1);
+    }
+
+    #[test]
+    fn read_worker_count_scales_and_caps() {
+        for n in [0, 1, 15] {
+            assert_eq!(read_worker_count(n), 1, "small list ({n}) stays sequential");
+        }
+        assert_eq!(read_worker_count(16), 2);
+        assert_eq!(read_worker_count(64), 8);
+        assert_eq!(read_worker_count(103), 8);
+        assert_eq!(read_worker_count(500), 8);
     }
 
     /// Read-only: the clock functions agree with each other.

@@ -717,7 +717,17 @@ impl Render for NotifView {
         let removable = snap.as_ref().is_some_and(Snapshot::removal_offered);
         let header = self.render_header(&look, removable, cx);
         let content = match &snap {
-            None => div().flex_1().into_any_element(),
+            None => {
+                let secondary = look.pal.text_secondary().hsla();
+                v_flex()
+                    .flex_1()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(8.))
+                    .child(Icon::new(L::Bell).size(px(28.)).text_color(secondary))
+                    .child(div().text_sm().text_color(secondary).child(t!("Yükleniyor…")))
+                    .into_any_element()
+            }
             Some(s) if !s.access.may_read() => self.render_message(&look, words, Some(s.access), cx),
             Some(s) if s.toasts.is_empty() => self.render_message(&look, words, None, cx),
             Some(s) => self.render_list(s, removable, &look, words, cx),
