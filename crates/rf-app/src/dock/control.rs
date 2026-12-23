@@ -253,7 +253,7 @@ impl Keys {
             animations: s.animations,
             own_start: s.dock_own_start,
             emoji_panel: s.emoji_panel,
-            emoji_look: s.emoji_panel.then(|| (s.language, s.font.clone(), s.text_percent, s.menu_material)),
+            emoji_look: (s.emoji_panel || s.shell_clip_panel).then(|| (s.language, s.font.clone(), s.text_percent, s.menu_material)),
             shell_clip_panel: s.shell_clip_panel,
             own_control_centre: s.dock_own_control_centre,
             volume_mixer: s.dock_volume_mixer,

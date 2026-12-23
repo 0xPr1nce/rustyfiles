@@ -24,6 +24,17 @@ pub const STALE_AFTER_MS: u64 = 1_000;
 /// the arrows and Enter by itself.
 pub const CLIP_LEASE_MS: u64 = 1_000;
 
+/// The shortcut permission and the visible tab are independent. History alone
+/// can open a panel where the user explicitly selects Emoji.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PanelMode {
+    Search,
+    Browse,
+    Clipboard,
+}
+
+const DEADLINE: u64 = (1 << 46) - 1;
+
 /// Milliseconds since the layer's clock started. Real, or set by hand in tests.
 pub struct Clock {
     epoch: Instant,
@@ -346,19 +357,30 @@ impl Shared {
         self.delivery_failed.store(true, Ordering::Release);
     }
 
-    // One atomic snapshot for both panels. Zero in the upper bits is the clipboard list.
     pub fn set_emoji_session(&self, session: u16) {
-        let until = self.clock.now_ms().saturating_add(CLIP_LEASE_MS);
-        let route = if session == 0 { 0 } else { (u64::from(session) << 48) | until };
-        self.clip_until.store(route, Ordering::Release);
+        self.set_panel_session(session, PanelMode::Search);
     }
 
-    /// A mode key or a dropped post can revoke capture between a guard check and its renewal.
+    pub fn set_panel_session(&self, session: u16, mode: PanelMode) {
+        let tag = (u64::from(session) << 48) | ((mode as u64) << 46);
+        let until = self.clock.now_ms().saturating_add(CLIP_LEASE_MS);
+        self.clip_until.store(if session == 0 { 0 } else { tag | until }, Ordering::Release);
+    }
+
     pub fn renew_emoji(&self, session: u16) -> bool {
+        self.change_route(session, session, None)
+    }
+
+    /// A dropped post or IME mode key can revoke capture even during a tab click.
+    pub fn switch_panel(&self, session: u16, next: u16, mode: PanelMode) -> bool {
+        self.change_route(session, next, Some(mode))
+    }
+
+    fn change_route(&self, session: u16, next: u16, mode: Option<PanelMode>) -> bool {
         let route = self.clip_until.load(Ordering::Acquire);
         let now = self.clock.now_ms();
-        let tag = u64::from(session) << 48;
-        session != 0 && route >> 48 == u64::from(session) && now < (route & ((1 << 48) - 1))
+        let tag = mode.map_or(route & !DEADLINE, |m| (u64::from(next) << 48) | ((m as u64) << 46));
+        session != 0 && next != 0 && route >> 48 == u64::from(session) && now < (route & DEADLINE)
             && self.clip_until.compare_exchange(route, tag | now.saturating_add(CLIP_LEASE_MS), Ordering::AcqRel, Ordering::Acquire).is_ok()
     }
 
@@ -369,13 +391,21 @@ impl Shared {
     }
 
     pub fn emoji_session(&self) -> u16 {
+        self.panel_route().0
+    }
+
+    pub(super) fn panel_route(&self) -> (u16, PanelMode) {
         let route = self.clip_until.load(Ordering::Acquire);
         let session = (route >> 48) as u16;
-        if session != 0 && self.emoji_on() && self.clock.now_ms() < (route & ((1 << 48) - 1)) {
-            session
-        } else {
-            0
+        if session == 0 || self.delivery_failed.load(Ordering::Relaxed) || self.clock.now_ms() >= (route & DEADLINE) {
+            return (0, PanelMode::Browse);
         }
+        let mode = match (route >> 46) & 3 {
+            0 => PanelMode::Search,
+            2 => PanelMode::Clipboard,
+            _ => PanelMode::Browse,
+        };
+        (session, mode)
     }
 
     /// True when the whole layer must pass every key: the heartbeat is stale or was never made (the interface's thread is not

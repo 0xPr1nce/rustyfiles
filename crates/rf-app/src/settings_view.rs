@@ -2616,6 +2616,13 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     part_at(v.len(), Sub::Shortcuts);
     v.push(card(
         p,
+        L::ClipboardPaste,
+        t!("Win+V ile rustyfiles pano geçmişini aç"),
+        Some(t!("Kopyaladıklarınızı yalnızca bellekte tutar. Kapattığınızda geçmiş silinir. rustyfiles kabuğunda Windows tuşuyla Başlat açılırken çalışır.")),
+        sw("clipboard-history", p, s.shell_clip_panel, |s, v| s.shell_clip_panel = v),
+    ));
+    v.push(card(
+        p,
         L::Keyboard,
         t!("Win+. ile rustyfiles emoji panelini aç"),
         Some(t!("rustyfiles Windows kabuğu olarak çalışırken kullanılır. Pano geçmişini açmaz.")),
@@ -8465,6 +8472,8 @@ mod placement_tests {
     #[test]
     fn the_settings_people_looked_for_elsewhere_are_on_the_sub_page_they_belong_to() {
         let on = |func: &str, title: &str| sub_in_source(func, title);
+        assert_eq!(on("general", "Win+V ile rustyfiles pano geçmişini aç").as_deref(), Some("Shortcuts"));
+        assert_eq!(on("general", "Win+. ile rustyfiles emoji panelini aç").as_deref(), Some("Shortcuts"));
         // Discord, Dugl: the context menu's switches are with the context menu now, not among the tabs
         assert_eq!(on("general", "Sağ tık menüsünde her zaman tüm komutlar").as_deref(), Some("ContextMenu"));
         assert_eq!(on("general", "Benzer komutlar satırın yanında düğme olarak").as_deref(), Some("ContextMenu"));

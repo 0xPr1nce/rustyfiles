@@ -434,27 +434,14 @@ impl Actions for GpuiActions<'_> {
     }
 
     fn show_input_panel(&mut self, view: View) {
-        if view == View::Emoji {
-            crate::clip_panel::close(self.cx);
-            if emoji_enabled(self.cx) {
-                crate::emoji_panel::toggle(self.shared.clone(), self.cx);
-                return;
-            }
-        }
-        crate::emoji_panel::cancel(self.cx);
-        let (on, win_key) = self.cx.try_global::<Settings>().map_or((false, false), |s| (s.shell_clip_panel, s.shell_win_key));
-        // (our own clipboard panel when it is switched on; when it cannot open, Windows' panel as before)
-        if clip_panel_takes(view, on, win_key, super::live::current()) && crate::clip_panel::toggle(self.cx) {
-            return;
-        }
-        self.cx.background_executor().spawn(async move {
-            if let Err(e) = input_panel::show(view) {
-                log::warn!("{}: the Windows input panel request failed: {e}", view.shortcut());
-            }
-        }).detach();
+        let ours = match view {
+            View::Emoji => emoji_enabled(self.cx),
+            View::Clipboard => crate::clip_panel::status(self.cx) == crate::clip_panel::Status::Ready,
+        };
+        crate::emoji_panel::toggle(view, ours, self.shared.clone(), self.cx);
     }
     fn clip_key(&mut self, key: ClipKey) {
-        crate::clip_panel::key(key, self.cx);
+        self.emoji_key(EmojiKey::Nav(key), self.shared.emoji_session());
     }
     fn emoji_key(&mut self, key: EmojiKey, session: u16) {
         crate::emoji_panel::key(key, session, self.cx);
@@ -599,6 +586,7 @@ fn dock_in_charge(role: Role, dock_enabled: bool, dock_answers: bool) -> bool {
 /// The settings file was (re)read, or the host started: brings the layer in line with the two settings. Cheap when nothing changed.
 pub fn on_settings(cx: &mut App) {
     apply(cx, Role::Dock);
+    crate::emoji_panel::settings_changed(cx);
     // (the clipboard history listens only while its panel can open: shell mode, the Windows key switch and its own switch on)
     crate::clip_panel::sync(cx);
 }
@@ -606,15 +594,7 @@ pub fn on_settings(cx: &mut App) {
 /// Whether this process's keyboard layer runs and is the shell's own (the dock's process): only then can Win+V reach our clipboard
 /// panel. The file manager's process may run a layer too, for Win+E alone.
 pub fn takes_shell_chords(cx: &App) -> bool {
-    cx.has_global::<KeysHost>() && ROLE.get() == Some(&Role::Dock)
-}
-
-/// The clipboard panel is open (`true`): the layer takes the list's keys (arrows, Enter, Esc, Delete) until it is closed. Does nothing
-/// while there is no layer.
-pub fn set_clip_open(cx: &mut App, on: bool) {
-    if cx.has_global::<KeysHost>() {
-        cx.global_mut::<KeysHost>().service.set_clip_open(on);
-    }
+    cx.try_global::<KeysHost>().is_some_and(|h| !h.log_only && h.service.installed()) && ROLE.get() == Some(&Role::Dock)
 }
 
 /// The file manager's process: takes Win+E while rustyfiles is the default file manager and no dock runs, and looks again every few
@@ -670,9 +650,6 @@ fn apply(cx: &mut App, role: Role) {
     let win_e = win_e_wanted(role, rf_win::default_fm::is_enabled(rf_win::default_fm::CLASSES), dock_enabled);
     let task_manager = task_manager_wanted(role, cx.try_global::<Settings>().is_some_and(|s| s.hypertask_key), hypertask_installed(), dock_enabled);
     let emoji = emoji_wanted(role, cx.try_global::<Settings>().is_some_and(|s| s.emoji_panel), super::live::current());
-    if !emoji {
-        crate::emoji_panel::cancel(cx);
-    }
     if !win && !alt && !win_e && !task_manager && !emoji {
         stop_because(cx, "both settings are off");
         if role == Role::Dock {
@@ -684,6 +661,7 @@ fn apply(cx: &mut App, role: Role) {
         start(cx);
     }
     let combos = role == Role::Dock && combos_wanted(win, super::live::current());
+    let history = combos && cx.try_global::<Settings>().is_some_and(|s| s.shell_clip_panel);
     let win_search = cx.try_global::<Settings>().is_some_and(|s| s.dock_win_search);
     // (the same chord as a registered hotkey: the hook does not see keys pressed over a program running as administrator)
     crate::snip::set_backup_hotkey(combos, cx);
@@ -717,9 +695,17 @@ fn apply(cx: &mut App, role: Role) {
                 // (Ctrl+Shift+Esc needs no other switch: the line says it, whatever else is on)
                 line = if win || alt || win_e { format!("{line}; Ctrl+Shift+Esc opens HyperTask") } else { "keys: ready - Ctrl+Shift+Esc opens HyperTask".to_string() };
             }
-            if emoji {
-                line = line.replace("Win+. and Win+V ask for the Windows input panel", "Win+V asks for the input panel");
-                line.push_str(" Win+. opens our emoji panel");
+            if emoji || history {
+                let routes = match (emoji, history) {
+                    (true, true) => "Win+. and Win+V open our input panel when ready",
+                    (false, true) => "Win+. asks Windows and Win+V opens our clipboard history when ready",
+                    _ => "Win+. opens our emoji panel and Win+V asks Windows",
+                };
+                if combos {
+                    line = line.replace("Win+. and Win+V ask for the Windows input panel", routes);
+                } else {
+                    line.push_str(" Win+. opens our emoji panel");
+                }
             }
             if line != host.last_ready {
                 log::info!("{line}");
@@ -768,7 +754,6 @@ fn stop_because(cx: &mut App, why: &str) {
     host.service.stop_because(why);
     crate::snip::set_backup_hotkey(false, cx);
     // (the panel's keys went with the layer: the panel goes too, and the history stops listening, since nothing can open it now)
-    crate::clip_panel::close(cx);
     crate::clip_panel::sync(cx);
 }
 
@@ -815,8 +800,14 @@ fn beat_once(cx: &mut App) -> bool {
     if let Some(shared) = cx.global::<KeysHost>().service.shared() {
         shared.set_remote(rf_win::winkey::remote::foreground_is_remote_client());
     }
-    if matches!(cx.global_mut::<KeysHost>().service.heartbeat(exclusive_fullscreen), Beat::GaveUp) {
-        log::debug!("keys: the layer has given up");
+    match cx.global_mut::<KeysHost>().service.heartbeat(exclusive_fullscreen) {
+        Beat::GaveUp => {
+            crate::emoji_panel::cancel(cx);
+            crate::clip_panel::sync(cx);
+            log::debug!("keys: the layer has given up");
+        }
+        Beat::Reinstalled(_) => crate::clip_panel::sync(cx),
+        _ => {}
     }
     true
 }
@@ -825,7 +816,6 @@ fn on_posted(p: Posted, cx: &mut App) {
     let Some((log_only, shared)) = cx.try_global::<KeysHost>().and_then(|h| h.service.shared().map(|s| (h.log_only, s))) else { return };
     if p == Posted::Lost && !log_only {
         crate::emoji_panel::cancel(cx);
-        crate::clip_panel::close(cx);
     }
     let mut actions = GpuiActions { cx, shared: shared.clone() };
     handle(p, log_only, &shared, &mut actions);

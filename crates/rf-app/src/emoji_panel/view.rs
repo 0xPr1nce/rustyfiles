@@ -16,6 +16,11 @@ use super::data::Index;
 use super::grid::{CELL, FOOT, Grid, HEAD, PAD, SEARCH, STRIP, TITLE};
 use super::history::worker::History;
 use super::host;
+use super::tabs::{Tab, TextGrid};
+use super::grid::Layout;
+mod clipboard;
+mod text;
+use clipboard::Clipboard;
 use crate::glass_watch::{self, PopupGlass};
 use crate::theme::Palette;
 use crate::t;
@@ -53,7 +58,6 @@ fn tones() -> [(&'static str, &'static str); 6] {
 enum Preview {
     Cell(usize),
     Category(usize),
-    Close,
     Clear,
     ClearRecent,
     Tone,
@@ -63,6 +67,7 @@ enum Preview {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Focus {
+    Tabs,
     Field,
     Action,
     Tone,
@@ -74,7 +79,7 @@ enum Focus {
 impl Focus {
     fn cycle(self, back: bool, searching: bool, cells: bool, recent: bool) -> Self {
         use Focus::*;
-        let mut stops = if searching { vec![Field, Action, Tone] } else { vec![Field, Tone, Action] };
+        let mut stops = if searching { vec![Tabs, Field, Action, Tone] } else { vec![Tabs, Field, Tone, Action] };
         if recent { stops.push(ClearRecent); }
         if cells { stops.push(Grid); }
         let here = if matches!(self, Picker(_)) { Tone } else { self };
@@ -95,7 +100,6 @@ struct Content {
     generation: u64,
     hover: Option<Preview>,
     opening: bool,
-    since: Instant,
 }
 
 impl Content {
@@ -112,7 +116,23 @@ impl Content {
     }
 }
 
+struct Pages {
+    generation: u64,
+    layout: Layout,
+    tab: Tab,
+    tabs: bool,
+    loading: bool,
+    opening: bool,
+    since: Instant,
+    kaomoji: TextGrid,
+    symbols: TextGrid,
+    clipboard: Clipboard,
+    preview: Option<usize>,
+}
+
 pub(super) struct Panel {
+    pages: Option<Pages>,
+    note: Option<&'static str>,
     opaque: bool,
     content: Option<Content>,
     glass: Option<PopupGlass>,
@@ -121,22 +141,83 @@ pub(super) struct Panel {
 
 impl Panel {
     pub fn new(opaque: bool) -> Self {
-        Self { opaque, content: None, glass: None, watch: None }
+        Self { opaque, pages: None, note: None, content: None, glass: None, watch: None }
     }
 
-    pub fn show(&mut self, index: Arc<Index>, grid: Grid, tone: u8, keyboard: Keyboard, generation: u64, hwnd: isize, glass: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn attach(&mut self, hwnd: isize, glass: bool, window: &mut Window, cx: &mut Context<Self>) {
         if glass && self.glass.is_none() {
             self.glass = Some(PopupGlass::start_dock_panel(hwnd, Palette::for_window(window).dark));
             self.watch = Some(glass_watch::watch(cx, |this: &mut Self| this.glass.as_mut()));
         }
-        self.content = Some(Content {
-            index, grid, tone, generation, keyboard, browse: None, query: Query::default(), focus: Focus::Field,
-            hover: None, opening: true, since: Instant::now(),
+    }
+
+    pub fn note(&mut self, note: &'static str, hwnd: isize, glass: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.attach(hwnd, glass, window, cx);
+        self.note = Some(note);
+        cx.notify();
+    }
+
+    pub fn show(&mut self, layout: Layout, tab: Tab, ready: Option<host::Ready>, generation: u64, hwnd: isize, glass: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.attach(hwnd, glass, window, cx);
+        self.pages = Some(Pages {
+            generation, layout, tab, tabs: false, loading: true, opening: true, since: Instant::now(),
+            kaomoji: TextGrid::new(layout, true), symbols: TextGrid::new(layout, false),
+            clipboard: Clipboard::new(layout, cx), preview: None,
+        });
+        if ready.is_some() { self.loaded(ready, cx); }
+        if tab == Tab::Clipboard { self.refresh_clipboard(cx); }
+        cx.notify();
+    }
+
+    pub fn loading(&self) -> bool {
+        self.pages.as_ref().is_some_and(|p| p.loading)
+    }
+
+    pub fn loaded(&mut self, ready: Option<host::Ready>, cx: &mut Context<Self>) {
+        let Some(p) = &mut self.pages else { return };
+        p.loading = false;
+        self.content = ready.map(|(index, mut grid, tone, keyboard)| {
+            if grid.layout != p.layout { grid.resize(p.layout); }
+            Content {
+                index, grid, tone, generation: p.generation, keyboard, browse: None, query: Query::default(),
+                focus: Focus::Field, hover: None, opening: true,
+            }
         });
         cx.notify();
     }
 
+    pub fn select(&mut self, tab: Tab, keyboard: bool, cx: &mut Context<Self>) -> bool {
+        let Some(p) = self.pages.as_mut().filter(|p| p.opening) else { return false };
+        if !host::switch(p.generation, tab, keyboard, cx) { return false; }
+        if let Some(c) = &mut self.content {
+            c.query.accent = None;
+            c.query.waiting.clear();
+            c.grid.strip = false;
+            c.focus = if keyboard { Focus::Tabs } else { Focus::Field };
+            c.hover = None;
+        }
+        p.tab = tab;
+        p.tabs = keyboard;
+        p.preview = None;
+        p.kaomoji.grid.strip = false;
+        p.symbols.grid.strip = false;
+        if tab == Tab::Clipboard {
+            p.clipboard.enter();
+            self.refresh_clipboard(cx);
+        }
+        cx.notify();
+        true
+    }
+
     pub fn resize(&mut self, layout: super::grid::Layout, cx: &mut Context<Self>) {
+        if let Some(p) = &mut self.pages {
+            p.layout = layout;
+            p.kaomoji.resize(layout);
+            p.symbols.resize(layout);
+            p.clipboard.resize(layout);
+            p.preview = None;
+            cx.notify();
+        }
         if let Some(c) = &mut self.content {
             c.grid.resize(layout);
             if let Some(browse) = &mut c.browse {
@@ -150,7 +231,10 @@ impl Panel {
     pub fn closing(&mut self, cx: &mut Context<Self>) {
         if let Some(c) = self.content.as_mut() {
             c.opening = false;
-            c.since = Instant::now();
+        }
+        if let Some(p) = &mut self.pages {
+            p.opening = false;
+            p.since = Instant::now();
             cx.notify();
         }
     }
@@ -158,6 +242,8 @@ impl Panel {
     pub fn hide(&mut self, cx: &mut Context<Self>) {
         self.watch = None;
         self.glass = None;
+        self.pages = None;
+        self.note = None;
         self.content = None;
         cx.notify();
     }
@@ -174,7 +260,7 @@ impl Panel {
         let Some(c) = self.content.as_ref().filter(|c| c.opening) else { return };
         let generation = c.generation;
         let text = c.index.entries()[id].sequence.to_string();
-        cx.defer(move |cx| host::choose(generation, id, text, cx));
+        cx.defer(move |cx| host::choose(generation, Tab::Emoji, host::Choice::Text(text, Some(id)), cx));
     }
 
     fn set_tone(&mut self, tone: u8, cx: &mut Context<Self>) {
@@ -257,14 +343,47 @@ impl Panel {
         }).detach();
     }
 
-    pub fn input(&mut self, keyboard: Keyboard, stroke: Stroke, cx: &mut Context<Self>) {
+    pub fn input(&mut self, keyboard: Option<Keyboard>, stroke: Stroke, cx: &mut Context<Self>) {
+        let Some(p) = self.pages.as_mut().filter(|p| p.opening) else { return };
+        let generation = p.generation;
+        p.preview = None;
+        if p.tabs && let Stroke::Nav(key) = &stroke {
+            let key = *key;
+            let rtl = rf_i18n::active().is_rtl();
+            let mut next = p.tab.step(key, rtl);
+            if next == Tab::Emoji && self.content.is_none() {
+                next = next.step(key, rtl);
+                if next == Tab::Emoji { next = Tab::Kaomoji; }
+            }
+            if next != p.tab {
+                self.select(next, true, cx);
+                return;
+            }
+            if matches!(key, ClipKey::Down | ClipKey::Enter) {
+                p.tabs = false;
+                if let Some(c) = &mut self.content { c.focus = Focus::Field; }
+                p.clipboard.enter();
+                cx.notify();
+                return;
+            }
+            if !matches!(key, ClipKey::Tab | ClipKey::Esc) { return; }
+        }
+        if p.tab != Tab::Emoji {
+            if matches!(stroke, Stroke::Nav(ClipKey::Esc)) {
+                cx.defer(move |cx| host::dismiss(generation, cx));
+            } else if p.tab == Tab::Clipboard {
+                self.clip_key(stroke, cx);
+            } else {
+                self.text_key(stroke, cx);
+            }
+            return;
+        }
         let Some(c) = self.content.as_mut().filter(|c| c.opening) else { return };
-        if c.keyboard != keyboard {
+        if let Some(keyboard) = keyboard && c.keyboard != keyboard {
             c.query.accent = None;
             c.keyboard = keyboard;
         }
         c.hover = None;
-        let generation = c.generation;
         match stroke {
             Stroke::Ignore => {}
             Stroke::Dead(accent) => {
@@ -319,7 +438,14 @@ impl Panel {
                 }
             }
         }
+        self.sync_focus();
         cx.notify();
+    }
+
+    fn sync_focus(&mut self) {
+        if let Some(p) = &mut self.pages && p.tab == Tab::Emoji && let Some(c) = &self.content {
+            p.tabs = c.focus == Focus::Tabs;
+        }
     }
 
     fn navigate(&mut self, key: ClipKey, cx: &mut Context<Self>) {
@@ -356,8 +482,7 @@ fn move_tone(tone: u8, key: ClipKey, rtl: bool) -> u8 {
 
 impl Render for Panel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(c) = &self.content else { return div().into_any_element() };
-        let generation = c.generation;
+        self.sync_focus();
         let p = Palette::for_window(window);
         let fill = if self.opaque {
             p.card_bg
@@ -366,27 +491,81 @@ impl Render for Panel {
         } else {
             crate::theme::popup_fill(&p).unwrap_or(p.card_bg)
         };
-        let frame = panel::frame(c.since.elapsed().as_millis() as u32, c.opening, crate::settings::animations());
-        if !frame.done {
-            window.request_animation_frame();
+        let font = crate::snip::ui_font(cx);
+        let text = 13. * crate::settings::text_scale();
+        let root = div().size_full().bg(fill).overflow_hidden().font_family(font.clone()).text_size(px(text)).text_color(p.text);
+        if let Some(note) = self.note {
+            let line = if note == "elevated" { t!("Kopyalandı. Bu pencere yönetici olarak çalışıyor, Ctrl+V'ye kendiniz basın.") }
+                else { t!("Kopyalandı. Yapıştırmak için Ctrl+V'ye basın.") };
+            return root.flex().items_center().px(px(16.)).child(line).into_any_element();
         }
+        let Some(pages) = &self.pages else { return div().into_any_element() };
+        let generation = pages.generation;
+        let frame = panel::frame(pages.since.elapsed().as_millis() as u32, pages.opening, crate::settings::animations());
+        if !frame.done { window.request_animation_frame(); }
+        let mut header = h_flex().w_full().h(px(HEAD)).flex_none().items_center().gap(px(2.));
+        let available = pages.layout.width - 2. * PAD - 38.;
+        let widths = Tab::ALL.map(|tab| measure(tab.label(), text, &font, window) + 14.);
+        let total = widths.iter().sum::<f32>();
+        let icons = total > available;
+        for (i, tab) in Tab::ALL.into_iter().enumerate() {
+            let selected = pages.tab == tab;
+            let enabled = tab != Tab::Emoji || self.content.is_some();
+            let label = if enabled { tab.label() } else if pages.loading { t!("Emoji yükleniyor…") } else { t!("Emoji kullanılamıyor") };
+            let width = if icons { available / 4. } else { widths[i] + (available - total) / 4. };
+            let button = div().id(("panel-tab", i)).relative().h(px(34.)).w(px(width)).flex_none()
+                .flex().items_center().justify_center().rounded(px(8.))
+                .text_color(if selected { p.text } else { p.text_secondary })
+                .when(selected, |d| d.font_weight(FontWeight::MEDIUM)
+                    .child(div().absolute().bottom(px(1.)).w(px(20.)).h(px(2.)).rounded(px(1.)).bg(p.accent)))
+                .when(selected && pages.tabs, |d| d.border_2().border_color(p.accent).bg(p.selection))
+                .when(!enabled, |d| d.opacity(0.55))
+                .when(enabled, |d| d.cursor_pointer().hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed))
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        if v.pages.as_ref().is_some_and(|p| p.generation == generation) { v.select(tab, false, cx); }
+                    })))
+                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(label.to_owned()).build(window, cx));
+            header = header.child(if !icons {
+                button.child(div().truncate().child(tab.label()))
+            } else if tab == Tab::Kaomoji || tab == Tab::Symbols {
+                button.child(if tab == Tab::Kaomoji { "ツ" } else { "Ω" })
+            } else {
+                button.child(Icon::new(if tab == Tab::Emoji { L::FaceGrinning } else { L::ClipboardPaste })
+                    .size(px(17.)).text_color(if selected { p.accent } else { p.text_secondary }))
+            });
+        }
+        let close = div().id("emoji-close").size(px(30.)).flex_none().flex().items_center().justify_center()
+            .rounded(px(8.)).cursor_pointer().hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed))
+            .child(Icon::new(L::X).size(px(16.)).text_color(p.text_secondary))
+            .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Kapat").to_owned()).build(window, cx))
+            .on_click(cx.listener(move |_, _, _, cx| cx.defer(move |cx| host::dismiss(generation, cx))));
+        let body = v_flex().size_full().p(px(PAD)).opacity(frame.opacity).mt(px(frame.drop_px)).child(header.child(close));
+        let page = match pages.tab {
+            Tab::Emoji => self.emoji(p, cx),
+            Tab::Kaomoji | Tab::Symbols => self.text_page(pages, &p, window, cx),
+            Tab::Clipboard => self.clip_page(pages, &p, cx),
+        };
+        root.child(body.child(page)).into_any_element()
+    }
+}
+
+fn measure(label: &str, size: f32, font: &SharedString, window: &Window) -> f32 {
+    let mut run = window.text_style().to_run(label.len());
+    run.font.family = font.clone();
+    run.font.weight = FontWeight::MEDIUM;
+    window.text_system().shape_line(label.to_owned().into(), px(size), &[run], None).width.into()
+}
+
+impl Panel {
+    fn emoji(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let Some(c) = &self.content else { return div().into_any_element() };
+        let generation = c.generation;
         let grid = &c.grid;
         let l = grid.layout;
         let groups = categories(grid.has_recent());
         let tones = tones();
         let picking = matches!(c.focus, Focus::Picker(_));
         let active = grid.active();
-        let font = crate::snip::ui_font(cx);
-        let text = 13. * crate::settings::text_scale();
-        let close = div().id("emoji-close").size(px(30.)).flex().items_center().justify_center()
-            .rounded(px(8.)).cursor_pointer().hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed))
-            .child(Icon::new(L::X).size(px(16.)).text_color(p.text_secondary))
-            .on_hover(cx.listener(|v, on: &bool, _, cx| v.preview(Preview::Close, *on, cx)))
-            .on_click(cx.listener(move |_, _, _, cx| cx.defer(move |cx| host::dismiss(generation, cx))));
-        let header = h_flex().w_full().h(px(HEAD)).flex_shrink_0().items_center().justify_between().pl(px(12.)).pr(px(4.))
-            .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(text + 2.)).child(t!("Emoji")))
-            .child(close);
-
         let searching = c.browse.is_some();
         let typing = c.focus == Focus::Field;
         let revision = c.query.revision;
@@ -572,6 +751,7 @@ impl Render for Panel {
                 .rounded(px(2.)).bg(p.text_secondary.opacity(0.35)));
         }
         let current = match c.focus {
+            Focus::Tabs => Preview::Empty,
             Focus::Tone => Preview::Tone,
             Focus::Picker(tone) => Preview::Sample(tone),
             Focus::ClearRecent => Preview::ClearRecent,
@@ -582,11 +762,11 @@ impl Render for Panel {
         };
         let name = match c.hover.unwrap_or(current) {
             Preview::Category(i) => groups.get(i).map_or("", |group| group.1),
-            Preview::Close => t!("Kapat"),
             Preview::Clear => t!("Emoji aramasını temizle"),
             Preview::ClearRecent => t!("Son kullanılan emojileri temizle"),
             Preview::Tone => t!("Cilt tonu"),
             Preview::Sample(tone) => tones[tone as usize].1,
+            Preview::Empty if c.focus == Focus::Tabs => t!("Emoji"),
             Preview::Empty => "",
             Preview::Cell(id) => c.index.words(id).map_or("", |(words, _)| words.name),
         };
@@ -601,11 +781,7 @@ impl Render for Panel {
         } else {
             footer.child(div().w_full().line_height(px(17.)).line_clamp(2).text_ellipsis().child(name.to_owned())).into_any_element()
         };
-        div().size_full().bg(fill).overflow_hidden()
-            .child(v_flex().size_full().p(px(PAD)).opacity(frame.opacity).mt(px(frame.drop_px))
-                .font_family(font).text_size(px(text)).text_color(p.text)
-                .child(header).child(search).child(strip).child(viewport).child(footer))
-            .into_any_element()
+        v_flex().flex_1().min_h_0().w_full().child(search).child(strip).child(viewport).child(footer).into_any_element()
     }
 }
 
@@ -617,10 +793,10 @@ mod tests {
     #[test]
     fn tab_and_shift_tab_skip_a_grid_without_choices() {
         for (searching, cells, recent, stops) in [
-            (false, true, false, vec![Field, Tone, Action, Grid]),
-            (false, true, true, vec![Field, Tone, Action, ClearRecent, Grid]),
-            (true, true, false, vec![Field, Action, Tone, Grid]),
-            (true, false, false, vec![Field, Action, Tone]),
+            (false, true, false, vec![Tabs, Field, Tone, Action, Grid]),
+            (false, true, true, vec![Tabs, Field, Tone, Action, ClearRecent, Grid]),
+            (true, true, false, vec![Tabs, Field, Action, Tone, Grid]),
+            (true, false, false, vec![Tabs, Field, Action, Tone]),
         ] {
             for (i, &stop) in stops.iter().enumerate() {
                 let next = stops[(i + 1) % stops.len()];

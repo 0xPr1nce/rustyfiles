@@ -82,7 +82,7 @@ impl Grid {
         Self::sections(layout, items, GROUPS + offset)
     }
 
-    fn sections(layout: Layout, items: impl Iterator<Item = (usize, usize)>, groups: usize) -> Option<Self> {
+    pub(super) fn sections(layout: Layout, items: impl Iterator<Item = (usize, usize)>, groups: usize) -> Option<Self> {
         let mut ids = Vec::new();
         let mut rows = Vec::new();
         let mut starts = vec![0; groups];
@@ -161,7 +161,9 @@ impl Grid {
 
     pub fn scroll_to(&mut self, top: f32) {
         let Some(last) = self.rows.last().map(|r| r.y + CELL) else { return };
-        self.scroll = top.clamp(0., (last - self.layout.viewport()).max(0.));
+        // Short symbol sections still need to reach their own heading from the strip.
+        let heading = self.starts.last().map_or(0., |&i| self.rows[i].start());
+        self.scroll = top.clamp(0., (last - self.layout.viewport()).max(heading));
         // Keep Enter on a visible cell even after a wheel or touchpad gesture.
         let row = &self.rows[self.row()];
         if row.y < self.scroll || row.y + CELL > self.scroll + self.layout.viewport() {

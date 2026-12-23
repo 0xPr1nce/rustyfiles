@@ -34,7 +34,7 @@ pub use machine::{Combo, WinMachine, WinOutcome};
 pub use mask::{MASK_VK, MaskSender, SendInputMask};
 pub use queue::{ClipKey, EmojiKey, Posted};
 pub use service::{Beat, Deliver, KeyProbe, KeyService, SystemProbe, Why};
-pub use shared::{CLIP_LEASE_MS, Clock, HEARTBEAT_EVERY_MS, STALE_AFTER_MS, Shared, Tracked};
+pub use shared::{CLIP_LEASE_MS, Clock, HEARTBEAT_EVERY_MS, STALE_AFTER_MS, PanelMode, Shared, Tracked};
 
 #[cfg(test)]
 mod scans {

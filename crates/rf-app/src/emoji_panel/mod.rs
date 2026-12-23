@@ -11,6 +11,8 @@ mod query;
 mod host;
 #[cfg(windows)]
 mod view;
+#[cfg(windows)]
+mod tabs;
 
 #[cfg(windows)]
-pub(crate) use host::{cancel, key, toggle};
+pub(crate) use host::{cancel, key, settings_changed, toggle};

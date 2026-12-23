@@ -30,7 +30,7 @@
 //!    moved on, and the next Enter must be a line break in what they write, not a paste.
 //!    A release of a taken key is swallowed because its press was, also after the panel closed or the layer stood down; injected
 //!    events and events told late pass.
-//!    Emoji uses the same route with a session number and Left, Right and Tab instead of Delete. Its visible
+//!    The tabbed panel tags every key with its session and adds Left, Right and Tab. Only Clipboard takes Delete. Its visible
 //!    window renews the lease, so a heartbeat alone cannot revive a stalled or hidden grid.
 //!    Only Emoji takes printable keys and Backspace. Its worker translates the fixed snapshots.
 //! 10. Ctrl+Shift+Esc (`Shared::task_manager_on`, a setting; the interface only sets it while the HyperTask add-on is installed): the press
@@ -42,6 +42,7 @@ use std::sync::Arc;
 
 use super::machine::{VK_D, VK_E, VK_I, VK_LWIN, VK_X, VK_OEM_PERIOD, VK_R, VK_RWIN, VK_S, VK_SPACE, VK_V, WinMachine, WinOutcome};
 use super::mask::MaskSender;
+use super::shared::PanelMode;
 use super::queue::{ClipKey, EmojiKey, Posted};
 use super::service::KeyProbe;
 use super::shared::{Shared, Tracked};
@@ -339,7 +340,7 @@ impl KeyLayer {
             return None;
         }
         let key = ClipKey::from_vk(k.vk);
-        let session = self.shared.emoji_session();
+        let (session, mode) = self.shared.panel_route();
         if matches!(k.vk, 0x08 | 0x20 | 0x30..=0x39 | 0x41..=0x5a | 0x60..=0x6f | 0xba..=0xc2 | 0xdb..=0xdf | 0xe2) {
             let slot = &mut self.text_down[k.vk as usize];
             let held = *slot;
@@ -349,7 +350,7 @@ impl KeyLayer {
             }
             let altgr = self.held.ralt && !self.held.lalt && k.mods.ctrl();
             let plain = !k.mods.ctrl() && k.flags & LLKHF_ALTDOWN == 0 && !self.held.lalt && !self.held.ralt;
-            if session != 0 && !log_only && !k.late && k.down && !self.shared.standing_down()
+            if session != 0 && mode == PanelMode::Search && !log_only && !k.late && k.down && !self.shared.standing_down()
                 && !self.win.any_down() && (plain || (altgr && k.vk != 0x08)) && (held == 0 || held == session) {
                 let key = if k.vk == 0x08 {
                     EmojiKey::Backspace
@@ -398,7 +399,7 @@ impl KeyLayer {
         } else { Posted::ClipKey(key) };
         let Some(key) = key.filter(|key| match key {
             ClipKey::Left | ClipKey::Right | ClipKey::Tab => emoji,
-            ClipKey::Delete => !emoji,
+            ClipKey::Delete => !emoji || mode == PanelMode::Clipboard,
             _ => true,
         }) else {
             if !matches!(k.vk, 0x10..=0x12 | 0x14 | 0x5B | 0x5C | 0x90 | 0x91 | 0xA0..=0xA5) {
@@ -1301,6 +1302,32 @@ mod tests {
         assert!(!r.key(VK_OEM_PERIOD, 0x34, true, false));
         assert!(!r.key(VK_OEM_PERIOD, 0x34, false, false));
         assert_eq!(r.mask.sent(), 0);
+    }
+
+    #[test]
+    fn clipboard_only_can_search_after_selecting_emoji_without_claiming_win_period() {
+        use super::PanelMode;
+        let mut r = rig_with(false, false, false);
+        r.shared.set_panel_session(1, PanelMode::Clipboard);
+        assert!(!r.shared.emoji_on());
+        assert!(r.key(0x2e, 0, true, false));
+        assert!(r.shared.switch_panel(1, 2, PanelMode::Search));
+        assert!(r.key(0x2e, 0, false, false));
+        assert!(r.key(A, 0, true, false));
+        assert!(r.shared.switch_panel(2, 3, PanelMode::Browse));
+        assert!(r.shared.renew_emoji(3));
+        assert!(r.key(A, 0, true, false));
+        assert!(r.key(A, 0, false, false));
+        assert!(!r.key(A, 0, true, false));
+        assert_eq!(r.shared.emoji_session(), 0);
+        assert!(!r.shared.switch_panel(3, 4, PanelMode::Search));
+        assert!(matches!(r.posted().as_slice(), [
+            Posted::EmojiKey { key: EmojiKey::Nav(ClipKey::Delete), session: 1 },
+            Posted::EmojiKey { key: EmojiKey::Text { .. }, session: 2 }
+        ]));
+        r.shared.set_panel_session(5, PanelMode::Clipboard);
+        assert!(!r.key(0x08, 0, true, false));
+        assert!(!r.shared.renew_emoji(5));
     }
 
     #[test]
