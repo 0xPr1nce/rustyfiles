@@ -1569,6 +1569,45 @@ fn add_between(selected: &mut HashSet<u32>, visible: &[u32], from: usize, to: us
     to.min(last)
 }
 
+fn retain_visible_selection(selected: &mut HashSet<u32>, visible: &[u32]) {
+    // One selected item is a single membership test, not a reason to hash the whole list.
+    // Retain the original set intersection for multiple selected items.
+    if selected.len() == 1 {
+        selected.retain(|e| visible.contains(e));
+    } else if !selected.is_empty() {
+        let vis: HashSet<u32> = visible.iter().copied().collect();
+        selected.retain(|e| vis.contains(e));
+    }
+}
+
+#[cfg(test)]
+mod visible_selection_tests {
+    use super::retain_visible_selection;
+    use std::collections::HashSet;
+
+    #[test]
+    fn a_single_selected_entry_is_kept_only_when_visible() {
+        for visible in [&[][..], &[1, 3, 9][..], &[9, 5, 3, 5][..], &[5][..]] {
+            let mut selected = HashSet::from([5]);
+            retain_visible_selection(&mut selected, visible);
+            assert_eq!(selected, visible.iter().copied().filter(|&i| i == 5).collect());
+        }
+        let mut selected = HashSet::from([u32::MAX]);
+        retain_visible_selection(&mut selected, &[0, 5, 7]);
+        assert!(selected.is_empty());
+    }
+
+    #[test]
+    fn no_selection_and_multiple_selections_keep_the_old_intersection() {
+        let mut selected = HashSet::new();
+        retain_visible_selection(&mut selected, &[1, 2]);
+        assert!(selected.is_empty());
+        let mut selected = HashSet::from([1, 5, 7, u32::MAX]);
+        retain_visible_selection(&mut selected, &[9, 5, 1, 5]);
+        assert_eq!(selected, HashSet::from([1, 5]));
+    }
+}
+
 /// Where a place in the old shown order stands in the new one: with its file when that file is still shown and at the same
 /// place when it is not. Issue 2130: a sort or a filter moved the selected file and left the keyboard at its old place. When
 /// that place was the last one Down had nowhere to go while Up still moved.
@@ -5097,10 +5136,7 @@ impl FolderView {
             (self.rows, self.row_of_vi, self.visible) = (rows, row_of_vi, visible);
         }
         // Never act on items the user can't see (filtered out / hidden).
-        if !self.selected.is_empty() {
-            let vis: HashSet<u32> = self.visible.iter().copied().collect();
-            self.selected.retain(|e| vis.contains(e));
-        }
+        retain_visible_selection(&mut self.selected, &self.visible);
         self.cursor = remapped_place(cursor_at, &self.visible);
         self.anchor = remapped_place(anchor_at, &self.visible);
         if self.cursor.is_none() {
