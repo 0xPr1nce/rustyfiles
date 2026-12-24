@@ -953,6 +953,8 @@ pub struct ColumnPrefs {
     pub size: bool,
     /// Widths (px) of modified, created, type, size; dragged in the header.
     pub widths: [u16; 4],
+    pub duration: bool,
+    pub duration_width: u16,
     /// Files' "File tag", "Git status" and "Sync status" columns. Git shows only inside a
     /// repository, sync only in folders with cloud files.
     pub tags: bool,
@@ -1025,6 +1027,8 @@ impl Default for ColumnPrefs {
             kind: true,
             size: true,
             widths: [150, 150, 150, 100],
+            duration: false,
+            duration_width: 90,
             tags: true,
             git: true,
             sync: true,
