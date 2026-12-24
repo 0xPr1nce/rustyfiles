@@ -2177,6 +2177,10 @@ pub struct Settings {
     pub dock_side_same: bool,
     /// Independent scale for the left and right islands in percent (75..=150; used when `dock_side_same` is false).
     pub dock_side_size: u8,
+    /// When on (default), the Docks on the other monitors have the main Dock's size; when off, they use `dock_other_size`.
+    pub dock_other_same: bool,
+    /// The Dock's size on the other monitors in percent, read as `dock_side_size` is (used when `dock_other_same` is false).
+    pub dock_other_size: u8,
     /// The dock hides at the bottom of the screen and comes up when the pointer reaches the edge (off; issue 112). It reserves no
     /// band then: windows use the whole screen.
     pub dock_autohide: bool,
@@ -2929,6 +2933,8 @@ impl Default for Settings {
             dock_side_tall: false,
             dock_side_same: true,
             dock_side_size: 100,
+            dock_other_same: true,
+            dock_other_size: 100,
             dock_autohide: false,
             dock_autohide_windows: false,
             dock_autohide_delay: 9,
