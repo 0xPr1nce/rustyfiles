@@ -2099,9 +2099,9 @@ fn sync_autohide(cx: &mut App) {
 
 /// What auto-hide does with one dock: `Some(true)` puts it away, `Some(false)` brings it up, `None` leaves it as it is. `at_edge`: the
 /// pointer touches its monitor's bottom edge; `near`: the pointer is over the dock's band; `kept`: a panel, the app menu or a preview of
-/// this dock is open; `covered`: a window lies where the dock stands (always true unless the dock hides only for windows,
-/// `Settings::dock_autohide_windows`: then it stays up while nothing covers it and comes back when the last window there goes);
-/// `away_since`: since when the pointer has been away from it.
+/// this dock is open, or HyperSearch on its monitor (`Settings::dock_autohide_search`); `covered`: a window lies where the dock
+/// stands (always true unless the dock hides only for windows, `Settings::dock_autohide_windows`: then it stays up while nothing covers
+/// it and comes back when the last window there goes); `away_since`: since when the pointer has been away from it.
 fn autohide_decision(tucked: bool, at_edge: bool, near: bool, kept: bool, covered: bool, away_since: Instant, now: Instant, after: Duration) -> Option<bool> {
     if tucked {
         return (at_edge || kept || !covered).then_some(false);
@@ -2349,9 +2349,12 @@ fn autohide_step(cx: &mut App) -> bool {
         || super::hover_preview::is_shown(cx);
     let wanting = rf_win::dock::attention::any_wanting();
     let for_windows = cx.try_global::<Settings>().is_some_and(|s| s.dock_autohide_windows);
+    // (looked for only while the setting is on: issue 5321)
+    let with_search = cx.try_global::<Settings>().is_some_and(|s| s.dock_autohide_search);
+    let search = if with_search { rf_win::dock::searchmark::open_at() } else { None };
     let after = cx.try_global::<Settings>().map_or(AUTOHIDE_AFTER, |s| Duration::from_millis(u64::from(s.dock_autohide_delay) * 100));
     let reveal_after = Duration::from_millis(cx.try_global::<Settings>().map_or(0, |s| s.dock_reveal_delay as u64 * 10));
-    let looks: Vec<(MonId, rf_win::dock::layout::Rect, i32, bool)> = host
+    let looks: Vec<(MonId, rf_win::dock::layout::Rect, i32, bool, bool)> = host
         .docks
         .iter()
         .map(|d| {
@@ -2366,7 +2369,9 @@ fn autohide_step(cx: &mut App) -> bool {
                 || d.geo.as_ref().is_some_and(|g| {
                     rf_win::dock::covered::window_over(&[g.islands.left, g.islands.middle, g.islands.right])
                 });
-            (d.id, rect, band_thickness_for(unit, side_unit, host.prefs.position == DockEdge::Right, false), covered)
+            // (only the dock of the monitor the search is on comes up with it)
+            let searching = search.is_some_and(|(x, y)| x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom);
+            (d.id, rect, band_thickness_for(unit, side_unit, host.prefs.position == DockEdge::Right, false), covered, searching)
         })
         .collect();
     // Each dock answers for its own monitor: with hiding only for windows a window over one dock
@@ -2375,7 +2380,7 @@ fn autohide_step(cx: &mut App) -> bool {
     let now = Instant::now();
     let mut changed = Vec::new();
     let Some(h) = host_mut(cx) else { return false };
-    for (id, r, band, covered) in looks {
+    for (id, r, band, covered, searching) in looks {
         let Some(d) = h.docks.iter_mut().find(|d| d.id == id) else { continue };
         let edge = h.prefs.position;
         let r = layout::edge_axes(r, edge);
@@ -2388,7 +2393,7 @@ fn autohide_step(cx: &mut App) -> bool {
         let (at_edge, near, kept) = (
             in_x && in_y && y >= r.bottom - 2,
             in_x && in_y && y >= r.bottom - band - 16,
-            (busy && id == active) || wanting,
+            (busy && id == active) || wanting || searching,
         );
         // Only the pointer is made to wait: the Start panel opened by the Windows key (`kept`) still brings the dock up at once.
         d.edge_since = if at_edge { Some(d.edge_since.unwrap_or(now)) } else { None };

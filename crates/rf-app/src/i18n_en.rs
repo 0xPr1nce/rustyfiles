@@ -557,6 +557,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Kayarak gizlen", "Slide away"),
     ("\"Klasörde göster\" istekleri tek bölmede açılsın", "Open \"Show in folder\" requests in a single pane"),
     ("Başka bir program (örneğin tarayıcının indirilenleri) bir dosyayı klasöründe göstermek istediğinde sekme tek bölmeyle açılır, seçili dosya kolayca görünür", "When another program (a browser's downloads, for example) asks to show a file in its folder, the tab opens with one pane, so the selected file is easy to see"),
+    ("HyperSearch açıkken Dock'u göster", "Show the Dock while HyperSearch is open"),
+    ("Otomatik gizleme açıkken HyperSearch açılınca Dock da aynı ekranda çıkar, arama kapanınca yeniden saklanır.", "With auto-hide on, the Dock comes up on the same screen when HyperSearch opens, and hides again when the search closes."),
     ("Otomatik gizleme açıkken Dock bir anda kaybolmak yerine ekranın kenarından aşağı kayar ve yukarı kayarak geri gelir.", "With auto-hide on, the Dock slides down over the edge of the screen and slides back up instead of vanishing at once."),
     ("Bu RAW dosyasının tam resmi okunamadı: Windows'un \"Ham Görüntü Uzantısı\" gerekli (Microsoft Store)", "The full picture of this RAW file could not be read: Windows' \"Raw Image Extension\" is needed (Microsoft Store)"),
     ("Ayarlanmadı: takvimde etkinlik gösterilmez", "Not set: no events in the calendar"),

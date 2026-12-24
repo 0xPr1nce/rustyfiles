@@ -373,6 +373,16 @@ pub(crate) fn entries() -> Vec<Entry> {
             Control::Pick(|s| s.dock_reveal_delay, |s, v| s.dock_reveal_delay = v, reveal_delay_choices),
         ),
         e(
+            "dock-autohide-search",
+            "dock_autohide_search",
+            General,
+            Needs::AutoHide,
+            L::Search,
+            t!("HyperSearch açıkken Dock'u göster"),
+            Some(t!("Otomatik gizleme açıkken HyperSearch açılınca Dock da aynı ekranda çıkar, arama kapanınca yeniden saklanır.")),
+            Control::Switch(|s| s.dock_autohide_search, |s, v| s.dock_autohide_search = v),
+        ),
+        e(
             "dock-fullscreen-ignored-apps",
             "dock_fullscreen_ignored_apps",
             General,
@@ -1918,7 +1928,7 @@ mod tests {
         assert_eq!(secs, Section::ALL.to_vec(), "an empty section would be a heading with nothing under it");
         // the sections hold what the page promises
         let ids = |sec: Section| g.iter().find(|(s, _)| *s == sec).map(|(_, v)| v.iter().map(|e| e.field).collect::<Vec<_>>()).unwrap();
-        assert_eq!(ids(Section::General), ["dock_enabled", "dock_position", "dock_size", "dock_edge_gap", "dock_side_tall", "dock_all_monitors", "dock_reserve", "shell_taskbar_fully_hidden", "dock_pins_left", "dock_apps_left", "dock_left_centre", "dock_left_centre_space", "dock_autohide", "dock_autohide_windows", "dock_autohide_delay", "dock_autohide_slide", "dock_reveal_delay", "dock_fullscreen_ignored_apps", "dock_backdrop_always", "dock_maximized_backdrop", "dock_backdrop_hide_maximized", "dock_bar_app_theme", "dock_opaque", "dock_opacity", "dock_adaptive_tone", "dock_icon_shadow", "dock_corner_radius", "dock_labels", "dock_text_color", "dock_performance", "dock_magnify", "dock_lively", "dock_animation_speed", "dock_start_grow", "dock_minimize_flight", "dock_gap_menu", "dock_lock_icons", "dock_hypertask", "dock_switcher_hover_selects", "dock_switcher_leave_grave", "dock_switcher_glass"]);
+        assert_eq!(ids(Section::General), ["dock_enabled", "dock_position", "dock_size", "dock_edge_gap", "dock_side_tall", "dock_all_monitors", "dock_reserve", "shell_taskbar_fully_hidden", "dock_pins_left", "dock_apps_left", "dock_left_centre", "dock_left_centre_space", "dock_autohide", "dock_autohide_windows", "dock_autohide_delay", "dock_autohide_slide", "dock_reveal_delay", "dock_autohide_search", "dock_fullscreen_ignored_apps", "dock_backdrop_always", "dock_maximized_backdrop", "dock_backdrop_hide_maximized", "dock_bar_app_theme", "dock_opaque", "dock_opacity", "dock_adaptive_tone", "dock_icon_shadow", "dock_corner_radius", "dock_labels", "dock_text_color", "dock_performance", "dock_magnify", "dock_lively", "dock_animation_speed", "dock_start_grow", "dock_minimize_flight", "dock_gap_menu", "dock_lock_icons", "dock_hypertask", "dock_switcher_hover_selects", "dock_switcher_leave_grave", "dock_switcher_glass"]);
         assert_eq!(ids(Section::Left), ["dock_own_start", "dock_start_icon", "dock_start_main_only", "dock_start_logo_round", "dock_start_app_overview", "dock_start_recommended", "dock_start_size", "dock_power_skip_confirmation", "dock_search", "dock_search_hypersearch", "dock_win_search", "dock_weather_city"]);
         assert_eq!(ids(Section::Middle), ["dock_hyperisland", "dock_hyperisland_lock_keys", "dock_app_menu", "dock_app_badges", "dock_attention_bounce", "dock_running_divider", "dock_recent_apps", "dock_hide_recycle_bin", "dock_hide_downloads", "dock_show_task_manager", "dock_ignored_apps", "dock_hover_previews", "dock_preview_middle_close", "dock_preview_size", "dock_scroll_volume", "dock_scroll_volume_overall", "dock_thin_when_maximized", "dock_middle_low", "dock_keep_thin_on_hover", "dock_thin_when_idle", "dock_compact_when_thin", "dock_window_titles", "dock_window_title_size", "dock_apps_where", "dock_pins_main_only"]);
         assert_eq!(ids(Section::Right), ["dock_own_control_centre", "dock_monitor_brightness", "dock_volume_preview_sound", "dock_volume_mixer", "dock_volume_right_click_menu", "dock_cc_windows_button", "dock_own_calendar", "dock_calendar_weeks", "dock_calendar_url", "dock_own_notifications", "dock_tray_compact", "dock_tray_two_rows", "dock_tray_all_icons", "dock_battery_level", "dock_battery_block", "dock_clock_seconds", "dock_clock_hide_date", "dock_show_desktop", "dock_language_hint"]);
@@ -2009,7 +2019,7 @@ mod tests {
         assert!(Needs::Nothing.reason().is_empty());
         // how the dock hides and comes back: only while it hides automatically
         let shown = Settings { dock_enabled: true, dock_autohide: false, ..Default::default() };
-        for f in ["dock_autohide_windows", "dock_autohide_delay", "dock_autohide_slide", "dock_reveal_delay"] {
+        for f in ["dock_autohide_windows", "dock_autohide_delay", "dock_autohide_slide", "dock_reveal_delay", "dock_autohide_search"] {
             let e = entries().into_iter().find(|e| e.field == f).unwrap();
             assert_eq!(e.needs, Needs::AutoHide, "{f}");
             assert_eq!(e.state(&shown), RowState::Inert, "{f} does nothing while the dock never hides");
