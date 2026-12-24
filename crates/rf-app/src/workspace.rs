@@ -10959,7 +10959,7 @@ fn ask_drop(sources: Vec<PathBuf>, dest: PathBuf, after: Box<dyn FnOnce(&mut App
         }
         cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
         // The window is back in the map after the drag. Record it before the pointer can move during the probe.
-        let Some((handle, at)) = cx.update(|cx| window_under_cursor(cx)) else { return };
+        let Some((handle, at)) = cx.update(window_under_cursor) else { return };
         let (sources, dest, labels) = probe.await;
         if let Some((here_label, named_label)) = labels {
             items.push(fluent_menu::Item::Separator);
@@ -14330,7 +14330,7 @@ mod launch_reuse_tests {
         assert!(drop_extract_labels(&[PathBuf::from("notes.txt")], &dir).is_none());
         assert!(drop_extract_labels(&[], &dir).is_none());
 
-        // A remote or non-directory target is filtered by the non-blocking caller before showing the menu.
+        assert!(drop_extract_labels(&[PathBuf::from("demo.zip")], &std::env::current_exe().unwrap()).is_none());
         assert!(drop_extract_labels(&[PathBuf::from("demo.zip")], std::path::Path::new("ftp://host/folder")).is_none());
     }
 }
