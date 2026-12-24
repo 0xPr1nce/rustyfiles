@@ -286,6 +286,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Örnekleme", "Sample rate"),
     ("Kanal", "Channels"),
     ("Boyutlar", "Dimensions"),
+    ("Renk uzayı", "Color space"),
     ("Bit derinliği", "Bit depth"),
     ("Kamera", "Camera"),
     ("Çekim tarihi", "Date taken"),

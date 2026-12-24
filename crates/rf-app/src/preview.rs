@@ -243,6 +243,16 @@ fn is_markdown(e: &Entry) -> bool {
     matches!(&*e.ext, "md" | "markdown" | "mdx")
 }
 
+fn preview_properties(path: &Path) -> Vec<(&'static str, String)> {
+    let mut props = rf_win::props::media_props(path);
+    #[cfg(windows)]
+    if let Some(colour) = rf_win::pane_picture::source_colour(path) {
+        let at = props.iter().rposition(|(k, _)| matches!(*k, "Boyutlar" | "Bit derinliği")).map_or(props.len(), |i| i + 1);
+        props.insert(at, ("Renk uzayı", colour));
+    }
+    props
+}
+
 /// Types whose properties hold more than the file system knows (a length, a resolution, an author).
 fn is_rich(e: &Entry) -> bool {
     matches!(icons::category(e), Category::Image | Category::Video | Category::Audio | Category::Pdf | Category::Document | Category::Spreadsheet)
@@ -757,7 +767,7 @@ impl Preview {
         self.archive_copy = Some((path.clone(), real.clone()));
         // the length, the resolution and the like are read from the copy
         if is_rich(&e) {
-            let work = cx.background_spawn(async move { rf_win::props::media_props(&real) });
+            let work = cx.background_spawn(async move { preview_properties(&real) });
             let p = path.clone();
             self._media_task = Some(cx.spawn(async move |this, cx| {
                 let props = work.await;
@@ -1305,7 +1315,7 @@ impl Preview {
             if is_rich(e) && !e.is_dir() && !e.is_cloud_placeholder() && !in_archive {
                 let p = path.clone();
                 let p2 = path.clone();
-                let work = cx.background_spawn(async move { rf_win::props::media_props(&p2) });
+                let work = cx.background_spawn(async move { preview_properties(&p2) });
                 self._media_task = Some(cx.spawn(async move |this, cx| {
                     let props = work.await;
                     let _ = this.update(cx, |v, cx| {
