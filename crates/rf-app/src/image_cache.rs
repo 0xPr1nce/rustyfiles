@@ -921,12 +921,22 @@ impl ImageCache {
         // (asked again after F5 or an icon change in Properties: in the Explorer look a pinned folder that was given a new icon kept
         // the old picture until the app was started again, issue 349)
         let generation = FOLDER_ICON_GEN.load(std::sync::atomic::Ordering::Relaxed);
-        let key = key_of(&[&"shell", &parsing, &px, &generation]);
+        // Settings › "Hide thumbnails of folders": a bookmark's, a pin's folder too (issue 4899)
+        let plain_folder = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.hide_folder_thumbnails);
+        let key = key_of(&[&"shell", &parsing, &px, &generation, &plain_folder]);
         let path = std::path::PathBuf::from(parsing);
-        let mut r = self.lookup(key, || Request::new(key, path, px, Kind::Thumbnail), true);
+        let mut r = self.lookup(
+            key,
+            || {
+                let mut req = Request::new(key, path, px, Kind::Thumbnail);
+                req.plain_folder = plain_folder;
+                req
+            },
+            true,
+        );
         if r.is_none() && generation > 0 {
             // the picture of before stays while the new one is made: the row does not blink
-            let before = key_of(&[&"shell", &parsing, &px, &(generation - 1)]);
+            let before = key_of(&[&"shell", &parsing, &px, &(generation - 1), &plain_folder]);
             if let Some(Slot::Ready(img)) = self.map.get(&before) {
                 r = Some(img.clone());
             }

@@ -22,7 +22,8 @@ pub struct RowIcons {
 
 impl RowIcons {
     pub fn new(settings: &Settings, dark: bool) -> Self {
-        Self { previews: settings.show_thumbnails, windows: settings.windows_placeholder_icons, dark }
+        // (only a folder's row shows what is in it; a file's is its icon either way)
+        Self { previews: settings.thumbnails_for(true), windows: settings.windows_placeholder_icons, dark }
     }
 
     fn fallback(&self, is_dir: bool, classify: impl FnOnce() -> Category) -> Option<Category> {

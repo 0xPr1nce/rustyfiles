@@ -252,6 +252,8 @@ struct Frame {
     show_ext: bool,
     thumbs: bool,
     drop_y: Option<f32>,
+    /// `thumbs` for the folders (Settings › "Hide thumbnails of folders").
+    folder_thumbs: bool,
     /// Font size of the labels in logical pixels.
     font: f32,
     family: SharedString,
@@ -1135,8 +1137,9 @@ impl DesktopView {
                 let dir = b.dir_of(o)?;
                 let e = Entry::new(&it.name, if it.is_dir { EntryKind::Dir } else { EntryKind::File }, it.size, it.modified_ms, 0, it.attrs);
                 // an online-only file is shown by its icon, never read for a thumbnail (that would download it)
+                let thumbs = if it.is_dir { frame.folder_thumbs } else { frame.thumbs };
                 self.images.update(cx, |c, cx| {
-                    if frame.thumbs && !it.cloud_placeholder {
+                    if thumbs && !it.cloud_placeholder {
                         // Even a small preview shows the same folder pictures. Fit the shell's answer on the worker.
                         c.thumbnail_fit(&dir, &e, frame.tl.icon, px, cx)
                     } else {
@@ -1445,9 +1448,9 @@ impl Render for DesktopView {
         // cover mode: the window is the monitor less one pixel row, and the canvas is the whole monitor: shown 1:1, never scaled by that row
         self.map = if self.cover.is_some() { Mapping::full(canvas_px, window.scale_factor()) } else { Mapping::new(canvas_px, (vw, vh), window.scale_factor()) };
         let (sw, sh) = self.map.shown_size();
-        let (show_ext, thumbs, radius) = {
+        let (show_ext, thumbs, folder_thumbs, radius) = {
             let settings = cx.global::<crate::settings::Settings>();
-            (settings.show_extensions, settings.show_thumbnails, f32::from(settings.desktop_corner_radius))
+            (settings.show_extensions, settings.show_thumbnails, settings.thumbnails_for(true), f32::from(settings.desktop_corner_radius))
         };
         self.sync_snow(cx);
         let live_wallpaper = self.cover.is_some() && self.live_active;
@@ -1469,7 +1472,7 @@ impl Render for DesktopView {
                 let family = cx.global::<crate::settings::InterfaceFont>().0.clone();
                 let drop_y = label_shadow::drop_offset(b.label_shadow, self.map.window_scale);
                 let work = b.specs.get(b.canvas).map_or(Rect::from_size(0, 0, canvas_px.w, canvas_px.h), |s| s.work);
-                Some(Frame { p, tl, work, show_ext, thumbs, drop_y, font: self.map.len(tl.font as f32), family, icon_px: self.map.picture_px(tl.icon) })
+                Some(Frame { p, tl, work, show_ext, thumbs, folder_thumbs, drop_y, font: self.map.len(tl.font as f32), family, icon_px: self.map.picture_px(tl.icon) })
             }
             _ => None,
         };

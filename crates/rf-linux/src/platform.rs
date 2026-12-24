@@ -5659,11 +5659,13 @@ pub mod thumbs {
         pub urgent: bool,
         pub fit: Option<u32>,
         pub keep_icon: bool,
+        /// (a folder has no picture of its own here: nothing to leave out)
+        pub plain_folder: bool,
     }
 
     impl Request {
         pub fn new(key: u64, path: PathBuf, size: u32, kind: Kind) -> Self {
-            Self { key, path, size, kind, urgent: false, fit: None, keep_icon: false }
+            Self { key, path, size, kind, urgent: false, fit: None, keep_icon: false, plain_folder: false }
         }
     }
 

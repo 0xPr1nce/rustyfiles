@@ -1452,6 +1452,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Diğer menüsünden gizlenenler", "Hidden from the More menu"),
     ("Bir komuta tıklayınca Diğer menüsünde gösterilmez; yeniden tıklayınca yine gösterilir. Çubuktan kaldırılan komutlar Diğer'e düşer.", "Click a command to leave it out of the More menu; click it again to bring it back. Commands taken off the bar go into More."),
     ("Liste düzeninde de küçük resim göster", "Show thumbnails in the List layout too"),
+    ("Klasörlerin küçük resimlerini gizle", "Hide thumbnails of folders"),
+    ("Klasörler, içlerindeki resimlerle değil düz simgeleriyle gösterilir; dosyaların küçük resimleri kalır", "Folders show their plain icon instead of the pictures inside them; files keep their thumbnails"),
     ("Sürücülerin doluluğunu sayıyla göster", "Show drive space in numbers"),
     ("Her sürücünün çubuğunun altında kullanılan ve toplam alan", "Used and total space under each drive's bar"),
     ("Boş alanı göster", "Show the free space"),

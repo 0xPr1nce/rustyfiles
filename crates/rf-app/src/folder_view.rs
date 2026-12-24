@@ -6913,7 +6913,7 @@ impl FolderView {
         // instead of a preview
         let thumbs_on = {
             let s = cx.global::<crate::settings::Settings>();
-            s.show_thumbnails && (style != GridStyle::List || s.list_thumbnails)
+            s.thumbnails_for(e.is_dir()) && (style != GridStyle::List || s.list_thumbnails)
         };
         // the pixels the picture's box has on this screen: a picture that comes bigger is made to fit them (issue 253)
         let box_px = (f32::from(visual_px) * window.scale_factor()).ceil() as u32;

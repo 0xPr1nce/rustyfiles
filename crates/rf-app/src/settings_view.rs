@@ -5112,6 +5112,16 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     if s.show_thumbnails {
         v.push(card(p, L::List, t!("Liste düzeninde de küçük resim göster"), None, sw("thumbs-list", p, s.list_thumbnails, |s, v| s.list_thumbnails = v)));
     }
+    // (on Linux a folder is always the icon set's own)
+    if cfg!(windows) {
+        v.push(card(
+            p,
+            L::Folder,
+            t!("Klasörlerin küçük resimlerini gizle"),
+            Some(t!("Klasörler, içlerindeki resimlerle değil düz simgeleriyle gösterilir; dosyaların küçük resimleri kalır")),
+            sw("thumbs-folders", p, s.hide_folder_thumbnails, |s, v| s.hide_folder_thumbnails = v),
+        ));
+    }
     let placeholder_choices = || {
         vec![
             (PlaceholderIconsPref::Off, t!("Kapalı").into()),
