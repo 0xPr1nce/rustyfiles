@@ -516,14 +516,15 @@ impl FolderView {
                     self.images.update(cx, |images, cx| images.shell_icon_ui(&parsing, 16, cx))
                 })
                 .map(MenuIcon::Image)
-                // Settings › "Windows' icons while pictures load": while that one is on its way, the icon its row shows (one per type,
-                // most often at hand already), or none; never ours
+                // while that one is on its way, the icon its row shows, which is most often at hand already (issues 3393, 3571: the
+                // menu is built once, so its first opening showed a plain outline); with Settings › "Windows' icons while pictures
+                // load", none rather than ours when the row has none either
                 .or_else(|| {
-                    let first_is_dir = single_dir || items.first().is_some_and(|p| p.is_dir());
-                    if !crate::settings::windows_placeholder_icons_for(first_is_dir) {
-                        return None;
+                    if let Some(img) = items.first().and_then(|p| self.row_icon_of(p, cx)) {
+                        return Some(MenuIcon::Image(img));
                     }
-                    Some(items.first().and_then(|p| self.row_icon_of(p, cx)).map(MenuIcon::Image).unwrap_or(MenuIcon::None))
+                    let first_is_dir = single_dir || items.first().is_some_and(|p| p.is_dir());
+                    crate::settings::windows_placeholder_icons_for(first_is_dir).then_some(MenuIcon::None)
                 })
                 .unwrap_or_else(|| {
                     if single_dir {
