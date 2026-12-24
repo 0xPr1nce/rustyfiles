@@ -2164,6 +2164,18 @@ pub(crate) fn compress_menu(items: &[PathBuf]) -> Vec<Item> {
     .collect()
 }
 
+/// Where a click on "Çıkar" extracts to: `None` when it only opens the submenu.
+pub(crate) fn quick_extract_to(q: crate::settings::QuickExtract) -> Option<crate::status_center::ExtractTo> {
+    use crate::settings::QuickExtract as X;
+    use crate::status_center::ExtractTo;
+    match q {
+        X::Menu => None,
+        X::Named => Some(ExtractTo::Named),
+        X::Smart => Some(ExtractTo::Smart),
+        X::Here => Some(ExtractTo::Here),
+    }
+}
+
 /// The "Çıkar" submenu for archives `items`: here, smartly, into a folder of its name, or to a folder chosen. Also the toolbar's
 /// Extract button's menu (discussion 677).
 fn extract_menu(items: &[PathBuf]) -> Vec<Item> {

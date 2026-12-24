@@ -10000,11 +10000,19 @@ impl FolderView {
             .filter(|f| f.file_name().and_then(|n| n.to_str()).is_some_and(|n| self.entries.iter().any(|x| *x.name == *n)));
         // (in an Open dialog an archive is a file to hand to the program, as in Explorer's: issue 283, a zip picked to upload
         // somewhere opened as a folder instead)
-        let browse = !e.is_dir()
+        let archive = !e.is_dir()
             && !self.picking
-            && cx.global::<crate::settings::Settings>().browse_archives
             && crate::archive_view::is_browsable(first.as_deref().unwrap_or(&path))
             && !crate::archive_view::runs_as_program(&path);
+        let s = cx.global::<crate::settings::Settings>();
+        // Settings → Archives → "Extract archives on a double click" (issue 3055). An archive inside another one is still opened: what
+        // comes out of it would land beside the outer archive, out of sight.
+        if archive && s.extract_on_open && crate::archive_view::split_inside(&path).is_none() {
+            let to = crate::ctx_menu::quick_extract_to(s.quick_extract).unwrap_or(crate::status_center::ExtractTo::Named);
+            crate::status_center::extract_to(cx, vec![first.unwrap_or(path)], to);
+            return;
+        }
+        let browse = archive && s.browse_archives;
         let path = if browse { first.unwrap_or(path) } else { path };
         // an archive goes where the setting says (its own tab or window, the other pane, or here as a folder)
         let archive_to = archive_destination(cx.global::<crate::settings::Settings>().archives_open_in, e.is_dir());

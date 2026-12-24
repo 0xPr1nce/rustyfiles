@@ -1946,6 +1946,17 @@ fn ask_then_extract(cx: &mut App, mut rest: Vec<std::path::PathBuf>, to: Extract
     ask_then_extract(cx, rest, to);
 }
 
+/// The files to send to the Recycle Bin once `archive` was extracted (issues 3055, 3496): every part of a split set, or nothing when
+/// the archive still holds something the disk does not (`left_out`: a file skipped because its name was taken, a link), or when a
+/// drive's bin would not take them (`no_bin`): the setting never deletes an archive for good.
+fn extracted_to_recycle(archive: &std::path::Path, left_out: bool, no_bin: &dyn Fn(&[std::path::PathBuf]) -> bool) -> Vec<std::path::PathBuf> {
+    if left_out {
+        return Vec::new();
+    }
+    let set = rf_archive::volume_set(archive);
+    if no_bin(&set) { Vec::new() } else { set }
+}
+
 fn extract_now(cx: &mut App, archive: std::path::PathBuf, to: ExtractTo) {
     let title = match &to {
         ExtractTo::Into(d) | ExtractTo::NamedInto(d) | ExtractTo::SmartInto(d) => format!("{} {} → {}", t!("Çıkarılıyor:"), short(&archive), short(d)),
@@ -1954,7 +1965,12 @@ fn extract_now(cx: &mut App, archive: std::path::PathBuf, to: ExtractTo) {
     // the folder holding the result, when it is a new one: opened afterwards if the user wants
     let made = Arc::new(parking_lot::Mutex::new(None::<std::path::PathBuf>));
     let made2 = made.clone();
-    let taken = cx.global::<crate::settings::Settings>().extract_taken;
+    let (taken, recycle) = {
+        let s = cx.global::<crate::settings::Settings>();
+        (s.extract_taken, s.recycle_after_extract)
+    };
+    let spent = Arc::new(parking_lot::Mutex::new(Vec::<std::path::PathBuf>::new()));
+    let spent2 = spent.clone();
     let (reread, noted) = reread_after();
     let work = move |t: Arc<Tracker>| {
         // an archive inside another archive (issue 2973) is extracted from its copy and what
@@ -1962,7 +1978,9 @@ fn extract_now(cx: &mut App, archive: std::path::PathBuf, to: ExtractTo) {
         use rf_archive::Place;
         let mut archive = archive;
         let mut parent = archive.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-        if !archive.exists() {
+        // (the copy of an inner archive is a temporary file: only an archive the user has on the disk is recycled)
+        let own_file = archive.exists();
+        if !own_file {
             if let Some((outer, _)) = crate::archive_view::split_inside(&archive) {
                 if let Some(real) = crate::archive_view::member_file_with(&archive, &|| t.cancel.load(Ordering::Relaxed)) {
                     parent = outer.parent().map(|p| p.to_path_buf()).unwrap_or_default();
@@ -1989,10 +2007,18 @@ fn extract_now(cx: &mut App, archive: std::path::PathBuf, to: ExtractTo) {
         let cancel = t.cancel.clone();
         let mut prog = archive_progress(&t);
         let stop = || cancel.load(Ordering::Relaxed);
-        let mut ask = |found: &[rf_archive::Clash]| ask_taken(&t, taken, &archive, found);
+        let mut skipped = false;
+        let mut ask = |found: &[rf_archive::Clash]| {
+            let answers = ask_taken(&t, taken, &archive, found);
+            skipped = answers.iter().flatten().any(|a| *a == rf_archive::Taken::Skip);
+            answers
+        };
         match rf_archive::extract_asking(&archive, &into, place, &opts, &mut ask, &mut prog, &stop) {
-            Ok((_, result)) => {
+            Ok((stats, result)) => {
                 *made2.lock() = (result != parent).then_some(result);
+                if recycle && own_file {
+                    *spent2.lock() = extracted_to_recycle(&archive, skipped || stats.skipped > 0, &rf_win::fastrecycle::bin_refuses_any);
+                }
                 Ok(true)
             }
             Err(e) if e.downcast_ref::<rf_archive::Cancelled>().is_some() => Ok(false),
@@ -2012,6 +2038,11 @@ fn extract_now(cx: &mut App, archive: std::path::PathBuf, to: ExtractTo) {
             if dir.is_dir() {
                 crate::workspace::route_ipc(dir.to_string_lossy().into_owned(), cx);
             }
+        }
+        // the delete of the right-click menu: its own card, with Undo
+        let spent = std::mem::take(&mut *spent.lock());
+        if ok && !spent.is_empty() {
+            delete(cx, spent, false);
         }
     });
     start_with(cx, title, work, Some(done));
@@ -4014,5 +4045,33 @@ mod one_per_set_tests {
         assert_eq!(got, vec![p(r"C:\d\Film.part1.rar"), p(r"C:\d\other.zip"), p(r"C:\d\backup.7z.001")]);
         // archives that are no parts of a set are all kept, in their order
         assert_eq!(super::one_per_set(vec![p("b.zip"), p("a.zip")], &set_of), vec![p("b.zip"), p("a.zip")]);
+    }
+}
+
+#[cfg(test)]
+mod extracted_to_recycle_tests {
+    use super::extracted_to_recycle;
+    use std::path::PathBuf;
+
+    /// Issues 3055 and 3496: the whole set goes, and nothing goes that was not fully extracted or would be deleted for good.
+    #[test]
+    fn an_extracted_archive_is_recycled_whole_or_not_at_all() {
+        let dir = std::env::temp_dir().join(format!("rf-extracted-to-recycle-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |n: &str| {
+            let p = dir.join(n);
+            std::fs::write(&p, b"x").unwrap();
+            p
+        };
+        let zip = file("a.zip");
+        let parts = vec![file("film.part1.rar"), file("film.part2.rar"), file("film.part3.rar")];
+        file("film.nfo");
+        let bin = |_: &[PathBuf]| false;
+        assert_eq!(extracted_to_recycle(&zip, false, &bin), vec![zip.clone()]);
+        assert_eq!(extracted_to_recycle(&parts[0], false, &bin), parts);
+        assert!(extracted_to_recycle(&zip, true, &bin).is_empty(), "something in it was left out");
+        // (one part the bin does not take keeps the others too)
+        assert!(extracted_to_recycle(&parts[0], false, &|p: &[PathBuf]| p.contains(&parts[2])).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

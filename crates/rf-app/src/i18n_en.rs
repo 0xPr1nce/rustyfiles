@@ -4000,6 +4000,12 @@ pub const EN: &[(&str, &str)] = &[
     // DOCX conversion template (Advanced > Developer)
     ("DOCX şablonu", "DOCX template"),
     ("DOCX şablonu seç", "Choose DOCX template"),
+    // The archive goes to the Recycle Bin once it is extracted (issues 3055, 3496)
+    ("Çıkardıktan sonra arşivi Geri Dönüşüm Kutusu'na taşı", "Move the archive to the Recycle Bin after extracting"),
+    ("Yalnızca içindeki her şey çıkarıldıysa. Bir dosya atlandıysa ya da sürücüde Geri Dönüşüm Kutusu yoksa arşiv yerinde kalır", "Only when everything in it was extracted. The archive stays if a file was skipped or its drive has no Recycle Bin"),
+    // A double click extracts an archive (issue 3055)
+    ("Arşivleri çift tıklayınca çıkar", "Extract archives on a double click"),
+    ("Çift tıklamak ya da Enter arşivi açmak yerine hemen çıkarır, Çıkar'a tıklamak gibi", "A double click or Enter extracts the archive at once instead of opening it, as a click on Extract does"),
 ];
 
 

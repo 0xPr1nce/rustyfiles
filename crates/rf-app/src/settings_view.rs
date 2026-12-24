@@ -5555,6 +5555,13 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     }
     v.push(card(
         p,
+        L::FolderOutput,
+        t!("Arşivleri çift tıklayınca çıkar"),
+        Some(t!("Çift tıklamak ya da Enter arşivi açmak yerine hemen çıkarır, Çıkar'a tıklamak gibi")),
+        sw("extract-on-open", p, s.extract_on_open, |s, v| s.extract_on_open = v),
+    ));
+    v.push(card(
+        p,
         L::Lock,
         t!("Şifreli arşiv parolalarını oturum boyunca hatırla"),
         Some(t!("Kapalıyken parola bellekte tutulmaz ve her işlemde yeniden sorulur")),
@@ -5623,6 +5630,13 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         t!("Çıkardıktan sonra klasörü aç"),
         Some(t!("Bir arşiv yeni bir klasöre çıkarılınca o klasör yeni sekmede açılır")),
         sw("open-extracted", p, s.open_after_extract, |s, v| s.open_after_extract = v),
+    ));
+    v.push(card(
+        p,
+        L::Trash,
+        t!("Çıkardıktan sonra arşivi Geri Dönüşüm Kutusu'na taşı"),
+        Some(t!("Yalnızca içindeki her şey çıkarıldıysa. Bir dosya atlandıysa ya da sürücüde Geri Dönüşüm Kutusu yoksa arşiv yerinde kalır")),
+        sw("recycle-extracted", p, s.recycle_after_extract, |s, v| s.recycle_after_extract = v),
     ));
     use crate::settings::ExtractTaken as T;
     v.push(card(
