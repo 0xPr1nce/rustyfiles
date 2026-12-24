@@ -16,7 +16,7 @@ use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GA_PARENT, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetDesktopWindow, GetLayeredWindowAttributes, GetWindow, GetWindowLongPtrW,
     GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, LWA_ALPHA, WS_EX_APPWINDOW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows::core::{BOOL, PWSTR};
 
@@ -91,7 +91,7 @@ impl Task {
 pub fn style_is_task(has_owner: bool, ex_style: u32) -> bool {
     let tool = ex_style & WS_EX_TOOLWINDOW.0 != 0;
     let no_activate = ex_style & WS_EX_NOACTIVATE.0 != 0;
-    // A toast banner carries both of these. It is an overlay that never takes focus, so it
+    // Older toast banners carry both of these. An overlay that never takes focus
     // gets no button even when it also carries WS_EX_APPWINDOW (issue 5025).
     if tool && no_activate {
         return false;
@@ -205,14 +205,22 @@ fn identity_of(h: HWND) -> (Option<String>, Option<Relaunch>) {
     }
 }
 
+// On Windows 11 build 26300 the banner has neither TOOLWINDOW nor NOACTIVATE (issue 5025).
+// It even keeps its title when it shrinks to zero height. Check the shell identity on every
+// lookup, including windows remembered by the Dock, without relying on a translated title.
+fn task_surface(has_owner: bool, ex: u32, shell_overlay: impl FnOnce() -> bool) -> bool {
+    style_is_task(has_owner, ex) && (ex & WS_EX_TOPMOST.0 == 0 || !shell_overlay())
+}
+
+fn task_candidate(h: HWND) -> bool {
+    let ex = unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) } as u32;
+    let has_owner = unsafe { GetWindow(h, GW_OWNER) }.is_ok_and(|o| !o.is_invalid());
+    task_surface(has_owner, ex, || crate::dock::toastpos::is_shell_overlay(h, ex)) && !cloaked(h) && !fully_see_through(h, ex)
+}
+
 fn task_of(h: HWND) -> Option<Task> {
     unsafe {
-        if !IsWindowVisible(h).as_bool() || !top_level(h) {
-            return None;
-        }
-        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
-        let has_owner = GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid());
-        if !style_is_task(has_owner, ex) || cloaked(h) || fully_see_through(h, ex) {
+        if !IsWindowVisible(h).as_bool() || !top_level(h) || !task_candidate(h) {
             return None;
         }
         let mut r = RECT::default();
@@ -254,12 +262,7 @@ pub fn processes_with_task_windows(exe: &std::path::Path) -> Vec<u32> {
 
 fn task_window_pid(h: HWND) -> Option<u32> {
     unsafe {
-        if !IsWindowVisible(h).as_bool() {
-            return None;
-        }
-        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
-        let has_owner = GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid());
-        if !style_is_task(has_owner, ex) || cloaked(h) || fully_see_through(h, ex) {
+        if !IsWindowVisible(h).as_bool() || !task_candidate(h) {
             return None;
         }
         let mut r = RECT::default();
@@ -493,6 +496,16 @@ mod tests {
         assert!(style_is_task(false, tool | app), "APPWINDOW wins over TOOLWINDOW");
         assert!(!style_is_task(false, WS_EX_NOACTIVATE.0));
         assert!(!style_is_task(false, tool | WS_EX_NOACTIVATE.0 | app), "a toast banner gets no button");
+    }
+
+    #[test]
+    fn a_windows_11_banner_is_not_an_always_on_top_app() {
+        // Measured on 26300.10251, both open (396 x 152) and waiting (396 x 0).
+        let ex = 0x0020_0008;
+        assert!(style_is_task(false, ex), "styles alone admit this banner");
+        assert!(!task_surface(false, ex, || true), "the shell overlay gets no button");
+        assert!(task_surface(false, ex, || false), "another app can have the same styles");
+        assert!(task_surface(false, 0x0020_0000, || panic!("ordinary windows need no shell lookup")));
     }
 
     #[test]
