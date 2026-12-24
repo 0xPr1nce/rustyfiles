@@ -1895,6 +1895,18 @@ fn quick_search_cards(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement
         ),
         // (named: the page has two shortcut rows, and both read "Shortcut"; a reader took the second for a duplicate of the first)
         card(p, L::Keyboard, t!("HyperSearch kısayolu"), Some(keys_desc), pill),
+    ];
+    // (the keyboard hook is Windows' only, and with HyperSearch off there is nothing to open)
+    if cfg!(windows) && s.quick_search {
+        cards.push(card(
+            p,
+            L::Command,
+            t!("Windows tuşu HyperSearch'ü açsın"),
+            Some(t!("Windows tuşuna tek başına basmak Başlat yerine HyperSearch'ü açar. Win+E gibi kısayollar aynı kalır. rustyfiles çalışırken geçerlidir; tam ekran bir oyun ya da video öndeyken tuş Windows'undur.")),
+            sw("qs-win-key", p, s.quick_search_win_key, |s, v| s.quick_search_win_key = v),
+        ));
+    }
+    cards.extend([
         card(
             p,
             L::FolderSearch,
@@ -1948,7 +1960,7 @@ fn quick_search_cards(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement
             Some(t!("HyperSearch, ekranın üst kısmında açılan, yuvarlak köşeli dar bir çubuk olur")),
             sw("qs-bar", p, s.quick_search_bar, |s, v| s.quick_search_bar = v),
         ),
-    ];
+    ]);
     if s.quick_search_bar {
         cards.push(card(p, L::Move, t!("Çubuğun yeri"), Some(t!("Çubuğu simgesinden sürükleyin; simgeye çift tıklamak onu kendi yerine döndürür")), bar_place));
     }
