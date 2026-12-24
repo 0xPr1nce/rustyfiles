@@ -67,6 +67,8 @@ pub fn search_tap_wanted(role: Role, s: &Settings, dock_enabled: bool) -> bool {
 
 fn tap_opens_search(s: &Settings) -> bool {
     s.quick_search && s.quick_search_win_key
+}
+
 /// Whether Win+1 .. Win+0 open the dock's apps: the dock stands in for the taskbar, unless they are left to other programs.
 pub fn digits_wanted(role: Role, win_key: bool, dock_enabled: bool, leave: bool) -> bool {
     role == Role::Dock && win_key && dock_enabled && !leave
@@ -820,6 +822,8 @@ fn apply(cx: &mut App, role: Role) {
     // (Alt+` left to the program in front: issue 4712)
     let grave_left = cx.try_global::<Settings>().is_some_and(|s| s.dock_switcher_leave_grave);
     let (own_cc, own_notes) = cx.try_global::<Settings>().map_or((false, false), |s| (s.dock_own_control_centre, s.dock_own_notifications));
+    // (a window manager's workspaces on Win+1 .. Win+0: discussion 1622)
+    let leave_digits = cx.try_global::<Settings>().is_some_and(|s| s.dock_leave_digits);
     let host = cx.global_mut::<KeysHost>();
     let Some(shared) = &host.shared else { return };
     shared.set_combos(combos);
@@ -830,8 +834,6 @@ fn apply(cx: &mut App, role: Role) {
     shared.set_grave_left(grave_left);
     shared.set_chords_left(snip_left, win_v_left);
     let dock_keys = role == Role::Dock && win && dock_enabled;
-    // (a window manager's workspaces on Win+1 .. Win+0: discussion 1622)
-    let leave_digits = cx.try_global::<Settings>().is_some_and(|s| s.dock_leave_digits);
     shared.set_digits(digits_wanted(role, win, dock_enabled, leave_digits));
     shared.set_search(dock_keys && win_search);
     shared.set_panels(dock_keys && own_cc, dock_keys && own_notes);
@@ -871,6 +873,7 @@ fn apply(cx: &mut App, role: Role) {
             } else {
                 "keys: ready - a tap of the Windows key opens HyperSearch".to_string()
             };
+        }
         if combos {
             // (issue 4296)
             if snip_left { line.push_str("; Win+Shift+S is left to other programs"); }

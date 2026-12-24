@@ -136,6 +136,8 @@ pub fn capacity_line(free: &str, free_word: &str, total: &str) -> String {
 /// number. The size is embedded right to left (U+202B, U+202C); on Windows an isolate (U+2067) changed nothing here.
 pub fn size_after_name(size: &str) -> String {
     if first_strong_is_rtl(size) { format!("\u{202B}{size}\u{202C}") } else { size.to_owned() }
+}
+
 /// Puts an absolutely positioned column handle at the edge the column grows from: its right one, or its left one when the layout is
 /// right to left. rf-gpui does not mirror an absolute element with a `left` or `right` of its own, so a plain `right_0` left the
 /// handle at the column's fixed edge in Arabic, Hebrew and Persian. (issue 5608)
@@ -161,6 +163,9 @@ mod tests {
             assert_eq!(label.matches('\u{200e}').count(), 1 + 2 * path.matches(['\\', '/']).count());
         }
         assert_eq!(display_path(r"C:\Users\demo"), r"C:\Users\demo");
+    }
+
+    #[test]
     fn dragging_a_column_edge_outwards_widens_it_in_both_directions() {
         assert_eq!(widened(100., 140., false), 40.);
         assert_eq!(widened(100., 60., true), 40.);

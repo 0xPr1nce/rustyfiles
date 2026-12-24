@@ -15,7 +15,7 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL, THREAD_MODE_BACKGROUND_BEGIN, THREAD_MODE_BACKGROUND_END};
 use windows::Win32::UI::Shell::{
-    IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SIIGBF_INCACHEONLY,
+    IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
     SIIGBF_INCACHEONLY, SIIGBF_RESIZETOFIT, SIIGBF_THUMBNAILONLY,
 };
 use windows::core::PCWSTR;
@@ -44,6 +44,8 @@ pub enum Kind {
     /// one its sync provider hands the shell, as File Explorer shows it. The file itself is never read (that would download it);
     /// with no such picture, the type's icon. A file that was downloaded meanwhile is made as a `Thumbnail`.
     Cloud,
+    /// A thumbnail that Windows already has, never a request to read the original (an online-only file).
+    CachedThumbnail,
 }
 
 /// Whether the file at `path` is a cloud placeholder whose content is not on this PC: its attributes only (`GetFileAttributesW`
@@ -54,8 +56,6 @@ pub fn is_online_only_path(path: &Path) -> bool {
     // SAFETY: `w` ends in a zero
     let a = unsafe { GetFileAttributesW(PCWSTR(w.as_ptr())) };
     a != INVALID_FILE_ATTRIBUTES && crate::propcols::is_online_only(a)
-    /// A thumbnail that Windows already has, never a request to read the original (an online-only file).
-    CachedThumbnail,
 }
 
 /// Whether the shell has a thumbnail provider for files of this extension (lower case, no dot): one a program registered for the
@@ -392,7 +392,7 @@ fn shell_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
         },
         // (`Cloud` comes here only for a file that is no longer a placeholder: see `get_image`)
         Kind::ThumbnailOnly | Kind::Cloud => (get_thumb()?, false),
-        Kind::CachedThumbnail => unsafe { factory.GetImage(sz, SIIGBF(SIIGBF_THUMBNAILONLY.0 | SIIGBF_INCACHEONLY.0 | SIIGBF_BIGGERSIZEOK.0))? },
+        Kind::CachedThumbnail => (unsafe { factory.GetImage(thumb_sz, SIIGBF(SIIGBF_THUMBNAILONLY.0 | SIIGBF_INCACHEONLY.0 | SIIGBF_BIGGERSIZEOK.0))? }, false),
     };
     let r = hbitmap_to_bgra(hbmp, icon || folder);
     unsafe {

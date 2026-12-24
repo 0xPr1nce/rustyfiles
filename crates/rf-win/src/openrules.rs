@@ -135,8 +135,8 @@ pub fn open_many(files: Vec<std::path::PathBuf>, sort: SortSpec) {
     }
     let rules = rules();
     let ruled = |f: &Path| default_for(f, &rules, |p| p.is_dir()).is_some();
-    let (played, files) = for_the_player(files, |f| !ruled(f) && crate::neighbours::opens_in_media_player(f));
-    let (together, alone) = together_or_alone(resolved, |f| ruled(f) || opens_with_its_folder(f));
+    let (played, files) = for_the_player(resolved, |f| !ruled(f) && crate::neighbours::opens_in_media_player(f));
+    let (together, alone) = together_or_alone(files, |f| ruled(f) || opens_with_its_folder(f));
     let left = open_together(played).into_iter().chain(open_together(together));
     // Photos gets a separate folder query for each picture. Each needs the order of the list it came from (issue 2098).
     open_each(alone.into_iter().chain(left), sort, |f, key, ascending| {

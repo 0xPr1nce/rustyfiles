@@ -1,6 +1,6 @@
 use std::ffi::{OsStr, OsString};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
-use std::path::{Component, {Path, PathBuf, Prefix}, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 
 /// NUL-terminated UTF-16.
 pub fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
@@ -220,6 +220,8 @@ fn unopenable_error(name: &OsStr, is_folder: bool) -> anyhow::Error {
     } else {
         anyhow::anyhow!("Windows programs cannot open \"{name}\" because its name ends with a dot or a space; rename it to open it")
     }
+}
+
 /// `paths` with short names (`AAAAAA~1`) written as the items' own names. What Windows does not know stays as it is.
 ///
 /// WHY (issue 4924). The shell's drag object names an item past 260 characters in its short form, our own drags too: a folder moved
@@ -279,6 +281,8 @@ mod tests {
 
     fn verbatim(p: &Path) -> PathBuf {
         PathBuf::from(from_wide(&long_path(p)))
+    }
+
     /// Issue 4924. (A short name written out is tried with the engine: `fastcopy`.)
     #[test]
     fn a_name_that_only_looks_short_stays() {

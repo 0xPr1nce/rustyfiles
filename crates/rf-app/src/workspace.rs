@@ -7053,6 +7053,8 @@ impl Workspace {
         ];
         let at = window.mouse_position();
         crate::fluent_menu::show(Menu { quick: Vec::new(), items }, at, window, cx);
+    }
+
     /// Right-click on the Home (or "This PC") row: what Explorer offers on This PC.
     fn home_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use crate::fluent_menu::{Item, Menu, MenuIcon};
@@ -9345,6 +9347,9 @@ impl Workspace {
                     cx.listener(|this, _: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
                         this.network_menu(window, cx);
+                    }),
+                )
+            })
             .when(matches!(target3, Location::Home), |d| {
                 d.on_mouse_down(
                     MouseButton::Right,

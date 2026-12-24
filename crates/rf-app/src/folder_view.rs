@@ -11823,7 +11823,7 @@ impl FolderView {
                                 if cx.global::<crate::settings::Settings>().swipe_history {
                                     let pane = me.clone();
                                     window.on_mouse_event(move |ev: &ScrollEvent, phase, _, cx| {
-                                        use gpui_kit::gpui::TouchPhase;
+                                        use gpui::TouchPhase;
                                         use swipe::{Action, Swipe};
                                         if phase != DispatchPhase::Capture {
                                             return;
@@ -14459,6 +14459,8 @@ fn list_chrome(cx: &App) -> f32 {
 /// 1; in a grid the next one is beside it) and the list does not end there.
 fn arrow_has_neighbour(vi: usize, len: usize, row_step: isize, forward: bool) -> bool {
     row_step == 1 && if forward { vi + 1 < len } else { vi > 0 }
+}
+
 /// Where Settings puts the folders in a list sorted ascending or descending, as (folders first, files first). With
 /// "folders_follow_sort" on, a descending list has them at the other end, whatever it is sorted by, as in File Explorer
 /// (issue 5179); a list that mixes the two stays mixed.

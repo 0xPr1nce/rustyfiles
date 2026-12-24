@@ -326,7 +326,7 @@ impl PdfView {
         let have = self.images.get(&page).map(|(width, img)| (*width, img.clone()));
         // (the pane does not ask for a page before its width is known: one as wide as the window would be drawn for nothing)
         let ready = known > 0.0 || self.pane.is_none();
-        if asks_for(want, ready && have.as_ref().map(|(width, _)| *width), &self.pending, page, self.settling.is_none()) {
+        if ready && asks_for(want, have.as_ref().map(|(width, _)| *width), &self.pending, page, self.settling.is_none()) {
             self.pending.insert((page, want));
             let _ = self.req.send((page, want));
         }
@@ -398,6 +398,8 @@ mod tests {
     fn pdf_margins_follow_borderless_setting() {
         assert_eq!(pdf_margins(false), (PAD, GAP));
         assert_eq!(pdf_margins(true), (0.0, 4.0));
+    }
+
     use super::{HashSet, asks_for, page_pixels};
 
     /// Issue 5563: a page is rendered as wide as it is shown, not wider and shrunk, on a scaled display too.

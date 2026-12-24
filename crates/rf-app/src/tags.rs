@@ -141,7 +141,7 @@ pub fn menu_items(paths: &[PathBuf], cx: &App) -> Vec<crate::fluent_menu::Item> 
 }
 
 /// The colours a tag can have; a new one gets the next of them.
-const COLORS: [(&str, u32); 8] = [
+pub(crate) const COLORS: [(&str, u32); 8] = [
     ("Kırmızı", 0xFF453A),
     ("Turuncu", 0xFF9F0A),
     ("Sarı", 0xFFD60A),

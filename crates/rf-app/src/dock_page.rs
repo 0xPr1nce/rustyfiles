@@ -903,6 +903,8 @@ pub(crate) fn entries() -> Vec<Entry> {
             t!("Dock'ta gösterilmeyecek uygulamalar (örneğin chrome.exe, Spotify)"),
             None,
             Control::Apps(|s| s.dock_ignored_apps.as_str(), |s, v| s.dock_ignored_apps = v),
+        ),
+        e(
             "dock-hyperisland-hide-music-fullscreen",
             "dock_hyperisland_hide_music_fullscreen",
             Middle,

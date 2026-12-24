@@ -3886,6 +3886,10 @@ mod thumbnail_tests {
         assert!(!s.thumbnails_for(true) && !s.thumbnails_for(false));
         s.hide_folder_thumbnails = false;
         assert!(!s.thumbnails_for(true) && !s.thumbnails_for(false));
+    }
+}
+
+#[cfg(test)]
 mod layout_direction_tests {
     // (named, not `super::*`: the GPUI kit's own `test` attribute would stand in for the standard one)
     use super::{Lang, LayoutDirection, Settings};

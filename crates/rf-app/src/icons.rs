@@ -433,6 +433,9 @@ mod category_tests {
         assert!(may_have_thumbnail(&family));
         let plain = rf_core::Entry::new("chair.rustyfilesnosuchtype", EntryKind::File, 1, 0, 0, 0);
         assert!(!may_have_thumbnail(&plain));
+    }
+
+    #[test]
     #[cfg(windows)]
     fn online_only_supported_types_use_cached_thumbnail_instead_of_data_decode() {
         use rf_core::entry::{Entry, EntryKind, attrs};
