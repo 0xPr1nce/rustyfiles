@@ -14,6 +14,8 @@
 //! A last line of three characters or fewer is never left on its own (the user, 2026-12-24: "Bu bilgisaya" / "r" on the desktop):
 //! the break moves back, to an earlier place where a name can be broken if the rest then fits on the next line ("Bu" /
 //! "bilgisayar"), or else far enough that four characters go down.
+//! A name a few pixels too wide for one line still gets one line: [`wrap_with_slack`] lets a single line run into the tile's side
+//! room (the user, 2026-12-24: "Bu bilgisayar" on one line, "birkaç pikseli esnetebilir").
 
 pub const NORMAL_LINES: usize = 2;
 pub const FOCUSED_LINES: usize = 8;
@@ -120,6 +122,15 @@ fn avoid_orphan(rest: &str, cut: usize, max_w: f32, measure: &dyn Fn(&str) -> f3
     if keep > ORPHAN_MAX { ends[keep] } else { cut }
 }
 
+/// [`wrap`], except that a name that fits within `one_line_w` (a little more than `max_w`) stays on one line.
+pub fn wrap_with_slack(text: &str, max_w: f32, one_line_w: f32, limit: usize, measure: &dyn Fn(&str) -> f32) -> Vec<String> {
+    let t = text.trim();
+    if measure(t) <= one_line_w.max(max_w) {
+        return vec![t.to_string()];
+    }
+    wrap(text, max_w, limit, measure)
+}
+
 pub fn wrap(text: &str, max_w: f32, limit: usize, measure: &dyn Fn(&str) -> f32) -> Vec<String> {
     let mut rest = text.trim();
     let mut lines = Vec::new();
@@ -185,6 +196,14 @@ mod tests {
             let lines = wrap(name, 12.0, FOCUSED_LINES, &unit);
             assert!(lines.len() == 1 || lines.last().unwrap().chars().count() > 3, "{lines:?}");
         }
+    }
+
+    #[test]
+    fn a_name_a_little_too_wide_keeps_one_line_within_the_slack() {
+        assert_eq!(wrap_with_slack("Bu bilgisayar", 12.0, 14.0, NORMAL_LINES, &unit), ["Bu bilgisayar"]);
+        // beyond the slack it wraps as before
+        assert_eq!(wrap_with_slack("Bu bilgisayar", 12.0, 12.5, NORMAL_LINES, &unit), ["Bu", "bilgisayar"]);
+        assert_eq!(wrap_with_slack("Notes.txt", 12.0, 12.0, NORMAL_LINES, &unit), ["Notes.txt"]);
     }
 
     #[test]
