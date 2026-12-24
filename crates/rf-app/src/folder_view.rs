@@ -6140,6 +6140,21 @@ impl FolderView {
         true
     }
 
+    /// Down (`forward`) and Up in the rename box, with "rename_arrows" on: the name is applied and the item below (above) is renamed
+    /// (issue 5137). True when the key was meant for that, also at the ends of the list, where it does nothing: the list's own arrows
+    /// stop there too. (The wrapped box of the tiles keeps the arrows for its lines and never comes here.)
+    fn rename_arrow(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !cx.global::<crate::settings::Settings>().rename_arrows || self.multi.is_some() {
+            return false;
+        }
+        let Some(ei) = self.renaming.as_ref().map(|(i, _)| *i) else { return false };
+        let at = self.visible.iter().position(|&i| i == ei);
+        if at.is_some_and(|vi| arrow_has_neighbour(vi, self.visible.len(), self.row_step(), forward)) {
+            self.rename_step(forward, window, cx);
+        }
+        true
+    }
+
     fn select_only(&mut self, vi: usize) {
         self.selected.clear();
         self.focus_walk = false;
@@ -14238,6 +14253,12 @@ const LIST_MEASURE_MOST: usize = 4000;
 fn list_chrome(cx: &App) -> f32 {
     LIST_CELL_CHROME + if cx.global::<crate::settings::Settings>().show_checkboxes { 16. + 8. } else { 0. }
 }
+/// Whether the item before or after `vi` in a list of `len` is the one above or below it: the items stand one below another (`row_step`
+/// 1; in a grid the next one is beside it) and the list does not end there.
+fn arrow_has_neighbour(vi: usize, len: usize, row_step: isize, forward: bool) -> bool {
+    row_step == 1 && if forward { vi + 1 < len } else { vi > 0 }
+}
+
 /// How wide the column of an item being renamed stands: its own width, or the typed name with what a cell adds to
 /// it, within the column limits every other column keeps (issue 4639).
 fn rename_column_width(base: f32, typed: f32, chrome: f32) -> f32 {
@@ -14639,16 +14660,18 @@ impl Render for FolderView {
                     cx.propagate();
                 }
             }))
-            .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
-                if this.bin_key_move(1, false, cx) {
+            .on_action(cx.listener(|this, _: &SelectNext, window, cx| {
+                if this.rename_arrow(true, window, cx) {
+                } else if this.bin_key_move(1, false, cx) {
                 } else if !this.home_arrow(HomeMove::Down, cx) {
                     // (from the ".." row the keyboard comes down onto the first item: with no cursor a move down goes there)
                     this.parent_focus = false;
                     this.key_move(this.row_step(), cx)
                 }
             }))
-            .on_action(cx.listener(|this, _: &SelectPrev, _, cx| {
-                if this.bin_key_move(-1, false, cx) {
+            .on_action(cx.listener(|this, _: &SelectPrev, window, cx| {
+                if this.rename_arrow(false, window, cx) {
+                } else if this.bin_key_move(-1, false, cx) {
                 } else if !this.home_arrow(HomeMove::Up, cx) {
                     // Settings → "parent_row": Up from the first row goes onto the ".." row, as in Total Commander, and Up there
                     // stays there (with no cursor a move up would go to the last item)
@@ -15424,6 +15447,15 @@ mod rename_column_tests {
     use super::{LIST_COL_MAX, LIST_COL_MIN, rename_column_width};
 
     /// Issue 4639: renaming a short name in the List kept the narrow column, so the longer new name was cut off.
+    #[test]
+    fn the_arrows_in_the_rename_box_stop_at_the_ends_and_leave_grids_alone() {
+        let to = |vi, step, forward| super::arrow_has_neighbour(vi, 3, step, forward);
+        assert!(to(0, 1, true) && to(1, 1, true) && to(1, 1, false) && to(2, 1, false));
+        assert!(!to(2, 1, true), "no item below the last");
+        assert!(!to(0, 1, false), "none above the first");
+        assert!(!to(0, 4, true), "in a grid the next item is beside this one");
+    }
+
     #[test]
     fn the_rename_column_grows_with_the_typed_name() {
         let chrome = 56.;

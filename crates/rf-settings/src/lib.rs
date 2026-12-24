@@ -1808,6 +1808,9 @@ pub struct Settings {
     /// A new file or folder opens its inline rename box as soon as it is listed, its name selected, so the name can be typed
     /// right away (discussion 2907). On by default, matching Explorer; off: the new item is only selected.
     pub rename_new_item: bool,
+    /// In the rename box Down and Up apply the name and edit the next or the previous item's, as Tab and Shift+Tab always do
+    /// (issue 5137). Off by default.
+    pub rename_arrows: bool,
     pub select_on_hover: bool,
     /// Each tab as wide as its name (within the usual limits) instead of all tabs equally wide. Issue 119.
     pub tabs_fit_names: bool,
@@ -2805,6 +2808,7 @@ impl Default for Settings {
             fix_name_characters: true,
             rename_several_in_place: false,
             rename_new_item: true,
+            rename_arrows: false,
             select_on_hover: false,
             tabs_fit_names: false,
             vertical_tabs: false,
