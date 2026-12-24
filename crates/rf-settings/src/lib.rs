@@ -2332,6 +2332,9 @@ pub struct Settings {
     pub dock_leave_win_shift_s: bool,
     /// The same for Win+V and a clipboard manager. Our own clipboard history (`shell_clip_panel`) still takes the key while it is on.
     pub dock_leave_win_v: bool,
+    /// Win+1 .. Win+0 are left to other programs (a window manager's workspaces) instead of opening the dock's apps (off: the
+    /// dock takes them, as the taskbar does). The rest of the Windows key stays the dock's.
+    pub dock_leave_digits: bool,
     /// Our Alt+Tab switcher stands on liquid glass (on, as it always has; issue 1874). Off, the switcher opens on a solid opaque
     /// panel instead: no glass engine, no transparency, whatever the main window's backdrop and Windows' own transparency say.
     #[serde(skip_serializing_if = "is_true")]
@@ -3049,6 +3052,7 @@ impl Default for Settings {
             dock_switcher_leave_grave: false,
             dock_leave_win_shift_s: false,
             dock_leave_win_v: false,
+            dock_leave_digits: false,
             dock_switcher_glass: true,
             dock_app_badges: false,
             dock_attention_bounce: false,

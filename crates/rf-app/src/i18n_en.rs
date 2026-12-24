@@ -2740,6 +2740,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Uygulamayı başlat", "Start the app"),
     ("Dock'a sabitle", "Pin to the dock"),
     ("Alt+Tab'da fare kartı seçsin", "Alt+Tab: the mouse chooses a card"),
+    ("Win+sayı diğer programlara kalsın", "Leave Win+number to other programs"),
+    ("Açıkken Win+1 … Win+9 ve Win+0 Dock'taki uygulamaları açmaz: tuşlar diğer programların kısayollarına gider. Windows tuşunun diğer işlevleri değişmez.", "When on, Win+1 to Win+9 and Win+0 do not open the Dock's apps: the keys go to other programs' shortcuts. The rest of the Windows key does not change."),
     ("Alt+` diğer programlara kalsın", "Leave Alt+` to other programs"),
     ("Win+Shift+S diğer programlara kalsın", "Leave Win+Shift+S to other programs"),
     ("rustyfiles Explorer'ın yerine çalışırken Win+Shift+S ekran alıntısını başlatmaz; tuşu kullandığınız ekran görüntüsü programı alır. Alıntı, denetim merkezindeki düğmesinden açılmaya devam eder.", "While rustyfiles runs in place of Explorer, Win+Shift+S does not start the screen snip; the key goes to the screenshot program you use. The snip still opens from its button in the control centre."),

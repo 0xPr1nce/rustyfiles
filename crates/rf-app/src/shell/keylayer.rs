@@ -67,6 +67,9 @@ pub fn search_tap_wanted(role: Role, s: &Settings, dock_enabled: bool) -> bool {
 
 fn tap_opens_search(s: &Settings) -> bool {
     s.quick_search && s.quick_search_win_key
+/// Whether Win+1 .. Win+0 open the dock's apps: the dock stands in for the taskbar, unless they are left to other programs.
+pub fn digits_wanted(role: Role, win_key: bool, dock_enabled: bool, leave: bool) -> bool {
+    role == Role::Dock && win_key && dock_enabled && !leave
 }
 
 /// Whether the replacement-shell chords are ours: the Windows-key switch is on and Explorer is absent
@@ -827,7 +830,9 @@ fn apply(cx: &mut App, role: Role) {
     shared.set_grave_left(grave_left);
     shared.set_chords_left(snip_left, win_v_left);
     let dock_keys = role == Role::Dock && win && dock_enabled;
-    shared.set_digits(dock_keys);
+    // (a window manager's workspaces on Win+1 .. Win+0: discussion 1622)
+    let leave_digits = cx.try_global::<Settings>().is_some_and(|s| s.dock_leave_digits);
+    shared.set_digits(digits_wanted(role, win, dock_enabled, leave_digits));
     shared.set_search(dock_keys && win_search);
     shared.set_panels(dock_keys && own_cc, dock_keys && own_notes);
     // (the chords above each have a switch of their own: only the tap comes with `search_tap`)
@@ -1049,6 +1054,15 @@ mod win_e_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_dock_takes_win_and_a_digit_unless_they_are_left_to_others() {
+        use super::{Role, digits_wanted};
+        assert!(digits_wanted(Role::Dock, true, true, false));
+        assert!(!digits_wanted(Role::Dock, true, true, true), "left to other programs");
+        assert!(!digits_wanted(Role::Dock, false, true, false));
+        assert!(!digits_wanted(Role::Dock, true, false, false));
+    }
+
     // (explicit names: `super::*` would bring in the toolkit's own `test` attribute, which replaces the standard one)
     use super::{Actions, Settings, clip_panel_takes, combos_wanted, handle, is_windows_start, log_only_from, ready_line, wanted, windows_switcher_takes_full_screen};
     use rf_win::shellhost::input_panel::View;
