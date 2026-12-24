@@ -158,6 +158,12 @@ pub(crate) fn entries() -> Vec<Entry> {
             None,
             Control::Switch(|s| s.desktop_live_wallpaper, |s, v| s.desktop_live_wallpaper = v),
         ),
+        e(
+            "desktop-hide-arrows", "desktop_hide_arrows", General, L::Link,
+            t!("Masaüstünde kısayol oklarını gizle"),
+            t!("Klasörlerdeki okları değiştirmez. Dosyalar sayfasında gizlenen oklar burada da gizli kalır."), None,
+            Control::Switch(|s| s.desktop_hide_arrows, |s, v| s.desktop_hide_arrows = v),
+        ),
         // A request that is taken once: see `Settings::desktop_copy_windows` (the desktop process clears it when it has copied).
         e(
             "desktop-copy-windows",
@@ -320,7 +326,7 @@ mod tests {
         let g = grouped(&entries());
         assert_eq!(g.iter().map(|(s, _)| *s).collect::<Vec<_>>(), Section::ALL.to_vec());
         let fields = |sec: Section| g.iter().find(|(s, _)| *s == sec).map(|(_, v)| v.iter().map(|e| e.field).collect::<Vec<_>>()).unwrap();
-        assert_eq!(fields(Section::General), ["shell_desktop_cover", "desktop_show_icons", "desktop_corner_radius", "desktop_live_wallpaper", "desktop_copy_windows"]);
+        assert_eq!(fields(Section::General), ["shell_desktop_cover", "desktop_show_icons", "desktop_corner_radius", "desktop_live_wallpaper", "desktop_hide_arrows", "desktop_copy_windows"]);
         assert_eq!(
             fields(Section::Icons),
             ["desktop_icon_this_pc", "desktop_icon_user_files", "desktop_icon_network", "desktop_icon_recycle_bin", "desktop_icon_control_panel"]
@@ -402,9 +408,9 @@ mod tests {
 
     #[test]
     fn the_desktop_comes_with_the_dock_unless_windows_own_is_kept_and_every_other_choice_is_a_dropdown() {
-        // three switches: "use Windows' own desktop", live wallpaper support, and the one-time request to copy Windows' layout. Everything else here is the desktop's own choices, saved before the desktop runs
+        // Four switches: desktop shortcut arrows, "use Windows' own desktop", live wallpaper support, and the one-time request to copy Windows' layout. Everything else here is the desktop's own choices, saved before the desktop runs
         let switches: Vec<Entry> = entries().into_iter().filter(|e| matches!(e.control, Control::Switch(..))).collect();
-        assert_eq!(switches.iter().map(|e| e.field).collect::<Vec<_>>(), ["shell_desktop_cover", "desktop_live_wallpaper", "desktop_copy_windows"]);
+        assert_eq!(switches.iter().map(|e| e.field).collect::<Vec<_>>(), ["shell_desktop_cover", "desktop_live_wallpaper", "desktop_hide_arrows", "desktop_copy_windows"]);
         assert_eq!(entries()[0].field, "shell_desktop_cover", "first on the page: it decides whether the rest does anything");
         // the desktop runs with the dock and stops with it
         let on = Settings { dock_enabled: true, ..Default::default() };
