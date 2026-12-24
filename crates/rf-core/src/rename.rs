@@ -125,6 +125,10 @@ fn title_case(s: &str) -> String {
 
 fn format_date(ms: i64) -> String {
     use chrono::{DateTime, Local};
+    // 0 is an unknown time (a creation time the system does not give), not 1 January 1970
+    if ms == 0 {
+        return String::new();
+    }
     DateTime::from_timestamp_millis(ms)
         .map(|d| d.with_timezone(&Local).format("%Y-%m-%d").to_string())
         .unwrap_or_default()
@@ -357,8 +361,9 @@ pub fn plan(pairs: &[(String, String)], tmp: impl Fn(usize) -> String) -> Vec<St
 /// A name typed or pasted with characters Windows does not allow, made into one it does, the way a person would have written it:
 /// a colon becomes " - " ("Episode 1: The Beginning" is "Episode 1 - The Beginning"), a slash, a backslash and a bar become "-" (so
 /// "1/2" stays readable as "1-2" instead of turning into "12"), a double quote becomes a single one, and `* ? < >` and control
-/// characters go. Runs of spaces are made one, and the spaces and dots Windows takes off a name's end go too. A name that is fine is
-/// given back as it is.
+/// characters go. Runs of spaces are made one, and the spaces and dots Windows takes off a name's end go too, as do the spaces in
+/// front of the extension ("doc2   .docx" is "doc2.docx", as File Explorer makes it: a name pasted from a page or a mail often brings
+/// them). A name that is fine is given back as it is.
 ///
 /// Issue 370: a single such character made the rename fail, and what had been typed was lost. Explorer only says the name is wrong.
 pub fn tidy_name(name: &str) -> String {
@@ -379,7 +384,12 @@ pub fn tidy_name(name: &str) -> String {
             single.push(c);
         }
     }
-    single.trim_start().trim_end_matches([' ', '.']).to_string()
+    let name = single.trim_start().trim_end_matches([' ', '.']);
+    // (only before the last dot, and not when nothing else is in front of it: " .gitignore" lost its space above already)
+    match name.rfind('.') {
+        Some(dot) if name[..dot].ends_with(' ') && !name[..dot].trim_end().is_empty() => format!("{}{}", name[..dot].trim_end(), &name[dot..]),
+        _ => name.to_string(),
+    }
 }
 
 // ------------------------------------------------------------------ several names edited in place at once (issue 435)
@@ -486,6 +496,9 @@ mod tests {
         assert_eq!(tidy_name("trailing dots..  "), "trailing dots");
         assert_eq!(tidy_name("a\tb"), "ab", "control characters go");
         assert_eq!(tidy_name("fine name.txt"), "fine name.txt", "a good name is left as it is");
+        assert_eq!(tidy_name("doc2   .docx"), "doc2.docx", "spaces before the extension go, as in File Explorer");
+        assert_eq!(tidy_name("a .b.txt"), "a .b.txt", "only before the last dot");
+        assert_eq!(tidy_name("photo 1 . jpg"), "photo 1. jpg");
         assert_eq!(tidy_name("???"), "", "nothing left: the caller says so");
     }
 
@@ -521,6 +534,8 @@ mod tests {
         let day = 1_700_000_000_000; // 2023-11-14/15 depending on the zone
         assert!(fill_tokens("{date}", 1, day, 0).starts_with("2023-11-1"));
         assert_eq!(fill_tokens("{today}", 1, 0, 0), chrono::Local::now().format("%Y-%m-%d").to_string());
+        // 0 is an unknown time, not 1 January 1970
+        assert_eq!(fill_tokens("{created}_{date}_{n}", 1, 0, 0), "__1");
     }
 
     fn items(n: &[&str]) -> Vec<RenameItem> {
@@ -564,6 +579,9 @@ mod tests {
         let today = chrono::Local::now().format("%Y-%m-%d").to_string();
         assert!(r[0].starts_with("2020-09-1"), "{r:?}");
         assert!(r[0].contains(&format!("_{today}")), "{r:?}");
+        // an unknown creation time leaves the token empty, not 1970-01-01
+        let it = vec![RenameItem::new("a.txt", false, 1_700_000_000_000)];
+        assert_eq!(ok(compute(&it, &pat("{created}{name}", 1, 1))), ["a.txt"]);
     }
 
     #[test]

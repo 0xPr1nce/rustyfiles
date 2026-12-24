@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use futures::channel::oneshot;
-use gpui_kit::*;
+use gpui::*;
 use rf_core::Location;
 use rf_core::desktop::items::{ItemId, Origin};
 use rf_core::desktop::virtuals::VirtualKind;
@@ -315,14 +315,15 @@ impl DesktopView {
 
     pub(super) fn open_terminal_here(&mut self) {
         if let Some(dir) = self.backend.as_ref().and_then(|b| b.target_dir()) {
-            let spawned = std::thread::Builder::new().name("rf-op-terminal".into()).spawn(move || {
-                if let Err(e) = rf_win::shell::open_terminal(&dir) {
-                    log::warn!("desktop: terminal: {e:#}");
-                }
-            });
-            if let Err(e) = spawned {
-                log::warn!("desktop: could not start a terminal: {e}");
-            }
+            // (the folder view's path: inalterm when it is the terminal chosen, off the UI thread; a Discord report, 2026-12-19)
+            crate::ctx_menu::open_terminal(dir);
+        }
+    }
+
+    /// "Open in terminal as administrator" on the desktop's empty space.
+    pub(super) fn open_terminal_admin_here(&mut self) {
+        if let Some(dir) = self.backend.as_ref().and_then(|b| b.target_dir()) {
+            crate::ctx_menu::open_terminal_admin(dir);
         }
     }
 
