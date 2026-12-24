@@ -552,18 +552,19 @@ impl ImageCache {
     /// A list row's picture (Details, Columns): a folder shows what is in it, as Explorer's medium icons do, brought to the row
     /// icon's size on the worker; files, and a folder until its preview has come (or when `previews` is off: Settings › "Show
     /// thumbnails"), get `icon` as before. A folder Windows gives no preview for (an empty one, a customised one) keeps its icon.
-    pub fn row_picture(&mut self, dir: &Path, e: &Entry, previews: bool, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+    /// `side`: the square it is drawn in, in the interface's pixels (`icons::row_icon_side`).
+    pub fn row_picture(&mut self, dir: &Path, e: &Entry, side: u32, previews: bool, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
         if previews
             && e.is_dir()
             && let Some(p) = {
                 // (at least 32 px: Windows draws a folder's contents only from its medium size up)
-                let px = ICON_PX.max(row_icon_px());
+                let px = ICON_PX.max(ui_px(side));
                 self.thumbnail_fit(dir, e, px, px, cx)
             }
         {
             return Some(p);
         }
-        self.icon(dir, e, cx)
+        self.icon_sized(dir, e, ui_px(side), cx)
     }
 
     /// Icon at an explicit pixel size (e.g. Grid/Cards/Desktop tiles when content thumbnails are off).

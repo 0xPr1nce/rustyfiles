@@ -4,11 +4,11 @@
 use crate::t;
 use crate::image_cache::ImageCache;
 use crate::settings::{PlaceholderIconsPref, Settings};
-use gpui::{AnyElement, App, Entity, InteractiveElement, IntoElement, Pixels, Styled, img};
+use gpui::{AnyElement, App, Entity, InteractiveElement, IntoElement, Pixels, Styled, img, px};
 #[cfg(windows)]
 use gpui::{ParentElement, div};
 use rf_core::Entry;
-use rf_ui::{Icon, IconName as L, LoadingIcon, tokens::icon};
+use rf_ui::{Icon, IconName as L, LoadingIcon};
 use std::path::Path;
 
 pub fn loading_icon(side: Pixels, dark: bool, fallback: Option<Category>) -> AnyElement {
@@ -20,12 +20,41 @@ pub struct RowIcons {
     previews: bool,
     windows: PlaceholderIconsPref,
     dark: bool,
+    /// The square the icons are drawn in (see [`row_icon_side`]).
+    pub side: Pixels,
+}
+
+/// How wide the icon of a list row is, `row_h` the row's height: 16 px, and with a larger "Text size" as much larger as the text is
+/// (issue 4700: beside Extra large names the icons looked lost). Never under 16, the smallest size Windows has a drawing for, and
+/// never so large that a tight row has no air left around it. File Explorer's measures keep Explorer's 16, as they keep its text.
+pub fn row_icon_side(row_h: Pixels) -> Pixels {
+    let scale = if crate::settings::explorer_metrics() { 1. } else { crate::settings::text_scale() };
+    px(row_icon_side_at(scale, f32::from(row_h)))
+}
+
+fn row_icon_side_at(text_scale: f32, row_h: f32) -> f32 {
+    (16. * text_scale).round().min(row_h - 4.).max(16.)
+}
+
+#[cfg(test)]
+mod row_icon_tests {
+    use super::row_icon_side_at;
+
+    #[test]
+    fn a_row_icon_grows_with_the_text_and_stays_inside_its_row() {
+        assert_eq!(row_icon_side_at(1., 30.), 16.);
+        assert_eq!(row_icon_side_at(1.25, 30.), 20.);
+        assert_eq!(row_icon_side_at(0.75, 30.), 16., "smaller text keeps the icon");
+        assert_eq!(row_icon_side_at(1.25, 22.), 18., "the tightest row keeps 2 px above and below");
+        assert_eq!(row_icon_side_at(1.25, 20.), 16.);
+        assert_eq!(row_icon_side_at(1., 20.), 16., "nothing changes at the usual text size");
+    }
 }
 
 impl RowIcons {
-    pub fn new(settings: &Settings, dark: bool) -> Self {
+    pub fn new(settings: &Settings, dark: bool, row_h: Pixels) -> Self {
         // (only a folder's row shows what is in it; a file's is its icon either way)
-        Self { previews: settings.thumbnails_for(true), windows: settings.windows_placeholder_icons, dark }
+        Self { previews: settings.thumbnails_for(true), windows: settings.windows_placeholder_icons, dark, side: row_icon_side(row_h) }
     }
 
     fn fallback(&self, is_dir: bool, classify: impl FnOnce() -> Category) -> Option<Category> {
@@ -34,17 +63,17 @@ impl RowIcons {
 
     pub fn render(&self, images: &Entity<ImageCache>, dir: Option<&Path>, e: &Entry, animated_row: Option<usize>, cx: &mut App) -> AnyElement {
         let Some(dir) = dir else {
-            return loading_icon(icon::MD, self.dark, self.fallback(e.is_dir(), || category(e)));
+            return loading_icon(self.side, self.dark, self.fallback(e.is_dir(), || category(e)));
         };
         images.update(cx, |cache, cx| {
             // Classifying a .ts file can start a video probe. Only a visible fallback needs it.
-            let Some(im) = cache.row_picture(dir, e, self.previews, cx) else {
+            let Some(im) = cache.row_picture(dir, e, f32::from(self.side) as u32, self.previews, cx) else {
                 let fallback = self.fallback(e.is_dir(), || cache.entry_category(dir, e, cx));
-                return loading_icon(icon::MD, self.dark, fallback);
+                return loading_icon(self.side, self.dark, fallback);
             };
             // An animated pack icon keeps its frame under the Details row's id.
             let id = animated_row.filter(|_| im.frame_count() > 1);
-            let picture = img(im).size(icon::MD).flex_shrink_0();
+            let picture = img(im).size(self.side).flex_shrink_0();
             match id {
                 Some(row) => picture.id(("anim-row-icon", row)).into_any_element(),
                 None => picture.into_any_element(),
@@ -389,7 +418,7 @@ mod category_tests {
             (P::Files, Some(Category::Folder), None),
             (P::All, None, None),
         ] {
-            let rows = RowIcons { previews: true, windows, dark: false };
+            let rows = RowIcons { previews: true, windows, dark: false, side: gpui::px(16.) };
             assert_eq!(rows.fallback(true, || folder.expect("unexpected folder lookup")), folder);
             assert_eq!(rows.fallback(false, || file.expect("unexpected file probe")), file);
         }
