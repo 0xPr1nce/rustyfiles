@@ -1365,6 +1365,8 @@ fn transfer_now(
         }) {
             return Ok(false);
         }
+        // (a drop names items past 260 characters by their short names: the pane they leave is found by the real ones, issue 4924)
+        let sources = rf_win::wide::long_names(&sources);
         let _arriving = Arriving::bringing(&dest, &sources);
         noted.note(kind, &sources, &dest);
         t.set_verify(verify);
