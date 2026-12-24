@@ -1,7 +1,10 @@
 //! Type-specific file actions from Files' context menu: set as desktop background, install a
 //! font (for the current user — no administrator rights, no UAC). Blocking: off the UI thread.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::Graphics::Gdi::AddFontResourceW;
@@ -61,9 +64,32 @@ pub fn has_verb(p: &Path, verb: &str) -> bool {
     })
 }
 
-/// Whether the file can be printed: by the program its type opens with, or by another one registered for the type.
+/// How long `can_print` keeps its answer for a type: a program installed or removed meanwhile is seen after this.
+const PRINT_FRESH: Duration = Duration::from_secs(60);
+
+/// Whether a type can be printed, by its extension in lower case, and when that was looked up.
+type PrintAnswers = HashMap<String, (Instant, bool)>;
+
+/// Whether the file can be printed: by the program its type opens with, or by another one registered for the type. Asked on the
+/// interface thread for every selected file while the menu is built, so a type is looked up once and its answer kept for a while: the
+/// lookup reads the registry and checks on the disk that the programs are still there.
 pub fn can_print(p: &Path) -> bool {
-    has_verb(p, "print") || other_print_class(p).is_some()
+    static ANSWERS: LazyLock<Mutex<PrintAnswers>> = LazyLock::new(Default::default);
+    let Some(ext) = p.extension() else { return false };
+    let mut answers = ANSWERS.lock().unwrap_or_else(|e| e.into_inner());
+    print_answer(&mut answers, ext.to_string_lossy().to_lowercase(), Instant::now(), || has_verb(p, "print") || other_print_class(p).is_some())
+}
+
+/// The kept answer for `ext` while it is fresh, else a new one from `look_up`.
+fn print_answer(answers: &mut PrintAnswers, ext: String, now: Instant, look_up: impl FnOnce() -> bool) -> bool {
+    if let Some(&(at, yes)) = answers.get(&ext)
+        && now.duration_since(at) < PRINT_FRESH
+    {
+        return yes;
+    }
+    let yes = look_up();
+    answers.insert(ext, (now, yes));
+    yes
 }
 
 /// Prints the files. Those whose own program prints go to it together, as from Explorer's menu; each of the others goes to a program
@@ -84,7 +110,8 @@ pub fn print(owner: windows::Win32::Foundation::HWND, files: Vec<PathBuf>, scree
 
 /// The class of a program that prints this type when the one it opens with cannot (issue 4992: browsers register no print command,
 /// so a PDF that opens in one had no Print although a PDF reader was installed). The programs offered to this user come first, then
-/// those of the PC. Registry reads only.
+/// those of the PC. Reads the registry and looks for the programs on the disk: the interface thread asks `can_print`, which keeps
+/// the answer.
 fn other_print_class(p: &Path) -> Option<String> {
     use windows_registry::{CLASSES_ROOT, CURRENT_USER};
     let ext = format!(".{}", p.extension()?.to_string_lossy());
@@ -220,6 +247,21 @@ mod tests {
         assert!(!can_print(Path::new("no-extension")));
         // (what this PC answers for a PDF depends on the programs on it)
         println!("print for .pdf: own {}, other {:?}", has_verb(Path::new("a.pdf"), "print"), other_print_class(Path::new("a.pdf")));
+    }
+
+    #[test]
+    fn a_type_is_asked_for_printing_once_until_its_answer_is_old() {
+        let (mut kept, start) = (PrintAnswers::new(), Instant::now());
+        assert!(print_answer(&mut kept, "pdf".into(), start, || true));
+        // 31 more files of the type: nothing is looked up
+        for _ in 0..31 {
+            assert!(print_answer(&mut kept, "pdf".into(), start, || panic!("asked again")));
+        }
+        // a "no" is kept as well, and each type has its own answer
+        assert!(!print_answer(&mut kept, "xyz".into(), start, || false));
+        assert!(!print_answer(&mut kept, "xyz".into(), start, || panic!("asked again")));
+        // the program was removed: seen once the answer is old
+        assert!(!print_answer(&mut kept, "pdf".into(), start + PRINT_FRESH, || false));
     }
 
     #[test]
