@@ -14483,6 +14483,26 @@ impl Render for FolderView {
                     cx.emit(FolderEvent::OpenInNewWindow(Location::Path(d)));
                 }
             }))
+            .on_action(cx.listener(|this, _: &OpenSelectedInNewTab, window, cx| {
+                if this.renaming.is_some() {
+                    // in the rename box Shift+Enter applies the name, as Enter does, and opens nothing
+                    this.commit_rename(window, cx);
+                    return;
+                }
+                // Shift+Enter (issue 5113): the same folders the context menu's "Open in new tab" row takes, a browsable
+                // archive among them, or this folder with none selected, as Ctrl+Alt+Enter does for a new window
+                let sel = this.selection_with_kind();
+                let mut dirs: Vec<PathBuf> = sel.iter().filter(|(_, d)| *d).map(|(p, _)| p.clone()).take(8).collect();
+                if dirs.is_empty() && sel.len() == 1 && cx.global::<crate::settings::Settings>().browse_archives && crate::archive_view::is_browsable(&sel[0].0) {
+                    dirs.push(sel[0].0.clone());
+                }
+                if dirs.is_empty() && this.selected.is_empty() {
+                    cx.emit(FolderEvent::OpenInNewTab(this.location().clone()));
+                }
+                for d in dirs {
+                    cx.emit(FolderEvent::OpenInNewTab(Location::Path(d)));
+                }
+            }))
             .on_action(cx.listener(|this, _: &Properties, _, cx| {
                 // Home: the tile a click selected (a drive, a pinned folder, a recent item) is what Alt+Enter is about, whatever
                 // Settings says about the recent items' menu (issue 1456: Alt+Enter on a selected drive did nothing)
