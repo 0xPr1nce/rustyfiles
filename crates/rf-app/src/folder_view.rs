@@ -4290,6 +4290,19 @@ impl FolderView {
                         let _ = tx.unbounded_send(Msg::Done(Ok(n)));
                         return;
                     }
+                    // inside an archive there is nothing on the disk to search: its entries are (issue 2993)
+                    if let Some((archive, inner)) = crate::archive_view::split(&root) {
+                        let (archive, inner) = crate::archive_view::resolved(archive, inner);
+                        let matcher = rf_win::search::Matcher::new(&crate::search_kinds::expand(&query));
+                        let r = crate::archive_view::search_inside(&archive, &inner, &root, &|n| matcher.is_match(n), max_results).map(|hits| {
+                            let n = hits.len();
+                            let (es, ps): (Vec<_>, Vec<Arc<std::path::Path>>) = hits.into_iter().map(|(e, p)| (e, p.into())).unzip();
+                            let _ = tx.unbounded_send(Msg::Hits(es, ps));
+                            n
+                        });
+                        let _ = tx.unbounded_send(Msg::Done(r.map_err(|e| format!("{e:#}"))));
+                        return;
+                    }
                     // 1. our name index (milliseconds) when it covers this folder
                     let glob = query.contains(['*', '?']);
                     // What our own two searches read: "kind:video" as the list of that kind's extensions, so a search by kind
