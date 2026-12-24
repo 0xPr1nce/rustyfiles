@@ -274,6 +274,37 @@ pub fn same_app_fullscreen_behind(behind: &[BehindWindow]) -> bool {
     false
 }
 
+/// Whether a parent or owner of `h` is a window of the shell (the desktop's `Progman`/`WorkerW`). Desktop-icon organisers hang a
+/// transparent overlay over the whole virtual desktop on the desktop window; clicking the empty desktop makes it the foreground
+/// window, and it covers every monitor, so the dock hid as for a full-screen program (issue 4702, 360 Desktop Assistant).
+fn has_shell_ancestor(h: windows::Win32::Foundation::HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GA_PARENT, GW_OWNER, GetAncestor, GetClassNameW, GetWindow};
+    let class_of = |w| {
+        let mut class = [0u16; 128];
+        let n = unsafe { GetClassNameW(w, &mut class) };
+        String::from_utf16_lossy(&class[..n.max(0) as usize])
+    };
+    let mut cur = h;
+    for _ in 0..6 {
+        let parent = unsafe { GetAncestor(cur, GA_PARENT) };
+        let owner = unsafe { GetWindow(cur, GW_OWNER) }.unwrap_or_default();
+        for up in [parent, owner] {
+            // (the desktop window itself, "#32769", is every top-level window's parent: not a sign of a shell overlay)
+            if !up.0.is_null() && up != cur {
+                let c = class_of(up);
+                if c != "#32769" && is_shell_class(&c) {
+                    return true;
+                }
+            }
+        }
+        if parent.0.is_null() || parent == cur || class_of(parent) == "#32769" {
+            return false;
+        }
+        cur = parent;
+    }
+    false
+}
+
 /// Reads window information for any given HWND. `None` when there is none or it cannot be measured.
 pub(crate) fn window_info(h: windows::Win32::Foundation::HWND) -> Option<Foreground> {
     use windows::Win32::Foundation::RECT;
@@ -298,7 +329,7 @@ pub(crate) fn window_info(h: windows::Win32::Foundation::HWND) -> Option<Foregro
             // test knows this process's covers, the second reads the mark every cover of a build with this change carries, so that the
             // cover of ANOTHER host process of such a build is not taken for a game either. A cover of an older build carries no mark
             // and is not recognised; the cover pin, not this test, is what keeps a cover from ever reaching all four edges)
-            shell: is_shell_class(&class) || crate::desktop::cover::is_cover(h.0 as isize) || crate::desktop::cover::is_marked_cover(h.0 as isize),
+            shell: is_shell_class(&class) || has_shell_ancestor(h) || crate::desktop::cover::is_cover(h.0 as isize) || crate::desktop::cover::is_marked_cover(h.0 as isize),
             own: pid == GetCurrentProcessId(),
             caption: has_caption(style),
             maximized_frame: has_maximized_frame(style),
@@ -556,6 +587,50 @@ pub fn exclusive_d3d() -> bool {
     unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN)
 }
 
+/// Whether a program in front holds the screen in exclusive full screen, read two ways: Windows says so ([`exclusive_d3d`]), or the
+/// monitor of the window in front runs at another resolution than the one the user set (the registry's mode).
+///
+/// WHY THE SECOND WAY (Discord thread 1583893420416442428, CS2 in exclusive full screen at 1440x1080): with Windows' fullscreen
+/// optimizations a game set to exclusive is not reported as `QUNS_RUNNING_D3D_FULL_SCREEN`, so HyperIsland showed over it and every
+/// music change threw the game out. Only an exclusive full-screen program changes the monitor's mode for itself (a borderless window
+/// cannot), so a mode that differs from the saved one while a full-screen window is in front is that case. A game at the monitor's own
+/// resolution is still not caught this way.
+pub fn exclusive_full_screen() -> bool {
+    exclusive_d3d() || foreground_monitor_mode_changed()
+}
+
+/// Whether two display modes (width, height) differ, a mode that could not be read (0 by 0) never counting as a change.
+pub fn mode_differs(current: (u32, u32), saved: (u32, u32)) -> bool {
+    current.0 > 0 && current.1 > 0 && saved.0 > 0 && saved.1 > 0 && current != saved
+}
+
+/// Whether the monitor of the window in front runs at another resolution than the registry's mode for it (see [`exclusive_full_screen`]).
+fn foreground_monitor_mode_changed() -> bool {
+    use windows::Win32::Graphics::Gdi::{
+        DEVMODEW, ENUM_CURRENT_SETTINGS, ENUM_REGISTRY_SETTINGS, EnumDisplaySettingsW, GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITORINFOEXW,
+        MonitorFromWindow,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    // SAFETY: plain reads of the foreground window's monitor and of its display modes; a monitor that went meanwhile fails and answers no.
+    unsafe {
+        let mon = MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTONULL);
+        if mon.is_invalid() {
+            return false;
+        }
+        let mut mi = MONITORINFOEXW::default();
+        mi.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        if !GetMonitorInfoW(mon, &mut mi.monitorInfo).as_bool() {
+            return false;
+        }
+        let device = windows::core::PCWSTR(mi.szDevice.as_ptr());
+        let read = |which| {
+            let mut dm = DEVMODEW { dmSize: std::mem::size_of::<DEVMODEW>() as u16, ..Default::default() };
+            if EnumDisplaySettingsW(device, which, &mut dm).as_bool() { (dm.dmPelsWidth, dm.dmPelsHeight) } else { (0, 0) }
+        };
+        mode_differs(read(ENUM_CURRENT_SETTINGS), read(ENUM_REGISTRY_SETTINGS))
+    }
+}
+
 /// Whether a full-screen application is in front on the primary monitor right now. Cheap (a few window calls): fine to call every
 /// half second or on every foreground change.
 pub fn on_primary() -> bool {
@@ -776,6 +851,14 @@ mod tests {
     }
 
     /// Read-only: the live read of the window in front is self-consistent (a rectangle that is not inverted, or no window at all).
+    #[test]
+    fn a_changed_display_mode_counts_only_when_both_modes_were_read() {
+        assert!(mode_differs((1440, 1080), (2560, 1440)));
+        assert!(!mode_differs((2560, 1440), (2560, 1440)));
+        assert!(!mode_differs((0, 0), (2560, 1440)));
+        assert!(!mode_differs((1440, 1080), (0, 0)));
+    }
+
     #[test]
     fn the_live_read_is_sane() {
         if let Some(f) = foreground() {

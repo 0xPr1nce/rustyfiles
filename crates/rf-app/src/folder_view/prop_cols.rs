@@ -20,6 +20,7 @@ use rf_core::propcols::{self as pc, ChosenColumn, ChosenColumns, PropCache, Prop
 use rf_win::propcols as wp;
 
 use super::*;
+use rf_ui::tokens::icon;
 use crate::fluent_menu::{self, Item, Menu, MenuIcon};
 
 /// The longest one file may take to answer.
@@ -255,6 +256,7 @@ impl FolderView {
     /// Whether the properties of this folder's files are read at all (a local folder): what a sort by a property needs, in any layout.
     pub(super) fn props_local(&self) -> bool {
         let Location::Path(p) = self.location() else { return false };
+        if rf_core::hyperdrive::is_cloud(p) { return false }
         // (network shares are left out: a handler opening files over the network is slow, and the
         // reader's attribute check has no time limit of its own. Asked once per folder, not per frame.)
         let mut memo = self.props.local.borrow_mut();
@@ -331,7 +333,7 @@ impl FolderView {
                     .when(right, |d| d.justify_end())
                     .overflow_hidden()
                     .child(div().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().child(label_of(&col.name)))
-                    .when(sorted.is_some(), |d| d.child(Icon::new(arrow).size(px(12.)).flex_shrink_0().text_color(p.text_secondary)))
+                    .when(sorted.is_some(), |d| d.child(Icon::new(arrow).size(icon::XS).text_color(p.text_secondary)))
                     .on_click(cx.listener(move |this, _, _, cx| this.props_header_click(&n2, cx)))
                     // picked up and dropped on another property column's header: it takes that one's place
                     .on_drag(PropMove(ix), |_, _, _, cx| cx.new(|_| ColumnGhost))
@@ -451,9 +453,11 @@ impl FolderView {
     /// The cells of one row: the text of each value that has arrived, nothing for the others.
     pub(super) fn props_cells(&self, ctx: &PropRowCtx, ei: u32, p: &Palette, cx: &Context<Self>) -> Vec<AnyElement> {
         let e = &self.entries[ei as usize];
-        // a folder has a value only in the Comment column from its note (issue 2038)
+        // a folder has a value only in the Comment column from its note (issue 2038) and a
+        // folder link in the Link target column (issue 4784)
         let folder_note = ctx.cols.iter().any(|(name, _)| &**name == wp::COMMENT);
-        let path = ((!e.is_dir() || folder_note) && !e.is_cloud_placeholder()).then(|| self.path_of(ei)).flatten();
+        let folder_link = e.link && ctx.cols.iter().any(|(name, _)| &**name == wp::LINK_TARGET);
+        let path = ((!e.is_dir() || folder_note || folder_link) && !e.is_cloud_placeholder()).then(|| self.path_of(ei)).flatten();
         let guard = path.as_ref().map(|_| cache().lock());
         ctx.cols
             .iter()
@@ -511,11 +515,15 @@ impl FolderView {
             // true: nothing to read for this row (a folder, an online-only file, its values are in, or it
             // ran out of time a moment ago)
             let comment_wanted = names.iter().any(|n| &**n == wp::COMMENT);
+            let link_wanted = names.iter().any(|n| &**n == wp::LINK_TARGET);
             let done = |vi: usize| -> bool {
                 let Some(&ei) = self.visible.get(vi) else { return true };
                 let e = &self.entries[ei as usize];
-                // a folder is read only for its note and only when Explorer would honour it (issue 2038)
-                if e.is_cloud_placeholder() || (e.is_dir() && (!comment_wanted || e.attrs & (rf_core::attrs::READONLY | rf_core::attrs::SYSTEM) == 0)) {
+                // a folder is read only for its note and only when Explorer would honour it
+                // (issue 2038), and a folder link for its target (issue 4784)
+                let folder_read = (comment_wanted && e.attrs & (rf_core::attrs::READONLY | rf_core::attrs::SYSTEM) != 0)
+                    || (link_wanted && e.link);
+                if e.is_cloud_placeholder() || (e.is_dir() && !folder_read) {
                     return true;
                 }
                 match self.path_of(ei) {
@@ -1109,7 +1117,9 @@ fn gather(
     for (ci, chunk) in entries.chunks(2048).enumerate() {
         let guard = cache.lock();
         for (k, e) in chunk.iter().enumerate() {
-            if e.is_cloud_placeholder() || (e.is_dir() && (&**name != wp::COMMENT || e.attrs & (rf_core::attrs::READONLY | rf_core::attrs::SYSTEM) == 0)) {
+            let folder_read = (&**name == wp::COMMENT && e.attrs & (rf_core::attrs::READONLY | rf_core::attrs::SYSTEM) != 0)
+                || (&**name == wp::LINK_TARGET && e.link);
+            if e.is_cloud_placeholder() || (e.is_dir() && !folder_read) {
                 cells.push(PropCell::empty());
                 continue;
             }

@@ -13,8 +13,8 @@
 //! which the process that draws the desktop owns and writes; this page lives in the main app, and a second writer of that file would
 //! lose what the first one wrote. They are on the desktop's own right-click menu, and the page says so.
 
-use gpui_kit::assets::IconName as L;
-use gpui_kit::*;
+use rf_ui::IconName as L;
+use gpui::*;
 use rf_core::desktop::virtuals::{IconChoice, VirtualKind};
 
 use crate::dock::parts::{self, Part};
@@ -279,7 +279,7 @@ mod tests {
     /// The `desktop_*` fields the settings struct has, read from its source, so a setting added later without a place on the page fails
     /// here. (The desktop's on/off is the dock's one switch; `shell_desktop_cover`, the part's own value, is this page's first entry.)
     fn struct_fields() -> HashSet<String> {
-        include_str!("settings.rs")
+        include_str!("../../rf-settings/src/lib.rs")
             .lines()
             .filter_map(|l| {
                 let rest = l.trim_start().strip_prefix("pub ")?;
