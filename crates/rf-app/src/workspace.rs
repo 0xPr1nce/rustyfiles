@@ -4419,6 +4419,18 @@ impl Workspace {
                 Item::action(t!("Sabitle"), MenuIcon::Lucide(L::Pin), act(|ws, ix, _, cx| ws.set_tab_pinned(ix, true, cx)))
             },
             Item::action(t!("Yeniden adlandır"), MenuIcon::Lucide(L::Pencil), act(|ws, ix, w, cx| ws.rename_tab(ix, w, cx))),
+            // the dual pane switch of the tab's own menu, the same as Ctrl+Shift+D (on the tab that was clicked). The tab is
+            // activated the usual way first, so its search and address edit are handled as for any switch; a tab that cannot be split
+            // (Settings, a picker) has the item disabled, so no tab is switched for nothing.
+            Item::action(t!("Çift panel"), MenuIcon::Lucide(L::Columns2), act(|ws, ix, w, cx| {
+                ws.activate(ix, w, cx);
+                ws.toggle_dual_pane(w, cx)
+            }))
+            .checked(self.tabs.get(ix).is_some_and(|t| t.right.is_some()))
+            .enabled(self.tabs.get(ix).is_some_and(|t| {
+                t.right.is_some() || dual_pane_allowed(self.picker.is_some(), matches!(t.left.read(cx).location(), Location::Settings))
+            }))
+            .hint("Ctrl+Shift+D"),
             Item::Separator,
             Item::action(t!("Diğer sekmeleri kapat"), MenuIcon::None, act(|ws, ix, w, cx| {
                 ws.active = ix;
