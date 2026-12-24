@@ -1313,6 +1313,12 @@ pub(crate) fn page(p: &Palette, s: &Settings, size_slider: Option<AnyElement>, s
                 let live = Needs::DockOn.met(s) && s.dock_own_control_centre;
                 out.push(crate::dock::cc_card::card(p, s, live).into_any_element());
             }
+            // which rows that menu has: a list too, so a card of its own (`dock/menu_card.rs`) right under the menu's switch; inert while
+            // the Dock or the menu is off
+            if e.field == "dock_app_menu" {
+                let live = Needs::DockOn.met(s) && s.dock_app_menu;
+                out.push(crate::dock::menu_card::card(p, s, live).into_any_element());
+            }
             // the right island's own buttons, their order and which are shown: a list, so a card of its own (`dock/status_card.rs`) at
             // the end of the right island's section; dimmed and inert with its line while the Dock is off, like the entries
             // (the last entry of the section: the language at the caret, after the clock's seconds)
@@ -1821,8 +1827,9 @@ mod tests {
                 // (`dock_status_order` and `dock_status_hidden` are on this page too: the list of the right island's own buttons, a card of
                 // its own at the end of the right island's section, `dock/status_card.rs`, added by `page` above)
                 // (`dock_cc_hidden` is on this page too: what our control centre shows, a card of its own: `dock/cc_card.rs`)
+                // (`dock_app_menu_hidden` is on this page too: the rows of the icons' right-click menu, a card of its own: `dock/menu_card.rs`)
                 // (`dock_side_*` and `dock_other_*` live in the two size cards right under `dock_size`: `dock/side_card.rs`)
-                let own_cards = ["dock_weather_location", "dock_status_order", "dock_status_hidden", "dock_cc_hidden", "dock_side_same", "dock_side_size", "dock_other_same", "dock_other_size"];
+                let own_cards = ["dock_weather_location", "dock_status_order", "dock_status_hidden", "dock_cc_hidden", "dock_app_menu_hidden", "dock_side_same", "dock_side_size", "dock_other_same", "dock_other_size"];
                 // Clipboard history lives with Win+. in Shortcuts, including when the Dock is off.
                 if name == "shell_clip_panel" {
                     assert!(uses_field(include_str!("settings_view.rs"), name));
@@ -2163,11 +2170,11 @@ mod tests {
         let s = Settings { dock_enabled: true, ..Default::default() };
         // (a section that opens with a group shows that group's heading instead of its own)
         let sections = grouped(&all).iter().filter(|(_, rows)| group_heading(rows[0].field).is_none()).count() + all.iter().filter(|e| group_heading(e.field).is_some()).count();
-        let extras = usize::from(parts::held_off_line(&s).is_some()) + crate::dock::weather_card::cards(&p, &s).len() + 2;
+        let extras = usize::from(parts::held_off_line(&s).is_some()) + crate::dock::weather_card::cards(&p, &s).len() + 3;
         let ungrouped = 1 + sections + all.len() + extras;
         assert_eq!(page(&p, &s, None, None, None).len(), ungrouped, "every entry is a row of its own: the style is no longer drawn inside the backdrop's card");
         let off = Settings { dock_enabled: false, ..Default::default() };
-        let off_extras = usize::from(parts::held_off_line(&off).is_some()) + crate::dock::weather_card::cards(&p, &off).len() + 2;
+        let off_extras = usize::from(parts::held_off_line(&off).is_some()) + crate::dock::weather_card::cards(&p, &off).len() + 3;
         assert_eq!(page(&p, &off, None, None, None).len(), 1 + sections + all.len() + off_extras);
     }
 }
