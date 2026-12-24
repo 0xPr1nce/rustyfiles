@@ -70,7 +70,7 @@ pub fn is_shell_window(h: isize) -> bool {
 
 // ---------------------------------------------------------------- the facts
 
-fn cloak_bits(h: HWND) -> u32 {
+pub(crate) fn cloak_bits(h: HWND) -> u32 {
     let mut v: u32 = 0;
     if unsafe { DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut v as *mut u32 as *mut _, 4) }.is_ok() { v } else { 0 }
 }

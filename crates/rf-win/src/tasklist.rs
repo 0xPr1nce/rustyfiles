@@ -205,14 +205,37 @@ fn identity_of(h: HWND) -> (Option<String>, Option<Relaunch>) {
     }
 }
 
-fn task_of(h: HWND) -> Option<Task> {
+/// The windows of the other virtual desktops among the top-level ones (issue 5261). The shell cloaks them, as it cloaks a suspended
+/// Store app and the empty frame a closed one leaves; Windows' desktop manager tells them apart. A window it does not answer for is
+/// left out: an icon for a window nobody can open would be the worse mistake.
+fn on_other_desktops() -> Vec<isize> {
+    use crate::switcher::rules::{CLOAKED_APP, Desktop};
+    use crate::switcher::source::{ComRoute, cloak_bits, desktops};
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+        let out = unsafe { &mut *(l.0 as *mut Vec<isize>) };
+        // (one the app itself cloaked is a helper of its own, on whichever desktop)
+        let cloak = cloak_bits(h);
+        if cloak != 0 && cloak & CLOAKED_APP == 0 && unsafe { IsWindowVisible(h) }.as_bool() && unsafe { GetWindowTextLengthW(h) } > 0 {
+            out.push(h.0 as isize);
+        }
+        BOOL(1)
+    }
+    let mut cloaked: Vec<isize> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(&mut cloaked as *mut Vec<isize> as isize));
+    }
+    desktops(cloaked, ComRoute::OwnThread).into_iter().filter(|(_, d)| *d == Desktop::Other).map(|(h, _)| h).collect()
+}
+
+/// `elsewhere`: the windows that are tasks although they are cloaked ([`on_other_desktops`]).
+fn task_of(h: HWND, elsewhere: &[isize]) -> Option<Task> {
     unsafe {
         if !IsWindowVisible(h).as_bool() || !top_level(h) {
             return None;
         }
         let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
         let has_owner = GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid());
-        if !style_is_task(has_owner, ex) || cloaked(h) || fully_see_through(h, ex) {
+        if !style_is_task(has_owner, ex) || (cloaked(h) && !elsewhere.contains(&(h.0 as isize))) || fully_see_through(h, ex) {
             return None;
         }
         let mut r = RECT::default();
@@ -294,17 +317,27 @@ pub(crate) fn window_for_program(exe: &std::path::Path) -> Option<isize> {
 
 /// The current task windows, in Z order (the active one first).
 pub fn tasks() -> Vec<Task> {
+    tasks_on(false)
+}
+
+/// [`tasks`], with `all_desktops` also those of the other virtual desktops.
+pub fn tasks_on(all_desktops: bool) -> Vec<Task> {
+    struct Walk {
+        elsewhere: Vec<isize>,
+        out: Vec<Task>,
+    }
     unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
-        let out = unsafe { &mut *(l.0 as *mut Vec<Task>) };
-        if let Some(t) = task_of(h) {
-            out.push(t);
+        let walk = unsafe { &mut *(l.0 as *mut Walk) };
+        if let Some(t) = task_of(h, &walk.elsewhere) {
+            walk.out.push(t);
         }
         BOOL(1)
     }
-    let mut out: Vec<Task> = Vec::new();
+    let mut walk = Walk { elsewhere: if all_desktops { on_other_desktops() } else { Vec::new() }, out: Vec::new() };
     unsafe {
-        let _ = EnumWindows(Some(each), LPARAM(&mut out as *mut Vec<Task> as isize));
+        let _ = EnumWindows(Some(each), LPARAM(&mut walk as *mut Walk as isize));
     }
+    let Walk { elsewhere, out } = walk;
     // The windows seen before, and the one in front, that the enumeration did not give: still tasks while they pass the same rules.
     // WHY (issue 60): a game behind Easy Anti-Cheat showed in the dock only while it had the focus, and left it about a minute after;
     // its reporter found that EnumWindows from another program does not return the game's window at all, though it is on screen and
@@ -316,7 +349,7 @@ pub fn tasks() -> Vec<Task> {
     if front != 0 {
         asked.push(front);
     }
-    let out = with_known(out, &asked, |h| task_of(HWND(h as *mut _)));
+    let out = with_known(out, &asked, |h| task_of(HWND(h as *mut _), &elsewhere));
     *known = out.iter().map(|t| t.hwnd).collect();
     out
 }
@@ -598,9 +631,9 @@ mod tests {
             let parent = make(&parent_title);
             let child = make(&child_title);
             let _ = ShowWindow(child, SW_SHOWNOACTIVATE);
-            assert!(task_of(child).is_some(), "a plain visible window is a task");
+            assert!(task_of(child, &[]).is_some(), "a plain visible window is a task");
             let _ = SetParent(child, Some(parent));
-            assert!(task_of(child).is_none(), "the same window embedded into another is none");
+            assert!(task_of(child, &[]).is_none(), "the same window embedded into another is none");
             let _ = DestroyWindow(child);
             let _ = DestroyWindow(parent);
         }
