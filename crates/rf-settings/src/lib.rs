@@ -2109,6 +2109,9 @@ pub struct Settings {
     /// A right click on the dock's volume symbol opens its menu (sound settings, volume mixer, hide this icon, dock settings), as
     /// the network symbol's does (off). Off: the released behaviour, the output devices at once. The left click is the same either way.
     pub dock_volume_right_click_menu: bool,
+    /// Our control centre has a button that opens Windows' own quick settings (off; issue 4874): Win+A and the dock's symbols keep
+    /// opening ours.
+    pub dock_cc_windows_button: bool,
     /// The parts of our control centre the user hid (Settings > Dock): names of `dock::cc_model::PARTS` (a tile, a card, the row of
     /// quick buttons) and of single quick buttons (`Quick::key`). Empty: everything the machine has is shown.
     pub dock_cc_hidden: Vec<String>,
@@ -2864,6 +2867,7 @@ impl Default for Settings {
             dock_volume_preview_sound: false,
             dock_volume_mixer: false,
             dock_volume_right_click_menu: false,
+            dock_cc_windows_button: false,
             dock_cc_hidden: Vec::new(),
             dock_own_calendar: true,
             dock_own_notifications: true,
