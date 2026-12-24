@@ -3,8 +3,8 @@
 //! offers a web search. A web address opens directly in the browser.
 //! Right-click or Right Arrow opens the selected result’s actions (#2066).
 //! A typed calculation is answered first (`calc.rs`; Enter copies). Enter
-//! opens, Ctrl+Enter shows the item in its folder, Shift+Enter previews it with DirectLook, Esc
-//! closes. What is opened often comes first, and what was chosen
+//! opens, Ctrl+Enter shows the item in its folder, Shift+Enter previews it with DirectLook, Ctrl+Shift+Enter
+//! runs a program as administrator, Esc closes. What is opened often comes first, and what was chosen
 //! for the same typed letters before comes first of all ("En iyi eşleşme": see `Picks`).
 //!
 //! The hotkey is registered by the running rustyfiles (`rf_win::hotkey`); with "keep running in
@@ -1716,7 +1716,9 @@ impl QuickSearch {
         }
         let Some(item) = self.items.get(self.selected).cloned() else { return };
         let engine = cx.global::<Settings>().web_search;
+        let how = how.for_target(&item.target);
         match (&item.target, how) {
+            (target, How::Admin) => run_as_admin(target.clone()),
             (Target::App { id, name }, How::ShowInFolder) => {
                 // Ctrl+Enter on an app shows its program in its folder, as Start does (issue 4096: it started the app). The program
                 // is found on the shell thread; a Store app has none to show, and is not started instead
@@ -1889,7 +1891,61 @@ enum How {
     Open,
     ShowInFolder,
     Preview,
+    Admin,
 }
+
+impl How {
+    /// What Enter or a click does with these keys held, as in Windows' Start.
+    fn from_keys(ctrl: bool, shift: bool) -> How {
+        match (ctrl, shift) {
+            (true, true) => How::Admin,
+            (true, false) => How::ShowInFolder,
+            (false, true) => How::Preview,
+            (false, false) => How::Open,
+        }
+    }
+
+    /// Ctrl+Shift+Enter runs apps and programs as administrator (issue 5525); on anything else it does what Ctrl+Enter does, as
+    /// it did for every result before.
+    fn for_target(self, target: &Target) -> How {
+        if self == How::Admin && !runs_as_admin(target) { How::ShowInFolder } else { self }
+    }
+}
+
+#[cfg(windows)]
+fn runs_as_admin(target: &Target) -> bool {
+    match target {
+        Target::App { .. } => true,
+        Target::Path { path, dir: false } => path.extension().and_then(|e| e.to_str()).is_some_and(|e| rf_win::dock::startpane::is_program_ext(&e.to_ascii_lowercase())),
+        _ => false,
+    }
+}
+
+#[cfg(not(windows))]
+fn runs_as_admin(_target: &Target) -> bool {
+    false
+}
+
+/// Windows shows its own consent prompt: the user asked for it with the keys. "No" there is not an error.
+#[cfg(windows)]
+fn run_as_admin(target: Target) {
+    use rf_win::dock::startapps;
+    launch(move || {
+        let started = match target {
+            Target::App { id, name } => startapps::launch_as_admin(&rf_win::apps::App { id, name }),
+            Target::Path { path, .. } => startapps::launch_file_as_admin(&path),
+            _ => return,
+        };
+        if let Err(e) = started
+            && !startapps::is_cancelled(&e)
+        {
+            log::warn!("quick search: run as administrator: {e:#}");
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn run_as_admin(_target: Target) {}
 
 fn open_url(url: String) {
     launch(move || {
@@ -2211,7 +2267,7 @@ impl Render for QuickSearch {
                         }
                         this.selected = ix;
                         let m = ev.modifiers();
-                        this.activate(if m.control { How::ShowInFolder } else if m.shift { How::Preview } else { How::Open }, cx);
+                        this.activate(How::from_keys(m.control, m.shift), cx);
                     })),
             );
         }
@@ -2328,7 +2384,7 @@ impl Render for QuickSearch {
                     }
                     "enter" => {
                         cx.stop_propagation();
-                        this.activate(if m.control { How::ShowInFolder } else if m.shift { How::Preview } else { How::Open }, cx);
+                        this.activate(How::from_keys(m.control, m.shift), cx);
                     }
                     "escape" => {
                         cx.stop_propagation();
@@ -2472,6 +2528,21 @@ impl Render for QuickSearch {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn ctrl_shift_enter_runs_only_programs_as_administrator() {
+        use super::{How, Target};
+        assert!(How::from_keys(true, true) == How::Admin && How::from_keys(true, false) == How::ShowInFolder);
+        assert!(How::from_keys(false, true) == How::Preview && How::from_keys(false, false) == How::Open);
+        let path = |p: &str, dir| Target::Path { path: p.into(), dir };
+        let app = Target::App { id: "id".into(), name: "Notepad".into() };
+        assert!([app, path(r"C:\t\tool.EXE", false), path(r"C:\t\run.cmd", false)].iter().all(|t| How::Admin.for_target(t) == How::Admin));
+        // a document, a folder and a page do what Ctrl+Enter does
+        let others = [path(r"C:\t\a.exe.pdf", false), path(r"C:\t\folder.exe", true), Target::Url { url: "https://example.com".into() }];
+        assert!(others.iter().all(|t| How::Admin.for_target(t) == How::ShowInFolder));
+        assert!(How::Preview.for_target(&others[0]) == How::Preview, "the other keys are not touched");
+    }
+
     #[test]
     fn the_section_titles_do_not_take_result_rows_away() {
         use super::{LIST_ROWS, ROW_H, TITLE_H, list_height};
