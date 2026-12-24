@@ -1897,6 +1897,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Sabitlenmiş pencereler açık kalır", "Pinned windows stay open"),
     ("Geçiş animasyonu", "Transition animation"),
     ("Yeniden yükle düğmesi", "Reload button"),
+    ("Pencere her dosyaya uysun", "Fit the window to each file"),
+    ("Ok tuşlarıyla başka bir dosyaya geçince pencere o dosyanın boyutunu alır. Kendiniz boyutlandırdığınız ya da ekranı kaplayan bir pencere olduğu gibi kalır. Kapalıyken pencere boyutunu korur.", "When you step to another file with the arrow keys, the window takes that file's size. A window you resized yourself or maximized stays as it is. When off, the window keeps its size."),
     ("Dosya değişince yeniden yükle", "Reload when the file changes"),
     ("Resim zemini", "Image background"),
     ("PDF kenarlığını gizle", "Hide PDF page border"),
