@@ -1974,6 +1974,9 @@ pub struct FolderView {
     pending_rename: bool,
     /// Shown by the Open/Save dialog: opening a file picks it instead.
     picking: bool,
+    /// `filter.query` was typed into the filter strip, not the search box: the two share it, and a tab brought back to the front
+    /// gives it back to the one that wrote it (it went to the search box, whose closing then emptied the filter).
+    pub(crate) query_by_filter: bool,
     /// A recent item of the Home page pressed with the left button, and where: moved far enough, it is dragged out (`drag_paths_out`).
     home_press: Option<(PathBuf, Point<Pixels>)>,
     /// Where the right button went down on an item of the details or grid list: a move from there starts a drag with the right button
@@ -2498,6 +2501,7 @@ impl FolderView {
             reselect_many: None,
             pending_rename: false,
             picking: false,
+            query_by_filter: false,
             home_press: None,
             right_press: None,
             home_selected: None,
@@ -5850,7 +5854,14 @@ impl FolderView {
         if self.grouped() { self.row_of_vi.get(vi).copied().unwrap_or(vi) } else { vi }
     }
 
+    /// [`set_query`](Self::set_query) from the filter strip.
+    pub(crate) fn set_filter_query(&mut self, q: String, cx: &mut Context<Self>) {
+        self.set_query(q, cx);
+        self.query_by_filter = true;
+    }
+
     pub fn set_query(&mut self, q: String, cx: &mut Context<Self>) {
+        self.query_by_filter = false;
         // ("kind:video" is the list of that kind's extensions, here as in the search of the subfolders)
         let q = crate::search_kinds::expand(&q);
         if self.filter.query != q {

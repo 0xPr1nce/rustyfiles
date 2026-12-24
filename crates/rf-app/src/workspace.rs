@@ -2779,7 +2779,14 @@ impl Workspace {
                 this.filter_arrow_used = false;
                 let q = input.read(cx).value().to_string();
                 if let Some(tab) = this.tabs.get(this.active).map(|t| t.view().clone()) {
-                    tab.update(cx, |v, cx| v.set_query(q, cx));
+                    // (the strip emptied because the tab's text is the search box's: that text stays)
+                    if !q.is_empty() || tab.read(cx).query_by_filter {
+                        tab.update(cx, |v, cx| v.set_filter_query(q, cx));
+                        // the filter's text replaces the search's: the box no longer shows it
+                        if !this.search.read(cx).value().is_empty() {
+                            this.search.update(cx, |s, cx| s.set_value("", window, cx));
+                        }
+                    }
                 }
             }
             InputEvent::PressEnter { .. } => {
@@ -2832,7 +2839,10 @@ impl Workspace {
                 this.search_hist_sel = None;
                 let q = input.read(cx).value().to_string();
                 if let Some(tab) = this.tabs.get(this.active).map(|t| t.view().clone()) {
-                    tab.update(cx, |v, cx| v.set_query(q, cx));
+                    // (the box emptied because the tab's text is the filter strip's: that text stays)
+                    if !q.is_empty() || !tab.read(cx).query_by_filter {
+                        tab.update(cx, |v, cx| v.set_query(q, cx));
+                    }
                 }
                 this.schedule_live_search(cx);
             }
@@ -3713,7 +3723,7 @@ impl Workspace {
                     s.set_value(q.clone(), window, cx);
                     s.focus(window, cx);
                 });
-                emitter.update(cx, |v, cx| v.set_query(q, cx));
+                emitter.update(cx, |v, cx| v.set_filter_query(q, cx));
                 cx.notify();
             }
             FolderEvent::StartSearch(text) => {
@@ -4091,8 +4101,17 @@ impl Workspace {
                 }
             }
         }
-        let q = self.active_tab().read(cx).filter.query.clone();
-        self.search.update(cx, |s, cx| s.set_value(q, window, cx));
+        // the tab's text goes back where it was typed: the filter strip (opened again if another tab closed it) or the search box
+        let (q, by_filter) = {
+            let v = self.active_tab().read(cx);
+            (v.filter.query.clone(), v.query_by_filter)
+        };
+        if by_filter && !q.is_empty() {
+            self.filter_bar = true;
+            self.search.update(cx, |s, cx| s.set_value("", window, cx));
+        } else {
+            self.search.update(cx, |s, cx| s.set_value(q, window, cx));
+        }
         self.finish_address_edit();
         self.focus_active(window, cx);
         cx.notify();
@@ -5095,7 +5114,12 @@ impl Workspace {
             self.filter_input.update(cx, |s, cx| s.focus(window, cx));
         } else {
             self.filter_input.update(cx, |s, cx| s.set_value("", window, cx));
-            self.with_tab(cx, |v, cx| v.set_query(String::new(), cx));
+            // (the search box's text is not the strip's to clear)
+            self.with_tab(cx, |v, cx| {
+                if v.query_by_filter {
+                    v.set_query(String::new(), cx)
+                }
+            });
             self.focus_active(window, cx);
         }
         cx.notify();
@@ -5106,7 +5130,11 @@ impl Workspace {
             return None;
         }
         // follow the folder: entering another folder clears its filter
-        let q = self.active_tab().read(cx).filter.query.clone();
+        // (not the search box's text: that one stays in the box)
+        let q = {
+            let v = self.active_tab().read(cx);
+            if v.query_by_filter { v.filter.query.clone() } else { String::new() }
+        };
         if self.filter_input.read(cx).value().as_ref() != q.as_str() {
             self.filter_arrow_used = false;
             self.filter_input.update(cx, |s, cx| s.set_value(q, window, cx));
@@ -7892,7 +7920,10 @@ impl Workspace {
         self.search.update(cx, |s, cx| s.set_value("", window, cx));
         if let Some(tab) = self.tabs.get(self.active).map(|t| t.view().clone()) {
             tab.update(cx, |v, cx| {
-                v.set_query(String::new(), cx);
+                // (the filter strip's text is not the search's to clear)
+                if !v.query_by_filter {
+                    v.set_query(String::new(), cx);
+                }
                 // leave a recursive search result back to its folder
                 // (a search started on Home has no folder: back to Home)
                 if let Location::Search { root, .. } = v.location().clone() {
