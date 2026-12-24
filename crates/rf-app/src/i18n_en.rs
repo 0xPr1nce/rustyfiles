@@ -2942,6 +2942,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Değiştirme tarihini ekle", "Insert the date modified"),
     ("Hiçbir öğe yeniden adlandırılmadı.", "No item was renamed."),
     ("Yeni sekmenin klasörü", "The new tab's folder"),
+    ("Yeni sekme zaten açıksa ona geç", "Go to the new tab that is already open"),
+    ("Ctrl+T, + düğmesi ve sekme menüsü, yeni sekmenin açtığı yeri hâlâ gösteren bir sekme varsa bir tane daha açmak yerine o sekmeye geçer", "Ctrl+T, the + button and the tab menu go to a tab that still shows what a new tab opens, instead of opening one more"),
     ("Henüz seçilmedi: yeni sekmeler Ana sayfayı açar", "None chosen yet: new tabs open Home"),
     ("Klasör seç…", "Choose a folder…"),
     ("Son kullanılanlarda indirilen ve kopyalanan dosyalar", "Downloaded and copied files in Recent"),

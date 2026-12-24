@@ -2386,6 +2386,15 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             }),
         ));
     }
+    if s.new_tab_opens != crate::settings::NewTabOpens::Current {
+        v.push(card(
+            p,
+            L::ArrowRight,
+            t!("Yeni sekme zaten açıksa ona geç"),
+            Some(t!("Ctrl+T, + düğmesi ve sekme menüsü, yeni sekmenin açtığı yeri hâlâ gösteren bir sekme varsa bir tane daha açmak yerine o sekmeye geçer")),
+            sw("reuse-new-tab", p, s.reuse_new_tab, |s, v| s.reuse_new_tab = v),
+        ));
+    }
     v.push(card(
         p,
         L::X,

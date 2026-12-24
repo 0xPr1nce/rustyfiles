@@ -1498,6 +1498,9 @@ pub struct Settings {
     pub new_tab_opens: NewTabOpens,
     /// The folder a new tab opens with `NewTabOpens::Folder`; Home when it is empty or gone.
     pub new_tab_folder: String,
+    /// Ctrl+T, the "+" button and the tab menu go to a tab that still shows what a new tab opens, instead of opening one more of the
+    /// same (issue 3717). Not with `NewTabOpens::Current`: the tab in front always shows that, and no tab would ever open.
+    pub reuse_new_tab: bool,
     /// What closing the window's only tab does (issue 456: a browser's "keep the window, open the new tab page").
     pub last_tab_close: LastTabClose,
     /// The x on the tabs (a discussion of 2026-11-30: off, the room goes to the title; a middle click or Ctrl+W still closes a tab).
@@ -2669,6 +2672,7 @@ impl Default for Settings {
             new_tabs_beside: false,
             new_tab_opens: NewTabOpens::Home,
             new_tab_folder: String::new(),
+            reuse_new_tab: false,
             last_tab_close: LastTabClose::Window,
             tab_close_buttons: true,
             double_click_closes_tab: false,
