@@ -811,7 +811,9 @@ fn apply(cx: &mut App, role: Role) {
     let (emoji, history) = (owner && emoji, owner && history);
     let win_search = cx.try_global::<Settings>().is_some_and(|s| s.dock_win_search);
     // (the same chord as a registered hotkey: the hook does not see keys pressed over a program running as administrator)
-    crate::snip::set_backup_hotkey(combos, cx);
+    // (Win+Shift+S and Win+V left to another program: issue 4296. A registered hotkey would keep the first from it all the same.)
+    let (snip_left, win_v_left) = cx.try_global::<Settings>().map_or((false, false), |s| (s.dock_leave_win_shift_s, s.dock_leave_win_v));
+    crate::snip::set_backup_hotkey(combos && !snip_left, cx);
     // (Alt+` left to the program in front: issue 4712)
     let grave_left = cx.try_global::<Settings>().is_some_and(|s| s.dock_switcher_leave_grave);
     let (own_cc, own_notes) = cx.try_global::<Settings>().map_or((false, false), |s| (s.dock_own_control_centre, s.dock_own_notifications));
@@ -823,6 +825,7 @@ fn apply(cx: &mut App, role: Role) {
     if !history || !host.installed { shared.set_history(false); }
     shared.set_task_manager(task_manager && host.installed);
     shared.set_grave_left(grave_left);
+    shared.set_chords_left(snip_left, win_v_left);
     let dock_keys = role == Role::Dock && win && dock_enabled;
     shared.set_digits(dock_keys);
     shared.set_search(dock_keys && win_search);
@@ -863,6 +866,10 @@ fn apply(cx: &mut App, role: Role) {
             } else {
                 "keys: ready - a tap of the Windows key opens HyperSearch".to_string()
             };
+        if combos {
+            // (issue 4296)
+            if snip_left { line.push_str("; Win+Shift+S is left to other programs"); }
+            if win_v_left && !history { line.push_str("; Win+V is left to other programs"); }
         }
         if line != host.last_ready {
             log::info!("{line}");
