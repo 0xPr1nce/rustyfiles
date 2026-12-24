@@ -2187,11 +2187,11 @@ mod tests {
         // (rustyfiles' own add-on: rclone is the program it downloads and runs)
         assert_eq!(info.maker(), crate::addons::Maker::Rustyfiles);
         assert!(info.file().is_some());
-        // (its own releases, each with rclone's build inside: the version is hyperdrive's, not rclone's)
-        for arch in ["x64", "arm64"] {
+        // (rclone.org's own zip: 1.3.4-beta.2 reads this list too and knows only that layout, see addons::package_layout)
+        for (arch, cpu) in [("x64", "amd64"), ("arm64", "arm64")] {
             let file = &info.files[arch];
             let v = &info.version;
-            assert_eq!(file.url, format!("https://github.com/gelenmedya/hyperdrive/releases/download/v{v}/hyperdrive-{v}-{arch}.zip"));
+            assert_eq!(file.url, format!("https://downloads.rclone.org/v{v}/rclone-v{v}-windows-{cpu}.zip"));
             assert!(file.size > 0);
             assert!(file.sha256.len() == 64 && file.sha256.bytes().all(|b| b.is_ascii_hexdigit()));
         }

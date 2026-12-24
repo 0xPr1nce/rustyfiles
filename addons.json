@@ -39,24 +39,24 @@
     {
       "id": "hyperdrive",
       "name": "hyperdrive",
-      "version": "0.1.0",
+      "version": "1.76.1",
       "license": "MIT",
       "by": "rustyfiles",
       "source": "https://github.com/gelenmedya/hyperdrive",
       "icon": "https://rclone.org/img/rclone-120x120.png",
       "summary": "Browse cloud folders and transfer files with Google Drive, OneDrive, Dropbox and other providers, through rclone.",
-      "description": "hyperdrive is rustyfiles' cloud add-on; it runs rclone (MIT, by Nick Craig-Wood and the rclone contributors), whose own Windows build each hyperdrive release carries unchanged (0.1.0: rclone 1.76.1). Open cloud folders in tabs and follow transfers in the Status Center. Removing hyperdrive keeps your accounts in the separate rclone configuration.",
+      "description": "hyperdrive is rustyfiles' cloud add-on; it runs rclone (MIT, by Nick Craig-Wood and the rclone contributors), downloaded from rclone.org. Open cloud folders in tabs and follow transfers in the Status Center. Removing hyperdrive keeps your accounts in the separate rclone configuration.",
       "usage": "After installation, turn on Show hyperdrive accounts here. Add an account, then select it in the sidebar.",
       "files": {
         "x64": {
-          "url": "https://github.com/gelenmedya/hyperdrive/releases/download/v0.1.0/hyperdrive-0.1.0-x64.zip",
-          "sha256": "a04d440fb7005bdbeb782f4e8c1c048ddc2706bb9aeba6bbc30d189d234192ce",
-          "size": 29221755
+          "url": "https://downloads.rclone.org/v1.76.1/rclone-v1.76.1-windows-amd64.zip",
+          "sha256": "dd427474e0cdb8bf1461c742340c893f153ec7bede92e5c1c80659248ec1dfa8",
+          "size": 31728496
         },
         "arm64": {
-          "url": "https://github.com/gelenmedya/hyperdrive/releases/download/v0.1.0/hyperdrive-0.1.0-arm64.zip",
-          "sha256": "6cf6b40264f93b62135e6abbaa3a5878e42536890581a983c47a6f23a777a15c",
-          "size": 26015919
+          "url": "https://downloads.rclone.org/v1.76.1/rclone-v1.76.1-windows-arm64.zip",
+          "sha256": "66b5f01604aa913284689a6b0c1111523c4d8317d47650232cf995a9fe50f805",
+          "size": 28584004
         }
       }
     },
