@@ -575,6 +575,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Çift panel", "Dual pane"),
     ("Diğer seçenekleri göster", "Show more options"),
     ("Gruplandır", "Group by"),
+    ("Daraltılan grupları hatırla", "Remember collapsed groups"),
+    ("Bir klasörde daraltılan gruplar, klasör yeniden açıldığında da daraltılmış gelir; rustyfiles yeniden başlatıldıktan sonra da", "Groups collapsed in a folder are still collapsed when it is opened again, also after rustyfiles restarts"),
     ("Kes  (Ctrl+X)", "Cut  (Ctrl+X)"),
     ("Kısayol oluştur", "Create shortcut"),
     ("Kısayol yapıştır", "Paste shortcut"),

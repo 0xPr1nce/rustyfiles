@@ -2,7 +2,7 @@
 //! folder remembers its view, sort and grouping, like Files. Stored in
 //! `%APPDATA%\rustyfiles\layouts.json`, written in the background after a change.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::{OnceLock, mpsc};
 
@@ -128,12 +128,14 @@ const MAX: usize = 4000;
 enum WriteJob {
     Layouts(std::path::PathBuf, HashMap<String, FolderLayout>),
     Columns(std::path::PathBuf, HashMap<String, crate::settings::ColumnPrefs>),
+    Folds(std::path::PathBuf, HashMap<String, FoldedGroups>),
 }
 
 fn write_job(job: WriteJob) -> Result<(), String> {
     let (path, text) = match job {
         WriteJob::Layouts(path, map) => (path, serde_json::to_vec(&map)),
         WriteJob::Columns(path, map) => (path, serde_json::to_vec(&map)),
+        WriteJob::Folds(path, map) => (path, serde_json::to_vec(&map)),
     };
     let text = text.map_err(|e| format!("{}: {e}", path.display()))?;
     if let Some(dir) = path.parent() {
@@ -323,18 +325,127 @@ pub fn set_columns(path: &Path, cols: crate::settings::ColumnPrefs, cx: &mut App
     .detach();
 }
 
+// ------------------------------------------------------------------ the groups folded in a folder
+
+/// The groups folded in a folder, with the grouping they belong to (`GroupBy::index`): their names mean nothing under another one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct FoldedGroups {
+    group: u8,
+    labels: BTreeSet<String>,
+}
+
+/// Settings › "Remember collapsed groups" (issue 3909). In a file of their own, `folded-groups.json`, as the columns are, so
+/// `layouts.json` stays as older builds read it.
+#[derive(Default)]
+struct Folds {
+    map: HashMap<String, FoldedGroups>,
+    loaded: bool,
+    dirty_gen: u64,
+}
+impl Global for Folds {}
+
+fn folds_file() -> Option<std::path::PathBuf> {
+    crate::settings::app_dir().map(|d| d.join("folded-groups.json"))
+}
+
+fn folds_store(cx: &mut App) -> &mut Folds {
+    if !cx.has_global::<Folds>() {
+        cx.set_global(Folds::default());
+    }
+    let s = cx.global_mut::<Folds>();
+    if !s.loaded {
+        s.loaded = true;
+        if let Some(text) = folds_file().and_then(|f| std::fs::read_to_string(f).ok()) {
+            s.map = serde_json::from_str(&text).unwrap_or_default();
+        }
+    }
+    s
+}
+
+/// The groups kept folded in `path` under the grouping `group`; none when they were folded under another one.
+pub fn folds(path: &Path, group: u8, cx: &mut App) -> HashSet<String> {
+    folds_of(&folds_store(cx).map, path, group)
+}
+
+fn folds_of(map: &HashMap<String, FoldedGroups>, path: &Path, group: u8) -> HashSet<String> {
+    map.get(&key(path)).filter(|f| f.group == group).map(|f| f.labels.iter().cloned().collect()).unwrap_or_default()
+}
+
+/// Keeps the groups folded in `path` (written in the background, a burst of changes once). A folder with every group open has no
+/// entry.
+pub fn set_folds(path: &Path, group: u8, folded: &HashSet<String>, cx: &mut App) {
+    let s = folds_store(cx);
+    if !put_folds(&mut s.map, path, group, folded) {
+        return;
+    }
+    s.dirty_gen += 1;
+    let gen_ = s.dirty_gen;
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(std::time::Duration::from_millis(800)).await;
+        let _ = cx.update(|cx| {
+            let s = folds_store(cx);
+            if s.dirty_gen != gen_ {
+                return;
+            }
+            if let Some(f) = folds_file() {
+                write_later(WriteJob::Folds(f, s.map.clone()));
+            } else {
+                log::error!("layout: no configuration directory");
+            }
+        });
+    })
+    .detach();
+}
+
+/// The folds of `path` into `map`: true when that changed something.
+fn put_folds(map: &mut HashMap<String, FoldedGroups>, path: &Path, group: u8, folded: &HashSet<String>) -> bool {
+    let k = key(path);
+    if folded.is_empty() {
+        return map.remove(&k).is_some();
+    }
+    let new = FoldedGroups { group, labels: folded.iter().cloned().collect() };
+    if map.get(&k) == Some(&new) {
+        return false;
+    }
+    if map.len() >= MAX && !map.contains_key(&k) {
+        let drop: Vec<String> = map.keys().take(MAX / 2).cloned().collect();
+        for k in drop {
+            map.remove(&k);
+        }
+    }
+    map.insert(k, new);
+    true
+}
+
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
+    use std::path::Path;
 
     use rf_core::SortKey;
     use serde::Deserialize;
 
     // (not `use super::*`: that brings gpui's `test` attribute macro into scope and #[test] then loops)
-    use super::{FolderLayout, WriteJob, apply_order, default_grid, default_row, write_job, write_jobs};
+    use super::{FolderLayout, WriteJob, apply_order, default_grid, default_row, folds_of, put_folds, write_job, write_jobs};
 
     fn layout(sort: SortKey) -> FolderLayout {
         FolderLayout { view: 0, sort, desc: true, dirs_first: true, files_first: false, row_size: 1, grid_size: 2, group: 0, then: rf_core::SortThen::NONE, sort_property: None, group_property: None, photo_group_off: false }
+    }
+
+    #[test]
+    fn folded_groups_come_back_from_the_file_under_their_own_grouping_only() {
+        let folded: HashSet<String> = ["Last week", "Older"].map(String::from).into();
+        let dir = Path::new(r"C:\Users\a\Downloads");
+        let mut map = HashMap::new();
+        assert!(put_folds(&mut map, dir, 3, &folded));
+        assert!(!put_folds(&mut map, dir, 3, &folded), "nothing new: nothing to write");
+        let mut map: HashMap<_, _> = serde_json::from_str(&serde_json::to_string(&map).unwrap()).unwrap();
+        assert_eq!(folds_of(&map, Path::new(r"c:\users\A\downloads\"), 3), folded, "the same folder, however it is written");
+        assert!(folds_of(&map, dir, 2).is_empty(), "grouped by something else now");
+        assert!(folds_of(&map, Path::new(r"C:\Users\a"), 3).is_empty(), "another folder");
+        // all of them opened again: nothing is kept
+        assert!(put_folds(&mut map, dir, 3, &HashSet::new()));
+        assert!(map.is_empty());
     }
 
     #[test]

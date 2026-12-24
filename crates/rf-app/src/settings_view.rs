@@ -5080,6 +5080,13 @@ fn layout(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 |s, v| s.default_group = crate::folder_view::GroupBy::ALL[v.min(9)].1.into(),
             ),
         ),
+        card(
+            p,
+            L::ChevronsDownUp,
+            t!("Daraltılan grupları hatırla"),
+            Some(t!("Bir klasörde daraltılan gruplar, klasör yeniden açıldığında da daraltılmış gelir; rustyfiles yeniden başlatıldıktan sonra da")),
+            sw("keep-folds", p, s.remember_folded_groups, |s, v| s.remember_folded_groups = v),
+        ),
         section(p, t!("Ayrıntılar görünümü")),
     ];
     let c = s.columns.clone();

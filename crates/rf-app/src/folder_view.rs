@@ -3822,7 +3822,14 @@ impl FolderView {
         self.apply_folder_layout(cx);
         // Back or Up: the groups that were folded there are folded again, under the same grouping only (issue 4828); the rows
         // take them as they are built
-        if let Some((path, group, folded)) = self.fold_back.take()
+        let back = self.fold_back.take();
+        if cx.global::<crate::settings::Settings>().remember_folded_groups {
+            // (kept for the folder on any visit, and for each its own: with one layout for all folders the last one's stayed)
+            self.collapsed = match own_layout_key(self.location()) {
+                Some(p) => crate::layouts::folds(&p, self.group.index(), cx),
+                None => HashSet::new(),
+            };
+        } else if let Some((path, group, folded)) = back
             && self.location().path() == Some(path.as_path())
             && self.group == group
         {
@@ -5374,12 +5381,25 @@ impl FolderView {
             let labels: Vec<String> = self.rows.iter().filter_map(|r| if let Row::Header(label, _) = r { Some(label.to_string()) } else { None }).collect();
             self.collapsed.extend(labels);
         }
+        self.keep_folds(cx);
         self.rebuild_visible();
         cx.notify();
     }
 
+    /// Settings › "Remember collapsed groups" (issue 3909): what is folded now is kept for the folder. Not by a property column,
+    /// whose groups come after the listing and open every group then.
+    fn keep_folds(&self, cx: &mut Context<Self>) {
+        if !cx.global::<crate::settings::Settings>().remember_folded_groups || matches!(self.group, GroupBy::None | GroupBy::Property) {
+            return;
+        }
+        if let Some(p) = own_layout_key(self.location()) {
+            crate::layouts::set_folds(&p, self.group.index(), &self.collapsed, cx);
+        }
+    }
+
     fn select_group(&mut self, label: &str, cx: &mut Context<Self>) {
         if self.collapsed.remove(label) {
+            self.keep_folds(cx);
             self.rebuild_visible();
         }
         if let Some((first, last)) = group_span(&self.rows, label) {
@@ -5406,6 +5426,7 @@ impl FolderView {
         if !self.collapsed.remove(label) {
             self.collapsed.insert(label.to_string());
         }
+        self.keep_folds(cx);
         self.rebuild_visible();
         cx.notify();
     }
