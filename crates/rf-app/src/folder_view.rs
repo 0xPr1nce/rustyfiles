@@ -10432,12 +10432,12 @@ impl FolderView {
                 let store = &cx.global::<crate::tags::Tags>().0;
                 let ids: Vec<u32> = self.path_of(ei).map(|path| store.tags_of(&path).to_vec()).unwrap_or_default();
                 let mut cell = h_flex().w(px(cw[4])).flex_shrink_0().px_2().gap_1().items_center().overflow_hidden().text_color(p.text_secondary);
-                for (i, id) in ids.iter().enumerate() {
+                // every tag with its name: only the first one's was written and the others were bare dots (issue 5034); what does not
+                // fit the column is cut by the cell
+                for id in &ids {
                     if let Some(d) = store.def(*id) {
                         cell = cell.child(div().size(px(8.)).flex_shrink_0().rounded_full().bg(crate::tags::color(d.color)));
-                        if i == 0 {
-                            cell = cell.child(Self::held_text(crate::i18n::td(&d.name), cx));
-                        }
+                        cell = cell.child(Self::held_text(crate::i18n::td(&d.name), cx));
                     }
                 }
                 cell

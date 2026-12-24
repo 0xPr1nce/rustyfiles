@@ -590,7 +590,10 @@ impl ImageCache {
         // an SFTP item: its type's icon, from a local stand-in (its address is a web one to the shell: a globe, which went into the
         // picture every plain folder and every file of its type shares, issue 1379)
         let remote = rf_win::sftp::is_sftp(dir);
-        let unique = shell_own_picture(e) && !remote;
+        // a server's printer share is listed as a file without an extension: under the "ext" key its printer picture was every
+        // extensionless file's icon, and theirs its (issue 1884). It gets a picture of its own.
+        let printer = !e.is_dir() && rf_win::network::server_root(dir).is_some();
+        let unique = (shell_own_picture(e) || printer) && !remote;
         let key = if unique && e.is_dir() {
             // (with the folder's time and attributes: an icon chosen later changes one of them, and the old picture is not kept)
             let generation = FOLDER_ICON_GEN.load(std::sync::atomic::Ordering::Relaxed);
