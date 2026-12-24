@@ -78,11 +78,32 @@ pub(super) fn picker_width(texts: &[(f32, f32)], extra: f32, least: f32, most: f
     (widest + extra).max(least).min(most.max(120.)).ceil()
 }
 
+/// Is `path` rooted at a drive letter (`C:\x`, `\\?\C:\x`)? The segment that stands for such a volume is the one the drive list
+/// opens under; a server, Home, This PC or a phone is not a drive. Pure.
+pub(super) fn is_drive_path(path: &std::path::Path) -> bool {
+    use std::path::{Component, Prefix};
+    matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+}
+
+/// Settings → `drive_menu_on_path_click`: does a click on a segment of the address bar (or of a pane's path strip) open the list of
+/// drives? Only the segment that is the drive (`is_drive`; it is the first of the crumbs, also when the folders after it are
+/// folded into "…"), only with the setting on, and never while the bar is a text box. Home, This PC and the like keep their own
+/// click. Pure.
+pub(super) fn path_click_opens_drives(setting: bool, editing_address: bool, index: usize, is_drive: bool) -> bool {
+    setting && !editing_address && index == 0 && is_drive
+}
+
 impl Workspace {
     /// Alt+F1 (`right` false) or Alt+F2: the list of drives over that pane of the tab in front (its only pane when it is not split).
     pub(super) fn open_drive_picker(&mut self, right: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_drive_picker_at(Some(right), None, window, cx);
+    }
+
+    /// The list of drives for a pane: `right` None is the pane in front (the one the address bar shows). `anchor` is the list's top
+    /// left corner in the window; None puts it over the pane's list, near its top left corner.
+    pub(super) fn open_drive_picker_at(&mut self, right: Option<bool>, anchor: Option<Point<Pixels>>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
-        let right = right && tab.right.is_some();
+        let right = right.unwrap_or(tab.right_active) && tab.right.is_some();
         let view = if right { tab.right.clone() } else { Some(tab.left.clone()) };
         let Some(view) = view else { return };
         let (origin, cur) = {
@@ -133,7 +154,7 @@ impl Workspace {
             items.push(item);
         }
         // (over the pane's list, near its top left corner, as Total Commander opens it over the panel)
-        let menu = fluent_menu::show_wide(Menu { quick: Vec::new(), items }, origin + point(px(12.), px(8.)), width, window, cx);
+        let menu = fluent_menu::show_wide(Menu { quick: Vec::new(), items }, anchor.unwrap_or(origin + point(px(12.), px(8.))), width, window, cx);
         // the row of the drive the pane is on has the keyboard: Up or Down go on from there
         if let Some(ix) = current {
             fluent_menu::highlight(&menu, ix, cx);
@@ -152,7 +173,7 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::{drive_picker_rows, picker_width};
+    use super::{drive_picker_rows, is_drive_path, path_click_opens_drives, picker_width};
     use rf_core::Location;
     use rf_win::shellfolder::ShellChild;
     use rf_win::{Drive, DriveKind};
@@ -217,5 +238,26 @@ mod tests {
         let rows = drive_picker_rows(&drives, std::slice::from_ref(&phone), &Location::Home);
         let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
         assert_eq!(labels, ["A:  USB Sürücü", "C:  SYSTEMA", "K:  DOC PROJECTS", "L:  Видео разное", "Phone"]);
+    }
+
+    #[test]
+    fn only_the_first_segment_opens_the_drives_and_only_when_asked() {
+        assert!(path_click_opens_drives(true, false, 0, true));
+        assert!(!path_click_opens_drives(false, false, 0, true), "off by default: the click goes to the root as before");
+        assert!(!path_click_opens_drives(true, true, 0, true), "a text box is left alone");
+        assert!(!path_click_opens_drives(true, false, 1, true));
+        assert!(!path_click_opens_drives(true, false, 5, true));
+        assert!(!path_click_opens_drives(true, false, 0, false), "This PC, a server or a phone first: its own click");
+    }
+
+    #[test]
+    fn only_a_drive_letter_path_is_a_drive_segment() {
+        use std::path::Path;
+        assert!(is_drive_path(Path::new(r"L:\")));
+        assert!(is_drive_path(Path::new(r"C:\Users\x")));
+        assert!(is_drive_path(Path::new(r"\\?\D:\a")));
+        assert!(!is_drive_path(Path::new(r"\\server\share\a")));
+        assert!(!is_drive_path(Path::new("ftp://host/a")));
+        assert!(!is_drive_path(Path::new("")));
     }
 }

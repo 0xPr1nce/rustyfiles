@@ -1469,6 +1469,9 @@ pub struct Settings {
     pub new_tab_address: bool,
     /// Backspace opens the parent folder instead of going back in history (PR 1248). Off.
     pub backspace_to_parent: bool,
+    /// A click on the drive at the start of the address bar opens the list of drives (the one of Alt+F1 / Alt+F2) under it, for
+    /// the pane the bar shows. Off: the click opens the drive's root, as before.
+    pub drive_menu_on_path_click: bool,
     /// Going to This PC (the shell's folder of the drives: the sidebar, the address, Up from a drive's root, Back, a typed
     /// "This PC") opens Home instead, which shows the drives too. No This PC is put in the history, so Back never lands on it.
     /// On since 1.3.1 (the owner's choice, 2026-12-18: Home holds the drives, the phones and the pins in one place); off: This PC
@@ -2576,6 +2579,7 @@ impl Default for Settings {
             menu_show_all: false,
             new_tab_address: false,
             backspace_to_parent: false,
+            drive_menu_on_path_click: false,
             this_pc_opens_home: true,
             tc_keys: false,
             tc_arrows_unmark: false,

@@ -1337,6 +1337,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Hedef klasörü yazın.", "Type the target folder."),
     ("{items} geri alınamayacak şekilde silinsin mi?", "Delete {items} for good? This cannot be undone."),
     ("{items} geri dönüşüm kutusuna taşınsın mı?", "Move {items} to the Recycle Bin?"),
+    ("Yol çubuğunda sürücüye tıklayınca sürücü listesini aç", "Clicking the drive in the path bar opens the drive list"),
+    ("Adres çubuğunun başındaki sürücü harfine (C:) tıklamak, Alt+F1 / Alt+F2 listesini o panel için açar. Sürücünün kökü için listede mevcut sürücüyü seçin.", "Clicking the drive letter (C:) at the start of the address bar opens the Alt+F1 / Alt+F2 drive list for that pane. To go to the drive's root, pick the current drive in the list."),
     ("Kapalıyken Backspace dosya listesinde geçmişte geri gider. Açıkken filtre boşsa üst klasöre gider.", "When off, Backspace in the file list goes back in history. When on, it goes to the parent folder if the filter is empty."),
     ("Ctrl+T ve + düğmesi: bir yolu hemen yazabilir ya da yapıştırabilirsiniz", "Ctrl+T and the + button: type or paste a path at once"),
     ("Üzerine gelince ayrıntıları göster", "Show details on hover"),
