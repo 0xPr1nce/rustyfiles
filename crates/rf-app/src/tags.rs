@@ -386,7 +386,8 @@ mod sidebar_tests {
         assert!(matches!(&menu[..], [Item::Action { .. }, Item::Sub { .. }, Item::Separator, Item::Action { .. }]));
         let Item::Sub { items: Sub::Items(colors), .. } = &menu[1] else { panic!("the colours are a submenu") };
         let ticked: Vec<usize> = colors.iter().enumerate().filter(|(_, i)| matches!(i, Item::Action { checked: true, .. })).map(|(n, _)| n).collect();
-        assert_eq!((colors.len(), ticked), (COLORS.len(), vec![2]));
+        // (the ready colours, a line and "My own colour")
+        assert_eq!((colors.len(), ticked), (COLORS.len() + 2, vec![2]));
         store.remove(id);
         assert!(sidebar_menu(id, &store).is_none());
     }
