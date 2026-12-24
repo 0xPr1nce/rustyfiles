@@ -90,5 +90,22 @@ mod tests {
         assert!(refuses(dir));
         assert!(crate::fileops::new_folder(dir, "rf-protected").unwrap_err().is::<Blocked>());
         assert!(crate::fileops::new_text_file(dir, "rf-protected").unwrap_err().is::<Blocked>());
+        // a file, a folder with a file in it and an empty folder, copied and moved: refused with the reason, and still where they were
+        use crate::fileops::{Tracker, Transfer};
+        let from = std::env::temp_dir().join(format!("rf-protected-from-{}", std::process::id()));
+        std::fs::create_dir_all(from.join("rf-full")).unwrap();
+        std::fs::create_dir_all(from.join("rf-empty")).unwrap();
+        std::fs::write(from.join("rf-one.txt"), b"x").unwrap();
+        std::fs::write(from.join("rf-full").join("a.txt"), b"x").unwrap();
+        for kind in [Transfer::Copy, Transfer::Move] {
+            for name in ["rf-one.txt", "rf-full", "rf-empty"] {
+                let tracker = std::sync::Arc::new(Tracker::new(Box::new(|_, _, _| {}), Default::default()));
+                let e = crate::fastcopy::transfer(kind, &[from.join(name)], dir, tracker.clone()).unwrap_err();
+                assert!(e.is::<Blocked>(), "{name}: {e:#}");
+                assert!(tracker.results.lock().unwrap().is_empty(), "nothing to undo");
+                assert!(from.join(name).exists() && !dir.join(name).exists());
+            }
+        }
+        std::fs::remove_dir_all(&from).unwrap();
     }
 }
