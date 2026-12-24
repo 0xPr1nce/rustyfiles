@@ -8610,6 +8610,7 @@ impl FolderView {
 
     /// Selection as the Open/Attach picker sees it: on Home, checked recent items (with their
     /// cached kind) take precedence when present so users can attach them directly.
+    #[cfg(windows)]
     pub fn picker_selection_with_kind(&self, cx: &App) -> Vec<(PathBuf, bool)> {
         if matches!(self.location(), Location::Home) && !self.recent_selected.is_empty() {
             let items = recent_items_with_kind(&self.places.read(cx).recent, &self.recent_selected);
@@ -11160,6 +11161,8 @@ impl FolderView {
                     .child(div().text_color(p.text_secondary).child(err.clone()))
                     .child(div().id("retry-cloud").role(Role::Button).cursor_pointer().text_color(p.accent)
                         .child(label).on_click(cx.listener(|this, _, window, cx| {
+                            #[cfg(not(windows))]
+                            let _ = window;
                             #[cfg(windows)]
                             if let Some(action @ (crate::hyperdrive::Recovery::Setting | crate::hyperdrive::Recovery::Addons)) = this.cloud_recovery {
                                 crate::addons_page::show_cloud_settings(action == crate::hyperdrive::Recovery::Setting, window, cx);
@@ -12822,6 +12825,7 @@ fn recent_drag_paths(pressed: &Path, selected: &HashSet<PathBuf>, shown: &[(Path
 }
 
 /// Checked recent items in list order, deduplicated by target path, carrying each item's `is_dir`.
+#[cfg(any(windows, test))]
 fn recent_items_with_kind(recent: &[places::Recent], selected: &HashSet<PathBuf>) -> Vec<(PathBuf, bool)> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();

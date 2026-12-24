@@ -374,6 +374,7 @@ pub(crate) fn mark_file_dialogs_off(off: bool) {
 }
 
 /// Whether the user turned the Open / Save dialogs off by hand (see [`set_file_dialogs`]).
+#[cfg(windows)]
 pub(crate) fn file_dialogs_turned_off_by_hand() -> bool {
     file_dialogs_off_mark().is_some_and(|mark| mark.exists())
 }

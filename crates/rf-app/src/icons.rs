@@ -4,7 +4,9 @@
 use crate::t;
 use crate::image_cache::ImageCache;
 use crate::settings::{PlaceholderIconsPref, Settings};
-use gpui::{AnyElement, App, Entity, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, div, img};
+use gpui::{AnyElement, App, Entity, InteractiveElement, IntoElement, Pixels, Styled, img};
+#[cfg(windows)]
+use gpui::{ParentElement, div};
 use rf_core::Entry;
 use rf_ui::{Icon, IconName as L, LoadingIcon, tokens::icon};
 use std::path::Path;
@@ -62,6 +64,7 @@ pub fn windows_home_icon(size: Pixels) -> AnyElement {
     }
 }
 
+#[cfg(any(windows, test))]
 fn windows_theme_font_for_build(build: u32) -> &'static str {
     if build >= 22000 {
         "Segoe Fluent Icons"
@@ -89,6 +92,7 @@ pub fn windows_theme_glyph(glyph: &'static str, size: Pixels) -> AnyElement {
 }
 
 // Pass the static UTF-8 directly to GPUI. No string allocation for each toolbar button.
+#[cfg(any(windows, test))]
 pub fn windows_theme_icon_glyph(icon: L) -> Option<&'static str> {
     Some(match icon {
         L::ArrowLeft => "\u{E72B}",

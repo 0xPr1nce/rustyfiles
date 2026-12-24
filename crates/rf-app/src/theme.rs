@@ -590,6 +590,8 @@ pub fn main_window_material(wanted: WindowBackgroundAppearance) -> WindowBackgro
 
 /// Style an interactive popup. On Windows 10 the system cannot hide its border or round its corners (issue 4333).
 pub fn style_popup(window: &Window, cx: &mut App, dark: bool, small_corners: bool) -> isize {
+    #[cfg(not(windows))]
+    let _ = (cx, small_corners);
     let hwnd = crate::look::window::hwnd_of(window);
     rf_win::window::set_dark_mode(hwnd, dark);
     #[cfg(windows)]

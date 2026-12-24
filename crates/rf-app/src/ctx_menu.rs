@@ -3337,6 +3337,7 @@ pub(crate) fn pair_fits(left: &str, right: &str) -> bool {
     width(left) <= 11 && width(right) <= 11
 }
 
+#[cfg(test)]
 pub fn more_is_empty(st: &crate::settings::Settings) -> bool {
     MORE_KEYS.iter().all(|k| more_left_out(st, k))
 }

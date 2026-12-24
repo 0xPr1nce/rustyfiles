@@ -221,6 +221,7 @@ pub fn reset_look(look: &mut LookSettings, sub: Option<Sub>) {
 /// [`fields_on`], [`KEEP_ALWAYS`], [`KEEP_PRIVATE`] and [`ONLY_RESET_ALL`] against, so a new field cannot slip in unlisted.
 /// Kept by hand because a struct field that serialises to nothing at its default leaves no key in the default's table to
 /// discover it from; the test also holds it against the default's table, so a serde rename fails loudly instead of silently.
+#[cfg(test)]
 const FIELD_NAMES: &[&str] = &[
 
     "theme", "language", "default_view", "default_row_size", "default_grid_size", "show_hidden", 

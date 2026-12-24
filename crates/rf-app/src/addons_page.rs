@@ -565,6 +565,8 @@ fn decode_shot(bytes: &[u8]) -> Option<(Arc<RenderImage>, f32)> {
 /// downloads and takes them up again when it starts), the new version goes in beside the old one, and it is started again when it was
 /// running. Before this an update left the old version running until the next start of the PC or of the add-on. Blocking.
 pub(crate) fn install_blocking(info: &AddonInfo, update_only: bool, progress: &dyn Fn(u64, u64), cancelled: &dyn Fn() -> bool) -> Result<(), String> {
+    #[cfg(not(windows))]
+    let _ = update_only;
     #[cfg(windows)]
     if info.id == crate::hyperdrive::ID {
         return crate::hyperdrive::change_files(|| {

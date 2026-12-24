@@ -663,6 +663,7 @@ fn turn(item: Item, on: bool, cx: &mut App) {
 }
 
 /// The first start's question answered with Yes (`installer::ask_first_start`): what the rows of Quick setup do, in one go.
+#[cfg(windows)]
 pub(crate) fn open_folders_in_rustyfiles(dialogs: bool, cx: &mut App) {
     turn(Item::FileManager, true, cx);
     turn(Item::CatchExplorer, true, cx);

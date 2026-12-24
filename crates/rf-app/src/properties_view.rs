@@ -44,17 +44,23 @@ pub enum Lock {
     /// Every edit may be applied.
     Open,
     /// The file belongs to every account on the shared desktop. The file itself stays locked. The Compatibility settings still save because Windows keeps them for this user alone (issue 2073).
+    #[cfg(any(windows, test))]
     Shared,
     /// Nothing may be applied. The desktop preview uses this for files it must not change.
+    #[cfg(any(windows, test))]
     ReadOnly,
 }
 
 impl Lock {
     /// Whether Apply may go ahead with these edits. A shared file lets only the Compatibility settings through.
     fn allows(self, compat_changed: bool, file_changed: bool) -> bool {
+        #[cfg(not(any(windows, test)))]
+        let _ = (compat_changed, file_changed);
         match self {
             Lock::Open => true,
+            #[cfg(any(windows, test))]
             Lock::Shared => compat_changed && !file_changed,
+            #[cfg(any(windows, test))]
             Lock::ReadOnly => false,
         }
     }

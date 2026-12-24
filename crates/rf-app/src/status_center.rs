@@ -172,6 +172,7 @@ pub struct Ops {
 
 /// What [`Ops::glance`] says.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[cfg(any(windows, test))]
 pub struct Glance {
     /// The newest running operation: its title and how far it is in percent (`None` before the first progress report).
     pub running: Option<(String, Option<u32>)>,
@@ -182,6 +183,7 @@ pub struct Glance {
 /// How far an operation is in percent: by its bytes when its engine counts them (a big file, a download), else by its items.
 /// (Discord, a HyperDownload torrent: the status bar said 0% at half way, as a download is one item until it ends; its card, which
 /// goes by the bytes, said 55%.)
+#[cfg(any(windows, test))]
 fn percent_of(done: u32, total: u32, (bytes_done, bytes_total): (u64, u64)) -> Option<u32> {
     if bytes_total > 0 {
         return Some((u128::from(bytes_done.min(bytes_total)) * 100 / u128::from(bytes_total)) as u32);
@@ -197,6 +199,7 @@ fn fraction_of(done: u32, total: u32, (bytes_done, bytes_total): (u64, u64)) -> 
     (total > 0).then(|| (done as f32 / total as f32).clamp(0.0, 1.0))
 }
 
+#[cfg(any(windows, test))]
 fn glance_of(ops: &[OpState]) -> Glance {
     let running = ops.iter().rev().find(|o| o.phase == OpPhase::Running).map(|o| (o.title.clone(), percent_of(o.done, o.total, o.bytes.get())));
     let failed = ops.iter().rev().find_map(|o| match &o.phase {
@@ -296,6 +299,7 @@ impl Ops {
     }
 
     /// The newest running operation for HyperIsland: its id, title and how far it is in percent (`None` before the first report).
+    #[cfg(windows)]
     pub fn newest_running(&self) -> Option<(u64, String, Option<u32>)> {
         self.ops.iter().rev().find(|o| o.phase == OpPhase::Running).map(|o| (o.id, o.title.clone(), percent_of(o.done, o.total, o.bytes.get())))
     }
@@ -305,6 +309,7 @@ impl Ops {
     }
 
     /// For a window that has no Status Center button of its own (the desktop): the newest running operation and the newest failure.
+    #[cfg(any(windows, test))]
     pub fn glance(&self) -> Glance {
         glance_of(&self.ops)
     }
@@ -1047,6 +1052,7 @@ fn paste_prompt_window(origin: AnyWindowHandle, cx: &App) -> Option<AnyWindowHan
 ///
 /// Names already in the folder are asked about first, as Explorer asks (issue 673: files copied in a Remote Desktop window were
 /// pasted as "test (2).txt" where Explorer offers to replace them): replace, skip, keep both, or cancel the paste.
+#[cfg(windows)]
 pub fn paste_virtual(cx: &mut App, dest: std::path::PathBuf, after: impl FnOnce(Vec<std::path::PathBuf>, &mut App) + 'static) {
     paste_virtual_with_owner(cx, None, dest, after);
 }
