@@ -24,6 +24,7 @@ impl SettingsExt for Settings {
     }
 
     fn apply_side_effects(&self) {
+        rf_core::history::HOME_AS_THIS_PC.store(self.home_as_this_pc, Ordering::Relaxed);
         rf_win::dock::layout::set_radius(self.dock_corner_radius as f32);
         rf_win::dock::layout::set_edge_gap(self.dock_edge_gap as f32);
         rf_win::dock::preview::set_size(self.dock_preview_size.max(1) as f32 / 100.0);

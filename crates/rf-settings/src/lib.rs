@@ -1838,6 +1838,8 @@ pub struct Settings {
     pub calculate_folder_sizes: bool,
     /// The search box searches the subfolders while it is typed in; off: it filters the folder shown, and Enter searches.
     pub search_as_you_type: bool,
+    /// The Home page is named "This PC" in the sidebar, on its tab and in the address bar (off).
+    pub home_as_this_pc: bool,
     /// The preview pane measures a selected folder's size only when its "Calculate size" button is pressed (off: at once). Discussion
     /// 1127: selecting a big folder or a network one walked all of it.
     pub preview_folder_size_on_request: bool,
@@ -2766,6 +2768,7 @@ impl Default for Settings {
             binary_prefixes: false,
             calculate_folder_sizes: false,
             search_as_you_type: false,
+            home_as_this_pc: false,
             preview_folder_size_on_request: false,
             preview_compare: false,
             folder_sizes_on_network: true,
