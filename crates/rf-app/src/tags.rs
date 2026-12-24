@@ -213,7 +213,39 @@ pub fn color_items(id: u32, now: u32) -> Vec<crate::fluent_menu::Item> {
             let c = *c;
             Item::action(crate::i18n::t(n), MenuIcon::Dot(color(c)), move |_, cx| update(cx, |t| t.recolor(id, c))).checked(c == now)
         })
+        // any other colour (issue 5481); ticked when the tag has one
+        .chain([
+            Item::Separator,
+            Item::action(t!("Kendi rengim…"), MenuIcon::Lucide(rf_ui::IconName::Palette), move |window, cx| tag_color_dialog(id, now, window, cx))
+                .checked(own_tag_color(now)),
+        ])
         .collect()
+}
+
+/// Whether a tag's colour is none of the ready ones.
+pub(crate) fn own_tag_color(color: u32) -> bool {
+    COLORS.iter().all(|(_, c)| *c != color)
+}
+
+/// Asks for the colour of the tag `id` as #RRGGBB, as the accent colour's own choice does. The box starts with the colour it has.
+fn tag_color_dialog(id: u32, color: u32, window: &mut gpui::Window, cx: &mut gpui::App) {
+    crate::prompt::show(
+        t!("Etiket rengi"),
+        Some(t!("Rengi #RRGGBB biçiminde yazın, örneğin #F7630C.").to_string()),
+        Some((rf_win::accent::to_hex(color), "#F7630C".to_string())),
+        vec![
+            crate::prompt::Button::new(t!("Kaydet"), crate::prompt::Kind::Primary, move |text, _, cx| {
+                let text = crate::settings_view::accent_answer(&text.unwrap_or_default())?;
+                if let Some(c) = rf_win::accent::parse_hex(&text) {
+                    update(cx, |t| t.recolor(id, c));
+                }
+                Ok(())
+            }),
+            crate::prompt::Button::cancel(),
+        ],
+        window,
+        cx,
+    );
 }
 
 /// A right click on a tag in the sidebar: what Settings offers for it (issue 4932). `None`: the tag is gone meanwhile.

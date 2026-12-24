@@ -8624,6 +8624,13 @@ mod hyperglass_tests {
         assert!(super::ACCENT_CHOICES.iter().all(|c| *c <= 0xFF_FFFF));
     }
 
+    /// Issue 5481: a tag may have any colour; only one that is not among the ready ones is marked as the user's own.
+    #[test]
+    fn a_tag_colour_that_is_not_a_ready_one_is_the_users_own() {
+        assert!(crate::tags::COLORS.iter().all(|(_, c)| !crate::tags::own_tag_color(*c)));
+        assert!(crate::tags::own_tag_color(0xF7630C));
+    }
+
     #[test]
     fn a_narrow_pane_gets_the_strip_of_icons_and_a_readable_column() {
         assert!(!super::nav_is_strip(0.0), "a pane that was not measured yet gets the full list");
