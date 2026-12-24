@@ -2768,6 +2768,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Dock'taki çalışan bir uygulamanın simgesinde fareyi bir an bekletince, o uygulamanın pencereleri canlı küçük resimlerle üstte görünür: pencereye tıklayınca öne gelir, x pencereyi kapatmasını ister.", "Rest the pointer on a running app's icon in the dock and its windows appear above it as live thumbnails: clicking a window brings it to the front, the x asks it to close."),
     ("Önizlemede orta tıkla pencereyi kapat", "Middle click closes a window in the preview"),
     ("Pencere önizlemesinde bir pencerenin üzerine farenin orta tuşuyla (tekerlek) tıklamak, Windows görev çubuğundaki gibi o pencereyi kapatmasını ister.", "A middle click (the wheel) on a window in the preview asks that window to close, as on the Windows taskbar."),
+    ("Middle click on a dock icon closes the app", "Middle click on a dock icon closes the app"),
+    ("A middle click (the wheel) on a running app's icon in the dock asks its window used last to close, as the app menu's \"Close window\" does. Off: a middle click starts another instance, as before.", "A middle click (the wheel) on a running app's icon in the dock asks its window used last to close, as the app menu's \"Close window\" does. Off: a middle click starts another instance, as before."),
     ("Simge sağ tık menüsü", "Right-click menu on icons"),
     ("Sağ tık menüsünde gösterilenler", "Shown in the right-click menu"),
     ("İşaretli satırlar simgelerin sağ tık menüsünde görünür; gizlemek ya da geri getirmek için üzerine tıklayın. Bir uygulamaya uymayan satır zaten gösterilmez.", "The marked rows are shown in the right-click menu of the icons; click one to hide it or bring it back. A row that does not apply to an app is not shown anyway."),

@@ -1499,9 +1499,12 @@ impl MiddleIsland {
         }
     }
 
-    fn middle_click(&mut self, ix: usize) {
-        if let Some(DockItem::App(app)) = self.items.get(ix) {
-            super::actions::middle_click_app(app);
+    fn middle_click(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(DockItem::App(app)) = self.items.get(ix) else { return };
+        let close = cx.global::<Settings>().dock_middle_click_close;
+        match model::icon_middle_click(!app.windows.is_empty(), close) {
+            model::IconMiddleClick::CloseLast => super::actions::close_last_window(app),
+            model::IconMiddleClick::NewInstance => super::actions::middle_click_app(app),
         }
     }
 }
@@ -2042,7 +2045,7 @@ impl Render for MiddleIsland {
                             }
                             me.right_click(ix, cx);
                         }))
-                        .on_mouse_up(MouseButton::Middle, cx.listener(move |me, _, _, _| me.middle_click(ix)))
+                        .on_mouse_up(MouseButton::Middle, cx.listener(move |me, _, _, cx| me.middle_click(ix, cx)))
                         .on_scroll(cx.listener(move |me, ev: &ScrollEvent, _, cx| me.item_scrolled(ix, ev, cx)))
                         .into_any_element()
                 }
@@ -2221,7 +2224,7 @@ impl Render for MiddleIsland {
                             }
                             me.right_click(ix, cx);
                         }))
-                        .on_mouse_up(MouseButton::Middle, cx.listener(move |me, _, _, _| me.middle_click(ix)))
+                        .on_mouse_up(MouseButton::Middle, cx.listener(move |me, _, _, cx| me.middle_click(ix, cx)))
                         .on_scroll(cx.listener(move |me, ev: &ScrollEvent, _, cx| me.item_scrolled(ix, ev, cx)))
                         .into_any_element()
                 }

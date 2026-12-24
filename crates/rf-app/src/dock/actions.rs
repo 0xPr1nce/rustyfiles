@@ -170,6 +170,15 @@ pub fn middle_click_app(app: &DockApp) {
     perform(rf_win::dock::model::middle_click_action(), app.launch.clone(), |_| {});
 }
 
+/// A middle click on a running app's icon when Settings › Dock › "middle click closes" is on: asks the window used last to close,
+/// as the app menu's "Close window" does. `app.windows` is last used first, and a handle that went to another program meanwhile is
+/// not closed (`rf_win::dock::winops::WinRef`).
+pub fn close_last_window(app: &DockApp) {
+    if let Some(w) = rf_win::dock::winops::refs(&app.windows).first().copied() {
+        rf_win::dock::winops::close_window(w);
+    }
+}
+
 fn perform(action: ClickAction, launch: Option<Launch>, done: impl FnOnce(Option<String>) + Send + 'static) {
     // Every action talks to another program: starting it, or sending a window of it a show / minimise request. A program that
     // hangs would hold up whichever thread asks, so none of it runs on the UI thread. Any thread of this process may bring a window

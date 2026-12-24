@@ -2413,6 +2413,9 @@ pub struct Settings {
     pub dock_hyperisland_hide_music_fullscreen: bool,
     /// A middle click on a window's card in the hover preview asks that window to close, as on Windows' taskbar (off).
     pub dock_preview_middle_close: bool,
+    /// A middle click on a running app's icon in the dock asks the window used last to close instead of starting another
+    /// instance (off).
+    pub dock_middle_click_close: bool,
     /// A right click on an app's icon in the dock opens the dock's own app menu (on). Off: it does nothing, as before.
     pub dock_app_menu: bool,
     /// The rows of that menu the user hid (Settings > Dock): names of `rf_win::dock::appmenu::Hideable`. Empty: every row the app has
@@ -3091,6 +3094,7 @@ impl Default for Settings {
             dock_hyperisland_lock_keys: false,
             dock_hyperisland_hide_music_fullscreen: false,
             dock_preview_middle_close: false,
+            dock_middle_click_close: false,
             dock_app_menu: true,
             dock_app_menu_hidden: Vec::new(),
             dock_gap_menu: false,
