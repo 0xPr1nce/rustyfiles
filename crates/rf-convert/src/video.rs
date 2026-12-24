@@ -115,8 +115,6 @@ pub struct Encoders {
     pub hevc: bool,
     /// An AV1 video encoder (a recent graphics card's: NVIDIA RTX 40, AMD RX 7000, Intel Arc; or an add-on).
     pub av1: bool,
-    /// An MP3 encoder (Windows 11 no longer ships one; some PCs have one from an older Windows or an add-on).
-    pub mp3: bool,
 }
 
 /// The targets to offer for a selection of files with these extensions (lower case, no dot): nothing unless every file is a video
@@ -132,7 +130,7 @@ pub fn video_targets<'a>(exts: impl IntoIterator<Item = &'a str>, have: Encoders
     if !any {
         return Vec::new();
     }
-    VideoTarget::ALL.into_iter().filter(|t| (have.hevc || *t != VideoTarget::Mp4Hevc) && (have.av1 || *t != VideoTarget::Mp4Av1) && (have.mp3 || *t != VideoTarget::Mp3)).collect()
+    VideoTarget::ALL.into_iter().filter(|t| (have.hevc || *t != VideoTarget::Mp4Hevc) && (have.av1 || *t != VideoTarget::Mp4Av1)).collect()
 }
 
 /// How good a video or a sound is made: the bits it may use.
@@ -306,12 +304,12 @@ pub fn aac_bytes_per_sec(quality: VideoQuality) -> u32 {
     }
 }
 
-/// The MP3 encoder of Windows: 128, 192 and 256 kbit/s (in bytes a second).
-pub fn mp3_bytes_per_sec(quality: VideoQuality) -> u32 {
+/// What our own MP3 encoder is asked for, in kbit/s.
+pub fn mp3_kbps(quality: VideoQuality) -> u32 {
     match quality {
-        VideoQuality::Low => 16_000,
-        VideoQuality::Medium => 24_000,
-        VideoQuality::High => 32_000,
+        VideoQuality::Low => 128,
+        VideoQuality::Medium => 192,
+        VideoQuality::High => 256,
     }
 }
 
@@ -476,14 +474,14 @@ mod tests {
 
     #[test]
     fn a_selection_of_videos_is_offered_the_video_targets_and_nothing_else_is() {
-        let every = Encoders { hevc: true, av1: true, mp3: true };
+        let every = Encoders { hevc: true, av1: true };
         let all = video_targets(["mp4", "mkv"], every);
         assert_eq!(all, VideoTarget::ALL.to_vec());
-        let no_hevc = video_targets(["mov"], Encoders { hevc: false, av1: false, mp3: true });
+        let no_hevc = video_targets(["mov"], Encoders { hevc: false, av1: false });
         assert!(!no_hevc.contains(&VideoTarget::Mp4Hevc), "HEVC only where the PC has the encoder");
         assert!(!no_hevc.contains(&VideoTarget::Mp4Av1), "AV1 only where the PC has the encoder");
-        assert!(video_targets(["mov"], Encoders { hevc: false, av1: true, mp3: false }).contains(&VideoTarget::Mp4Av1));
-        assert!(!video_targets(["mov"], Encoders::default()).contains(&VideoTarget::Mp3), "MP3 only where the PC has the encoder");
+        assert!(video_targets(["mov"], Encoders { hevc: false, av1: true }).contains(&VideoTarget::Mp4Av1));
+        assert!(no_hevc.contains(&VideoTarget::Mp3), "MP3 everywhere: the encoder is ours");
         assert!(no_hevc.contains(&VideoTarget::Mp4H264) && no_hevc.contains(&VideoTarget::Gif));
         assert!(video_targets(["mp4", "txt"], every).is_empty(), "not all videos");
         assert!(video_targets([], every).is_empty());

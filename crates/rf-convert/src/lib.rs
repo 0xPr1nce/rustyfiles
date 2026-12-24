@@ -14,8 +14,7 @@
 //!   carried over, EXIF only when asked for ([`Metadata`]; the platform hands the picture upright, so nothing ends up turned);
 //! * WebP is lossy (the `webp-lossy` crate) below quality 100 and lossless at 100; AVIF is written by rav1e (slow for a big photo).
 //!
-//! [`mp3`] is an MP3 encoder of our own (there is none in pure Rust). Nothing calls it yet: [`audio`] writes MP3 through Windows'
-//! encoders.
+//! [`mp3`] is an MP3 encoder of our own (there is none in pure Rust): [`audio::Mp3Sink`] writes the converter's MP3 files with it.
 
 pub mod audio;
 pub mod doc;

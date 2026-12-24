@@ -1,6 +1,6 @@
 //! The converter's video work on Windows: Media Foundation (the system's own Source Reader and Sink Writer, with its hardware
 //! encoders when the PC has them) turns a video into MP4 (H.264, HEVC or AV1 with AAC), into its sound alone (M4A, MP3, WAV), into an
-//! animated GIF or into one picture. Nothing outside Windows is used.
+//! animated GIF or into one picture. No outside program is used; WAV, MP3 and GIF files are written by our own code.
 //!
 //! WHERE IT RUNS. [`run`] is called by the helper process (`rustyfiles.exe --convert-video-helper`, see rf-app `convert_video`): a
 //! driver or a decoder that crashes ends that process and the conversion fails, the file manager lives on. The file to write is
@@ -15,6 +15,7 @@ use std::path::Path;
 use std::sync::{Once, OnceLock};
 
 use anyhow::{Context, Result, anyhow, ensure};
+use rf_convert::audio::{Mp3Sink, PcmSink};
 use rf_convert::video::{self, GifWriter, VideoJob, VideoOptions, VideoTarget};
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
@@ -286,7 +287,8 @@ pub fn run(job: &VideoJob, rep: &mut dyn Reporter) -> Result<()> {
     ensure!(job.source != job.dest, "a video cannot be converted onto itself");
     match job.target {
         VideoTarget::Mp4H264 | VideoTarget::Mp4Hevc | VideoTarget::Mp4Av1 => transcode(job, rep),
-        VideoTarget::M4a | VideoTarget::Mp3 => audio_encode(job, rep),
+        VideoTarget::M4a => audio_m4a(job, rep),
+        VideoTarget::Mp3 => audio_mp3(job, rep),
         VideoTarget::Wav => audio_wav(job, rep),
         VideoTarget::Gif => gif(job, rep),
         VideoTarget::FramePng | VideoTarget::FrameJpeg => frame(job, rep),
@@ -469,43 +471,21 @@ fn aac_type(pcm: Pcm, quality: video::VideoQuality) -> Result<IMFMediaType> {
     }
 }
 
-fn mp3_type(pcm: Pcm, quality: video::VideoQuality) -> Result<IMFMediaType> {
-    unsafe {
-        let t = MFCreateMediaType()?;
-        t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
-        t.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_MP3)?;
-        // (measured on Windows 11: the encoder refuses the type when it says bits a sample, and takes 128 kbit/s at most for mono)
-        t.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, pcm.rate)?;
-        t.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, pcm.channels)?;
-        let bytes = video::mp3_bytes_per_sec(quality);
-        t.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, if pcm.channels == 1 { bytes.min(16_000) } else { bytes })?;
-        t.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 1)?;
-        Ok(t)
-    }
-}
-
 // ---------------------------------------------------------------------------------------------------------------------------------
 // the sound alone
 // ---------------------------------------------------------------------------------------------------------------------------------
 
-fn audio_encode(job: &VideoJob, rep: &mut dyn Reporter) -> Result<()> {
-    let mp3 = job.target == VideoTarget::Mp3;
-    // (Windows 11 ships no MP3 encoder; the menu leaves MP3 out there, and a command line is told why)
-    ensure!(!mp3 || encoder_listed(MFT_CATEGORY_AUDIO_ENCODER, MFMediaType_Audio, MFAudioFormat_MP3), "this PC's Windows has no MP3 encoder: convert to m4a or wav instead");
+fn audio_m4a(job: &VideoJob, rep: &mut dyn Reporter) -> Result<()> {
     let (reader, streams) = open(&job.source)?;
     let aidx = streams.audio.ok_or_else(|| anyhow!("this video has no sound"))?;
     let duration = duration_100ns(&reader);
     select_only(&reader, &[aidx])?;
     let pcm = setup_audio(&reader, aidx, 2)?;
-    let container = if mp3 { MFTranscodeContainerType_MP3 } else { MFTranscodeContainerType_MPEG4 };
     // (an encoder for sound only is a CPU one)
-    let writer = create_writer(&job.dest, &writer_attributes(&container, false)?)?;
+    let writer = create_writer(&job.dest, &writer_attributes(&MFTranscodeContainerType_MPEG4, false)?)?;
     let sink = unsafe {
-        let out = if mp3 { mp3_type(pcm, job.options.quality)? } else { aac_type(pcm, job.options.quality)? };
-        let sink = writer.AddStream(&out)?;
-        writer
-            .SetInputMediaType(sink, &pcm_type(pcm.rate, pcm.channels)?, None)
-            .with_context(|| if mp3 { "Windows' MP3 encoder does not take this sound" } else { "Windows' AAC encoder does not take this sound" })?;
+        let sink = writer.AddStream(&aac_type(pcm, job.options.quality)?)?;
+        writer.SetInputMediaType(sink, &pcm_type(pcm.rate, pcm.channels)?, None).context("Windows' AAC encoder does not take this sound")?;
         writer.BeginWriting().context("Windows' encoder would not start")?;
         sink
     };
@@ -513,6 +493,50 @@ fn audio_encode(job: &VideoJob, rep: &mut dyn Reporter) -> Result<()> {
     let mut lanes = [Lane { reader_idx: aidx, sink_idx: sink, video: false, ended: false }];
     pump(&reader, &writer, &mut lanes, duration, rep)?;
     finish(&writer, rep)
+}
+
+/// The sound as an MP3 file, by our own encoder (not every Windows has one).
+fn audio_mp3(job: &VideoJob, rep: &mut dyn Reporter) -> Result<()> {
+    let (reader, streams) = open(&job.source)?;
+    let aidx = streams.audio.ok_or_else(|| anyhow!("this video has no sound"))?;
+    let duration = duration_100ns(&reader);
+    select_only(&reader, &[aidx])?;
+    let pcm = setup_audio(&reader, aidx, 2)?;
+    let file = std::fs::OpenOptions::new().write(true).truncate(true).open(&job.dest)?;
+    let mut sink = Mp3Sink::new(std::io::BufWriter::new(file), pcm.rate, pcm.channels as u16, video::mp3_kbps(job.options.quality))?;
+    let mut samples = Vec::new();
+    read_pcm(&reader, aidx, duration, rep, |bytes| {
+        samples.clear();
+        samples.extend(bytes.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b) as f32 / 32768.0));
+        sink.write(&samples)
+    })?;
+    Box::new(sink).finish()?;
+    check(rep, 1.0)
+}
+
+/// Reads the sound of stream `aidx` to its end, set to 16-bit PCM by [`setup_audio`], and gives it to `take` as it comes.
+fn read_pcm(reader: &IMFSourceReader, aidx: u32, duration: u64, rep: &mut dyn Reporter, mut take: impl FnMut(&[u8]) -> Result<()>) -> Result<()> {
+    check(rep, 0.0)?;
+    loop {
+        let (mut flags, mut ts) = (0u32, 0i64);
+        let mut sample: Option<IMFSample> = None;
+        unsafe { reader.ReadSample(aidx, 0, None, Some(&mut flags), Some(&mut ts), Some(&mut sample))? };
+        ensure!(flags & FLAG_ERROR == 0, "Windows could not read the sound to its end");
+        if let Some(s) = sample {
+            let buf = unsafe { s.ConvertToContiguousBuffer()? };
+            let (mut p, mut len) = (std::ptr::null_mut::<u8>(), 0u32);
+            unsafe { buf.Lock(&mut p, None, Some(&mut len))? };
+            let r = if p.is_null() { Ok(()) } else { take(unsafe { std::slice::from_raw_parts(p, len as usize) }) };
+            unsafe { buf.Unlock()? };
+            r?;
+            if duration > 0 {
+                check(rep, ts.max(0) as f64 / duration as f64 * 0.98)?;
+            }
+        }
+        if flags & FLAG_END_OF_STREAM != 0 {
+            return Ok(());
+        }
+    }
 }
 
 /// The sound as a WAV file of 16-bit PCM, written by us (Windows has no WAV writer in the Sink Writer's reach, and the format is a
@@ -527,30 +551,13 @@ fn audio_wav(job: &VideoJob, rep: &mut dyn Reporter) -> Result<()> {
     let mut out = std::io::BufWriter::with_capacity(1 << 20, file);
     out.write_all(&wav_header(pcm.rate, pcm.channels, 0))?;
     let mut bytes: u64 = 0;
-    check(rep, 0.0)?;
-    loop {
-        let (mut flags, mut ts) = (0u32, 0i64);
-        let mut sample: Option<IMFSample> = None;
-        unsafe { reader.ReadSample(aidx, 0, None, Some(&mut flags), Some(&mut ts), Some(&mut sample))? };
-        ensure!(flags & FLAG_ERROR == 0, "Windows could not read the sound to its end");
-        if let Some(s) = sample {
-            let buf = unsafe { s.ConvertToContiguousBuffer()? };
-            let (mut p, mut len) = (std::ptr::null_mut::<u8>(), 0u32);
-            unsafe { buf.Lock(&mut p, None, Some(&mut len))? };
-            let r = if p.is_null() { Ok(()) } else { out.write_all(unsafe { std::slice::from_raw_parts(p, len as usize) }) };
-            unsafe { buf.Unlock()? };
-            r?;
-            bytes += len as u64;
-            // (a WAV file counts its data in 32 bits)
-            ensure!(bytes < u32::MAX as u64 - 64, "the sound is too long for a WAV file (4 GB)");
-            if duration > 0 {
-                check(rep, ts.max(0) as f64 / duration as f64 * 0.98)?;
-            }
-        }
-        if flags & FLAG_END_OF_STREAM != 0 {
-            break;
-        }
-    }
+    read_pcm(&reader, aidx, duration, rep, |data| {
+        out.write_all(data)?;
+        bytes += data.len() as u64;
+        // (a WAV file counts its data in 32 bits)
+        ensure!(bytes < u32::MAX as u64 - 64, "the sound is too long for a WAV file (4 GB)");
+        Ok(())
+    })?;
     out.flush()?;
     let mut file = out.into_inner().map_err(|e| e.into_error())?;
     file.seek(SeekFrom::Start(0))?;
@@ -762,19 +769,18 @@ fn encoder_listed(category: GUID, major: GUID, subtype: GUID) -> bool {
     ok && n > 0
 }
 
-/// The encoders this PC has that not every PC has: HEVC video (the graphics card's, or the HEVC Video Extensions'), AV1 video (a recent
-/// graphics card's) and MP3 sound.
+/// The encoders this PC has that not every PC has: HEVC video (the graphics card's, or the HEVC Video Extensions') and AV1 video (a
+/// recent graphics card's).
 /// Asks the system (some tens of milliseconds the first time): call it off the interface thread, or use [`encoders_cached`].
 pub fn encoders() -> rf_convert::Encoders {
     rf_convert::Encoders {
         hevc: encoder_listed(MFT_CATEGORY_VIDEO_ENCODER, MFMediaType_Video, MFVideoFormat_HEVC),
         av1: encoder_listed(MFT_CATEGORY_VIDEO_ENCODER, MFMediaType_Video, MFVideoFormat_AV1),
-        mp3: encoder_listed(MFT_CATEGORY_AUDIO_ENCODER, MFMediaType_Audio, MFAudioFormat_MP3),
     }
 }
 
 /// [`encoders`] without waiting: the answer once known, none until then (the first call starts the asking on a thread of its own, so
-/// a menu that is built at once shows no HEVC, AV1 or MP3 entry the very first time, and one built a moment later does).
+/// a menu that is built at once shows no HEVC or AV1 entry the very first time, and one built a moment later does).
 pub fn encoders_cached() -> rf_convert::Encoders {
     static ANSWER: OnceLock<rf_convert::Encoders> = OnceLock::new();
     static ASKED: Once = Once::new();
