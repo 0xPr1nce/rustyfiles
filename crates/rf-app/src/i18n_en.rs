@@ -1893,6 +1893,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Yeniden yükle düğmesi", "Reload button"),
     ("Dosya değişince yeniden yükle", "Reload when the file changes"),
     ("Resim zemini", "Image background"),
+    ("PDF kenarlığını gizle", "Hide PDF page border"),
     ("Videoları döngüde oynat", "Loop videos"),
     ("Metinde satır numaraları", "Line numbers in text"),
     ("Önizlemede Alt+L", "Alt+L in the preview"),

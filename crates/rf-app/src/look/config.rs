@@ -39,6 +39,8 @@ pub struct LookSettings {
     pub look_ext_allowlist: String,
     pub look_ext_blocklist: String,
     pub look_image_theme: LookImageTheme,
+    /// Hide the dark border padding around PDF pages in DirectLook (issue 1838).
+    pub look_pdf_borderless: bool,
     pub look_svg_web: bool,
     pub look_loop: bool,
     pub look_volume: f32,
@@ -71,6 +73,7 @@ impl Default for LookSettings {
             look_ext_allowlist: String::new(),
             look_ext_blocklist: ".insv".into(),
             look_image_theme: LookImageTheme::Dark,
+            look_pdf_borderless: false,
             look_svg_web: true,
             look_loop: false,
             look_volume: 1.0,
