@@ -1114,6 +1114,20 @@ fn in_col_order(order: &[ColKey], mut cells: Vec<(ColKey, AnyElement)>) -> Vec<A
 }
 
 #[cfg(test)]
+mod photo_wash_tests {
+    use super::photo_wash;
+    use gpui::Hsla;
+
+    #[test]
+    fn a_solid_theme_selection_lets_the_picture_show_and_a_light_one_is_kept() {
+        let solid = Hsla { h: 0.6, s: 0.2, l: 0.2, a: 1.0 };
+        assert_eq!(photo_wash(solid), Hsla { a: 0.45, ..solid });
+        let light = Hsla { h: 0.0, s: 0.0, l: 1.0, a: 0.085 };
+        assert_eq!(photo_wash(light), light);
+    }
+}
+
+#[cfg(test)]
 mod name_group_tests {
     use super::name_initial;
 
@@ -7137,8 +7151,10 @@ impl FolderView {
                         .child(Icon::new(L::Play).size(icon::XS).text_color(Hsla::white())),
                 )
             })
-            // (the picture hides the cell's own fill: the selection is drawn over it)
-            .when(selected && !renaming_here, |d| d.child(div().absolute().inset_0().rounded(px(4.)).border_2().border_color(p.accent).bg(p.selection)))
+            // (the picture hides the cell's own fill: the selection is drawn over it, never more opaque than a theme's own accent wash.
+            // WHY: a theme may set `selection` to a solid colour (theme.toml), fine under a row's text, but laid over a picture it hid
+            // the picture: the selected one drew as an empty box, Discord thread 1584598267558232173)
+            .when(selected && !renaming_here, |d| d.child(div().absolute().inset_0().rounded(px(4.)).border_2().border_color(p.accent).bg(photo_wash(p.selection))))
             // F2: the name box sits along the picture's bottom edge
             .when_some(rename_input, |d, inp| {
                 d.child(
@@ -15491,6 +15507,12 @@ fn overlay_box(size: Pixels) -> Pixels {
 /// The icon of a hidden, online-only or cut item, drawn faded as Explorer draws it (issue 201: only the name was faded). `size` is
 /// the square the icon is drawn in: the box that fades it is exactly that square. (Without a size of its own the box let a picture
 /// that is taller than wide grow out of its tile, over the names and the row below: issue 298.)
+/// The selection's colour as a wash over a Photos picture: at most as opaque as the built-in themes' accent wash (0.45), so a solid
+/// selection colour from a theme does not hide the picture under it.
+fn photo_wash(selection: Hsla) -> Hsla {
+    Hsla { a: selection.a.min(0.45), ..selection }
+}
+
 fn faded(icon: AnyElement, dim: bool, size: Pixels) -> AnyElement {
     if !dim {
         return icon;
