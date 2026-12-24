@@ -1,0 +1,25 @@
+name: Build No-Icon
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Patch HyperSearch logo
+        shell: pwsh
+        run: |
+          $f = "crates/rf-app/src/quick_search.rs"
+          $c = Get-Content $f -Raw
+          $c = $c -replace '(fn hypersearch_logo\(\) -> Option<AnyElement>\s*\{)', "`$1`r`n    #[allow(unreachable_code)] return None;"
+          $c = $c -replace 'd\.ml\(px\(-10\.\)\)', 'd.ml(px(0.))'
+          Set-Content $f $c -NoNewline -Encoding UTF8
+      - name: Build rustyfiles.exe
+        run: cargo build --release -p rf-app --bin rustyfiles
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rustyfiles-no-icon
+          path: target/release/rustyfiles.exe
