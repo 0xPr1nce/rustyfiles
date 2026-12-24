@@ -3142,6 +3142,8 @@ impl FolderView {
         let heat_now = cx.global::<crate::settings::Settings>().heatmap.then(now_ms);
         let p = Palette::for_window(window);
         let row_icons = icons::RowIcons::new(cx.global::<crate::settings::Settings>(), p.dark);
+        // Settings › "Colour file names by type" (issue 2324)
+        let name_colors = crate::themes::name_colors(cx.global::<crate::settings::Settings>().file_type_colors, p.dark);
         let compare_marks = self.compare_marks(cx);
         // (what a screen reader says after a name is made only while one is connected: it is a clock read and four strings a row)
         let a11y = window.is_a11y_active();
@@ -3188,6 +3190,7 @@ impl FolderView {
                     .overflow_hidden()
                     .text_ellipsis()
                     .whitespace_nowrap()
+                    .when_some(name_colors.as_ref().and_then(|c| c.of(e)), |d, c| d.text_color(c))
                     .when(dim, |d| d.opacity(0.6))
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true))
                     .child(crate::rtl::display_text(&self.row_label(e, ext, self.renamed.as_ref())))
@@ -7178,6 +7181,8 @@ impl FolderView {
         let overlay = self.overlay_of(ei, visual_px, cx);
         let e = &self.entries[ei as usize];
         let visual = download_marked(link_marked(visual, visual_px, e.link, overlay), self.part_frac(ei));
+        // Settings › "Colour file names by type": the theme's colour for the name (issue 2324)
+        let name_color = crate::themes::name_colors(cx.global::<crate::settings::Settings>().file_type_colors, p.dark).and_then(|c| c.of(e));
         let rename_input = self.renaming.as_ref().filter(|(i, _)| *i == ei).map(|(_, inp)| inp.clone());
         let renaming_here = rename_input.is_some();
         let label: AnyElement = match rename_input {
@@ -7273,6 +7278,7 @@ impl FolderView {
                 .text_size(list_text)
                 .line_height(px(self.name_line))
                 .text_center()
+                .when_some(name_color, |d, c| d.text_color(c))
                 .when(dim, |d| d.opacity(0.6))
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true))
                 .children(rtl_grid_lines(&self.row_label(e, ext_display, renamed.as_ref()), tile_w - px(12.), window).into_iter().map(|line| {
@@ -7288,6 +7294,7 @@ impl FolderView {
                 // a name longer than two lines ends in "…": without this the second line holds everything that is left and is
                 // cut at both ends by the tile ("ding Page HTML Tem"), which reads as a broken name
                 .text_ellipsis()
+                .when_some(name_color, |d, c| d.text_color(c))
                 .when(dim, |d| d.opacity(0.6))
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true))
                 .child(crate::rtl::display_text(&self.row_label(e, ext_display, renamed.as_ref())))
@@ -7385,7 +7392,7 @@ impl FolderView {
                         .min_w_0()
                         .gap(px(CARD_LINE_GAP))
                         // (with Explorer's measures the name is in the list's 12 px and not heavier, as Explorer's Content and Tiles views write it)
-                        .child(div().map(|d| if crate::settings::explorer_metrics() { d.text_size(px(12.)) } else { d.text_sm().font_weight(FontWeight::MEDIUM) }).line_height(px(CARD_NAME_LINE)).whitespace_nowrap().overflow_hidden().text_ellipsis().when(dim, |d| d.opacity(0.6)).on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true)).child(name_text.clone()))
+                        .child(div().map(|d| if crate::settings::explorer_metrics() { d.text_size(px(12.)) } else { d.text_sm().font_weight(FontWeight::MEDIUM) }).line_height(px(CARD_NAME_LINE)).whitespace_nowrap().overflow_hidden().text_ellipsis().when_some(name_color, |d, c| d.text_color(c)).when(dim, |d| d.opacity(0.6)).on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true)).child(name_text.clone()))
                         .children(facts.unwrap_or_default().into_iter().map(|t| div().text_xs().line_height(px(CARD_FACT_LINE)).text_color(p.text_secondary).whitespace_nowrap().overflow_hidden().text_ellipsis().child(t))),
                 )
                 .children(mark),
@@ -7405,6 +7412,7 @@ impl FolderView {
                         .min_w_0()
                         .text_size(list_text)
                         .whitespace_nowrap()
+                        .when_some(name_color, |d, c| d.text_color(c))
                         .when(dim, |d| d.opacity(0.6))
                         .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true))
                         .child(div().min_w_0().overflow_hidden().text_ellipsis().child(crate::rtl::display_text(stem)))
@@ -10683,6 +10691,8 @@ impl FolderView {
         let prefs = cx.global::<crate::settings::Settings>();
         let row_icons = icons::RowIcons::new(prefs, p.dark);
         let ext = ExtDisplay::from_settings(prefs);
+        // Settings › "Colour file names by type" (issue 2324)
+        let name_colors = crate::themes::name_colors(prefs.file_type_colors, p.dark);
         let renamed = self.renamed.clone();
         let checkboxes = prefs.show_checkboxes;
         let hover_select = prefs.select_on_hover;
@@ -10957,6 +10967,7 @@ impl FolderView {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
+                        .when_some(name_colors.as_ref().and_then(|c| c.of(e)), |d, c| d.text_color(c))
                         .when(dim, |d| d.opacity(0.6))
                         .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.name_hit = true))
                         .child(name.clone());
@@ -13948,6 +13959,8 @@ fn static_column(
                 let hover = if alternating { pal.stripe_hover() } else { pal.hover };
                 let row_icons = icons::RowIcons::new(cx.global::<crate::settings::Settings>(), pal.dark);
                 let images = view.read(cx).images.clone();
+                // Settings › "Colour file names by type" (issue 2324)
+                let name_colors = crate::themes::name_colors(cx.global::<crate::settings::Settings>().file_type_colors, pal.dark);
                 range
                     .map(|i| {
                         let e = &list[i];
@@ -13973,7 +13986,7 @@ fn static_column(
                             .when(!on && alternating && i % 2 == 1, |d| d.bg(pal.stripe()))
                             .when(!on, |d| d.hover(|s| s.bg(hover)).text_color(pal.text_secondary))
                             .child(row_icons.render(&images, Some(&dir), e, None, cx))
-                            .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(crate::rtl::display_text(&shown_name(e, ext))))
+                            .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().when_some(name_colors.as_ref().and_then(|c| c.of(e)), |d, c| d.text_color(c)).child(crate::rtl::display_text(&shown_name(e, ext))))
                             .when(is_dir, |d| d.child(Icon::new(L::ChevronRight).size(icon::XS).text_color(pal.text_tertiary)))
                             // the press is the row's: the list's background under the columns took it as a click on nothing and
                             // cleared the selection, which took this column away before the button came up, and the click was lost

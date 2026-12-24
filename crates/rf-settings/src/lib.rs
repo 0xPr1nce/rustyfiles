@@ -1807,6 +1807,9 @@ pub struct Settings {
     pub catch_explorer_windows: bool,
     /// A theme folder's name in `<settings folder>\themes` (colours and icons, issues 93 and 94); empty: none.
     pub theme_folder: String,
+    /// "Colour file names by type": a file's name takes the colour its extension has in the theme folder's `[[file_colors]]`
+    /// (issue 2324). Off by default; with no theme folder, or one without file colours, it changes nothing.
+    pub file_type_colors: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub before_bundle: Option<crate::appearance::Appearance>,
     /// The terminal button on each folder's tab. Issue 119: it was in the way of clicks on narrow tabs.
@@ -2751,6 +2754,7 @@ impl Default for Settings {
             tab_shows_path: false,
             catch_explorer_windows: false,
             theme_folder: String::new(),
+            file_type_colors: false,
             before_bundle: None,
             tab_terminal_button: true,
             preview_details: true,
