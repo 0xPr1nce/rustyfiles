@@ -830,6 +830,14 @@ impl Tracker {
         }
     }
 
+    /// Blocks while the card is paused (Cancel ends the wait too), then says whether the work was cancelled.
+    pub fn stopped(&self) -> bool {
+        while self.paused.load(Ordering::Relaxed) && !self.cancel.load(Ordering::Relaxed) {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        self.cancel.load(Ordering::Relaxed)
+    }
+
     pub fn new(on_progress: Box<dyn Fn(u32, u32, Option<String>) + Send + Sync>, cancel: Arc<AtomicBool>) -> Self {
         Self {
             bytes: Default::default(),
