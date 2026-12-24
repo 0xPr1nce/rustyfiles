@@ -918,6 +918,8 @@ pub enum FolderEvent {
     StartFilter(String),
     /// Typing in the list with "Typing in a folder" set to the search box: the first letters, for the box.
     StartSearch(String),
+    /// The folder was read again and the sizes measured in it forgotten: the preview pane keeps one of its own.
+    Refreshed,
 }
 
 /// What a screen reader says after an item's name: what it is, its size and when it changed ("JPEG image, 2.1 MB, 3/12/2026").
@@ -3297,6 +3299,7 @@ impl FolderView {
             rf_win::foldersize::shared_cache().invalidate(p);
             rf_win::everything::forget(p);
         }
+        cx.emit(FolderEvent::Refreshed);
         if matches!(self.location(), Location::Home) {
             self.places.update(cx, |p, cx| p.refresh(cx));
         }

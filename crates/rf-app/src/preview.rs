@@ -60,6 +60,8 @@ pub struct Preview {
     /// (issue 3679). None while they are on their way and for a file that is not code.
     spans: Option<(PathBuf, std::sync::Arc<crate::look::viewers::text::Spans>)>,
     folder_size: Option<(PathBuf, Option<rf_win::foldersize::FolderSize>)>,
+    /// The listing was refreshed since the pane was last fed: the folder shown is measured again (`measured_again`).
+    refreshed: bool,
     /// Media/document properties (duration, resolution, …) for the current target.
     media: Option<(PathBuf, Vec<(&'static str, String)>)>,
     _media_task: Option<Task<()>>,
@@ -315,6 +317,16 @@ fn target_decision(shown: &Option<(PathBuf, Entry)>, next: &Option<(PathBuf, Ent
     }
 }
 
+/// The folder to measure again because the listing was refreshed (F5) while the item stayed the same: a change inside a folder
+/// often shows in neither the time nor the size the listing has for it, so the pane kept the old size (issue 5465). None for a
+/// folder whose size was not asked for yet: it goes on waiting for its button.
+fn measured_again(refreshed: bool, decision: TargetDecision, size: &Option<(PathBuf, Option<rf_win::foldersize::FolderSize>)>) -> Option<PathBuf> {
+    if !refreshed || decision == TargetDecision::New {
+        return None;
+    }
+    size.as_ref().map(|(path, _)| path.clone())
+}
+
 impl Preview {
     pub fn new(images: Entity<ImageCache>, cx: &mut Context<Self>) -> Self {
         cx.observe(&images, |_, _, cx| cx.notify()).detach();
@@ -323,6 +335,7 @@ impl Preview {
             text: None,
             spans: None,
             folder_size: None,
+            refreshed: false,
             media: None,
             _media_task: None,
             size_cancel: Default::default(),
@@ -1085,9 +1098,19 @@ impl Preview {
         }
     }
 
+    /// The listing was refreshed. Nothing is measured here: a closed pane is not fed, and walks the folder once it is shown again.
+    pub fn listing_refreshed(&mut self) {
+        self.refreshed = true;
+    }
+
     /// Called by the workspace whenever the focused item may have changed.
     pub fn set_target(&mut self, target: Option<(PathBuf, Entry)>, cx: &mut Context<Self>) {
-        match target_decision(&self.target, &target) {
+        let decision = target_decision(&self.target, &target);
+        if let Some(path) = measured_again(std::mem::take(&mut self.refreshed), decision, &self.folder_size) {
+            self.size_cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.start_folder_size(path, cx);
+        }
+        match decision {
             TargetDecision::Same => return,
             TargetDecision::Renamed => {
                 // The same file, but the name it is drawn under has changed: a rename whose listing has
@@ -2254,6 +2277,25 @@ mod tests {
         let other = Some((PathBuf::from(r"C:\media\other.mp4"), Entry::new("other.mp4", EntryKind::File, 4096, 100, 0, 0)));
         assert_eq!(target_decision(&same, &other), TargetDecision::New);
         assert_eq!(target_decision(&None, &None), TargetDecision::Same);
+    }
+
+    #[test]
+    fn a_refresh_measures_the_shown_folder_again_though_the_item_is_the_same() {
+        use super::{TargetDecision, measured_again};
+        use rf_win::foldersize::FolderSize;
+        use std::path::PathBuf;
+        let dir = PathBuf::from(r"C:\work\data");
+        let measured = Some((dir.clone(), Some(FolderSize { bytes: 1000, files: 1, dirs: 1, allocated: None })));
+        assert_eq!(measured_again(true, TargetDecision::Same, &measured), Some(dir.clone()));
+        assert_eq!(measured_again(true, TargetDecision::Renamed, &measured), Some(dir.clone()));
+        // a walk on its way began before the refresh: it starts over too
+        assert_eq!(measured_again(true, TargetDecision::Same, &Some((dir.clone(), None))), Some(dir));
+        // the pane is fed on every frame: without a refresh nothing is walked again
+        assert_eq!(measured_again(false, TargetDecision::Same, &measured), None);
+        // a new item measures its folder itself
+        assert_eq!(measured_again(true, TargetDecision::New, &measured), None);
+        // a file, or a folder still waiting for its "Calculate size" button
+        assert_eq!(measured_again(true, TargetDecision::Same, &None), None);
     }
 
     #[test]
