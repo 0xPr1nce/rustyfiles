@@ -774,7 +774,7 @@ pub fn quick_setup(p: &Palette, width: f32, cx: &App) -> AnyElement {
     let n = now();
     let items = shown_items(s, &n);
     let done = items.iter().filter(|i| i.is_on(s, &n)).count();
-    let cols = if width >= 900. { 2 } else { 1 };
+    let cols = if width >= (if crate::i18n::active().is_rtl() { 1200. } else { 900. }) { 2 } else { 1 };
     let mut grid = div().grid().grid_cols(cols).gap_x_4().gap_y_1();
     for item in items.iter().copied() {
         let (icon, title, line) = item.texts();
@@ -798,8 +798,8 @@ pub fn quick_setup(p: &Palette, width: f32, cx: &App) -> AnyElement {
                     v_flex()
                         .flex_1()
                         .min_w_0()
-                        .child(div().text_sm().text_color(p.text).child(title))
-                        .child(div().text_xs().text_color(p.text_tertiary).child(line)),
+                        .child(div().text_sm().text_color(p.text).when(crate::i18n::active().is_rtl(), |d| d.flex()).child(title))
+                        .child(div().text_xs().text_color(p.text_tertiary).when(crate::i18n::active().is_rtl(), |d| d.flex()).child(line)),
                 )
                 .child(control),
         );
@@ -825,7 +825,7 @@ pub fn quick_setup(p: &Palette, width: f32, cx: &App) -> AnyElement {
                         .on_click(|_, _, cx| settings::update(cx, |s| s.quick_setup_closed = true)),
                 ),
         )
-        .child(div().text_xs().text_color(p.text_secondary).child(t!(
+        .child(div().when(crate::i18n::active().is_rtl(), |d| d.flex()).text_xs().text_color(p.text_secondary).child(t!(
             "rustyfiles'tan en iyi şekilde yararlanmak için önerilenler. Hiçbiri siz açmadan açılmaz; hepsi Ayarlar'dan geri alınır."
         )))
         .child(grid)

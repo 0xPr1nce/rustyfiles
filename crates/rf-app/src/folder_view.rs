@@ -11974,6 +11974,12 @@ impl FolderView {
         });
         let shape: Vec<(usize, usize)> = self.home_groups.iter().map(|g| (g.cols, g.items.len())).collect();
         let rows = home_page_rows(f32::from(self.home_scroll.bounds().size.height), self.home_tile_h);
+        // The engine mirrors the tiles, but keyboard actions still report physical directions.
+        let step = match (crate::i18n::active().is_rtl(), step) {
+            (true, HomeMove::Left) => HomeMove::Right,
+            (true, HomeMove::Right) => HomeMove::Left,
+            _ => step,
+        };
         if let Some(next) = home_jump(&shape, at, step, rows) {
             self.home_select(next, cx);
         }
@@ -12163,7 +12169,7 @@ impl FolderView {
                 .cursor_pointer()
                 .hover(|s| s.bg(p.tile_hover))
         };
-        let section = |title: &'static str| div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(title);
+        let section = |title: &'static str| div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).when(crate::i18n::active().is_rtl(), |d| d.flex()).child(title);
         let freedesktop = matches!(crate::settings::icon_theme(), crate::settings::IconThemePref::Freedesktop);
         let pack = crate::settings::icon_theme_pack();
         // All pack work is queued on the image cache; the first paint uses the Lucide fallback.
@@ -12247,7 +12253,7 @@ impl FolderView {
             pinned_grid = pinned_grid.child(
                 card(("pin", i).into())
                     .child(home_icon(picture.or(shell_icon), f.icon, 28., (!windows_file_explorer_theme).then_some(p.accent)))
-                    .child(div().text_sm().child(labels[i].clone()))
+                    .child(div().text_sm().when(crate::i18n::active().is_rtl(), |d| d.flex()).child(labels[i].clone()))
                     .when(picked(0, i, &path), |d| d.bg(p.selection).border_color(p.accent).child(home_reveal_probe(home_probe_view.clone())))
                     .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.home_tile_click(path.clone(), ev, cx)))
                     // the sidebar's menu for the folder (Open in a new tab, Remove from the sidebar, …), as the drive tiles have it
@@ -12332,7 +12338,7 @@ impl FolderView {
                                         .text_ellipsis()
                                         .whitespace_nowrap()
                                         .tooltip(move |_, cx| rf_ui::tooltip::text(&tip, cx))
-                                        .child(full),
+                                        .when(crate::i18n::active().is_rtl(), |d| d.flex()).child(full),
                                 ),
                         )
                         .child(
@@ -12404,7 +12410,7 @@ impl FolderView {
                                             .text_ellipsis()
                                             .whitespace_nowrap()
                                             .tooltip(move |_, cx| rf_ui::tooltip::text(&tip, cx))
-                                            .child(full)
+                                            .when(crate::i18n::active().is_rtl(), |d| d.flex()).child(full)
                                     })
                                     .when(!cloud_mount, |tile| tile.child(
                                         div()
@@ -12484,7 +12490,7 @@ impl FolderView {
                         .text_color(p.text_secondary)
                         .border_b_1()
                         .border_color(p.border)
-                        .child(h_flex().w(px(DL_NAME)).min_w_0().child(t!("Ad")))
+                        .child(h_flex().w(px(DL_NAME)).min_w_0().when(crate::i18n::active().is_rtl(), |d| d.flex()).child(t!("Ad")))
                         .child(head(t!("Doluluk"), DL_BAR, false))
                         .child(head(t!("Toplam boyut"), DL_SIZE, true))
                         .child(head(t!("Boş alan"), DL_SIZE, true))
@@ -12513,7 +12519,7 @@ impl FolderView {
                             .gap_3()
                             .items_center()
                             .child(home_icon(pack_icon(cx, &["multimedia-player", "drive-removable-media"], 28.), L::Usb, 28., Some(p.text_secondary)))
-                            .child(div().flex_1().min_w_0().text_sm().overflow_hidden().text_ellipsis().whitespace_nowrap().child(d.name)),
+                            .child(div().flex_1().min_w_0().text_sm().overflow_hidden().text_ellipsis().whitespace_nowrap().when(crate::i18n::active().is_rtl(), |d| d.flex()).child(d.name)),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| this.navigate(loc.clone(), cx))),
             );
@@ -12529,9 +12535,9 @@ impl FolderView {
                             .gap_2()
                             .items_center()
                             .child(div().size(px(10.)).flex_shrink_0().rounded_full().bg(crate::tags::color(color)))
-                            .child(div().flex_1().min_w_0().text_sm().overflow_hidden().text_ellipsis().whitespace_nowrap().child(crate::i18n::td(&name))),
+                            .child(div().flex_1().min_w_0().text_sm().overflow_hidden().text_ellipsis().whitespace_nowrap().when(crate::i18n::active().is_rtl(), |d| d.flex()).child(crate::i18n::td(&name))),
                     )
-                    .child(div().text_xs().text_color(p.text_secondary).child(crate::i18n::items(count)))
+                    .child(div().text_xs().text_color(p.text_secondary).when(crate::i18n::active().is_rtl(), |d| d.flex()).child(crate::i18n::items(count)))
                     .on_click(cx.listener(move |this, _, _, cx| this.navigate(Location::Tag(id), cx))),
             );
         }
@@ -12554,7 +12560,7 @@ impl FolderView {
                                 v_flex()
                                     .flex_1()
                                     .min_w_0()
-                                    .child(div().text_sm().overflow_hidden().text_ellipsis().whitespace_nowrap().child(crate::rtl::display_text(&name)))
+                                    .child(div().text_sm().overflow_hidden().text_ellipsis().whitespace_nowrap().when(crate::i18n::active().is_rtl(), |d| d.flex()).child(crate::rtl::display_text(&name)))
                                     .child(div().text_xs().text_color(p.text_secondary).overflow_hidden().text_ellipsis().whitespace_nowrap().child(shown_target)),
                             ),
                     )
@@ -12574,7 +12580,7 @@ impl FolderView {
             nav.push(HomeGroup { cols: 1, items: recent.iter().map(|r| (r.target.clone(), r.is_dir)).collect(), names: recent.iter().map(|r| r.name.clone()).collect(), kind: 5 });
         }
         self.home_groups = nav;
-        let mut recent_list = v_flex().gap_0p5().max_w(px(900.));
+        let mut recent_list = v_flex().gap_0p5().when(!crate::i18n::active().is_rtl(), |d| d.max_w(px(900.)));
         let recent_times: Vec<String> = if has_recent { recent.iter().map(|r| format::datetime(r.used_ms)).collect() } else { Vec::new() };
         let time_w = if has_recent {
             let sm = px(f32::from(window.rem_size()) * 0.875);
@@ -12675,7 +12681,7 @@ impl FolderView {
                         None if use_win => div().size(px(16.)).flex_shrink_0().into_any_element(),
                         picture => home_icon(picture, icons::icon_for(cat), 16., Some(theme::kind_color(cat, p.dark))),
                     })
-                    .child(div().w(px(260.)).flex_shrink_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(shown))
+                    .child(div().w(px(260.)).flex_shrink_0().overflow_hidden().text_ellipsis().whitespace_nowrap().when(crate::i18n::active().is_rtl(), |d| d.flex()).child(crate::rtl::display_text(&shown)))
                     .child(
                         div()
                             .flex_1()
@@ -12684,14 +12690,14 @@ impl FolderView {
                             .text_ellipsis()
                             .whitespace_nowrap()
                             .text_color(p.text_tertiary)
-                            .child(parent),
+                            .when(crate::i18n::active().is_rtl(), |d| d.flex()).child(crate::rtl::display_path(&parent)),
                     )
                     .child(
                         div()
                             // (at least this wide: Arabic's "1023 ميغابايت" needs more and would be cut)
                             .min_w(px(80.))
                             .flex_shrink_0()
-                            .text_right()
+                            .when_else(crate::i18n::active().is_rtl(), |d| d.flex(), |d| d.text_right())
                             .whitespace_nowrap()
                             .text_color(p.text_secondary)
                             .child(size_text),
@@ -12704,7 +12710,7 @@ impl FolderView {
                             .text_ellipsis()
                             .whitespace_nowrap()
                             .text_color(p.text_secondary)
-                            .child(time),
+                            .when(crate::i18n::active().is_rtl(), |d| d.flex()).child(time),
                     )
                     // dragged out like a row of the list
                     .on_mouse_down(MouseButton::Left, {
@@ -12879,7 +12885,7 @@ impl FolderView {
             RecentSort::Opened => t!("Boyut").to_string(),
         };
         let recent_header = h_flex()
-            .max_w(px(900.))
+            .when(!crate::i18n::active().is_rtl(), |d| d.max_w(px(900.)))
             .px_2()
             .gap_3()
             .items_center()
@@ -12887,14 +12893,14 @@ impl FolderView {
             .text_color(p.text_secondary)
             .child(div().w(px(16.)))
             .child(div().w(px(16.)))
-            .child(div().w(px(260.)).child(t!("Ad")))
-            .child(div().flex_1().min_w_0().child(t!("Yol")))
+            .child(div().w(px(260.)).when(crate::i18n::active().is_rtl(), |d| d.flex()).child(t!("Ad")))
+            .child(div().flex_1().min_w_0().when(crate::i18n::active().is_rtl(), |d| d.flex()).child(t!("Yol")))
             .child(
                 div()
                     .id("recent-size-sort")
                     .w(px(80.))
                     .flex_shrink_0()
-                    .text_right()
+                    .when_else(crate::i18n::active().is_rtl(), |d| d.flex(), |d| d.text_right())
                     .cursor_pointer()
                     .hover(|s| s.text_color(p.text))
                     .child(size_label)
@@ -12907,7 +12913,7 @@ impl FolderView {
                         cx.notify();
                     })),
             )
-            .child(div().w(px(time_w)).flex_shrink_0().child(t!("Açılma")));
+            .child(div().w(px(time_w)).flex_shrink_0().when(crate::i18n::active().is_rtl(), |d| d.flex()).child(t!("Açılma")));
 
         // the Home page measures its own width (the list's probe isn't drawn here)
         let this = cx.entity();
@@ -12969,7 +12975,7 @@ impl FolderView {
                     .when(has_tags, |d| d.child(div().h_2()).child(section(t!("Etiketler"))).child(tag_grid))
                     .when(recent_off_note, |d| {
                         d.child(div().h_2()).child(section(t!("Son kullanılanlar"))).child(
-                            div().max_w(px(900.)).text_sm().text_color(p.text_secondary).child(t!(
+                            div().when(!crate::i18n::active().is_rtl(), |d| d.max_w(px(900.))).text_sm().text_color(p.text_secondary).child(t!(
                                 "Windows son açılan öğeleri tutmuyor. Burada görmek için Windows Ayarları › Kişiselleştirme › Başlat'ta \"Son açılan öğeleri Başlat'ta, Atlama Listelerinde ve Dosya Gezgini'nde göster\" seçeneğini açın."
                             )),
                         )
@@ -12977,7 +12983,7 @@ impl FolderView {
                     .when(has_any_recent, |d| {
                         d.child(div().h_2())
                             .child(
-                                h_flex().max_w(px(900.)).items_center().gap_3().child(
+                                h_flex().when(!crate::i18n::active().is_rtl(), |d| d.max_w(px(900.))).items_center().gap_3().child(
                                     h_flex()
                                         .flex_1()
                                         .min_w_0()
@@ -13016,7 +13022,7 @@ impl FolderView {
                             )
                             .when(!self.recent_selected.is_empty(), |d| {
                                 d.child(
-                                    h_flex().max_w(px(900.)).gap_3().items_center()
+                                    h_flex().when(!crate::i18n::active().is_rtl(), |d| d.max_w(px(900.))).gap_3().items_center()
                                         .child(
                                             div()
                                                 .id("recent-remove")
@@ -13066,7 +13072,7 @@ impl FolderView {
                             })
                             .child(recent_header)
                             .when(recent_filtered_out, |d| {
-                                d.child(div().max_w(px(900.)).text_sm().text_color(p.text_secondary).child(t!("Filtreye uyan öğe yok.")))
+                                d.child(div().when(!crate::i18n::active().is_rtl(), |d| d.max_w(px(900.))).text_sm().text_color(p.text_secondary).child(t!("Filtreye uyan öğe yok.")))
                             })
                             .when(has_recent, |d| d.child(recent_list))
                     }),
