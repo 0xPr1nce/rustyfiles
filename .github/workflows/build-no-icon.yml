@@ -17,6 +17,7 @@ jobs:
           $c = $c -replace '(fn hypersearch_logo\(\) -> Option<AnyElement>\s*\{)', "`$1`r`n    #[allow(unreachable_code)] return None;"
           $c = $c -replace '\.when\(bar, \|d\| \{\s*// the icon is the bar''s handle', '.when(false && bar, |d| { // the icon is the bar''s handle'
           $c = $c -replace 'd\.ml\(px\(-10\.\)\)', 'd.ml(px(0.))'
+          $c = $c -replace '\.when\(!bar, \|d\| d\.children\(hypersearch_logo\(\)\)\)', '.when(bar, |d| d.child(div().id("qs-handle-r").flex_shrink_0().size(px(28.)).cursor_grab().on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, window, cx| { cx.stop_propagation(); if this.frame.is_none() { this.frame = Some(this.placed - this.corner(window)); } if ev.click_count >= 2 { this.move_home(window, cx) } else { window.start_window_move() } }))))'
           Set-Content $f $c -NoNewline -Encoding UTF8
       - name: Build rustyfiles.exe
         run: cargo build --profile fast -p rf-app --bin rustyfiles
