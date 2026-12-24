@@ -522,6 +522,21 @@ pub fn relocated(path: &Path, list_dirs: impl Fn(&Path) -> Vec<PathBuf>, exists:
         .max_by(|a, b| version_key(a).cmp(&version_key(b)))
 }
 
+/// The program of the version in use, when `path` is an add-on's program in the folder of another version
+/// (`addons\inalterm\0.1.9\inalterm.exe` while `addons\inalterm\installed.json` names 0.2.0).
+///
+/// WHY not [`relocated`] alone: an update cannot remove the older version while it runs, so its program stays on the disk, and the pin
+/// went on starting it; the new version stood beside the pin as an app of its own.
+fn addon_in_use(path: &Path) -> Option<PathBuf> {
+    let addon = path.parent()?.parent()?;
+    if !addon.parent()?.file_name()?.eq_ignore_ascii_case("addons") {
+        return None;
+    }
+    let installed: serde_json::Value = serde_json::from_slice(&std::fs::read(addon.join("installed.json")).ok()?).ok()?;
+    let program = addon.join(installed["version"].as_str()?).join(path.file_name()?);
+    (program != path && program.exists()).then_some(program)
+}
+
 /// The part of a folder name before its version ("app-" of "app-1.0.9120", "" of "1.2.3"), when the name has a version in it.
 fn version_stem(name: &str) -> Option<String> {
     let at = name.find(|c: char| c.is_ascii_digit())?;
@@ -601,13 +616,19 @@ pub fn heal(path: &Path) -> usize {
     let mut changed = repair_store_pins(&mut file.pins, super::identity::store_id);
     changed += repair_link_pins(&mut file.pins, super::pins::pinned_from_shortcut);
     changed += repair_link_pins(&mut file.left, super::pins::pinned_from_shortcut);
+    let started: Vec<PathBuf> = file.pins.iter().chain(&file.left).filter_map(|p| match &p.launch {
+        LaunchRec::Exe { path, .. } => Some(path.clone()),
+        _ => None,
+    }).collect();
     for pin in file.pins.iter_mut().chain(file.left.iter_mut()) {
         if repair_taskbar_tab_icon(pin) {
             log::info!("dock: the pin of {} got its own icon back", pin.name);
             changed += 1;
         }
         let LaunchRec::Exe { path: old, .. } = &pin.launch else { continue };
-        if old.exists() {
+        // (not when the user pinned the new version beside the old one: that would be the same pin twice)
+        let in_use = addon_in_use(old).filter(|new| !started.contains(new));
+        if in_use.is_none() && old.exists() {
             // the program is still there but the installer folder its icon was taken from is gone (an MSI update removes the
             // folder named after the old product code, issue 5128): the program's own icon stands in for it. Only that folder:
             // a picture the user chose himself may be on a drive that is away for now and must not be replaced
@@ -624,7 +645,7 @@ pub fn heal(path: &Path) -> usize {
             }
             continue;
         }
-        let Some(new) = relocated(old, list_dirs, |f| f.exists()) else { continue };
+        let Some(new) = in_use.or_else(|| relocated(old, list_dirs, |f| f.exists())) else { continue };
         let old = old.clone();
         if let LaunchRec::Exe { path, .. } = &mut pin.launch {
             *path = new.clone();
@@ -1290,6 +1311,46 @@ mod relocate_tests {
         assert_eq!(f.pins[0].exe, Some(want.to_string_lossy().to_lowercase()));
         assert_eq!(f.pins[0].icon, IconRec::File { path: want });
         assert_eq!(heal(&file_path), 0, "nothing more to move");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn heal_moves_an_addons_pin_while_the_older_version_is_still_there() {
+        use super::{IconRec, LaunchRec, Loaded, OwnPin, PinFile, heal, load_checked, save};
+        let root = std::env::temp_dir().join(format!("rf-heal-addon-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let addon = root.join("addons").join("term");
+        let program = |version: &str| addon.join(version).join("term.exe");
+        for version in ["0.1.9", "0.2.0"] {
+            std::fs::create_dir_all(addon.join(version)).unwrap();
+            std::fs::write(program(version), b"").unwrap();
+        }
+        let pin = |version: &str| OwnPin {
+            name: "Term".into(),
+            aumid: None,
+            exe: Some(program(version).to_string_lossy().to_lowercase()),
+            launch: LaunchRec::Exe { path: program(version), args: String::new() },
+            icon: IconRec::File { path: program(version) },
+        };
+        let file_path = root.join("dock-pins.json");
+        let pins = |pins: Vec<OwnPin>| save(&file_path, &PinFile { version: 1, seeded: true, pins, left: Vec::new() }).unwrap();
+        let now = || {
+            let Loaded::Found(f) = load_checked(&file_path) else { panic!("the file is gone") };
+            f.pins
+        };
+        // the older version is the one in use: the pin stays
+        std::fs::write(addon.join("installed.json"), br#"{"version":"0.1.9","exe":"term.exe"}"#).unwrap();
+        pins(vec![pin("0.1.9")]);
+        assert_eq!(heal(&file_path), 0);
+        // updated while it ran, so 0.1.9 could not be removed
+        std::fs::write(addon.join("installed.json"), br#"{"version":"0.2.0","exe":"term.exe"}"#).unwrap();
+        assert_eq!(heal(&file_path), 1);
+        assert_eq!(now(), vec![pin("0.2.0")]);
+        assert_eq!(heal(&file_path), 0, "nothing more to move");
+        // both pinned by hand: not the same pin twice
+        pins(vec![pin("0.1.9"), pin("0.2.0")]);
+        assert_eq!(heal(&file_path), 0);
+        assert_eq!(now(), vec![pin("0.1.9"), pin("0.2.0")]);
         let _ = std::fs::remove_dir_all(&root);
     }
 
