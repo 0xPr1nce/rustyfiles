@@ -107,6 +107,9 @@ pub const ARG: &str = "--open-with-folder";
 /// packaged apps call the helper (`CoInitializeSecurity`) does not make the query readable. Open with › Photos does not ask.
 pub fn launch(path: &Path, property: &str, ascending: bool) -> anyhow::Result<()> {
     use std::os::windows::process::CommandExt;
+    // Issue 5076: WinRT's `StorageFile`/`StorageFolder` cannot open paths with trailing-dot/space components.
+    let path = crate::wide::openable_path(path)?;
+    let path = path.as_path();
     let exe = std::env::current_exe()?;
     // (only the file manager's exe answers the argument: DirectLook's would show a window)
     if !exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case("rustyfiles.exe")) {
@@ -189,7 +192,8 @@ pub fn helper_main() -> i32 {
 
 /// The launch itself, from this process (its query lives here: see [`launch`]).
 pub fn launch_in_this_process(path: &Path, property: &str, ascending: bool) -> anyhow::Result<()> {
-    launch_and_hold(path, property, ascending, None)
+    let path = crate::wide::openable_path(path)?;
+    launch_and_hold(&path, property, ascending, None)
 }
 
 /// [`launch_in_this_process`]; with the package family of an app of [`keeps_its_query`], the query is then kept alive (and the
