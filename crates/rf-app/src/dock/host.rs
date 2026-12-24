@@ -2190,6 +2190,8 @@ fn slide_delay(down: bool, kind: Kind) -> f32 {
 /// stops this one.
 fn slide_tuck(mon: MonId, cx: &mut App) {
     let on = cx.try_global::<Settings>().is_some_and(|s| s.dock_autohide_slide) && crate::settings::animations();
+    // (the slide's own clock runs at the chosen speed; one that changes meanwhile counts from the next slide on)
+    let speed = f32::from(super::plan::animation_speed(cx.try_global::<Settings>())) / 100.0;
     let active = cx.try_global::<Host>().map(|h| h.active_dock().id);
     let Some(host) = host_mut(cx) else { return };
     let edge = host.prefs.position;
@@ -2264,7 +2266,7 @@ fn slide_tuck(mon: MonId, cx: &mut App) {
             if waited < INSTANT_FLUSH {
                 cx.background_executor().timer(SLIDE_FRAME).await;
             }
-            let t = began.elapsed().as_secs_f32();
+            let t = began.elapsed().as_secs_f32() * speed;
             let going = cx.update(|cx| {
                 let Some(dock) = host_mut(cx).and_then(|h| h.dock_mut(mon)) else { return false };
                 if dock.slide_gen != this_slide {

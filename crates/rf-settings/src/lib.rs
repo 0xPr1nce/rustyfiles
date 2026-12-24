@@ -2310,6 +2310,9 @@ pub struct Settings {
     /// The dock's springs swing a little past their target and back (off): the icons' growth as the pointer comes in, an icon's
     /// slide into its new place.
     pub dock_lively: bool,
+    /// How fast the dock's own motions run, in percent of their usual speed (100: as they always ran): the icons' growth, an icon's
+    /// slide into its new place, the change between the thin and the full dock, auto-hide's slide and the Start logo.
+    pub dock_animation_speed: u8,
     /// The dock's icons stay where they are: a drag does not move them (off; a Discord request, 2026-11-28: "fixing the icon
     /// position").
     pub dock_lock_icons: bool,
@@ -2992,6 +2995,7 @@ impl Default for Settings {
             dock_app_badges: false,
             dock_attention_bounce: false,
             dock_lively: false,
+            dock_animation_speed: 100,
             dock_lock_icons: false,
             dock_corner_radius: 24,
             dock_edge_gap: 4,

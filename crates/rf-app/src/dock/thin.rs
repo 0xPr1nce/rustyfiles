@@ -60,14 +60,14 @@ const READ_GAP_MS: u64 = 50;
 /// Smooth height transition when switching between a maximized thin bar and floating islands (issue 2580).
 const MAXIMIZED_TRANSITION_MS: u32 = 200;
 
-fn transition_duration(animations: bool, maximized_transition: bool) -> u32 {
+fn transition_duration(animations: bool, maximized_transition: bool, speed: u8) -> u32 {
     if !animations {
         return 0;
     }
     if maximized_transition {
-        MAXIMIZED_TRANSITION_MS
+        plan::paced(MAXIMIZED_TRANSITION_MS, speed)
     } else {
-        plan::hover_duration(true)
+        plan::hover_duration(true, speed)
     }
 }
 
@@ -122,7 +122,7 @@ struct MonThin {
 
 impl MonThin {
     fn new(mon: MonId, enabled: bool, keep_thin_on_hover: bool, thin_when_idle: bool) -> MonThin {
-        let mut grow = Presence::new(plan::hover_duration(crate::settings::animations()));
+        let mut grow = Presence::new(plan::hover_duration(crate::settings::animations(), 100));
         grow.enter(0);
         let mut model = Model::new();
         model.inputs.enabled = enabled;
@@ -706,6 +706,7 @@ fn reevaluate_all(cx: &mut App) {
 /// if its rule says so (the home dock's) and asks for a look at the next deadline.
 fn reevaluate(mon: MonId, cx: &mut App) {
     let open = open_anything(cx) && host::active(cx) == mon;
+    let speed = plan::animation_speed(cx.try_global::<crate::settings::Settings>());
     let Some(h) = me(cx) else { return };
     let now = h.now_ms();
     let Some(m) = h.mon_mut(mon) else { return };
@@ -716,7 +717,7 @@ fn reevaluate(mon: MonId, cx: &mut App) {
     m.last_maximized = m.model.inputs.stands();
     let mut motion = false;
     if look.thin == m.grow.is_in() {
-        m.grow.set_duration(transition_duration(crate::settings::animations(), maximized_transition));
+        m.grow.set_duration(transition_duration(crate::settings::animations(), maximized_transition, speed));
         if look.thin {
             m.grow.leave(now);
         } else {
@@ -768,10 +769,11 @@ mod tests {
 
     #[test]
     fn maximized_transition_uses_200ms_and_hover_keeps_160ms() {
-        assert_eq!(transition_duration(true, true), MAXIMIZED_TRANSITION_MS);
-        assert_eq!(transition_duration(true, false), plan::hover_duration(true));
-        assert_eq!(transition_duration(false, true), 0);
-        assert_eq!(transition_duration(false, false), 0);
+        assert_eq!(transition_duration(true, true, 100), MAXIMIZED_TRANSITION_MS);
+        assert_eq!(transition_duration(true, false, 100), plan::hover_duration(true, 100));
+        assert_eq!(transition_duration(true, true, 50), 2 * MAXIMIZED_TRANSITION_MS);
+        assert_eq!(transition_duration(false, true, 100), 0);
+        assert_eq!(transition_duration(false, false, 100), 0);
     }
     use rf_win::dock::layout::{self, ICON_REST};
     use rf_win::dock::magnify::{self, Frame};

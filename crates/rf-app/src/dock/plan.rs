@@ -498,8 +498,19 @@ pub fn logical(r: Rect, scale: f32) -> (f32, f32, f32, f32) {
 }
 
 /// How long the animation setting allows the magnification to come in and go out.
-pub fn hover_duration(animations: bool) -> u32 {
-    if animations { magnify::FADE_MS } else { 0 }
+pub fn hover_duration(animations: bool, speed: u8) -> u32 {
+    if animations { paced(magnify::FADE_MS, speed) } else { 0 }
+}
+
+/// How fast the dock's motions run, in percent (`Settings::dock_animation_speed`). A value the menu does not have, written into the
+/// file by hand, is kept within what still reads as a motion.
+pub fn animation_speed(settings: Option<&crate::settings::Settings>) -> u8 {
+    settings.map_or(100, |s| s.dock_animation_speed.clamp(25, 200))
+}
+
+/// How long a motion that usually takes `ms` takes at `speed` percent.
+pub fn paced(ms: u32, speed: u8) -> u32 {
+    ms * 100 / u32::from(speed.max(1))
 }
 
 /// How far the dock's springs swing past their target with "Canlı animasyonlar" on (`spring::Spring::new`'s bounce: about 14 % of
@@ -1059,8 +1070,17 @@ mod tests {
 
     #[test]
     fn the_animation_setting_turns_the_grow_into_a_jump() {
-        assert_eq!(hover_duration(true), 160);
-        assert_eq!(hover_duration(false), 0);
+        assert_eq!(hover_duration(true, 100), 160);
+        assert_eq!(hover_duration(false, 100), 0);
+        // the animation speed: half as fast takes twice as long, and with the animations off there is still no motion
+        assert_eq!(hover_duration(true, 50), 320);
+        assert_eq!(hover_duration(true, 200), 80);
+        assert_eq!(hover_duration(false, 50), 0);
+        // the usual speed unless the user chose another, and a value written by hand stays a motion
+        let at = |v: u8| crate::settings::Settings { dock_animation_speed: v, ..Default::default() };
+        assert_eq!(animation_speed(None), 100);
+        assert_eq!(animation_speed(Some(&Default::default())), 100);
+        assert_eq!([0, 35, 255].map(|v| animation_speed(Some(&at(v)))), [25, 35, 200]);
     }
 
     #[test]
