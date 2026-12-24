@@ -1460,9 +1460,9 @@ impl FolderView {
 
 /// A new folder or text file could not be made: logged, and told in the active window with Windows' reason (issue 1858: "New Folder
 /// is not working", nothing happened at all).
-fn tell_new_item_failed(e: impl std::fmt::Display, cx: &mut AsyncApp) {
-    let text = format!("{}: {e}", t!("Yeni öğe oluşturulamadı"));
-    log::warn!("new item: {e}");
+fn tell_new_item_failed(e: anyhow::Error, cx: &mut AsyncApp) {
+    let text = format!("{}: {}", t!("Yeni öğe oluşturulamadı"), crate::shellless::op_failure_text(&e));
+    log::warn!("new item: {e:#}");
     let _ = cx.update(|cx| {
         if let Some(w) = cx.active_window() {
             let _ = w.update(cx, |_, window, cx| crate::prompt::notice(t!("Yeni"), text, window, cx));

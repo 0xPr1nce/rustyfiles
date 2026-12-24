@@ -2638,6 +2638,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Öğeler açılsın mı?", "Open these items?"),
     ("Yalnızca ilk 8 klasör açıldı", "Only the first 8 folders were opened"),
     ("Yeni öğe oluşturulamadı", "The new item could not be created"),
+    ("Windows'un fidye yazılımı koruması (Denetimli klasör erişimi) rustyfiles'ın bu klasörü değiştirmesini engelledi. İzin vermek için: Windows Güvenliği > Virüs ve tehdit koruması > Fidye yazılımı korumasını yönet > Denetimli klasör erişimi üzerinden bir uygulamaya izin ver.", "Windows' ransomware protection (Controlled folder access) kept rustyfiles from changing this folder. To allow it: Windows Security > Virus & threat protection > Manage ransomware protection > Allow an app through Controlled folder access."),
     ("Yeniden adlandırılamadı", "Could not rename"),
     ("Program başlatılamadı. Yönetici izni gerekiyor olabilir.", "The program could not be started. It may need administrator rights."),
     ("Masaüstü pencereye sığsın diye %{n} ölçeğinde gösteriliyor", "Shown at {n}% so the desktop fits the window"),

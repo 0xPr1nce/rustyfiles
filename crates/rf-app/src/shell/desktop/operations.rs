@@ -510,7 +510,7 @@ impl DesktopView {
                 }
                 Err(e) => {
                     log::warn!("desktop new item: {e:#}");
-                    let text = format!("{}: {e:#}", t!("Yeni öğe oluşturulamadı"));
+                    let text = format!("{}: {}", t!("Yeni öğe oluşturulamadı"), crate::shellless::op_failure_text(&e));
                     let _ = this.update(cx, |v, cx| v.say(&text, cx));
                 }
             }
