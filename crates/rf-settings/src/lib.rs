@@ -2131,6 +2131,8 @@ pub struct Settings {
     pub dock_cc_hidden: Vec<String>,
     /// The dock's clock opens our own calendar panel (on). Off: the old behaviour, it sends Win+N (Windows' notification centre and calendar).
     pub dock_own_calendar: bool,
+    /// Show ISO week numbers beside the rows of the dock's own month grid.
+    pub dock_calendar_weeks: bool,
     /// The dock's bell opens our own notification panel and wears a dot while there are notifications (on). Off: the old behaviour,
     /// it sends Win+N.
     pub dock_own_notifications: bool,
@@ -2893,6 +2895,7 @@ impl Default for Settings {
             dock_cc_windows_button: false,
             dock_cc_hidden: Vec::new(),
             dock_own_calendar: true,
+            dock_calendar_weeks: false,
             dock_own_notifications: true,
             dock_status_order: Vec::new(),
             dock_status_hidden: Vec::new(),

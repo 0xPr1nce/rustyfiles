@@ -3,7 +3,7 @@
 //!
 //! Top to bottom: today's long date; the month with the buttons to the month before and after (a click on the month's name goes back to
 //! today); the month grid (six rows, the week starts on the user's own first day, today filled with the accent, the days of the
-//! neighbouring months dimmed, no week numbers); the time WITH SECONDS; and "Tarih ve saat ayarları", which opens Windows' page for it.
+//! neighbouring months dimmed, optional ISO week numbers); the time WITH SECONDS; and "Tarih ve saat ayarları", which opens Windows' page for it.
 //!
 //! THE EVENTS. With a published calendar's address in Settings › Dock (`cal_feed.rs`), the days with events have a dot under their
 //! number, and the chosen day's events are listed under the grid (whole-day ones first, then by time; three at most and how many
@@ -41,6 +41,7 @@ use crate::t;
 pub const WIDTH: f32 = 340.0;
 const PAD: f32 = 16.0;
 const CELL_H: f32 = 36.0;
+const WEEK_W: f32 = 28.0;
 const DATE_H: f32 = 28.0;
 const NAV_H: f32 = 36.0;
 const HEAD_H: f32 = 24.0;
@@ -437,6 +438,15 @@ impl CalView {
         let secondary = look.pal.text_secondary().hsla();
         let hover = look.pal.hover_fill().hsla();
         let mut heads = h_flex().w_full().h(px(HEAD_H)).flex_shrink_0();
+        let show_weeks = cx.global::<crate::settings::Settings>().dock_calendar_weeks;
+        // A fixed gutter leaves the seven day columns aligned and their keyboard and hover indices unchanged.
+        let week_label = |text: String| {
+            div().w(px(WEEK_W)).flex_shrink_0().flex().items_center().justify_center()
+                .text_size(px(11.)).text_color(secondary).font_weight(FontWeight::SEMIBOLD).child(text)
+        };
+        if show_weeks {
+            heads = heads.child(week_label("ISO".to_owned()));
+        }
         for wd in calendar::column_weekdays(self.first_dow) {
             heads = heads.child(div().flex_1().min_w_0().flex().items_center().justify_center().text_xs().text_color(secondary).child(labels.day_short(wd).to_owned()));
         }
@@ -451,6 +461,9 @@ impl CalView {
         let colours = feed_colours(&super::cal_feed::colours(), look.accent);
         for (r, row) in grid.iter().enumerate() {
             let mut line = h_flex().w_full().h(px(CELL_H)).flex_shrink_0();
+            if show_weeks {
+                line = line.child(week_label(format!("{:02}", calendar::row_iso_week(row))));
+            }
             for (c, cell) in row.iter().enumerate() {
                 let date = cell.date;
                 let chosen = date == self.model.chosen && !cell.today;
