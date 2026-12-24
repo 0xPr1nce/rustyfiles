@@ -309,6 +309,30 @@ final class DiskUsageView: FlippedView {
     }
 }
 
+extension HoverView {
+    /// Name and size beside the pointer: most cells of the map are too small to
+    /// say them, and a long name is cut in the list.
+    func drawTip(_ item: DiskItem, at pt: NSPoint, _ p: Palette) {
+        let name = DiskUsageView.name(item)
+        let size = formatSize(bytes: item.size)
+        let widest = max((name as NSString).size(withAttributes: [.font: Metrics.textSm]).width,
+                         (size as NSString).size(withAttributes: [.font: Metrics.textXs]).width)
+        // the list is a scroll view's document view: bounds is the whole list, only this is on screen
+        let shown = visibleRect.intersection(bounds)
+        guard shown.contains(pt) else { return } // the pointer's row was scrolled away
+        let w = min(ceil(widest) + 20, shown.width)
+        let h: CGFloat = 44
+        // right and below the pointer, the other side where that would leave the view
+        let x = pt.x + 14 + w <= shown.maxX ? pt.x + 14 : max(pt.x - 8 - w, shown.minX)
+        let y = pt.y + 18 + h <= shown.maxY ? pt.y + 18 : max(pt.y - 8 - h, shown.minY)
+        let r = NSRect(x: x, y: y, width: w, height: h)
+        Draw.roundedRect(r.insetBy(dx: -1, dy: -1), radius: 7, fill: p.divider)
+        Draw.roundedRect(r, radius: 6, fill: p.dark ? NSColor(white: 0.16, alpha: 1) : NSColor(white: 0.98, alpha: 1))
+        Draw.text(name, in: NSRect(x: r.minX + 10, y: r.minY + 5, width: w - 20, height: 18), font: Metrics.textSm, color: p.text, truncation: .byTruncatingMiddle)
+        Draw.text(size, in: NSRect(x: r.minX + 10, y: r.minY + 23, width: w - 20, height: 16), font: Metrics.textXs, color: p.textSecondary)
+    }
+}
+
 /// The list: icon, name, a bar for the share, the size.
 @MainActor
 final class DiskList: HoverView {
@@ -340,6 +364,11 @@ final class DiskList: HoverView {
             let bar = NSRect(x: r.minX + 32, y: r.minY + 24, width: r.width - 32 - 8, height: 3)
             Draw.roundedRect(bar, radius: 1.5, fill: p.divider)
             Draw.roundedRect(NSRect(x: bar.minX, y: bar.minY, width: max(bar.width * share, 2), height: 3), radius: 1.5, fill: p.accent)
+        }
+        // only for a name the row had to cut
+        if let i = hot, let pt = hoverPoint,
+           (DiskUsageView.name(owner.rows[i]) as NSString).size(withAttributes: [.font: Metrics.textSm]).width > bounds.width - 8 - 32 - 76 - 8 {
+            drawTip(owner.rows[i], at: pt, p)
         }
     }
 
@@ -402,6 +431,9 @@ final class DiskMap: HoverView {
                     Draw.text(formatSize(bytes: c.item.size), in: NSRect(x: r.minX + 5, y: r.minY + 18, width: r.width - 10, height: 15), font: Metrics.textXs, color: p.textSecondary)
                 }
             }
+        }
+        if let pt = hoverPoint, let hit = cells.last(where: { $0.rect.contains(pt) }) {
+            drawTip(hit.item, at: pt, p)
         }
     }
 
