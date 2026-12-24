@@ -9189,6 +9189,14 @@ impl Workspace {
                     }),
                 )
             })
+            .when_some(if let Location::Tag(id) = target3 { Some(id) } else { None }, |d, id| {
+                d.on_mouse_down(MouseButton::Right, move |_: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    if let Some(items) = crate::tags::sidebar_menu(id, &cx.global::<crate::tags::Tags>().0) {
+                        crate::fluent_menu::show_context(crate::fluent_menu::Menu { quick: Vec::new(), items }, window.mouse_position(), window, cx);
+                    }
+                })
+            })
             .when(matches!(target3, Location::RecycleBin), |d| {
                 d.on_mouse_down(
                     MouseButton::Right,
@@ -10022,8 +10030,35 @@ impl Workspace {
         // at the top of the sidebar for the first 90 ms of a cold start and then jumped down (seen frame by frame:
         // a red and blue flash when a folder is opened with the app closed). They wait for the places.
         let tag_defs = if shown("tags") && places_loaded { cx.global::<crate::tags::Tags>().0.defs.clone() } else { Vec::new() };
-        if !tag_defs.is_empty() {
-            col = col.child(self.sidebar_fold(header(t!("Etiketler")), t!("Etiketler"), "tags", folded("tags"), rail, p, cx));
+        if shown("tags") && places_loaded {
+            // (the heading stays without a single tag: its + is where the next one is made, issue 4932)
+            let add = (!rail).then(|| {
+                div()
+                    .id("sb-tag-new")
+                    .role(Role::Button)
+                    .aria_label(t!("Yeni etiket"))
+                    .size(px(20.))
+                    // (no taller than the heading's line: the headings all keep one height)
+                    .my(px(-4.))
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.))
+                    .hover(|d| d.bg(p.hover))
+                    .tooltip(|_, cx| rf_ui::tooltip::label(t!("Yeni etiket"), cx))
+                    // (a press on the button is not a press on the heading: it does not fold the section)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(|_, window, cx| {
+                        cx.stop_propagation();
+                        // a folded section opens to show the tag that was made
+                        let show = |cx: &mut App| crate::settings::update(cx, |s| s.sidebar_folded.retain(|k| k != "tags"));
+                        crate::tags::name_dialog(None, show, window, cx)
+                    })
+                    .child(Icon::new(L::Plus).size(icon::SM).text_color(p.text_tertiary))
+                    .into_any_element()
+            });
+            col = col.child(self.sidebar_fold_with(header(t!("Etiketler")), t!("Etiketler"), "tags", folded("tags"), rail, add, p, cx));
         }
         let tag_defs = if folded("tags") { Vec::new() } else { tag_defs };
         for d in tag_defs {
@@ -10205,6 +10240,21 @@ impl Workspace {
     /// `name` is the section's heading as a screen reader says it: the heading folds and opens the section, so it is a button
     /// that is expanded or not.
     fn sidebar_fold(&self, heading: Div, name: &'static str, key: &'static str, folded: bool, rail: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        self.sidebar_fold_with(heading, name, key, folded, rail, None, p, cx)
+    }
+
+    /// [`sidebar_fold`](Self::sidebar_fold) with a button of its own before the chevron.
+    fn sidebar_fold_with(
+        &self,
+        heading: Div,
+        name: &'static str,
+        key: &'static str,
+        folded: bool,
+        rail: bool,
+        button: Option<AnyElement>,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         if rail {
             return heading.into_any_element();
         }
@@ -10225,7 +10275,14 @@ impl Workspace {
                     .justify_between()
                     .gap_1()
                     .group_hover(group, move |s| s.text_color(hover_text))
-                    .child(Icon::new(if folded { L::ChevronRight } else { L::ChevronDown }).size(icon::XS).text_color(p.text_tertiary)),
+                    .child(
+                        h_flex()
+                            .flex_shrink_0()
+                            .gap_1()
+                            .items_center()
+                            .children(button)
+                            .child(Icon::new(if folded { L::ChevronRight } else { L::ChevronDown }).size(icon::XS).text_color(p.text_tertiary)),
+                    ),
             )
             .when(key == "network", |d| {
                 d.on_mouse_down(
