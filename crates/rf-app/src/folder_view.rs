@@ -991,6 +991,9 @@ fn location_fit_width(widest: f32) -> u16 {
 #[derive(Clone)]
 struct ColumnResize;
 struct ColumnGhost;
+
+#[derive(Clone)]
+struct FolderDivider(PathBuf);
 /// A Details column header in the hand, to be put in another place (Explorer moves a column by dragging its header; asked on
 /// Discord: "Is it possible to reorder the columns?").
 #[derive(Clone, Copy)]
@@ -2059,6 +2062,9 @@ pub struct FolderView {
     col_key: Option<(PathBuf, Option<PathBuf>)>,
     /// The folder of the leftmost column, as last drawn (`column_ancestors`).
     col_root: Option<PathBuf>,
+    // Per tab, keyed by folder so a resized side column keeps its width when it becomes active (#1306).
+    folder_widths: std::collections::HashMap<PathBuf, Pixels>,
+    divider_start: Option<(Pixels, Pixels)>,
     /// Per-ancestor-column scroll handles, and which (dir, highlighted child) we already scrolled to.
     col_scrolls: std::collections::HashMap<PathBuf, UniformListScrollHandle>,
     col_scrolled: HashSet<(PathBuf, String)>,
@@ -2513,6 +2519,8 @@ impl FolderView {
             col_view_w: px(0.),
             col_key: None,
             col_root: None,
+            folder_widths: Default::default(),
+            divider_start: None,
             col_scrolls: Default::default(),
             col_scrolled: HashSet::new(),
             _git_task: None,
@@ -3069,6 +3077,57 @@ impl FolderView {
         out
     }
 
+    fn active_column_width(&self) -> Pixels {
+        self.current_dir().as_deref().map_or(COL_W, |dir| self.side_width(dir))
+    }
+
+    fn side_width(&self, dir: &Path) -> Pixels {
+        self.folder_widths.get(dir).copied().unwrap_or(COL_W)
+    }
+
+    fn fit_folder_column(&mut self, dir: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let ext = ExtDisplay::from_settings(cx.global::<crate::settings::Settings>());
+        let current = self.current_dir().as_deref() == Some(dir);
+        let names: Box<dyn Iterator<Item = &Entry> + '_> = if current {
+            Box::new(self.visible.iter().filter_map(|&i| self.entries.get(i as usize)))
+        } else if let Some(col) = self.column_cache.get(dir) {
+            Box::new(col.iter())
+        } else { return };
+        // As in Details, shape only candidates for the longest name in a large folder (#1306).
+        let mut candidates: Vec<_> = names.map(|e| (e.shown().chars().count(), e)).collect();
+        if candidates.len() > 400 {
+            candidates.select_nth_unstable_by_key(400, |(n, _)| std::cmp::Reverse(*n));
+            candidates.truncate(400);
+        }
+        let style = window.text_style();
+        let size = crate::settings::list_text_px(window);
+        let width = candidates.into_iter().map(|(_, e)| {
+            let name = if current { self.row_label(e, ext, self.renamed.as_ref()) }
+                else { shown_name(e, ext) };
+            let line = window.text_system().layout_line(&name, size, &[style.to_run(name.len())], None);
+            line.width + px(if e.is_dir() { 82. } else { 62. })
+        }).fold(px(140.), Pixels::max);
+        self.folder_widths.insert(dir.to_owned(), folder_width(width));
+        cx.notify();
+    }
+
+    fn folder_divider(&self, dir: PathBuf, width: Pixels, i: usize, p: &Palette, cx: &Context<Self>) -> impl IntoElement {
+        let accent = p.accent;
+        let payload = FolderDivider(dir.clone());
+        div().id(("folder-divider", i)).w(DIVIDER_W).h_full().flex_shrink_0().cursor_col_resize()
+            .hover(move |s| s.bg(accent))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                if ev.click_count >= 2 {
+                    this.divider_start = None;
+                    this.fit_folder_column(&dir, window, cx);
+                } else {
+                    this.divider_start = Some((ev.position.x, width));
+                }
+            }))
+            .on_drag(payload, |_, _, _, cx| cx.new(|_| ColumnGhost))
+    }
+
     fn render_columns(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         // (a place that is no folder, a tag or search results, is the current column alone: it was an empty view, issue 255)
         let cur = self.current_dir();
@@ -3097,7 +3156,7 @@ impl FolderView {
             self.col_key = Some(key);
             self.col_reveal = true;
         }
-        // Show the last column: the strip scrolled as far right as its columns reach (each COL_W wide), after a move to another folder
+        // Show the last column: the strip scrolled as far right as its columns reach, after a move to another folder
         // and whenever the list's width changes (`content_width`, measured every frame; a change draws again). `scroll_to_item` was
         // used: it waited for a frame an idle window never drew, and nothing followed a resize, so a narrow window showed the current
         // column off to the right; the wheel hid that by scrolling the strip sideways until issue 560 stopped it.
@@ -3106,8 +3165,9 @@ impl FolderView {
             self.col_reveal = true;
         }
         if std::mem::take(&mut self.col_reveal) {
-            let n_cols = ancestors.len() + 1 + usize::from(next_dir.is_some());
-            let over = (COL_W * n_cols as f32 - self.content_width).max(px(0.));
+            let total = ancestors.iter().fold(self.active_column_width(), |w, (d, _)| w + self.side_width(d))
+                + next_dir.as_deref().map_or(px(0.), |d| self.side_width(d));
+            let over = (total - self.content_width).max(px(0.));
             self.col_scroll.set_offset(point(-over, px(0.)));
         }
 
@@ -3117,7 +3177,9 @@ impl FolderView {
         // scroll of a box that scrolls only sideways, and the column and the strip both moved). Sideways: Shift+wheel, a tilt wheel, a
         // touchpad, or clicking into a column.
         strip.style().restrict_scroll_to_axis = Some(true);
+        let current_index = ancestors.len();
         for (k, (dir, on_path)) in ancestors.into_iter().enumerate() {
+            let width = self.side_width(&dir);
             let list = self.column_cache.get(&dir).cloned();
             let handle = self.col_scrolls.entry(dir.clone()).or_insert_with(UniformListScrollHandle::new).clone();
             // Bring the highlighted child into view once its listing is loaded.
@@ -3128,12 +3190,13 @@ impl FolderView {
                     }
                 }
             }
-            strip = strip.child(static_column(("col-anc", k).into(), dir, list, Some(on_path), Some(handle), p, entity.clone()));
+            strip = strip.child(static_column(("col-anc", k).into(), dir.clone(), list, width, Some(on_path), Some(handle), p, entity.clone()))
+                .child(self.folder_divider(dir, width, k, p, cx));
         }
         let count = self.visible.len();
         strip = strip.child(
             div()
-                .w(COL_W)
+                .w(self.active_column_width() - if cur.is_some() { DIVIDER_W } else { px(0.) })
                 .flex_shrink_0()
                 .h_full()
                 .border_r_1()
@@ -3148,11 +3211,16 @@ impl FolderView {
                 // the thin scrollbar of the other layouts (issue 560)
                 .when(count > 0, |d| d.child(Scrollbar::list("col-cur-scrollbar", &self.scroll, scrollbar_mode()))),
         );
+        if let Some(dir) = cur {
+            strip = strip.child(self.folder_divider(dir, self.active_column_width(), current_index, p, cx));
+        }
         if let Some(nd) = next_dir {
+            let width = self.side_width(&nd);
             let list = self.column_cache.get(&nd).cloned();
             // (its scroll position is kept too: a click in it makes it the list's column, which starts where it stood)
             let handle = self.col_scrolls.entry(nd.clone()).or_insert_with(UniformListScrollHandle::new).clone();
-            strip = strip.child(static_column("col-next".into(), nd, list, None, Some(handle), p, entity));
+            strip = strip.child(static_column("col-next".into(), nd.clone(), list, width, None, Some(handle), p, entity))
+                .child(self.folder_divider(nd, width, current_index + 1, p, cx));
         }
         // the columns pass the window's width with no bar to scroll through them (issue 3572). Hover reveals it as well as scrolling:
         // clicking a file in the last column keeps the same columns and offset, so no scroll shows the bar again, and after it faded
@@ -3160,6 +3228,14 @@ impl FolderView {
         div()
             .relative()
             .size_full()
+            .on_drag_move(cx.listener(|this, e: &DragMoveEvent<FolderDivider>, _, cx| {
+                let Some((x, original)) = this.divider_start else { return };
+                let dir = e.drag(cx).0.clone();
+                this.folder_widths.insert(dir, folder_width(original + e.event.position.x - x));
+                cx.notify();
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.divider_start = None))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.divider_start = None))
             .child(strip)
             .child(
                 Scrollbar::horizontal("columns-hscrollbar", &self.col_scroll, match scrollbar_mode() {
@@ -7949,7 +8025,7 @@ impl FolderView {
                     // the current column's rows (28 px under 4 px of padding), while the band touches that column (issue 263: it
                     // was drawn over the first column and selected nothing)
                     let (pad, h) = (4.0, 28.0);
-                    if y1 >= pad && x1 >= 0.0 && x0 <= f32::from(COL_W) {
+                    if y1 >= pad && x1 >= 0.0 && x0 <= f32::from(self.active_column_width()) {
                         let first = ((y0 - pad).max(0.0) / h) as usize;
                         let last = (((y1 - pad) / h) as usize).min(n - 1);
                         for vi in first..=last.max(first).min(n - 1) {
@@ -13437,6 +13513,14 @@ impl ColumnReads {
 }
 
 const COL_W: Pixels = px(250.);
+
+/// A separate hit target keeps the vertical scrollbar usable beside the divider (#1306).
+const DIVIDER_W: Pixels = px(6.);
+
+fn folder_width(width: Pixels) -> Pixels {
+    width.clamp(px(140.), px(1200.))
+}
+
 /// The most columns left of the list's own.
 const COL_ANCESTORS_MOST: usize = 6;
 
@@ -13469,6 +13553,7 @@ fn static_column(
     id: ElementId,
     dir: PathBuf,
     list: Option<Arc<Vec<Entry>>>,
+    width: Pixels,
     highlight: Option<String>,
     scroll: Option<UniformListScrollHandle>,
     p: &Palette,
@@ -13573,7 +13658,7 @@ fn static_column(
         }
     };
     div()
-        .w(COL_W)
+        .w(width - DIVIDER_W)
         .flex_shrink_0()
         .h_full()
         .border_r_1()
@@ -15139,6 +15224,14 @@ mod column_tests {
     use std::path::{Path, PathBuf};
 
     use super::column_ancestors;
+
+    #[test]
+    fn divider_width_is_bounded() {
+        use super::{folder_width, px};
+        assert_eq!(folder_width(px(-100.)), px(140.));
+        assert_eq!(folder_width(px(412.)), px(412.));
+        assert_eq!(folder_width(px(4000.)), px(1200.));
+    }
 
     fn dirs(cur: &str, root: Option<&str>) -> Vec<PathBuf> {
         column_ancestors(Path::new(cur), root.map(Path::new))
