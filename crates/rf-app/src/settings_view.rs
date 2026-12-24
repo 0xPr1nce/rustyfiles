@@ -8219,7 +8219,9 @@ fn index_exclusions(p: &Palette, s: &Settings) -> AnyElement {
 #[cfg(test)]
 mod search_tests {
     use super::{COLLECT, COLLECT_AT, Found, matching};
-    use crate::settings_nav::{Cat, Sub};
+    use crate::settings_nav::Sub;
+    #[cfg(windows)]
+    use crate::settings_nav::Cat;
     use crate::settings::Settings;
     use crate::theme::Palette;
 
@@ -8357,6 +8359,8 @@ mod search_tests {
         assert!(all.iter().all(|f| f.sub == Sub::Shortcuts), "every row is on the keyboard page");
     }
 
+    // Linux has no Dock settings entries to search (#5071).
+    #[cfg(windows)]
     #[test]
     fn the_dock_page_follows_the_look_page_and_the_search_finds_every_dock_setting_on_it() {
         crate::dock_page::while_turkish(|| {
@@ -8393,11 +8397,17 @@ mod search_tests {
 
 #[cfg(test)]
 mod desktop_page_tests {
-    use super::{COLLECT, COLLECT_AT, Found, PAGES, Page, experimental, matching, page_title};
-    use crate::settings_nav::{Cat, Sub};
-    use crate::settings::Settings;
-    use crate::theme::Palette;
+    use super::{PAGES, Page, experimental, page_title};
+    #[cfg(windows)]
+    use {
+        super::{COLLECT, COLLECT_AT, Found, matching},
+        crate::settings_nav::{Cat, Sub},
+        crate::settings::Settings,
+        crate::theme::Palette,
+    };
 
+    // Only the Windows desktop page test needs this helper (#5071).
+    #[cfg(windows)]
     fn noted_on_the_desktop_page(s: &Settings, p: &Palette) -> Vec<Found> {
         COLLECT.with(|c| *c.borrow_mut() = Some(Vec::new()));
         COLLECT_AT.with(|a| a.set((Sub::Desktop, None)));
@@ -8405,6 +8415,8 @@ mod desktop_page_tests {
         COLLECT.with(|c| c.borrow_mut().take()).unwrap_or_default()
     }
 
+    // Linux has no desktop settings entries to search (#5071).
+    #[cfg(windows)]
     #[test]
     fn the_desktop_page_follows_the_dock_page_and_the_search_finds_every_desktop_setting_on_it() {
         crate::dock_page::while_turkish(|| {
@@ -8816,6 +8828,8 @@ mod placement_tests {
                 assert!(fed.contains(&sub), "fn {func} marks rows for {sub}, which {page:?} does not give rows to: they would never show");
             }
         }
+        // Only the Windows Dock defines sections (#5071).
+        #[cfg(windows)]
         for sec in crate::dock_page::Section::ALL {
             assert!(sources_of(Page::Dock).contains(&sec.sub()), "{sec:?}");
         }
