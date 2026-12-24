@@ -2045,6 +2045,8 @@ pub struct FolderView {
     tc_unmark: bool,
     pub loading: bool,
     pub error: Option<String>,
+    /// "Continue" on an "Access denied" folder is waiting for Windows' prompt and icacls ([`Self::grant_access`]).
+    granting: bool,
     pub load_ms: Option<u128>,
     cancel: Arc<AtomicBool>,
     generation: u64,
@@ -2602,6 +2604,7 @@ impl FolderView {
             tc_unmark: false,
             loading: false,
             error: None,
+            granting: false,
             load_ms: None,
             cancel: Arc::new(AtomicBool::new(false)),
             generation: 0,
@@ -3560,6 +3563,68 @@ impl FolderView {
             if open {
                 let _ = this.update(cx, |v, cx| v.refresh(cx));
             }
+        })
+        .detach();
+    }
+
+    /// "Access denied" on a local folder, with File Explorer's way in: Continue asks Windows (UAC) to let this account read the
+    /// folder for good, then reads it again (issue 2723).
+    fn access_denied_state(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let granting = self.granting;
+        let button = div()
+            .id("grant-access")
+            .mt_2()
+            .h(px(28.))
+            .px_3()
+            .flex()
+            .items_center()
+            .rounded(theme::RADIUS_SM)
+            .text_sm()
+            .when(!granting, |d| d.cursor_pointer().bg(p.accent).text_color(p.accent_text).hover(|s| s.opacity(0.9)))
+            .when(granting, |d| d.text_color(p.text_secondary).border_1().border_color(p.border))
+            .child(if granting { t!("Windows'un izin penceresi bekleniyor…") } else { t!("Erişimi aç") })
+            .on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.grant_access(cx);
+            }));
+        v_flex()
+            .flex_1()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .child(Icon::new(L::TriangleAlert).size(px(40.)).text_color(p.text_tertiary))
+            .child(div().text_color(p.text_secondary).child(t!("Erişim reddedildi")))
+            .child(
+                div()
+                    .max_w(px(360.))
+                    .text_xs()
+                    .text_center()
+                    .text_color(p.text_tertiary)
+                    .child(t!("Bu klasörü açma izniniz yok. Devam ederseniz Windows yönetici izni ister ve hesabınız bu klasörü kalıcı olarak okuyabilir.")),
+            )
+            .child(button)
+            .into_any_element()
+    }
+
+    /// Continue on "Access denied": icacls through Windows' prompt (off the interface's thread), then the folder is read again.
+    fn grant_access(&mut self, cx: &mut Context<Self>) {
+        if self.granting {
+            return;
+        }
+        let Some(dir) = self.location().path().map(Path::to_path_buf).filter(|d| rf_win::grant_access::offered_for(d)) else { return };
+        self.granting = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let outcome = cx.background_spawn(async move { rf_win::grant_access::grant_read(&dir) }).await;
+            let _ = this.update(cx, |v, cx| {
+                v.granting = false;
+                match outcome {
+                    rf_win::grant_access::Outcome::Done => v.refresh(cx),
+                    rf_win::grant_access::Outcome::Declined => cx.notify(),
+                    rf_win::grant_access::Outcome::Failed => v.show_error(t!("Bu klasöre erişim verilemedi").to_string(), cx),
+                }
+            });
         })
         .detach();
     }
@@ -11448,6 +11513,8 @@ impl FolderView {
                             this.refresh(cx);
                         })))
                     .into_any_element()
+            } else if err == ACCESS_DENIED && self.location().path().is_some_and(rf_win::grant_access::offered_for) {
+                self.access_denied_state(p, cx)
             } else if rf_win::ListError::is_no_media_text(err) {
                 let is_optical = self.location().path().and_then(|path| path.to_str()).and_then(|s| {
                     let s = s.strip_prefix(r"\\?\").unwrap_or(s);
@@ -14516,6 +14583,9 @@ const LIST_ROW: f32 = 32.;
 const COL_ROW_H: f32 = 28.;
 const LIST_ROW_COMPACT: f32 = 26.;
 const DEFAULT_ROW_SIZE: u8 = 1;
+
+/// What a listing that Windows refused says (`rf_win::listing::ListError::AccessDenied`).
+const ACCESS_DENIED: &str = "Erişim reddedildi";
 
 const SLOW_LOAD: std::time::Duration = std::time::Duration::from_millis(400);
 

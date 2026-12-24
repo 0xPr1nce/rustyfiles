@@ -604,6 +604,15 @@ pub mod everything {
     pub fn search(_pattern: &str, _dirs_only: bool, _max: usize) -> Vec<(PathBuf, bool)> { Vec::new() }
 }
 
+/// "Continue" on a folder that answers "Access denied" goes through icacls and Windows' prompt (issue 2723): never offered here.
+pub mod grant_access {
+    use std::path::Path;
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Outcome { Done, Declined, Failed }
+    pub fn offered_for(_dir: &Path) -> bool { false }
+    pub fn grant_read(_dir: &Path) -> Outcome { Outcome::Failed }
+}
+
 pub mod explorer_catch {
     use std::path::PathBuf;
     use std::time::Duration;
