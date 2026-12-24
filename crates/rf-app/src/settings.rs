@@ -1395,6 +1395,14 @@ mod dock_tests {
     }
 
     #[test]
+    fn dock_calendar_weeks_are_opt_in_and_survive_a_save() {
+        assert!(!Settings::default().dock_calendar_weeks);
+        assert!(!Settings::parse_lenient("dock_own_calendar = true\n").unwrap().dock_calendar_weeks);
+        let on = Settings { dock_calendar_weeks: true, ..Default::default() };
+        assert!(Settings::parse_lenient(&toml::to_string_pretty(&on).unwrap()).unwrap().dock_calendar_weeks);
+    }
+
+    #[test]
     fn the_dock_opens_our_own_calendar_and_notification_panels_unless_told_not_to() {
         let d = Settings::default();
         assert!(d.dock_own_calendar && d.dock_own_notifications);
