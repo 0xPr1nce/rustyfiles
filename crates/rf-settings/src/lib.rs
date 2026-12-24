@@ -2470,6 +2470,9 @@ pub struct Settings {
     /// With a dock on every monitor: the Recycle Bin and Downloads on the main screen's dock only, so they are not repeated on
     /// every screen. The two hide switches above still apply to the main dock. Off by default.
     pub dock_places_main_only: bool,
+    /// The Dock also shows the windows of the other virtual desktops, as Windows' taskbar can (issue 5261); a click goes to the
+    /// window's desktop. Off by default: only the desktop the user is on.
+    pub dock_all_desktops: bool,
 
     // ---- The dock's parts (shell/: `rustyfiles --shell`, the dock's process). ONE switch starts them all: `dock_enabled` (Settings ->
     // Dock). These five are the parts' own values, kept in the file under their old names as TROUBLESHOOTING OVERRIDES that the page
@@ -3109,6 +3112,7 @@ impl Default for Settings {
             dock_apps_where: DockAppsWhere::All,
             dock_pins_main_only: false,
             dock_places_main_only: false,
+            dock_all_desktops: false,
             // (the parts' own values: true, so the one switch `dock_enabled` brings them all; see `dock/parts.rs`)
             shell_desktop_cover: true,
             shell_win_key: true,

@@ -103,6 +103,8 @@ pub struct Prefs {
     pub apps_where: crate::settings::DockAppsWhere,
     /// The pinned apps that are not running in the left island (the middle islands sort their items again).
     pub pins_left: bool,
+    /// The windows of the other virtual desktops too (`Settings::dock_all_desktops`): the apps are listed again.
+    pub all_desktops: bool,
     /// Pinned apps that are not running stay on the main screen's dock only (`Settings::dock_pins_main_only`, issue 1644).
     pub pins_main_only: bool,
     /// The bottom dock's apps beside Start and search instead of in the middle (issue 2004).
@@ -174,6 +176,7 @@ impl Prefs {
             apps_where: s.dock_apps_where,
             pins_left: s.dock_pins_left,
             pins_main_only: s.dock_pins_main_only,
+            all_desktops: s.dock_all_desktops,
             apps_left: s.dock_apps_left,
             left_centre: s.dock_left_centre.then_some(s.dock_left_centre_space),
             side_tall: s.dock_side_tall,
@@ -256,7 +259,7 @@ pub fn changes(old: &Prefs, new: &Prefs) -> Changes {
         city: old.city != new.city || old.location != new.location,
         size: old.size != new.size || old.position != new.position || old.other_same != new.other_same || old.other_size != new.other_size,
         monitors: old.all_monitors != new.all_monitors,
-        apps: old.apps_where != new.apps_where || old.pins_left != new.pins_left || old.pins_main_only != new.pins_main_only || old.window_titles != new.window_titles,
+        apps: old.apps_where != new.apps_where || old.pins_left != new.pins_left || old.pins_main_only != new.pins_main_only || old.all_desktops != new.all_desktops || old.window_titles != new.window_titles,
         // (a new corner radius: the islands' windows take new regions and their glass new corners, as when their height changes)
         side: old.side_tall != new.side_tall || old.radius != new.radius || old.edge_gap != new.edge_gap || old.position != new.position || old.apps_left != new.apps_left || old.left_centre != new.left_centre,
         side_size: old.side_same != new.side_same || old.side_size != new.side_size,
@@ -2757,6 +2760,7 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
     rf_win::dock::layout::set_edge_gap(new.edge_gap as f32);
     // (before the middle islands give their widths again: `ch.apps`)
     super::thin::set_window_titles(new.window_titles);
+    super::task_feed::set_all_desktops(new.all_desktops);
     super::look::set_follows_app_theme(new.app_theme);
     super::look::set_popup_no_glass(new.popup_no_glass);
     super::look::set_text_color(new.text_color);
@@ -3087,6 +3091,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     super::look::set_plain(prefs.effective_plain());
     super::thin::set_window_titles(prefs.window_titles);
     rf_win::dock::attention::set_ignored(cx.global::<Settings>().dock_ignore_attention);
+    super::task_feed::set_all_desktops(prefs.all_desktops);
     super::look::set_opacity(prefs.opacity);
     rf_win::glass::set_tint_opacity_override(prefs.opacity.map(|v| f32::from(v) / 100.0));
     super::backdrop::set_adaptive(cx.global::<Settings>().dock_adaptive_tone);
@@ -3503,7 +3508,7 @@ mod tests {
     }
 
     fn prefs(reserve: bool, city: &str) -> Prefs {
-        Prefs { reserve, maximized_backdrop: Default::default(), backdrop_always: false, hide_maximized: false, position: rf_win::dock::layout::DockEdge::Bottom, city: city.into(), location: false, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, pins_left: false, apps_left: false, left_centre: None, side_tall: false, side_same: true, side_size: 100, other_same: true, other_size: 100, status: Default::default(), search: Default::default(), start_main_only: false, autohide: false, opaque: false, window_titles: false, opacity: None, app_theme: false, theme_solid: false, popup_no_glass: false, radius: 24, edge_gap: 4, magnify: crate::settings::DockMagnify::Full, text_color: None, pins_main_only: false, app_icon: None }
+        Prefs { reserve, maximized_backdrop: Default::default(), backdrop_always: false, hide_maximized: false, position: rf_win::dock::layout::DockEdge::Bottom, city: city.into(), location: false, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, pins_left: false, apps_left: false, left_centre: None, side_tall: false, side_same: true, side_size: 100, other_same: true, other_size: 100, status: Default::default(), search: Default::default(), start_main_only: false, autohide: false, opaque: false, window_titles: false, opacity: None, app_theme: false, theme_solid: false, popup_no_glass: false, radius: 24, edge_gap: 4, magnify: crate::settings::DockMagnify::Full, text_color: None, pins_main_only: false, app_icon: None, all_desktops: false }
     }
 
     fn monitor(rect: Rect, work: Rect) -> rf_win::dock::MonitorInfo {
@@ -3711,6 +3716,9 @@ mod tests {
         let main_pins = Prefs { pins_main_only: true, ..base.clone() };
         assert_eq!(changes(&base, &main_pins), Changes { reserve: false, city: false, size: false, monitors: false, apps: true, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, magnify: false, opacity: false, position: false, app_icon: false });
         assert_eq!(changes(&base, &base), Changes { reserve: false, city: false, size: false, monitors: false, apps: false, side: false, side_size: false, status: false, search: false, autohide: false, opaque: false, magnify: false, opacity: false, position: false, app_icon: false });
+        // the other desktops' windows (issue 5261): only when asked for, and then the apps are listed again
+        assert!(!Prefs::of(&Settings::default()).all_desktops);
+        assert_eq!(changes(&base, &Prefs { all_desktops: true, ..base.clone() }), changes(&base, &main_pins));
     }
 
     #[test]
