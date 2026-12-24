@@ -6,6 +6,7 @@ pub mod accent;
 pub mod activate;
 pub mod appvolume;
 pub mod tr;
+pub mod userenv;
 pub mod apppkg;
 pub mod apps;
 pub mod package;
