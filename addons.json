@@ -63,20 +63,21 @@
     {
       "id": "hypertask",
       "name": "HyperTask",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "license": "MIT",
       "by": "rustyfiles",
+      "uninstall": "--uninstall",
       "source": "https://github.com/gelenmedya/hypertask",
       "files": {
         "x64": {
-          "url": "https://github.com/gelenmedya/hypertask/releases/download/v0.3.0/hypertask-0.3.0-x64.zip",
-          "sha256": "190418fbc4d6ac6d4bd418b87cf335697d1065abcaa6664b05046e606e03c321",
-          "size": 14276621
+          "url": "https://github.com/gelenmedya/hypertask/releases/download/v0.3.1/hypertask-0.3.1-x64.zip",
+          "sha256": "2142bf9b6c1c6e4132f14cdd695248a179b3ea2cff2774b63d69c8c2f6ff8915",
+          "size": 14449053
         },
         "arm64": {
-          "url": "https://github.com/gelenmedya/hypertask/releases/download/v0.3.0/hypertask-0.3.0-arm64.zip",
-          "sha256": "cd79106bcbdd9282978d555a3dd1aa9108d2c6abb5d2c2c060ab55d5c933969e",
-          "size": 13490761
+          "url": "https://github.com/gelenmedya/hypertask/releases/download/v0.3.1/hypertask-0.3.1-arm64.zip",
+          "sha256": "3cc04b05ffe01e7f372df113a04672341058c52cbd7e1808f35a24b1cf02779f",
+          "size": 13671770
         }
       },
       "icon": "https://raw.githubusercontent.com/gelenmedya/hypertask/main/assets/hypertask-256.png"
