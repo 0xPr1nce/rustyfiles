@@ -238,6 +238,9 @@ pub mod ctxmenu {
     pub fn parse_label(s: &str) -> (String, Option<String>, Option<char>) {
         (s.replace('&', ""), None, None)
     }
+    pub fn readable_label(label: &str) -> &str {
+        label
+    }
     pub fn build(_owner: isize, _target: &ShellTarget, _extended: bool) -> anyhow::Result<(u64, Vec<ShellItem>)> {
         Ok((0, Vec::new()))
     }
