@@ -1999,14 +1999,16 @@ fn forwarded_launch(msg: &str, prefs: &crate::settings::Settings) -> (Location, 
 }
 
 pub(crate) fn startup_folder(prefs: &crate::settings::Settings) -> Option<PathBuf> {
-    if prefs.startup != crate::settings::StartupPref::NewTab
-        || prefs.new_tab_opens != crate::settings::NewTabOpens::Folder
-        || prefs.new_tab_folder.is_empty()
-    {
-        return None;
-    }
-    let raw = prefs.new_tab_folder.as_str();
-    if raw.starts_with(r"\\") || raw.starts_with("//") {
+    use crate::settings::{NewTabOpens, StartupPref};
+    let raw = match prefs.startup {
+        StartupPref::NewTab if prefs.new_tab_opens == NewTabOpens::Folder => prefs.new_tab_folder.as_str(),
+        // "Open specific pages" with one folder is the place rustyfiles starts in too: Win+E opened Home with Downloads as the only
+        // page (Discord, 2026-12-23: "tabs and startup, both are set to downloads folder ... but Win+E still takes me to homepage").
+        // With several pages Win+E has no one folder to open, and keeps Explorer's Home/This PC.
+        StartupPref::Pages if prefs.startup_pages.len() == 1 => prefs.startup_pages[0].as_str(),
+        _ => return None,
+    };
+    if raw.is_empty() || raw.starts_with(r"\\") || raw.starts_with("//") {
         return None;
     }
     let p = PathBuf::from(raw);
@@ -13381,6 +13383,15 @@ mod launch_tests {
         prefs.startup = StartupPref::Continue;
         assert_eq!(startup_folder(&prefs), None);
         assert_eq!(super::win_e_folder(WIN_E_ARG, &prefs), None);
+
+        // "Open specific pages" with one local folder: Win+E opens it; with two, nothing changes
+        prefs.startup = StartupPref::Pages;
+        prefs.startup_pages = vec![dir.to_string_lossy().into_owned()];
+        assert_eq!(super::forwarded_launch(WIN_E_ARG, &prefs), (Location::Path(dir.clone()), None));
+        prefs.startup_pages.push(std::env::temp_dir().to_string_lossy().into_owned());
+        assert_eq!(super::win_e_folder(WIN_E_ARG, &prefs), None);
+        prefs.startup_pages = vec![r"\\server\share".into()];
+        assert_eq!(startup_folder(&prefs), None);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
