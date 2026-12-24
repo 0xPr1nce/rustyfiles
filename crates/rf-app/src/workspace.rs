@@ -10979,8 +10979,11 @@ fn ask_drop(sources: Vec<PathBuf>, dest: PathBuf, after: Box<dyn FnOnce(&mut App
     if allowed & gpui_platform_windows::dnd_hint::LINK != 0 && !rf_win::ftp::is_remote(&dest) {
         items.push(item(t!("Kısayolları burada oluştur"), L::Link, (false, false, true)));
     }
-    items.push(fluent_menu::Item::Separator);
-    items.push(fluent_menu::Item::action(t!("İptal"), MenuIcon::Lucide(L::X), |_, _| {}));
+    // A mapped drive may take seconds to answer a directory check.
+    let probe = cx.background_spawn(async move {
+        let labels = drop_extract_labels(&sources, &dest);
+        (sources, dest, labels)
+    });
     // The drop is handled while our own drag may still be ending on its thread. The menu waits for that thread to part from the
     // window input and then for one more frame. A menu opened sooner is closed by the parting (issue 2714).
     cx.spawn(async move |cx| {
@@ -10989,19 +10992,47 @@ fn ask_drop(sources: Vec<PathBuf>, dest: PathBuf, after: Box<dyn FnOnce(&mut App
             cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
         }
         cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
+        // The window is back in the map after the drag. Record it before the pointer can move during the probe.
+        let Some((handle, at)) = cx.update(window_under_cursor) else { return };
+        let (sources, dest, labels) = probe.await;
+        if let Some((here_label, named_label)) = labels {
+            items.push(fluent_menu::Item::Separator);
+            let (s1, d1) = (sources.clone(), dest.clone());
+            items.push(fluent_menu::Item::action(here_label, MenuIcon::Lucide(L::FolderDown), move |_, cx| {
+                crate::status_center::extract_to(cx, s1.clone(), crate::status_center::ExtractTo::Into(d1.clone()));
+            }));
+            items.push(fluent_menu::Item::action(named_label, MenuIcon::Lucide(L::FolderInput), move |_, cx| {
+                crate::status_center::extract_to(cx, sources.clone(), crate::status_center::ExtractTo::NamedInto(dest.clone()));
+            }));
+        }
+        items.push(fluent_menu::Item::Separator);
+        items.push(fluent_menu::Item::action(t!("İptal"), MenuIcon::Lucide(L::X), |_, _| {}));
         let _ = cx.update(|cx| {
-            // The window under the cursor is found here rather than at drop time: while the drop is
-            // being handled this window is mid-update and taken out of the window map, so updating it
-            // then fails. With only one window open that meant the menu never appeared. Once the drag
-            // has parted the window is back in the map and can be updated.
-            if let Some((handle, at)) = window_under_cursor(cx) {
-                let _ = handle.update(cx, |_, window, cx| {
-                    fluent_menu::show(fluent_menu::Menu { quick: Vec::new(), items }, at, window, cx);
-                });
-            }
+            let _ = handle.update(cx, |_, window, cx| {
+                fluent_menu::show(fluent_menu::Menu { quick: Vec::new(), items }, at, window, cx);
+            });
         });
     })
     .detach();
+}
+
+/// Labels for the archive extraction items in a right-button drop menu: `(Extract here, Extract to <folder>)`.
+/// Shown only when every dropped item is a supported archive and `dest` is a real local directory.
+#[cfg(any(windows, test))]
+fn drop_extract_labels(sources: &[PathBuf], dest: &std::path::Path) -> Option<(String, String)> {
+    if sources.is_empty() || rf_win::ftp::is_remote(dest) || !sources.iter().all(|p| rf_archive::is_supported(p)) {
+        return None;
+    }
+    if !dest.is_dir() || sources.iter().any(|p| p.is_dir()) {
+        return None;
+    }
+    let here = t!("Buraya çıkar").to_string();
+    let named = if sources.len() > 1 {
+        t!("Her birini kendi klasörüne çıkar").to_string()
+    } else {
+        format!("{} {}\\", t!("Klasöre çıkar:"), crate::ops::archive_stem(&sources[0]))
+    };
+    Some((here, named))
 }
 
 /// The window under the pointer and the pointer's place in it (window coordinates).
@@ -14291,6 +14322,7 @@ mod picker_single_pane_tests {
 #[cfg(test)]
 mod launch_reuse_tests {
     use super::{WIN_E_ARG, names_no_folder};
+    use std::path::PathBuf;
 
     #[test]
     fn a_window_asked_to_close_counts_as_going_for_half_a_minute() {
@@ -14312,6 +14344,40 @@ mod launch_reuse_tests {
         for m in [r"C:\Users", "shell:RecycleBinFolder", "--quick-search", "\u{1}select:C:/a.txt"] {
             assert!(!names_no_folder(m), "{m:?}");
         }
+    }
+
+    #[test]
+    fn drop_extract_labels_detects_single_multi_mixed_and_non_archives() {
+        use super::drop_extract_labels;
+        use crate::t;
+
+        let dir = std::env::temp_dir();
+
+        // Single archive: "Extract here" + "Extract to <stem>\"
+        let single = drop_extract_labels(&[PathBuf::from("demo.zip")], &dir);
+        let (here, named) = single.expect("single archive should offer extraction");
+        assert_eq!(here, t!("Buraya çıkar"));
+        assert!(named.contains("demo\\"), "expected stem in {named:?}");
+
+        // Compound archive extension (e.g. .tar.gz) strips both suffixes.
+        let (_, tar_named) = drop_extract_labels(&[PathBuf::from("photos.tar.gz")], &dir).expect("tar.gz should offer extraction");
+        assert!(tar_named.contains("photos\\"), "expected photos stem in {tar_named:?}");
+
+        // Multiple archives: "Extract here" + "Extract each to its own folder"
+        let multi = drop_extract_labels(&[PathBuf::from("a.zip"), PathBuf::from("b.7z")], &dir);
+        let (here_m, named_m) = multi.expect("multiple archives should offer extraction");
+        assert_eq!(here_m, t!("Buraya çıkar"));
+        assert_eq!(named_m, t!("Her birini kendi klasörüne çıkar"));
+
+        // Mixed archive + regular file: no extraction items.
+        assert!(drop_extract_labels(&[PathBuf::from("a.zip"), PathBuf::from("notes.txt")], &dir).is_none());
+
+        // Non-archive files or empty list: no extraction items.
+        assert!(drop_extract_labels(&[PathBuf::from("notes.txt")], &dir).is_none());
+        assert!(drop_extract_labels(&[], &dir).is_none());
+
+        assert!(drop_extract_labels(&[PathBuf::from("demo.zip")], &std::env::current_exe().unwrap()).is_none());
+        assert!(drop_extract_labels(&[PathBuf::from("demo.zip")], std::path::Path::new("ftp://host/folder")).is_none());
     }
 }
 
