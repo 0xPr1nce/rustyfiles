@@ -381,8 +381,11 @@ pub(crate) fn file_dialogs_turned_off_by_hand() -> bool {
 }
 
 /// Brings the Open/Save dialog registration in line with this build. The registered DLL is a copy of the one next to this exe,
-/// outside the install folder (`%LocalAppData%\rustyfiles\dialog\<build>\`): apps keep it loaded, and an update can't replace an
-/// install folder with a loaded DLL in it. Next to the copy, `rustyfiles-exe.txt` tells the DLL which rustyfiles to start.
+/// kept at a stable path outside the install folder (`%LocalAppData%\rustyfiles\dialog\rustyfiles_dialog.dll`) so MSIX apps that
+/// cache COM registrations in private registry hives don't break when an update deletes the previous version's folder (issue 5600).
+/// On update, a previous DLL is renamed aside into a retired subfolder before the new one takes its place, so apps that still have
+/// it loaded don't block the update and still find `rustyfiles-exe.txt` beside it. Next to the copy, `rustyfiles-exe.txt` tells
+/// the DLL which rustyfiles to start.
 ///
 /// The registration must never point at a missing DLL: every app's Open/Save dialog then fails and some apps crash (issue 82). So
 /// the copy registered now is never deleted, all of it runs under a lock every rustyfiles process takes (two builds starting
@@ -462,6 +465,80 @@ mod dialog_copy_tests {
         drop(held);
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn updating_the_stable_dialog_copy_retires_a_loaded_dll() {
+        let root = std::env::temp_dir().join(format!("rf-dlgstable-{}", std::process::id()));
+        let src_dir = std::env::temp_dir().join(format!("rf-dlgsrc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&src_dir);
+        std::fs::create_dir_all(&src_dir).unwrap();
+        let src = src_dir.join(rf_win::dialog_reg::DLL_NAME);
+
+        // First install lands at the stable path.
+        std::fs::write(&src, b"old-dll").unwrap();
+        let first = super::stage_dialog_dll(&root, &src, r"C:\rf-1\rustyfiles.exe").unwrap();
+        let stable = root.join(rf_win::dialog_reg::DLL_NAME);
+        assert_eq!(std::path::PathBuf::from(&first), stable);
+        assert_eq!(std::fs::read(&stable).unwrap(), b"old-dll");
+        assert_eq!(std::fs::read_to_string(root.join("rustyfiles-exe.txt")).unwrap(), r"C:\rf-1\rustyfiles.exe");
+
+        // Hold the stable DLL the way the Windows loader does (read + delete share, so rename still works).
+        let held = std::fs::OpenOptions::new().read(true).share_mode(1 | 4).open(&stable).unwrap();
+
+        // Update replaces the stable path while retiring the loaded copy with its own sidecar.
+        std::fs::write(&src, b"new-dll-v2").unwrap();
+        let second = super::stage_dialog_dll(&root, &src, r"C:\rf-2\rustyfiles.exe").unwrap();
+        assert_eq!(second, first);
+        assert_eq!(std::fs::read(&stable).unwrap(), b"new-dll-v2");
+        assert_eq!(std::fs::read_to_string(root.join("rustyfiles-exe.txt")).unwrap(), r"C:\rf-2\rustyfiles.exe");
+
+        let retired: Vec<_> = std::fs::read_dir(&root).unwrap().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+        assert_eq!(retired.len(), 1);
+        assert_eq!(std::fs::read(retired[0].join(rf_win::dialog_reg::DLL_NAME)).unwrap(), b"old-dll");
+        assert_eq!(std::fs::read_to_string(retired[0].join("rustyfiles-exe.txt")).unwrap(), r"C:\rf-1\rustyfiles.exe");
+
+        // Identical update does not retire another copy.
+        let third = super::stage_dialog_dll(&root, &src, r"C:\rf-2\rustyfiles.exe").unwrap();
+        assert_eq!(third, first);
+        let retired_after: Vec<_> = std::fs::read_dir(&root).unwrap().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+        assert_eq!(retired_after.len(), 1);
+
+        // Once the app releases the old DLL, clean-up removes the retired folder and keeps the stable copy.
+        drop(held);
+        super::delete_old_copies(&root, &[root.clone()]);
+        assert!(!retired[0].exists());
+        assert_eq!(std::fs::read(&stable).unwrap(), b"new-dll-v2");
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&src_dir);
+    }
+
+    #[test]
+    fn non_renamable_stable_dll_falls_back_to_versioned_copy() {
+        let root = std::env::temp_dir().join(format!("rf-dlgfallback-{}", std::process::id()));
+        let src_dir = std::env::temp_dir().join(format!("rf-dlgfallback-src-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&src_dir);
+        std::fs::create_dir_all(&src_dir).unwrap();
+        let src = src_dir.join(rf_win::dialog_reg::DLL_NAME);
+
+        std::fs::write(&src, b"old-dll").unwrap();
+        let stable = root.join(rf_win::dialog_reg::DLL_NAME);
+        assert!(super::stage_dialog_dll(&root, &src, r"C:\rf-1\rustyfiles.exe").is_some());
+
+        // Lock without delete sharing so renaming the stable DLL fails.
+        let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(&stable).unwrap();
+        std::fs::write(&src, b"new-dll-v2").unwrap();
+        let fallback = std::path::PathBuf::from(super::stage_dialog_dll(&root, &src, r"C:\rf-2\rustyfiles.exe").unwrap());
+        assert_ne!(fallback, stable);
+        assert_eq!(std::fs::read(&fallback).unwrap(), b"new-dll-v2");
+        assert_eq!(std::fs::read_to_string(fallback.with_file_name("rustyfiles-exe.txt")).unwrap(), r"C:\rf-2\rustyfiles.exe");
+
+        drop(held);
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&src_dir);
+    }
 }
 
 /// Whether the Store edition has changed something in Windows that its uninstall would leave behind: the default file manager, the
@@ -480,22 +557,101 @@ fn store_leaves_something() -> bool {
         || crate::addons::root().is_some_and(|r| r.exists())
 }
 
-/// This build's copy of the dialog DLL under `root` (made when missing), with `rustyfiles-exe.txt` beside it.
+/// This build's copy of the dialog DLL at the stable path under `root`, with `rustyfiles-exe.txt` beside it.
 fn dialog_copy(root: &std::path::Path) -> Option<String> {
     let exe = std::env::current_exe().ok()?;
     let src = exe.with_file_name(rf_win::dialog_reg::DLL_NAME);
-    let meta = std::fs::metadata(&src).ok()?;
-    let stamp = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
-    let dir = root.join(format!("{}-{:x}-{:x}", env!("CARGO_PKG_VERSION"), meta.len(), stamp));
+    let exe_text = rf_win::package::launch_path(&exe).display().to_string();
+    stage_dialog_dll(root, &src, &exe_text)
+}
+
+fn files_identical(a: &std::path::Path, b: &std::path::Path) -> bool {
+    let (Ok(ma), Ok(mb)) = (std::fs::metadata(a), std::fs::metadata(b)) else {
+        return false;
+    };
+    ma.len() == mb.len() && matches!((std::fs::read(a), std::fs::read(b)), (Ok(ba), Ok(bb)) if ba == bb)
+}
+
+fn write_exe_sidecar(path: &std::path::Path, exe_text: &str) {
+    if std::fs::read_to_string(path).ok().as_deref() != Some(exe_text) {
+        let _ = std::fs::write(path, exe_text);
+    }
+}
+
+fn unique_retired_dir(root: &std::path::Path, len: u64, stamp: u64) -> PathBuf {
+    let base = root.join(format!("old-{len:x}-{stamp:x}"));
+    if !base.exists() {
+        return base;
+    }
+    for n in 1u32.. {
+        let candidate = root.join(format!("old-{len:x}-{stamp:x}-{n}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    base
+}
+
+fn stage_versioned_dialog_dll(root: &std::path::Path, src: &std::path::Path, exe_text: &str, len: u64, stamp: u64) -> Option<String> {
+    let dir = root.join(format!("{}-{len:x}-{stamp:x}", env!("CARGO_PKG_VERSION")));
     let dst = dir.join(rf_win::dialog_reg::DLL_NAME);
     if !dst.exists() {
         std::fs::create_dir_all(&dir).ok()?;
         grant_app_packages(&dir);
         let part = dir.join("rustyfiles_dialog.dll.part");
-        std::fs::copy(&src, &part).ok()?;
+        std::fs::copy(src, &part).ok()?;
         std::fs::rename(&part, &dst).ok()?;
     }
-    let _ = std::fs::write(dir.join("rustyfiles-exe.txt"), rf_win::package::launch_path(&exe).display().to_string());
+    write_exe_sidecar(&dir.join("rustyfiles-exe.txt"), exe_text);
+    Some(dst.display().to_string())
+}
+
+fn stage_dialog_dll(root: &std::path::Path, src: &std::path::Path, exe_text: &str) -> Option<String> {
+    let meta = std::fs::metadata(src).ok()?;
+    let stamp = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+    let dst = root.join(rf_win::dialog_reg::DLL_NAME);
+    let sidecar = root.join("rustyfiles-exe.txt");
+
+    if !files_identical(src, &dst) {
+        std::fs::create_dir_all(root).ok()?;
+        // Grant on root itself so upgrades from versioned subfolders still let PickerHost/MSIX read the stable DLL.
+        grant_app_packages(root);
+        let part = root.join("rustyfiles_dialog.dll.part");
+        std::fs::copy(src, &part).ok()?;
+        let mut moved_old = None;
+        if dst.exists() {
+            let old_meta = std::fs::metadata(&dst).ok();
+            let old_len = old_meta.as_ref().map_or(0, std::fs::Metadata::len);
+            let old_stamp = old_meta.and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+            let retired = unique_retired_dir(root, old_len, old_stamp);
+            if std::fs::create_dir_all(&retired).is_err() {
+                let _ = std::fs::remove_file(&part);
+                return stage_versioned_dialog_dll(root, src, exe_text, meta.len(), stamp);
+            }
+            let retired_sidecar = retired.join("rustyfiles-exe.txt");
+            if sidecar.exists() {
+                let _ = std::fs::copy(&sidecar, &retired_sidecar);
+            } else {
+                let _ = std::fs::write(&retired_sidecar, exe_text);
+            }
+            let retired_dll = retired.join(rf_win::dialog_reg::DLL_NAME);
+            if std::fs::rename(&dst, &retired_dll).is_err() {
+                let _ = std::fs::remove_file(&part);
+                let _ = std::fs::remove_dir_all(&retired);
+                return stage_versioned_dialog_dll(root, src, exe_text, meta.len(), stamp);
+            }
+            moved_old = Some((retired, retired_dll));
+        }
+        if std::fs::rename(&part, &dst).is_err() {
+            let _ = std::fs::remove_file(&part);
+            if let Some((retired, retired_dll)) = moved_old {
+                let _ = std::fs::rename(&retired_dll, &dst);
+                let _ = std::fs::remove_dir_all(&retired);
+            }
+            return stage_versioned_dialog_dll(root, src, exe_text, meta.len(), stamp);
+        }
+    }
+    write_exe_sidecar(&sidecar, exe_text);
     Some(dst.display().to_string())
 }
 
