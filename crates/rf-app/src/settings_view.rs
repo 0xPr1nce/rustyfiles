@@ -1652,8 +1652,7 @@ fn reset_all_card(p: &Palette) -> AnyElement {
 fn confirm_reset(sub: Sub, window: &mut Window, cx: &mut App) {
     use crate::prompt::{Button, Kind};
     let s = cx.global::<Settings>().clone();
-    let changed = crate::settings_reset::changed_on(&s, sub);
-    let count = changed.len();
+    let count = crate::settings_reset::changed_on(&s, sub).len() + crate::settings_reset::look_changed(&LookSettings::load(), Some(sub)).len();
     let name = crate::i18n::t(nav::info(sub).shown_name()).to_string();
     let message = if count == 0 {
         format!(
@@ -1680,6 +1679,7 @@ fn confirm_reset(sub: Sub, window: &mut Window, cx: &mut App) {
             Button::new(t!("Sıfırla"), if count == 0 { Kind::Normal } else { Kind::Danger }, move |_, window, cx| {
                 if count > 0 {
                     crate::settings::update(cx, |s| crate::settings_reset::reset_fields(s, sub));
+                    reset_look(Some(sub), cx);
                 }
                 window.refresh();
                 Ok(())
@@ -1691,10 +1691,23 @@ fn confirm_reset(sub: Sub, window: &mut Window, cx: &mut App) {
     );
 }
 
+/// The part of a reset that is in DirectLook's own file (`sub`: one page's, `None`: all of it).
+fn reset_look(sub: Option<Sub>, cx: &mut App) {
+    let before = LookSettings::load();
+    if crate::settings_reset::look_changed(&before, sub).is_empty() {
+        return;
+    }
+    look_update(cx, |l| crate::settings_reset::reset_look(l, sub));
+    // (what its switch does besides the setting: without this DirectLook would still start with Windows)
+    if before.look_system_wide && !LookSettings::load().look_system_wide {
+        look_starts_with_windows(false);
+    }
+}
+
 fn confirm_reset_all(window: &mut Window, cx: &mut App) {
     use crate::prompt::{Button, Kind};
     let s = cx.global::<Settings>().clone();
-    let count = crate::settings_reset::changed_all(&s).len();
+    let count = crate::settings_reset::changed_all(&s).len() + crate::settings_reset::look_changed(&LookSettings::load(), None).len();
     let message = if count == 0 {
         format!(
             "{}\n\n{}",
@@ -1716,6 +1729,7 @@ fn confirm_reset_all(window: &mut Window, cx: &mut App) {
             Button::new(t!("Tümünü sıfırla"), if count == 0 { Kind::Normal } else { Kind::Danger }, move |_, window, cx| {
                 if count > 0 {
                     crate::settings::update(cx, |s| crate::settings_reset::reset_all_fields(s));
+                    reset_look(None, cx);
                 }
                 window.refresh();
                 Ok(())
@@ -6300,6 +6314,14 @@ fn ldropdown<T: Copy + PartialEq + 'static>(id: &'static str, p: &Palette, curre
     })
 }
 
+fn look_starts_with_windows(on: bool) {
+    if let Some((exe, args)) = crate::look::ipc::start_with_windows_command() {
+        if let Err(e) = rf_win::dialogs::set_start_with_windows_as("DirectLook", &exe, &args, on) {
+            log::warn!("DirectLook start with Windows: {e}");
+        }
+    }
+}
+
 /// DirectLook (Hızlı Bakış, ayrı program) ayarları.
 fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     use crate::settings::{LookBackdrop, LookImageTheme};
@@ -6396,11 +6418,7 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             let on = l.look_system_wide;
             move |_, cx| {
                 look_update(cx, |s| s.look_system_wide = !on);
-                if let Some((exe, args)) = crate::look::ipc::start_with_windows_command() {
-                    if let Err(e) = rf_win::dialogs::set_start_with_windows_as("DirectLook", &exe, &args, !on) {
-                        log::warn!("DirectLook start with Windows: {e}");
-                    }
-                }
+                look_starts_with_windows(!on);
                 crate::look::ipc::send(crate::look::ipc::Msg::Wake, true);
             }
         }),

@@ -19,9 +19,13 @@
 //! bar's height) is reset only by the reset-all — except the picker and window placements, which are in [`KEEP_PRIVATE`] here
 //! too.
 //!
+//! DirectLook's pages draw most of their settings from a file of its own (`directlook.toml`, [`LookSettings`]): [`look_changed`]
+//! and [`reset_look`] do for it what the rest does for [`Settings`].
+//!
 //! This module is pure: it names fields and copies values. The page applies the result through `settings::update`, so the saved
 //! file, the dock process, DirectLook's reload and the icon caches all follow the usual path.
 
+use crate::look::config::LookSettings;
 use crate::settings::Settings;
 use crate::settings_nav::Sub;
 
@@ -75,7 +79,7 @@ const ONLY_RESET_ALL: &[&str] = &[
 
     "dock_hide_places", "drive_place_icons", "drive_places", "explorer_sidebar_width", 
     "hd_pinned_top", "own_thumbnails", "restore_session", "sidebar_bin_in_list", 
-    "accent_active_tab", "accent_address_bar", "accent_commandbar", "archive_choices", "details_name_only", "dialog_placement", "dock_backdrop_hide_maximized", "dock_bar_app_theme", "dock_hyperisland", "dock_hyperisland_lock_keys", "dock_icon_shadow", "dock_keep_thin_on_hover", "dock_middle_low", "dock_language_hint", "dock_left_centre", "dock_left_centre_space", "dock_reveal_delay", "dock_show_task_manager", "dock_start_app_overview", "dock_start_icon", "dock_tray_all_icons", "dock_volume_mixer", "dock_win_search", "dock_window_titles", "double_click_closes_tab", "folder_animations", "folder_size_on_hover", "heatmap_style", "hg_flat_maximized", "home_drives_list", "new_tabs_beside", "paste_image_format", "preview_autoplay_video", "preview_compare", "preview_narrow_mode", "quicklook_path", "shell_volume_keys", "sidebar_groups_on", "sidebar_recent", "snip_sound", "space_seer", "usb_stop_hotkey", "usb_stop_hotkey_keys", "vertical_tabs", "vertical_tabs_collapsed", "vertical_tabs_width",
+    "accent_active_tab", "accent_address_bar", "accent_commandbar", "archive_choices", "details_name_only", "dialog_placement", "dock_backdrop_hide_maximized", "dock_bar_app_theme", "dock_hyperisland", "dock_hyperisland_lock_keys", "dock_icon_shadow", "dock_keep_thin_on_hover", "dock_middle_low", "dock_language_hint", "dock_left_centre", "dock_left_centre_space", "dock_reveal_delay", "dock_show_task_manager", "dock_start_app_overview", "dock_start_icon", "dock_tray_all_icons", "dock_volume_mixer", "dock_win_search", "dock_window_titles", "double_click_closes_tab", "folder_animations", "folder_size_on_hover", "heatmap_style", "hg_flat_maximized", "home_drives_list", "new_tabs_beside", "paste_image_format", "preview_autoplay_video", "preview_compare", "preview_narrow_mode", "shell_volume_keys", "sidebar_groups_on", "sidebar_recent", "snip_sound", "usb_stop_hotkey", "usb_stop_hotkey_keys", "vertical_tabs", "vertical_tabs_collapsed", "vertical_tabs_width",
 ];
 
 /// The fields drawn on a sub-page: resetting that page puts exactly these back to their defaults.
@@ -164,6 +168,53 @@ pub fn changed_all(settings: &Settings) -> Vec<&'static str> {
         }
     }
     out
+}
+
+/// The page a field of DirectLook's own file is drawn on; `None` for one that no page draws. A field not named here counts as the
+/// Window page's, where most of them are, so a new one is not left out of the reset without a word.
+fn look_page(field: &str) -> Option<Sub> {
+    match field {
+        "look_image_theme" | "look_loop" | "look_text_line_numbers" | "look_text_wrap" | "look_text_font" | "look_text_font_size" => Some(Sub::LookContent),
+        "look_ext_allow_mode" | "look_ext_allowlist" | "look_ext_blocklist" => Some(Sub::LookTypes),
+        "look_backdrop_color" | "look_hold_to_close" | "look_software_render" | "look_svg_web" | "look_text_detect_format" => None,
+        _ if LOOK_KEEP.contains(&field) => None,
+        _ => Some(Sub::LookWindow),
+    }
+}
+
+/// DirectLook's fields that no reset touches: a one-time migration, and the volume its player was left at.
+const LOOK_KEEP: &[&str] = &["look_topmost_settled", "look_volume"];
+
+/// The fields of DirectLook's own file that a reset of `sub` (`None`: the reset-all) puts back, for the confirmation.
+pub fn look_changed(look: &LookSettings, sub: Option<Sub>) -> Vec<String> {
+    let mine = toml::Table::try_from(look).unwrap_or_default();
+    let theirs = toml::Table::try_from(LookSettings::default()).unwrap_or_default();
+    // (both tables' names: a field that is empty by default has no key in the default's)
+    let names: std::collections::BTreeSet<&String> = mine.keys().chain(theirs.keys()).collect();
+    names
+        .into_iter()
+        .filter(|f| match sub {
+            Some(_) => look_page(f) == sub,
+            None => !LOOK_KEEP.contains(&f.as_str()),
+        })
+        .filter(|f| mine.get(*f) != theirs.get(*f))
+        .cloned()
+        .collect()
+}
+
+/// Puts the fields of [`look_changed`] back to their defaults and leaves the others.
+pub fn reset_look(look: &mut LookSettings, sub: Option<Sub>) {
+    let theirs = toml::Table::try_from(LookSettings::default()).unwrap_or_default();
+    let Ok(mut table) = toml::Table::try_from(&*look) else { return };
+    for field in look_changed(look, sub) {
+        match theirs.get(&field) {
+            Some(value) => table.insert(field, value.clone()),
+            None => table.remove(&field),
+        };
+    }
+    if let Ok(restored) = table.try_into() {
+        *look = restored;
+    }
 }
 
 /// The names of every field of `Settings` as the file knows them, in declaration order — the list the coverage test checks
@@ -300,7 +351,7 @@ const FIELDS_ON: &[(Sub, &[&str])] = &[
     (Sub::DockRight, &["dock_battery_block", "dock_battery_level", "dock_calendar_url", "dock_cc_hidden", "dock_clock_hide_date", "dock_clock_seconds", "dock_monitor_brightness", "dock_own_calendar", "dock_own_control_centre", "dock_own_notifications", "dock_status_hidden", "dock_status_order", "dock_volume_preview_sound", "dock_volume_right_click_menu"]),
     (Sub::Desktop, &["desktop_copy_windows", "desktop_corner_radius", "desktop_icon_control_panel", "desktop_icon_network", "desktop_icon_recycle_bin", "desktop_icon_this_pc", "desktop_icon_user_files", "desktop_live_wallpaper", "desktop_show_icons", "shell_desktop_cover"]),
     (Sub::Integration, &["catch_explorer_windows", "dialog_windows_apps", "picker_see_through", "picker_sidebar_rail"]),
-    (Sub::LookWindow, &["directlook_enabled", "look_pictures_open", "space_quicklook"]),
+    (Sub::LookWindow, &["directlook_enabled", "look_pictures_open", "quicklook_path", "space_quicklook", "space_seer"]),
     (Sub::LookContent, &[]),
     (Sub::LookTypes, &[]),
     (Sub::Addons, &["addons_auto_update", "hd_downloads", "hd_own_window", "hd_torrent_notices", "hypertask_key", "hypersnip_snip", "hyperdrive_enabled", "hyperdrive_letters"]),
@@ -388,6 +439,81 @@ mod tests {
         assert_eq!(s.dock_weather_city, "Erzincan");
         let table = toml::Table::try_from(&s).unwrap();
         assert_eq!(table.get("delete_to_bin"), Some(&toml::Value::Boolean(true)), "a reset field goes back to its default in the file");
+    }
+
+    /// DirectLook's settings with every field away from its default.
+    fn look_all_changed() -> LookSettings {
+        use crate::settings::{LookBackdrop, LookImageTheme};
+        LookSettings {
+            look_system_wide: true,
+            look_ignore_quicklook: true,
+            look_tray_icon: false,
+            look_backdrop: LookBackdrop::Acrylic,
+            look_backdrop_color: Some(0x102030),
+            look_topmost: true,
+            look_show_in_taskbar: true,
+            look_hold_to_close: false,
+            look_close_on_lost_focus: true,
+            look_show_reload: true,
+            look_auto_reload: true,
+            look_focus_on_open: true,
+            look_transition: false,
+            look_software_render: true,
+            look_ext_allow_mode: true,
+            look_ext_allowlist: ".psd".into(),
+            look_ext_blocklist: ".iso".into(),
+            look_image_theme: LookImageTheme::Light,
+            look_svg_web: false,
+            look_loop: true,
+            look_volume: 0.3,
+            look_text_line_numbers: false,
+            look_text_wrap: false,
+            look_text_detect_format: false,
+            look_text_font: "Consolas".into(),
+            look_text_font_size: 20.0,
+            ..Default::default()
+        }
+    }
+
+    /// DirectLook's settings are in a file of their own, which the reset of its pages did not know.
+    #[test]
+    fn a_directlook_pages_reset_puts_its_own_file_back() {
+        let changed = look_all_changed();
+        assert!(look_changed(&LookSettings::default(), None).is_empty());
+
+        let mut l = changed.clone();
+        reset_look(&mut l, Some(Sub::LookWindow));
+        assert!(!l.look_topmost && !l.look_system_wide && l.look_transition && l.look_tray_icon);
+        assert!(look_changed(&l, Some(Sub::LookWindow)).is_empty());
+        assert_eq!((l.look_text_font.as_str(), l.look_ext_blocklist.as_str()), ("Consolas", ".iso"), "the other pages' fields stayed");
+
+        let mut l = changed.clone();
+        reset_look(&mut l, Some(Sub::LookContent));
+        assert_eq!((l.look_text_font.as_str(), l.look_text_font_size, l.look_loop), ("", 14.0, false));
+        assert!(l.look_topmost);
+
+        let mut l = changed.clone();
+        reset_look(&mut l, Some(Sub::LookTypes));
+        assert_eq!((l.look_ext_allow_mode, l.look_ext_allowlist.as_str(), l.look_ext_blocklist.as_str()), (false, "", ".insv"));
+
+        let mut l = changed.clone();
+        reset_look(&mut l, Some(Sub::FilesDelete));
+        assert_eq!(l, changed, "a page of rustyfiles itself leaves DirectLook alone");
+    }
+
+    #[test]
+    fn the_reset_all_puts_directlook_back_but_for_its_volume() {
+        let mut l = look_all_changed();
+        reset_look(&mut l, None);
+        assert_eq!(l, LookSettings { look_volume: 0.3, ..Default::default() });
+    }
+
+    /// The names in [`look_page`] are written by hand: each is a field, and together they are all of them.
+    #[test]
+    fn every_directlook_field_has_its_place() {
+        let table = toml::Table::try_from(look_all_changed()).unwrap();
+        let on = |sub| table.keys().filter(|f| look_page(f) == sub).count();
+        assert_eq!((on(Some(Sub::LookContent)), on(Some(Sub::LookTypes)), on(None)), (6, 3, 5 + LOOK_KEEP.len()));
     }
 
     /// A page with no fields of its own (the tags page: the tags live in `tags.json`, not in Settings) resets nothing.
