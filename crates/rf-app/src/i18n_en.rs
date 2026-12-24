@@ -560,6 +560,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Ayarlandı: etkinlikleri saatin panelinde", "Set: its events are in the clock's panel"),
     ("Ayarlandı: {n} takvim, etkinlikleri saatin panelinde", "Set: {n} calendars, their events are in the clock's panel"),
     ("Google Takvim'de: takvimin ayarları › \"iCal biçimindeki gizli adres\". Outlook ve Apple takvimlerinin yayımlanmış bağlantıları da olur. Etkinlikler yalnızca okunur, oturum açılmaz; adres bu bilgisayarda kalır. Birden fazla takvim için her satıra bir adres yazın; etkinlikler aynı panelde birleştirilir.", "In Google Calendar: the calendar's settings › \"Secret address in iCal format\". Outlook's and Apple's published calendar links work too. The events are only read, nothing is signed in to, and the addresses stay on this PC. For more than one calendar, write one address per line; their events are merged in the same panel."),
+    ("Bir takvimin rengini seçmek için adresinden sonra bir boşluk bırakıp rengi yazın, örneğin: #30D158", "To choose a calendar's colour, write a space and the colour after its address, for example: #30D158"),
     ("Etkinlik yok", "No events"),
     ("Tüm gün", "All day"),
     ("+{n} daha", "+{n} more"),

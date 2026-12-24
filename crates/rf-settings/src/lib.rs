@@ -2110,8 +2110,8 @@ pub struct Settings {
     /// corner, a search) always opens there (off; issue 907, as Windows' taskbar can be set).
     pub dock_start_main_only: bool,
     /// Published calendar addresses (iCal: Google Calendar's "secret address in iCal format", Outlook's or Apple's published link),
-    /// one per line: their events are shown together in the Dock's calendar, read-only (empty: none, and nothing is fetched). Secrets:
-    /// never logged.
+    /// one per line, each with the calendar's colour after it if the user wants (`https://… #30D158`): their events are shown together
+    /// in the Dock's calendar, read-only (empty: none, and nothing is fetched). Secrets: never logged.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub dock_calendar_url: String,
     /// With auto-hide on: how long the pointer has to stay at the screen's edge before the dock comes up, in tens of milliseconds
