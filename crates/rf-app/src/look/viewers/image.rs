@@ -845,7 +845,7 @@ impl Render for ImageView {
 mod tests {
     use std::fs;
 
-    use gpui_kit::Modifiers;
+    use gpui::Modifiers;
     use rf_win::thumbs::Bgra;
 
     use super::{FileStamp, ImageAction, PendingActions, detail_improves, encode_png, invert_pixels, turn_of_key, turn_pixels, turned_size, turns_left};
