@@ -5,8 +5,8 @@
 //!
 //! The drives are the ones the sidebar shows (`Places::drives`, read off this thread): nothing here asks the disk.
 
-use gpui_kit::assets::IconName as L;
-use gpui_kit::*;
+use rf_ui::IconName as L;
+use gpui::*;
 use rf_core::Location;
 use rf_win::shellfolder::ShellChild;
 use rf_win::Drive;
