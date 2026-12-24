@@ -1922,6 +1922,30 @@ pub fn save_all_sessions(cx: &mut App) {
     }
 }
 
+/// Every open main window as a restart brings it back (`restart_windows`), the one in front last, so that it is in front again.
+pub(crate) fn windows_to_save(cx: &mut App) -> Vec<crate::restart_windows::SavedWindow> {
+    let mut list = cx.try_global::<OpenWorkspaces>().map(|g| g.0.clone()).unwrap_or_default();
+    let front = cx.active_window().map(|w| w.window_id());
+    list.sort_by_key(|(handle, _)| Some(handle.window_id()) == front);
+    let mut out = Vec::new();
+    for (handle, ws) in list {
+        let Some(ws) = ws.upgrade() else { continue };
+        if ws.read(cx).picker.is_some() {
+            continue;
+        }
+        let saved = handle.update(cx, |_, window, cx| {
+            let placement = MainPlacement::capture(window, cx);
+            let ws = ws.read(cx);
+            let (tabs, panes, marks) = ws.session_now(cx);
+            let session = crate::settings::NamedSession { name: ws.session_name.clone().unwrap_or_default(), tabs, panes, active: ws.active, marks };
+            let (bounds, display) = placement.map_or((None, None), |p| (Some(p.bounds), p.display));
+            crate::restart_windows::SavedWindow { session, bounds, display }
+        });
+        out.extend(saved.ok());
+    }
+    out
+}
+
 /// A saved session waiting for the window that opens it (`open_named_session` -> `Workspace::new`).
 static PENDING_NAMED: std::sync::Mutex<Option<crate::settings::NamedSession>> = std::sync::Mutex::new(None);
 
@@ -2059,6 +2083,8 @@ pub(crate) enum WindowStart {
     Default,
     At(Location),
     RestoreAndAdd(Location),
+    /// A window that was open when rustyfiles restarted itself, as it was.
+    Saved(crate::restart_windows::SavedWindow),
 }
 
 impl From<Option<Location>> for WindowStart {
@@ -3051,20 +3077,28 @@ impl Workspace {
             _quick_jump_sub: None,
             _subs: { let mut s = subs; s.push(shelf_sub); s },
         };
+        // (tabs to open as they were: a window from before a restart, or a session asked for by name, see `open_named_session`)
+        let mut saved = None;
         let (start, extra_tab) = match start {
             WindowStart::Default => (None, None),
             WindowStart::At(loc) => (Some(loc), None),
             WindowStart::RestoreAndAdd(loc) => (None, Some(loc)),
+            WindowStart::Saved(w) => {
+                saved = Some(w.session);
+                (None, None)
+            }
         };
-        match start {
-            Some(loc) => {
+        if start.is_none() && saved.is_none() {
+            saved = PENDING_NAMED.lock().unwrap().take();
+        }
+        match (start, saved) {
+            (Some(loc), _) => {
                 let select = START_SELECT.lock().unwrap().take();
                 this.open_tab_selecting(loc, select, window, cx)
             }
-            // a saved session asked for by name (`open_named_session`): its tabs, its split panes, its active tab
-            None if PENDING_NAMED.lock().unwrap().is_some() => {
-                let named = PENDING_NAMED.lock().unwrap().take().unwrap_or_default();
-                this.session_name = Some(named.name.clone());
+            // its tabs, its split panes, its active tab
+            (None, Some(named)) => {
+                this.session_name = Some(named.name.clone()).filter(|n| !n.is_empty());
                 this.append_session_tabs(&named.tabs, &named.panes, window, cx);
                 if this.tabs.is_empty() {
                     this.open_tab(Location::Home, window, cx);
@@ -3073,20 +3107,20 @@ impl Workspace {
                 let a = named.active.min(this.tabs.len() - 1);
                 this.activate(a, window, cx);
             }
-            None if prefs.startup == crate::settings::StartupPref::Continue && !prefs.session_tabs.is_empty() => {
+            (None, None) if prefs.startup == crate::settings::StartupPref::Continue && !prefs.session_tabs.is_empty() => {
                 this.append_session_tabs(&prefs.session_tabs, &prefs.session_panes, window, cx);
                 this.apply_marks(0, &prefs.session_tab_marks);
                 let a = prefs.session_active.min(this.tabs.len() - 1);
                 this.activate(a, window, cx);
             }
-            None if prefs.startup == crate::settings::StartupPref::Pages && !prefs.startup_pages.is_empty() => {
+            (None, None) if prefs.startup == crate::settings::StartupPref::Pages && !prefs.startup_pages.is_empty() => {
                 for t in &prefs.startup_pages {
                     let loc = parse_location(t).unwrap_or(Location::Home);
                     this.open_tab(loc, window, cx);
                 }
                 this.activate(0, window, cx);
             }
-            None => this.open_tab(startup_folder(&prefs).map(Location::Path).unwrap_or(Location::Home), window, cx),
+            (None, None) => this.open_tab(startup_folder(&prefs).map(Location::Path).unwrap_or(Location::Home), window, cx),
         }
         if let Some(loc) = extra_tab {
             // The place Win+E asks for may be one of the restored tabs already (the session saved when the window last closed has the

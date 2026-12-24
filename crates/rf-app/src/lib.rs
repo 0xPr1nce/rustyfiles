@@ -126,6 +126,7 @@ mod ui_stall;
 mod network_menu;
 mod settings_find;
 mod places;
+mod restart_windows;
 mod settings;
 mod sidebar_groups;
 #[cfg(windows)]
@@ -199,12 +200,17 @@ use crate::workspace::Workspace;
 /// Restores the window on its original display, even when displays use different scales.
 fn restored_bounds(cx: &App) -> Option<(WindowBounds, Option<DisplayId>)> {
     let prefs = cx.global::<settings::Settings>();
-    let values @ [x, y, w, h, max] = prefs.window?;
+    saved_bounds(prefs.window?, prefs.window_display.as_ref(), cx)
+}
+
+/// Where a window saved at `values` (x, y, width, height, maximized) on `display` opens.
+fn saved_bounds(values: [f32; 5], display: Option<&(String, [f32; 2])>, cx: &App) -> Option<(WindowBounds, Option<DisplayId>)> {
+    let [x, y, w, h, max] = values;
     if !values.iter().all(|v| v.is_finite()) || w < 500. || h < 350. {
         return None;
     }
     let mut b = Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
-    let display = if let Some((key, [dx, dy])) = &prefs.window_display {
+    let display = if let Some((key, [dx, dy])) = display {
         let saved = cx.displays().into_iter().find(|d| d.uuid().is_ok_and(|id| id.to_string() == *key));
         if let Some(d) = saved.as_ref().cloned().or_else(|| cx.primary_display()) {
             let origin = saved.filter(|_| dx.is_finite() && dy.is_finite())
@@ -580,6 +586,11 @@ pub fn open_main_window_made(
     made
 }
 
+/// Opens a window that was open before a restart. False when it could not be made.
+pub(crate) fn open_saved_window(saved: restart_windows::SavedWindow, cx: &mut App) -> bool {
+    open_main_window_handle(workspace::WindowStart::Saved(saved), None, None, cx).is_some()
+}
+
 /// A new main window for a key the running program caught itself (Win+E while rustyfiles is the default file manager), brought to
 /// the front.
 ///
@@ -676,7 +687,12 @@ fn open_main_window_handle(
     let (bounds, display_id) = match bounds {
         Some(bounds) => (bounds, None),
         None => {
-            let placed = if workspace::any_main_window(cx) { like_open_window(cx) } else { restored_bounds(cx) };
+            // (a window from before a restart goes back to its own place, also beside the ones that are back already)
+            let own = match &start {
+                workspace::WindowStart::Saved(w) => w.bounds.and_then(|b| saved_bounds(b, w.display.as_ref(), cx)),
+                _ => None,
+            };
+            let placed = own.or_else(|| if workspace::any_main_window(cx) { like_open_window(cx) } else { restored_bounds(cx) });
             placed.unwrap_or_else(|| (WindowBounds::Windowed(on_primary(size(px(1280.), px(800.)), cx)), None))
         }
     };
@@ -817,7 +833,7 @@ pub(crate) fn log_drive_holders(letter: char) {
 const AFTER_EXIT_ENV: &str = "RUSTYFILES_AFTER_EXIT";
 
 /// Restarts rustyfiles: DirectLook and the dock are asked to stop, a new rustyfiles is started that waits for this one to end, and
-/// this one quits the usual way (settings and session written). The new one opens its last session and brings the dock and
+/// this one quits the usual way (settings and session written). The new one opens the windows that were open and brings the dock and
 /// DirectLook back as the settings say. WHY (after a morning where the dock came up empty): there was no way to start everything afresh short of ending the processes by
 /// hand. Ctrl+Alt+Shift+R and the command palette.
 pub(crate) fn restart(cx: &mut App) {
@@ -840,6 +856,7 @@ pub(crate) fn restart(cx: &mut App) {
         cx.update(|cx| {
             rf_win::handover::GATE.leave_now();
             workspace::save_all_sessions(cx);
+            restart_windows::remember(cx);
             save_and_quit(cx)
         });
     })
@@ -1885,7 +1902,11 @@ pub fn main() {
                 let first = if open_look_settings { Some(Location::Settings) } else { start };
                 cx.spawn(async move |cx| {
                     let _ = cx.update(|cx| {
-                        open_main_window(first, None, None, cx);
+                        // after a restart rustyfiles made itself: the windows that were open (issue 5132), and the folder this start
+                        // was asked for, if any, in one more
+                        if restart_windows::reopen(cx) == 0 || first.is_some() {
+                            open_main_window(first, None, None, cx);
+                        }
                         start_mark("window opened");
                         // a new install: one question in this window, nothing taken over without it
                         installer::ask_first_start(cx);
