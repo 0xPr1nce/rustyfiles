@@ -996,9 +996,9 @@ enum SelfTest {
             words: ["no"], home: home, appName: { $0.hasSuffix("Notes.app") ? "Bilješke" : (($0 as NSString).lastPathComponent as NSString).deletingPathExtension }) { $0.hasSuffix(".app") }
         check(mixed.map(\.path) == ["/System/Applications/Notes.app", home + "/notes.txt"] && mixed.first?.name == "Bilješke" && mixed.first?.isApp == true,
               "HyperSearch lists an app before a file that has the words as well, under the name macOS shows")
-        check(HyperSearchMatch.merge([], with: [home + "/Documents"], apps: ["/Applications/Shadowdo.app"], words: ["do"], home: home) { $0.hasSuffix(".app") }
-                .map(\.path) == [home + "/Documents", "/Applications/Shadowdo.app"],
-              "a name that starts with the words comes before an app that only has them inside a word")
+        check(HyperSearchMatch.merge([], with: [home + "/Documents"], apps: ["/Applications/Shadowdo.app", "/Applications/Docker.app"], words: ["do"], home: home) { $0.hasSuffix(".app") }
+                .map(\.path) == ["/Applications/Docker.app", home + "/Documents"],
+              "HyperSearch lists the apps above the files, and an app only when a word of its name starts with the typed word")
         check(HyperSearchMatch.merge([], with: [home + "/settings.gradle.kts", home + "/settings"], apps: ["/System/Applications/System Settings.app"],
                                      words: ["settings"], home: home) { $0.hasSuffix(".app") }.first?.path == "/System/Applications/System Settings.app",
               "an app with a word of its name starting with the typed word comes before the files")
@@ -1009,7 +1009,7 @@ enum SelfTest {
         FileManager.default.createFile(atPath: file.path, contents: Data("1".utf8))
         let tool = dir.appendingPathComponent("Tool.app")
         try? FileManager.default.createDirectory(at: tool, withIntermediateDirectories: true)
-        let toolRow = HyperSearchRow(tool.path, name: "Tool")
+        let toolRow = HyperSearchRow(tool.path, name: "Tool", isApp: true)
         check(toolRow?.isFolder == false && toolRow?.name == "Tool" && HyperSearchRow(file.path)?.name == "found.txt",
               "an app in HyperSearch is started, not opened as a folder, and shows the name macOS shows")
         func waitUntil(_ ready: @escaping () -> Bool, then next: @escaping (Bool) -> Void) {
@@ -1025,7 +1025,10 @@ enum SelfTest {
         func shows(_ url: URL) -> Bool { AppDelegate.shared.controllers.contains { $0.current.standardizedFileURL == url.standardizedFileURL } }
 
         HyperSearch.show()
+        HyperSearch.demoRows([toolRow, HyperSearchRow(folder.path), HyperSearchRow(file.path)].compactMap { $0 })
+        let titled = HyperSearch.demoTitles == [String(localized: "Apps"), String(localized: "Files and folders")]
         HyperSearch.demoRows([folder, file])
+        check(titled && HyperSearch.demoTitles == [String(localized: "Files and folders")], "HyperSearch shows the apps and the files under titles of their own")
         let open = HyperSearch.isOpen
         HyperSearch.demoKey(#selector(NSResponder.cancelOperation(_:)))
         check(open && !HyperSearch.isOpen, "Esc closes HyperSearch")
@@ -1042,18 +1045,21 @@ enum SelfTest {
         let look = AppSettings.hyperSearchBar
         AppSettings.hyperSearchBar = true
         HyperSearch.show()
-        HyperSearch.demoRows([folder, file])
+        HyperSearch.demoRows([toolRow, HyperSearchRow(folder.path), HyperSearchRow(file.path)].compactMap { $0 })
         let barOpen = HyperSearch.isOpen
+        let barTitled = HyperSearch.demoTitles == [String(localized: "Apps"), String(localized: "Files and folders")]
         HyperSearch.demoKey(#selector(NSResponder.cancelOperation(_:)))
         AppSettings.hyperSearchBar = look
         check(barOpen && !HyperSearch.isOpen, "Esc closes HyperSearch in the bar look")
+        check(barTitled, "HyperSearch's bar shows the apps and the files under titles of their own too")
 
-        // Return on the first row, the folder
+        // Return on the folder: ↓ from the app crosses the "Files and folders" title to it
         HyperSearch.show()
-        HyperSearch.demoRows([folder, file])
+        HyperSearch.demoRows([toolRow, HyperSearchRow(folder.path), HyperSearchRow(file.path)].compactMap { $0 })
+        HyperSearch.demoKey(#selector(NSResponder.moveDown(_:)))
         HyperSearch.demoKey(#selector(NSResponder.insertNewline(_:)))
         waitUntil({ shows(folder) }) { ok in
-            check(ok && !HyperSearch.isOpen, "Return on a folder in HyperSearch opens it in rustyfiles")
+            check(ok && !HyperSearch.isOpen, "↓ in HyperSearch crosses a section title, and Return on the folder opens it in rustyfiles")
             // ⌘Return on the second row, the file: its folder
             HyperSearch.show()
             HyperSearch.demoRows([folder, file])
