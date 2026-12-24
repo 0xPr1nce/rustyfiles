@@ -5925,6 +5925,7 @@ fn dev(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         ),
         terminal_card(p, s, cx),
         text_editor_card(p, s, &editors, cx),
+        docx_template_card(p, s),
         card(
             p,
             L::GitCompare,
@@ -6050,6 +6051,25 @@ fn text_editor_card(p: &Palette, s: &Settings, code_editors: &[rf_win::editors::
             .children(buttons)
             .child(button("text-editor-browse", p, t!("Gözat"), |window, cx| pick_into(window, cx, t!("Metin düzenleyici seç"), PickTarget::TextEditor)))
             .child(button("text-editor-reset", p, t!("Otomatik"), |_, cx| settings::update(cx, |s| s.text_editor_path.clear())))
+            .into_any_element(),
+    )
+}
+
+/// The reference `.docx` for Markdown / HTML / text into DOCX (empty: the built-in layout): its styles, theme, fonts and page
+/// setup are used, so a template made in Word or Pandoc gives the converted files its look.
+fn docx_template_card(p: &Palette, s: &Settings) -> AnyElement {
+    let label = if s.docx_template.is_empty() { t!("Yerleşik").to_string() } else { s.docx_template.clone() };
+    card(
+        p,
+        L::FileText,
+        t!("DOCX şablonu"),
+        Some(&label),
+        h_flex()
+            .gap_2()
+            .flex_wrap()
+            .justify_end()
+            .child(button("docx-template-browse", p, t!("Gözat"), |window, cx| pick_into(window, cx, t!("DOCX şablonu seç"), PickTarget::DocxTemplate)))
+            .child(button("docx-template-reset", p, t!("Varsayılan"), |_, cx| settings::update(cx, |s| s.docx_template.clear())))
             .into_any_element(),
     )
 }
@@ -7561,6 +7581,7 @@ enum PickTarget {
     TextEditor,
     Git,
     QuickLook,
+    DocxTemplate,
 }
 
 /// Shows a notice on the window the user clicked in. The file dialog belongs to the shell thread and its hidden owner so by the
@@ -7583,10 +7604,12 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
     let images = [(t!("Resimler"), "*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif")];
     let exe = [(t!("Programlar"), "*.exe;*.cmd;*.bat")];
     let toml = [(t!("Ayar dosyası"), "*.toml")];
-    let (images, exe, toml) = (
+    let docx = [(t!("DOCX şablonu"), "*.docx")];
+    let (images, exe, toml, docx) = (
         images.map(|(a, b)| (a.to_string(), b.to_string())),
         exe.map(|(a, b)| (a.to_string(), b.to_string())),
         toml.map(|(a, b)| (a.to_string(), b.to_string())),
+        docx.map(|(a, b)| (a.to_string(), b.to_string())),
     );
     let kind = match target {
         PickTarget::BackgroundImage => 0,
@@ -7597,6 +7620,7 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
         PickTarget::TextEditor => 5,
         PickTarget::Git => 6,
         PickTarget::QuickLook => 7,
+        PickTarget::DocxTemplate => 8,
     };
     rf_win::sta::run(move |owner| {
         use rf_win::dialogs::{Pick, pick};
@@ -7607,6 +7631,7 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
             0 => pick(owner, &title, Pick::File { filters: &f(&images) }),
             1 | 4 | 5 | 6 => pick(owner, &title, Pick::File { filters: &f(&exe) }),
             7 => pick(owner, &title, Pick::File { filters: &[("QuickLook", "QuickLook.exe")] }),
+            8 => pick(owner, &title, Pick::File { filters: &f(&docx) }),
             2 => pick(owner, &title, Pick::Save { filters: &f(&toml), default_name: "rustyfiles-ayarlar.toml" }),
             _ => pick(owner, &title, Pick::File { filters: &f(&toml) }),
         };
@@ -7619,6 +7644,7 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
             1 => settings::update(cx, |s| s.ide_path = path.display().to_string()),
             4 => settings::update(cx, |s| s.choose_terminal(path.display().to_string())),
             5 => settings::update(cx, |s| s.text_editor_path = path.display().to_string()),
+            8 => settings::update(cx, |s| s.docx_template = path.display().to_string()),
             7 => {
                 if crate::quicklook::valid_override(&path) {
                     settings::update(cx, |s| s.quicklook_path = path.display().to_string());
@@ -7739,6 +7765,7 @@ fn program_key_name(key: &str) -> &'static str {
         "terminal_arguments" => t!("Windows Terminal bağımsız değişkenleri"),
         "quicklook_path" => t!("QuickLook program yolu"),
         "text_editor_path" => t!("Metin düzenleyici"),
+        "docx_template" => t!("DOCX şablonu"),
         "open_rules" => t!("Dosya türlerinin açıldığı programlar"),
         "toolbar_commands" => t!("Özel komutlar"),
         "app_icon" => t!("Uygulama simgesi"),

@@ -3855,6 +3855,9 @@ pub const EN: &[(&str, &str)] = &[
     ("Başlat panelinin ya da Dock menüsünün güç menüsünde Yeniden başlat ya da Kapat seçilince onay adımı atlanır", "Skip the confirmation step when choosing Restart or Shut down in the power menu of the Start panel or Dock menu"),
     // Opt-in right-to-left languages (issue 2481, discussion 4246)
     ("Sağdan sola yerleşim yeni: bazı yerler henüz soldan sağa okunabilir.", "The right-to-left layout is new: some places may still read left to right."),
+    // DOCX conversion template (Advanced > Developer)
+    ("DOCX şablonu", "DOCX template"),
+    ("DOCX şablonu seç", "Choose DOCX template"),
 ];
 
 
