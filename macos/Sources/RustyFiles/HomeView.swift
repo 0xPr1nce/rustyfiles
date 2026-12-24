@@ -356,6 +356,7 @@ final class HomeTile: HoverView {
     let onOpenInNewTab: (() -> Void)?
     let onDiskUsage: (() -> Void)?
     let action: () -> Void
+    private var diskButton: IconButton?
 
     init(kind: Kind, title: String, url: URL, onOpenInNewTab: (() -> Void)? = nil, onDiskUsage: (() -> Void)? = nil, action: @escaping () -> Void) {
         self.kind = kind
@@ -366,6 +367,19 @@ final class HomeTile: HoverView {
         self.action = action
         super.init(frame: .zero)
         toolTip = url.path
+        if let onDiskUsage {
+            let b = IconButton(icon: "chart-pie", size: NSSize(width: 28, height: 28), iconSize: 16, tooltip: String(localized: "Disk usage"))
+            b.action = { _ in onDiskUsage() }
+            addSubview(b)
+            diskButton = b
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        if let b = diskButton {
+            b.frame = NSRect(x: bounds.width - 12 - 28, y: (bounds.height - 28) / 2, width: 28, height: 28)
+        }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -431,7 +445,8 @@ final class HomeTile: HoverView {
         case .drive(let icon, let used, let detail):
             Draw.icon(icon, in: NSRect(x: inner.minX, y: inner.minY, width: 28, height: inner.height), size: 28, color: p.textSecondary)
             let x = inner.minX + 28 + 12
-            let w = inner.width - 28 - 12
+            let buttonRoom: CGFloat = diskButton == nil ? 0 : 28 + 8
+            let w = inner.width - 28 - 12 - buttonRoom
             Draw.text(title, in: NSRect(x: x, y: inner.minY, width: w, height: 18), font: Metrics.textSm, color: p.text)
             let bar = NSRect(x: x, y: inner.minY + 18 + 4, width: w, height: 6)
             Draw.roundedRect(bar, radius: 3, fill: p.pressed)

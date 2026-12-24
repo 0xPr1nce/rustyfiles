@@ -4,11 +4,11 @@
 use crate::t;
 use std::path::{Path, PathBuf};
 
-use gpui_kit::assets::IconName as L;
-use gpui_kit::component::{Icon, h_flex, v_flex};
-use gpui_kit::*;
-use gpui_kit::prelude::FluentBuilder as _;
+use rf_ui::scrollbar::Scrollbar;
+use rf_ui::{Icon, IconName as L, tokens::icon};
+use gpui::*;
 use rf_core::{Entry, format};
+use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 
 use crate::icons::{self, Category};
 use crate::image_cache::ImageCache;
@@ -47,9 +47,15 @@ pub fn size_cache() -> &'static rf_win::foldersize::FolderSizeCache {
     rf_win::foldersize::shared_cache()
 }
 
+#[derive(Clone)]
+enum PreviewText {
+    Plain(SharedString),
+    Markdown(rf_ui::text::Markdown),
+}
+
 pub struct Preview {
     target: Option<(PathBuf, Entry)>,
-    text: Option<(PathBuf, SharedString)>,
+    text: Option<(PathBuf, PreviewText)>,
     /// The code colours of the text above, made off the UI thread by the same highlighter the Space preview uses
     /// (issue 3679). None while they are on their way and for a file that is not code.
     spans: Option<(PathBuf, std::sync::Arc<crate::look::viewers::text::Spans>)>,
@@ -69,6 +75,11 @@ pub struct Preview {
     host: Option<(PathBuf, [i32; 4])>,
     /// Pane hidden or covered by a dialog/flyout: the host window must not show.
     occluded: bool,
+    /// Hosting window minimized, hidden, or cloaked (e.g. another virtual desktop): kept
+    /// separately from `occluded` so per-frame occlusion updates never undo it (issue 4315).
+    window_hidden: bool,
+    /// Observes window visibility transitions (minimize/hide/restore) even while GPUI pauses frames.
+    _visibility_sub: Option<Subscription>,
     /// Quick Look (Space): one big visual and a one-line summary instead of the pane layout.
     large: bool,
     /// Quick Look: size of the visual box (measured while painting).
@@ -98,6 +109,8 @@ pub struct Preview {
     changed_at: std::time::Instant,
     _hold_task: Option<Task<()>>,
     _autoplay_task: Option<Task<()>>,
+    /// Debounced settings write after the picture's height in the right pane is dragged (issue 1133).
+    _picture_save: Option<Task<()>>,
     /// The pane sits at the bottom of the window: the size of its box (width, height), set by the window every frame.
     /// None = at the right (the tall and narrow layout, which is all that was there before).
     wide: Option<(f32, f32)>,
@@ -114,6 +127,35 @@ pub struct Preview {
 
 /// How long the previous picture may stand in for one that is still loading.
 const HOLD: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// Drag payload of the line under the picture at the right of the list (issue 1133).
+#[derive(Clone)]
+struct ResizePicture;
+
+struct PictureResizeGhost;
+impl Render for PictureResizeGhost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+/// A thin invisible strip over the picture's bottom edge (with a hairline through its middle) that starts a resize. The pointer
+/// shows the row-resize cursor over it, and the press is the handle's alone so it does not start a selection or scroll the pane.
+fn picture_resize_handle(p: &Palette) -> impl IntoElement {
+    div()
+        .id("preview-picture-resize")
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom(px(-rf_core::previewpane::SPLITTER / 2.))
+        .h(px(rf_core::previewpane::SPLITTER))
+        .cursor_row_resize()
+        .flex()
+        .items_center()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_drag(ResizePicture, |_, _, _, cx| cx.new(|_| PictureResizeGhost))
+        .child(div().w_full().h(px(1.)).bg(p.divider))
+}
 
 struct PlayerUi {
     path: PathBuf,
@@ -182,9 +224,9 @@ fn is_playable_entry(path: &Path, e: &Entry, ts_video: Option<&(PathBuf, bool)>)
 }
 
 fn is_text_like(e: &Entry) -> bool {
-    matches!(icons::category(e), Category::Code | Category::Text)
-        || is_table(e)
-        || matches!(&*e.ext, "gitignore" | "env" | "editorconfig" | "gitattributes" | "srt")
+    // code and text by their kind, and every other type DirectLook knows as text (a `.conf`, a `.diff`, a `.csproj`): those showed
+    // an icon here and their text there
+    matches!(icons::category(e), Category::Code | Category::Text) || is_table(e) || crate::look::viewers::text::EXTENSIONS.contains(&&*e.ext)
 }
 
 /// Separated values, shown as a table (the user, 2026-12-10: "our preview pane doesn't support CSV": it showed the raw lines).
@@ -290,6 +332,8 @@ impl Preview {
             scroll: ScrollHandle::new(),
             host: None,
             occluded: false,
+            window_hidden: false,
+            _visibility_sub: None,
             large: false,
             ql_box: Default::default(),
             extra: None,
@@ -306,6 +350,7 @@ impl Preview {
             changed_at: std::time::Instant::now(),
             _hold_task: None,
             _autoplay_task: None,
+            _picture_save: None,
             wide: None,
             trace: Default::default(),
             ts_video: None,
@@ -360,19 +405,19 @@ impl Preview {
         let cat = self.effective_category(&path, &e);
         let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
         let real = self.real_of(&path);
-        let handler = !self.occluded && real.is_some() && self.wants_handler(&path, &e, cx);
+        let handler = !self.is_hidden() && real.is_some() && self.wants_handler(&path, &e, cx);
         let text = self.text.as_ref().filter(|(tp, _)| *tp == path).map(|(_, t)| t.clone());
         // audio / video: our player, as in the pane
         let playable = !handler && self.playable(&path, &e);
         let video = matches!(cat, Category::Video);
         self.maybe_autoplay(&path, cat, playable, real.as_ref(), window, cx);
-        let video_on = playable && video && !self.occluded && self.player.as_ref().is_some_and(|pl| pl.path == path && pl.started);
+        let video_on = playable && video && !self.is_hidden() && self.player.as_ref().is_some_and(|pl| pl.path == path && pl.started);
         let visual: AnyElement = if video_on {
             let me = cx.entity().downgrade();
             let hp = path.clone();
             div()
                 .size_full()
-                .bg(gpui_kit::black())
+                .bg(gpui::black())
                 .child(
                     canvas(
                         move |bounds, window, cx| {
@@ -408,12 +453,12 @@ impl Preview {
                 .rounded(theme::RADIUS_SM)
                 .bg(p.content_bg)
                 .text_sm()
-                // (right-to-left lines and Markdown blocks are drawn by `rtl_markdown`: the toolkit lays them out left to right)
-                .when(is_table(&e), |d| d.child(table_preview("ql-table", &text, &e.ext, &p)))
-                .when(!is_markdown(&e) && !is_table(&e), |d| {
-                        d.font_family("Cascadia Mono").child(code_text(&text, self.spans.as_ref().filter(|(sp, _)| *sp == path).map(|(_, s)| s.as_ref()), window, cx))
-                    })
-                .when(is_markdown(&e), |d| d.child(gpui_kit::component::text::TextView::markdown("ql-md", text.clone()).markdown_extensions(crate::look::viewers::rtl_markdown::extensions())))
+                .map(|d| match text {
+                    PreviewText::Markdown(doc) => doc.in_pane(d, window),
+                    PreviewText::Plain(t) if is_table(&e) => d.child(table_preview("ql-table", &t, &e.ext, &p)),
+                    PreviewText::Plain(t) => d.font_family("Cascadia Mono")
+                        .child(code_text(&t, self.spans.as_ref().filter(|(sp, _)| *sp == path).map(|(_, s)| s.as_ref()), window, cx)),
+                })
                 .into_any_element()
         } else {
             self.hide_host();
@@ -491,6 +536,11 @@ impl Preview {
             .into_any_element()
     }
 
+    /// Whether the hosted preview / video window must stay hidden (pane covered or window minimized/hidden).
+    pub(super) fn is_hidden(&self) -> bool {
+        host_hidden(self.occluded, self.window_hidden)
+    }
+
     /// The workspace reports each frame whether the pane is shown and uncovered.
     pub fn set_occluded(&mut self, occluded: bool) {
         if occluded && !self.occluded {
@@ -504,10 +554,37 @@ impl Preview {
         self.occluded = occluded;
     }
 
+    /// Reacts to the hosting window being minimized, hidden or restored (issue 4315).
+    /// GPUI pauses frames while a window is minimized, so `Workspace::render` cannot hide the
+    /// native preview host; `observe_window_visibility` still runs on minimize and restore.
+    fn set_window_visible(&mut self, visible: bool, owner: Option<isize>, cx: &mut Context<Self>) {
+        let hidden = !visible;
+        if self.window_hidden == hidden {
+            return;
+        }
+        self.window_hidden = hidden;
+        if hidden {
+            let had_host = self.host.take().is_some();
+            self._autoplay_task = None;
+            if self.player.as_ref().is_some_and(|pl| pl.rect.is_some()) {
+                self.stop_player_for(owner);
+            }
+            if let Some(owner) = owner {
+                rf_win::preview_host::hide_for_owner(owner);
+            } else if had_host {
+                rf_win::preview_host::detach_for_hide();
+                rf_win::sta::run_preview(|_| rf_win::preview_host::hide());
+            }
+        } else {
+            self.invalidate_host();
+            cx.notify();
+        }
+    }
+
     fn maybe_autoplay(&mut self, path: &Path, cat: Category, playable: bool, real: Option<&PathBuf>, window: &Window, cx: &mut Context<Self>) {
         if !playable
             || !matches!(cat, Category::Video)
-            || self.occluded
+            || self.is_hidden()
             || self.player.is_some()
             || self._autoplay_task.is_some()
             || real.is_none()
@@ -521,7 +598,7 @@ impl Preview {
             cx.background_executor().timer(std::time::Duration::from_millis(80)).await;
             let _ = this.update(cx, |pv, cx| {
                 pv._autoplay_task = None;
-                if pv.occluded || pv.player.is_some() {
+                if pv.is_hidden() || pv.player.is_some() {
                     return;
                 }
                 if pv.target.as_ref().is_some_and(|(p, _)| *p == target_path) && pv.real_of(&target_path).is_some() {
@@ -555,8 +632,27 @@ impl Preview {
         }
     }
 
+    /// Like [`hide_host`], scoping the host hide to `owner` when given so another window's
+    /// preview is not disturbed.
+    fn hide_host_for(&mut self, owner: Option<isize>) {
+        if self.host.take().is_some() {
+            if let Some(owner) = owner {
+                rf_win::preview_host::hide_for_owner(owner);
+            } else {
+                rf_win::preview_host::detach_for_hide();
+                rf_win::sta::run_preview(|_| rf_win::preview_host::hide());
+            }
+        }
+    }
+
     /// Stops our player (and hides its video).
     fn stop_player(&mut self) {
+        self.stop_player_for(None);
+    }
+
+    /// Like [`stop_player`], scoping the host hide to `owner` when given so another window's
+    /// preview is not disturbed.
+    fn stop_player_for(&mut self, owner: Option<isize>) {
         let Some(pl) = self.player.take() else { return };
         if !pl.started {
             return;
@@ -569,8 +665,12 @@ impl Preview {
                 None => {}
             }
         }
-        rf_win::preview_host::detach_for_hide();
-        rf_win::sta::run_preview(|_| rf_win::preview_host::hide());
+        if let Some(owner) = owner {
+            rf_win::preview_host::hide_for_owner(owner);
+        } else {
+            rf_win::preview_host::detach_for_hide();
+            rf_win::sta::run_preview(|_| rf_win::preview_host::hide());
+        }
     }
 
     /// The file on disk for the target `path`: itself, or for an item inside an archive its extracted copy (None until it is there).
@@ -624,7 +724,7 @@ impl Preview {
         }
         // (where Windows has a preview handler for the type, the pane now shows that instead of our player)
         if let Some((video, owner)) = play {
-            if self.occluded || !self.wants_handler(&path, &e, cx) {
+            if self.is_hidden() || !self.wants_handler(&path, &e, cx) {
                 self.player_start(video, owner, cx);
             }
         }
@@ -656,6 +756,14 @@ impl Preview {
             ((f32::from(origin.x) + f32::from(bounds.origin.x + bounds.size.width)) * scale).round() as i32,
             ((f32::from(origin.y) + f32::from(bounds.origin.y + bounds.size.height)) * scale).round() as i32,
         ]
+    }
+
+    /// Physical screen rect for the visible portion of `bounds`, or `None` when scrolled or
+    /// clipped completely out of view (including sub-pixel slivers that round to zero).
+    fn visible_screen_rect(bounds: Bounds<Pixels>, window: &Window) -> Option<[i32; 4]> {
+        let shown = visible_part(bounds, window)?;
+        let r = Self::screen_rect(shown, window);
+        (r[2] > r[0] && r[3] > r[1]).then_some(r)
     }
 
     /// Play / pause pressed.
@@ -735,10 +843,15 @@ impl Preview {
 
     /// Keeps the video window over `bounds`; the first call starts playback.
     fn place_video(&mut self, path: PathBuf, bounds: Bounds<Pixels>, window: &Window) {
-        if self.occluded {
+        if self.is_hidden() || !window.is_visible() {
             return;
         }
-        let r = Self::screen_rect(bounds, window);
+        let Some(r) = Self::visible_screen_rect(bounds, window) else {
+            if self.player.as_ref().is_some_and(|p| p.path == path && p.started && p.rect.is_some()) {
+                self.stop_player_for(Self::owner(window));
+            }
+            return;
+        };
         let Some(owner) = Self::owner(window) else { return };
         let Some(media) = self.real_of(&path) else { return };
         let Some(pl) = self.player.as_mut().filter(|p| p.path == path && p.started) else { return };
@@ -807,7 +920,7 @@ impl Preview {
                     .cursor_pointer()
                     .hover(|s| s.opacity(0.85))
                     // (a member of an archive is being extracted for Play: the button waits)
-                    .child(Icon::new(if self.play_wait.is_some() { L::LoaderCircle } else if playing { L::Pause } else { L::Play }).size(px(16.)).text_color(gpui_kit::white()))
+                    .child(Icon::new(if self.play_wait.is_some() { L::LoaderCircle } else if playing { L::Pause } else { L::Play }).size(icon::MD).text_color(Hsla::white()))
                     .on_click(cx.listener(move |this, _, window, cx| this.player_toggle(video, window, cx))),
             )
             .child(
@@ -911,29 +1024,19 @@ impl Preview {
 
     /// Shows / moves the hosted preview over `bounds` (window coordinates).
     fn place_host(&mut self, path: PathBuf, bounds: Bounds<Pixels>, window: &Window) {
-        if self.occluded {
+        if self.is_hidden() || !window.is_visible() {
             return;
         }
-        let scale = window.scale_factor();
-        let origin = window.bounds().origin;
-        let r = [
-            ((f32::from(origin.x) + f32::from(bounds.origin.x)) * scale).round() as i32,
-            ((f32::from(origin.y) + f32::from(bounds.origin.y)) * scale).round() as i32,
-            ((f32::from(origin.x) + f32::from(bounds.origin.x + bounds.size.width)) * scale).round() as i32,
-            ((f32::from(origin.y) + f32::from(bounds.origin.y + bounds.size.height)) * scale).round() as i32,
-        ];
+        let Some(r) = Self::visible_screen_rect(bounds, window) else {
+            self.hide_host_for(Self::owner(window));
+            return;
+        };
         if self.host.as_ref().is_some_and(|(p, rr)| *p == path && *rr == r) {
             return;
         }
+        let Some(owner) = Self::owner(window) else { return };
         let same_file = self.host.as_ref().is_some_and(|(p, _)| *p == path);
         self.host = Some((path.clone(), r));
-        let owner = {
-            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-            match HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
-                Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(),
-                _ => return,
-            }
-        };
         let dark = Palette::for_window(window).dark;
         #[cfg(windows)]
         let rect = windows::Win32::Foundation::RECT { left: r[0], top: r[1], right: r[2], bottom: r[3] };
@@ -1003,6 +1106,9 @@ impl Preview {
         // A video poster must not stand in for a document while its handler is being looked up.
         if !hold_between_same_kind(&self.target, &target) {
             self.last_thumb = None;
+        }
+        if should_reset_scroll(&self.target, &target) {
+            self.scroll.set_offset(point(px(0.), px(0.)));
         }
         self.target = target;
         self.changed_at = std::time::Instant::now();
@@ -1135,7 +1241,7 @@ impl Preview {
                     let (is_video, text, spans) = read.await;
                     let _ = this.update(cx, |v, cx| {
                         v.ts_video = Some((path.clone(), is_video));
-                        v.text = text.map(|t| (path.clone(), t.into()));
+                        v.text = text.map(|t| (path.clone(), PreviewText::Plain(t.into())));
                         v.spans = spans.map(|s| (path, std::sync::Arc::new(s)));
                         cx.notify();
                     });
@@ -1150,12 +1256,11 @@ impl Preview {
                     // (Markdown without HTML blocks: they close the app, see `html_blocks_as_text`; GitHub's alerts as titled quotes,
                     // as DirectLook shows them, Discord 2026-12-09)
                     real.and_then(|r| read_text_head(&r)).map(|t| {
-                        use crate::look::viewers::markdown::{github_alerts, html_blocks_as_text};
                         if md {
-                            (html_blocks_as_text(&github_alerts(&t)), None)
+                            (PreviewText::Markdown(crate::look::viewers::markdown::parse(&t)), None)
                         } else {
                             let spans = crate::look::viewers::text::syntax_highlight(&p2, &t, dark);
-                            (t, spans)
+                            (PreviewText::Plain(t.into()), spans)
                         }
                     })
                 });
@@ -1166,7 +1271,7 @@ impl Preview {
                             Some((t, s)) => (Some(t), s),
                             None => (None, None),
                         };
-                        v.text = text.map(|t| (path.clone(), t.into()));
+                        v.text = text.map(|t| (path.clone(), t));
                         v.spans = spans.map(|s| (path, std::sync::Arc::new(s)));
                         cx.notify();
                     });
@@ -1263,13 +1368,13 @@ pub(crate) fn item_property_rows(
 
 /// The text of the pane with its code colours, from the same highlighter the Space preview uses (issue 3679: the pane showed
 /// a code file as plain text while the Space preview coloured it). Plain text and text with right to left letters keep the
-/// plain drawing: its right to left rows are laid out by `rtl_markdown`, which knows nothing of the colours.
+/// plain drawing: its right to left rows are laid out by rf-ui, which knows nothing of the colours.
 fn code_text(text: &SharedString, spans: Option<&crate::look::viewers::text::Spans>, window: &Window, cx: &App) -> AnyElement {
     let Some(spans) = spans.filter(|s| !s.is_empty()) else {
-        return crate::look::viewers::rtl_markdown::plain_text(text, window, cx);
+        return rf_ui::text::plain_text(text, window, cx);
     };
     if crate::rtl::has_rtl(text) {
-        return crate::look::viewers::rtl_markdown::plain_text(text, window, cx);
+        return rf_ui::text::plain_text(text, window, cx);
     }
     div()
         .w_full()
@@ -1324,7 +1429,7 @@ fn render_extra_sized(p: &Palette, x: &Extra, tall: bool) -> AnyElement {
                     .gap_2()
                     .items_center()
                     .text_xs()
-                    .child(Icon::new(if *dir { L::Folder } else { L::File }).size(px(12.)).text_color(p.text_secondary))
+                    .child(Icon::new(if *dir { L::Folder } else { L::File }).size(icon::XS).text_color(p.text_secondary))
                     .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(crate::rtl::display_text(&name)))
                     .children((!*dir).then(|| div().text_color(p.text_tertiary).child(format::size(*size))))
             });
@@ -1369,6 +1474,16 @@ const PAIR_BAR_H: f32 = 36.;
 
 impl Render for Preview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self._visibility_sub.is_none() {
+            self.window_hidden = !window.is_visible();
+            self._visibility_sub = Some(cx.observe_window_visibility(window, |pv, visibility, window, cx| {
+                pv.set_window_visible(visibility.is_visible(), Self::owner(window), cx);
+            }));
+        } else if window.is_visible() {
+            self.window_hidden = false;
+        } else {
+            self.set_window_visible(false, Self::owner(window), cx);
+        }
         tips_frame(window, cx);
         // two files selected: a bar over the pane offers their diff (issue 1915); Quick Look's pane is never given a pair
         let Some(pair) = self.pair.clone() else { return self.render_pane(window, cx) };
@@ -1439,6 +1554,24 @@ impl Preview {
             .into_any_element()
     }
 
+    /// Live resize of the picture at the right (issue 1133); the height is kept in the settings and written 400 ms after the drag
+    /// settles, as the pane's width is.
+    fn set_picture_height(&mut self, h: f32, cx: &mut Context<Self>) {
+        let h = rf_core::previewpane::stored_picture_height(Some(h), rf_core::previewpane::PICTURE_DEFAULT_H);
+        if cx.global::<crate::settings::Settings>().preview_picture_height.is_some_and(|cur| (cur - h).abs() < 0.5) {
+            return;
+        }
+        cx.update_global::<crate::settings::Settings, _>(|s, _| s.preview_picture_height = Some(h));
+        self._picture_save = Some(cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
+            let _ = cx.update(|cx| {
+                let snapshot = cx.global::<crate::settings::Settings>().clone();
+                std::thread::spawn(move || snapshot.save());
+            });
+        }));
+        cx.notify();
+    }
+
     /// The pane as it is for one item (what `render` shows under the bar of a pair).
     fn render_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::for_window(window);
@@ -1461,27 +1594,30 @@ impl Preview {
         let cat = self.effective_category(&path, &e);
         let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
         let real = self.real_of(&path);
-        let handler = !self.occluded && real.is_some() && self.wants_handler(&path, &e, cx);
+        let handler = !self.is_hidden() && real.is_some() && self.wants_handler(&path, &e, cx);
         let playable = !handler && self.playable(&path, &e);
         let video = matches!(cat, Category::Video);
         self.maybe_autoplay(&path, cat, playable, real.as_ref(), window, cx);
-        let video_on = playable && video && !self.occluded && self.player.as_ref().is_some_and(|pl| pl.path == path && pl.started);
+        let video_on = playable && video && !self.is_hidden() && self.player.as_ref().is_some_and(|pl| pl.path == path && pl.started);
         // Without the file details under it the picture takes the pane's whole height, as Explorer's preview pane does (asked on the
         // rustyfiles Discord: "full half of the screen view would make it work like Windows"); a text or an archive's list below
         // keeps the fixed sizes.
         let fill = !cx.global::<crate::settings::Settings>().preview_details
             && !self.text.as_ref().is_some_and(|(tp, _)| *tp == path)
             && !self.extra.as_ref().is_some_and(|(xp, _)| *xp == path);
+        // The picture's height at the right: dragged from the line under it (issue 1133); a document page starts taller than a picture.
+        let picture_default = if handler { rf_core::previewpane::PICTURE_HANDLER_DEFAULT_H } else { rf_core::previewpane::PICTURE_DEFAULT_H };
+        let picture_h = rf_core::previewpane::stored_picture_height(cx.global::<crate::settings::Settings>().preview_picture_height, picture_default);
         let visual_box: AnyElement = if video_on {
             // our player draws the video here (its own window, kept over this box)
             let me = cx.entity().downgrade();
             let hp = path.clone();
             div()
                 .w_full()
-                .h(px(232.))
+                .h(px(if fill { 232. } else { picture_h }))
                 .flex_shrink_0()
                 .rounded(theme::RADIUS)
-                .bg(gpui_kit::black())
+                .bg(gpui::black())
                 .child(
                     canvas(
                         move |bounds, window, cx| {
@@ -1498,7 +1634,7 @@ impl Preview {
             let hp = real.unwrap_or_else(|| path.clone());
             div()
                 .w_full()
-                .map(|d| if fill { d.flex_1().min_h(px(232.)) } else { d.h(px(420.)) })
+                .map(|d| if fill { d.flex_1().min_h(px(232.)) } else { d.h(px(picture_h)) })
                 .rounded(theme::RADIUS)
                 .bg(p.hover)
                 .child(
@@ -1516,7 +1652,11 @@ impl Preview {
             // as many pixels as the pane shows (issue 805: a fixed 384 px picture was blown up in a wide pane or on a 150 % screen)
             let want = {
                 let st = cx.global::<crate::settings::Settings>();
-                let logical = if st.preview_position.is_right() { st.preview_width } else { st.preview_height.max(st.preview_width) };
+                let logical = if st.preview_position.is_right() {
+                    st.preview_width.max(picture_h)
+                } else {
+                    st.preview_height.max(st.preview_width)
+                };
                 pane_picture_px(logical * window.scale_factor())
             };
             let thumb = self.thumb_or_hold(&dir, &e, want, cx);
@@ -1530,15 +1670,17 @@ impl Preview {
             } else {
                 None
             };
+            // The picture keeps a 12 px breathing room inside its box, as it did before the box could be dragged taller.
+            let image_h = (picture_h - 12.).max(0.);
             let visual: AnyElement = match (thumb, windows_icon) {
-                (Some(im), _) => img(im).w_full().map(|i| if fill { i.h_full() } else { i.h(px(220.)) }).object_fit(ObjectFit::Contain).into_any_element(),
+                (Some(im), _) => img(im).w_full().map(|i| if fill { i.h_full() } else { i.h(px(image_h)) }).object_fit(ObjectFit::Contain).into_any_element(),
                 (None, Some(icon)) => img(icon).size(px(128.)).object_fit(ObjectFit::Contain).into_any_element(),
                 (None, None) if preview_win_icons => div().size(px(96.)).flex_shrink_0().into_any_element(),
-                (None, None) => Icon::new(icons::icon_for(cat)).size(px(96.)).flex_shrink_0().text_color(theme::kind_color(cat, p.dark)).into_any_element(),
+                (None, None) => Icon::new(icons::icon_for(cat)).size(px(96.)).text_color(theme::kind_color(cat, p.dark)).into_any_element(),
             };
             div()
                 .w_full()
-                .map(|d| if fill { d.flex_1().min_h(px(232.)) } else { d.h(px(232.)) })
+                .map(|d| if fill { d.flex_1().min_h(px(232.)) } else { d.h(px(picture_h)) })
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1549,8 +1691,28 @@ impl Preview {
         };
         // a text file whose text is shown: no big type icon above it, the text takes the room (issue 800)
         let text_only = !playable && !icons::has_thumbnail(&e) && self.text.as_ref().is_some_and(|(tp, _)| *tp == path);
+        // A horizontal line under the picture starts a drag that makes the picture taller or shorter (issue 1133). Where the picture
+        // fills the pane (no file details) there is no line: it already takes the pane's whole height.
+        let resizable_picture = !fill && !text_only;
         col = col
-            .when(!text_only, |c| c.child(visual_box))
+            .when(!text_only, |c| {
+                if !resizable_picture {
+                    c.child(visual_box)
+                } else {
+                    c.child(
+                        div()
+                            .relative()
+                            .w_full()
+                            .flex_shrink_0()
+                            .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ResizePicture>, _, cx| {
+                                let h = rf_core::previewpane::picture_height_from_drag(f32::from(e.event.position.y), f32::from(e.bounds.top()));
+                                this.set_picture_height(h, cx);
+                            }))
+                            .child(visual_box)
+                            .child(picture_resize_handle(&p)),
+                    )
+                }
+            })
             .when(playable, |c| c.child(self.render_player_bar(&p, video, cx)))
             .child(
                 div()
@@ -1561,7 +1723,6 @@ impl Preview {
 
         if let Some((tp, text)) = &self.text {
             if *tp == path {
-                let md = is_markdown(&e);
                 col = col.child(
                     div()
                         .id("preview-text")
@@ -1574,14 +1735,12 @@ impl Preview {
                         .border_1()
                         .border_color(p.border)
                         .text_xs()
-                        // (right-to-left lines and Markdown blocks are drawn by `rtl_markdown`: the toolkit lays them out left to right)
-                        .when(is_table(&e), |d| d.p_0().child(table_preview("pv-table", text, &e.ext, &p)))
-                        .when(!md && !is_table(&e), |d| {
-                            d.font_family("Cascadia Mono")
-                                .text_color(p.text_secondary)
-                                .child(code_text(text, self.spans.as_ref().filter(|(sp, _)| *sp == path).map(|(_, s)| s.as_ref()), window, cx))
-                        })
-                        .when(md, |d| d.child(gpui_kit::component::text::TextView::markdown("pv-md", text.clone()).markdown_extensions(crate::look::viewers::rtl_markdown::extensions()))),
+                        .map(|d| match text {
+                            PreviewText::Markdown(doc) => doc.in_pane(d, window),
+                            PreviewText::Plain(t) if is_table(&e) => d.p_0().child(table_preview("pv-table", t, &e.ext, &p)),
+                            PreviewText::Plain(t) => d.font_family("Cascadia Mono").text_color(p.text_secondary)
+                                .child(code_text(t, self.spans.as_ref().filter(|(sp, _)| *sp == path).map(|(_, s)| s.as_ref()), window, cx)),
+                        }),
                 );
             }
         }
@@ -1649,7 +1808,7 @@ impl Preview {
             .relative()
             .size_full()
             .child(body)
-            .child(gpui_kit::component::scroll::Scrollbar::vertical(&self.scroll).id("preview-scrollbar").mode(crate::folder_view::scrollbar_mode()))
+            .child(Scrollbar::vertical("preview-scrollbar", &self.scroll, crate::folder_view::scrollbar_mode()))
             .into_any_element()
     }
 }
@@ -1747,18 +1906,19 @@ struct ClearTip {
 #[cfg(windows)]
 impl Render for ClearTip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        use rf_ui::tokens::tooltip::INSET;
         let id = self.id;
         div().relative().child(self.tip.clone()).child(
-            // over the tooltip's box only: gpui_kit's Tooltip leaves a margin of 0.75 rem (`m_3`) around it, where the preview stays
+            // Keep the preview visible under the shadow around the card (issue 1164).
             canvas(|_, _, _| (), move |bounds, _, window, _| {
                 let (win, at) = (window.window_handle().window_id().as_u64(), screen_rect(bounds, window));
                 with_tips(|t| t.painted(id, win, at));
             })
             .absolute()
-            .top(rems(0.75))
-            .left(rems(0.75))
-            .right(rems(0.75))
-            .bottom(rems(0.75)),
+            .top(INSET)
+            .left(INSET)
+            .right(INSET)
+            .bottom(INSET),
         )
     }
 }
@@ -1919,6 +2079,17 @@ mod tests {
         assert_eq!(left_at(239.0, 240.0), None, "it was at its end");
         assert_eq!(left_at(240.0, 240.0), None);
         assert_eq!(left_at(30.0, 0.0), None, "a length that is not known yet");
+    }
+
+    #[test]
+    fn the_pane_shows_every_type_directlook_shows_as_text() {
+        let entry = |ext: &str| Entry::new(format!("a.{ext}").as_str(), EntryKind::File, 10, 0, 0, 0);
+        for ext in crate::look::viewers::text::EXTENSIONS {
+            assert!(super::is_text_like(&entry(ext)), "{ext}");
+        }
+        for ext in ["exe", "docx", "png", "zip", "mp4"] {
+            assert!(!super::is_text_like(&entry(ext)), "{ext}");
+        }
     }
 
     #[test]
@@ -2084,4 +2255,88 @@ mod tests {
         assert_eq!(target_decision(&same, &other), TargetDecision::New);
         assert_eq!(target_decision(&None, &None), TargetDecision::Same);
     }
+
+    #[test]
+    fn host_stays_hidden_while_window_is_minimized_even_when_pane_is_uncovered() {
+        assert!(!super::host_hidden(false, false));
+        assert!(super::host_hidden(true, false));
+        assert!(super::host_hidden(false, true));
+        assert!(super::host_hidden(true, true));
+    }
+
+    #[test]
+    fn clipped_bounds_hides_scrolled_off_previews_and_clips_partial_overflow() {
+        use gpui::{Bounds, point, px, size};
+        let pane = Bounds::new(point(px(688.), px(142.)), size(px(243.), px(474.)));
+
+        // Fully inside the preview pane
+        let inside = Bounds::new(point(px(700.), px(154.)), size(px(219.), px(420.)));
+        assert_eq!(super::clipped_bounds(inside, pane), Some(inside));
+
+        // Scrolled partly above the pane top (issue 4758): clipped to pane top
+        let scrolled_up = Bounds::new(point(px(700.), px(20.)), size(px(219.), px(420.)));
+        assert_eq!(
+            super::clipped_bounds(scrolled_up, pane),
+            Some(Bounds::new(point(px(700.), px(142.)), size(px(219.), px(298.)))),
+        );
+
+        // Extending past the pane bottom (issue 4536): clipped to pane bottom
+        let past_bottom = Bounds::new(point(px(700.), px(500.)), size(px(219.), px(232.)));
+        assert_eq!(
+            super::clipped_bounds(past_bottom, pane),
+            Some(Bounds::new(point(px(700.), px(500.)), size(px(219.), px(116.)))),
+        );
+
+        // Scrolled completely above the pane top: hidden instead of placed off-pane
+        let above_pane = Bounds::new(point(px(700.), px(-300.)), size(px(219.), px(420.)));
+        assert_eq!(super::clipped_bounds(above_pane, pane), None);
+
+        // Touching the edge with zero overlap or completely below the pane: hidden
+        let touching_top = Bounds::new(point(px(700.), px(-278.)), size(px(219.), px(420.)));
+        assert_eq!(super::clipped_bounds(touching_top, pane), None);
+        let below_pane = Bounds::new(point(px(700.), px(620.)), size(px(219.), px(232.)));
+        assert_eq!(super::clipped_bounds(below_pane, pane), None);
+        let empty = Bounds::new(point(px(700.), px(200.)), size(px(0.), px(100.)));
+        assert_eq!(super::clipped_bounds(empty, pane), None);
+    }
+
+    #[test]
+    fn switching_to_another_file_resets_preview_scroll_while_refreshing_the_same_path_keeps_it() {
+        use std::path::PathBuf;
+        let a = Some((PathBuf::from(r"C:\docs\a.pdf"), Entry::new("a.pdf", EntryKind::File, 100, 1, 0, 0)));
+        let a_grown = Some((PathBuf::from(r"C:\docs\a.pdf"), Entry::new("a.pdf", EntryKind::File, 200, 2, 0, 0)));
+        let b = Some((PathBuf::from(r"C:\docs\b.pdf"), Entry::new("b.pdf", EntryKind::File, 100, 1, 0, 0)));
+        assert!(super::should_reset_scroll(&a, &b));
+        assert!(super::should_reset_scroll(&a, &None));
+        assert!(super::should_reset_scroll(&None, &b));
+        assert!(!super::should_reset_scroll(&a, &a_grown));
+        assert!(!super::should_reset_scroll(&None, &None));
+    }
+}
+
+/// Whether the native preview host must stay hidden: either the pane is covered/closed or the
+/// hosting window itself is minimized/hidden (issue 4315).
+fn host_hidden(occluded: bool, window_hidden: bool) -> bool {
+    occluded || window_hidden
+}
+
+/// Whether switching the pane from `shown` to `next` should scroll back to the top.
+/// Selecting a different item starts at the top of its preview instead of inheriting a
+/// previous item's scroll position (issue 4758); refreshing the same path keeps it.
+fn should_reset_scroll(shown: &Option<(PathBuf, Entry)>, next: &Option<(PathBuf, Entry)>) -> bool {
+    shown.as_ref().map(|(p, _)| p) != next.as_ref().map(|(p, _)| p)
+}
+
+/// The part of `bounds` that lies inside `mask`, or `None` when clipped completely away.
+fn clipped_bounds(bounds: Bounds<Pixels>, mask: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
+    let shown = bounds.intersect(&mask);
+    (shown.size.width > px(0.) && shown.size.height > px(0.)).then_some(shown)
+}
+
+/// The part of a box that is shown: what the panes around it clip away is left out. A preview handler or the video draws in a
+/// window of its own, which no clipping of ours reaches, so it is placed over this part only, and hidden when scrolled or
+/// clipped completely out of view. WHY (issues 4536, 4758): in a short window or a scrolled preview pane the host window
+/// otherwise ran past its pane's edges or stayed visible off-pane at 1x1.
+fn visible_part(bounds: Bounds<Pixels>, window: &Window) -> Option<Bounds<Pixels>> {
+    clipped_bounds(bounds, window.content_mask().bounds)
 }

@@ -97,6 +97,35 @@ pub fn winrar() -> Option<PathBuf> {
 // ---------- passwords (remembered for this session only, never written to disk) ----------
 
 static PASSWORDS: Mutex<Option<HashMap<PathBuf, String>>> = Mutex::new(None);
+/// Whether encrypted archive passwords stay in memory for the session (issue 3484).
+static REMEMBER_PASSWORDS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Updates session password retention; turning it off wipes any passwords kept in memory right away (issue 3484).
+pub fn set_remember_passwords(remember: bool) {
+    REMEMBER_PASSWORDS.store(remember, std::sync::atomic::Ordering::Relaxed);
+    if !remember {
+        clear_passwords();
+    }
+}
+
+pub fn remember_passwords() -> bool {
+    REMEMBER_PASSWORDS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn clear_passwords() {
+    if let Some(m) = PASSWORDS.lock().unwrap().as_mut() {
+        m.clear();
+    }
+}
+
+/// Drops the password for `archive` once an operation has read it when session retention is off (issue 3484).
+pub fn forget_if_not_remembered(archive: &Path) {
+    if !remember_passwords() {
+        if let Some(m) = PASSWORDS.lock().unwrap().as_mut() {
+            m.remove(archive);
+        }
+    }
+}
 
 pub fn set_password(archive: &Path, pw: Option<String>) {
     {
@@ -212,7 +241,7 @@ pub fn is_writing(archive: &Path) -> bool {
 /// The end of an operation that rewrote `archive`, on the UI thread and however it ended (a cancelled rewrite has changed some of
 /// it): the caches are forgotten and every pane showing the archive or a folder in it is read again. No change notice can be waited
 /// for there — the panes' path is the archive file's — and the archive's date may not even move.
-fn finish_write(archive: &Path, cx: &mut gpui_kit::App) {
+fn finish_write(archive: &Path, cx: &mut gpui::App) {
     writing(archive, false);
     forget(archive);
     crate::workspace::reread_archive(archive, cx);
@@ -223,7 +252,7 @@ fn finish_write(archive: &Path, cx: &mut gpui_kit::App) {
 /// it and writing the copy back into the outer archive is not done. The edit is refused
 /// with a notice instead of quietly landing in the outer archive at the wrong place. The nested
 /// archive itself can still be renamed or deleted: its place is the outer archive.
-fn nested_refusal(cx: &mut gpui_kit::App, archive: &Path, place: &Path) -> bool {
+fn nested_refusal(cx: &mut gpui::App, archive: &Path, place: &Path) -> bool {
     if !nested_place(archive, place) {
         return false;
     }
@@ -234,7 +263,7 @@ fn nested_refusal(cx: &mut gpui_kit::App, archive: &Path, place: &Path) -> bool 
 }
 
 /// Paste / drop into an archive's folder view: adds `sources` under `inner`.
-pub fn add_into(cx: &mut gpui_kit::App, archive: PathBuf, inner: PathBuf, sources: Vec<PathBuf>) {
+pub fn add_into(cx: &mut gpui::App, archive: PathBuf, inner: PathBuf, sources: Vec<PathBuf>) {
     if nested_refusal(cx, &archive, &inner) {
         return;
     }
@@ -260,7 +289,7 @@ pub fn add_into(cx: &mut gpui_kit::App, archive: PathBuf, inner: PathBuf, source
 }
 
 /// F2 inside an archive: renames the entry (a folder renames everything below it).
-pub fn rename_inside(cx: &mut gpui_kit::App, archive: PathBuf, inner: String, new_name: String) {
+pub fn rename_inside(cx: &mut gpui::App, archive: PathBuf, inner: String, new_name: String) {
     if nested_refusal(cx, &archive, Path::new(&inner).parent().unwrap_or(Path::new(""))) {
         return;
     }
@@ -285,7 +314,7 @@ pub fn rename_inside(cx: &mut gpui_kit::App, archive: PathBuf, inner: String, ne
 }
 
 /// "New folder" inside an archive.
-pub fn mkdir_inside(cx: &mut gpui_kit::App, archive: PathBuf, inner_dir: String, name: String) {
+pub fn mkdir_inside(cx: &mut gpui::App, archive: PathBuf, inner_dir: String, name: String) {
     if nested_refusal(cx, &archive, Path::new(&inner_dir)) {
         return;
     }
@@ -323,7 +352,7 @@ pub fn unique_name(base: &str, ext: &str, taken: &[String]) -> String {
 }
 
 /// Delete inside an archive (selection of an archive's folder view).
-pub fn delete_inside(cx: &mut gpui_kit::App, archive: PathBuf, inners: Vec<String>) {
+pub fn delete_inside(cx: &mut gpui::App, archive: PathBuf, inners: Vec<String>) {
     if inners.iter().any(|i| nested_refusal(cx, &archive, Path::new(i).parent().unwrap_or(Path::new("")))) {
         return;
     }
@@ -348,7 +377,7 @@ pub fn delete_inside(cx: &mut gpui_kit::App, archive: PathBuf, inners: Vec<Strin
 }
 
 /// Asks for an archive's password; `then` runs once one was entered.
-pub fn ask_password(archive: PathBuf, wrong: bool, window: &mut gpui_kit::Window, cx: &mut gpui_kit::App, then: impl Fn(&mut gpui_kit::App) + 'static) {
+pub fn ask_password(archive: PathBuf, wrong: bool, window: &mut gpui::Window, cx: &mut gpui::App, then: impl Fn(&mut gpui::App) + 'static) {
     use crate::prompt::{Button, Kind};
     let msg = if wrong { t!("Parola yanlış. Tekrar deneyin.") } else { t!("Bu arşiv parola ile korunuyor.") };
     let name = rf_core::history::display_name(&archive);
@@ -446,7 +475,9 @@ fn listing(archive: &Path) -> anyhow::Result<Listing> {
             }
         }
     }
-    let l: Listing = Arc::new(rf_archive::list_with(archive, &options(archive))?);
+    let opts = options(archive);
+    forget_if_not_remembered(archive);
+    let l: Listing = Arc::new(rf_archive::list_with(archive, &opts)?);
     let mut g = LISTINGS.lock().unwrap();
     let c = g.get_or_insert_with(HashMap::new);
     if c.len() > 32 {
@@ -765,6 +796,10 @@ pub fn clean_temp() {
     clean_temp_in(&temp_root(), TEMP_MAX_BYTES);
 }
 
+/// A file beside the temp copies of a cut that waits for its paste (`shell_view::delete_once_moved`). The size limit leaves such a
+/// folder alone, whichever running rustyfiles cleans. The age limit does not: a mark left by a crash must not keep it for ever.
+pub(crate) const CUT_WAITS: &str = ".rustyfiles-cut-waits";
+
 fn clean_temp_in(root: &Path, max_bytes: u64) {
     let Ok(rd) = std::fs::read_dir(root) else { return };
     let old = std::time::Duration::from_secs(2 * 24 * 3600);
@@ -777,7 +812,7 @@ fn clean_temp_in(root: &Path, max_bytes: u64) {
         let made = m.created().or_else(|_| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
         if made.elapsed().is_ok_and(|a| a > old) {
             let _ = std::fs::remove_dir_all(e.path());
-        } else {
+        } else if !e.path().join(CUT_WAITS).exists() {
             folders.push((made, e.path(), folder_bytes(&e.path())));
         }
     }
@@ -795,7 +830,7 @@ fn clean_temp_in(root: &Path, max_bytes: u64) {
 
 /// Opens items inside archives: extracts just them (Status Center shows progress and errors),
 /// then opens each with its default app.
-pub fn open_items(cx: &mut gpui_kit::App, paths: Vec<PathBuf>) {
+pub fn open_items(cx: &mut gpui::App, paths: Vec<PathBuf>) {
     if paths.is_empty() {
         return;
     }
@@ -825,7 +860,7 @@ pub(crate) fn needs_extract(paths: &[PathBuf]) -> bool {
 /// through [`open_items`]. Open with gave the chosen program the path inside the archive and no
 /// such file exists on disk (issue 2995). Paths already on disk go to `action` at once on this
 /// thread so `action` must not block there.
-pub fn with_real_items(cx: &mut gpui_kit::App, paths: Vec<PathBuf>, action: impl FnOnce(Vec<PathBuf>) -> anyhow::Result<()> + Send + 'static) {
+pub fn with_real_items(cx: &mut gpui::App, paths: Vec<PathBuf>, action: impl FnOnce(Vec<PathBuf>) -> anyhow::Result<()> + Send + 'static) {
     if paths.is_empty() {
         return;
     }
@@ -852,7 +887,7 @@ pub fn with_real_items(cx: &mut gpui_kit::App, paths: Vec<PathBuf>, action: impl
 /// Ctrl+C on items inside an archive: the clipboard is emptied at once (a quick paste must not
 /// paste what was there before), the items are extracted, then the copies go on the clipboard
 /// unless something else was copied meanwhile. Cut copies: the archive is left as it is.
-pub fn copy_items(cx: &mut gpui_kit::App, paths: Vec<PathBuf>) {
+pub fn copy_items(cx: &mut gpui::App, paths: Vec<PathBuf>) {
     if paths.is_empty() {
         return;
     }
@@ -897,6 +932,11 @@ const LOOK_FOLLOW_MAX: u64 = 64 << 20;
 /// background) and DirectLook gets the real file; `follow` (selection moved) skips big members.
 pub fn look_send(path: PathBuf, size: u64, follow: bool) {
     use crate::look::ipc::{Msg, send};
+    if !follow {
+        // Grant foreground permission synchronously before spawning archive extraction so DirectLook
+        // can still take focus once the preview opens (issue 4445).
+        rf_win::look::win::allow_any_foreground();
+    }
     let msg = move |p: PathBuf| if follow { Msg::Follow(p) } else { Msg::Toggle(p) };
     if path.exists() || split(&path).is_none() {
         send(msg(path), !follow);
@@ -1373,5 +1413,49 @@ mod tests {
         assert!(base.join("middle").join("inner").join("copy.bin").exists());
         assert!(base.join("newest").join("inner").join("copy.bin").exists());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Issue 5263: a cut's copies were cleaned up before they were pasted.
+    #[test]
+    fn temp_clean_leaves_a_cut_that_waits_for_its_paste() {
+        let base = std::env::temp_dir().join(format!("rf-av-clean-cut-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for name in ["cut", "middle", "newest"] {
+            std::fs::create_dir_all(base.join(name)).unwrap();
+            std::fs::write(base.join(name).join("copy.bin"), vec![7u8; 40]).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        std::fs::write(base.join("cut").join(CUT_WAITS), b"").unwrap();
+        clean_temp_in(&base, 40);
+        assert!(base.join("cut").join("copy.bin").exists());
+        assert!(!base.join("middle").exists());
+        assert!(base.join("newest").join("copy.bin").exists());
+        std::fs::remove_file(base.join("cut").join(CUT_WAITS)).unwrap();
+        clean_temp_in(&base, 40);
+        assert!(!base.join("cut").exists(), "an ended cut is cleaned as before");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn disabling_password_retention_clears_and_forgets_passwords() {
+        let p = PathBuf::from("secret_test_3484.zip");
+        set_remember_passwords(true);
+        set_password(&p, Some("hunter2".into()));
+        assert_eq!(options(&p).password.as_deref(), Some("hunter2"));
+        forget_if_not_remembered(&p);
+        assert_eq!(options(&p).password.as_deref(), Some("hunter2"), "kept while retention is on");
+
+        // turning retention off wipes any cached password immediately
+        set_remember_passwords(false);
+        assert_eq!(options(&p).password, None);
+
+        // a one-shot password entered for an operation is dropped once consumed
+        set_password(&p, Some("once".into()));
+        assert_eq!(options(&p).password.as_deref(), Some("once"));
+        forget_if_not_remembered(&p);
+        assert_eq!(options(&p).password, None);
+
+        // restore default for other tests in the same process
+        set_remember_passwords(true);
     }
 }
