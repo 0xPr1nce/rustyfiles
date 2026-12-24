@@ -19,8 +19,8 @@ use crate::t;
 
 /// Pages kept rendered around the one in view.
 const KEEP: usize = 6;
-/// Page widths are rendered in steps of this many pixels (no re-render on every resize pixel).
-const WIDTH_STEP: f32 = 128.0;
+/// How long the window's width must stay the same before the pages are rendered again for it (no re-render on every resize pixel).
+const SETTLE: Duration = Duration::from_millis(150);
 const GAP: f32 = 12.0;
 const PAD: f32 = 16.0;
 
@@ -37,6 +37,23 @@ const SIZES_AT_ONCE: usize = 64;
 fn render_image(b: Bgra) -> Option<Arc<RenderImage>> {
     let buf = image::RgbaImage::from_raw(b.width, b.height, b.data)?;
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(buf)])))
+}
+
+/// The size of a page on the screen in device pixels: `avail` DIPs wide, but never larger than 2x the page's own size.
+///
+/// The page is rendered at exactly this size. It used to be rendered up to 128 px wider and shrunk to fit, which blurred its text at
+/// nearly every window width (issue 5563: 1024 px of page shown 928 px wide).
+fn page_pixels(avail: f32, (pw, ph): (f32, f32), scale: f32) -> (u32, u32) {
+    let w = (avail.min(pw * 2.0) * scale).round().max(1.0);
+    (w as u32, (w * ph / pw.max(1.0)).round().max(1.0) as u32)
+}
+
+/// Whether to ask for a page `want` pixels wide. While the window is being resized (not `settled`) a page keeps the picture it has,
+/// stretched, and one without a picture is asked for once only.
+fn asks_for(want: u32, have: Option<u32>, pending: &HashSet<(u32, u32)>, page: u32, settled: bool) -> bool {
+    have != Some(want)
+        && !pending.contains(&(page, want))
+        && (settled || (have.is_none() && !pending.iter().any(|(p, _)| *p == page)))
 }
 
 #[derive(Default)]
@@ -181,6 +198,10 @@ pub struct PdfView {
     images: HashMap<u32, (u32, Arc<RenderImage>)>,
     pending: HashSet<(u32, u32)>,
     req: mpsc::Sender<(u32, u32)>,
+    /// The window's width in device pixels at the last draw.
+    window_width: Option<u32>,
+    /// Waits for the window's width to stay the same (`SETTLE`); None once it has.
+    settling: Option<Task<()>>,
     _task: Task<()>,
 }
 
@@ -219,7 +240,7 @@ impl PdfView {
                 }
             }
         });
-        Self { sizes, error, list, images: HashMap::new(), pending: HashSet::new(), req, _task: task }
+        Self { sizes, error, list, images: HashMap::new(), pending: HashSet::new(), req, window_width: None, settling: None, _task: task }
     }
 
     /// Real sizes of pages that were assumed to be the first page's size: only pages that differ
@@ -252,17 +273,30 @@ impl PdfView {
         }
     }
 
+    /// Notes the window's width: after a change the pages are rendered again once it has stayed the same for `SETTLE`.
+    fn watch_width(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let now = (f32::from(window.bounds().size.width) * window.scale_factor()).round() as u32;
+        // (the first width is no change: the first pages are rendered at once)
+        if self.window_width.replace(now).is_none_or(|before| before == now) {
+            return;
+        }
+        self.settling = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SETTLE).await;
+            let _ = this.update(cx, |v, cx| {
+                v.settling = None;
+                cx.notify();
+            });
+        }));
+    }
+
     fn render_page(&mut self, ix: usize, window: &mut Window, _cx: &mut Context<Self>) -> AnyElement {
         let Some(&(pw, ph)) = self.sizes.get(ix) else { return div().into_any_element() };
         let avail = (f32::from(window.bounds().size.width) - 2.0 * PAD).max(100.0);
-        // shown at the window's width, never larger than 2x the page's own size
-        let w = avail.min(pw * 2.0);
-        let h = w * ph / pw.max(1.0);
         let scale = window.scale_factor();
-        let want = (((w * scale) / WIDTH_STEP).ceil() * WIDTH_STEP) as u32;
+        let (want, want_h) = page_pixels(avail, (pw, ph), scale);
         let page = ix as u32;
         let have = self.images.get(&page).map(|(width, img)| (*width, img.clone()));
-        if have.as_ref().is_none_or(|(width, _)| *width != want) && !self.pending.contains(&(page, want)) {
+        if asks_for(want, have.as_ref().map(|(width, _)| *width), &self.pending, page, self.settling.is_none()) {
             self.pending.insert((page, want));
             let _ = self.req.send((page, want));
         }
@@ -274,19 +308,20 @@ impl PdfView {
             .pb(px(if ix + 1 == self.sizes.len() { PAD } else { GAP }))
             .child(
                 div()
-                    .w(px(w))
-                    .h(px(h))
+                    .w(px(want as f32 / scale))
+                    .h(px(want_h as f32 / scale))
                     .bg(gpui::rgb(0xFFFFFF))
                     .shadow_md()
-                    // an older, smaller render stretches until the sharp one arrives
-                    .when_some(have, |d, (_, img)| d.child(gpui::img(img).size_full())),
+                    // an older render stretches until the sharp one arrives
+                    .when_some(have, |d, (_, img)| d.child(gpui::img(img).size_full().object_fit(ObjectFit::Fill))),
             )
             .into_any_element()
     }
 }
 
 impl Render for PdfView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.watch_width(window, cx);
         if let Some(e) = &self.error {
             return v_flex()
                 .size_full()
@@ -302,5 +337,34 @@ impl Render for PdfView {
             .bg(gpui::rgb(0x2B2B2B))
             .child(list(self.list.clone(), cx.processor(|this, ix, window, cx| this.render_page(ix, window, cx))).size_full())
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HashSet, asks_for, page_pixels};
+
+    /// Issue 5563: a page is rendered as wide as it is shown, not wider and shrunk, on a scaled display too.
+    #[test]
+    fn a_page_is_rendered_at_the_size_it_is_shown() {
+        let a4 = (793.7, 1122.5);
+        assert_eq!(page_pixels(928.0, a4, 1.0), (928, 1312));
+        assert_eq!(page_pixels(928.0, a4, 1.5), (1392, 1969));
+        assert_eq!(page_pixels(5000.0, a4, 1.0).0, 1587, "never larger than twice the page's own size");
+        assert_eq!(page_pixels(100.0, (0.0, 0.0), 1.0), (1, 1), "a page without a size");
+    }
+
+    #[test]
+    fn pages_are_rendered_again_once_the_window_has_its_new_width() {
+        let none = HashSet::new();
+        assert!(asks_for(900, None, &none, 0, true), "a page just opened");
+        assert!(!asks_for(900, Some(900), &none, 0, true), "already sharp");
+        assert!(asks_for(901, Some(900), &none, 0, true), "one pixel off is blurred too");
+        assert!(!asks_for(901, Some(900), &none, 0, false), "not on every pixel of a resize");
+        let asked = HashSet::from([(0, 900)]);
+        assert!(!asks_for(900, None, &asked, 0, true), "asked for once");
+        assert!(!asks_for(901, None, &asked, 0, false), "nor for every width a new page passes through");
+        assert!(asks_for(901, None, &asked, 1, false), "another page");
+        assert!(asks_for(901, None, &asked, 0, true), "the width it ends at");
     }
 }
