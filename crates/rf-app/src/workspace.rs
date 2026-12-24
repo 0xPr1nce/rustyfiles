@@ -949,6 +949,8 @@ pub struct Workspace {
     rail_hovering: bool,
     rail_intent: rf_win::dock::thin::Intent,
     preview_w: f32,
+    /// The width of the row the preview pane floats over, when the last frame floated it (issue 3408).
+    floating_preview_row: Option<f32>,
     /// The preview pane at the bottom: its height, the measured row and the debounced write (idle while the pane is at the right).
     preview_dock: preview_dock::Dock,
     /// Debounced settings write after a pane resize.
@@ -2912,6 +2914,7 @@ impl Workspace {
             rail_hovering: false,
             rail_intent: rf_win::dock::thin::Intent::default(),
             preview_w: prefs.preview_width.clamp(PREVIEW_MIN, PREVIEW_MAX),
+            floating_preview_row: None,
             preview_dock: preview_dock::Dock::new(prefs.preview_height),
             _width_save: None,
             session_name: None,
@@ -6576,8 +6579,7 @@ impl Workspace {
         } else {
             // (the list keeps its minimum width beside the pane and the sidebar)
             let side = if !self.sidebar_open { 0. } else if self.sidebar_rail { RAIL_W } else { self.sidebar_w };
-            let room = (self.viewport_w - side - rf_core::previewpane::LIST_MIN_W).max(PREVIEW_MIN);
-            w.clamp(PREVIEW_MIN, room.min(PREVIEW_MAX))
+            w.clamp(PREVIEW_MIN, preview_drag_max(self.floating_preview_row, self.viewport_w, side))
         };
         let cur = if sidebar { &mut self.sidebar_w } else { &mut self.preview_w };
         if (*cur - w).abs() < 0.5 {
@@ -10658,6 +10660,18 @@ const PREVIEW_MIN: f32 = 220.;
 /// The widest a saved preview width is taken. While it is dragged the pane may grow as far as the list keeps its own minimum width
 /// (720 px used to be the end: too narrow to read a whole PDF page, a user asked on Threads, 2026-11-18).
 const PREVIEW_MAX: f32 = 2400.;
+/// The list left in sight beside a floating preview pane, which lies over it.
+const FLOATING_PREVIEW_EDGE: f32 = 40.;
+
+/// How wide the preview pane may be dragged. A floating pane (`floating_row`: the row it floats over) stops where it is drawn, not
+/// where a docked one would, or a click on its edge snapped it back to the docked limit (issue 3408).
+fn preview_drag_max(floating_row: Option<f32>, viewport_w: f32, side: f32) -> f32 {
+    let room = match floating_row {
+        Some(row) => row - FLOATING_PREVIEW_EDGE,
+        None => viewport_w - side - rf_core::previewpane::LIST_MIN_W,
+    };
+    room.clamp(PREVIEW_MIN, PREVIEW_MAX)
+}
 
 /// Drag payloads for the pane edges.
 #[derive(Clone)]
@@ -12292,6 +12306,7 @@ impl Render for Workspace {
         let main_row_width = (self.viewport_w - content_side_used - content_left_border_w - content_right_inset_w).max(0.);
         let narrow_mode = cx.global::<crate::settings::Settings>().preview_narrow_mode;
         let floating_preview = !preview_bottom && !room_for_preview && narrow_mode == crate::settings::NarrowPreviewMode::Float;
+        self.floating_preview_row = floating_preview.then_some(main_row_width);
         let force_normal_preview = narrow_mode == crate::settings::NarrowPreviewMode::Normal
             && normal_narrow_preview_fits(preview_bottom, room_for_preview, main_row_width);
         let has_room = room_for_preview || floating_preview || force_normal_preview;
@@ -12408,7 +12423,7 @@ impl Render for Workspace {
             let pair = self.preview_pair(cx);
             self.preview.update(cx, |pv, cx| pv.set_pair(pair, cx));
             if floating_preview {
-                let pw = self.preview_w.min((main_row_width - 40.).max(PREVIEW_MIN)).min(main_row_width);
+                let pw = self.preview_w.min((main_row_width - FLOATING_PREVIEW_EDGE).max(PREVIEW_MIN)).min(main_row_width);
                 Some(
                     div()
                         .w(px(pw))
@@ -13594,7 +13609,7 @@ mod responsive_chrome_tests {
     use super::{
         CONTENT_BORDER_W, CONTENT_CARD_RIGHT_MARGIN_W, NARROW_PREVIEW_LIST_MIN_W, SESSION_LABEL_MAX_W, SHELF_MIN_W,
         SHELF_W, STATUS_CENTER_BUTTON_W, TAB_MIN_W, TITLEBAR_LEAD, TITLEBAR_NEW_TAB_SIZE, TITLEBAR_WINDOW_BUTTONS_W, VTAB_COLLAPSED_W,
-        docked_right_preview_width, normal_narrow_preview_fits, session_label_max_width, session_text_width, shelf_width,
+        PREVIEW_MIN, preview_drag_max, docked_right_preview_width, normal_narrow_preview_fits, session_label_max_width, session_text_width, shelf_width,
         should_scroll_active_tab, titlebar_content_width, titlebar_session_label_max_width, titlebar_tabs_width, toolbar_chrome,
     };
 
@@ -13608,6 +13623,13 @@ mod responsive_chrome_tests {
         assert_eq!(shelf_width(true, content_row_at_min_shelf, 0.), Some(SHELF_MIN_W));
         assert_eq!(shelf_width(true, content_row_at_full_shelf, 0.), Some(SHELF_W));
         assert_eq!(shelf_width(false, content_row_at_full_shelf, 0.), None);
+    }
+
+    #[test]
+    fn a_floating_preview_pane_is_dragged_as_far_as_it_is_drawn() {
+        // issue 3408: a 900 px row floats the pane up to 860 px; a docked one stops where the list keeps its minimum
+        assert_eq!(preview_drag_max(Some(900.), 1100., 200.), 860.);
+        assert_eq!(preview_drag_max(None, 1100., 200.), (1100. - 200. - rf_core::previewpane::LIST_MIN_W).max(PREVIEW_MIN));
     }
 
     #[test]
