@@ -487,9 +487,11 @@ fn camera_jpeg(path: &Path, max_side: u32, detail: Option<(u8, (u32, u32))>) -> 
         let mut bytes = vec![0; len as usize];
         if read_at(&mut file, u64::from(offset), &mut bytes).is_ok() {
             if let Some((orientation, size)) = detail {
-                let mut decoded = with_image_crate_frames(&bytes, max_side, orientation, shrink_raw_preview, false, true).ok()?;
+                let Ok(mut decoded) = with_image_crate_frames(&bytes, max_side, orientation, shrink_raw_preview, false, true) else {
+                    continue;
+                };
                 if decoded.orientation != orientation || !same_raw_aspect(size, (decoded.width, decoded.height)) {
-                    return None;
+                    continue;
                 }
                 decoded.source = DecodedSource::EmbeddedJpeg;
                 return Some(decoded);
@@ -974,30 +976,58 @@ mod tests {
     #[test]
     fn arw_detail_needs_a_larger_jpeg_with_the_same_crop() {
         let path = std::env::temp_dir().join(format!("rf-camera-detail-{}.arw", std::process::id()));
-        let mut bytes = b"II\x2a\0\x08\0\0\0".to_vec();
         let mut jpeg = Vec::new();
         image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
             .encode(&vec![64; 2400 * 1600 * 3], 2400, 1600, image::ExtendedColorType::Rgb8)
             .unwrap();
-        bytes.extend(2_u16.to_le_bytes());
-        for (tag, value) in [(513_u16, 38_u32), (514, jpeg.len() as u32)] {
-            bytes.extend(tag.to_le_bytes());
-            bytes.extend(4_u16.to_le_bytes());
-            bytes.extend(1_u32.to_le_bytes());
-            bytes.extend(value.to_le_bytes());
-        }
-        bytes.extend(0_u32.to_le_bytes());
-        bytes.extend(jpeg);
-        std::fs::write(&path, bytes).unwrap();
+        let write_previews = |images: &[&[u8]]| {
+            let mut bytes = b"II\x2a\0\x08\0\0\0".to_vec();
+            let mut offset = 8 + 30 * images.len() as u32;
+            for (i, image) in images.iter().enumerate() {
+                bytes.extend(2_u16.to_le_bytes());
+                for (tag, value) in [(513_u16, offset), (514, image.len() as u32)] {
+                    bytes.extend(tag.to_le_bytes());
+                    bytes.extend(4_u16.to_le_bytes());
+                    bytes.extend(1_u32.to_le_bytes());
+                    bytes.extend(value.to_le_bytes());
+                }
+                let next = if i + 1 == images.len() { 0 } else { 8 + 30 * (i as u32 + 1) };
+                bytes.extend(next.to_le_bytes());
+                offset += image.len() as u32;
+            }
+            for image in images {
+                bytes.extend_from_slice(image);
+            }
+            std::fs::write(&path, bytes).unwrap();
+        };
+        write_previews(&[&jpeg]);
         let portrait = decode_raw_detail(&path, 2048, 6, (800, 1200));
         let crop = camera_jpeg(&path, 2048, Some((1, (1024, 768))));
         let small = camera_jpeg(&path, 2048, Some((1, (1600, 1067))));
+        // Equal dimensions put the last offset first. Its headers pass the size check
+        // but it references a missing quantization table. The next JPEG forces landscape.
+        let mut broken = jpeg.clone();
+        let frame = broken.windows(2).position(|b| b == [0xff, 0xc0]).unwrap();
+        broken[frame + 12] = 3;
+        let header = image::ImageReader::with_format(Cursor::new(&broken), image::ImageFormat::Jpeg);
+        assert_eq!(header.into_dimensions().unwrap(), (2400, 1600));
+        assert!(with_image_crate(&broken, 2048).is_err());
+        let mut landscape = jpeg[..2].to_vec();
+        landscape.extend_from_slice(b"\xff\xe1\0\x22Exif\0\0II\x2a\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x01\0\0\0\0\0\0\0");
+        landscape.extend_from_slice(&jpeg[2..]);
+        assert_eq!(with_image_crate_oriented(&landscape, 2048, 6, shrink_raw_preview).unwrap().orientation, 1);
+        write_previews(&[&landscape, &broken]);
+        let rejected = camera_jpeg(&path, 2048, Some((6, (800, 1200))));
+        write_previews(&[&jpeg, &landscape, &broken]);
+        let recovered = camera_jpeg(&path, 2048, Some((6, (800, 1200))));
         std::fs::remove_file(path).unwrap();
         let d = portrait.unwrap();
         assert_eq!(d.source, DecodedSource::EmbeddedJpeg);
         assert_eq!((d.width, d.height, d.orientation), (1600, 2400, 6));
         assert_eq!((d.frames[0].0.width, d.frames[0].0.height), (1365, 2048));
-        assert!(crop.is_none() && small.is_none());
+        assert!(crop.is_none() && small.is_none() && rejected.is_none());
+        let recovered = recovered.unwrap();
+        assert_eq!((recovered.width, recovered.height, recovered.orientation), (1600, 2400, 6));
     }
 
     #[test]
