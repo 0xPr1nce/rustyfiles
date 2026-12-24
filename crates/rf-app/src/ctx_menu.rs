@@ -2470,9 +2470,19 @@ fn with_packaged(packaged: Vec<Packaged>, rest: Pending, prefs: &crate::settings
     Pending::Ready(Rc::new(items))
 }
 
+/// Whether the entry `saved` in `hidden_commands` hides the command listed as `key`. An entry saved while a damaged name was
+/// still shown as is ("�� emeditor ��", issue 5498) hides the command under its readable name too.
+pub(crate) fn hides(saved: &str, key: &str) -> bool {
+    let readable = rf_win::ctxmenu::readable_label(saved);
+    saved == key || (readable != saved && plain_title(readable) == key)
+}
+
 /// Whether `it` is one of the commands hidden one by one in Settings › Menu (`hidden_commands`).
 fn is_hidden_command(it: &Item, prefs: &crate::settings::MenuPrefs, names: &[String]) -> bool {
-    item_title(it).is_some_and(|t| prefs.hidden_commands.contains(&command_key(&t, names).0))
+    item_title(it).is_some_and(|t| {
+        let key = command_key(&t, names).0;
+        prefs.hidden_commands.iter().any(|h| hides(h, &key))
+    })
 }
 
 /// The shell's rows of a sidebar entry's menu without the commands hidden one by one. WHY (Discord thread 1581357513176125450): a
@@ -2740,7 +2750,7 @@ mod terminal_tests {
 
 #[cfg(test)]
 mod program_commands_tests {
-    use super::{Packaged, item_title, plain_title, with_packaged, without_hidden_commands};
+    use super::{Packaged, command_key, hides, item_title, plain_title, with_packaged, without_hidden_commands};
     use crate::fluent_menu::{Item, MenuIcon, Pending};
     use crate::settings::{MenuPrefs, ProgramCommands};
     use std::rc::Rc;
@@ -2750,6 +2760,20 @@ mod program_commands_tests {
             Pending::Ready(v) => v.iter().map(|it| item_title(it).unwrap_or_else(|| "-".into())).collect(),
             _ => vec!["(not ready)".into()],
         }
+    }
+
+    #[test]
+    fn a_command_hidden_under_its_damaged_name_stays_hidden() {
+        // issue 5498: the menu listed "�� EmEditor... ��" and Settings saved that; the row now reads "EmEditor..."
+        let saved = command_key("\u{FFFD}\u{FFFD} EmEditor... \u{FFFD}\u{FFFD}", &[]).0;
+        let prefs = MenuPrefs { hidden_commands: vec![saved.clone()], ..Default::default() };
+        let rows = vec![Item::action("EmEditor...", MenuIcon::None, |_, _| {}), Item::action("Hashes", MenuIcon::None, |_, _| {})];
+        assert_eq!(titles(&Pending::Ready(Rc::new(without_hidden_commands(rows, &prefs, &[])))), ["Hashes"]);
+        // Settings tells it is the same command, so a click on it shows it again
+        assert!(hides(&saved, "emeditor"));
+        assert!(!hides(&saved, "hashes"));
+        // damage inside a name is part of it, as before
+        assert!(!hides("em\u{FFFD}editor", "emeditor"));
     }
 
     #[test]

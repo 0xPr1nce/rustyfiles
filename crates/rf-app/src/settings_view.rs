@@ -2991,8 +2991,8 @@ fn hidden_commands_card(p: &Palette, s: &Settings) -> AnyElement {
     use crate::ctx_menu::CommandOrigin;
     let mut all: Vec<(String, String, Option<CommandOrigin>)> = crate::ctx_menu::seen_commands().into_iter().map(|(k, shown, o)| (k, shown, Some(o))).collect();
     for h in &s.menu.hidden_commands {
-        if !all.iter().any(|(k, _, _)| k == h) {
-            all.push((h.clone(), h.clone(), None));
+        if !all.iter().any(|(k, _, _)| crate::ctx_menu::hides(h, k)) {
+            all.push((h.clone(), rf_win::ctxmenu::readable_label(h).to_string(), None));
         }
     }
     all.sort_by(|a, b| a.0.cmp(&b.0));
@@ -3001,7 +3001,7 @@ fn hidden_commands_card(p: &Palette, s: &Settings) -> AnyElement {
         row = row.child(div().text_sm().text_color(p.text_tertiary).child(t!("Henüz bir menü açılmadı")));
     }
     for (i, (key, shown, origin)) in all.into_iter().enumerate() {
-        let off = s.menu.hidden_commands.contains(&key);
+        let off = s.menu.hidden_commands.iter().any(|h| crate::ctx_menu::hides(h, &key));
         let tip: SharedString = match origin {
             Some(CommandOrigin::NewMenu) => t!("Windows 11'in yeni menüsünden").into(),
             Some(CommandOrigin::Classic) => t!("Klasik menüden").into(),
@@ -3029,7 +3029,7 @@ fn hidden_commands_card(p: &Palette, s: &Settings) -> AnyElement {
                     let key = key.clone();
                     settings::update(cx, move |s| {
                         if off {
-                            s.menu.hidden_commands.retain(|h| *h != key);
+                            s.menu.hidden_commands.retain(|h| !crate::ctx_menu::hides(h, &key));
                         } else if !s.menu.hidden_commands.contains(&key) {
                             s.menu.hidden_commands.push(key);
                         }
