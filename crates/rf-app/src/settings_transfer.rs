@@ -22,6 +22,7 @@ pub const PROGRAM_KEYS: &[&str] = &[
     "terminal_path",
     "terminal_arguments",
     "text_editor_path",
+    "docx_template",
     "quicklook_path",
     "open_rules",
     "toolbar_commands",
@@ -181,6 +182,7 @@ s.recent_hidden = old.recent_hidden.clone();
                     s.terminal_profile = old.terminal_profile.clone();
                     s.terminal_arguments = old.terminal_arguments.clone();
                     s.text_editor_path = old.text_editor_path.clone();
+                    s.docx_template = old.docx_template.clone();
                     s.quicklook_path = old.quicklook_path.clone();
                     s.open_rules = old.open_rules.clone();
                     s.toolbar_commands = old.toolbar_commands.clone();

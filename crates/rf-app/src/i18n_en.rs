@@ -3980,6 +3980,9 @@ pub const EN: &[(&str, &str)] = &[
     ("Seçimi genişletme", "Extending the selection"),
     // The layout direction chosen apart from the language (issue 4866)
     ("Yerleşim yönü", "Layout direction"),
+    // DOCX conversion template (Advanced > Developer)
+    ("DOCX şablonu", "DOCX template"),
+    ("DOCX şablonu seç", "Choose DOCX template"),
 ];
 
 

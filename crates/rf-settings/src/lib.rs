@@ -2083,6 +2083,9 @@ pub struct Settings {
     /// Git status in the list (the column, the mark after a name, the commit columns) inside repositories (on). Off: no Git command
     /// is run for the list at all (Discussion 734: a Downloads folder inside a repository showed marks its owner never wanted).
     pub git_integration: bool,
+    /// A reference `.docx` whose styles, theme, fonts and page setup the DOCX writer uses for Markdown, HTML and text; empty: the
+    /// built-in layout.
+    pub docx_template: String,
 
     // ---- Advanced
     pub show_flatten: bool,
@@ -2938,6 +2941,7 @@ impl Default for Settings {
             text_editor_path: String::new(),
             git_path: String::new(),
             git_integration: true,
+            docx_template: String::new(),
             show_flatten: false,
             space_quicklook: false,
             quicklook_path: String::new(),
