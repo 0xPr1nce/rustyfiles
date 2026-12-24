@@ -2721,6 +2721,7 @@ fn apply_reloaded(fresh: Option<Settings>, stamp: Option<SystemTime>, cx: &mut A
     }
     fresh.apply_side_effects();
     let new = Prefs::of(&fresh);
+    rf_win::dock::attention::set_ignored(fresh.dock_ignore_attention);
     cx.set_global(fresh);
     // The desktop follows the file manager's font, even while a dock panel has its own input theme.
     if super::parts::runs(cx.global::<Settings>(), super::parts::Part::Desktop) {
@@ -3085,6 +3086,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
     super::look::set_text_color(prefs.text_color);
     super::look::set_plain(prefs.effective_plain());
     super::thin::set_window_titles(prefs.window_titles);
+    rf_win::dock::attention::set_ignored(cx.global::<Settings>().dock_ignore_attention);
     super::look::set_opacity(prefs.opacity);
     rf_win::glass::set_tint_opacity_override(prefs.opacity.map(|v| f32::from(v) / 100.0));
     super::backdrop::set_adaptive(cx.global::<Settings>().dock_adaptive_tone);
