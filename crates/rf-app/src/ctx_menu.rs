@@ -516,14 +516,15 @@ impl FolderView {
                     self.images.update(cx, |images, cx| images.shell_icon_ui(&parsing, 16, cx))
                 })
                 .map(MenuIcon::Image)
-                // Settings › "Windows' icons while pictures load": while that one is on its way, the icon its row shows (one per type,
-                // most often at hand already), or none; never ours
+                // while that one is on its way, the icon its row shows, which is most often at hand already (issues 3393, 3571: the
+                // menu is built once, so its first opening showed a plain outline); with Settings › "Windows' icons while pictures
+                // load", none rather than ours when the row has none either
                 .or_else(|| {
-                    let first_is_dir = single_dir || items.first().is_some_and(|p| p.is_dir());
-                    if !crate::settings::windows_placeholder_icons_for(first_is_dir) {
-                        return None;
+                    if let Some(img) = items.first().and_then(|p| self.row_icon_of(p, cx)) {
+                        return Some(MenuIcon::Image(img));
                     }
-                    Some(items.first().and_then(|p| self.row_icon_of(p, cx)).map(MenuIcon::Image).unwrap_or(MenuIcon::None))
+                    let first_is_dir = single_dir || items.first().is_some_and(|p| p.is_dir());
+                    crate::settings::windows_placeholder_icons_for(first_is_dir).then_some(MenuIcon::None)
                 })
                 .unwrap_or_else(|| {
                     if single_dir {
@@ -814,14 +815,22 @@ impl FolderView {
             v.push(Item::action(t!("Yazı tipini yükle"), icon(L::Type), move |w, cx| {
                 let fonts = fonts.clone();
                 let title = format!("{} {}", t!("Yazı tipi yükleniyor:"), crate::i18n::items(fonts.len()));
-                crate::status_center::start_with(cx, title, move |_| {
-                    for f in &fonts {
+                crate::status_center::start_with(cx, title, move |t| {
+                    let total = fonts.len() as u32;
+                    let installed = fonts.iter().enumerate().try_for_each(|(done, f)| {
+                        // Cancel stops between two fonts (issue 5672)
+                        if t.cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                            return Ok(());
+                        }
+                        (t.on_progress)(total, done as u32, f.file_name().map(|n| n.to_string_lossy().into_owned()));
                         // (a font inside an archive is installed from a copy extracted first)
                         let real = if f.exists() { Some(f.clone()) } else { crate::archive_view::real_copy(f) };
                         let real = real.ok_or_else(|| anyhow::anyhow!("{}", t!("Arşivden çıkarılamadı")))?;
-                        rf_win::fileactions::install_font_for_user(&real)?;
-                    }
-                    Ok(true)
+                        rf_win::fileactions::install_font_for_user(&real).map(drop)
+                    });
+                    // (also after a failure: the fonts before it are installed)
+                    rf_win::fileactions::fonts_changed();
+                    installed.map(|()| !t.cancel.load(std::sync::atomic::Ordering::Relaxed))
                 }, None);
                 let _ = w;
             }));

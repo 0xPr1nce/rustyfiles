@@ -188,8 +188,8 @@ pub fn set_wallpaper(path: &Path) -> anyhow::Result<()> {
 }
 
 /// Installs a font for the current user: copies it into
-/// `%LOCALAPPDATA%\Microsoft\Windows\Fonts`, registers it under HKCU and tells running apps.
-/// Returns the installed copy.
+/// `%LOCALAPPDATA%\Microsoft\Windows\Fonts` and registers it under HKCU. Running apps are told
+/// by [`fonts_changed`], once after the last font. Returns the installed copy.
 pub fn install_font_for_user(path: &Path) -> anyhow::Result<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA").ok_or_else(|| anyhow::anyhow!("LOCALAPPDATA yok"))?;
     let dir = PathBuf::from(base).join("Microsoft").join("Windows").join("Fonts");
@@ -211,9 +211,16 @@ pub fn install_font_for_user(path: &Path) -> anyhow::Result<PathBuf> {
     let w = wide(&dest);
     unsafe {
         AddFontResourceW(PCWSTR(w.as_ptr()));
-        let _ = SendMessageTimeoutW(HWND_BROADCAST, WM_FONTCHANGE, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 1000, None);
     }
     Ok(dest)
+}
+
+/// Tells running apps the fonts changed. The broadcast waits on every window, so it is sent once
+/// for a whole batch and not per font (issue 5672: thousands of fonts took very long).
+pub fn fonts_changed() {
+    unsafe {
+        let _ = SendMessageTimeoutW(HWND_BROADCAST, WM_FONTCHANGE, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 1000, None);
+    }
 }
 
 #[cfg(test)]

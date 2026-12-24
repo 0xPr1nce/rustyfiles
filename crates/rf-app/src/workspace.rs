@@ -958,6 +958,8 @@ pub struct Workspace {
     rail_hovering: bool,
     rail_intent: rf_win::dock::thin::Intent,
     preview_w: f32,
+    /// The width of the row the preview pane floats over, when the last frame floated it (issue 3408).
+    floating_preview_row: Option<f32>,
     /// The preview pane at the bottom: its height, the measured row and the debounced write (idle while the pane is at the right).
     preview_dock: preview_dock::Dock,
     /// Debounced settings write after a pane resize.
@@ -3061,6 +3063,7 @@ impl Workspace {
             rail_hovering: false,
             rail_intent: rf_win::dock::thin::Intent::default(),
             preview_w: prefs.preview_width.clamp(PREVIEW_MIN, PREVIEW_MAX),
+            floating_preview_row: None,
             preview_dock: preview_dock::Dock::new(prefs.preview_height),
             _width_save: None,
             session_name: None,
@@ -6401,6 +6404,8 @@ impl Workspace {
                     .children(session_label)
                     .children(tabs)
                     .children(new_tab)
+                    // (no `occlude`: it is part of the title bar, which moves the window)
+                    .when(!vertical_tabs, |d| d.child(div().flex_shrink_0().h_full().w(px(titlebar_drag_width(self.viewport_w)))))
                     // a tab let go of on the bar's empty part, after the last tab, goes to the end (Discord, 2026-12-23: it did
                     // nothing). A tab under the pointer takes the drop first; this is no window-moving hitbox (no occlude). Not with
                     // the tabs in a column: those are not on this bar.
@@ -6805,8 +6810,7 @@ impl Workspace {
         } else {
             // (the list keeps its minimum width beside the pane and the sidebar)
             let side = if !self.sidebar_open { 0. } else if self.sidebar_rail { RAIL_W } else { self.sidebar_w };
-            let room = (self.viewport_w - side - rf_core::previewpane::LIST_MIN_W).max(PREVIEW_MIN);
-            w.clamp(PREVIEW_MIN, room.min(PREVIEW_MAX))
+            w.clamp(PREVIEW_MIN, preview_drag_max(self.floating_preview_row, self.viewport_w, side))
         };
         let cur = if sidebar { &mut self.sidebar_w } else { &mut self.preview_w };
         if (*cur - w).abs() < 0.5 {
@@ -10723,6 +10727,9 @@ fn format_selection_status(
 const TITLEBAR_LEAD: f32 = 32.;
 const TITLEBAR_WINDOW_BUTTONS_W: f32 = 150.;
 const TITLEBAR_NEW_TAB_SIZE: f32 = 28.;
+/// See `titlebar_drag_width`.
+const TITLEBAR_DRAG_W: f32 = 40.;
+const TITLEBAR_DRAG_FROM_W: f32 = 400.;
 const SESSION_LABEL_MAX_W: f32 = 180.;
 const SESSION_ICON_SIZE: f32 = 13.;
 /// New tab: the "+" box grows to a tab, then the next "+" slides out from behind it.
@@ -11067,7 +11074,13 @@ fn equal_tab_width(strip_width: f32, tabs: usize, gap: f32) -> f32 {
 fn titlebar_tabs_width(viewport_width: f32, session_label_width: Option<f32>, control_margin: f32) -> f32 {
     let titlebar_width = titlebar_content_width(viewport_width, 0.);
     let session_label_width = session_label_width.map_or(0., |width| width + control_margin);
-    (titlebar_width - TITLEBAR_LEAD - TITLEBAR_NEW_TAB_SIZE - control_margin - session_label_width).max(0.)
+    (titlebar_width - TITLEBAR_LEAD - TITLEBAR_NEW_TAB_SIZE - control_margin - session_label_width - titlebar_drag_width(viewport_width)).max(0.)
+}
+
+/// The bare strip kept after the "+" button: with many tabs they filled the whole bar and there was nothing left to move the window by
+/// (issue 3740). None in a very narrow window, which has no room to give.
+fn titlebar_drag_width(viewport_width: f32) -> f32 {
+    if titlebar_content_width(viewport_width, 0.) >= TITLEBAR_DRAG_FROM_W { TITLEBAR_DRAG_W } else { 0. }
 }
 
 fn should_scroll_active_tab(last_scrolled_tab: Option<usize>, active_tab: usize, last_strip_width: f32, strip_width: f32) -> bool {
@@ -11153,6 +11166,18 @@ const PREVIEW_MIN: f32 = 220.;
 /// The widest a saved preview width is taken. While it is dragged the pane may grow as far as the list keeps its own minimum width
 /// (720 px used to be the end: too narrow to read a whole PDF page, a user asked on Threads, 2026-11-18).
 const PREVIEW_MAX: f32 = 2400.;
+/// The list left in sight beside a floating preview pane, which lies over it.
+const FLOATING_PREVIEW_EDGE: f32 = 40.;
+
+/// How wide the preview pane may be dragged. A floating pane (`floating_row`: the row it floats over) stops where it is drawn, not
+/// where a docked one would, or a click on its edge snapped it back to the docked limit (issue 3408).
+fn preview_drag_max(floating_row: Option<f32>, viewport_w: f32, side: f32) -> f32 {
+    let room = match floating_row {
+        Some(row) => row - FLOATING_PREVIEW_EDGE,
+        None => viewport_w - side - rf_core::previewpane::LIST_MIN_W,
+    };
+    room.clamp(PREVIEW_MIN, PREVIEW_MAX)
+}
 
 /// Drag payloads for the pane edges.
 #[derive(Clone)]
@@ -12841,6 +12866,7 @@ impl Render for Workspace {
         let main_row_width = (self.viewport_w - content_side_used - content_left_border_w - content_right_inset_w).max(0.);
         let narrow_mode = cx.global::<crate::settings::Settings>().preview_narrow_mode;
         let floating_preview = !preview_bottom && !room_for_preview && narrow_mode == crate::settings::NarrowPreviewMode::Float;
+        self.floating_preview_row = floating_preview.then_some(main_row_width);
         let force_normal_preview = narrow_mode == crate::settings::NarrowPreviewMode::Normal
             && normal_narrow_preview_fits(preview_bottom, room_for_preview, main_row_width);
         let has_room = room_for_preview || floating_preview || force_normal_preview;
@@ -12957,7 +12983,7 @@ impl Render for Workspace {
             let pair = self.preview_pair(cx);
             self.preview.update(cx, |pv, cx| pv.set_pair(pair, cx));
             if floating_preview {
-                let pw = self.preview_w.min((main_row_width - 40.).max(PREVIEW_MIN)).min(main_row_width);
+                let pw = self.preview_w.min((main_row_width - FLOATING_PREVIEW_EDGE).max(PREVIEW_MIN)).min(main_row_width);
                 Some(
                     div()
                         .w(px(pw))
@@ -14146,8 +14172,8 @@ mod responsive_chrome_tests {
     use super::{
         CONTENT_BORDER_W, CONTENT_CARD_RIGHT_MARGIN_W, NARROW_PREVIEW_LIST_MIN_W, SESSION_LABEL_MAX_W, SHELF_MIN_W,
         SHELF_W, STATUS_CENTER_BUTTON_W, TAB_MIN_W, TITLEBAR_LEAD, TITLEBAR_NEW_TAB_SIZE, TITLEBAR_WINDOW_BUTTONS_W, VTAB_COLLAPSED_W,
-        docked_right_preview_width, normal_narrow_preview_fits, session_label_max_width, session_text_width, shelf_width,
-        should_scroll_active_tab, titlebar_content_width, titlebar_session_label_max_width, titlebar_tabs_width, toolbar_chrome,
+        PREVIEW_MIN, preview_drag_max, docked_right_preview_width, normal_narrow_preview_fits, session_label_max_width, session_text_width, shelf_width,
+        should_scroll_active_tab, titlebar_content_width, TITLEBAR_DRAG_W, titlebar_session_label_max_width, titlebar_tabs_width, toolbar_chrome,
     };
 
     #[test]
@@ -14160,6 +14186,13 @@ mod responsive_chrome_tests {
         assert_eq!(shelf_width(true, content_row_at_min_shelf, 0.), Some(SHELF_MIN_W));
         assert_eq!(shelf_width(true, content_row_at_full_shelf, 0.), Some(SHELF_W));
         assert_eq!(shelf_width(false, content_row_at_full_shelf, 0.), None);
+    }
+
+    #[test]
+    fn a_floating_preview_pane_is_dragged_as_far_as_it_is_drawn() {
+        // issue 3408: a 900 px row floats the pane up to 860 px; a docked one stops where the list keeps its minimum
+        assert_eq!(preview_drag_max(Some(900.), 1100., 200.), 860.);
+        assert_eq!(preview_drag_max(None, 1100., 200.), (1100. - 200. - rf_core::previewpane::LIST_MIN_W).max(PREVIEW_MIN));
     }
 
     #[test]
@@ -14238,7 +14271,7 @@ mod responsive_chrome_tests {
     fn titlebar_tab_width_accounts_for_the_new_tab_button_with_its_padding() {
         for margin in [3., 4., 6.] {
             let tabs = titlebar_tabs_width(1000., None, margin);
-            assert_eq!(tabs + TITLEBAR_LEAD + TITLEBAR_NEW_TAB_SIZE + margin + TITLEBAR_WINDOW_BUTTONS_W, 1000.);
+            assert_eq!(tabs + TITLEBAR_LEAD + TITLEBAR_NEW_TAB_SIZE + margin + TITLEBAR_DRAG_W + TITLEBAR_WINDOW_BUTTONS_W, 1000.);
         }
     }
 
@@ -14249,7 +14282,7 @@ mod responsive_chrome_tests {
             assert_eq!(label, expected_label);
             let strip = titlebar_tabs_width(600., Some(label), margin);
             let tabs = 2. * (super::equal_tab_width(strip, 2, margin) + margin);
-            assert_eq!(tabs + margin + label + TITLEBAR_LEAD + margin + TITLEBAR_NEW_TAB_SIZE + TITLEBAR_WINDOW_BUTTONS_W, 600.);
+            assert_eq!(tabs + margin + label + TITLEBAR_LEAD + margin + TITLEBAR_NEW_TAB_SIZE + TITLEBAR_DRAG_W + TITLEBAR_WINDOW_BUTTONS_W, 600.);
         }
     }
 
