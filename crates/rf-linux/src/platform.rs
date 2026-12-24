@@ -1327,6 +1327,8 @@ pub mod fileactions {
         p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("iso"))
     }
     pub fn has_verb(_p: &Path, _verb: &str) -> bool { false }
+    pub fn can_print(_p: &Path) -> bool { false }
+    pub fn print(_owner: isize, _files: Vec<PathBuf>, _screen: (i32, i32)) -> anyhow::Result<()> { Ok(()) }
     pub fn has_drop_handler(_p: &Path) -> bool { false }
 
     /// One program that puts a picture on the background, with its arguments.
