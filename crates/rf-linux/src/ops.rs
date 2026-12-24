@@ -4,6 +4,7 @@
 //! progress through `on_progress` and `bytes`, `Ok(false)` when the user cancelled, pause and the speed limit honoured,
 //! and the conflicts asked in one list through `tracker.ask`.
 
+use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -80,17 +81,17 @@ impl Run<'_> {
 
 /// `name (2).ext`, `name (3).ext`… the first one free in `dir`.
 fn keep_both_name(dir: &Path, name: &str, is_dir: bool) -> PathBuf {
-    free_name(dir, name, is_dir, &[])
+    free_name(dir, name, is_dir, &HashSet::new())
 }
 
 /// The same, also skipping the names `taken` already has: a plan can send several sources of one
 /// name to one folder before any of them is on disk (issue 2536).
-fn free_name(dir: &Path, name: &str, is_dir: bool, taken: &[PathBuf]) -> PathBuf {
+fn free_name(dir: &Path, name: &str, is_dir: bool, taken: &HashSet<&Path>) -> PathBuf {
     let (stem, ext) = if is_dir { (name, "") } else { split_ext(name) };
     for n in 2..100_000 {
         let candidate = if ext.is_empty() { format!("{stem} ({n})") } else { format!("{stem} ({n}).{ext}") };
         let p = dir.join(candidate);
-        if std::fs::symlink_metadata(&p).is_err() && !taken.contains(&p) {
+        if std::fs::symlink_metadata(&p).is_err() && !taken.contains(p.as_path()) {
             return p;
         }
     }
@@ -230,22 +231,22 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &
     // A source inside another source (a folder and something in it, from a search result or on
     // the shelf) is moved with it: left in the list, its turn comes after the folder has taken it
     // away and the move fails with "path not found" (issue 2498).
-    let mut kept: Vec<PathBuf> = Vec::with_capacity(sources.len());
-    if kind == Transfer::Move {
-        for (i, s) in sources.iter().enumerate() {
-            let nested = sources.iter().enumerate().any(|(j, o)| j != i && o != s && s.starts_with(o));
-            if !nested {
-                kept.push(s.clone());
-            }
-        }
+    let kept;
+    let sources = if kind == Transfer::Move {
+        // Only an ancestor of this path can cover it (issues 2498 and 5636). Check those few
+        // components in the selection instead of visiting every other item.
+        let selected: HashSet<&Path> = sources.iter().map(PathBuf::as_path).collect();
+        kept = sources.iter().filter(|s| !s.ancestors().skip(1).any(|p| selected.contains(p)))
+            .cloned().collect::<Vec<_>>();
+        kept.as_slice()
     } else {
-        kept.extend_from_slice(sources);
-    }
-    let sources = kept;
+        sources
+    };
     // what goes where; a copy into its own folder keeps both without asking (Explorer's "- Copy")
     let mut plan: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut conflict_indices = Vec::new();
     let mut conflicts: Vec<Conflict> = Vec::new();
-    for src in &sources {
+    for src in sources {
         let Some(name) = tracker.arriving_name(src) else { continue };
         let dst = dest_dir.join(&name);
         if dst == *src {
@@ -260,6 +261,7 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &
             anyhow::bail!("cannot put a folder inside itself: {}", src.display());
         }
         if exists(&dst) {
+            conflict_indices.push(plan.len());
             let (sm, dm) = (std::fs::symlink_metadata(src).ok(), std::fs::symlink_metadata(&dst).ok());
             conflicts.push(Conflict {
                 src: src.clone(),
@@ -283,8 +285,10 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &
             },
             None => vec![Resolve::Replace; conflicts.len()],
         };
-        for (c, r) in conflicts.iter().zip(answers) {
-            let Some(i) = plan.iter().position(|(s, d)| *s == c.src && *d == c.dst) else { continue };
+        // A conflict points at its original slot (issue 5636). Discard skipped slots only once
+        // all the answers are applied so the remaining indices stay valid.
+        let mut skip = vec![false; plan.len()];
+        for ((c, r), i) in conflicts.iter().zip(answers).zip(conflict_indices) {
             match r {
                 Resolve::Replace => {
                     // a folder over a folder merges; anything else is replaced
@@ -295,7 +299,7 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &
                     }
                 }
                 Resolve::Skip => {
-                    plan.remove(i);
+                    skip[i] = true;
                 }
                 Resolve::KeepBoth => {
                     let name = c.dst.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -306,19 +310,24 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &
                 }
             }
         }
+        let mut skipped = skip.into_iter();
+        plan.retain(|_| !skipped.next().unwrap());
     }
 
     // Two sources of one name must not end at one path: the second copy would write over the
     // first, and a move then deletes both sources (issue 2536). The first keeps the name; the
     // others are kept beside it, as "Keep both" does.
-    let mut taken: Vec<PathBuf> = Vec::new();
+    // Borrow the final paths from the plan (issue 5636). A scan here did nearly 50 million
+    // path comparisons before the first of 10,000 distinct files could be copied.
+    let mut taken = HashSet::with_capacity(plan.len());
     for (src, dst) in plan.iter_mut() {
-        if taken.contains(dst) {
+        if taken.contains(dst.as_path()) {
             let name = dst.file_name().unwrap_or_default().to_string_lossy().into_owned();
             *dst = free_name(dest_dir, &name, src.is_dir(), &taken);
         }
-        taken.push(dst.clone());
+        taken.insert(dst.as_path());
     }
+    drop(taken);
 
     let mut totals = Totals::default();
     for (src, _) in &plan {
@@ -584,6 +593,63 @@ mod tests {
         assert_eq!(std::fs::read(d.join("out/b")).unwrap(), b"new");
         assert!(!d.join("a").exists());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A generated name can itself be the name of a selected file (issue 2536).
+    #[test]
+    fn keep_both_respects_a_suffix_reserved_earlier_in_the_plan() {
+        let d = scratch("planned-suffix");
+        for dir in ["left", "right", "out"] {
+            std::fs::create_dir(d.join(dir)).unwrap();
+        }
+        let files = [d.join("left/a.txt"), d.join("left/a (2).txt"), d.join("right/a.txt")];
+        for (i, path) in files.iter().enumerate() {
+            std::fs::write(path, [i as u8]).unwrap();
+        }
+        let t = tracker();
+        assert!(transfer(Transfer::Copy, &files, &d.join("out"), &t).unwrap());
+        for (i, name) in ["a.txt", "a (2).txt", "a (3).txt"].iter().enumerate() {
+            assert_eq!(std::fs::read(d.join("out").join(name)).unwrap(), [i as u8]);
+        }
+        assert_eq!(t.results.lock().unwrap().len(), files.len());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn moving_siblings_with_a_common_prefix_keeps_both() {
+        let d = scratch("move-prefix");
+        std::fs::create_dir_all(d.join("a/inner")).unwrap();
+        std::fs::write(d.join("ab"), b"neighbour").unwrap();
+        std::fs::write(d.join("a/inner/item"), b"inside").unwrap();
+        let items = [d.join("a/inner/item"), d.join("ab"), d.join("a")];
+        let t = tracker();
+        assert!(transfer(Transfer::Move, &items, &d.join("out"), &t).unwrap());
+        assert_eq!(std::fs::read(d.join("out/ab")).unwrap(), b"neighbour");
+        assert_eq!(std::fs::read(d.join("out/a/inner/item")).unwrap(), b"inside");
+        assert_eq!(t.results.lock().unwrap().len(), 2);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn conflict_choices_stay_with_their_files_when_a_row_is_skipped() {
+        let d = scratch("mixed-conflicts");
+        let out = d.join("out");
+        std::fs::create_dir(&out).unwrap();
+        let paths: Vec<_> = ["a", "b", "c", "d", "e"].iter().map(|p| d.join(p)).collect();
+        for p in &paths { std::fs::write(p, p.file_name().unwrap().as_encoded_bytes()).unwrap(); }
+        for name in ["a", "c", "d", "e"] { std::fs::write(out.join(name), b"old").unwrap(); }
+        let mut t = tracker();
+        t.ask = Some(Box::new(|cs| {
+            assert_eq!(cs.len(), 4);
+            Some(vec![Resolve::Skip, Resolve::KeepBoth, Resolve::As("renamed".into()), Resolve::Replace])
+        }));
+        assert!(transfer(Transfer::Copy, &paths, &out, &t).unwrap());
+        for name in ["a", "c", "d"] { assert_eq!(std::fs::read(out.join(name)).unwrap(), b"old"); }
+        for (name, text) in [("b", "b"), ("c (2)", "c"), ("renamed", "d"), ("e", "e")] {
+            assert_eq!(std::fs::read(out.join(name)).unwrap(), text.as_bytes());
+        }
+        assert_eq!(t.results.lock().unwrap().len(), 4);
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]
