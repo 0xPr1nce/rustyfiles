@@ -178,6 +178,7 @@
       "license": "MIT",
       "by": "community",
       "author": "CHEYCKIT",
+      "experimental": true,
       "source": "https://github.com/CHEYCKIT/rustyisland",
       "icon": "https://raw.githubusercontent.com/CHEYCKIT/rustyisland/main/assets/rustyisland.svg",
       "files": {
