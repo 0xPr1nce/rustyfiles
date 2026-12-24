@@ -20,6 +20,8 @@ use crate::theme::{self, Palette};
 mod wide;
 
 const TEXT_LIMIT: usize = 48 * 1024;
+/// A longer line is shown in pieces (see `break_long_lines`).
+const TEXT_LINE_LIMIT: usize = 1000;
 const PREVIEW_PX: u32 = 384;
 
 /// The picture size the pane asks for, for a pane `device_px` wide: the next of a few steps up (so a resize by a few pixels asks for
@@ -1388,7 +1390,7 @@ impl Preview {
                     match real {
                         Some(r) if crate::video_thumb::is_video_file(&r) => (true, None, None),
                         Some(r) => {
-                            let text = read_text_head(&r);
+                            let text = read_text_head(&r).map(|t| rf_core::textload::break_long_lines(t, TEXT_LINE_LIMIT));
                             let spans = text.as_deref().and_then(|t| crate::look::viewers::text::syntax_highlight(&p2, t, dark));
                             (false, text, spans)
                         }
@@ -1417,6 +1419,7 @@ impl Preview {
                         if md {
                             (PreviewText::Markdown(crate::look::viewers::markdown::parse(&t)), None)
                         } else {
+                            let t = rf_core::textload::break_long_lines(t, TEXT_LINE_LIMIT);
                             let spans = crate::look::viewers::text::syntax_highlight(&p2, &t, dark);
                             (PreviewText::Plain(t.into()), spans)
                         }
