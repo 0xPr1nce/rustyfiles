@@ -5772,6 +5772,12 @@ fn tags(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
                                     Item::action(crate::i18n::t(n), MenuIcon::Dot(rgb(c).into()), move |_, cx| crate::tags::update(cx, |t| t.recolor(id, c)))
                                         .checked(c == color)
                                 })
+                                // any other colour (issue 5481); ticked when the tag has one
+                                .chain([
+                                    Item::Separator,
+                                    Item::action(t!("Kendi rengim…"), MenuIcon::Lucide(L::Palette), move |window, cx| tag_color_dialog(id, color, window, cx))
+                                        .checked(own_tag_color(color)),
+                                ])
                                 .collect();
                             fluent_menu::show(Menu { quick: Vec::new(), items }, ev.position(), window, cx);
                         }),
@@ -5825,6 +5831,32 @@ const TAG_COLORS: [(&str, u32); 8] = [
     ("Mor", 0xBF5AF2),
     ("Gri", 0x8E8E93),
 ];
+
+/// Whether a tag's colour is none of the ready ones.
+fn own_tag_color(color: u32) -> bool {
+    TAG_COLORS.iter().all(|(_, c)| *c != color)
+}
+
+/// Asks for the colour of the tag `id` as #RRGGBB, as the accent colour's own choice does. The box starts with the colour it has.
+fn tag_color_dialog(id: u32, color: u32, window: &mut Window, cx: &mut App) {
+    crate::prompt::show(
+        t!("Etiket rengi"),
+        Some(t!("Rengi #RRGGBB biçiminde yazın, örneğin #F7630C.").to_string()),
+        Some((rf_win::accent::to_hex(color), "#F7630C".to_string())),
+        vec![
+            crate::prompt::Button::new(t!("Kaydet"), crate::prompt::Kind::Primary, move |text, _, cx| {
+                let text = accent_answer(&text.unwrap_or_default())?;
+                if let Some(c) = rf_win::accent::parse_hex(&text) {
+                    crate::tags::update(cx, |t| t.recolor(id, c));
+                }
+                Ok(())
+            }),
+            crate::prompt::Button::cancel(),
+        ],
+        window,
+        cx,
+    );
+}
 
 fn tag_name_dialog(existing: Option<(u32, String)>, window: &mut Window, cx: &mut App) {
     let title = if existing.is_some() { t!("Etiketi yeniden adlandır") } else { t!("Yeni etiket") };
@@ -8316,6 +8348,13 @@ mod hyperglass_tests {
         let unique: std::collections::HashSet<u32> = super::ACCENT_CHOICES.into_iter().collect();
         assert_eq!(unique.len(), super::ACCENT_CHOICES.len());
         assert!(super::ACCENT_CHOICES.iter().all(|c| *c <= 0xFF_FFFF));
+    }
+
+    /// Issue 5481: a tag may have any colour; only one that is not among the ready ones is marked as the user's own.
+    #[test]
+    fn a_tag_colour_that_is_not_a_ready_one_is_the_users_own() {
+        assert!(super::TAG_COLORS.iter().all(|(_, c)| !super::own_tag_color(*c)));
+        assert!(super::own_tag_color(0xF7630C));
     }
 
     #[test]

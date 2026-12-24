@@ -1982,6 +1982,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Program", "Program"),
     ("Dosya açıklaması", "File description"),
     ("Dosya sürümü", "File version"),
+    ("Etiket rengi", "Tag color"),
     ("Ürün adı", "Product name"),
     ("Ürün sürümü", "Product version"),
     ("Telif hakkı", "Copyright"),
