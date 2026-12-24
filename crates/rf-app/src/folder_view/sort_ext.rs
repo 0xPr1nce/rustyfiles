@@ -20,6 +20,7 @@ use std::path::Path;
 use rf_core::sortkeys::{self, NO_RANK};
 
 use super::*;
+use rf_ui::tokens::icon;
 
 /// The ranks of the entries for a key, for the entries generation they were made from.
 struct Ranks {
@@ -379,7 +380,7 @@ impl FolderView {
         h_flex()
             .flex_shrink_0()
             .items_center()
-            .child(Icon::new(arrow).size(px(12.)).flex_shrink_0().text_color(p.text_secondary))
+            .child(Icon::new(arrow).size(icon::XS).text_color(p.text_secondary))
             .when(!self.sort_then.is_empty(), |d| d.child(div().text_size(px(10.)).text_color(p.text_secondary).child(format!("{}", place.0 + 1))))
     }
 }
@@ -401,7 +402,9 @@ mod tests {
     }
 
     fn store() -> TagStore {
-        let mut s = TagStore { defs: Vec::new(), items: Default::default(), next_id: 10 };
+        let mut s = TagStore::default();
+        s.defs.clear();
+        s.next_id = 10;
         // the user's list: blue first, red second (ids are not positions)
         s.defs.push(TagDef { id: 7, name: "Mavi".into(), color: 1 });
         s.defs.push(TagDef { id: 3, name: "Kırmızı".into(), color: 2 });

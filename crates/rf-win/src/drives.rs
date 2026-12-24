@@ -109,6 +109,32 @@ pub fn letter_present(letter: char) -> bool {
     l.is_ascii_uppercase() && unsafe { GetLogicalDrives() } & (1 << (l as u32 - 'A' as u32)) != 0
 }
 
+/// The WinFsp installer normally writes the 32-bit registry view. A leftover
+/// key alone cannot supply the FUSE layer to a native rclone process.
+pub fn winfsp_installed() -> bool {
+    let dll = if cfg!(target_arch = "aarch64") { "winfsp-a64.dll" } else { "winfsp-x64.dll" };
+    [r"SOFTWARE\WOW6432Node\WinFsp", r"SOFTWARE\WinFsp"].iter().any(|key| {
+        windows_registry::LOCAL_MACHINE.open(*key).and_then(|k| k.get_string("InstallDir"))
+            .map(PathBuf::from).is_ok_and(|dir| dir.is_absolute() && dir.join("bin").join(dll).is_file())
+    })
+}
+
+fn free_letters(present: u32, reserved: u32) -> Vec<char> {
+    // A zero mask is a failed GetLogicalDrives call. Leave A through C alone.
+    if present == 0 { return Vec::new(); }
+    ('D'..='Z').rev().filter(|&c| (present | reserved) & letter_bit(c).unwrap() == 0).collect()
+}
+
+/// A disconnected network mapping can come back at sign-in. Keep its letter
+/// even when it is missing from the current drive mask.
+pub fn free_mount_letters(reserved: u32) -> Vec<char> {
+    let remembered = windows_registry::CURRENT_USER.open("Network")
+        .and_then(|k| k.keys().map(|keys| keys.filter(|key| key.len() == 1)
+            .filter_map(|key| key.chars().next().and_then(letter_bit)).fold(0, |m, bit| m | bit)))
+        .unwrap_or_default();
+    free_letters(drive_mask(), reserved | remembered | hidden() | policy_hidden())
+}
+
 /// Lists drive letters. Volume info can stall on disconnected network / empty optical drives,
 /// so call this off the UI thread.
 pub fn list_drives() -> Vec<Drive> {
@@ -277,8 +303,8 @@ fn volume_of(letter: char, kind: DriveKind) -> Drive {
     let mut fs = [0u16; 261];
     let asked = unsafe { GetVolumeInformationW(PCWSTR(w.as_ptr()), Some(&mut label), None, None, None, Some(&mut fs)) };
     let has_vol = asked.is_ok();
-    // (only "not ready" is an empty slot: a card that can't be read, unformatted say, is listed so that it can be formatted)
-    let no_media = kind == DriveKind::Removable && asked.is_err_and(|e| e.code() == windows::Win32::Foundation::ERROR_NOT_READY.to_hresult());
+    // (only "not ready" / "no media" is an empty slot: a card that can't be read, unformatted say, is listed so that it can be formatted)
+    let no_media = kind == DriveKind::Removable && asked.as_ref().is_err_and(|e| is_no_media_hresult(e.code()));
     let (mut free, mut total) = (0u64, 0u64);
     if has_vol {
         unsafe {
@@ -287,6 +313,23 @@ fn volume_of(letter: char, kind: DriveKind) -> Drive {
     }
     let external = kind == DriveKind::Fixed && external_bus(letter);
     Drive { root: PathBuf::from(root), letter, label: from_wide(&label), kind, total, free, fs: from_wide(&fs), external, no_media }
+}
+
+fn is_no_media_hresult(code: windows::core::HRESULT) -> bool {
+    code == windows::Win32::Foundation::ERROR_NOT_READY.to_hresult()
+        || code == windows::Win32::Foundation::ERROR_NO_MEDIA_IN_DRIVE.to_hresult()
+}
+
+/// Whether the optical or removable drive `letter` currently has no media loaded, checked with one
+/// `GetVolumeInformationW` call. Used when `FindFirstFileExW` on a drive root fails with an ambiguous
+/// error such as `ERROR_INVALID_PARAMETER` (87) from a virtual or legacy optical/removable driver.
+pub(crate) fn has_no_media(letter: char) -> bool {
+    let root = format!("{letter}:\\");
+    let w = wide(&root);
+    unsafe { GetVolumeInformationW(PCWSTR(w.as_ptr()), None, None, None, None, None) }.is_err_and(|e| {
+        let c = e.code();
+        is_no_media_hresult(c) || c == windows::Win32::Foundation::ERROR_INVALID_PARAMETER.to_hresult()
+    })
 }
 
 /// Whether drive `letter`'s disk sits on an outside bus: USB (7), IEEE 1394 (4), SD (12) or MMC (13). One query of the volume,
@@ -299,6 +342,16 @@ pub fn external_bus(letter: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{letter_bit, letters_of_mask, list_drives_except, mask_of_letters, policy_hidden};
+
+    #[test]
+    fn mounts_skip_used_reserved_and_system_letters() {
+        let c = letter_bit('C').unwrap();
+        assert_eq!(super::free_letters(c, 0)[0], 'Z');
+        assert_eq!(super::free_letters(c | mask_of_letters(&["Z", "X"]), mask_of_letters(&["Y", "W"]))[0], 'V');
+        assert_eq!(super::free_letters(c, !15), ['D']);
+        assert!(super::free_letters(c, !7).is_empty());
+        assert!(super::free_letters(0, 0).is_empty());
+    }
 
     /// Network paths are slow without touching the network; a file on the system disk is not.
     #[test]

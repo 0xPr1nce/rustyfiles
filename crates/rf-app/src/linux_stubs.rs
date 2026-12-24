@@ -78,7 +78,7 @@ pub mod dock {
         pub fn hold_on_as_shell(_s: &mut Settings) {}
     }
     pub mod parts_status {
-        pub fn poll(_cx: &mut gpui_kit::App) {}
+        pub fn poll(_cx: &mut gpui::App) {}
     }
     pub mod actions {
         use std::path::Path;
@@ -86,18 +86,16 @@ pub mod dock {
         pub(crate) fn run_rustyfiles(_args: Vec<String>) {}
     }
     pub mod side_card {
-        use gpui_kit::*;
+        use gpui::*;
         pub(crate) fn card(_p: &crate::theme::Palette, _s: &crate::settings::Settings, _cx: &mut App) -> AnyElement {
             div().into_any_element()
         }
     }
     pub mod size_pref {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
-        #[serde(rename_all = "lowercase")]
-        pub enum DockSizePref { Small, #[default] Medium, Large, ExtraLarge }
+        pub use rf_settings::size_pref::*;
     }
     pub mod size_slider {
-        use gpui_kit::*;
+        use gpui::*;
         pub fn control(_p: &crate::theme::Palette, _s: &crate::settings::Settings, _cx: &mut App) -> AnyElement {
             div().into_any_element()
         }
@@ -124,7 +122,7 @@ pub mod dock {
     pub fn acquire() -> Option<(rf_win::single_instance::InstanceGuard, futures::channel::mpsc::UnboundedReceiver<String>)> {
         None
     }
-    pub fn run(_rx: Option<futures::channel::mpsc::UnboundedReceiver<String>>, cx: &mut gpui_kit::App) {
+    pub fn run(_rx: Option<futures::channel::mpsc::UnboundedReceiver<String>>, cx: &mut gpui::App) {
         cx.quit();
     }
     pub fn restart_requested() -> bool { false }
@@ -149,19 +147,19 @@ pub mod shell {
             pub fn mark(_msg: &str) {}
         }
         pub use crate::desktop_typeahead as typeahead;
-        pub fn open_preview(_args: args::PreviewArgs, cx: &mut gpui_kit::App) { cx.quit(); }
-        pub fn window_open(_cx: &gpui_kit::App) -> bool { false }
+        pub fn open_preview(_args: args::PreviewArgs, cx: &mut gpui::App) { cx.quit(); }
+        pub fn window_open(_cx: &gpui::App) -> bool { false }
     }
     pub mod switcher {
         pub const ARG: &str = "--switcher-preview";
-        pub fn open_preview(_cx: &mut gpui_kit::App) -> bool { false }
+        pub fn open_preview(_cx: &mut gpui::App) -> bool { false }
     }
     pub mod probe {
         pub const ARG: &str = "--shell-probe";
         pub fn run() -> i32 { 0 }
     }
     pub mod keylayer {
-        pub fn watch_main(_cx: &mut gpui_kit::App) {}
+        pub fn watch_main(_cx: &mut gpui::App) {}
     }
     pub mod exits {
         #[derive(Debug, Clone, Copy)]
@@ -171,7 +169,7 @@ pub mod shell {
         pub fn after_run() {}
     }
     pub mod cover {
-        pub fn window_ids(_cx: &gpui_kit::App) -> Vec<gpui_kit::WindowId> { Vec::new() }
+        pub fn window_ids(_cx: &gpui::App) -> Vec<gpui::WindowId> { Vec::new() }
         pub fn recover_explorer_icons() {}
     }
     pub mod timing {
@@ -185,7 +183,7 @@ pub mod shell {
 }
 
 pub mod snip {
-    use gpui_kit::*;
+    use gpui::*;
     pub fn active(_cx: &App) -> bool { false }
     pub fn is_arg(_arg: Option<&str>) -> bool { false }
     pub fn run_standalone(cx: &mut App) { cx.quit(); }
@@ -193,13 +191,13 @@ pub mod snip {
 }
 
 pub mod desktop_page {
-    use gpui_kit::*;
+    use gpui::*;
     pub fn entries() -> Vec<()> { Vec::new() }
     pub fn page(_p: &crate::theme::Palette, _s: &crate::settings::Settings) -> Vec<AnyElement> { Vec::new() }
 }
 
 pub mod dock_page {
-    use gpui_kit::*;
+    use gpui::*;
     pub fn entries() -> Vec<()> { Vec::new() }
     pub fn while_turkish(_body: impl Fn()) {}
     pub fn switch_on_for_shell(_cx: &mut App) {}
@@ -218,12 +216,12 @@ pub mod dock_page {
 }
 
 pub mod taskbar_preview {
-    pub fn open(cx: &mut gpui_kit::App) { cx.quit(); }
+    pub fn open(cx: &mut gpui::App) { cx.quit(); }
 }
 
 pub mod glass {
     use std::hash::Hash;
-    use gpui_kit::*;
+    use gpui::*;
     pub use rf_win::glass::{CaptureMode, GlassState, LookParams};
 
     pub const SLOT_SIDEBAR: u8 = 0;
@@ -255,6 +253,7 @@ pub mod glass {
     pub fn forced() -> bool { false }
     pub fn failure() -> Option<String> { None }
     pub fn set_failure(_msg: Option<String>) {}
+    pub fn note_failure(_why: &str) {}
     pub fn set_shown(_hwnd: isize, _on: bool) {}
     pub fn shown(_hwnd: isize) -> bool { false }
     pub fn set_liquid_popup(_hwnd: isize, _on: bool) {}
@@ -274,7 +273,7 @@ pub mod glass {
 }
 
 pub mod glass_watch {
-    use gpui_kit::*;
+    use gpui::*;
     pub struct PopupGlass;
     impl PopupGlass {
         pub fn start(_hwnd: isize, _dark: bool) -> Self { Self }
@@ -288,15 +287,14 @@ pub mod glass_watch {
     #[derive(Default)]
     pub struct WindowGlass;
     impl WindowGlass {
+        pub fn notify_shown(&self) {}
         pub fn sync<T: 'static>(&mut self, _want: bool, _dark: bool, _base: WindowBackgroundAppearance, _window: &mut Window, _cx: &mut Context<T>, _field: fn(&mut T) -> &mut WindowGlass) {}
     }
     pub fn watch<T: 'static>(_cx: &mut Context<T>, _glass: fn(&mut T) -> Option<&mut PopupGlass>) -> Task<()> {
         Task::ready(())
     }
-    pub fn panel_fill(dark: bool, _fallback: bool) -> Hsla {
-        let mut c: Hsla = rgb(if dark { 0x1C1C1E } else { 0xF5F5F7 }).into();
-        c.a = 1.0;
-        c
+    pub fn panel_fill(dark: bool, fallback: bool) -> Hsla {
+        rf_ui::glass::panel_fill(dark, fallback, false, None)
     }
 }
 
@@ -304,8 +302,8 @@ pub mod picker {
     use std::cell::Cell;
     use std::path::PathBuf;
     use std::rc::Rc;
-    use gpui_kit::component::input::InputState;
-    use gpui_kit::*;
+    use rf_ui::input::InputState;
+    use gpui::*;
     use rustyfiles_dialog::proto::{Mode, Request};
     use crate::folder_view::FolderView;
     use crate::theme::Palette;
@@ -325,7 +323,12 @@ pub mod picker {
         pub fn folders_only(&self) -> bool { self.req.mode == Mode::Folder }
     }
 
-    pub fn begin(_pipe: String, cx: &mut App) { cx.quit(); }
+    // The picker does not run on Linux yet, so the request is only logged: a forwarded `--pick` must
+    // never quit the instance that is already running (issue 5411). A lone `--pick` process ends at
+    // its start-up site instead, where there is no window to keep.
+    pub fn begin(pipe: String, _cx: &mut App) {
+        log::warn!("picker request: the picker does not run on Linux yet, ignored: {pipe:?}");
+    }
     pub(crate) fn mirror_windows_apps(_apps: Vec<String>) {}
     pub(crate) fn renamed_for_type(_name: &str, _old: &str, _new: &str) -> Option<String> { None }
     pub(crate) fn cancel(_ws: &mut Workspace, _window: &mut Window) {}
@@ -347,7 +350,7 @@ pub mod update_splash {
 }
 
 pub mod installer {
-    use gpui_kit::*;
+    use gpui::*;
     pub const APP_ID: &str = "com.rustyfiles.linux";
     pub const REPO: &str = "https://github.com/gelenmedya/rustyfiles";
     pub const DONATE: &str = "https://www.buymeacoffee.com/ozerguzel";
@@ -365,6 +368,7 @@ pub mod installer {
         UpToDate,
         Available(String),
         Downloading(String, u8),
+        Preparing(String),
         Ready(String),
         Failed(String),
     }
@@ -373,9 +377,8 @@ pub mod installer {
     pub fn version() -> String { env!("CARGO_PKG_VERSION").to_string() }
     pub fn version_full() -> String { format!("{}-linux", env!("CARGO_PKG_VERSION")) }
     pub fn state() -> State { State::NotInstalled }
-    pub fn set_beta_updates(_on: bool) {}
+    pub fn set_update_channel(_channel: crate::settings::UpdateChannel) {}
     pub fn is_beta(_version: &str) -> bool { false }
-    pub fn takes_betas(_switch_on: bool, _this_version: &str) -> bool { false }
     pub fn is_important(_version: &str) -> bool { false }
     pub fn ready_since() -> Option<std::time::Instant> { None }
     pub fn busy() -> bool { false }
@@ -395,20 +398,22 @@ pub mod installer {
 
 pub mod fast_start {
     pub fn before_app(_main_window: bool) {}
-    pub fn remember(_cx: &gpui_kit::App) {}
+    pub fn remember(_cx: &gpui::App) {}
 }
 
 pub mod shell_view {
     use std::path::PathBuf;
-    pub fn copy_ftp(_cx: &mut gpui_kit::App, _items: Vec<(String, bool)>, _cut: bool) {}
-    pub fn copy_items(_cx: &mut gpui_kit::App, _items: Vec<rf_win::shellfolder::ShellChild>, _cut: bool) {}
+    pub fn copy_ftp(_cx: &mut gpui::App, _items: Vec<(String, bool)>, _cut: bool) {}
+    pub fn copy_items(_cx: &mut gpui::App, _items: Vec<rf_win::shellfolder::ShellChild>, _cut: bool) {}
     pub fn device_copy_pending() -> bool { false }
-    pub fn read_only_notice(_cx: &mut gpui_kit::App) {}
-    pub fn sftp_read_only_notice(_cx: &mut gpui_kit::App) {}
+    // (cutting from a server and pasting there moves on the server; Linux keeps no pending server cut)
+    pub fn take_pending_server_cut(_dir_url: &str) -> Option<Vec<String>> { None }
+    pub fn read_only_notice(_cx: &mut gpui::App) {}
+    pub fn sftp_read_only_notice(_cx: &mut gpui::App) {}
     pub fn take_server_cut(_pasted: &[PathBuf], _dir_url: &str) -> Option<Vec<String>> { None }
 
     impl crate::folder_view::FolderView {
-        pub fn show_shell_folder_menu(&mut self, _background: bool, _cx: &mut gpui_kit::Context<Self>) {}
+        pub fn show_shell_folder_menu(&mut self, _background: bool, _cx: &mut gpui::Context<Self>) {}
     }
 }
 
@@ -419,7 +424,7 @@ pub mod shellless {
 pub mod admin_helper {
     use std::path::Path;
     use std::sync::atomic::AtomicBool;
-    use gpui_kit::{App, SharedString};
+    use gpui::{App, SharedString};
 
     pub const OFFERED: bool = false;
     pub static ON: AtomicBool = AtomicBool::new(false);
