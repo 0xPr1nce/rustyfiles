@@ -176,6 +176,7 @@ mod settings_rows;
 mod search_kinds;
 mod search_pipe;
 mod hotkey_field;
+mod recycle_groups;
 mod recycle_settings_view;
 mod recycle_text;
 mod recycle_view;
