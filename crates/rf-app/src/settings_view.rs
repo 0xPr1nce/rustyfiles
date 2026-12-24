@@ -6865,6 +6865,24 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 |s, v| s.copy_verify = v,
             ),
         ),
+        // (issue 4492: Keep both was always the highlighted answer)
+        card(
+            p,
+            L::CopyPlus,
+            t!("Ad çakışmasında öne çıkan yanıt"),
+            Some(t!("Kopyalanan ya da taşınan bir ad hedefte zaten varsa, işlemin kartında renkli gösterilen düğme. Diğerleri yine bir tıkla seçilir.")),
+            dropdown(
+                "conflict-primary",
+                p,
+                s.conflict_primary,
+                vec![
+                    (crate::settings::ConflictPrimary::KeepBoth, t!("İkisini de tut").into()),
+                    (crate::settings::ConflictPrimary::Replace, t!("Değiştir").into()),
+                    (crate::settings::ConflictPrimary::Skip, t!("Atla").into()),
+                ],
+                |s, v| s.conflict_primary = v,
+            ),
+        ),
         card(
             p,
             L::Gauge,
