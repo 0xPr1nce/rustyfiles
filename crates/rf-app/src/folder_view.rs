@@ -9862,11 +9862,9 @@ impl FolderView {
         // (inside the column, with the line at its edge: the part of a handle that reached into the next column lay under that
         // column's header, which takes the press)
         let handle = |ix: usize, cx: &mut Context<Self>| {
-            div()
-                .id(("col-resize", ix))
+            crate::rtl::at_trailing_edge(div().id(("col-resize", ix)), gpui::layout_rtl())
                 .when(cut == Some(ix), |d| d.invisible())
                 .absolute()
-                .right_0()
                 .top_0()
                 .h_full()
                 .w(px(8.))
@@ -9959,7 +9957,7 @@ impl FolderView {
             .border_color(p.divider)
             .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ColumnResize>, _, cx| {
                 let Some((ix, sx, sw)) = this.col_drag else { return };
-                let dx = f32::from(e.event.position.x) - sx;
+                let dx = crate::rtl::widened(sx, f32::from(e.event.position.x), gpui::layout_rtl());
                 // The columns after Name scroll sideways (issues 342, 372): a column may grow past the pane's edge, and the Name column
                 // may take the pane up to a strip of the others. Nothing is hidden any more for being too wide.
                 if ix == NAME_COL {

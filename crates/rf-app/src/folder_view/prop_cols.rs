@@ -349,11 +349,9 @@ impl FolderView {
                         }
                     }))
                     .child(
-                        div()
-                            .id(("prop-resize", ix))
+                        crate::rtl::at_trailing_edge(div().id(("prop-resize", ix)), gpui::layout_rtl())
                             .when(drawn.get(n).is_some_and(|&d| d < f32::from(col.width)), |d| d.invisible())
                             .absolute()
-                            .right_0()
                             .top_0()
                             .h_full()
                             .w(px(8.))
@@ -404,7 +402,7 @@ impl FolderView {
         let (name0, spare0) = self.drag_room;
         let sw = f32::from(sw);
         let most = (sw + spare0 + (name0 - 180.).max(0.)).clamp(sw.min(600.), 600.);
-        let w = (sw + (f32::from(e.event.position.x) - sx)).clamp(70., most.max(70.)).round();
+        let w = (sw + crate::rtl::widened(sx, f32::from(e.event.position.x), gpui::layout_rtl())).clamp(70., most.max(70.)).round();
         widths[ix] = w as u16;
         let past = (w - sw - spare0).max(0.);
         self.name_live = Some((name0 - past).max(180.).min(name0).round());

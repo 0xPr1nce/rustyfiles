@@ -1,4 +1,4 @@
-use gpui::{App, Entity, Window};
+use gpui::{App, Entity, Styled, Window};
 use rf_ui::input::InputState;
 pub use rf_ui::input::{first_strong_is_rtl, has_rtl};
 
@@ -112,9 +112,29 @@ pub fn capacity_line(free: &str, free_word: &str, total: &str) -> String {
     }
 }
 
+/// Puts an absolutely positioned column handle at the edge the column grows from: its right one, or its left one when the layout is
+/// right to left. rf-gpui does not mirror an absolute element with a `left` or `right` of its own, so a plain `right_0` left the
+/// handle at the column's fixed edge in Arabic, Hebrew and Persian. (issue 5608)
+pub fn at_trailing_edge<E: Styled>(el: E, rtl: bool) -> E {
+    if rtl { el.left_0() } else { el.right_0() }
+}
+
+/// How much wider a drag of its handle from `from` to `to` makes a column. The pointer's place is never mirrored, and right to left
+/// a column grows to the left. (issue 5608)
+pub fn widened(from: f32, to: f32, rtl: bool) -> f32 {
+    if rtl { from - to } else { to - from }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dragging_a_column_edge_outwards_widens_it_in_both_directions() {
+        assert_eq!(widened(100., 140., false), 40.);
+        assert_eq!(widened(100., 60., true), 40.);
+        assert_eq!(widened(100., 140., true), -40.);
+    }
 
     #[test]
     fn isolates_only_rtl_first_strong_display_text() {
