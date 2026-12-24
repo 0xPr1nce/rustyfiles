@@ -1220,32 +1220,47 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
-    use parking_lot::Mutex;
-    use rf_core::propcols::{PropCache, PropCell, PropValue};
-    use rf_core::{Entry, EntryKind, SortDir, SortKey, SortSpec};
-    use rf_win::propcols::{FakeSource, ReadFail};
+    use rf_core::{SortDir, SortKey, SortSpec};
 
     // (not `use super::*`: that brings gpui's `test` attribute macro into scope and #[test] then loops)
     use super::{
-        BACKOFF_CAP, Backoff, JobHandle, PropState, Progress, RETRY_AFTER, backoff, follows_property_sort, gather, plain_local_path, pc, prune_needed,
-        spec_of_property_sort, visible_hash, wp,
+        BACKOFF_CAP, Backoff, JobHandle, PropState, follows_property_sort, plain_local_path, prune_needed,
+        spec_of_property_sort, visible_hash,
+    };
+    // Only the Windows batch reader uses FakeSource and its test fixtures (#5071).
+    #[cfg(windows)]
+    use {
+        std::time::Duration,
+        parking_lot::Mutex,
+        rf_core::propcols::{PropCache, PropCell, PropValue},
+        rf_core::{Entry, EntryKind},
+        rf_win::propcols::{FakeSource, ReadFail},
+        super::{Progress, RETRY_AFTER, backoff, gather, pc, wp},
     };
     use crate::folder_view::GroupBy;
 
+    // Only the Windows property reader tests need this helper (#5071).
+    #[cfg(windows)]
     fn files(n: usize) -> Vec<Entry> {
         (0..n).map(|i| Entry::new(&format!("f{i}"), EntryKind::File, 10, 5, 5, 0)).collect()
     }
 
+    // Only the Windows property reader tests need this helper (#5071).
+    #[cfg(windows)]
     fn progress() -> Progress {
         Progress { cancel: Arc::new(AtomicBool::new(false)), done: Arc::new(AtomicUsize::new(0)), total: Arc::new(AtomicUsize::new(usize::MAX)) }
     }
 
+    // Only the Windows property reader tests need this helper (#5071).
+    #[cfg(windows)]
     fn index_of(p: &Path) -> i64 {
         p.file_name().unwrap().to_string_lossy()[1..].parse().unwrap()
     }
 
+    // The Linux batch reader never calls FakeSource (#5071).
+    #[cfg(windows)]
     #[test]
     fn a_job_keeps_every_value_it_read_although_the_shared_cache_drops_entries() {
         // a cache that holds 8 files, a folder of 40: most of what is read is evicted again while the job runs
@@ -1264,6 +1279,8 @@ mod tests {
         assert_eq!(order.last(), Some(&0));
     }
 
+    // The Linux batch reader never calls FakeSource (#5071).
+    #[cfg(windows)]
     #[test]
     fn a_value_already_in_the_cache_is_used_and_not_read_again() {
         let cache = Mutex::new(PropCache::with_cap(100));
@@ -1280,6 +1297,8 @@ mod tests {
         assert_eq!(cells[3].value, PropValue::Int(3));
     }
 
+    // The Linux batch reader never calls FakeSource (#5071).
+    #[cfg(windows)]
     #[test]
     fn a_file_that_ran_out_of_time_has_no_value_but_is_not_stored_as_having_none() {
         let cache = Mutex::new(PropCache::with_cap(100));
@@ -1299,6 +1318,8 @@ mod tests {
         assert!(!backoff().lock().is_waiting(&base.join("f3"), 10, 5, now));
     }
 
+    // The Linux batch reader never calls FakeSource (#5071).
+    #[cfg(windows)]
     #[test]
     fn a_job_stops_when_it_is_cancelled() {
         let cache = Mutex::new(PropCache::with_cap(100));

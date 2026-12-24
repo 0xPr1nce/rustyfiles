@@ -29,7 +29,8 @@ pub fn related(sub: Sub) -> &'static [(Sub, &'static str)] {
     }
 }
 
-#[cfg(test)]
+// Some links point to Dock and desktop entries only available on Windows (#5071).
+#[cfg(all(test, windows))]
 mod tests {
     use super::related;
     use crate::settings_nav::{SUBS, Sub};

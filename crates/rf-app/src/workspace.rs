@@ -14135,10 +14135,10 @@ mod picker_single_pane_tests {
         let pill = size(px(80.), px(34.));
         // Grabbed near middle at 1x scale.
         let r = tab_drag_popup_rect((500, 10), Point::new(px(40.), px(16.)), pill, 1.0);
-        assert_eq!((r.left, r.top, r.width(), r.height()), (460, -6, 80, 34));
+        assert_eq!((r.left, r.top, r.right - r.left, r.bottom - r.top), (460, -6, 80, 34));
         // Grabbed past pill width on a wide tab: clamped to pill's right edge so pill stays under cursor.
         let r = tab_drag_popup_rect((500, 100), Point::new(px(160.), px(10.)), pill, 1.5);
-        assert_eq!((r.left, r.top, r.width(), r.height()), (380, 85, 120, 51));
+        assert_eq!((r.left, r.top, r.right - r.left, r.bottom - r.top), (380, 85, 120, 51));
     }
 
     #[test]
