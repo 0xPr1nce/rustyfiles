@@ -1214,7 +1214,7 @@ pub fn show_settings(cx: &mut App) -> bool {
         let shown = handle
             .update(cx, |_, window, cx| {
                 ws.update(cx, |w, cx| w.activate(tab, window, cx));
-                window.activate_window();
+                come_to_front(window);
             })
             .is_ok();
         if shown {
@@ -1225,7 +1225,7 @@ pub fn show_settings(cx: &mut App) -> bool {
         let shown = handle
             .update(cx, |_, window, cx| {
                 ws.update(cx, |w, cx| w.open_tab(Location::Settings, window, cx));
-                window.activate_window();
+                come_to_front(window);
             })
             .is_ok();
         if shown {
@@ -1233,6 +1233,17 @@ pub fn show_settings(cx: &mut App) -> bool {
         }
     }
     crate::open_main_window_made(Some(Location::Settings), None, None, cx)
+}
+
+/// Brings a main window to the front for a request that came from another program (the Dock's "Dock settings"). This program is not the
+/// one in front then, and Windows refuses a plain request: the page changed in a window that stayed behind the others (issue 5542).
+/// The same way as for a folder (issue 379, see `route_ipc_shown`).
+fn come_to_front(window: &mut Window) {
+    let hwnd = crate::look::window::hwnd_of(window);
+    rf_win::window::reveal_workspace(hwnd);
+    if hwnd == 0 || rf_win::switcher::activate::activate(&mut rf_win::switcher::activate::Win32Ops, hwnd) == rf_win::switcher::activate::Outcome::Gone {
+        window.activate_window();
+    }
 }
 
 /// The "What's new" page, asked for from outside a window (the About page's row, the one-time offer after an update): the tab that
