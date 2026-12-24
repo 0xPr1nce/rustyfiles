@@ -288,6 +288,15 @@ fn hover_media_pending() -> &'static parking_lot::Mutex<HashSet<PathBuf>> {
     PENDING.get_or_init(Default::default)
 }
 
+/// The details of the file at `path` for its hover card, read from the file: a program or library shows its file version, as File
+/// Explorer's own tip does (issue 5490), any other file its media properties. Reads the disk: a background thread only.
+fn read_hover_media(path: &Path) -> HoverMedia {
+    if !crate::look::viewers::info::is_pe_ext(path) {
+        return rf_win::props::media_props(path);
+    }
+    rf_win::pe::info(path).and_then(|i| i.version).map(|v| ("Dosya sürümü", v)).into_iter().collect()
+}
+
 /// The width of the card's column of labels ("Type", "Date modified" ...): one width, so that the values stand in a line.
 const TIP_LABEL_W: f32 = 96.;
 
@@ -7750,10 +7759,10 @@ impl FolderView {
         let entry = &self.entries[ei as usize];
         let stamp: HoverStamp = (entry.modified_ms, entry.size);
         if entry.is_cloud_placeholder()
-            || !matches!(
+            || !(matches!(
                 icons::category(entry),
                 Category::Image | Category::Video | Category::Audio | Category::Pdf | Category::Document | Category::Spreadsheet
-            )
+            ) || crate::look::viewers::info::is_pe_ext(&path))
             || hover_media_kept(&hover_media_cache().lock(), &path, stamp).is_some()
         {
             return;
@@ -7774,7 +7783,7 @@ impl FolderView {
                 return;
             }
             let query_path = path.clone();
-            let media = cx.background_spawn(async move { rf_win::props::media_props(&query_path) }).await;
+            let media = cx.background_spawn(async move { read_hover_media(&query_path) }).await;
             let media_for_tip = media.clone();
             {
                 let mut cache = hover_media_cache().lock();
@@ -14945,6 +14954,22 @@ mod hover_media_tests {
         assert!(super::hover_media_kept(&map, &path, (2000, 300)).is_none(), "written again: another date");
         assert!(super::hover_media_kept(&map, &path, (1000, 9000)).is_none(), "the same date and another size");
         assert!(super::hover_media_kept(&map, Path::new(r"C:\x\other.png"), (1000, 300)).is_none());
+    }
+
+    /// Issue 5490: a program's hover card has its file version, and a file that only has a program's name has no such line.
+    #[cfg(windows)]
+    #[test]
+    fn a_program_shows_its_file_version() {
+        let rows = super::read_hover_media(Path::new(r"C:\Windows\System32\cmd.exe"));
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].0, "Dosya sürümü");
+        assert_eq!(rows[0].1.split('.').filter(|n| n.parse::<u16>().is_ok()).count(), 4, "{rows:?}");
+
+        let fake = std::env::temp_dir().join(format!("rf-hover-version-{}.exe", std::process::id()));
+        std::fs::write(&fake, b"not a program").unwrap();
+        let rows = super::read_hover_media(&fake);
+        let _ = std::fs::remove_file(&fake);
+        assert!(rows.is_empty(), "{rows:?}");
     }
 }
 
