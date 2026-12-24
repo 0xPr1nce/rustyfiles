@@ -509,6 +509,7 @@ impl MiddleIsland {
         // the slides after a drop and a press stay as they are; apps that came or went change the indices they go by
         let same_shape = items.len() == self.items.len() && items.iter().zip(&self.items).all(|(a, b)| item_name(a) == item_name(b));
         self.items = items;
+        hover_preview::windows_changed(&self.glass, &self.items, cx);
         // (other windows, or the same ones under other icons)
         self.min_told = None;
         if !same_shape {
