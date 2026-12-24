@@ -873,24 +873,7 @@ impl FolderView {
         }
         let extract_from = v.len();
         if mp.compress && !items.is_empty() && items.iter().all(|p| rf_archive::is_supported(p)) {
-            use crate::status_center::ExtractTo;
-            let list = items.to_vec();
-            let sub_items = extract_menu(items);
-            // a click on "Çıkar" itself extracts at once, as a click on "Sıkıştır" compresses (Settings › Files and folders)
-            use crate::settings::QuickExtract as X;
-            let quick = match cx.global::<crate::settings::Settings>().quick_extract {
-                X::Menu => None,
-                X::Named => Some(ExtractTo::Named),
-                X::Smart => Some(ExtractTo::Smart),
-                X::Here => Some(ExtractTo::Here),
-            };
-            v.push(match quick {
-                Some(to) => {
-                    let list = list.clone();
-                    Item::sub_click(t!("Çıkar"), icon(L::FolderOutput), sub_items, move |_, cx| crate::status_center::extract_to(cx, list.clone(), to.clone()))
-                }
-                None => Item::sub(t!("Çıkar"), icon(L::FolderOutput), sub_items),
-            });
+            v.push(extract_item(items, cx));
         }
         raise(&mut v, extract_from, &mut type_at);
         // in a tag's view: take that tag off here, without going to the item's folder (issue 469)
@@ -2203,6 +2186,22 @@ fn extract_menu(items: &[PathBuf]) -> Vec<Item> {
         act(named, L::FolderInput, ExtractTo::Named),
         Item::action(t!("Şuraya çıkar…"), icon(L::FolderSearch), move |_, cx| crate::status_center::extract_pick(cx, pick.clone())),
     ]
+}
+
+/// The "Çıkar" row for archives `items`: the submenu above, and a click on the row itself extracts at once, as a click on "Sıkıştır"
+/// compresses (Settings › Files and folders). In a file window's menu and in the desktop's.
+pub(crate) fn extract_item(items: &[PathBuf], cx: &App) -> Item {
+    use crate::settings::QuickExtract as X;
+    use crate::status_center::ExtractTo;
+    let sub_items = extract_menu(items);
+    let to = match cx.global::<crate::settings::Settings>().quick_extract {
+        X::Menu => return Item::sub(t!("Çıkar"), icon(L::FolderOutput), sub_items),
+        X::Named => ExtractTo::Named,
+        X::Smart => ExtractTo::Smart,
+        X::Here => ExtractTo::Here,
+    };
+    let list = items.to_vec();
+    Item::sub_click(t!("Çıkar"), icon(L::FolderOutput), sub_items, move |_, cx| crate::status_center::extract_to(cx, list.clone(), to.clone()))
 }
 
 /// What a click on "Sıkıştır" makes: `None` when it only opens the submenu (or RAR is chosen and WinRAR is gone).

@@ -11348,7 +11348,6 @@ impl FolderView {
                         }),
                     )
                     .relative()
-                    .children(self.render_marquee(p))
                     // Ctrl and the wheel change the size of the items, as in Explorer (issue 62: "make sure that the mouse wheel can
                     // adjust the size as it is done in windows explorer"); heard before the list, which would scroll instead
                     .child({
@@ -11557,6 +11556,8 @@ impl FolderView {
                     }))
                     .children(parent_row)
                     .child(body)
+                    // (after the list, so over it: drawn before it the box was hidden behind the items' fills and pictures, issue 5551)
+                    .children(self.render_marquee(p))
                     .children(photo_pill)
                     // the convert ring, over the list: it takes the drop (a folder's row under it must not), see `ring_drag_move`
                     .children(self.ring.open.as_ref().map(|r| {
