@@ -45,6 +45,31 @@ thread_local! {
     static UI_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+thread_local! {
+    /// The window the opens started on this thread belong to (0: none), see [`set_open_owner`].
+    static OPEN_OWNER: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+}
+
+/// The window in front when it is one of this process's, 0 otherwise. Called on the interface's thread at the click that opens a
+/// file, for [`set_open_owner`] on the thread that opens it.
+pub fn own_foreground_window() -> isize {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    let fg = unsafe { GetForegroundWindow() };
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(fg, Some(&mut pid)) };
+    if !fg.is_invalid() && pid == std::process::id() { fg.0 as isize } else { 0 }
+}
+
+/// Makes the opens of the calling thread belong to window `hwnd` (from [`own_foreground_window`]). Only for a worker thread the
+/// interface's thread does not wait for: the shell may send messages to the owner while it works.
+///
+/// WHY (issue 4867, measured by the reporter): opening an online-only file of a cloud folder (Files On-Demand) shows Windows' download
+/// window only when the launch has an owner window; with none it downloaded for seconds with no sign the double click worked, and a
+/// second double click started the program twice. File Explorer gives one.
+pub fn set_open_owner(hwnd: isize) {
+    OPEN_OWNER.with(|c| c.set(hwnd));
+}
+
 /// Marks the calling thread as the interface's (the GPUI thread of the app, DirectLook, the dock), first thing when the app runs.
 pub fn mark_ui_thread() {
     UI_THREAD.with(|c| c.set(true));
@@ -80,6 +105,7 @@ fn exec_here(path: &Path, verb: Option<&str>, args: Option<&str>, no_ui: u32) ->
     let (mon_mask, monitor) = launch_monitor();
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        hwnd: windows::Win32::Foundation::HWND(OPEN_OWNER.with(|c| c.get()) as *mut _),
         fMask: mon_mask | SEE_MASK_NOASYNC | no_ui | if launch.address { 0 } else { SEE_MASK_INVOKEIDLIST },
         lpVerb: verb_w.as_ref().map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr())),
         lpFile: PCWSTR(file.as_ptr()),

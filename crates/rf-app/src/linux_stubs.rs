@@ -177,6 +177,8 @@ pub mod shell {
     }
     pub mod lost_guard {
         pub fn restart_if_lost() {}
+        // (no shell guard on Linux: no start looks for one)
+        pub fn looks_at_start(_first_arg: Option<&str>) -> bool { false }
     }
     pub fn is_host_arg(_arg: Option<&str>) -> bool { false }
     pub fn note_host_start(_args: &[String]) {}

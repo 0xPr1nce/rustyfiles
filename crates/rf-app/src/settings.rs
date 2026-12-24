@@ -253,6 +253,8 @@ pub fn apply_window_theme(cx: &mut App) {
     let mut p = crate::theme::Palette::for_appearance(cx.global::<Settings>().theme, || cx.window_appearance());
     crate::themes::apply(&mut p);
     p.install(family, cx);
+    // (the add-ons follow the same look: docs/addons.md)
+    crate::addon_look::refresh(cx);
 }
 
 /// The dock can change the component theme for its own panels. Keep the desktop's copy of the interface font independent of it.
@@ -357,6 +359,8 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
         crate::icon_theme::refresh_packs();
         prewarm_icon_pack(cx);
     }
+    // (the material, HyperGlass' values and the language are in the add-ons' look too)
+    crate::addon_look::refresh(cx);
     cx.refresh_windows();
 }
 
@@ -374,6 +378,7 @@ pub fn update_live(cx: &mut App, f: impl FnOnce(&mut Settings)) {
         crate::image_cache::clear_for_pack_change(cx);
         prewarm_icon_pack(cx);
     }
+    crate::addon_look::refresh(cx);
     cx.refresh_windows();
     let mine = SERIAL.fetch_add(1, Ordering::Relaxed) + 1;
     cx.spawn(async move |cx| {

@@ -1064,7 +1064,7 @@ mod tests {
         std::fs::create_dir_all(root.join("hypertask")).unwrap();
         assert!(!super::holds_an_addon(&root), "a folder without its installed file is no add-on");
         std::fs::write(root.join("hypertask").join(super::INSTALLED), b"{}").unwrap();
-        assert!(super::holds_an_addon(&root), "HyperTask alone is enough: not only HyperDownload");
+        assert!(super::holds_an_addon(&root), "HyperTask alone is enough: not only hyperdownload");
         let _ = std::fs::remove_dir_all(&root);
     }
 

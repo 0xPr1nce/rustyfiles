@@ -1999,14 +1999,16 @@ fn forwarded_launch(msg: &str, prefs: &crate::settings::Settings) -> (Location, 
 }
 
 pub(crate) fn startup_folder(prefs: &crate::settings::Settings) -> Option<PathBuf> {
-    if prefs.startup != crate::settings::StartupPref::NewTab
-        || prefs.new_tab_opens != crate::settings::NewTabOpens::Folder
-        || prefs.new_tab_folder.is_empty()
-    {
-        return None;
-    }
-    let raw = prefs.new_tab_folder.as_str();
-    if raw.starts_with(r"\\") || raw.starts_with("//") {
+    use crate::settings::{NewTabOpens, StartupPref};
+    let raw = match prefs.startup {
+        StartupPref::NewTab if prefs.new_tab_opens == NewTabOpens::Folder => prefs.new_tab_folder.as_str(),
+        // "Open specific pages" with one folder is the place rustyfiles starts in too: Win+E opened Home with Downloads as the only
+        // page (Discord, 2026-12-23: "tabs and startup, both are set to downloads folder ... but Win+E still takes me to homepage").
+        // With several pages Win+E has no one folder to open, and keeps Explorer's Home/This PC.
+        StartupPref::Pages if prefs.startup_pages.len() == 1 => prefs.startup_pages[0].as_str(),
+        _ => return None,
+    };
+    if raw.is_empty() || raw.starts_with(r"\\") || raw.starts_with("//") {
         return None;
     }
     let p = PathBuf::from(raw);
@@ -2110,6 +2112,9 @@ pub fn route_ipc_shown(msg: String, cx: &mut App) -> bool {
         return crate::open_main_window_made(Some(start), None, None, cx);
     }
     if msg.trim() == crate::downloads_view::LAUNCH_ARG {
+        if !cx.global::<crate::settings::Settings>().hd_downloads_in_tab && crate::hyperdownload::open_window(Vec::new(), cx) {
+            return true;
+        }
         crate::downloads_view::open_window(cx);
         return true;
     }
@@ -4994,6 +4999,13 @@ impl Workspace {
             self.activate(ix, window, cx);
             return;
         }
+        // hyperdownload's own window (a version that has one), unless its page is asked for in a tab
+        if matches!(loc, Location::Downloads)
+            && !cx.global::<crate::settings::Settings>().hd_downloads_in_tab
+            && crate::hyperdownload::open_window(Vec::new(), cx)
+        {
+            return;
+        }
         // HyperDownload's page in its own window, when the setting says so (the page's own button does it for one time)
         if matches!(loc, Location::Downloads) && cx.global::<crate::settings::Settings>().hd_own_window {
             crate::downloads_view::open_window(cx);
@@ -5658,7 +5670,9 @@ impl Workspace {
             // A path on a tab is shortened from the front by hand (issue 3323): the text layout only cuts at the end, which hid
             // the folder the tab is in and left tabs under one parent reading the same.
             let outer_w = if pinned { pinned_ws[i] } else if fit_names { TAB_MAX_W } else { tab_w };
-            let chrome_w = TAB_CHROME_W - if close_buttons && !pinned { 0. } else { TAB_CLOSE_W } - if roomy { 0. } else { 22. } + if term_dir.is_some() && roomy { TAB_TERMINAL_W } else { 0. };
+            // the room after the title of a tab with no button at its end (see TAB_END_ROOM)
+            let end_room = if !close_buttons && !pinned && term_dir.is_none() { TAB_END_ROOM } else { 0. };
+            let chrome_w = TAB_CHROME_W - if close_buttons && !pinned { 0. } else { TAB_CLOSE_W } + end_room - if roomy { 0. } else { 22. } + if term_dir.is_some() && roomy { TAB_TERMINAL_W } else { 0. };
             let path_w = (outer_w - chrome_w).max(0.);
             let path_px = rems(0.75).to_pixels(window.rem_size());
             let measure_path = |text: &str| f32::from(window.text_system().layout_line(text, path_px, &[name_style.to_run(text.len())], None).width);
@@ -5695,7 +5709,7 @@ impl Workspace {
                 };
                 let name = window.text_system().layout_line(measured.as_str(), name_px, &[name_style.to_run(measured.len())], None).width;
                 let close = if close_buttons { 0. } else { TAB_CLOSE_W };
-                (f32::from(name) + TAB_CHROME_W - close + if term_dir.is_some() { TAB_TERMINAL_W } else { 0. }).clamp(TAB_MIN_W, TAB_MAX_W)
+                (f32::from(name) + TAB_CHROME_W - close + end_room + if term_dir.is_some() { TAB_TERMINAL_W } else { 0. }).clamp(TAB_MIN_W, TAB_MAX_W)
             } else {
                 tab_w
             };
@@ -5731,7 +5745,7 @@ impl Workspace {
                     .h(px(tab_h))
                     .w(px(tab_w))
                     .pl_3()
-                    .pr_1()
+                    .pr(px(4. + end_room))
                     .gap_2()
                     .items_center()
                     .when(pinned && !named_pin, |d| d.px(px(0.)).justify_center())
@@ -9327,7 +9341,7 @@ impl Workspace {
                 "sb-downloads".into(),
                 L::ArrowDownToLine,
                 crate::downloads_view::ember(),
-                "HyperDownload".into(),
+                "hyperdownload".into(),
                 Location::Downloads,
                 cur == Location::Downloads,
                 false,
@@ -9396,7 +9410,9 @@ impl Workspace {
             }
         }
         let pins_apart = self.shows_tree(rail) && !explorer_look;
-        if explorer_look && !pins_apart {
+        // (not on the rail: there every section after the pins starts with a line of its own, its heading, and this one made two
+        // lines between the pins and the drives; Discord thread 1583420830069690378, the Open / Save dialog's sidebar)
+        if explorer_look && !pins_apart && !rail {
             head = head.child(div().mx_2().mt(px(if extra_compact { 4. } else { 8. })).mb(below_divider).h(px(1.)).flex_shrink_0().bg(section_divider));
         }
         let pins_top = if pins_apart {
@@ -9774,7 +9790,7 @@ impl Workspace {
                 L::ArrowDownToLine,
                 // in the accent like the other places' icons (HyperDownload issue 1), not the add-on's own ember
                 p.accent,
-                "HyperDownload".into(),
+                "hyperdownload".into(),
                 Location::Downloads,
                 cur == Location::Downloads,
                 false,
@@ -10227,6 +10243,10 @@ fn vertical_tabs_width(setting: f32, collapsed: bool) -> f32 {
 const TAB_CHROME_W: f32 = 12. + 14. + 8. + 8. + 22. + 4. + 2.;
 /// The close button and its gap, in [`TAB_CHROME_W`]: taken off when the setting hides the button.
 const TAB_CLOSE_W: f32 = 22. + 8.;
+/// What a tab with no button after its title (no close button, no terminal button) adds to its 4 px right padding, so the title ends
+/// as far from the right edge as the icon starts from the left one (12 px). WHY (Discord thread 1584888481451081818): with "Close
+/// buttons on tabs" off the title ran up to 4 px from the edge while the icon stood 12 px in, and the pill looked lopsided.
+const TAB_END_ROOM: f32 = 8.;
 /// The terminal button and its gap, on a tab that has one.
 const TAB_TERMINAL_W: f32 = 22. + 8.;
 const SIDEBAR_MIN: f32 = 160.;
@@ -13412,6 +13432,15 @@ mod launch_tests {
         prefs.startup = StartupPref::Continue;
         assert_eq!(startup_folder(&prefs), None);
         assert_eq!(super::win_e_folder(WIN_E_ARG, &prefs), None);
+
+        // "Open specific pages" with one local folder: Win+E opens it; with two, nothing changes
+        prefs.startup = StartupPref::Pages;
+        prefs.startup_pages = vec![dir.to_string_lossy().into_owned()];
+        assert_eq!(super::forwarded_launch(WIN_E_ARG, &prefs), (Location::Path(dir.clone()), None));
+        prefs.startup_pages.push(std::env::temp_dir().to_string_lossy().into_owned());
+        assert_eq!(super::win_e_folder(WIN_E_ARG, &prefs), None);
+        prefs.startup_pages = vec![r"\\server\share".into()];
+        assert_eq!(startup_folder(&prefs), None);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

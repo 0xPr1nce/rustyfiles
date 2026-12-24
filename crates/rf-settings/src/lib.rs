@@ -1868,6 +1868,12 @@ pub struct Settings {
     /// HyperDownload's page opens in its own window, not in a tab (off; Discord, 2026-12-09: "opens hyperdownload in a separate window,
     /// which could then be enabled or disabled as needed").
     pub hd_own_window: bool,
+    /// A torrent that starts or finishes says so in a Windows notification, with Watch for a video and Show in folder when it is
+    /// done (on: the owner asked for it, 2026-12-24, "torrent indirmesi başlayınca bir de bildirim versin, bitince vs.").
+    pub hd_torrent_notices: bool,
+    /// With a hyperdownload that has a window of its own: its sidebar row opens rustyfiles' Downloads page instead (off: the owner
+    /// chose hyperdownload's own window, 2026-12-24; the page stays for whoever prefers it).
+    pub hd_downloads_in_tab: bool,
     /// Only an installed hyperdrive may start, and only after the user opts in.
     pub hyperdrive_enabled: bool,
     /// Preferred drive letters by account name. Mounts only last for this session.
@@ -2096,8 +2102,9 @@ pub struct Settings {
     /// With auto-hide on: how long the pointer may be away before the dock goes down, in tenths of a second (9 = 0.9 s, as before;
     /// 0 = at once). Pa.One1 on Discord, 2026-12-05: "remove the 1 sec wait after moving cursor away from the taskbar".
     pub dock_autohide_delay: u8,
-    /// With auto-hide on: the dock slides down over the screen's edge and back up instead of vanishing and appearing at once (off).
-    /// Pa.One1 on Discord, 2026-12-05: "Transitions (slide down) in autohide".
+    /// With auto-hide on: the dock slides down over the screen's edge and back up instead of vanishing and appearing at once. On by
+    /// default since 2026-12-24 (the owner: with auto-hide on, the motion should be there). Pa.One1 on Discord, 2026-12-05:
+    /// "Transitions (slide down) in autohide".
     pub dock_autohide_slide: bool,
     /// With a dock on every monitor: the Start button is on the main screen's dock only, and Start (its button, the Windows key, the
     /// corner, a search) always opens there (off; issue 907, as Windows' taskbar can be set).
@@ -2734,6 +2741,8 @@ impl Default for Settings {
             sidebar_recent: 0,
             hd_pinned_top: false,
             hd_own_window: false,
+            hd_torrent_notices: true,
+            hd_downloads_in_tab: false,
             hyperdrive_enabled: false,
             hyperdrive_letters: Default::default(),
             sidebar_bin_in_list: false,
@@ -2820,7 +2829,7 @@ impl Default for Settings {
             dock_autohide: false,
             dock_autohide_windows: false,
             dock_autohide_delay: 9,
-            dock_autohide_slide: false,
+            dock_autohide_slide: true,
             dock_start_main_only: false,
             dock_calendar_url: String::new(),
             dock_reveal_delay: 0,
