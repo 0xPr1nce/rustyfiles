@@ -304,9 +304,10 @@ pub fn may_have_thumbnail(e: &Entry) -> bool {
 }
 
 /// Types whose thumbnail provider comes inside a packaged (MSIX) app: the registry the provider check reads does not name it, but
-/// the shell finds and uses it (discussion 731: Affinity's files were pictured in File Explorer and stayed icons here). A file of
-/// such a type without the app installed only costs one question to the shell.
-const PACKAGED_PROVIDERS: &[&str] = &["af", "afdesign", "afphoto", "afpub", "aftemplate"];
+/// the shell finds and uses it (discussion 731: Affinity's files were pictured in File Explorer and stayed icons here). A Revit
+/// family file is the same shape (issue 5540: .rvt and .rte were pictured and .rfa stayed an icon though the same provider draws
+/// it in File Explorer). A file of such a type without the app installed only costs one question to the shell.
+const PACKAGED_PROVIDERS: &[&str] = &["af", "afdesign", "afphoto", "afpub", "aftemplate", "rfa"];
 
 pub fn icon_for(cat: Category) -> L {
     use Category::*;
@@ -372,6 +373,17 @@ mod category_tests {
             assert_eq!(rows.fallback(true, || folder.expect("unexpected folder lookup")), folder);
             assert_eq!(rows.fallback(false, || file.expect("unexpected file probe")), file);
         }
+    }
+
+    #[test]
+    fn a_revit_family_file_may_have_a_thumbnail() {
+        use super::may_have_thumbnail;
+        use rf_core::EntryKind;
+
+        let family = rf_core::Entry::new("chair.rfa", EntryKind::File, 1, 0, 0, 0);
+        assert!(may_have_thumbnail(&family));
+        let plain = rf_core::Entry::new("chair.rustyfilesnosuchtype", EntryKind::File, 1, 0, 0, 0);
+        assert!(!may_have_thumbnail(&plain));
     }
 
     #[test]
