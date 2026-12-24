@@ -2787,10 +2787,11 @@ impl Workspace {
                 if cx.global::<crate::settings::Settings>().filter_arrow_navigation {
                     // A selection alone keeps the input focused for further editing.
                     // Opening a file or folder ends the filter session, including the query.
-                    if this.active_tab().clone().update(cx, |v, cx| v.accept_filter_result(arrow_used, cx)) {
-                        if this.filter_bar {
-                            this.toggle_filter_bar(window, cx);
-                        }
+                    match this.active_tab().clone().update(cx, |v, cx| v.accept_filter_result(arrow_used, cx)) {
+                        Some(true) if this.filter_bar => this.toggle_filter_bar(window, cx),
+                        // The first result is now the chosen one: a second Enter opens it, as after the arrows.
+                        Some(false) => this.filter_arrow_used = true,
+                        _ => {}
                     }
                 } else {
                     this.focus_active(window, cx);
