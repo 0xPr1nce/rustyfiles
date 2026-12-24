@@ -22,12 +22,49 @@ fn set_shell_class_verb(base: &Key, exe: &str, clsid: &str, shell_name: &str) ->
     set_command(base, &format!(r"{clsid}\shell\open\command"), &format!("\"{exe}\" \"{shell_name}\""))
 }
 
+/// Packaged Codex can open a folder directly but fails to reveal a file with only Folder registered
+/// (issue 5543). Fill an unused Directory verb without taking over another program's choice.
+fn add_directory_open(base: &Key, classes_root: &str, command: &str) -> anyhow::Result<bool> {
+    let shell = base.create(r"Directory\shell")?;
+    let default = shell.get_string("").unwrap_or_default();
+    if !default.is_empty() && !default.eq_ignore_ascii_case("open") {
+        return Ok(false);
+    }
+    let backup = backup_key(classes_root);
+    if shell.open("open").is_ok() {
+        // Only update an existing command when we wrote it and the executable moved.
+        let Ok(saved) = CURRENT_USER.open(&backup).and_then(|k| k.get_string("AutoDirectory")) else { return Ok(false) };
+        if verb_command(classes_root, r"Directory\shell\open").as_deref() != Some(saved.as_str()) {
+            return Ok(false);
+        }
+        if saved == command && default.eq_ignore_ascii_case("open") {
+            return Ok(false);
+        }
+    } else if let Ok(machine) = windows_registry::LOCAL_MACHINE.open(format!(r"{classes_root}\Directory\shell")) {
+        let verb = machine.get_string("").unwrap_or_default();
+        if machine.open("open").is_ok() || !["", "none", "open"].iter().any(|v| verb.eq_ignore_ascii_case(v)) {
+            return Ok(false);
+        }
+    }
+    let backup = CURRENT_USER.create(backup)?;
+    if backup.get_string("Saved").is_err() {
+        backup.set_string("ShellDefault", &default)?;
+        backup.set_string("OpenCommand", "")?;
+        backup.set_string("Saved", "1")?;
+    }
+    backup.set_string("AutoDirectory", command)?;
+    shell.create(r"open\command")?.set_string("", command)?;
+    shell.set_string("", "open")?;
+    Ok(true)
+}
+
 /// Registers `exe` under `classes_root` (normally `CLASSES`; tests pass a scratch key).
 pub fn enable(exe: &str, classes_root: &str) -> anyhow::Result<()> {
     let base = CURRENT_USER.create(classes_root)?;
     let cmd = format!("\"{exe}\" \"%1\"");
     set_command(&base, r"Folder\shell\open\command", &cmd)?;
     set_command(&base, r"Folder\shell\explore\command", &cmd)?;
+    add_directory_open(&base, classes_root, &cmd)?;
     set_command(&base, &format!(r"{WIN_E_CLSID}\shell\opennewwindow\command"), &format!("\"{exe}\""))?;
     for (clsid, shell_name) in SHELL_CLASS_VERBS {
         set_shell_class_verb(&base, exe, clsid, shell_name)?;
@@ -118,6 +155,9 @@ pub fn add_archives(exe: &str, classes_root: &str) -> bool {
     let added = !app_registered(exe, classes_root) && register_app(exe, classes_root).is_ok();
     let mut class_verbs = false;
     if let Ok(base) = CURRENT_USER.create(classes_root) {
+        if let Some(command) = verb_command(classes_root, r"Folder\shell\open") {
+            class_verbs |= add_directory_open(&base, classes_root, &command).unwrap_or(false);
+        }
         for (clsid, shell_name) in SHELL_CLASS_VERBS {
             if verb_command(classes_root, &format!(r"{clsid}\shell\open")).is_none_or(|c| c.trim().is_empty()) {
                 class_verbs |= set_shell_class_verb(&base, exe, clsid, shell_name).is_ok();
@@ -170,6 +210,13 @@ pub fn other_folder_handler(classes_root: &str) -> Option<OtherHandler> {
 pub fn take_over_folders(exe: &str, classes_root: &str) -> anyhow::Result<()> {
     let base = CURRENT_USER.create(classes_root)?;
     let backup = CURRENT_USER.create(backup_key(classes_root))?;
+    // An explicit takeover may follow an automatic registration that another program replaced.
+    if let Ok(saved) = backup.get_string("AutoDirectory") {
+        if verb_command(classes_root, r"Directory\shell\open").as_deref() != Some(saved.as_str()) {
+            backup.remove_value("Saved")?;
+        }
+        backup.remove_value("AutoDirectory")?;
+    }
     for (class, default_name, open_name, saved_name) in HANDLER_CLASSES {
         // `Directory` always, as before. `Drive` only where another program stands: with no key of the user's there, a drive opens
         // through `Folder`, which is ours already, and a key made here would only be one more thing to undo.
@@ -383,6 +430,52 @@ mod tests {
     use super::*;
 
     #[test]
+    fn directory_open_for_packaged_apps_is_reversible() {
+        let root = format!(r"Software\rustyfiles-test-directory-{}\Classes", std::process::id());
+        let base = CURRENT_USER.create(&root).unwrap();
+        let shell = base.create(r"Directory\shell").unwrap();
+        let exe = r"C:\Program Files\rustyfiles.exe";
+        let command = format!(r#""{exe}" "%1""#);
+        enable(exe, &root).unwrap();
+        assert_eq!(shell.get_string("").unwrap(), "open");
+        assert_eq!(shell.open(r"open\command").unwrap().get_string("").unwrap(), command);
+        assert!(base.open(r"Drive\shell").is_err());
+        enable(exe, &root).unwrap();
+        disable(&root).unwrap();
+        assert!(shell.get_string("").is_err());
+        assert!(shell.open("open").is_err());
+
+        // An older install has only Folder. A later choice of another handler must survive disable.
+        set_command(&base, r"Folder\shell\open\command", &command).unwrap();
+        assert!(add_archives(exe, &root));
+        assert_eq!(shell.open(r"open\command").unwrap().get_string("").unwrap(), command);
+        assert!(!add_archives(exe, &root));
+        shell.create(r"open\command").unwrap().set_string("", "other.exe %1").unwrap();
+        disable(&root).unwrap();
+        assert_eq!(shell.open(r"open\command").unwrap().get_string("").unwrap(), "other.exe %1");
+        let _ = CURRENT_USER.remove_tree(software_root(&root));
+    }
+
+    #[test]
+    fn enabling_leaves_existing_directory_verbs_alone() {
+        let root = format!(r"Software\rustyfiles-test-verbs-{}\Classes", std::process::id());
+        let shell = CURRENT_USER.create(format!(r"{root}\Directory\shell")).unwrap();
+        let exe = r"C:\x\rustyfiles.exe";
+        shell.set_string("", "custom").unwrap();
+        enable(exe, &root).unwrap();
+        assert_eq!(shell.get_string("").unwrap(), "custom");
+        assert!(shell.open("open").is_err());
+        shell.remove_value("").unwrap();
+        shell.create(r"open\command").unwrap().set_string("DelegateExecute", "other").unwrap();
+        add_archives(exe, &root);
+        disable(&root).unwrap();
+        let k = shell.open(r"open\command").unwrap();
+        assert_eq!(k.get_string("DelegateExecute").unwrap(), "other");
+        assert!(k.get_string("").is_err());
+        let _ = CURRENT_USER.remove_tree(software_root(&root));
+    }
+
+    #[test]
     fn enable_disable_in_scratch_key() {
         let root = format!(r"Software\rustyfiles-test-{}\Classes", std::process::id());
         enable(r"C:\x\rustyfiles.exe", &root).unwrap();
@@ -504,6 +597,7 @@ mod tests {
         std::fs::copy(&me, &fake).unwrap();
         assert!(heal(&fake.display().to_string(), &root));
         assert_eq!(registered_exe(&root), Some(fake.clone()));
+        assert_eq!(verb_command(&root, r"Directory\shell\open"), verb_command(&root, r"Folder\shell\open"));
         assert!(!heal(&fake.display().to_string(), &root)); // already fine
         let _ = CURRENT_USER.remove_tree(format!(r"Software\rustyfiles-heal-{}", std::process::id()));
         let _ = std::fs::remove_file(&fake);
