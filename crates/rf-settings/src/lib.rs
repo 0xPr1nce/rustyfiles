@@ -2329,6 +2329,9 @@ pub struct Settings {
     pub dock_thin_when_maximized: bool,
     /// Keep a thin middle island thin under the pointer while a maximised window stands on its band (off; magnification still works).
     pub dock_keep_thin_on_hover: bool,
+    /// The thin dock stays thin while no window is open on its monitor too, as if one stood on its band, instead of growing to its full
+    /// size over the empty desktop (off; issue 3834). It grows under the pointer as it does over a maximised window.
+    pub dock_thin_when_idle: bool,
     /// The middle island is always as low as the side islands, as the thin dock is under a maximised window, and does not grow under
     /// the pointer (off). The user, 2026-12-21: "the reverse of Side islands as tall as the Dock".
     pub dock_middle_low: bool,
@@ -2960,6 +2963,7 @@ impl Default for Settings {
             dock_gap_menu: false,
             dock_thin_when_maximized: true,
             dock_keep_thin_on_hover: false,
+            dock_thin_when_idle: false,
             dock_middle_low: false,
             dock_compact_when_thin: false,
             dock_window_titles: false,
