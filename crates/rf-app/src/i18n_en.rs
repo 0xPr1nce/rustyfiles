@@ -1454,6 +1454,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Varsayılan düzen", "Default layout"),
     ("Uyarlanabilir: çoğunlukla resim/video olan klasörler ızgarada açılır.", "Adaptive: folders that mostly contain images or videos open in grid view."),
     ("Uyarlanabilir", "Adaptive"),
+    ("Sütun görünümünü açılan klasörden başlat", "Start Columns view at the opened folder"),
+    ("Sütun görünümünde soldaki üst klasör sütunlarını gizler.", "Hide parent folder columns on the left in Columns view."),
     ("Azalan sırada", "Descending order"),
     ("Ayrıntılar görünümü", "Details view"),
     ("Ad sütunu her zaman görünür", "Name column is always visible"),

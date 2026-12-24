@@ -3667,7 +3667,7 @@ impl Workspace {
             }
             FolderEvent::OpenInOtherPane(loc) => {
                 if let Some(other) = this.other_pane(emitter) {
-                    other.update(cx, |v, cx| v.navigate(loc.clone(), cx));
+                    other.update(cx, |v, cx| v.open_place(loc.clone(), cx));
                 }
             }
             // Discussion 3003: the archive opens in the second pane, the folder the user was in stays in the first. A tab with one
@@ -3679,7 +3679,7 @@ impl Workspace {
                 }
                 if let Some(right) = this.tabs[ix].right.clone() {
                     this.tabs[ix].right_active = true;
-                    right.update(cx, |v, cx| v.navigate(loc.clone(), cx));
+                    right.update(cx, |v, cx| v.open_place(loc.clone(), cx));
                     this.focus_active(window, cx);
                 }
                 cx.notify();
@@ -5265,7 +5265,7 @@ impl Workspace {
             self.open_tab_beside(loc, None, true, window, cx);
             return;
         }
-        self.active_tab().clone().update(cx, |v, cx| v.navigate(loc, cx));
+        self.active_tab().clone().update(cx, |v, cx| v.open_place(loc, cx));
         self.search.update(cx, |s, cx| s.set_value("", window, cx));
         self.focus_active(window, cx);
     }

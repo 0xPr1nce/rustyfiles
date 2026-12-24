@@ -5041,6 +5041,13 @@ fn layout(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 |s, v| s.default_view = v,
             ),
         ),
+        card(
+            p,
+            L::Columns3,
+            t!("Sütun görünümünü açılan klasörden başlat"),
+            Some(t!("Sütun görünümünde soldaki üst klasör sütunlarını gizler.")),
+            sw("columns-at-folder", p, s.column_view_start_at_folder, |s, v| s.column_view_start_at_folder = v),
+        ),
         // (Discussion 730: Downloads small in one pane, a new archive opened big in the other)
         card(
             p,

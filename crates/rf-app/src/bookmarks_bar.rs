@@ -498,7 +498,7 @@ impl Workspace {
                 if let Some(shift) = new_tab {
                     self.open_tab_as_set(loc, shift, window, cx);
                 } else {
-                    self.active_tab().clone().update(cx, |v, cx| v.navigate(loc, cx));
+                    self.active_tab().clone().update(cx, |v, cx| v.open_place(loc, cx));
                 }
             }
             Some(path) => {

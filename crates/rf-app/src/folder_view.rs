@@ -2226,8 +2226,7 @@ pub struct FolderView {
     /// The list width the strip was last revealed for.
     col_view_w: Pixels,
     col_key: Option<(PathBuf, Option<PathBuf>)>,
-    /// The folder of the leftmost column, as last drawn (`column_ancestors`).
-    col_root: Option<PathBuf>,
+    col_start: ColumnsStart,
     // Per tab, keyed by folder so a resized side column keeps its width when it becomes active (#1306).
     folder_widths: std::collections::HashMap<PathBuf, Pixels>,
     divider_start: Option<(Pixels, Pixels)>,
@@ -2692,7 +2691,7 @@ impl FolderView {
             col_reveal: false,
             col_view_w: px(0.),
             col_key: None,
-            col_root: None,
+            col_start: ColumnsStart::default(),
             folder_widths: Default::default(),
             divider_start: None,
             col_scrolls: Default::default(),
@@ -2889,10 +2888,22 @@ impl FolderView {
                 crate::suggest::wanted(crate::suggest::Tip::Archives, cx);
             }
         }
+        if to.path().is_none() {
+            // (Home and the other pages have no columns: a folder opened there is opened from outside, too)
+            self.col_start.opened();
+        }
         self.arm_nav_anim(anim_kind);
         self.history.navigate(to);
         self.filter.query.clear();
         self.load(cx);
+    }
+
+    /// Goes to a place chosen outside this list and its columns: in the sidebar, the address bar, the bookmarks or the other pane.
+    /// The Columns view can start there (Settings → `column_view_start_at_folder`, issue 5478), while a folder opened in the list
+    /// keeps the columns before it.
+    pub fn open_place(&mut self, to: Location, cx: &mut Context<Self>) {
+        self.col_start.opened();
+        self.navigate(to, cx);
     }
 
     pub fn back(&mut self, cx: &mut Context<Self>) {
@@ -2918,6 +2929,7 @@ impl FolderView {
             self.select_where_i_came_from(&from, cx);
             let to = self.location().clone();
             self.return_to_place(&to);
+            self.col_start.went_back_to(to.path());
             self.load(cx);
         }
     }
@@ -2995,6 +3007,7 @@ impl FolderView {
         self.remember_scroll();
         if self.history.forward().is_some() {
             self.arm_nav_anim(Some(crate::nav_anim::NavTransition::RightToLeft));
+            self.col_start.went_back_to(self.history.current().path());
             self.load(cx);
         }
     }
@@ -3011,6 +3024,7 @@ impl FolderView {
                 let to = self.location().clone();
                 self.return_to_place(&to);
             }
+            self.col_start.went_back_to(self.history.current().path());
             self.load(cx);
         }
     }
@@ -3315,7 +3329,8 @@ impl FolderView {
         // (a place that is no folder, a tag or search results, is the current column alone: it was an empty view, issue 255)
         let cur = self.current_dir();
         // The ancestor columns, each highlighting the child on the current path.
-        let dirs = cur.as_deref().map(|c| column_ancestors(c, self.col_root.as_deref())).unwrap_or_default();
+        let at_folder = cx.global::<crate::settings::Settings>().column_view_start_at_folder;
+        let dirs = cur.as_deref().map(|c| self.col_start.ancestors(c, at_folder)).unwrap_or_default();
         let ancestors: Vec<(PathBuf, String)> = dirs
             .iter()
             .enumerate()
@@ -3324,9 +3339,6 @@ impl FolderView {
                 Some((d.clone(), rf_core::history::display_name(child)))
             })
             .collect();
-        if let Some(c) = &cur {
-            self.col_root = Some(dirs.first().unwrap_or(c).clone());
-        }
         let next_dir = self.cursor_entry().filter(|&ei| self.entries[ei as usize].is_dir()).and_then(|ei| self.path_of(ei));
         for (d, _) in &ancestors {
             self.ensure_column(d.clone(), cx);
@@ -14083,6 +14095,60 @@ fn column_ancestors(cur: &Path, root: Option<&Path>) -> Vec<PathBuf> {
     chain[..keep].iter().rev().map(|p| p.to_path_buf()).collect()
 }
 
+/// `column_ancestors` when the columns start at the opened folder (`root`): the folders gone through from it to the list's, the
+/// nearest `COL_ANCESTORS_MOST` of them. None when the list's folder does not lie under it: that one is the first column then.
+fn column_walk(cur: &Path, root: Option<&Path>) -> Vec<PathBuf> {
+    let above = root.and_then(|r| cur.ancestors().position(|p| p == r)).unwrap_or(0).min(COL_ANCESTORS_MOST);
+    let mut dirs: Vec<PathBuf> = cur.ancestors().skip(1).take(above).map(Path::to_path_buf).collect();
+    dirs.reverse();
+    dirs
+}
+
+/// Where a tab's columns start, kept from one draw to the next.
+#[derive(Default)]
+struct ColumnsStart {
+    /// The folder of the leftmost column, as last drawn.
+    root: Option<PathBuf>,
+    /// Settings → `column_view_start_at_folder`, as last drawn: the first column is the folder that was opened, with none for the
+    /// folders above it (issue 5478).
+    at_folder: bool,
+    /// With it on, the first column each folder was last drawn with: Back and Forward show a folder with the columns it had.
+    first_of: std::collections::HashMap<PathBuf, PathBuf>,
+}
+
+impl ColumnsStart {
+    /// The folders shown as columns left of `cur`'s own, the leftmost first.
+    fn ancestors(&mut self, cur: &Path, at_folder: bool) -> Vec<PathBuf> {
+        if self.at_folder != at_folder {
+            // the setting was switched: the columns start again
+            *self = Self { at_folder, ..Self::default() };
+        }
+        let root = self.root.as_deref();
+        let dirs = if at_folder { column_walk(cur, root) } else { column_ancestors(cur, root) };
+        let first = dirs.first().map_or(cur, PathBuf::as_path).to_path_buf();
+        if at_folder {
+            self.first_of.insert(cur.to_path_buf(), first.clone());
+        }
+        self.root = Some(first);
+        dirs
+    }
+
+    /// The next folder is opened from outside the list and its columns: it is the first column, also when it lies under the one
+    /// that was.
+    fn opened(&mut self) {
+        if self.at_folder {
+            self.root = None;
+        }
+    }
+
+    /// Back or Forward went to `to` (`None`: a page, which has no columns).
+    fn went_back_to(&mut self, to: Option<&Path>) {
+        if self.at_folder {
+            self.root = to.and_then(|p| self.first_of.get(p)).cloned();
+        }
+    }
+}
+
 /// Locks a Columns-view list to vertical scrolling so sideways wheel / touchpad input scrolls
 /// only the outer Columns strip and does not also scroll the column under the pointer (issue 4914).
 fn restrict_column_scroll(mut list: UniformList) -> UniformList {
@@ -15999,7 +16065,7 @@ mod marquee_tests {
 mod column_tests {
     use std::path::{Path, PathBuf};
 
-    use super::column_ancestors;
+    use super::{ColumnsStart, column_ancestors};
 
     #[test]
     fn divider_width_is_bounded() {
@@ -16092,6 +16158,69 @@ mod column_tests {
     fn far_under_the_leftmost_column_the_columns_start_again() {
         assert_eq!(dirs("C:/1/2/3/4/5/6", Some("C:/")).len(), 6);
         assert_eq!(dirs("C:/1/2/3/4/5/6/7", Some("C:/")), paths(&["C:/1/2/3/4/5", "C:/1/2/3/4/5/6"]));
+    }
+
+    /// The columns left of `cur`'s with Settings → `column_view_start_at_folder` on (issue 5478).
+    fn at_folder(start: &mut ColumnsStart, cur: &str) -> Vec<PathBuf> {
+        start.ancestors(Path::new(cur), true)
+    }
+
+    #[test]
+    fn the_columns_can_start_at_the_opened_folder() {
+        let mut s = ColumnsStart::default();
+        assert_eq!(at_folder(&mut s, "C:/u/me/Downloads"), paths(&[]), "no parents before it");
+        // folders opened from there keep the columns they came from, and a click in the first column goes back to it alone
+        assert_eq!(at_folder(&mut s, "C:/u/me/Downloads/a"), paths(&["C:/u/me/Downloads"]));
+        assert_eq!(at_folder(&mut s, "C:/u/me/Downloads/a/b"), paths(&["C:/u/me/Downloads", "C:/u/me/Downloads/a"]));
+        assert_eq!(at_folder(&mut s, "C:/u/me/Downloads"), paths(&[]));
+        // Up from the first column: the folder above is the first one now
+        assert_eq!(at_folder(&mut s, "C:/u/me"), paths(&[]));
+    }
+
+    #[test]
+    fn a_folder_opened_from_outside_is_the_first_column_also_under_the_one_that_was() {
+        // the tab stood at the drive: Downloads from the sidebar came after C:, u and me
+        let mut s = ColumnsStart::default();
+        at_folder(&mut s, "C:/");
+        s.opened();
+        assert_eq!(at_folder(&mut s, "C:/u/me/Downloads"), paths(&[]));
+    }
+
+    #[test]
+    fn back_and_forward_show_a_folder_with_the_columns_it_had() {
+        let mut s = ColumnsStart::default();
+        at_folder(&mut s, "C:/u/me/Downloads");
+        at_folder(&mut s, "C:/u/me/Downloads/a");
+        s.opened();
+        at_folder(&mut s, "C:/u/me/Documents");
+        s.went_back_to(Some(Path::new("C:/u/me/Downloads/a")));
+        assert_eq!(at_folder(&mut s, "C:/u/me/Downloads/a"), paths(&["C:/u/me/Downloads"]));
+        // Home has no columns: a folder opened there is the first one
+        s.went_back_to(None);
+        assert_eq!(at_folder(&mut s, "C:/u/me/Downloads/a"), paths(&[]));
+    }
+
+    #[test]
+    fn far_under_the_opened_folder_the_nearest_columns_stay() {
+        let mut s = ColumnsStart::default();
+        let mut shown = Vec::new();
+        for cur in ["C:/1", "C:/1/2", "C:/1/2/3", "C:/1/2/3/4", "C:/1/2/3/4/5", "C:/1/2/3/4/5/6", "C:/1/2/3/4/5/6/7", "C:/1/2/3/4/5/6/7/8"] {
+            shown = at_folder(&mut s, cur);
+        }
+        assert_eq!((shown.len(), shown.first()), (6, Some(&PathBuf::from("C:/1/2"))));
+    }
+
+    #[test]
+    fn switching_the_setting_starts_the_columns_again_and_off_is_as_it_was() {
+        let mut s = ColumnsStart::default();
+        let downloads = Path::new("C:/u/me/Downloads");
+        assert_eq!(s.ancestors(downloads, false), paths(&["C:/u", "C:/u/me"]));
+        assert_eq!(s.ancestors(downloads, true), paths(&[]), "switched on");
+        assert_eq!(s.ancestors(downloads, false), paths(&["C:/u", "C:/u/me"]), "switched off");
+        // off, a folder under the leftmost column keeps the columns wherever it was opened from
+        s.ancestors(Path::new("C:/"), false);
+        s.opened();
+        assert_eq!(s.ancestors(downloads, false), paths(&["C:/", "C:/u", "C:/u/me"]));
     }
 }
 
