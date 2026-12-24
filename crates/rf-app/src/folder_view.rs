@@ -5888,15 +5888,14 @@ impl FolderView {
     }
 
     /// Enter after arrow navigation opens the chosen result; otherwise act like a single click on the first result.
-    /// Returns true only when an open was requested, so the workspace can end the filter session.
+    /// Returns None when Enter did nothing, Some(true) when an open was requested (the workspace ends the filter session),
+    /// Some(false) when it only selected the first result (the next Enter opens it).
     /// Never use a selection left over from before filtering.
-    pub(crate) fn accept_filter_result(&mut self, arrow_used: bool, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn accept_filter_result(&mut self, arrow_used: bool, cx: &mut Context<Self>) -> Option<bool> {
         if self.renaming.is_some() {
-            return false;
+            return None;
         }
-        let Some(action) = filter_enter_target(&self.visible, &self.selected, arrow_used, |ei| self.opens_on_single_click(ei, cx)) else {
-            return false;
-        };
+        let action = filter_enter_target(&self.visible, &self.selected, arrow_used, |ei| self.opens_on_single_click(ei, cx))?;
         let opens = action.opens();
         match action {
             FilterEnter::OpenSelected(ei) => self.open_entry(ei, cx),
@@ -5912,7 +5911,7 @@ impl FolderView {
                 cx.notify();
             }
         }
-        opens
+        Some(opens)
     }
 
     /// Where an extending move starts from (`Home`, `End`, or a Shift step): the item the keyboard is on, else the last one the
@@ -14801,6 +14800,14 @@ mod filter_enter_tests {
         // The predicate is the existing single-click policy for this entry.
         assert_eq!(filter_enter_target(&visible, &selected, false, |ei| ei == 12), Some(FilterEnter::OpenFirst(12)));
         assert_eq!(filter_enter_target(&visible, &selected, false, |ei| ei == 4), Some(FilterEnter::SelectFirst));
+    }
+
+    #[test]
+    fn second_enter_opens_the_first_result_the_first_enter_selected() {
+        let visible = [12, 4, 9];
+        assert_eq!(filter_enter_target(&visible, &HashSet::new(), false, |_| false), Some(FilterEnter::SelectFirst));
+        // the workspace then treats the first result as chosen, as after the arrows
+        assert_eq!(filter_enter_target(&visible, &HashSet::from([12]), true, |_| false), Some(FilterEnter::OpenSelected(12)));
     }
 
     #[test]
