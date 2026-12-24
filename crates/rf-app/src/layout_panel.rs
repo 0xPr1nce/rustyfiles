@@ -5,10 +5,9 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui_kit::assets::IconName as L;
-use gpui_kit::component::{Icon, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::*;
+use rf_ui::{Icon, IconName as L, tokens::icon};
+use gpui::*;
+use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 
 use crate::folder_view::{FolderView, GridStyle, ViewMode};
 use crate::t;
@@ -60,7 +59,7 @@ fn render(v: &Entity<FolderView>, owner: AnyWindowHandle, dual: Rc<Cell<bool>>, 
             .text_xs()
             .when(on, |d| d.bg(p.accent).text_color(p.accent_text))
             .when(!on, |d| d.bg(p.hover).hover(|s| s.bg(p.pressed)))
-            .child(Icon::new(icon).size(px(20.)))
+            .child(Icon::new(icon).size(icon::XL))
             .child(label.to_string())
             .on_click(move |_, window, cx| {
                 let _ = w.update(cx, |v, cx| v.set_layout(m, st, cx));
@@ -178,6 +177,8 @@ fn render(v: &Entity<FolderView>, owner: AnyWindowHandle, dual: Rc<Cell<bool>>, 
     // the List as Explorer's: each column filled from the top, scrolled sideways (issue 170); only while the List is shown
     let columns_first = s.list_columns_first;
     let list_shown = mode == ViewMode::Grid && style == GridStyle::List;
+    // (a switch whose item is pinned to the command bar is left out here, so it is not offered twice: discussion 2971)
+    let pinned = |key: &str| crate::toolbar_layout::view_item_pinned(s.show_toolbar, &s.toolbar_extra, key);
 
     v_flex()
         .w_full()
@@ -189,20 +190,24 @@ fn render(v: &Entity<FolderView>, owner: AnyWindowHandle, dual: Rc<Cell<bool>>, 
         .child(slider)
         .child(size_icons)
         .child(divider(p))
-        .child(row(
-            t!("Gizli öğeler"),
-            crate::settings_view::switch("lt-hidden", p, hidden, move |window, cx| {
-                let _ = w_hidden.update(cx, |v, cx| v.toggle_hidden(cx));
-                window.refresh();
-            }),
-        ))
-        .child(row(
-            t!("Dosya uzantıları"),
-            crate::settings_view::switch("lt-ext", p, ext, move |window, cx| {
-                crate::settings::update(cx, |s| s.show_extensions = !ext);
-                window.refresh();
-            }),
-        ))
+        .when(!pinned("hidden"), |el| {
+            el.child(row(
+                t!("Gizli öğeler"),
+                crate::settings_view::switch("lt-hidden", p, hidden, move |window, cx| {
+                    let _ = w_hidden.update(cx, |v, cx| v.toggle_hidden(cx));
+                    window.refresh();
+                }),
+            ))
+        })
+        .when(!pinned("extensions"), |el| {
+            el.child(row(
+                t!("Dosya uzantıları"),
+                crate::settings_view::switch("lt-ext", p, ext, move |window, cx| {
+                    crate::settings::update(cx, |s| s.show_extensions = !ext);
+                    window.refresh();
+                }),
+            ))
+        })
         // (here as well as in Settings: a switch one changes while looking at a folder, discussion 1418)
         .child(row(
             t!("Küçük resimler"),
@@ -229,14 +234,16 @@ fn render(v: &Entity<FolderView>, owner: AnyWindowHandle, dual: Rc<Cell<bool>>, 
                 window.refresh();
             }),
         ))
-        .child(row(
-            t!("Çift panel"),
-            crate::settings_view::switch("lt-dual", p, d, move |window, cx| {
-                dual2.set(!dual2.get());
-                let _ = owner.update(cx, |_, w, cx| w.dispatch_action(Box::new(crate::actions::ToggleDualPane), cx));
-                window.refresh();
-            }),
-        ))
+        .when(!pinned("dual"), |el| {
+            el.child(row(
+                t!("Çift panel"),
+                crate::settings_view::switch("lt-dual", p, d, move |window, cx| {
+                    dual2.set(!dual2.get());
+                    let _ = owner.update(cx, |_, w, cx| w.dispatch_action(Box::new(crate::actions::ToggleDualPane), cx));
+                    window.refresh();
+                }),
+            ))
+        })
         // (only while the tab is split: comparing is between its two panes)
         .when(d, |el| {
             el.child(row(
@@ -257,14 +264,16 @@ fn render(v: &Entity<FolderView>, owner: AnyWindowHandle, dual: Rc<Cell<bool>>, 
                 }),
             ))
         })
-        .child(row(
-            t!("Raf"),
-            crate::settings_view::switch("lt-shelf", p, sh, move |window, cx| {
-                shelf2.set(!shelf2.get());
-                let _ = owner.update(cx, |_, w, cx| w.dispatch_action(Box::new(crate::actions::ToggleShelf), cx));
-                window.refresh();
-            }),
-        ))
+        .when(!pinned("shelf"), |el| {
+            el.child(row(
+                t!("Raf"),
+                crate::settings_view::switch("lt-shelf", p, sh, move |window, cx| {
+                    shelf2.set(!shelf2.get());
+                    let _ = owner.update(cx, |_, w, cx| w.dispatch_action(Box::new(crate::actions::ToggleShelf), cx));
+                    window.refresh();
+                }),
+            ))
+        })
         .into_any_element()
 }
 
