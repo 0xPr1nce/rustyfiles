@@ -292,6 +292,8 @@ const EDGE: f32 = 8.;
 const HOVER_DELAY: Duration = Duration::from_millis(220);
 
 pub struct MenuView {
+    /// HyperSearch opens its result actions with Right, so Left takes the user back to the list.
+    pub(crate) back_on_left: bool,
     quick: Vec<Quick>,
     root: Rc<Vec<Item>>,
     /// Bumped by `set_root` (the root popup must be rebuilt).
@@ -442,6 +444,7 @@ fn show_ex(
     let main = window.window_handle();
     let menu = if cx.global::<crate::settings::Settings>().menu.quick_as_rows { quick_into_rows(menu) } else { menu };
     let view = cx.new(|cx| MenuView {
+        back_on_left: false,
         quick: menu.quick,
         // (rows the settings turn off leave their separators behind: two in a row, or one at an end, issue 4351)
         root: Rc::new(without_stray_separators(menu.items)),
@@ -1446,6 +1449,8 @@ impl MenuView {
                     self.open.truncate(lv - 1);
                     self.hl = Some((lv - 1, parent));
                     cx.notify();
+                } else if self.back_on_left {
+                    close(window, cx);
                 }
             }
             // Shift+Enter: the row's side button, or a pair row's left half (the keyboard's way to them: a mouse clicks them)
