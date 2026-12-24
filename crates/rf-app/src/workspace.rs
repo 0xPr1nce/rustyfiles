@@ -2112,6 +2112,9 @@ pub fn route_ipc_shown(msg: String, cx: &mut App) -> bool {
         return crate::open_main_window_made(Some(start), None, None, cx);
     }
     if msg.trim() == crate::downloads_view::LAUNCH_ARG {
+        if !cx.global::<crate::settings::Settings>().hd_downloads_in_tab && crate::hyperdownload::open_window(Vec::new(), cx) {
+            return true;
+        }
         crate::downloads_view::open_window(cx);
         return true;
     }
@@ -4994,6 +4997,13 @@ impl Workspace {
     fn navigate(&mut self, loc: Location, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(loc, Location::Settings) && let Some(ix) = self.settings_tab_elsewhere(cx) {
             self.activate(ix, window, cx);
+            return;
+        }
+        // hyperdownload's own window (a version that has one), unless its page is asked for in a tab
+        if matches!(loc, Location::Downloads)
+            && !cx.global::<crate::settings::Settings>().hd_downloads_in_tab
+            && crate::hyperdownload::open_window(Vec::new(), cx)
+        {
             return;
         }
         // HyperDownload's page in its own window, when the setting says so (the page's own button does it for one time)
@@ -9331,7 +9341,7 @@ impl Workspace {
                 "sb-downloads".into(),
                 L::ArrowDownToLine,
                 crate::downloads_view::ember(),
-                "HyperDownload".into(),
+                "hyperdownload".into(),
                 Location::Downloads,
                 cur == Location::Downloads,
                 false,
@@ -9780,7 +9790,7 @@ impl Workspace {
                 L::ArrowDownToLine,
                 // in the accent like the other places' icons (HyperDownload issue 1), not the add-on's own ember
                 p.accent,
-                "HyperDownload".into(),
+                "hyperdownload".into(),
                 Location::Downloads,
                 cur == Location::Downloads,
                 false,

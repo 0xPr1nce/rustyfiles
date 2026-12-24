@@ -2,7 +2,7 @@
   "addons": [
     {
       "id": "hyperdownload",
-      "name": "HyperDownload",
+      "name": "hyperdownload",
       "version": "0.2.2",
       "license": "MIT",
       "by": "rustyfiles",

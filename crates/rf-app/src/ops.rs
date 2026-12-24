@@ -1806,7 +1806,7 @@ impl FolderView {
                 && items[0].is_file()
                 && crate::addons::installed(crate::hyperdownload::ID).is_some()
             {
-                v.push(item(MENU_HYPERDOWNLOAD, t!("HyperDownload ile indir")));
+                v.push(item(MENU_HYPERDOWNLOAD, t!("hyperdownload ile indir")));
             }
             v.push(item(MENU_ZIP, t!("ZIP olarak sıkıştır")));
             v.push(item(MENU_7Z, t!("7z olarak sıkıştır")));
