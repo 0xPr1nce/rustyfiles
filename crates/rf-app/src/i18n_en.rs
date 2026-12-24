@@ -3061,6 +3061,8 @@ pub const EN: &[(&str, &str)] = &[
     // (issue 705: the Turkish is the maintainer's to give; until then the key is the English)
     ("Show the badges apps put on their taskbar buttons", "Show the badges apps put on their taskbar buttons"),
     ("Dikkat isteyen uygulamanın simgesi zıplasın", "Bounce the icon of an app that asks for attention"),
+    ("Dikkat isteyen uygulamaları gösterme", "Do not show which apps ask for attention"),
+    ("Bir pencere yanıp söndüğünde uygulamasının simgesinde kırmızı nokta çıkmaz, simge zıplamaz ve otomatik gizlenen Dock açılmaz. Windows'un \"Görev çubuğu uygulamalarında yanıp sönmeyi göster\" ayarı kapalıysa bu zaten böyledir.", "When a window flashes, its app's icon gets no red dot and does not bounce, and an auto-hidden Dock does not come up. With Windows' own \"Show flashing on taskbar apps\" off this is so already."),
     ("Bir pencere yanıp söndüğünde (örneğin yeni bir mesajda) uygulamasının simgesi, ona geçene kadar en çok on saniye Dock'ta zıplar. Animasyonlar açık olmalı.", "When a window flashes, for a new message for example, its app's icon bounces in the dock until you switch to it, for ten seconds at most. Needs animations."),
     ("rustyfiles bu oturumda Windows kabuğu. Dock açık kalır, çünkü kapatılırsa görev çubuğu kalmaz. Explorer'a dönmek için kabuk modunu kapatıp yeniden oturum açın.", "rustyfiles is the Windows shell in this session. The Dock stays on because turning it off would leave no taskbar. Turn shell mode off and sign in again to use Explorer instead."),
     (

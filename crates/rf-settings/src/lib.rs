@@ -2206,6 +2206,9 @@ pub struct Settings {
     /// The icon of an app whose window asks for attention bounces in the dock for a while, besides carrying the dot (off;
     /// `dock/feedback.rs`).
     pub dock_attention_bounce: bool,
+    /// The dock shows nothing for a window that asks for attention: no dot, no bounce, and an auto-hidden dock does not come up for it
+    /// (off; issue 4937). Windows' own "Show flashing on taskbar apps" does the same without this.
+    pub dock_ignore_attention: bool,
     /// The dock's springs swing a little past their target and back (off): the icons' growth as the pointer comes in, an icon's
     /// slide into its new place.
     pub dock_lively: bool,
@@ -2863,6 +2866,7 @@ impl Default for Settings {
             dock_switcher_glass: true,
             dock_app_badges: false,
             dock_attention_bounce: false,
+            dock_ignore_attention: false,
             dock_lively: false,
             dock_lock_icons: false,
             dock_corner_radius: 24,
