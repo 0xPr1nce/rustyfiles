@@ -1020,6 +1020,7 @@ pub struct Workspace {
     /// another arrow opens that one's menu, as in Explorer (Discord, 2026-12-13).
     crumb_open: Option<(Option<PathBuf>, Entity<crate::fluent_menu::MenuView>)>,
     /// Counts the dialog's size changes: only the last one is kept (`set_picker`).
+    #[cfg(windows)]
     picker_size_gen: u64,
     /// Window width from the last frame (breadcrumb collapsing).
     viewport_w: f32,
@@ -1412,6 +1413,7 @@ pub(crate) fn browser_windows(cx: &App) -> Vec<AnyWindowHandle> {
 
 /// The folders open in the tabs of rustyfiles' windows (not an Open / Save dialog's), each once, in the order of the windows and their
 /// tabs. Issue 226: the dialog offers them as tabs of its own, one click away.
+#[cfg(windows)]
 pub(crate) fn open_folders(cx: &App) -> Vec<PathBuf> {
     let open = cx.windows();
     let mut out: Vec<PathBuf> = Vec::new();
@@ -2947,6 +2949,7 @@ impl Workspace {
             open_libraries: Default::default(),
             picker: None,
             crumb_open: None,
+            #[cfg(windows)]
             picker_size_gen: 0,
             viewport_w: 1300.,
             crumb_room: Default::default(),
@@ -3026,6 +3029,7 @@ impl Workspace {
         }
     }
 
+    #[cfg(windows)]
     pub(crate) fn set_picker(&mut self, session: std::rc::Rc<crate::picker::PickSession>, window: &mut Window, cx: &mut Context<Self>) {
         let (patterns, folders_only) = (session.patterns(), session.folders_only());
         for t in &mut self.tabs {
@@ -3164,6 +3168,7 @@ impl Workspace {
     }
 
     /// Open/Save dialog: another file type chosen (1-based).
+    #[cfg(windows)]
     pub(crate) fn set_pick_filter(&mut self, ix: u32, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pk) = self.picker.clone() else { return };
         let before = pk.patterns();
@@ -5850,7 +5855,7 @@ impl Workspace {
                                 })
                                 .child(Icon::new(L::SquareTerminal).size(icon::XS))
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_click(cx.listener(move |_this, ev: &ClickEvent, _, cx| {
+                                .on_click(cx.listener(move |_this, ev: &ClickEvent, _, _| {
                                     let dir = dir.clone();
                                     // (inalterm when it is the terminal chosen, as the menu's row; a Discord report, 2026-12-19;
                                     // Ctrl+Shift+click as administrator, issue 4619)
@@ -6437,7 +6442,7 @@ impl Workspace {
                         })
                         .child(Icon::new(L::SquareTerminal).size(icon::XS))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(move |_this, ev: &ClickEvent, _, cx| {
+                        .on_click(cx.listener(move |_this, ev: &ClickEvent, _, _| {
                             let dir = dir.clone();
                             // (inalterm when it is the terminal chosen, as the menu's row; a Discord report, 2026-12-19;
                             // Ctrl+Shift+click as administrator, issue 4619)
@@ -8140,6 +8145,7 @@ impl Workspace {
         let windows_theme = cx.global::<crate::settings::Settings>().windows_file_explorer_theme;
         // (Settings > Appearance > Toolbar buttons: the pictures' size)
         let icon_px = px(crate::toolbar_layout::icon_px(cx.global::<crate::settings::Settings>().toolbar_icon_size));
+        #[cfg(windows)]
         let windows_icons = windows_theme || cx.global::<crate::settings::Settings>().toolbar_windows_icons;
         let accent_icons = cx.global::<crate::settings::Settings>().toolbar_accent_icons;
         let toolbar_icon = |icon: L| {

@@ -23,6 +23,7 @@ const EXTENSION_IDS: &[&str] = &["pbnficneolckhnkmpagjimjbhjahcepa", "leelanjmdo
 const HOST_NAME: &str = "com.gelenmedya.hyperdownload";
 
 /// Where the browsers look for native messaging hosts (current user only).
+#[cfg(windows)]
 const HOST_KEYS: &[&str] = &[
     r"Software\Google\Chrome\NativeMessagingHosts",
     r"Software\Microsoft\Edge\NativeMessagingHosts",

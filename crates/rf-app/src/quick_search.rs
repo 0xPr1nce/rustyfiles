@@ -306,6 +306,7 @@ fn apps_from_last_run() -> Option<Arc<Vec<rf_win::apps::App>>> {
 static APPS_LISTENERS: Mutex<Vec<futures::channel::mpsc::UnboundedSender<()>>> = Mutex::new(Vec::new());
 
 /// Told each time "All apps" was read again and differs, because a program's shortcut came or went.
+#[cfg(windows)]
 pub(crate) fn apps_changed() -> futures::channel::mpsc::UnboundedReceiver<()> {
     let (tx, rx) = futures::channel::mpsc::unbounded();
     APPS_LISTENERS.lock().unwrap().push(tx);
@@ -518,6 +519,7 @@ fn now_secs() -> u64 {
 
 /// Reads the use counts from the file again at the next search. The dock calls it when its panel opens: the main app writes the same
 /// file, and a process that loaded it once would otherwise rank by what it saw at its own start.
+#[cfg(windows)]
 pub(crate) fn reload_usage() {
     USAGE.lock().unwrap().loaded = false;
 }
@@ -712,6 +714,7 @@ pub(crate) fn pick_points(weight: f64) -> i32 {
 }
 
 /// The key of the item that would be the best match for these weights, if any is: the heaviest from [`BEST_MIN`] on.
+#[cfg(any(windows, test))]
 fn best_key(weights: &HashMap<String, f64>) -> Option<&String> {
     weights.iter().filter(|(_, w)| **w >= BEST_MIN).max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal).then_with(|| b.0.cmp(a.0))).map(|(k, _)| k)
 }
@@ -724,6 +727,7 @@ fn weights_for(query: &str) -> HashMap<String, f64> {
 
 /// Whether the item the picks speak for most, for this query, is a file or a folder: the dock's search gets its files a moment after
 /// the rest, and Enter in that moment must wait for them (the first row is about to change).
+#[cfg(windows)]
 pub(crate) fn best_is_a_file(query: &str) -> bool {
     best_key(&weights_for(query)).is_some_and(|k| k.starts_with("path:"))
 }

@@ -155,6 +155,7 @@ pub fn show_with(
 
 /// Like [`show`], with a multiline text box instead of a single-line one (several addresses, one per line). Enter adds a line; the
 /// main button saves.
+#[cfg(windows)]
 pub fn show_multiline(title: impl Into<SharedString>, message: Option<String>, input: Option<(String, String)>, buttons: Vec<Button>, window: &mut Window, cx: &mut App) {
     show_inner(title, message, input, false, true, Vec::new(), Vec::new(), buttons, None, None, None, None, window, cx)
 }
