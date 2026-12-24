@@ -12,6 +12,7 @@ use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 
 use crate::icons::{self, Category};
 use crate::image_cache::ImageCache;
+use crate::look::viewers::rd_video::RdVideo;
 use crate::theme::{self, Palette};
 
 // the same pane laid out for a wide and low box (setting preview_position = bottom)
@@ -161,6 +162,10 @@ struct PlayerUi {
     path: PathBuf,
     /// Play was pressed at least once: a video now shows in the host window.
     started: bool,
+    video: Option<RdVideo>,
+    /// rustdecoder cannot play this video (the graphics card does not decode it, say): Windows' own player does, as in DirectLook.
+    mf: bool,
+    failed: bool,
     /// The video's screen rect last sent to the host.
     rect: Option<[i32; 4]>,
     state: Option<rf_win::preview_host::MediaState>,
@@ -169,6 +174,43 @@ struct PlayerUi {
     /// Where the first play starts (the place this file was left at), until it has been used.
     resume_at: Option<f64>,
     _poll: Option<Task<()>>,
+}
+
+impl PlayerUi {
+    /// Whether this plays in the preview host (audio, and a video of Windows' player), not in a window of its own.
+    fn in_host(&self) -> bool {
+        self.started && (self.rect.is_none() || self.mf)
+    }
+
+    /// Leaves the file to Windows' player: the next frame starts it in the same place.
+    fn fall_back(&mut self, reason: &str) {
+        log::info!("video preview: rustdecoder cannot play this file: {reason}; falling back");
+        self.video = None;
+        self.mf = true;
+        self.rect = None;
+        self.state = None;
+        self._poll = None; // (called from that task: dropped once its update is over)
+    }
+
+    fn video_error(&mut self, reason: &str) {
+        log::warn!("video preview: {reason}");
+        self.video = None;
+        self.rect = None;
+        self.started = false;
+        self.state = None;
+        self.failed = true;
+        self._poll = None;
+    }
+}
+
+/// A screen rectangle as the preview host takes it.
+#[cfg(windows)]
+fn host_rect(r: [i32; 4]) -> windows::Win32::Foundation::RECT {
+    windows::Win32::Foundation::RECT { left: r[0], top: r[1], right: r[2], bottom: r[3] }
+}
+#[cfg(not(windows))]
+fn host_rect(r: [i32; 4]) -> [i32; 4] {
+    r
 }
 
 /// The place a file that stopped at `position` of `duration` seconds is taken up again, `None` when it starts over: one that had
@@ -184,7 +226,7 @@ fn left_at(position: f64, duration: f64) -> Option<f64> {
 /// A closing window (or tab) must not leave audio playing: the app can stay in the tray.
 impl Drop for Preview {
     fn drop(&mut self) {
-        if self.host.take().is_some() || self.player.as_ref().is_some_and(|p| p.started) {
+        if self.host.take().is_some() || self.player.as_ref().is_some_and(|p| p.in_host()) {
             rf_win::preview_host::detach_for_hide();
             rf_win::sta::run_preview(|_| rf_win::preview_host::hide());
         }
@@ -421,7 +463,7 @@ impl Preview {
                 .child(
                     canvas(
                         move |bounds, window, cx| {
-                            let _ = me.update(cx, |pv, _| pv.place_video(hp.clone(), bounds, window));
+                            let _ = me.update(cx, |pv, cx| pv.place_video(hp.clone(), bounds, window, cx));
                         },
                         |_, _, _, _| {},
                     )
@@ -657,6 +699,7 @@ impl Preview {
         if !pl.started {
             return;
         }
+        let in_host = pl.in_host();
         // (remembered for the one file that played last; a file played to its end starts over)
         if let Some(st) = pl.state {
             match left_at(st.position, st.duration) {
@@ -664,6 +707,10 @@ impl Preview {
                 None if self.resume.as_ref().is_some_and(|r| r.0 == pl.path) => self.resume = None,
                 None => {}
             }
+        }
+        // A pane video owns its own popup, which closes with PlayerUi.
+        if !in_host {
+            return;
         }
         if let Some(owner) = owner {
             rf_win::preview_host::hide_for_owner(owner);
@@ -787,27 +834,37 @@ impl Preview {
         let Some((path, _)) = self.target.clone() else { return };
         let Some(media) = self.real_of(&path) else { return };
         let resume_at = self.resume.as_ref().filter(|r| r.0 == path).map(|r| r.1);
-        let pl = self.player.get_or_insert_with(|| PlayerUi { path: path.clone(), started: false, rect: None, state: None, bar: Default::default(), resume_at, _poll: None });
-        let playing = pl.state.is_some_and(|s| s.playing);
-        if playing {
+        let pl = self.player.get_or_insert_with(|| PlayerUi { path: path.clone(), started: false, video: None, mf: false, failed: false, rect: None, state: None, bar: Default::default(), resume_at, _poll: None });
+        if video && !pl.mf {
+            if let Some(player) = &pl.video {
+                player.toggle();
+            } else if !pl.started {
+                // The next frame supplies the video's screen coordinates.
+                pl.started = true;
+                pl.failed = false;
+            }
+            cx.notify();
+            return;
+        }
+        if pl.state.is_some_and(|s| s.playing) {
             rf_win::sta::run_preview(|_| rf_win::preview_host::media_pause());
-        } else if !video {
-            // audio: no window to show
+        } else if pl.mf {
+            let rect = pl.rect.map(host_rect);
+            rf_win::preview_host::begin_show(owner);
+            rf_win::sta::run_preview(move |_| rf_win::preview_host::media_play(owner, &media, rect));
+        } else {
             pl.started = true;
             let from = pl.resume_at.take();
             rf_win::preview_host::begin_show(owner);
             rf_win::sta::run_preview(move |_| rf_win::preview_host::media_play_from(owner, &media, None, from));
-        } else if pl.started {
-            #[cfg(windows)]
-            let rect = pl.rect.map(|r| windows::Win32::Foundation::RECT { left: r[0], top: r[1], right: r[2], bottom: r[3] });
-            #[cfg(not(windows))]
-            let rect = pl.rect;
-            rf_win::preview_host::begin_show(owner);
-            rf_win::sta::run_preview(move |_| rf_win::preview_host::media_play(owner, &media, rect));
-        } else {
-            // the video box takes its place on the next frame and starts playback there
-            pl.started = true;
         }
+        self.poll_host(cx);
+        cx.notify();
+    }
+
+    /// Follows the preview host's player for the bar and the time.
+    fn poll_host(&mut self, cx: &mut Context<Self>) {
+        let Some(pl) = self.player.as_mut() else { return };
         if pl._poll.is_none() {
             pl._poll = Some(cx.spawn(async move |this, cx| {
                 // stops after ~2 s without playback (idle: no wake-ups); Play starts it again
@@ -838,11 +895,11 @@ impl Preview {
                 }
             }));
         }
-        cx.notify();
     }
 
-    /// Keeps the video window over `bounds`; the first call starts playback.
-    fn place_video(&mut self, path: PathBuf, bounds: Bounds<Pixels>, window: &Window) {
+    /// Keeps the video window over `bounds`; the first call starts playback. MFPlay can fault in the Direct3D 9 video
+    /// renderer, taking down the file manager: the pane asks DirectLook's D3D11 player first, and leaves audio alone.
+    fn place_video(&mut self, path: PathBuf, bounds: Bounds<Pixels>, window: &Window, cx: &mut Context<Self>) {
         if self.is_hidden() || !window.is_visible() {
             return;
         }
@@ -855,30 +912,94 @@ impl Preview {
         let Some(owner) = Self::owner(window) else { return };
         let Some(media) = self.real_of(&path) else { return };
         let Some(pl) = self.player.as_mut().filter(|p| p.path == path && p.started) else { return };
-        if pl.rect == Some(r) {
+        let before = pl.rect.replace(r);
+        if before == Some(r) {
             return;
         }
-        let first = pl.rect.is_none();
-        pl.rect = Some(r);
-        let from = pl.resume_at.take().filter(|_| first);
-        #[cfg(windows)]
-        let rect = windows::Win32::Foundation::RECT { left: r[0], top: r[1], right: r[2], bottom: r[3] };
-        #[cfg(not(windows))]
-        let rect = r;
-        if first {
-            rf_win::preview_host::begin_show(owner);
-        }
-        rf_win::sta::run_preview(move |_| {
-            if first {
-                rf_win::preview_host::media_play_from(owner, &media, Some(rect), from);
-            } else {
-                rf_win::preview_host::media_reposition(rect);
+        if pl.mf {
+            let rect = host_rect(r);
+            if before.is_some() {
+                rf_win::sta::run_preview(move |_| rf_win::preview_host::media_reposition(rect));
+                return;
             }
-        });
+            let from = pl.resume_at.take();
+            rf_win::preview_host::begin_show(owner);
+            rf_win::sta::run_preview(move |_| rf_win::preview_host::media_play_from(owner, &media, Some(rect), from));
+            self.poll_host(cx);
+            return;
+        }
+        if let Some(player) = &pl.video {
+            player.reposition(r);
+            return;
+        }
+        if pl._poll.is_some() {
+            return;
+        }
+        let job = cx.background_spawn(async move { RdVideo::prepare_preview(&media, owner, r) });
+        // Changing selection drops the task along with the old PlayerUi.
+        pl._poll = Some(cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let started = this.update(cx, |pv, cx| {
+                let Some(pl) = pv.player.as_mut().filter(|p| p.path == path && p.started) else { return false };
+                let Some(rect) = pl.rect else { return false };
+                let player = match result {
+                    Ok(player) => player,
+                    Err(e) => {
+                        pl.fall_back(&e);
+                        cx.notify();
+                        return false;
+                    }
+                };
+                player.show_preview(rect, pl.resume_at.take());
+                pl.video = Some(player);
+                cx.notify();
+                true
+            });
+            if !matches!(started, Ok(true)) {
+                return;
+            }
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
+                let alive = this.update(cx, |pv, cx| {
+                    let Some(pl) = pv.player.as_mut().filter(|p| p.path == path) else { return false };
+                    let Some(player) = &pl.video else { return false };
+                    let state = player.state();
+                    // (what the graphics card cannot decode is known only once the picture is asked for, after the open)
+                    if let Some(e) = &state.error {
+                        pl.resume_at = Some(state.position).filter(|at| *at > 0.0).or(pl.resume_at);
+                        pl.fall_back(e);
+                        cx.notify();
+                        return false;
+                    }
+                    if state.closed {
+                        pl.video_error("video window closed");
+                        cx.notify();
+                        return false;
+                    }
+                    for event in player.take_events() {
+                        if matches!(event, crate::look::viewers::rd_video::WindowEvent::Click) {
+                            player.toggle();
+                        }
+                    }
+                    let st = rf_win::preview_host::MediaState { playing: state.playing, position: state.position, duration: state.duration };
+                    if pl.state != Some(st) {
+                        pl.state = Some(st);
+                        cx.notify();
+                    }
+                    true
+                });
+                if !matches!(alive, Ok(true)) {
+                    break;
+                }
+            }
+        }));
     }
 
     /// Play / pause, a seek bar and the time, under the visual.
     fn render_player_bar(&self, p: &Palette, video: bool, cx: &mut Context<Self>) -> AnyElement {
+        if video && self.player.as_ref().is_some_and(|pl| pl.failed) {
+            return div().text_sm().text_color(p.text_secondary).child(t!("Bu dosya oynatılamıyor")).into_any_element();
+        }
         // (before Play is pressed on a file that was left part way: the bar and the time stand where it will go on)
         let left = || {
             let (path, at, len) = self.resume.as_ref()?;
@@ -953,9 +1074,13 @@ impl Preview {
                             let Some(b) = bar_for_click.get() else { return };
                             let w = f32::from(b.size.width).max(1.0);
                             let f = ((f32::from(e.position.x) - f32::from(b.origin.x)) / w).clamp(0.0, 1.0) as f64;
-                            if this.player.as_ref().is_some_and(|pl| pl.started) {
-                                rf_win::sta::run_preview(move |_| rf_win::preview_host::media_seek(f));
-                                if let Some(st) = this.player.as_mut().and_then(|pl| pl.state.as_mut()) {
+                            if let Some(pl) = this.player.as_mut().filter(|pl| pl.started) {
+                                if let Some(player) = &pl.video {
+                                    player.seek_fraction(f);
+                                } else if !video || pl.mf {
+                                    rf_win::sta::run_preview(move |_| rf_win::preview_host::media_seek(f));
+                                }
+                                if let Some(st) = pl.state.as_mut() {
                                     st.position = st.duration * f;
                                 }
                                 cx.notify();
@@ -1621,7 +1746,7 @@ impl Preview {
                 .child(
                     canvas(
                         move |bounds, window, cx| {
-                            let _ = me.update(cx, |pv, _| pv.place_video(hp.clone(), bounds, window));
+                            let _ = me.update(cx, |pv, cx| pv.place_video(hp.clone(), bounds, window, cx));
                         },
                         |_, _, _, _| {},
                     )
