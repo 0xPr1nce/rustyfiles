@@ -83,6 +83,13 @@ choose Settings › Appearance › Background material › Solid to see a theme'
 A ready example: [`docs/themes/Solarized`](themes/Solarized/theme.toml) holds Solarized Dark and Light. Copy the
 `Solarized` folder into the themes folder and pick it.
 
+## Taking your themes to another PC
+
+Settings › General › Back up settings › Export settings offers "Settings and themes" when there are theme folders: one `.zip` with the
+settings and every theme folder. Import settings on the other PC takes that file as it takes a plain settings file. A
+theme that is already there is left as it is. Files a theme cannot use (a readme, a folder of drafts) are left out,
+and the export names them; the limits are the store's, below.
+
 ## Complete themes in the Add-ons store
 
 The store accepts a single palette as before. For a bundle, point the same
