@@ -12629,9 +12629,9 @@
  },
  {
   "id": "37b90abb",
-  "key": "HyperDownload kurulu değil: Ayarlar › Eklentiler'den kurabilirsiniz",
-  "tr": "HyperDownload kurulu değil: Ayarlar › Eklentiler'den kurabilirsiniz",
-  "en": "HyperDownload is not installed: you can install it from Settings › Add-ons"
+  "key": "hyperdownload kurulu değil: Ayarlar › Eklentiler'den kurabilirsiniz",
+  "tr": "hyperdownload kurulu değil: Ayarlar › Eklentiler'den kurabilirsiniz",
+  "en": "hyperdownload is not installed: you can install it from Settings › Add-ons"
  },
  {
   "id": "d01a756c",
@@ -12653,9 +12653,9 @@
  },
  {
   "id": "dcdc4ca3",
-  "key": "HyperDownload ile indir",
-  "tr": "HyperDownload ile indir",
-  "en": "Download with HyperDownload"
+  "key": "hyperdownload ile indir",
+  "tr": "hyperdownload ile indir",
+  "en": "Download with hyperdownload"
  },
  {
   "id": "d5cb1948",
@@ -12719,9 +12719,9 @@
  },
  {
   "id": "ead038d0",
-  "key": "HyperDownload şu an çalışmıyor: bir indirme başlayınca kendiliğinden açılır.",
-  "tr": "HyperDownload şu an çalışmıyor: bir indirme başlayınca kendiliğinden açılır.",
-  "en": "HyperDownload isn't running: it starts by itself when a download begins."
+  "key": "hyperdownload şu an çalışmıyor: bir indirme başlayınca kendiliğinden açılır.",
+  "tr": "hyperdownload şu an çalışmıyor: bir indirme başlayınca kendiliğinden açılır.",
+  "en": "hyperdownload isn't running: it starts by itself when a download begins."
  },
  {
   "id": "11230b7f",
@@ -15182,9 +15182,9 @@
  },
  {
   "id": "d91e135c",
-  "key": "Tarayıcının indirmelerini HyperDownload'a verir. Henüz mağazalarda değil, elle yüklenir: tarayıcınızın düğmesine basın (klasör hazırlanır, yolu panoya kopyalanır, tarayıcı açılır). Tarayıcıda adres çubuğuna chrome://extensions yazın (Edge: edge://extensions, Brave: brave://extensions), Geliştirici modunu açın, \"Paketlenmemiş öğe yükle\"ye basın ve klasör kutusuna yolu yapıştırın.",
-  "tr": "Tarayıcının indirmelerini HyperDownload'a verir. Henüz mağazalarda değil, elle yüklenir: tarayıcınızın düğmesine basın (klasör hazırlanır, yolu panoya kopyalanır, tarayıcı açılır). Tarayıcıda adres çubuğuna chrome://extensions yazın (Edge: edge://extensions, Brave: brave://extensions), Geliştirici modunu açın, \"Paketlenmemiş öğe yükle\"ye basın ve klasör kutusuna yolu yapıştırın.",
-  "en": "Hands the browser's downloads to HyperDownload. It is not in the stores yet and is loaded by hand: press your browser's button (the folder is put ready, its path is copied to the clipboard, the browser opens). In the browser type chrome://extensions into the address bar (Edge: edge://extensions, Brave: brave://extensions), switch on Developer mode, press \"Load unpacked\" and paste the path into the folder box."
+  "key": "Tarayıcının indirmelerini hyperdownload'a verir. Henüz mağazalarda değil, elle yüklenir: tarayıcınızın düğmesine basın (klasör hazırlanır, yolu panoya kopyalanır, tarayıcı açılır). Tarayıcıda adres çubuğuna chrome://extensions yazın (Edge: edge://extensions, Brave: brave://extensions), Geliştirici modunu açın, \"Paketlenmemiş öğe yükle\"ye basın ve klasör kutusuna yolu yapıştırın.",
+  "tr": "Tarayıcının indirmelerini hyperdownload'a verir. Henüz mağazalarda değil, elle yüklenir: tarayıcınızın düğmesine basın (klasör hazırlanır, yolu panoya kopyalanır, tarayıcı açılır). Tarayıcıda adres çubuğuna chrome://extensions yazın (Edge: edge://extensions, Brave: brave://extensions), Geliştirici modunu açın, \"Paketlenmemiş öğe yükle\"ye basın ve klasör kutusuna yolu yapıştırın.",
+  "en": "Hands the browser's downloads to hyperdownload. It is not in the stores yet and is loaded by hand: press your browser's button (the folder is put ready, its path is copied to the clipboard, the browser opens). In the browser type chrome://extensions into the address bar (Edge: edge://extensions, Brave: brave://extensions), switch on Developer mode, press \"Load unpacked\" and paste the path into the folder box."
  },
  {
   "id": "524a71f7",
@@ -17421,9 +17421,9 @@
  },
  {
   "id": "03d27126",
-  "key": "Geri Dönüşüm Kutusu ve HyperDownload listede",
-  "tr": "Geri Dönüşüm Kutusu ve HyperDownload listede",
-  "en": "Recycle Bin and HyperDownload in the list"
+  "key": "Geri Dönüşüm Kutusu ve hyperdownload listede",
+  "tr": "Geri Dönüşüm Kutusu ve hyperdownload listede",
+  "en": "Recycle Bin and hyperdownload in the list"
  },
  {
   "id": "1864b635",
@@ -17447,9 +17447,9 @@
  },
  {
   "id": "e83df133",
-  "key": "Yeni sürüm çıkınca kendiliğinden kurulur; HyperDownload bir şey indiriyorsa indirme bitene kadar bekler. Kapalıyken yeni sürüm durum çubuğunda haber verilir.",
-  "tr": "Yeni sürüm çıkınca kendiliğinden kurulur; HyperDownload bir şey indiriyorsa indirme bitene kadar bekler. Kapalıyken yeni sürüm durum çubuğunda haber verilir.",
-  "en": "A new version is installed by itself; while HyperDownload is downloading something, it waits until the download ends. When off, the status bar tells you a new version is there."
+  "key": "Yeni sürüm çıkınca kendiliğinden kurulur; hyperdownload bir şey indiriyorsa indirme bitene kadar bekler. Kapalıyken yeni sürüm durum çubuğunda haber verilir.",
+  "tr": "Yeni sürüm çıkınca kendiliğinden kurulur; hyperdownload bir şey indiriyorsa indirme bitene kadar bekler. Kapalıyken yeni sürüm durum çubuğunda haber verilir.",
+  "en": "A new version is installed by itself; while hyperdownload is downloading something, it waits until the download ends. When off, the status bar tells you a new version is there."
  },
  {
   "id": "4554d7a9",
@@ -17781,9 +17781,9 @@
  },
  {
   "id": "a4fc8ec2",
-  "key": "Kenar çubuğundaki HyperDownload satırı, sayfayı sekme yerine kendi penceresinde açar",
-  "tr": "Kenar çubuğundaki HyperDownload satırı, sayfayı sekme yerine kendi penceresinde açar",
-  "en": "The sidebar's HyperDownload row opens the page in a window of its own instead of a tab"
+  "key": "Kenar çubuğundaki hyperdownload satırı, sayfayı sekme yerine kendi penceresinde açar",
+  "tr": "Kenar çubuğundaki hyperdownload satırı, sayfayı sekme yerine kendi penceresinde açar",
+  "en": "The sidebar's hyperdownload row opens the page in a window of its own instead of a tab"
  },
  {
   "id": "e9163c22",
@@ -18340,9 +18340,9 @@
  },
  {
   "id": "b7ebbd3f",
-  "key": "En altta Ayarlar'ın üstünde, listede Etiketler'in altında (HyperDownload ile birlikte) ya da sabitlenmiş klasörlerin arasında",
-  "tr": "En altta Ayarlar'ın üstünde, listede Etiketler'in altında (HyperDownload ile birlikte) ya da sabitlenmiş klasörlerin arasında",
-  "en": "At the bottom above Settings, in the list under Tags (with HyperDownload), or among pinned folders"
+  "key": "En altta Ayarlar'ın üstünde, listede Etiketler'in altında (hyperdownload ile birlikte) ya da sabitlenmiş klasörlerin arasında",
+  "tr": "En altta Ayarlar'ın üstünde, listede Etiketler'in altında (hyperdownload ile birlikte) ya da sabitlenmiş klasörlerin arasında",
+  "en": "At the bottom above Settings, in the list under Tags (with hyperdownload), or among pinned folders"
  },
  {
   "id": "dd7b5666",
@@ -19322,9 +19322,9 @@
  },
  {
   "id": "da7d1613",
-  "key": "Kurulunca kenar çubuğuna HyperDownload satırı gelir; indirmeler orada görünür. Tarayıcıdan indirme alması için aşağıdaki tarayıcı uzantısını tarayıcınıza yükleyin. İndirme klasörünü ve sayfanın sekmede mi ayrı pencerede mi açılacağını aşağıdaki ayarlardan seçersiniz.",
-  "tr": "Kurulunca kenar çubuğuna HyperDownload satırı gelir; indirmeler orada görünür. Tarayıcıdan indirme alması için aşağıdaki tarayıcı uzantısını tarayıcınıza yükleyin. İndirme klasörünü ve sayfanın sekmede mi ayrı pencerede mi açılacağını aşağıdaki ayarlardan seçersiniz.",
-  "en": "Once installed, a HyperDownload row comes to the sidebar; the downloads show there. For it to take downloads from the browser, load the browser extension below into your browser. The download folder, and whether the page opens in a tab or in a window of its own, are chosen in the settings below."
+  "key": "Kurulunca kenar çubuğuna hyperdownload satırı gelir; indirmeler orada görünür. Tarayıcıdan indirme alması için aşağıdaki tarayıcı uzantısını tarayıcınıza yükleyin. İndirme klasörünü ve sayfanın sekmede mi ayrı pencerede mi açılacağını aşağıdaki ayarlardan seçersiniz.",
+  "tr": "Kurulunca kenar çubuğuna hyperdownload satırı gelir; indirmeler orada görünür. Tarayıcıdan indirme alması için aşağıdaki tarayıcı uzantısını tarayıcınıza yükleyin. İndirme klasörünü ve sayfanın sekmede mi ayrı pencerede mi açılacağını aşağıdaki ayarlardan seçersiniz.",
+  "en": "Once installed, a hyperdownload row comes to the sidebar; the downloads show there. For it to take downloads from the browser, load the browser extension below into your browser. The download folder, and whether the page opens in a tab or in a window of its own, are chosen in the settings below."
  },
  {
   "id": "0e3389f5",
@@ -19530,9 +19530,9 @@
  },
  {
   "id": "fde5daf6",
-  "key": "HyperDownload ayarları",
-  "tr": "HyperDownload ayarları",
-  "en": "HyperDownload settings"
+  "key": "hyperdownload ayarları",
+  "tr": "hyperdownload ayarları",
+  "en": "hyperdownload settings"
  },
  {
   "id": "d22c4b6b",
@@ -21519,5 +21519,169 @@
   "key": "USB sürücüsünü durdurma kısayolu",
   "tr": "USB sürücüsünü durdurma kısayolu",
   "en": "Shortcut to stop the USB drive"
+ },
+ {
+  "id": "330ffa4a",
+  "key": "Sürücüde medya yok",
+  "tr": "Sürücüde medya yok",
+  "en": "No media in drive"
+ },
+ {
+  "id": "3a4676ae",
+  "key": "Bir disk takın",
+  "tr": "Bir disk takın",
+  "en": "Insert a disc"
+ },
+ {
+  "id": "6b268bb7",
+  "key": "Bir disk veya bellek kartı takın",
+  "tr": "Bir disk veya bellek kartı takın",
+  "en": "Insert a disc or memory card"
+ },
+ {
+  "id": "628f8dae",
+  "key": "Ekran alıntısı al",
+  "tr": "Ekran alıntısı al",
+  "en": "Take a snip",
+  "note": "a button on the hypersnip add-on card: takes a screenshot of part of the screen now"
+ },
+ {
+  "id": "4085750d",
+  "key": "Ekran alıntısını hypersnip alsın",
+  "tr": "Ekran alıntısını hypersnip alsın",
+  "en": "hypersnip takes the screen snips"
+ },
+ {
+  "id": "988b23c8",
+  "key": "Win+Shift+S, kontrol merkezindeki Ekran alıntısı düğmesi ve rustyfiles --snip, rustyfiles'ın kendi alıntısı yerine hypersnip'i açar. hypersnip açılamazsa rustyfiles'ın kendi alıntısı çalışır.",
+  "tr": "Win+Shift+S, kontrol merkezindeki Ekran alıntısı düğmesi ve rustyfiles --snip, rustyfiles'ın kendi alıntısı yerine hypersnip'i açar. hypersnip açılamazsa rustyfiles'ın kendi alıntısı çalışır.",
+  "en": "Win+Shift+S, the control centre's Screen snip button and rustyfiles --snip open hypersnip instead of rustyfiles' own snip. If hypersnip does not start, rustyfiles' own snip runs."
+ },
+ {
+  "id": "0dcf1501",
+  "key": "Bu eklentiyi rustyfiles değil, yazarı yapıyor. İndirilen dosya listedeki sürümle karşılaştırılır; ama eklenti her program gibi sizin yetkilerinizle çalışır. Yalnızca yazarına güveniyorsanız kurun.",
+  "tr": "Bu eklentiyi rustyfiles değil, yazarı yapıyor. İndirilen dosya listedeki sürümle karşılaştırılır; ama eklenti her program gibi sizin yetkilerinizle çalışır. Yalnızca yazarına güveniyorsanız kurun.",
+  "en": "This add-on is made by its author, not by rustyfiles. The downloaded file is checked against the version in the list, but the add-on runs with your rights, like any program. Install it only if you trust its author."
+ },
+ {
+  "id": "a43ac862",
+  "key": "hypersnip ayarları",
+  "tr": "hypersnip ayarları",
+  "en": "hypersnip settings"
+ },
+ {
+  "id": "3a6e27ad",
+  "key": "Bölge seçilince çizim araçları açılsın",
+  "tr": "Bölge seçilince çizim araçları açılsın",
+  "en": "Drawing tools after a region is chosen"
+ },
+ {
+  "id": "6a919548",
+  "key": "Seçilen bölgenin yanında oklar, şekiller, yazı, bulanıklaştırma gibi araçlar çıkar; Enter ya da Ctrl+C ile kopyalanır. Kapalıyken bölge çizilir çizilmez panoya kopyalanır. Aynı düğme hypersnip'in araç çubuğunda da var.",
+  "tr": "Seçilen bölgenin yanında oklar, şekiller, yazı, bulanıklaştırma gibi araçlar çıkar; Enter ya da Ctrl+C ile kopyalanır. Kapalıyken bölge çizilir çizilmez panoya kopyalanır. Aynı düğme hypersnip'in araç çubuğunda da var.",
+  "en": "Arrows, shapes, text, blur and the other tools come up beside the region; Enter or Ctrl+C copies it. Off: the region is copied to the clipboard as soon as it is drawn. hypersnip's toolbar has the same button."
+ },
+ {
+  "id": "328e924f",
+  "key": "rustyfiles {v} hazırlanıyor",
+  "tr": "rustyfiles {v} hazırlanıyor",
+  "en": "Preparing rustyfiles {v}"
+ },
+ {
+  "id": "41558c7e",
+  "key": "Geri Dönüşüm Kutusu: 10.000 dosyalık klasör",
+  "tr": "Geri Dönüşüm Kutusu: 10.000 dosyalık klasör",
+  "en": "Recycle Bin: a folder of 10,000 files"
+ },
+ {
+  "id": "1ae5df75",
+  "key": "Kalıcı silme: 10.000 dosyalık klasör",
+  "tr": "Kalıcı silme: 10.000 dosyalık klasör",
+  "en": "Deleting for good: a folder of 10,000 files"
+ },
+ {
+  "id": "b2e260bb",
+  "key": "Aynı sürücüde taşıma: 10.000 dosya",
+  "tr": "Aynı sürücüde taşıma: 10.000 dosya",
+  "en": "Moving on the same drive: 10,000 files"
+ },
+ {
+  "id": "a9450c8d",
+  "key": "Hazırlanıyor:",
+  "tr": "Hazırlanıyor:",
+  "en": "Preparing:",
+  "note": "an update state in Settings, followed by a version number: the update is being made ready to install"
+ },
+ {
+  "id": "2e526207",
+  "key": "Akıllı Uygulama Denetimi açık: rustyfiles imzalanana kadar tarayıcılarda indirmeler engellenebilir.",
+  "tr": "Akıllı Uygulama Denetimi açık: rustyfiles imzalanana kadar tarayıcılarda indirmeler engellenebilir.",
+  "en": "Smart App Control is on: downloads in browsers may be blocked until rustyfiles is signed."
+ },
+ {
+  "id": "80ac9a34",
+  "key": "Akıllı Uygulama Denetimi açık: \"Aç / Kaydet pencerelerinde rustyfiles\" işaretliyken tarayıcılarda indirmeler engellenebilir (rustyfiles imzalanana kadar).",
+  "tr": "Akıllı Uygulama Denetimi açık: \"Aç / Kaydet pencerelerinde rustyfiles\" işaretliyken tarayıcılarda indirmeler engellenebilir (rustyfiles imzalanana kadar).",
+  "en": "Smart App Control is on: while \"rustyfiles in Open / Save dialogs\" is ticked, downloads in browsers may be blocked (until rustyfiles is signed)."
+ },
+ {
+  "id": "82c7a12d",
+  "key": "Otomatik gizleme kapalı: bu ayar yalnızca \"Dock'u otomatik gizle\" açıkken işe yarar.",
+  "tr": "Otomatik gizleme kapalı: bu ayar yalnızca \"Dock'u otomatik gizle\" açıkken işe yarar.",
+  "en": "Auto-hide is off: this setting only works while \"Hide the dock automatically\" is on."
+ },
+ {
+  "id": "f51dd662",
+  "key": "Oturum açıldığında rustyfiles'ı aç",
+  "tr": "Oturum açıldığında rustyfiles'ı aç",
+  "en": "Open rustyfiles when you sign in"
+ },
+ {
+  "id": "ea17ce07",
+  "key": "Şifreli arşiv parolalarını oturum boyunca hatırla",
+  "tr": "Şifreli arşiv parolalarını oturum boyunca hatırla",
+  "en": "Remember encrypted archive passwords for this session"
+ },
+ {
+  "id": "93bf14e1",
+  "key": "Kapalıyken parola bellekte tutulmaz ve her işlemde yeniden sorulur",
+  "tr": "Kapalıyken parola bellekte tutulmaz ve her işlemde yeniden sorulur",
+  "en": "When off, passwords are not kept in memory and are asked again each time"
+ },
+ {
+  "id": "030d1907",
+  "key": "Uygulama: yakın zamanlar \"5 dakika önce\", eskileri sistemin biçiminde; Sistem: her zaman sistemin tarih ve saat biçimi; Evrensel: 2026-11-05 13:45",
+  "tr": "Uygulama: yakın zamanlar \"5 dakika önce\", eskileri sistemin biçiminde; Sistem: her zaman sistemin tarih ve saat biçimi; Evrensel: 2026-11-05 13:45",
+  "en": "Application: recent times as \"5 min ago\", older ones in the system's format; System: always the system's date and time format; Universal: 2026-11-05 13:45"
+ },
+ {
+  "id": "cb12bf8a",
+  "key": "Şimdi bir şey değişmez: Explorer siz oturumu kapatana kadar çalışmaya devam eder. Geçmek için oturumu kapatıp yeniden açın ya da bilgisayarı yeniden başlatın.",
+  "tr": "Şimdi bir şey değişmez: Explorer siz oturumu kapatana kadar çalışmaya devam eder. Geçmek için oturumu kapatıp yeniden açın ya da bilgisayarı yeniden başlatın.",
+  "en": "Nothing changes right now: Explorer keeps running until you sign out. To switch, sign out and sign in again, or restart the PC."
+ },
+ {
+  "id": "6fe48a88",
+  "key": "Oturumu şimdi kapatalım mı?",
+  "tr": "Oturumu şimdi kapatalım mı?",
+  "en": "Sign out now?"
+ },
+ {
+  "id": "ee713f98",
+  "key": "rustyfiles, oturumu kapatıp yeniden açtığınızda Windows kabuğu olur. Önce açık işlerinizi kaydedin.",
+  "tr": "rustyfiles, oturumu kapatıp yeniden açtığınızda Windows kabuğu olur. Önce açık işlerinizi kaydedin.",
+  "en": "rustyfiles becomes the Windows shell when you sign out and sign in again. Save your open work first."
+ },
+ {
+  "id": "bbecf93b",
+  "key": "Yeni öğeyi hemen yeniden adlandır",
+  "tr": "Yeni öğeyi hemen yeniden adlandır",
+  "en": "Rename a new item right away"
+ },
+ {
+  "id": "11bab896",
+  "key": "Yeni bir dosya ya da klasör oluşturulunca adı seçili olarak hemen düzenlemeye açılır. Kapalıyken yeni öğe yalnızca seçilir.",
+  "tr": "Yeni bir dosya ya da klasör oluşturulunca adı seçili olarak hemen düzenlemeye açılır. Kapalıyken yeni öğe yalnızca seçilir.",
+  "en": "After creating a new file or folder, open its name for editing at once with the name selected. Off: the new item is only selected."
  }
 ]
