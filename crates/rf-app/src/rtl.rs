@@ -2,6 +2,25 @@ use gpui::{App, Entity, Window};
 use rf_ui::input::InputState;
 pub use rf_ui::input::{first_strong_is_rtl, has_rtl};
 
+/// Isolate each component only in the displayed copy. Adjacent Arabic folder names
+/// otherwise swap places around neutral separators in a single text run.
+pub fn display_path(path: &str) -> String {
+    if !has_rtl(path) || !path.contains(['\\', '/']) {
+        return path.to_owned();
+    }
+    let mut out = String::from("\u{200e}");
+    for ch in path.chars() {
+        if matches!(ch, '\\' | '/') {
+            out.push('\u{200e}');
+            out.push(ch);
+            out.push('\u{200e}');
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 pub fn display_text(text: &str) -> String {
     if text.starts_with('\u{2067}') && text.ends_with('\u{2069}') {
         return text.to_owned();
@@ -115,6 +134,16 @@ pub fn capacity_line(free: &str, free_word: &str, total: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn display_paths_keep_disk_order() {
+        for path in [r"C:\مشاريع\العميل\Logo-v2.psd", r"\\server\Share\حساب\تقرير 2026.pdf", "/tmp/صور/ملف/"] {
+            let label = display_path(path);
+            assert_eq!(label.replace('\u{200e}', ""), path);
+            assert_eq!(label.matches('\u{200e}').count(), 1 + 2 * path.matches(['\\', '/']).count());
+        }
+        assert_eq!(display_path(r"C:\Users\demo"), r"C:\Users\demo");
+    }
 
     #[test]
     fn isolates_only_rtl_first_strong_display_text() {
