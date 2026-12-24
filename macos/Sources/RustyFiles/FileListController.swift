@@ -777,6 +777,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         if homeView == nil {
             homeView = v
             v.onOpenFolder = { [weak self] url in self?.onOpenFolder?(url) }
+            v.onOpenInNewTab = { [weak self] url in self?.onOpenInNewTab?(url) }
             v.onDiskUsage = { [weak self] url in self?.onDiskUsage?(url) }
             v.scroll.onSwipe = onSwipe
             v.scroll.canSwipe = canSwipe
