@@ -2426,9 +2426,8 @@ fn with_packaged(packaged: Vec<Packaged>, rest: Pending, prefs: &crate::settings
         ProgramCommands::NewMenu => classic.clear(),
         ProgramCommands::Classic => items.clear(),
     }
-    let hidden = |it: &Item| item_title(it).is_some_and(|t| prefs.hidden_commands.contains(&command_key(&t, names).0));
-    items.retain(|it| !hidden(it));
-    classic.retain(|it| !hidden(it));
+    items.retain(|it| !is_hidden_command(it, prefs, names));
+    classic.retain(|it| !is_hidden_command(it, prefs, names));
     if items.is_empty() {
         // (what was not ready yet stays so: its rows come later)
         return if ready { Pending::Ready(Rc::new(tidy_separators(classic))) } else { rest };
@@ -2460,6 +2459,20 @@ fn with_packaged(packaged: Vec<Packaged>, rest: Pending, prefs: &crate::settings
         items.extend(classic);
     }
     Pending::Ready(Rc::new(items))
+}
+
+/// Whether `it` is one of the commands hidden one by one in Settings › Menu (`hidden_commands`).
+fn is_hidden_command(it: &Item, prefs: &crate::settings::MenuPrefs, names: &[String]) -> bool {
+    item_title(it).is_some_and(|t| prefs.hidden_commands.contains(&command_key(&t, names).0))
+}
+
+/// The shell's rows of a sidebar entry's menu without the commands hidden one by one. WHY (Discord thread 1581357513176125450): a
+/// folder pinned in the sidebar listed the commands hidden in Settings › Menu, which its menu in the file list leaves out.
+fn without_hidden_commands(items: Vec<Item>, prefs: &crate::settings::MenuPrefs, names: &[String]) -> Vec<Item> {
+    if prefs.hidden_commands.is_empty() {
+        return items;
+    }
+    tidy_separators(items.into_iter().filter(|it| !is_hidden_command(it, prefs, names)).collect())
 }
 
 /// Explorer's access keys on our own rows (Discussion 721: "delete with D, new with W"), the letters of Windows' English menu, which
@@ -2718,7 +2731,7 @@ mod terminal_tests {
 
 #[cfg(test)]
 mod program_commands_tests {
-    use super::{Packaged, item_title, plain_title, with_packaged};
+    use super::{Packaged, item_title, plain_title, with_packaged, without_hidden_commands};
     use crate::fluent_menu::{Item, MenuIcon, Pending};
     use crate::settings::{MenuPrefs, ProgramCommands};
     use std::rc::Rc;
@@ -2745,6 +2758,9 @@ mod program_commands_tests {
         prefs.hidden_commands = vec![plain_title("Hashes"), plain_title("bandizip")];
         assert_eq!(titles(&with_packaged(new(), classic(), &prefs, &[])), ["Extract here..."]);
         assert_eq!(plain_title("E&xtract here…"), "extract here");
+        // the sidebar's menu leaves them out too, and no separator is left hanging where one was
+        let rows = vec![Item::action("&Hashes", MenuIcon::None, |_, _| {}), Item::Separator, Item::action("Extract here...", MenuIcon::None, |_, _| {})];
+        assert_eq!(titles(&Pending::Ready(Rc::new(without_hidden_commands(rows, &prefs, &[])))), ["Extract here..."]);
     }
 
     #[test]
@@ -3049,6 +3065,11 @@ fn tidy(items: Vec<ShellItem>) -> Vec<ShellItem> {
 /// Fills the "more" submenu of an open menu with the shell's items for `target` (sidebar,
 /// drives…); `me` receives "Rename" if the shell asks for it.
 pub fn load_shell_more(menu: WeakEntity<fluent_menu::MenuView>, target: ShellTarget, me: Me, cx: &mut App) {
+    // the item's own names, which programs write into their commands, as the file list's menu takes them out (`variable_names`)
+    let names = match &target {
+        ShellTarget::One(p) | ShellTarget::Background(p) => variable_names(std::slice::from_ref(p), p.parent().unwrap_or(p)),
+        ShellTarget::Items(list) => variable_names(list, list.first().and_then(|p| p.parent()).unwrap_or(std::path::Path::new(""))),
+    };
     let (tx, rx) = oneshot::channel();
     rf_win::sta::run_menu(move |owner| {
         let _ = tx.send(rf_win::ctxmenu::build(owner, &target, false).map_err(|e| format!("{e:#}")));
@@ -3060,7 +3081,8 @@ pub fn load_shell_more(menu: WeakEntity<fluent_menu::MenuView>, target: ShellTar
                 Ok((session, shell)) => {
                     let is_hidden = |it: &ShellItem| !it.verb.is_empty() && HIDDEN_VERBS.contains(&it.verb.to_ascii_lowercase().as_str());
                     let keep: Vec<ShellItem> = shell.into_iter().filter(|it| !is_hidden(it)).collect();
-                    Pending::Ready(Rc::new(to_items(&me, session, &tidy(keep), cx)))
+                    let items = to_items(&me, session, &tidy(keep), cx);
+                    Pending::Ready(Rc::new(without_hidden_commands(items, &cx.global::<crate::settings::Settings>().menu, &names)))
                 }
                 Err(e) => {
                     log::warn!("shell menu: {e}");
