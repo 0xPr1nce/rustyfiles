@@ -5589,7 +5589,8 @@ pub mod thumbs {
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub enum Kind { Icon, Thumbnail, ThumbnailOnly }
+    // (Cloud: rf-win's picture of a cloud placeholder, issue 1745. There are no placeholders on Linux: `get_image` makes it as a Thumbnail)
+    pub enum Kind { Icon, Thumbnail, ThumbnailOnly, Cloud }
 
     pub fn has_provider(ext: &str) -> bool { crate::thumbnails::has_provider(ext) }
     pub fn stand_in(_is_dir: bool, _ext: &str) -> PathBuf { PathBuf::new() }

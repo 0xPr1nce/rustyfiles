@@ -15,7 +15,7 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL, THREAD_MODE_BACKGROUND_BEGIN, THREAD_MODE_BACKGROUND_END};
 use windows::Win32::UI::Shell::{
-    IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
+    IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SIIGBF_INCACHEONLY,
     SIIGBF_RESIZETOFIT, SIIGBF_THUMBNAILONLY,
 };
 use windows::core::PCWSTR;
@@ -40,6 +40,20 @@ pub enum Kind {
     /// The file's own picture or nothing (an error): for types that may or may not have one (see `has_provider`), where the caller
     /// has something better to show than this one file's icon.
     ThumbnailOnly,
+    /// A cloud placeholder's picture (OneDrive "online-only" and the like, issue 1745): the one Windows already keeps for it, or the
+    /// one its sync provider hands the shell, as File Explorer shows it. The file itself is never read (that would download it);
+    /// with no such picture, the type's icon. A file that was downloaded meanwhile is made as a `Thumbnail`.
+    Cloud,
+}
+
+/// Whether the file at `path` is a cloud placeholder whose content is not on this PC: its attributes only (`GetFileAttributesW`
+/// opens no handle, so it never fetches the file).
+pub fn is_online_only_path(path: &Path) -> bool {
+    use windows::Win32::Storage::FileSystem::{GetFileAttributesW, INVALID_FILE_ATTRIBUTES};
+    let w = wide(path);
+    // SAFETY: `w` ends in a zero
+    let a = unsafe { GetFileAttributesW(PCWSTR(w.as_ptr())) };
+    a != INVALID_FILE_ATTRIBUTES && crate::propcols::is_online_only(a)
 }
 
 /// Whether the shell has a thumbnail provider for files of this extension (lower case, no dot): one a program registered for the
@@ -212,6 +226,25 @@ pub fn get_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
         let _ = std::fs::create_dir_all(stand_in_dir());
         let _ = if path.file_name().is_some_and(|n| n == "folder") { std::fs::create_dir(path) } else { std::fs::write(path, b"") };
     }
+    // A cloud placeholder is never read for a picture, whoever asks (issue 1745): our own decoders below and Windows' own
+    // thumbnail handlers would read the file, and reading it downloads it. Its picture comes from Windows' cache or its provider.
+    if !matches!(kind, Kind::Icon) && is_online_only_path(path) {
+        let p = path.to_path_buf();
+        let picture = match thumb_limit::run(path, move || cloud_picture(&p, size)) {
+            Ok(picture) => picture,
+            Err(why) => {
+                log::warn!("cloud picture: the shell gave no answer for {} ({why:?})", path.display());
+                None
+            }
+        };
+        return match (picture, kind) {
+            (Some(b), _) => Ok(b),
+            (None, Kind::ThumbnailOnly) => Err(anyhow::anyhow!("no cloud picture for {}", path.display())),
+            (None, _) => shell_image(path, size, Kind::Icon),
+        };
+    }
+    // (a placeholder that was downloaded since it was asked for: an ordinary file now)
+    let kind = if matches!(kind, Kind::Cloud) { Kind::Thumbnail } else { kind };
     if matches!(kind, Kind::Thumbnail) {
         if let Some(b) = design_thumbnail(path, size) {
             return Ok(b);
@@ -291,7 +324,7 @@ pub fn get_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
     // with a time limit, and a root that gave two calls that never came back is left alone (see `thumb_limit`).
     match kind {
         Kind::Icon => shell_image(path, size, kind),
-        Kind::Thumbnail | Kind::ThumbnailOnly => {
+        Kind::Thumbnail | Kind::ThumbnailOnly | Kind::Cloud => {
             let p = path.to_path_buf();
             match thumb_limit::run(path, move || shell_image(&p, size, kind)) {
                 Ok(answer) => answer,
@@ -353,7 +386,8 @@ fn shell_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
                 (get_icon()?, true)
             }
         },
-        Kind::ThumbnailOnly => (get_thumb()?, false),
+        // (`Cloud` comes here only for a file that is no longer a placeholder: see `get_image`)
+        Kind::ThumbnailOnly | Kind::Cloud => (get_thumb()?, false),
     };
     let r = hbitmap_to_bgra(hbmp, icon || folder);
     unsafe {
@@ -407,6 +441,84 @@ fn is_folder_preview(b: &Bgra) -> bool {
         return false;
     }
     (x1 - x0 + 1).max(y1 - y0 + 1) * 2 >= w.max(h)
+}
+
+/// A cloud placeholder's picture without reading the file (issue 1745). Blocking, so only from a worker (see [`get_image`]).
+///
+/// First the picture Windows already keeps in its thumbnail cache (`SIIGBF_INCACHEONLY`: File Explorer made it before): that never
+/// reaches the file. Then the thumbnail handler the sync root's provider registered (OneDrive does), asked directly: it fetches the
+/// picture the provider keeps on its server into that cache, and the file stays in the cloud. The shell's own
+/// call cannot do this: for a file that is not on this PC it answers `WTS_E_DATAFILEUNAVAILABLE` without asking the provider. A file
+/// under a root without such a handler keeps its icon.
+fn cloud_picture(path: &Path, size: u32) -> Option<Bgra> {
+    use windows::Win32::Graphics::Gdi::HBITMAP;
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER, CoCreateInstance};
+    use windows::Win32::UI::Shell::{IInitializeWithItem, IShellItem, IThumbnailProvider, WTS_ALPHATYPE};
+    use windows::core::Interface;
+    ensure_com();
+    let w = wide(path);
+    let started = std::time::Instant::now();
+    let factory: IShellItemImageFactory = unsafe { SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None) }.ok()?;
+    let sz = SIZE { cx: size as i32, cy: size as i32 };
+    let in_cache = SIIGBF(SIIGBF_THUMBNAILONLY.0 | SIIGBF_RESIZETOFIT.0 | SIIGBF_BIGGERSIZEOK.0 | SIIGBF_INCACHEONLY.0);
+    let from_cache = || -> Option<Bgra> {
+        let hbmp = unsafe { factory.GetImage(sz, in_cache) }.ok()?;
+        let r = hbitmap_to_bgra(hbmp, false).ok();
+        unsafe {
+            let _ = DeleteObject(HGDIOBJ(hbmp.0));
+        }
+        r
+    };
+    if let Some(b) = from_cache() {
+        log::debug!("cloud picture: {} from Windows' cache after {:?}", path.display(), started.elapsed());
+        return Some(b);
+    }
+    log::debug!("cloud picture: {} not in Windows' cache", path.display());
+    let Some(clsid) = crate::syncroots::thumbnail_provider(path) else {
+        log::debug!("cloud picture: no thumbnail provider for {}, its icon stays", path.display());
+        return None;
+    };
+    let provider = || -> windows::core::Result<HBITMAP> {
+        let item: IShellItem = factory.cast()?;
+        let handler: IThumbnailProvider = unsafe { CoCreateInstance(&clsid, None, CLSCTX_INPROC_SERVER | CLSCTX_LOCAL_SERVER) }?;
+        // (read only: STGM_READ)
+        unsafe { handler.cast::<IInitializeWithItem>()?.Initialize(&item, 0) }?;
+        let (mut hbmp, mut alpha) = (HBITMAP::default(), WTS_ALPHATYPE::default());
+        unsafe { handler.GetThumbnail(size, &mut hbmp, &mut alpha) }?;
+        Ok(hbmp)
+    };
+    // The handler answers E_PENDING (issue 1745: every answer of OneDrive's was this): it has started to fetch the picture from
+    // the provider's server, and it hands it to Windows' thumbnail cache, not to us. So the cache is asked again a few times, less
+    // often each time, and the handler with it; well within `thumb_limit::LIMIT`. A picture that comes later is there the next time.
+    // (E_PENDING: its constant lives in the Urlmon bindings, which the workspace does not build)
+    const E_PENDING: windows::core::HRESULT = windows::core::HRESULT(0x8000000A_u32 as i32);
+    let mut answer = provider();
+    for wait_ms in [250, 500, 1000, 1500, 2000] {
+        if !answer.as_ref().is_err_and(|e| e.code() == E_PENDING) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(wait_ms));
+        if let Some(b) = from_cache() {
+            log::debug!("cloud picture: {} from Windows' cache, as the provider put it there, after {:?}", path.display(), started.elapsed());
+            return Some(b);
+        }
+        answer = provider();
+    }
+    match answer {
+        Ok(hbmp) if !hbmp.is_invalid() => {
+            let r = hbitmap_to_bgra(hbmp, false).ok();
+            unsafe {
+                let _ = DeleteObject(HGDIOBJ(hbmp.0));
+            }
+            log::debug!("cloud picture: {} from the provider after {:?}", path.display(), started.elapsed());
+            r
+        }
+        Ok(_) => None,
+        Err(e) => {
+            log::debug!("cloud picture: {}: the provider gave no picture ({e}) after {:?}", path.display(), started.elapsed());
+            None
+        }
+    }
 }
 
 /// The picture types every PC can show, which our own decoders read without Windows' codecs. Pure.
@@ -677,7 +789,8 @@ const LANE_THREADS: usize = 2;
 /// at the same moment) and WIC's 12 ms; on an idle machine 23 to 75 ms and 9 ms. Everything else, and a file WIC cannot
 /// read, is the shell's.
 fn urgent_image(path: &Path, size: u32, kind: Kind) -> Option<Bgra> {
-    if matches!(kind, Kind::Thumbnail) && crate::pane_picture::handles(path) {
+    // (not a cloud placeholder: decoding it would download it; `get_image` asks for its picture without reading it)
+    if matches!(kind, Kind::Thumbnail) && crate::pane_picture::handles(path) && !is_online_only_path(path) {
         if let Ok(b) = crate::pane_picture::decode(path, size) {
             return Some(b);
         }
@@ -829,6 +942,12 @@ fn make_or_read_with_cache(
     disk_key: impl FnOnce(&Path, u32, u32, u8) -> Option<(Arc<crate::thumb_disk::Store>, crate::thumb_disk::Key)>,
 ) -> Option<Arc<Bgra>> {
     let make = || get_image(&req.path, req.size, req.kind).ok().map(|b| Arc::new(fit_to(b, kept_px(req.size, req.fit))));
+    // A cloud placeholder's picture is not kept in our files: Windows keeps the provider's picture itself, and the type's icon it
+    // falls back to would stay there under the same key once the file is downloaded (a download changes neither its size nor its
+    // time).
+    if matches!(req.kind, Kind::Cloud) || (!matches!(req.kind, Kind::Icon) && is_online_only_path(&req.path)) {
+        return make();
+    }
     let dir_gen = req.path.parent().map(refresh_generation).unwrap_or(0);
     if !matches!(req.kind, Kind::ThumbnailOnly)
         && req.path.to_str().is_some_and(has_own_picture)
@@ -839,6 +958,7 @@ fn make_or_read_with_cache(
     let kind = match req.kind {
         Kind::Thumbnail => 1,
         Kind::ThumbnailOnly => 2,
+        Kind::Cloud => return make(),
         Kind::Icon if req.keep_icon => KEPT_ICON,
         Kind::Icon => return make(),
     };
@@ -965,6 +1085,10 @@ fn take_next(stack: &mut Vec<Request>, quick_only: bool) -> Option<Request> {
 /// (a Rhino or SketchUp file, issue 2397), so these requests get a worker of their own below and
 /// are never left waiting behind as many slow handlers as there are workers.
 fn is_quick(req: &Request) -> bool {
+    // (a cloud placeholder's picture may come from the provider's server: never quick)
+    if matches!(req.kind, Kind::Cloud) {
+        return false;
+    }
     matches!(req.kind, Kind::Icon)
         || is_common_picture(&req.path)
         || crate::embedded_thumb::handles(&req.path)
