@@ -862,8 +862,16 @@ fn start_program(exe: std::path::PathBuf, extra: Option<&'static str>, cx: &mut 
     };
     let mut args = vec!["--theme".to_string(), theme.to_string(), "--lang".to_string(), s.language.code().to_string()];
     args.extend(extra.map(str::to_string));
+    // where the whole look is, kept up to date while it runs (docs/addons.md)
+    crate::addon_look::refresh(cx);
+    let look = crate::addon_look::path();
     std::thread::spawn(move || {
-        if let Err(e) = std::process::Command::new(&exe).args(&args).spawn() {
+        let mut cmd = std::process::Command::new(&exe);
+        cmd.args(&args);
+        if let Some(look) = look {
+            cmd.env("RUSTYFILES_LOOK", look);
+        }
+        if let Err(e) = cmd.spawn() {
             log::warn!("add-on: could not start {}: {e}", exe.display());
         }
     });
