@@ -449,6 +449,8 @@ pub fn decode_raw_preview(path: &Path, max_side: u32) -> Option<Decoded> {
         let mut range = [0; 8];
         read_at(&mut file, 84, &mut range).ok()?;
         (vec![(u32::from_be_bytes(range[..4].try_into().ok()?), u32::from_be_bytes(range[4..].try_into().ok()?))], None)
+    } else if &header[4..12] == b"ftypcrx " {
+        crate::embedded_thumb::cr3_preview_ranges(&mut file)?
     } else {
         tiff_previews(&mut file, &header)?
     };

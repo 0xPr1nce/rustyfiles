@@ -236,6 +236,17 @@ fn cr3_previews(head: &[u8]) -> Option<Previews> {
     (!jpegs.is_empty()).then_some(Previews { jpegs, orientation, main: None })
 }
 
+// DirectLook chooses a larger minimum size than thumbnails. Share the PRVW ranges and CMT1
+// orientation, leaving the candidate size and file length checks to the RAW preview reader.
+pub(crate) fn cr3_preview_ranges(file: &mut File) -> Option<(Vec<(u32, u32)>, Option<u8>)> {
+    file.rewind().ok()?;
+    let mut head = Vec::new();
+    file.take(HEAD as u64).read_to_end(&mut head).ok()?;
+    let found = cr3_previews(&head)?;
+    let ranges = found.jpegs.into_iter().filter_map(|(at, len)| Some((at.try_into().ok()?, len.try_into().ok()?))).collect();
+    Some((ranges, Some(found.orientation)))
+}
+
 /// One box of an ISO media file: its type, where its contents begin and where it ends as its size says (which may be past what was
 /// read of the file).
 struct IsoBox {
@@ -528,6 +539,22 @@ mod tests {
         let preview = [&preview_uuid[..], &[0, 0, 0, 0, 0, 0, 0, 1], &iso_box(b"PRVW", &prvw)].concat();
         [iso_box(b"ftyp", b"crx \0\0\0\x01crx isom"), iso_box(b"moov", &iso_box(b"uuid", &canon)), iso_box(b"uuid", &preview), iso_box(b"mdat", &[0; 4096])]
             .concat()
+    }
+
+    #[test]
+    fn directlook_uses_the_cr3_preview_and_its_orientation() {
+        use crate::look::decode::{DecodedSource, decode_raw_preview};
+
+        let file = cr3_with(CR3_PREVIEW_UUID);
+        let path = temp("first.cr3", &file);
+        let first = decode_raw_preview(&path, 2560).expect("the PRVW first frame");
+        assert!(matches!(first.source, DecodedSource::EmbeddedJpeg));
+        assert_eq!((first.width, first.height, first.orientation), (1080, 1620, 6));
+
+        // The box still declares a JPEG but the file ends in the middle of it.
+        let short = temp("short.cr3", &file[..file.len() / 2]);
+        assert!(decode_raw_preview(&short, 2560).is_none());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     /// A CR3 is an ISO media file, not a TIFF: its PRVW preview is found and turned by the orientation of its CMT1 directory.
