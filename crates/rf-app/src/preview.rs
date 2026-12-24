@@ -76,6 +76,8 @@ pub struct Preview {
     /// The pane's scrolling, for its scrollbar (issue 401: a long list of details went under the pane's edge with nothing to show
     /// that there was more).
     scroll: ScrollHandle,
+    /// The selected PDF drawn here (setting `preview_pdf_own`) instead of by the installed PDF program's preview handler.
+    pdf: Option<(PathBuf, OwnPdf)>,
     /// What the hosted preview handler currently shows: (file, screen rect).
     host: Option<(PathBuf, [i32; 4])>,
     /// Pane hidden or covered by a dialog/flyout: the host window must not show.
@@ -128,6 +130,19 @@ pub struct Preview {
     /// Their diff, shown in place of one file's preview once "Karşılaştır" is pressed. It is never made unasked: two files that
     /// have nothing to do with each other would fill the pane with red and green. It goes when the selection changes.
     diff: Option<((PathBuf, PathBuf), Entity<crate::look::viewers::compare::CompareView>)>,
+}
+
+/// A PDF drawn by rustyfiles itself, with the pages of DirectLook (`look::viewers::pdf`).
+enum OwnPdf {
+    Opening { _task: Task<()> },
+    Shown(Entity<crate::look::viewers::pdf::PdfView>),
+    /// Windows' engine cannot show it (a password): it goes to the preview handler, as without the setting.
+    Refused,
+}
+
+/// Whether the pane draws this file as a PDF itself.
+fn own_pdf_for(on: bool, e: &Entry) -> bool {
+    on && !e.is_dir() && !e.is_cloud_placeholder() && e.ext.eq_ignore_ascii_case("pdf")
 }
 
 /// How long the previous picture may stand in for one that is still loading.
@@ -387,6 +402,7 @@ impl Preview {
         Self {
             target: None,
             text: None,
+            pdf: None,
             spans: None,
             folder_size: None,
             refreshed: false,
@@ -472,7 +488,8 @@ impl Preview {
         let cat = self.effective_category(&path, &e);
         let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
         let real = self.real_of(&path);
-        let handler = !self.is_hidden() && real.is_some() && self.wants_handler(&path, &e, cx);
+        let pdf = self.own_pdf(real.as_ref(), &e, p.hover, cx);
+        let handler = pdf.is_none() && !self.is_hidden() && real.is_some() && self.wants_handler(&path, &e, cx);
         let text = self.text.as_ref().filter(|(tp, _)| *tp == path).map(|(_, t)| t.clone());
         // audio / video: our player, as in the pane
         let playable = !handler && self.playable(&path, &e);
@@ -495,6 +512,8 @@ impl Preview {
                     .size_full(),
                 )
                 .into_any_element()
+        } else if let Some(pages) = pdf {
+            pages
         } else if handler {
             let me = cx.entity().downgrade();
             let hp = real.unwrap_or_else(|| path.clone());
@@ -1123,6 +1142,33 @@ impl Preview {
             .into_any_element()
     }
 
+    /// The box a PDF is drawn in by rustyfiles itself: its pages, or nothing yet while it is opened (off the interface thread).
+    /// None when it is not ours to draw. `real`: the file on disk.
+    fn own_pdf(&mut self, real: Option<&PathBuf>, e: &Entry, bg: Hsla, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let real = real.filter(|_| own_pdf_for(cx.global::<crate::settings::Settings>().preview_pdf_own, e))?;
+        if self.pdf.as_ref().is_none_or(|(p, _)| p != real) {
+            let path = real.clone();
+            let open = cx.background_spawn(async move { crate::look::viewers::pdf::open_pdf(path, std::time::Duration::from_secs(120)) });
+            let path = real.clone();
+            let _task = cx.spawn(async move |this, cx| {
+                let opened = open.await;
+                let _ = this.update(cx, |v, cx| {
+                    let pages = crate::look::viewers::pdf::pane_view(opened, bg, cx);
+                    v.pdf = Some((path, pages.map_or(OwnPdf::Refused, OwnPdf::Shown)));
+                    cx.notify();
+                });
+            });
+            self.pdf = Some((real.clone(), OwnPdf::Opening { _task }));
+        }
+        let pages = match &self.pdf.as_ref()?.1 {
+            OwnPdf::Refused => return None,
+            OwnPdf::Opening { .. } => None,
+            OwnPdf::Shown(pages) => Some(pages.clone()),
+        };
+        self.hide_host();
+        Some(div().size_full().overflow_hidden().rounded(theme::RADIUS).bg(bg).children(pages).into_any_element())
+    }
+
     /// Whether `path` should go to a Windows preview handler (Office, PDF, video, fonts…):
     /// everything we don't preview ourselves, when a handler is registered.
     fn wants_handler(&mut self, path: &Path, e: &Entry, cx: &mut Context<Self>) -> bool {
@@ -1281,6 +1327,7 @@ impl Preview {
             let _ = this.update(cx, |_, cx| cx.notify());
         }));
         self.stop_player();
+        self.pdf = None;
         self._autoplay_task = None;
         self._task = None;
         self.ts_video = None;
@@ -1755,7 +1802,8 @@ impl Preview {
         let cat = self.effective_category(&path, &e);
         let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
         let real = self.real_of(&path);
-        let handler = !self.is_hidden() && real.is_some() && self.wants_handler(&path, &e, cx);
+        let pdf = self.own_pdf(real.as_ref(), &e, p.hover, cx);
+        let handler = pdf.is_none() && !self.is_hidden() && real.is_some() && self.wants_handler(&path, &e, cx);
         let playable = !handler && self.playable(&path, &e);
         let video = matches!(cat, Category::Video);
         self.maybe_autoplay(&path, cat, playable, real.as_ref(), window, cx);
@@ -1767,7 +1815,7 @@ impl Preview {
             && !self.text.as_ref().is_some_and(|(tp, _)| *tp == path)
             && !self.extra.as_ref().is_some_and(|(xp, _)| *xp == path);
         // The picture's height at the right: dragged from the line under it (issue 1133); a document page starts taller than a picture.
-        let picture_default = if handler { rf_core::previewpane::PICTURE_HANDLER_DEFAULT_H } else { rf_core::previewpane::PICTURE_DEFAULT_H };
+        let picture_default = if handler || pdf.is_some() { rf_core::previewpane::PICTURE_HANDLER_DEFAULT_H } else { rf_core::previewpane::PICTURE_DEFAULT_H };
         let picture_h = rf_core::previewpane::stored_picture_height(cx.global::<crate::settings::Settings>().preview_picture_height, picture_default);
         let visual_box: AnyElement = if video_on {
             // our player draws the video here (its own window, kept over this box)
@@ -1789,6 +1837,8 @@ impl Preview {
                     .size_full(),
                 )
                 .into_any_element()
+        } else if let Some(pages) = pdf {
+            div().w_full().map(|d| if fill { d.flex_1().min_h(px(232.)) } else { d.h(px(picture_h)).flex_shrink_0() }).child(pages).into_any_element()
         } else if handler {
             // a Windows preview handler draws here (in its own window, kept over this box)
             let me = cx.entity().downgrade();
@@ -2220,6 +2270,17 @@ mod clear_tip_tests {
 
 #[cfg(test)]
 mod tests {
+    /// Issue 5047: only a PDF, only with the setting, and never one whose contents are still in the cloud (it would be fetched).
+    #[test]
+    fn a_pdf_is_drawn_here_only_with_the_setting() {
+        let entry = |name: &str| rf_core::Entry::new(name, rf_core::EntryKind::File, 4096, 0, 0, 0);
+        assert!(super::own_pdf_for(true, &entry("a.pdf")) && super::own_pdf_for(true, &entry("A.PDF")));
+        assert!(!super::own_pdf_for(false, &entry("a.pdf")));
+        assert!(!super::own_pdf_for(true, &entry("a.docx")));
+        let cloud = rf_core::Entry { attrs: 0x0040_0000, ..entry("a.pdf") };
+        assert!(cloud.is_cloud_placeholder() && !super::own_pdf_for(true, &cloud));
+    }
+
     /// A size under one unit is said once (the hover card showed "14 bytes (14 bytes)").
     #[test]
     fn a_small_size_is_not_said_twice() {
