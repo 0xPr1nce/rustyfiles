@@ -828,6 +828,15 @@ fn marquee_selection(base: &HashSet<u32>, band: HashSet<u32>, toggle: bool) -> H
     if toggle { base.symmetric_difference(&band).copied().collect() } else { base.union(&band).copied().collect() }
 }
 
+/// How many empty lines follow the last one, so that a list can scroll until its last item stands at the top (Settings: "Scroll
+/// past the last item", issue 5574). None when everything fits the view: there is nothing to scroll there, with or without them.
+/// They are lines and not padding because the list keeps the item the keyboard goes to off its padding: with the room as padding
+/// the arrows would have scrolled the list with every step.
+/// `line` and `view` are the heights of a line and of the list, `last` that of the last item (several lines of a grouped grid).
+fn tail_lines(lines: usize, line: f32, last: f32, view: f32) -> usize {
+    if line <= 0. || lines as f32 * line <= view { 0 } else { ((view - last).max(0.) / line) as usize }
+}
+
 /// The pitch the list itself lays its lines out at, from its measured contents height over `lines` lines. The list puts
 /// line i at i times its height in whole device pixels, so at 125 % a 210 px grid row stands 209.6 px from the next and
 /// the nominal height drifted by 0.4 px a row: a box over the last of 750 rows selected rows above it (issue 5105, as
@@ -839,7 +848,7 @@ fn marquee_pitch(contents_h: Option<f32>, lines: usize, nominal: f32) -> f32 {
 
 #[cfg(test)]
 mod marquee_ctrl_tests {
-    use super::{marquee_pitch, marquee_selection};
+    use super::{marquee_pitch, marquee_selection, tail_lines};
     use std::collections::HashSet;
 
     #[test]
@@ -869,6 +878,20 @@ mod marquee_ctrl_tests {
         assert_eq!((749.0 * pitch / pitch) as usize, 749, "a box over the last row names the last row");
         assert_eq!(marquee_pitch(None, 750, 210.0), 210.0, "no measure yet: the nominal height");
         assert_eq!(marquee_pitch(Some(750.0 * 30.0), 750, 210.0), 210.0, "a stale measure from Details is refused");
+    }
+
+    #[test]
+    fn a_long_list_scrolls_until_its_last_item_is_at_the_top() {
+        // 100 rows of 30 px in a view of 600: scrolled all the way, only the last row is left in it
+        let tail = tail_lines(100, 30., 30., 600.);
+        assert_eq!(tail, 19);
+        assert_eq!((100 + tail) as f32 * 30. - 600., 99. * 30., "the last row's top is the view's top");
+        // a grouped grid: the last row of tiles is seven lines of 30 px and stays in view whole
+        assert_eq!(tail_lines(100, 30., 210., 600.), 13);
+        assert_eq!(tail_lines(20, 30., 30., 600.), 0, "a list that just fits does not scroll");
+        assert_eq!(tail_lines(3, 30., 30., 600.), 0);
+        assert_eq!(tail_lines(100, 30., 30., 0.), 0, "before the first layout");
+        assert_eq!(tail_lines(100, 210., 210., 150.), 0, "a view lower than one tile");
     }
 }
 
@@ -1752,6 +1775,8 @@ pub struct FolderView {
     /// visible items, columns, slices per row).
     grid_units: std::rc::Rc<(Vec<GridUnit>, Vec<usize>)>,
     grid_units_for: (usize, usize, usize, usize),
+    /// The empty lines after the list's last one in this frame (see [`tail_lines`]).
+    tail: usize,
     /// The Photos layout (`photos.rs`) and what it was made for: the listing's generation, the width and the target height in
     /// px, and how many picture shapes were known.
     photo_layout: Option<(PhotoKey, std::rc::Rc<photos::Layout>)>,
@@ -2339,6 +2364,7 @@ impl FolderView {
             col_drag: None,
             grid_units: Default::default(),
             grid_units_for: (0, 0, 0, 0),
+            tail: 0,
             photo_layout: None,
             view_gen: 0,
             photo_aspects: HashMap::new(),
@@ -5659,6 +5685,14 @@ impl FolderView {
         self.grid_units.clone()
     }
 
+    /// Notes and returns the empty lines to put after the list's `lines` (see [`tail_lines`]), from the height it had in the last frame.
+    fn list_tail(&mut self, lines: usize, line: Pixels, last: Pixels, cx: &App) -> usize {
+        let on = cx.global::<crate::settings::Settings>().scroll_past_end;
+        let view = self.scroll.0.borrow().last_item_size.filter(|_| on).map(|s| f32::from(s.item.height));
+        self.tail = view.map_or(0, |view| tail_lines(lines, f32::from(line), f32::from(last), view));
+        self.tail
+    }
+
     /// The list line to scroll to for visible index `vi`: in the grouped Grid the first or the last slice of its row of tiles,
     /// whichever brings the whole row into view from where the list stands.
     fn grid_line_of(&mut self, vi: usize) -> usize {
@@ -6651,8 +6685,11 @@ impl FolderView {
         let thumb_px = picture_px(thumb_px, visual_px, window.scale_factor());
         let ext = ExtDisplay::from_settings(cx.global::<crate::settings::Settings>());
         let renamed = self.renamed.clone();
-        let mut out = Vec::with_capacity(range.len());
         let units = self.grid_grouped().then(|| self.grid_units_now());
+        // (the empty lines after the last one draw nothing: see `tail_lines`)
+        let lines = units.as_ref().map_or_else(|| self.visible.len().div_ceil(cols), |u| u.0.len());
+        let range = range.start.min(lines)..range.end.min(lines);
+        let mut out = Vec::with_capacity(range.len());
         let (_, slice_h) = self.grid_slices();
         let compare_marks = self.compare_marks(cx);
         let mut g = GridCellCtx { hover_select, p, tile_w, row_h, thumb_px, style, visual_px, ext, renamed, hover: p.hover, compare_marks, heat_now: cx.global::<crate::settings::Settings>().heatmap.then(now_ms), a11y: window.is_a11y_active() };
@@ -7938,7 +7975,7 @@ impl FolderView {
                         .0
                         .borrow()
                         .last_item_size
-                        .map(|s| f32::from(s.contents.height) / rows.max(1) as f32)
+                        .map(|s| f32::from(s.contents.height) / (rows + self.tail).max(1) as f32)
                         .filter(|h| *h > 1.0)
                         .unwrap_or_else(|| f32::from(self.row_h()));
                     if y1 >= pad {
@@ -8008,7 +8045,7 @@ impl FolderView {
                     } else if self.grid_grouped() && y1 >= pt && x1 >= pl {
                         // lines one slice high: every row of tiles a slice of the band touches
                         let units = self.grid_units_now();
-                        let unit = marquee_pitch(contents_h, units.0.len(), f32::from(self.grid_slices().1));
+                        let unit = marquee_pitch(contents_h, units.0.len() + self.tail, f32::from(self.grid_slices().1));
                         let u0 = ((y0 - pt).max(0.0) / unit) as usize;
                         let u1 = (((y1 - pt) / unit) as usize).min(units.0.len().saturating_sub(1));
                         let c0 = ((x0 - pl).max(0.0) / cw) as usize;
@@ -8023,7 +8060,7 @@ impl FolderView {
                             }
                         }
                     } else if y1 >= pt && x1 >= pl {
-                        let rh = marquee_pitch(contents_h, n.div_ceil(cols), rh);
+                        let rh = marquee_pitch(contents_h, n.div_ceil(cols) + self.tail, rh);
                         let r0 = ((y0 - pt).max(0.0) / rh) as usize;
                         let r1 = ((y1 - pt) / rh) as usize;
                         let c0 = ((x0 - pl).max(0.0) / cw) as usize;
@@ -10271,6 +10308,8 @@ impl FolderView {
                 return vec![div().h(row_h).w_full().into_any_element()];
             }
         }
+        // (the empty lines after the last one draw nothing: see `tail_lines`)
+        let range = range.start.min(total)..range.end.min(total);
         let p = Palette::for_window(window);
         // the items a copy or a move is still writing here (a folder copied in shows up before its files are all in)
         let arriving = self.location().path().map(crate::status_center::arriving_names_in).unwrap_or_default();
@@ -10903,8 +10942,10 @@ impl FolderView {
             self.grid_cols = cols;
             list_body = true;
             if self.photos() {
-                let total = self.photo_layout_now().total;
-                uniform_list("photos", total, cx.processor(|this, range, window, cx| this.render_photo_units(range, window, cx)))
+                let layout = self.photo_layout_now();
+                let last = px(layout.lines.last().map_or(0, |l| l.units) as f32 * photos::UNIT);
+                let tail = self.list_tail(layout.total, px(photos::UNIT), last, cx);
+                uniform_list("photos", layout.total + tail, cx.processor(|this, range, window, cx| this.render_photo_units(range, window, cx)))
                     .track_scroll(&self.scroll)
                     .flex_1()
                     .py_2()
@@ -10912,7 +10953,9 @@ impl FolderView {
                     .into_any_element()
             } else {
                 let rows = if self.grid_grouped() { self.grid_units_now().0.len() } else { count.div_ceil(cols) };
-                uniform_list("grid", rows, cx.processor(|this, range, window, cx| this.render_grid_rows(range, window, cx)))
+                let line = if self.grid_grouped() { self.grid_slices().1 } else { self.grid_row_h() };
+                let tail = self.list_tail(rows, line, self.grid_row_h(), cx);
+                uniform_list("grid", rows + tail, cx.processor(|this, range, window, cx| this.render_grid_rows(range, window, cx)))
                     .track_scroll(&self.scroll)
                     .flex_1()
                     .py_2()
@@ -10922,7 +10965,8 @@ impl FolderView {
         } else {
             let n_rows = if self.grouped() { self.rows.len() } else { count };
             list_body = true;
-            uniform_list("rows", n_rows, cx.processor(|this, range, window, cx| this.render_rows(range, window, cx)))
+            let tail = self.list_tail(n_rows, self.row_h(), self.row_h(), cx);
+            uniform_list("rows", n_rows + tail, cx.processor(|this, range, window, cx| this.render_rows(range, window, cx)))
                 .track_scroll(&self.scroll)
                 .flex_1()
                 .py_1()

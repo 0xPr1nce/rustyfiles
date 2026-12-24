@@ -3984,6 +3984,13 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         )),
         (ag(AppearanceGroup::Files), card(
             p,
+            L::MoveVertical,
+            t!("Son öğenin ötesine kaydır"),
+            Some(t!("Pencereye sığmayan bir liste, son satırı en üste gelene kadar kaydırılabilir. Altında kalan boş yere sağ tıklayabilir veya dosya bırakabilirsiniz.")),
+            sw("scroll-past-end", p, s.scroll_past_end, |s, v| s.scroll_past_end = v),
+        )),
+        (ag(AppearanceGroup::Files), card(
+            p,
             L::CalendarClock,
             t!("Son değişiklikler ısı haritası"),
             Some(t!("Her öğenin kutusu ne kadar yakın zamanda değiştirildiğine göre hafifçe renklenir: en yeniler kırmızı, sonra turuncu, sarı, yeşil ve mavi; beş yıl ve daha eski olanlar mor. Sırala ve gruplandır menüsünden de açılıp kapatılır.")),
