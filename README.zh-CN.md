@@ -6,6 +6,7 @@
   <a href="README.de.md">Deutsch</a> ·
   <a href="README.es.md">Español</a> ·
   <a href="README.fr.md">Français</a> ·
+  <a href="README.ar.md">العربية</a> ·
   <a href="README.pt-BR.md">Português (Brasil)</a> ·
   <a href="README.ru.md">Русский</a> ·
   <a href="README.tr.md">Türkçe</a>
@@ -54,7 +55,7 @@
 
 > [!WARNING]
 > **Microsoft Defender 和部分其他杀毒软件可能会把下载的文件识别为木马（例如 "Trojan:Win32/Wacatac.B!ml"）。这是误报。**
-> 这是基于机器学习的判断，针对的是安装程序（Velopack）放在应用旁边的小型启动器。自 1.1.6 起，这个启动器就是我们自己的，由本仓库构建（`crates/rf-launcher`），位于安装程序、便携版 zip 和每个已更新的副本中。我们仍在等待 SignPath Foundation 的代码签名证书，以便为每个版本签名。相关文件已提交给 Microsoft。详情和进展见 [#1200](https://github.com/gelenmedya/rustyfiles/issues/1200)。
+> 这是基于机器学习的判断，针对的是安装程序（Velopack）放在应用旁边的小型启动器。自 1.1.6 起，这个启动器就是我们自己的，由本仓库构建（`crates/rf-launcher`），位于安装程序、便携版 zip 和每个已更新的副本中。我们仍在等待 SignPath Foundation 的代码签名证书，以便为每个版本签名。相关文件已提交给 Microsoft。详情和进展见 [#1200](https://github.com/gelenmedya/rustyfiles/issues/1200)。如果 Defender 或浏览器删除了下载的文件，可以试试 [SourceForge 镜像](https://sourceforge.net/projects/rustyfiles/)：有多位用户反馈，同一版本从那里下载不会出现警告。
 
 > [!IMPORTANT]
 > **请只从本仓库的 [Releases](https://github.com/gelenmedya/rustyfiles/releases)、[rustyfiles.com](https://rustyfiles.com)（它会链接到这里）、其 [Scoop bucket](https://github.com/gelenmedya/scoop-rustyfiles) 或 [SourceForge 镜像](https://sourceforge.net/projects/rustyfiles/) 获取 rustyfiles。**
@@ -92,7 +93,7 @@
   <img alt="rustyfiles 以详细信息视图显示“项目”文件夹，带有标签页、面包屑导航栏，侧边栏中固定了若干文件夹；窗口是覆盖在桌面壁纸上的玻璃效果" src="docs/readme/projects-light.png" width="100%">
 </picture>
 
-<sub>Windows 版，启用实验性的 HyperGlass 背景（设置 › 外观）。默认是 Mica，与资源管理器相同。</sub>
+<sub>Windows 版，启用 HyperGlass 背景（仅限 GPU，设置 › 外观）。默认是 Mica，与资源管理器相同。</sub>
 
 ## 速度有多快
 
@@ -317,9 +318,9 @@ rustyfiles 自带的下载管理器，是一个附加组件：设置 › 附加�
 
 ## 附加组件
 
-设置 › 附加组件里还有两个，安装方式相同，都是我们自己做的（MIT）：**HyperTask**，窗口永不卡死的任务管理器（[源代码](https://github.com/gelenmedya/hypertask)），Dock 可以用它代替 Windows 的任务管理器；以及 **inalterm**，一个 Windows 上的 GPU 终端（实验功能，[源代码](https://github.com/gelenmedya/inalterm)）。目前只在 main 上，将随下一个版本发布：这一页会成为卡片商店，每张卡片标明是 rustyfiles 出品还是社区出品，并有一个“主题”部分，可以安装颜色主题并应用。
+设置 › 附加组件里还有两个，安装方式相同，都是我们自己做的（MIT）：**HyperTask**，窗口永不卡死的任务管理器（[源代码](https://github.com/gelenmedya/hypertask)），Dock 可以用它代替 Windows 的任务管理器；以及 **inalterm**，一个 Windows 上的 GPU 终端（实验功能，[源代码](https://github.com/gelenmedya/inalterm)）。这一页是一个商店：一个列表，点开每一行可以看到详情，每个附加组件都标明是 rustyfiles 出品还是社区出品，并有一个“主题”部分，可以安装颜色主题并应用。
 
-## Windows 上的实验功能：HyperGlass、Dock 与桌面
+## Windows 上：HyperGlass（仅限 GPU），以及实验性的 Dock 与桌面
 
 默认关闭，且仍处于早期阶段：仅在一台配有两台显示器的电脑上构建并试用过。可能存在粗糙之处，欢迎反馈你发现的问题。
 在运行 rustyfiles 的四种方式中（设置 › 常规 › rustyfiles 如何运行），前三种里资源管理器会继续在后台运行，Windows 的任何内容都不会在磁盘上被删除或替换。第四种，把 rustyfiles 用作 Windows 外壳，登录时不会启动资源管理器；出问题时，一个小小的守护程序会把资源管理器还给你，卸载后一切恢复原状。
@@ -339,7 +340,7 @@ rustyfiles 自带的下载管理器，是一个附加组件：设置 › 附加�
 - **Dock 样式**（设置 › Dock）：分开的岛或一整条栏，应用也可以紧挨着开始和搜索放置。
 - **HyperIsland**（设置 › Dock › HyperIsland，默认关闭）：中间的岛会向上长出，显示刚刚发生的变化：音量、亮度、刚开始播放的歌曲、耳机、充电器、键盘语言，以及可以安全移除的 U 盘。
 - **作为外壳。** 没有资源管理器时，<kbd>Win</kbd>+<kbd>R</kbd>、<kbd>Win</kbd>+<kbd>I</kbd> 和 <kbd>Win</kbd>+<kbd>Space</kbd> 仍可使用，Windows 设置可以打开，截图可用 <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>、控制中心的按钮或 `rustyfiles --snip` 进行；它的通知可以复制图片里的文字，由 Windows 自带的 OCR 识别。
-- **HyperMouse**（目前只在 main 上，默认关闭）：指针移动时会产生模糊拖影，摇动鼠标时指针会变大。
+- **HyperMouse**（默认关闭）：指针移动时会产生模糊拖影，摇动鼠标时指针会变大。
 - **每台显示器的亮度。** Windows 只为笔记本电脑自带的屏幕提供滑块；Dock 的控制中心则为每台显示器提供一个。外接显示器通过 DDC/CI 进行设置，过去十五年里几乎所有桌面显示器都支持通过 DisplayPort、HDMI 和 DVI 使用它。
   如果某台显示器没有滑块，请检查其自身菜单中是否已开启 DDC/CI；部分扩展坞、KVM 切换器和转接器不会传递该信号。
 
@@ -354,7 +355,7 @@ Dock、桌面、HyperSearch 和 DirectLook 目前仍仅在 Windows 上提供，H
 
 ## 安装
 
-> **请只从本仓库的 Releases、[rustyfiles.com](https://rustyfiles.com)、winget、Scoop 或 [SourceForge](https://sourceforge.net/projects/rustyfiles/) 下载 rustyfiles。** rustyfiles.org 等相似网站与我们无关：rustyfiles.org 分发的是带有隐藏挖矿程序的副本（[#1204](https://github.com/gelenmedya/rustyfiles/issues/1204)）。
+> **请只从本仓库的 Releases、[rustyfiles.com](https://rustyfiles.com)、Scoop 或 [SourceForge](https://sourceforge.net/projects/rustyfiles/) 下载 rustyfiles。** rustyfiles.org 等相似网站与我们无关：rustyfiles.org 分发的是带有隐藏挖矿程序的副本（[#1204](https://github.com/gelenmedya/rustyfiles/issues/1204)）。
 
 **Windows。** [下载 rustyfiles-win-Setup.exe](https://github.com/gelenmedya/rustyfiles/releases/latest/download/rustyfiles-win-Setup.exe)
 （约 50 MB），然后打开它。如果 Windows 提示“Windows 已保护你的电脑”，请点击 **更多信息**，再点击 **仍要运行**：安装程序尚未进行代码签名，
@@ -375,7 +376,7 @@ scoop install rustyfiles/rustyfiles
 ```
 
 **便携版或 ARM64：** 便携版 zip 和 ARM64 安装程序（`rustyfiles-win-arm64-Setup.exe`）可在 [Releases](https://github.com/gelenmedya/rustyfiles/releases) 页面下载。
-需要 Windows 11（Windows 10 未经测试）。Linux 版正在 main 上推进，目前还没有 Linux 下载。
+推荐使用 Windows 11；rustyfiles 也能在 Windows 10 上运行，但在那里测试较少，部分 Windows 11 效果（如 Mica）会显示为纯色。从 1.3.2 起，同一页面还提供实验性的 Linux 软件包（.deb、.rpm 和 AppImage，支持 x86-64 和 ARM）。
 
 **在 rustyfiles 中打开文件夹和 <kbd>Win</kbd>+<kbd>E</kbd>：** 开启 设置 › 高级 › 设为默认文件管理器。你可以随时关闭它。
 
@@ -533,8 +534,7 @@ rustyfiles 站在他人的成果之上，一路上借鉴了许多想法。
 它的设置与布局塑造了我们的版本，而它将资源管理器替换为默认文件管理器的思路也指引了我们。感谢 Files 社区。
 
 [GPUI](https://gpui.rs) 是 [Zed](https://github.com/zed-industries/zed) 编辑器的 UI 框架，它在 Windows 上以 GPU 绘制 rustyfiles 的每一个像素，
-使这样快速的窗口成为可能。感谢 Zed 团队构建并分享了它，也感谢 [Longbridge](https://github.com/longbridge/gpui-kit) 提供的 gpui-kit，
-即我们所依赖的组件。
+使这样快速的窗口成为可能。感谢 Zed 团队构建并分享了它，也感谢 [Longbridge](https://github.com/longbridge) 提供了我们在早期版本中使用的组件。
 
 DirectLook 沿用了 macOS Quick Look 的理念，还有由 Paddy Xu 开发、率先将其带到 Windows 的 [QuickLook](https://github.com/QL-Win/QuickLook)。
 rarchive 的 RAR 格式知识则来自 Alexander Roshal 的 UnRAR 源代码。

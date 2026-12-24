@@ -6,6 +6,7 @@
   <a href="README.de.md">Deutsch</a> ·
   <a href="README.es.md">Español</a> ·
   <a href="README.fr.md">Français</a> ·
+  <a href="README.ar.md">العربية</a> ·
   <b>Português (Brasil)</b> ·
   <a href="README.ru.md">Русский</a> ·
   <a href="README.tr.md">Türkçe</a>
@@ -57,7 +58,7 @@
 > "Trojan:Win32/Wacatac.B!ml"). É um falso positivo.** É uma estimativa por aprendizado de máquina sobre o pequeno inicializador que o
 > instalador (Velopack) coloca ao lado do app. Desde a 1.1.6 esse inicializador é o nosso, compilado a partir deste repositório (`crates/rf-launcher`), no instalador, no zip portátil
 > e em cada cópia atualizada. Continuamos aguardando um certificado de assinatura de código da SignPath Foundation para assinar
-> cada versão. Os arquivos foram enviados à Microsoft. Detalhes e novidades em [#1200](https://github.com/gelenmedya/rustyfiles/issues/1200).
+> cada versão. Os arquivos foram enviados à Microsoft. Detalhes e novidades em [#1200](https://github.com/gelenmedya/rustyfiles/issues/1200). Se o Defender ou o navegador remover o download, tente o [espelho no SourceForge](https://sourceforge.net/projects/rustyfiles/): várias pessoas relatam que a mesma versão é baixada por lá sem o aviso.
 
 > [!IMPORTANT]
 > **Baixe o rustyfiles somente pelas [Releases](https://github.com/gelenmedya/rustyfiles/releases) deste repositório, em [rustyfiles.com](https://rustyfiles.com) (que leva até aqui), pelo seu [bucket do Scoop](https://github.com/gelenmedya/scoop-rustyfiles) ou pelo [espelho no SourceForge](https://sourceforge.net/projects/rustyfiles/).**
@@ -93,7 +94,7 @@
   <img alt="rustyfiles mostrando uma pasta Projetos na visualização de detalhes, com abas, barra de caminho e pastas fixadas na barra lateral; a janela é vidro sobre o papel de parede da área de trabalho" src="docs/readme/projects-light.png" width="100%">
 </picture>
 
-<sub>Windows, com o fundo experimental HyperGlass (Configurações › Aparência). O padrão é o Mica, como no Explorer.</sub>
+<sub>Windows, com o fundo HyperGlass, somente GPU (Configurações › Aparência). O padrão é o Mica, como no Explorer.</sub>
 
 ## Velocidade
 
@@ -348,9 +349,9 @@ Instalar, verificado pelo seu SHA-256 antes, e removível a qualquer momento.
 
 ## Complementos
 
-Configurações › Complementos tem mais dois, instalados do mesmo jeito e feitos por nós (MIT): o **HyperTask**, um gerenciador de tarefas cuja janela nunca trava ([código-fonte](https://github.com/gelenmedya/hypertask)), que o Dock pode abrir no lugar do Gerenciador de Tarefas do Windows, e o **inalterm**, um terminal com GPU para Windows (experimental, [código-fonte](https://github.com/gelenmedya/inalterm)). Por enquanto só no main, na próxima versão: a página é uma loja de cartões, cada um marcado como rustyfiles ou Comunidade, com uma parte de Temas que instala um tema de cores e o aplica.
+Configurações › Complementos tem mais dois, instalados do mesmo jeito e feitos por nós (MIT): o **HyperTask**, um gerenciador de tarefas cuja janela nunca trava ([código-fonte](https://github.com/gelenmedya/hypertask)), que o Dock pode abrir no lugar do Gerenciador de Tarefas do Windows, e o **inalterm**, um terminal com GPU para Windows (experimental, [código-fonte](https://github.com/gelenmedya/inalterm)). A página é uma loja: uma lista cujas linhas se abrem para os detalhes, cada complemento marcado como rustyfiles ou Comunidade, com uma parte de Temas que instala um tema de cores e o aplica.
 
-## Experimental no Windows: HyperGlass, o Dock e a área de trabalho
+## No Windows: HyperGlass (somente GPU), e o Dock e a área de trabalho experimentais
 
 Desligado por padrão e no começo: construído e testado em um PC com dois monitores. Espere arestas ásperas, e por favor
 relate o que encontrar. Em três das quatro maneiras de rodar o rustyfiles (Configurações › Geral › Como o rustyfiles roda) o Explorer continua rodando por baixo e nada do Windows é removido ou substituído no disco. A quarta, o rustyfiles como shell do Windows, não inicia o Explorer ao entrar; um pequeno guarda devolve o Explorer se algo der errado, e desinstalar põe tudo de volta.
@@ -374,7 +375,7 @@ relate o que encontrar. Em três das quatro maneiras de rodar o rustyfiles (Conf
 - **Estilo do Dock** (Configurações › Dock): ilhas separadas ou uma só barra, e os apps podem ficar bem ao lado de Iniciar e da busca.
 - **HyperIsland** (Configurações › Dock › HyperIsland, desligado por padrão): a ilha do meio cresce para cima e mostra o que acabou de mudar: o volume, o brilho, a música que começou, um fone, o carregador, o idioma do teclado, um pen drive que pode ser removido com segurança.
 - **Como shell.** Sem o Explorer, <kbd>Win</kbd>+<kbd>R</kbd>, <kbd>Win</kbd>+<kbd>I</kbd> e <kbd>Win</kbd>+<kbd>Space</kbd> funcionam, as Configurações do Windows abrem, e uma captura de tela sai com <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>, o botão da central de controle ou `rustyfiles --snip`; o aviso dela pode copiar o texto da imagem, lido pelo OCR do próprio Windows.
-- **HyperMouse** (por enquanto só no main, desligado por padrão): o movimento do ponteiro fica borrado, e o ponteiro cresce quando você sacode o mouse.
+- **HyperMouse** (desligado por padrão): o movimento do ponteiro fica borrado, e o ponteiro cresce quando você sacode o mouse.
 - **Brilho para cada monitor.** O Windows tem um controle deslizante só para a tela de um notebook; a
   central de controle do Dock tem um para cada monitor. Monitores externos são ajustados por DDC/CI, que quase todo
   monitor de mesa dos últimos quinze anos fala por DisplayPort, HDMI e DVI. Se um monitor não tiver
@@ -393,7 +394,7 @@ na sua própria versão. Apple silicon e Intel, com macOS 26 (Tahoe). Ele se atu
 
 ## Instalação
 
-> **Baixe o rustyfiles apenas pelas Releases deste repositório, [rustyfiles.com](https://rustyfiles.com), winget, Scoop ou [SourceForge](https://sourceforge.net/projects/rustyfiles/).** rustyfiles.org e outros sites parecidos não são nossos: rustyfiles.org distribui uma cópia com um minerador de criptomoedas oculto ([#1204](https://github.com/gelenmedya/rustyfiles/issues/1204)).
+> **Baixe o rustyfiles apenas pelas Releases deste repositório, [rustyfiles.com](https://rustyfiles.com), Scoop ou [SourceForge](https://sourceforge.net/projects/rustyfiles/).** rustyfiles.org e outros sites parecidos não são nossos: rustyfiles.org distribui uma cópia com um minerador de criptomoedas oculto ([#1204](https://github.com/gelenmedya/rustyfiles/issues/1204)).
 
 **Windows.** [Baixe rustyfiles-win-Setup.exe](https://github.com/gelenmedya/rustyfiles/releases/latest/download/rustyfiles-win-Setup.exe)
 (cerca de 50 MB) e abra-o. Se o Windows disser "O Windows protegeu o seu PC", clique em **Mais informações**, depois
@@ -417,8 +418,9 @@ scoop install rustyfiles/rustyfiles
 ```
 
 **Portátil ou ARM64:** um zip portátil e um instalador ARM64 (`rustyfiles-win-arm64-Setup.exe`) estão na
-página de [Releases](https://github.com/gelenmedya/rustyfiles/releases). É necessário o Windows 11
-(o Windows 10 não foi testado). Uma versão para Linux está em andamento no main; ainda não há download para Linux.
+página de [Releases](https://github.com/gelenmedya/rustyfiles/releases). O Windows 11 é recomendado;
+o rustyfiles também roda no Windows 10, onde é menos testado e alguns efeitos do Windows 11 (como o Mica) aparecem lisos.
+Desde a 1.3.2 há pacotes experimentais para Linux (.deb, .rpm e AppImage, para x86-64 e ARM) na mesma página.
 
 **Pastas e <kbd>Win</kbd>+<kbd>E</kbd> no rustyfiles:** ligue em Configurações › Avançado › Definir como
 gerenciador de arquivos padrão. Você pode desligar a qualquer momento.
@@ -588,8 +590,8 @@ abordagem dele para substituir o Explorer como gerenciador de arquivos padrão g
 
 [GPUI](https://gpui.rs), o framework de interface do editor [Zed](https://github.com/zed-industries/zed),
 desenha cada pixel do rustyfiles no Windows na GPU e torna possível uma janela tão rápida. Obrigado à
-equipe do Zed por construí-lo e compartilhá-lo, e à [Longbridge](https://github.com/longbridge/gpui-kit)
-pelo gpui-kit, os componentes em que nos apoiamos.
+equipe do Zed por construí-lo e compartilhá-lo, e à [Longbridge](https://github.com/longbridge)
+pelos componentes que usamos nas versões anteriores.
 
 O DirectLook segue a ideia do Quick Look do macOS, e o [QuickLook](https://github.com/QL-Win/QuickLook)
 de Paddy Xu, que o levou ao Windows primeiro. O rarchive aprendeu o formato RAR a partir do código-fonte do UnRAR

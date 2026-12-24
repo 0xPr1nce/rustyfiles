@@ -7,8 +7,9 @@
 //! their own menu:
 //! * the empty glass: Task Manager and "Masaüstünü göster" (with its shortcut, a double click on the empty glass), which of the
 //!   island's own symbols are shown (ticks), the "Show desktop" strip and the tray's two layouts (ticks), and the dock's settings;
-//! * one of the island's own symbols: the Windows Settings page it belongs to and "hide this symbol" (the volume symbol keeps its own
-//!   right click, the list of output devices, and has no menu);
+//! * one of the island's own symbols: the Windows Settings page it belongs to and "hide this symbol" (the volume symbol's menu,
+//!   only with its switch on, has the sound settings and the volume mixer, as Windows' own right click on its sound symbol does;
+//!   off, its right click keeps opening the output devices straight away);
 //! * the clock: the date and time settings; the bell: the notification settings.
 //!
 //! A hidden symbol comes back from the empty glass's menu, so hiding one never needs a trip to the Settings window.
@@ -21,10 +22,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::assets::IconName as L;
-use gpui_kit::component::{Icon, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::*;
+use rf_ui::{Icon, IconName as L, tokens::icon};
+use gpui::*;
+use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use rf_win::dock::layout::Rect;
 use rf_win::dock::panel::{self as geo, CloseCause};
 use rf_win::dock::preview as place;
@@ -74,6 +74,8 @@ pub enum Spot {
 pub enum Page {
     Language,
     Network,
+    Sound,
+    VolumeMixer,
     Power,
     Security,
     DateTime,
@@ -85,6 +87,8 @@ impl Page {
         match self {
             Page::Language => "ms-settings:regionlanguage",
             Page::Network => "ms-settings:network",
+            Page::Sound => "ms-settings:sound",
+            Page::VolumeMixer => "ms-settings:apps-volume",
             Page::Power => "ms-settings:powersleep",
             Page::Security => "windowsdefender:",
             Page::DateTime => "ms-settings:dateandtime",
@@ -154,14 +158,15 @@ pub enum Head {
     Methods,
 }
 
-/// The Settings page of one of the island's own symbols (none for safe removal and the volume: the click opens their panel).
+/// The Settings page of one of the island's own symbols (none for safe removal: the click opens its panel).
 pub fn page_of(s: Status) -> Option<Page> {
     match s {
         Status::Language | Status::ImeMode => Some(Page::Language),
         Status::Network => Some(Page::Network),
+        Status::Volume => Some(Page::Sound),
         Status::Battery => Some(Page::Power),
         Status::Security => Some(Page::Security),
-        Status::Eject | Status::Volume => None,
+        Status::Eject => None,
     }
 }
 
@@ -182,7 +187,11 @@ pub fn items(spot: Spot, right: bool, home: bool, offered: &[Status], tray: bool
     let mut v = Vec::new();
     match spot {
         Spot::Status(s) => {
-            if let Some(p) = page_of(s) {
+            if s == Status::Volume {
+                // (as Windows' own right click on its sound symbol, and as the network symbol's menu here: its settings
+                // page first, the volume mixer beside it, then to hide the symbol)
+                v.extend([Row::Page(Page::Sound), Row::Page(Page::VolumeMixer)].map(Item::Row));
+            } else if let Some(p) = page_of(s) {
                 v.push(Item::Row(Row::Page(p)));
             }
             // (the IME's mode is hidden with the input language: they go together)
@@ -408,7 +417,7 @@ pub fn open(req: MenuRequest, cx: &mut App) {
 /// What the menu is placed from: the island's monitor's scale and work area and the island's glass.
 fn basis_of(mon: MonId, kind: host::Kind, cx: &App) -> Option<(f32, Rect, i32)> {
     let (scale, work) = host::monitor_work(cx)?;
-    let glass = host::current_glass_rect_on(mon, kind, cx)?;
+    let glass = if kind == host::Kind::Middle { host::popup_glass_rect_on(mon, cx)? } else { host::current_glass_rect_on(mon, kind, cx)? };
     Some((scale, work, if host::vertical(cx) { glass.left } else { glass.top }))
 }
 
@@ -670,7 +679,17 @@ impl MenuView {
         }
         let before = super::control::MenuSettings::of(cx.global::<crate::settings::Settings>());
         match row {
-            Row::TaskManager => super::actions::open_task_manager(),
+            Row::TaskManager => {
+                if crate::settings::dock_hypertask() {
+                    // Wait for the menu to give up the foreground before opening HyperTask.
+                    cx.spawn(async move |_, cx| {
+                        cx.background_executor().timer(Duration::from_millis(u64::from(geo::ANIM_MS) + 60)).await;
+                        super::actions::open_task_manager();
+                    }).detach();
+                } else {
+                    super::actions::open_task_manager();
+                }
+            }
             Row::ShowDesktop => {
                 // (after the menu is away: it is in front now, and the windows are counted as they are when it is gone)
                 cx.spawn(async move |_, cx| {
@@ -736,12 +755,12 @@ impl MenuView {
             }
             Row::ImeSwitch(i) => {
                 if let Some(tool) = self.ime.as_ref().and_then(|ime| ime.tools.get(usize::from(i))).cloned() {
-                    // (COM on a thread of its own: on a worker)
-                    cx.background_executor()
-                        .spawn(async move {
-                            rf_win::inputlang::activate_tool(&tool);
-                        })
-                        .detach();
+                    // Wait until the menu finishes closing so the user's app window is back in front (#3481).
+                    cx.spawn(async move |_, cx| {
+                        cx.background_executor().timer(Duration::from_millis(u64::from(geo::ANIM_MS) + 60)).await;
+                        cx.background_executor().spawn(async move { rf_win::inputlang::activate_tool(&tool); }).await;
+                    })
+                    .detach();
                 }
             }
             Row::ImeSettings(i) => {
@@ -851,6 +870,8 @@ fn label(row: Row) -> (Option<L>, String, Option<&'static str>) {
         Row::DockSettings => (Some(L::Settings), t!("Dock ayarları").to_string(), None),
         Row::Page(Page::Language) => (Some(L::Languages), t!("Dil ve klavye ayarları").to_string(), None),
         Row::Page(Page::Network) => (Some(L::Network), t!("Ağ ve İnternet ayarları").to_string(), None),
+        Row::Page(Page::Sound) => (Some(L::Volume2), t!("Ses ayarları").to_string(), None),
+        Row::Page(Page::VolumeMixer) => (Some(L::SlidersHorizontal), t!("Ses düzeyi karıştırıcısı").to_string(), None),
         Row::Page(Page::Power) => (Some(L::BatteryFull), t!("Güç ve pil ayarları").to_string(), None),
         Row::Page(Page::Security) => (Some(L::ShieldCheck), t!("Windows Güvenliği'ni aç").to_string(), None),
         Row::Page(Page::DateTime) => (Some(L::Clock), t!("Tarih ve saat ayarları").to_string(), None),
@@ -887,7 +908,7 @@ impl Render for MenuView {
             window.request_animation_frame();
         }
         let (hover, text, secondary, line) = (pal.hover_fill().hsla(), pal.text().hsla(), pal.text_secondary().hsla(), pal.separator().hsla());
-        let accent: Hsla = gpui_kit::rgb(cx.try_global::<super::look::Env>().map_or(0x0078D4, |e| e.accent)).into();
+        let accent: Hsla = gpui::rgb(cx.try_global::<super::look::Env>().map_or(0x0078D4, |e| e.accent)).into();
         let mut column = v_flex().size_full().p(px(PAD)).opacity(frame.opacity).mt(px(frame.drop_px));
         for item in self.items.clone() {
             column = column.child(match item {
@@ -900,9 +921,9 @@ impl Render for MenuView {
                     let lang = ime.and_then(|m| m.langs.get(ix)).cloned().unwrap_or_default();
                     let code = ime.and_then(|m| m.codes.get(ix)).cloned().unwrap_or_default();
                     let lead: AnyElement = match ime.and_then(|m| m.icons.get(ix).cloned().flatten()) {
-                        Some(icon) => gpui_kit::img(icon).size(px(20.)).into_any_element(),
+                        Some(icon) => gpui::img(icon).size(px(20.)).into_any_element(),
                         None if !code.is_empty() => div().text_size(px(12.)).font_weight(gpui::FontWeight::SEMIBOLD).child(code).into_any_element(),
-                        None => Icon::new(L::Keyboard).size(px(18.)).text_color(text).into_any_element(),
+                        None => Icon::new(L::Keyboard).size(icon::LG).text_color(text).into_any_element(),
                     };
                     h_flex()
                         .id(SharedString::from(format!("island-menu-{row:?}")))
@@ -958,9 +979,9 @@ impl Render for MenuView {
                         text_of = text_of.replace("{ime}", name);
                     }
                     let lead: AnyElement = match (tick, glyph) {
-                        (Some(true), _) => Icon::new(L::Check).size(px(16.)).text_color(text).into_any_element(),
+                        (Some(true), _) => Icon::new(L::Check).size(icon::MD).text_color(text).into_any_element(),
                         (Some(false), _) | (None, None) => div().size(px(16.)).into_any_element(),
-                        (None, Some(g)) => Icon::new(g).size(px(16.)).text_color(text).into_any_element(),
+                        (None, Some(g)) => Icon::new(g).size(icon::MD).text_color(text).into_any_element(),
                     };
                     h_flex()
                         .id(SharedString::from(format!("island-menu-{row:?}")))
@@ -1051,6 +1072,11 @@ mod tests {
         let m = items(Spot::Status(Status::Language), true, true, &[], true);
         assert_eq!(rows(&m), [Row::Page(Page::Language), Row::Hide(Status::Language), Row::DockSettings]);
         assert_eq!(rows(&items(Spot::Status(Status::Eject), true, true, &[], true)), [Row::Hide(Status::Eject), Row::DockSettings], "safe removal has no page");
+        assert_eq!(
+            rows(&items(Spot::Status(Status::Volume), true, true, &[], true)),
+            [Row::Page(Page::Sound), Row::Page(Page::VolumeMixer), Row::Hide(Status::Volume), Row::DockSettings],
+            "the volume symbol: the sound settings, the mixer, and to hide it"
+        );
         assert_eq!(rows(&items(Spot::Clock, true, false, &[], false)), [Row::Page(Page::DateTime), Row::DockSettings]);
         assert_eq!(rows(&items(Spot::Bell, true, false, &[], false)), [Row::Page(Page::Notifications), Row::DockSettings]);
         // discussion 1439: the Recycle Bin's icon can empty it, and either place can be hidden on its own

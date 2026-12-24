@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use gpui_kit::*;
+use gpui::*;
 use rf_core::tags::TagStore;
 
 pub struct Tags(pub TagStore);
@@ -14,6 +14,22 @@ fn path() -> Option<PathBuf> {
 
 pub fn load() -> Tags {
     Tags(path().map(|p| TagStore::load(&p)).unwrap_or_default())
+}
+
+/// The tagged paths at or under `roots`: what a move of them has to carry along (asked before the move starts).
+pub fn under(cx: &App, roots: &[PathBuf]) -> Vec<PathBuf> {
+    cx.try_global::<Tags>().map(|t| t.0.under(roots)).unwrap_or_default()
+}
+
+/// Tags go where a finished move took their items (`moves` from `rf_core::tags::moved_to`).
+/// The deepest first: a folder's move carries what is tagged inside it, so an item with a
+/// place of its own in the list (a "keep both" name) must land before its folder is read.
+pub fn follow(cx: &mut App, moves: &[(PathBuf, PathBuf)]) {
+    if !moves.is_empty() {
+        let mut moves: Vec<&(PathBuf, PathBuf)> = moves.iter().collect();
+        moves.sort_by_key(|(from, _)| std::cmp::Reverse(from.components().count()));
+        update(cx, |t| moves.iter().for_each(|(from, to)| t.moved(from, to)));
+    }
 }
 
 pub fn update(cx: &mut App, f: impl FnOnce(&mut TagStore)) {

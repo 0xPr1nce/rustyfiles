@@ -6,6 +6,7 @@
   <a href="README.de.md">Deutsch</a> ·
   <a href="README.es.md">Español</a> ·
   <a href="README.fr.md">Français</a> ·
+  <a href="README.ar.md">العربية</a> ·
   <a href="README.pt-BR.md">Português (Brasil)</a> ·
   <b>Русский</b> ·
   <a href="README.tr.md">Türkçe</a>
@@ -57,7 +58,7 @@
 > ложное срабатывание.** Это оценка на основе машинного обучения, и относится она к небольшому загрузчику, который установщик (Velopack)
 > кладёт рядом с приложением. С версии 1.1.6 этот загрузчик наш собственный, собранный из этого репозитория (`crates/rf-launcher`), в установщике, в портативном zip
 > и в каждой обновлённой копии. Для подписи каждого выпуска мы по-прежнему ждём сертификат подписи кода от SignPath Foundation. Файлы отправлены в Microsoft.
-> Подробности и новости в [#1200](https://github.com/gelenmedya/rustyfiles/issues/1200).
+> Подробности и новости в [#1200](https://github.com/gelenmedya/rustyfiles/issues/1200). Если Defender или браузер удаляет загруженный файл, попробуйте [зеркало на SourceForge](https://sourceforge.net/projects/rustyfiles/): несколько человек сообщили, что тот же выпуск скачивается оттуда без предупреждения.
 
 > [!IMPORTANT]
 > **Скачивайте rustyfiles только из [Releases](https://github.com/gelenmedya/rustyfiles/releases) этого репозитория, с [rustyfiles.com](https://rustyfiles.com) (он ведёт сюда), из его [Scoop-корзины](https://github.com/gelenmedya/scoop-rustyfiles) или с [зеркала на SourceForge](https://sourceforge.net/projects/rustyfiles/).**
@@ -93,7 +94,7 @@
   <img alt="rustyfiles с папкой Projects в режиме таблицы: вкладки, строка пути и закреплённые папки на боковой панели; окно из стекла поверх обоев рабочего стола" src="docs/readme/projects-light.png" width="100%">
 </picture>
 
-<sub>Windows, с экспериментальным фоном HyperGlass (Параметры › Оформление). По умолчанию используется Mica, как в Explorer.</sub>
+<sub>Windows, с фоном HyperGlass, только GPU (Параметры › Оформление). По умолчанию используется Mica, как в Explorer.</sub>
 
 ## Насколько быстро
 
@@ -340,9 +341,9 @@ rustyfiles ведёт индекс имён локальных дисков и �
 
 ## Дополнения
 
-В Параметры › Дополнения есть ещё два, они ставятся так же и сделаны нами (MIT): **HyperTask**, диспетчер задач, окно которого никогда не зависает ([исходный код](https://github.com/gelenmedya/hypertask)), его Dock может открывать вместо диспетчера задач Windows, и **inalterm**, терминал с GPU для Windows (экспериментально, [исходный код](https://github.com/gelenmedya/inalterm)). Пока только в main, в следующем выпуске: страница становится магазином карточек, каждая помечена как rustyfiles или «Сообщество», с разделом «Темы», который устанавливает цветовую тему и применяет её.
+В Параметры › Дополнения есть ещё два, они ставятся так же и сделаны нами (MIT): **HyperTask**, диспетчер задач, окно которого никогда не зависает ([исходный код](https://github.com/gelenmedya/hypertask)), его Dock может открывать вместо диспетчера задач Windows, и **inalterm**, терминал с GPU для Windows (экспериментально, [исходный код](https://github.com/gelenmedya/inalterm)). Страница устроена как магазин: это список, строки которого раскрываются с подробностями, каждое дополнение помечено как rustyfiles или «Сообщество», и есть раздел «Темы», который устанавливает цветовую тему и применяет её.
 
-## Экспериментально на Windows: HyperGlass, Dock и рабочий стол
+## В Windows: HyperGlass (только GPU), а также экспериментальные Dock и рабочий стол
 
 Выключено по умолчанию и пока на ранней стадии: собрано и испытано на одном ПК с двумя мониторами. Ожидайте шероховатостей
 и, пожалуйста, сообщайте о том, что найдёте. В трёх из четырёх способов запуска rustyfiles (Параметры › Общие › Как работает rustyfiles) Explorer продолжает работать в фоне, и ничего из Windows не удаляется и не заменяется на диске. Четвёртый, rustyfiles как оболочка Windows, не запускает Explorer при входе; небольшой сторож возвращает Explorer, если что-то пойдёт не так, а удаление возвращает всё на место.
@@ -363,7 +364,7 @@ rustyfiles ведёт индекс имён локальных дисков и �
 - **Стиль Dock** (Параметры › Dock): отдельные острова или одна панель, а приложения могут стоять прямо рядом с «Пуском» и поиском.
 - **HyperIsland** (Параметры › Dock › HyperIsland, по умолчанию выключен): средний остров вырастает вверх и показывает, что только что изменилось: громкость, яркость, начавшуюся песню, гарнитуру, зарядное устройство, язык клавиатуры, USB-накопитель, который можно безопасно извлечь.
 - **Как оболочка.** Без Explorer работают <kbd>Win</kbd>+<kbd>R</kbd>, <kbd>Win</kbd>+<kbd>I</kbd> и <kbd>Win</kbd>+<kbd>Space</kbd>, открываются Параметры Windows, а снимок экрана делается по <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>, кнопкой центра управления или `rustyfiles --snip`; в его уведомлении можно скопировать текст с картинки, распознанный собственным OCR Windows.
-- **HyperMouse** (пока только в main, по умолчанию выключен): движение указателя размывается, а указатель увеличивается, когда вы встряхиваете мышь.
+- **HyperMouse** (по умолчанию выключен): движение указателя размывается, а указатель увеличивается, когда вы встряхиваете мышь.
 - **Яркость для каждого монитора.** Windows даёт ползунок только для встроенного экрана ноутбука; в центре управления Dock
   есть ползунок для каждого монитора. Внешние мониторы настраиваются по DDC/CI, который почти все настольные мониторы
   за последние пятнадцать лет понимают по DisplayPort, HDMI и DVI. Если у монитора нет ползунка, проверьте, что DDC/CI включён
@@ -381,7 +382,7 @@ rustyfiles ведёт индекс имён локальных дисков и �
 
 ## Установка
 
-> **Скачивайте rustyfiles только из Releases этого репозитория, с [rustyfiles.com](https://rustyfiles.com), через winget, Scoop или с [SourceForge](https://sourceforge.net/projects/rustyfiles/).** rustyfiles.org и другие похожие сайты не наши: rustyfiles.org раздаёт копию со скрытым криптомайнером ([#1204](https://github.com/gelenmedya/rustyfiles/issues/1204)).
+> **Скачивайте rustyfiles только из Releases этого репозитория, с [rustyfiles.com](https://rustyfiles.com), через Scoop или с [SourceForge](https://sourceforge.net/projects/rustyfiles/).** rustyfiles.org и другие похожие сайты не наши: rustyfiles.org раздаёт копию со скрытым криптомайнером ([#1204](https://github.com/gelenmedya/rustyfiles/issues/1204)).
 
 **Windows.** [Скачайте rustyfiles-win-Setup.exe](https://github.com/gelenmedya/rustyfiles/releases/latest/download/rustyfiles-win-Setup.exe)
 (около 50 МБ) и откройте его. Если Windows пишет «Windows защитила ваш ПК», нажмите **Подробнее**, затем
@@ -404,8 +405,8 @@ scoop install rustyfiles/rustyfiles
 ```
 
 **Портативная версия или ARM64:** портативный zip и установщик ARM64 (`rustyfiles-win-arm64-Setup.exe`) есть на странице
-[Releases](https://github.com/gelenmedya/rustyfiles/releases). Требуется Windows 11 (Windows 10 не проверялась).
-Порт для Linux в работе в main; загрузки для Linux пока нет.
+[Releases](https://github.com/gelenmedya/rustyfiles/releases). Рекомендуется Windows 11; rustyfiles работает и в Windows 10, но там он проверяется меньше, а некоторые эффекты Windows 11 (например, Mica) выглядят проще.
+С версии 1.3.2 на той же странице есть экспериментальные пакеты для Linux (.deb, .rpm и AppImage, для x86-64 и ARM).
 
 **Папки и <kbd>Win</kbd>+<kbd>E</kbd> в rustyfiles:** включите Параметры › Дополнительно › Сделать файловым менеджером
 по умолчанию. Это можно отключить в любой момент.
@@ -573,7 +574,7 @@ rustyfiles опирается на труд других людей и по пу
 
 [GPUI](https://gpui.rs), UI-фреймворк редактора [Zed](https://github.com/zed-industries/zed), рисует каждый пиксель rustyfiles
 в Windows на GPU и делает возможным окно такой скорости. Спасибо команде Zed за то, что создала его и поделилась им,
-а также [Longbridge](https://github.com/longbridge/gpui-kit) за gpui-kit, компоненты, на которых мы строим.
+а также [Longbridge](https://github.com/longbridge) за компоненты, которые мы использовали в предыдущих версиях.
 
 DirectLook следует идее macOS Quick Look, а [QuickLook](https://github.com/QL-Win/QuickLook) от Paddy Xu первым принёс её
 в Windows. rarchive изучил формат RAR по исходному коду UnRAR Александра Рошаля.
