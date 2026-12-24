@@ -1424,7 +1424,7 @@ impl Render for RecycleView {
                                 .when(!sel || !sel_above, |d| d.rounded_tl(theme::RADIUS_SM).rounded_tr(theme::RADIUS_SM))
                                 .when(!sel || !sel_below, |d| d.rounded_bl(theme::RADIUS_SM).rounded_br(theme::RADIUS_SM))
                                 .text_sm()
-                                .when(sel, |d| d.bg(p.selection).child(theme::selection_pill_joined(&p, sel_above, sel_below)))
+                                .when(sel, |d| d.bg(theme::selected_item(&p, cx)).child(theme::selection_pill_joined(&p, sel_above, sel_below)))
                                 .when(!sel, |d| d.hover(|s| s.bg(p.hover)))
                                 .when(checkboxes, |d| d.child(this.selection_check(i, sel, &p, cx)))
                                 .child(
