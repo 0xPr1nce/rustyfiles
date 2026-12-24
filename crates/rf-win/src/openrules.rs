@@ -112,6 +112,15 @@ pub fn together_or_alone(files: Vec<std::path::PathBuf>, own: impl Fn(&Path) -> 
     (together, alone)
 }
 
+/// Takes the files Media Player opens (`plays`) out of a selection: it gets them together, apart from the files of other programs,
+/// and plays them as a list (issues 5142 and 5250). One alone stays with the rest, to open with its folder. Pure.
+fn for_the_player(files: Vec<std::path::PathBuf>, plays: impl Fn(&Path) -> bool) -> (Vec<std::path::PathBuf>, Vec<std::path::PathBuf>) {
+    if files.iter().filter(|f| plays(f)).count() < 2 {
+        return (Vec::new(), files);
+    }
+    files.into_iter().partition(|f| plays(f))
+}
+
 /// Opens files of one folder at once: those with Windows' default together, by the default command of their shared shell menu (a
 /// player that keeps one copy running gets them all, not the first one or two: issue 1363), the others one by one. Blocks: call off
 /// the UI thread.
@@ -125,39 +134,40 @@ pub fn open_many(files: Vec<std::path::PathBuf>, sort: SortSpec) {
         }
     }
     let rules = rules();
-    let own = |f: &Path| default_for(f, &rules, |p| p.is_dir()).is_some() || opens_with_its_folder(f);
-    let (together, alone) = together_or_alone(resolved, own);
-    let together = if together.is_empty() {
-        together
-    } else {
-        let items = together.clone();
-        let done = crate::sta::call(std::time::Duration::from_secs(30), move || {
-            crate::ctxmenu::invoke_default(windows::Win32::Foundation::HWND::default(), &crate::ctxmenu::ShellTarget::Items(items))
-        });
-        match done {
-            Some(Ok(())) => {
-                // (the user's own files: recent files now, as one opened alone)
-                together.iter().filter(|f| f.is_file()).for_each(|f| crate::shell::note_recent(f));
-                Vec::new()
-            }
-            Some(Err(e)) => {
-                log::warn!("open {} files together: {e:#}; opened one by one", together.len());
-                together
-            }
-            None => {
-                log::warn!("open {} files together: the shell did not answer; opened one by one", together.len());
-                together
-            }
-        }
-    };
+    let ruled = |f: &Path| default_for(f, &rules, |p| p.is_dir()).is_some();
+    let (played, files) = for_the_player(files, |f| !ruled(f) && crate::neighbours::opens_in_media_player(f));
+    let (together, alone) = together_or_alone(resolved, |f| ruled(f) || opens_with_its_folder(f));
+    let left = open_together(played).into_iter().chain(open_together(together));
     // Photos gets a separate folder query for each picture. Each needs the order of the list it came from (issue 2098).
-    open_each(alone.into_iter().chain(together), sort, |f, key, ascending| {
+    open_each(alone.into_iter().chain(left), sort, |f, key, ascending| {
         match open_in_order(f, key, ascending) {
             Ok(_) if f.is_file() => crate::shell::note_recent(f),
             Ok(_) => {}
             Err(e) => log::warn!("open {f:?}: {e:#}"),
         }
     });
+}
+
+/// Hands `files` to Windows' default program at once, by the default command of their shared shell menu; gives back those that are
+/// still to be opened (all of them when the shell did not do it).
+fn open_together(files: Vec<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
+    if files.is_empty() {
+        return files;
+    }
+    let items = files.clone();
+    let done = crate::sta::call(std::time::Duration::from_secs(30), move || {
+        crate::ctxmenu::invoke_default(windows::Win32::Foundation::HWND::default(), &crate::ctxmenu::ShellTarget::Items(items))
+    });
+    match done {
+        Some(Ok(())) => {
+            // (the user's own files: recent files now, as one opened alone)
+            files.iter().filter(|f| f.is_file()).for_each(|f| crate::shell::note_recent(f));
+            return Vec::new();
+        }
+        Some(Err(e)) => log::warn!("open {} files together: {e:#}; opened one by one", files.len()),
+        None => log::warn!("open {} files together: the shell did not answer; opened one by one", files.len()),
+    }
+    files
 }
 
 fn open_each(files: impl Iterator<Item = std::path::PathBuf>, sort: SortSpec, mut open: impl FnMut(&Path, SortKey, bool)) {
@@ -205,6 +215,19 @@ mod tests {
         let (together, alone) = together_or_alone(vec![p("a.mp3"), p("c.txt")], own);
         assert!(together.is_empty());
         assert_eq!(alone, [p("a.mp3"), p("c.txt")]);
+    }
+
+    /// Issues 5142 and 5250: Media Player was given each song of a selection on its own and played one of them.
+    #[test]
+    fn songs_go_to_the_player_together_and_apart_from_the_rest() {
+        use std::path::PathBuf;
+        let list = |names: &[&str]| names.iter().map(PathBuf::from).collect::<Vec<_>>();
+        let plays = |f: &Path| f.extension().is_some_and(|e| e == "mp3");
+        let (played, rest) = for_the_player(list(&["a.mp3", "b.jpg", "c.mp3", "d.txt"]), plays);
+        assert_eq!((played, rest), (list(&["a.mp3", "c.mp3"]), list(&["b.jpg", "d.txt"])));
+        // one song: opened with its folder, as before
+        let (played, rest) = for_the_player(list(&["a.mp3", "b.jpg"]), plays);
+        assert_eq!((played, rest), (list(&[]), list(&["a.mp3", "b.jpg"])));
     }
 
     /// Issues 936 and 1449: with "Windows' own apps open the one file, not its folder" on, no file is opened with its folder — the

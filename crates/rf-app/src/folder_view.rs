@@ -9993,7 +9993,8 @@ impl FolderView {
         }
         let sel: Vec<u32> = match self.cursor.and_then(|c| self.visible.get(c)).copied() {
             Some(c) if self.selected.len() <= 1 => vec![c],
-            _ => self.selected.iter().copied().collect(),
+            // (in the list's order: a player plays them in the order it gets them, issues 5142 and 5250)
+            _ => self.acted_on(),
         };
         if sel.is_empty() {
             // Enter on nothing in an Open/Save window: its OK button, as in Windows' own (issue 1237: a folder picker took Enter
