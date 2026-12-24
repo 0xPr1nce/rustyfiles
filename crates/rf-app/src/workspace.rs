@@ -1706,12 +1706,6 @@ fn step_quick_look(forward: bool, cx: &mut App) {
     }
 }
 
-/// The same path, told apart neither by the case of its letters nor by the kind of its slashes (DirectLook turns `/` into `\`).
-fn same_look_path(a: &Path, b: &Path) -> bool {
-    let key = |p: &Path| p.to_string_lossy().replace('/', "\\").to_lowercase();
-    key(a) == key(b)
-}
-
 /// Delete in DirectLook (`ToApp::Delete`): the file it shows, when that is still the item under the cursor of the list it was opened
 /// from, is deleted the way that list's Delete deletes it (the same question first, Total Commander's with its keys, the Recycle
 /// Bin). The list's window comes forward only when it asks. Once the file is gone the list's cursor goes to the next file (the one
@@ -1723,7 +1717,7 @@ fn delete_from_quick_look(shown: PathBuf, permanently: bool, cx: &mut App) {
         return;
     }
     // (what DirectLook shows must be what the list sent it: an archive's member is shown from a copy, which is not deleted)
-    let Some(path) = LOOK_FOLLOWED.lock().unwrap().clone().filter(|f| same_look_path(f, &shown)) else {
+    let Some(path) = LOOK_FOLLOWED.lock().unwrap().clone().filter(|f| crate::spring_load::same_path(f, &shown)) else {
         log::info!("look delete: {} is not the file the list sent", shown.display());
         return;
     };
@@ -1750,7 +1744,7 @@ fn delete_from_quick_look(shown: PathBuf, permanently: bool, cx: &mut App) {
         loop {
             cx.background_executor().timer(std::time::Duration::from_millis(150)).await;
             let still = crate::folder_view::QUICK_LOOK_OPEN.load(Ordering::Relaxed)
-                && LOOK_FOLLOWED.lock().unwrap().as_deref().is_some_and(|f| same_look_path(f, &path));
+                && LOOK_FOLLOWED.lock().unwrap().as_deref().is_some_and(|f| crate::spring_load::same_path(f, &path));
             if !still || std::time::Instant::now() > until {
                 return;
             }
