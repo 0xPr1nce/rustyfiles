@@ -1780,6 +1780,15 @@ dock_own_notifications = 3
         let text = toml::to_string_pretty(&custom).unwrap();
         assert!(Settings::parse_lenient(&text).unwrap().hide_shortcut_extensions);
     }
+
+    #[test]
+    fn middle_click_up_defaults_off_and_round_trips() {
+        assert!(!Settings::default().middle_click_up);
+        assert!(!Settings::parse_lenient("theme = \"dark\"\n").unwrap().middle_click_up);
+        let custom = Settings { middle_click_up: true, ..Default::default() };
+        let text = toml::to_string_pretty(&custom).unwrap();
+        assert!(Settings::parse_lenient(&text).unwrap().middle_click_up);
+    }
 }
 
 #[cfg(test)]

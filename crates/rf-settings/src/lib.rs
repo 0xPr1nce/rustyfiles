@@ -1827,6 +1827,8 @@ pub struct Settings {
     /// click keeps doing what it did, as in Explorer, until someone turns this on.
     pub ctrl_double_new_tab: bool,
     pub double_click_up: bool,
+    /// Middle-clicking empty space (or a Details row outside its name when `details_name_only` is on) goes up to the parent folder (#4349). Off by default.
+    pub middle_click_up: bool,
     /// A ".." row first in the file list, the folder above, as in Total Commander: a double click or Enter on it goes up. It is no
     /// item (nothing selects, counts, drags or deletes it). Off.
     pub parent_row: bool,
@@ -2768,6 +2770,7 @@ impl Default for Settings {
             type_to_search: false,
             ctrl_double_new_tab: false,
             double_click_up: true,
+            middle_click_up: false,
             parent_row: false,
             row_selection_box: true,
             details_name_only: false,
