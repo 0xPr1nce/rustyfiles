@@ -46,7 +46,10 @@ pub fn register_app(exe: &str, classes_root: &str) -> anyhow::Result<()> {
     // (Windows shows this as the archives' type, in Explorer's Type column: in the interface's language, issue 1450's search)
     p.set_string("", type_name())?;
     // the zip folder icon, not ours: archives must still look like archives
-    base.create(format!(r"{PROGID}\DefaultIcon"))?.set_expand_string("", r"%SystemRoot%\system32\zipfldr.dll")?;
+    let icon = base.create(format!(r"{PROGID}\DefaultIcon"))?;
+    if !keeps_icon(icon.get_string("").ok().as_deref()) {
+        icon.set_expand_string("", r"%SystemRoot%\system32\zipfldr.dll")?;
+    }
     // a plain command: `DelegateExecute` (needed above to beat HKLM's) would make Windows list
     // this handler as File Explorer
     let _ = base.remove_tree(format!(r"{PROGID}\shell"));
@@ -72,6 +75,16 @@ pub fn register_app(exe: &str, classes_root: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+
+/// Whether the archives' icon as it is registered stays: one is there, ours or one that the user put in its place.
+///
+/// WHY: every update registers again, and it wrote the zip folder icon over the user's own (issue 4877). An icon whose file is gone
+/// (its program was uninstalled) shows as a blank page, so that one is replaced. A value that names no full path cannot be told and
+/// stays.
+fn keeps_icon(value: Option<&str>) -> bool {
+    let Some((file, _)) = value.and_then(|v| crate::tasklist::icon_resource(&crate::localized::expand_env(v))) else { return false };
+    !file.is_absolute() || file.exists()
+}
 
 /// True when the archive app registration points at `exe`.
 /// The archives' type name as Windows shows it, in the interface's language.
@@ -427,6 +440,37 @@ mod tests {
         assert!(!is_shell_place(r"C:\Users"));
         assert!(!is_shell_place(r"\\nas\share"));
         assert!(!should_forward_to_explorer(r"C:\Windows"));
+    }
+
+    /// Issue 4877: an icon the user gave the archives is still there after an update, which registers again.
+    #[test]
+    fn an_update_keeps_the_users_own_archive_icon() {
+        let root = format!(r"Software\rustyfiles-icon-{}\Classes", std::process::id());
+        let key = format!(r"{root}\{PROGID}\DefaultIcon");
+        let icon = || CURRENT_USER.open(&key).unwrap().get_string("").unwrap();
+        let zip = r"%SystemRoot%\system32\zipfldr.dll";
+        enable(r"C:\x\rustyfiles.exe", &root).unwrap();
+        assert_eq!(icon(), zip, "a new registration has the zip folder icon");
+        // (a program with an icon that is on every PC)
+        let own = format!(r#""{}\explorer.exe",0"#, std::env::var("WINDIR").unwrap());
+        CURRENT_USER.create(&key).unwrap().set_string("", &own).unwrap();
+        enable(r"C:\y\rustyfiles.exe", &root).unwrap();
+        assert_eq!(icon(), own);
+        assert_eq!(verb_command(&root, &format!(r"{PROGID}\shell\open")).as_deref(), Some(r#""C:\y\rustyfiles.exe" "%1""#), "the rest is written again");
+        // its program was uninstalled: the zip folder icon rather than a blank page
+        CURRENT_USER.create(&key).unwrap().set_string("", r#""Z:\uninstalled\WinRAR.exe",0"#).unwrap();
+        enable(r"C:\y\rustyfiles.exe", &root).unwrap();
+        assert_eq!(icon(), zip);
+        disable(&root).unwrap();
+        let _ = CURRENT_USER.remove_tree(root.trim_end_matches(r"\Classes"));
+    }
+
+    #[test]
+    fn an_archive_icon_that_can_be_shown_is_kept() {
+        assert!(!keeps_icon(None) && !keeps_icon(Some("")) && !keeps_icon(Some("  ")));
+        assert!(keeps_icon(Some(r"%WINDIR%\explorer.exe")) && keeps_icon(Some(r"%WINDIR%\explorer.exe,-100")));
+        assert!(keeps_icon(Some("imageres.dll,-174")), "found by Windows itself");
+        assert!(!keeps_icon(Some(r"Z:\uninstalled\WinRAR.exe,0")));
     }
 
     #[test]
