@@ -2705,6 +2705,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Bugüne dön", "Go to today"),
     ("Bilinmeyen uygulama", "Unknown app"),
     ("Bu bildirimi kaldır", "Remove this notification"),
+    ("Bu uygulamanın bildirimlerini temizle", "Clear notifications from this app"),
     ("Bildirim ayarlarını aç", "Open notification settings"),
     ("Bildirimler okunamadı.", "Notifications could not be read."),
     ("Bildirimlere erişim kapalı. Windows'ta izin verin.", "Notification access is off. Allow it in Windows."),
