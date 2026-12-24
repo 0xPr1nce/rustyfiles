@@ -213,78 +213,6 @@ pub(crate) fn entries() -> Vec<Entry> {
             Control::Switch(|s| s.dock_enabled, |s, v| s.dock_enabled = v),
         ),
         e(
-            "dock-reserve",
-            "dock_reserve",
-            General,
-            dock,
-            L::AppWindow,
-            t!("Pencereler dock'un altına girmesin"),
-            Some(t!("Büyütülmüş pencereler dock'un üstünde durur. Kapalıyken dock yalnızca pencerelerin üstünde yüzer.")),
-            Control::Switch(|s| s.dock_reserve, |s, v| s.dock_reserve = v),
-        ),
-        // The Dock's style (the owner, 2026-12-12: "always one bar" is a look of its own, not a detail of the backdrop): separate islands, or
-        // one bar across the whole edge. The file keeps the value it always had (`dock_backdrop_always`), so nothing is migrated.
-        e(
-            "dock-backdrop-always",
-            "dock_backdrop_always",
-            General,
-            dock,
-            L::PanelBottom,
-            t!("Dock tarzı"),
-            Some(t!("Tek çubukta üç ada, ekranın tüm genişliğinde tek bir çubukta birleşir: yalnızca bir pencere büyütülmüşken ya da her zaman. Çubuğun görünüşü \"Büyütülmüş pencerede dock arka planı\" seçiminden gelir. Tek çubuk seçilince \"Pencereler dock'un altına girmesin\" açılır. Otomatik gizleme açıkken çubuk dock ile birlikte gizlenir. Tam ekranda da gizlenir.")),
-            Control::Pick(style_of, set_style, style_choices),
-        ),
-        e(
-            "dock-maximized-backdrop",
-            "dock_maximized_backdrop",
-            General,
-            dock,
-            L::Layers,
-            t!("Büyütülmüş pencerede dock arka planı"),
-            Some(t!("Pencereler dock'un altına girmediğinde büyütülmüş bir pencere varken dock adalarının arkasına tam genişlikte bir şerit koyar.")),
-            Control::MaximizedBackdrop(|s| s.dock_maximized_backdrop, |s, v| s.dock_maximized_backdrop = v),
-        ),
-        e(
-            "dock-backdrop-hide-maximized",
-            "dock_backdrop_hide_maximized",
-            General,
-            dock,
-            L::Layers,
-            t!("Büyütülmüş pencerede çubuk opak olsun"),
-            Some(t!("Masaüstünde yalnızca adalar görünür (saydam); büyütülmüş bir pencere varken tam genişlikte çubuk ve adalar opak olur. Bir arka plan stili seçili ve \"Pencereler dock'un altına girmesin\" açık olmalı.")),
-            Control::Switch(|s| s.dock_backdrop_hide_maximized, |s, v| s.dock_backdrop_hide_maximized = v),
-        ),
-        e(
-            "dock-bar-app-theme",
-            "dock_bar_app_theme",
-            General,
-            dock,
-            L::Palette,
-            t!("Tek çubuk uygulamanın temasını izlesin"),
-            Some(t!("Tek çubuk tarzında çubuk, adaları ve Dock'un panelleri RustyFiles'ın temasının renklerini alır: Açık, Koyu, OLED siyah, tema klasörü, vurgu rengi ve malzeme.")),
-            Control::Switch(|s| s.dock_bar_app_theme, |s, v| s.dock_bar_app_theme = v),
-        ),
-        e(
-            "dock-taskbar-fully-hidden",
-            "shell_taskbar_fully_hidden",
-            General,
-            dock,
-            L::PanelBottom,
-            t!("Windows görev çubuğu tamamen gizli kalsın"),
-            Some(t!("İmleç ekranın kenarına gelince Windows görev çubuğu çıkmaz. Kapalıyken Windows'un otomatik gizlemesi açılır ve görev çubuğu kenarda belirebilir.")),
-            Control::Switch(|s| s.shell_taskbar_fully_hidden, |s, v| s.shell_taskbar_fully_hidden = v),
-        ),
-        e(
-            "dock-minimize-flight",
-            "dock_minimize_flight",
-            General,
-            dock,
-            L::Minimize2,
-            t!("Küçültülen pencereler görev çubuğuna doğru uçsun"),
-            Some(t!("Açıkken Windows küçültme ve geri getirme hareketini yine yapar: pencere, gizli görev çubuğundaki düğmesinin yerine doğru uçar. Kapalıyken bu hareket yapılmaz, çünkü varacağı yer ekranda görünmez.")),
-            Control::Switch(|s| s.dock_minimize_flight, |s, v| s.dock_minimize_flight = v),
-        ),
-        e(
             "dock-position",
             "dock_position",
             General,
@@ -305,6 +233,16 @@ pub(crate) fn entries() -> Vec<Entry> {
             Control::Size(|s| s.dock_size, |s, v| s.dock_size = v),
         ),
         e(
+            "dock-edge-gap",
+            "dock_edge_gap",
+            General,
+            dock,
+            L::MoveVertical,
+            t!("Distance from the screen edge"),
+            Some(t!("How far the dock floats from the edge it stands at. At 0 it stands flush with the edge, so a pointer thrown to the very edge lands on the dock. The room kept for maximised windows follows it.")),
+            Control::Pick(|s| s.dock_edge_gap, |s, v| s.dock_edge_gap = v, edge_gap_choices),
+        ),
+        e(
             "dock-side-tall",
             "dock_side_tall",
             General,
@@ -313,6 +251,76 @@ pub(crate) fn entries() -> Vec<Entry> {
             t!("Yan adalar Dock kadar yüksek olsun"),
             Some(t!("Sol ve sağ ada orta adayla aynı yükseklikte çizilir. Kapalıyken daha alçaktırlar. Dock bir pencere büyütüldüğü için inceldiğinde üçü de ince olur.")),
             Control::Switch(|s| s.dock_side_tall, |s, v| s.dock_side_tall = v),
+        ),
+        e(
+            "dock-all-monitors",
+            "dock_all_monitors",
+            General,
+            dock,
+            L::Monitor,
+            t!("Dock'u her ekranda göster"),
+            Some(t!("Birden çok ekranınız varsa her ekranın altında bir dock bulunur: Başlat logosu ve arama, uygulamalar, saat ve zil. Hava durumu, tepsi simgeleri, ağ ve ses düğmeleri yalnızca ana ekrandaki dock'ta kalır. Ekran dar kalırsa önce arama alanı düğmeye dönüşür, sonra zil gider. Kapalıyken ya da tek ekranda dock yalnızca ana ekrandadır.")),
+            Control::Switch(|s| s.dock_all_monitors, |s, v| s.dock_all_monitors = v),
+        ),
+        e(
+            "dock-reserve",
+            "dock_reserve",
+            General,
+            dock,
+            L::AppWindow,
+            t!("Pencereler dock'un altına girmesin"),
+            Some(t!("Büyütülmüş pencereler dock'un üstünde durur. Kapalıyken dock yalnızca pencerelerin üstünde yüzer.")),
+            Control::Switch(|s| s.dock_reserve, |s, v| s.dock_reserve = v),
+        ),
+        e(
+            "dock-taskbar-fully-hidden",
+            "shell_taskbar_fully_hidden",
+            General,
+            dock,
+            L::PanelBottom,
+            t!("Windows görev çubuğu tamamen gizli kalsın"),
+            Some(t!("İmleç ekranın kenarına gelince Windows görev çubuğu çıkmaz. Kapalıyken Windows'un otomatik gizlemesi açılır ve görev çubuğu kenarda belirebilir.")),
+            Control::Switch(|s| s.shell_taskbar_fully_hidden, |s, v| s.shell_taskbar_fully_hidden = v),
+        ),
+        e(
+            "dock-pins-left",
+            "dock_pins_left",
+            General,
+            dock,
+            L::PanelLeft,
+            if crate::settings::dock_on_right() { t!("Çalışmayan sabit uygulamalar üstte") } else { t!("Çalışmayan sabit uygulamalar solda") },
+            Some(t!("Sabitlenmiş ama açık olmayan uygulamalar sol adada başlatıcı olarak durur; ortadaki adada yalnızca çalışan uygulamalar olur.")),
+            Control::Switch(|s| s.dock_pins_left, |s, v| s.dock_pins_left = v),
+        ),
+        e(
+            "dock-apps-left",
+            "dock_apps_left",
+            General,
+            dock,
+            L::PanelLeft,
+            t!("Uygulamalar solda"),
+            Some(t!("Alttaki Dock'ta uygulamalar ekranın ortası yerine Başlat ve aramanın hemen yanında durur, Windows 10'daki gibi. Dock sağ kenardayken etkisi yoktur.")),
+            Control::Switch(|s| s.dock_apps_left, |s, v| s.dock_apps_left = v),
+        ),
+        e(
+            "dock-left-centre",
+            "dock_left_centre",
+            General,
+            dock,
+            L::PanelLeft,
+            t!("Başlat ve arama ortada"),
+            Some(t!("Alttaki Dock'ta Başlat ve arama ekranın solu yerine uygulamaların hemen önünde durur ve ikisi birlikte ortalanır, Windows 11'deki gibi. Dock sağ kenardayken ya da uygulamalar soldayken etkisi yoktur.")),
+            Control::Switch(|s| s.dock_left_centre, |s, v| s.dock_left_centre = v),
+        ),
+        e(
+            "dock-left-centre-space",
+            "dock_left_centre_space",
+            General,
+            dock,
+            L::MoveHorizontal,
+            t!("Başlat ile uygulamalar arasındaki boşluk"),
+            Some(t!("Başlat ve arama ortadayken uygulamalarla aralarındaki boşluk. Büyütme açıkken küçük bir boşluk, simgelerin üzerine gelince büyüyeceği yeri azaltır.")),
+            Control::Pick(|s| s.dock_left_centre_space, |s, v| s.dock_left_centre_space = v, left_centre_space_choices),
         ),
         e(
             "dock-autohide",
@@ -375,6 +383,48 @@ pub(crate) fn entries() -> Vec<Entry> {
             None,
             Control::Apps(|s| s.dock_fullscreen_ignored_apps.as_str(), |s, v| s.dock_fullscreen_ignored_apps = v),
         ),
+        // The Dock's style (the owner, 2026-12-12: "always one bar" is a look of its own, not a detail of the backdrop): separate islands, or
+        // one bar across the whole edge. The file keeps the value it always had (`dock_backdrop_always`), so nothing is migrated.
+        e(
+            "dock-backdrop-always",
+            "dock_backdrop_always",
+            General,
+            dock,
+            L::PanelBottom,
+            t!("Dock tarzı"),
+            Some(t!("Tek çubukta üç ada, ekranın tüm genişliğinde tek bir çubukta birleşir: yalnızca bir pencere büyütülmüşken ya da her zaman. Çubuğun görünüşü \"Büyütülmüş pencerede dock arka planı\" seçiminden gelir. Tek çubuk seçilince \"Pencereler dock'un altına girmesin\" açılır. Otomatik gizleme açıkken çubuk dock ile birlikte gizlenir. Tam ekranda da gizlenir.")),
+            Control::Pick(style_of, set_style, style_choices),
+        ),
+        e(
+            "dock-maximized-backdrop",
+            "dock_maximized_backdrop",
+            General,
+            dock,
+            L::Layers,
+            t!("Büyütülmüş pencerede dock arka planı"),
+            Some(t!("Pencereler dock'un altına girmediğinde büyütülmüş bir pencere varken dock adalarının arkasına tam genişlikte bir şerit koyar.")),
+            Control::MaximizedBackdrop(|s| s.dock_maximized_backdrop, |s, v| s.dock_maximized_backdrop = v),
+        ),
+        e(
+            "dock-backdrop-hide-maximized",
+            "dock_backdrop_hide_maximized",
+            General,
+            dock,
+            L::Layers,
+            t!("Büyütülmüş pencerede çubuk opak olsun"),
+            Some(t!("Masaüstünde yalnızca adalar görünür (saydam); büyütülmüş bir pencere varken tam genişlikte çubuk ve adalar opak olur. Bir arka plan stili seçili ve \"Pencereler dock'un altına girmesin\" açık olmalı.")),
+            Control::Switch(|s| s.dock_backdrop_hide_maximized, |s, v| s.dock_backdrop_hide_maximized = v),
+        ),
+        e(
+            "dock-bar-app-theme",
+            "dock_bar_app_theme",
+            General,
+            dock,
+            L::Palette,
+            t!("Tek çubuk uygulamanın temasını izlesin"),
+            Some(t!("Tek çubuk tarzında çubuk, adaları ve Dock'un panelleri RustyFiles'ın temasının renklerini alır: Açık, Koyu, OLED siyah, tema klasörü, vurgu rengi ve malzeme.")),
+            Control::Switch(|s| s.dock_bar_app_theme, |s, v| s.dock_bar_app_theme = v),
+        ),
         e(
             "dock-opaque",
             "dock_opaque",
@@ -416,104 +466,14 @@ pub(crate) fn entries() -> Vec<Entry> {
             Control::Switch(|s| s.dock_icon_shadow, |s, v| s.dock_icon_shadow = v),
         ),
         e(
-            "dock-performance",
-            "dock_performance",
+            "dock-corner-radius",
+            "dock_corner_radius",
             General,
             dock,
-            L::Gauge,
-            t!("Performans kipi"),
-            Some(t!("Dock hareket etmez ve cam yerine düz zeminle çizilir: bir oyun ekran kartını meşgul ederken daha az iş yapar.")),
-            Control::Switch(|s| s.dock_performance, |s, v| s.dock_performance = v),
-        ),
-        e(
-            "dock-show-desktop",
-            "dock_show_desktop",
-            General,
-            dock,
-            L::Monitor,
-            t!("Masaüstünü göster şeridi"),
-            Some(t!("Sağ adanın en sağında, zilden sonra ince bir şerit: tıklayınca bütün pencereler küçülür ve masaüstü görünür, bir daha tıklayınca geri gelir.")),
-            Control::Switch(|s| s.dock_show_desktop, |s, v| s.dock_show_desktop = v),
-        ),
-        e(
-            "dock-gap-menu",
-            "dock_gap_menu",
-            General,
-            dock,
-            L::MousePointer,
-            t!("Adalar arasındaki boşlukta Dock menüsü"),
-            Some(t!("Dock'un adaları arasındaki boşluğa ya da Dock ile ekranın kenarı arasındaki ince şeride sağ tıklayınca masaüstünün menüsü yerine Dock'un kendi menüsü açılır. Açıkken buralardaki sol tık ve tekerlek arkadaki pencereye ya da masaüstüne ulaşmaz; sürüklenen dosyalar yine arkadakine bırakılır.")),
-            Control::Switch(|s| s.dock_gap_menu, |s, v| s.dock_gap_menu = v),
-        ),
-        e(
-            "dock-edge-gap",
-            "dock_edge_gap",
-            General,
-            dock,
-            L::MoveVertical,
-            t!("Distance from the screen edge"),
-            Some(t!("How far the dock floats from the edge it stands at. At 0 it stands flush with the edge, so a pointer thrown to the very edge lands on the dock. The room kept for maximised windows follows it.")),
-            Control::Pick(|s| s.dock_edge_gap, |s, v| s.dock_edge_gap = v, edge_gap_choices),
-        ),
-        e(
-            "dock-hypertask",
-            "dock_hypertask",
-            General,
-            dock,
-            L::Activity,
-            t!("Windows Görev Yöneticisi yerine HyperTask'ı aç"),
-            Some(t!("Dock'un sağ tık menüsündeki ve Başlat'taki Görev Yöneticisi, HyperTask kuruluysa onu açar (Ayarlar › Eklentiler). Kurulu değilse Windows'un Görev Yöneticisi eskisi gibi açılır.")),
-            Control::Switch(|s| s.dock_hypertask, |s, v| s.dock_hypertask = v),
-        ),
-        e(
-            "dock-tray-compact",
-            "dock_tray_compact",
-            General,
-            dock,
-            L::LayoutGrid,
-            t!("Sıkışık tepsi"),
-            Some(t!("Sağ adadaki tepsi simgeleri birbirine daha yakın durur; aynı yere daha çok simge sığar. Yalnızca adada gösterilen program simgelerine uygulanır: ^ panelindekilere ve Windows'un kendi göstergelerine (ağ, ses, güvenlik) uygulanmaz.")),
-            Control::Switch(|s| s.dock_tray_compact, |s, v| s.dock_tray_compact = v),
-        ),
-        e(
-            "dock-pins-left",
-            "dock_pins_left",
-            General,
-            dock,
-            L::PanelLeft,
-            if crate::settings::dock_on_right() { t!("Çalışmayan sabit uygulamalar üstte") } else { t!("Çalışmayan sabit uygulamalar solda") },
-            Some(t!("Sabitlenmiş ama açık olmayan uygulamalar sol adada başlatıcı olarak durur; ortadaki adada yalnızca çalışan uygulamalar olur.")),
-            Control::Switch(|s| s.dock_pins_left, |s, v| s.dock_pins_left = v),
-        ),
-        e(
-            "dock-apps-left",
-            "dock_apps_left",
-            General,
-            dock,
-            L::PanelLeft,
-            t!("Uygulamalar solda"),
-            Some(t!("Alttaki Dock'ta uygulamalar ekranın ortası yerine Başlat ve aramanın hemen yanında durur, Windows 10'daki gibi. Dock sağ kenardayken etkisi yoktur.")),
-            Control::Switch(|s| s.dock_apps_left, |s, v| s.dock_apps_left = v),
-        ),
-        e(
-            "dock-left-centre",
-            "dock_left_centre",
-            General,
-            dock,
-            L::PanelLeft,
-            t!("Başlat ve arama ortada"),
-            Some(t!("Alttaki Dock'ta Başlat ve arama ekranın solu yerine uygulamaların hemen önünde durur ve ikisi birlikte ortalanır, Windows 11'deki gibi. Dock sağ kenardayken ya da uygulamalar soldayken etkisi yoktur.")),
-            Control::Switch(|s| s.dock_left_centre, |s, v| s.dock_left_centre = v),
-        ),
-        e(
-            "dock-left-centre-space",
-            "dock_left_centre_space",
-            General,
-            dock,
-            L::MoveHorizontal,
-            t!("Başlat ile uygulamalar arasındaki boşluk"),
-            Some(t!("Başlat ve arama ortadayken uygulamalarla aralarındaki boşluk. Büyütme açıkken küçük bir boşluk, simgelerin üzerine gelince büyüyeceği yeri azaltır.")),
-            Control::Pick(|s| s.dock_left_centre_space, |s, v| s.dock_left_centre_space = v, left_centre_space_choices),
+            L::Square,
+            t!("Köşe yuvarlaklığı"),
+            Some(t!("Dock'un adalarının köşeleri.")),
+            Control::Pick(|s| s.dock_corner_radius, |s, v| s.dock_corner_radius = v, radius_choices),
         ),
         e(
             "dock-labels",
@@ -536,34 +496,14 @@ pub(crate) fn entries() -> Vec<Entry> {
             Control::Color(|s| s.dock_text_color.as_str(), |s, v| s.dock_text_color = v),
         ),
         e(
-            "dock-tray-two-rows",
-            "dock_tray_two_rows",
+            "dock-performance",
+            "dock_performance",
             General,
             dock,
-            L::Rows2,
-            t!("Tepsi iki satırda"),
-            Some(t!("Sağ adadaki tepsi simgeleri olağan boylarında, iki satır halinde dizilir; aynı genişliğe iki kat simge sığar. Yalnızca adada gösterilen program simgelerine uygulanır: ^ panelindekilere ve Windows'un kendi göstergelerine (ağ, ses, güvenlik) uygulanmaz.")),
-            Control::Switch(|s| s.dock_tray_two_rows, |s, v| s.dock_tray_two_rows = v),
-        ),
-        e(
-            "dock-tray-all-icons",
-            "dock_tray_all_icons",
-            General,
-            dock,
-            L::Grid2x2,
-            t!("Tepsi simgelerinin tümü adada"),
-            Some(t!("Sağ adadaki tepsi simgelerinin tümü, sığmayan bir simge kalmadan, adada her zaman görünür: ne bir sınıra takılırlar ne de ^ panelinde beklerler. Şerit, simgeler gerektirdiği kadar sola doğru büyür ve ada bununla genişler. Kapalıyken simgeler adaya sığdıkları kadar yerde durur, sığmayanın hepsi ^ panelindedir.")),
-            Control::Switch(|s| s.dock_tray_all_icons, |s, v| s.dock_tray_all_icons = v),
-        ),
-        e(
-            "dock-all-monitors",
-            "dock_all_monitors",
-            General,
-            dock,
-            L::Monitor,
-            t!("Dock'u her ekranda göster"),
-            Some(t!("Birden çok ekranınız varsa her ekranın altında bir dock bulunur: Başlat logosu ve arama, uygulamalar, saat ve zil. Hava durumu, tepsi simgeleri, ağ ve ses düğmeleri yalnızca ana ekrandaki dock'ta kalır. Ekran dar kalırsa önce arama alanı düğmeye dönüşür, sonra zil gider. Kapalıyken ya da tek ekranda dock yalnızca ana ekrandadır.")),
-            Control::Switch(|s| s.dock_all_monitors, |s, v| s.dock_all_monitors = v),
+            L::Gauge,
+            t!("Performans kipi"),
+            Some(t!("Dock hareket etmez ve cam yerine düz zeminle çizilir: bir oyun ekran kartını meşgul ederken daha az iş yapar.")),
+            Control::Switch(|s| s.dock_performance, |s, v| s.dock_performance = v),
         ),
         e(
             "dock-magnify",
@@ -585,6 +525,37 @@ pub(crate) fn entries() -> Vec<Entry> {
             Some(t!("Simgeler büyürken ve sürüklenip bırakılınca yerine kayarken hedefini biraz geçip geri gelir, yay gibi.")),
             Control::Switch(|s| s.dock_lively, |s, v| s.dock_lively = v),
         ),
+        // (the name of the setting is still `dock_start_grow`: it was the Start panel's, and now every panel's)
+        e(
+            "dock-start-grow",
+            "dock_start_grow",
+            General,
+            dock,
+            L::Sparkles,
+            t!("Paneller adalardan büyüyerek açılsın"),
+            Some(t!("Başlat, denetim merkezi, takvim, bildirimler ve gizli simgeler paneli açılırken ilgili cam ada yukarı büyüyüp panele dönüşür, kapanırken adaya geri küçülür. Sağ adanın simgeleri, saati ve zili panelin alt satırı olarak yerinde kalır ve çalışır: açık panelin düğmesine basmak onu kapatır, satırdaki başka bir düğmeye basmak o panele geçirir (önceki küçülür, yenisi büyür). Kapalıyken paneller eskisi gibi adaların üstünde ayrı pencereler olarak açılır. Animasyonlar kapalıysa tek karede açılır.")),
+            Control::Switch(|s| s.dock_start_grow, |s, v| s.dock_start_grow = v),
+        ),
+        e(
+            "dock-minimize-flight",
+            "dock_minimize_flight",
+            General,
+            dock,
+            L::Minimize2,
+            t!("Küçültülen pencereler görev çubuğuna doğru uçsun"),
+            Some(t!("Açıkken Windows küçültme ve geri getirme hareketini yine yapar: pencere, gizli görev çubuğundaki düğmesinin yerine doğru uçar. Kapalıyken bu hareket yapılmaz, çünkü varacağı yer ekranda görünmez.")),
+            Control::Switch(|s| s.dock_minimize_flight, |s, v| s.dock_minimize_flight = v),
+        ),
+        e(
+            "dock-gap-menu",
+            "dock_gap_menu",
+            General,
+            dock,
+            L::MousePointer,
+            t!("Adalar arasındaki boşlukta Dock menüsü"),
+            Some(t!("Dock'un adaları arasındaki boşluğa ya da Dock ile ekranın kenarı arasındaki ince şeride sağ tıklayınca masaüstünün menüsü yerine Dock'un kendi menüsü açılır. Açıkken buralardaki sol tık ve tekerlek arkadaki pencereye ya da masaüstüne ulaşmaz; sürüklenen dosyalar yine arkadakine bırakılır.")),
+            Control::Switch(|s| s.dock_gap_menu, |s, v| s.dock_gap_menu = v),
+        ),
         e(
             "dock-lock-icons",
             "dock_lock_icons",
@@ -596,44 +567,14 @@ pub(crate) fn entries() -> Vec<Entry> {
             Control::Switch(|s| s.dock_lock_icons, |s, v| s.dock_lock_icons = v),
         ),
         e(
-            "dock-corner-radius",
-            "dock_corner_radius",
+            "dock-hypertask",
+            "dock_hypertask",
             General,
             dock,
-            L::Square,
-            t!("Köşe yuvarlaklığı"),
-            Some(t!("Dock'un adalarının köşeleri.")),
-            Control::Pick(|s| s.dock_corner_radius, |s, v| s.dock_corner_radius = v, radius_choices),
-        ),
-        e(
-            "dock-preview-size",
-            "dock_preview_size",
-            General,
-            dock,
-            L::Maximize,
-            t!("Önizleme boyutu"),
-            Some(t!("Dock'taki bir uygulamanın üzerine gelince açılan pencere önizlemeleri.")),
-            Control::Pick(|s| s.dock_preview_size, |s, v| s.dock_preview_size = v, preview_choices),
-        ),
-        e(
-            "dock-scroll-volume",
-            "dock_scroll_volume",
-            General,
-            dock,
-            L::Volume1,
-            t!("Simge üzerinde kaydırarak uygulamanın sesini ayarla"),
-            Some(t!("Çalışan bir uygulamanın Dock simgesi üzerinde fare tekerleğini çevirmek yalnızca o uygulamanın sesini açar ya da kısar; düzey simgenin üzerinde kısa süre gösterilir. Henüz ses çalmamış bir uygulamada değişen bir şey olmaz.")),
-            Control::Switch(|s| s.dock_scroll_volume, |s, v| s.dock_scroll_volume = v),
-        ),
-        e(
-            "dock-scroll-volume-overall",
-            "dock_scroll_volume_overall",
-            General,
-            dock,
-            L::Volume2,
-            t!("Simge üzerinde kaydırarak sistemin sesini ayarla"),
-            Some(t!("Açıkken bir uygulamanın Dock simgesi üzerinde fare tekerleğini çevirmek o uygulamanın sesi yerine sistemin sesini açar ya da kısar; düzey simgenin üzerinde kısa süre gösterilir. Kapalıyken uygulamanın kendi sesi değişir.")),
-            Control::Switch(|s| s.dock_scroll_volume_overall, |s, v| s.dock_scroll_volume_overall = v),
+            L::Activity,
+            t!("Windows Görev Yöneticisi yerine HyperTask'ı aç"),
+            Some(t!("Dock'un sağ tık menüsündeki ve Başlat'taki Görev Yöneticisi, HyperTask kuruluysa onu açar (Ayarlar › Eklentiler). Kurulu değilse Windows'un Görev Yöneticisi eskisi gibi açılır.")),
+            Control::Switch(|s| s.dock_hypertask, |s, v| s.dock_hypertask = v),
         ),
         e(
             "dock-switcher-hover-selects",
@@ -665,17 +606,6 @@ pub(crate) fn entries() -> Vec<Entry> {
             t!("Alt+Tab'da cam arka plan"),
             Some(t!("Açıkken Alt+Tab paneli sıvı camla açılır. Kapalıyken panel düz ve opak bir zeminle açılır: cam da yok, saydamlık da yok.")),
             Control::Switch(|s| s.dock_switcher_glass, |s, v| s.dock_switcher_glass = v),
-        ),
-        // (the name of the setting is still `dock_start_grow`: it was the Start panel's, and now every panel's)
-        e(
-            "dock-start-grow",
-            "dock_start_grow",
-            General,
-            dock,
-            L::Sparkles,
-            t!("Paneller adalardan büyüyerek açılsın"),
-            Some(t!("Başlat, denetim merkezi, takvim, bildirimler ve gizli simgeler paneli açılırken ilgili cam ada yukarı büyüyüp panele dönüşür, kapanırken adaya geri küçülür. Sağ adanın simgeleri, saati ve zili panelin alt satırı olarak yerinde kalır ve çalışır: açık panelin düğmesine basmak onu kapatır, satırdaki başka bir düğmeye basmak o panele geçirir (önceki küçülür, yenisi büyür). Kapalıyken paneller eskisi gibi adaların üstünde ayrı pencereler olarak açılır. Animasyonlar kapalıysa tek karede açılır.")),
-            Control::Switch(|s| s.dock_start_grow, |s, v| s.dock_start_grow = v),
         ),
         // ---- SOL ADA
         e(
@@ -812,6 +742,98 @@ pub(crate) fn entries() -> Vec<Entry> {
             Control::Switch(|s| s.dock_hyperisland_lock_keys, |s, v| s.dock_hyperisland_lock_keys = v),
         ),
         e(
+            "dock-app-menu",
+            "dock_app_menu",
+            Middle,
+            dock,
+            L::Pin,
+            t!("Simge sağ tık menüsü"),
+            Some(t!("Dock'taki bir uygulamanın simgesine sağ tıklayınca rustyfiles'ın kendi menüsü açılır: uygulamanın adı, Dock'a sabitle / Dock'tan kaldır ve pencereleri kapat. Dock'un sabitleme listesi kendisinindir; Windows'un görev çubuğu sabitlerine yazılmaz.")),
+            Control::Switch(|s| s.dock_app_menu, |s, v| s.dock_app_menu = v),
+        ),
+        e(
+            "dock-app-badges",
+            "dock_app_badges",
+            Middle,
+            dock,
+            L::Bell,
+            // (English until the maintainer gives the Turkish)
+            t!("Show the badges apps put on their taskbar buttons"),
+            Some(t!("A chat's unread count, for example, shows on its icon in the dock. Needs the tray icons; an app that was already running shows its badge after it is restarted.")),
+            Control::Switch(|s| s.dock_app_badges, |s, v| s.dock_app_badges = v),
+        ),
+        e(
+            "dock-attention-bounce",
+            "dock_attention_bounce",
+            Middle,
+            dock,
+            L::Bell,
+            t!("Dikkat isteyen uygulamanın simgesi zıplasın"),
+            Some(t!("Bir pencere yanıp söndüğünde (örneğin yeni bir mesajda) uygulamasının simgesi, ona geçene kadar en çok on saniye Dock'ta zıplar. Animasyonlar açık olmalı.")),
+            Control::Switch(|s| s.dock_attention_bounce, |s, v| s.dock_attention_bounce = v),
+        ),
+        e(
+            "dock-running-divider",
+            "dock_running_divider",
+            Middle,
+            dock,
+            L::Columns2,
+            t!("Sabitlenenlerle çalışanlar arasında ayırıcı"),
+            Some(t!("Sabitlenmiş uygulamalarla sabitlenmemiş çalışan uygulamalar arasına bir çizgi konur.")),
+            Control::Switch(|s| s.dock_running_divider, |s, v| s.dock_running_divider = v),
+        ),
+        e(
+            "dock-recent-apps",
+            "dock_recent_apps",
+            Middle,
+            dock,
+            L::Clock,
+            t!("Son kullanılan uygulamalar"),
+            Some(t!("Son kullanılıp kapatılan en çok üç uygulama, çalışan uygulamalardan sonra kendi çizgisinin ardında durur; bir tıkla yeniden açılır. Sabitlenmiş ya da çalışan uygulamalar burada tekrarlanmaz. Hangi uygulamaların çalıştığı yalnızca bu bilgisayarda, bu anahtar açıkken tutulur.")),
+            Control::Switch(|s| s.dock_recent_apps, |s, v| s.dock_recent_apps = v),
+        ),
+        e(
+            "dock-hide-recycle-bin",
+            "dock_hide_recycle_bin",
+            Middle,
+            dock,
+            L::Trash,
+            t!("Geri Dönüşüm Kutusu'nu gizle"),
+            Some(t!("Orta adanın sonundaki Geri Dönüşüm Kutusu simgesi gösterilmez.")),
+            Control::Switch(|s| s.dock_hide_recycle_bin, |s, v| s.dock_hide_recycle_bin = v),
+        ),
+        e(
+            "dock-hide-downloads",
+            "dock_hide_downloads",
+            Middle,
+            dock,
+            L::FolderDown,
+            t!("İndirilenler'i gizle"),
+            Some(t!("Orta adanın sonundaki İndirilenler simgesi gösterilmez.")),
+            Control::Switch(|s| s.dock_hide_downloads, |s, v| s.dock_hide_downloads = v),
+        ),
+        e(
+            "dock-show-task-manager",
+            "dock_show_task_manager",
+            Middle,
+            dock,
+            L::Activity,
+            t!("Görev Yöneticisi'ni dock'ta göster"),
+            Some(t!("Orta adanın sonuna bir Görev Yöneticisi simgesi eklenir.")),
+            Control::Switch(|s| s.dock_show_task_manager, |s, v| s.dock_show_task_manager = v),
+        ),
+        e(
+            "dock-ignored-apps",
+            "dock_ignored_apps",
+            Middle,
+            dock,
+            L::EyeOff,
+            // (the line under the title shows the list, and none while it is empty: the example is in the title)
+            t!("Dock'ta gösterilmeyecek uygulamalar (örneğin chrome.exe, Spotify)"),
+            None,
+            Control::Apps(|s| s.dock_ignored_apps.as_str(), |s, v| s.dock_ignored_apps = v),
+        ),
+        e(
             "dock-hover-previews",
             "dock_hover_previews",
             Middle,
@@ -832,14 +854,34 @@ pub(crate) fn entries() -> Vec<Entry> {
             Control::Switch(|s| s.dock_preview_middle_close, |s, v| s.dock_preview_middle_close = v),
         ),
         e(
-            "dock-app-menu",
-            "dock_app_menu",
+            "dock-preview-size",
+            "dock_preview_size",
             Middle,
             dock,
-            L::Pin,
-            t!("Simge sağ tık menüsü"),
-            Some(t!("Dock'taki bir uygulamanın simgesine sağ tıklayınca rustyfiles'ın kendi menüsü açılır: uygulamanın adı, Dock'a sabitle / Dock'tan kaldır ve pencereleri kapat. Dock'un sabitleme listesi kendisinindir; Windows'un görev çubuğu sabitlerine yazılmaz.")),
-            Control::Switch(|s| s.dock_app_menu, |s, v| s.dock_app_menu = v),
+            L::Maximize,
+            t!("Önizleme boyutu"),
+            Some(t!("Dock'taki bir uygulamanın üzerine gelince açılan pencere önizlemeleri.")),
+            Control::Pick(|s| s.dock_preview_size, |s, v| s.dock_preview_size = v, preview_choices),
+        ),
+        e(
+            "dock-scroll-volume",
+            "dock_scroll_volume",
+            Middle,
+            dock,
+            L::Volume1,
+            t!("Simge üzerinde kaydırarak uygulamanın sesini ayarla"),
+            Some(t!("Çalışan bir uygulamanın Dock simgesi üzerinde fare tekerleğini çevirmek yalnızca o uygulamanın sesini açar ya da kısar; düzey simgenin üzerinde kısa süre gösterilir. Henüz ses çalmamış bir uygulamada değişen bir şey olmaz.")),
+            Control::Switch(|s| s.dock_scroll_volume, |s, v| s.dock_scroll_volume = v),
+        ),
+        e(
+            "dock-scroll-volume-overall",
+            "dock_scroll_volume_overall",
+            Middle,
+            dock,
+            L::Volume2,
+            t!("Simge üzerinde kaydırarak sistemin sesini ayarla"),
+            Some(t!("Açıkken bir uygulamanın Dock simgesi üzerinde fare tekerleğini çevirmek o uygulamanın sesi yerine sistemin sesini açar ya da kısar; düzey simgenin üzerinde kısa süre gösterilir. Kapalıyken uygulamanın kendi sesi değişir.")),
+            Control::Switch(|s| s.dock_scroll_volume_overall, |s, v| s.dock_scroll_volume_overall = v),
         ),
         e(
             "dock-thin-maximized",
@@ -920,87 +962,6 @@ pub(crate) fn entries() -> Vec<Entry> {
             t!("Sabit uygulamalar yalnızca ana ekranda"),
             Some(t!("Her ekranda bir Dock varken sabitlenmiş ama o ekranda çalışmayan uygulamalar yalnızca ana ekranın Dock'unda durur; diğer ekranlardaki Dock'lar yalnızca çalışan uygulamaları gösterir.")),
             Control::Switch(|s| s.dock_pins_main_only, |s, v| s.dock_pins_main_only = v),
-        ),
-        e(
-            "dock-hide-recycle-bin",
-            "dock_hide_recycle_bin",
-            Middle,
-            dock,
-            L::Trash,
-            t!("Geri Dönüşüm Kutusu'nu gizle"),
-            Some(t!("Orta adanın sonundaki Geri Dönüşüm Kutusu simgesi gösterilmez.")),
-            Control::Switch(|s| s.dock_hide_recycle_bin, |s, v| s.dock_hide_recycle_bin = v),
-        ),
-        e(
-            "dock-hide-downloads",
-            "dock_hide_downloads",
-            Middle,
-            dock,
-            L::FolderDown,
-            t!("İndirilenler'i gizle"),
-            Some(t!("Orta adanın sonundaki İndirilenler simgesi gösterilmez.")),
-            Control::Switch(|s| s.dock_hide_downloads, |s, v| s.dock_hide_downloads = v),
-        ),
-        e(
-            "dock-show-task-manager",
-            "dock_show_task_manager",
-            Middle,
-            dock,
-            L::Activity,
-            t!("Görev Yöneticisi'ni dock'ta göster"),
-            Some(t!("Orta adanın sonuna bir Görev Yöneticisi simgesi eklenir.")),
-            Control::Switch(|s| s.dock_show_task_manager, |s, v| s.dock_show_task_manager = v),
-        ),
-        e(
-            "dock-running-divider",
-            "dock_running_divider",
-            Middle,
-            dock,
-            L::Columns2,
-            t!("Sabitlenenlerle çalışanlar arasında ayırıcı"),
-            Some(t!("Sabitlenmiş uygulamalarla sabitlenmemiş çalışan uygulamalar arasına bir çizgi konur.")),
-            Control::Switch(|s| s.dock_running_divider, |s, v| s.dock_running_divider = v),
-        ),
-        e(
-            "dock-recent-apps",
-            "dock_recent_apps",
-            Middle,
-            dock,
-            L::Clock,
-            t!("Son kullanılan uygulamalar"),
-            Some(t!("Son kullanılıp kapatılan en çok üç uygulama, çalışan uygulamalardan sonra kendi çizgisinin ardında durur; bir tıkla yeniden açılır. Sabitlenmiş ya da çalışan uygulamalar burada tekrarlanmaz. Hangi uygulamaların çalıştığı yalnızca bu bilgisayarda, bu anahtar açıkken tutulur.")),
-            Control::Switch(|s| s.dock_recent_apps, |s, v| s.dock_recent_apps = v),
-        ),
-        e(
-            "dock-app-badges",
-            "dock_app_badges",
-            Middle,
-            dock,
-            L::Bell,
-            t!("Show the badges apps put on their taskbar buttons"),
-            Some(t!("A chat's unread count, for example, shows on its icon in the dock. Needs the tray icons; an app that was already running shows its badge after it is restarted.")),
-            Control::Switch(|s| s.dock_app_badges, |s, v| s.dock_app_badges = v),
-        ),
-        e(
-            "dock-attention-bounce",
-            "dock_attention_bounce",
-            Middle,
-            dock,
-            L::Bell,
-            t!("Dikkat isteyen uygulamanın simgesi zıplasın"),
-            Some(t!("Bir pencere yanıp söndüğünde (örneğin yeni bir mesajda) uygulamasının simgesi, ona geçene kadar en çok on saniye Dock'ta zıplar. Animasyonlar açık olmalı.")),
-            Control::Switch(|s| s.dock_attention_bounce, |s, v| s.dock_attention_bounce = v),
-        ),
-        e(
-            "dock-ignored-apps",
-            "dock_ignored_apps",
-            Middle,
-            dock,
-            L::EyeOff,
-            // (the line under the title shows the list, and none while it is empty: the example is in the title)
-            t!("Dock'ta gösterilmeyecek uygulamalar (örneğin chrome.exe, Spotify)"),
-            None,
-            Control::Apps(|s| s.dock_ignored_apps.as_str(), |s, v| s.dock_ignored_apps = v),
         ),
         // ---- SAĞ ADA
         e(
@@ -1094,6 +1055,36 @@ pub(crate) fn entries() -> Vec<Entry> {
             Control::Switch(|s| s.dock_own_notifications, |s, v| s.dock_own_notifications = v),
         ),
         e(
+            "dock-tray-compact",
+            "dock_tray_compact",
+            Right,
+            dock,
+            L::LayoutGrid,
+            t!("Sıkışık tepsi"),
+            Some(t!("Sağ adadaki tepsi simgeleri birbirine daha yakın durur; aynı yere daha çok simge sığar. Yalnızca adada gösterilen program simgelerine uygulanır: ^ panelindekilere ve Windows'un kendi göstergelerine (ağ, ses, güvenlik) uygulanmaz.")),
+            Control::Switch(|s| s.dock_tray_compact, |s, v| s.dock_tray_compact = v),
+        ),
+        e(
+            "dock-tray-two-rows",
+            "dock_tray_two_rows",
+            Right,
+            dock,
+            L::Rows2,
+            t!("Tepsi iki satırda"),
+            Some(t!("Sağ adadaki tepsi simgeleri olağan boylarında, iki satır halinde dizilir; aynı genişliğe iki kat simge sığar. Yalnızca adada gösterilen program simgelerine uygulanır: ^ panelindekilere ve Windows'un kendi göstergelerine (ağ, ses, güvenlik) uygulanmaz.")),
+            Control::Switch(|s| s.dock_tray_two_rows, |s, v| s.dock_tray_two_rows = v),
+        ),
+        e(
+            "dock-tray-all-icons",
+            "dock_tray_all_icons",
+            Right,
+            dock,
+            L::Grid2x2,
+            t!("Tepsi simgelerinin tümü adada"),
+            Some(t!("Sağ adadaki tepsi simgelerinin tümü, sığmayan bir simge kalmadan, adada her zaman görünür: ne bir sınıra takılırlar ne de ^ panelinde beklerler. Şerit, simgeler gerektirdiği kadar sola doğru büyür ve ada bununla genişler. Kapalıyken simgeler adaya sığdıkları kadar yerde durur, sığmayanın hepsi ^ panelindedir.")),
+            Control::Switch(|s| s.dock_tray_all_icons, |s, v| s.dock_tray_all_icons = v),
+        ),
+        e(
             "dock-battery-level",
             "dock_battery_level",
             Right,
@@ -1134,6 +1125,16 @@ pub(crate) fn entries() -> Vec<Entry> {
             Control::Switch(|s| s.dock_clock_hide_date, |s, v| s.dock_clock_hide_date = v),
         ),
         e(
+            "dock-show-desktop",
+            "dock_show_desktop",
+            Right,
+            dock,
+            L::Monitor,
+            t!("Masaüstünü göster şeridi"),
+            Some(t!("Sağ adanın en sağında, zilden sonra ince bir şerit: tıklayınca bütün pencereler küçülür ve masaüstü görünür, bir daha tıklayınca geri gelir.")),
+            Control::Switch(|s| s.dock_show_desktop, |s, v| s.dock_show_desktop = v),
+        ),
+        e(
             "dock-language-hint",
             "dock_language_hint",
             Right,
@@ -1153,6 +1154,35 @@ pub(crate) fn grouped(all: &[Entry]) -> Vec<(Section, Vec<Entry>)> {
         .map(|&sec| (sec, all.iter().copied().filter(|e| e.section == sec).collect::<Vec<_>>()))
         .filter(|(_, v)| !v.is_empty())
         .collect()
+}
+
+/// The heading of the group a setting starts (`None`: it is not the first of a group). The Dock's sub-pages were one flat list each,
+/// the general one 45 rows long, with the tray's and the app icons' settings among the hiding and the glass (the user, 2026-12-20:
+/// "everything dry under each other and mixed up"). The left island's page is short and has none.
+pub(crate) fn group_heading(field: &str) -> Option<&'static str> {
+    Some(match field {
+        // the general page
+        "dock_enabled" => t!("Açma, konum ve boyut"),
+        "dock_pins_left" => t!("Yerleşim"),
+        "dock_autohide" => t!("Gizleme"),
+        "dock_backdrop_always" => t!("Görünüm"),
+        "dock_magnify" => t!("Hareket"),
+        "dock_gap_menu" => t!("Davranış"),
+        "dock_switcher_hover_selects" => t!("Alt+Tab"),
+        // the middle island
+        "dock_hyperisland" => t!("HyperIsland"),
+        "dock_app_menu" => t!("Uygulamalar ve simgeler"),
+        "dock_hover_previews" => t!("Önizlemeler"),
+        "dock_scroll_volume" => t!("Simge üzerinde tekerlek"),
+        "dock_thin_when_maximized" => t!("Büyütülmüş pencerede"),
+        "dock_apps_where" => t!("Birden çok ekran"),
+        // the right island
+        "dock_own_control_centre" => t!("Denetim merkezi ve ses"),
+        "dock_own_calendar" => t!("Takvim ve bildirimler"),
+        "dock_battery_level" => t!("Saat ve simgeler"),
+        "dock_tray_compact" => t!("Tepsi"),
+        _ => return None,
+    })
 }
 
 /// The text under the weather city: the city, or what happens without one.
@@ -1222,11 +1252,17 @@ pub(crate) fn page(p: &Palette, s: &Settings, size_slider: Option<AnyElement>, s
     let mut opacity_slider = opacity_slider;
     for (sec, rows) in grouped(&entries()) {
         crate::settings_view::part_at(out.len(), sec.sub());
-        out.push(section(p, sec.title_at(s.dock_position)));
+        // (a section whose first setting starts a group has the group's heading on top, not the section's as well)
+        if !rows.first().is_some_and(|e| group_heading(e.field).is_some()) {
+            out.push(section(p, sec.title_at(s.dock_position)));
+        }
         let mut rows = rows.into_iter().peekable();
         while let Some(e) = rows.next() {
             if e.field == "dock_keep_thin_on_hover" && !s.dock_thin_when_maximized {
                 continue;
+            }
+            if let Some(heading) = group_heading(e.field) {
+                out.push(section(p, heading));
             }
             let slider = if matches!(e.control, Control::Size(..)) {
                 size_slider.take()
@@ -1731,7 +1767,7 @@ mod tests {
     use std::collections::HashSet;
 
     // Explicit imports keep GPUI's test attribute from shadowing #[test].
-    use super::{Control, Entry, Needs, RowState, Section, apps_where_choices, city_line, entries, grouped, intro, magnify_choices, maximized_backdrop_choices, page, row_state, search_choices, while_turkish};
+    use super::{Control, Entry, Needs, RowState, Section, apps_where_choices, city_line, entries, group_heading, grouped, intro, magnify_choices, maximized_backdrop_choices, page, row_state, search_choices, while_turkish};
     use crate::dock::parts::{self, Part};
     use crate::dock::size_pref::DockSizePref;
     use crate::settings::Settings;
@@ -1839,10 +1875,37 @@ mod tests {
         assert_eq!(secs, Section::ALL.to_vec(), "an empty section would be a heading with nothing under it");
         // the sections hold what the page promises
         let ids = |sec: Section| g.iter().find(|(s, _)| *s == sec).map(|(_, v)| v.iter().map(|e| e.field).collect::<Vec<_>>()).unwrap();
-        assert_eq!(ids(Section::General), ["dock_enabled", "dock_reserve", "dock_backdrop_always", "dock_maximized_backdrop", "dock_backdrop_hide_maximized", "dock_bar_app_theme", "shell_taskbar_fully_hidden", "dock_minimize_flight", "dock_position", "dock_size", "dock_side_tall", "dock_autohide", "dock_autohide_windows", "dock_autohide_delay", "dock_autohide_slide", "dock_reveal_delay", "dock_fullscreen_ignored_apps", "dock_opaque", "dock_opacity", "dock_adaptive_tone", "dock_icon_shadow", "dock_performance", "dock_show_desktop", "dock_gap_menu", "dock_edge_gap", "dock_hypertask", "dock_tray_compact", "dock_pins_left", "dock_apps_left", "dock_left_centre", "dock_left_centre_space", "dock_labels", "dock_text_color", "dock_tray_two_rows", "dock_tray_all_icons", "dock_all_monitors", "dock_magnify", "dock_lively", "dock_lock_icons", "dock_corner_radius", "dock_preview_size", "dock_scroll_volume", "dock_scroll_volume_overall", "dock_switcher_hover_selects", "dock_switcher_leave_grave", "dock_switcher_glass", "dock_start_grow"]);
+        assert_eq!(ids(Section::General), ["dock_enabled", "dock_position", "dock_size", "dock_edge_gap", "dock_side_tall", "dock_all_monitors", "dock_reserve", "shell_taskbar_fully_hidden", "dock_pins_left", "dock_apps_left", "dock_left_centre", "dock_left_centre_space", "dock_autohide", "dock_autohide_windows", "dock_autohide_delay", "dock_autohide_slide", "dock_reveal_delay", "dock_fullscreen_ignored_apps", "dock_backdrop_always", "dock_maximized_backdrop", "dock_backdrop_hide_maximized", "dock_bar_app_theme", "dock_opaque", "dock_opacity", "dock_adaptive_tone", "dock_icon_shadow", "dock_corner_radius", "dock_labels", "dock_text_color", "dock_performance", "dock_magnify", "dock_lively", "dock_start_grow", "dock_minimize_flight", "dock_gap_menu", "dock_lock_icons", "dock_hypertask", "dock_switcher_hover_selects", "dock_switcher_leave_grave", "dock_switcher_glass"]);
         assert_eq!(ids(Section::Left), ["dock_own_start", "dock_start_icon", "dock_start_main_only", "dock_start_logo_round", "dock_start_app_overview", "dock_start_recommended", "dock_start_size", "dock_power_skip_confirmation", "dock_search", "dock_search_hypersearch", "dock_win_search", "dock_weather_city"]);
-        assert_eq!(ids(Section::Middle), ["dock_hyperisland", "dock_hyperisland_lock_keys", "dock_hover_previews", "dock_preview_middle_close", "dock_app_menu", "dock_thin_when_maximized", "dock_middle_low", "dock_keep_thin_on_hover", "dock_compact_when_thin", "dock_window_titles", "dock_window_title_size", "dock_apps_where", "dock_pins_main_only", "dock_hide_recycle_bin", "dock_hide_downloads", "dock_show_task_manager", "dock_running_divider", "dock_recent_apps", "dock_app_badges", "dock_attention_bounce", "dock_ignored_apps"]);
-        assert_eq!(ids(Section::Right), ["dock_own_control_centre", "dock_monitor_brightness", "dock_volume_preview_sound", "dock_volume_mixer", "dock_volume_right_click_menu", "dock_cc_windows_button", "dock_own_calendar", "dock_calendar_url", "dock_own_notifications", "dock_battery_level", "dock_battery_block", "dock_clock_seconds", "dock_clock_hide_date", "dock_language_hint"]);
+        assert_eq!(ids(Section::Middle), ["dock_hyperisland", "dock_hyperisland_lock_keys", "dock_app_menu", "dock_app_badges", "dock_attention_bounce", "dock_running_divider", "dock_recent_apps", "dock_hide_recycle_bin", "dock_hide_downloads", "dock_show_task_manager", "dock_ignored_apps", "dock_hover_previews", "dock_preview_middle_close", "dock_preview_size", "dock_scroll_volume", "dock_scroll_volume_overall", "dock_thin_when_maximized", "dock_middle_low", "dock_keep_thin_on_hover", "dock_compact_when_thin", "dock_window_titles", "dock_window_title_size", "dock_apps_where", "dock_pins_main_only"]);
+        assert_eq!(ids(Section::Right), ["dock_own_control_centre", "dock_monitor_brightness", "dock_volume_preview_sound", "dock_volume_mixer", "dock_volume_right_click_menu", "dock_cc_windows_button", "dock_own_calendar", "dock_calendar_url", "dock_own_notifications", "dock_tray_compact", "dock_tray_two_rows", "dock_tray_all_icons", "dock_battery_level", "dock_battery_block", "dock_clock_seconds", "dock_clock_hide_date", "dock_show_desktop", "dock_language_hint"]);
+    }
+
+    /// "Reset to defaults" on a page puts back the settings one sees there: a row that moves to another page takes its reset along.
+    #[test]
+    fn a_row_is_reset_on_the_page_it_is_on() {
+        for e in entries() {
+            let on: Vec<Section> = Section::ALL.into_iter().filter(|s| crate::settings_reset::fields_on(s.sub()).contains(&e.field)).collect();
+            assert!(on.is_empty() || on.contains(&e.section), "{} is on {:?} and is reset on {on:?}", e.field, e.section);
+        }
+    }
+
+    /// Every group heading stands over a setting of the page, the Dock's general page and the two big islands open with one, and no
+    /// heading is used twice.
+    #[test]
+    fn the_group_headings_start_groups_of_the_page() {
+        let all = entries();
+        let headed: Vec<&Entry> = all.iter().filter(|e| group_heading(e.field).is_some()).collect();
+        assert_eq!(headed.len(), 17, "a heading for a field that is not on the page is never drawn");
+        let mut titles: Vec<&str> = headed.iter().filter_map(|e| group_heading(e.field)).collect();
+        titles.sort();
+        titles.dedup();
+        assert_eq!(titles.len(), headed.len(), "two groups with one heading");
+        for (sec, rows) in grouped(&all) {
+            if sec != Section::Left {
+                assert!(group_heading(rows[0].field).is_some(), "{sec:?} starts with rows that belong to no group");
+            }
+        }
     }
 
     #[test]
@@ -2077,7 +2140,8 @@ mod tests {
         }
         let p = Palette::light();
         let s = Settings { dock_enabled: true, ..Default::default() };
-        let sections = grouped(&all).len();
+        // (a section that opens with a group shows that group's heading instead of its own)
+        let sections = grouped(&all).iter().filter(|(_, rows)| group_heading(rows[0].field).is_none()).count() + all.iter().filter(|e| group_heading(e.field).is_some()).count();
         let extras = usize::from(parts::held_off_line(&s).is_some()) + crate::dock::weather_card::cards(&p, &s).len() + 2;
         let ungrouped = 1 + sections + all.len() + extras;
         assert_eq!(page(&p, &s, None, None, None).len(), ungrouped, "every entry is a row of its own: the style is no longer drawn inside the backdrop's card");
