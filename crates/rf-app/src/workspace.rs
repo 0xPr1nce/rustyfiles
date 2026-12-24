@@ -9398,7 +9398,9 @@ impl Workspace {
             }
         }
         let pins_apart = self.shows_tree(rail) && !explorer_look;
-        if explorer_look && !pins_apart {
+        // (not on the rail: there every section after the pins starts with a line of its own, its heading, and this one made two
+        // lines between the pins and the drives; Discord thread 1583420830069690378, the Open / Save dialog's sidebar)
+        if explorer_look && !pins_apart && !rail {
             head = head.child(div().mx_2().mt(px(if extra_compact { 4. } else { 8. })).mb(below_divider).h(px(1.)).flex_shrink_0().bg(section_divider));
         }
         let pins_top = if pins_apart {
