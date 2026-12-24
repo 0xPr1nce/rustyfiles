@@ -5876,18 +5876,7 @@ impl Workspace {
             let named_pin = pinned && custom.is_some();
             let title = custom.clone().unwrap_or(title);
             let tab_dir = location.path().map(Path::to_path_buf);
-            let pack_tab_icon = self.tab_pack_icon(tab_dir.as_deref(), cx);
-            let shell_tab_icon = if pack_tab_icon.is_some() {
-                pack_tab_icon
-            } else if windows_icons && matches!(&location, Location::Path(_)) {
-                tab_dir.as_ref().and_then(|path| {
-                    self.images.update(cx, |images, cx| {
-                        images.tab_icon(path.clone(), 16, cx)
-                    })
-                })
-            } else {
-                None
-            };
+            let shell_tab_icon = self.tab_folder_icon(&location, windows_icons, cx);
             let windows_home_tab = windows_icons && matches!(&location, Location::Home);
             let term_dir = tab_terminal.then(|| tab_terminal_dir(&location)).flatten().filter(|_| !pinned);
             // A path on a tab is shortened from the front by hand (issue 3323): the text layout only cuts at the end, which hid
@@ -6530,16 +6519,7 @@ impl Workspace {
         let title = custom.clone().unwrap_or(title);
         let tab_dir = location.path().map(Path::to_path_buf);
         let windows_theme = cx.global::<crate::settings::Settings>().windows_file_explorer_theme;
-        let pack_tab_icon = self.tab_pack_icon(tab_dir.as_deref(), cx);
-        let shell_tab_icon = if pack_tab_icon.is_some() {
-            pack_tab_icon
-        } else if windows_theme && matches!(&location, Location::Path(_)) {
-            tab_dir.as_ref().and_then(|path| {
-                self.images.update(cx, |images, cx| images.tab_icon(path.clone(), 16, cx))
-            })
-        } else {
-            None
-        };
+        let shell_tab_icon = self.tab_folder_icon(&location, windows_theme, cx);
         let windows_home_tab = windows_theme && matches!(&location, Location::Home);
         let tab_terminal = cx.global::<crate::settings::Settings>().tab_terminal_button;
         let tab_path = cx.global::<crate::settings::Settings>().tab_shows_path;
@@ -8901,6 +8881,24 @@ impl Workspace {
         theme_names: &'static [&'static str],
     ) -> impl IntoElement + use<> {
         self.sidebar_item_with_shell_icon(id, icon, icon_color, label, target, active, pin_indicator, extra, p, cx, theme_names, None)
+    }
+
+    /// The picture a tab shows for its folder: the icon pack's, Windows' own when the tabs show those (`windows_icons`), or else the
+    /// icon the folder was given under Properties > Customize, as its row in the sidebar has it (issue 5484). `None`: our own icon.
+    fn tab_folder_icon(&self, location: &Location, windows_icons: bool, cx: &mut Context<Self>) -> Option<std::sync::Arc<gpui::RenderImage>> {
+        let pack = self.tab_pack_icon(location.path(), cx);
+        let Location::Path(path) = location else { return pack };
+        pack.or_else(|| {
+            self.images.update(cx, |images, cx| {
+                if windows_icons {
+                    images.tab_icon(path.clone(), 16, cx)
+                } else if should_probe_sidebar_path(path) {
+                    images.custom_folder_icon_ui(path, 16, cx)
+                } else {
+                    None
+                }
+            })
+        })
     }
 
     /// A tab's folder in the chosen freedesktop pack, looked up as a sidebar row's is; `None` keeps the tab's usual picture
