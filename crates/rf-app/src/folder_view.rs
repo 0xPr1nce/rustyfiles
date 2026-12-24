@@ -14408,7 +14408,7 @@ impl Render for FolderView {
                             }
                             // (this tab stays on the analysis: the workspace opens the folder in a tab of its own)
                             crate::disk_usage::DiskEvent::OpenInNewTab(path) => cx.emit(FolderEvent::OpenInNewTab(Location::Path(path.clone()))),
-                            crate::disk_usage::DiskEvent::Delete(path) => this.delete_paths(vec![path.clone()], false, window, cx),
+                            crate::disk_usage::DiskEvent::Delete(paths) => this.delete_paths(paths.clone(), false, window, cx),
                         })
                         .detach();
                         self.disk_usage = Some(dv.clone());
@@ -14557,6 +14557,13 @@ impl Render for FolderView {
                 if matches!(this.location(), Location::RecycleBin) {
                     if let Some(rv) = this.recycle.clone() {
                         rv.update(cx, |r, cx| r.select_all(cx));
+                    }
+                    return;
+                }
+                // (the disk usage page has a selection of its own)
+                if matches!(this.location(), Location::DiskUsage(_)) {
+                    if let Some(dv) = this.analysis() {
+                        dv.update(cx, |v, cx| v.select_all(cx));
                     }
                     return;
                 }
