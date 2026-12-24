@@ -1388,10 +1388,14 @@ mod dock_tests {
     fn hyperisland_is_off_unless_turned_on() {
         assert!(!Settings::default().dock_hyperisland);
         assert!(!Settings::default().dock_hyperisland_lock_keys);
-        let on = Settings { dock_hyperisland: true, ..Default::default() };
+        assert!(!Settings::default().dock_hyperisland_hide_music_fullscreen);
+        assert!(!Settings::parse_lenient("theme = \"dark\"\n").unwrap().dock_hyperisland_hide_music_fullscreen, "a file from before it: off");
+        let on = Settings { dock_hyperisland: true, dock_hyperisland_hide_music_fullscreen: true, ..Default::default() };
         let back = Settings::parse_lenient(&toml::to_string_pretty(&on).unwrap()).unwrap();
         assert!(back.dock_hyperisland, "on survives a save and a load");
+        assert!(back.dock_hyperisland_hide_music_fullscreen, "hide music in full screen survives a save and a load");
         assert!(!Settings::parse_lenient("dock_hyperisland = 3\n").unwrap().dock_hyperisland, "a wrong value falls back to off");
+        assert!(!Settings::parse_lenient("dock_hyperisland_hide_music_fullscreen = 3\n").unwrap().dock_hyperisland_hide_music_fullscreen, "a wrong value falls back to off");
     }
 
     #[test]

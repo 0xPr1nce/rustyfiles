@@ -2257,6 +2257,8 @@ pub struct Settings {
     pub dock_hyperisland: bool,
     /// HyperIsland also says whether Caps Lock, Num Lock or Scroll Lock is on when its key is pressed (off).
     pub dock_hyperisland_lock_keys: bool,
+    /// Do not pop up HyperIsland for song changes while a full-screen program is on that monitor, borderless included (off; issue 4747).
+    pub dock_hyperisland_hide_music_fullscreen: bool,
     /// A middle click on a window's card in the hover preview asks that window to close, as on Windows' taskbar (off).
     pub dock_preview_middle_close: bool,
     /// A right click on an app's icon in the dock opens the dock's own app menu (on). Off: it does nothing, as before.
@@ -2883,6 +2885,7 @@ impl Default for Settings {
             dock_hover_previews: true,
             dock_hyperisland: false,
             dock_hyperisland_lock_keys: false,
+            dock_hyperisland_hide_music_fullscreen: false,
             dock_preview_middle_close: false,
             dock_app_menu: true,
             dock_gap_menu: false,
