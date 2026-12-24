@@ -3891,6 +3891,14 @@ pub const EN: &[(&str, &str)] = &[
     ("Başlat panelinin ya da Dock menüsünün güç menüsünde Yeniden başlat ya da Kapat seçilince onay adımı atlanır", "Skip the confirmation step when choosing Restart or Shut down in the power menu of the Start panel or Dock menu"),
     // Opt-in right-to-left languages (issue 2481, discussion 4246)
     ("Sağdan sola yerleşim yeni: bazı yerler henüz soldan sağa okunabilir.", "The right-to-left layout is new: some places may still read left to right."),
+    // Settings › Keyboard shortcuts: commands off the list, named beside a shortcut that takes their keys (issue 5006)
+    ("Komut paleti", "Command palette"),
+    ("DirectLook'ta aç", "Open in DirectLook"),
+    ("Sonraki alana geç", "Move to the next area"),
+    ("Önceki alana geç", "Move to the previous area"),
+    ("Numaralı sekmeye geç", "Switch to a numbered tab"),
+    ("Listede gezinme", "Moving in the list"),
+    ("Seçimi genişletme", "Extending the selection"),
 ];
 
 
