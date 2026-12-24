@@ -17730,6 +17730,8 @@ mod library_file_tests {
     fn shortcut_to_a_saved_search_opens_the_shell_folder() {
         let dir = std::env::temp_dir().join(format!("rf-saved-search-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
+        // (the temp folder can be given in its short form, C:\Users\RUNNER~1, while a shortcut's target comes back long: CI's runner)
+        let dir = rf_win::wide::long_names(&[dir]).remove(0);
         let search = dir.join("Pictures.search-ms");
         let text = dir.join("note.txt");
         let link = dir.join("target.lnk");
