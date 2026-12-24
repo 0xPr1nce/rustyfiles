@@ -937,6 +937,8 @@ pub fn copy(sources: &[PathBuf], dest_dir: &Path, tracker: &Tracker, threads: us
 /// `fileops::transfer_tracked`; undo pairs land in `tracker.results`. A verification failure
 /// is an `Err` (the copies stay).
 pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
+    // an item arrives under the last part of its path: that has to be its own name, not its short one (issue 4924)
+    let sources = &crate::wide::long_names(sources)[..];
     // A folder into itself or one of its own subfolders is refused here, before the destination is made or a byte is read (issue 3283):
     // the plan below only compared names, and what it let through reached an engine that walks what it has just written.
     crate::fileops::refuse_into_own_folder(sources, dest_dir)?;
@@ -2082,6 +2084,34 @@ mod tests {
         std::fs::create_dir_all(lone.join("iç")).unwrap();
         assert!(transfer(Transfer::Move, &[lone.clone()], &dst, Arc::new(tracker())).unwrap());
         assert!(!lone.exists() && dst.join("tek/iç").is_dir());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Issue 4924: the shell's drag object names an item past 260 characters in its short form (`AAAAAA~1`), and the item arrived
+    /// under that name.
+    #[test]
+    fn an_item_named_in_its_short_form_keeps_its_own_name() {
+        let base = base("short-name");
+        let (from, dst) = (base.join("a folder with a long name"), base.join("hedef"));
+        std::fs::create_dir_all(&dst).unwrap();
+        for (kind, name) in [(Transfer::Move, "a moved folder - Copy (6)"), (Transfer::Copy, "a copied folder - Copy (7)")] {
+            let src = from.join(name);
+            std::fs::create_dir_all(src.join("inner")).unwrap();
+            let w = long_path(&src);
+            let mut buf = vec![0u16; 1024];
+            let n = unsafe { windows::Win32::Storage::FileSystem::GetShortPathNameW(PCWSTR(w.as_ptr()), Some(&mut buf)) } as usize;
+            let short = PathBuf::from(String::from_utf16_lossy(&buf[..n]).trim_start_matches(r"\\?\"));
+            if short.file_name() == src.file_name() {
+                continue; // a drive with short names turned off
+            }
+            let t = Arc::new(tracker());
+            assert!(transfer(kind, &[short.clone()], &dst, t.clone()).unwrap());
+            let names: Vec<_> = std::fs::read_dir(&dst).unwrap().flatten().map(|e| e.file_name()).collect();
+            assert!(names.iter().any(|n| n == name), "{short:?} arrived as {names:?}");
+            assert!(dst.join(name).join("inner").is_dir());
+            assert_eq!(src.exists(), kind == Transfer::Copy);
+            assert!(t.results.lock().unwrap().iter().all(|(s, _)| s.starts_with(&from)), "undo knows the real place");
+        }
         let _ = std::fs::remove_dir_all(&base);
     }
 
