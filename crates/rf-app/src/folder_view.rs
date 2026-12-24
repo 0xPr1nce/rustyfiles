@@ -4272,11 +4272,27 @@ impl FolderView {
                     if !trail.is_empty() {
                         let _ = tx.unbounded_send(Msg::ShellTrail(trail));
                     }
+                    #[cfg(windows)]
+                    let saved_search = Location::from_saved_search_file(Path::new(&parsing)).is_some();
                     let entries_of = |batch: &[sf::ShellChild]| -> Vec<Entry> {
                         batch
                             .iter()
                             .map(|c| {
                                 let kind = if c.is_folder { rf_core::EntryKind::Dir } else { rf_core::EntryKind::File };
+                                // A search result can be a real file that is not local yet. Do not lose that information and ask
+                                // the thumbnail worker to read an original that has to be downloaded from the phone.
+                                #[cfg(windows)]
+                                if saved_search
+                                    && let Some(path) = &c.fs_path
+                                {
+                                    let attrs = sf::file_attributes(path).unwrap_or(rf_core::entry::attrs::OFFLINE);
+                                    let name = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_else(|| c.name.as_str().into());
+                                    let mut e = Entry::new(&name, kind, c.size.unwrap_or(0), c.modified_ms.unwrap_or(0), c.created_ms.unwrap_or(0), attrs);
+                                    if name != c.name {
+                                        e.label = Some(c.name.as_str().into());
+                                    }
+                                    return e;
+                                }
                                 Entry::new(&c.name, kind, c.size.unwrap_or(0), c.modified_ms.unwrap_or(0), c.created_ms.unwrap_or(0), 0)
                             })
                             .collect()
@@ -7082,7 +7098,7 @@ impl FolderView {
         // folder kept in the cloud looked washed out beside the downloaded ones. Hidden and cut files still fade, and so does an
         // online-only file of a type that has no picture (`has_cloud_thumbnail`).
         let dim = dim
-            && !(!placeholder && icons::has_cloud_thumbnail(e) && !e.is_hidden() && !(crate::cut_marks::any() && self.path_of(ei).is_some_and(|p| crate::cut_marks::is_cut(&p))));
+            && !(!placeholder && (icons::has_cloud_thumbnail(e) || icons::has_cached_thumbnail(e)) && !e.is_hidden() && !(crate::cut_marks::any() && self.path_of(ei).is_some_and(|p| crate::cut_marks::is_cut(&p))));
         // The Photos layout draws a picture at its row's own size, not in a square box (`photo_cell`).
         if style == GridStyle::Photos && !e.is_dir() && matches!(cat, Category::Image | Category::Video) {
             return Some(self.photo_cell(vi, ei, part, thumb, placeholder, cat, dim, g, cx));
@@ -8086,13 +8102,13 @@ impl FolderView {
             self.clear_reselect();
             self.col_carry = None;
             self.navigate(Location::Path(pick.target), cx);
-        } else if !is_lnk(&pick.target) {
+        } else if !is_lnk(&pick.target) && Location::from_saved_search_file(&pick.target).is_none() {
             // The first click made this column current. Photos needs its order just as in the main list (issue 2098).
             open_in_background_sorted(pick.target, self.sort.key, self.sort.dir == SortDir::Asc, cx);
         } else {
             // (a shortcut to a folder opens that folder here, as in the list: a user on Discord, 2026-11-20)
             let view = cx.entity();
-            open_file_or_link(pick.target, cx, move |dir, cx| view.update(cx, |v, cx| v.navigate(Location::Path(dir), cx)));
+            open_file_or_link(pick.target, cx, move |loc, cx| view.update(cx, |v, cx| v.navigate(loc, cx)));
         }
         true
     }
@@ -9605,17 +9621,20 @@ impl FolderView {
             return;
         };
         let front = cx.global::<crate::settings::Settings>().focus_new_tab != shift;
-        let tab = move |p: PathBuf| if front { FolderEvent::OpenInFrontTab(Location::Path(p)) } else { FolderEvent::OpenInBackgroundTab(Location::Path(p)) };
+        let tab = move |loc: Location| if front { FolderEvent::OpenInFrontTab(loc) } else { FolderEvent::OpenInBackgroundTab(loc) };
         if self.entries[ei as usize].is_dir() {
             cx.stop_propagation();
-            cx.emit(tab(p));
+            cx.emit(tab(Location::Path(p)));
+        } else if let Some(loc) = Location::from_saved_search_file(&p) {
+            cx.stop_propagation();
+            cx.emit(tab(loc));
         } else if is_lnk(&p) {
             // a shortcut to a folder opens that folder in a tab, as the folder itself would (issue 991); the link is read off the UI thread
             cx.stop_propagation();
             cx.spawn(async move |this, cx| {
-                let folder = cx.background_executor().spawn(async move { shortcut_folder(&p) }).await;
-                if let Some(dir) = folder {
-                    let _ = this.update(cx, |_, cx| cx.emit(tab(dir)));
+                let place = cx.background_executor().spawn(async move { shortcut_navigation(&p) }).await;
+                if let Some(loc) = place {
+                    let _ = this.update(cx, |_, cx| cx.emit(tab(loc)));
                 }
             })
             .detach();
@@ -9839,6 +9858,13 @@ impl FolderView {
             } else {
                 self.navigate(Location::Path(path), cx);
             }
+        } else if !self.picking && let Some(at) = Location::from_saved_search_file(&path) {
+            // A saved search is a shell folder, not a document to launch in Explorer.
+            if cx.global::<crate::settings::Settings>().open_folders_in_new_tab {
+                cx.emit(FolderEvent::OpenInNewTab(at));
+            } else {
+                self.navigate(at, cx);
+            }
         } else if !self.picking && is_library_file(&path) {
             // A `.library-ms` file listed in a folder (the Libraries folder under AppData opened by hand) opens as the library, here
             // (issue 3280: it went to the shell, which opens Windows' own window, and with the sidebar's libraries off nothing here did).
@@ -9868,14 +9894,17 @@ impl FolderView {
     /// A `.lnk` file: one that points at a folder opens that folder here, as a folder would (a user on Discord, 2026-11-20: it opened
     /// in Explorer); any other goes to the shell as before. The link is read off the UI thread (COM, and a target that has to wake up).
     fn open_shortcut(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let picking = self.picking;
         cx.spawn(async move |this, cx| {
             let link = path.clone();
-            let folder = cx.background_executor().spawn(async move { shortcut_folder(&link) }).await;
+            let folder = cx.background_executor().spawn(async move {
+                if picking { shortcut_folder(&link).map(Location::Path) } else { shortcut_navigation(&link) }
+            }).await;
             let _ = this.update(cx, |this, cx| match folder {
-                Some(dir) if cx.global::<crate::settings::Settings>().open_folders_in_new_tab && !this.picking => {
-                    cx.emit(FolderEvent::OpenInNewTab(Location::Path(dir)))
+                Some(loc) if cx.global::<crate::settings::Settings>().open_folders_in_new_tab && !this.picking => {
+                    cx.emit(FolderEvent::OpenInNewTab(loc))
                 }
-                Some(dir) => this.navigate(Location::Path(dir), cx),
+                Some(loc) => this.navigate(loc, cx),
                 None if this.picking => cx.emit(FolderEvent::Picked(vec![path])),
                 None => open_in_background(path, cx),
             });
@@ -14388,17 +14417,31 @@ pub(crate) fn shortcut_folder(link: &std::path::Path) -> Option<PathBuf> {
     rf_win::shortcut::resolve(link).ok().map(|i| i.target).filter(|t| !t.as_os_str().is_empty() && t.is_dir())
 }
 
-/// [`open_in_background`] for a file that may be a shortcut to a folder: that folder is handed to `folder` (to open it in rustyfiles,
-/// as a folder would be), anything else goes to the shell as before. The link is read off the UI thread.
-pub(crate) fn open_file_or_link(path: PathBuf, cx: &mut App, folder: impl FnOnce(PathBuf, &mut App) + 'static) {
+/// A shortcut to a real folder or a saved Windows search opens that place in this window. A saved search's file is not a
+/// directory, so the ordinary shortcut-to-directory check alone would hand the Pixel's Camera and Pictures links to Explorer.
+fn shortcut_navigation(link: &Path) -> Option<Location> {
+    let info = rf_win::shortcut::resolve(link).ok()?;
+    if info.target.is_dir() {
+        Some(Location::Path(info.target))
+    } else {
+        Location::from_saved_search_file(&info.target).filter(|_| info.args.is_empty() && info.target.is_file())
+    }
+}
+
+/// [`open_in_background`] for a file that may be a saved search or shortcut to a folder: that place is handed to `folder`
+/// (to open it in rustyfiles, as a folder would be), anything else goes to the shell as before. The link is read off the UI thread.
+pub(crate) fn open_file_or_link(path: PathBuf, cx: &mut App, folder: impl FnOnce(Location, &mut App) + 'static) {
+    if let Some(loc) = Location::from_saved_search_file(&path) {
+        return folder(loc, cx);
+    }
     if !is_lnk(&path) {
         return open_in_background(path, cx);
     }
     cx.spawn(async move |cx| {
         let link = path.clone();
-        let dir = cx.background_executor().spawn(async move { shortcut_folder(&link) }).await;
-        let _ = cx.update(|cx| match dir {
-            Some(dir) => folder(dir, cx),
+        let loc = cx.background_executor().spawn(async move { shortcut_navigation(&link) }).await;
+        let _ = cx.update(|cx| match loc {
+            Some(loc) => folder(loc, cx),
             None => open_in_background(path, cx),
         });
     })
@@ -17293,6 +17336,28 @@ mod library_file_tests {
     // (no `use super::*`: it brings gpui's own `test` attribute in and `#[test]` then recurses)
     use super::is_library_file;
     use std::path::Path;
+
+    #[cfg(windows)]
+    #[test]
+    fn shortcut_to_a_saved_search_opens_the_shell_folder() {
+        let dir = std::env::temp_dir().join(format!("rf-saved-search-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let search = dir.join("Pictures.search-ms");
+        let text = dir.join("note.txt");
+        let link = dir.join("target.lnk");
+        std::fs::write(&search, b"<persistedQuery version=\"1.0\"><query/></persistedQuery>").unwrap();
+        std::fs::write(&text, b"note").unwrap();
+        rf_win::shortcut::create(&link, &search).unwrap();
+        assert_eq!(super::shortcut_navigation(&link), rf_core::Location::from_saved_search_file(&search));
+        rf_win::shortcut::create(&link, &dir).unwrap();
+        assert_eq!(super::shortcut_navigation(&link), Some(rf_core::Location::Path(dir.clone())));
+        rf_win::shortcut::create(&link, &text).unwrap();
+        assert_eq!(super::shortcut_navigation(&link), None);
+        for f in [&search, &text, &link] {
+            std::fs::remove_file(f).unwrap();
+        }
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     /// Issue 3280: a library file opens as the library, whatever the case of its name; other files do not.
     #[test]

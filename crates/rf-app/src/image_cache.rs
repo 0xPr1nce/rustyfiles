@@ -1046,6 +1046,24 @@ impl ImageCache {
     fn thumbnail_as(&mut self, dir: &Path, e: &Entry, size: u32, urgent: bool, fit: Option<u32>, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
         // (a picture made to fit a box is another picture than the one left as it came: its own place in the cache)
         let key_size = (size, fit);
+        // A cloud placeholder can have a thumbnail in Windows' cache (Phone Link, for example). Ask only for that picture:
+        // the ordinary thumbnail path can download the whole original, and a missing cache entry must fall back to the icon.
+        #[cfg(windows)]
+        if crate::icons::has_cached_thumbnail(e) && !rf_win::ftp::is_remote(dir) {
+            let path = dir.join(&*e.name);
+            let key = key_of(&[&"cached-thumb", &path, &e.modified_ms, &key_size]);
+            let found = self.lookup(key, || {
+                let mut req = Request::new(key, path, size, Kind::CachedThumbnail);
+                req.fit = fit;
+                req.urgent = urgent;
+                req
+            }, true);
+            self.evict_over_budget();
+            self.release_evicted(cx);
+            if found.is_some() {
+                return found;
+            }
+        }
         // A type outside our own list that a thumbnail provider is registered for (a sound file, a font, what an installed extension
         // draws: issue 307): its own picture when it has one. Until that is known, and when it has none, a tile shows what it would
         // for any other file (the theme's, the pack's or the type's icon, below); the pane, which asks urgently, shows its own.

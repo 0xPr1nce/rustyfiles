@@ -109,7 +109,7 @@ impl DesktopView {
                     cx.defer(move |cx| super::open::open_location(None, Location::Path(path), cx));
                 } else {
                     // a shortcut to a folder opens that folder in rustyfiles too, not in Explorer (a user on Discord, 2026-11-20)
-                    crate::folder_view::open_file_or_link(path, cx, |dir, cx| super::open::open_location(None, Location::Path(dir), cx));
+                    crate::folder_view::open_file_or_link(path, cx, |loc, cx| super::open::open_location(None, loc, cx));
                 }
             }
         }

@@ -16,7 +16,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL, THREAD_MODE_BACKGROUND_BEGIN, THREAD_MODE_BACKGROUND_END};
 use windows::Win32::UI::Shell::{
     IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SIIGBF_INCACHEONLY,
-    SIIGBF_RESIZETOFIT, SIIGBF_THUMBNAILONLY,
+    SIIGBF_INCACHEONLY, SIIGBF_RESIZETOFIT, SIIGBF_THUMBNAILONLY,
 };
 use windows::core::PCWSTR;
 
@@ -54,6 +54,8 @@ pub fn is_online_only_path(path: &Path) -> bool {
     // SAFETY: `w` ends in a zero
     let a = unsafe { GetFileAttributesW(PCWSTR(w.as_ptr())) };
     a != INVALID_FILE_ATTRIBUTES && crate::propcols::is_online_only(a)
+    /// A thumbnail that Windows already has, never a request to read the original (an online-only file).
+    CachedThumbnail,
 }
 
 /// Whether the shell has a thumbnail provider for files of this extension (lower case, no dot): one a program registered for the
@@ -324,7 +326,7 @@ pub fn get_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
     // with a time limit, and a root that gave two calls that never came back is left alone (see `thumb_limit`).
     match kind {
         Kind::Icon => shell_image(path, size, kind),
-        Kind::Thumbnail | Kind::ThumbnailOnly | Kind::Cloud => {
+        Kind::Thumbnail | Kind::ThumbnailOnly | Kind::Cloud | Kind::CachedThumbnail => {
             let p = path.to_path_buf();
             // (a phone's picture comes over USB, one request at a time, and slowly while the PC is busy: see `DEVICE_LIMIT`)
             let wait = if on_device(path) { DEVICE_LIMIT } else { thumb_limit::LIMIT };
@@ -334,7 +336,7 @@ pub fn get_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
                     log::warn!("thumbnail: the shell gave no answer for {} ({why:?})", path.display());
                     // a common picture still gets its thumbnail from our own decoders: left to the icon, every picture
                     // asked after a stuck provider showed none, while the preview pane drew the same file
-                    if is_common_picture(path)
+                    if kind != Kind::CachedThumbnail && is_common_picture(path)
                         && let Some(b) = crate::look::decode::own_picture_thumbnail(path, size)
                     {
                         return Ok(b);
@@ -390,6 +392,7 @@ fn shell_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
         },
         // (`Cloud` comes here only for a file that is no longer a placeholder: see `get_image`)
         Kind::ThumbnailOnly | Kind::Cloud => (get_thumb()?, false),
+        Kind::CachedThumbnail => unsafe { factory.GetImage(sz, SIIGBF(SIIGBF_THUMBNAILONLY.0 | SIIGBF_INCACHEONLY.0 | SIIGBF_BIGGERSIZEOK.0))? },
     };
     let r = hbitmap_to_bgra(hbmp, icon || folder);
     unsafe {
@@ -957,7 +960,7 @@ fn make_or_read_with_cache(
         return make();
     }
     let dir_gen = req.path.parent().map(refresh_generation).unwrap_or(0);
-    if !matches!(req.kind, Kind::ThumbnailOnly)
+    if !matches!(req.kind, Kind::ThumbnailOnly | Kind::CachedThumbnail)
         && req.path.to_str().is_some_and(has_own_picture)
         && dir_gen > 0
     {
@@ -966,6 +969,8 @@ fn make_or_read_with_cache(
     let kind = match req.kind {
         Kind::Thumbnail => 1,
         Kind::ThumbnailOnly => 2,
+        // Windows already keeps these pictures. Do not query file metadata or write another disk-cache entry.
+        Kind::CachedThumbnail => return make(),
         Kind::Cloud => return make(),
         Kind::Icon if req.keep_icon => KEPT_ICON,
         Kind::Icon => return make(),
