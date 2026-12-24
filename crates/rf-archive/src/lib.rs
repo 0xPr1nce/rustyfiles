@@ -67,7 +67,7 @@ mod volume;
 mod winrar;
 mod zipwrite;
 
-pub use edit::{EditStats, add, create_dir, delete, is_editable, rename};
+pub use edit::{EditStats, add, add_clashes, add_with, create_dir, delete, is_editable, rename};
 pub use volume::volume_set;
 pub use winrar::{compress_rar, rar_exe};
 use volume::{open_source, source_len};
@@ -4121,6 +4121,25 @@ mod tests {
         assert_eq!(fs::read(dest.join("proje/sifir.txt")).unwrap(), b"");
         assert_eq!(fs::read(dest.join("proje/sub/deep/c.txt")).unwrap(), "çğüşiö unicode içerik".as_bytes());
         assert!(dest.join("proje/empty").is_dir());
+
+        // 4b. asked: a replaced file takes the old one's place, a replaced folder takes all of the old one's, a skipped one stays out
+        let clashes = add_clashes(&arch, &[src.join("b.txt"), src.join("ek"), src.join("yok.txt")], "proje/sub", opts).unwrap();
+        let names: Vec<(&str, bool)> = clashes.iter().map(|(n, e)| (n.as_str(), e.is_dir)).collect();
+        assert_eq!(names, [("b.txt", false), ("ek", true)], "{name}");
+        fs::write(src.join("b.txt"), "yerine b").unwrap();
+        fs::remove_file(src.join("ek/a.txt")).unwrap();
+        let count = paths_of(&arch, opts).len();
+        let st = add_with(&arch, &[src.join("b.txt"), src.join("ek")], "proje/sub", opts, &|_| Taken::Replace, &mut |_| {}, &|| false).unwrap();
+        assert_eq!(st.renamed, 0, "{name}: {st:?}");
+        let now = paths_of(&arch, opts);
+        assert!(now.iter().any(|p| p == "proje/sub/ek/x.txt") && !now.iter().any(|p| p == "proje/sub/ek/a.txt"), "{name}: {now:?}");
+        assert_eq!(now.len(), count - 1, "{name}: the old ek/a.txt went, nothing was doubled: {now:?}");
+        let st = add_with(&arch, &[src.join("b.txt")], "proje/sub", opts, &|_| Taken::Skip, &mut |_| {}, &|| false).unwrap();
+        assert_eq!(st.added_files, 0, "{name}");
+        let dest = out.join("d1b");
+        extract_with(&arch, &dest, opts, &mut |_| {}, &|| false).unwrap();
+        assert_eq!(fs::read(dest.join("proje/sub/b.txt")).unwrap(), b"yerine b", "{name}");
+        fs::write(src.join("ek/a.txt"), "yeni a").unwrap();
 
         // 5. delete a folder (everything below) and a file
         let bytes_before = fs::read(&arch).unwrap();
