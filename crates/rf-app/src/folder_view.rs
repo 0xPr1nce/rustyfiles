@@ -13870,7 +13870,10 @@ pub(crate) fn open_in_background_sorted(path: PathBuf, key: SortKey, ascending: 
         crate::archive_view::open_items(cx, vec![path]);
         return;
     }
+    // (the window clicked in owns the open, so Windows can show its download window for an online-only file: issue 4867)
+    let owner = rf_win::shell::own_foreground_window();
     std::thread::spawn(move || {
+        rf_win::shell::set_open_owner(owner);
         // FTP: download to a temp copy, then open that
         let own = !rf_win::ftp::is_remote(&path);
         let path = if !own {
