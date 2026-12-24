@@ -2749,6 +2749,8 @@ pub const EN: &[(&str, &str)] = &[
     ("HyperIsland (deneysel)", "HyperIsland (experimental)"),
     ("HyperIsland'da kilit tuşları", "Lock keys in HyperIsland"),
     ("Caps Lock, Num Lock ya da Scroll Lock tuşuna basınca HyperIsland kilidin açık mı kapalı mı olduğunu kısa bir süre gösterir.", "When you press Caps Lock, Num Lock or Scroll Lock, HyperIsland briefly shows whether the lock is on or off."),
+    ("Tam ekranda şarkı değişimini gizle", "Hide song changes in full screen"),
+    ("Tam ekran bir oyun ya da uygulama öndeyken yeni bir şarkı başladığında HyperIsland açılmaz; tam ekrandan çıkınca şarkı bildirimleri yine görünür.", "Do not pop up HyperIsland when a new song starts over a full-screen game or app; song alerts still show outside full screen."),
     ("HyperIsland kapalı: bu ayar yalnızca HyperIsland açıkken işe yarar.", "HyperIsland is off: this setting only does something while HyperIsland is on."),
     ("Ses, parlaklık, kulaklık, şarj, klavye dili ya da bir USB sürücü değişince orta ada yukarı doğru büyüyüp bunu kısa bir süre gösterir. Tıklayınca ayrıntılar açılır, çift tıklayınca ötekilere geçer.", "When the volume, the brightness, a headset, the charger, the keyboard language or a USB drive changes, the middle island grows upwards and shows it for a moment. Click it for details; double-click to switch between them."),
     ("Simge üzerinde pencere önizlemesi", "Window previews on icons"),
