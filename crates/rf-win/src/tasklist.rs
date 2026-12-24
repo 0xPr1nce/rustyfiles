@@ -315,17 +315,52 @@ pub fn tasks() -> Vec<Task> {
     // long as it exists and is a task.
     let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
     let front = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }.0 as isize;
-    let mut asked: Vec<isize> = known.clone();
+    let mut asked = known.windows.clone();
     if front != 0 {
         asked.push(front);
     }
-    let out = with_known(out, &asked, |h| task_of(HWND(h as *mut _)));
-    *known = out.iter().map(|t| t.hwnd).collect();
+    let mut out = with_known(out, &asked, |h| task_of(HWND(h as *mut _)));
+    // Keep even the windows the app took off the taskbar: AddTab can bring them back without a window event (#5642).
+    known.windows.clear();
+    known.windows.extend(out.iter().map(|t| t.hwnd));
+    known.read_marks();
+    out.retain(|t| known.hidden.binary_search(&t.hwnd).is_err());
     out
 }
 
-/// The windows the last listing gave (with those kept by [`with_known`]).
-static KNOWN: std::sync::Mutex<Vec<isize>> = std::sync::Mutex::new(Vec::new());
+/// ITaskbarList::DeleteTab leaves this property even on an APPWINDOW (#5642). It is undocumented: a missing
+/// or unreadable property gives null, so on systems without it the usual window rules still decide.
+pub(crate) fn off_taskbar(hwnd: isize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::GetPropW;
+    !unsafe { GetPropW(HWND(hwnd as *mut _), windows::core::w!("ITaskList_Deleted")) }.0.is_null()
+}
+
+#[derive(Default)]
+struct Known {
+    windows: Vec<isize>,
+    hidden: Vec<isize>,
+    revision: u64,
+}
+
+static KNOWN: std::sync::LazyLock<std::sync::Mutex<Known>> = std::sync::LazyLock::new(Default::default);
+
+impl Known {
+    // A notification or media command can call tasks() between a DeleteTab and the next check (#5642).
+    // Remember changes even when another caller saw them first. Z-order alone is not a change.
+    fn read_marks(&mut self) {
+        let mut hidden: Vec<_> = self.windows.iter().copied().filter(|&h| off_taskbar(h)).collect();
+        hidden.sort_unstable();
+        if self.hidden != hidden {
+            self.hidden = hidden;
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    fn changed_since(&mut self, seen: &mut u64) -> bool {
+        self.read_marks();
+        std::mem::replace(seen, self.revision) != self.revision
+    }
+}
 
 /// `listed`, then each of `known` it lacks that `check` still finds a task (in `known`'s order, no window twice).
 fn with_known(mut listed: Vec<Task>, known: &[isize], check: impl Fn(isize) -> Option<Task>) -> Vec<Task> {
@@ -461,9 +496,22 @@ pub fn watch(on_change: impl Fn(Changes) + Send + 'static) -> anyhow::Result<Tas
     })?;
     let thread = ready_rx.recv_timeout(Duration::from_secs(5))?;
     std::thread::Builder::new().name("rf-taskwatch-coalesce".into()).spawn(move || {
-        while let Ok(first) = rx.recv() {
+        // DeleteTab and AddTab need not show, hide or activate the window. Check only the last listing's
+        // properties once a second, also when unrelated events keep arriving. No enumeration while idle.
+        let interval = Duration::from_secs(1);
+        let mut next = std::time::Instant::now() + interval;
+        let mut seen = 0;
+        loop {
             let mut c = Changes::default();
-            classify(first, &mut c);
+            match rx.recv_timeout(next.saturating_duration_since(std::time::Instant::now())) {
+                Ok(first) => classify(first, &mut c),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(_) => return,
+            }
+            if std::time::Instant::now() >= next {
+                next = std::time::Instant::now() + interval;
+                c.list |= KNOWN.lock().unwrap_or_else(|e| e.into_inner()).changed_since(&mut seen);
+            }
             let until = std::time::Instant::now() + Duration::from_millis(16);
             loop {
                 let left = until.saturating_duration_since(std::time::Instant::now());
@@ -580,6 +628,50 @@ mod tests {
         assert_eq!(wrong_found, None, "the lookup does not select a different executable");
         assert!(latency < Duration::from_millis(500), "reported after {latency:?}");
         eprintln!("new window reported after {latency:?}");
+    }
+
+    #[test]
+    fn a_window_can_leave_the_taskbar_and_come_back_without_hiding() {
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, RemovePropW, SW_SHOWNOACTIVATE, SetPropW, ShowWindow, WS_POPUP};
+        use windows::core::w;
+        // A desktop pet can request APPWINDOW and then call DeleteTab (#5642). Set the mark on our own
+        // window so the test needs neither Explorer nor a Windows version that implements it this way.
+        unsafe {
+            let h = CreateWindowExW(WS_EX_APPWINDOW, w!("STATIC"), w!("rf pet"), WS_POPUP, -4000, -4000, 100, 100, None, None, None, None).unwrap();
+            let id = h.0 as isize;
+            let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+            let listed = || tasks().iter().any(|t| t.hwnd == id);
+            let switchable = || {
+                use crate::switcher::{rules, source};
+                let facts = source::gather();
+                let (chosen, _) = rules::select(&facts, &Default::default(), Default::default());
+                chosen.iter().any(|c| facts[c.index].hwnd == id)
+            };
+            assert!(listed());
+            assert!(switchable());
+            let mut known = Known { windows: vec![id], ..Default::default() };
+            let mut seen = 0;
+            assert!(!known.changed_since(&mut seen));
+            SetPropW(h, w!("ITaskList_Deleted"), Some(HANDLE(std::ptr::dangling_mut()))).unwrap();
+            assert!(!listed());
+            assert!(!switchable());
+            known.read_marks();
+            assert!(known.changed_since(&mut seen), "another listing cannot consume DeleteTab");
+            assert!(!known.changed_since(&mut seen));
+            RemovePropW(h, w!("ITaskList_Deleted")).unwrap();
+            assert!(listed());
+            assert!(switchable());
+            known.read_marks();
+            assert!(known.changed_since(&mut seen), "another listing cannot consume AddTab");
+            assert!(!known.changed_since(&mut seen));
+            // A slower watcher missed both transitions, but its consumer may have listed the window in between.
+            let mut slower = 0;
+            assert!(known.changed_since(&mut slower));
+            assert!(!known.changed_since(&mut slower));
+            let _ = DestroyWindow(h);
+            assert!(!off_taskbar(id), "an unreadable mark is not a reason to hide a window");
+        }
     }
 
     #[test]

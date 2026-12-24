@@ -109,6 +109,7 @@ fn facts_of(h: HWND) -> WindowFacts {
     if !visible {
         return f;
     }
+    f.off_taskbar = crate::tasklist::off_taskbar(raw);
     f.cloak = cloak_bits(h);
     f.minimized = unsafe { IsIconic(h) }.as_bool();
     f.class = class_of(h);
