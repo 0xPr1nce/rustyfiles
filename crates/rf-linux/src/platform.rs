@@ -1459,18 +1459,22 @@ pub mod fileactions {
     }
 
     /// Installs a font for this user, as Windows' "Install" does without administrator rights: a copy in the user's font folder
-    /// (`$XDG_DATA_HOME/fonts`, else `~/.local/share/fonts`), where fontconfig looks, and the font cache built again so programs
-    /// started from now on see it. A font of that name already there is kept. The menu entry used to end in "not implemented".
+    /// (`$XDG_DATA_HOME/fonts`, else `~/.local/share/fonts`), where fontconfig looks. [`fonts_changed`] builds the font cache
+    /// again, once after the last font. A font of that name already there is kept. The menu entry used to end in "not implemented".
     pub fn install_font_for_user(path: &Path) -> anyhow::Result<PathBuf> {
         let dir = dirs::font_dir().ok_or_else(|| anyhow::anyhow!("no font folder for this user"))?;
-        let dest = install_font_into(path, &dir)?;
+        install_font_into(path, &dir)
+    }
+
+    /// Builds the font cache again so programs started from now on see the new fonts.
+    pub fn fonts_changed() {
+        let Some(dir) = dirs::font_dir() else { return };
         // (without fc-cache the font is found at the next cache refresh; nothing is lost when the program is missing)
         match std::process::Command::new("fc-cache").arg(&dir).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status() {
             Ok(s) if !s.success() => log::warn!("fc-cache {}: {s}", dir.display()),
             Err(e) => log::warn!("fc-cache: {e}"),
             Ok(_) => {}
         }
-        Ok(dest)
     }
 
     /// Copies the font file into `dir` under its own name, unless a file of that name is there; the path it has there.

@@ -814,14 +814,22 @@ impl FolderView {
             v.push(Item::action(t!("Yazı tipini yükle"), icon(L::Type), move |w, cx| {
                 let fonts = fonts.clone();
                 let title = format!("{} {}", t!("Yazı tipi yükleniyor:"), crate::i18n::items(fonts.len()));
-                crate::status_center::start_with(cx, title, move |_| {
-                    for f in &fonts {
+                crate::status_center::start_with(cx, title, move |t| {
+                    let total = fonts.len() as u32;
+                    let installed = fonts.iter().enumerate().try_for_each(|(done, f)| {
+                        // Cancel stops between two fonts (issue 5672)
+                        if t.cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                            return Ok(());
+                        }
+                        (t.on_progress)(total, done as u32, f.file_name().map(|n| n.to_string_lossy().into_owned()));
                         // (a font inside an archive is installed from a copy extracted first)
                         let real = if f.exists() { Some(f.clone()) } else { crate::archive_view::real_copy(f) };
                         let real = real.ok_or_else(|| anyhow::anyhow!("{}", t!("Arşivden çıkarılamadı")))?;
-                        rf_win::fileactions::install_font_for_user(&real)?;
-                    }
-                    Ok(true)
+                        rf_win::fileactions::install_font_for_user(&real).map(drop)
+                    });
+                    // (also after a failure: the fonts before it are installed)
+                    rf_win::fileactions::fonts_changed();
+                    installed.map(|()| !t.cancel.load(std::sync::atomic::Ordering::Relaxed))
                 }, None);
                 let _ = w;
             }));
