@@ -3877,6 +3877,9 @@ pub const EN: &[(&str, &str)] = &[
     ("Seslerin dalga biçimi", "Sound waveforms"),
     ("Izgarada, ses dosyalarının kutucuğunda. Çalma açıkken dalga biçimi boyunca ilerleyerek seste ileri geri gidebilirsiniz.", "In the grid, on a sound file's tile. With playing on, move along the waveform to skip through the sound."),
     ("Göster ve işaretçi üzerindeyken çal", "Show, and play under the pointer"),
+    ("F3D bu modeli açamadı", "F3D could not open this model"),
+    ("3B modelleri F3D ile göster", "Show 3D models with F3D"),
+    ("rustyfiles'ın kendisinin çizmediği türler için (STEP, USD gibi). Ücretsiz F3D programı (f3d.app) kurulu olmalıdır; açık olduğu sürece bir işlemci çekirdeğini meşgul eder.", "For the types rustyfiles does not draw itself (such as STEP and USD). Needs the free program F3D (f3d.app), which keeps one processor core busy while it is open."),
     ("Yeni sekme  (Ctrl+T) · sağ tık: tüm sekmeler", "New tab  (Ctrl+T) · right-click: all tabs"),
     // Disk usage's Duplicates tab (issue 1378)
     ("Kullanım", "Usage"),
