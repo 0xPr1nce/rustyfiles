@@ -2247,6 +2247,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Kullanılamıyor", "Unavailable"),
     ("Pil tasarrufu", "Battery saver"),
     ("Şarj oluyor", "Charging"),
+    ("Rounder Start logo", "Rounder Start logo"),
+    ("The outer corners of the Start button's logo are clearly rounded.", "The outer corners of the Start button's logo are clearly rounded."),
     ("Prize takılı", "Plugged in"),
     // (written in English in both places, the Turkish is the maintainer's to give)
     ("Battery as a filled block", "Battery as a filled block"),
