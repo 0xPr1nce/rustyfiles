@@ -1845,6 +1845,8 @@ pub struct Settings {
     pub home_as_this_pc: bool,
     /// The disk usage page's list, as wide as its divider was last dragged.
     pub disk_list_width: f32,
+    /// A button on the command bar that measures every folder listed (not shown while `calculate_folder_sizes` is on).
+    pub folder_sizes_button: bool,
     /// The preview pane measures a selected folder's size only when its "Calculate size" button is pressed (off: at once). Discussion
     /// 1127: selecting a big folder or a network one walked all of it.
     pub preview_folder_size_on_request: bool,
@@ -2776,6 +2778,7 @@ impl Default for Settings {
             search_as_you_type: false,
             home_as_this_pc: false,
             disk_list_width: 430.,
+            folder_sizes_button: false,
             preview_folder_size_on_request: false,
             preview_compare: false,
             folder_sizes_on_network: true,

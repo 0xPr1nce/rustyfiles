@@ -5637,6 +5637,19 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
 
     v.push(card(
         p,
+        L::Ruler,
+        t!("Tüm klasör boyutları için düğme"),
+        Some(t!("Komut çubuğuna, listedeki tüm klasörlerin boyutunu hesaplayan bir düğme koyar. Boyutlar kendiliğinden hesaplanırken görünmez.")),
+        // (no button while sizes are calculated by themselves: the switch stands off and greyed, and what was chosen is kept
+        // for when they are not)
+        if s.calculate_folder_sizes {
+            div().opacity(0.42).child(switch("calc-sizes-button", p, false, |_, _| {})).into_any_element()
+        } else {
+            sw("calc-sizes-button", p, s.folder_sizes_button, |s, v| s.folder_sizes_button = v)
+        },
+    ));
+    v.push(card(
+        p,
         L::Network,
         t!("Ağ sürücülerinde de hesapla"),
         Some(t!("Kapalıyken klasör boyutları yalnızca bu bilgisayarın sürücülerinde hesaplanır; ağ paylaşımları yorulmaz")),
