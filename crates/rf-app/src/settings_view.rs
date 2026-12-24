@@ -4086,6 +4086,10 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 vec![(0u8, t!("Sade gri").to_string()), (20, "20 %".to_string()), (35, "35 %".to_string()), (50, "50 %".to_string())],
                 |s, v| s.selection_accent = v,
             ),
+            L::MoveVertical,
+            t!("Son öğenin ötesine kaydır"),
+            Some(t!("Pencereye sığmayan bir liste, son satırı en üste gelene kadar kaydırılabilir. Altında kalan boş yere sağ tıklayabilir veya dosya bırakabilirsiniz.")),
+            sw("scroll-past-end", p, s.scroll_past_end, |s, v| s.scroll_past_end = v),
         )),
         (ag(AppearanceGroup::Files), card(
             p,

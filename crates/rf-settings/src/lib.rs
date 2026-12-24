@@ -1644,6 +1644,10 @@ pub struct Settings {
     /// percent; 0 is the quiet grey fill (issue 5235: the selected item was hard to find in a long list). 0 by default.
     #[serde(default)]
     pub selection_accent: u8,
+    /// "Scroll past the last item": a list longer than the window scrolls on until its last line stands at the top, as code editors
+    /// do, with empty room under it to right-click or to drop files on (issue 5574). Off unless chosen.
+    #[serde(default)]
+    pub scroll_past_end: bool,
     /// "Recent changes heatmap" (Sort and group menu, Settings → Appearance): every item's box is lightly tinted by how recently it
     /// was modified or created, on One Commander's scale: red for what changed just now, through orange, yellow, green and blue, to
     /// violet for five years ago, so what changed lately stands out. Off by default.
@@ -2749,6 +2753,7 @@ impl Default for Settings {
             compact_items: false,
             alternating_rows: false,
             selection_accent: 0,
+            scroll_past_end: false,
             heatmap: false,
             heatmap_style: HeatStyle::Row,
             tile_name_lines: 2,
