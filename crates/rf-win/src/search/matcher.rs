@@ -9,7 +9,7 @@ pub(crate) fn fold(s: &str) -> Vec<char> {
     rf_core::entry::fold_search_chars(s)
 }
 
-pub(crate) enum Matcher {
+pub enum Matcher {
     All,
     Substr {
         chars: Vec<char>,
@@ -24,7 +24,7 @@ pub(crate) enum Matcher {
 }
 
 impl Matcher {
-    pub(crate) fn new(pattern: &str) -> Self {
+    pub fn new(pattern: &str) -> Self {
         if rf_core::namefilter::has_ext_word(pattern) {
             let f = rf_core::namefilter::parse(pattern);
             return Matcher::Ext(Box::new(Matcher::new(&f.name)), f);
@@ -44,7 +44,7 @@ impl Matcher {
         }
     }
 
-    pub(crate) fn is_match(&self, name: &str) -> bool {
+    pub fn is_match(&self, name: &str) -> bool {
         match self {
             Matcher::All => true,
             Matcher::Substr { chars, ascii } => {

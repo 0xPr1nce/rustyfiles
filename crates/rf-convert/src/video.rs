@@ -313,6 +313,67 @@ pub fn mp3_kbps(quality: VideoQuality) -> u32 {
     }
 }
 
+/// An NV12 picture as a decoder gives it: rows of `stride` bytes, the colour plane after `coded_height` rows, of which `width` x
+/// `height` are the picture.
+pub struct Nv12<'a> {
+    pub data: &'a [u8],
+    pub stride: usize,
+    pub coded_height: usize,
+    pub width: usize,
+    pub height: usize,
+}
+
+/// `src` turned `rotation` degrees clockwise (0, 90, 180 or 270) and resized to `dw` x `dh` (both even), packed without padding.
+/// For the pictures Windows' video processor cannot turn or resize itself (issue 3479: 10-bit video came out green).
+pub fn reshape_nv12(src: &Nv12, rotation: u32, dw: usize, dh: usize) -> Option<Vec<u8>> {
+    let need = src.stride.checked_mul(src.coded_height + src.height / 2)?;
+    if src.width < 2 || src.height < 2 || dw < 2 || dh < 2 || src.stride < src.width || src.coded_height < src.height || src.data.len() < need {
+        return None;
+    }
+    let mut out = vec![0u8; dw * dh * 3 / 2];
+    let (luma, colour) = out.split_at_mut(dw * dh);
+    reshape_plane(&src.data[..], src.stride, (src.width, src.height), 1, rotation, luma, (dw, dh));
+    reshape_plane(&src.data[src.stride * src.coded_height..], src.stride, (src.width / 2, src.height / 2), 2, rotation, colour, (dw / 2, dh / 2));
+    Some(out)
+}
+
+/// One plane of `channels` bytes a pixel, sampled bilinearly.
+fn reshape_plane(src: &[u8], stride: usize, (w, h): (usize, usize), channels: usize, rotation: u32, out: &mut [u8], (dw, dh): (usize, usize)) {
+    let turned = rotation == 90 || rotation == 270;
+    let (uw, uh) = if turned { (h, w) } else { (w, h) };
+    // the two source pixels round a place along an upright axis, and the second one's share in 256ths
+    let spots = |n: usize, from: usize| -> Vec<(usize, usize, u32)> {
+        (0..n)
+            .map(|i| {
+                let at = ((i as f64 + 0.5) * from as f64 / n as f64 - 0.5).clamp(0.0, (from - 1) as f64);
+                let a = at as usize;
+                (a, (a + 1).min(from - 1), ((at - a as f64) * 256.0) as u32)
+            })
+            .collect()
+    };
+    let (xs, ys) = (spots(dw, uw), spots(dh, uh));
+    // where the upright pixel (x, y) lies in the source
+    let index = |x: usize, y: usize| {
+        let (sx, sy) = match rotation {
+            90 => (y, h - 1 - x),
+            180 => (w - 1 - x, h - 1 - y),
+            270 => (w - 1 - y, x),
+            _ => (x, y),
+        };
+        sy * stride + sx * channels
+    };
+    for (row, &(y0, y1, fy)) in out.chunks_exact_mut(dw * channels).zip(&ys) {
+        for (px, &(x0, x1, fx)) in row.chunks_exact_mut(channels).zip(&xs) {
+            let (a, b, c, d) = (index(x0, y0), index(x1, y0), index(x0, y1), index(x1, y1));
+            for (k, v) in px.iter_mut().enumerate() {
+                let top = src[a + k] as u32 * (256 - fx) + src[b + k] as u32 * fx;
+                let bottom = src[c + k] as u32 * (256 - fx) + src[d + k] as u32 * fx;
+                *v = ((top * (256 - fy) + bottom * fy + 32_768) >> 16) as u8;
+            }
+        }
+    }
+}
+
 /// The frames a second a GIF of a video `duration_secs` long gets: what was asked for, less when that would pass [`GIF_MAX_FRAMES`]
 /// (never below 1). An unknown length (0) keeps the asked rate.
 pub fn gif_fps(asked: u32, duration_secs: f64) -> f64 {
@@ -632,5 +693,38 @@ mod tests {
         assert_eq!(out, [b, a].concat());
         assert_eq!(rotate_rgba(&src, 2, 1, 0).2, src);
         assert_eq!(rotate_rgba(&src, 2, 1, 360).2, src);
+    }
+}
+
+#[cfg(test)]
+mod reshape_tests {
+    use super::{Nv12, reshape_nv12};
+
+    /// 4x2 picture with a stride of 6 and two rows of padding under it.
+    fn source() -> Vec<u8> {
+        let mut d = vec![0u8; 6 * 4 + 6];
+        d[..4].copy_from_slice(&[1, 2, 3, 4]);
+        d[6..10].copy_from_slice(&[5, 6, 7, 8]);
+        d[24..28].copy_from_slice(&[10, 20, 30, 40]);
+        d
+    }
+
+    fn run(rotation: u32, dw: usize, dh: usize) -> Vec<u8> {
+        let d = source();
+        reshape_nv12(&Nv12 { data: &d, stride: 6, coded_height: 4, width: 4, height: 2 }, rotation, dw, dh).unwrap()
+    }
+
+    #[test]
+    fn padding_is_dropped_and_pictures_turn_clockwise() {
+        assert_eq!(run(0, 4, 2), [1, 2, 3, 4, 5, 6, 7, 8, 10, 20, 30, 40]);
+        assert_eq!(run(180, 4, 2), [8, 7, 6, 5, 4, 3, 2, 1, 30, 40, 10, 20]);
+        assert_eq!(run(90, 2, 4), [5, 1, 6, 2, 7, 3, 8, 4, 10, 20, 30, 40]);
+        assert_eq!(run(270, 2, 4), [4, 8, 3, 7, 2, 6, 1, 5, 30, 40, 10, 20]);
+    }
+
+    #[test]
+    fn a_short_buffer_is_refused() {
+        let d = [0u8; 10];
+        assert!(reshape_nv12(&Nv12 { data: &d, stride: 4, coded_height: 4, width: 4, height: 4 }, 0, 4, 4).is_none());
     }
 }
