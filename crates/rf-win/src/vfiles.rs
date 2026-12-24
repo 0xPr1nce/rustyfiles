@@ -72,7 +72,7 @@ const ATTRIBUTE_DIRECTORY: u32 = 0x10;
 pub fn parse_group(bytes: &[u8]) -> Vec<Item> {
     parse_group_as(bytes, DESCRIPTOR, |d| {
         let name: Vec<u16> = d[72..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
-        String::from_utf16_lossy(&name).into_owned()
+        String::from_utf16_lossy(&name)
     })
 }
 
