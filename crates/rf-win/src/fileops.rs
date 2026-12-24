@@ -282,6 +282,9 @@ fn final_after_quiet(aborted: bool, failures: &[HRESULT]) -> bool {
     aborted && !failures.iter().any(|h| needs_rights(*h) || in_use(*h))
 }
 
+/// How many times a held item is tried again, 250, 500 and 750 ms apart, before the user is asked.
+const IN_USE_QUIET_TRIES: u64 = 3;
+
 /// A delete or a move with the shell's error windows off (`FOF_NOERRORUI`). When items another program holds were left, the app is
 /// asked (`Tracker::in_use`, its own "in use" window, which may close those programs) and the items still there are tried again;
 /// when other items failed (one that needs administrator rights), the ones still there go once more through the engine with its own
@@ -294,6 +297,9 @@ fn quietly(
     tracker: Arc<Tracker>,
     run: impl Fn(&[PathBuf], u32, Arc<Tracker>) -> anyhow::Result<bool>,
 ) -> anyhow::Result<bool> {
+    // Silent tries before the "in use" window (issue 5631): the holder is often gone a moment later, and can be this program
+    // itself, still reading the picture it was about to delete.
+    let mut quiet_tries = 0;
     loop {
         tracker.failures.lock().unwrap().clear();
         let r = run(&items, FOF_NOERRORUI.0 as u32, tracker.clone());
@@ -308,6 +314,17 @@ fn quietly(
         // `final_after_quiet`).
         let codes: Vec<HRESULT> = failures.iter().map(|(h, _)| *h).collect();
         if final_after_quiet(matches!(&r, Ok(false)), &codes) {
+            // Nobody said no: the engine gave up by itself, and with its error windows off only we can say so (a move into a
+            // place that refuses it ended as "Cancelled", with nothing moved and nothing in the log, as issue 5084 tells of a phone).
+            if matches!(&r, Ok(false)) && !codes.iter().any(|h| declined(*h)) {
+                let (hr, item) = &failures[0];
+                log::warn!("{held:?}: the engine gave up: {} failure(s) {:?}", failures.len(), codes);
+                let e = anyhow::Error::from(windows::core::Error::from_hresult(*hr));
+                return Err(match item.as_ref().and_then(|p| p.file_name()) {
+                    Some(name) => e.context(name.to_string_lossy().into_owned()),
+                    None => e,
+                });
+            }
             return r;
         }
         let left: Vec<PathBuf> = items.iter().filter(|p| std::fs::symlink_metadata(p).is_ok()).cloned().collect();
@@ -317,6 +334,12 @@ fn quietly(
         }
         if failures.iter().any(|(h, _)| in_use(*h)) {
             if let Some(ask) = &tracker.in_use {
+                if quiet_tries < IN_USE_QUIET_TRIES {
+                    quiet_tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(250 * quiet_tries));
+                    items = left;
+                    continue;
+                }
                 if ask(&left, held) {
                     items = left;
                     continue;
@@ -1213,6 +1236,51 @@ mod tests {
         assert!(final_after_quiet(false, &[ERROR_CANCELLED.to_hresult()]));
         assert!(final_after_quiet(true, &[HRESULT(0x80004005_u32 as i32)]), "aborted for a reason no second pass cures");
         assert!(!final_after_quiet(false, &[HRESULT(0x80004005_u32 as i32)]));
+    }
+
+    /// A move the engine gave up on ended as "Cancelled", with nothing moved, no error and no log line (see issue 5084).
+    #[test]
+    fn a_move_the_engine_gave_up_on_is_an_error_and_a_decline_is_not() {
+        use windows::Win32::Foundation::E_FAIL;
+        let ends_with = |hr: HRESULT| {
+            let t = Arc::new(Tracker::new(Box::new(|_, _, _| {}), Arc::new(AtomicBool::new(false))));
+            quietly(vec![r"C:\music\a.mp3".into()], Held::Move, 0, t, |items, _, t| {
+                t.failures.lock().unwrap().push((hr, Some(items[0].clone())));
+                Ok(false)
+            })
+        };
+        let e = ends_with(E_FAIL).unwrap_err();
+        assert_eq!(e.downcast_ref::<windows::core::Error>().map(|e| e.code()), Some(E_FAIL));
+        assert!(format!("{e:#}").contains("a.mp3"), "{e:#}");
+        assert!(!ends_with(COPYENGINE_E_USER_CANCELLED).unwrap(), "the user said No");
+    }
+
+    /// Issue 5631: an item held for a moment (by our own preview, too) is deleted on a later try with no question; one that
+    /// stays held is still asked about.
+    #[test]
+    fn a_short_hold_is_waited_out_before_the_in_use_window() {
+        let file = std::env::temp_dir().join(format!("rf-held-{}", std::process::id()));
+        std::fs::write(&file, b"x").unwrap();
+        let run_with = |held_for: u32| {
+            let asked = Arc::new(std::sync::atomic::AtomicU32::new(0));
+            let mut t = Tracker::new(Box::new(|_, _, _| {}), Arc::new(AtomicBool::new(false)));
+            let a = asked.clone();
+            t.in_use = Some(Box::new(move |_, _| {
+                a.fetch_add(1, Ordering::Relaxed);
+                false
+            }));
+            let passes = std::sync::atomic::AtomicU32::new(0);
+            let r = quietly(vec![file.clone()], Held::Delete, 0, Arc::new(t), |items, _, t| {
+                if passes.fetch_add(1, Ordering::Relaxed) < held_for {
+                    t.failures.lock().unwrap().push((HRESULT(0x80070020_u32 as i32), Some(items[0].clone())));
+                }
+                Ok(true)
+            });
+            (r.is_ok(), asked.load(Ordering::Relaxed))
+        };
+        assert_eq!(run_with(1), (true, 0));
+        assert_eq!(run_with(u32::MAX), (false, 1));
+        std::fs::remove_file(&file).unwrap();
     }
 
     /// Issue 2832: the engine's "permanently delete?" answered "No" must be known from a failure worth retrying (an item another
