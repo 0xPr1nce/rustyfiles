@@ -5255,6 +5255,20 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     v.push(card(p, L::SquarePlus, t!("Klasörleri yeni sekmede aç"), None, sw("dir-newtab", p, s.open_folders_in_new_tab, |s, v| s.open_folders_in_new_tab = v)));
     v.push(card(
         p,
+        L::Bookmark,
+        t!("Yer imlerini yeni sekmede aç"),
+        Some(t!("Yer imleri çubuğundaki bir klasöre tıklamak onu öndeki sekmenin yerine yeni bir sekmede açar.")),
+        sw("bookmarks-newtab", p, s.bookmarks_in_new_tab, |s, v| s.bookmarks_in_new_tab = v),
+    ));
+    v.push(card(
+        p,
+        L::PanelLeft,
+        t!("Kenar çubuğundakileri yeni sekmede aç"),
+        Some(t!("Kenar çubuğundaki bir yere ya da klasör ağacındaki bir klasöre tıklamak onu öndeki sekmenin yerine yeni bir sekmede açar.")),
+        sw("sidebar-newtab", p, s.sidebar_in_new_tab, |s, v| s.sidebar_in_new_tab = v),
+    ));
+    v.push(card(
+        p,
         L::ClipboardPaste,
         t!("Yapıştırılan resmin biçimi"),
         Some(t!("Panodaki resim dosya olarak yapıştırıldığında kaydedileceği biçim. PNG kayıpsız; JPG ve WebP daha küçük dosya verir.")),
