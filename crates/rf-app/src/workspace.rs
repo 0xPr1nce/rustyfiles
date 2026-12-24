@@ -3682,6 +3682,12 @@ impl Workspace {
                 }
             }
             FolderEvent::CloseDirectLook => this.close_direct_look(cx),
+            FolderEvent::Refreshed => {
+                if emitter.entity_id() == this.active_tab().entity_id() {
+                    this.preview.update(cx, |pv, _| pv.listing_refreshed());
+                    cx.notify();
+                }
+            }
             // (Windows' own Open / Save dialog closes on Escape: ours too, issue 389)
             FolderEvent::Escape => {
                 if this.picker.is_some() {
