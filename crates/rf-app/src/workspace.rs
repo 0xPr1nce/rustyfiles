@@ -8234,6 +8234,13 @@ impl Workspace {
                 div().text_xs().min_w_0().ml_2().truncate().text_color(if *problem { p.danger } else { p.text_secondary }).child(s.clone())
             }))
             .child(div().flex_1())
+            .child(
+                cmd("rb-group", L::ListTree, "Gruplandır", true)
+                    .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
+                        let at = ev.position();
+                        this.active_tab().clone().update(cx, |v, cx| v.bin_view(cx)).update(cx, |v, cx| v.group_menu(at, window, cx));
+                    })),
+            )
             .child(crate::text_menu::bin_search(&search, p))
             .child(
                 cmd("rb-settings", L::Settings, "Geri Dönüşüm Kutusu ayarları", true)

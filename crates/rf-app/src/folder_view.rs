@@ -1340,6 +1340,25 @@ fn sort_reads_size(sort: SortSpec, then: SortThen, group: GroupBy) -> bool {
     sort.key == SortKey::Size || group == GroupBy::Size || then.to_list().iter().any(|&(k, _)| k == SortKey::Size)
 }
 
+/// The groups of a list that is not a folder's own (the Recycle Bin, issue 5520): each heading with its entries, as places in
+/// `entries`, by the same rules and in the same order as in a folder. Inside a group the entries keep the order they come in.
+pub(crate) fn groups_of(entries: &[Entry], group: GroupBy) -> Vec<(String, Vec<usize>)> {
+    let as_they_come = Arc::new((0..entries.len() as u32).collect());
+    let view = view_from_sorted(entries, as_they_come, &Filter::default(), SortSpec::default(), SortThen::default(), group, None);
+    let mut out: Vec<(String, Vec<usize>)> = Vec::new();
+    for row in &view.rows {
+        match row {
+            Row::Header(label, n) => out.push((label.to_string(), Vec::with_capacity(*n))),
+            Row::Item(at) => {
+                if let Some((_, items)) = out.last_mut() {
+                    items.push(view.visible[*at] as usize);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The group of an entry (by its index) for the keys the entry alone can't give: its tag, its
 /// folder. Without it such a grouping puts everything in one nameless group.
 type Extra<'a> = Option<&'a dyn Fn(u32) -> (u32, String)>;
