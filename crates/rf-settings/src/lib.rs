@@ -172,6 +172,29 @@ pub enum HeatStyle {
     Column,
 }
 
+/// Which side the windows are laid out from (Settings → General, beside the language). Issue 4866: a Persian user wanted the
+/// menus in Persian with the sidebar on the left, as in English; anyone can as well choose right to left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum LayoutDirection {
+    /// The language's own direction: right to left for Arabic, Hebrew and Persian (the behaviour before the setting).
+    #[default]
+    Auto,
+    Ltr,
+    Rtl,
+}
+
+impl LayoutDirection {
+    /// Whether the windows are laid out right to left with this choice and the interface language `lang`.
+    pub fn is_rtl(self, lang: Lang) -> bool {
+        match self {
+            Self::Auto => lang.resolve().is_rtl(),
+            Self::Ltr => false,
+            Self::Rtl => true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum DatePref {
@@ -1181,6 +1204,8 @@ pub struct Settings {
     pub theme: ThemePref,
     /// UI language (`system` follows the Windows UI language).
     pub language: Lang,
+    /// Which side the windows are laid out from; automatic follows the language (issue 4866).
+    pub layout_direction: LayoutDirection,
     pub default_view: DefaultView,
     /// The size a folder without a layout of its own opens at (Discussion 730): the row size of Details and List, and the tile size
     /// of the grid, as indexes of their size steps (0 the smallest, 4 the largest).
@@ -2515,6 +2540,7 @@ impl Default for Settings {
         Self {
             theme: ThemePref::System,
             language: Lang::System,
+            layout_direction: LayoutDirection::Auto,
             default_view: DefaultView::Adaptive,
             default_row_size: 1,
             default_grid_size: 2,
@@ -3749,5 +3775,41 @@ mod thumbnail_tests {
         assert!(!s.thumbnails_for(true) && !s.thumbnails_for(false));
         s.hide_folder_thumbnails = false;
         assert!(!s.thumbnails_for(true) && !s.thumbnails_for(false));
+mod layout_direction_tests {
+    // (named, not `super::*`: the GPUI kit's own `test` attribute would stand in for the standard one)
+    use super::{Lang, LayoutDirection, Settings};
+
+    /// Issue 4866: the layout follows the language unless the user chose a side, and a settings file from before the choice
+    /// keeps today's behaviour.
+    #[test]
+    fn the_layout_direction_follows_the_language_unless_chosen() {
+        assert_eq!(Settings::default().layout_direction, LayoutDirection::Auto);
+        let old = Settings::parse_lenient("language = \"fa-IR\"\n").unwrap();
+        assert_eq!(old.layout_direction, LayoutDirection::Auto, "a file from before the setting: automatic");
+        for (dir, text) in [(LayoutDirection::Auto, "auto"), (LayoutDirection::Ltr, "ltr"), (LayoutDirection::Rtl, "rtl")] {
+            let s = Settings { layout_direction: dir, ..Default::default() };
+            let saved = toml::to_string_pretty(&s).unwrap();
+            assert!(saved.contains(&format!("layout_direction = \"{text}\"")), "{dir:?} is written as {text}");
+            assert_eq!(Settings::parse_lenient(&saved).unwrap().layout_direction, dir, "{dir:?} survives a save");
+        }
+        assert_eq!(Settings::parse_lenient("layout_direction = \"sideways\"\n").unwrap().layout_direction, LayoutDirection::Auto, "a wrong value: automatic");
+
+        let rtl_langs = ["ar", "he-IL", "fa-IR"].map(Lang::from_code);
+        let ltr_langs = [Lang::Tr, Lang::En, Lang::from_code("de-DE"), Lang::from_code("ja-JP")];
+        for l in rtl_langs {
+            assert!(l.is_rtl(), "{l:?}");
+            assert!(LayoutDirection::Auto.is_rtl(l), "automatic follows {l:?}");
+            assert!(!LayoutDirection::Ltr.is_rtl(l), "left to right wins over {l:?}");
+            assert!(LayoutDirection::Rtl.is_rtl(l));
+        }
+        for l in ltr_langs {
+            assert!(!LayoutDirection::Auto.is_rtl(l), "automatic follows {l:?}");
+            assert!(!LayoutDirection::Ltr.is_rtl(l));
+            assert!(LayoutDirection::Rtl.is_rtl(l), "right to left wins over {l:?}");
+        }
+        // "use the system setting" is the language Windows is in
+        assert_eq!(LayoutDirection::Auto.is_rtl(Lang::System), Lang::System.resolve().is_rtl());
+        assert!(!LayoutDirection::Ltr.is_rtl(Lang::System));
+        assert!(LayoutDirection::Rtl.is_rtl(Lang::System));
     }
 }

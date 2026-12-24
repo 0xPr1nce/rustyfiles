@@ -3939,6 +3939,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Numaralı sekmeye geç", "Switch to a numbered tab"),
     ("Listede gezinme", "Moving in the list"),
     ("Seçimi genişletme", "Extending the selection"),
+    // The layout direction chosen apart from the language (issue 4866)
+    ("Yerleşim yönü", "Layout direction"),
 ];
 
 
