@@ -1270,10 +1270,8 @@ impl Render for RecycleView {
         let measure_name = Rc::clone(&name_width);
         let col_head = |id: &'static str, label: &'static str, col: Col, width: Option<f32>, cx: &mut Context<Self>| {
             let name_width = Rc::clone(&name_width);
-            let resize = div()
-                .id(("rb-column-resize", col as usize))
+            let resize = crate::rtl::at_trailing_edge(div().id(("rb-column-resize", col as usize)), gpui::layout_rtl())
                 .absolute()
-                .right_0()
                 .top_0()
                 .w(px(8.))
                 .h_full()
@@ -1629,7 +1627,7 @@ impl Render for RecycleView {
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_press(cx)))
             .on_drag_move(cx.listener(|this, ev: &DragMoveEvent<Col>, _, cx| {
                 let Some(drag) = &this.column_resize else { return };
-                let width = drag.width + f32::from(ev.event.position.x - drag.start_x);
+                let width = drag.width + crate::rtl::widened(f32::from(drag.start_x), f32::from(ev.event.position.x), gpui::layout_rtl());
                 // Keep the Name width at the start of the drag so growing a column moves the columns after it.
                 this.name_width.get_or_insert(drag.name_width);
                 match drag.column {
