@@ -585,15 +585,72 @@ fn dock_in_charge(role: Role, dock_enabled: bool, dock_answers: bool) -> bool {
     dock_enabled && (role == Role::Dock || dock_answers)
 }
 
+/// Whether the background watcher should check disk for the HyperTask add-on: only while its shortcut setting is on.
+fn should_probe_hypertask(hypertask_key: bool) -> bool {
+    hypertask_key
+}
+
+/// Whether the primary file manager needs to ping the Dock's named pipe: only when the Dock is enabled and at least one
+/// shortcut or input panel could fall back to Main if the Dock stopped answering.
+fn should_probe_dock(
+    role: Role,
+    dock_enabled: bool,
+    default_fm: bool,
+    hypertask_ready: bool,
+    emoji_panel: bool,
+    shell_clip_panel: bool,
+) -> bool {
+    role == Role::Main && dock_enabled && (default_fm || hypertask_ready || emoji_panel || shell_clip_panel)
+}
+
+/// Whether the primary file manager needs to inspect the shell window owner: only when an input panel shortcut is enabled and
+/// the Dock is not already in charge of hosting it.
+fn should_probe_mode(role: Role, dock_in_charge: bool, emoji_panel: bool, shell_clip_panel: bool) -> bool {
+    role == Role::Main && !dock_in_charge && (emoji_panel || shell_clip_panel)
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct ProbeFlags {
+    dock_enabled: bool,
+    hypertask_key: bool,
+    emoji_panel: bool,
+    shell_clip_panel: bool,
+}
+
+impl ProbeFlags {
+    fn from_settings(s: &Settings) -> Self {
+        Self {
+            dock_enabled: s.dock_enabled,
+            hypertask_key: s.hypertask_key,
+            emoji_panel: s.emoji_panel,
+            shell_clip_panel: s.shell_clip_panel,
+        }
+    }
+}
+
 pub fn on_settings(cx: &mut App) {
     apply(cx, Role::Dock);
+    wake_watch_if_needed(cx);
 }
 
 struct Watch {
     _poll: Task<()>,
     _settings: Option<Subscription>,
+    wake: futures::channel::mpsc::UnboundedSender<()>,
+    last_flags: ProbeFlags,
 }
 impl Global for Watch {}
+
+fn wake_watch_if_needed(cx: &mut App) {
+    let Some(flags) = cx.try_global::<Settings>().map(ProbeFlags::from_settings) else { return };
+    if cx.has_global::<Watch>() {
+        let w = cx.global_mut::<Watch>();
+        if w.last_flags != flags {
+            w.last_flags = flags;
+            let _ = w.wake.unbounded_send(());
+        }
+    }
+}
 
 pub fn watch_main(cx: &mut App) {
     watch(cx, Role::Main);
@@ -604,19 +661,38 @@ pub fn watch_main(cx: &mut App) {
 }
 
 pub fn watch(cx: &mut App, role: Role) {
+    let (wake, mut wakes) = futures::channel::mpsc::unbounded::<()>();
+    let last_flags = cx.try_global::<Settings>().map(ProbeFlags::from_settings).unwrap_or_default();
     // The Dock already applies each settings reload. Only the promoted primary
     // needs an observer to release a local switch without waiting for the pipe.
-    let settings = (role == Role::Main).then(|| cx.observe_global::<Settings>(|cx| apply(cx, Role::Main)));
+    let settings = (role == Role::Main).then(|| {
+        cx.observe_global::<Settings>(|cx| {
+            apply(cx, Role::Main);
+            wake_watch_if_needed(cx);
+        })
+    });
     let poll = cx.spawn(async move |cx| {
         loop {
-            let dock = cx.update(|cx| cx.try_global::<Settings>().is_some_and(|s| s.dock_enabled));
+            let flags = cx.update(|cx| cx.try_global::<Settings>().map(ProbeFlags::from_settings).unwrap_or_default());
             let now = cx.background_executor().spawn(async move {
-                Probes {
-                    default_fm: rf_win::default_fm::is_enabled(rf_win::default_fm::CLASSES),
-                    hypertask: crate::addons::program("hypertask").is_some(),
-                    dock_answers: role != Role::Main || !dock || crate::dock::control::is_running(),
-                    mode: (role == Role::Main).then(rf_win::shellhost::mode::detect),
-                }
+                let default_fm = rf_win::default_fm::is_enabled(rf_win::default_fm::CLASSES);
+                let hypertask = should_probe_hypertask(flags.hypertask_key) && crate::addons::program("hypertask").is_some();
+                let dock_answers = !should_probe_dock(
+                    role,
+                    flags.dock_enabled,
+                    default_fm,
+                    hypertask,
+                    flags.emoji_panel,
+                    flags.shell_clip_panel,
+                ) || crate::dock::control::is_running();
+                let mode = should_probe_mode(
+                    role,
+                    dock_in_charge(role, flags.dock_enabled, dock_answers),
+                    flags.emoji_panel,
+                    flags.shell_clip_panel,
+                )
+                .then(rf_win::shellhost::mode::detect);
+                Probes { default_fm, hypertask, dock_answers, mode }
             }).await;
             cx.update(|cx| {
                 let changed = cx.try_global::<Probes>() != Some(&now);
@@ -626,10 +702,17 @@ pub fn watch(cx: &mut App, role: Role) {
                     apply(cx, role);
                 }
             });
-            cx.background_executor().timer(Duration::from_secs(4)).await;
+            let timer = std::pin::pin!(cx.background_executor().timer(Duration::from_secs(4)));
+            match futures::future::select(timer, wakes.next()).await {
+                futures::future::Either::Left(_) => {}
+                futures::future::Either::Right((None, _)) => break,
+                futures::future::Either::Right((Some(()), _)) => {
+                    while wakes.try_recv().is_ok() {}
+                }
+            }
         }
     });
-    cx.set_global(Watch { _poll: poll, _settings: settings });
+    cx.set_global(Watch { _poll: poll, _settings: settings, wake, last_flags });
 }
 
 fn eligible(role: Role, dock: bool, mode: Option<ShellMode>) -> bool {
@@ -880,6 +963,33 @@ mod win_e_tests {
         assert!(!super::dock_in_charge(Role::Main, true, false) && super::dock_in_charge(Role::Main, true, true));
         assert!(super::dock_in_charge(Role::Dock, true, false), "the dock itself never waits for itself");
         assert!(!super::dock_in_charge(Role::Main, false, true));
+    }
+
+    #[test]
+    fn idle_probes_are_gated_to_features_that_need_them() {
+        use super::{should_probe_dock, should_probe_hypertask, should_probe_mode};
+
+        // HyperTask disk probe only runs while its shortcut setting is on.
+        assert!(!should_probe_hypertask(false));
+        assert!(should_probe_hypertask(true));
+
+        // Dock pipe ping never runs in the Dock itself or when the Dock is disabled.
+        assert!(!should_probe_dock(Role::Dock, true, true, true, true, true));
+        assert!(!should_probe_dock(Role::Main, false, true, true, true, true));
+
+        // In Main with Dock enabled, ping only if at least one feature could fall back to Main.
+        assert!(!should_probe_dock(Role::Main, true, false, false, false, false), "all fallback features off: skip pipe ping");
+        assert!(should_probe_dock(Role::Main, true, true, false, false, false), "default_fm needs Win+E failover");
+        assert!(should_probe_dock(Role::Main, true, false, true, false, false), "installed HyperTask needs Ctrl+Shift+Esc failover");
+        assert!(should_probe_dock(Role::Main, true, false, false, true, false), "emoji_panel needs Win+. failover");
+        assert!(should_probe_dock(Role::Main, true, false, false, false, true), "shell_clip_panel needs Win+V failover");
+
+        // Shell mode probe in Main only runs when an input panel is enabled and the Dock is not in charge.
+        assert!(!should_probe_mode(Role::Dock, false, true, true));
+        assert!(!should_probe_mode(Role::Main, false, false, false));
+        assert!(!should_probe_mode(Role::Main, true, true, true), "dock in charge: Main is not eligible for the panel");
+        assert!(should_probe_mode(Role::Main, false, true, false));
+        assert!(should_probe_mode(Role::Main, false, false, true));
     }
 }
 
