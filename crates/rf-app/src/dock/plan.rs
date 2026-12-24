@@ -42,6 +42,8 @@ const WEATHER_CHAR: f32 = 8.5;
 /// What one character of the condition line under the temperature takes (11 px text). Words are wider than digits, and this is an
 /// estimate that errs on the wide side: the text is drawn on one line and cut with an ellipsis rather than ever run into the field.
 const WEATHER_SUB_CHAR: f32 = 6.4;
+/// What a full-width character takes in that line: an em of its 11 px.
+const WEATHER_SUB_WIDE_CHAR: f32 = 11.0;
 /// The least room the middle island is given (dock units) before the condition line may take any of the display, however few icons it
 /// holds at rest: below it the line goes first. With more icons the middle island's own width counts instead.
 pub const MIN_MIDDLE_ROOM: f32 = 320.0;
@@ -60,7 +62,11 @@ pub fn weather_width_lines(temp: &str, condition: Option<&str>) -> f32 {
 /// a condition line wider than the estimate is cut with an ellipsis inside it and never pushes into the search field.
 pub fn weather_text_width(temp: &str, condition: Option<&str>) -> f32 {
     let top = temp.chars().count() as f32 * WEATHER_CHAR;
-    let sub = condition.map_or(0.0, |c| c.chars().count() as f32 * WEATHER_SUB_CHAR);
+    // a Chinese or Japanese condition is drawn an em per character, wider than the Latin estimate (issue 3556)
+    let sub = condition.map_or(0.0, |c| {
+        let full = c.chars().filter(|&c| wide(c)).count();
+        full as f32 * WEATHER_SUB_WIDE_CHAR + (c.chars().count() - full) as f32 * WEATHER_SUB_CHAR
+    });
     top.max(sub)
 }
 
@@ -793,6 +799,12 @@ mod tests {
         for (t, c) in [("6°", None), ("-12°", Some("Açık")), ("6°", Some("Parçalı bulutlu")), ("21°", Some("Gök gürültülü"))] {
             assert_eq!(WEATHER_ICON + WEATHER_TEXT_GAP + weather_text_width(t, c), weather_width_lines(t, c), "{t} {c:?}");
         }
+    }
+
+    #[test]
+    fn a_full_width_condition_gets_a_full_width_column() {
+        // issue 3556: the line was cut with an ellipsis, a Chinese character being about 11 px wide
+        assert_eq!(weather_text_width("6°", Some("局部多云")), 4.0 * 11.0);
     }
 
     #[test]
