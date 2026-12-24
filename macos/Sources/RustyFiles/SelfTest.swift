@@ -718,6 +718,20 @@ enum SelfTest {
         fm.createFile(atPath: first.path, contents: Data("1".utf8))
         fm.createFile(atPath: second.path, contents: Data("2".utf8))
 
+        // with "Open new tabs in dual pane" the first tab, a later one and restored ones are split
+        // (issue 5621); Settings is not
+        let newTabsWere = AppSettings.dualPaneNewTabs
+        AppSettings.dualPaneNewTabs = true
+        let split = BrowserWindowController(url: leftDir)
+        split.openTab(rightDir)
+        split.openTab(BrowserTab.settingsURL, activate: false)
+        func splitTabs() -> [Bool] { (split.scriptState()["tabs"] as? [[String: Any]] ?? []).map { $0["other_path"] != nil } }
+        check(splitTabs() == [true, true, false], "new tabs open in dual pane, Settings in one")
+        split.restore([leftDir.path, rightDir.path], active: 0)
+        check(splitTabs() == [true, true], "restored tabs open in dual pane")
+        split.close()
+        AppSettings.dualPaneNewTabs = newTabsWere
+
         let wc = BrowserWindowController(url: leftDir)
         wc.toggleDualPane(nil)
         wc.navigate(to: rightDir)
