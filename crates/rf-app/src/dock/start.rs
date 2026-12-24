@@ -747,10 +747,7 @@ impl StartView {
                 let list = quick_search::apps();
                 let fresh = last.as_ref().is_none_or(|l| !Arc::ptr_eq(l, &list));
                 let sorted = fresh.then(|| {
-                    let mut v: Vec<AppEntry> = (*list).clone();
-                    startlist::sort_apps(&mut v, turkish);
-                    let rows = startlist::rows(&v, turkish);
-                    (v, rows)
+                    startlist::sort_and_rows((*list).clone(), turkish)
                 });
                 let pins = if have_pins { None } else { load_or_seed_pins(&list) };
                 (list, sorted, pins)
