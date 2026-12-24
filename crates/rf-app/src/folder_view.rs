@@ -2975,7 +2975,7 @@ impl FolderView {
         let alternating = cx.global::<crate::settings::Settings>().alternating_rows;
         let heat_now = cx.global::<crate::settings::Settings>().heatmap.then(now_ms);
         let p = Palette::for_window(window);
-        let row_icons = icons::RowIcons::new(cx.global::<crate::settings::Settings>(), p.dark);
+        let row_icons = icons::RowIcons::new(cx.global::<crate::settings::Settings>(), p.dark, px(COL_ROW_H));
         let compare_marks = self.compare_marks(cx);
         // (what a screen reader says after a name is made only while one is connected: it is a clock read and four strings a row)
         let a11y = window.is_a11y_active();
@@ -2986,7 +2986,7 @@ impl FolderView {
             let selected = self.selected.contains(&ei);
             let heat = heat_now.and_then(|now| entry_heat(e, now, p.dark));
             let picture = row_icons.render(&self.images, self.parent_of(ei), e, None, cx);
-            let overlay = self.overlay_of(ei, icon::MD, cx);
+            let overlay = self.overlay_of(ei, row_icons.side, cx);
             let e = &self.entries[ei as usize];
             let is_dir = e.is_dir();
             let dim = e.is_hidden() || e.is_cloud_placeholder() || (crate::cut_marks::any() && self.path_of(ei).is_some_and(|p| crate::cut_marks::is_cut(&p)));
@@ -3037,7 +3037,7 @@ impl FolderView {
                     .aria_selected(selected)
                     .when(self.cursor == Some(vi), |d| d.aria_active_descendant())
                     .w_full()
-                    .h(px(28.))
+                    .h(px(COL_ROW_H))
                     .px_2()
                     .gap_2()
                     .items_center()
@@ -3052,8 +3052,8 @@ impl FolderView {
                     .when_some(heat.filter(|_| !selected), |d, h| d.bg(h))
                     .when(!selected, |d| d.hover(|s| s.bg(if alternating { p.stripe_hover() } else { p.hover })))
                     .child(div().flex_shrink_0().relative().on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.icon_hit = true)).child(download_marked(link_marked(
-                        faded(picture, dim, icon::MD),
-                        icon::MD,
+                        faded(picture, dim, row_icons.side),
+                        row_icons.side,
                         e.link,
                         overlay,
                     ), self.part_frac(ei))).when_some(self.path_of(ei).and_then(|p| crate::tags::first_color(&p, cx)), |d, c| d.child(crate::tags::corner_dot(c, p.card_bg))))
@@ -10115,8 +10115,8 @@ impl FolderView {
             .map(|n| f32::from(window.text_system().layout_line(*n, size, &[style.to_run(n.len())], None).width))
             .fold(0., f32::max);
         let checkbox = if cx.global::<crate::settings::Settings>().show_checkboxes { 24. } else { 0. };
-        // icon 16 + gap 8 + the cell's padding 16, and a little air
-        let want = (widest + 16. + 8. + 16. + checkbox + 12.).round();
+        // the icon + gap 8 + the cell's padding 16, and a little air
+        let want = (widest + f32::from(icons::row_icon_side(self.row_h())) + 8. + 16. + checkbox + 12.).round();
         let most = f32::from(self.content_width) - 20. - self.gutter() - 60.;
         let w = want.clamp(120., most.max(120.));
         self.name_live = None;
@@ -10277,7 +10277,7 @@ impl FolderView {
         let list_text = crate::settings::list_text_px(window);
         let search_mode = self.is_search();
         let prefs = cx.global::<crate::settings::Settings>();
-        let row_icons = icons::RowIcons::new(prefs, p.dark);
+        let row_icons = icons::RowIcons::new(prefs, p.dark, self.row_h());
         let ext = ExtDisplay::from_settings(prefs);
         let renamed = self.renamed.clone();
         let checkboxes = prefs.show_checkboxes;
@@ -10386,7 +10386,7 @@ impl FolderView {
             let dim = e.is_hidden() || e.is_cloud_placeholder() || (crate::cut_marks::any() && self.path_of(ei).is_some_and(|p| crate::cut_marks::is_cut(&p)));
             let name: SharedString = crate::rtl::display_text(&self.row_label(e, ext, renamed.as_ref())).into();
             let picture = row_icons.render(&self.images, self.parent_of(ei), e, Some(ei as usize), cx);
-            let overlay = self.overlay_of(ei, icon::MD, cx);
+            let overlay = self.overlay_of(ei, row_icons.side, cx);
             let e = &self.entries[ei as usize];
             let git_state = self.git.as_ref().and_then(|g| rf_win::git::state_for_child(g, self.parent_of(ei)?, &e.name));
             let git_cell = col_git.then(|| {
@@ -10661,8 +10661,8 @@ impl FolderView {
                         // Settings → "Show checkboxes when selecting items"
                         .when(checkboxes, |d| d.child(self.selection_check(vi, selected, "rowgrp", &p, cx)))
                         .child(div().flex_shrink_0().on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, _| this.icon_hit = true)).child(download_marked(link_marked(
-                            faded(picture, dim, icon::MD),
-                            icon::MD,
+                            faded(picture, dim, row_icons.side),
+                            row_icons.side,
                             e.link,
                             overlay,
                         ), self.part_frac(ei))).map(|d| if names_only {
@@ -13519,7 +13519,7 @@ fn static_column(
                 let alternating = cx.global::<crate::settings::Settings>().alternating_rows;
                 let single_click = cx.global::<crate::settings::Settings>().single_click;
                 let hover = if alternating { pal.stripe_hover() } else { pal.hover };
-                let row_icons = icons::RowIcons::new(cx.global::<crate::settings::Settings>(), pal.dark);
+                let row_icons = icons::RowIcons::new(cx.global::<crate::settings::Settings>(), pal.dark, px(COL_ROW_H));
                 let images = view.read(cx).images.clone();
                 range
                     .map(|i| {
@@ -13532,7 +13532,7 @@ fn static_column(
                         let row = h_flex()
                             .id(("scol", i))
                             .w_full()
-                            .h(px(28.))
+                            .h(px(COL_ROW_H))
                             .px_2()
                             .gap_2()
                             .items_center()
@@ -13745,6 +13745,8 @@ const EXPLORER_ROW_SIZES: [f32; 5] = [22., 28., 34., 42., 50.];
 const COMPACT_TILE_SAVE: f32 = 12.;
 /// A line of the List layout, and the same with compact spacing (8 px less, as a Details row of the middle size).
 const LIST_ROW: f32 = 32.;
+/// The height of a row in Columns.
+const COL_ROW_H: f32 = 28.;
 const LIST_ROW_COMPACT: f32 = 26.;
 const DEFAULT_ROW_SIZE: u8 = 1;
 
