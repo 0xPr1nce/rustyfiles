@@ -43,6 +43,7 @@ pub mod elf;
 pub mod dnd;
 pub mod lockers;
 pub mod dock;
+mod desktop_peek;
 pub mod docs;
 pub mod drives;
 pub mod encoding;
