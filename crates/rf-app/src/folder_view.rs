@@ -6014,6 +6014,40 @@ impl FolderView {
         self.move_cursor(if forward { 1 } else { -1 }, false, cx);
     }
 
+    /// For Delete in DirectLook (`workspace::delete_from_quick_look`): when `shown` is the file under the cursor of this list, a
+    /// file of a disk folder or of search results (not inside an archive, on a server or on a phone), the file to show once it is
+    /// gone: the next file of the list, else the one before it, else none (`Some(None)`). `None`: not this list's to delete.
+    /// Items are told apart by their full path: search results can hold several files of one name.
+    pub(crate) fn look_delete_next(&self, shown: &std::path::Path) -> Option<Option<PathBuf>> {
+        if !matches!(self.location(), Location::Path(_) | Location::Search { .. }) || self.renaming.is_some() || self.picking {
+            return None;
+        }
+        let ei = self.cursor_entry()?;
+        let at = self.visible.iter().position(|&x| x == ei)?;
+        let path = self.path_of(ei)?;
+        if rf_win::ftp::is_remote(&path) || crate::archive_view::split_inside(&path).is_some() {
+            return None;
+        }
+        let rows: Vec<(Option<PathBuf>, bool)> =
+            self.visible.iter().map(|&x| (self.path_of(x), self.entries[x as usize].is_dir())).collect();
+        look_delete_plan(&rows, at, shown)
+    }
+
+    /// The file DirectLook shows after a delete from it: the list's cursor goes there as DirectLook's arrows take it (`None`: the
+    /// list had no file left; the cursor stays where the list put it). The item is found by its full path, not its name (search
+    /// results can hold several files of one name).
+    pub(crate) fn cursor_to_shown(&mut self, shown: Option<&std::path::Path>, cx: &mut Context<Self>) {
+        let Some(shown) = shown else { return };
+        if self.renaming.is_some() {
+            return;
+        }
+        if let Some(vi) = row_of_path(shown, self.visible.iter().map(|&ei| self.path_of(ei))) {
+            self.select_only(vi);
+            self.reveal_item(vi);
+            cx.notify();
+        }
+    }
+
     /// Use the file list's row navigation while retaining focus in the filter input.
     pub(crate) fn step_filter_selection(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
         if self.visible.is_empty() || self.renaming.is_some() {
@@ -15172,6 +15206,30 @@ fn insert_step(cursor: Option<usize>, len: usize) -> Option<(Option<usize>, usiz
     })
 }
 
+/// Delete in DirectLook on a list whose rows are `rows` (each item's full path, and whether it is a folder) with the cursor on row
+/// `at`: `None` when that row is not the file `shown` (another item, a folder, a file of the same name in another folder), else
+/// the full path of the file to show once it is gone (`Some(None)`: none is left). Pure.
+fn look_delete_plan(rows: &[(Option<PathBuf>, bool)], at: usize, shown: &std::path::Path) -> Option<Option<PathBuf>> {
+    let (path, dir) = rows.get(at)?;
+    if *dir || !path.as_deref().is_some_and(|p| crate::spring_load::same_path(p, shown)) {
+        return None;
+    }
+    let files: Vec<bool> = rows.iter().map(|(_, dir)| !dir).collect();
+    Some(file_after_delete(&files, at).and_then(|vi| rows[vi].0.clone()))
+}
+
+/// The row whose item is the file at `path` (its full path, not its name: search results can hold several files of one name).
+fn row_of_path(path: &std::path::Path, rows: impl IntoIterator<Item = Option<PathBuf>>) -> Option<usize> {
+    rows.into_iter().position(|p| p.is_some_and(|p| crate::spring_load::same_path(&p, path)))
+}
+
+/// The file shown after the one at `at` is deleted from the preview (`files[i]`: the list's i-th item is a file, not a folder): the
+/// next file below it, else the nearest one above (it was the last), else none. Pure.
+fn file_after_delete(files: &[bool], at: usize) -> Option<usize> {
+    let below = files.iter().enumerate().skip(at + 1).find(|(_, f)| **f).map(|(i, _)| i);
+    below.or_else(|| files.iter().enumerate().take(at.min(files.len())).rev().find(|(_, f)| **f).map(|(i, _)| i))
+}
+
 /// What a move of the keyboard cursor (an arrow, Home / End, Page Up / Down) does to the selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MoveSelection {
@@ -15269,6 +15327,48 @@ mod tc_marks_tests {
         assert!(cursor_outline(true, true, 3, false, false), "several marked: as always");
         assert!(cursor_outline(true, false, 2, true, false), "a walk onto an unmarked item");
         assert!(!cursor_outline(false, true, 3, true, true), "not the cursor's row");
+    }
+}
+
+#[cfg(test)]
+mod look_delete_tests {
+    use super::{file_after_delete, look_delete_plan, row_of_path};
+    use std::path::PathBuf;
+
+    #[test]
+    fn after_a_delete_from_the_preview_the_next_file_shows() {
+        // folder, file, file, folder, file
+        let files = [false, true, true, false, true];
+        assert_eq!(file_after_delete(&files, 1), Some(2), "the next file");
+        assert_eq!(file_after_delete(&files, 2), Some(4), "a folder between is passed over");
+        assert_eq!(file_after_delete(&files, 4), Some(2), "the last file: the one before it");
+        assert_eq!(file_after_delete(&[false, true, false], 1), None, "no other file: the preview closes");
+        assert_eq!(file_after_delete(&[true], 0), None);
+        assert_eq!(file_after_delete(&[], 0), None);
+    }
+
+    #[test]
+    fn same_named_files_in_search_results_are_told_apart_by_their_path() {
+        // search results: two files named a.jpg in different folders, then another file
+        let a1 = PathBuf::from(r"C:\one\a.jpg");
+        let a2 = PathBuf::from(r"C:\two\a.jpg");
+        let b = PathBuf::from(r"C:\two\b.jpg");
+        let rows = vec![(Some(a1.clone()), false), (Some(a2.clone()), false), (Some(b.clone()), false)];
+        // Delete on the second a.jpg acts on it (the cursor is on it) and DirectLook goes on to the row after it
+        assert_eq!(look_delete_plan(&rows, 1, &a2), Some(Some(b.clone())));
+        // ... and not when the cursor is on the first a.jpg: that is another file of the same name
+        assert_eq!(look_delete_plan(&rows, 0, &a2), None);
+        // the path is compared as Windows does: case and slashes do not matter
+        #[cfg(windows)]
+        assert_eq!(look_delete_plan(&rows, 1, std::path::Path::new("c:/TWO/A.jpg")), Some(Some(b.clone())));
+        // the last row: the file before it is shown, the second a.jpg's own row, not the first a.jpg
+        assert_eq!(look_delete_plan(&rows, 2, &b), Some(Some(a2.clone())));
+        // after the delete the cursor goes to the row of that path, not to the first row of that name
+        assert_eq!(row_of_path(&a2, rows.iter().map(|r| r.0.clone())), Some(1));
+        assert_eq!(row_of_path(&a1, rows.iter().map(|r| r.0.clone())), Some(0));
+        assert_eq!(row_of_path(std::path::Path::new(r"C:\three\a.jpg"), rows.iter().map(|r| r.0.clone())), None);
+        // a folder under the cursor is never deleted from the preview
+        assert_eq!(look_delete_plan(&[(Some(a1.clone()), true)], 0, &a1), None);
     }
 }
 
