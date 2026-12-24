@@ -306,6 +306,107 @@ struct Lane {
     sink_idx: u32,
     video: bool,
     ended: bool,
+    /// The pictures are turned and resized here rather than by the reader.
+    reshape: Option<Reshape>,
+}
+
+/// Turning and resizing pictures the reader gives at the video's own size.
+struct Reshape {
+    stride: usize,
+    coded_height: usize,
+    visible: (u32, u32),
+    rotation: u32,
+    to: (u32, u32),
+}
+
+impl Reshape {
+    /// Sets `reader` to give NV12 pictures at the video's own size, and says how to make the wanted ones from them.
+    fn at_native_size(reader: &IMFSourceReader, idx: u32, info: &VideoInfo, short_side: Option<u32>) -> Result<Reshape> {
+        unsafe {
+            let t = video_type(&MFVideoFormat_NV12, 1, 1, info)?;
+            t.DeleteItem(&MF_MT_FRAME_SIZE)?;
+            reader.SetCurrentMediaType(idx, None, &t).context("Windows cannot read this video's pictures")?;
+            let now = reader.GetCurrentMediaType(idx)?;
+            let (cw, ch) = unpack(now.GetUINT64(&MF_MT_FRAME_SIZE)?);
+            let stride = now.GetUINT32(&MF_MT_DEFAULT_STRIDE).unwrap_or(cw) as i32;
+            ensure!(stride > 0, "Windows gives this video's pictures upside down");
+            // (a 1080p video is decoded into 1088 rows: the picture itself is the display aperture, which the file's own type names)
+            let mut area = [0u8; std::mem::size_of::<MFVideoArea>()];
+            let visible = match reader.GetNativeMediaType(idx, 0)?.GetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE, &mut area, None) {
+                Ok(()) => {
+                    let a: MFVideoArea = std::ptr::read_unaligned(area.as_ptr().cast());
+                    ((a.Area.cx as u32).min(cw), (a.Area.cy as u32).min(ch))
+                }
+                Err(_) => (cw, ch),
+            };
+            let shown = VideoInfo { width: visible.0, height: visible.1, ..*info };
+            let (uw, uh) = shown.upright();
+            let to = video::fit_short_side(uw, uh, short_side);
+            Ok(Reshape { stride: stride as usize, coded_height: ch as usize, visible, rotation: info.rotation, to })
+        }
+    }
+
+    fn apply(&self, sample: &IMFSample) -> Result<IMFSample> {
+        unsafe {
+            let buffer = sample.ConvertToContiguousBuffer()?;
+            let (mut p, mut len) = (std::ptr::null_mut::<u8>(), 0u32);
+            buffer.Lock(&mut p, None, Some(&mut len))?;
+            let src = video::Nv12 {
+                data: std::slice::from_raw_parts(p, len as usize),
+                stride: self.stride,
+                coded_height: self.coded_height,
+                width: self.visible.0 as usize,
+                height: self.visible.1 as usize,
+            };
+            let picture = video::reshape_nv12(&src, self.rotation, self.to.0 as usize, self.to.1 as usize);
+            buffer.Unlock()?;
+            let picture = picture.ok_or_else(|| anyhow!("Windows gave a picture of an unexpected size"))?;
+            let out = MFCreateMemoryBuffer(picture.len() as u32)?;
+            let mut to = std::ptr::null_mut::<u8>();
+            out.Lock(&mut to, None, None)?;
+            std::ptr::copy_nonoverlapping(picture.as_ptr(), to, picture.len());
+            out.Unlock()?;
+            out.SetCurrentLength(picture.len() as u32)?;
+            let made = MFCreateSample()?;
+            made.AddBuffer(&out)?;
+            made.SetSampleTime(sample.GetSampleTime()?)?;
+            made.SetSampleDuration(sample.GetSampleDuration().unwrap_or(0))?;
+            Ok(made)
+        }
+    }
+}
+
+/// Whether the reader's processor, asked for `w` x `h` NV12, gives pictures with an all-zero colour plane (that is solid green, which
+/// no real picture is). Looked at through a reader of its own.
+fn colour_is_lost(source: &Path, w: u32, h: u32, info: &VideoInfo) -> bool {
+    let look = || -> Option<bool> {
+        let (reader, streams) = open(source).ok()?;
+        let vidx = streams.video?;
+        select_only(&reader, &[vidx]).ok()?;
+        unsafe { reader.SetCurrentMediaType(vidx, None, &video_type(&MFVideoFormat_NV12, w, h, info).ok()?) }.ok()?;
+        for _ in 0..16 {
+            let mut flags = 0u32;
+            let mut sample: Option<IMFSample> = None;
+            unsafe { reader.ReadSample(vidx, 0, None, Some(&mut flags), None, Some(&mut sample)) }.ok()?;
+            if flags & (FLAG_ERROR | FLAG_END_OF_STREAM) != 0 {
+                return None;
+            }
+            if let Some(s) = sample {
+                unsafe {
+                    let buffer = s.ConvertToContiguousBuffer().ok()?;
+                    let (mut p, mut len) = (std::ptr::null_mut::<u8>(), 0u32);
+                    buffer.Lock(&mut p, None, Some(&mut len)).ok()?;
+                    let data = std::slice::from_raw_parts(p, len as usize);
+                    // the colour plane is the last third
+                    let lost = data[data.len() / 3 * 2..].iter().all(|&b| b == 0);
+                    buffer.Unlock().ok()?;
+                    return Some(lost);
+                }
+            }
+        }
+        None
+    };
+    look() == Some(true)
 }
 
 fn pump(reader: &IMFSourceReader, writer: &IMFSinkWriter, lanes: &mut [Lane], duration: u64, rep: &mut dyn Reporter) -> Result<()> {
@@ -326,7 +427,10 @@ fn pump(reader: &IMFSourceReader, writer: &IMFSinkWriter, lanes: &mut [Lane], du
         if flags & FLAG_STREAM_TICK != 0 {
             unsafe { writer.SendStreamTick(lane.sink_idx, ts)? };
         }
-        if let Some(s) = sample {
+        if let Some(mut s) = sample {
+            if let Some(r) = &lane.reshape {
+                s = r.apply(&s)?;
+            }
             unsafe { writer.WriteSample(lane.sink_idx, &s).context("Windows' encoder refused a picture or a piece of sound")? };
             if lane.video || lanes.len() == 1 {
                 if duration > 0 {
@@ -370,7 +474,7 @@ fn transcode(job: &VideoJob, rep: &mut dyn Reporter) -> Result<()> {
     let info = real_rate(&job.source, video_info(&native)?);
     let duration = duration_100ns(&reader);
     let (sw, sh) = info.upright();
-    let (w, h) = video::fit_short_side(sw, sh, job.options.short_side);
+    let (mut w, mut h) = video::fit_short_side(sw, sh, job.options.short_side);
     let fps = info.fps();
 
     // the sound: taken along when Windows can decode it, said when not
@@ -386,6 +490,13 @@ fn transcode(job: &VideoJob, rep: &mut dyn Reporter) -> Result<()> {
     }
     unsafe { reader.SetCurrentMediaType(vidx, None, &video_type(&MFVideoFormat_NV12, w, h, &info)?) }
         .context("Windows cannot change this video's size and colours for the encoder")?;
+    // (10-bit video turned or resized by the processor comes without its colour: issue 3479)
+    let mut reshape = None;
+    if colour_is_lost(&job.source, w, h, &info) {
+        let r = Reshape::at_native_size(&reader, vidx, &info, job.options.short_side)?;
+        (w, h) = (r.to.0, r.to.1);
+        reshape = Some(r);
+    }
 
     let writer = create_writer(&job.dest, &writer_attributes(&MFTranscodeContainerType_MPEG4, true)?)?;
     let share = if av1 {
@@ -408,11 +519,11 @@ fn transcode(job: &VideoJob, rep: &mut dyn Reporter) -> Result<()> {
         writer
             .SetInputMediaType(sink_v, &video_type(&MFVideoFormat_NV12, w, h, &info)?, None)
             .with_context(|| if av1 { "this PC's AV1 encoder does not take this video" } else if hevc { "this PC's HEVC encoder does not take this video" } else { "Windows' H.264 encoder does not take this video" })?;
-        lanes.push(Lane { reader_idx: vidx, sink_idx: sink_v, video: true, ended: false });
+        lanes.push(Lane { reader_idx: vidx, sink_idx: sink_v, video: true, ended: false, reshape: reshape.take() });
         if let Some((aidx, pcm)) = audio {
             let sink_a = writer.AddStream(&aac_type(pcm, job.options.quality)?)?;
             writer.SetInputMediaType(sink_a, &pcm_type(pcm.rate, pcm.channels)?, None).context("Windows' AAC encoder does not take this sound")?;
-            lanes.push(Lane { reader_idx: aidx, sink_idx: sink_a, video: false, ended: false });
+            lanes.push(Lane { reader_idx: aidx, sink_idx: sink_a, video: false, ended: false, reshape: None });
         }
         writer.BeginWriting().context("Windows' encoder would not start")?;
     }
@@ -510,7 +621,7 @@ fn audio_encode(job: &VideoJob, rep: &mut dyn Reporter) -> Result<()> {
         sink
     };
     check(rep, 0.0)?;
-    let mut lanes = [Lane { reader_idx: aidx, sink_idx: sink, video: false, ended: false }];
+    let mut lanes = [Lane { reader_idx: aidx, sink_idx: sink, video: false, ended: false, reshape: None }];
     pump(&reader, &writer, &mut lanes, duration, rep)?;
     finish(&writer, rep)
 }
