@@ -3,6 +3,7 @@
 //!
 //! Two settings, both OFF by default, each one switch on the dock's Settings page:
 //! * `shell_win_key`: a tap of the Windows key alone toggles OUR Start panel (`dock::toggle_start`) instead of Windows' Start;
+//!   with `quick_search_win_key` (HyperSearch's page, issue 5062) the tap opens HyperSearch, also with this switch off or no Dock at all;
 //! * `shell_own_switcher`: Alt+Tab opens OUR switcher (`shell::switcher::open` with `hooked: true`) and the chord's effects drive it
 //!   (`apply_effect`); `on_closed` tells the chord when the switcher closes by itself.
 //!
@@ -56,6 +57,16 @@ pub fn wanted(s: &Settings) -> (bool, bool) {
     // (the dock switch and each part's own value: `dock::parts`; the Windows key opens OUR Start only while our Start is on: with it
     // off the key is Windows' own, as the Start button's click is (issue 155: the key still opened ours))
     (crate::dock::parts::runs(s, Part::WinKey) && s.dock_own_start, crate::dock::parts::runs(s, Part::Switcher))
+}
+
+/// Whether this process takes the tap of the Windows key for HyperSearch (issue 5062). With no dock in charge the file manager's
+/// process takes it, as it takes Win+E, so that one process does and never both.
+pub fn search_tap_wanted(role: Role, s: &Settings, dock_enabled: bool) -> bool {
+    tap_opens_search(s) && (role == Role::Dock || !dock_enabled)
+}
+
+fn tap_opens_search(s: &Settings) -> bool {
+    s.quick_search && s.quick_search_win_key
 }
 
 /// Whether the replacement-shell chords are ours: the Windows-key switch is on and Explorer is absent
@@ -343,7 +354,16 @@ struct GpuiActions<'a> {
 
 impl Actions for GpuiActions<'_> {
     fn toggle_start(&mut self) -> bool {
-        let done = crate::dock::toggle_start(self.cx);
+        let done = if self.cx.try_global::<Settings>().is_some_and(tap_opens_search) {
+            // (HyperSearch stays closed over a full-screen program, issue 4248: the tap is given back to Windows there)
+            if rf_win::dock::fullscreen::foreground_is_fullscreen() {
+                return false;
+            }
+            self.open_quick_search();
+            true
+        } else {
+            crate::dock::toggle_start(self.cx)
+        };
         // Whether the mask key kept Windows' own Start shut cannot be seen from the hook: only from what is in front a moment later
         // (`rf_win::winkey::mask`: "whether that holds on this Windows build is the first thing the live test looks at"). One line
         // for each tap that was taken; another window's title is written only when it is Windows' Start.
@@ -410,6 +430,11 @@ impl Actions for GpuiActions<'_> {
     }
 
     fn open_quick_search(&mut self) {
+        // (in the file manager's own process it is here already)
+        if ROLE.get() == Some(&Role::Main) {
+            crate::quick_search::toggle(self.cx);
+            return;
+        }
         crate::dock::actions::run_rustyfiles(vec![crate::quick_search::LAUNCH_ARG.to_string()]);
     }
 
@@ -682,6 +707,7 @@ fn apply(cx: &mut App, role: Role) {
     let dock_enabled = dock_in_charge(role, s.dock_enabled, probes.dock_answers);
     let win_e = win_e_wanted(role, probes.default_fm, dock_enabled);
     let task_manager = task_manager_wanted(role, s.hypertask_key, probes.hypertask, dock_enabled);
+    let search_tap = search_tap_wanted(role, s, dock_enabled);
     let combos = role == Role::Dock && combos_wanted(win, mode);
     let emoji = s.emoji_panel;
     let history = clip_panel_takes(View::Clipboard, s.shell_clip_panel, win, mode);
@@ -691,7 +717,7 @@ fn apply(cx: &mut App, role: Role) {
         cx.set_global(PanelOwner { _claim: claim });
     }
     let owner = cx.has_global::<PanelOwner>();
-    if !win && !alt && !win_e && !task_manager && !owner {
+    if !win && !alt && !win_e && !task_manager && !search_tap && !owner {
         stop_because(cx, "no shortcuts wanted");
         if role == Role::Dock { note_hook(win, alt, true); }
         return;
@@ -718,7 +744,8 @@ fn apply(cx: &mut App, role: Role) {
     shared.set_digits(dock_keys);
     shared.set_search(dock_keys && win_search);
     shared.set_panels(dock_keys && own_cc, dock_keys && own_notes);
-    shared.set_wanted(win && host.installed, alt && host.installed);
+    // (the chords above each have a switch of their own: only the tap comes with `search_tap`)
+    shared.set_wanted((win || search_tap) && host.installed, alt && host.installed);
     if host.installed {
         // the one line that says the layer is ready and what it does now (again when that changes, e.g. Explorer came back)
         let mut line = ready_line(win, alt, combos, host.log_only);
@@ -744,6 +771,15 @@ fn apply(cx: &mut App, role: Role) {
                 if win || alt || win_e || task_manager { line.push_str("; "); }
                 line.push_str(routes);
             }
+        }
+        if search_tap {
+            line = if win {
+                line.replace("a tap of the Windows key opens our Start panel", "a tap of the Windows key opens HyperSearch")
+            } else if alt || win_e || task_manager || emoji || history {
+                format!("{line}; a tap of the Windows key opens HyperSearch")
+            } else {
+                "keys: ready - a tap of the Windows key opens HyperSearch".to_string()
+            };
         }
         if line != host.last_ready {
             log::info!("{line}");
@@ -868,7 +904,18 @@ fn on_posted(p: Posted, cx: &mut App) {
 
 #[cfg(test)]
 mod win_e_tests {
-    use super::{Role, win_e_wanted};
+    use super::{Role, Settings, search_tap_wanted, win_e_wanted};
+
+    /// Issue 5062: HyperSearch on the Windows key, in one process and never both.
+    #[test]
+    fn hypersearch_takes_the_tap_only_when_asked_and_in_one_process() {
+        let off = Settings { quick_search: true, ..Default::default() };
+        assert!(!search_tap_wanted(Role::Main, &off, false) && !search_tap_wanted(Role::Dock, &off, true), "off by default");
+        let on = Settings { quick_search_win_key: true, ..off };
+        assert!(search_tap_wanted(Role::Main, &on, false), "no Dock: the file manager's process");
+        assert!(search_tap_wanted(Role::Dock, &on, true) && !search_tap_wanted(Role::Main, &on, true), "with the Dock: the Dock's");
+        assert!(!search_tap_wanted(Role::Main, &Settings { quick_search: false, ..on }, false), "HyperSearch itself is off");
+    }
 
     #[test]
     fn win_e_is_taken_by_one_process_only_and_only_for_the_default_file_manager() {

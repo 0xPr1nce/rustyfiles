@@ -3842,6 +3842,8 @@ pub const EN: &[(&str, &str)] = &[
     // USB stop hotkey (#3065 follow-up): Settings cards on the HyperSearch page
     ("USB sürücüsünü zorla durdur / yeniden bağla", "Force-stop the USB drive / reconnect it"),
     ("HyperSearch kısayolu", "HyperSearch shortcut"),
+    ("Windows tuşu HyperSearch'ü açsın", "Windows key opens HyperSearch"),
+    ("Windows tuşuna tek başına basmak Başlat yerine HyperSearch'ü açar. Win+E gibi kısayollar aynı kalır. rustyfiles çalışırken geçerlidir; tam ekran bir oyun ya da video öndeyken tuş Windows'undur.", "Pressing the Windows key on its own opens HyperSearch instead of Start. Shortcuts such as Win+E stay as they are. Works while rustyfiles is running; with a full-screen game or video in front, the key is left to Windows."),
     ("USB sürücüsünü durdurma kısayolu", "Shortcut to stop the USB drive"),
     ("Kısayol ilk çıkarılabilir USB sürücüsünü zorla durdurur; durdurulmuş bir sürücü varsa onu yeniden bağlar. Zorla durdurma yönetici yardımcısını ister", "The shortcut force-stops the first removable USB drive; if a drive is stopped it reconnects it instead. Force-stopping needs the administrator helper"),
     ("Kısayol seçin", "Choose a shortcut"),
