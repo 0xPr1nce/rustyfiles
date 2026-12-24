@@ -214,16 +214,18 @@ pub fn set(path: &Path, layout: FolderLayout, cx: &mut App) {
 /// first switch changed nothing in a folder that had been shown before, because its remembered
 /// layout still held the old order, and a restart read that back). A folder order chosen in a
 /// folder after the switch was flipped is kept as before: it stands until the switch moves again.
-pub fn set_order_everywhere(dirs_first: bool, files_first: bool, cx: &mut App) {
-    if apply_order(&mut store(cx).map, dirs_first, files_first) {
+/// `up` and `down`: (folders first, files first) for a list in ascending and in descending order (issue 5179).
+pub fn set_order_everywhere(up: (bool, bool), down: (bool, bool), cx: &mut App) {
+    if apply_order(&mut store(cx).map, up, down) {
         write_soon(cx);
     }
 }
 
 /// The order into every layout of `map`: true when one of them changed.
-fn apply_order(map: &mut HashMap<String, FolderLayout>, dirs_first: bool, files_first: bool) -> bool {
+fn apply_order(map: &mut HashMap<String, FolderLayout>, up: (bool, bool), down: (bool, bool)) -> bool {
     let mut changed = false;
     for l in map.values_mut() {
+        let (dirs_first, files_first) = if l.desc { down } else { up };
         if (l.dirs_first, l.files_first) != (dirs_first, files_first) {
             l.dirs_first = dirs_first;
             l.files_first = files_first;
@@ -465,10 +467,13 @@ mod tests {
     #[test]
     fn the_settings_order_reaches_every_remembered_layout() {
         let mut map = HashMap::from([("c:\\a".to_string(), layout(SortKey::Name)), ("c:\\b".to_string(), FolderLayout { dirs_first: false, files_first: true, ..layout(SortKey::Size) })]);
-        assert!(apply_order(&mut map, false, false), "one layout held another order");
+        assert!(apply_order(&mut map, (false, false), (false, false)), "one layout held another order");
         assert!(map.values().all(|l| !l.dirs_first && !l.files_first), "both layouts took the mixed order");
         assert_eq!(map["c:\\b"].sort, SortKey::Size, "the rest of a layout is left as it was");
-        assert!(!apply_order(&mut map, false, false), "the same order again changes nothing");
+        assert!(!apply_order(&mut map, (false, false), (false, false)), "the same order again changes nothing");
+        map.get_mut("c:\\a").unwrap().desc = false;
+        apply_order(&mut map, (true, false), (false, true));
+        assert!(map["c:\\a"].dirs_first && map["c:\\b"].files_first, "each by its own direction (issue 5179)");
     }
 
     #[test]

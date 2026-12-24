@@ -5067,6 +5067,13 @@ fn layout(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         card(p, L::FolderUp, t!("Önce klasörler"), None, sw("dirs-first", p, s.folders_first, |s, v| s.folders_first = v)),
         card(
             p,
+            L::ArrowUpDown,
+            t!("Klasörler sıralamayla birlikte döner"),
+            Some(t!("Azalan sırada klasörler Dosya Gezgini'ndeki gibi listenin sonuna geçer, artan sırada başa döner.")),
+            sw("dirs-follow-sort", p, s.folders_follow_sort, |s, v| s.folders_follow_sort = v),
+        ),
+        card(
+            p,
             L::ListTree,
             t!("Gruplandır"),
             None,

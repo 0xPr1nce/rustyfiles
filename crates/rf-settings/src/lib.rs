@@ -1754,6 +1754,9 @@ pub struct Settings {
     pub folders_first: bool,
     /// Files before folders (ignored while `folders_first` is on).
     pub files_first: bool,
+    /// A list in descending order has its folders at the end, one in ascending order at the top, as in File Explorer (issue
+    /// 5179). Off by default: the folders stay where they are.
+    pub folders_follow_sort: bool,
     pub columns: ColumnPrefs,
 
     // ---- Files & folders
@@ -2784,6 +2787,7 @@ impl Default for Settings {
             remember_folded_groups: false,
             folders_first: true,
             files_first: false,
+            folders_follow_sort: false,
             columns: ColumnPrefs::default(),
             show_system_files: false,
             show_dot_files: true,

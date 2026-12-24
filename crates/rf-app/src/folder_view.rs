@@ -2418,9 +2418,9 @@ impl FolderView {
         // the folder order as this view last saw it: the switch in Settings reaches the folder
         // already open and every remembered layout (issue 2949: turning Folders first off
         // changed nothing, also after a restart, in a folder shown before)
-        let mut folder_order = {
+        let mut order_seen = {
             let s = cx.global::<crate::settings::Settings>();
-            (s.folders_first, !s.folders_first && s.files_first)
+            (folder_order(s, false), s.folders_follow_sort)
         };
         #[cfg(windows)]
         let mut cloud_enabled = cx.global::<crate::settings::Settings>().hyperdrive_enabled;
@@ -2439,9 +2439,10 @@ impl FolderView {
                 this.default_sizes_changed(before, sizes, cx);
             }
             let s = cx.global::<crate::settings::Settings>();
-            let order = (s.folders_first, !s.folders_first && s.files_first);
-            if std::mem::replace(&mut folder_order, order) != order {
-                this.folder_order_changed(order, cx);
+            // (following the direction or not moves the folders of every list in descending order: issue 5179)
+            let order = (folder_order(s, false), s.folders_follow_sort);
+            if std::mem::replace(&mut order_seen, order) != order {
+                this.folder_order_changed(cx);
             }
             this.follow_settings_columns(cx);
             let s = cx.global::<crate::settings::Settings>();
@@ -2547,8 +2548,8 @@ impl FolderView {
             sort: SortSpec {
                 key: prefs.default_sort,
                 dir: if prefs.default_sort_desc { SortDir::Desc } else { SortDir::Asc },
-                dirs_first: prefs.folders_first,
-                files_first: !prefs.folders_first && prefs.files_first,
+                dirs_first: folder_order(&prefs, prefs.default_sort_desc).0,
+                files_first: folder_order(&prefs, prefs.default_sort_desc).1,
             },
             sort_then: SortThen::from_list(prefs.default_sort, &prefs.default_sort_then),
             group: GroupBy::None,
@@ -5558,8 +5559,9 @@ impl FolderView {
                 // column layout clears any extra columns an earlier default held
                 s.default_sort_then = l.then.to_list();
             }
-            s.folders_first = l.dirs_first;
-            s.files_first = l.files_first;
+            // (folders at the end only because the list is in descending order: the settings keep where they start, issue 5179)
+            let turned = s.folders_follow_sort && l.desc;
+            (s.folders_first, s.files_first) = if turned { (l.files_first, l.dirs_first) } else { (l.dirs_first, l.files_first) };
             s.default_group = group;
         });
     }
@@ -5603,8 +5605,11 @@ impl FolderView {
     /// order as it stood when the folder was last touched, so the switch reached no folder the
     /// user had ever shown and a restart read the old order back. The order chosen in one
     /// folder from its Sort menu stands from then on, until the switch moves again.
-    fn folder_order_changed(&mut self, order: (bool, bool), cx: &mut Context<Self>) {
-        crate::layouts::set_order_everywhere(order.0, order.1, cx);
+    fn folder_order_changed(&mut self, cx: &mut Context<Self>) {
+        let s = cx.global::<crate::settings::Settings>();
+        let (up, down) = (folder_order(s, false), folder_order(s, true));
+        crate::layouts::set_order_everywhere(up, down, cx);
+        let order = if self.sort.dir == SortDir::Desc { down } else { up };
         let spec = SortSpec { dirs_first: order.0, files_first: order.1, ..self.sort };
         if spec == self.sort {
             return;
@@ -5796,8 +5801,8 @@ fn folder_layout_for(p: &Path, s: &crate::settings::Settings, cx: &mut App) -> (
                         view: if grid { 1 } else { 0 },
                         sort: if grid { s.default_sort } else { rf_core::SortKey::Modified },
                         desc: if grid { s.default_sort_desc } else { true },
-                        dirs_first: s.folders_first,
-                        files_first: !s.folders_first && s.files_first,
+                        dirs_first: folder_order(s, !grid || s.default_sort_desc).0,
+                        files_first: folder_order(s, !grid || s.default_sort_desc).1,
                         row_size: s.default_row_size.min(ROW_SIZES.len() as u8 - 1),
                         grid_size: s.default_grid_size.min(GRID_SIZES.len() as u8 - 1),
                         group: if grid { crate::settings_view::group_ix(&s.default_group) as u8 } else { 3 },
@@ -5820,8 +5825,8 @@ fn folder_layout_for(p: &Path, s: &crate::settings::Settings, cx: &mut App) -> (
                     },
                     sort: s.default_sort,
                     desc: s.default_sort_desc,
-                    dirs_first: s.folders_first,
-                    files_first: !s.folders_first && s.files_first,
+                    dirs_first: folder_order(s, s.default_sort_desc).0,
+                    files_first: folder_order(s, s.default_sort_desc).1,
                     row_size: s.default_row_size.min(ROW_SIZES.len() as u8 - 1),
                     grid_size: s.default_grid_size.min(GRID_SIZES.len() as u8 - 1),
                     group: crate::settings_view::group_ix(&s.default_group) as u8,
@@ -6047,6 +6052,8 @@ impl FolderView {
     }
 
     pub fn set_sort_spec(&mut self, spec: SortSpec, cx: &mut Context<Self>) {
+        // (choosing where the folders go changes neither the key nor the direction, and stands)
+        let spec = if (spec.key, spec.dir) == (self.sort.key, self.sort.dir) { spec } else { folders_follow(spec, cx.global()) };
         // a list sorted by a property column follows a change of direction or folder order
         if self.props_sort_spec_changed(spec, cx) {
             // (the list keeps its order until the property sort has been made again)
@@ -6088,7 +6095,8 @@ impl FolderView {
     /// A plain click on a column header: that column alone (the second click on it flips it).
     pub fn set_sort(&mut self, key: SortKey, cx: &mut Context<Self>) {
         // from a sort by a property column, a fixed column starts as a new sort (not a flip of the one under it)
-        self.sort = if self.props.sort_active() { self.props_fixed_sort(key) } else { self.sort.toggled(key) };
+        let spec = if self.props.sort_active() { self.props_fixed_sort(key) } else { self.sort.toggled(key) };
+        self.sort = folders_follow(spec, cx.global());
         self.drop_sort_then();
         self.props_drop_sort();
         self.measure_all_for_size_sort(cx);
@@ -6107,7 +6115,11 @@ impl FolderView {
         if self.props.sort_active() || self.sort.key.needs_ranks() || key.needs_ranks() {
             return self.set_sort(key, cx);
         }
+        let before = self.sort;
         (self.sort, self.sort_then) = self.sort.shift_toggled(self.sort_then, key);
+        if self.sort != before {
+            self.sort = folders_follow(self.sort, cx.global());
+        }
         self.sorted_cache = None;
         self.measure_all_for_size_sort(cx);
         self.rebuild_after_sort(cx);
@@ -14257,6 +14269,27 @@ fn list_chrome(cx: &App) -> f32 {
 /// 1; in a grid the next one is beside it) and the list does not end there.
 fn arrow_has_neighbour(vi: usize, len: usize, row_step: isize, forward: bool) -> bool {
     row_step == 1 && if forward { vi + 1 < len } else { vi > 0 }
+/// Where Settings puts the folders in a list sorted ascending or descending, as (folders first, files first). With
+/// "folders_follow_sort" on, a descending list has them at the other end, whatever it is sorted by, as in File Explorer
+/// (issue 5179); a list that mixes the two stays mixed.
+fn folder_order(s: &crate::settings::Settings, desc: bool) -> (bool, bool) {
+    let (dirs, files) = (s.folders_first, !s.folders_first && s.files_first);
+    if s.folders_follow_sort && desc { (files, dirs) } else { (dirs, files) }
+}
+
+/// A sort the user just chose, with its folders where "folders_follow_sort" puts them; as it is with that off, and in a folder
+/// whose own choice is to mix files and folders.
+fn folders_follow(spec: SortSpec, s: &crate::settings::Settings) -> SortSpec {
+    if !s.folders_follow_sort || !(spec.dirs_first || spec.files_first) {
+        return spec;
+    }
+    let desc = spec.dir == SortDir::Desc;
+    let (dirs_first, files_first) = match folder_order(s, desc) {
+        // (mixed in Settings, but not in this folder: the folders start at the top)
+        (false, false) => (!desc, desc),
+        order => order,
+    };
+    SortSpec { dirs_first, files_first, ..spec }
 }
 
 /// How wide the column of an item being renamed stands: its own width, or the typed name with what a cell adds to
@@ -15445,6 +15478,28 @@ mod row_press_tests {
 #[cfg(test)]
 mod rename_column_tests {
     use super::{LIST_COL_MAX, LIST_COL_MIN, rename_column_width};
+
+    #[test]
+    fn folders_follow_the_direction_only_when_asked() {
+        use super::{folder_order, folders_follow};
+        use rf_core::{SortDir, SortKey, SortSpec};
+        let mut s = crate::settings::Settings::default();
+        let (up, down) = (SortSpec::default(), SortSpec { dir: SortDir::Desc, ..SortSpec::default() });
+        assert_eq!(folders_follow(down, &s), down, "off by default: the folders stay at the top");
+        s.folders_follow_sort = true;
+        let turned = folders_follow(down, &s);
+        assert!(turned.files_first && !turned.dirs_first, "Z to A: at the end");
+        assert_eq!(folders_follow(SortSpec { dir: SortDir::Asc, ..turned }, &s), up, "and back at the top");
+        // File Explorer goes by the direction alone: the newest first has the folders at the end too
+        assert!(folders_follow(up.with_key(SortKey::Modified), &s).files_first);
+        let mixed = SortSpec { dirs_first: false, files_first: false, ..down };
+        assert_eq!(folders_follow(mixed, &s), mixed, "a folder that mixes them stays mixed");
+        (s.folders_first, s.files_first) = (false, true);
+        assert_eq!((folder_order(&s, false), folder_order(&s, true)), ((false, true), (true, false)), "files first: the other way round");
+        s.files_first = false;
+        assert_eq!(folder_order(&s, true), (false, false));
+        assert!(folders_follow(down, &s).files_first, "mixed in Settings, folders first in this folder");
+    }
 
     /// Issue 4639: renaming a short name in the List kept the narrow column, so the longer new name was cut off.
     #[test]
