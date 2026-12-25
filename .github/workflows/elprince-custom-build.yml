@@ -4,15 +4,19 @@ on:
   workflow_dispatch:
     inputs:
       clean_hypersearch:
-        description: "Hide HyperSearch icon + move drag handle to right edge"
+        description: "Patch 1: Hide HyperSearch icon + move drag handle to right edge"
         type: boolean
         default: true
       keep_emoji_open:
-        description: "Keep Emoji panel open after pressing Enter"
+        description: "Patch 2: Keep Emoji panel open after pressing Enter"
         type: boolean
         default: true
       unicode_emoji_typing:
-        description: "Type emojis via Unicode SendInput without touching Ctrl+V"
+        description: "Patch 3: Type emojis via Unicode SendInput (preserve Ctrl+V)"
+        type: boolean
+        default: true
+      persistent_clipboard_50mb:
+        description: "Patch 4: Save Clipboard History to disk (50 MB max, survives restart)"
         type: boolean
         default: true
 
@@ -28,11 +32,13 @@ jobs:
         shell: pwsh
         run: |
           $f = "crates/rf-app/src/quick_search.rs"
-          $c = Get-Content $f -Raw
+          $orig = Get-Content $f -Raw
+          $c = $orig
           $c = $c -replace '(fn hypersearch_logo\(\) -> Option<AnyElement>\s*\{)', "`$1`r`n    #[allow(unreachable_code)] return None;"
           $c = $c -replace '\.when\(bar, \|d\| \{\s*// the icon is the bar''s handle', '.when(false && bar, |d| { // the icon is the bar''s handle'
           $c = $c -replace 'd\.ml\(px\(-10\.\)\)', 'd.ml(px(0.))'
           $c = $c -replace '\.when\(!bar, \|d\| d\.children\(hypersearch_logo\(\)\)\)', '.when(bar, |d| d.child(div().id("qs-handle-r").flex_shrink_0().size(px(28.)).cursor_grab().on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, window, cx| { cx.stop_propagation(); if this.frame.is_none() { this.frame = Some(this.placed - this.corner(window)); } if ev.click_count >= 2 { this.move_home(window, cx) } else { window.start_window_move() } }))))'
+          if ($c -eq $orig) { throw "Patch 1 failed: quick_search.rs changed upstream" }
           Set-Content $f $c -NoNewline -Encoding UTF8
 
       - name: "Patch 2: Keep Emoji Panel Open on Enter"
@@ -40,8 +46,9 @@ jobs:
         shell: pwsh
         run: |
           $h = "crates/rf-app/src/emoji_panel/host.rs"
-          $hc = Get-Content $h -Raw
-          $hc = $hc -replace '(let \(target, owner\) = \(s\.target, cx\.global::<Popup>\(\)\.hwnd\);\s*)dismiss\(generation, cx\);', '$1if matches!(choice, Choice::Clipboard(_)) { dismiss(generation, cx); }'
+          $orig = Get-Content $h -Raw
+          $hc = $orig -replace '(let \(target, owner\) = \(s\.target, cx\.global::<Popup>\(\)\.hwnd\);\s*)dismiss\(generation, cx\);', '$1if matches!(choice, Choice::Clipboard(_)) { dismiss(generation, cx); }'
+          if ($hc -eq $orig) { throw "Patch 2 failed: emoji_panel/host.rs changed upstream" }
           Set-Content $h $hc -NoNewline -Encoding UTF8
 
       - name: "Patch 3: Direct Unicode Emoji Typing (Preserve Ctrl+V)"
@@ -49,10 +56,156 @@ jobs:
         shell: pwsh
         run: |
           $p = "crates/rf-win/src/cliphist/paste.rs"
-          $pc = Get-Content $p -Raw
+          $orig = Get-Content $p -Raw
           $replacement = '{ let env = SystemEnv { listener, owner }; if env.foreground() != target { return PasteResult::NotForeground; } if env.target_is_higher(target) { return PasteResult::TargetElevated; } let mut waited = 0; while env.modifiers_down() { if waited >= WAIT_MAX_MS { return PasteResult::KeysHeld; } env.sleep_ms(WAIT_STEP_MS); waited += WAIT_STEP_MS; } if env.foreground() != target { return PasteResult::NotForeground; } written(); use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY}; let mut inputs = Vec::new(); for u in text.encode_utf16() { inputs.push(INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(0), wScan: u, dwFlags: KEYEVENTF_UNICODE, time: 0, dwExtraInfo: 0 } } }); inputs.push(INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(0), wScan: u, dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, time: 0, dwExtraInfo: 0 } } }); } if inputs.is_empty() || unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) == inputs.len() as u32 } { PasteResult::Sent } else { PasteResult::Failed } }'
-          $pc = $pc -replace 'paste_steps_with\(&SystemEnv \{ listener, owner \}, &Kept::Text\(text\), target, written\)', $replacement
+          $pc = $orig -replace 'paste_steps_with\(&SystemEnv \{ listener, owner \}, &Kept::Text\(text\), target, written\)', $replacement
+          if ($pc -eq $orig) { throw "Patch 3 failed: cliphist/paste.rs changed upstream" }
           Set-Content $p $pc -NoNewline -Encoding UTF8
+
+      - name: "Patch 4: Persistent Clipboard History (50 MB on Disk)"
+        if: ${{ inputs.persistent_clipboard_50mb }}
+        shell: pwsh
+        run: |
+          $s = "crates/rf-core/src/cliphist/store.rs"
+          $orig = Get-Content $s -Raw
+          $sc = $orig
+          $sc = $sc -replace 'Limits \{ max_entries: 50, max_total_bytes: 8 << 20, max_text_bytes: 1 << 20, max_image_bytes: 4 << 20 \}', 'Limits { max_entries: 250, max_total_bytes: 50 << 20, max_text_bytes: 2 << 20, max_image_bytes: 25 << 20 }'
+          $sc = $sc -replace 'Store \{ list: VecDeque::new\(\), next_id: 1, limits, total: 0 \}', 'let mut s = Store { list: VecDeque::new(), next_id: 1, limits, total: 0 }; s.load_disk(); s'
+          $sc = $sc -replace 'self\.list\.push_front\(e\);', 'self.list.push_front(e); self.save_disk();'
+          $sc = $sc -replace 'self\.list\.push_front\(Entry \{ id, kept, pinned: false, at_ms: now_ms \}\);', 'self.list.push_front(Entry { id, kept, pinned: false, at_ms: now_ms }); self.save_disk();'
+          $sc = $sc -replace '(gone\.kept\.wipe\(\);\s*)true', '$1self.save_disk(); true'
+          $sc = $sc -replace 'e\.pinned = !e\.pinned;\s*e\.pinned', 'let p = !e.pinned; e.pinned = p; self.save_disk(); p'
+          $sc = $sc -replace 'self\.list = rest;', 'self.list = rest; if keep_pinned { self.save_disk(); }'
+
+          $diskCode = @'
+
+          fn clip_disk_path() -> Option<std::path::PathBuf> {
+              let mut p = std::path::PathBuf::from(std::env::var_os("APPDATA")?);
+              p.push("rustyfiles");
+              p.push("cliphist.bin");
+              Some(p)
+          }
+
+          impl Store {
+              fn save_disk(&self) {
+                  let Some(path) = clip_disk_path() else { return };
+                  if let Some(dir) = path.parent() { let _ = std::fs::create_dir_all(dir); }
+                  let mut buf: Vec<u8> = Vec::new();
+                  buf.extend_from_slice(b"RFCH\x01");
+                  buf.extend_from_slice(&self.next_id.to_le_bytes());
+                  buf.extend_from_slice(&(self.list.len() as u32).to_le_bytes());
+                  for e in &self.list {
+                      buf.extend_from_slice(&e.id.to_le_bytes());
+                      buf.push(u8::from(e.pinned));
+                      buf.extend_from_slice(&e.at_ms.to_le_bytes());
+                      match &e.kept {
+                          Kept::Text(s) => {
+                              buf.push(0);
+                              let b = s.as_bytes();
+                              buf.extend_from_slice(&(b.len() as u32).to_le_bytes());
+                              buf.extend_from_slice(b);
+                          }
+                          Kept::Files { paths, move_ } => {
+                              buf.push(1);
+                              buf.push(u8::from(*move_));
+                              buf.extend_from_slice(&(paths.len() as u32).to_le_bytes());
+                              for fp in paths {
+                                  let s = fp.to_string_lossy();
+                                  let b = s.as_bytes();
+                                  buf.extend_from_slice(&(b.len() as u32).to_le_bytes());
+                                  buf.extend_from_slice(b);
+                              }
+                          }
+                          Kept::Image { png_or_dib, is_png } => {
+                              buf.push(2);
+                              buf.push(u8::from(*is_png));
+                              buf.extend_from_slice(&(png_or_dib.len() as u32).to_le_bytes());
+                              buf.extend_from_slice(png_or_dib);
+                          }
+                      }
+                  }
+                  let tmp = path.with_extension("bin.tmp");
+                  if std::fs::write(&tmp, &buf).is_ok() {
+                      let _ = std::fs::rename(&tmp, &path);
+                  }
+              }
+
+              fn load_disk(&mut self) {
+                  let Some(path) = clip_disk_path() else { return };
+                  let Ok(data) = std::fs::read(&path) else { return };
+                  if data.len() < 17 || &data[..5] != b"RFCH\x01" { return; }
+                  let mut i = 5usize;
+                  let read_u8 = |i: &mut usize| -> Option<u8> {
+                      let v = *data.get(*i)?;
+                      *i += 1;
+                      Some(v)
+                  };
+                  let read_u32 = |i: &mut usize| -> Option<u32> {
+                      let s = data.get(*i..*i + 4)?;
+                      *i += 4;
+                      Some(u32::from_le_bytes(s.try_into().ok()?))
+                  };
+                  let read_u64 = |i: &mut usize| -> Option<u64> {
+                      let s = data.get(*i..*i + 8)?;
+                      *i += 8;
+                      Some(u64::from_le_bytes(s.try_into().ok()?))
+                  };
+                  let read_bytes = |i: &mut usize| -> Option<&[u8]> {
+                      let len = read_u32(i)? as usize;
+                      let s = data.get(*i..*i + len)?;
+                      *i += len;
+                      Some(s)
+                  };
+                  let Some(next_id) = read_u64(&mut i) else { return };
+                  let Some(count) = read_u32(&mut i) else { return };
+                  let mut loaded = VecDeque::new();
+                  let mut total = 0usize;
+                  for _ in 0..count {
+                      let Some(id) = read_u64(&mut i) else { break };
+                      let Some(pinned) = read_u8(&mut i) else { break };
+                      let Some(at_ms) = read_u64(&mut i) else { break };
+                      let Some(kind) = read_u8(&mut i) else { break };
+                      let kept = match kind {
+                          0 => {
+                              let Some(b) = read_bytes(&mut i) else { break };
+                              let Ok(s) = std::str::from_utf8(b) else { break };
+                              Kept::Text(s.to_owned())
+                          }
+                          1 => {
+                              let Some(mv) = read_u8(&mut i) else { break };
+                              let Some(n) = read_u32(&mut i) else { break };
+                              let mut paths = Vec::new();
+                              let mut ok = true;
+                              for _ in 0..n {
+                                  match read_bytes(&mut i).and_then(|b| std::str::from_utf8(b).ok()) {
+                                      Some(s) => paths.push(std::path::PathBuf::from(s)),
+                                      None => { ok = false; break; }
+                                  }
+                              }
+                              if !ok { break; }
+                              Kept::Files { paths, move_: mv != 0 }
+                          }
+                          2 => {
+                              let Some(is_png) = read_u8(&mut i) else { break };
+                              let Some(b) = read_bytes(&mut i) else { break };
+                              Kept::Image { png_or_dib: b.to_vec(), is_png: is_png != 0 }
+                          }
+                          _ => break,
+                      };
+                      let sz = kept.size();
+                      if loaded.len() >= self.limits.max_entries || total + sz > self.limits.max_total_bytes { break; }
+                      total += sz;
+                      loaded.push_back(Entry { id, kept, pinned: pinned != 0, at_ms });
+                  }
+                  self.list = loaded;
+                  self.total = total;
+                  self.next_id = next_id.max(self.list.iter().map(|e| e.id + 1).max().unwrap_or(1));
+              }
+          }
+          '@
+          $sc = $sc + $diskCode
+          if ($sc -eq $orig) { throw "Patch 4 failed: cliphist/store.rs changed upstream" }
+          Set-Content $s $sc -NoNewline -Encoding UTF8
 
       - name: Build rustyfiles.exe
         run: cargo build --profile fast -p rf-app --bin rustyfiles
