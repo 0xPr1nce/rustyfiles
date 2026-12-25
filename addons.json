@@ -380,6 +380,33 @@
       "summary": "Write plain text and Markdown notes in a floating editor with instant search.",
       "description": "Search local notes by title or content, edit Markdown tables and links, or use the simple editor. Auto-save applies only to the notes folder. RustyNotes follows the RustyFiles appearance, including HyperGlass. Windows startup is optional. The app is unsigned and sends no telemetry or notes over the network.",
       "usage": "Select Open, then press Win+Shift+N to hide or show RustyNotes. Use Ctrl+O to open a file, Ctrl+S to save, Ctrl+K for commands and Ctrl+, for Preferences. To exit, choose Quit from the tray menu."
+    },
+    {
+      "id": "brimsy",
+      "name": "Brimsy",
+      "version": "0.8.0",
+      "license": "MIT",
+      "by": "community",
+      "author": "LucasDelcloo",
+      "experimental": true,
+      "source": "https://github.com/LucasDelcloo/brimsy",
+      "files": {
+        "x64": {
+          "url": "https://github.com/LucasDelcloo/brimsy/releases/download/v0.8.0/brimsy-0.8.0-x64.zip",
+          "sha256": "6bab194ba83a294ea77a06b34283d3b3c249ae3279bd9978231c3ba1f7a2a6d5",
+          "size": 2623923
+        },
+        "arm64": {
+          "url": "https://github.com/LucasDelcloo/brimsy/releases/download/v0.8.0/brimsy-0.8.0-arm64.zip",
+          "sha256": "d403a19cee28e4ecc47cc815d019f0b53b01ac7dfcf857b90db68f50d47b9670",
+          "size": 2436964
+        }
+      },
+      "uninstall": "--uninstall",
+      "icon": "https://github.com/LucasDelcloo/brimsy/releases/download/v0.8.0/brimsy-256.png",
+      "summary": "A living notch with mascots: music and lyrics, clipboard, timers, to-dos, a file shelf, system HUDs and what your AI helpers are doing",
+      "description": "A notch at the top edge of the screen that opens when you hover it. Music shows the cover, controls, volume and synced lyrics, looked up on LRCLIB only when you open them. A video, also one in the browser, shows its thumbnail, 10 seconds back and forward and a button that brings its window to the front. The clipboard history keeps the text and the images you copy, with pins; copies that password managers mark as private are never recorded, and it is gone when Brimsy closes unless you choose to keep it. There is a Pomodoro timer, a water reminder, to-dos with a month planner, a shelf where you drop files to carry them, the battery of your wireless devices, and HUDs for volume, brightness, Caps Lock and keyboard language. Four mascots can live on the closed notch, in the colors and with the names you give them. Connect Claude Code, Codex, Cursor, GitHub Copilot or another AI helper in its Settings, and a mascot shows what each one is doing and tells you when it is done or needs you. An Agents page, off until you turn it on, shows how full their conversations are, the limits of your plan and the tokens used. If you switch it on, the top row of the open notch is a taskbar with Start, a search field, the system icons, a clock and the notifications, and the network, sound, battery and calendar open right in the notch. App notifications can appear there too: that keeps the Do not disturb of Windows on until you switch it off, close Brimsy or remove it. It hides while a program is full screen. It follows the theme, colors, font, text size, backdrop and language of rustyfiles at once; with HyperGlass, its Settings window is drawn with it. Nothing leaves the PC but the lyrics lookups and, if you switch them on, a check for new versions and Claude Code asking for its own limits. In English, Spanish, Dutch, German and French.",
+      "usage": "Install it, then Open it. The first time it asks, on the notch, whether to start with Windows; nothing is set until you answer. Hover the top edge of the screen; the wheel, a two-finger swipe or the dots change pages. Open again (or run brimsy.exe --settings) for Settings; brimsy.exe --quit closes it. Pressing Open after an update replaces the running version. It never updates itself: rustyfiles does. Remove also takes away its start with Windows and its links to AI helpers. Settings and data stay in %APPDATA%\\Brimsy."
     }
   ]
 }
