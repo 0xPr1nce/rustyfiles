@@ -882,7 +882,8 @@ pub fn folder_has_own_icon(attrs: u32) -> bool {
 /// A type that says so in the registry is one too (issue 2692: Cimatron `.elt` files each carry an icon of their own, and the first
 /// one stood for all of them).
 pub fn has_unique_icon(ext: &str) -> bool {
-    matches!(ext, "exe" | "lnk" | "ico" | "url" | "cur" | "ani" | "scr" | "cpl" | "msc" | "appref-ms" | "website" | "cdr") || registered_per_file_icon(ext)
+    // One blank shell icon must not stand for every installer of that type (issue 6436).
+    matches!(ext, "exe" | "msi" | "appinstaller" | "lnk" | "ico" | "url" | "cur" | "ani" | "scr" | "cpl" | "msc" | "appref-ms" | "website" | "cdr") || registered_per_file_icon(ext)
 }
 
 /// Whether a type's registered `DefaultIcon` is `%1` (the file itself holds its icon, as an .exe does), or a program registered an
@@ -1607,6 +1608,12 @@ mod tests {
         assert_eq!(super::next_index(&timed, |x| x.0, |x| x.1), Some(2));
         assert_eq!(super::next_index(&timed[..2], |x| x.0, |x| x.1), Some(0), "an older frame still serves");
         assert_eq!(super::next_index(&timed[1..2], |x| x.0, |x| x.1), None, "nothing quick is waiting");
+    }
+
+    #[test]
+    fn installer_icons_are_looked_up_per_file() {
+        assert!(super::has_unique_icon("msi"));
+        assert!(super::has_unique_icon("appinstaller"));
     }
 
     #[test]
