@@ -356,6 +356,37 @@ impl ParentBackspace {
     }
 }
 
+/// Whether the key is Enter with AltGr, as Windows sends it: Ctrl+Alt+Enter with the right Alt.
+#[cfg(any(windows, test))]
+fn is_altgr_enter(key: &Keystroke, altgr: impl FnOnce() -> bool) -> bool {
+    let m = &key.modifiers;
+    key.key == "enter" && m.control && m.alt && !m.shift && !m.platform && altgr()
+}
+
+/// AltGr+Enter in the file list is Alt+Enter, not Ctrl+Alt+Enter (issue 4572): on a layout with an AltGr key, the right Alt opened
+/// the folder in a new window where Alt+Enter shows Properties. Keys the user gave a command themselves stay that command's.
+/// Installed before the shortcut recorder, so that keys being recorded are still seen as recorded.
+#[cfg(windows)]
+pub fn altgr_enter(cx: &mut App) {
+    cx.intercept_keystrokes(|ev, window, cx| {
+        let in_list = ev.context_stack.last().is_some_and(|c| c.contains(FOLDER_CTX));
+        if !in_list || !is_altgr_enter(&ev.keystroke, rf_win::inputlang::altgr_held) || crate::keymap_editor::capturing(cx).is_some() {
+            return;
+        }
+        if cx.global::<crate::settings::Settings>().keybindings.pairs().any(|(keys, _)| keys == "ctrl-alt-enter") {
+            return;
+        }
+        cx.stop_propagation();
+        let mut key = ev.keystroke.clone();
+        key.modifiers.control = false;
+        // (once this key is done with)
+        window.defer(cx, move |window, cx| {
+            window.dispatch_keystroke(key, cx);
+        });
+    })
+    .detach();
+}
+
 /// History navigation shortcuts: Alt+Left/Right plus hardware browser Back/Forward keys
 /// (`VK_BROWSER_BACK` / `VK_BROWSER_FORWARD` on Windows, `XF86Back` / `XF86Forward` on Linux),
 /// which older mice and multimedia keyboards send instead of `XBUTTON1` / `XBUTTON2` (issue 4578).
@@ -637,6 +668,15 @@ mod tests {
 
     fn key(keys: &str) -> Keystroke {
         Keystroke::parse_with_os(keys, OperatingSystem::Windows).unwrap()
+    }
+
+    #[test]
+    fn only_enter_with_altgr_is_taken_for_alt_enter() {
+        assert!(super::is_altgr_enter(&key("ctrl-alt-enter"), || true));
+        assert!(!super::is_altgr_enter(&key("ctrl-alt-enter"), || false), "left Ctrl + left Alt opens a new window");
+        for other in ["enter", "alt-enter", "ctrl-enter", "ctrl-alt-shift-enter", "ctrl-alt-win-enter", "ctrl-alt-d"] {
+            assert!(!super::is_altgr_enter(&key(other), || true), "{other}");
+        }
     }
 
     #[test]
