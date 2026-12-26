@@ -171,10 +171,18 @@ pub mod accent {
         AccentPalette { shades: [mix(base, w, 0.60), mix(base, w, 0.40), mix(base, w, 0.20), base, mix(base, 0, 0.20), mix(base, 0, 0.40), mix(base, 0, 0.60)] }
     }
 
+    /// A colour as the user writes it: "#1A2B3C", "1a2b3c", or the short "#abc", as rf-win reads it. `None` for anything else.
     pub fn parse_hex(text: &str) -> Option<u32> {
         let s = text.trim().trim_start_matches('#');
-        if s.len() != 6 { return None; }
-        u32::from_str_radix(s, 16).ok()
+        // (`from_str_radix` alone takes a sign: "+12345" was a colour)
+        if !s.bytes().all(|b| b.is_ascii_hexdigit()) { return None; }
+        let n = u32::from_str_radix(s, 16).ok()?;
+        match s.len() {
+            6 => Some(n),
+            // each digit twice: "abc" is "aabbcc"
+            3 => Some((n >> 8) * 0x11_0000 | (n >> 4 & 0xF) * 0x1100 | (n & 0xF) * 0x11),
+            _ => None,
+        }
     }
 
     pub fn to_hex(color: u32) -> String { format!("#{:06X}", color & 0x00FF_FFFF) }
@@ -199,6 +207,18 @@ pub mod accent {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        /// The same colours as rf-win's `parse_hex` takes and refuses.
+        #[test]
+        fn a_colour_is_read_as_the_user_writes_it() {
+            assert_eq!(parse_hex("#1A2B3C"), Some(0x1A2B3C));
+            assert_eq!(parse_hex("  1a2b3c "), Some(0x1A2B3C));
+            assert_eq!(parse_hex("#abc"), Some(0xAABBCC));
+            assert_eq!(parse_hex("#000000"), Some(0));
+            for bad in ["", "#", "#12345", "#1234567", "turuncu", "#GGGGGG", "12 34 56", "+12345", "#+ab"] {
+                assert_eq!(parse_hex(bad), None, "{bad:?}");
+            }
+        }
 
         #[test]
         fn kde_accent_and_window_colour_are_read() {
