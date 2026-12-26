@@ -1,6 +1,6 @@
 <p align="center">
   <b>Türkçe</b> ·
-  <a href="README.md">English</a> ·
+  <a href="../../README.md">English</a> ·
   <a href="README.zh-CN.md">简体中文</a> ·
   <a href="README.zh-TW.md">繁體中文</a> ·
   <a href="README.ja.md">日本語</a> ·
@@ -21,9 +21,9 @@
   <a href="README.vi.md">Tiếng Việt</a> ·
   <a href="README.nl.md">Nederlands</a>
 </p>
-<p align="center"><sub>Bu bir çeviridir; esas alınan metin İngilizce <a href="README.md">README</a>'dir.</sub></p>
+<p align="center"><sub>Bu bir çeviridir; esas alınan metin İngilizce <a href="../../README.md">README</a>'dir.</sub></p>
 
-<img alt="rustyfiles: Windows ve macOS için, asla donmayan bir dosya yöneticisi. Rust ile yazıldı. 100.000 dosyalık bir klasörde açılan bir rustyfiles penceresiyle çizildi, 105 ms'de açıldı" src="docs/readme/cover.png" width="100%">
+<img alt="rustyfiles: Windows ve macOS için, asla donmayan bir dosya yöneticisi. Rust ile yazıldı. 100.000 dosyalık bir klasörde açılan bir rustyfiles penceresiyle çizildi, 105 ms'de açıldı" src="cover.png" width="100%">
 
 <p align="center">
   <b>Diski asla beklemeyen bir dosya yöneticisi.</b><br>
@@ -47,7 +47,7 @@
   <img alt="Apple silicon ve Intel üzerinde macOS 26, beta" src="https://img.shields.io/badge/macOS_26-Apple_silicon_and_Intel_(beta)-3d3d44?labelColor=232326">
   <img alt="Linux, x86-64 ve ARM, beta" src="https://img.shields.io/badge/Linux-x86--64_%7C_ARM_(beta)-3d3d44?labelColor=232326">
   <a href="https://github.com/gelenmedya/rustyfiles/releases/latest"><img alt="Her sürüm VirusTotal'da taranır: raporlar sürüm notlarının sonunda bağlantılıdır" src="https://img.shields.io/badge/VirusTotal-every_release_scanned-3d3d44?labelColor=232326"></a>
-  <a href="LICENSE"><img alt="MIT lisansı" src="https://img.shields.io/badge/license-MIT-3d3d44?labelColor=232326"></a>
+  <a href="../../LICENSE"><img alt="MIT lisansı" src="https://img.shields.io/badge/license-MIT-3d3d44?labelColor=232326"></a>
 </p>
 
 <p align="center">
@@ -102,14 +102,14 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/projects-dark.png">
-  <img alt="Ayrıntılar görünümünde bir Projects klasörünü gösteren rustyfiles; sekmeler, bir yol çubuğu ve kenar çubuğunda sabitlenmiş klasörler var; pencere masaüstü duvar kâğıdının üzerinde cam gibi" src="docs/readme/projects-light.png" width="100%">
+  <img alt="Ayrıntılar görünümünde bir Projects klasörünü gösteren rustyfiles; sekmeler, bir yol çubuğu ve kenar çubuğunda sabitlenmiş klasörler var; pencere masaüstü duvar kâğıdının üzerinde cam gibi" src="projects-light.png" width="100%">
 </picture>
 
 <sub>Windows, HyperGlass arka planıyla, yalnızca GPU (Ayarlar › Görünüm). Varsayılan, Explorer'da olduğu gibi Mica'dır.</sub>
 
 ## Ne kadar hızlı
 
-<img alt="Klasör açma: rustyfiles, File Explorer, Files, Arke ve Sigma'ya karşı" src="docs/readme/compare-speed.png" width="100%">
+<img alt="Klasör açma: rustyfiles, File Explorer, Files, Arke ve Sigma'ya karşı" src="compare-speed.png" width="100%">
 
 100.000 dosyalık bir klasör, rustyfiles arka planda çalışırken (Ayarlar › Advanced) 101 ms'de, uygulama sıfırdan
 başlatıldığında ise 237 ms'de açılır; File Explorer'da 1,15 sn sürer. Ölçtüğümüz her dosya yöneticisi arasında, Arke dahil, rustyfiles her klasörde, hem sıfırdan başlatmada hem arka planda çalışırken en hızlısıydı. Sayılar, uygulamaya yerleşik hız testinden gelir (Ayarlar › Speed test); böylece bunları kendi bilgisayarınızda kontrol edebilirsiniz.
@@ -214,7 +214,7 @@ denetle, arşivler dosya önbelleğinde):
 
 #### Kopyalama
 
-<img alt="Kopyalama: rustyfiles, File Explorer, robocopy, FastCopy ve TeraCopy'ye karşı" src="docs/readme/copy-speed.png" width="100%">
+<img alt="Kopyalama: rustyfiles, File Explorer, robocopy, FastCopy ve TeraCopy'ye karşı" src="copy-speed.png" width="100%">
 
 Bir NVMe SSD'den diğerine (C:'den E:'ye), her araç bittiğini bildirene kadar, üç çalıştırmanın medyanı:
 
@@ -309,7 +309,7 @@ Düzeltmeler memnuniyetle karşılanır: her dil `crates/rf-app/locales/` içind
 
 </details>
 
-<img alt="Windows duvar kâğıtlarından oluşan bir klasörü ızgara görünümünde gösteren rustyfiles; biri seçili ve sağdaki önizleme bölmesinde gösteriliyor; HyperGlass arka planında" src="docs/readme/grid.png" width="100%">
+<img alt="Windows duvar kâğıtlarından oluşan bir klasörü ızgara görünümünde gösteren rustyfiles; biri seçili ve sağdaki önizleme bölmesinde gösteriliyor; HyperGlass arka planında" src="grid.png" width="100%">
 
 ## DirectLook
 
@@ -322,7 +322,7 @@ ağır bir video dosya yöneticisini asla yavaşlatmaz; açarsanız Explorer'da 
 AirDrop gibi, aynı ağdaki diğer bilgisayarlarınızdaki rustyfiles'a dosya ve klasör gönderin: sağ tık › **Send with Ferry**.
 Ayarlar › Ferry'de açana kadar kapalıdır.
 
-<img alt="Ayarlar › Ferry; ölçülmüş hızıyla eşleştirilmiş bir Windows PC ve tahmini hızıyla bir MacBook olan iki yakın cihaz; bir Windows bildirimi MacBook'tan dosya kabul edilip edilmeyeceğini soruyor, durum çubuğunda bir aktarım yüzde 61 gösteriyor" src="docs/readme/ferry.png" width="100%">
+<img alt="Ayarlar › Ferry; ölçülmüş hızıyla eşleştirilmiş bir Windows PC ve tahmini hızıyla bir MacBook olan iki yakın cihaz; bir Windows bildirimi MacBook'tan dosya kabul edilip edilmeyeceğini soruyor, durum çubuğunda bir aktarım yüzde 61 gösteriyor" src="ferry.png" width="100%">
 
 <sub>Uydurma cihazlarla, uygulamanın kendi sözleri ve düzeniyle Ayarlar › Ferry çizimi.</sub>
 
@@ -337,7 +337,7 @@ Ayarlar › Ferry'de açana kadar kapalıdır.
 - Yarıda kesilen bir aktarım kaldığı yerden devam eder ve her dosya adını almadan önce denetlenir. Alınan dosyalar indirilmiş
   olarak işaretlenir; böylece aralarındaki bir program çalışmadan önce SmartScreen sorar.
 - Her cihaz tahmini bir hız gösterir; **Test speed** her iki yönde birkaç saniye içinde ölçer.
-- macOS uygulaması aynı protokolü konuşur; [docs/nearby-protocol.md](docs/nearby-protocol.md) dosyasında yazılıdır.
+- macOS uygulaması aynı protokolü konuşur; [docs/nearby-protocol.md](../nearby-protocol.md) dosyasında yazılıdır.
   Windows Güvenlik Duvarı Ferry için sorabilir: özel ağlar için izin verin.
 
 </details>
@@ -372,7 +372,7 @@ uygular.
 
 Varsayılan olarak kapalı, her birinin kendi anahtarı var. Dock ve masaüstü artık deneysel değil; aşağıda anlatılan kabuk modu hâlâ deneysel. Bulduklarınızı bildirin. rustyfiles'ı çalıştırmanın dört yolundan üçünde (Ayarlar › General › How rustyfiles runs) Explorer arka planda çalışmaya devam eder ve diskte Windows'tan hiçbir şey kaldırılmaz ya da değiştirilmez. Dördüncüsü, rustyfiles'ın Windows kabuğu olması (deneysel), oturum açılırken Explorer'ı başlatmaz; küçük bir bekçi bir şey ters giderse Explorer'ı geri verir ve kaldırınca her şey yerine döner.
 
-<img alt="Altta rustyfiles Dock'u olan bir masaüstü (üç ada: Başlat ve arama, sabitlenmiş ve çalışan uygulamalar, tepsi ve saat); solda Dock'un Başlat panelinin açık olduğu, sabitlenmiş uygulamalar ve son dosyalarla; ortada adobe için bulunan uygulamaların olduğu HyperSearch; sağda Wi-Fi, Bluetooth, Ethernet, çalan şarkı, ses ve parlaklığın olduğu denetim merkezi" src="docs/readme/shell.png" width="100%">
+<img alt="Altta rustyfiles Dock'u olan bir masaüstü (üç ada: Başlat ve arama, sabitlenmiş ve çalışan uygulamalar, tepsi ve saat); solda Dock'un Başlat panelinin açık olduğu, sabitlenmiş uygulamalar ve son dosyalarla; ortada adobe için bulunan uygulamaların olduğu HyperSearch; sağda Wi-Fi, Bluetooth, Ethernet, çalan şarkı, ses ve parlaklığın olduğu denetim merkezi" src="shell.png" width="100%">
 
 <sub>Başlat, HyperSearch ve denetim merkezi; aynı masaüstünün üç ekran görüntüsünden bir araya getirildi (hepsi birden açılmazlar).</sub>
 
@@ -528,7 +528,7 @@ Her kısayol Settings › Actions'da değiştirilebilir: bir komuta tıklayın, 
 | `crates/rf-launcher` | Kurulum programının uygulamanın yanına koyduğu küçük `rustyfiles.exe` |
 | `crates/rf-linux` | Linux portu, sürüyor |
 | `crates/rf-player` | DirectLook'un video ve ses oynatıcısı |
-| `crates/rustdecoder` | Kendi video motorumuz, üzerinde çalışılıyor: MP4/MOV ve MKV/WebM; H.264, HEVC, VP9 ve AV1, D3D11 Video üzerinden ekran kartında çözülür ve testlerinde ffmpeg / dav1d ile bit bit aynıdır; ProRes ve DNxHR CPU'da; ses ve A/V senkronu ([tasarım](docs/design/rustdecoder.md)) |
+| `crates/rustdecoder` | Kendi video motorumuz, üzerinde çalışılıyor: MP4/MOV ve MKV/WebM; H.264, HEVC, VP9 ve AV1, D3D11 Video üzerinden ekran kartında çözülür ve testlerinde ffmpeg / dav1d ile bit bit aynıdır; ProRes ve DNxHR CPU'da; ses ve A/V senkronu ([tasarım](../design/rustdecoder.md)) |
 | `macos/`, `crates/rf-mac` | macOS uygulaması (AppKit) ve Rust çekirdeğine köprüsü |
 
 Windows arayüzü, Zed editörünün altyapısı olan [GPUI](https://gpui.rs) ile yapıldı. Windows katmanı, GPU/CPU geçişini
@@ -648,8 +648,8 @@ onaylanır. Başka projelerden gelip rustyfiles ile birlikte dağıtılan progra
 
 Gizlilik: rustyfiles'ta telemetri yoktur. Kullanıcı ya da programı kuran veya işleten kişi açıkça istemedikçe, bu program ağa bağlı başka
 sistemlere hiçbir bilgi aktarmaz. Kurabileceği bağlantılar ve her birinin nasıl kapatılacağı
-[gizlilik politikasında](PRIVACY.md) listelenmiştir.
+[gizlilik politikasında](../../PRIVACY.md) listelenmiştir.
 
 ## Lisans
 
-MIT, bkz. [LICENSE](LICENSE). GPUI çatallamasında Zed'in Apache-2.0 lisansı kendi deposunda kalır.
+MIT, bkz. [LICENSE](../../LICENSE). GPUI çatallamasında Zed'in Apache-2.0 lisansı kendi deposunda kalır.

@@ -1,6 +1,6 @@
 <p align="center">
   <b>繁體中文</b> ·
-  <a href="README.md">English</a> ·
+  <a href="../../README.md">English</a> ·
   <a href="README.zh-CN.md">简体中文</a> ·
   <a href="README.ja.md">日本語</a> ·
   <a href="README.de.md">Deutsch</a> ·
@@ -22,9 +22,9 @@
   <a href="README.nl.md">Nederlands</a>
 </p>
 
-<p align="center"><sub>本文為譯文，以英文版 <a href="README.md">README</a> 為準。</sub></p>
+<p align="center"><sub>本文為譯文，以英文版 <a href="../../README.md">README</a> 為準。</sub></p>
 
-<img alt="rustyfiles：適用於 Windows 與 macOS 的檔案管理員，永不凍結。以 Rust 撰寫。圖中是 rustyfiles 視窗顯示一個有 100,000 個檔案的資料夾，開啟時間為 105 毫秒" src="docs/readme/cover.png" width="100%">
+<img alt="rustyfiles：適用於 Windows 與 macOS 的檔案管理員，永不凍結。以 Rust 撰寫。圖中是 rustyfiles 視窗顯示一個有 100,000 個檔案的資料夾，開啟時間為 105 毫秒" src="cover.png" width="100%">
 
 <p align="center">
   <b>一個永不等待磁碟的檔案管理員。</b><br>
@@ -48,7 +48,7 @@
   <img alt="搭載 Apple 晶片或 Intel 的 macOS 26，測試版" src="https://img.shields.io/badge/macOS_26-Apple_silicon_and_Intel_(beta)-3d3d44?labelColor=232326">
   <img alt="Linux，x86-64 與 ARM，測試版" src="https://img.shields.io/badge/Linux-x86--64_%7C_ARM_(beta)-3d3d44?labelColor=232326">
   <a href="https://github.com/gelenmedya/rustyfiles/releases/latest"><img alt="每個版本都會在 VirusTotal 掃描：報告連結列在其發行說明結尾" src="https://img.shields.io/badge/VirusTotal-every_release_scanned-3d3d44?labelColor=232326"></a>
-  <a href="LICENSE"><img alt="MIT 授權" src="https://img.shields.io/badge/license-MIT-3d3d44?labelColor=232326"></a>
+  <a href="../../LICENSE"><img alt="MIT 授權" src="https://img.shields.io/badge/license-MIT-3d3d44?labelColor=232326"></a>
 </p>
 
 <p align="center">
@@ -100,14 +100,14 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/projects-dark.png">
-  <img alt="rustyfiles 以詳細資料檢視顯示 Projects 資料夾，有分頁、麵包屑列，側欄有釘選的資料夾；視窗是覆蓋在桌面桌布上的玻璃" src="docs/readme/projects-light.png" width="100%">
+  <img alt="rustyfiles 以詳細資料檢視顯示 Projects 資料夾，有分頁、麵包屑列，側欄有釘選的資料夾；視窗是覆蓋在桌面桌布上的玻璃" src="projects-light.png" width="100%">
 </picture>
 
 <sub>Windows，使用 HyperGlass 背景（僅限 GPU，設定 › 外觀）。預設為 Mica，與 Explorer 相同。</sub>
 
 ## 速度有多快
 
-<img alt="開啟資料夾：rustyfiles 與 File Explorer、Files、Arke 和 Sigma 的比較" src="docs/readme/compare-speed.png" width="100%">
+<img alt="開啟資料夾：rustyfiles 與 File Explorer、Files、Arke 和 Sigma 的比較" src="compare-speed.png" width="100%">
 
 開啟一個有 100,000 個檔案的資料夾，rustyfiles 在背景執行時（設定 › 進階）只需 101 毫秒，從應用程式冷啟動開始也只需 237 毫秒；File Explorer 則需要 1.15 秒。rustyfiles 是我們測量過的所有檔案管理器中最快的，包括 Arke 在內，每個資料夾都是如此，無論是冷啟動還是在背景執行。這些數字來自應用程式內建的速度測試，位於 設定 › 速度測試，你可以在自己的電腦上驗證。
 
@@ -206,7 +206,7 @@ rustyfiles 會保存本機磁碟的名稱索引，並從索引回答搜尋。在
 
 #### 複製
 
-<img alt="複製：rustyfiles 與 File Explorer、robocopy、FastCopy 和 TeraCopy 的比較" src="docs/readme/copy-speed.png" width="100%">
+<img alt="複製：rustyfiles 與 File Explorer、robocopy、FastCopy 和 TeraCopy 的比較" src="copy-speed.png" width="100%">
 
 從一顆 NVMe SSD 複製到另一顆（C: 到 E:），每個工具都計時到它顯示完成為止，取三次的中位數：
 
@@ -269,7 +269,7 @@ rustyfiles 會保存本機磁碟的名稱索引，並從索引回答搜尋。在
 
 </details>
 
-<img alt="rustyfiles 以格狀檢視顯示一個 Windows 桌布資料夾，其中一張被選取，並在右側的預覽窗格中放大顯示，背景為 HyperGlass" src="docs/readme/grid.png" width="100%">
+<img alt="rustyfiles 以格狀檢視顯示一個 Windows 桌布資料夾，其中一張被選取，並在右側的預覽窗格中放大顯示，背景為 HyperGlass" src="grid.png" width="100%">
 
 ## DirectLook
 
@@ -280,7 +280,7 @@ rustyfiles 會保存本機磁碟的名稱索引，並從索引回答搜尋。在
 
 在同一網路中的其他電腦上，將檔案與資料夾傳送到 rustyfiles，方式類似 AirDrop：按右鍵 › **以 Ferry 傳送**。在 設定 › Ferry 中開啟之前，此功能為關閉狀態。
 
-<img alt="設定 › Ferry，列出兩個附近的裝置：一台已配對的 Windows 電腦及其實測速度，以及一台估計速度的 MacBook；Windows 通知詢問是否接受來自 MacBook 的檔案，狀態列顯示一個傳輸進度為 61%" src="docs/readme/ferry.png" width="100%">
+<img alt="設定 › Ferry，列出兩個附近的裝置：一台已配對的 Windows 電腦及其實測速度，以及一台估計速度的 MacBook；Windows 通知詢問是否接受來自 MacBook 的檔案，狀態列顯示一個傳輸進度為 61%" src="ferry.png" width="100%">
 
 <sub>設定 › Ferry 的繪圖，裝置為虛構，應用程式的用語與版面為原樣。</sub>
 
@@ -292,7 +292,7 @@ rustyfiles 會保存本機磁碟的名稱索引，並從索引回答搜尋。在
 - 你可以決定誰能看到你的電腦：沒有人、你已配對的裝置（預設），或在十分鐘內所有人。開啟 設定 › Ferry 時，所有人都能看見它，讓新裝置能找到它。
 - 中斷的傳輸會從停下的地方繼續，每個檔案在取得名稱前都會經過檢查。收到的檔案會被標記為已下載，因此 SmartScreen 會在其中的程式執行前詢問。
 - 每個裝置都會顯示估計速度，而 **測試速度** 會在數秒內測量兩個方向的速度。
-- macOS 應用程式使用相同的協定，文件記載於 [docs/nearby-protocol.md](docs/nearby-protocol.md)。Windows 防火牆可能會詢問 Ferry：請允許其在私人網路中使用。
+- macOS 應用程式使用相同的協定，文件記載於 [docs/nearby-protocol.md](../nearby-protocol.md)。Windows 防火牆可能會詢問 Ferry：請允許其在私人網路中使用。
 
 </details>
 
@@ -318,7 +318,7 @@ rustyfiles 自己的下載管理員，是一個附加元件：設定 › 附加�
 
 預設關閉，各有自己的開關。Dock 與桌面不再是實驗功能；下文的殼層模式仍是實驗功能。歡迎回報你的發現。在執行 rustyfiles 的四種方式中（設定 › 一般 › rustyfiles 如何執行），前三種裡 Explorer 仍在背後執行，Windows 的任何東西都不會在磁碟上被移除或取代。第四種，把 rustyfiles 當作 Windows 殼層（實驗功能），登入時不會啟動 Explorer；出問題時，一個小小的守護程式會把 Explorer 還給你，解除安裝後一切恢復原狀。
 
-<img alt="一個桌面，底部有 rustyfiles Dock（三個島狀區塊：開始與搜尋、釘選與執行中的應用程式、系統匣與時鐘），左側開啟了 Dock 的開始面板，顯示釘選的應用程式與最近的檔案；中間是 HyperSearch，顯示搜尋 adobe 找到的應用程式；右側是控制中心，有 Wi-Fi、藍牙、乙太網路、正在播放的歌曲、音量與亮度" src="docs/readme/shell.png" width="100%">
+<img alt="一個桌面，底部有 rustyfiles Dock（三個島狀區塊：開始與搜尋、釘選與執行中的應用程式、系統匣與時鐘），左側開啟了 Dock 的開始面板，顯示釘選的應用程式與最近的檔案；中間是 HyperSearch，顯示搜尋 adobe 找到的應用程式；右側是控制中心，有 Wi-Fi、藍牙、乙太網路、正在播放的歌曲、音量與亮度" src="shell.png" width="100%">
 
 <sub>開始、HyperSearch 與控制中心，由同一桌面的三張截圖拼成（它們不會同時開啟）。</sub>
 
@@ -449,7 +449,7 @@ cd rustyfiles
 | `crates/rf-launcher` | 安裝程式放在應用程式旁的小型 `rustyfiles.exe` |
 | `crates/rf-linux` | Linux 版，進行中 |
 | `crates/rf-player` | DirectLook 的影片與音訊播放器 |
-| `crates/rustdecoder` | 我們自己的影片引擎，仍在開發中：MP4/MOV 與 MKV/WebM；H.264、HEVC、VP9 與 AV1 透過 D3D11 Video 在顯示卡上解碼，在其測試中與 ffmpeg / dav1d 逐位元一致；ProRes 與 DNxHR 在 CPU 上處理；音訊與 A/V 同步（[設計](docs/design/rustdecoder.md)） |
+| `crates/rustdecoder` | 我們自己的影片引擎，仍在開發中：MP4/MOV 與 MKV/WebM；H.264、HEVC、VP9 與 AV1 透過 D3D11 Video 在顯示卡上解碼，在其測試中與 ffmpeg / dav1d 逐位元一致；ProRes 與 DNxHR 在 CPU 上處理；音訊與 A/V 同步（[設計](../design/rustdecoder.md)） |
 | `macos/`、`crates/rf-mac` | macOS 應用程式（AppKit）及其與 Rust 核心的橋接 |
 
 Windows 介面以 [GPUI](https://gpui.rs) 建構，這是 Zed 編輯器背後的框架。它的 Windows 層是一個分支，加入了 GPU／CPU 切換功能：
@@ -550,8 +550,8 @@ DirectLook 承襲 macOS Quick Look 的理念，而 [QuickLook](https://github.co
 - 提交者與審查者：[gelenmedya](https://github.com/gelenmedya)。其他貢獻者的 Pull Request 在合併前由他們審查。
 - 核准者：[gelenmedya](https://github.com/gelenmedya)。
 
-隱私權：rustyfiles 沒有任何遙測。除非使用者或安裝、執行本程式的人明確要求，本程式不會將任何資訊傳送到其他連網系統。它可能建立的連線以及如何逐一關閉，列於[隱私權政策](PRIVACY.md)。
+隱私權：rustyfiles 沒有任何遙測。除非使用者或安裝、執行本程式的人明確要求，本程式不會將任何資訊傳送到其他連網系統。它可能建立的連線以及如何逐一關閉，列於[隱私權政策](../../PRIVACY.md)。
 
 ## 授權
 
-MIT，見 [LICENSE](LICENSE)。GPUI 分支在其自己的儲存庫中保留 Zed 的 Apache-2.0 授權。
+MIT，見 [LICENSE](../../LICENSE)。GPUI 分支在其自己的儲存庫中保留 Zed 的 Apache-2.0 授權。

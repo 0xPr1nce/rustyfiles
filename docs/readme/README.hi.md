@@ -1,6 +1,6 @@
 <p align="center">
   <b>हिंदी</b> ·
-  <a href="README.md">English</a> ·
+  <a href="../../README.md">English</a> ·
   <a href="README.zh-CN.md">简体中文</a> ·
   <a href="README.zh-TW.md">繁體中文</a> ·
   <a href="README.ja.md">日本語</a> ·
@@ -22,9 +22,9 @@
   <a href="README.nl.md">Nederlands</a>
 </p>
 
-<p align="center"><sub>यह एक अनुवाद है; मुख्य संदर्भ अंग्रेज़ी <a href="README.md">README</a> है।</sub></p>
+<p align="center"><sub>यह एक अनुवाद है; मुख्य संदर्भ अंग्रेज़ी <a href="../../README.md">README</a> है।</sub></p>
 
-<img alt="rustyfiles: Windows और macOS के लिए एक फ़ाइल प्रबंधक जो कभी हैंग नहीं होता। Rust में लिखा गया। 100,000 फ़ाइलों वाले फ़ोल्डर के ऊपर rustyfiles की विंडो के रूप में दिखाया गया है, जो 105 ms में खुली" src="docs/readme/cover.png" width="100%">
+<img alt="rustyfiles: Windows और macOS के लिए एक फ़ाइल प्रबंधक जो कभी हैंग नहीं होता। Rust में लिखा गया। 100,000 फ़ाइलों वाले फ़ोल्डर के ऊपर rustyfiles की विंडो के रूप में दिखाया गया है, जो 105 ms में खुली" src="cover.png" width="100%">
 
 <p align="center">
   <b>एक ऐसा फ़ाइल प्रबंधक जो कभी डिस्क की प्रतीक्षा नहीं करता।</b><br>
@@ -48,7 +48,7 @@
   <img alt="Apple silicon और Intel पर macOS 26, बीटा" src="https://img.shields.io/badge/macOS_26-Apple_silicon_and_Intel_(beta)-3d3d44?labelColor=232326">
   <img alt="Linux, x86-64 और ARM, बीटा" src="https://img.shields.io/badge/Linux-x86--64_%7C_ARM_(beta)-3d3d44?labelColor=232326">
   <a href="https://github.com/gelenmedya/rustyfiles/releases/latest"><img alt="प्रत्येक संस्करण को VirusTotal पर स्कैन किया जाता है: रिपोर्ट इसके नोट्स के अंत में लिंक की गई हैं" src="https://img.shields.io/badge/VirusTotal-every_release_scanned-3d3d44?labelColor=232326"></a>
-  <a href="LICENSE"><img alt="MIT लाइसेंस" src="https://img.shields.io/badge/license-MIT-3d3d44?labelColor=232326"></a>
+  <a href="../../LICENSE"><img alt="MIT लाइसेंस" src="https://img.shields.io/badge/license-MIT-3d3d44?labelColor=232326"></a>
 </p>
 
 <p align="center">
@@ -107,14 +107,14 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/projects-dark.png">
-  <img alt="rustyfiles विवरण दृश्य में एक प्रोजेक्ट्स फ़ोल्डर दिखा रहा है, जिसमें टैब, एक पाथ बार और साइडबार में पिन किए गए फ़ोल्डर हैं; डेस्कटॉप वॉलपेपर के ऊपर विंडो कांच जैसी पारदर्शी है" src="docs/readme/projects-light.png" width="100%">
+  <img alt="rustyfiles विवरण दृश्य में एक प्रोजेक्ट्स फ़ोल्डर दिखा रहा है, जिसमें टैब, एक पाथ बार और साइडबार में पिन किए गए फ़ोल्डर हैं; डेस्कटॉप वॉलपेपर के ऊपर विंडो कांच जैसी पारदर्शी है" src="projects-light.png" width="100%">
 </picture>
 
 <sub>Windows, HyperGlass बैकग्राउंड के साथ, केवल GPU (सेटिंग्स › दिखावट)। डिफ़ॉल्ट रूप से एक्सप्लोरर की तरह Mica होता है।</sub>
 
 ## गति (Speed)
 
-<img alt="फ़ोल्डर खोलना: फ़ाइल एक्सप्लोरर, Files, Arke और Sigma की तुलना में rustyfiles" src="docs/readme/compare-speed.png" width="100%">
+<img alt="फ़ोल्डर खोलना: फ़ाइल एक्सप्लोरर, Files, Arke और Sigma की तुलना में rustyfiles" src="compare-speed.png" width="100%">
 
 जब rustyfiles बैकग्राउंड में चल रहा हो (सेटिंग्स › उन्नत), तो 100,000 फ़ाइलों वाला फ़ोल्डर 101 ms में खुल जाता है, और ऐप के
 कोल्ड स्टार्ट से 237 ms में; फ़ाइल एक्सप्लोरर को 1.15 s लगते हैं। हमारे द्वारा मापे गए सभी फ़ाइल प्रबंधकों में—जिसमें Arke भी शामिल है—rustyfiles प्रत्येक फ़ोल्डर में सबसे तेज़ रहा, चाहे कोल्ड स्टार्ट से हो या बैकग्राउंड में चलते हुए। ये आंकड़े ऐप में अंतर्निहित गति परीक्षण (सेटिंग्स › गति परीक्षण) से लिए गए हैं, ताकि आप इन्हें अपने स्वयं के पीसी पर जांच सकें।
@@ -216,7 +216,7 @@ rustyfiles स्थानीय ड्राइव के नामों क�
 
 #### कॉपी करना
 
-<img alt="कॉपी करना: फ़ाइल एक्सप्लोरर, robocopy, FastCopy और TeraCopy की तुलना में rustyfiles" src="docs/readme/copy-speed.png" width="100%">
+<img alt="कॉपी करना: फ़ाइल एक्सप्लोरर, robocopy, FastCopy और TeraCopy की तुलना में rustyfiles" src="copy-speed.png" width="100%">
 
 एक NVMe SSD से दूसरे में (C: से E:), प्रत्येक टूल के समाप्त होने का संकेत देने तक, तीन रन का माध्य:
 
@@ -310,7 +310,7 @@ Photos या किसी अन्य Store ऐप में खोली ग�
 
 </details>
 
-<img alt="rustyfiles ग्रिड दृश्य में Windows डेस्कटॉप वॉलपेपर वाला एक फ़ोल्डर दिखा रहा है, उनमें से एक चयनित है और HyperGlass बैकग्राउंड के ऊपर दाईं ओर पूर्वावलोकन पैनल में दिखाया गया है" src="docs/readme/grid.png" width="100%">
+<img alt="rustyfiles ग्रिड दृश्य में Windows डेस्कटॉप वॉलपेपर वाला एक फ़ोल्डर दिखा रहा है, उनमें से एक चयनित है और HyperGlass बैकग्राउंड के ऊपर दाईं ओर पूर्वावलोकन पैनल में दिखाया गया है" src="grid.png" width="100%">
 
 ## DirectLook
 
@@ -321,7 +321,7 @@ Photos या किसी अन्य Store ऐप में खोली ग�
 AirDrop की तरह ही, एक ही नेटवर्क पर अपने अन्य कंप्यूटरों पर rustyfiles में फ़ाइलें और फ़ोल्डर भेजें:
 राइट-क्लिक › **Ferry के साथ भेजें**। जब तक आप इसे सेटिंग्स › Ferry में सक्रिय नहीं करते, तब तक यह बंद रहता है।
 
-<img alt="सेटिंग्स › Ferry दो आस-पास के डिवाइस दिखा रहा है, एक पेयर किया गया Windows पीसी अपनी मापी गई गति के साथ और एक MacBook अनुमानित गति के साथ; एक Windows अधिसूचना पूछ रही है कि क्या MacBook से फ़ाइलें स्वीकार करनी हैं, और स्टेटस बार 61 प्रतिशत पर ट्रांसफ़र दिखा रहा है" src="docs/readme/ferry.png" width="100%">
+<img alt="सेटिंग्स › Ferry दो आस-पास के डिवाइस दिखा रहा है, एक पेयर किया गया Windows पीसी अपनी मापी गई गति के साथ और एक MacBook अनुमानित गति के साथ; एक Windows अधिसूचना पूछ रही है कि क्या MacBook से फ़ाइलें स्वीकार करनी हैं, और स्टेटस बार 61 प्रतिशत पर ट्रांसफ़र दिखा रहा है" src="ferry.png" width="100%">
 
 <sub>काल्पनिक डिवाइसों के साथ सेटिंग्स › Ferry का एक चित्र, जिसमें ऐप के अपने शब्दों और लेआउट का उपयोग किया गया है।</sub>
 
@@ -336,7 +336,7 @@ AirDrop की तरह ही, एक ही नेटवर्क पर अ�
 - एक बाधित ट्रांसफ़र वहीं से जारी रहता है जहां वह रुका था, और अपना नाम लेने से पहले प्रत्येक फ़ाइल की जांच की जाती है।
   प्राप्त फ़ाइलों को डाउनलोड किए गए के रूप में चिह्नित किया जाता है, इसलिए उनमें से किसी प्रोग्राम के चलने से पहले SmartScreen पूछता है।
 - प्रत्येक डिवाइस एक अनुमानित गति दिखाता है, और **गति का परीक्षण करें** इसे कुछ ही सेकंड में दोनों दिशाओं में मापता है।
-- macOS ऐप इसी प्रोटोकॉल का उपयोग करता है, जिसका वर्णन [docs/nearby-protocol.md](docs/nearby-protocol.md) में किया गया है।
+- macOS ऐप इसी प्रोटोकॉल का उपयोग करता है, जिसका वर्णन [docs/nearby-protocol.md](../nearby-protocol.md) में किया गया है।
   Windows फ़ायरवॉल Ferry के बारे में पूछ सकता है: इसे निजी नेटवर्क के लिए अनुमति दें।
 
 </details>
@@ -369,7 +369,7 @@ rustyfiles का अपना डाउनलोड प्रबंधक, ए�
 रूप में चलाना (प्रायोगिक), साइन-इन पर एक्सप्लोरर शुरू नहीं करता; कुछ गड़बड़ होने पर एक छोटा गार्ड एक्सप्लोरर वापस ले आता है, और अनइंस्टॉल
 करने पर सब कुछ पहले जैसा हो जाता है।
 
-<img alt="नीचे rustyfiles Dock के साथ एक डेस्कटॉप (तीन द्वीप: स्टार्ट और खोज, पिन किए गए और चल रहे ऐप्स, ट्रे और घड़ी), बाईं ओर पिन किए गए ऐप्स और हाल की फ़ाइलों के साथ Dock का स्टार्ट पैनल खुला है, केंद्र में adobe के लिए मिले ऐप्स के साथ HyperSearch है, और दाईं ओर Wi-Fi, ब्लूटूथ, ईथरनेट, बजने वाले गाने, वॉल्यूम और ब्राइटनेस के साथ कंट्रोल सेंटर है" src="docs/readme/shell.png" width="100%">
+<img alt="नीचे rustyfiles Dock के साथ एक डेस्कटॉप (तीन द्वीप: स्टार्ट और खोज, पिन किए गए और चल रहे ऐप्स, ट्रे और घड़ी), बाईं ओर पिन किए गए ऐप्स और हाल की फ़ाइलों के साथ Dock का स्टार्ट पैनल खुला है, केंद्र में adobe के लिए मिले ऐप्स के साथ HyperSearch है, और दाईं ओर Wi-Fi, ब्लूटूथ, ईथरनेट, बजने वाले गाने, वॉल्यूम और ब्राइटनेस के साथ कंट्रोल सेंटर है" src="shell.png" width="100%">
 
 <sub>एक ही डेस्कटॉप के तीन स्क्रीनशॉट से एक साथ जोड़े गए स्टार्ट, HyperSearch और कंट्रोल सेंटर (ये सभी एक साथ नहीं खुलते हैं)।</sub>
 
@@ -526,7 +526,7 @@ cd rustyfiles
 | `crates/rf-launcher` | छोटा `rustyfiles.exe` जिसे इंस्टॉलर ऐप के बगल में रखता है |
 | `crates/rf-linux` | Linux पोर्ट, प्रगति पर |
 | `crates/rf-player` | DirectLook का वीडियो और ऑडियो प्लेयर |
-| `crates/rustdecoder` | हमारा अपना वीडियो इंजन, प्रगति पर: MP4/MOV और MKV/WebM; H.264, HEVC, VP9 और AV1 को D3D11 Video के माध्यम से ग्राफ़िक्स कार्ड पर डिकोड किया गया, इसके परीक्षणों में ffmpeg / dav1d के साथ बिट-दर-बिट समान परिणामों के साथ; CPU पर ProRes और DNxHR; ऑडियो और A/V सिंक ([डिज़ाइन](docs/design/rustdecoder.md)) |
+| `crates/rustdecoder` | हमारा अपना वीडियो इंजन, प्रगति पर: MP4/MOV और MKV/WebM; H.264, HEVC, VP9 और AV1 को D3D11 Video के माध्यम से ग्राफ़िक्स कार्ड पर डिकोड किया गया, इसके परीक्षणों में ffmpeg / dav1d के साथ बिट-दर-बिट समान परिणामों के साथ; CPU पर ProRes और DNxHR; ऑडियो और A/V सिंक ([डिज़ाइन](../design/rustdecoder.md)) |
 | `macos/`, `crates/rf-mac` | macOS ऐप (AppKit) और Rust कोर के साथ इसका ब्रिज |
 
 Windows इंटरफ़ेस को [GPUI](https://gpui.rs) के साथ बनाया गया है, जो Zed संपादक के पीछे का फ़्रेमवर्क है। इसकी Windows परत एक फ़ोर्क है जो GPU/CPU स्विचिंग जोड़ती है:
@@ -628,8 +628,8 @@ DirectLook macOS के Quick Look और Paddy Xu के [QuickLook](https://gi
 
 गोपनीयता: rustyfiles में कोई टेलीमेट्री नहीं है। जब तक उपयोगकर्ता या इसे इंस्टॉल या संचालित करने वाला व्यक्ति विशेष रूप से अनुरोध न करे,
 यह प्रोग्राम अन्य नेटवर्क वाली प्रणालियों को कोई जानकारी नहीं भेजेगा। यह कौन-कौन से कनेक्शन बना सकता है, और हर एक को कैसे बंद करें,
-यह [गोपनीयता नीति](PRIVACY.md) में दिया गया है।
+यह [गोपनीयता नीति](../../PRIVACY.md) में दिया गया है।
 
 ## लाइसेंस (License)
 
-MIT, [LICENSE](LICENSE) देखें। GPUI फ़ोर्क अपने स्वयं के रिपॉजिटरी में Zed का Apache-2.0 लाइसेंस बरकरार रखता है।
+MIT, [LICENSE](../../LICENSE) देखें। GPUI फ़ोर्क अपने स्वयं के रिपॉजिटरी में Zed का Apache-2.0 लाइसेंस बरकरार रखता है।

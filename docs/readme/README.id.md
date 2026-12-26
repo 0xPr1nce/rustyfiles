@@ -1,6 +1,6 @@
 <p align="center">
   <b>Bahasa Indonesia</b> ·
-  <a href="README.md">English</a> ·
+  <a href="../../README.md">English</a> ·
   <a href="README.zh-CN.md">简体中文</a> ·
   <a href="README.zh-TW.md">繁體中文</a> ·
   <a href="README.ja.md">日本語</a> ·
@@ -22,9 +22,9 @@
   <a href="README.nl.md">Nederlands</a>
 </p>
 
-<p align="center"><sub>Ini adalah terjemahan; acuannya adalah <a href="README.md">README</a> berbahasa Inggris.</sub></p>
+<p align="center"><sub>Ini adalah terjemahan; acuannya adalah <a href="../../README.md">README</a> berbahasa Inggris.</sub></p>
 
-<img alt="rustyfiles: manajer file untuk Windows dan macOS yang tidak pernah macet. Ditulis dalam Rust. Digambar sebagai jendela rustyfiles pada folder berisi 100,000 file, terbuka dalam 105 ms" src="docs/readme/cover.png" width="100%">
+<img alt="rustyfiles: manajer file untuk Windows dan macOS yang tidak pernah macet. Ditulis dalam Rust. Digambar sebagai jendela rustyfiles pada folder berisi 100,000 file, terbuka dalam 105 ms" src="cover.png" width="100%">
 
 <p align="center">
   <b>Manajer file yang tidak pernah menunggu disk.</b><br>
@@ -48,7 +48,7 @@
   <img alt="macOS 26 pada Apple silicon dan Intel, beta" src="https://img.shields.io/badge/macOS_26-Apple_silicon_and_Intel_(beta)-3d3d44?labelColor=232326">
   <img alt="Linux, x86-64 dan ARM, beta" src="https://img.shields.io/badge/Linux-x86--64_%7C_ARM_(beta)-3d3d44?labelColor=232326">
   <a href="https://github.com/gelenmedya/rustyfiles/releases/latest"><img alt="Setiap rilis dipindai di VirusTotal: laporannya ditautkan di akhir catatan rilis" src="https://img.shields.io/badge/VirusTotal-every_release_scanned-3d3d44?labelColor=232326"></a>
-  <a href="LICENSE"><img alt="Lisensi MIT" src="https://img.shields.io/badge/license-MIT-3d3d44?labelColor=232326"></a>
+  <a href="../../LICENSE"><img alt="Lisensi MIT" src="https://img.shields.io/badge/license-MIT-3d3d44?labelColor=232326"></a>
 </p>
 
 <p align="center">
@@ -107,14 +107,14 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/projects-dark.png">
-  <img alt="rustyfiles menampilkan folder Projects dalam tampilan detail, dengan tab, bilah breadcrumb, dan folder yang disematkan di sidebar; jendelanya berupa kaca di atas wallpaper desktop" src="docs/readme/projects-light.png" width="100%">
+  <img alt="rustyfiles menampilkan folder Projects dalam tampilan detail, dengan tab, bilah breadcrumb, dan folder yang disematkan di sidebar; jendelanya berupa kaca di atas wallpaper desktop" src="projects-light.png" width="100%">
 </picture>
 
 <sub>Windows, dengan latar HyperGlass, hanya GPU (Pengaturan › Tampilan). Bawaannya adalah Mica, seperti di Explorer.</sub>
 
 ## Seberapa cepat
 
-<img alt="Membuka folder: rustyfiles dibandingkan File Explorer, Files, Arke, dan Sigma" src="docs/readme/compare-speed.png" width="100%">
+<img alt="Membuka folder: rustyfiles dibandingkan File Explorer, Files, Arke, dan Sigma" src="compare-speed.png" width="100%">
 
 Folder berisi 100,000 file terbuka dalam 101 ms saat rustyfiles berjalan di latar belakang (Pengaturan › Lanjutan), dan dalam 237 ms
 dari keadaan aplikasi belum berjalan sama sekali; File Explorer butuh 1.15 s. rustyfiles adalah yang tercepat dari semua manajer file yang kami ukur, termasuk Arke,
@@ -230,7 +230,7 @@ UnRAR resmi (dekode dan periksa setiap CRC, arsip ada di cache file):
 
 #### Menyalin
 
-<img alt="Menyalin: rustyfiles dibandingkan File Explorer, robocopy, FastCopy, dan TeraCopy" src="docs/readme/copy-speed.png" width="100%">
+<img alt="Menyalin: rustyfiles dibandingkan File Explorer, robocopy, FastCopy, dan TeraCopy" src="copy-speed.png" width="100%">
 
 Dari satu SSD NVMe ke SSD lain (C: ke E:), setiap alat diukur sampai ia menyatakan selesai, median dari tiga kali:
 
@@ -357,7 +357,7 @@ setiap bahasa adalah satu file JSON di `crates/rf-app/locales/`.
 
 </details>
 
-<img alt="rustyfiles menampilkan folder wallpaper Windows dalam tampilan kisi, salah satunya dipilih dan ditampilkan di panel pratinjau di kanan, di atas latar HyperGlass" src="docs/readme/grid.png" width="100%">
+<img alt="rustyfiles menampilkan folder wallpaper Windows dalam tampilan kisi, salah satunya dipilih dan ditampilkan di panel pratinjau di kanan, di atas latar HyperGlass" src="grid.png" width="100%">
 
 ## DirectLook
 
@@ -372,7 +372,7 @@ file, dan jika Anda menyalakannya, ia juga berfungsi di Explorer dan di desktop 
 Kirim file dan folder ke rustyfiles di komputer Anda yang lain dalam jaringan yang sama, seperti cara kerja
 AirDrop: klik kanan › **Kirim dengan Ferry**. Mati sampai Anda menyalakannya di Pengaturan › Ferry.
 
-<img alt="Pengaturan › Ferry dengan dua perangkat di sekitar, sebuah PC Windows yang sudah dipasangkan beserta kecepatan terukurnya dan sebuah MacBook dengan kecepatan perkiraan; notifikasi Windows menanyakan apakah akan menerima file dari MacBook, dan bilah status menampilkan transfer yang sudah 61 persen" src="docs/readme/ferry.png" width="100%">
+<img alt="Pengaturan › Ferry dengan dua perangkat di sekitar, sebuah PC Windows yang sudah dipasangkan beserta kecepatan terukurnya dan sebuah MacBook dengan kecepatan perkiraan; notifikasi Windows menanyakan apakah akan menerima file dari MacBook, dan bilah status menampilkan transfer yang sudah 61 persen" src="ferry.png" width="100%">
 
 <sub>Gambar Pengaturan › Ferry dengan perangkat rekaan, memakai kata-kata dan tata letak aplikasi itu sendiri.</sub>
 
@@ -389,7 +389,7 @@ AirDrop: klik kanan › **Kirim dengan Ferry**. Mati sampai Anda menyalakannya d
   nama aslinya. File yang diterima ditandai sebagai hasil unduhan, sehingga SmartScreen akan bertanya sebelum program di antaranya
   dijalankan.
 - Setiap perangkat menampilkan perkiraan kecepatan, dan **Uji kecepatan** mengukurnya ke dua arah dalam beberapa detik.
-- Aplikasi macOS memakai protokol yang sama, yang dituliskan di [docs/nearby-protocol.md](docs/nearby-protocol.md).
+- Aplikasi macOS memakai protokol yang sama, yang dituliskan di [docs/nearby-protocol.md](../nearby-protocol.md).
   Windows Firewall mungkin menanyakan soal Ferry: izinkan untuk jaringan privat.
 
 </details>
@@ -427,7 +427,7 @@ berjalan), Explorer tetap berjalan di bawahnya dan tidak ada bagian Windows di d
 keempat, rustyfiles sebagai shell Windows (eksperimental), tidak menjalankan Explorer saat masuk; sebuah penjaga kecil mengembalikan
 Explorer jika ada yang salah, dan mencopot pemasangan mengembalikan semuanya.
 
-<img alt="Desktop dengan Dock rustyfiles di bagian bawah (tiga pulau: Start dan pencarian, aplikasi yang disematkan dan sedang berjalan, tray dan jam), panel Start milik Dock terbuka di kiri dengan aplikasi tersemat dan file terbaru, HyperSearch di tengah dengan aplikasi yang ditemukan untuk adobe, dan pusat kontrol di kanan dengan Wi-Fi, Bluetooth, Ethernet, lagu yang sedang diputar, volume, dan kecerahan" src="docs/readme/shell.png" width="100%">
+<img alt="Desktop dengan Dock rustyfiles di bagian bawah (tiga pulau: Start dan pencarian, aplikasi yang disematkan dan sedang berjalan, tray dan jam), panel Start milik Dock terbuka di kiri dengan aplikasi tersemat dan file terbaru, HyperSearch di tengah dengan aplikasi yang ditemukan untuk adobe, dan pusat kontrol di kanan dengan Wi-Fi, Bluetooth, Ethernet, lagu yang sedang diputar, volume, dan kecerahan" src="shell.png" width="100%">
 
 <sub>Start, HyperSearch, dan pusat kontrol, digabung dari tiga tangkapan layar desktop yang sama (ketiganya tidak terbuka sekaligus).</sub>
 
@@ -611,7 +611,7 @@ Setiap pintasan bisa diubah di Pengaturan › Tindakan: klik sebuah perintah, la
 | `crates/rf-launcher` | `rustyfiles.exe` kecil yang diletakkan penginstal di samping aplikasi |
 | `crates/rf-linux` | Port Linux, masih dikerjakan |
 | `crates/rf-player` | Pemutar video dan audio DirectLook |
-| `crates/rustdecoder` | Mesin video kami sendiri, masih dikerjakan: MP4/MOV dan MKV/WebM; H.264, HEVC, VP9, dan AV1 didekode di kartu grafis lewat D3D11 Video, bit-exact dengan ffmpeg / dav1d dalam pengujiannya; ProRes dan DNxHR di CPU; audio dan sinkronisasi A/V ([desain](docs/design/rustdecoder.md)) |
+| `crates/rustdecoder` | Mesin video kami sendiri, masih dikerjakan: MP4/MOV dan MKV/WebM; H.264, HEVC, VP9, dan AV1 didekode di kartu grafis lewat D3D11 Video, bit-exact dengan ffmpeg / dav1d dalam pengujiannya; ProRes dan DNxHR di CPU; audio dan sinkronisasi A/V ([desain](../design/rustdecoder.md)) |
 | `macos/`, `crates/rf-mac` | Aplikasi macOS (AppKit) dan jembatannya ke inti Rust |
 
 Antarmuka Windows dibangun dengan [GPUI](https://gpui.rs), framework di balik editor Zed. Lapisan
@@ -735,8 +735,8 @@ ditandatangani. Program dari proyek lain yang disertakan bersama rustyfiles tida
 
 Privasi: rustyfiles tidak memiliki telemetri. Program ini tidak akan mengirimkan informasi apa pun ke sistem lain di jaringan kecuali diminta
 secara khusus oleh pengguna atau orang yang menginstal atau menjalankannya. Koneksi yang bisa dibuatnya, dan cara mematikan masing-masing, tercantum dalam
-[kebijakan privasi](PRIVACY.md).
+[kebijakan privasi](../../PRIVACY.md).
 
 ## Lisensi
 
-MIT, lihat [LICENSE](LICENSE). Fork GPUI tetap memakai lisensi Apache-2.0 milik Zed di repositorinya sendiri.
+MIT, lihat [LICENSE](../../LICENSE). Fork GPUI tetap memakai lisensi Apache-2.0 milik Zed di repositorinya sendiri.

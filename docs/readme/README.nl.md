@@ -1,6 +1,6 @@
 <p align="center">
   <b>Nederlands</b> ·
-  <a href="README.md">English</a> ·
+  <a href="../../README.md">English</a> ·
   <a href="README.zh-CN.md">简体中文</a> ·
   <a href="README.zh-TW.md">繁體中文</a> ·
   <a href="README.ja.md">日本語</a> ·
@@ -22,9 +22,9 @@
   <a href="README.vi.md">Tiếng Việt</a>
 </p>
 
-<p align="center"><sub>Dit is een vertaling; de Engelse <a href="README.md">README</a> is leidend.</sub></p>
+<p align="center"><sub>Dit is een vertaling; de Engelse <a href="../../README.md">README</a> is leidend.</sub></p>
 
-<img alt="rustyfiles: een bestandsbeheerder voor Windows en macOS die nooit vastloopt. Geschreven in Rust. Getekend als een rustyfiles-venster op een map met 100,000 bestanden, geopend in 105 ms" src="docs/readme/cover.png" width="100%">
+<img alt="rustyfiles: een bestandsbeheerder voor Windows en macOS die nooit vastloopt. Geschreven in Rust. Getekend als een rustyfiles-venster op een map met 100,000 bestanden, geopend in 105 ms" src="cover.png" width="100%">
 
 <p align="center">
   <b>Een bestandsbeheerder die nooit op de schijf wacht.</b><br>
@@ -48,7 +48,7 @@
   <img alt="macOS 26 op Apple silicon en Intel, bèta" src="https://img.shields.io/badge/macOS_26-Apple_silicon_and_Intel_(beta)-3d3d44?labelColor=232326">
   <img alt="Linux, x86-64 en ARM, bèta" src="https://img.shields.io/badge/Linux-x86--64_%7C_ARM_(beta)-3d3d44?labelColor=232326">
   <a href="https://github.com/gelenmedya/rustyfiles/releases/latest"><img alt="Elke release wordt gescand op VirusTotal: de rapporten staan als link onderaan de release-opmerkingen" src="https://img.shields.io/badge/VirusTotal-every_release_scanned-3d3d44?labelColor=232326"></a>
-  <a href="LICENSE"><img alt="MIT-licentie" src="https://img.shields.io/badge/license-MIT-3d3d44?labelColor=232326"></a>
+  <a href="../../LICENSE"><img alt="MIT-licentie" src="https://img.shields.io/badge/license-MIT-3d3d44?labelColor=232326"></a>
 </p>
 
 <p align="center">
@@ -108,14 +108,14 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/projects-dark.png">
-  <img alt="rustyfiles toont een map Projects in de detailweergave, met tabbladen, een broodkruimelbalk en vastgemaakte mappen in de zijbalk; het venster is glas boven de bureaubladachtergrond" src="docs/readme/projects-light.png" width="100%">
+  <img alt="rustyfiles toont een map Projects in de detailweergave, met tabbladen, een broodkruimelbalk en vastgemaakte mappen in de zijbalk; het venster is glas boven de bureaubladachtergrond" src="projects-light.png" width="100%">
 </picture>
 
 <sub>Windows, met de HyperGlass-achtergrond, alleen GPU (Instellingen › Vormgeving). Standaard is het Mica, zoals in Verkenner.</sub>
 
 ## Hoe snel
 
-<img alt="Mappen openen: rustyfiles tegenover Verkenner, Files, Arke en Sigma" src="docs/readme/compare-speed.png" width="100%">
+<img alt="Mappen openen: rustyfiles tegenover Verkenner, Files, Arke en Sigma" src="compare-speed.png" width="100%">
 
 Een map met 100,000 bestanden opent in 101 ms als rustyfiles op de achtergrond draait (Instellingen › Geavanceerd), en in 237 ms bij
 een koude start van de app; Verkenner doet er 1.15 s over. rustyfiles was de snelste van alle bestandsbeheerders die we hebben gemeten,
@@ -231,7 +231,7 @@ officiële UnRAR (uitpakken en elke CRC controleren, archieven in de bestandscac
 
 #### Kopiëren
 
-<img alt="Kopiëren: rustyfiles tegenover Verkenner, robocopy, FastCopy en TeraCopy" src="docs/readme/copy-speed.png" width="100%">
+<img alt="Kopiëren: rustyfiles tegenover Verkenner, robocopy, FastCopy en TeraCopy" src="copy-speed.png" width="100%">
 
 Van de ene NVMe-SSD naar de andere (C: naar E:), elk programma tot het meldt dat het klaar is, mediaan van drie:
 
@@ -356,7 +356,7 @@ Verbeteringen zijn welkom: elke taal is één JSON-bestand in `crates/rf-app/loc
 
 </details>
 
-<img alt="rustyfiles toont een map met achtergronden van Windows in de rasterweergave, waarvan er één is geselecteerd en rechts in het voorbeeldvenster staat, op de HyperGlass-achtergrond" src="docs/readme/grid.png" width="100%">
+<img alt="rustyfiles toont een map met achtergronden van Windows in de rasterweergave, waarvan er één is geselecteerd en rechts in het voorbeeldvenster staat, op de HyperGlass-achtergrond" src="grid.png" width="100%">
 
 ## DirectLook
 
@@ -371,7 +371,7 @@ en als je het aanzet werkt het ook in Verkenner en op het bureaublad (Instelling
 Stuur bestanden en mappen naar rustyfiles op je andere computers in hetzelfde netwerk, zoals AirDrop dat
 doet: rechtsklikken › **Verzenden met Ferry**. Staat uit tot je het aanzet in Instellingen › Ferry.
 
-<img alt="Instellingen › Ferry met twee apparaten in de buurt, een gekoppelde Windows-pc met de gemeten snelheid en een MacBook met een geschatte snelheid; een Windows-melding vraagt of je bestanden van de MacBook wilt accepteren, en de statusbalk toont een overdracht op 61 procent" src="docs/readme/ferry.png" width="100%">
+<img alt="Instellingen › Ferry met twee apparaten in de buurt, een gekoppelde Windows-pc met de gemeten snelheid en een MacBook met een geschatte snelheid; een Windows-melding vraagt of je bestanden van de MacBook wilt accepteren, en de statusbalk toont een overdracht op 61 procent" src="ferry.png" width="100%">
 
 <sub>Een tekening van Instellingen › Ferry met verzonnen apparaten, in de woorden en indeling van de app zelf.</sub>
 
@@ -388,7 +388,7 @@ doet: rechtsklikken › **Verzenden met Ferry**. Staat uit tot je het aanzet in 
   krijgt. Ontvangen bestanden worden als gedownload gemarkeerd, zodat SmartScreen vraagt voordat een programma
   daartussen wordt uitgevoerd.
 - Elk apparaat toont een geschatte snelheid, en **Snelheid testen** meet die in een paar seconden in beide richtingen.
-- De macOS-app spreekt hetzelfde protocol, beschreven in [docs/nearby-protocol.md](docs/nearby-protocol.md).
+- De macOS-app spreekt hetzelfde protocol, beschreven in [docs/nearby-protocol.md](../nearby-protocol.md).
   Windows Firewall kan iets over Ferry vragen: sta het toe voor privénetwerken.
 
 </details>
@@ -426,7 +426,7 @@ rustyfiles werkt) blijft Verkenner eronder draaien en wordt er niets van Windows
 vierde, rustyfiles als de shell van Windows (experimenteel), start bij het aanmelden geen Verkenner; een kleine bewaker geeft Verkenner
 terug als er iets misgaat, en bij het verwijderen wordt alles teruggezet.
 
-<img alt="Een bureaublad met de rustyfiles-Dock onderaan (drie eilanden: Start en zoeken, de vastgemaakte en actieve apps, het systeemvak en de klok), links het geopende Start-paneel van de Dock met vastgemaakte apps en recente bestanden, in het midden HyperSearch met de apps die bij adobe zijn gevonden, en rechts het bedieningscentrum met wifi, Bluetooth, ethernet, het nummer dat speelt, volume en helderheid" src="docs/readme/shell.png" width="100%">
+<img alt="Een bureaublad met de rustyfiles-Dock onderaan (drie eilanden: Start en zoeken, de vastgemaakte en actieve apps, het systeemvak en de klok), links het geopende Start-paneel van de Dock met vastgemaakte apps en recente bestanden, in het midden HyperSearch met de apps die bij adobe zijn gevonden, en rechts het bedieningscentrum met wifi, Bluetooth, ethernet, het nummer dat speelt, volume en helderheid" src="shell.png" width="100%">
 
 <sub>Start, HyperSearch en het bedieningscentrum, samengesteld uit drie schermafbeeldingen van hetzelfde bureaublad (ze gaan niet allemaal tegelijk open).</sub>
 
@@ -612,7 +612,7 @@ Elke sneltoets kun je wijzigen in Instellingen › Acties: klik op een opdracht 
 | `crates/rf-launcher` | De kleine `rustyfiles.exe` die het installatieprogramma naast de app zet |
 | `crates/rf-linux` | De Linux-port, nog in ontwikkeling |
 | `crates/rf-player` | De video- en audiospeler van DirectLook |
-| `crates/rustdecoder` | Onze eigen video-engine, nog in ontwikkeling: MP4/MOV en MKV/WebM; H.264, HEVC, VP9 en AV1 gedecodeerd op de grafische kaart via D3D11 Video, in de tests bit-exact met ffmpeg / dav1d; ProRes en DNxHR op de CPU; audio en A/V-synchronisatie ([ontwerp](docs/design/rustdecoder.md)) |
+| `crates/rustdecoder` | Onze eigen video-engine, nog in ontwikkeling: MP4/MOV en MKV/WebM; H.264, HEVC, VP9 en AV1 gedecodeerd op de grafische kaart via D3D11 Video, in de tests bit-exact met ffmpeg / dav1d; ProRes en DNxHR op de CPU; audio en A/V-synchronisatie ([ontwerp](../design/rustdecoder.md)) |
 | `macos/`, `crates/rf-mac` | De macOS-app (AppKit) en de brug naar de Rust-kern |
 
 De Windows-interface is gebouwd met [GPUI](https://gpui.rs), het framework achter de editor Zed. De
@@ -736,8 +736,8 @@ wordt vóór het ondertekenen met de hand goedgekeurd. Programma's uit andere pr
 
 Privacy: rustyfiles heeft geen telemetrie. Dit programma draagt geen informatie over aan andere netwerksystemen, tenzij de gebruiker
 of degene die het installeert of beheert daar uitdrukkelijk om vraagt. De verbindingen die het kan maken, en hoe je ze uitzet, staan
-in het [privacybeleid](PRIVACY.md).
+in het [privacybeleid](../../PRIVACY.md).
 
 ## Licentie
 
-MIT, zie [LICENSE](LICENSE). De GPUI-fork behoudt de Apache-2.0-licentie van Zed in een eigen repository.
+MIT, zie [LICENSE](../../LICENSE). De GPUI-fork behoudt de Apache-2.0-licentie van Zed in een eigen repository.
