@@ -918,6 +918,9 @@ pub struct Workspace {
     active: usize,
     closed: Vec<Location>,
     places: Entity<Places>,
+    /// Linux: the shares a folder is being opened in (issue 6358). Two connections to one share at once fail in GVfs.
+    #[cfg(target_os = "linux")]
+    network_opening: Vec<address_cmd::Connecting>,
     images: Entity<ImageCache>,
     ops: Entity<crate::status_center::Ops>,
     preview: Entity<Preview>,
@@ -3497,6 +3500,8 @@ impl Workspace {
             active: 0,
             closed: Vec::new(),
             places,
+            #[cfg(target_os = "linux")]
+            network_opening: Vec::new(),
             images,
             ops,
             preview,
