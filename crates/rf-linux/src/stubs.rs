@@ -287,6 +287,9 @@ pub mod default_fm {
     // The default file manager on Linux is the program of `inode/directory` in mimeapps.list, set with `xdg-mime` (issue 2).
     pub const DESKTOP_ID: &str = "com.rustyfiles.linux.desktop";
 
+    /// What the entries written for one user used to say as well; see [`entry_text`].
+    const WINDOW_CLASS_LINE: &str = "StartupWMClass=com.rustyfiles.linux\n";
+
     fn query() -> Option<String> {
         let out = std::process::Command::new("xdg-mime").args(["query", "default", "inode/directory"]).output().ok()?;
         Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
@@ -301,9 +304,12 @@ pub mod default_fm {
     }
 
     /// The desktop entry, written for this user when no package installed one (a build run from its folder).
+    /// It names no `StartupWMClass`: the package's own `rustyfiles.desktop` names it, and with two entries claiming the window GNOME
+    /// took this one, so a pinned rustyfiles got a second icon in the dock. Alone, this entry is found by its file name, which is the
+    /// window's app id.
     pub fn entry_text(exe: &str) -> String {
         format!(
-            "[Desktop Entry]\nType=Application\nName=RustyFiles\nGenericName=File Manager\nExec=\"{exe}\" %U\nIcon=rustyfiles\nTerminal=false\nCategories=System;FileTools;FileManager;Utility;Core;\nMimeType=inode/directory;\nStartupWMClass=com.rustyfiles.linux\n"
+            "[Desktop Entry]\nType=Application\nName=RustyFiles\nGenericName=File Manager\nExec=\"{exe}\" %U\nIcon=rustyfiles\nTerminal=false\nCategories=System;FileTools;FileManager;Utility;Core;\nMimeType=inode/directory;\n"
         )
     }
 
@@ -356,7 +362,14 @@ pub mod default_fm {
         }
         Ok(())
     }
-    pub fn heal(_exe: &str, _classes: &str) -> bool { false }
+    /// At a start: an entry an older version wrote for this user still claims the window (see [`entry_text`]). Only that line goes.
+    pub fn heal(_exe: &str, _classes: &str) -> bool {
+        dirs::data_dir().is_some_and(|d| drop_window_class(&d.join("applications").join(DESKTOP_ID)))
+    }
+    pub(crate) fn drop_window_class(entry: &std::path::Path) -> bool {
+        let Ok(text) = std::fs::read_to_string(entry) else { return false };
+        text.contains(WINDOW_CLASS_LINE) && std::fs::write(entry, text.replace(WINDOW_CLASS_LINE, "")).is_ok()
+    }
     pub fn add_archives(_exe: &str, _classes: &str) -> bool { false }
     pub fn set_app_icon(_icon: Option<&str>, _classes: &str) -> bool { false }
     pub fn forwarded_recently(_arg: &str) -> bool { false }
