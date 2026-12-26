@@ -669,7 +669,7 @@ pub(crate) fn read_source_max(from: &str, max: u64) -> Result<Vec<u8>, String> {
     }
 }
 
-/// How many stars an add-on's repository has and how often its release files were downloaded: the Add-ons page shows the two
+/// How many stars an add-on's repository has and how often its program was downloaded from its releases: the Add-ons page shows the two
 /// beside the add-on and sorts by them.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Stats {
@@ -696,10 +696,21 @@ fn stars_in(repo: &serde_json::Value) -> Option<u64> {
     repo.get("stargazers_count")?.as_u64()
 }
 
-/// The downloads of every file of every release in one page of GitHub's list of releases.
+/// Whether a file of a release is the program itself: an archive, an installer or a package. WHY not every file: a release may also
+/// hold the icon, which every rustyfiles that shows the add-on downloads (21,099 times beside 4,767 of the program itself, 2026-12-26),
+/// and the checksums and update lists that programs read. Pure.
+fn is_package(file: &str) -> bool {
+    const KINDS: [&str; 14] =
+        [".zip", ".7z", ".tar.gz", ".tar.xz", ".exe", ".msi", ".msix", ".msixbundle", ".nupkg", ".dmg", ".pkg", ".appimage", ".deb", ".rpm"];
+    let file = file.to_ascii_lowercase();
+    KINDS.iter().any(|k| file.ends_with(k))
+}
+
+/// The downloads of the program ([`is_package`]) in every release of one page of GitHub's list of releases.
 fn downloads_in(releases: &serde_json::Value) -> Option<u64> {
     let files = releases.as_array()?.iter().flat_map(|r| r.get("assets").and_then(|a| a.as_array()).into_iter().flatten());
-    Some(files.filter_map(|a| a.get("download_count")?.as_u64()).sum())
+    let packages = files.filter(|a| a.get("name").and_then(|n| n.as_str()).is_some_and(is_package));
+    Some(packages.filter_map(|a| a.get("download_count")?.as_u64()).sum())
 }
 
 /// One answer of GitHub's API, at most 8 MB (a page of a hundred releases with their files is about 1 MB).
@@ -1133,8 +1144,15 @@ mod tests {
             {"tag_name": "v1", "assets": [{"name": "x64.zip", "download_count": 3}]},
             {"tag_name": "v0", "assets": []},
         ]);
-        assert_eq!(super::downloads_in(&releases), Some(123), "every file of every release");
+        assert_eq!(super::downloads_in(&releases), Some(123), "every package of every release");
         assert_eq!(super::downloads_in(&serde_json::json!([])), Some(0), "no release yet");
+        let beside = serde_json::json!([{"tag_name": "v1", "assets": [
+            {"name": "notchi-0.2.0-x64.zip", "download_count": 5}, {"name": "BatTray-Setup.EXE", "download_count": 4},
+            {"name": "notchi-256.png", "download_count": 1000}, {"name": "SHA256SUMS.txt", "download_count": 1000},
+            {"name": "SHA256SUMS.txt.sig", "download_count": 1000}, {"name": "hypertask-0.3.1-x64.zip.sha256", "download_count": 1000},
+            {"name": "releases.win-arm64.json", "download_count": 1000}, {"name": "RELEASES", "download_count": 1000}
+        ]}]);
+        assert_eq!(super::downloads_in(&beside), Some(9), "the program's own files, not its icon, checksums or update lists");
         assert_eq!(super::downloads_in(&serde_json::json!({"message": "Not Found"})), None, "an error is not a count of zero");
     }
 
