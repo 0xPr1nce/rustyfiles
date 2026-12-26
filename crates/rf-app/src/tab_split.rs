@@ -1,10 +1,11 @@
 //! A tab dragged onto the edge of the folder splits the view (discussion 3230): the tab's folder and the one of the tab used before it
 //! stand side by side in one tab. Let go of in the middle, the tab goes into a window of its own, as before.
+//! Over another window's edge it splits that window's view, and in the middle it becomes one of its tabs, as before.
 
 use gpui::*;
 use rf_ui::FluentBuilder as _;
 
-use super::{TabDrag, Workspace, dual_pane_allowed, recent_order};
+use super::{FolderView, Location, TabDrag, TabDragPopupHost, Workspace, dual_pane_allowed, recent_order};
 use crate::theme::Palette;
 
 /// The share of the folder's width (or height, with the panes one above the other) that each edge takes. WHY not half: the middle
@@ -31,10 +32,31 @@ fn edge_at(at: f32, start: f32, size: f32, reversed: bool) -> Option<bool> {
     (near || share > 1. - EDGE).then_some(near != reversed)
 }
 
+/// [`edge_at`] for the pointer in the folder's area `b`: its sides, or with the panes one above the other its top and bottom.
+fn edge_over(at: Point<Pixels>, b: Bounds<Pixels>, cx: &App) -> Option<bool> {
+    if cx.global::<crate::settings::Settings>().dual_pane_vertical {
+        edge_at(f32::from(at.x), f32::from(b.left()), f32::from(b.size.width), gpui::layout_rtl())
+    } else {
+        edge_at(f32::from(at.y), f32::from(b.top()), f32::from(b.size.height), false)
+    }
+}
+
 /// The tab that dragged tab `ix` joins: of the others, the one used last. WHY not the tab in front: the press that starts a drag
 /// brings the dragged tab itself to the front. `order` is [`recent_order`]'s.
 fn partner_of(ix: usize, order: &[usize]) -> Option<usize> {
     order.iter().copied().find(|i| *i != ix)
+}
+
+/// The split shown in the other window a dragged tab is over, if it is over an edge there.
+pub(super) fn split_in_other_window(cx: &App) -> Option<(WeakEntity<Workspace>, TabSplit)> {
+    let over = cx.try_global::<TabDragPopupHost>()?.hovered_target.clone()?;
+    let to = over.upgrade()?.read(cx).tab_split?;
+    Some((over, to))
+}
+
+/// Whether the dragged tab is over another window, or shown in its tab bar.
+fn over_other_window(cx: &App) -> bool {
+    cx.try_global::<TabDragPopupHost>().is_some_and(|h| h.hovered_target.is_some() || h.snapped.is_some())
 }
 
 impl Workspace {
@@ -42,27 +64,42 @@ impl Workspace {
     pub(super) fn tab_split_over(&mut self, ev: &DragMoveEvent<TabDrag>, cx: &mut Context<Self>) {
         let ix = ev.drag(cx).ix;
         let (at, b) = (ev.event.position, ev.bounds);
-        let to = b.contains(&at).then(|| self.tab_split_at(ix, at, b, cx)).flatten();
+        // (the window the drag began in hears every move, also over another window that lies on top of it)
+        let here = b.contains(&at) && !over_other_window(cx);
+        let to = here.then(|| self.tab_split_at(ix, at, b, cx)).flatten();
+        self.show_tab_split(to, cx);
+    }
+
+    /// A tab of another window is over this one, at `at`. On an edge of the folder it would join the tab in front.
+    pub(super) fn tab_split_over_from_outside(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let area = self.list_area.get();
+        let can_split = cx.try_global::<TabDragPopupHost>().is_some_and(|h| h.can_split);
+        let to = (can_split && area.contains(&at) && self.can_join(self.active, cx))
+            .then(|| edge_over(at, area, cx))
+            .flatten()
+            .map(|first| TabSplit { partner: self.active, first });
+        self.show_tab_split(to, cx);
+    }
+
+    fn show_tab_split(&mut self, to: Option<TabSplit>, cx: &mut Context<Self>) {
         if self.tab_split != to {
             self.tab_split = to;
             cx.notify();
         }
     }
 
+    /// Whether tab `i` can get another pane, or become one: a tab holds two panes at most, and Settings and the Open / Save window
+    /// stay single, as in `toggle_dual_pane`.
+    fn can_join(&self, i: usize, cx: &App) -> bool {
+        self.tabs
+            .get(i)
+            .is_some_and(|t| t.right.is_none() && dual_pane_allowed(self.picker.is_some(), matches!(t.left.read(cx).location(), Location::Settings)))
+    }
+
     fn tab_split_at(&mut self, ix: usize, at: Point<Pixels>, b: Bounds<Pixels>, cx: &App) -> Option<TabSplit> {
-        let first = if cx.global::<crate::settings::Settings>().dual_pane_vertical {
-            edge_at(f32::from(at.x), f32::from(b.left()), f32::from(b.size.width), gpui::layout_rtl())
-        } else {
-            edge_at(f32::from(at.y), f32::from(b.top()), f32::from(b.size.height), false)
-        }?;
+        let first = edge_over(at, b, cx)?;
         let partner = partner_of(ix, &recent_order(&self.tab_uses()))?;
-        // (a tab holds two panes at most, and Settings and the Open / Save window stay single, as in `toggle_dual_pane`)
-        let joins = |i: usize| {
-            self.tabs.get(i).is_some_and(|t| {
-                t.right.is_none() && dual_pane_allowed(self.picker.is_some(), matches!(t.left.read(cx).location(), super::Location::Settings))
-            })
-        };
-        (joins(ix) && joins(partner)).then_some(TabSplit { partner, first })
+        (self.can_join(ix, cx) && self.can_join(partner, cx)).then_some(TabSplit { partner, first })
     }
 
     /// Tab `ix` was let go of over an edge: it becomes a pane of the tab it joins, with its history and selection, and has the focus.
@@ -74,11 +111,27 @@ impl Workspace {
         }
         let dragged = self.tabs.remove(ix).left;
         let partner = if ix < partner { partner - 1 } else { partner };
+        self.add_pane(dragged, TabSplit { partner, first }, window, cx);
+    }
+
+    /// A tab of another window, showing `loc`, was let go of over an edge of this one: it becomes a pane here. As a tab does that goes to
+    /// another window, it opens its folder anew. Where it cannot be a pane any more, it becomes a tab, so it is never lost.
+    pub(super) fn split_with_place(&mut self, loc: Location, to: TabSplit, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_join(to.partner, cx) {
+            return self.open_tab(loc, window, cx);
+        }
+        let view = self.new_view(loc, window, cx);
+        self.add_pane(view, to, window, cx);
+    }
+
+    /// `view` becomes the second pane of a tab that has one, and has the focus.
+    fn add_pane(&mut self, view: Entity<FolderView>, to: TabSplit, window: &mut Window, cx: &mut Context<Self>) {
+        let TabSplit { partner, first } = to;
         let tab = &mut self.tabs[partner];
-        for v in [&dragged, &tab.left] {
+        for v in [&view, &tab.left] {
             v.update(cx, |v, _| v.dual = true);
         }
-        tab.right = Some(if first { std::mem::replace(&mut tab.left, dragged) } else { dragged });
+        tab.right = Some(if first { std::mem::replace(&mut tab.left, view) } else { view });
         tab.right_active = !first;
         self.tab_scrolled_to = None;
         self.activate(partner, window, cx);
@@ -92,7 +145,9 @@ impl Workspace {
         let TabSplit { partner, first } = self.tab_split.filter(|_| cx.has_active_drag())?;
         let side_by_side = cx.global::<crate::settings::Settings>().dual_pane_vertical;
         let name = |i: usize| self.tabs.get(i).map(|t| t.name.clone().unwrap_or_else(|| t.left.read(cx).title(cx)));
-        let (dragged, partner) = (name(self.active)?, name(partner)?);
+        // (a tab of this window is in front while it is dragged; another window's brings its name along)
+        let dragged = if self.ext_tab_drag_over { cx.try_global::<TabDragPopupHost>()?.title.to_string() } else { name(self.active)? };
+        let partner = name(partner)?;
         let half = |text: String, lit: bool| {
             div()
                 .flex_1()
