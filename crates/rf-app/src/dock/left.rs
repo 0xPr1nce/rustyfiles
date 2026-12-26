@@ -762,6 +762,12 @@ impl LeftIsland {
     }
 }
 
+/// How far the search field stands above the foot of the shared island's icons (dock units), so that its middle is on theirs. Less than
+/// zero when the icons are lower than the field, as in a thin dock: held at zero, the field stood on their foot and stuck out above.
+fn field_lift(icon: f32) -> f32 {
+    (icon - plan::SEARCH_H) * 0.5
+}
+
 /// The width (logical px) to tell the host, if any: the content's width when it differs from the one told last.
 fn width_to_report(reported: f32, wanted: f32) -> Option<f32> {
     ((wanted - reported).abs() > 0.5).then_some(wanted)
@@ -1070,7 +1076,7 @@ impl Render for LeftIsland {
 
         let search_btn_size = search_btn_base * search_mag;
         let search_k = if button { k * (search_btn_size / plan::SEARCH_BUTTON) } else { k };
-        let field_align = if merged && !button && !vertical { ((logo_base - plan::SEARCH_H) * 0.5).max(0.0) } else { 0.0 };
+        let field_align = if merged && !button && !vertical { field_lift(logo_base) } else { 0.0 };
         let search = shown.is_some().then(|| h_flex()
             .id("dock-search")
             .flex_shrink_0()
@@ -1080,7 +1086,7 @@ impl Render for LeftIsland {
             .when(button && !show_logo && non_compact_pad > 0.0 && vertical, |d| d.mt(px(non_compact_pad * k)))
             .when(button && non_compact_pad > 0.0 && !vertical, |d| d.mr(px(non_compact_pad * k)))
             .when(button && non_compact_pad > 0.0 && vertical, |d| d.mb(px(non_compact_pad * k)))
-            .when(field_align > 0.0, |d| if edge == DockEdge::Top { d.mt(px(field_align * k)) } else { d.mb(px(field_align * k)) })
+            .when(field_align != 0.0, |d| if edge == DockEdge::Top { d.mt(px(field_align * k)) } else { d.mb(px(field_align * k)) })
             .w(px(if button { search_btn_size } else { plan::SEARCH_W } * k))
             .h(px(if button { search_btn_size } else { plan::SEARCH_H } * k))
             .when(!button, |d| d.px(px(plan::FIELD_PAD_X * k)).gap(px(plan::FIELD_GAP * k)))
@@ -1424,6 +1430,15 @@ mod tests {
             let last = boxes.last().unwrap();
             assert_eq!(last[0] + last[2] + super::plan::SIDE_PAD, island_width(base, 2), "{search:?}: the last launcher ends one padding before the edge");
             assert_eq!(island_width(base, 0), base, "{search:?}: no launchers, no extra width");
+        }
+    }
+
+    #[test]
+    fn the_shared_islands_search_field_is_centred_on_the_icons_at_every_size() {
+        // full size, as high as the field, thin
+        for icon in [super::plan::MERGED_ICON, super::plan::SEARCH_H, 26.0] {
+            let middle = super::field_lift(icon) + super::plan::SEARCH_H / 2.0;
+            assert!((middle - icon / 2.0).abs() < 1e-4, "{icon}: the field's middle is at {middle}");
         }
     }
 
