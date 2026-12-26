@@ -2175,6 +2175,8 @@ pub fn main() {
         actions::rebind(cx);
         // (the layout forms of Ctrl+Shift+digit follow the keyboard layout in use)
         cx.on_keyboard_layout_change(actions::rebind).detach();
+        #[cfg(windows)]
+        actions::altgr_enter(cx);
         keymap_editor::init(cx);
         theme::follow_system_accent(cx);
         if let Some(page) = &settings_arg {
