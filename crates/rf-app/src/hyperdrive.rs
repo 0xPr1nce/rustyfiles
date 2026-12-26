@@ -599,6 +599,8 @@ enum Request<'a> {
     /// A new account, or the sign-in of one that is there (`Setup::again`).
     Create(&'a account::Setup),
     Continue(&'a account::Setup, &'a str, &'a str),
+    /// A password the way rclone keeps it in its file.
+    Obscure(&'a str),
     /// Takes an account out of rclone's list of them; what is in the cloud stays.
     Delete(&'a str),
     /// rclone keeps a connection it has made, with the sign-in it was made with: MEASURED with 1.76.1, an account that was changed
@@ -627,6 +629,7 @@ impl Request<'_> {
             Self::Providers => ("config/providers", json!({}), MAX_LIST),
             Self::Create(setup) => (if setup.is_again() { "config/update" } else { "config/create" }, setup.body(None), MAX_REPLY),
             Self::Continue(setup, state, result) => ("config/update", setup.body(Some((state, result))), MAX_REPLY),
+            Self::Obscure(clear) => ("core/obscure", json!({"clear": clear}), MAX_REPLY),
             Self::Delete(name) => ("config/delete", json!({"name": name}), MAX_REPLY),
             Self::Forget => ("fscache/clear", json!({}), MAX_REPLY),
             Self::StopOAuth => ("config/oauthstop", json!({}), MAX_REPLY),
@@ -670,7 +673,7 @@ impl RcClient {
         if let Err(e) = status(response.status().as_u16()) {
             // the interface says only that the folder could not be read (issue 6333: a OneDrive that signs in and does not open, and
             // nothing anywhere said why). Not for the account's setup: its answers, passwords among them, could stand in the error.
-            if e == CloudError::InvalidReply && !matches!(request, Request::Probe | Request::Create(_) | Request::Continue(..)) {
+            if e == CloudError::InvalidReply && !matches!(request, Request::Probe | Request::Create(_) | Request::Continue(..) | Request::Obscure(_)) {
                 let bytes = response.into_body().into_with_config().limit(MAX_REPLY).read_to_vec().unwrap_or_default();
                 if let Some(why) = said_why(&bytes) {
                     log::warn!("hyperdrive: {method}: {why}");
