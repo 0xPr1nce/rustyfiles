@@ -4469,6 +4469,8 @@ pub const EN: &[(&str, &str)] = &[
     // Custom left-island width (Settings > Dock > Start and search)
     ("Sol ada genişliği", "Left island width"),
     ("Sol adanın sağ kenarını sürükleyerek ayarlanan genişlik; kenara çift tıklamak ya da buradan sıfırlamak otomatik genişliğe döndürür.", "Width set by dragging the left island's edge; double-clicking the edge or resetting here returns to automatic width."),
+    // A portable copy is not made the default file manager (issue 6401)
+    ("Bu taşınabilir bir kopya: klasörü taşınır ya da silinirse Windows klasörleri açamaz.", "This is a portable copy: if its folder is moved or deleted, Windows can no longer open folders."),
 ];
 
 
