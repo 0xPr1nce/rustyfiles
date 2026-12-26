@@ -205,7 +205,7 @@
     {
       "id": "rfquickshare",
       "name": "Quick Share",
-      "version": "0.5.0",
+      "version": "0.6.1",
       "license": "GPL-3.0-only",
       "by": "community",
       "author": "ilryz",
@@ -213,20 +213,19 @@
       "source": "https://github.com/ilryz/rfquickshare",
       "files": {
         "x64": {
-          "url": "https://github.com/ilryz/rfquickshare/releases/download/v0.5.0/rfquickshare-0.5.0-x64-ci.zip",
-          "sha256": "a214f03770f6872503616c4e9f9134fee74f9726d1e0454d9db31d85598dec1b",
-          "size": 10310736
+          "url": "https://github.com/ilryz/rfquickshare/releases/download/v0.6.1/rfquickshare-0.6.1-x64.zip",
+          "sha256": "32ce3487f57b59de7847f985db595d26c952c66dfb91bf10e9f1125d4ce649e7",
+          "size": 10334164
         }
       },
       "summary": "Share files, folders and clipboard text with nearby Android devices on Windows 11 x64.",
-      "description": "Quick Share uses Bluetooth and mDNS to find nearby devices. Searching or receiving opens a TCP listening port, so Windows Firewall may ask you to allow access. For faster transfers, Quick Share may turn on Windows Mobile Hotspot or join your phone's Wi-Fi network. Folders become ZIP files. Receive for ten minutes or until you switch it off. Approve each incoming transfer. This experimental client is based on rquickshare. Tested locally on Windows 11 x64. Physical Android compatibility is unverified. Both programs are unsigned.",
-      "usage": "Open the panel and drop files or folders onto it, then select a nearby device. To receive, check the destination and duration in settings, switch on receiving and compare codes. Close the panel to keep receiving in the background. Stop receiving and finish transfers before updating.",
-      "icon": "https://raw.githubusercontent.com/ilryz/rfquickshare/v0.5.0/docs/icon.svg",
+      "description": "Quick Share uses Bluetooth and mDNS to find nearby devices. Searching or receiving opens a TCP listening port, so Windows Firewall may ask you to allow access. For faster transfers, Quick Share may turn on Windows Mobile Hotspot or join your phone's Wi-Fi network. Folders become ZIP files. Receive for ten minutes or until you switch it off. Approve each incoming transfer. This experimental client is based on rquickshare. Tested locally on Windows 11 x64. Full Android transfers remain unverified for this version. Both programs are unsigned.",
+      "usage": "Drop files or folders onto the panel or a shortcut to rfquickshare.exe, then select a nearby device. The panel follows the appearance of rustyfiles and keeps the code and progress compact. Windows can show incoming requests and transfer results. To receive, check the destination and duration in settings, switch on receiving and compare codes. Close the panel to keep receiving in the background. Stop receiving and finish transfers before updating.",
+      "icon": "https://raw.githubusercontent.com/ilryz/rfquickshare/v0.6.1/docs/icon.svg",
       "screenshots": [
-        "https://raw.githubusercontent.com/ilryz/rfquickshare/v0.5.0/docs/panel.png",
-        "https://raw.githubusercontent.com/ilryz/rfquickshare/v0.5.0/docs/light.png",
-        "https://raw.githubusercontent.com/ilryz/rfquickshare/v0.5.0/docs/options.png",
-        "https://raw.githubusercontent.com/ilryz/rfquickshare/v0.5.0/docs/send.png"
+        "https://raw.githubusercontent.com/ilryz/rfquickshare/v0.6.1/docs/panel.png",
+        "https://raw.githubusercontent.com/ilryz/rfquickshare/v0.6.1/docs/light.png",
+        "https://raw.githubusercontent.com/ilryz/rfquickshare/v0.6.1/docs/options.png"
       ]
     },
     {
