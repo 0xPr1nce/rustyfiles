@@ -883,6 +883,21 @@ mod tests {
         assert_eq!(m.shown(), Some(&"a"));
     }
 
+    /// The toolkit can miss that the pointer came onto the preview; the caller's look every 100 ms then says it, again and again.
+    #[test]
+    fn a_pointer_found_in_the_preview_by_a_look_keeps_it_open() {
+        let mut m = Machine::new();
+        m.input(0, Input::Icon(Some("a")));
+        assert_eq!(m.tick(DWELL_MS), Output::Open("a"));
+        m.input(1000, Input::Icon(None));
+        for look in 0..20 {
+            let now = 1100 + look * 100;
+            m.input(now, Input::Preview(true));
+            assert_eq!(m.tick(now + 99), Output::Nothing);
+        }
+        assert_eq!(m.deadline(), None, "nothing waits to close it");
+    }
+
     #[test]
     fn a_click_closes_the_preview_and_it_stays_away_until_the_pointer_has_left_the_icon() {
         let mut m = M::new();
