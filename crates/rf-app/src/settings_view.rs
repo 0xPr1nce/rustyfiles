@@ -6246,6 +6246,13 @@ fn layout(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             Some(t!("Sütun görünümünde önceki bir sütunun boş yerine tıklamak o klasöre dönmez. Kapalıyken klasöre dönülür ve sağındaki sütunlar kapanır.")),
             sw("columns-keep-open", p, s.column_view_keep_open, |s, v| s.column_view_keep_open = v),
         ),
+        card(
+            p,
+            L::Columns3,
+            t!("Sütun görünümünde klasör hiçbir şey seçilmeden açılsın"),
+            Some(t!("Sağda yeni bir sütun ancak bir klasörü seçince açılır. Kapalıyken ilk öğe seçili gelir, ok tuşları hemen oradan sürer.")),
+            sw("columns-unselected", p, s.column_view_open_unselected, |s, v| s.column_view_open_unselected = v),
+        ),
         // (Discussion 730: Downloads small in one pane, a new archive opened big in the other)
         card(
             p,

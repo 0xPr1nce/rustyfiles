@@ -1975,6 +1975,9 @@ pub struct Settings {
     /// A click on the empty space of an earlier column of the Columns view leaves the columns after it open (issue 3573). Off: that
     /// column's folder becomes the list's and they close, as in Finder.
     pub column_view_keep_open: bool,
+    /// In the Columns layout a folder opens with nothing selected, so no further column opens beside it until an item is picked
+    /// (issue 6385). Off: its first item is selected, as in yazi, so that the arrow keys go on from there at once (issue 51).
+    pub column_view_open_unselected: bool,
     /// How wide each item of the List (filled row by row) is: a stop of the Size slider, `folder_view::LIST_WIDTHS` and then "as wide
     /// as the longest name". 1, the width the List always had, unless the slider was moved (issue 797).
     pub list_item_width: u8,
@@ -3195,6 +3198,7 @@ impl Default for Settings {
             list_columns_first: false,
             column_view_start_at_folder: false,
             column_view_keep_open: false,
+            column_view_open_unselected: false,
             list_item_width: 1,
             ctrl_wheel_layouts: false,
             ctrl_wheel_scrolls: false,

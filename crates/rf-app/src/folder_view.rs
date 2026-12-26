@@ -5623,6 +5623,8 @@ impl FolderView {
         // Skipped when the folder was activated by clicking its empty space (issue 857).
         if self.view_mode == ViewMode::Columns && self.cursor.is_none() && self.reselect.is_none() && !self.loading {
             let skip = self.col_no_autoselect.take().is_some_and(|d| self.location().path() == Some(d.as_path()));
+            // (or never, with Settings → "Open folders with nothing selected in the column view": issue 6385)
+            let skip = skip || cx.global::<crate::settings::Settings>().column_view_open_unselected;
             if !skip && !self.visible.is_empty() {
                 self.select_only(0);
             }

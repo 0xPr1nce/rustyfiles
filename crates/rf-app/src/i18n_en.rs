@@ -1515,6 +1515,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Uyarlanabilir", "Adaptive"),
     ("Sütun görünümünü açılan klasörden başlat", "Start Columns view at the opened folder"),
     ("Boş yere tıklayınca sonraki sütunlar açık kalsın", "Keep the next columns open on an empty click"),
+    ("Sütun görünümünde klasör hiçbir şey seçilmeden açılsın", "Open folders with nothing selected in the column view"),
+    ("Sağda yeni bir sütun ancak bir klasörü seçince açılır. Kapalıyken ilk öğe seçili gelir, ok tuşları hemen oradan sürer.", "Another column opens on the right only once you select a folder. When off, the first item is selected and the arrow keys go on from it at once."),
     ("Sütun görünümünde önceki bir sütunun boş yerine tıklamak o klasöre dönmez. Kapalıyken klasöre dönülür ve sağındaki sütunlar kapanır.", "In the Columns view a click on the empty space of an earlier column does not go back to that folder. When off, it does, and the columns to its right close."),
     ("Sütun görünümünde soldaki üst klasör sütunlarını gizler.", "Hide parent folder columns on the left in Columns view."),
     ("Azalan sırada", "Descending order"),
