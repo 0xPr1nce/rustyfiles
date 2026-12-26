@@ -204,6 +204,34 @@ pub fn delete_dialog(id: u32, window: &mut Window, cx: &mut App) {
     )
 }
 
+/// Asks before clearing a tag from every file that carries it.
+pub fn clear_dialog(id: u32, window: &mut Window, cx: &mut App) {
+    let n = cx.global::<Tags>().0.paths_with(id).len();
+    if n == 0 {
+        return;
+    }
+    let note = match n {
+        1 => t!("Bu etiket 1 dosyadan kaldırılır. Dosya silinmez.").to_string(),
+        _ => t!("Bu etiket {n} dosyadan kaldırılır. Dosyalar silinmez.").replace("{n}", &n.to_string()),
+    };
+    crate::prompt::show(
+        t!("Etiket tüm dosyalardan kaldırılsın mı?"),
+        Some(note),
+        None,
+        vec![
+            crate::prompt::Button::new(t!("Kaldır"), crate::prompt::Kind::Danger, move |_, _, cx| {
+                update(cx, |t| {
+                    t.clear_tag(id);
+                });
+                Ok(())
+            }),
+            crate::prompt::Button::cancel(),
+        ],
+        window,
+        cx,
+    )
+}
+
 /// A menu row for each colour a tag can have, the tag's own one ticked.
 pub fn color_items(id: u32, now: u32) -> Vec<crate::fluent_menu::Item> {
     use crate::fluent_menu::{Item, MenuIcon};
@@ -263,10 +291,8 @@ pub fn sidebar_menu(id: u32, store: &TagStore) -> Option<Vec<crate::fluent_menu:
         }),
         Item::sub(t!("Renk"), MenuIcon::Dot(color(now)), color_items(id, now)),
         Item::Separator,
-        Item::action(t!("Tüm dosyalardan kaldır"), MenuIcon::Lucide(L::X), move |_, cx| {
-            update(cx, |t| {
-                t.clear_tag(id);
-            });
+        Item::action(t!("Tüm dosyalardan kaldır"), MenuIcon::Lucide(L::X), move |window, cx| {
+            clear_dialog(id, window, cx)
         })
         .enabled(has_items),
         Item::action(t!("Sil"), MenuIcon::Lucide(L::Trash), move |window, cx| delete_dialog(id, window, cx)),
