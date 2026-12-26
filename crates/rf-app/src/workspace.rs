@@ -37,12 +37,20 @@ mod device_preview;
 // commands typed into the address field (setting `address_commands`): what the Enter handler does with text that is not a place
 #[path = "address_cmd.rs"]
 mod address_cmd;
+#[cfg(target_os = "linux")]
+pub(crate) use address_cmd::network_trouble;
+// a tab dragged onto the edge of the folder splits the view (discussion 3230)
+#[path = "tab_split.rs"]
+mod tab_split;
 // the sidebar's folder groups under the pins (setting `sidebar_groups_on`): their headings, rows and New group button
 #[path = "sidebar_groups_view.rs"]
 mod sidebar_groups_view;
 // the projects' heading over the pins (setting `projects_on`)
 #[path = "projects_view.rs"]
 mod projects_view;
+// the "Filter by" strip's choices beside its name box
+#[path = "filter_strip.rs"]
+pub(crate) mod filter_strip;
 
 // Alt+F1 / Alt+F2: the list of drives for the left or the right pane
 #[path = "drive_picker.rs"]
@@ -769,6 +777,12 @@ fn main_sidebar_visible(sidebar_open: bool, compact_mode: bool, viewport_width: 
     sidebar_open && !compact_mode && viewport_width >= sidebar_width + vertical_tabs_width + rf_core::previewpane::LIST_MIN_W
 }
 
+/// Whether the window is too narrow to dock the main sidebar beside the file list, so the corner button toggles a floating sidebar
+/// drawer on left-click and opens the tab-actions menu on right-click.
+fn narrow_sidebar_mode(compact_mode: bool, viewport_width: f32, sidebar_width: f32, vertical_tabs_width: f32) -> bool {
+    !compact_mode && !main_sidebar_visible(true, false, viewport_width, sidebar_width, vertical_tabs_width)
+}
+
 fn vertical_tabs_layout(setting_width: f32, setting_collapsed: bool, viewport_width: f32) -> (f32, bool, bool) {
     let full_width = vertical_tabs_width(setting_width, false);
     let room_for_full = viewport_width >= full_width + rf_core::previewpane::LIST_MIN_W;
@@ -831,6 +845,8 @@ struct Tab {
     /// Recycle Bin open in a new tab"): closing this one brings that one back to the front (design 4.15, D1532, I1286: the folder tab
     /// was kept, but the close put whatever tab was next in front).
     back_to: Option<EntityId>,
+    /// When the tab was last in front, in seconds since 1970 (issue 4045). The tab in front now is stamped once a minute.
+    last_front: u64,
     /// When it was last used, for "Next / Previous tab in recently used order".
     used: TabUse,
 }
@@ -846,7 +862,17 @@ struct TabUse {
 
 impl Tab {
     fn new(left: Entity<FolderView>) -> Self {
-        Self { left, right: None, right_active: false, pinned: false, name: None, opener: None, back_to: None, used: TabUse::default() }
+        Self {
+            left,
+            right: None,
+            right_active: false,
+            pinned: false,
+            name: None,
+            opener: None,
+            back_to: None,
+            last_front: now_secs(),
+            used: TabUse::default(),
+        }
     }
 
     /// The pane that has focus (toolbar, sidebar and status bar act on it).
@@ -984,6 +1010,10 @@ pub struct Workspace {
     /// The full sidebar is out over the content (the state the last frame drew), it is on its way back in, and a number that
     /// changes with every turn (the motions are keyed by it, and a way back in that was overtaken by a new opening ends nothing).
     rail_peek_open: bool,
+    /// In-window dropdown listing all open tabs (with close buttons and "New tab") in very narrow windows.
+    tab_dropdown_open: bool,
+    /// Temporary floating sidebar drawer toggled by the corner button when the window is too narrow to dock the sidebar.
+    narrow_sidebar_open: bool,
     rail_peek_closing: bool,
     rail_peek_serial: u64,
     /// The pointer is on the rail, and where it has been resting: the full sidebar opens only once it rests there (the Dock's rule,
@@ -1022,6 +1052,8 @@ pub struct Workspace {
     tab_widths: Vec<f32>,
     /// True while a tab dragged from another RustyFiles window is hovering over this window's body.
     ext_tab_drag_over: bool,
+    /// The split a tab dragged over the folder's edge would make (discussion 3230).
+    tab_split: Option<tab_split::TabSplit>,
     tab_strip_w: f32,
     /// Tab being opened with an animation: (its view, a serial so each opening animates anew).
     tab_anim: Option<(Entity<FolderView>, u64)>,
@@ -1033,6 +1065,11 @@ pub struct Workspace {
     tab_pane_card: Option<PaneCard>,
     tab_card_wait: Option<u64>,
     tab_card_serial: u64,
+    /// The list of the tabs of "Next / Previous tab in recently used order", from the first press until its keys are let go.
+    recent_list: Option<crate::recent_tab_list::RecentTabList>,
+    /// The last press of the mouse picked a tab in that list. The list is gone then, and the second press of a double click would land on
+    /// what lies under it in the tab picked: on Home it would open a drive or a file.
+    recent_picked: bool,
     /// Files dragged over an inactive tab: (tab, serial). Held still there, the tab opens.
     drag_hover_tab: Option<(usize, u64)>,
     /// Files are being dragged over the window: the sidebar shows its "drop here to pin" row.
@@ -1170,6 +1207,13 @@ impl MainPlacement {
     }
 }
 
+/// Where the lists of the session's tabs stood when their window closed. rustyfiles goes on in the background then, and the window
+/// that opens with the same tabs again starts where one was (issue 6233: it started at the top). Only for this run: after a start of
+/// the program the lists begin at the top.
+#[derive(Default)]
+struct SessionScrolls(Vec<crate::folder_view::KeptPlace>);
+impl Global for SessionScrolls {}
+
 #[derive(Default)]
 struct MainPlacements(std::collections::HashMap<WindowId, MainPlacement>);
 impl Global for MainPlacements {}
@@ -1190,8 +1234,9 @@ pub(crate) fn save_closed_placement(id: WindowId, cx: &mut App) {
 /// A second launch forwarded its argument: open it as a tab in the most recent live window
 /// and bring that window up; with no window left, open a new one.
 /// Asks for the name a pinned folder has in the sidebar (issue 3382: Rename there renames the folder itself). Empty: the folder's own.
-fn name_pin(path: PathBuf, window: &mut Window, cx: &mut Context<Workspace>) {
-    let own = rf_core::history::pin_name(&path);
+/// `own` is the name the pin shows without one, which for a system folder is the localized one: compared with the name on the disk,
+/// "Downloads" typed over "Pobrane" counted as no name (issue 6140).
+fn name_pin(path: PathBuf, own: String, window: &mut Window, cx: &mut Context<Workspace>) {
     let now = cx.global::<crate::settings::Settings>().pinned_names.iter().find(|(p, _)| *p == path).map(|(_, n)| n.clone());
     crate::prompt::show(
         t!("Kenar çubuğundaki adı"),
@@ -1199,9 +1244,9 @@ fn name_pin(path: PathBuf, window: &mut Window, cx: &mut Context<Workspace>) {
         Some((now.unwrap_or_else(|| own.clone()), own.clone())),
         vec![
             crate::prompt::Button::new(t!("Kaydet"), crate::prompt::Kind::Primary, move |text, _, cx| {
-                // (the folder's own name typed again is no name of its own: the pin goes on following the folder's)
-                let name = text.filter(|n| n.trim() != own).unwrap_or_default();
-                let next = crate::places::with_pin_name(&cx.global::<crate::settings::Settings>().pinned_names, &path, &name);
+                // (the folder's shown default name typed again is no name of its own: the pin goes on following it)
+                let name = text.as_deref().map(|n| crate::places::typed_pin_name(n, &own)).unwrap_or_default();
+                let next = crate::places::with_pin_name(&cx.global::<crate::settings::Settings>().pinned_names, &path, name);
                 crate::settings::update(cx, move |s| s.pinned_names = next);
                 Ok(())
             }),
@@ -1645,6 +1690,10 @@ pub const SELECT_HERE_PREFIX: &str = "\u{1}select-here:";
 /// even with "open folders from other programs in a new window" on, which is about other programs (HyperDownload issue 1).
 pub const SELECT_TAB_PREFIX: &str = "\u{1}select-tab:";
 
+/// Paths whose Properties window was asked for over `org.freedesktop.FileManager1.ShowItemProperties` (#5412).
+#[cfg(target_os = "linux")]
+pub const PROPERTIES_PREFIX: &str = "\u{1}properties:";
+
 /// A second launch on a shell folder (a phone, Network…) reaches the running window as this
 /// prefix plus the folder's parsing name (and, in a saved session, a tab and its name).
 pub const SHELL_PREFIX: &str = "rustyfiles-shell:";
@@ -1748,6 +1797,14 @@ fn use_tab(tabs: &mut [&mut TabUse], ix: usize) {
     }
 }
 
+/// The tabs in last-used order, the one used last first.
+fn recent_order(tabs: &[&mut TabUse]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..tabs.len()).collect();
+    // (the sort keeps equals as they are: the tabs nobody has looked at yet, all 0, come last and in the order of the strip)
+    order.sort_by_key(|i| std::cmp::Reverse(tabs[*i].at));
+    order
+}
+
 /// The tab one step from tab `active` in last-used order, `forward` towards the ones used longer ago; past the last one comes the first
 /// again. `held`: a Ctrl, Alt, Shift or Windows key of the shortcut is down.
 ///
@@ -1755,9 +1812,7 @@ fn use_tab(tabs: &mut [&mut TabUse], ix: usize) {
 /// the next step would go straight back to the tab before it, and a third tab could never be reached. With no such key (a shortcut
 /// such as F8, or the command palette) there is nothing to wait for, and each step is a walk of its own.
 fn walk_tabs(tabs: &mut [&mut TabUse], active: usize, forward: bool, held: bool) -> usize {
-    let mut order: Vec<usize> = (0..tabs.len()).collect();
-    // (the sort keeps equals as they are: the tabs nobody has looked at yet, all 0, come last and in the order of the strip)
-    order.sort_by_key(|i| std::cmp::Reverse(tabs[*i].at));
+    let order = recent_order(tabs);
     let n = order.len();
     let Some(place) = order.iter().position(|i| *i == active) else { return active };
     let step = if forward { 1 } else { n - 1 };
@@ -1769,6 +1824,15 @@ fn walk_tabs(tabs: &mut [&mut TabUse], active: usize, forward: bool, held: bool)
         end_tab_walk(tabs);
     }
     ix
+}
+
+/// Tab `ix` was picked in the list of the tabs (issue 6087): the walk ends there, as if the presses had gone on to it, and the tabs it
+/// passed on the way stay where they were in the order.
+fn walk_to_tab(tabs: &mut [&mut TabUse], ix: usize) {
+    for (i, t) in tabs.iter_mut().enumerate() {
+        t.reached = i == ix;
+    }
+    end_tab_walk(tabs);
 }
 
 /// The keys of [`walk_tabs`] were let go (or their release will not come to this window): the tab it reached is the one used last. When
@@ -1795,10 +1859,26 @@ fn others_to_close(pinned: &[bool], keep: usize) -> Vec<usize> {
     (0..pinned.len()).filter(|i| *i != keep && !pinned[*i]).collect()
 }
 
-/// The tabs "Close tabs to the right / left" of `ix` closes; pinned tabs stay.
-fn side_to_close(pinned: &[bool], ix: usize, right: bool) -> Vec<usize> {
-    let range = if right { ix + 1..pinned.len() } else { 0..ix.min(pinned.len()) };
+/// The tabs "Close tabs to the right / left" of `ix` closes; pinned tabs stay. Right to left the first tab is the rightmost one, so
+/// the tabs after `ix` are on its left.
+fn side_to_close(pinned: &[bool], ix: usize, right: bool, rtl: bool) -> Vec<usize> {
+    let range = if right != rtl { ix + 1..pinned.len() } else { 0..ix.min(pinned.len()) };
     range.filter(|i| !pinned[*i]).collect()
+}
+
+/// Seconds since 1970. The clock and not `Instant`: a tab's age goes on over a restart.
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// The tabs, given as (pinned, last in front), that were not in front for `hours` (issue 4045): never the one in front, never a pinned
+/// one, and none when `hours` is 0.
+fn unused_to_close(tabs: &[(bool, u64)], active: usize, now: u64, hours: u32) -> Vec<usize> {
+    if hours == 0 {
+        return Vec::new();
+    }
+    let most = u64::from(hours) * 3600;
+    tabs.iter().enumerate().filter(|(i, (pinned, used))| *i != active && !pinned && now.saturating_sub(*used) >= most).map(|(i, _)| i).collect()
 }
 
 /// What tells that the session has to be written again: the places of all panes (not which pane has the focus: a click from one
@@ -1870,8 +1950,19 @@ fn step_quick_look(forward: bool, cx: &mut App) {
     let Some((handle, view)) = look_owner(showing.as_deref(), cx) else { return };
     let done = handle
         .update(cx, |_, _, cx| {
+            // (over the files whose type DirectLook does not preview: landing on one would close the preview, issue 6176)
+            let filter = crate::look::system::LookFilter::from_settings(crate::look::config::get(cx));
             view.update(cx, |v, cx| {
-                v.step_selection(forward, cx);
+                let mut at = v.cursor_entry();
+                loop {
+                    v.step_selection(forward, cx);
+                    let now = v.cursor_entry();
+                    let shown = v.preview_target().is_none_or(|(p, _)| filter.allows(&p.to_string_lossy()));
+                    if shown || now == at {
+                        break;
+                    }
+                    at = now;
+                }
                 #[cfg(windows)]
                 if v.cloud_file().is_some() { cx.emit(FolderEvent::CloudFollow); }
             });
@@ -2205,10 +2296,13 @@ pub(crate) fn opens_in_look(path: &std::path::Path, cx: &App) -> bool {
     let s = cx.global::<crate::settings::Settings>();
     // a picture the preview filter leaves out (issue 5793) goes to its own app as any other file: sent to
     // DirectLook it was dropped by `show_filtered`, and Enter and the double click did nothing at all
-    let allowed = cx
-        .try_global::<crate::look::config::LookSettings>()
-        .is_none_or(|l| crate::look::system::LookFilter::from_settings(l).allows(&path.to_string_lossy()));
-    picture_opens_in_look(path, s.look_pictures_open, s.directlook_enabled, allowed)
+    // (the settings are in memory only once something asked for them: read here when nothing did yet)
+    let allowed = || {
+        use crate::look::{config::LookSettings, system::LookFilter};
+        let filter = cx.try_global::<LookSettings>().map_or_else(|| LookFilter::from_settings(&LookSettings::load()), LookFilter::from_settings);
+        filter.allows(&path.to_string_lossy())
+    };
+    picture_opens_in_look(path, s.look_pictures_open, s.directlook_enabled, true) && allowed()
 }
 
 /// `opens_in_look` without the settings around it. Pure.
@@ -2551,9 +2645,26 @@ fn route_ipc_step(msg: String, cx: &mut App) -> RouteStep {
         }
         return RouteStep::Done(true);
     }
+    #[cfg(target_os = "linux")]
+    if let Some(rest) = msg.strip_prefix(PROPERTIES_PREFIX) {
+        let paths: Vec<PathBuf> = rest.split('\0').filter(|s| !s.is_empty()).map(PathBuf::from).collect();
+        if !paths.is_empty() {
+            let images = cx
+                .try_global::<OpenWorkspaces>()
+                .and_then(|g| g.0.iter().rev().find_map(|(_, ws)| ws.upgrade().map(|w| w.read(cx).images.clone())))
+                .unwrap_or_else(|| crate::look::LookManager::images(cx));
+            crate::properties_view::open(paths, images, cx);
+        }
+        return RouteStep::Done(true);
+    }
     if msg.trim() == rf_win::jumplist::NEW_WINDOW_ARG {
         let start = untargeted_launch_tab(cx.global::<crate::settings::Settings>());
         return RouteStep::Done(crate::open_main_window_made(Some(start), None, None, cx));
+    }
+    // `rustyfiles --snip` while this one runs and no dock does (issue 2810): no window of ours comes forward for it
+    if crate::snip::is_arg(Some(msg.trim())) {
+        crate::snip::start(cx);
+        return RouteStep::Done(true);
     }
     if msg.trim() == crate::downloads_view::LAUNCH_ARG {
         if !cx.global::<crate::settings::Settings>().hd_downloads_in_tab && crate::hyperdownload::open_window(Vec::new(), cx) {
@@ -2834,6 +2945,12 @@ fn click_opens_tab(on: bool, dialog: bool, front: &Location, to: &Location, this
 
 fn should_reuse_tab(loc: &Location, reuse_existing_tab: bool) -> bool {
     one_tab_per_window(loc) || (!matches!(loc, Location::Home) && reuse_existing_tab)
+}
+
+/// Whether `path` is a drive as the sidebar and Home list them. On Linux a drive is a mount point ("/mnt/data"), which has a parent
+/// folder, unlike "C:\" and "/": asked by the parent alone, only "/" counted as one there (issue 6260).
+fn is_drive_root(path: &Path, drives: &[rf_win::Drive]) -> bool {
+    path.parent().is_none() || drives.iter().any(|d| d.root == path)
 }
 
 /// Where a new tab asked for by the user starts: Home, or the place of the tab in front when the setting says "the current
@@ -3237,6 +3354,17 @@ impl Workspace {
             }
         }));
 
+        // Settings › "Close unused tabs" (issue 4045)
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_secs(60)).await;
+                if this.update(cx, |ws, cx| ws.close_unused_tabs(cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+
         // Repaint the status-bar renderer badge when the hybrid renderer switches devices.
         cx.spawn(async move |this, cx| {
             let mut last = (gpui_platform_windows::hybrid::switch_count(), gpui_platform_windows::hybrid::mode());
@@ -3310,7 +3438,8 @@ impl Workspace {
             if !window.is_window_active() {
                 // Key-up may be delivered to a different application after switching away.
                 this.parent_backspace.reset();
-                end_tab_walk(&mut this.tab_uses());
+                this.recent_keys_let_go(cx);
+                crate::sound_tiles::stop(cx);
             }
             // (a drag picture left on the screen after a drag goes when rustyfiles comes to the front: issue 80)
             if window.is_window_active() {
@@ -3426,6 +3555,8 @@ impl Workspace {
             rail_peek: [false; 2],
             rail_peek_bg: None,
             rail_peek_open: false,
+            tab_dropdown_open: false,
+            narrow_sidebar_open: false,
             rail_peek_closing: false,
             rail_peek_serial: 0,
             rail_hovering: false,
@@ -3450,6 +3581,7 @@ impl Workspace {
             tabs_vertical: false,
             tab_widths: Vec::new(),
             ext_tab_drag_over: false,
+            tab_split: None,
             tab_strip_w: 0.,
             tab_anim: None,
             tab_anim_serial: 0,
@@ -3457,6 +3589,8 @@ impl Workspace {
             tab_pane_card: None,
             tab_card_wait: None,
             tab_card_serial: 0,
+            recent_list: None,
+            recent_picked: false,
             drag_hover_tab: None,
             sidebar_ext_drag: false,
             tabbar_focus: cx.focus_handle(),
@@ -3521,6 +3655,12 @@ impl Workspace {
             (None, None) if prefs.startup == crate::settings::StartupPref::Continue && !prefs.session_tabs.is_empty() => {
                 this.append_session_tabs(&prefs.session_tabs, &prefs.session_panes, window, cx);
                 this.apply_marks(0, &prefs.session_tab_marks);
+                // (a list of another length belongs to other tabs: these count from now)
+                if prefs.session_tab_used.len() == this.tabs.len() {
+                    for (t, used) in this.tabs.iter_mut().zip(&prefs.session_tab_used) {
+                        t.last_front = *used;
+                    }
+                }
                 let a = prefs.session_active.min(this.tabs.len() - 1);
                 this.activate(a, window, cx);
             }
@@ -3804,11 +3944,16 @@ impl Workspace {
             cx.default_global::<MainPlacements>().0.insert(window.window_handle().window_id(), placement.clone());
         }
         let (tabs, panes, marks) = self.session_now(cx);
+        let used = self.tabs_used(cx);
         let active = self.active;
+        let views: Vec<_> = self.tabs.iter().flat_map(|t| std::iter::once(&t.left).chain(t.right.as_ref())).cloned().collect();
+        let places = views.iter().filter_map(|v| v.update(cx, |v, _| v.kept_place())).collect();
+        cx.set_global(SessionScrolls(places));
         cx.update_global::<crate::settings::Settings, _>(|s, _| {
             s.session_tabs = tabs;
             s.session_panes = panes;
             s.session_tab_marks = marks;
+            s.session_tab_used = used;
             s.session_active = active;
             if let Some(placement) = placement {
                 placement.apply(s);
@@ -3827,6 +3972,15 @@ impl Workspace {
         (left, panes, marks)
     }
 
+    /// When each tab was last in front, for the session; nothing while unused tabs are kept.
+    fn tabs_used(&self, cx: &App) -> Vec<u64> {
+        if cx.global::<crate::settings::Settings>().close_unused_tabs_hours == 0 {
+            return Vec::new();
+        }
+        let now = now_secs();
+        self.tabs.iter().enumerate().map(|(i, t)| if i == self.active { now } else { t.last_front }).collect()
+    }
+
     fn append_session_tabs(
         &mut self,
         tabs: &[String],
@@ -3842,6 +3996,12 @@ impl Workspace {
         }
         for (ix, loc, active) in panes_to_restore(panes, self.tabs.len() - start) {
             self.open_second_pane(start + ix, loc, active, window, cx);
+        }
+        let places = cx.try_global::<SessionScrolls>().map(|s| s.0.clone()).unwrap_or_default();
+        for v in self.tabs[start..].iter().flat_map(|t| std::iter::once(&t.left).chain(t.right.as_ref())) {
+            for place in &places {
+                v.update(cx, |v, _| v.put_at_place(place));
+            }
         }
     }
 
@@ -4027,7 +4187,7 @@ impl Workspace {
         if m.control || m.alt || m.platform || self.tabs.is_empty() {
             return;
         }
-        let key = keystroke.key.as_str();
+        let key = crate::rtl::key_along_reading(&keystroke.key, window.is_layout_rtl());
         match key {
             "tab" => self.cycle_ring(!m.shift, window, cx),
             "enter" | "space" if !m.shift => {
@@ -4090,10 +4250,18 @@ impl Workspace {
             tab.update(cx, |v, cx| v.set_picking(pk.patterns(), pk.folders_only(), cx));
         }
         let sub = cx.subscribe_in(&tab, window, |this, emitter, ev: &FolderEvent, window, cx| match ev {
+            #[cfg(target_os = "linux")]
+            FolderEvent::NetworkSharePassword(root, refused) => this.ask_share_password(root.clone(), *refused, emitter.clone(), window, cx),
             FolderEvent::Picked(paths) => crate::picker::picked(this, paths.clone(), window, cx),
             FolderEvent::PickerText(text) => crate::picker::pasted_text(this, text, window, cx),
             FolderEvent::SidebarMenu(path) => this.sidebar_menu(path.clone(), window, cx),
             FolderEvent::NetworkMenu => this.network_menu(window, cx),
+            #[cfg(target_os = "linux")]
+            FolderEvent::ConnectNetwork(uri, open) => {
+                // (GVfs signs in to each share anew: the password its server accepted is tried before asking for one again)
+                let password = emitter.read(cx).share_password(uri);
+                this.connect_network_place(uri.clone(), password, open.map(|open| (emitter.downgrade(), open)), window, cx)
+            }
             FolderEvent::ToOtherPane(kind, paths) => {
                 if let Some(other) = this.other_pane(emitter) {
                     let dest = match other.read(cx).location() {
@@ -4311,6 +4479,7 @@ impl Workspace {
     /// A tab the user opens in this window, shown at once (`front`) or left behind, with `select` selected in it. "New tabs open
     /// beside the current one" puts it right after the tab in front instead of at the end (#1783).
     fn open_tab_beside(&mut self, loc: Location, select: Option<String>, front: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.narrow_sidebar_open = false;
         let (from, count) = (self.active, self.tabs.len());
         let me = self.tabs.get(from).map(|t| t.left.entity_id());
         let openers: Vec<Option<EntityId>> = self.tabs.iter().map(|t| t.opener).collect();
@@ -4578,9 +4747,98 @@ impl Workspace {
     /// "Next / Previous tab in recently used order" (issue 5967): one step through the tabs in the order they were last used, the way
     /// Firefox's Ctrl+Tab and Windows' Alt+Tab go.
     fn step_recent_tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::recent_tab_list::{Comes, RecentTabList, WAIT_MS, comes};
         let active = self.active;
-        let ix = walk_tabs(&mut self.tab_uses(), active, forward, window.modifiers().modified());
+        let held = window.modifiers().modified();
+        let again = self.tabs.iter().any(|t| t.used.reached);
+        let ix = walk_tabs(&mut self.tab_uses(), active, forward, held);
         self.show_tab(ix, window, cx);
+        // the list of the tabs in that order (issue 6087)
+        let list = |up, wait| RecentTabList { up, scroll: ScrollHandle::new(), scrolled_to: None, _wait: wait };
+        match comes(self.tabs.len(), held, again) {
+            Comes::Never => self.recent_list = None,
+            Comes::Now => self.recent_list.get_or_insert_with(|| list(true, None)).up = true,
+            Comes::Soon => {
+                let wait = cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(std::time::Duration::from_millis(WAIT_MS)).await;
+                    let _ = this.update(cx, |this, cx| {
+                        if let Some(l) = &mut this.recent_list {
+                            l.up = true;
+                            cx.notify();
+                        }
+                    });
+                });
+                self.recent_list = Some(list(false, Some(wait)));
+            }
+        }
+    }
+
+    /// The keys of "Next / Previous tab in recently used order" are not held any more: the tab they reached is the one used last, and
+    /// the list goes.
+    fn recent_keys_let_go(&mut self, cx: &mut Context<Self>) {
+        end_tab_walk(&mut self.tab_uses());
+        if self.recent_list.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// The row of tab `ix` was pressed in the list: that tab comes to the front and the list goes, though the keys are still held.
+    fn pick_recent_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.recent_list = None;
+        self.recent_picked = true;
+        walk_to_tab(&mut self.tab_uses(), ix);
+        self.show_tab(ix, window, cx);
+    }
+
+    /// The list of the tabs in last-used order, while it is up. It goes too when the tab it stands on was closed or another one was
+    /// brought forward some other way, and when the keys were let go where this window did not hear it.
+    fn render_recent_list(&mut self, p: &Palette, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use crate::recent_tab_list::{Row, panel, place_room, width};
+        let scroll = self.recent_list.as_ref().filter(|l| l.up)?.scroll.clone();
+        if !window.modifiers().modified() || !self.tabs.iter().any(|t| t.used.reached) {
+            return None;
+        }
+        let order = recent_order(&self.tab_uses());
+        let front = order.iter().position(|i| *i == self.active)?;
+        let s = cx.global::<crate::settings::Settings>();
+        // (the pictures the tabs themselves have: the column of tabs has Windows' only in the Explorer look)
+        let windows_icons = s.windows_file_explorer_theme || s.sidebar_windows_icons && !s.vertical_tabs;
+        let dual_titles = s.dual_pane_tab_titles;
+        let style = window.text_style();
+        let measure = |text: &str, rem: f32| f32::from(window.text_system().layout_line(text, rems(rem).to_pixels(window.rem_size()), &[style.to_run(text.len())], None).width);
+        let panel_w = width(f32::from(window.viewport_size().width));
+        let mut rows = Vec::with_capacity(order.len());
+        for i in order {
+            let tab = &self.tabs[i];
+            let view = tab.view().read(cx);
+            let (location, icon) = (view.location().clone(), view.tab_icon());
+            // the name the tab has in the tab bar: the user's own, both panes' folders, or the folder's
+            let both_panes = tab.right.as_ref().filter(|_| dual_titles && tab.name.is_none());
+            let name = match (&tab.name, both_panes) {
+                (Some(own), _) => own.clone(),
+                (None, Some(right)) => format!("{} | {}", tab.left.read(cx).title(cx), right.read(cx).title(cx)),
+                (None, None) => view.title(cx),
+            };
+            // Where Up would go: for a search that is the folder it looks through, which its name leaves out. None beside two folders'
+            // names, as it could be only one's. (Shortened from the front, as a tab's path is: folders of one name differ in the end.)
+            let up = location.parent().filter(|_| both_panes.is_none());
+            let place = up.as_ref().and_then(Location::path).map(|d| {
+                tab_path_shown(&d.display().to_string(), place_room(panel_w, measure(&name, 0.875)), &|text: &str| measure(text, 0.75))
+            });
+            rows.push(Row {
+                icon,
+                picture: self.tab_folder_icon(&location, windows_icons, cx),
+                windows_home: windows_icons && matches!(&location, Location::Home),
+                name: crate::rtl::display_text(&name).into(),
+                place: crate::rtl::display_path(&place.unwrap_or_default()).into(),
+                pick: Box::new(cx.listener(move |this, _: &MouseDownEvent, window, cx| this.pick_recent_tab(i, window, cx))),
+            });
+        }
+        if let Some(l) = self.recent_list.as_mut().filter(|l| l.scrolled_to != Some(front)) {
+            l.scrolled_to = Some(front);
+            scroll.scroll_to_item(front);
+        }
+        Some(panel(rows, front, &scroll, window.viewport_size(), p))
     }
 
     /// Each tab's [`TabUse`], in the order of the strip.
@@ -4597,6 +4855,7 @@ impl Workspace {
         self.filter_arrow_used = false;
         self.active = ix;
         self.tabs[ix].opener = None;
+        self.tabs[ix].last_front = now_secs();
         if other {
             // a bin shown in the tab that comes to the front is read again (issue 609)
             self.active_tab().update(cx, |v, cx| v.reload_bin(cx));
@@ -4735,6 +4994,32 @@ impl Workspace {
         self.activate(ix, window, cx);
     }
 
+    /// Closes the tabs nobody came back to for as long as Settings says (issue 4045). They can be reopened as any closed tab.
+    fn close_unused_tabs(&mut self, cx: &mut Context<Self>) {
+        let now = now_secs();
+        if let Some(t) = self.tabs.get_mut(self.active) {
+            t.last_front = now;
+        }
+        // (a drag, an open tab menu and the tab search hold the tabs by their numbers: the next minute will do)
+        if self.picker.is_some() || self.palette.is_some() || cx.has_active_drag() || crate::fluent_menu::is_open(cx) {
+            return;
+        }
+        let hours = cx.global::<crate::settings::Settings>().close_unused_tabs_hours;
+        let ages: Vec<(bool, u64)> = self.tabs.iter().map(|t| (t.pinned, t.last_front)).collect();
+        let gone = unused_to_close(&ages, self.active, now, hours);
+        if gone.is_empty() {
+            return;
+        }
+        // not `activate`: the tab in front stays the same, and what is being typed in it must keep the keyboard
+        self.active -= gone.iter().filter(|i| **i < self.active).count();
+        for i in gone.into_iter().rev() {
+            let tab = self.tabs.remove(i);
+            self.closed.push(tab.view().read(cx).location().clone());
+        }
+        self.tab_scrolled_to = None;
+        cx.notify();
+    }
+
     /// Each tab's pinned flag, in order.
     fn pinned_flags(&self) -> Vec<bool> {
         self.tabs.iter().map(|t| t.pinned).collect()
@@ -4836,7 +5121,7 @@ impl Workspace {
 
     fn close_tabs_to_side(&mut self, ix: usize, right: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(keep_left) = self.tabs.get(ix).map(|t| t.left.clone()) else { return };
-        for i in side_to_close(&self.pinned_flags(), ix, right).into_iter().rev() {
+        for i in side_to_close(&self.pinned_flags(), ix, right, gpui::layout_rtl()).into_iter().rev() {
             let tab = self.tabs.remove(i);
             self.closed.push(tab.view().read(cx).location().clone());
         }
@@ -4993,9 +5278,9 @@ impl Workspace {
             }))
             .enabled(!others_to_close(&flags, ix).is_empty()),
             Item::action(t!("Soldaki sekmeleri kapat"), MenuIcon::None, act(|ws, ix, w, cx| ws.close_tabs_to_side(ix, false, w, cx)))
-                .enabled(!side_to_close(&flags, ix, false).is_empty()),
+                .enabled(!side_to_close(&flags, ix, false, gpui::layout_rtl()).is_empty()),
             Item::action(t!("Sağdaki sekmeleri kapat"), MenuIcon::None, act(|ws, ix, w, cx| ws.close_tabs_to_side(ix, true, w, cx)))
-                .enabled(!side_to_close(&flags, ix, true).is_empty()),
+                .enabled(!side_to_close(&flags, ix, true, gpui::layout_rtl()).is_empty()),
             Item::action(t!("Yinelenen sekmeleri kapat"), MenuIcon::None, act(|ws, _, w, cx| ws.close_duplicate_tabs(w, cx)))
                 .enabled(!self.duplicates_to_close(cx).is_empty()),
             Item::action(t!("Tüm sekmeleri kapat"), MenuIcon::None, act(|ws, _, w, cx| ws.close_all_tabs(w, cx))),
@@ -5075,10 +5360,23 @@ impl Workspace {
         crate::fluent_menu::show(Menu { quick: Vec::new(), items }, window.mouse_position(), window, cx);
     }
 
+    /// Windows' icon for a row of [`Self::crumb_menu`], once it has come: this drive's, or a plain folder's.
+    fn crumb_picture(&self, drive: Option<&Path>, cx: &mut Context<Self>) -> Option<std::sync::Arc<gpui::RenderImage>> {
+        self.images.update(cx, |images, cx| match drive {
+            Some(root) => images.shell_icon_ui(&root.to_string_lossy(), 16, cx),
+            None => {
+                let folder = rf_core::Entry::new("folder", rf_core::EntryKind::Dir, 0, 0, 0, 0x10);
+                images.windows_icon(Path::new(""), &folder, crate::image_cache::row_icon_px(), cx)
+            }
+        })
+    }
+
     /// Breadcrumb chevron: pick a subfolder of `dir` (or a drive when `dir` is None).
     fn crumb_menu(&mut self, dir: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         let is_drives = dir.is_none();
         let dir_shown = dir.clone();
+        // (in the Explorer look the rows have Windows' own icons, as the rest of that look has: issue 3419)
+        let windows_icons = cx.global::<crate::settings::Settings>().windows_file_explorer_theme;
         // List on a worker (can stall on network/optical drives); the shell thread only shows the menu.
         let listing = cx.background_spawn(async move {
             let mut entries: Vec<(String, PathBuf)> = match &dir {
@@ -5113,7 +5411,12 @@ impl Workspace {
                         .into_iter()
                         .map(|(n, path)| {
                             let me = me.clone();
-                            let icon = if is_drives { MenuIcon::Lucide(L::HardDrive) } else { folder.clone() };
+                            let picture = if windows_icons { this.crumb_picture(is_drives.then_some(path.as_path()), cx) } else { None };
+                            let icon = match picture {
+                                Some(im) => MenuIcon::Image(im),
+                                None if is_drives => MenuIcon::Lucide(L::HardDrive),
+                                None => folder.clone(),
+                            };
                             Item::action(n, icon, move |w, cx| {
                                 let p = path.clone();
                                 let _ = me.update(cx, |ws, cx| ws.navigate(Location::Path(p), w, cx));
@@ -5132,6 +5435,16 @@ impl Workspace {
 
     /// The pointer came onto the arrow of `dir`: when the menu of another arrow is open, this arrow's menu takes its place.
     fn crumb_hovered(&mut self, dir: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        // (the menu's pictures are asked for now, so that they are at hand when it opens: it is built once)
+        if cx.global::<crate::settings::Settings>().windows_file_explorer_theme {
+            let drives: Vec<PathBuf> = if dir.is_none() { self.places.read(cx).drives.iter().map(|d| d.root.clone()).collect() } else { Vec::new() };
+            for root in &drives {
+                self.crumb_picture(Some(root), cx);
+            }
+            if dir.is_some() {
+                self.crumb_picture(None, cx);
+            }
+        }
         let other_open = self.crumb_open.as_ref().is_some_and(|(shown, view)| *shown != dir && crate::fluent_menu::is_showing(view, cx));
         if other_open {
             self.crumb_menu(dir, window, cx);
@@ -5184,6 +5497,8 @@ impl Workspace {
     /// Boşluk: DirectLook'a (ayrı süreç) aç/kapat iletisi. DirectLook kapalıyken bir şey yapmaz.
     fn toggle_quick_look(&mut self, cx: &mut Context<Self>) {
         use std::sync::atomic::Ordering;
+        // (the preview plays the sound itself)
+        crate::sound_tiles::stop(cx);
         #[cfg(windows)]
         if self.active_tab().read(cx).cloud_file().is_some() {
             return self.request_cloud_preview(cloud_preview::Action::Space, cx);
@@ -5237,6 +5552,8 @@ impl Workspace {
         let target = self.active_tab().read(cx).preview_target().map(|(p, e)| (p, e.size));
         match (open, target) {
             (true, None) => return self.close_direct_look(cx),
+            // (a type the user left out of DirectLook: Space does nothing, issue 6179)
+            (false, Some((path, _))) if !crate::look::system::LookFilter::from_settings(crate::look::config::get(cx)).allows(&path.to_string_lossy()) => return,
             (_, Some((path, size))) => {
                 *LOOK_FOLLOWED.lock().unwrap() = Some(path.clone());
                 // an item inside an archive is extracted first; DirectLook decides whether to
@@ -5274,11 +5591,26 @@ impl Workspace {
     fn release_drive(&mut self, letter: char, cx: &mut Context<Self>) {
         let views: Vec<Entity<FolderView>> =
             self.tabs.iter().flat_map(|t| std::iter::once(t.left.clone()).chain(t.right.clone())).collect();
+        let now = std::time::Instant::now();
+        // Refresh the timestamp of panes still sitting on Home from an earlier release of this drive,
+        // and drop entries whose pane moved elsewhere so repeated locks do not expire them (issue 5738).
+        self.moved_off.retain_mut(|(l, weak, _, at)| {
+            if *l != letter {
+                return true;
+            }
+            let Some(v) = weak.upgrade() else { return false };
+            if *v.read(cx).location() == Location::Home {
+                *at = now;
+                true
+            } else {
+                false
+            }
+        });
         let mut moved = false;
         for v in views {
             let here = v.read(cx).location().path().is_some_and(|p| on_drive(p, letter));
             if here {
-                self.moved_off.push((letter, v.downgrade(), v.read(cx).location().clone(), std::time::Instant::now()));
+                self.moved_off.push((letter, v.downgrade(), v.read(cx).location().clone(), now));
                 v.update(cx, |v, cx| v.navigate(Location::Home, cx));
                 moved = true;
             }
@@ -5314,7 +5646,7 @@ impl Workspace {
                     // (a pane the user has moved on since stays where it is)
                     if *v.location() == Location::Home {
                         log::info!("{letter}: stayed; a pane returns to it");
-                        v.navigate(to, cx);
+                        v.replace_location(to, cx);
                     }
                 });
             }
@@ -5359,6 +5691,7 @@ impl Workspace {
     /// Opens the palette listing what `mode` says, or closes it when it is open.
     fn toggle_palette(&mut self, mode: crate::command_palette::PaletteMode, window: &mut Window, cx: &mut Context<Self>) {
         use crate::command_palette::{CommandPalette, PaletteEvent, PaletteMode};
+        self.narrow_sidebar_open = false;
         self.quick_jump = None;
         self._quick_jump_sub = None;
         if self.palette.take().is_some() {
@@ -5429,7 +5762,8 @@ impl Workspace {
     }
 
     fn handle_parent_backspace(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
-        let enabled = cx.global::<crate::settings::Settings>().backspace_to_parent;
+        // (Backspace the user gave to a command of their own is that command's: issue 6080)
+        let enabled = cx.global::<crate::settings::Settings>().backspace_to_parent && !crate::actions::backspace_is_taken(cx);
         // Check the input before the delete action can change its value. Only the filter
         // and the focused file list may navigate; rename, address and search keep their keys.
         let recording = crate::keymap_editor::capturing(cx).is_some();
@@ -5682,6 +6016,7 @@ impl Workspace {
                     v.set_query(String::new(), cx)
                 }
             });
+            self.clear_choices(cx);
             self.focus_active(window, cx);
         }
         cx.notify();
@@ -5691,6 +6026,8 @@ impl Workspace {
         if !self.filter_bar {
             return None;
         }
+        self.apply_choices(cx);
+        let choices = self.render_choices(p, cx);
         // follow the folder: entering another folder clears its filter
         // (not the search box's text: that one stays in the box)
         let q = {
@@ -5733,11 +6070,13 @@ impl Workspace {
                         .child(crate::text_menu::input(&self.filter_input).form(p.hover)
                             .h(rf_ui::tokens::input::TOOLBAR_HEIGHT).clear_button(t!("Temizle"))),
                 )
+                .child(choices)
                 .into_any_element(),
         )
     }
 
     fn navigate(&mut self, loc: Location, window: &mut Window, cx: &mut Context<Self>) {
+        self.narrow_sidebar_open = false;
         if matches!(loc, Location::Settings) && let Some(ix) = self.settings_tab_elsewhere(cx) {
             self.activate(ix, window, cx);
             return;
@@ -5842,6 +6181,7 @@ impl Workspace {
     /// split / arrange / close panes — plus the sidebar toggle that used to live there.
     fn tab_actions_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use crate::fluent_menu::{Item, Menu, MenuIcon};
+        self.narrow_sidebar_open = false;
         let me = cx.entity().downgrade();
         let with = |f: fn(&mut Workspace, &mut Window, &mut Context<Workspace>)| {
             let me = me.clone();
@@ -5906,6 +6246,154 @@ impl Workspace {
             window,
             cx,
         );
+    }
+
+    /// In-window dropdown overlay listing all open tabs (with right-aligned close buttons and middle-click close that keep the list
+    /// open) plus a "New tab" row, shown in very narrow windows when more than one tab is open.
+    fn render_tab_dropdown(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.tab_dropdown_open || self.tabs.len() <= 1 {
+            return None;
+        }
+        let hints = tab_hints(&self.tabs.iter().map(|t| t.view().read(cx).location().path().map(Path::to_path_buf)).collect::<Vec<_>>());
+        let mut list = v_flex().id("tab-dropdown-list").w_full().max_h(px(310.)).overflow_y_scroll().gap_0p5();
+        for (i, tab) in self.tabs.iter().enumerate() {
+            let (title, icon) = {
+                let view = tab.view().read(cx);
+                (tab.name.clone().unwrap_or_else(|| view.title(cx)), view.tab_icon())
+            };
+            let label = match hints.get(i).and_then(|h| h.as_deref()).filter(|_| tab.name.is_none()) {
+                Some(h) => format!("{title}  @{h}"),
+                None => title,
+            };
+            let active = i == self.active;
+            let pinned = tab.pinned;
+            let row = h_flex()
+                .id(("tab-dd-row", i))
+                .w_full()
+                .h(px(30.))
+                .px_2()
+                .gap_2()
+                .items_center()
+                .rounded(theme::RADIUS_SM)
+                .cursor_pointer()
+                .when(active, |d| d.bg(p.hover))
+                .when(!active, |d| d.hover(|s| s.bg(p.hover)))
+                .child(Icon::new(icon).size(icon::SM).text_color(if active { p.text } else { p.text_secondary }))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_sm()
+                        .when(active, |d| d.font_weight(FontWeight::MEDIUM))
+                        .text_color(p.text)
+                        .child(label),
+                )
+                .when(active, |d| d.child(Icon::new(L::Check).size(icon::XS).text_color(p.text_secondary)))
+                .when(!pinned, |d| {
+                    d.child(
+                        div()
+                            .id(("tab-dd-close", i))
+                            .size(px(22.))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(theme::RADIUS_SM)
+                            .text_color(p.text_secondary)
+                            .hover(|s| s.bg(p.pressed).text_color(p.text))
+                            .child(Icon::new(L::X).size(icon::XS))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.close_tab(i, window, cx);
+                                if this.tabs.len() <= 1 {
+                                    this.tab_dropdown_open = false;
+                                }
+                            })),
+                    )
+                })
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.tab_dropdown_open = false;
+                    this.activate(i, window, cx);
+                }))
+                .when(!pinned, |d| {
+                    d.on_mouse_down(
+                        MouseButton::Middle,
+                        cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.close_tab(i, window, cx);
+                            if this.tabs.len() <= 1 {
+                                this.tab_dropdown_open = false;
+                            }
+                        }),
+                    )
+                });
+            list = list.child(row);
+        }
+        let new_row = h_flex()
+            .id("tab-dd-new")
+            .w_full()
+            .h(px(30.))
+            .px_2()
+            .gap_2()
+            .items_center()
+            .rounded(theme::RADIUS_SM)
+            .cursor_pointer()
+            .hover(|s| s.bg(p.hover))
+            .child(Icon::new(L::Plus).size(icon::SM).text_color(p.text_secondary))
+            .child(div().flex_1().min_w_0().truncate().text_sm().text_color(p.text).child(t!("Yeni sekme")))
+            .child(div().text_xs().text_color(p.text_tertiary).child("Ctrl+T"))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _, window, cx| {
+                cx.stop_propagation();
+                this.tab_dropdown_open = false;
+                this.open_new_tab(window, cx);
+            }));
+        let card_w = (self.viewport_w - 16.).clamp(180., 280.);
+        let card_bg = if self.glass_shown { Hsla { a: 0.90, ..p.content_bg } } else { p.card_bg };
+        let card = v_flex()
+            .id("tab-dropdown-menu")
+            .absolute()
+            .top(theme::titlebar_h())
+            .left(px(8.))
+            .w(px(card_w))
+            .p_1()
+            .rounded(theme::RADIUS)
+            .bg(card_bg)
+            .border_1()
+            .border_color(p.border)
+            .shadow_lg()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .child(list)
+            .child(div().h(px(1.)).my_1().mx_1().bg(p.divider))
+            .child(new_row);
+        Some(
+            div()
+                .id("tab-dropdown-backdrop")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.tab_dropdown_open = false;
+                    cx.notify();
+                }))
+                .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Right, cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.tab_dropdown_open = false;
+                    cx.notify();
+                }))
+                .on_mouse_up(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .child(card)
+                .into_any_element(),
+        )
     }
 
     fn split_pane(&mut self, side_by_side: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -6338,6 +6826,9 @@ impl Workspace {
     fn begin_address_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let loc = self.active_tab().read(cx).location().clone();
         let text = match &loc {
+            // (Linux: a KDE network folder is written as its address)
+            #[cfg(target_os = "linux")]
+            Location::Path(p) if rf_win::kio::address(p).is_some() => rf_win::kio::address(p).unwrap_or_default(),
             Location::Path(p) => p.to_string_lossy().into_owned(),
             Location::Search { root, .. } => root.to_string_lossy().into_owned(),
             // a phone, a router's storage: its names, as Explorer has them (issue 5694: the box was empty)
@@ -6372,6 +6863,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> (AnyElement, AnyElement) {
         let popups_open = self.popups_open(cx);
+        // Maximized: the strip above the tabs is theirs (Settings > "Tabs reach the top of the screen"), so the pointer thrown to the top
+        // edge lands on a tab, as in browsers.
+        let reach_top = window.is_maximized() && cx.global::<crate::settings::Settings>().tabs_reach_top;
         let mut tabs = h_flex()
             .id("tabs")
             // (a screen reader reads the strip as a tab list, its tabs as tabs, the active one selected)
@@ -6380,7 +6874,9 @@ impl Workspace {
             // content-sized, shrinks (and scrolls) only when there is not enough room
             .flex_shrink(1.)
             .min_w_0()
-            .h_full()
+            // As high as the bar only while the room above the tabs is theirs. Otherwise the strip is as high as its tabs, and that room
+            // moves the window like the rest of the title bar: it was dead, with the setting off too (issue 4989).
+            .when(reach_top, |d| d.h_full())
             .items_end()
             .gap(px(control_margin))
             .pl(px(control_margin))
@@ -6436,16 +6932,21 @@ impl Workspace {
         // (the tab bar has the keyboard in Tab's round: the tab its Left and Right came to wears a ring)
         let ringed = (cx.global::<crate::settings::Settings>().tab_focus_cycle && self.tabbar_focus.is_focused(window))
             .then(|| self.tabbar_cursor.min(self.tabs.len().saturating_sub(1)));
-        // Maximized: the strip above the tabs is theirs (Settings > "Tabs reach the top of the screen"), so the pointer thrown to the top
-        // edge lands on a tab, as in browsers. How high that strip is: the row's height less the tab and the 2 px under it.
-        let reach_top = window.is_maximized() && cx.global::<crate::settings::Settings>().tabs_reach_top;
+        // (how high the strip above the tabs is: the row's height less the tab and the 2 px under it)
         let row_h = f32::from(theme::titlebar_h());
         // tabs of folders with the same name: each gets a folder above it that tells them apart (issue 243)
         let hints = tab_hints(&self.tabs.iter().map(|t| t.view().read(cx).location().path().map(Path::to_path_buf)).collect::<Vec<_>>());
         let mut rendered_tab_widths = Vec::with_capacity(self.tabs.len());
         let inactive_tab_style = cx.global::<crate::settings::Settings>().inactive_tab_style;
         let tab_count = self.tabs.len();
+        let compact_dropdown = narrow_tab_dropdown(tab_strip_w, tab_count);
+        if !compact_dropdown {
+            self.tab_dropdown_open = false;
+        }
         for (i, tab) in self.tabs.iter().enumerate() {
+            if compact_dropdown && i != self.active {
+                continue;
+            }
             let (title, icon, location) = {
                 let view = tab.view().read(cx);
                 (view.title(cx), view.tab_icon(), view.location().clone())
@@ -6492,7 +6993,9 @@ impl Workspace {
                 Some((l, r, _)) => format!("{l} | {r}").into(),
                 None => path_title.clone().unwrap_or_else(|| title.clone().into()),
             };
-            let tab_w = if pinned {
+            let tab_w = if compact_dropdown {
+                (tab_strip_w - control_margin).clamp(TAB_MIN_W, TAB_MAX_W)
+            } else if pinned {
                 pinned_ws[i]
             } else if fit_names {
                 let measured = match &hint {
@@ -6837,42 +7340,74 @@ impl Workspace {
         } else {
             Icon::new(L::Plus).size(icon::SM).into_any_element()
         };
-        let new_tab = div()
-            .id("new-tab")
-            .role(Role::Button)
-            .aria_label(t!("Yeni sekme"))
-            .flex_shrink_0()
-            .ml(px(control_margin))
-            .tooltip(|_, cx| rf_ui::tooltip::label(t!("Yeni sekme  (Ctrl+T) · sağ tık: tüm sekmeler"), cx))
-            .size(px(TITLEBAR_NEW_TAB_SIZE))
-            // (level with the tabs and the tab actions button in both looks: issue 168)
-            .mb(px(2.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(!plus_lens, |d| d.rounded(theme::RADIUS_SM))
-            .when(plus_lens, |d| {
-                d.relative().rounded_full().child(crate::glass::lens_probe_shaped(
-                    crate::glass::SLOT_NEW_TAB,
-                    crate::glass::key_of("new-tab"),
-                    crate::glass::LensShape::Circle,
-                ))
-            })
-            .when(
-                plus_lens && crate::glass::lens_phase(self.glass_hwnd, crate::glass::SLOT_NEW_TAB) != crate::glass::LensPhase::Rest,
-                |d| d.bg(p.tab_active),
-            )
-            .text_color(p.text_secondary)
-            .hover(|s| s.bg(p.hover))
-            .child(new_tab_icon)
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(|this, _, window, cx| this.open_new_tab(window, cx)))
-            // a right click lists every tab, to find one among many (discussion 1101): the tab search of Ctrl+Shift+A
-            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .on_mouse_up(
-                MouseButton::Right,
-                cx.listener(|this, _, window, cx| this.toggle_palette(crate::command_palette::PaletteMode::Tabs, window, cx)),
-            );
+        let new_tab = if compact_dropdown {
+            div()
+                .id("tab-dropdown")
+                .role(Role::Button)
+                .aria_label(t!("Sekmeler"))
+                .flex_shrink_0()
+                .ml(px(control_margin))
+                .when(!popups_open, |d| d.tooltip(|_, cx| rf_ui::tooltip::label(t!("Sekmeler"), cx)))
+                .size(px(TITLEBAR_NEW_TAB_SIZE))
+                .mb(px(2.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(theme::RADIUS_SM)
+                .text_color(p.text_secondary)
+                .when(self.tab_dropdown_open, |d| d.bg(p.hover))
+                .hover(|s| s.bg(p.hover))
+                .child(Icon::new(L::ChevronDown).size(icon::SM))
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.tab_dropdown_open = !this.tab_dropdown_open;
+                    cx.notify();
+                }))
+                .on_mouse_down(MouseButton::Right, cx.listener(|this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.tab_dropdown_open = false;
+                    this.toggle_palette(crate::command_palette::PaletteMode::Tabs, window, cx);
+                }))
+                .on_mouse_up(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+        } else {
+            div()
+                .id("new-tab")
+                .role(Role::Button)
+                .aria_label(t!("Yeni sekme"))
+                .flex_shrink_0()
+                .ml(px(control_margin))
+                .tooltip(|_, cx| rf_ui::tooltip::label(t!("Yeni sekme  (Ctrl+T) · sağ tık: tüm sekmeler"), cx))
+                .size(px(TITLEBAR_NEW_TAB_SIZE))
+                // (level with the tabs and the tab actions button in both looks: issue 168)
+                .mb(px(2.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(!plus_lens, |d| d.rounded(theme::RADIUS_SM))
+                .when(plus_lens, |d| {
+                    d.relative().rounded_full().child(crate::glass::lens_probe_shaped(
+                        crate::glass::SLOT_NEW_TAB,
+                        crate::glass::key_of("new-tab"),
+                        crate::glass::LensShape::Circle,
+                    ))
+                })
+                .when(
+                    plus_lens && crate::glass::lens_phase(self.glass_hwnd, crate::glass::SLOT_NEW_TAB) != crate::glass::LensPhase::Rest,
+                    |d| d.bg(p.tab_active),
+                )
+                .text_color(p.text_secondary)
+                .hover(|s| s.bg(p.hover))
+                .child(new_tab_icon)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(|this, _, window, cx| this.open_new_tab(window, cx)))
+                // a right click lists every tab, to find one among many (discussion 1101): the tab search of Ctrl+Shift+A
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(
+                    MouseButton::Right,
+                    cx.listener(|this, _, window, cx| this.toggle_palette(crate::command_palette::PaletteMode::Tabs, window, cx)),
+                )
+        };
         // after the new tab has grown, the next "+" slides out from behind it
         let new_tab: AnyElement = match self.tab_anim.as_ref().map(|(_, s)| *s) {
             Some(serial) => {
@@ -6953,6 +7488,7 @@ impl Workspace {
             (Some(tabs), Some(plus))
         };
 
+        let narrow_sidebar = narrow_sidebar_mode(self.compact.is_some(), self.viewport_w, if self.sidebar_rail { RAIL_W } else { self.sidebar_w }, vtab_w);
         p.title_bar(
             theme::titlebar_h(),
             h_flex()
@@ -6968,7 +7504,7 @@ impl Workspace {
                             div()
                                 .id("tab-actions")
                                 .role(Role::Button)
-                                .aria_label(t!("Sekme eylemleri"))
+                                .aria_label(if narrow_sidebar { t!("Kenar çubuğu") } else { t!("Sekme eylemleri") })
                                 .ml(px(-2.))
                                 .mb(px(2.))
                                 .size(px(28.))
@@ -6977,11 +7513,31 @@ impl Workspace {
                                 .justify_center()
                                 .rounded(theme::RADIUS_SM)
                                 .text_color(p.text_secondary)
+                                .when(narrow_sidebar && self.narrow_sidebar_open, |d| d.bg(p.hover))
                                 .hover(|s| s.bg(p.hover))
-                                .when(!popups_open, |d| d.tooltip(|_, cx| rf_ui::tooltip::label(t!("Sekme eylemleri"), cx)))
+                                .when(!popups_open, |d| {
+                                    d.tooltip(move |_, cx| {
+                                        rf_ui::tooltip::label(if narrow_sidebar { t!("Kenar çubuğu") } else { t!("Sekme eylemleri") }, cx)
+                                    })
+                                })
                                 .child(Icon::new(if self.compact.is_some() { L::PictureInPicture2 } else { L::PanelLeft }).size(icon::MD))
+                                .occlude()
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_click(cx.listener(|this, _, window, cx| this.tab_actions_menu(window, cx))),
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    if narrow_sidebar {
+                                        this.narrow_sidebar_open = !this.narrow_sidebar_open;
+                                        cx.notify();
+                                    } else {
+                                        this.tab_actions_menu(window, cx);
+                                    }
+                                }))
+                                .on_mouse_down(MouseButton::Right, cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    if narrow_sidebar {
+                                        this.tab_actions_menu(window, cx);
+                                    }
+                                }))
+                                .on_mouse_up(MouseButton::Right, |_, _, cx| cx.stop_propagation()),
                         ),
                     )
                     .children(session_label)
@@ -7753,7 +8309,8 @@ impl Workspace {
         }
         let me = cx.entity().downgrade();
         let is_pinned = self.current_pins(cx).contains(&path);
-        let root = path.parent().is_none();
+        // (a mounted drive on Linux too: it got a folder's menu, with Cut, Rename and Delete, in another order than "/")
+        let root = is_drive_root(&path, &self.places.read(cx).drives);
         let with = |f: fn(&mut Workspace, PathBuf, &mut Window, &mut Context<Workspace>)| {
             let (me, path) = (me.clone(), path.clone());
             move |w: &mut Window, cx: &mut App| {
@@ -7780,17 +8337,24 @@ impl Workspace {
             },
         ];
         if is_pinned {
-            items.push(Item::action(t!("Kenar çubuğundaki adı…"), MenuIcon::Lucide(L::PencilLine), with(|_, p, w, cx| name_pin(p, w, cx))));
+            items.push(Item::action(t!("Kenar çubuğundaki adı…"), MenuIcon::Lucide(L::PencilLine), with(|ws, p, w, cx| {
+                let own = ws.places.read(cx).pinned.iter().find(|f| f.path == p).map_or_else(|| rf_core::history::pin_name(&p), |f| crate::places::pin_title(f, &[]));
+                name_pin(p, own, w, cx)
+            })));
         }
         if cx.global::<crate::settings::Settings>().sidebar_recent > 0 && crate::folder_history::is_listed(&path) {
             items.push(Item::action(t!("Son klasörlerden kaldır"), MenuIcon::Lucide(L::ListX), with(|_, p, _, cx| {
                 crate::folder_history::forget(Some(&p));
                 cx.notify();
             })));
+            items.push(Item::action(t!("Klasör geçmişine alma"), MenuIcon::Lucide(L::EyeOff), with(|_, p, _, cx| {
+                crate::settings::update(cx, |s| crate::folder_history::leave_out(&mut s.history_excluded, &p));
+            })));
         }
-        // a folder of the user's own in the Drives section (issue 408); a drive is there already
-        if !root {
-            let listed = cx.global::<crate::settings::Settings>().drive_places.contains(&path);
+        // a folder of the user's own in the Drives section (issue 408); a drive is there already (one that was added
+        // while its menu still offered that can be taken out again)
+        let listed = cx.global::<crate::settings::Settings>().drive_places.contains(&path);
+        if !root || listed {
             let label = if listed { t!("Sürücüler bölümünden kaldır") } else { t!("Sürücüler bölümüne ekle") };
             items.push(Item::action(label, MenuIcon::Lucide(L::HardDrive), with(|_, p, _, cx| crate::places::toggle_drive_place(p, cx))));
             // its picture there (issue 408)
@@ -7844,12 +8408,12 @@ impl Workspace {
             }));
         }
         // a drive's disk usage, in a tab of its own (it was offered only on Home: a Discord report)
-        if path.parent().is_none() && !rf_win::localized::is_network(&path) {
+        if root && !rf_win::localized::is_network(&path) {
             items.push(Item::action(t!("Disk kullanımını göster"), MenuIcon::Lucide(L::ChartPie), with(|ws, p, w, cx| ws.open_tab_beside(Location::DiskUsage(p), None, true, w, cx))));
         }
         // Windows' own Map / Disconnect network drive, on a drive's row (discussion 1063: they were in the command palette only, and
-        // were looked for here, as in File Explorer's This PC)
-        if path.parent().is_none() {
+        // were looked for here, as in File Explorer's This PC). Not on Linux, where there is no such window and the row did nothing.
+        if !cfg!(target_os = "linux") && path.parent().is_none() {
             items.push(Item::action(t!("Ağ sürücüsüne bağlan…"), MenuIcon::Lucide(L::Network), with(|_, _, w, _| {
                 let owner = Self::hwnd(w).unwrap_or(0);
                 std::thread::spawn(move || rf_win::network::map_drive_dialog(owner));
@@ -7862,7 +8426,7 @@ impl Workspace {
             }
         }
         // Flatten folder, as in the file list's menu (Discord: looked for in the folder tree too); not for a drive's root
-        if cx.global::<crate::settings::Settings>().show_flatten && path.parent().is_some() {
+        if cx.global::<crate::settings::Settings>().show_flatten && !root {
             items.push(Item::action(
                 t!("Klasörü düzleştir"),
                 MenuIcon::Lucide(L::FolderTree),
@@ -8390,7 +8954,8 @@ impl Workspace {
         let windows_nav_icon = cx
             .global::<crate::settings::Settings>()
             .windows_file_explorer_theme
-            .then(|| crate::icons::windows_theme_icon_glyph(icon))
+            // (`Icon` turns Back and Forward round itself, right to left; a font's glyph does not)
+            .then(|| crate::icons::windows_theme_icon_glyph(icon.along_reading(gpui::layout_rtl())))
             .flatten()
             .map(|glyph| crate::icons::windows_theme_glyph(glyph, icon::MD));
         #[cfg(not(target_os = "windows"))]
@@ -8701,6 +9266,13 @@ impl Workspace {
         let writable_sel = has_sel;
         // Ferry sends files from the disk: not a phone's items, nor an archive's (by the name alone: nothing is asked of the disk here)
         let ferry_sel = has_sel && in_folder && !in_shell && !tab.location().path().is_some_and(crate::archive_view::is_browsable_path_by_name);
+        // the two turning buttons, as Explorer has them beside Share: for a selection whose every item turns in place (the right-click
+        // menu's own rule, and only for a selection a glance can take in)
+        // (looked at only while one of the buttons is on the bar, and by the names alone: this runs on every frame)
+        let rotatable_sel = has_sel
+            && sel <= 200
+            && cx.global::<crate::settings::Settings>().toolbar_extra.iter().any(|k| k == "rotateleft" || k == "rotateright")
+            && tab.selection_paths().iter().all(|p| rf_win::rotate::can_rotate(p) && !crate::archive_view::is_browsable_path_by_name(p));
         let preview_open = self.preview_open && !self.preview_no_room;
         let windows_theme = cx.global::<crate::settings::Settings>().windows_file_explorer_theme;
         let command_width = if windows_theme && self.viewport_w >= 1200. { toolbar::WIDE_COMMAND_WIDTH } else { toolbar::COMMAND_WIDTH };
@@ -8897,6 +9469,13 @@ impl Workspace {
                 }),
                 // (Windows' share sheet: Linux has none, and the button did nothing there)
                 "share" => (on("share") && !cfg!(target_os = "linux")).then(|| cmd("cb-share", L::Share2, "Paylaş", writable_sel, look("share"), cx, |this, w, cx| this.with_tab(cx, |v, cx| v.share(w, cx))).into_any_element()),
+                // the two turning buttons, off unless asked for (a new switch is off by default)
+                "rotateleft" => extra("rotateleft").then(|| {
+                    cmd("cb-rotateleft", L::RotateCcwSquare, "Sola döndür", rotatable_sel, look("rotateleft"), cx, |this, w, cx| this.with_tab(cx, |v, cx| v.rotate_selection(false, w, cx))).into_any_element()
+                }),
+                "rotateright" => extra("rotateright").then(|| {
+                    cmd("cb-rotateright", L::RotateCwSquare, "Sağa döndür", rotatable_sel, look("rotateright"), cx, |this, w, cx| this.with_tab(cx, |v, cx| v.rotate_selection(true, w, cx))).into_any_element()
+                }),
                 // the devices nearby in one click, as the right-click menu's "Ferry ile gönder" (off unless asked for)
                 "ferry" => extra("ferry").then(|| drop("cb-ferry", L::Send, None, "Ferry ile gönder", ferry_sel, look("ferry"), cx, |_, _| crate::ctx_menu::BarMenu::Ferry).into_any_element()),
                 "delete" => on("delete").then(|| {
@@ -9352,19 +9931,19 @@ impl Workspace {
         // was cut (issue 895).
         let measured = self.crumb_room.get();
         let budget = if measured > 0. { measured } else { self.viewport_w - 260. - 4. * 36. - 9. * 36. - 90. };
-        let sm = px(f32::from(window.rem_size()) * 0.875);
+        let rem = f32::from(window.rem_size());
         let font = window.text_style().font();
         let ts = window.text_system();
-        let est = |l: &str| {
-            let run = TextRun { len: l.len(), font: font.clone(), color: Hsla::default(), background_color: None, underline: None, strikethrough: None };
-            crumb_width(f32::from(ts.layout_line(l, sm, &[run], None).width))
+        let width = |l: &str, last: bool| {
+            // (the current folder's name is drawn heavier)
+            let font = Font { weight: if last { FontWeight::MEDIUM } else { font.weight }, ..font.clone() };
+            let run = TextRun { len: l.len(), font, color: Hsla::default(), background_color: None, underline: None, strikethrough: None };
+            crumb_width(f32::from(ts.layout_line(l, px(rem * 0.875), &[run], None).width), rem)
         };
         let mut crumbs = crumbs;
-        let mut hidden: Option<Location> = None;
-        while crumbs.len() > 2 && crumbs.iter().map(|(l, _)| est(l)).sum::<f32>() + 60. > budget {
-            let (_, loc) = crumbs.remove(1);
-            hidden = Some(loc);
-        }
+        let widths: Vec<f32> = crumbs.iter().enumerate().map(|(i, (l, _))| width(l, i + 1 == crumbs.len())).collect();
+        let hide = crumbs_to_hide(&widths, width("…", false), budget - crumb_ends(rem));
+        let hidden = if hide > 0 { crumbs.drain(1..=hide).last().map(|(_, loc)| loc) } else { None };
         let n = crumbs.len();
         let windows_theme = cx.global::<crate::settings::Settings>().windows_file_explorer_theme;
         let home_icon = div()
@@ -9815,7 +10394,10 @@ impl Workspace {
         // the sidebar's own text size as a scale (1 when it follows the window's), for the text and the pin button beside it
         let text_scale = if text_percent == 0 { 1. } else { f32::from(text_percent.clamp(75, 125)) / 100. };
         // (Explorer's measures: its navigation pane's rows 32 px apart; 8 px less in a compact sidebar)
-        let row_h = sidebar_row_height(if metrics && !rail { 32. } else if windows_theme || rail { 36. } else { 32. }, compact, medium, extra_compact);
+        let row_h = sidebar_row_height(sidebar_row_base_height(metrics, windows_theme, rail, from_rail), compact, medium, extra_compact);
+        let gap = if windows_theme { 4. } else { 8. };
+        // the text's width in the sidebar that comes out of the rail: what stands beside it there is the icon, the gap and the insets
+        let peek_text_w = (self.sidebar_w - (RAIL_W + icon_px) / 2. - gap - if windows_theme { 8. + crate::settings::text_rem() / 2. } else { crate::settings::text_rem() }).max(0.);
         let pin_target = if pin_indicator && !rail && windows_theme && (target.path().is_some() || matches!(target, Location::RecycleBin)) {
             Some(target.clone())
         } else {
@@ -9901,7 +10483,7 @@ impl Workspace {
             .when(from_rail, |d| d.pl(px(rail_peek_icon_pad(windows_theme, icon_px, crate::settings::text_rem()))))
             .when(!compact && !medium, |d| d.py_1())
             .when(medium, |d| d.py(px(2.)))
-            .gap(if windows_theme { px(4.) } else { px(8.) })
+            .when(!rail, |d| d.gap(px(gap)))
             .items_center()
             .when(rail, |d| d.justify_center())
             .rounded(if self.sidebar_lens { crate::glass::row_radius(32.) } else { theme::RADIUS_SM })
@@ -9959,15 +10541,15 @@ impl Workspace {
                         )
                     }),
             )
-            .when(!rail, |d| {
-                d.child(
-                    v_flex()
-                        .flex_1()
-                        .overflow_hidden()
-                        // (room for the eject button, which stands over the name's line so the drive's bar keeps its full width)
-                        .child(div().whitespace_nowrap().overflow_hidden().text_ellipsis().when(eject_letter.is_some(), |d| d.pr(px(22.))).when(crate::i18n::active().is_rtl(), |d| d.flex()).child(label))
-                        .children(extra),
-                )
+            .child({
+                let text = v_flex()
+                    .overflow_hidden()
+                    // (room for the eject button, which stands over the name's line so the drive's bar keeps its full width)
+                    .child(div().whitespace_nowrap().overflow_hidden().text_ellipsis().when(eject_letter.is_some(), |d| d.pr(px(22.))).when(crate::i18n::active().is_rtl(), |d| d.flex()).child(label))
+                    .children(extra);
+                // On the rail the text is laid out all the same, unseen and taking no width: a row is then as high there as in the
+                // sidebar that comes out of it, whatever the text size and a drive's lines, and nothing under it moves (issue 5330).
+                if rail { div().w(px(0.)).overflow_hidden().invisible().child(text.w(px(peek_text_w))) } else { text.flex_1() }
             })
             .when_some(pin_target, |d, location| {
                 let pin_title = pin_label.clone();
@@ -10237,7 +10819,21 @@ impl Workspace {
                     name.clone()
                 };
                 let icon_px = if rail || from_rail { place_icon.max(RAIL_ICON) } else { place_icon };
+                let menu_name = (i < names.len()).then(|| name.clone());
                 let account = row().when(from_rail, |d| d.pl(px(rail_peek_icon_pad(explorer, icon_px, crate::settings::text_rem()))))
+                        .when_some(menu_name, |d, name| d.on_mouse_down(MouseButton::Right, move |_, window, cx| {
+                            use crate::fluent_menu::{Item, Menu, MenuIcon};
+                            cx.stop_propagation();
+                            let name = name.clone();
+                            let again = name.clone();
+                            let reconnect = Item::action(crate::hyperdrive::account::reconnect_label(), MenuIcon::Lucide(L::RefreshCw), move |window, cx| {
+                                crate::hyperdrive::account::reconnect(again.clone(), window, cx);
+                            });
+                            let remove = Item::action(crate::hyperdrive::account::remove_label(), MenuIcon::Lucide(L::Trash), move |window, cx| {
+                                crate::hyperdrive::account::remove(name.clone(), window, cx);
+                            });
+                            crate::fluent_menu::show(Menu { quick: Vec::new(), items: vec![reconnect, remove] }, window.mouse_position(), window, cx);
+                        }))
                         .id(("sb-hyperdrive", i)).role(Role::ListItem).aria_label(name.clone())
                         .when(root.is_none(), |d| d.opacity(0.5))
                         .when(active.as_ref().is_some_and(|a| a.remote() == name), |d| d.bg(p.selection))
@@ -10293,6 +10889,9 @@ impl Workspace {
         // (the pins and drives are read off the UI thread and are there a moment after the window: see the tags below)
         let places_loaded = places.loaded;
         let rail = self.sidebar_rail;
+        // (the sidebar that comes out of the rail has the rail's heights all the way down: no icon moves under the pointer, issue 5330)
+        let rail_peek = self.in_rail_peek();
+        let rail_layout = rail || rail_peek;
         let explorer_look = cx.global::<crate::settings::Settings>().windows_file_explorer_theme;
         // the compact sidebar (Settings > Appearance) also closes up the room under a section's divider and above its heading: the
         // heading's small grey text reads as farther off than it is, so the line keeps no room of its own under it
@@ -10323,17 +10922,17 @@ impl Workspace {
         let bar_room = if classic_bar { f32::from(scroll::CLASSIC_TRACK) } else { 0. };
         let header = |t: &'static str| {
             if rail {
-                let d = div().mx_2().my(px(if extra_compact { 4. } else { 8. })).h(px(1.));
-                return if explorer_look { d.flex_shrink_0().bg(section_divider) } else { d.bg(p.divider) };
+                return rail_section_line(extra_compact, if explorer_look { section_divider } else { p.divider });
             }
-            let d = div()
-                .px_2()
+            // Skip adding an empty text child so flex gap_1 doesn't shift the project button right (issue 6141).
+            let d = div().px_2().font_weight(FontWeight::SEMIBOLD).text_color(p.text_tertiary).when(!t.is_empty(), |d| d.child(t));
+            if rail_peek {
+                return rail_peek_heading(d, extra_compact);
+            }
+            let d = d
                 .pt(px(if extra_compact { 4. } else if compact { 8. } else { 12. }))
                 .pb(px(if extra_compact { 2. } else { 4. }))
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.text_tertiary)
-                .child(t);
+                .text_xs();
             if explorer_look { d.flex_shrink_0() } else { d }
         };
         // the "drop here to pin" row lives as long as a file drag does, and so does a drag's place among the pins
@@ -10354,7 +10953,7 @@ impl Workspace {
             .flex_1()
             .min_h_0()
             // (Explorer's measures: rows one under the other with no gap)
-            .when((!metrics || rail) && !extra_compact, |d| d.gap_0p5())
+            .when((!metrics || rail_layout) && !extra_compact, |d| d.gap_0p5())
             .overflow_y_scroll()
             .track_scroll(&sidebar_scroll)
             // (the rail keeps no room for the scrollbar: on a strip 56 px wide those 20 px and the 8 on the right put the icons, the
@@ -10378,7 +10977,7 @@ impl Workspace {
         let mut head = v_flex()
             .id("sidebar-pins")
             .w_full()
-            .when((!metrics || rail) && !extra_compact, |d| d.gap_0p5())
+            .when((!metrics || rail_layout) && !extra_compact, |d| d.gap_0p5())
             .when(explorer_look, |d| d.flex_shrink_0())
             // a bookmark dropped on the pinned folders is pinned too (it stays on the bookmarks bar)
             .on_drop(cx.listener(|this, d: &bookmarks_bar::BookmarkDrag, _, cx| this.pin_bookmark(d, cx)))
@@ -10401,7 +11000,7 @@ impl Workspace {
             cx,
             &["user-home", "folder-home"],
         ));
-        if !rail && explorer_look {
+        if !rail_layout && explorer_look {
             head = head.child(div().mx_2().mt(px(if extra_compact { 4. } else { 8. })).mb(below_divider).h(px(1.)).flex_shrink_0().bg(section_divider));
         }
         // Dropping folders on the header pins them at the end of the list (the way in while nothing is pinned yet); between the pins a
@@ -10571,10 +11170,11 @@ impl Workspace {
                 );
             }
         }
-        let pins_apart = self.shows_tree(rail) && !explorer_look;
+        // (in the sidebar that comes out of the rail they scroll with the list, as on the rail: no icon moves, issue 5330)
+        let pins_apart = self.shows_tree(rail) && !explorer_look && !rail_peek;
         // (not on the rail: there every section after the pins starts with a line of its own, its heading, and this one made two
         // lines between the pins and the drives; Discord thread 1583420830069690378, the Open / Save dialog's sidebar)
-        if explorer_look && !pins_apart && !rail {
+        if explorer_look && !pins_apart && !rail_layout {
             head = head.child(div().mx_2().mt(px(if extra_compact { 4. } else { 8. })).mb(below_divider).h(px(1.)).flex_shrink_0().bg(section_divider));
         }
         let pins_top = if pins_apart {
@@ -10595,13 +11195,15 @@ impl Workspace {
         // the folder tree stands right under the pinned folders, above the drives and the tags (the
         // tree is what one works in, the drives and tags are looked at less often)
         // the user's folder groups, under the pins (`sidebar_groups_on`, off by default)
-        let (with_groups, group_shown) = self.append_sidebar_groups(col, &cur, rail, p, cx);
+        let (with_groups, group_shown) = self.append_sidebar_groups(col, &cur, rail, rail_peek, p, cx);
         col = with_groups;
         shown_elsewhere |= group_shown;
         let hidden = cx.global::<crate::settings::Settings>().sidebar_hidden.clone();
         let shown = |k: &str| !hidden.iter().any(|h| h == k);
         // (with the folder tree on, the drives are the tree's roots: the user found the second list of them needless)
-        let drives_section = shown("drives") && !self.shows_tree(rail);
+        // (not in the sidebar that comes out of the rail: a click meant for the drive under the pointer would land on another row,
+        // issue 5330, so there the drives stay in their places and the tree comes after everything else)
+        let drives_section = shown("drives") && (!self.shows_tree(rail) || rail_peek);
         let drives = if drives_section { drives } else { Vec::new() };
         let drives_folded = folded("drives");
         // force-stopped USB drives (#3065): greyed rows with a Reconnect button, under the active drives
@@ -10642,7 +11244,9 @@ impl Workspace {
                 col = col.child(row);
             }
         }
-        col = self.append_tree(col, &cur, shown_elsewhere, rail, p, cx);
+        if !rail_peek {
+            col = self.append_tree(col, &cur, shown_elsewhere, rail, p, cx);
+        }
         // the user's own places of the Drives section, after the drives (issue 408)
         let drive_places: Vec<PathBuf> = if shown("drives") { cx.global::<crate::settings::Settings>().drive_places.clone() } else { Vec::new() };
         // network drives under Network instead (discussion 1174): their rows are made with the others and put there below
@@ -10656,35 +11260,11 @@ impl Workspace {
         let drives: Vec<_> = drives.into_iter().filter(|d| if is_net(d) { !net_folded } else { !drives_folded }).collect();
         let drive_places = if drives_folded { Vec::new() } else { drive_places };
         let mut net_drive_rows: Vec<AnyElement> = Vec::new();
-        let space_numbers = cx.global::<crate::settings::Settings>().sidebar_drive_space;
-        let free_numbers = cx.global::<crate::settings::Settings>().sidebar_drive_free;
-        let bars = cx.global::<crate::settings::Settings>().sidebar_drive_bars;
+        let space = DriveSpace::of(cx.global::<crate::settings::Settings>());
         for (i, d) in drives.into_iter().enumerate() {
             let loc = Location::Path(d.root.clone());
             let active = cur == loc;
-            let frac = d.used_fraction();
-            // (the bar can be switched off, discussion 830; the numbers then stand alone under the name)
-            let cloud_mount = crate::places::is_google_drive_mount(&d);
-            let bar = if cloud_mount {
-                space_numbers.then(|| div().mt(px(2.)).text_xs().text_color(p.text_tertiary).child(t!("Bulut kotası için Google One’a bakın")).into_any_element())
-            } else { (d.total > 0 && (bars || space_numbers)).then(|| {
-                let line = div()
-                    .mt(px(5.))
-                    .h(px(2.))
-                    .w_full()
-                    .rounded_full()
-                    .bg(p.pressed)
-                    .child(div().h_full().rounded_full().bg(if frac > 0.9 { p.danger } else { p.accent }).w(relative(frac)));
-                if !space_numbers {
-                    return line.into_any_element();
-                }
-                // (issue 167: "together with the visual size and usage bars, also numbers (example "238/500 GB")")
-                v_flex()
-                    .w_full()
-                    .when(bars, |c| c.child(line))
-                    .child(div().mt(px(2.)).text_xs().text_color(p.text_tertiary).whitespace_nowrap().child(drive_space_text(d.total, d.free, free_numbers)))
-                    .into_any_element()
-            }) };
+            let bar = space.lines(&d, p);
             let row = self.sidebar_item(
                 ("sb-drive", i).into(),
                 places::drive_icon(&d),
@@ -10710,7 +11290,7 @@ impl Workspace {
             let text_percent = cx.global::<crate::settings::Settings>().sidebar_text_percent;
             let text_scale = if text_percent == 0 { 1. } else { f32::from(text_percent.clamp(75, 125)) / 100. };
             let icon_px = sidebar_icon_px(cx.global::<crate::settings::Settings>());
-            let row_h = sidebar_row_height(if metrics && !rail { 32. } else if explorer_look || rail { 36. } else { 32. }, compact, medium, extra_compact);
+            let row_h = sidebar_row_height(sidebar_row_base_height(metrics, explorer_look, rail, rail_peek), compact, medium, extra_compact);
             for (i, d) in stopped.into_iter().enumerate() {
                 let is_busy = busy == Some(d.letter);
                 let label = if d.label.trim().is_empty() {
@@ -10804,7 +11384,7 @@ impl Workspace {
         }
         // phones and cameras under This PC (issue 49: "The phone also doesn't show up as a location in sidebar"); they are no roots of
         // the folder tree, so they are listed with the tree on too
-        let devices = if shown("drives") { self.places.read(cx).devices.clone() } else { Vec::new() };
+        let devices = if sidebar_lists_devices(&hidden) { self.places.read(cx).devices.clone() } else { Vec::new() };
         if !devices.is_empty() {
             col = col.child(self.sidebar_fold(header(t!("Cihazlar")), t!("Cihazlar"), "devices", folded("devices"), rail, p, cx));
         }
@@ -10852,7 +11432,7 @@ impl Workspace {
             }
             #[cfg(windows)]
             if has_accounts {
-                let row_h = sidebar_row_height(if metrics && !rail { 32. } else if explorer_look || rail { 36. } else { 32. }, compact, medium, extra_compact);
+                let row_h = sidebar_row_height(sidebar_row_base_height(metrics, explorer_look, rail, rail_peek), compact, medium, extra_compact);
                 col = col.children(self.cloud_accounts(accounts, p, row_h, cx));
             }
         }
@@ -11018,6 +11598,9 @@ impl Workspace {
             } else {
                 bottom.push(row.into_any_element());
             }
+        }
+        if rail_peek {
+            col = self.append_tree(col, &cur, shown_elsewhere, rail, p, cx);
         }
         let settings = self.sidebar_item(
             "sb-settings".into(),
@@ -11449,6 +12032,8 @@ const PLUS_ANIM_MS: u64 = 160;
 /// Dragged files held over a tab this long open it (Explorer uses about the same).
 const DRAG_HOVER_MS: u64 = 500;
 const TAB_MIN_W: f32 = 72.;
+/// Below this strip width the top tab strip collapses to the active tab plus a dropdown button listing all tabs and "New tab".
+const TAB_DROPDOWN_MAX_W: f32 = 240.;
 /// A pinned tab: its icon and little else.
 const TAB_PINNED_W: f32 = 36.;
 /// A named pinned tab: its padding, icon and gap beside the name, and the most it may take (issue 1724).
@@ -11530,7 +12115,7 @@ fn bar_menu_pos(button: Bounds<Pixels>, windows_theme: bool) -> Point<Pixels> {
 #[cfg(test)]
 mod bar_menu_tests {
     // (not `use super::*` nor `use gpui::*`: either brings gpui's `test` attribute in, and `#[test]` expands into itself)
-    use super::{bar_menu_pos, button_name, crumb_width};
+    use super::{bar_menu_pos, button_name, crumb_width, crumbs_to_hide};
     use gpui::{Bounds, point, px, size};
 
     #[test]
@@ -11554,8 +12139,24 @@ mod bar_menu_tests {
     /// Issue 895: a folder name is measured as drawn, so a name of wide letters takes its real room in the address bar.
     #[test]
     fn a_crumb_takes_its_measured_name_and_its_chevron() {
-        assert_eq!(crumb_width(84.), 114.);
-        assert_eq!(crumb_width(0.), 30.);
+        assert_eq!(crumb_width(84., 16.), 116.);
+        assert_eq!(crumb_width(0., 16.), 32.);
+        assert_eq!(crumb_width(0., 20.), 37.);
+    }
+
+    /// The current folder was cut in a long path: "…" and the room at the row's ends were counted too small.
+    #[test]
+    fn a_long_path_hides_folders_until_the_current_one_fits() {
+        let path = [50., 100., 100., 100., 80.];
+        assert_eq!(crumbs_to_hide(&path, 40., 430.), 0);
+        // one folder less would do without the "…" that takes its place
+        assert_eq!(crumbs_to_hide(&path, 40., 369.), 2);
+        assert_eq!(crumbs_to_hide(&path, 40., 370.), 1);
+        // the drive and the current folder stay, however narrow the bar
+        assert_eq!(crumbs_to_hide(&path, 40., 10.), 3);
+        assert_eq!(crumbs_to_hide(&path[..2], 40., 10.), 0);
+        assert_eq!(crumbs_to_hide(&path[..1], 40., 10.), 0);
+        assert_eq!(crumbs_to_hide(&[], 40., 10.), 0);
     }
 }
 
@@ -11897,9 +12498,37 @@ fn sidebar_row_height(base: f32, compact: bool, medium: bool, extra_compact: boo
     base - if extra_compact { 12. } else if compact { 8. } else if medium { 4. } else { 0. }
 }
 
+fn sidebar_row_base_height(metrics: bool, explorer_look: bool, rail: bool, rail_peek: bool) -> f32 {
+    let rail_layout = rail || rail_peek;
+    if rail_layout || (explorer_look && !metrics) {
+        36.
+    } else {
+        32.
+    }
+}
+
+fn sidebar_section_separator_height(extra_compact: bool) -> f32 {
+    if extra_compact { 10. } else { 17. }
+}
+
+/// A section's line on the rail, in the middle of the room its heading has in the sidebar that comes out of it. It never shrinks: a
+/// list longer than the window squeezed the lines to nothing, and what is under them stood higher than in that sidebar (issue 5330).
+fn rail_section_line(extra_compact: bool, color: Hsla) -> Div {
+    let height = sidebar_section_separator_height(extra_compact);
+    div().mx_2().h(px(height)).flex_shrink_0().flex().items_center().child(div().w_full().h(px(1.)).bg(color))
+}
+
+/// A section's heading in the sidebar that comes out of the rail: as high as the rail's line there ([`rail_section_line`]). The
+/// thin extra compact one cuts off what is taller than itself: its buttons took the clicks at the edges of the rows beside it.
+fn rail_peek_heading<E: Styled>(heading: E, extra_compact: bool) -> E {
+    let height = px(sidebar_section_separator_height(extra_compact));
+    let heading = heading.h(height).flex_shrink_0().flex().items_center();
+    if extra_compact { heading.text_size(px(8.)).overflow_hidden() } else { heading.text_xs() }.line_height(height)
+}
+
 #[cfg(test)]
 mod sidebar_density_tests {
-    use super::{sidebar_icon_px, sidebar_row_height};
+    use super::{sidebar_icon_px, sidebar_row_base_height, sidebar_row_height, sidebar_section_separator_height};
 
     /// Issue 1888: an icon of any size fits the row of any density with the row's own padding, so the rows stay as high as they were.
     #[test]
@@ -11924,6 +12553,20 @@ mod sidebar_density_tests {
             assert_eq!(sidebar_row_height(base, false, false, true), base - 12.);
             assert_eq!(sidebar_row_height(base, true, true, true), base - 12.);
         }
+    }
+
+    #[test]
+    fn rail_and_hover_peek_share_row_heights_and_section_spacing() {
+        for metrics in [false, true] {
+            for explorer_look in [false, true] {
+                assert_eq!(
+                    sidebar_row_base_height(metrics, explorer_look, true, false),
+                    sidebar_row_base_height(metrics, explorer_look, false, true),
+                );
+            }
+        }
+        assert_eq!(sidebar_section_separator_height(false), 17.);
+        assert_eq!(sidebar_section_separator_height(true), 10.);
     }
 }
 /// The icons-only sidebar, and the width below which a drag collapses to it.
@@ -11959,6 +12602,10 @@ fn titlebar_session_label_max_width(
 
 fn session_label_natural_width(text_width: f32, padding: f32, gap: f32) -> f32 {
     text_width + SESSION_ICON_SIZE + gap + 2. * padding + 2.
+}
+
+fn narrow_tab_dropdown(strip_width: f32, tab_count: usize) -> bool {
+    tab_count > 1 && strip_width < TAB_DROPDOWN_MAX_W
 }
 
 fn equal_tab_width(strip_width: f32, tabs: usize, gap: f32) -> f32 {
@@ -12395,17 +13042,34 @@ pub fn open_in_ide(dir: PathBuf, ide: String) {
 /// all it lights up (issue 835: the home button and the chevrons were shorter than the folders).
 const CRUMB_H: f32 = 24.0;
 
-/// The room one address bar folder takes: its measured name plus the chevron before it and the padding around it (issue 895).
-fn crumb_width(text_width: f32) -> f32 {
-    text_width + 30.
+/// The room one address bar folder takes: its measured name and the padding around it (`px_1p5`), the chevron before it (its icon and
+/// `px_0p5`) and the row's gap before each of the two (`gap_0p5`); `rem`: the window's base text size (issue 895).
+fn crumb_width(text_width: f32, rem: f32) -> f32 {
+    text_width + 1.25 * rem + f32::from(icon::XS)
+}
+
+/// The room the rest of the row takes: the home button (`px_1`), the chevron after the last folder and its gap, and some free room,
+/// where a click makes the path a text box.
+fn crumb_ends(rem: f32) -> f32 {
+    const FREE: f32 = 24.;
+    0.875 * rem + f32::from(icon::SM) + f32::from(icon::XS) + FREE
+}
+
+/// How many folders after the first one hide behind "…", itself `more` wide, for the path to fit in `room`. The first folder and the
+/// current one always stay.
+fn crumbs_to_hide(widths: &[f32], more: f32, room: f32) -> usize {
+    let most = widths.len().saturating_sub(2);
+    let shown = |hide: usize| widths.iter().sum::<f32>() - widths.iter().skip(1).take(hide).sum::<f32>() + if hide > 0 { more } else { 0. };
+    (0..most).find(|&hide| shown(hide) <= room).unwrap_or(most)
 }
 
 pub(crate) fn drop_files(paths: &ExternalPaths, dest: PathBuf, cx: &mut App) {
-    drop_files_then(paths, dest, cx, |_| {});
+    drop_files_then(paths, dest, cx, |_, _| {});
 }
 
-/// [`drop_files`], then `after` once the transfer is over (a phone's folder is read again: nothing watches it).
-pub(crate) fn drop_files_then(paths: &ExternalPaths, dest: PathBuf, cx: &mut App, after: impl FnOnce(&mut App) + 'static) {
+/// [`drop_files`], then `after` once the transfer is over, with what arrived (nothing where another program did the work): a phone's
+/// folder is read again, since nothing watches it, and a folder on screen selects the items (issue 6096).
+pub(crate) fn drop_files_then(paths: &ExternalPaths, dest: PathBuf, cx: &mut App, after: impl FnOnce(Vec<PathBuf>, &mut App) + 'static) {
     let sources: Vec<PathBuf> = paths.paths().to_vec();
     if sources.is_empty() {
         return;
@@ -12425,7 +13089,7 @@ pub(crate) fn drop_files_then(paths: &ExternalPaths, dest: PathBuf, cx: &mut App
                 log::warn!("drop from the Recycle Bin: {e:#}");
             }
         });
-        after(cx);
+        after(Vec::new(), cx);
         return;
     }
     // dragged with the right button: asked first, as File Explorer asks (discussion 528)
@@ -12447,7 +13111,7 @@ pub(crate) fn drop_files_then(paths: &ExternalPaths, dest: PathBuf, cx: &mut App
 /// What a right-button drop asks for, File Explorer's choices: Copy here, Move here, Create shortcuts here, Cancel. The menu opens
 /// where the items were let go; the source's allowed effects are kept for the choice (a copy-only source cannot be moved).
 #[cfg(windows)]
-fn ask_drop(sources: Vec<PathBuf>, dest: PathBuf, after: Box<dyn FnOnce(&mut App)>, cx: &mut App) {
+fn ask_drop(sources: Vec<PathBuf>, dest: PathBuf, after: Box<dyn FnOnce(Vec<PathBuf>, &mut App)>, cx: &mut App) {
     use crate::fluent_menu::{self, MenuIcon};
     let allowed = gpui_platform_windows::dnd_hint::allowed();
     let after = std::rc::Rc::new(std::cell::RefCell::new(Some(after)));
@@ -12565,11 +13229,11 @@ fn window_under_cursor(cx: &mut App) -> Option<(AnyWindowHandle, Point<Pixels>)>
 }
 
 /// [`drop_files_then`] with the keys decided: Ctrl copies, Shift moves, Alt (or Ctrl+Shift) makes shortcuts, none: the usual rule.
-fn drop_with_keys(sources: Vec<PathBuf>, dest: PathBuf, ctrl: bool, shift: bool, alt: bool, after: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+fn drop_with_keys(sources: Vec<PathBuf>, dest: PathBuf, ctrl: bool, shift: bool, alt: bool, after: impl FnOnce(Vec<PathBuf>, &mut App) + 'static, cx: &mut App) {
     // (let go before the drag's copies were extracted: extracted now, then the drop goes on with them)
     if crate::archive_view::dropped_from_inside(&sources) {
         // (boxed: the call below would make a new closure type of itself without end)
-        let after: Box<dyn FnOnce(&mut App)> = Box::new(after);
+        let after: Box<dyn FnOnce(Vec<PathBuf>, &mut App)> = Box::new(after);
         crate::archive_view::extract_dropped(cx, sources, move |real, cx| drop_with_keys(real, dest, ctrl, shift, alt, after, cx));
         return;
     }
@@ -12577,13 +13241,21 @@ fn drop_with_keys(sources: Vec<PathBuf>, dest: PathBuf, ctrl: bool, shift: bool,
     if crate::ops::drop_makes_links(ctrl, shift, alt, gpui_platform_windows::dnd_hint::allowed()) && !rf_win::ftp::is_remote(&dest) && dest.is_dir() {
         cx.spawn(async move |cx| {
             cx.background_spawn(async move { crate::ops::make_shortcuts(&sources, &dest) }).await;
-            cx.update(after);
+            cx.update(|cx| after(Vec::new(), cx));
         })
         .detach();
         return;
     }
     // (a copy into the items' own folder is a duplicate of them, issue 219; a move there is nothing)
     if rf_win::dnd::is_invalid_drop_as(&sources, &dest, crate::ops::drop_transfer(&sources, &dest, ctrl, shift)) {
+        return;
+    }
+    // FileZilla's and WinSCP's stand-in folder (issues 5064 and 4376): copied now, before the drop returns
+    if crate::ops::drop_transfer(&sources, &dest, ctrl, shift) == rf_win::fileops::Transfer::Copy
+        && crate::status_center::copy_hook_stand_ins(&sources, &std::env::temp_dir())
+        && let Some(arrived) = copy_stand_ins_now(&sources, &dest)
+    {
+        after(arrived, cx);
         return;
     }
     let staged = staged_drop_dir(&sources, &std::env::temp_dir());
@@ -12601,8 +13273,44 @@ fn drop_with_keys(sources: Vec<PathBuf>, dest: PathBuf, ctrl: bool, shift: bool,
                 Err(e) => log::warn!("drop staging: could not clean up {}: {e}", here.display()),
             });
         }
-        after(cx)
+        after(arrived, cx)
     });
+}
+
+/// Copies the empty stand-in folders of a remote client's drag with Windows' engine, while the drop is still going on, and gives what
+/// came to `dest`. `None`: Windows' engine cannot be used here, and the drop goes on as any other.
+///
+/// WHY NOT LATER: the client's shell copy hook, which this copy calls, writes the destination down and stops the copy, and FileZilla
+/// reads it once, as soon as the drop returns, and removes the folder. The transfer started after that, so FileZilla never learned
+/// where to download to (issue 5064). The interface thread waits for it, as the drop has to, but no longer than the limit.
+#[cfg(windows)]
+fn copy_stand_ins_now(sources: &[PathBuf], dest: &Path) -> Option<Vec<PathBuf>> {
+    const LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
+    let (from, to) = (sources.to_vec(), dest.to_path_buf());
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let targets: Vec<PathBuf> = from.iter().filter_map(|s| Some(to.join(s.file_name()?))).filter(|t| !t.exists()).collect();
+        let done = match rf_win::fileops::copy_quietly(&from, &to) {
+            // (a hook that took the folder over ends the copy as stopped: that is how it should go)
+            Err(e) if e.is::<rf_win::engine_guard::NoShellEngine>() => None,
+            Err(e) => {
+                log::info!("drop of a stand-in folder: {e:#}");
+                Some(Vec::new())
+            }
+            Ok(()) => Some(targets.into_iter().filter(|t| t.exists()).collect()),
+        };
+        let _ = tx.send(done);
+    });
+    rx.recv_timeout(LIMIT).unwrap_or_else(|_| {
+        log::warn!("drop of a stand-in folder: no answer from Windows' copy within {} s", LIMIT.as_secs());
+        Some(Vec::new())
+    })
+}
+
+/// Shell copy hooks are Windows' own.
+#[cfg(not(windows))]
+fn copy_stand_ins_now(_sources: &[PathBuf], _dest: &Path) -> Option<Vec<PathBuf>> {
+    None
 }
 
 /// The one staging folder under TEMP\rustyfiles-drop that every source sits in. Virtual files are written there at the drop
@@ -12831,6 +13539,22 @@ mod archiver_drop_tests {
     }
 
     /// A drop kept more than a day ago goes at the next sweep (every start); today's stays.
+    /// Issue 5064: the copy is over when the call returns (the drop returns after it), and says what came.
+    #[test]
+    fn a_stand_in_folder_is_copied_before_the_drop_returns() {
+        let base = std::env::temp_dir().join(format!("rf-stand-in-now-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (from, to) = (base.join("fz3-17"), base.join("to"));
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        // (`None`: a session without Windows' shell, where its engine cannot run)
+        if let Some(arrived) = super::copy_stand_ins_now(&[from], &to) {
+            assert_eq!(arrived, [to.join("fz3-17")]);
+            assert!(arrived[0].is_dir());
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn drops_older_than_a_day_are_swept() {
         let temp = std::env::temp_dir().join(format!("rf-archsweep-{}", std::process::id()));
@@ -12911,6 +13635,11 @@ fn breadcrumbs(path: &Path, real: bool) -> Vec<(String, Location)> {
     }
     if rf_win::ftp::is_remote(path) {
         return remote_breadcrumbs(path);
+    }
+    // Linux: a KDE network folder starts at its server, not at the mount folder that shows it
+    #[cfg(target_os = "linux")]
+    if let Some(crumbs) = rf_win::kio::crumbs(path) {
+        return crumbs.into_iter().map(|(name, at)| (name, Location::Path(at))).collect();
     }
     let mut out = Vec::new();
     let mut acc = PathBuf::new();
@@ -13405,6 +14134,10 @@ impl Render for Workspace {
         // hiding the preview, then the sidebar. The settings themselves are not changed.
         let side_w = if self.sidebar_rail { RAIL_W } else { self.sidebar_w };
         let show_sidebar = main_sidebar_visible(self.sidebar_open, self.compact.is_some(), self.viewport_w, side_w, vtab_w);
+        let narrow_sidebar = narrow_sidebar_mode(self.compact.is_some(), self.viewport_w, side_w, vtab_w);
+        if !narrow_sidebar {
+            self.narrow_sidebar_open = false;
+        }
         // (at the right this is the old rule, `viewport_w >= preview_w + LIST_MIN + sidebar`; at the bottom the height decides)
         let preview_bottom = self.preview_at_bottom(cx);
         let side_used = if show_sidebar { side_w } else { 0. };
@@ -13455,6 +14188,7 @@ impl Render for Workspace {
                 self.side_tree.sync_peek_from_rail();
             } else {
                 self.side_tree.sync_rail_from_peek();
+                self.tree_leaves_with_peek(window, cx);
             }
             self.rail_peek_serial += 1;
             self.rail_peek_closing = !peek_wanted && crate::settings::animations();
@@ -13530,13 +14264,53 @@ impl Render for Workspace {
                 .into_any_element()
         });
         let glass_peek = glass_on && peek.is_some();
+        let narrow_drawer = (narrow_sidebar && self.narrow_sidebar_open).then(|| {
+            let was_rail = self.sidebar_rail;
+            self.sidebar_rail = false;
+            let full = self.render_sidebar(&p, cx);
+            self.sidebar_rail = was_rail;
+            let drawer_w = self.sidebar_w.min((self.viewport_w - vtab_w - 32.0).max(160.0));
+            let rtl = gpui::layout_rtl();
+            let panel = from_rail_edge(div().id("narrow-sidebar-drawer").absolute().top_0(), 0., rtl)
+                .h_full()
+                .w(px(drawer_w))
+                .overflow_hidden()
+                .bg(rail_peek_bg_color(glass_on, self.rail_peek_bg.filter(|c| rail_peek_color_matches(*c, p.dark)), p.content_bg))
+                .map(|d| if rtl { d.border_l_1().rounded_l(theme::RADIUS) } else { d.border_r_1().rounded_r(theme::RADIUS) })
+                .border_color(p.border)
+                .shadow_lg()
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(div().h_full().w(px(drawer_w)).flex_shrink_0().child(full));
+            div()
+                .id("narrow-sidebar-backdrop")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.narrow_sidebar_open = false;
+                    cx.notify();
+                }))
+                .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Right, cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.narrow_sidebar_open = false;
+                    cx.notify();
+                }))
+                .on_mouse_up(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .child(panel)
+                .into_any_element()
+        });
         // (the status bar is the content panel's: the window less the sidebar when it is shown, and the panel's margin)
         let strip_bar_w = (surface == crate::transfer_view::Surface::Strip).then(|| (f32::from(window.viewport_size().width) - content_side_used - 10.0).max(0.0));
         let cards = (surface == crate::transfer_view::Surface::Card)
             .then(|| crate::transfer_view::cards(&self.ops, &p, if show_statusbar { 44.0 } else { 12.0 }, handle, cx))
             .flatten();
         let status = self.render_statusbar(&p, strip_bar_w, handle, cx);
-        let picker_footer = self.picker.clone().map(|pk| crate::picker::footer(self, &pk, &p, window, cx));
+        let footer_w = f32::from(window.viewport_size().width) - content_side_used - 10.0;
+        let picker_footer = self.picker.clone().map(|pk| crate::picker::footer(self, &pk, &p, footer_w, window, cx));
         let star_strip = (self.picker.is_none() && crate::installer::star_due(cx.global::<crate::settings::Settings>())).then(|| {
             let action = |id: &'static str, label: &'static str, star: bool| {
                 div()
@@ -13634,7 +14408,7 @@ impl Render for Workspace {
         // as Windows' own titles have ("Downloads - File Explorer"); the em dash was the odd one out on the taskbar
         // and in Alt+Tab (discussion 861, issue #4851).
         let folder_title = self.active_tab().read(cx).title(cx);
-        let title = window_title_for(self.tabs[self.active].name.as_deref(), &folder_title);
+        let title = window_title_for(self.tabs[self.active].name.as_deref(), &folder_title, cx.global::<crate::settings::Settings>().hide_app_name_in_title);
         if title != self.last_title {
             window.set_window_title(&title);
             self.last_title = title;
@@ -13644,12 +14418,14 @@ impl Render for Workspace {
         let key = session_key(&session, &panes, &marks);
         if key != self.last_session && self.picker.is_none() {
             self.last_session = key;
+            let used = self.tabs_used(cx);
             let active = self.active;
             cx.defer(move |cx| {
                 cx.update_global::<crate::settings::Settings, _>(|s, _| {
                     s.session_tabs = session;
                     s.session_panes = panes;
                     s.session_tab_marks = marks;
+                    s.session_tab_used = used;
                     s.session_active = active;
                 });
                 let snapshot = cx.global::<crate::settings::Settings>().clone();
@@ -13735,7 +14511,10 @@ impl Render for Workspace {
                         });
                         div()
                             .flex_none()
-                            .h(px(24.))
+                            // (as high as the list's column titles under it; the 2 px at the top are the line of the pane in front, kept
+                            // free in both panes so the names stand in the middle of what is left: issue 5089)
+                            .h(if windows_theme { px(32.) } else { theme::ROW_H })
+                            .pt(px(2.))
                             .px_2()
                             .flex()
                             .items_center()
@@ -13754,7 +14533,7 @@ impl Render for Workspace {
                                 h_flex()
                                     .flex_none()
                                     .items_center()
-                                    .when(i > 0, |d| d.child(div().px_0p5().text_color(p.text_tertiary).child("›")))
+                                    .when(i > 0, |d| d.child(div().px_0p5().text_color(p.text_tertiary).child(if gpui::layout_rtl() { "‹" } else { "›" })))
                                     .child(
                                         div()
                                             .id(("pane-step", usize::from(is_right) * 4096 + i))
@@ -13897,7 +14676,8 @@ impl Render for Workspace {
         // the hosted preview handler is a separate window: hide it whenever something of ours
         // could be under it (pane closed, a dialog or the Status Center open, palette, bulk rename)
         let overlay_open = self.dialog.is_some() || crate::prompt::current(window, cx).is_some() || crate::conflict_dialog::current(window, cx).is_some() || self.ops.read(cx).open || self.palette.is_some() || self.quick_jump.is_some() || self.bulk.is_some() || crate::organizer::is_open(window, cx) || crate::prop_chooser::is_open(window, cx) || crate::torrent_choice::is_open(window, cx);
-        let covered = !pane_shown || overlay_open || self.quick_look.is_some();
+        let recent_list = if overlay_open { None } else { self.render_recent_list(&p, window, cx) };
+        let covered = !pane_shown || overlay_open || recent_list.is_some() || self.quick_look.is_some();
         self.preview.update(cx, |pv, _| pv.set_occluded(covered));
         // the window the shell engine's questions belong to (issue 187: they opened behind it)
         if window.is_window_active() {
@@ -14017,14 +14797,20 @@ impl Render for Workspace {
             .min_w_0()
             .h_full()
             .relative()
-            // Drop a tab here: it moves into a new window (or merges into this window when dragged from another one).
+            // Drop a tab here: it moves into a new window (or merges into this window when dragged from another one). On an edge it
+            // splits the view instead (discussion 3230).
             .when(self.ext_tab_drag_over, |d| d.bg(p.selection))
             .drag_over::<TabDrag>(move |s, _, _, _| s.bg(p.selection))
+            .on_drag_move::<TabDrag>(cx.listener(|this, ev: &DragMoveEvent<TabDrag>, _, cx| this.tab_split_over(ev, cx)))
             .on_drop(cx.listener(|this, d: &TabDrag, window, cx| {
                 hide_tab_drag_popup(cx);
-                this.detach_tab(d.ix, window, cx)
+                match this.tab_split.take() {
+                    Some(to) => this.split_with_tab(d.ix, to, window, cx),
+                    None => this.detach_tab(d.ix, window, cx),
+                }
             }))
-            .child(content);
+            .child(content)
+            .children(self.render_tab_split(&p, cx));
         let main_row: AnyElement = if preview_bottom {
             self.preview_bottom_row(list_slot, shelf, bottom_pane, cx)
         } else {
@@ -14037,19 +14823,28 @@ impl Render for Workspace {
             // Release at the workspace level so navigation, redraws and focus changes
             // between the filter and list do not lose the press state.
             .capture_key_up(cx.listener(|this, ev: &KeyUpEvent, _, _| this.parent_backspace.release(&ev.keystroke)))
-            .on_modifiers_changed(cx.listener(|this, ev: &ModifiersChangedEvent, _, _| {
+            .on_modifiers_changed(cx.listener(|this, ev: &ModifiersChangedEvent, _, cx| {
                 if !ev.modifiers.modified() {
-                    end_tab_walk(&mut this.tab_uses());
+                    this.recent_keys_let_go(cx);
                 }
             }))
             // (and on any click in the window: issue 80)
-            .capture_any_mouse_down(|_, _, _| rf_win::dnd::sweep_drag_images())
+            .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                rf_win::dnd::sweep_drag_images();
+                if this.recent_picked && ev.click_count > 1 {
+                    cx.stop_propagation();
+                } else {
+                    this.recent_picked = false;
+                }
+            }))
             // The mouse side buttons step through the history from anywhere in the window. They were heard only on the file
             // list so a press over the sidebar or the status bar did nothing (issue 3588). The list stops its own press so
             // one press there still steps once.
             .on_mouse_down(MouseButton::Navigate(NavigationDirection::Back), cx.listener(|this, _: &MouseDownEvent, window, cx| this.nav_history(window, cx, |v, cx| v.back(cx))))
             .on_mouse_down(MouseButton::Navigate(NavigationDirection::Forward), cx.listener(|this, _: &MouseDownEvent, window, cx| this.nav_history(window, cx, |v, cx| v.forward(cx))))
             .child(rf_ui::selection::Selection::for_window(window, cx))
+            // (before the folder: see there)
+            .children(recent_list.as_ref().and(self.recent_list.as_ref()).map(|l| crate::recent_tab_list::wheel(&l.scroll)))
             // a tab let go of outside the window goes into the window under the pointer, or into a new one (issue 305; the capture
             // phase's listeners run only for a pointer over the element, this one for a pointer outside it)
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, ev: &MouseUpEvent, window, cx| this.tab_released_outside(ev, window, cx)))
@@ -14277,6 +15072,7 @@ impl Render for Workspace {
                 // The column of tabs (issue 1790) stands beside the toolbar and the file list, from the top of the window: a
                 // browser's vertical tabs. With the strip at the top it is the window it always was.
                 let content_area = h_flex()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .on_drag_move(cx.listener(|this, e: &DragMoveEvent<ResizePreview>, _, cx| {
@@ -14465,6 +15261,7 @@ impl Render for Workspace {
                             content_card.into_any_element()
                         }
                     })
+                    .children(narrow_drawer)
                 ;
                 let right = v_flex()
                     .flex_1()
@@ -14502,6 +15299,8 @@ impl Render for Workspace {
             ))
             .children(crate::status_center::update_toast(&p, self.picker.is_some(), cx.global::<crate::settings::Settings>().dismissed_update.as_deref()))
             .children(quick_look_layer)
+            .children(recent_list)
+            .children(self.render_tab_dropdown(&p, cx))
             .children(self.palette.clone())
             .children(self.quick_jump.clone())
             .children(if self.dialog.is_none() { menu.take() } else { None })
@@ -14538,6 +15337,11 @@ impl Render for Workspace {
     }
 }
 
+/// Whether the sidebar lists the phones and cameras, given the sections the user hid (`Settings::sidebar_hidden`).
+fn sidebar_lists_devices(hidden: &[String]) -> bool {
+    !hidden.iter().any(|h| h == "devices")
+}
+
 #[cfg(test)]
 mod tests {
     use super::{breadcrumbs, format_selection_status, look_pair, parse_location, picture_opens_in_look, tab_hints, tab_path_shown, vertical_tabs_width, VTAB_COLLAPSED_W, VTAB_MAX_W, VTAB_MIN_W};
@@ -14546,6 +15350,39 @@ mod tests {
     use crate::workspace::tab_terminal_dir;
     use rf_core::Location;
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn a_mounted_drive_is_a_drive_in_the_sidebars_menu() {
+        let drive = |root: &str| rf_win::Drive {
+            root: root.into(),
+            letter: 'A',
+            label: String::new(),
+            kind: rf_win::DriveKind::Fixed,
+            total: 1,
+            free: 1,
+            fs: String::new(),
+            external: false,
+            no_media: false,
+        };
+        let drives = [drive("/"), drive("/mnt/data")];
+        assert!(super::is_drive_root(Path::new("/"), &drives));
+        assert!(super::is_drive_root(Path::new("/mnt/data"), &drives));
+        // a plain folder and a folder on the drive keep a folder's menu
+        assert!(!super::is_drive_root(Path::new("/mnt"), &drives));
+        assert!(!super::is_drive_root(Path::new("/mnt/data/photos"), &drives));
+        // the root counts before the drives have been read, as it did
+        assert!(super::is_drive_root(Path::new("/"), &[]));
+    }
+
+    #[test]
+    fn the_sidebars_devices_have_their_own_switch() {
+        let hide = |keys: &[&str]| keys.iter().map(|k| k.to_string()).collect::<Vec<_>>();
+        assert!(super::sidebar_lists_devices(&hide(&[])));
+        // hiding the drives no longer takes the phones and cameras with them (issue 4976)
+        assert!(super::sidebar_lists_devices(&hide(&["drives"])));
+        assert!(!super::sidebar_lists_devices(&hide(&["devices"])));
+        assert!(!super::sidebar_lists_devices(&hide(&["network", "devices"])));
+    }
 
     #[test]
     fn the_sidebar_may_be_dragged_wider_than_420_px_while_the_list_keeps_its_room() {
@@ -15289,9 +16126,26 @@ mod responsive_chrome_tests {
     use super::{
         CONTENT_BORDER_W, CONTENT_CARD_RIGHT_MARGIN_W, NARROW_PREVIEW_LIST_MIN_W, SESSION_LABEL_MAX_W, SHELF_MIN_W,
         SHELF_W, STATUS_CENTER_BUTTON_W, TAB_MIN_W, TITLEBAR_LEAD, TITLEBAR_NEW_TAB_SIZE, TITLEBAR_WINDOW_BUTTONS_W, VTAB_COLLAPSED_W,
-        PREVIEW_MIN, preview_drag_max, docked_right_preview_width, normal_narrow_preview_fits, session_label_max_width, session_text_width, shelf_width,
-        should_scroll_active_tab, titlebar_content_width, TITLEBAR_DRAG_W, titlebar_session_label_max_width, titlebar_tabs_width, toolbar_chrome,
+        PREVIEW_MIN, preview_drag_max, docked_right_preview_width, narrow_sidebar_mode, narrow_tab_dropdown, normal_narrow_preview_fits, session_label_max_width, session_text_width, shelf_width,
+        should_scroll_active_tab, TAB_DROPDOWN_MAX_W, titlebar_content_width, TITLEBAR_DRAG_W, titlebar_session_label_max_width, titlebar_tabs_width, toolbar_chrome,
     };
+
+    #[test]
+    fn very_narrow_tab_strip_switches_to_single_tab_and_dropdown() {
+        assert!(!narrow_tab_dropdown(TAB_DROPDOWN_MAX_W - 1., 1), "single tab keeps the + button");
+        assert!(narrow_tab_dropdown(TAB_DROPDOWN_MAX_W - 1., 2));
+        assert!(narrow_tab_dropdown(titlebar_tabs_width(400., None, 4.), 3));
+        assert!(!narrow_tab_dropdown(TAB_DROPDOWN_MAX_W, 3));
+        assert!(!narrow_tab_dropdown(titlebar_tabs_width(700., None, 4.), 3));
+    }
+
+    #[test]
+    fn narrow_sidebar_mode_activates_when_docked_sidebar_no_longer_fits() {
+        assert!(narrow_sidebar_mode(false, 320., 220., 0.));
+        assert!(narrow_sidebar_mode(false, 420., 220., 0.));
+        assert!(!narrow_sidebar_mode(false, 900., 220., 0.));
+        assert!(!narrow_sidebar_mode(true, 320., 220., 0.), "compact overlay mode keeps its own corner button");
+    }
 
     #[test]
     fn pressing_preview_when_hidden_opens_it_once_then_closes_it() {
@@ -15547,6 +16401,54 @@ mod ring_tests {
     }
 }
 
+/// What the settings say of a drive's space under its name in the sidebar: in the Drives section and at the folder tree's roots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DriveSpace {
+    bars: bool,
+    numbers: bool,
+    /// The numbers say the free space instead of the used one.
+    free: bool,
+}
+
+impl DriveSpace {
+    fn of(s: &crate::settings::Settings) -> Self {
+        Self { bars: s.sidebar_drive_bars, numbers: s.sidebar_drive_space, free: s.sidebar_drive_free }
+    }
+
+    /// Whether this drive has the bar and whether it has the line of text (the numbers, or the word on a cloud drive's quota).
+    fn shown(self, d: &rf_win::drives::Drive) -> (bool, bool) {
+        if crate::places::is_google_drive_mount(d) {
+            return (false, self.numbers);
+        }
+        (d.total > 0 && self.bars, d.total > 0 && self.numbers)
+    }
+
+    /// The bar (it can be switched off, discussion 830) and the numbers (issue 167) of this drive, or nothing.
+    fn lines(self, d: &rf_win::drives::Drive, p: &Palette) -> Option<AnyElement> {
+        let (bar, text) = self.shown(d);
+        let frac = d.used_fraction();
+        let cloud = crate::places::is_google_drive_mount(d);
+        let words = || if cloud { t!("Bulut kotası için Google One’a bakın").to_string() } else { drive_space_text(d.total, d.free, self.free) };
+        (bar || text).then(|| {
+            v_flex()
+                .w_full()
+                .when(bar, |c| {
+                    c.child(
+                        div()
+                            .mt(px(5.))
+                            .h(px(2.))
+                            .w_full()
+                            .rounded_full()
+                            .bg(p.pressed)
+                            .child(div().h_full().rounded_full().bg(if frac > 0.9 { p.danger } else { p.accent }).w(relative(frac))),
+                    )
+                })
+                .when(text, |c| c.child(div().mt(px(2.)).text_xs().text_color(p.text_tertiary).when(!cloud, |t| t.whitespace_nowrap()).child(words())))
+                .into_any_element()
+        })
+    }
+}
+
 /// A drive's used and total space as the sidebar says it under the drive's bar: "238 GB / 500 GB".
 fn drive_space_text(total: u64, free: u64, free_of_total: bool) -> String {
     if free_of_total {
@@ -15563,7 +16465,7 @@ pub(crate) fn visible_places(places: Vec<crate::places::Pinned>, hidden: &[Strin
 
 #[cfg(test)]
 mod recent_tab_tests {
-    use super::{TabUse, end_tab_walk, use_tab, walk_tabs};
+    use super::{TabUse, end_tab_walk, recent_order, use_tab, walk_tabs, walk_to_tab};
 
     /// A window's tabs as far as their order goes, driven with what the window itself calls.
     struct Tabs {
@@ -15619,6 +16521,35 @@ mod recent_tab_tests {
         }
     }
 
+    /// The list of issue 6087: its rows stay where they are while the keys are held, and the presses go down them one by one.
+    #[test]
+    fn the_rows_of_the_list_stand_still_while_the_presses_go_down_them() {
+        let mut t = Tabs::used_in(4, &[3, 1, 0, 2]);
+        let rows = recent_order(&t.uses());
+        assert_eq!(rows, [2, 0, 1, 3]);
+        for want in [0, 1, 3, 2] {
+            assert_eq!(t.next(), want);
+            assert_eq!(recent_order(&t.uses()), rows);
+        }
+        t.previous();
+        t.let_go();
+        assert_eq!(recent_order(&t.uses()), [3, 2, 0, 1], "only then the tab reached comes to the top");
+    }
+
+    #[test]
+    fn a_tab_picked_in_the_list_comes_before_the_one_the_walk_began_on() {
+        let mut t = Tabs::used_in(5, &[3, 1, 4, 0, 2]);
+        t.next();
+        assert_eq!(t.next(), 4, "passed on the way, with the keys still held");
+        walk_to_tab(&mut t.uses(), 3);
+        t.active = 3;
+        assert_eq!(recent_order(&t.uses()), [3, 2, 0, 4, 1]);
+        // the keys were not let go: the next press begins a walk of its own, and letting go then changes no order by itself
+        assert_eq!(t.next(), 2, "back to where the walk began");
+        t.let_go();
+        assert_eq!(recent_order(&t.uses()), [2, 3, 0, 4, 1]);
+    }
+
     #[test]
     fn a_shortcut_with_no_key_to_hold_does_too() {
         let mut t = Tabs::used_in(5, &[2, 0, 4]);
@@ -15672,7 +16603,7 @@ mod recent_tab_tests {
 
 #[cfg(test)]
 mod pinned_tab_tests {
-    use super::{beside_slot, drag_destination, marks_to_restore, others_to_close, pin_destination, side_to_close, tab_after_close, tab_marks};
+    use super::{beside_slot, drag_destination, marks_to_restore, others_to_close, pin_destination, side_to_close, tab_after_close, tab_marks, unused_to_close};
     use crate::settings::{SessionTabMark, Settings};
 
     /// Applies what `set_tab_pinned` does to a list of flags (the tab at `ix` moves to its destination with the flag flipped).
@@ -15735,14 +16666,26 @@ mod pinned_tab_tests {
         assert_eq!(tab_after_close(1, 1, 1, Some(5)), 0, "a tab that is gone is not asked for");
     }
 
+    /// Issue 4045: the tab in front and the pinned ones stay however old they are.
+    #[test]
+    fn tabs_not_used_for_the_chosen_time_are_closed() {
+        let now = 1_000_000;
+        let tabs = [(true, 0), (false, 0), (false, now - 3599), (false, now - 3600), (false, 0), (false, now + 50)];
+        assert_eq!(unused_to_close(&tabs, 4, now, 1), vec![1, 3]);
+        assert_eq!(unused_to_close(&tabs, 1, now, 24), vec![4]);
+        assert!(unused_to_close(&tabs, 4, now, 0).is_empty(), "off");
+    }
+
     #[test]
     fn close_others_and_close_to_the_side_leave_pinned_tabs() {
         let f = [true, false, false, true, false];
         assert_eq!(others_to_close(&f, 2), vec![1, 4]);
         assert_eq!(others_to_close(&f, 0), vec![1, 2, 4]);
-        assert_eq!(side_to_close(&f, 1, true), vec![2, 4]);
-        assert_eq!(side_to_close(&f, 4, false), vec![1, 2]);
-        assert!(side_to_close(&[true, true, false], 2, false).is_empty(), "nothing to close when only pinned tabs are on that side");
+        assert_eq!(side_to_close(&f, 1, true, false), vec![2, 4]);
+        assert_eq!(side_to_close(&f, 1, false, true), vec![2, 4], "right to left the later tabs are on the left");
+        assert_eq!(side_to_close(&f, 4, true, true), vec![1, 2], "and the earlier ones on the right");
+        assert_eq!(side_to_close(&f, 4, false, false), vec![1, 2]);
+        assert!(side_to_close(&[true, true, false], 2, false, false).is_empty(), "nothing to close when only pinned tabs are on that side");
         assert!(others_to_close(&[true, false], 1).is_empty());
     }
 
@@ -15778,9 +16721,11 @@ mod pinned_tab_tests {
 
 /// Formats the OS window / taskbar title for the active tab, keeping a user-assigned custom tab name
 /// stable across dual-pane switches instead of reverting to the focused pane's folder title (issue #4851).
-fn window_title_for(custom_name: Option<&str>, active_folder_title: &str) -> String {
+fn window_title_for(custom_name: Option<&str>, active_folder_title: &str, hide_app_name: bool) -> String {
     let label = custom_name.map(str::trim).filter(|n| !n.is_empty()).unwrap_or(active_folder_title);
-    format!("{label} - rustyfiles")
+    // The ending takes taskbar and Alt+Tab space and the icon already says which program it is, so it
+    // can be left off entirely (issue 5661).
+    if hide_app_name { label.to_string() } else { format!("{label} - rustyfiles") }
 }
 
 #[cfg(test)]
@@ -15802,11 +16747,15 @@ mod named_session_tests {
 
     #[test]
     fn window_title_keeps_custom_tab_name_across_dual_pane_switches() {
-        assert_eq!(window_title_for(Some("test1"), "Downloads"), "test1 - rustyfiles");
-        assert_eq!(window_title_for(Some("test1"), "Documents"), "test1 - rustyfiles");
-        assert_eq!(window_title_for(Some("  test1  "), "Documents"), "test1 - rustyfiles");
-        assert_eq!(window_title_for(None, "Downloads"), "Downloads - rustyfiles");
-        assert_eq!(window_title_for(Some("   "), "Downloads"), "Downloads - rustyfiles");
+        assert_eq!(window_title_for(Some("test1"), "Downloads", false), "test1 - rustyfiles");
+        assert_eq!(window_title_for(Some("test1"), "Documents", false), "test1 - rustyfiles");
+        assert_eq!(window_title_for(Some("  test1  "), "Documents", false), "test1 - rustyfiles");
+        assert_eq!(window_title_for(None, "Downloads", false), "Downloads - rustyfiles");
+        assert_eq!(window_title_for(Some("   "), "Downloads", false), "Downloads - rustyfiles");
+        // With the ending hidden (issue 5661) only the label is left, custom name or folder alike.
+        assert_eq!(window_title_for(Some("test1"), "Downloads", true), "test1");
+        assert_eq!(window_title_for(None, "Downloads", true), "Downloads");
+        assert_eq!(window_title_for(Some("   "), "Downloads", true), "Downloads");
     }
 
     #[test]

@@ -864,7 +864,7 @@ impl Render for DialogView {
                 let in_box = this.input.as_ref().is_some_and(|i| i.read(cx).focus_handle(cx).is_focused(window))
                     || this.textarea.as_ref().is_some_and(|t| t.read(cx).focus_handle(cx).is_focused(window))
                     || this.body.as_ref().is_some_and(|b| (b.has_keys)(window, cx));
-                match ev.keystroke.key.as_str() {
+                match crate::rtl::key_along_reading(&ev.keystroke.key, window.is_layout_rtl()) {
                     "escape" => {
                         this.put_away(window, cx);
                         cx.stop_propagation();
