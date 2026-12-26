@@ -147,14 +147,14 @@ pub fn forget_if_not_remembered(archive: &Path) {
     }
 }
 
-pub fn set_password(archive: &Path, pw: Option<String>) {
+pub fn set_password(archive: &Path, pw: Option<Zeroizing<String>>) {
     {
         let kept = kept_by(archive);
         let mut g = PASSWORDS.lock().unwrap();
         let m = g.get_or_insert_with(HashMap::new);
         match pw {
             Some(p) => {
-                m.insert(kept, Zeroizing::new(p));
+                m.insert(kept, p);
             }
             None => {
                 m.remove(&kept);
@@ -167,33 +167,10 @@ pub fn set_password(archive: &Path, pw: Option<String>) {
     }
 }
 
-/// The options for one operation, with the archive's password. It overwrites its copy of the password when dropped: one only freed
-/// would outlive the wipe of the kept one (issue 6264).
-pub struct WipedOptions(rf_archive::Options);
-
-impl std::ops::Deref for WipedOptions {
-    type Target = rf_archive::Options;
-    fn deref(&self) -> &rf_archive::Options {
-        &self.0
-    }
-}
-
-impl std::ops::DerefMut for WipedOptions {
-    fn deref_mut(&mut self) -> &mut rf_archive::Options {
-        &mut self.0
-    }
-}
-
-impl Drop for WipedOptions {
-    fn drop(&mut self) {
-        self.0.password.zeroize();
-    }
-}
-
-pub fn options(archive: &Path) -> WipedOptions {
+pub fn options(archive: &Path) -> rf_archive::Options {
     let kept = kept_by(archive);
-    let password = PASSWORDS.lock().unwrap().as_ref().and_then(|m| m.get(&kept).map(|p| p.to_string()));
-    WipedOptions(rf_archive::Options { password, ..Default::default() })
+    let password = PASSWORDS.lock().unwrap().as_ref().and_then(|m| m.get(&kept).cloned());
+    rf_archive::Options { password, ..Default::default() }
 }
 
 /// Prefix of a listing error that asks for the archive's password.
@@ -244,12 +221,17 @@ fn needs_password_kept(archive: &Path) -> bool {
 /// Needs a password that we don't have yet? Disk access. An archive inside another archive
 /// (issue 2973) is first taken out to its copy so that its own protection can be asked about.
 pub fn needs_password_now(archive: &Path) -> bool {
-    if options(archive).password.is_some() {
+    // Checking whether to ask should not make a copy of the password (#6264).
+    let has_password = |path: &Path| {
+        let kept = kept_by(path);
+        PASSWORDS.lock().unwrap().as_ref().is_some_and(|m| m.contains_key(&kept))
+    };
+    if has_password(archive) {
         return false;
     }
     let real = if archive.exists() { None } else { member_file(archive) };
     let archive = real.as_deref().unwrap_or(archive);
-    options(archive).password.is_none() && rf_archive::needs_password(archive).unwrap_or(false)
+    !has_password(archive) && rf_archive::needs_password(archive).unwrap_or(false)
 }
 
 /// An operation of ours is rewriting `archive` right now (how many: a paste and a delete of one archive can run at once). A change
@@ -480,6 +462,11 @@ pub fn delete_inside(cx: &mut gpui::App, archive: PathBuf, inners: Vec<String>) 
     );
 }
 
+// The prompt gives Cancel a copy of the typed password too (#6264).
+fn cancel_password(text: &mut Option<String>) {
+    text.zeroize();
+}
+
 /// Asks for an archive's password; `then` runs once one was entered.
 pub fn ask_password(archive: PathBuf, wrong: bool, window: &mut gpui::Window, cx: &mut gpui::App, then: impl Fn(&mut gpui::App) + 'static) {
     use crate::prompt::{Button, Kind};
@@ -491,7 +478,7 @@ pub fn ask_password(archive: PathBuf, wrong: bool, window: &mut gpui::Window, cx
         t!("Parola").to_string(),
         vec![
             Button::new(t!("Tamam"), Kind::Primary, move |text, _, cx| {
-                let pw = text.unwrap_or_default();
+                let pw = Zeroizing::new(text.unwrap_or_default());
                 if pw.is_empty() {
                     return Err(t!("Parola boş olamaz").to_string());
                 }
@@ -499,7 +486,10 @@ pub fn ask_password(archive: PathBuf, wrong: bool, window: &mut gpui::Window, cx
                 then(cx);
                 Ok(())
             }),
-            Button::cancel(),
+            Button::new(t!("İptal"), Kind::Normal, |mut text, _, _| {
+                cancel_password(&mut text);
+                Ok(())
+            }),
         ],
         window,
         cx,
@@ -1456,6 +1446,7 @@ mod tests {
 
     #[test]
     fn the_password_probe_is_kept_by_the_date_and_dropped_when_the_archive_is_forgotten() {
+        let _one = PASSWORD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         let base = std::env::temp_dir().join(format!("rf-av-probe-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
@@ -1473,6 +1464,11 @@ mod tests {
         assert_eq!(password_gate(&zip), None, "the date says nothing has changed");
         forget(&zip);
         assert_eq!(password_gate(&zip), Some(false), "a password is needed");
+        assert!(needs_password_now(&zip));
+        set_password(&zip, Some("x".to_owned().into()));
+        assert!(!needs_password_now(&zip));
+        set_password(&zip, None);
+        assert!(needs_password_now(&zip));
         std::fs::remove_dir_all(&base).unwrap();
     }
 
@@ -1777,6 +1773,13 @@ mod tests {
     /// The tests that keep passwords: one of them switches keeping off, which drops the others'.
     static PASSWORD_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+    #[test]
+    fn cancelling_the_password_prompt_clears_its_copy() {
+        let mut text = Some("secret".to_owned());
+        cancel_password(&mut text);
+        assert!(text.is_none());
+    }
+
     /// Issue 6211: the password of an archive inside an archive was kept by the path of its copy in TEMP. The copy goes when TEMP is
     /// over its limit (a big Ctrl+C out of the archive is enough), the next one has another path, and the password was gone.
     #[test]
@@ -1795,17 +1798,17 @@ mod tests {
         let copy = |place: &str| resolved(a.clone(), PathBuf::from(place)).0;
         for place in ["Bpw.zip", "Bpw.zip/Cpw.zip"] {
             let first = copy(place);
-            set_password(&first, Some("pw".into()));
-            assert_eq!(options(&first).password.as_deref(), Some("pw"));
+            set_password(&first, Some("pw".to_owned().into()));
+            assert_eq!(options(&first).password.as_deref().map(String::as_str), Some("pw"));
             // TEMP is cleaned: every copy on the way goes
             for gone in [copy("Bpw.zip"), first.clone()] {
                 std::fs::remove_dir_all(gone.parent().unwrap()).unwrap_or_default();
             }
             let second = copy(place);
             assert_ne!(first, second);
-            assert_eq!(options(&second).password.as_deref(), Some("pw"), "{place}");
+            assert_eq!(options(&second).password.as_deref().map(String::as_str), Some("pw"), "{place}");
             // and by its place, as the extract menu asks
-            assert_eq!(options(&a.join(place.replace('/', "\\"))).password.as_deref(), Some("pw"), "{place}");
+            assert_eq!(options(&a.join(place.replace('/', "\\"))).password.as_deref().map(String::as_str), Some("pw"), "{place}");
             set_password(&second, None);
             assert_eq!(options(&second).password, None, "a wrong password is forgotten");
             let _ = std::fs::remove_dir_all(second.parent().unwrap());
@@ -1814,22 +1817,49 @@ mod tests {
     }
 
     #[test]
+    fn cached_and_in_flight_passwords_are_wiped_independently() {
+        fn wipes_on_drop(_: &impl zeroize::ZeroizeOnDrop) {}
+
+        let _one = PASSWORD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let path = Path::new("secret_test_6264.zip");
+        set_password(path, Some("secret".to_owned().into()));
+        let opts = options(path);
+        wipes_on_drop(opts.password.as_ref().unwrap());
+        {
+            let passwords = PASSWORDS.lock().unwrap();
+            let cached = &passwords.as_ref().unwrap()[path];
+            wipes_on_drop(cached);
+            assert_eq!(cached.as_str(), "secret");
+        }
+        clear_passwords();
+        assert!(options(path).password.is_none());
+
+        // Extraction can clone the options after the cache was cleared (#6264).
+        let mut copy = opts.clone().password.unwrap();
+        wipes_on_drop(&copy);
+        assert_eq!(copy.as_str(), "secret");
+        copy.zeroize();
+        assert!(copy.is_empty());
+        assert_eq!(opts.password.unwrap().as_str(), "secret");
+    }
+
+    #[test]
     fn disabling_password_retention_clears_and_forgets_passwords() {
         let _one = PASSWORD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         let p = PathBuf::from("secret_test_3484.zip");
         set_remember_passwords(true);
-        set_password(&p, Some("hunter2".into()));
-        assert_eq!(options(&p).password.as_deref(), Some("hunter2"));
+        set_password(&p, Some("hunter2".to_owned().into()));
+        assert_eq!(options(&p).password.as_deref().map(String::as_str), Some("hunter2"));
         forget_if_not_remembered(&p);
-        assert_eq!(options(&p).password.as_deref(), Some("hunter2"), "kept while retention is on");
+        assert_eq!(options(&p).password.as_deref().map(String::as_str), Some("hunter2"), "kept while retention is on");
 
         // turning retention off wipes any cached password immediately
         set_remember_passwords(false);
         assert_eq!(options(&p).password, None);
 
         // a one-shot password entered for an operation is dropped once consumed
-        set_password(&p, Some("once".into()));
-        assert_eq!(options(&p).password.as_deref(), Some("once"));
+        set_password(&p, Some("once".to_owned().into()));
+        assert_eq!(options(&p).password.as_deref().map(String::as_str), Some("once"));
         forget_if_not_remembered(&p);
         assert_eq!(options(&p).password, None);
 
