@@ -5028,12 +5028,19 @@ impl Workspace {
         self.quick_jump_return_to_name = false;
     }
 
-    /// Whether the command palette or Quick jump is open with the keyboard somewhere else. Not so while another program is in front or
-    /// the box's own right-click menu is open: the keyboard comes back to the box.
+    /// Whether the command palette or Quick jump is open with the keyboard somewhere else for good. Not so while a menu or a question
+    /// drawn inside the window has it, such as a server's password asked for while the user types: it comes back to the box when that
+    /// closes. A window in the background is left alone until it is in front again.
     fn palette_lost_keyboard(&self, window: &Window, cx: &App) -> bool {
         let lost = self.palette.as_ref().is_some_and(|p| !p.read(cx).has_keyboard(window, cx))
             || self.quick_jump.as_ref().is_some_and(|q| !q.read(cx).has_keyboard(window, cx));
-        lost && window.is_window_active() && !crate::fluent_menu::is_open(cx)
+        let lent = || {
+            crate::fluent_menu::is_open(cx)
+                || crate::prompt::current(window, cx).is_some()
+                || crate::conflict_dialog::current(window, cx).is_some()
+                || crate::torrent_choice::is_open(window, cx)
+        };
+        lost && window.is_window_active() && !lent()
     }
 
     fn select_tab_number(&mut self, num: usize, window: &mut Window, cx: &mut Context<Self>) {
