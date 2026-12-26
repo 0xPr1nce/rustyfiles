@@ -2509,19 +2509,20 @@ pub(crate) fn copy_hook_stand_ins(sources: &[std::path::PathBuf], temp: &std::pa
         })
 }
 
-/// Items of a shell folder (a phone's) deleted for good by Windows' engine (the device has no recycle bin), then `after`.
-pub fn delete_in_shell(cx: &mut App, paths: Vec<std::path::PathBuf>, after: impl FnOnce(bool, &mut App) + 'static) {
+/// Items of a shell folder (a phone's) deleted for good by Windows' engine (the device has no recycle bin), then `after`. `what`: how
+/// the card names them (their paths end in the phone's own IDs, issue 6399).
+pub fn delete_in_shell(cx: &mut App, what: String, paths: Vec<std::path::PathBuf>, after: impl FnOnce(bool, &mut App) + 'static) {
     cx.defer(move |cx| {
         crate::workspace::release_paths(&paths, cx);
-        delete_in_shell_now(cx, paths, after);
+        delete_in_shell_now(cx, &what, paths, after);
     });
 }
 
 /// `after` is told whether the delete went well (`true`): the phone's folder then takes the items out of its list as it stands
 /// instead of reading the phone again.
-fn delete_in_shell_now(cx: &mut App, paths: Vec<std::path::PathBuf>, after: impl FnOnce(bool, &mut App) + 'static) {
-    let title = format!("{} {}", t!("Kalıcı olarak siliniyor:"), named(&paths));
-    start_with_id(cx, title, move |t| fileops::delete_tracked(&paths, true, t), Some(Box::new(move |ok, cx| after(ok, cx))));
+fn delete_in_shell_now(cx: &mut App, what: &str, paths: Vec<std::path::PathBuf>, after: impl FnOnce(bool, &mut App) + 'static) {
+    let title = format!("{} {}", t!("Kalıcı olarak siliniyor:"), short_name(what, 44));
+    start_with_id(cx, title, move |t| fileops::delete_on_device(&paths, t), Some(Box::new(move |ok, cx| after(ok, cx))));
 }
 
 pub fn delete(cx: &mut App, paths: Vec<std::path::PathBuf>, permanent: bool) {

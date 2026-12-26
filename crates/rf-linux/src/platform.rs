@@ -1799,6 +1799,9 @@ pub mod fileops {
     pub fn delete(paths: &[PathBuf], permanent: bool) -> anyhow::Result<bool> {
         crate::ops::delete_tracked(paths, permanent, &quiet())
     }
+    pub fn delete_on_device(paths: &[PathBuf], tracker: Arc<Tracker>) -> anyhow::Result<bool> {
+        delete_tracked(paths, true, tracker)
+    }
     pub fn delete_tracked(paths: &[PathBuf], permanent: bool, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
         crate::ops::delete_tracked(paths, permanent, &tracker)
     }

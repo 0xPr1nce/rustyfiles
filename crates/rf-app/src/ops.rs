@@ -849,6 +849,7 @@ impl FolderView {
         }
         let what = if items.len() == 1 { format!("\"{}\"", items[0].name) } else { crate::i18n::items(items.len()) };
         let paths: Vec<PathBuf> = items.iter().map(|c| c.fs_path.clone().unwrap_or_else(|| PathBuf::from(&c.parsing))).collect();
+        let title = if items.len() == 1 { items[0].name.clone() } else { crate::i18n::items(items.len()) };
         let view = cx.entity().downgrade();
         // Total Commander's question (Settings → `tc_confirm_ops`) stands in for the app's own, listing the items by name
         if self.tc_on && cx.global::<crate::settings::Settings>().tc_confirm_ops {
@@ -859,7 +860,7 @@ impl FolderView {
                 true,
                 move |cx| {
                     let (view, gone) = (view.clone(), gone.clone());
-                    crate::status_center::delete_in_shell(cx, paths.clone(), move |ok, cx| {
+                    crate::status_center::delete_in_shell(cx, title.clone(), paths.clone(), move |ok, cx| {
                         let _ = view.update(cx, |v, cx| if ok { v.remove_shell_items(&gone, cx) } else { v.refresh(cx) });
                     });
                 },
@@ -876,7 +877,7 @@ impl FolderView {
                 crate::prompt::Button::new(t!("Sil"), crate::prompt::Kind::Danger, move |_, _, cx| {
                     let view = view.clone();
                     let gone: std::collections::HashSet<String> = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
-                    crate::status_center::delete_in_shell(cx, paths.clone(), move |ok, cx| {
+                    crate::status_center::delete_in_shell(cx, title.clone(), paths.clone(), move |ok, cx| {
                         // done: the items leave the list as it stands, nothing is read again; not done (stopped, an item the device
                         // kept): the folder is read again in the background and merged (see `folder_view::shell_merge`)
                         let _ = view.update(cx, |v, cx| if ok { v.remove_shell_items(&gone, cx) } else { v.refresh(cx) });

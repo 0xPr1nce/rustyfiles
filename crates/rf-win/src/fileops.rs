@@ -1126,6 +1126,20 @@ pub fn delete_tracked(paths: &[PathBuf], permanent: bool, tracker: Arc<Tracker>)
     delete_through_engine(paths, permanent, flags, tracker)
 }
 
+/// Items of a phone or a camera deleted for good. Windows' engine may end such a job with an error of its own although the device has
+/// deleted them (issue 6399: "Catastrophic failure" after a folder that was gone), so after an error the device is asked: when none of
+/// the items is listed any more, the job is done.
+pub fn delete_on_device(paths: &[PathBuf], tracker: Arc<Tracker>) -> anyhow::Result<bool> {
+    let done = delete_tracked(paths, true, tracker);
+    match &done {
+        Err(e) if crate::shellfolder::all_gone(paths) => {
+            log::warn!("delete on a device: the engine ended with {e:#}, but the items are gone");
+            Ok(true)
+        }
+        _ => done,
+    }
+}
+
 /// For tests against the real shell engine: which windows it opens while it works (issues 1123, 870).
 #[cfg(test)]
 pub(crate) mod probe {
