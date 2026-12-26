@@ -2332,6 +2332,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Cam başlatılamadı: {reason}. Akrilik kullanılıyor.", "Glass could not start: {reason}. Acrylic is used instead."),
     ("yalnızca GPU", "GPU only"),
     ("HyperGlass yalnızca ekran kartıyla çizilir. Arayüz işlemciyle çizilirken (Sistem › Performans › Çizim) yerine Akrilik kullanılır.", "HyperGlass is drawn by the graphics card only. While the interface is drawn by the CPU (System › Performance › Draw with), Acrylic is used in its place."),
+    ("“Siyah (OLED)” temasında pencereler bilerek siyah kalır, HyperGlass çizilmez. Camı görmek için başka bir tema seçin.", "With the “Black (OLED)” theme windows stay black on purpose, so HyperGlass is not drawn. Choose another theme to see the glass."),
     ("Bu bilgisayarın ekran kartı HyperGlass'ı çizemiyor (Direct3D 11 gerekir); yerine Akrilik kullanılıyor. HyperGlass'ı yeniden seçmek bir kez daha dener.", "This PC's graphics card can't draw HyperGlass (it needs Direct3D 11), so Acrylic is used in its place. Choosing HyperGlass again tries once more."),
     ("Dock'u göster (deneysel)", "Show the dock (experimental)"),
     ("Ekranın altında üç yüzen ada: Başlat ve arama, uygulamalar, sistem simgeleri ve saat. Ayrı bir süreç olarak çalışır ve rustyfiles kapansa da açık kalır; Windows görev çubuğuna dokunmaz.", "Three floating islands at the bottom of the screen: Start and search, apps, system icons and the clock. It runs as a process of its own and stays open when rustyfiles closes; the Windows taskbar is left as it is."),
