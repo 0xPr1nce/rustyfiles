@@ -7000,7 +7000,7 @@ impl Workspace {
             let term_dir = tab_terminal.then(|| tab_terminal_dir(&location)).flatten().filter(|_| !pinned);
             // A path on a tab is shortened from the front by hand (issue 3323): the text layout only cuts at the end, which hid
             // the folder the tab is in and left tabs under one parent reading the same.
-            let outer_w = if pinned { pinned_ws[i] } else if fit_names { TAB_MAX_W } else { tab_w };
+            let outer_w = if pinned { pinned_ws[i] } else if fit_names { fit_name_tab_width(TAB_MAX_W, tab_strip_w, control_margin) } else { tab_w };
             // the room after the title of a tab with no button at its end (see TAB_END_ROOM)
             let end_room = if !close_buttons && !pinned && term_dir.is_none() { TAB_END_ROOM } else { 0. };
             let chrome_w = TAB_CHROME_W - if close_buttons && !pinned { 0. } else { TAB_CLOSE_W } + end_room - if roomy { 0. } else { 22. } + if term_dir.is_some() && roomy { TAB_TERMINAL_W } else { 0. };
@@ -7042,7 +7042,11 @@ impl Workspace {
                 };
                 let name = window.text_system().layout_line(measured.as_str(), name_px, &[name_style.to_run(measured.len())], None).width;
                 let close = if close_buttons { 0. } else { TAB_CLOSE_W };
-                (f32::from(name) + TAB_CHROME_W - close + end_room + if term_dir.is_some() { TAB_TERMINAL_W } else { 0. }).clamp(TAB_MIN_W, TAB_MAX_W)
+                fit_name_tab_width(
+                    f32::from(name) + TAB_CHROME_W - close + end_room + if term_dir.is_some() { TAB_TERMINAL_W } else { 0. },
+                    tab_strip_w,
+                    control_margin,
+                )
             } else {
                 tab_w
             };
@@ -12658,6 +12662,12 @@ fn equal_tab_width(strip_width: f32, tabs: usize, gap: f32) -> f32 {
     (strip_width / tabs.max(1) as f32 - gap).clamp(TAB_MIN_W, TAB_MAX_W)
 }
 
+/// Clamps a name-fitted tab to the available strip width so a long tab never extends under the "+" button in narrow windows.
+fn fit_name_tab_width(natural_w: f32, strip_width: f32, control_margin: f32) -> f32 {
+    let max_w = (strip_width - control_margin).max(TAB_MIN_W).min(TAB_MAX_W);
+    natural_w.clamp(TAB_MIN_W, max_w)
+}
+
 fn titlebar_tabs_width(viewport_width: f32, session_label_width: Option<f32>, control_margin: f32) -> f32 {
     let titlebar_width = titlebar_content_width(viewport_width, 0.);
     let session_label_width = session_label_width.map_or(0., |width| width + control_margin);
@@ -16176,9 +16186,17 @@ mod responsive_chrome_tests {
     use super::{
         CONTENT_BORDER_W, CONTENT_CARD_RIGHT_MARGIN_W, NARROW_PREVIEW_LIST_MIN_W, SESSION_LABEL_MAX_W, SHELF_MIN_W,
         SHELF_W, STATUS_CENTER_BUTTON_W, TAB_MIN_W, TITLEBAR_LEAD, TITLEBAR_NEW_TAB_SIZE, TITLEBAR_WINDOW_BUTTONS_W, VTAB_COLLAPSED_W,
-        PREVIEW_MIN, preview_drag_max, docked_right_preview_width, narrow_sidebar_mode, narrow_tab_dropdown, normal_narrow_preview_fits, session_label_max_width, session_text_width, shelf_width,
+        PREVIEW_MIN, preview_drag_max, docked_right_preview_width, fit_name_tab_width, narrow_sidebar_mode, narrow_tab_dropdown, normal_narrow_preview_fits, session_label_max_width, session_text_width, shelf_width,
         should_scroll_active_tab, TAB_DROPDOWN_MAX_W, titlebar_content_width, TITLEBAR_DRAG_W, titlebar_session_label_max_width, titlebar_tabs_width, toolbar_chrome,
     };
+
+    #[test]
+    fn name_fitted_tab_never_exceeds_available_strip_width() {
+        let strip_w = titlebar_tabs_width(340., None, 4.);
+        let w = fit_name_tab_width(180., strip_w, 4.);
+        assert!(w <= (strip_w - 4.).max(TAB_MIN_W), "tab width {w} must fit within strip {strip_w}");
+        assert_eq!(fit_name_tab_width(180., 500., 4.), 180.);
+    }
 
     #[test]
     fn very_narrow_tab_strip_switches_to_single_tab_and_dropdown() {
