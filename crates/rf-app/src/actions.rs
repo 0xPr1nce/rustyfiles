@@ -245,11 +245,10 @@ pub(crate) fn user_binding(keys: &str, action: Box<dyn Action>, cx: &App) -> Res
     KeyBinding::load(keys, action, outside_text, false, None, cx)
 }
 
-/// Whether pressing these keys types a character into a text box: a single key that is a letter, a digit, a sign or the space bar,
-/// with no Ctrl, Alt or Windows key held (Shift only makes another character). Pure.
+/// Whether the first key types a character: a letter, digit, sign or space, with at most Shift held.
+/// Even the first key of a sequence like "g g" would make the text box wait for the next one (issue 6325).
 pub(crate) fn types_text(keys: &str) -> bool {
-    let mut strokes = keys.split_whitespace();
-    let (Some(stroke), None) = (strokes.next(), strokes.next()) else { return false };
+    let Some(stroke) = keys.split_whitespace().next() else { return false };
     // ("ctrl--" and "-" end with the minus key itself)
     let (mods, key) = if stroke == "-" {
         ("", "-")
@@ -784,10 +783,10 @@ mod tests {
     #[test]
     fn a_shortcut_that_types_a_character_is_known_from_one_that_does_not() {
         // (issue 1031: F as the shortcut for a new folder)
-        for keys in ["f", "F", "shift-f", "1", "-", "shift--", "/", "space", "shift-space", "ğ"] {
+        for keys in ["f", "F", "shift-f", "1", "-", "shift--", "/", "space", "shift-space", "ğ", "g g", "shift-f ctrl-n", "space g"] {
             assert!(types_text(keys), "{keys}");
         }
-        for keys in ["ctrl-f", "alt-f", "ctrl-shift-n", "win-e", "ctrl--", "f2", "f12", "delete", "enter", "shift-f10", "ctrl-k ctrl-f", "g g", "back", "forward", ""] {
+        for keys in ["ctrl-f", "alt-f", "ctrl-shift-n", "win-e", "ctrl--", "f2", "f12", "delete", "enter", "shift-f10", "ctrl-k ctrl-f", "ctrl-k g", "f2 g", "back", "forward", ""] {
             assert!(!types_text(keys), "{keys}");
         }
     }
