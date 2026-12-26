@@ -1083,6 +1083,14 @@ pub struct Workspace {
     ext_tab_drag_over: bool,
     /// The split a tab dragged over the folder's edge would make (discussion 3230).
     tab_split: Option<tab_split::TabSplit>,
+    /// A tab of this window is held over its own folder.
+    tab_drag_here: bool,
+    /// What a dragged tab brings up, each fading in and out: the light over the folder, the two halves, what the middle does, and the
+    /// place among the tabs.
+    wash_shown: tab_split::Shown<()>,
+    split_shown: tab_split::Shown<tab_split::Halves>,
+    whole_shown: tab_split::Shown<(L, &'static str)>,
+    landing_shown: tab_split::Shown<SharedString>,
     /// Where the folder was last drawn in the window, for a tab dragged from another window: its moves do not reach this one.
     list_area: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     tab_strip_w: f32,
@@ -3628,6 +3636,11 @@ impl Workspace {
             tab_widths: Vec::new(),
             ext_tab_drag_over: false,
             tab_split: None,
+            tab_drag_here: false,
+            wash_shown: Default::default(),
+            split_shown: Default::default(),
+            whole_shown: Default::default(),
+            landing_shown: Default::default(),
             list_area: Default::default(),
             tab_strip_w: 0.,
             tab_anim: None,
@@ -7024,7 +7037,12 @@ impl Workspace {
             .track_scroll(&self.tab_scroll)
             // Keep TitleBar's WindowControlArea::Drag from making tabs HTCAPTION on Windows (which skips SetCapture and breaks tab drag-out).
             .occlude();
-        if should_scroll_active_tab(self.tab_scrolled_to, self.active, self.tab_strip_w, tab_strip_w) {
+        let landing = self.landing_tab(window, cx);
+        if landing.is_some() {
+            // (the place for it is after the last tab; the tab in front is scrolled back to once the dragged one is gone)
+            self.tab_scroll.scroll_to_item(self.tabs.len());
+            self.tab_scrolled_to = None;
+        } else if should_scroll_active_tab(self.tab_scrolled_to, self.active, self.tab_strip_w, tab_strip_w) {
             self.tab_scrolled_to = Some(self.active);
             self.tab_scroll.scroll_to_item(self.active);
         }
@@ -7048,7 +7066,9 @@ impl Workspace {
             })
             .collect();
         let pinned_total: f32 = self.tabs.iter().zip(&pinned_ws).filter(|(t, _)| t.pinned).map(|(_, w)| w + control_margin).sum();
-        let tab_w = equal_tab_width((tab_strip_w - pinned_total).max(0.), self.tabs.len().saturating_sub(pinned_n), control_margin);
+        let tab_w_of = |more: usize| equal_tab_width((tab_strip_w - pinned_total).max(0.), self.tabs.len().saturating_sub(pinned_n) + more, control_margin);
+        // (as the place for a dragged tab opens, the others make room for it)
+        let tab_w = landing.as_ref().map_or_else(|| tab_w_of(0), |(_, t)| tab_w_of(0) + (tab_w_of(1) - tab_w_of(0)) * t);
         // Settings > Appearance > "Tabs as wide as their names" (issue 119): each tab its measured name plus its icon and buttons, within
         // the same limits; the buttons are in that width, so they always show
         let fit_names = cx.global::<crate::settings::Settings>().tabs_fit_names;
@@ -7451,6 +7471,10 @@ impl Workspace {
                 tabs.child(item)
             };
         }
+        if let Some((title, t)) = landing.filter(|_| !compact_dropdown) {
+            // (the gap before it opens with it, so nothing jumps by its width)
+            tabs = tabs.child(tab_split::landing_slot(title, false, p).w(px(tab_w * t)).h(px(28.)).mb(px(2.)).ml(px(control_margin * (t - 1.))).opacity(t));
+        }
         self.tab_widths = rendered_tab_widths;
         self.tab_lens_claimed = tab_claimed;
         // over glass the "+" sits in a round lens (a constant key: it never slides)
@@ -7719,7 +7743,12 @@ impl Workspace {
         };
         let (width, collapsed, room_for_full) = vertical_tabs_layout(setting_w, setting_collapsed, self.viewport_w);
         self.tab_lens = false;
-        if self.tab_scrolled_to != Some(self.active) {
+        let landing = self.landing_tab(window, cx);
+        if landing.is_some() {
+            // (as in the strip at the top)
+            self.tab_scroll.scroll_to_bottom();
+            self.tab_scrolled_to = None;
+        } else if self.tab_scrolled_to != Some(self.active) {
             // only when the active tab changes, so manual scrolling is not fought every frame
             self.tab_scrolled_to = Some(self.active);
             self.tab_scroll.scroll_to_item(self.active);
@@ -7741,6 +7770,9 @@ impl Workspace {
                 list = list.child(div().flex_shrink_0().h(px(1.)).mx_1().my_1().bg(p.divider));
             }
             list = list.child(self.vertical_tab(i, width - 8., collapsed, hints.get(i).cloned().flatten(), popups_open, p, window, cx));
+        }
+        if let Some((title, t)) = landing {
+            list = list.child(tab_split::landing_slot(title, collapsed, p).w_full().h(px(VTAB_ROW_H * t)).opacity(t));
         }
         let icon_button = |id: &'static str, icon: L, label: &'static str| {
             div()
@@ -9032,7 +9064,10 @@ impl Workspace {
                         let _ = handle.update(cx, |_, w, cx| {
                             ws.update(cx, |t, cx| match split.filter(|(over, _)| *over == cx.weak_entity()) {
                                 Some((_, to)) => t.split_with_place(loc, to, w, cx),
-                                None => t.open_tab(loc, w, cx),
+                                None => {
+                                    t.open_tab(loc, w, cx);
+                                    t.tab_landed();
+                                }
                             });
                             w.activate_window();
                         });
@@ -14124,6 +14159,7 @@ impl Render for Workspace {
         if f32::from(window.rem_size()) != rem {
             window.set_rem_size(px(rem));
         }
+        self.end_tab_drag_hints(cx);
         let prefs = cx.global::<crate::settings::Settings>();
         if self.sidebar_width_explorer_mode != prefs.windows_file_explorer_theme {
             self.sidebar_width_explorer_mode = prefs.windows_file_explorer_theme;
@@ -14998,8 +15034,6 @@ impl Render for Workspace {
             .relative()
             // Drop a tab here: it moves into a new window (or merges into this window when dragged from another one). On an edge it
             // splits the view instead (discussion 3230).
-            .when(self.ext_tab_drag_over, |d| d.bg(p.selection))
-            .drag_over::<TabDrag>(move |s, _, _, _| s.bg(p.selection))
             .on_drag_move::<TabDrag>(cx.listener(|this, ev: &DragMoveEvent<TabDrag>, _, cx| this.tab_split_over(ev, cx)))
             .on_drop(cx.listener(|this, d: &TabDrag, window, cx| {
                 hide_tab_drag_popup(cx);
@@ -15012,8 +15046,10 @@ impl Render for Workspace {
                 let area = self.list_area.clone();
                 canvas(move |b, _, _| area.set(b), |_, _, _, _| ()).absolute().inset_0()
             })
+            .children(self.render_tab_wash(&p, window, cx))
             .child(content)
-            .children(self.render_tab_split(&p, cx));
+            .children(self.render_tab_whole(&p, window, cx))
+            .children(self.render_tab_split(&p, window, cx));
         let main_row: AnyElement = if preview_bottom {
             self.preview_bottom_row(list_slot, shelf, bottom_pane, cx)
         } else {
