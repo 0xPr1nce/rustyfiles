@@ -2489,6 +2489,8 @@ pub struct Settings {
     /// the window titles and the clock full white: the look draws them at 70 to 94 % white, and a theme folder's colours reach the
     /// Dock only in the One bar that follows the app's theme.
     pub dock_text_color: String,
+    /// The Dock keeps Windows' own font whatever `font` says (off: it follows `font`, as since 1.3.5-beta.2).
+    pub dock_windows_font: bool,
     /// Pinned apps that are not running stand in the left island, as launchers; the middle one holds the running apps (off). Issue 137:
     /// "I would like to see apps pinned appearing on the left dock when they are not open".
     pub dock_pins_left: bool,
@@ -3398,6 +3400,7 @@ impl Default for Settings {
             dock_network_speed: false,
             dock_labels: false,
             dock_text_color: String::new(),
+            dock_windows_font: false,
             dock_pins_left: false,
             dock_left_width: 0.0,
             dock_apps_left: false,

@@ -291,9 +291,10 @@ pub(crate) fn refresh_interface_font(cx: &mut App) -> SharedString {
     family
 }
 
-/// Effective font family for the dock islands and panels: follows the app's `font`, trimmed (`None` when unset or blank).
+/// Effective font family for the dock islands and panels: follows the app's `font`, trimmed (`None` when unset or blank, or when the
+/// Dock is to keep Windows' own).
 pub fn effective_dock_font(s: &Settings) -> Option<String> {
-    s.font.as_deref().map(str::trim).filter(|f| !f.is_empty()).map(str::to_string)
+    s.font.as_deref().map(str::trim).filter(|f| !f.is_empty() && !s.dock_windows_font).map(str::to_string)
 }
 
 /// Rasterize the common pack icons before the next paint. A new pack (or a new light/dark variant)
@@ -1948,6 +1949,7 @@ mod hidden_recent_tests {
         assert_eq!(super::effective_dock_font(&super::Settings::default()), None);
         assert_eq!(super::effective_dock_font(&super::Settings { font: Some("   ".into()), ..Default::default() }), None);
         assert_eq!(super::effective_dock_font(&super::Settings { font: Some(" GoldmanUI ".into()), ..Default::default() }), Some("GoldmanUI".into()));
+        assert_eq!(super::effective_dock_font(&super::Settings { font: Some("GoldmanUI".into()), dock_windows_font: true, ..Default::default() }), None);
     }
 
     /// Measurement for the perf review (finding 3): `cargo test -p rf-app --lib settings_parse_timing --release -- --ignored --nocapture`

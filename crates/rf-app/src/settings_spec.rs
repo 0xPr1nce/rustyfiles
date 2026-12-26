@@ -421,6 +421,7 @@ pub(crate) const PLACEMENT: &[Place] = {
     p("dock_icon_gap", Some(DockLook), Top),
     p("dock_labels", Some(DockLook), Top),
     p("dock_text_color", Some(DockLook), Top),
+    p("dock_windows_font", Some(DockLook), Top),
     p("dock_lively", Some(DockLook), Top),
     p("dock_start_grow", Some(DockLook), Top),
     p("dock_lock_icons", Some(DockLook), Top),
