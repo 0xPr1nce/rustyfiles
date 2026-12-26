@@ -1106,6 +1106,14 @@ fn made_file(before: &std::collections::HashSet<std::ffi::OsString>, after: std:
     new.next().is_none().then_some(one)
 }
 
+/// The one picture that Windows' "Set as desktop background" was chosen for. Several pictures make a slide show, which stays Windows'.
+fn wallpaper_is_ours<'a>(verb: &str, items: &'a [PathBuf]) -> Option<&'a Path> {
+    match items {
+        [one] if verb.eq_ignore_ascii_case("setdesktopwallpaper") => Some(one),
+        _ => None,
+    }
+}
+
 fn invoke_offset(owner: HWND, cm: &IContextMenu, dir: Option<&Path>, items: &[PathBuf], offset: u32, (x, y): (i32, i32), own_rows: bool) -> anyhow::Result<MenuOutcome> {
     let verb = verb_of(cm, offset as usize);
     if verb.eq_ignore_ascii_case("rename") {
@@ -1119,6 +1127,14 @@ fn invoke_offset(owner: HWND, cm: &IContextMenu, dir: Option<&Path>, items: &[Pa
         && let Some(target) = shortcut_location(items)
     {
         return Ok(MenuOutcome::OpenLocation(target));
+    }
+    // Windows' "Set as desktop background" asks Explorer's desktop to take the picture: with rustyfiles as the shell nobody does, and
+    // the old picture stayed (Discord, 1.3.5-beta.2). Ours is set directly.
+    if let Some(picture) = wallpaper_is_ours(&verb, items)
+        && !crate::desktop::showdesktop::explorer_running()
+    {
+        crate::fileactions::set_wallpaper(picture)?;
+        return Ok(MenuOutcome::Invoked(verb));
     }
     // (the ANSI copy only for an ASCII path: other text would reach an ANSI handler as UTF-8 bytes; Unicode handlers read the W one)
     let dir_a = dir.filter(|d| d.to_string_lossy().is_ascii()).and_then(|d| std::ffi::CString::new(d.to_string_lossy().as_bytes()).ok());
@@ -2196,6 +2212,15 @@ mod background_cascading_menus {
         fn drop(&mut self) {
             let _ = windows_registry::CURRENT_USER.remove_tree(&self.0);
         }
+    }
+
+    #[test]
+    fn only_one_picture_is_made_the_background_by_us() {
+        let one = [PathBuf::from(r"C:\x\a.jpg")];
+        let two = [PathBuf::from(r"C:\x\a.jpg"), PathBuf::from(r"C:\x\b.jpg")];
+        assert_eq!(super::wallpaper_is_ours("SetDesktopWallpaper", &one), Some(one[0].as_path()));
+        assert_eq!(super::wallpaper_is_ours("setdesktopwallpaper", &two), None);
+        assert_eq!(super::wallpaper_is_ours("open", &one), None);
     }
 
     struct SessionGuard(Option<u64>);
