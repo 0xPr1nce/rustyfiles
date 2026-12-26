@@ -156,11 +156,20 @@ fn commands() -> Vec<Cmd> {
     ]
 }
 
-/// (label, shortcut) for every command that has one (shown in Settings).
+// Settings also lists actions that do not belong in the palette itself, such as opening it (issue 6322).
+fn shortcut_commands() -> impl Iterator<Item = Cmd> {
+    commands().into_iter().chain([
+        cmd!("Komut paleti", "F1", L::Command, ToggleCommandPalette),
+        cmd!("DirectLook'ta aç", "Ctrl+Enter", L::Eye, OpenInDirectLook),
+        cmd!("Yinele", "Ctrl+Y", L::Redo2, Redo),
+        cmd!("Tırnak içinde kopyala", "Ctrl+Alt+C", L::ClipboardCopy, CopyPathQuoted),
+        cmd!("Araç çubuğu", "Ctrl+Shift+B", L::PanelTop, ToggleToolbar),
+    ])
+}
+
 /// Every command for the shortcut editor: (label, default keys, action short name).
 pub fn shortcut_entries() -> Vec<(&'static str, &'static str, String)> {
-    commands()
-        .into_iter()
+    shortcut_commands()
         .map(|c| {
             let name = (c.action)().name().rsplit("::").next().unwrap_or_default().to_string();
             (c.label, c.keys, name)
@@ -173,8 +182,7 @@ pub fn shortcut_entries() -> Vec<(&'static str, &'static str, String)> {
 pub fn english_name(action: &str) -> &'static str {
     static NAMES: std::sync::LazyLock<std::collections::HashMap<String, &'static str>> = std::sync::LazyLock::new(|| {
         let english: std::collections::HashMap<_, _> = rf_i18n::i18n_en::EN.iter().copied().collect();
-        commands()
-            .into_iter()
+        shortcut_commands()
             .map(|c| ((c.action)().name().rsplit("::").next().unwrap_or_default().to_string(), english.get(c.source).copied().unwrap_or("")))
             .collect()
     });

@@ -7214,7 +7214,8 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
 /// Whether a command of the shortcut list has every word of `query` in its name, as shown or in English, or in its keys.
 fn shortcut_matches(query: &str, name: &str, english: &str, keys: &str) -> bool {
     // (the list shows "Alt+←" and "Del"; `typed_names` has them the way they can be typed: "alt+left", "delete")
-    let text = rf_core::entry::fold_case(&format!("{name} {english} {keys} {}", crate::keymap_editor::typed_names(keys)));
+    let typed = keys.split(" / ").map(crate::keymap_editor::typed_names).collect::<Vec<_>>().join(" ");
+    let text = rf_core::entry::fold_case(&format!("{name} {english} {keys} {typed}"));
     query.split_whitespace().all(|w| text.contains(&rf_core::entry::fold_case(w)))
 }
 
@@ -7296,19 +7297,17 @@ fn shortcut_grid(p: &Palette, entries: Vec<(&'static str, &'static str, String)>
         // another command has the same keys: both are marked, hovering says which
         let clash = conflicts.get(&action).map(|other| format!("{} {}", t!("Aynı kısayol:"), crate::i18n::t(other)));
         let waiting = capturing == Some(action.as_str());
+        let named_keys = crate::keymap_editor::row_keys(&action, keys, custom.as_deref());
         let shown: SharedString = if waiting {
             t!("Tuşlara basın…").into()
-        } else if let Some(k) = &custom {
-            crate::keymap_editor::pretty(k).into()
-        } else if keys.is_empty() {
+        } else if named_keys.is_empty() {
             "—".into()
         } else {
-            keys.into()
+            named_keys.clone().into()
         };
         // the search finds the command by its name and by its keys (issue 2186: these rows are not made by the card
         // builders, so nothing else put them in the index)
         let named = crate::i18n::t(label);
-        let named_keys = custom.as_deref().map(crate::keymap_editor::pretty).unwrap_or_else(|| keys.to_string());
         note_setting(named, (!named_keys.is_empty()).then_some(named_keys.as_str()));
         // (the search lists every command, whatever the filter box holds)
         if !collecting() && !filter.shows(&action, named, &named_keys) {
@@ -7443,17 +7442,17 @@ fn shortcut_group(action: &str) -> Option<usize> {
         "NewTab" | "OpenSelectedInNewTab" | "NewWindow" | "CloseTab" | "NextTab" | "PrevTab" | "DuplicateTab" | "CloseOtherTabs" | "CloseAllTabs" | "CloseTabsToRight"
         | "CloseTabsToLeft" | "ReopenClosedTab" | "SearchTabs" | "OpenInNewWindow" | "SaveSession" | "NextRecentTab" | "PrevRecentTab" => 0,
         "GoBack" | "GoForward" | "GoUp" | "GoHome" | "GoSettings" | "GoRecycleBin" | "FocusAddress" | "FocusSearch" | "ToggleFilter"
-        | "DrivePickerLeft" | "DrivePickerRight" | "GoToFolderAlias" | "SearchFolderHistory" | "QuickJump" | "Refresh" | "ShowContextMenu" => 1,
+        | "DrivePickerLeft" | "DrivePickerRight" | "GoToFolderAlias" | "SearchFolderHistory" | "QuickJump" | "Refresh" | "ShowContextMenu" | "ToggleCommandPalette" => 1,
         "ToggleHidden" | "ViewDetails" | "ViewGrid" | "ViewColumns" | "ViewCards" | "ViewList" | "ViewPhotos" | "ZoomIn" | "ZoomOut" | "ToggleShelf" | "ToggleBookmarksBar"
         | "ToggleFullscreen" | "ToggleAlwaysOnTop" | "ToggleCompactOverlay" | "TogglePreview" | "ToggleSidebar" | "ToggleTheme"
-        | "ToggleAllGroups" | "ToggleSingleClick" => 2,
+        | "ToggleAllGroups" | "ToggleSingleClick" | "ToggleToolbar" => 2,
         a if a.starts_with("Sort") => 3,
         "ToggleDualPane" | "SwitchPane" | "ComparePanes" | "CompareContents" | "CompareSubfolders" | "SelectCompareDifferences"
         | "SplitPaneSideBySide" | "SplitPaneStacked" | "CloseActivePane" | "ShowInOtherPane" | "CopyToOtherPane" | "MoveToOtherPane" => 4,
         "SelectAll" | "InvertSelection" | "ToggleSelection" => 5,
         "NewFolder" | "NewTextFile" | "DownloadFromLink" | "CopyItems" | "CutItems" | "PasteItems" | "PasteIntoSelected" | "PasteShortcut"
         | "DeleteItems" | "DeletePermanently" | "RenameItem" | "DuplicateItems" | "Undo" | "CopyPath" | "CopyName" | "CopyNameWithoutExtension"
-        | "OpenWith" | "Properties" | "AddToShelf" | "RotateRight" | "RotateLeft" => 6,
+        | "OpenWith" | "Properties" | "AddToShelf" | "RotateRight" | "RotateLeft" | "Redo" | "CopyPathQuoted" | "OpenInDirectLook" => 6,
         "OpenTerminal" | "OpenTerminalAdmin" | "OpenInIde" | "EditFiles" | "OrganizeFolder" | "MapNetworkDrive" | "DisconnectNetworkDrive"
         | "RestartApp" => 7,
         _ => return None,
@@ -10499,6 +10498,7 @@ mod search_tests {
         let titles = |q: &str| matching(all.clone(), q).into_iter().map(|f| f.title).collect::<Vec<_>>();
         assert!(titles("kopyala").iter().any(|t| t == "Kopyala"), "a command by its name: {:?}", titles("kopyala"));
         assert!(titles("ctrl+c").iter().any(|t| t == "Kopyala"), "a command by its keys: {:?}", titles("ctrl+c"));
+        assert!(titles("ctrl+insert").iter().any(|t| t == "Kopyala"));
         assert!(all.iter().all(|f| f.sub == Sub::Shortcuts), "every row is on the keyboard page");
         assert_eq!(all.len(), count);
     }
@@ -10532,7 +10532,7 @@ mod search_tests {
         crate::command_palette::shortcut_entries()
             .into_iter()
             .filter(|(label, keys, action)| {
-                let keys = custom(action).map(|k| crate::keymap_editor::pretty(&k)).unwrap_or_else(|| keys.to_string());
+                let keys = crate::keymap_editor::row_keys(action, keys, custom(action).as_deref());
                 filter.shows(action, crate::i18n::t(label), &keys)
             })
             .map(|(_, _, action)| action)
@@ -10562,6 +10562,9 @@ mod search_tests {
             assert_eq!(filtered(&mut f, "", &none).len(), crate::command_palette::shortcut_entries().len());
             assert!(filtered(&mut f, "no such command", &none).is_empty());
             assert_eq!(filtered(&mut f, "f5", &none), ["Refresh", "CopyToOtherPane"]);
+            assert_eq!(filtered(&mut f, "ctrl+r", &none), ["Refresh"]);
+            assert_eq!(filtered(&mut f, "ctrl+shift+p", &none), ["ToggleCommandPalette"]);
+            assert_eq!(filtered(&mut f, "directlook", &none), ["OpenInDirectLook"]);
             // Refresh moved to F9, and Properties without any shortcut: neither is found by the keys it had
             let own = |a: &str| match a {
                 "Refresh" => Some("f9".to_string()),
@@ -10571,6 +10574,7 @@ mod search_tests {
             let mut f = super::ShortcutFilter::default();
             assert_eq!(filtered(&mut f, "f9", &own), ["Refresh"]);
             assert_eq!(filtered(&mut f, "f5", &own), ["CopyToOtherPane"]);
+            assert!(filtered(&mut f, "ctrl+r", &own).is_empty());
             assert!(!filtered(&mut f, "alt+enter", &own).contains(&"Properties".to_string()));
         });
     }

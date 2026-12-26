@@ -249,18 +249,12 @@ const MENU_KEYS: &[(&str, &str)] = &[
 ];
 
 /// The commands Settings' list does not have whose built-in keys (`actions::bind`) a custom shortcut takes over, as it is bound
-/// everywhere (issue 5006: F1 recorded for New tab, and the command palette lost it without a word): (name, keys as shown,
+/// everywhere (issue 5006): (name, keys as shown,
 /// action name). Compared with the listed ones by [`conflicts`]; the page has no rows for them.
 const UNLISTED_KEYS: &[(&str, &str, &str)] = &[
-    ("Komut paleti", "F1", "ToggleCommandPalette"),
-    ("Komut paleti", "Ctrl+Shift+P", "ToggleCommandPalette"),
     ("Aç", "Enter", "OpenSelected"),
-    ("DirectLook'ta aç", "Ctrl+Enter", "OpenInDirectLook"),
-    ("Yinele", "Ctrl+Y", "Redo"),
-    ("Tırnak içinde kopyala", "Ctrl+Alt+C", "CopyPathQuoted"),
     ("Sonraki alana geç", "Tab", "FocusNextPane"),
     ("Önceki alana geç", "Shift+Tab", "FocusPrevPane"),
-    ("Araç çubuğu", "Ctrl+Shift+B", "ToggleToolbar"),
     ("Numaralı sekmeye geç", "Ctrl+1", "SelectTab1"),
     ("Numaralı sekmeye geç", "Ctrl+2", "SelectTab2"),
     ("Numaralı sekmeye geç", "Ctrl+3", "SelectTab3"),
@@ -288,9 +282,10 @@ const UNLISTED_KEYS: &[(&str, &str, &str)] = &[
     ("Seçimi genişletme", "Shift+PageDown", "ExtendPageDown"),
 ];
 
-/// The other built-in keys (`actions::bind`) of commands Settings' list shows with one shortcut: (keys as shown, action name). A custom
+/// The other built-in keys (`actions::bind`) of commands in Settings: (keys as shown, action name). A custom
 /// shortcut on them takes them over like the shown ones (issue 6322: Ctrl+R recorded for Recycle Bin, and Refresh lost it without a word).
 const SECOND_KEYS: &[(&str, &str)] = &[
+    ("Ctrl+Shift+P", "ToggleCommandPalette"),
     ("Ctrl+R", "Refresh"),
     ("Ctrl+D", "DeleteItems"),
     ("Ctrl+Insert", "CopyItems"),
@@ -304,6 +299,17 @@ const SECOND_KEYS: &[(&str, &str)] = &[
     ("Back", "GoBack"),
     ("Forward", "GoForward"),
 ];
+
+/// A custom shortcut replaces both defaults, including in the Settings search index (issue 6322).
+pub fn row_keys(action: &str, primary: &str, custom: Option<&str>) -> String {
+    if let Some(keys) = custom {
+        return pretty(keys);
+    }
+    match SECOND_KEYS.iter().find(|(_, a)| *a == action) {
+        Some((other, _)) => format!("{primary} / {other}"),
+        None => primary.to_string(),
+    }
+}
 
 /// The keys a menu shows beside a command it lists with its built-in keys `built_in` ("Ctrl+Shift+C"): the user's own when Settings ›
 /// Keyboard shortcuts gave the command some (they replace the built-in ones, `actions::bind_defaults`), else `built_in`.
@@ -430,10 +436,10 @@ mod tests {
 
     #[test]
     fn the_commands_whose_keys_menus_show_are_commands_settings_lists() {
-        // (the action names a renamed command would no longer match; "Open" and "Redo" are not in Settings' list: they keep their keys)
+        // Open keeps its keys outside Settings.
         let entries = crate::command_palette::shortcut_entries();
         for (_, action) in super::MENU_KEYS {
-            assert!(entries.iter().any(|(_, _, a)| a == action) || ["OpenSelected", "Redo"].contains(action), "{action}");
+            assert!(entries.iter().any(|(_, _, a)| a == action) || *action == "OpenSelected", "{action}");
         }
     }
 
@@ -530,9 +536,16 @@ mod tests {
         }
     }
 
-    /// Issue 5006: F1 recorded for New tab takes it from the command palette, which Settings' list does not have.
     #[test]
-    fn a_custom_shortcut_on_an_unlisted_commands_keys_is_reported() {
+    fn settings_shows_both_defaults_until_the_command_is_changed() {
+        assert_eq!(super::row_keys("Refresh", "F5", None), "F5 / Ctrl+R");
+        assert_eq!(super::row_keys("Refresh", "F5", Some("f9")), "F9");
+        assert_eq!(super::row_keys("Refresh", "F5", Some(&super::cleared_key("Refresh"))), "—");
+    }
+
+    /// Issue 5006: F1 recorded for New tab takes it from the command palette.
+    #[test]
+    fn a_custom_shortcut_on_the_command_palettes_keys_is_reported() {
         let entries = crate::command_palette::shortcut_entries();
         assert!(super::conflicts(&entries, &|_: &str| None).is_empty());
         let f1 = |a: &str| (a == "NewTab").then(|| "f1".to_string());
