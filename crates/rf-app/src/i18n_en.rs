@@ -497,6 +497,7 @@ pub const EN: &[(&str, &str)] = &[
     ("The network place could not be opened. Check the address and try again.", "The network place could not be opened. Check the address and try again."),
     ("Could not disconnect the network place", "Could not disconnect the network place"),
     ("Disconnect", "Disconnect"),
+    ("The share is connected, but this folder is not in it any more. It may have been moved, renamed or deleted.", "The share is connected, but this folder is not in it any more. It may have been moved, renamed or deleted."),
     ("This place asks for a password. It is used for this connection only and is not saved. To sign in as another user, put the name in the address: smb://name@server/share", "This place asks for a password. It is used for this connection only and is not saved. To sign in as another user, put the name in the address: smb://name@server/share"),
     ("This server asks for a password. Refresh to sign in.", "This server asks for a password. Refresh to sign in."),
     ("This place asks for a password. It is used for this connection only and is not saved.", "This place asks for a password. It is used for this connection only and is not saved."),

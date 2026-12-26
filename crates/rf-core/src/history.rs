@@ -252,7 +252,18 @@ pub fn pin_name(p: &Path) -> String {
         let (server, share) = rest.split_once('\\')?;
         (!server.is_empty() && !share.is_empty() && !share.contains('\\')).then(|| share.to_string())
     });
-    share.unwrap_or_else(|| display_name(p))
+    share.or_else(|| address_name(p)).unwrap_or_else(|| display_name(p))
+}
+
+/// The name in a network address kept as a path (`smb://nas/docs/Relat%C3%B3rios` → "Relatórios", issue 6358); the server's without
+/// the user, and so without a password written there. `None` for anything else.
+pub fn address_name(p: &Path) -> Option<String> {
+    let rest = p.to_str()?.strip_prefix("smb://")?.trim_end_matches('/');
+    match rest.rsplit_once('/') {
+        // (a + in a name is a +, not the space it is in a search)
+        Some((_, name)) => Some(percent_decode(&name.replace('+', "%2B"))),
+        None => rest.rsplit('@').next().filter(|s| !s.is_empty()).map(str::to_string),
+    }
 }
 
 /// "C:\" → "C:", "C:\Users\x" → "x"; on Unix "/" stays "/".
@@ -857,5 +868,14 @@ mod unix_tests {
         assert_eq!(display_name(Path::new("/")), "/");
         assert_eq!(display_name(Path::new("/Users/ali/Öğrenci")), "Öğrenci");
         assert_eq!(display_name(Path::new("/Volumes/Yedek/")), "Yedek");
+    }
+
+    #[test]
+    fn a_pinned_network_address_reads_as_a_name() {
+        assert_eq!(pin_name(Path::new("smb://ana@nas:4450/docs/Relat%C3%B3rios%20%231")), "Relatórios #1");
+        assert_eq!(pin_name(Path::new("smb://nas/docs/a+b%2525")), "a+b%25");
+        assert_eq!(pin_name(Path::new("smb://nas/docs/")), "docs");
+        assert_eq!(pin_name(Path::new("smb://ana:secret@nas/")), "nas");
+        assert_eq!(pin_name(Path::new("/home/ana/50%25")), "50%25");
     }
 }

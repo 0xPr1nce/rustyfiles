@@ -3214,6 +3214,12 @@ impl FolderView {
     }
 
     pub fn navigate(&mut self, to: Location, cx: &mut Context<Self>) {
+        // a pinned folder of a network share (Home's tile, a bookmark) is no path: the window connects the share first (issue 6358)
+        #[cfg(target_os = "linux")]
+        if let Some(address) = to.path().and_then(crate::workspace::network_pin::in_pin) {
+            cx.emit(FolderEvent::ConnectNetwork(address, None));
+            return;
+        }
         // Settings → "This PC opens Home": the drives are on Home too (and This PC is never put in the history)
         let to = if this_pc_to_home(cx.global::<crate::settings::Settings>().this_pc_opens_home, &to) { Location::Home } else { to };
         // the subfolders of a compared tab: the other pane opens the same folder (`compare::compare_follow`), once this one is done
@@ -11111,7 +11117,8 @@ impl FolderView {
         crate::sound_tiles::stop(cx);
         // Home's recent item, from rustyfiles' menu on it
         if let Some(path) = self.home_target() {
-            if path.is_dir() {
+            // (a pinned network address is no path to look at: `navigate` connects its share, issue 6358)
+            if crate::workspace::network_pin::opens_as_folder(&path) {
                 self.navigate(Location::Path(path), cx);
             } else {
                 open_in_background(path, cx);
