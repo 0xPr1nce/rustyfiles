@@ -1233,6 +1233,28 @@ mod tests {
         }
     }
 
+    /// Issue 6454: the saved copy of a file opened from a protected archive takes its place there, still protected.
+    #[test]
+    fn a_saved_file_takes_its_place_in_a_protected_archive() {
+        for (format, name) in [(Format::Zip, "p.zip"), (Format::SevenZ, "p.7z")] {
+            let (out, arch) = build(Some(format), name, Some("gizli"));
+            let o = opts(Some("gizli"));
+            let before = names(&arch, &o);
+            let copy = out.join("copy").join("b.txt");
+            fs::create_dir_all(copy.parent().unwrap()).unwrap();
+            fs::write(&copy, b"degisti").unwrap();
+            add_with(&arch, &[copy], "proje/sub", &o, &|_| crate::Taken::Replace, &mut |_| {}, &|| false).unwrap();
+            let sorted = |mut v: Vec<String>| { v.sort(); v };
+            assert_eq!(sorted(names(&arch, &o)), sorted(before), "{name}");
+            let to = out.join("to");
+            extract_with(&arch, &to, &o, &mut |_| {}, &|| false).unwrap();
+            assert_eq!(fs::read(to.join("proje/sub/b.txt")).unwrap(), b"degisti");
+            assert_eq!(fs::read(to.join("proje/a.txt")).unwrap(), b"merhaba");
+            assert!(extract_with(&arch, &out.join("no"), &opts(None), &mut |_| {}, &|| false).is_err(), "{name} is still protected");
+            let _ = fs::remove_dir_all(&out);
+        }
+    }
+
     #[test]
     fn rename_keeps_zip_encryption() {
         check_encrypted(Some(Format::Zip), "e.zip");
