@@ -1,6 +1,6 @@
 <p align="center">
   <b>简体中文</b> ·
-  <a href="README.md">English</a> ·
+  <a href="../../README.md">English</a> ·
   <a href="README.zh-TW.md">繁體中文</a> ·
   <a href="README.ja.md">日本語</a> ·
   <a href="README.de.md">Deutsch</a> ·
@@ -22,9 +22,9 @@
   <a href="README.nl.md">Nederlands</a>
 </p>
 
-<p align="center"><sub>本文为译文，以英文版 <a href="README.md">README</a> 为准。</sub></p>
+<p align="center"><sub>本文为译文，以英文版 <a href="../../README.md">README</a> 为准。</sub></p>
 
-<img alt="rustyfiles：一款永不卡顿的 Windows 和 macOS 文件管理器。使用 Rust 编写。图中为 rustyfiles 窗口显示一个含 100,000 个文件的文件夹，打开耗时 105 毫秒" src="docs/readme/cover.png" width="100%">
+<img alt="rustyfiles：一款永不卡顿的 Windows 和 macOS 文件管理器。使用 Rust 编写。图中为 rustyfiles 窗口显示一个含 100,000 个文件的文件夹，打开耗时 105 毫秒" src="cover.png" width="100%">
 
 <p align="center">
   <b>一款从不被磁盘拖住的文件管理器。</b><br>
@@ -48,7 +48,7 @@
   <img alt="macOS 26，Apple 芯片与 Intel，测试版" src="https://img.shields.io/badge/macOS_26-Apple_silicon_and_Intel_(beta)-3d3d44?labelColor=232326">
   <img alt="Linux，x86-64 与 ARM，测试版" src="https://img.shields.io/badge/Linux-x86--64_%7C_ARM_(beta)-3d3d44?labelColor=232326">
   <a href="https://github.com/gelenmedya/rustyfiles/releases/latest"><img alt="每个版本都会在 VirusTotal 上扫描：报告链接位于其发布说明末尾" src="https://img.shields.io/badge/VirusTotal-every_release_scanned-3d3d44?labelColor=232326"></a>
-  <a href="LICENSE"><img alt="MIT 许可证" src="https://img.shields.io/badge/license-MIT-3d3d44?labelColor=232326"></a>
+  <a href="../../LICENSE"><img alt="MIT 许可证" src="https://img.shields.io/badge/license-MIT-3d3d44?labelColor=232326"></a>
 </p>
 
 <p align="center">
@@ -101,15 +101,15 @@
 </table>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/projects-dark.png">
-  <img alt="rustyfiles 以详细信息视图显示“项目”文件夹，带有标签页、面包屑导航栏，侧边栏中固定了若干文件夹；窗口是覆盖在桌面壁纸上的玻璃效果" src="docs/readme/projects-light.png" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="projects-dark.png">
+  <img alt="rustyfiles 以详细信息视图显示“项目”文件夹，带有标签页、面包屑导航栏，侧边栏中固定了若干文件夹；窗口是覆盖在桌面壁纸上的玻璃效果" src="projects-light.png" width="100%">
 </picture>
 
 <sub>Windows 版，启用 HyperGlass 背景（仅限 GPU，设置 › 外观）。默认是 Mica，与资源管理器相同。</sub>
 
 ## 速度有多快
 
-<img alt="打开文件夹：rustyfiles 与文件资源管理器、Files、Arke 和 Sigma 的对比" src="docs/readme/compare-speed.png" width="100%">
+<img alt="打开文件夹：rustyfiles 与文件资源管理器、Files、Arke 和 Sigma 的对比" src="compare-speed.png" width="100%">
 
 打开含 100,000 个文件的文件夹，rustyfiles 在后台运行时（设置 › 高级）只需 101 毫秒，冷启动应用时也只需 237 毫秒；
 文件资源管理器需要 1.15 秒。在我们测量过的所有文件管理器中（包括 Arke），rustyfiles 在每个文件夹上都是最快的，无论是冷启动还是在后台运行。
@@ -212,7 +212,7 @@ rustyfiles 运行期间，文件夹监视器会保持索引为最新；两次运
 
 #### 复制
 
-<img alt="复制：rustyfiles 与文件资源管理器、robocopy、FastCopy 和 TeraCopy 的对比" src="docs/readme/copy-speed.png" width="100%">
+<img alt="复制：rustyfiles 与文件资源管理器、robocopy、FastCopy 和 TeraCopy 的对比" src="copy-speed.png" width="100%">
 
 从一块 NVMe SSD 复制到另一块（C: 到 E:），每个工具都计时到它显示完成为止，取三次的中位数：
 
@@ -297,7 +297,7 @@ Windows 已识别的云盘文件夹（OneDrive、Proton Drive、Dropbox、MEGA �
 
 </details>
 
-<img alt="rustyfiles 以网格视图显示 Windows 壁纸文件夹，其中一张被选中，并在右侧的预览窗格中显示，背景为 HyperGlass" src="docs/readme/grid.png" width="100%">
+<img alt="rustyfiles 以网格视图显示 Windows 壁纸文件夹，其中一张被选中，并在右侧的预览窗格中显示，背景为 HyperGlass" src="grid.png" width="100%">
 
 ## DirectLook
 
@@ -308,7 +308,7 @@ Windows 已识别的云盘文件夹（OneDrive、Proton Drive、Dropbox、MEGA �
 
 将文件和文件夹发送到同一网络中你其他电脑上的 rustyfiles，其方式类似 AirDrop：右键 › **用 Ferry 发送**。默认关闭，需在 设置 › Ferry 中开启。
 
-<img alt="设置 › Ferry，显示两台附近的设备：一台已配对的 Windows 电脑及其实测速度，以及一台 MacBook 及其估算速度；Windows 通知询问是否接受来自 MacBook 的文件，状态栏显示某次传输进度为 61%" src="docs/readme/ferry.png" width="100%">
+<img alt="设置 › Ferry，显示两台附近的设备：一台已配对的 Windows 电脑及其实测速度，以及一台 MacBook 及其估算速度；Windows 通知询问是否接受来自 MacBook 的文件，状态栏显示某次传输进度为 61%" src="ferry.png" width="100%">
 
 <sub>设置 › Ferry 的示意图，设备为虚构，文字与布局均来自应用本身。</sub>
 
@@ -320,7 +320,7 @@ Windows 已识别的云盘文件夹（OneDrive、Proton Drive、Dropbox、MEGA �
 - 你可以选择谁能看到你的电脑：无人、已配对的设备（默认），或十分钟内对所有人可见。在 设置 › Ferry 打开期间，所有人都能看到你的电脑，以便新设备能够找到它。
 - 中断的传输会从中断处继续，每个文件都要先通过校验，才会落定为最终文件名。接收到的文件会被标记为已下载，因此如果其中某个程序要运行，SmartScreen 会先询问。
 - 每台设备都会显示估算速度，**测试速度** 会在几秒内双向测量速度。
-- macOS 应用使用相同的协议，协议说明见 [docs/nearby-protocol.md](docs/nearby-protocol.md)。Windows 防火墙可能会询问是否允许 Ferry：请允许其在专用网络中通信。
+- macOS 应用使用相同的协议，协议说明见 [docs/nearby-protocol.md](../nearby-protocol.md)。Windows 防火墙可能会询问是否允许 Ferry：请允许其在专用网络中通信。
 
 </details>
 
@@ -347,7 +347,7 @@ rustyfiles 自己的下载管理器，以附加组件形式提供：设置 › �
 默认关闭，各有单独的开关。Dock 和桌面不再是实验功能；下文的外壳模式仍是实验功能。欢迎反馈你发现的问题。
 在运行 rustyfiles 的四种方式中（设置 › 常规 › rustyfiles 如何运行），前三种里资源管理器会继续在后台运行，Windows 的任何内容都不会在磁盘上被删除或替换。第四种，把 rustyfiles 用作 Windows 外壳（实验功能），登录时不会启动资源管理器；出问题时，一个小小的守护程序会把资源管理器还给你，卸载后一切恢复原状。
 
-<img alt="一个桌面，底部是 rustyfiles Dock（三个玻璃岛：开始与搜索、固定和运行中的应用、托盘与时钟），左侧展开着 Dock 的开始面板，显示固定的应用和最近的文件；中间是 HyperSearch，显示搜索 adobe 找到的应用；右侧是控制中心，包含 Wi-Fi、蓝牙、以太网、正在播放的歌曲、音量和亮度" src="docs/readme/shell.png" width="100%">
+<img alt="一个桌面，底部是 rustyfiles Dock（三个玻璃岛：开始与搜索、固定和运行中的应用、托盘与时钟），左侧展开着 Dock 的开始面板，显示固定的应用和最近的文件；中间是 HyperSearch，显示搜索 adobe 找到的应用；右侧是控制中心，包含 Wi-Fi、蓝牙、以太网、正在播放的歌曲、音量和亮度" src="shell.png" width="100%">
 
 <sub>开始菜单、HyperSearch 与控制中心，由同一桌面的三张截图拼合而成（它们不会同时打开）。</sub>
 
@@ -491,7 +491,7 @@ cd rustyfiles
 | `crates/rf-launcher` | 安装程序放在应用旁边的小型 `rustyfiles.exe` |
 | `crates/rf-linux` | Linux 版，进行中 |
 | `crates/rf-player` | DirectLook 的视频与音频播放器 |
-| `crates/rustdecoder` | 我们自研的视频引擎，仍在开发中：支持 MP4/MOV 与 MKV/WebM；H.264、HEVC、VP9 和 AV1 通过 D3D11 Video 在显卡上解码，在其测试中与 ffmpeg / dav1d 逐位一致；ProRes 与 DNxHR 在 CPU 上解码；音频以及音视频同步（[设计文档](docs/design/rustdecoder.md)） |
+| `crates/rustdecoder` | 我们自研的视频引擎，仍在开发中：支持 MP4/MOV 与 MKV/WebM；H.264、HEVC、VP9 和 AV1 通过 D3D11 Video 在显卡上解码，在其测试中与 ffmpeg / dav1d 逐位一致；ProRes 与 DNxHR 在 CPU 上解码；音频以及音视频同步（[设计文档](../design/rustdecoder.md)） |
 | `macos/`，`crates/rf-mac` | macOS 应用（AppKit）及其与 Rust 核心之间的桥接 |
 
 Windows 界面使用 [GPUI](https://gpui.rs) 构建，这是 Zed 编辑器背后的框架。其 Windows 层是一个分支，增加了 GPU/CPU 切换功能：
@@ -596,8 +596,8 @@ rarchive 的 RAR 格式知识则来自 Alexander Roshal 的 UnRAR 源代码。
 - 提交者与审查者：[gelenmedya](https://github.com/gelenmedya)。其他贡献者的 Pull Request 在合并前由其审查。
 - 批准者：[gelenmedya](https://github.com/gelenmedya)。
 
-隐私：rustyfiles 没有任何遥测。除非用户或安装、运行本程序的人明确要求，本程序不会向其他联网系统传输任何信息。它可能建立的连接以及如何逐一关闭，列在[隐私政策](PRIVACY.md)中。
+隐私：rustyfiles 没有任何遥测。除非用户或安装、运行本程序的人明确要求，本程序不会向其他联网系统传输任何信息。它可能建立的连接以及如何逐一关闭，列在[隐私政策](../../PRIVACY.md)中。
 
 ## 许可证
 
-MIT，见 [LICENSE](LICENSE)。GPUI 分支在其自有仓库中保留 Zed 的 Apache-2.0 许可证。
+MIT，见 [LICENSE](../../LICENSE)。GPUI 分支在其自有仓库中保留 Zed 的 Apache-2.0 许可证。

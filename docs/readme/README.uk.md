@@ -1,6 +1,6 @@
 <p align="center">
   <b>Українська</b> ·
-  <a href="README.md">English</a> ·
+  <a href="../../README.md">English</a> ·
   <a href="README.zh-CN.md">简体中文</a> ·
   <a href="README.zh-TW.md">繁體中文</a> ·
   <a href="README.ja.md">日本語</a> ·
@@ -22,9 +22,9 @@
   <a href="README.nl.md">Nederlands</a>
 </p>
 
-<p align="center"><sub>Це переклад; основним є англійський <a href="README.md">README</a>.</sub></p>
+<p align="center"><sub>Це переклад; основним є англійський <a href="../../README.md">README</a>.</sub></p>
 
-<img alt="rustyfiles: файловий менеджер для Windows і macOS, який ніколи не зависає. Написаний на Rust. Намальований як вікно rustyfiles з папкою на 100,000 файлів, відкритою за 105 мс" src="docs/readme/cover.png" width="100%">
+<img alt="rustyfiles: файловий менеджер для Windows і macOS, який ніколи не зависає. Написаний на Rust. Намальований як вікно rustyfiles з папкою на 100,000 файлів, відкритою за 105 мс" src="cover.png" width="100%">
 
 <p align="center">
   <b>Файловий менеджер, який ніколи не чекає на диск.</b><br>
@@ -48,7 +48,7 @@
   <img alt="macOS 26 на Apple silicon та Intel, бета" src="https://img.shields.io/badge/macOS_26-Apple_silicon_and_Intel_(beta)-3d3d44?labelColor=232326">
   <img alt="Linux, x86-64 та ARM, бета" src="https://img.shields.io/badge/Linux-x86--64_%7C_ARM_(beta)-3d3d44?labelColor=232326">
   <a href="https://github.com/gelenmedya/rustyfiles/releases/latest"><img alt="Кожен реліз перевіряється на VirusTotal: посилання на звіти є в кінці його опису" src="https://img.shields.io/badge/VirusTotal-every_release_scanned-3d3d44?labelColor=232326"></a>
-  <a href="LICENSE"><img alt="Ліцензія MIT" src="https://img.shields.io/badge/license-MIT-3d3d44?labelColor=232326"></a>
+  <a href="../../LICENSE"><img alt="Ліцензія MIT" src="https://img.shields.io/badge/license-MIT-3d3d44?labelColor=232326"></a>
 </p>
 
 <p align="center">
@@ -106,15 +106,15 @@
 </table>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/projects-dark.png">
-  <img alt="rustyfiles показує папку Projects у табличному поданні: вкладки, рядок шляху та закріплені папки на бічній панелі; вікно зроблене зі скла поверх шпалер робочого стола" src="docs/readme/projects-light.png" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="projects-dark.png">
+  <img alt="rustyfiles показує папку Projects у табличному поданні: вкладки, рядок шляху та закріплені папки на бічній панелі; вікно зроблене зі скла поверх шпалер робочого стола" src="projects-light.png" width="100%">
 </picture>
 
 <sub>Windows із тлом HyperGlass, лише GPU (Налаштування › Оформлення). Стандартне тло: Mica, як у Провіднику.</sub>
 
 ## Наскільки швидко
 
-<img alt="Відкривання папок: rustyfiles проти Провідника, Files, Arke та Sigma" src="docs/readme/compare-speed.png" width="100%">
+<img alt="Відкривання папок: rustyfiles проти Провідника, Files, Arke та Sigma" src="compare-speed.png" width="100%">
 
 Папка на 100,000 файлів відкривається за 101 мс, коли rustyfiles працює у фоні (Налаштування › Розширені), і за 237 мс при
 холодному запуску програми; Провіднику потрібно 1.15 с. rustyfiles виявився найшвидшим з усіх файлових менеджерів, які ми вимірювали, включно з Arke,
@@ -230,7 +230,7 @@ rustyfiles веде індекс імен локальних дисків і в�
 
 #### Копіювання
 
-<img alt="Копіювання: rustyfiles проти Провідника, robocopy, FastCopy та TeraCopy" src="docs/readme/copy-speed.png" width="100%">
+<img alt="Копіювання: rustyfiles проти Провідника, robocopy, FastCopy та TeraCopy" src="copy-speed.png" width="100%">
 
 З одного NVMe SSD на інший (з C: на E:), час кожного інструмента до повідомлення про завершення, медіана трьох запусків:
 
@@ -357,7 +357,7 @@ Files, а далі перекладені машинно. Назви й текс
 
 </details>
 
-<img alt="rustyfiles показує папку зі шпалерами Windows у поданні «сітка», одну з них вибрано й показано на панелі перегляду праворуч, на тлі HyperGlass" src="docs/readme/grid.png" width="100%">
+<img alt="rustyfiles показує папку зі шпалерами Windows у поданні «сітка», одну з них вибрано й показано на панелі перегляду праворуч, на тлі HyperGlass" src="grid.png" width="100%">
 
 ## DirectLook
 
@@ -372,7 +372,7 @@ Files, а далі перекладені машинно. Назви й текс
 Надсилайте файли й папки в rustyfiles на інших своїх комп'ютерах у тій самій мережі, так, як це робить
 AirDrop: клацання правою кнопкою › **Надіслати через Ferry**. Вимкнено, доки ви не ввімкнете його в Налаштування › Ferry.
 
-<img alt="Налаштування › Ferry з двома пристроями поблизу: спареним ПК з Windows із виміряною швидкістю та MacBook з орієнтовною; сповіщення Windows запитує, чи прийняти файли з MacBook, а в рядку стану видно передавання на 61 відсотку" src="docs/readme/ferry.png" width="100%">
+<img alt="Налаштування › Ferry з двома пристроями поблизу: спареним ПК з Windows із виміряною швидкістю та MacBook з орієнтовною; сповіщення Windows запитує, чи прийняти файли з MacBook, а в рядку стану видно передавання на 61 відсотку" src="ferry.png" width="100%">
 
 <sub>Малюнок сторінки Налаштування › Ferry з вигаданими пристроями, зі словами та компонуванням самої програми.</sub>
 
@@ -389,7 +389,7 @@ AirDrop: клацання правою кнопкою › **Надіслати �
   своє ім'я. Отримані файли позначаються як завантажені, тож SmartScreen запитає, перш ніж програма з-поміж них
   запуститься.
 - Для кожного пристрою показано орієнтовну швидкість, а кнопка **Перевірити швидкість** за кілька секунд вимірює її в обох напрямках.
-- Програма для macOS говорить тим самим протоколом, описаним у [docs/nearby-protocol.md](docs/nearby-protocol.md).
+- Програма для macOS говорить тим самим протоколом, описаним у [docs/nearby-protocol.md](../nearby-protocol.md).
   Брандмауер Windows може запитати про Ferry: дозвольте його для приватних мереж.
 
 </details>
@@ -427,7 +427,7 @@ rustyfiles) Провідник і далі працює під ним, і ніщ
 четвертому, коли rustyfiles є оболонкою Windows (експериментально), під час входу Провідник не запускається; невеликий сторож повертає Провідник,
 якщо щось піде не так, а видалення програми повертає все на місце.
 
-<img alt="Робочий стіл із Dock від rustyfiles унизу (три острови: «Пуск» і пошук, закріплені та запущені програми, область сповіщень і годинник), ліворуч відкрита панель «Пуск» Dock із закріпленими програмами та нещодавніми файлами, посередині HyperSearch зі знайденими за запитом adobe програмами, а праворуч центр керування з Wi-Fi, Bluetooth, Ethernet, піснею, що грає, гучністю та яскравістю" src="docs/readme/shell.png" width="100%">
+<img alt="Робочий стіл із Dock від rustyfiles унизу (три острови: «Пуск» і пошук, закріплені та запущені програми, область сповіщень і годинник), ліворуч відкрита панель «Пуск» Dock із закріпленими програмами та нещодавніми файлами, посередині HyperSearch зі знайденими за запитом adobe програмами, а праворуч центр керування з Wi-Fi, Bluetooth, Ethernet, піснею, що грає, гучністю та яскравістю" src="shell.png" width="100%">
 
 <sub>«Пуск», HyperSearch і центр керування, складені з трьох знімків того самого робочого стола (одночасно вони не відкриваються).</sub>
 
@@ -613,7 +613,7 @@ cd rustyfiles
 | `crates/rf-launcher` | Невеликий `rustyfiles.exe`, який інсталятор кладе поруч із програмою |
 | `crates/rf-linux` | Порт для Linux, у розробці |
 | `crates/rf-player` | Відео- та аудіопрогравач DirectLook |
-| `crates/rustdecoder` | Наш власний відеорушій, у розробці: MP4/MOV та MKV/WebM; H.264, HEVC, VP9 та AV1 декодуються на відеокарті через D3D11 Video, біт у біт як ffmpeg / dav1d у його тестах; ProRes та DNxHR на CPU; аудіо та синхронізація A/V ([проєкт](docs/design/rustdecoder.md)) |
+| `crates/rustdecoder` | Наш власний відеорушій, у розробці: MP4/MOV та MKV/WebM; H.264, HEVC, VP9 та AV1 декодуються на відеокарті через D3D11 Video, біт у біт як ffmpeg / dav1d у його тестах; ProRes та DNxHR на CPU; аудіо та синхронізація A/V ([проєкт](../design/rustdecoder.md)) |
 | `macos/`, `crates/rf-mac` | Програма для macOS (AppKit) та її міст до ядра на Rust |
 
 Інтерфейс для Windows побудовано на [GPUI](https://gpui.rs), фреймворку, на якому працює редактор Zed. Його
@@ -737,8 +737,8 @@ DirectLook наслідує ідею Quick Look з macOS та [QuickLook](https:
 
 Конфіденційність: у rustyfiles немає телеметрії. Ця програма не передаватиме жодної інформації іншим мережевим системам, якщо цього прямо
 не запитає користувач або особа, яка її встановлює чи нею керує. З'єднання, які вона може встановлювати, і як вимкнути кожне з них, перелічені в
-[політиці конфіденційності](PRIVACY.md).
+[політиці конфіденційності](../../PRIVACY.md).
 
 ## Ліцензія
 
-MIT, див. [LICENSE](LICENSE). Форк GPUI зберігає ліцензію Apache-2.0 від Zed у власному репозиторії.
+MIT, див. [LICENSE](../../LICENSE). Форк GPUI зберігає ліцензію Apache-2.0 від Zed у власному репозиторії.

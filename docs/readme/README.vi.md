@@ -1,6 +1,6 @@
 <p align="center">
   <b>Tiếng Việt</b> ·
-  <a href="README.md">English</a> ·
+  <a href="../../README.md">English</a> ·
   <a href="README.zh-CN.md">简体中文</a> ·
   <a href="README.zh-TW.md">繁體中文</a> ·
   <a href="README.ja.md">日本語</a> ·
@@ -22,9 +22,9 @@
   <a href="README.nl.md">Nederlands</a>
 </p>
 
-<p align="center"><sub>Đây là bản dịch; bản <a href="README.md">README</a> tiếng Anh mới là bản chuẩn.</sub></p>
+<p align="center"><sub>Đây là bản dịch; bản <a href="../../README.md">README</a> tiếng Anh mới là bản chuẩn.</sub></p>
 
-<img alt="rustyfiles: trình quản lý tệp cho Windows và macOS không bao giờ bị đơ. Viết bằng Rust. Minh họa là một cửa sổ rustyfiles đang hiện thư mục 100,000 tệp, mở trong 105 ms" src="docs/readme/cover.png" width="100%">
+<img alt="rustyfiles: trình quản lý tệp cho Windows và macOS không bao giờ bị đơ. Viết bằng Rust. Minh họa là một cửa sổ rustyfiles đang hiện thư mục 100,000 tệp, mở trong 105 ms" src="cover.png" width="100%">
 
 <p align="center">
   <b>Trình quản lý tệp không bao giờ phải chờ ổ đĩa.</b><br>
@@ -48,7 +48,7 @@
   <img alt="macOS 26 trên Apple silicon và Intel, bản beta" src="https://img.shields.io/badge/macOS_26-Apple_silicon_and_Intel_(beta)-3d3d44?labelColor=232326">
   <img alt="Linux, x86-64 và ARM, bản beta" src="https://img.shields.io/badge/Linux-x86--64_%7C_ARM_(beta)-3d3d44?labelColor=232326">
   <a href="https://github.com/gelenmedya/rustyfiles/releases/latest"><img alt="Mọi bản phát hành đều được quét trên VirusTotal: liên kết báo cáo nằm ở cuối ghi chú phát hành" src="https://img.shields.io/badge/VirusTotal-every_release_scanned-3d3d44?labelColor=232326"></a>
-  <a href="LICENSE"><img alt="Giấy phép MIT" src="https://img.shields.io/badge/license-MIT-3d3d44?labelColor=232326"></a>
+  <a href="../../LICENSE"><img alt="Giấy phép MIT" src="https://img.shields.io/badge/license-MIT-3d3d44?labelColor=232326"></a>
 </p>
 
 <p align="center">
@@ -106,15 +106,15 @@
 </table>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/projects-dark.png">
-  <img alt="rustyfiles đang hiện thư mục Projects ở chế độ xem Chi tiết, có các thẻ, thanh đường dẫn và các thư mục đã ghim ở thanh bên; cửa sổ là lớp kính trên hình nền màn hình" src="docs/readme/projects-light.png" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="projects-dark.png">
+  <img alt="rustyfiles đang hiện thư mục Projects ở chế độ xem Chi tiết, có các thẻ, thanh đường dẫn và các thư mục đã ghim ở thanh bên; cửa sổ là lớp kính trên hình nền màn hình" src="projects-light.png" width="100%">
 </picture>
 
 <sub>Windows, với nền HyperGlass, chỉ dùng GPU (Cài đặt › Giao diện). Mặc định là Mica, như trong Explorer.</sub>
 
 ## Nhanh đến đâu
 
-<img alt="Mở thư mục: rustyfiles so với File Explorer, Files, Arke và Sigma" src="docs/readme/compare-speed.png" width="100%">
+<img alt="Mở thư mục: rustyfiles so với File Explorer, Files, Arke và Sigma" src="compare-speed.png" width="100%">
 
 Thư mục 100,000 tệp mở trong 101 ms khi rustyfiles đang chạy nền (Cài đặt › Nâng cao), và trong 237 ms khi
 ứng dụng khởi động từ đầu; File Explorer mất 1.15 s. rustyfiles nhanh nhất trong mọi trình quản lý tệp chúng tôi đã đo, kể cả Arke,
@@ -230,7 +230,7 @@ UnRAR chính thức (giải mã và kiểm tra mọi CRC, tệp nén đã nằm 
 
 #### Sao chép
 
-<img alt="Sao chép: rustyfiles so với File Explorer, robocopy, FastCopy và TeraCopy" src="docs/readme/copy-speed.png" width="100%">
+<img alt="Sao chép: rustyfiles so với File Explorer, robocopy, FastCopy và TeraCopy" src="copy-speed.png" width="100%">
 
 Từ một SSD NVMe sang ổ khác (C: sang E:), tính đến khi mỗi công cụ báo xong, trung vị của ba lần:
 
@@ -357,7 +357,7 @@ mỗi ngôn ngữ là một tệp JSON trong `crates/rf-app/locales/`.
 
 </details>
 
-<img alt="rustyfiles đang hiện thư mục hình nền của Windows ở chế độ lưới, một ảnh được chọn và hiện trong ngăn xem trước bên phải, trên nền HyperGlass" src="docs/readme/grid.png" width="100%">
+<img alt="rustyfiles đang hiện thư mục hình nền của Windows ở chế độ lưới, một ảnh được chọn và hiện trong ngăn xem trước bên phải, trên nền HyperGlass" src="grid.png" width="100%">
 
 ## DirectLook
 
@@ -372,7 +372,7 @@ tệp, và nếu bạn bật, nó dùng được cả trong Explorer lẫn trên
 Gửi tệp và thư mục sang rustyfiles trên các máy tính khác của bạn trong cùng mạng, giống cách AirDrop
 làm: nhấp chuột phải › **Gửi qua Ferry**. Mặc định tắt cho đến khi bạn bật trong Cài đặt › Ferry.
 
-<img alt="Cài đặt › Ferry với hai thiết bị ở gần, một PC Windows đã ghép đôi kèm tốc độ đã đo và một MacBook kèm tốc độ ước tính; thông báo Windows hỏi có nhận tệp từ MacBook không, và thanh trạng thái hiện một lượt truyền đang ở 61 phần trăm" src="docs/readme/ferry.png" width="100%">
+<img alt="Cài đặt › Ferry với hai thiết bị ở gần, một PC Windows đã ghép đôi kèm tốc độ đã đo và một MacBook kèm tốc độ ước tính; thông báo Windows hỏi có nhận tệp từ MacBook không, và thanh trạng thái hiện một lượt truyền đang ở 61 phần trăm" src="ferry.png" width="100%">
 
 <sub>Hình vẽ minh họa Cài đặt › Ferry với các thiết bị giả định, theo đúng câu chữ và bố cục của ứng dụng.</sub>
 
@@ -389,7 +389,7 @@ làm: nhấp chuột phải › **Gửi qua Ferry**. Mặc định tắt cho đ�
   tên chính thức. Tệp nhận được bị đánh dấu là tệp tải về, nên SmartScreen sẽ hỏi trước khi một chương trình trong đó
   chạy.
 - Mỗi thiết bị hiện tốc độ ước tính, và **Kiểm tra tốc độ** đo cả hai chiều trong vài giây.
-- Ứng dụng macOS dùng cùng giao thức, được mô tả trong [docs/nearby-protocol.md](docs/nearby-protocol.md).
+- Ứng dụng macOS dùng cùng giao thức, được mô tả trong [docs/nearby-protocol.md](../nearby-protocol.md).
   Tường lửa Windows có thể hỏi về Ferry: hãy cho phép trên mạng riêng.
 
 </details>
@@ -427,7 +427,7 @@ chạy), Explorer vẫn chạy bên dưới và không có gì của Windows b�
 thứ tư, rustyfiles làm shell của Windows (thử nghiệm), không khởi động Explorer khi đăng nhập; một trình canh nhỏ sẽ gọi Explorer
 trở lại nếu có sự cố, và gỡ cài đặt sẽ trả mọi thứ về như cũ.
 
-<img alt="Màn hình nền với Dock của rustyfiles ở dưới cùng (ba đảo: Start và tìm kiếm, các ứng dụng đã ghim và đang chạy, khay hệ thống và đồng hồ), bảng Start của Dock mở bên trái với ứng dụng đã ghim và tệp gần đây, HyperSearch ở giữa với các ứng dụng tìm được cho từ adobe, và trung tâm điều khiển bên phải với Wi-Fi, Bluetooth, Ethernet, bài hát đang phát, âm lượng và độ sáng" src="docs/readme/shell.png" width="100%">
+<img alt="Màn hình nền với Dock của rustyfiles ở dưới cùng (ba đảo: Start và tìm kiếm, các ứng dụng đã ghim và đang chạy, khay hệ thống và đồng hồ), bảng Start của Dock mở bên trái với ứng dụng đã ghim và tệp gần đây, HyperSearch ở giữa với các ứng dụng tìm được cho từ adobe, và trung tâm điều khiển bên phải với Wi-Fi, Bluetooth, Ethernet, bài hát đang phát, âm lượng và độ sáng" src="shell.png" width="100%">
 
 <sub>Start, HyperSearch và trung tâm điều khiển, ghép từ ba ảnh chụp cùng một màn hình nền (chúng không mở cùng lúc được).</sub>
 
@@ -609,7 +609,7 @@ Mọi phím tắt đều đổi được trong Cài đặt › Phím tắt tác 
 | `crates/rf-launcher` | Tệp `rustyfiles.exe` nhỏ mà bộ cài đặt cạnh ứng dụng |
 | `crates/rf-linux` | Bản chuyển sang Linux, đang thực hiện |
 | `crates/rf-player` | Trình phát video và âm thanh của DirectLook |
-| `crates/rustdecoder` | Bộ máy video của chính chúng tôi, đang thực hiện: MP4/MOV và MKV/WebM; H.264, HEVC, VP9 và AV1 giải mã trên card đồ họa qua D3D11 Video, khớp từng bit với ffmpeg / dav1d trong các bài kiểm thử; ProRes và DNxHR trên CPU; âm thanh và đồng bộ A/V ([thiết kế](docs/design/rustdecoder.md)) |
+| `crates/rustdecoder` | Bộ máy video của chính chúng tôi, đang thực hiện: MP4/MOV và MKV/WebM; H.264, HEVC, VP9 và AV1 giải mã trên card đồ họa qua D3D11 Video, khớp từng bit với ffmpeg / dav1d trong các bài kiểm thử; ProRes và DNxHR trên CPU; âm thanh và đồng bộ A/V ([thiết kế](../design/rustdecoder.md)) |
 | `macos/`, `crates/rf-mac` | Ứng dụng macOS (AppKit) và cầu nối của nó tới lõi Rust |
 
 Giao diện Windows được xây bằng [GPUI](https://gpui.rs), framework đứng sau trình soạn thảo Zed. Lớp
@@ -733,8 +733,8 @@ ký. Các chương trình của dự án khác đi kèm rustyfiles không do ch�
 
 Quyền riêng tư: rustyfiles không thu thập dữ liệu từ xa (telemetry). Chương trình này sẽ không chuyển bất kỳ thông tin nào tới hệ thống khác qua mạng trừ khi
 người dùng, hoặc người cài đặt hay vận hành nó, yêu cầu cụ thể. Các kết nối nó có thể tạo và cách tắt từng kết nối được liệt kê trong
-[chính sách quyền riêng tư](PRIVACY.md).
+[chính sách quyền riêng tư](../../PRIVACY.md).
 
 ## Giấy phép
 
-MIT, xem [LICENSE](LICENSE). Bản fork GPUI giữ giấy phép Apache-2.0 của Zed trong kho mã riêng của nó.
+MIT, xem [LICENSE](../../LICENSE). Bản fork GPUI giữ giấy phép Apache-2.0 của Zed trong kho mã riêng của nó.

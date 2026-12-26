@@ -1,6 +1,6 @@
 <p align="center">
   <b>Português (Brasil)</b> ·
-  <a href="README.md">English</a> ·
+  <a href="../../README.md">English</a> ·
   <a href="README.zh-CN.md">简体中文</a> ·
   <a href="README.zh-TW.md">繁體中文</a> ·
   <a href="README.ja.md">日本語</a> ·
@@ -22,9 +22,9 @@
   <a href="README.nl.md">Nederlands</a>
 </p>
 
-<p align="center"><sub>Esta é uma tradução; a referência é o <a href="README.md">README</a> em inglês.</sub></p>
+<p align="center"><sub>Esta é uma tradução; a referência é o <a href="../../README.md">README</a> em inglês.</sub></p>
 
-<img alt="rustyfiles: um gerenciador de arquivos para Windows e macOS que nunca trava. Escrito em Rust. Desenhado como uma janela do rustyfiles sobre uma pasta de 100.000 arquivos, aberta em 105 ms" src="docs/readme/cover.png" width="100%">
+<img alt="rustyfiles: um gerenciador de arquivos para Windows e macOS que nunca trava. Escrito em Rust. Desenhado como uma janela do rustyfiles sobre uma pasta de 100.000 arquivos, aberta em 105 ms" src="cover.png" width="100%">
 
 <p align="center">
   <b>Um gerenciador de arquivos que nunca espera pelo disco.</b><br>
@@ -48,7 +48,7 @@
   <img alt="macOS 26 em Apple silicon e Intel, beta" src="https://img.shields.io/badge/macOS_26-Apple_silicon_and_Intel_(beta)-3d3d44?labelColor=232326">
   <img alt="Linux, x86-64 e ARM, beta" src="https://img.shields.io/badge/Linux-x86--64_%7C_ARM_(beta)-3d3d44?labelColor=232326">
   <a href="https://github.com/gelenmedya/rustyfiles/releases/latest"><img alt="Cada versão é verificada no VirusTotal: os relatórios estão linkados no fim das notas dela" src="https://img.shields.io/badge/VirusTotal-every_release_scanned-3d3d44?labelColor=232326"></a>
-  <a href="LICENSE"><img alt="Licença MIT" src="https://img.shields.io/badge/license-MIT-3d3d44?labelColor=232326"></a>
+  <a href="../../LICENSE"><img alt="Licença MIT" src="https://img.shields.io/badge/license-MIT-3d3d44?labelColor=232326"></a>
 </p>
 
 <p align="center">
@@ -102,15 +102,15 @@
 </table>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/projects-dark.png">
-  <img alt="rustyfiles mostrando uma pasta Projetos na visualização de detalhes, com abas, barra de caminho e pastas fixadas na barra lateral; a janela é vidro sobre o papel de parede da área de trabalho" src="docs/readme/projects-light.png" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="projects-dark.png">
+  <img alt="rustyfiles mostrando uma pasta Projetos na visualização de detalhes, com abas, barra de caminho e pastas fixadas na barra lateral; a janela é vidro sobre o papel de parede da área de trabalho" src="projects-light.png" width="100%">
 </picture>
 
 <sub>Windows, com o fundo HyperGlass, somente GPU (Configurações › Aparência). O padrão é o Mica, como no Explorer.</sub>
 
 ## Velocidade
 
-<img alt="Abrindo pastas: rustyfiles contra o Explorador de Arquivos, Files, Arke e Sigma" src="docs/readme/compare-speed.png" width="100%">
+<img alt="Abrindo pastas: rustyfiles contra o Explorador de Arquivos, Files, Arke e Sigma" src="compare-speed.png" width="100%">
 
 Uma pasta de 100.000 arquivos abre em 101 ms enquanto o rustyfiles roda em segundo plano (Configurações › Avançado), e em 237 ms
 de uma inicialização a frio do app; o Explorador de Arquivos leva 1.15 s. O rustyfiles foi o mais rápido de todos os gerenciadores de arquivos que medimos, incluindo o Arke, em todas as pastas, tanto de uma inicialização a frio quanto rodando em segundo plano. Os números vêm do teste de velocidade integrado ao app, Configurações › Teste de velocidade, para que você possa conferi-los no seu próprio PC.
@@ -217,7 +217,7 @@ UnRAR oficial (decodificar e verificar cada CRC, arquivos no cache do sistema):
 
 #### Copiando
 
-<img alt="Copiando: rustyfiles contra o Explorador de Arquivos, robocopy, FastCopy e TeraCopy" src="docs/readme/copy-speed.png" width="100%">
+<img alt="Copiando: rustyfiles contra o Explorador de Arquivos, robocopy, FastCopy e TeraCopy" src="copy-speed.png" width="100%">
 
 De um SSD NVMe para outro (C: para E:), cada ferramenta até dizer que terminou, mediana de três execuções:
 
@@ -317,7 +317,7 @@ cada idioma é um arquivo JSON em `crates/rf-app/locales/`.
 
 </details>
 
-<img alt="rustyfiles mostrando uma pasta de papéis de parede do Windows em visualização de grade, uma delas selecionada e exibida no painel de visualização à direita, sobre o fundo HyperGlass" src="docs/readme/grid.png" width="100%">
+<img alt="rustyfiles mostrando uma pasta de papéis de parede do Windows em visualização de grade, uma delas selecionada e exibida no painel de visualização à direita, sobre o fundo HyperGlass" src="grid.png" width="100%">
 
 ## DirectLook
 
@@ -330,7 +330,7 @@ pasta enquanto ela permanece aberta; selecione dois arquivos e pressione <kbd>Sp
 Envie arquivos e pastas para o rustyfiles nos seus outros computadores na mesma rede, do jeito que o AirDrop
 faz: clique com o botão direito › **Enviar com Ferry**. Desligado até você ligá-lo em Configurações › Ferry.
 
-<img alt="Configurações › Ferry com dois dispositivos próximos, um PC Windows pareado com a velocidade medida e um MacBook com uma estimada; uma notificação do Windows pergunta se deve aceitar arquivos do MacBook, e a barra de status mostra uma transferência em 61 por cento" src="docs/readme/ferry.png" width="100%">
+<img alt="Configurações › Ferry com dois dispositivos próximos, um PC Windows pareado com a velocidade medida e um MacBook com uma estimada; uma notificação do Windows pergunta se deve aceitar arquivos do MacBook, e a barra de status mostra uma transferência em 61 por cento" src="ferry.png" width="100%">
 
 <sub>Um desenho de Configurações › Ferry com dispositivos inventados, nas palavras e no layout do próprio app.</sub>
 
@@ -347,7 +347,7 @@ faz: clique com o botão direito › **Enviar com Ferry**. Desligado até você 
   nome. Os arquivos recebidos são marcados como baixados, então o SmartScreen pergunta antes que um programa entre eles
   rode.
 - Cada dispositivo mostra uma velocidade estimada, e **Testar velocidade** mede nos dois sentidos em poucos segundos.
-- O app do macOS fala o mesmo protocolo, descrito em [docs/nearby-protocol.md](docs/nearby-protocol.md).
+- O app do macOS fala o mesmo protocolo, descrito em [docs/nearby-protocol.md](../nearby-protocol.md).
   O Firewall do Windows pode perguntar sobre o Ferry: permita para redes privadas.
 
 </details>
@@ -376,7 +376,7 @@ Os complementos da comunidade aparecem ao lado, cada um marcado como Comunidade,
 
 Desligados por padrão, cada um com sua própria chave. O Dock e a área de trabalho não são mais experimentais; o modo shell, abaixo, ainda é. Relate o que encontrar. Em três das quatro maneiras de rodar o rustyfiles (Configurações › Geral › Como o rustyfiles roda) o Explorer continua rodando por baixo e nada do Windows é removido ou substituído no disco. A quarta, o rustyfiles como shell do Windows (experimental), não inicia o Explorer ao entrar; um pequeno guarda devolve o Explorer se algo der errado, e desinstalar põe tudo de volta.
 
-<img alt="Uma área de trabalho com o Dock do rustyfiles na parte de baixo (três ilhas: Iniciar e busca, os apps fixados e abertos, a bandeja e o relógio), o painel Iniciar do Dock aberto à esquerda com apps fixados e arquivos recentes, o HyperSearch no meio com os apps encontrados para adobe, e a central de controle à direita com Wi-Fi, Bluetooth, Ethernet, a música tocando, volume e brilho" src="docs/readme/shell.png" width="100%">
+<img alt="Uma área de trabalho com o Dock do rustyfiles na parte de baixo (três ilhas: Iniciar e busca, os apps fixados e abertos, a bandeja e o relógio), o painel Iniciar do Dock aberto à esquerda com apps fixados e arquivos recentes, o HyperSearch no meio com os apps encontrados para adobe, e a central de controle à direita com Wi-Fi, Bluetooth, Ethernet, a música tocando, volume e brilho" src="shell.png" width="100%">
 
 <sub>Iniciar, HyperSearch e a central de controle, montados a partir de três capturas da mesma área de trabalho (elas não abrem todas ao mesmo tempo).</sub>
 
@@ -536,7 +536,7 @@ Todo atalho pode ser alterado em Configurações › Ações: clique em um coman
 | `crates/rf-launcher` | O pequeno `rustyfiles.exe` que o instalador coloca ao lado do app |
 | `crates/rf-linux` | A versão para Linux, em andamento |
 | `crates/rf-player` | O player de vídeo e áudio do DirectLook |
-| `crates/rustdecoder` | Nosso próprio motor de vídeo, em andamento: MP4/MOV e MKV/WebM; H.264, HEVC, VP9 e AV1 decodificados na placa de vídeo por D3D11 Video, bit a bit iguais ao ffmpeg / dav1d nos seus testes; ProRes e DNxHR na CPU; áudio e sincronia A/V ([design](docs/design/rustdecoder.md)) |
+| `crates/rustdecoder` | Nosso próprio motor de vídeo, em andamento: MP4/MOV e MKV/WebM; H.264, HEVC, VP9 e AV1 decodificados na placa de vídeo por D3D11 Video, bit a bit iguais ao ffmpeg / dav1d nos seus testes; ProRes e DNxHR na CPU; áudio e sincronia A/V ([design](../design/rustdecoder.md)) |
 | `macos/`, `crates/rf-mac` | O app do macOS (AppKit) e a sua ponte para o núcleo em Rust |
 
 A interface do Windows é construída com [GPUI](https://gpui.rs), o framework por trás do editor Zed. A sua
@@ -659,8 +659,8 @@ de ser assinada. Programas que vêm de outros projetos e são distribuídos junt
 
 Privacidade: o rustyfiles não tem telemetria. Este programa não transferirá nenhuma informação para outros sistemas em rede, a menos que isso seja solicitado
 especificamente pelo usuário ou pela pessoa que o instala ou opera. As conexões que ele pode fazer, e como desativar cada uma, estão listadas na
-[política de privacidade](PRIVACY.md).
+[política de privacidade](../../PRIVACY.md).
 
 ## Licença
 
-MIT, veja [LICENSE](LICENSE). O fork do GPUI mantém a licença Apache-2.0 do Zed no próprio repositório.
+MIT, veja [LICENSE](../../LICENSE). O fork do GPUI mantém a licença Apache-2.0 do Zed no próprio repositório.

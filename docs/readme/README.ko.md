@@ -1,6 +1,6 @@
 <p align="center">
   <b>한국어</b> ·
-  <a href="README.md">English</a> ·
+  <a href="../../README.md">English</a> ·
   <a href="README.zh-CN.md">简体中文</a> ·
   <a href="README.zh-TW.md">繁體中文</a> ·
   <a href="README.ja.md">日本語</a> ·
@@ -22,9 +22,9 @@
   <a href="README.nl.md">Nederlands</a>
 </p>
 
-<p align="center"><sub>이 문서는 번역본입니다. 정확한 내용은 영어 <a href="README.md">README</a>를 참고하세요.</sub></p>
+<p align="center"><sub>이 문서는 번역본입니다. 정확한 내용은 영어 <a href="../../README.md">README</a>를 참고하세요.</sub></p>
 
-<img alt="rustyfiles: 절대 멈추지 않는 Windows 및 macOS용 파일 관리자. Rust로 작성. 파일 100,000개가 든 폴더를 105 ms 만에 연 rustyfiles 창 그림" src="docs/readme/cover.png" width="100%">
+<img alt="rustyfiles: 절대 멈추지 않는 Windows 및 macOS용 파일 관리자. Rust로 작성. 파일 100,000개가 든 폴더를 105 ms 만에 연 rustyfiles 창 그림" src="cover.png" width="100%">
 
 <p align="center">
   <b>디스크를 기다리지 않는 파일 관리자.</b><br>
@@ -48,7 +48,7 @@
   <img alt="Apple silicon 및 Intel용 macOS 26, 베타" src="https://img.shields.io/badge/macOS_26-Apple_silicon_and_Intel_(beta)-3d3d44?labelColor=232326">
   <img alt="Linux, x86-64 및 ARM, 베타" src="https://img.shields.io/badge/Linux-x86--64_%7C_ARM_(beta)-3d3d44?labelColor=232326">
   <a href="https://github.com/gelenmedya/rustyfiles/releases/latest"><img alt="모든 릴리스는 VirusTotal로 검사합니다. 검사 결과 링크는 릴리스 노트 끝에 있습니다" src="https://img.shields.io/badge/VirusTotal-every_release_scanned-3d3d44?labelColor=232326"></a>
-  <a href="LICENSE"><img alt="MIT 라이선스" src="https://img.shields.io/badge/license-MIT-3d3d44?labelColor=232326"></a>
+  <a href="../../LICENSE"><img alt="MIT 라이선스" src="https://img.shields.io/badge/license-MIT-3d3d44?labelColor=232326"></a>
 </p>
 
 <p align="center">
@@ -106,15 +106,15 @@
 </table>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/projects-dark.png">
-  <img alt="rustyfiles가 Projects 폴더를 자세히 보기로 보여 주는 모습. 탭, 경로 표시줄, 사이드바의 고정 폴더가 있으며 창은 바탕 화면 배경 위의 유리처럼 보임" src="docs/readme/projects-light.png" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="projects-dark.png">
+  <img alt="rustyfiles가 Projects 폴더를 자세히 보기로 보여 주는 모습. 탭, 경로 표시줄, 사이드바의 고정 폴더가 있으며 창은 바탕 화면 배경 위의 유리처럼 보임" src="projects-light.png" width="100%">
 </picture>
 
 <sub>HyperGlass 배경을 적용한 Windows 화면(GPU 전용, 설정 › 모양). 기본값은 탐색기와 같은 Mica입니다.</sub>
 
 ## 얼마나 빠른가
 
-<img alt="폴더 열기: rustyfiles와 파일 탐색기, Files, Arke, Sigma 비교" src="docs/readme/compare-speed.png" width="100%">
+<img alt="폴더 열기: rustyfiles와 파일 탐색기, Files, Arke, Sigma 비교" src="compare-speed.png" width="100%">
 
 파일 100,000개가 든 폴더는 rustyfiles가 백그라운드에서 실행 중일 때(설정 › 고급) 101 ms, 앱을 처음부터 시작할 때 237 ms 만에
 열립니다. 파일 탐색기는 1.15초가 걸립니다. rustyfiles는 Arke를 포함해 측정한 모든 파일 관리자 중에서 모든 폴더에서,
@@ -229,7 +229,7 @@ NTFS 변경 저널(관리자 권한 없이 읽습니다)이 어느 폴더가 바
 
 #### 복사
 
-<img alt="복사: rustyfiles와 파일 탐색기, robocopy, FastCopy, TeraCopy 비교" src="docs/readme/copy-speed.png" width="100%">
+<img alt="복사: rustyfiles와 파일 탐색기, robocopy, FastCopy, TeraCopy 비교" src="copy-speed.png" width="100%">
 
 한 NVMe SSD에서 다른 NVMe SSD로(C:에서 E:로) 복사하며, 각 도구가 완료되었다고 알릴 때까지 잰 시간의 세 번 중앙값입니다.
 
@@ -355,7 +355,7 @@ Windows 설정 페이지를 찾습니다. 자주 여는 항목이 먼저 나오�
 
 </details>
 
-<img alt="rustyfiles가 Windows 배경 화면 폴더를 그리드 보기로 보여 주는 모습. 하나가 선택되어 오른쪽 미리 보기 창에 표시되며 배경은 HyperGlass" src="docs/readme/grid.png" width="100%">
+<img alt="rustyfiles가 Windows 배경 화면 폴더를 그리드 보기로 보여 주는 모습. 하나가 선택되어 오른쪽 미리 보기 창에 표시되며 배경은 HyperGlass" src="grid.png" width="100%">
 
 ## DirectLook
 
@@ -370,7 +370,7 @@ Windows 설정 페이지를 찾습니다. 자주 여는 항목이 먼저 나오�
 같은 네트워크에 있는 다른 컴퓨터의 rustyfiles로 파일과 폴더를 AirDrop처럼
 보냅니다. 마우스 오른쪽 버튼 클릭 › **Ferry로 보내기**. 설정 › Ferry에서 켜기 전까지는 꺼져 있습니다.
 
-<img alt="설정 › Ferry에 근처 장치 두 대가 있음. 속도를 측정한 페어링된 Windows PC와 예상 속도가 표시된 MacBook. Windows 알림이 MacBook의 파일을 받을지 묻고, 상태 표시줄에는 61퍼센트 진행 중인 전송이 표시됨" src="docs/readme/ferry.png" width="100%">
+<img alt="설정 › Ferry에 근처 장치 두 대가 있음. 속도를 측정한 페어링된 Windows PC와 예상 속도가 표시된 MacBook. Windows 알림이 MacBook의 파일을 받을지 묻고, 상태 표시줄에는 61퍼센트 진행 중인 전송이 표시됨" src="ferry.png" width="100%">
 
 <sub>가상의 장치로 앱의 문구와 배치를 그대로 살려 그린 설정 › Ferry 화면입니다.</sub>
 
@@ -387,7 +387,7 @@ Windows 설정 페이지를 찾습니다. 자주 여는 항목이 먼저 나오�
   검사합니다. 받은 파일은 다운로드한 파일로 표시되므로, 그중 프로그램을 실행하기 전에
   SmartScreen이 확인합니다.
 - 각 장치에는 예상 속도가 표시되며, **속도 테스트**로 몇 초 만에 양방향 속도를 잴 수 있습니다.
-- macOS 앱도 같은 프로토콜을 사용하며, 프로토콜은 [docs/nearby-protocol.md](docs/nearby-protocol.md)에 정리되어 있습니다.
+- macOS 앱도 같은 프로토콜을 사용하며, 프로토콜은 [docs/nearby-protocol.md](../nearby-protocol.md)에 정리되어 있습니다.
   Windows 방화벽이 Ferry에 대해 물으면 개인 네트워크에서 허용하세요.
 
 </details>
@@ -425,7 +425,7 @@ rustyfiles 자체 다운로드 관리자로, 추가 기능입니다. 설정 › 
 방식인 rustyfiles를 Windows 셸로 쓰기(실험 기능)는 로그인할 때 탐색기를 시작하지 않습니다. 문제가 생기면 작은 감시 프로그램이
 탐색기를 되돌려 주며, 제거하면 모든 것이 원래대로 돌아옵니다.
 
-<img alt="아래에 rustyfiles Dock(시작과 검색, 고정 및 실행 중인 앱, 트레이와 시계의 세 섬)이 있는 바탕 화면. 왼쪽에는 고정한 앱과 최근 파일이 있는 Dock의 시작 패널, 가운데에는 adobe로 찾은 앱을 보여 주는 HyperSearch, 오른쪽에는 Wi-Fi, Bluetooth, 이더넷, 재생 중인 노래, 음량, 밝기가 있는 제어 센터" src="docs/readme/shell.png" width="100%">
+<img alt="아래에 rustyfiles Dock(시작과 검색, 고정 및 실행 중인 앱, 트레이와 시계의 세 섬)이 있는 바탕 화면. 왼쪽에는 고정한 앱과 최근 파일이 있는 Dock의 시작 패널, 가운데에는 adobe로 찾은 앱을 보여 주는 HyperSearch, 오른쪽에는 Wi-Fi, Bluetooth, 이더넷, 재생 중인 노래, 음량, 밝기가 있는 제어 센터" src="shell.png" width="100%">
 
 <sub>시작 패널, HyperSearch, 제어 센터는 같은 바탕 화면의 스크린샷 세 장을 합친 것입니다(한꺼번에 열리지는 않습니다).</sub>
 
@@ -611,7 +611,7 @@ cd rustyfiles
 | `crates/rf-launcher` | 설치 프로그램이 앱 옆에 두는 작은 `rustyfiles.exe` |
 | `crates/rf-linux` | Linux 이식판, 작업 중 |
 | `crates/rf-player` | DirectLook의 동영상 및 오디오 플레이어 |
-| `crates/rustdecoder` | 작업 중인 자체 동영상 엔진: MP4/MOV와 MKV/WebM. H.264, HEVC, VP9, AV1은 그래픽 카드에서 D3D11 Video로 디코딩하며 테스트에서 ffmpeg / dav1d와 비트 단위로 일치. ProRes와 DNxHR은 CPU에서 처리. 오디오와 A/V 동기화([설계](docs/design/rustdecoder.md)) |
+| `crates/rustdecoder` | 작업 중인 자체 동영상 엔진: MP4/MOV와 MKV/WebM. H.264, HEVC, VP9, AV1은 그래픽 카드에서 D3D11 Video로 디코딩하며 테스트에서 ffmpeg / dav1d와 비트 단위로 일치. ProRes와 DNxHR은 CPU에서 처리. 오디오와 A/V 동기화([설계](../design/rustdecoder.md)) |
 | `macos/`, `crates/rf-mac` | macOS 앱(AppKit)과 Rust 코어를 잇는 브리지 |
 
 Windows 인터페이스는 Zed 편집기의 바탕이 되는 프레임워크 [GPUI](https://gpui.rs)로 만들었습니다. Windows
@@ -735,8 +735,8 @@ Mark Davis의 [Cal Sans UI](https://github.com/calcom/sans-ui)를 이름을 바�
 
 개인정보 보호: rustyfiles에는 원격 분석이 없습니다. 이 프로그램은 사용자 또는 프로그램을 설치하거나 운영하는 사람이
 명시적으로 요청하지 않는 한 어떤 정보도 다른 네트워크 시스템으로 전송하지 않습니다. 프로그램이 만들 수 있는 연결과
-각각을 끄는 방법은 [개인정보 처리방침](PRIVACY.md)에 정리되어 있습니다.
+각각을 끄는 방법은 [개인정보 처리방침](../../PRIVACY.md)에 정리되어 있습니다.
 
 ## 라이선스
 
-MIT, [LICENSE](LICENSE)를 참고하세요. GPUI 포크는 자체 저장소에서 Zed의 Apache-2.0 라이선스를 유지합니다.
+MIT, [LICENSE](../../LICENSE)를 참고하세요. GPUI 포크는 자체 저장소에서 Zed의 Apache-2.0 라이선스를 유지합니다.

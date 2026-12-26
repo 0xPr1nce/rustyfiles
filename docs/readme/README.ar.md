@@ -1,6 +1,6 @@
 <p align="center">
   <b>العربية</b> ·
-  <a href="README.md">English</a> ·
+  <a href="../../README.md">English</a> ·
   <a href="README.zh-CN.md">简体中文</a> ·
   <a href="README.zh-TW.md">繁體中文</a> ·
   <a href="README.ja.md">日本語</a> ·
@@ -22,11 +22,11 @@
   <a href="README.nl.md">Nederlands</a>
 </p>
 
-<p align="center"><sub>هذه ترجمة؛ والمرجع المعتمد هو ملف <a href="README.md">README</a> الإنجليزي.</sub></p>
+<p align="center"><sub>هذه ترجمة؛ والمرجع المعتمد هو ملف <a href="../../README.md">README</a> الإنجليزي.</sub></p>
 
 <div dir="rtl">
 
-<img alt="rustyfiles: مدير ملفات لنظامي Windows وmacOS لا يتجمّد أبدًا. مكتوب بلغة Rust. يظهر في الصورة كنافذة rustyfiles على مجلد فيه 100,000 ملف، فُتح في 105 ms" src="docs/readme/cover.png" width="100%">
+<img alt="rustyfiles: مدير ملفات لنظامي Windows وmacOS لا يتجمّد أبدًا. مكتوب بلغة Rust. يظهر في الصورة كنافذة rustyfiles على مجلد فيه 100,000 ملف، فُتح في 105 ms" src="cover.png" width="100%">
 
 <p align="center">
   <b>مدير ملفات لا ينتظر القرص أبدًا.</b><br>
@@ -50,7 +50,7 @@
   <img alt="macOS 26 على معالجات Apple silicon وIntel، إصدار تجريبي" src="https://img.shields.io/badge/macOS_26-Apple_silicon_and_Intel_(beta)-3d3d44?labelColor=232326">
   <img alt="Linux، بمعالجات x86-64 وARM، إصدار تجريبي" src="https://img.shields.io/badge/Linux-x86--64_%7C_ARM_(beta)-3d3d44?labelColor=232326">
   <a href="https://github.com/gelenmedya/rustyfiles/releases/latest"><img alt="كل إصدار يُفحص على VirusTotal: تقارير الفحص مرتبطة في نهاية ملاحظات الإصدار" src="https://img.shields.io/badge/VirusTotal-every_release_scanned-3d3d44?labelColor=232326"></a>
-  <a href="LICENSE"><img alt="رخصة MIT" src="https://img.shields.io/badge/license-MIT-3d3d44?labelColor=232326"></a>
+  <a href="../../LICENSE"><img alt="رخصة MIT" src="https://img.shields.io/badge/license-MIT-3d3d44?labelColor=232326"></a>
 </p>
 
 <p align="center">
@@ -108,15 +108,15 @@
 </table>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/projects-dark.png">
-  <img alt="rustyfiles يعرض مجلد Projects في عرض التفاصيل، مع علامات التبويب وشريط مسار المجلدات والمجلدات المثبّتة في الشريط الجانبي؛ والنافذة زجاجية فوق خلفية سطح المكتب" src="docs/readme/projects-light.png" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="projects-dark.png">
+  <img alt="rustyfiles يعرض مجلد Projects في عرض التفاصيل، مع علامات التبويب وشريط مسار المجلدات والمجلدات المثبّتة في الشريط الجانبي؛ والنافذة زجاجية فوق خلفية سطح المكتب" src="projects-light.png" width="100%">
 </picture>
 
 <sub>Windows، مع خلفية HyperGlass، لوحدة معالجة الرسومات فقط (الإعدادات › المظهر). الخلفية الافتراضية هي Mica كما في المستكشف.</sub>
 
 ## ما مدى سرعته
 
-<img alt="فتح المجلدات: rustyfiles مقابل مستكشف الملفات وFiles وArke وSigma" src="docs/readme/compare-speed.png" width="100%">
+<img alt="فتح المجلدات: rustyfiles مقابل مستكشف الملفات وFiles وArke وSigma" src="compare-speed.png" width="100%">
 
 يُفتح مجلد فيه 100,000 ملف في 101 ms بينما يعمل rustyfiles في الخلفية (الإعدادات › متقدم)، وفي 237 ms من
 بدء التطبيق على البارد؛ أما مستكشف الملفات فيحتاج إلى 1.15 s. كان rustyfiles الأسرع بين كل مديري الملفات التي قسناها، بما فيها Arke،
@@ -232,7 +232,7 @@ UnRAR الرسمي (فك الترميز والتحقق من كل CRC، والأ�
 
 #### النسخ
 
-<img alt="النسخ: rustyfiles مقابل مستكشف الملفات وrobocopy وFastCopy وTeraCopy" src="docs/readme/copy-speed.png" width="100%">
+<img alt="النسخ: rustyfiles مقابل مستكشف الملفات وrobocopy وFastCopy وTeraCopy" src="copy-speed.png" width="100%">
 
 من قرص NVMe SSD إلى آخر (من C: إلى E:)، لكل أداة حتى تعلن انتهاءها، والوسيط من ثلاث تجارب:
 
@@ -359,7 +359,7 @@ Files ثم تُرجمت آليًا بعد ذلك. أسماء ونصوص اليم
 
 </details>
 
-<img alt="rustyfiles يعرض مجلدًا لخلفيات Windows في عرض الشبكة، وإحداها محددة وتظهر في لوحة المعاينة على اليمين، على خلفية HyperGlass" src="docs/readme/grid.png" width="100%">
+<img alt="rustyfiles يعرض مجلدًا لخلفيات Windows في عرض الشبكة، وإحداها محددة وتظهر في لوحة المعاينة على اليمين، على خلفية HyperGlass" src="grid.png" width="100%">
 
 ## DirectLook
 
@@ -374,7 +374,7 @@ Files ثم تُرجمت آليًا بعد ذلك. أسماء ونصوص اليم
 أرسل الملفات والمجلدات إلى rustyfiles على حواسيبك الأخرى في الشبكة نفسها، على طريقة AirDrop:
 انقر بزر الماوس الأيمن › **Send with Ferry**. معطّل حتى تفعّله من الإعدادات › Ferry.
 
-<img alt="الإعدادات › Ferry مع جهازين قريبين: حاسوب Windows مقترن وسرعته المقيسة، وMacBook وسرعته مقدَّرة؛ وإشعار من Windows يسأل هل تقبل ملفات من الـ MacBook، وشريط الحالة يعرض نقلًا عند 61 بالمئة" src="docs/readme/ferry.png" width="100%">
+<img alt="الإعدادات › Ferry مع جهازين قريبين: حاسوب Windows مقترن وسرعته المقيسة، وMacBook وسرعته مقدَّرة؛ وإشعار من Windows يسأل هل تقبل ملفات من الـ MacBook، وشريط الحالة يعرض نقلًا عند 61 بالمئة" src="ferry.png" width="100%">
 
 <sub>رسم لصفحة الإعدادات › Ferry بأجهزة مختلَقة، بعبارات التطبيق نفسه وتخطيطه.</sub>
 
@@ -391,7 +391,7 @@ Files ثم تُرجمت آليًا بعد ذلك. أسماء ونصوص اليم
   اسمه. تُوسَم الملفات المستلمة بأنها منزَّلة، فيسأل SmartScreen قبل أن يُشغَّل
   أي برنامج بينها.
 - يعرض كل جهاز سرعة مقدَّرة، ويقيسها **Test speed** في الاتجاهين خلال ثوانٍ.
-- يتحدث تطبيق macOS البروتوكول نفسه، وهو موثّق في [docs/nearby-protocol.md](docs/nearby-protocol.md).
+- يتحدث تطبيق macOS البروتوكول نفسه، وهو موثّق في [docs/nearby-protocol.md](../nearby-protocol.md).
   قد يسأل جدار حماية Windows عن Ferry: اسمح له على الشبكات الخاصة.
 
 </details>
@@ -424,7 +424,7 @@ runs) يبقى المستكشف يعمل في الخلفية ولا يُزال �
 الطريقة الرابعة، أي rustyfiles بوصفه صَدَفة Windows (تجريبية)، فلا تشغّل المستكشف عند تسجيل الدخول؛ وحارس صغير يعيد المستكشف
 إن حدث خطأ، والإزالة (uninstall) تعيد كل شيء كما كان.
 
-<img alt="سطح مكتب فيه الـ Dock الخاص بـ rustyfiles في الأسفل (ثلاث جزر: Start والبحث، والتطبيقات المثبّتة والعاملة، وصينية النظام والساعة)، ولوحة Start التابعة للـ Dock مفتوحة على اليسار مع التطبيقات المثبّتة والملفات الأخيرة، وHyperSearch في الوسط مع التطبيقات التي وُجدت لكلمة adobe، ومركز التحكم على اليمين مع Wi-Fi وBluetooth وEthernet والأغنية الجارية والصوت والسطوع" src="docs/readme/shell.png" width="100%">
+<img alt="سطح مكتب فيه الـ Dock الخاص بـ rustyfiles في الأسفل (ثلاث جزر: Start والبحث، والتطبيقات المثبّتة والعاملة، وصينية النظام والساعة)، ولوحة Start التابعة للـ Dock مفتوحة على اليسار مع التطبيقات المثبّتة والملفات الأخيرة، وHyperSearch في الوسط مع التطبيقات التي وُجدت لكلمة adobe، ومركز التحكم على اليمين مع Wi-Fi وBluetooth وEthernet والأغنية الجارية والصوت والسطوع" src="shell.png" width="100%">
 
 <sub>Start وHyperSearch ومركز التحكم، مركّبة من ثلاث لقطات شاشة للسطح المكتب نفسه (فهي لا تُفتح كلها معًا).</sub>
 
@@ -604,7 +604,7 @@ cd rustyfiles
 | `crates/rf-launcher` | ملف `rustyfiles.exe` الصغير الذي يضعه المثبّت بجانب التطبيق |
 | `crates/rf-linux` | منفذ Linux، قيد العمل |
 | `crates/rf-player` | مشغّل الفيديو والصوت في DirectLook |
-| `crates/rustdecoder` | محرّك الفيديو الخاص بنا، قيد العمل: MP4/MOV وMKV/WebM؛ وفك ترميز H.264 وHEVC وVP9 وAV1 على بطاقة الرسوميات عبر D3D11 Video، مطابق بتًّا ببت لـ ffmpeg / dav1d في اختباراته؛ وProRes وDNxHR على المعالج المركزي؛ والصوت ومزامنة الصوت والصورة ([التصميم](docs/design/rustdecoder.md)) |
+| `crates/rustdecoder` | محرّك الفيديو الخاص بنا، قيد العمل: MP4/MOV وMKV/WebM؛ وفك ترميز H.264 وHEVC وVP9 وAV1 على بطاقة الرسوميات عبر D3D11 Video، مطابق بتًّا ببت لـ ffmpeg / dav1d في اختباراته؛ وProRes وDNxHR على المعالج المركزي؛ والصوت ومزامنة الصوت والصورة ([التصميم](../design/rustdecoder.md)) |
 | `macos/`، `crates/rf-mac` | تطبيق macOS (AppKit) وجسره إلى نواة Rust |
 
 بُنيت واجهة Windows بـ [GPUI](https://gpui.rs)، الإطار الذي يقوم عليه محرر Zed. وطبقته
@@ -727,10 +727,10 @@ rustyfiles مجاني وسيبقى مجانيًا. هؤلاء يدعمون عم�
 
 الخصوصية: لا يحتوي rustyfiles على أي قياس عن بُعد (telemetry). لن ينقل هذا البرنامج أي معلومات إلى أنظمة أخرى متصلة بالشبكة ما لم
 يطلب ذلك المستخدم أو الشخص الذي يثبّته أو يشغّله صراحةً. الاتصالات التي يمكنه إجراؤها، وطريقة إيقاف كل منها، مذكورة في
-[سياسة الخصوصية](PRIVACY.md).
+[سياسة الخصوصية](../../PRIVACY.md).
 
 ## الرخصة
 
-MIT، انظر [LICENSE](LICENSE). تحتفظ نسخة GPUI المتفرعة برخصة Apache-2.0 الخاصة بـ Zed في مستودعها الخاص.
+MIT، انظر [LICENSE](../../LICENSE). تحتفظ نسخة GPUI المتفرعة برخصة Apache-2.0 الخاصة بـ Zed في مستودعها الخاص.
 
 </div>

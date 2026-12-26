@@ -1,6 +1,6 @@
 <p align="center">
   <b>日本語</b> ·
-  <a href="README.md">English</a> ·
+  <a href="../../README.md">English</a> ·
   <a href="README.zh-CN.md">简体中文</a> ·
   <a href="README.zh-TW.md">繁體中文</a> ·
   <a href="README.de.md">Deutsch</a> ·
@@ -22,9 +22,9 @@
   <a href="README.nl.md">Nederlands</a>
 </p>
 
-<p align="center"><sub>これは翻訳です。正確な内容は英語版の <a href="README.md">README</a> を参照してください。</sub></p>
+<p align="center"><sub>これは翻訳です。正確な内容は英語版の <a href="../../README.md">README</a> を参照してください。</sub></p>
 
-<img alt="rustyfiles: Windows と macOS のためのファイルマネージャー。フリーズしない。Rust で書かれている。10万ファイルのフォルダーを開いた rustyfiles のウィンドウを描いたもので、105 ms で開いた" src="docs/readme/cover.png" width="100%">
+<img alt="rustyfiles: Windows と macOS のためのファイルマネージャー。フリーズしない。Rust で書かれている。10万ファイルのフォルダーを開いた rustyfiles のウィンドウを描いたもので、105 ms で開いた" src="cover.png" width="100%">
 
 <p align="center">
   <b>ディスクを待つことのないファイルマネージャー。</b><br>
@@ -48,7 +48,7 @@
   <img alt="macOS 26、Apple silicon と Intel、ベータ版" src="https://img.shields.io/badge/macOS_26-Apple_silicon_and_Intel_(beta)-3d3d44?labelColor=232326">
   <img alt="Linux、x86-64 と ARM、ベータ版" src="https://img.shields.io/badge/Linux-x86--64_%7C_ARM_(beta)-3d3d44?labelColor=232326">
   <a href="https://github.com/gelenmedya/rustyfiles/releases/latest"><img alt="すべてのリリースは VirusTotal でスキャンされ、そのレポートはリリースノートの末尾にリンクされている" src="https://img.shields.io/badge/VirusTotal-every_release_scanned-3d3d44?labelColor=232326"></a>
-  <a href="LICENSE"><img alt="MIT ライセンス" src="https://img.shields.io/badge/license-MIT-3d3d44?labelColor=232326"></a>
+  <a href="../../LICENSE"><img alt="MIT ライセンス" src="https://img.shields.io/badge/license-MIT-3d3d44?labelColor=232326"></a>
 </p>
 
 <p align="center">
@@ -100,15 +100,15 @@
 </table>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/projects-dark.png">
-  <img alt="Projects フォルダーを詳細表示で開いた rustyfiles。タブ、パンくずバー、サイドバーに固定されたフォルダーがあり、ウィンドウはデスクトップの壁紙の上のガラスになっている" src="docs/readme/projects-light.png" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="projects-dark.png">
+  <img alt="Projects フォルダーを詳細表示で開いた rustyfiles。タブ、パンくずバー、サイドバーに固定されたフォルダーがあり、ウィンドウはデスクトップの壁紙の上のガラスになっている" src="projects-light.png" width="100%">
 </picture>
 
 <sub>Windows、HyperGlass 背景付き（GPU 専用、設定 › 外観）。既定は Explorer と同じ Mica です。</sub>
 
 ## 速さ
 
-<img alt="フォルダーを開く速さ: rustyfiles と File Explorer、Files、Arke、Sigma の比較" src="docs/readme/compare-speed.png" width="100%">
+<img alt="フォルダーを開く速さ: rustyfiles と File Explorer、Files、Arke、Sigma の比較" src="compare-speed.png" width="100%">
 
 100,000 ファイルのフォルダーは、rustyfiles がバックグラウンドで動いていれば（設定 › 詳細設定）101 ms、アプリのコールドスタートからでも 237 ms で開きます。
 File Explorer は 1.15 秒かかります。rustyfiles は、計測したすべてのファイルマネージャーの中で最速でした。Arke も含め、すべてのフォルダーで、コールドスタートからでもバックグラウンドで動いていても。数値はアプリに組み込まれた速度テスト（設定 › 速度テスト）から取ったもので、お使いの PC でも確かめられます。
@@ -203,7 +203,7 @@ rustyfiles はローカルドライブの名前インデックスを保持し、
 
 #### コピー
 
-<img alt="コピーの速さ: rustyfiles と File Explorer、robocopy、FastCopy、TeraCopy の比較" src="docs/readme/copy-speed.png" width="100%">
+<img alt="コピーの速さ: rustyfiles と File Explorer、robocopy、FastCopy、TeraCopy の比較" src="copy-speed.png" width="100%">
 
 1つの NVMe SSD からもう1つへ（C: から E:）。各ツールが完了を表示するまでの時間の、3回の中央値:
 
@@ -265,7 +265,7 @@ rustyfiles はローカルドライブの名前インデックスを保持し、
 
 </details>
 
-<img alt="rustyfiles で Windows の壁紙のフォルダーをグリッド表示し、そのうち1枚を選択して右のプレビューペインに表示している。HyperGlass の背景上" src="docs/readme/grid.png" width="100%">
+<img alt="rustyfiles で Windows の壁紙のフォルダーをグリッド表示し、そのうち1枚を選択して右のプレビューペインに表示している。HyperGlass の背景上" src="grid.png" width="100%">
 
 ## DirectLook
 
@@ -275,7 +275,7 @@ rustyfiles はローカルドライブの名前インデックスを保持し、
 
 同じネットワーク上の他のコンピューターにあるrustyfilesへ、ファイルとフォルダーを送れます。AirDrop のように: 右クリック › **Ferry で送る**。設定 › Ferry で有効にするまでオフです。
 
-<img alt="設定 › Ferry。近くの2台のデバイス、測定済みの速度が出ているペア済みの Windows PC と、推定速度の MacBook。Windows の通知が MacBook からのファイルを受け入れるか尋ねており、ステータスバーには 61 パーセントの転送が表示されている" src="docs/readme/ferry.png" width="100%">
+<img alt="設定 › Ferry。近くの2台のデバイス、測定済みの速度が出ているペア済みの Windows PC と、推定速度の MacBook。Windows の通知が MacBook からのファイルを受け入れるか尋ねており、ステータスバーには 61 パーセントの転送が表示されている" src="ferry.png" width="100%">
 
 <sub>設定 › Ferry の図。架空のデバイスを使い、アプリ自身の言葉とレイアウトで描いたもの。</sub>
 
@@ -287,7 +287,7 @@ rustyfiles はローカルドライブの名前インデックスを保持し、
 - 自分のコンピューターを誰に見せるかを選べます: 誰にも見せない、ペア済みのデバイスだけ（既定）、または10分間だけ全員に。設定 › Ferry を開いている間は全員に見えるので、新しいデバイスが見つけられます。
 - 途中で切れた転送は、止まったところから続きます。各ファイルは名前を確定する前に検証されます。受け取ったファイルには、ダウンロード済みの印が付くので、その中のプログラムを実行する前に SmartScreen が確認します。
 - 各デバイスは推定速度を表示し、**速度をテスト** を押すと、両方向を数秒で測ります。
-- macOS 版アプリは同じプロトコルを話します。その仕様は [docs/nearby-protocol.md](docs/nearby-protocol.md) に書かれています。Windows ファイアウォールが Ferry について尋ねることがあります。プライベートネットワークで許可してください。
+- macOS 版アプリは同じプロトコルを話します。その仕様は [docs/nearby-protocol.md](../nearby-protocol.md) に書かれています。Windows ファイアウォールが Ferry について尋ねることがあります。プライベートネットワークで許可してください。
 
 </details>
 
@@ -311,7 +311,7 @@ rustyfiles 独自のダウンロードマネージャーで、アドオンです
 
 既定ではオフで、それぞれに専用のスイッチがあります。Dock とデスクトップはもう実験的ではありません。下で説明するシェルモードはまだ実験的です。見つけたことを報告してください。rustyfiles の4つの動かし方（設定 › 全般 › rustyfiles の動かし方）のうち3つでは、Explorer は下で動き続け、Windows のものはディスク上で削除も置き換えもされません。4つ目の Windows シェルとしての rustyfiles（実験的） は、サインイン時に Explorer を起動しません。問題が起きたときは小さな番人が Explorer を戻し、アンインストールすればすべて元に戻ります。
 
-<img alt="rustyfiles の Dock が下部にあるデスクトップ（3つのアイランド: スタートと検索、固定と実行中のアプリ、トレイと時計）。左には Dock のスタートパネルが開き、固定したアプリと最近のファイルが表示されている。中央には adobe で見つかったアプリを表示する HyperSearch。右にはコントロールセンターがあり、Wi-Fi、Bluetooth、イーサネット、再生中の曲、音量と明るさがある" src="docs/readme/shell.png" width="100%">
+<img alt="rustyfiles の Dock が下部にあるデスクトップ（3つのアイランド: スタートと検索、固定と実行中のアプリ、トレイと時計）。左には Dock のスタートパネルが開き、固定したアプリと最近のファイルが表示されている。中央には adobe で見つかったアプリを表示する HyperSearch。右にはコントロールセンターがあり、Wi-Fi、Bluetooth、イーサネット、再生中の曲、音量と明るさがある" src="shell.png" width="100%">
 
 <sub>スタート、HyperSearch、コントロールセンター。同じデスクトップの3枚のスクリーンショットをまとめたもので、すべてが同時に開くわけではありません。</sub>
 
@@ -434,7 +434,7 @@ cd rustyfiles
 | `crates/rf-launcher` | インストーラーがアプリの隣に置く小さな `rustyfiles.exe` |
 | `crates/rf-linux` | Linux 版。進行中 |
 | `crates/rf-player` | DirectLook の動画と音声のプレイヤー |
-| `crates/rustdecoder` | 自前の動画エンジン、作業中: MP4/MOV と MKV/WebM。H.264、HEVC、VP9、AV1 は D3D11 Video を通してグラフィックスカードでデコードし、そのテストでは ffmpeg / dav1d とビット単位で一致。ProRes と DNxHR は CPU で。音声と A/V の同期（[設計](docs/design/rustdecoder.md)） |
+| `crates/rustdecoder` | 自前の動画エンジン、作業中: MP4/MOV と MKV/WebM。H.264、HEVC、VP9、AV1 は D3D11 Video を通してグラフィックスカードでデコードし、そのテストでは ffmpeg / dav1d とビット単位で一致。ProRes と DNxHR は CPU で。音声と A/V の同期（[設計](../design/rustdecoder.md)） |
 | `macos/`、`crates/rf-mac` | macOS アプリ（AppKit）と Rust コアへのブリッジ |
 
 Windows のインターフェースは [GPUI](https://gpui.rs) で作られています。Zed エディターを支えるフレームワークです。その Windows 層は、GPU/CPU の切り替えを加えたフォークです:
@@ -529,8 +529,8 @@ DirectLook は macOS の Quick Look の考え方に従い、Windows にそれを
 - コミッターとレビュアー: [gelenmedya](https://github.com/gelenmedya)。他のコントリビューターからのプルリクエストは、マージ前にこの担当者がレビューします。
 - 承認者: [gelenmedya](https://github.com/gelenmedya)。
 
-プライバシー: rustyfiles にテレメトリーはありません。このプログラムは、ユーザー、またはインストールや運用を行う人が明示的に要求しない限り、ネットワークに接続された他のシステムへ情報を送信しません。行う可能性のある接続と、それぞれを無効にする方法は、[プライバシーポリシー](PRIVACY.md)に記載しています。
+プライバシー: rustyfiles にテレメトリーはありません。このプログラムは、ユーザー、またはインストールや運用を行う人が明示的に要求しない限り、ネットワークに接続された他のシステムへ情報を送信しません。行う可能性のある接続と、それぞれを無効にする方法は、[プライバシーポリシー](../../PRIVACY.md)に記載しています。
 
 ## ライセンス
 
-MIT。[LICENSE](LICENSE) を参照してください。GPUI フォークは、Zed の Apache-2.0 ライセンスを独自のリポジトリで保持しています。
+MIT。[LICENSE](../../LICENSE) を参照してください。GPUI フォークは、Zed の Apache-2.0 ライセンスを独自のリポジトリで保持しています。
