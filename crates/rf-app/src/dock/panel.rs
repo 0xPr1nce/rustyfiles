@@ -820,6 +820,14 @@ pub fn side_glass_moved(mon: MonId, cx: &mut App) {
     cx.defer(move |cx| refit(id, None, cx));
 }
 
+/// The middle island's glass begins somewhere else on this monitor (a low dock whose apps changed): Start opened from it follows.
+/// Deferred like [`side_glass_moved`].
+pub(super) fn lead_moved(mon: MonId, cx: &mut App) {
+    if host::active(cx) == mon && shared_start_open(cx) {
+        cx.defer(|cx| refit(PanelId::START, None, cx));
+    }
+}
+
 /// The open panel's window is placed again with the size it has (its glass has finished going to a new size: `grow_host::end_resize`).
 pub fn place_again(id: PanelId, cx: &mut App) {
     refit(id, None, cx);

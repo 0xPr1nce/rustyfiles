@@ -478,6 +478,9 @@ struct Dock {
     live_middle_glass: Option<Rect>,
     /// Live `(dx, dy)` pixel shift applied to `RightIsland` in One island compact mini mode so the whole pill stays centred.
     right_shift: (i32, i32),
+    /// How far (device px, along the edge) the middle island's glass begins after the layout's: a low dock sets its icons close
+    /// together. Kept over a new layout, until the next frame says it anew.
+    lead_shift: i32,
     /// Current `(dx, dy)` pixel offset while an autohide slide is active (used by HyperGlass One island backdrop).
     slide_offset: (i32, i32),
 }
@@ -822,6 +825,10 @@ pub(super) fn start_anchor(cx: &App) -> Option<Rect> {
     let kind = leading_kind(cx);
     let glass = visible_glass_rect_on(mon, kind, cx)?;
     if kind == Kind::Left { return Some(glass); }
+    // A dock that stays low while Start is open is narrower than the layout's (`compact_wanted`): placed from the layout's glass, the
+    // panel stood far to the left of the island. One that grows is as wide as the layout says by the time the panel is open.
+    let shift = if super::thin::keep_thin_on_hover(mon, cx) { cx.try_global::<Host>()?.dock(mon)?.lead_shift } else { 0 };
+    let glass = plan::begun_later(glass, dock_edge(cx), shift);
     Some(plan::leading_rect(glass, dock_edge(cx), leading_width_on(mon, cx), dock_unit_on(mon, cx)?))
 }
 
@@ -1390,7 +1397,7 @@ pub fn set_middle_frame(mon: MonId, glass: &Rc<RefCell<IslandGlass>>, shape: [f3
     if hwnd == 0 {
         return;
     }
-    let (region_moved, pill_moved, move_right) = {
+    let (region_moved, pill_moved, move_right, lead_moved) = {
         let Some(host) = host_mut(cx) else { return };
         let unified = host.prefs.unified;
         let use_glass_pill = unified && !host.prefs.effective_plain() && crate::settings::glass_available();
@@ -1405,6 +1412,8 @@ pub fn set_middle_frame(mon: MonId, glass: &Rc<RefCell<IslandGlass>>, shape: [f3
                 w.top + (shape[1] + shape[3]).round() as i32,
             )
         });
+        let lead_shift = dock.geo.zip(live).map_or(0, |(g, live)| layout::edge_axes(live, edge).left - layout::edge_axes(g.glass(Kind::Middle), edge).left);
+        let lead_moved = std::mem::replace(&mut dock.lead_shift, lead_shift) != lead_shift;
         let mut move_right: Option<(isize, Rect)> = None;
         if unified {
             if let (Some(g), Some(live_r)) = (dock.geo, live) {
@@ -1437,8 +1446,11 @@ pub fn set_middle_frame(mon: MonId, glass: &Rc<RefCell<IslandGlass>>, shape: [f3
         if region_moved {
             dock.region = Some(parts.clone());
         }
-        (region_moved, pill_moved, move_right)
+        (region_moved, pill_moved, move_right, lead_moved)
     };
+    if lead_moved {
+        super::panel::lead_moved(mon, cx);
+    }
     if !region_moved && !shape_moved && !pill_moved && move_right.is_none() {
         return;
     }
@@ -2254,6 +2266,7 @@ fn open_dock(d: &monitors::Display, cx: &mut App) {
         edge_since: None,
         live_middle_glass: None,
         right_shift: (0, 0),
+        lead_shift: 0,
         slide_offset: (0, 0),
         region: None,
         side_drop: 0,
@@ -3714,6 +3727,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         edge_since: None,
         live_middle_glass: None,
         right_shift: (0, 0),
+        lead_shift: 0,
         slide_offset: (0, 0),
         region: None,
         side_drop: 0,
