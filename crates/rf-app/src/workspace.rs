@@ -4878,8 +4878,19 @@ impl Workspace {
             self.search.update(cx, |s, cx| s.set_value(q, window, cx));
         }
         self.finish_address_edit();
+        self.close_palettes();
         self.focus_active(window, cx);
         cx.notify();
+    }
+
+    /// The command palette and Quick jump go before the keyboard goes to the folder of the tab that comes to the front. Left open they
+    /// only looked as if they had it: letters chose files behind them, Delete deleted there and Escape did not close them (issue 6411).
+    fn close_palettes(&mut self) {
+        self.palette = None;
+        self._palette_sub = None;
+        self.quick_jump = None;
+        self._quick_jump_sub = None;
+        self.quick_jump_return_to_name = false;
     }
 
     fn select_tab_number(&mut self, num: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -4917,6 +4928,8 @@ impl Workspace {
             // the window can stay, its tab going Home (issue 456); a Home tab stays as it is
             if cx.global::<crate::settings::Settings>().last_tab_close == crate::settings::LastTabClose::Home {
                 if !matches!(self.active_tab().read(cx).location(), Location::Home) {
+                    // (no other tab comes to the front here, so `show_tab` does not close them)
+                    self.close_palettes();
                     self.navigate(Location::Home, window, cx);
                 }
                 return;
