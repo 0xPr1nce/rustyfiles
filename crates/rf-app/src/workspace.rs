@@ -14504,11 +14504,12 @@ impl Render for Workspace {
             self.sidebar_rail = was_rail;
             let drawer_w = self.sidebar_w.min((self.viewport_w - vtab_w - 32.0).max(160.0));
             let rtl = gpui::layout_rtl();
+            let drawer_bg = if glass_on { Hsla { a: 0.90, ..p.content_bg } } else { p.card_bg };
             let panel = from_rail_edge(div().id("narrow-sidebar-drawer").absolute().top_0(), 0., rtl)
                 .h_full()
                 .w(px(drawer_w))
                 .overflow_hidden()
-                .bg(rail_peek_bg_color(glass_on, self.rail_peek_bg.filter(|c| rail_peek_color_matches(*c, p.dark)), p.content_bg))
+                .bg(drawer_bg)
                 .map(|d| if rtl { d.border_l_1().rounded_l(theme::RADIUS) } else { d.border_r_1().rounded_r(theme::RADIUS) })
                 .border_color(p.border)
                 .shadow_lg()
