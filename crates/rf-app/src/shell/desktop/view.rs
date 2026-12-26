@@ -20,7 +20,7 @@ use rf_ui::FluentBuilder as _;
 use rf_ui::size::{RenameSize, rename_frame};
 use rf_core::desktop::geom::{Rect, Rgb, Size};
 use rf_core::desktop::grid::{Cell, Grid};
-use rf_core::desktop::items::{DesktopItem, ItemChange, ItemId, Origin, Visibility, sort_items};
+use rf_core::desktop::items::{DesktopItem, ItemChange, ItemId, Origin, sort_items};
 use rf_core::desktop::layout::{Listing, Resolved};
 use rf_core::desktop::placement::Position;
 use rf_core::desktop::store::{LoadOutcome, Store};
@@ -326,6 +326,8 @@ pub struct DesktopView {
     pub(super) near: Option<Near>,
     /// Where the last right click on the empty desktop was (canvas pixels): what "New" and "Paste" from that menu mean by "here".
     pub(super) menu_at: super::menupoint::MenuPoint,
+    /// What the menu of a right-button drop chose, as the keys that ask for it (Ctrl, Shift, Alt); only while that drop is carried out.
+    pub(super) asked_keys: Option<(bool, bool, bool)>,
     /// The last picture of each system icon, drawn while the one for its new state (the Recycle Bin filled or emptied) is on its way.
     last_virtual: HashMap<VirtualKind, Arc<RenderImage>>,
     pub(super) wheel: f32,
@@ -417,7 +419,7 @@ impl DesktopView {
         // everything that can block (listing the folders, asking the shell where the Desktop is, reading the wallpaper, asking for the
         // localised names) happens on this thread; the shell's own questions go through `sta::call`
         let settings = cx.global::<crate::settings::Settings>();
-        let visibility = Visibility { show_hidden: settings.show_hidden, show_system: settings.show_system_files, dot_hidden: false, hide_names: crate::settings::hide_names(settings) };
+        let visibility = super::choices::visibility_from(settings);
         // the choices for the system icons (Settings -> Masaüstü) are in place before the first read of the items
         super::choices::update_from_settings(settings);
         // (the preview lives in the main app, whose settings can change while it is open; a cover window's host does this itself)
@@ -502,6 +504,7 @@ impl DesktopView {
             reselect: None,
             near: None,
             menu_at: super::menupoint::MenuPoint::default(),
+            asked_keys: None,
             last_virtual: HashMap::new(),
             wheel: 0.0,
             wheel_ms: 0,
