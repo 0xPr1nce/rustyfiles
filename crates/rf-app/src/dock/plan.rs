@@ -723,8 +723,6 @@ mod tests {
     use super::*;
     use rf_win::dock::hover::slot_spans;
 
-    /// The islands are made before the host holds their dock, so the first width an island asks for is dropped. It must not be
-    /// remembered as sent: the next frame has to ask again with the width the vertical edge really needs (issue 2192).
     #[test]
     fn a_glass_that_begins_later_keeps_its_end_and_its_height() {
         use rf_win::dock::layout::DockEdge;
@@ -740,6 +738,8 @@ mod tests {
         }
     }
 
+    /// The islands are made before the host holds their dock, so the first width an island asks for is dropped. It must not be
+    /// remembered as sent: the next frame has to ask again with the width the vertical edge really needs (issue 2192).
     #[test]
     fn a_width_the_host_did_not_take_is_asked_for_again() {
         // the Start island on the right edge: 88 units, not the 276 of the horizontal row it is not
