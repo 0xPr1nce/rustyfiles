@@ -1771,6 +1771,9 @@ pub struct Settings {
     /// A picture of at most 128 px a side is enlarged into its tile with its pixels as they are, not smoothed into each other: pixel
     /// art and game textures (issue 3539).
     pub thumb_sharp_pixels: bool,
+    /// A picture smaller than its tile in the grid is drawn at its own size in the middle of it, not enlarged (issue 2542). Off by
+    /// default.
+    pub thumb_real_size: bool,
     /// In the grid, sliding the pointer over a video's tile goes through its pictures. Off by default.
     pub tile_flip: bool,
     /// A sound file's tile in the grid shows its waveform instead of its cover or its type's icon. Off by default.
@@ -3108,6 +3111,7 @@ impl Default for Settings {
             video_badge_corner: false,
             thumb_app_badge: false,
             thumb_sharp_pixels: false,
+            thumb_real_size: false,
             tile_flip: false,
             sound_waves: false,
             sound_hover_play: false,

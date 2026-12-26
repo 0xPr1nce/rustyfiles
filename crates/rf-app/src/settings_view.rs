@@ -6486,6 +6486,7 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     };
     let (list_thumbs, badge, badge_corner, app_badge) = (s.list_thumbnails, s.video_badge, s.video_badge_corner, s.thumb_app_badge);
     let sharp_pixels = s.thumb_sharp_pixels;
+    let real_size = s.thumb_real_size;
     let (waves, hover_play) = (s.sound_waves, s.sound_hover_play);
     let (placeholder, preview_placeholder) = (s.windows_placeholder_icons, s.windows_preview_icons);
     #[cfg(windows)]
@@ -6546,6 +6547,12 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                     t!("Çok küçük resimlerin pikselleri keskin"),
                     Some(t!("Kenarı en çok 128 piksel olan resimler (piksel sanatı, oyun dokuları) kutucuklarında bulanıklaşmadan büyütülür")),
                     switch("thumb-sharp-pixels", &pp, sharp_pixels, move |_, cx| settings::update(cx, |s| s.thumb_sharp_pixels = !sharp_pixels)),
+                )),
+                Kid::of(sub(
+                    &pp,
+                    t!("Küçük resim dosyaları gerçek boyutunda"),
+                    Some(t!("Izgarada, kutucuğundan küçük olan resimler büyütülmez, kutucuğun ortasında kendi boyutunda gösterilir")),
+                    switch("thumb-real-size", &pp, real_size, move |_, cx| settings::update(cx, |s| s.thumb_real_size = !real_size)),
                 )),
                 Kid::of(sub(
                     &pp,
