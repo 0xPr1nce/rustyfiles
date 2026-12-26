@@ -377,7 +377,7 @@ struct HostState {
     /// program in front as a reason to put it away.
     passive: bool,
     wins: Wins,
-    on_dismiss: Rc<RefCell<Option<Box<dyn FnOnce(&mut App)>>>>,
+    on_dismiss: OnDismiss,
 }
 
 struct Host(Option<HostState>);
@@ -516,11 +516,19 @@ fn show_ex(
             cx.update(|cx| {
                 let Some(state) = host(cx).filter(|h| h.waiting && h.view.entity_id() == pending) else { return };
                 cx.set_global(Host(None));
-                let _ = main.update(cx, |_, window, cx| {
-                    if state.passive || !active || window.is_window_active() {
+                let dismissed = state.on_dismiss.clone();
+                let shown = main.update(cx, |_, window, cx| {
+                    let show = state.passive || !active || window.is_window_active();
+                    if show {
                         present_menu(state, window, cx);
                     }
+                    show
                 });
+                // The window went to the back while its menu waited, and the menu never shows. A window that left its own closing to
+                // the menu's (HyperSearch, a list box: `on_dismiss_for`) is told here, or it stayed on the screen behind the others.
+                if !shown.unwrap_or(false) {
+                    tell_dismissed(&dismissed, cx);
+                }
             });
         }).detach();
     } else {
@@ -779,10 +787,24 @@ pub fn close(window: &mut Window, cx: &mut App) {
     close_inner(true, window, cx);
 }
 
+type OnDismiss = Rc<RefCell<Option<Box<dyn FnOnce(&mut App)>>>>;
+
+/// Runs what [`on_dismiss_for`] left, once. (Taken out first: it may open or close a menu itself.)
+fn tell_dismissed(on_dismiss: &OnDismiss, cx: &mut App) {
+    let cb = on_dismiss.borrow_mut().take();
+    if let Some(cb) = cb {
+        cb(cx);
+    }
+}
+
 fn close_inner(restore_window: bool, window: &mut Window, cx: &mut App) {
     let Some(h) = host(cx) else { return };
     cx.set_global(Host(None));
     if h.waiting {
+        // (closed while it waited, by a window that is no longer in front: as above)
+        if !window.is_window_active() {
+            cx.defer(move |cx| tell_dismissed(&h.on_dismiss, cx));
+        }
         return;
     }
     if !h.popup {
@@ -829,9 +851,7 @@ fn close_inner(restore_window: bool, window: &mut Window, cx: &mut App) {
                 let _ = h.main.update(cx, |_, window, _| window.refresh());
             }
             AfterClose::DismissOwner => {
-                if let Some(cb) = h.on_dismiss.borrow_mut().take() {
-                    cb(cx);
-                }
+                tell_dismissed(&h.on_dismiss, cx);
             }
         }
     });
