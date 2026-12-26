@@ -886,20 +886,27 @@ pub fn has_unique_icon(ext: &str) -> bool {
 }
 
 /// Whether a type's registered `DefaultIcon` is `%1` (the file itself holds its icon, as an .exe does), or a program registered an
-/// icon handler for it (`ShellEx\IconHandler`, asked for each file). Read once for each extension and kept until the program ends. A
-/// type with neither keeps one shared icon for all its files, as before.
+/// icon handler for it (`ShellEx\IconHandler`, asked for each file). Read once for each extension and kept until a default app
+/// changes ([`forget_icon_registrations`]). A type with neither keeps one shared icon for all its files, as before.
 fn registered_per_file_icon(ext: &str) -> bool {
-    static KNOWN: Mutex<Option<std::collections::HashMap<String, bool>>> = Mutex::new(None);
     if ext.is_empty() || ext.len() > 32 || !ext.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '+' | '~')) {
         return false;
     }
-    if let Some(&known) = KNOWN.lock().get_or_insert_with(Default::default).get(ext) {
+    if let Some(&known) = PER_FILE_ICON.lock().get_or_insert_with(Default::default).get(ext) {
         return known;
     }
     // (asked outside the lock, as `has_provider` does)
     let found = icon_registration(ext);
-    KNOWN.lock().get_or_insert_with(Default::default).insert(ext.to_string(), found);
+    PER_FILE_ICON.lock().get_or_insert_with(Default::default).insert(ext.to_string(), found);
     found
+}
+
+/// [`registered_per_file_icon`]'s answers.
+static PER_FILE_ICON: Mutex<Option<std::collections::HashMap<String, bool>>> = Mutex::new(None);
+
+/// A default app changed: whether a type's files have icons of their own is read again (the new app may give them one).
+pub fn forget_icon_registrations() {
+    *PER_FILE_ICON.lock() = None;
 }
 
 /// Whether the text of a `DefaultIcon` value says that the icon is in the file itself: `%1`, with or without quotes or an icon index.
