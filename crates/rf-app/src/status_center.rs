@@ -1962,7 +1962,7 @@ pub(crate) fn ask_password_in_front(cx: &mut App, archive: std::path::PathBuf, w
 }
 
 /// [`ask_password_in_front`] that hands the password to `got` and keeps nothing.
-pub(crate) fn ask_secret_in_front(cx: &mut App, archive: std::path::PathBuf, wrong: bool, got: impl Fn(String, &mut App) + 'static) -> bool {
+pub(crate) fn ask_secret_in_front(cx: &mut App, archive: std::path::PathBuf, wrong: bool, got: impl Fn(zeroize::Zeroizing<String>, &mut App) + 'static) -> bool {
     // The question goes to a main window. The window in front can be the right-click menu's own, which is closing: the prompt was
     // drawn there and went with it, so no password was asked and nothing was extracted.
     let main = crate::workspace::main_windows(cx);

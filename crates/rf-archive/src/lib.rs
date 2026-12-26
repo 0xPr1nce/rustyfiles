@@ -136,10 +136,13 @@ impl std::fmt::Display for PasswordError {
 }
 impl std::error::Error for PasswordError {}
 
+/// An operation can outlive the password cache, so its own copy must be wiped on drop too (#6264).
+pub type Password = zeroize::Zeroizing<String>;
+
 /// Options for reading ([`list_with`], [`extract_with`], [`add`], [`delete`]).
 #[derive(Debug, Clone, Default)]
 pub struct Options {
-    pub password: Option<String>,
+    pub password: Option<Password>,
     /// Extraction only: paths inside the archive to write (a folder brings everything under
     /// it); empty = everything. Zip, 7z and RAR skip the other members without decoding them
     /// where the format allows; other formats read past them.
@@ -256,7 +259,7 @@ fn only_norm(s: &str) -> String {
 impl Options {
     /// The password, `None` when absent or empty.
     fn pw(&self) -> Option<&str> {
-        self.password.as_deref().filter(|p| !p.is_empty())
+        self.password.as_deref().map(String::as_str).filter(|p| !p.is_empty())
     }
 }
 
@@ -3306,7 +3309,7 @@ mod tests {
                 volume::VolumeReader::open(&volume_set(&st.path)).unwrap().read_to_end(&mut joined).unwrap();
                 assert!(joined == fs::read(&whole).unwrap(), "{name}: the parts differ from the archive written whole");
             }
-            let o = Options { password: password.map(str::to_string), ..Default::default() };
+            let o = Options { password: password.map(|p| p.to_owned().into()), ..Default::default() };
             let dest = out.join("back");
             let es = extract_with(&st.path, &dest, &o, &mut |_| {}, &|| false).unwrap();
             assert_eq!(es.files, 4, "{name}");
@@ -3843,7 +3846,7 @@ mod tests {
             assert_eq!(stored(&arch, pw), want, "{format:?}, password {pw:?}");
             assert_eq!(last.done_bytes, last.total_bytes, "{format:?}, password {pw:?}");
             // and when they are added to an archive
-            let opts = Options { password, ..Default::default() };
+            let opts = Options { password: password.map(Into::into), ..Default::default() };
             add(&arch, &sources, "new", &opts, &mut |_| {}, &|| false).unwrap();
             let added = stored(&arch, pw).into_iter().filter_map(|m| Some((m.0.strip_prefix("new/")?.to_string(), m.1, m.2)));
             assert_eq!(added.collect::<Vec<_>>(), want, "added, {format:?}, password {pw:?}");
@@ -3952,7 +3955,7 @@ mod tests {
     }
 
     fn pw_opts(p: &str) -> Options {
-        Options { password: Some(p.to_string()), ..Default::default() }
+        Options { password: Some(p.to_owned().into()), ..Default::default() }
     }
 
     fn is_pw(e: &anyhow::Error, want: PasswordError) -> bool {
@@ -4104,7 +4107,7 @@ mod tests {
         assert_eq!(volume_set(&parts.join(format!("{split_stem}.002"))).len(), 3);
         assert!(is_supported(&first), "{first:?}");
         assert!(!is_supported(&parts.join(format!("{split_stem}.002"))));
-        let opts = Options { password: password.map(str::to_string), ..Default::default() };
+        let opts = Options { password: password.map(|p| p.to_owned().into()), ..Default::default() };
         let l = list_with(&first, &opts).unwrap();
         assert!(l.iter().any(|e| e.path.trim_end_matches('/') == "proje/sub/b.txt"), "{l:?}");
         let dest = out.join("d");
@@ -4264,7 +4267,7 @@ mod tests {
     fn rar4_encrypted_via_rarchive() {
         // made by the rars crate, checked with UnRAR (rarchive's tests/data/rar4/enc.rar)
         let arch = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/rar4-enc.rar");
-        let pw = |p: &str| Options { password: Some(p.into()), ..Default::default() };
+        let pw = pw_opts;
         assert!(needs_password(&arch).unwrap());
         let e = check_password(&arch, &pw("yanlış")).unwrap_err();
         assert_eq!(e.downcast_ref::<PasswordError>(), Some(&PasswordError::Wrong), "{e:?}");
@@ -4282,7 +4285,7 @@ mod tests {
     #[test]
     fn rar_encrypted_via_rarchive() {
         let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/generated");
-        let pw = |p: &str| Options { password: Some(p.into()), ..Default::default() };
+        let pw = pw_opts;
         for name in ["enc-files.rar", "enc-solid-headers.rar"] {
             let arch = corpus.join(name);
             assert!(needs_password(&arch).unwrap(), "{name}");
@@ -4310,7 +4313,7 @@ mod tests {
         let vols = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/volumes");
         for (open, pw) in [("vol.part2.rar", None), ("vol-solid.r00", None), ("vol-enc.part3.rar", Some("parça şifresi"))] {
             let out = tmp("rarvol");
-            let opts = Options { password: pw.map(Into::into), ..Default::default() };
+            let opts = Options { password: pw.map(|p| p.to_owned().into()), ..Default::default() };
             let es = extract_with(&vols.join(open), &out, &opts, &mut |_| {}, &|| false).unwrap();
             assert_eq!(es.files, 3, "{open}");
             for f in ["gürültü.bin", "metin.txt", "küçük.txt"] {
@@ -4699,7 +4702,7 @@ mod tests {
 
     #[test]
     fn edit_encrypted_archives_keep_protection() {
-        let pw = Options { password: Some("edit-pw".into()), ..Default::default() };
+        let pw = pw_opts("edit-pw");
         for (name, format) in [("p.zip", Format::Zip), ("p.7z", Format::SevenZ)] {
             let co = CompressOptions { password: Some("edit-pw".into()), ..Default::default() };
             edit_roundtrip(name, &|arch, root| {
@@ -4714,7 +4717,7 @@ mod tests {
             let src = out.join("n.txt");
             fs::write(&src, "gizli ek").unwrap();
             let orig = fs::read(&arch).unwrap();
-            let bad = Options { password: Some("yanlis".into()), ..Default::default() };
+            let bad = pw_opts("yanlis");
             if format == Format::SevenZ {
                 let e = add(&arch, &[src.clone()], "", &bad, &mut |_| {}, &|| false).unwrap_err();
                 assert!(is_pw(&e, PasswordError::Wrong), "{e:?}");
@@ -4739,7 +4742,7 @@ mod tests {
     fn edit_unprotected_archive_stays_unprotected() {
         let root = make_tree();
         let out = tmp("editnopw");
-        let pw = Options { password: Some("x".into()), ..Default::default() };
+        let pw = pw_opts("x");
         for (name, format) in [("a.zip", Format::Zip), ("a.7z", Format::SevenZ)] {
             let arch = out.join(name);
             compress(&[root.clone()], &arch, format, 3, &mut |_| {}, &|| false).unwrap();

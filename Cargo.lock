@@ -6662,6 +6662,7 @@ dependencies = [
  "sevenz-rust2",
  "tar",
  "windows",
+ "zeroize",
  "zip",
  "zstd",
 ]

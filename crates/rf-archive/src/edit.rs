@@ -978,7 +978,7 @@ mod tests {
     }
 
     fn opts(p: Option<&str>) -> Options {
-        Options { password: p.map(String::from), ..Default::default() }
+        Options { password: p.map(|s| s.to_owned().into()), ..Default::default() }
     }
 
     /// proje/{a.txt, sub/b.txt, sub/deep/c.txt, empty/}
