@@ -7894,9 +7894,18 @@ impl FolderView {
             .then(|| self.path_of(ei))
             .flatten()
             .filter(|path| !rf_win::ftp::is_remote(path) && !crate::archive_view::is_browsable_path(path));
+        // Settings › "Small pictures at their real size" (issue 2542). Not for a phone's item, which has no folder here: its picture is
+        // the small one the phone keeps, whatever the photo's size.
+        let real_size = thumbs_on
+            && parent.is_some()
+            && matches!(style, GridStyle::Tiles | GridStyle::Cards)
+            && cx.global::<crate::settings::Settings>().thumb_real_size
+            && icons::thumbnail_tells_real_size(e);
         let thumb = parent.and_then(|d| {
             self.images.update(cx, |c, cx| {
-                if thumbs_on && sound.is_none() {
+                if real_size {
+                    c.thumbnail_real(d, e, thumb_px, box_px, cx)
+                } else if thumbs_on && sound.is_none() {
                     c.thumbnail_fit(d, e, thumb_px, box_px, cx)
                 } else {
                     // (the tile's own size: the 32 px list icon stretched over a tile was blurred, issue 253)
@@ -7948,12 +7957,14 @@ impl FolderView {
                 // width and took its height from its proportions, out of the tile, whatever `ObjectFit::Contain` was asked for.
                 let size = im.size(0);
                 let (iw, ih) = ((size.width.0 as f32).max(1.0), (size.height.0 as f32).max(1.0));
-                let (fw, fh) = if iw >= ih { (visual_px, visual_px * (ih / iw)) } else { (visual_px * (iw / ih), visual_px) };
+                let own = (real_size && !placeholder).then(|| own_picture_size(iw, ih, visual_px, window.scale_factor())).flatten();
+                let (fw, fh) = own.unwrap_or_else(|| if iw >= ih { (visual_px, visual_px * (ih / iw)) } else { (visual_px * (iw / ih), visual_px) });
                 // an animated pack icon needs an element id: GPUI keeps the frame it is on in that element's state
                 let animated = im.frame_count() > 1;
-                let pic = img(im).w(fw).h(fh).flex_shrink_0().object_fit(ObjectFit::Contain).when(is_thumb, |i| i.rounded(px(4.)));
+                let pic = img(im).w(fw).h(fh).flex_shrink_0().object_fit(ObjectFit::Contain).when(is_thumb && own.is_none(), |i| i.rounded(px(4.)));
                 let pic = if animated { pic.id(("anim-icon", ei as usize)).into_any_element() } else { pic.into_any_element() };
-                (pic, visual_px, (fw, fh))
+                // (a small picture at its own size: the app's mark goes to the tile's corner, on the picture's own it would cover it)
+                (pic, visual_px, if own.is_some() { (visual_px, visual_px) } else { (fw, fh) })
             }
             None => {
                 let side = visual_px * icon::TILE_FALLBACK;
@@ -14634,6 +14645,20 @@ mod tile_tests {
         assert_eq!(picture_px(32, px(20.), 1.75), 35, "the List layout");
     }
 
+    /// Issue 2542: a picture smaller than its tile keeps its own pixels on the screen at every display scale; one that fills the tile,
+    /// or was made to fit it, is left to be fitted as always.
+    #[test]
+    fn a_small_picture_is_drawn_at_its_own_size() {
+        use super::own_picture_size;
+        use gpui::px;
+        assert_eq!(own_picture_size(16., 16., px(96.), 1.0), Some((px(16.), px(16.))));
+        assert_eq!(own_picture_size(64., 32., px(96.), 2.0), Some((px(32.), px(16.))), "200 %: a pixel of its own is one of the screen's");
+        assert_eq!(own_picture_size(96., 58., px(96.), 1.0), None, "as wide as the tile");
+        assert_eq!(own_picture_size(96., 58., px(96.), 1.5), Some((px(64.), px(58. / 1.5))), "150 %: the tile has 144 px");
+        assert_eq!(own_picture_size(200., 40., px(96.), 1.0), None, "low but wider than the tile");
+        assert_eq!(own_picture_size(105., 70., px(59.8), 1.75), None, "made to fit a box of 104.65 px, rounded up");
+    }
+
     /// A card with all four lines (a file: name, type, size, date) keeps them inside itself, and two cards' texts stand further
     /// apart than two lines of one card: the eye has to see which lines belong together (issue 366).
     #[test]
@@ -15678,6 +15703,12 @@ pub(crate) fn strip_rename_newlines(s: &str) -> String {
 /// a valid issue in 1.0.0", which rounded up to 16).
 fn picture_px(step: u32, visual: Pixels, scale: f32) -> u32 {
     step.max((f32::from(visual) * scale).ceil() as u32)
+}
+
+/// The size a picture of `w` x `h` pixels is drawn at to show each of its pixels as one of the screen's, when that is smaller than its
+/// square box of `visual`; `None` for one that fills the box (issue 2542).
+fn own_picture_size(w: f32, h: f32, visual: Pixels, scale: f32) -> Option<(Pixels, Pixels)> {
+    (w.max(h) < f32::from(visual) * scale).then(|| (px(w / scale), px(h / scale)))
 }
 
 /// A card's lines: its name and each line of facts under it (type, size, date), at Fluent's line heights for their text sizes

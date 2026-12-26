@@ -1151,7 +1151,7 @@ impl ImageCache {
     }
 
     pub fn thumbnail(&mut self, dir: &Path, e: &Entry, size: u32, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
-        self.thumbnail_as(dir, e, size, false, None, cx)
+        self.thumbnail_as(dir, e, size, false, None, true, cx)
     }
 
     /// `thumbnail` for an asker that knows how many of the screen's pixels its box has (`box_px`): a picture Windows hands over
@@ -1159,7 +1159,13 @@ impl ImageCache {
     /// comes at 256 px, and squeezed into a tile by the graphics card it was soft and jagged (issue 253). The grid's tiles ask
     /// this way. `size` is what Windows is asked for, as in `thumbnail`.
     pub fn thumbnail_fit(&mut self, dir: &Path, e: &Entry, size: u32, box_px: u32, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
-        self.thumbnail_as(dir, e, size, false, Some(box_px), cx)
+        self.thumbnail_as(dir, e, size, false, Some(box_px), true, cx)
+    }
+
+    /// `thumbnail_fit` for a tile that draws a small picture at its own size (issue 2542): never enlarged for Settings › "Sharp pixels
+    /// in very small pictures", which would hide how big the picture is.
+    pub fn thumbnail_real(&mut self, dir: &Path, e: &Entry, size: u32, box_px: u32, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+        self.thumbnail_as(dir, e, size, false, Some(box_px), false, cx)
     }
 
     /// A local photo already in memory should appear even during key repeat.
@@ -1172,12 +1178,12 @@ impl ImageCache {
     /// The picture the user is looking at right now (the preview pane's, Quick Look's): made by the pool's urgent lane,
     /// at normal priority and not behind the list's own tiles. The list's tiles use `thumbnail`.
     pub fn pane_picture(&mut self, dir: &Path, e: &Entry, size: u32, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
-        self.thumbnail_as(dir, e, size, true, None, cx)
+        self.thumbnail_as(dir, e, size, true, None, true, cx)
     }
 
-    fn thumbnail_as(&mut self, dir: &Path, e: &Entry, size: u32, urgent: bool, fit: Option<u32>, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+    fn thumbnail_as(&mut self, dir: &Path, e: &Entry, size: u32, urgent: bool, fit: Option<u32>, may_sharpen: bool, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
         // (a very small picture that keeps its pixels, issue 3539: only where the box is known, the grid's tiles)
-        let sharp = fit.filter(|_| cx.global::<crate::settings::Settings>().thumb_sharp_pixels && !e.is_dir() && crate::icons::category(e) == crate::icons::Category::Image);
+        let sharp = fit.filter(|_| may_sharpen && cx.global::<crate::settings::Settings>().thumb_sharp_pixels && !e.is_dir() && crate::icons::category(e) == crate::icons::Category::Image);
         // (a picture made to fit a box is another picture than the one left as it came: its own place in the cache)
         let key_size = (size, fit, sharp.is_some());
         // A cloud placeholder can have a thumbnail in Windows' cache (Phone Link, for example). Ask only for that picture:
