@@ -3007,6 +3007,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Yine de rustyfiles kullansın", "Use rustyfiles anyway"),
     ("Etiketi kaldır", "Remove tag"),
     ("Tüm etiketleri kaldır", "Remove all tags"),
+    ("Tüm dosyalardan kaldır", "Remove from all files"),
     ("Seç", "Select"),
     ("Seçtiğim klasör", "A folder of my choice"),
     ("Sekmelerde kapatma düğmesi", "Close buttons on tabs"),

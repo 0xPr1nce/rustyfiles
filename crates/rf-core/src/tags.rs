@@ -92,10 +92,22 @@ impl TagStore {
     /// Deletes a tag and takes it off every item.
     pub fn remove(&mut self, id: u32) {
         self.defs.retain(|d| d.id != id);
+        self.clear_tag(id);
+    }
+
+    /// Removes tag `id` from every item that carries it while keeping the tag definition itself.
+    /// Returns how many items had `id` removed.
+    pub fn clear_tag(&mut self, id: u32) -> usize {
+        let mut removed = 0;
         for v in self.items.values_mut() {
+            let before = v.tags.len();
             v.tags.retain(|t| *t != id);
+            if v.tags.len() != before {
+                removed += 1;
+            }
         }
         self.items.retain(|_, v| !v.tags.is_empty());
+        removed
     }
 
     pub fn tags_of(&self, p: &Path) -> &[u32] {
@@ -598,5 +610,24 @@ mod tests {
         // a tagged child inside the cleared folder and an unselected sibling keep their tags
         assert_eq!(s.tags_of(&inside), &[4]);
         assert_eq!(s.tags_of(&other), &[5]);
+    }
+
+    #[test]
+    fn clear_tag_removes_only_that_tag_from_all_items_and_keeps_definition() {
+        let p = |x: &str| PathBuf::from(x);
+        let mut s = TagStore::default();
+        let a = p(r"C:\Work\a.txt");
+        let b = p(r"C:\Work\b.txt");
+        let c = p(r"C:\Work\c.txt");
+        s.toggle(&[a.clone(), b.clone()], 1);
+        s.toggle(&[b.clone(), c.clone()], 2);
+
+        assert_eq!(s.clear_tag(1), 2);
+        assert!(s.def(1).is_some(), "the tag definition stays");
+        assert!(s.paths_with(1).is_empty());
+        assert!(!s.items.contains_key(&key(&a)), "entry with no tags left is pruned");
+        assert_eq!(s.tags_of(&b), &[2], "other tags on the same file stay");
+        assert_eq!(s.tags_of(&c), &[2]);
+        assert_eq!(s.clear_tag(1), 0);
     }
 }

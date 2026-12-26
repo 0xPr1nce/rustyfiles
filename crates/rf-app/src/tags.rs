@@ -248,19 +248,27 @@ fn tag_color_dialog(id: u32, color: u32, window: &mut gpui::Window, cx: &mut gpu
     );
 }
 
-/// A right click on a tag in the sidebar: what Settings offers for it (issue 4932). `None`: the tag is gone meanwhile.
+/// A right click on a tag in the sidebar or on Home: what Settings offers for it (issue 4932), plus clearing it from all files.
+/// `None`: the tag is gone meanwhile.
 pub fn sidebar_menu(id: u32, store: &TagStore) -> Option<Vec<crate::fluent_menu::Item>> {
     use crate::fluent_menu::{Item, MenuIcon};
     use rf_ui::IconName as L;
     let def = store.def(id)?;
     // (the name as the list shows it: a tag the app came with is kept under its Turkish name, issue 320)
     let (shown, now) = (crate::i18n::td(&def.name), def.color);
+    let has_items = !store.paths_with(id).is_empty();
     Some(vec![
         Item::action(t!("Yeniden adlandır"), MenuIcon::Lucide(L::Pencil), move |window, cx| {
             name_dialog(Some((id, shown.to_string())), |_| {}, window, cx)
         }),
         Item::sub(t!("Renk"), MenuIcon::Dot(color(now)), color_items(id, now)),
         Item::Separator,
+        Item::action(t!("Tüm dosyalardan kaldır"), MenuIcon::Lucide(L::X), move |_, cx| {
+            update(cx, |t| {
+                t.clear_tag(id);
+            });
+        })
+        .enabled(has_items),
         Item::action(t!("Sil"), MenuIcon::Lucide(L::Trash), move |window, cx| delete_dialog(id, window, cx)),
     ])
 }
@@ -383,7 +391,16 @@ mod sidebar_tests {
         let mut store = TagStore::default();
         let id = store.add("iş", COLORS[2].1);
         let menu = sidebar_menu(id, &store).unwrap();
-        assert!(matches!(&menu[..], [Item::Action { .. }, Item::Sub { .. }, Item::Separator, Item::Action { .. }]));
+        assert!(matches!(
+            &menu[..],
+            [Item::Action { .. }, Item::Sub { .. }, Item::Separator, Item::Action { enabled: false, .. }, Item::Action { .. }]
+        ));
+        store.toggle(&[std::path::PathBuf::from(r"C:\Work\a.txt")], id);
+        let with_items = sidebar_menu(id, &store).unwrap();
+        assert!(matches!(
+            &with_items[..],
+            [Item::Action { .. }, Item::Sub { .. }, Item::Separator, Item::Action { enabled: true, .. }, Item::Action { .. }]
+        ));
         let Item::Sub { items: Sub::Items(colors), .. } = &menu[1] else { panic!("the colours are a submenu") };
         let ticked: Vec<usize> = colors.iter().enumerate().filter(|(_, i)| matches!(i, Item::Action { checked: true, .. })).map(|(n, _)| n).collect();
         // (the ready colours, a line and "My own colour")
