@@ -1438,6 +1438,20 @@ fn moved_known<K: PartialEq>(
 /// Applies [`pins_after`] to the user's own pin list (the default pins, when the user never changed them, are the known folders and
 /// stay as they are).
 pub fn pins_follow(cx: &mut App, from: &std::path::Path, to: Option<&std::path::Path>) {
+    addresses_follow(cx, from, to);
+    follow_path(cx, from, to);
+}
+
+/// What is pinned by an address follows a folder of a connected share, which is renamed or deleted by its path (issue 6358).
+pub fn addresses_follow(cx: &mut App, from: &std::path::Path, to: Option<&std::path::Path>) {
+    use crate::workspace::network_pin;
+    let to = to.map(|to| network_pin::address(to).map_or_else(|| to.to_path_buf(), PathBuf::from));
+    for at in network_pin::spellings(cx.global::<crate::settings::Settings>(), from) {
+        follow_path(cx, &at, to.as_deref());
+    }
+}
+
+fn follow_path(cx: &mut App, from: &std::path::Path, to: Option<&std::path::Path>) {
     // (the sidebar's folder groups follow it too)
     crate::sidebar_groups::follow(cx, from, to);
     pin_names_follow(cx, from, to);

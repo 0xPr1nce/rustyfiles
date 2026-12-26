@@ -39,6 +39,9 @@ mod device_preview;
 mod address_cmd;
 #[cfg(target_os = "linux")]
 pub(crate) use address_cmd::network_trouble;
+// folders of network shares pinned by their address (issue 6358)
+#[path = "network_pin.rs"]
+pub(crate) mod network_pin;
 // a tab dragged onto the edge of the folder splits the view (discussion 3230)
 #[path = "tab_split.rs"]
 mod tab_split;
@@ -4316,6 +4319,8 @@ impl Workspace {
             }
             // (and for the front: the new tab is the one shown)
             FolderEvent::OpenInFrontTab(loc) => this.open_tab_beside(loc.clone(), None, true, window, cx),
+            #[cfg(target_os = "linux")]
+            FolderEvent::OpenInNewWindow(loc) if this.open_pinned_address(loc, Some(FolderEvent::OpenInNewWindow), window, cx) => {}
             FolderEvent::OpenInNewWindow(loc) => {
                 let loc = loc.clone();
                 let mut b = window.bounds();
@@ -4485,6 +4490,10 @@ impl Workspace {
     /// beside the current one" puts it right after the tab in front instead of at the end (#1783).
     fn open_tab_beside(&mut self, loc: Location, select: Option<String>, front: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.narrow_sidebar_open = false;
+        #[cfg(target_os = "linux")]
+        if self.open_pinned_address(&loc, Some(if front { FolderEvent::OpenInFrontTab } else { FolderEvent::OpenInBackgroundTab }), window, cx) {
+            return;
+        }
         let (from, count) = (self.active, self.tabs.len());
         let me = self.tabs.get(from).map(|t| t.left.entity_id());
         let openers: Vec<Option<EntityId>> = self.tabs.iter().map(|t| t.opener).collect();
@@ -6082,6 +6091,11 @@ impl Workspace {
 
     fn navigate(&mut self, loc: Location, window: &mut Window, cx: &mut Context<Self>) {
         self.narrow_sidebar_open = false;
+        // a pinned folder of a network share has no path before the share is connected (issue 6358)
+        #[cfg(target_os = "linux")]
+        if self.open_pinned_address(&loc, None, window, cx) {
+            return;
+        }
         if matches!(loc, Location::Settings) && let Some(ix) = self.settings_tab_elsewhere(cx) {
             self.activate(ix, window, cx);
             return;
@@ -8181,6 +8195,11 @@ impl Workspace {
         };
         #[cfg(not(windows))]
         let shift = false;
+        #[cfg(target_os = "linux")]
+        if let Some(address) = network_pin::in_pin(&path) {
+            self.address_menu(path, address, window, cx);
+            return;
+        }
         self.sidebar_menu_at(path, shift, window.mouse_position(), window, cx);
     }
 
@@ -8313,7 +8332,7 @@ impl Workspace {
             return;
         }
         let me = cx.entity().downgrade();
-        let is_pinned = self.current_pins(cx).contains(&path);
+        let is_pinned = network_pin::pin_of(&self.current_pins(cx), &path).is_some();
         // (a mounted drive on Linux too: it got a folder's menu, with Cut, Rename and Delete, in another order than "/")
         let root = is_drive_root(&path, &self.places.read(cx).drives);
         let with = |f: fn(&mut Workspace, PathBuf, &mut Window, &mut Context<Workspace>)| {
@@ -8343,6 +8362,8 @@ impl Workspace {
         ];
         if is_pinned {
             items.push(Item::action(t!("Kenar çubuğundaki adı…"), MenuIcon::Lucide(L::PencilLine), with(|ws, p, w, cx| {
+                // (a connected share's row under Network is the folder its pin holds by address, and the name is the pin's)
+                let p = network_pin::pin_of(&ws.current_pins(cx), &p).unwrap_or(p);
                 let own = ws.places.read(cx).pinned.iter().find(|f| f.path == p).map_or_else(|| rf_core::history::pin_name(&p), |f| crate::places::pin_title(f, &[]));
                 name_pin(p, own, w, cx)
             })));
@@ -8633,6 +8654,7 @@ impl Workspace {
 
     /// After a sidebar folder was renamed: its pin follows it, and so does every tab that showed it or a folder inside it.
     fn place_renamed(&mut self, from: &std::path::Path, to: &std::path::Path, cx: &mut Context<Self>) {
+        crate::places::addresses_follow(cx, from, Some(to));
         let pins = self.current_pins(cx);
         if let Some(list) = crate::places::pins_after(&pins, from, Some(to)) {
             crate::settings::update(cx, |s| s.pinned = Some(list));
@@ -8667,12 +8689,15 @@ impl Workspace {
             }
             let _ = this.update(cx, |ws, cx| {
                 let mut list = ws.current_pins(cx);
-                for d in dirs {
-                    if !list.contains(&d) {
-                        list.push(d);
+                crate::settings::update(cx, |s| {
+                    for d in dirs {
+                        let d = network_pin::adopt(&mut list, &mut s.pinned_names, d);
+                        if !list.contains(&d) {
+                            list.push(d);
+                        }
                     }
-                }
-                crate::settings::update(cx, |s| s.pinned = Some(list));
+                    s.pinned = Some(list);
+                });
                 ws.places.update(cx, |p, cx| p.refresh(cx));
             });
         })
@@ -8737,9 +8762,14 @@ impl Workspace {
                 return;
             }
             let _ = this.update(cx, |ws, cx| {
-                let list = ws.current_pins(cx);
+                let mut list = ws.current_pins(cx);
+                let mut names = cx.global::<crate::settings::Settings>().pinned_names.clone();
+                let dirs: Vec<PathBuf> = dirs.into_iter().map(|d| network_pin::adopt(&mut list, &mut names, d)).collect();
                 let Some(new) = pins_with_inserted(&list, &dirs, &at, after) else { return };
-                crate::settings::update(cx, |s| s.pinned = Some(new));
+                crate::settings::update(cx, |s| {
+                    s.pinned = Some(new);
+                    s.pinned_names = names;
+                });
                 ws.places.update(cx, |p, cx| p.refresh(cx));
             });
         })
@@ -8749,11 +8779,16 @@ impl Workspace {
     fn set_pinned(&mut self, path: PathBuf, pin: bool, cx: &mut Context<Self>) {
         let mut list = self.current_pins(cx);
         if !pin {
-            list.retain(|p| *p != path);
+            list.retain(|p| !network_pin::same(p, &path));
             // (this pin's only: a pinned folder inside it stays, with its name)
-            crate::settings::update(cx, |s| s.pinned_names.retain(|(p, _)| *p != path));
-        } else if !list.contains(&path) {
-            list.push(path);
+            crate::settings::update(cx, |s| s.pinned_names.retain(|(p, _)| !network_pin::same(p, &path)));
+        } else {
+            crate::settings::update(cx, |s| {
+                let path = network_pin::adopt(&mut list, &mut s.pinned_names, path);
+                if !list.contains(&path) {
+                    list.push(path);
+                }
+            });
         }
         crate::settings::update(cx, |s| s.pinned = Some(list));
         self.places.update(cx, |p, cx| p.refresh(cx));
@@ -10330,14 +10365,23 @@ impl Workspace {
         let target2 = target.clone();
         let target3 = target.clone();
         let spring_to = target.clone();
-        let drop_dir = target.path().map(Path::to_path_buf);
+        let pin_dir = target.path().map(Path::to_path_buf);
+        // (nothing can be copied to an address: the row of a pinned one takes files while its share is connected, issue 6358)
+        #[cfg(target_os = "linux")]
+        let drop_dir = match pin_dir.as_deref().and_then(network_pin::in_pin) {
+            Some(address) => network_pin::connected(&address, &self.places.read(cx).network),
+            None => pin_dir.clone(),
+        };
+        #[cfg(not(target_os = "linux"))]
+        let drop_dir = pin_dir.clone();
+        let drop_to = drop_dir.clone();
         let drop_bg = p.selection;
         let drop_border = p.accent;
         // on the rail only the icon; hovering the rail opens the full sidebar over the content
         let rail = self.sidebar_rail;
         // a pinned place takes dragged folders at its top or bottom edge as new pins there (a line shows where)
         let pin_row = pin_indicator && !rail;
-        let insert_here = drop_dir.as_ref().filter(|_| pin_row).and_then(|dir| {
+        let insert_here = pin_dir.as_ref().filter(|_| pin_row).and_then(|dir| {
             let at_edge = self.pin_insert.as_ref().filter(|(p, _)| p == dir).map(|(_, after)| *after);
             // (folders over the Pinned heading go before the first pin: its top line)
             at_edge.or_else(|| self.pin_header_drop.as_ref().filter(|p| *p == dir).map(|_| false))
@@ -10678,7 +10722,6 @@ impl Workspace {
                 cx.listener(move |this, ev: &MouseDownEvent, window, cx| this.open_place_tab(target2.clone(), ev.modifiers.shift, window, cx)),
             )
             .when_some(drop_dir, |d, dir| {
-                let row = dir.clone();
                 let cue_dir = dir.clone();
                 let spring_dir = dir.clone();
                 let slot = crate::spring_load::Slot::Sidebar(cx.entity().entity_id(), kb_ix);
@@ -10700,13 +10743,17 @@ impl Workspace {
                             crate::spring_load::hover(slot, &spring_dir, ev, inside, window, cx, &open);
                         }
                     })
-                    .when(pin_row, |d| {
-                        d.on_drag_move::<ExternalPaths>(cx.listener(move |this, ev: &DragMoveEvent<ExternalPaths>, _, cx| this.pin_insert_over(&row, ev, cx)))
-                    })
-                    .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| match this.pin_insert.take() {
-                        Some((at, after)) if at == dir => this.pin_dropped_at(paths, &at, after, cx),
-                        _ => drop_files(paths, dir.clone(), cx),
-                    }))
+            })
+            .when_some(pin_dir, |d, row| {
+                let over = row.clone();
+                d.when(pin_row, |d| {
+                    d.on_drag_move::<ExternalPaths>(cx.listener(move |this, ev: &DragMoveEvent<ExternalPaths>, _, cx| this.pin_insert_over(&over, ev, cx)))
+                })
+                .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| match (this.pin_insert.take(), &drop_to) {
+                    (Some((at, after)), _) if at == row => this.pin_dropped_at(paths, &at, after, cx),
+                    (_, Some(dir)) => drop_files(paths, dir.clone(), cx),
+                    _ => {}
+                }))
             })
             .when_some(insert_here, |d, after| {
                 d.child(
@@ -11060,7 +11107,8 @@ impl Workspace {
         };
         let bin_layout = sidebar_bin_layout(recycle_place, recycle_shown, self.hd_installed, hd_top);
         // the open folder is already a selected row of the sidebar (a pinned folder or a drive): the tree draws no second selection
-        let mut shown_elsewhere = pinned.iter().any(|f| cur == Location::Path(f.path.clone()));
+        let network = self.places.read(cx).network.clone();
+        let mut shown_elsewhere = pinned.iter().any(|f| network_pin::is_at(&f.path, &cur, &network));
         let labels = {
             // a pin shows its own folder name or the name from desktop.ini and only a built in title is translated
             // (the cache only: the places reading filled it on a worker)
@@ -11074,7 +11122,7 @@ impl Workspace {
                 head = head.children(recycle_item.take());
             }
             let loc = Location::Path(f.path.clone());
-            let active = cur == loc;
+            let active = network_pin::is_at(&f.path, &cur, &network);
             let title = labels[i].clone();
             let drag = PinDrag { ix: i, path: f.path.clone(), title: title.clone().into() };
             let target_path = f.path.clone();

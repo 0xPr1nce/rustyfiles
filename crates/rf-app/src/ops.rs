@@ -2400,6 +2400,7 @@ impl FolderView {
         let current: Vec<PathBuf> = self.places_pinned_paths(cx);
         crate::settings::update(cx, |s| {
             let mut v = s.pinned.clone().unwrap_or(current);
+            let dir = crate::workspace::network_pin::adopt(&mut v, &mut s.pinned_names, dir);
             if !v.contains(&dir) {
                 v.push(dir);
             }
