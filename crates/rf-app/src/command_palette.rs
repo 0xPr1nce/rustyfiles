@@ -477,6 +477,7 @@ impl Render for CommandPalette {
             list = list.child(self.row(ix, icon, label, keys, &p, cx));
             ix += 1;
         }
+        let card_w = palette_width(f32::from(window.viewport_size().width));
         // scrim + card
         div()
             .id("palette-scrim")
@@ -494,8 +495,8 @@ impl Render for CommandPalette {
                     .absolute()
                     .top(px(72.))
                     .left(relative(0.5))
-                    .ml(px(-290.))
-                    .w(px(580.))
+                    .ml(px(-card_w / 2.))
+                    .w(px(card_w))
                     .p_2()
                     .gap_2()
                     .rounded(theme::RADIUS)
@@ -543,9 +544,25 @@ impl Render for CommandPalette {
     }
 }
 
+const PALETTE_MAX_W: f32 = 580.;
+const PALETTE_MIN_W: f32 = 220.;
+const PALETTE_SIDE_MARGIN: f32 = 16.;
+
+fn palette_width(viewport_w: f32) -> f32 {
+    (viewport_w - 2. * PALETTE_SIDE_MARGIN).clamp(PALETTE_MIN_W, PALETTE_MAX_W)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{PaletteMode, Row, as_path, commands, filter, offered, score, tab_score};
+    use super::{PALETTE_MAX_W, PALETTE_MIN_W, PaletteMode, Row, as_path, commands, filter, offered, palette_width, score, tab_score};
+
+    #[test]
+    fn palette_width_fits_narrow_windows_and_caps_at_default() {
+        assert_eq!(palette_width(1200.), PALETTE_MAX_W);
+        assert_eq!(palette_width(400.), 368.);
+        assert_eq!(palette_width(320.), 288.);
+        assert_eq!(palette_width(200.), PALETTE_MIN_W);
+    }
 
     /// The tab search lists every tab that matches; commands and folders keep to what shows at once (issue 79).
     #[test]
