@@ -102,7 +102,7 @@
 </table>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/projects-dark.png">
+  <source media="(prefers-color-scheme: dark)" srcset="projects-dark.png">
   <img alt="rustyfiles mostrando uma pasta Projetos na visualização de detalhes, com abas, barra de caminho e pastas fixadas na barra lateral; a janela é vidro sobre o papel de parede da área de trabalho" src="projects-light.png" width="100%">
 </picture>
 

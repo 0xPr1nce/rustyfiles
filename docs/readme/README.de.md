@@ -102,7 +102,7 @@
 </table>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/projects-dark.png">
+  <source media="(prefers-color-scheme: dark)" srcset="projects-dark.png">
   <img alt="rustyfiles zeigt einen Projects-Ordner in der Detailansicht, mit Tabs, einer Pfadleiste und angehefteten Ordnern in der Seitenleiste; das Fenster ist Glas über dem Hintergrundbild des Desktops" src="projects-light.png" width="100%">
 </picture>
 

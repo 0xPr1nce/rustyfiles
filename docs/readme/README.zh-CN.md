@@ -101,7 +101,7 @@
 </table>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/projects-dark.png">
+  <source media="(prefers-color-scheme: dark)" srcset="projects-dark.png">
   <img alt="rustyfiles 以详细信息视图显示“项目”文件夹，带有标签页、面包屑导航栏，侧边栏中固定了若干文件夹；窗口是覆盖在桌面壁纸上的玻璃效果" src="projects-light.png" width="100%">
 </picture>
 

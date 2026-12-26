@@ -101,7 +101,7 @@
 </table>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/projects-dark.png">
+  <source media="(prefers-color-scheme: dark)" srcset="projects-dark.png">
   <img alt="Ayrıntılar görünümünde bir Projects klasörünü gösteren rustyfiles; sekmeler, bir yol çubuğu ve kenar çubuğunda sabitlenmiş klasörler var; pencere masaüstü duvar kâğıdının üzerinde cam gibi" src="projects-light.png" width="100%">
 </picture>
 

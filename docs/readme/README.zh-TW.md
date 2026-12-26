@@ -99,7 +99,7 @@
 </table>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/projects-dark.png">
+  <source media="(prefers-color-scheme: dark)" srcset="projects-dark.png">
   <img alt="rustyfiles 以詳細資料檢視顯示 Projects 資料夾，有分頁、麵包屑列，側欄有釘選的資料夾；視窗是覆蓋在桌面桌布上的玻璃" src="projects-light.png" width="100%">
 </picture>
 

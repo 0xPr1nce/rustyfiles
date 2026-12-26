@@ -106,7 +106,7 @@
 </table>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/projects-dark.png">
+  <source media="(prefers-color-scheme: dark)" srcset="projects-dark.png">
   <img alt="rustyfiles menampilkan folder Projects dalam tampilan detail, dengan tab, bilah breadcrumb, dan folder yang disematkan di sidebar; jendelanya berupa kaca di atas wallpaper desktop" src="projects-light.png" width="100%">
 </picture>
 

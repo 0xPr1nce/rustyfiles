@@ -100,7 +100,7 @@
 </table>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/projects-dark.png">
+  <source media="(prefers-color-scheme: dark)" srcset="projects-dark.png">
   <img alt="Projects フォルダーを詳細表示で開いた rustyfiles。タブ、パンくずバー、サイドバーに固定されたフォルダーがあり、ウィンドウはデスクトップの壁紙の上のガラスになっている" src="projects-light.png" width="100%">
 </picture>
 

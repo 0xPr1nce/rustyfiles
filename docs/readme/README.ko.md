@@ -106,7 +106,7 @@
 </table>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/projects-dark.png">
+  <source media="(prefers-color-scheme: dark)" srcset="projects-dark.png">
   <img alt="rustyfiles가 Projects 폴더를 자세히 보기로 보여 주는 모습. 탭, 경로 표시줄, 사이드바의 고정 폴더가 있으며 창은 바탕 화면 배경 위의 유리처럼 보임" src="projects-light.png" width="100%">
 </picture>
 

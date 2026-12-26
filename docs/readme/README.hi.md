@@ -106,7 +106,7 @@
 </table>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/projects-dark.png">
+  <source media="(prefers-color-scheme: dark)" srcset="projects-dark.png">
   <img alt="rustyfiles विवरण दृश्य में एक प्रोजेक्ट्स फ़ोल्डर दिखा रहा है, जिसमें टैब, एक पाथ बार और साइडबार में पिन किए गए फ़ोल्डर हैं; डेस्कटॉप वॉलपेपर के ऊपर विंडो कांच जैसी पारदर्शी है" src="projects-light.png" width="100%">
 </picture>
 

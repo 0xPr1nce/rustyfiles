@@ -106,7 +106,7 @@
 </table>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/projects-dark.png">
+  <source media="(prefers-color-scheme: dark)" srcset="projects-dark.png">
   <img alt="rustyfiles показує папку Projects у табличному поданні: вкладки, рядок шляху та закріплені папки на бічній панелі; вікно зроблене зі скла поверх шпалер робочого стола" src="projects-light.png" width="100%">
 </picture>
 

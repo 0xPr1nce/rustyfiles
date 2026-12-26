@@ -106,7 +106,7 @@
 </table>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/projects-dark.png">
+  <source media="(prefers-color-scheme: dark)" srcset="projects-dark.png">
   <img alt="rustyfiles đang hiện thư mục Projects ở chế độ xem Chi tiết, có các thẻ, thanh đường dẫn và các thư mục đã ghim ở thanh bên; cửa sổ là lớp kính trên hình nền màn hình" src="projects-light.png" width="100%">
 </picture>
 

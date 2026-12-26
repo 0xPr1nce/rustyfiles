@@ -106,7 +106,7 @@
 </table>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/projects-dark.png">
+  <source media="(prefers-color-scheme: dark)" srcset="projects-dark.png">
   <img alt="ടാബുകൾ, പാത്ത് ബാർ, സൈഡ്‌ബാറിൽ പിൻ ചെയ്ത ഫോൾഡറുകൾ എന്നിവയോടൊപ്പം ഡീറ്റെയിൽസ് വ്യൂവിൽ ഒരു Projects ഫോൾഡർ കാണിക്കുന്ന rustyfiles; ഡെസ്ക്ടോപ്പ് വാൾപേപ്പറിന് മുകളിൽ വിൻഡോ ഗ്ലാസ് പോലെ കാണപ്പെടുന്നു" src="projects-light.png" width="100%">
 </picture>
 

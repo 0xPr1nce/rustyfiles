@@ -108,7 +108,7 @@
 </table>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/projects-dark.png">
+  <source media="(prefers-color-scheme: dark)" srcset="projects-dark.png">
   <img alt="rustyfiles يعرض مجلد Projects في عرض التفاصيل، مع علامات التبويب وشريط مسار المجلدات والمجلدات المثبّتة في الشريط الجانبي؛ والنافذة زجاجية فوق خلفية سطح المكتب" src="projects-light.png" width="100%">
 </picture>
 

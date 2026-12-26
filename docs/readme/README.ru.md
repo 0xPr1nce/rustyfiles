@@ -102,7 +102,7 @@
 </table>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/projects-dark.png">
+  <source media="(prefers-color-scheme: dark)" srcset="projects-dark.png">
   <img alt="rustyfiles с папкой Projects в режиме таблицы: вкладки, строка пути и закреплённые папки на боковой панели; окно из стекла поверх обоев рабочего стола" src="projects-light.png" width="100%">
 </picture>
 

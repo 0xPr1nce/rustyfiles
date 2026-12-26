@@ -107,7 +107,7 @@
 </table>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/projects-dark.png">
+  <source media="(prefers-color-scheme: dark)" srcset="projects-dark.png">
   <img alt="rustyfiles toont een map Projects in de detailweergave, met tabbladen, een broodkruimelbalk en vastgemaakte mappen in de zijbalk; het venster is glas boven de bureaubladachtergrond" src="projects-light.png" width="100%">
 </picture>
 

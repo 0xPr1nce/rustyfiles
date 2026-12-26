@@ -106,7 +106,7 @@
 </table>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/projects-dark.png">
+  <source media="(prefers-color-scheme: dark)" srcset="projects-dark.png">
   <img alt="rustyfiles che mostra una cartella Projects nella vista dettagli, con schede, una barra del percorso e cartelle fissate nella barra laterale; la finestra è di vetro sopra lo sfondo del desktop" src="projects-light.png" width="100%">
 </picture>
 

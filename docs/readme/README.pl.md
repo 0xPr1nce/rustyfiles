@@ -106,7 +106,7 @@
 </table>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/projects-dark.png">
+  <source media="(prefers-color-scheme: dark)" srcset="projects-dark.png">
   <img alt="rustyfiles pokazujący folder Projects w widoku szczegółów, z kartami, paskiem ścieżki i przypiętymi folderami na pasku bocznym; okno jest szkłem na tle tapety pulpitu" src="projects-light.png" width="100%">
 </picture>
 

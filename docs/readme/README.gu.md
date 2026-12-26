@@ -106,7 +106,7 @@
 </table>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/projects-dark.png">
+  <source media="(prefers-color-scheme: dark)" srcset="projects-dark.png">
   <img alt="ટૅબ્સ, પાથ બાર અને સાઇડબારમાં પિન કરેલા ફોલ્ડર્સ સાથે ડિટેલ્સ વ્યૂમાં Projects ફોલ્ડર બતાવતું rustyfiles; ડેસ્કટોપ વૉલપેપર પર વિન્ડો કાચ જેવી દેખાય છે" src="projects-light.png" width="100%">
 </picture>
 
