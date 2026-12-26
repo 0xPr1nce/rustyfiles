@@ -617,6 +617,14 @@ pub fn drop_lone_separator(items: &mut Vec<DockItem>) {
     }
 }
 
+/// Whether `found` is `program` or the program it hands over to, by their file names: Argus set to run as administrator starts as
+/// `argus.exe` and shows its window from `argus-admin.exe`, so the island had two icons of it. Pure.
+fn is_program_or_its_copy(found: &str, program: &str) -> bool {
+    let stem = |n: &str| n.to_lowercase().trim_end_matches(".exe").to_string();
+    let (found, program) = (stem(found), stem(program));
+    !program.is_empty() && found.strip_prefix(program.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+}
+
 /// The running Task Manager stands where its place stands (`Settings::dock_show_task_manager`): the place only starts it, so while its
 /// window was open the island had two icons of it, the place and the running app. `program` is the file name of the program that place
 /// starts. One the user pinned keeps its pin: both are there because the user asked for both. Pure.
@@ -624,7 +632,7 @@ pub fn task_manager_in_its_place(items: &mut Vec<DockItem>, program: &str) {
     if !items.iter().any(|i| matches!(i, DockItem::Place(Place::TaskManager))) {
         return;
     }
-    let is_it = |a: &DockApp| matches!(&a.launch, Some(Launch::Exe { path, .. }) if path.file_name().is_some_and(|n| n.eq_ignore_ascii_case(program)));
+    let is_it = |a: &DockApp| matches!(&a.launch, Some(Launch::Exe { path, .. }) if path.file_name().is_some_and(|n| is_program_or_its_copy(&n.to_string_lossy(), program)));
     let mut open = None;
     // (not running, it is one of the apps used last, which the place already offers)
     items.retain(|i| match i {
@@ -720,6 +728,8 @@ mod shape_tests {
         assert_eq!(names(&placed(vec![open("taskmgr.exe", false)], HiddenPlaces::ALL, false, true, "taskmgr.exe")), ["Task Manager"]);
         assert_eq!(names(&placed(vec![code(), app("Task Manager", "taskmgr.exe", false)], HiddenPlaces::ALL, false, true, "taskmgr.exe")), ["Code", "|", "TaskManager"], "one used last and closed again is not offered twice");
         assert_eq!(names(&placed(vec![open("taskmgr.exe", true)], HiddenPlaces::ALL, false, true, "taskmgr.exe")), ["Task Manager", "|", "TaskManager"], "a pin stays where the user put it");
+        assert_eq!(names(&placed(vec![open("argus-admin.exe", false)], HiddenPlaces::ALL, false, true, "argus.exe")), ["Task Manager"], "the copy it runs as administrator");
+        assert_eq!(names(&placed(vec![open("argusview.exe", false)], HiddenPlaces::ALL, false, true, "argus.exe")), ["Task Manager", "|", "TaskManager"], "another program");
         assert_eq!(names(&placed(vec![open("taskmgr.exe", false)], HiddenPlaces::ALL, false, true, "hypertask.exe")), ["Task Manager", "|", "TaskManager"], "the place starts another program");
         assert_eq!(names(&placed(vec![code(), open("taskmgr.exe", false)], HiddenPlaces::ALL, false, false, "taskmgr.exe")), ["Code", "Task Manager"], "without the place it is an app like any other");
     }
