@@ -1130,6 +1130,12 @@ impl Places {
         }));
     }
 
+    pub fn forget_recent(&mut self, gone: &[PathBuf], cx: &mut Context<Self>) {
+        if prune_recent_paths(&mut self.recent, gone) {
+            cx.notify();
+        }
+    }
+
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let user_pins = cx.try_global::<crate::settings::Settings>().and_then(|s| s.pinned.clone());
         // (the libraries are listed in the sidebar only when the setting is on; reading them costs 30 to 50 ms of CPU at a start, and a
@@ -1768,6 +1774,29 @@ mod pin_visibility_tests {
     }
 }
 
+fn prune_recent_paths(recent: &mut Vec<Recent>, gone: &[PathBuf]) -> bool {
+    if gone.is_empty() || recent.is_empty() {
+        return false;
+    }
+    let norm_gone: Vec<String> = gone.iter().map(|p| rf_core::navtree::norm(p)).collect();
+    let before = recent.len();
+    recent.retain(|r| {
+        let k = rf_core::navtree::norm(&r.target);
+        !norm_gone.iter().any(|g| {
+            if k == *g {
+                return true;
+            }
+            let prefix = if g.ends_with('\\') { g.as_str() } else { "" };
+            if !prefix.is_empty() {
+                k.starts_with(prefix)
+            } else {
+                k.strip_prefix(g.as_str()).is_some_and(|rest| rest.starts_with('\\'))
+            }
+        })
+    });
+    recent.len() != before
+}
+
 #[cfg(test)]
 mod drive_name_tests {
     use rf_win::{Drive, DriveKind};
@@ -1781,5 +1810,21 @@ mod drive_name_tests {
         let drives = [drive('l', "Видео разное", DriveKind::Fixed), drive('K', " DOC PROJECTS ", DriveKind::Fixed), drive('C', "SYSTEMA", DriveKind::Fixed), drive('A', "", DriveKind::Network)];
         let names: Vec<String> = super::sorted_by_letter(&drives).into_iter().map(super::drive_name_letter_first).collect();
         assert_eq!(names, ["A:  Ağ Sürücüsü", "C:  SYSTEMA", "K:  DOC PROJECTS", "L:  Видео разное"]);
+    }
+
+    #[test]
+    fn deleted_files_and_children_of_deleted_folders_leave_recent_items() {
+        use std::path::PathBuf;
+        let rec = |p: &str| super::Recent { name: p.into(), target: PathBuf::from(p), is_dir: false, used_ms: 0, size: None, created_ms: None };
+        let mut recent = vec![
+            rec(r"C:\Work\a.txt"),
+            rec(r"C:\Work\Folder\inside.pdf"),
+            rec(r"C:\Work\Folder2\keep.pdf"),
+            rec(r"C:\Work\b.txt"),
+        ];
+        assert!(super::prune_recent_paths(&mut recent, &[PathBuf::from(r"c:\work\A.TXT"), PathBuf::from(r"C:\Work\Folder")]));
+        let left: Vec<&str> = recent.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(left, [r"C:\Work\Folder2\keep.pdf", r"C:\Work\b.txt"]);
+        assert!(!super::prune_recent_paths(&mut recent, &[PathBuf::from(r"C:\Work\missing.txt")]));
     }
 }
