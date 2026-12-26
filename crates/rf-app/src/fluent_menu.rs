@@ -1,7 +1,7 @@
 //! The app's own context menu, drawn like Files / Windows 11 (Fluent): an optional row of
 //! quick icon buttons on top (cut, copy, paste…), then icon + label + shortcut rows with
-//! cascading submenus. The shell's own items arrive later into a lazy submenu ("Show more
-//! options"), so the menu itself appears instantly.
+//! cascading submenus. Shell commands load in the background and can join the first level
+//! or appear under "Show more options".
 //!
 //! One menu is open at a time (a global); each window's workspace paints it when it is
 //! for that window.
@@ -289,6 +289,8 @@ fn compact_text() -> Pixels {
     px(12. * crate::settings::text_scale())
 }
 const EDGE: f32 = 8.;
+/// Bound the entire wait through merging the shell rows, including Send to (issues 1998, 4146, 4058).
+const SHELL_WAIT: Duration = Duration::from_millis(120);
 const HOVER_DELAY: Duration = Duration::from_millis(220);
 
 pub struct MenuView {
@@ -303,6 +305,7 @@ pub struct MenuView {
     open: Vec<usize>,
     /// Keyboard highlight: (level, index).
     hl: Option<(usize, usize)>,
+    first_shell: Option<futures::channel::oneshot::Sender<()>>,
     pending: std::collections::HashMap<&'static str, Pending>,
     /// When each pending submenu was first opened while still loading (for [`PENDING_WAIT`]).
     pending_since: std::collections::HashMap<&'static str, Instant>,
@@ -334,6 +337,8 @@ pub struct MenuView {
 /// Popup mode: each level is a borderless Acrylic window (the material of Windows 11 menus),
 /// positioned in screen space so menus are not clipped by the app window.
 struct PopupState {
+    /// After the deadline, keep the visible rows under the pointer when the shell finally answers (issue 1998).
+    late_shell: bool,
     /// Where the menu was opened, in screen (logical) coordinates.
     anchor: Point<Pixels>,
     /// The display the menu must stay on.
@@ -365,6 +370,7 @@ struct HostState {
     /// Focus to give back on close — kept here, not in the view, so closing from inside the
     /// menu's own handlers never has to read the view being updated.
     restore: Option<FocusHandle>,
+    waiting: bool,
     popup: bool,
     /// Opened without taking the foreground (the hooked Alt+Tab switcher over a full-screen
     /// game): its windows show without activation, and the watches must not treat another
@@ -470,6 +476,7 @@ fn show_ex(
         pos,
         open: Vec::new(),
         hl: None,
+        first_shell: None,
         pending: Default::default(),
         pending_since: Default::default(),
         held: Default::default(),
@@ -493,15 +500,55 @@ fn show_ex(
         view.update(cx, |m, _| m.root = Rc::new(expand_sides((*m.root).clone())));
     }
 
+    let waiting = has_shell_row(&view.read(cx).root) || view.read(cx).held.contains_key("more");
+    let state = HostState { main, view: view.clone(), restore, waiting, popup: false, passive, wins: Default::default(), on_dismiss: Default::default() };
+    if waiting {
+        // A worker's answer can already be in hand while the menu still has only our rows. Creating the window now would
+        // show that short menu for one frame, then open another one higher up the screen (issue 1998).
+        let (ready, rows) = futures::channel::oneshot::channel();
+        view.update(cx, |m, _| m.first_shell = Some(ready));
+        cx.set_global(Host(Some(state)));
+        let pending = view.entity_id();
+        let active = window.is_window_active();
+        let timeout = cx.background_executor().timer(SHELL_WAIT);
+        cx.spawn(async move |cx| {
+            let _ = futures::future::select(rows, timeout).await;
+            cx.update(|cx| {
+                let Some(state) = host(cx).filter(|h| h.waiting && h.view.entity_id() == pending) else { return };
+                cx.set_global(Host(None));
+                let _ = main.update(cx, |_, window, cx| {
+                    if state.passive || !active || window.is_window_active() {
+                        present_menu(state, window, cx);
+                    }
+                });
+            });
+        }).detach();
+    } else {
+        present_menu(state, window, cx);
+    }
+    view
+}
+
+fn has_shell_row(items: &[Item]) -> bool {
+    items.iter().any(|item| matches!(item, Item::Sub { items: Sub::Pending { key: "more", .. }, .. }))
+}
+
+fn present_menu(mut state: HostState, window: &mut Window, cx: &mut App) {
+    state.waiting = false;
+    let view = state.view.clone();
     // Acrylic popups (Windows 11); RF_INWINDOW_MENU=1 or a failure falls back to drawing the
     // menu inside the window.
     if !in_window_menus() {
-        let anchor = window.bounds().origin + pos;
+        let anchor = window.bounds().origin + view.read(cx).pos;
         let area = window.display(cx).map(|d| d.bounds()).unwrap_or_else(|| window.bounds());
         let display = crate::theme::popup_display(window, cx);
-        let wins: Wins = Default::default();
-        view.update(cx, |m, _| m.popup = Some(PopupState { anchor, area, display, wins: wins.clone() }));
-        cx.set_global(Host(Some(HostState { main, view: view.clone(), restore: restore.clone(), popup: true, passive, wins, on_dismiss: Default::default() })));
+        let wins = state.wins.clone();
+        view.update(cx, |m, _| {
+            let late_shell = m.first_shell.take().is_some();
+            m.popup = Some(PopupState { anchor, area, display, wins, late_shell });
+        });
+        state.popup = true;
+        cx.set_global(Host(Some(state.clone())));
         gpui_platform_windows::KEEP_ACTIVE_LOOK.store(true, std::sync::atomic::Ordering::Relaxed);
         if sync_popups(&view, cx) {
             // follow level changes (submenus opening, shell items arriving)
@@ -511,19 +558,20 @@ fn show_ex(
                 }
             })
             .detach();
-            watch_orphan(view.clone(), cx);
-            return view;
+            watch_orphan(view, cx);
+            return;
         }
         log::warn!("menu: popup window failed, drawing in-window");
         gpui_platform_windows::KEEP_ACTIVE_LOOK.store(false, std::sync::atomic::Ordering::Relaxed);
         view.update(cx, |m, _| m.popup = None);
+        state.popup = false;
     }
-    cx.set_global(Host(Some(HostState { main, view: view.clone(), restore, popup: false, passive, wins: Default::default(), on_dismiss: Default::default() })));
+    let passive = state.passive;
+    cx.set_global(Host(Some(state)));
     if !passive {
         window.focus(&view.read(cx).focus.clone(), cx);
     }
     window.refresh();
-    view
 }
 
 /// Menus drawn inside the window instead of in popup windows of their own: with RF_INWINDOW_MENU=1, and always on Linux, where a
@@ -569,7 +617,7 @@ pub fn highlight(view: &Entity<MenuView>, ix: usize, cx: &mut App) {
 /// The open in-window menu, if it belongs to `window` (the workspace paints it as its top layer).
 pub fn current(window: &Window, cx: &App) -> Option<Entity<MenuView>> {
     let h = host(cx)?;
-    (!h.popup && h.main == window.window_handle()).then_some(h.view)
+    (!h.waiting && !h.popup && h.main == window.window_handle()).then_some(h.view)
 }
 
 /// The screen rectangle of a window of ours (device px); `None` when it is gone.
@@ -734,6 +782,9 @@ pub fn close(window: &mut Window, cx: &mut App) {
 fn close_inner(restore_window: bool, window: &mut Window, cx: &mut App) {
     let Some(h) = host(cx) else { return };
     cx.set_global(Host(None));
+    if h.waiting {
+        return;
+    }
     if !h.popup {
         if !h.passive {
             if let Some(f) = h.restore {
@@ -854,7 +905,12 @@ fn sync_popups(view: &Entity<MenuView>, cx: &mut App) -> bool {
         let wanted: Vec<LevelKey> = rects
             .iter()
             .enumerate()
-            .map(|(lv, r)| LevelKey { root_gen: m.root_gen, path: m.open[..lv].to_vec(), bounds: *r })
+            // LevelView observes the rows. Reuse the root window if the late rows fit its existing bounds.
+            .map(|(lv, r)| LevelKey {
+                root_gen: if lv == 0 && pp.late_shell { 0 } else { m.root_gen },
+                path: m.open[..lv].to_vec(),
+                bounds: *r,
+            })
             .collect();
         let have: Vec<(AnyWindowHandle, LevelKey)> = pp.wins.borrow().clone();
         (wanted, have, m.dark, display, m.surface)
@@ -1178,6 +1234,14 @@ fn menu_y(ay: f32, bottom: f32, py: f32, h: f32) -> f32 {
     py.clamp(ay + EDGE, (bottom - EDGE - h).max(ay + EDGE))
 }
 
+/// A late extension must not move the commands already under the pointer (issue 1998). Keep the window and scroll
+/// its rows. Very short menus (e.g. Copy and one row on a phone) can grow down to give the list room to scroll.
+fn root_placement(ay: f32, bottom: f32, py: f32, h: f32, shown: Option<(f32, f32)>, min_list: f32) -> (f32, f32) {
+    let Some((y, height)) = shown else { return (menu_y(ay, bottom, py, h), h) };
+    let cap = if height < min_list { (bottom - EDGE - y).max(height) } else { height };
+    (y, h.min(cap))
+}
+
 /// How much taller than its area a level may be before it scrolls: one pixel.
 ///
 /// WHY (issues 3373 and 3384, 1.3.0-beta.2: "all right-click menus show a scroll bar" on one PC and not on another, at 175% on the
@@ -1280,6 +1344,10 @@ impl MenuView {
             self.glides.borrow_mut().clear();
         }
         self.pending.insert(key, p);
+        // The task runs after this update, so inline_pending and the other rows in the same batch are included.
+        if key == "more" && let Some(ready) = self.first_shell.take() {
+            let _ = ready.send(());
+        }
         // Nothing came for a submenu that has nothing else to show: its row goes, rather than opening on "No other options"
         // (issue 368: "Show more options" with nothing under it)
         if empty {
@@ -1994,21 +2062,18 @@ impl MenuView {
             // popups): only the popups need the extra 2 px, and the in-window menus keep `level_height` (issue 1877)
             let bordered = self.bordered() && self.popup.is_some() && std::env::var_os("RF_INWINDOW_MENU").is_none();
             let wanted = popup_height(items, quick, &m, bordered);
-            let h = wanted.min(max_h);
-            // (remembered for `render_level`: a level that was given its whole height is never one that scrolls)
-            {
-                let mut fits = self.fits.borrow_mut();
-                if fits.len() <= lv {
-                    fits.resize(lv + 1, false);
-                }
-                fits[lv] = wanted <= max_h;
-            }
+            let mut h = wanted.min(max_h);
             let (x, y) = match out.last() {
                 None => {
                     let (px_, py_) = (f32::from(anchor.x), f32::from(anchor.y));
                     let mut x = if px_ + self.width() > right - EDGE { px_ - self.width() } else { px_ };
                     x = x.clamp(ax + EDGE, (right - EDGE - self.width()).max(ax + EDGE));
-                    let y = menu_y(ay, bottom, py_, h);
+                    let shown = self.popup.as_ref().filter(|pp| pp.late_shell).and_then(|pp| {
+                        pp.wins.borrow().first().map(|(_, key)| (f32::from(key.bounds.origin.y), f32::from(key.bounds.size.height)))
+                    });
+                    let min_list = m.row_h * 4. + if quick { quick_h(&m) } else { 0. };
+                    let (y, height) = root_placement(ay, bottom, py_, h, shown, min_list);
+                    h = height;
                     (x, y)
                 }
                 Some(prev) => {
@@ -2030,6 +2095,14 @@ impl MenuView {
                     (x, y)
                 }
             };
+            // (remembered for `render_level`: a level that was given its whole height is never one that scrolls)
+            {
+                let mut fits = self.fits.borrow_mut();
+                if fits.len() <= lv {
+                    fits.resize(lv + 1, false);
+                }
+                fits[lv] = wanted <= h;
+            }
             out.push(Bounds::new(point(px(x), px(y)), size(px(self.width()), px(h))));
         }
         out
@@ -2215,6 +2288,32 @@ mod tests {
         assert_eq!(surface(true, false), Popup::Acrylic, "a plain Dock");
         assert_eq!(surface(false, true), Popup::Acrylic, "a Dock that follows a theme without glass");
         assert!(!desktop_glass(false, false, false));
+    }
+
+    #[test]
+    fn only_shell_menus_wait_for_the_first_batch_and_the_wait_is_bounded() {
+        use super::{Sub, SHELL_WAIT, has_shell_row};
+        let mut row = Item::Sub {
+            label: "More".into(), icon: MenuIcon::None, hint: None, mnemonic: None, click: None,
+            items: Sub::Pending { key: "more", fallback: None },
+        };
+        assert!(has_shell_row(std::slice::from_ref(&row)));
+        if let Item::Sub { items, .. } = &mut row {
+            *items = Sub::Pending { key: "openwith", fallback: None };
+        }
+        assert!(!has_shell_row(&[row]));
+        assert!(SHELL_WAIT <= std::time::Duration::from_millis(150));
+    }
+
+    #[test]
+    fn late_shell_rows_do_not_move_the_menu_up_under_the_pointer() {
+        use super::root_placement;
+        // A 1600 pixel display at 175%, with the pointer just below its middle (issue 1998).
+        assert_eq!(root_placement(0., 914., 501., 490., None, 177.), (416., 490.));
+        assert_eq!(root_placement(0., 914., 501., 490., Some((501., 354.)), 177.), (501., 354.));
+        assert!(level_scrolls(490., Some(354.), Some(false)));
+        assert_eq!(root_placement(-914., 0., -100., 260., Some((-268., 260.)), 177.), (-268., 260.));
+        assert_eq!(root_placement(0., 914., 501., 300., Some((501., 90.)), 177.), (501., 300.));
     }
 
     /// Issue 1400: with the side buttons shown as rows, "Copy in quotation marks (Ctrl+Alt+C)" was the row's name; the shortcut

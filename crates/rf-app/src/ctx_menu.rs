@@ -120,19 +120,6 @@ const PREPARE_AFTER: std::time::Duration = std::time::Duration::from_millis(350)
 /// How long a prepared menu is used for a right click; older, it is built again.
 const PREPARED_FOR: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// How long a right click waits for the shell's items before the menu opens without them (issues 4146, 4058), in steps of
-/// `SHELL_WAIT_STEP`: a slow extension must not hold the menu longer.
-const SHELL_WAIT: std::time::Duration = std::time::Duration::from_millis(120);
-const SHELL_WAIT_STEP: std::time::Duration = std::time::Duration::from_millis(8);
-const SHELL_WAIT_STEPS: u32 = (SHELL_WAIT.as_millis() / SHELL_WAIT_STEP.as_millis()) as u32;
-
-/// A receiver that already holds `v`: what the shell's worker sent, taken out to look at it and handed on to the code that fills the menu.
-fn ready_first(v: MenuFirst) -> oneshot::Receiver<MenuFirst> {
-    let (tx, rx) = oneshot::channel();
-    let _ = tx.send(v);
-    rx
-}
-
 /// The kinds of menu whose "Show more options" had something the last time it was filled (see [`more_kind`]).
 static MORE_SEEN: std::sync::LazyLock<parking_lot::Mutex<std::collections::HashSet<String>>> =
     std::sync::LazyLock::new(Default::default);
@@ -313,46 +300,13 @@ impl FolderView {
         let menu = if background { self.background_menu(&me, &dir, cx) } else { self.items_menu(&me, &dir, &items, cx) };
         // Shell items in the background: QueryContextMenu can take a second with slow extensions.
         let target = if background { ShellTarget::Background(dir.clone()) } else { ShellTarget::Items(items.clone()) };
-        // the shell items are asked for before the menu's window is made, so that the window can wait for them a moment
+        // Start the shell and Send to together. The popup waits for the merged rows (issue 1998).
         let pkg_items = if background { vec![dir.clone()] } else { items.clone() };
         let job = match self.prepared_menu.take() {
             Some(p) if !background && p.key == items && p.at.elapsed() < PREPARED_FOR => p.job,
             _ => start_menu_job(target, pkg_items, background),
         };
         let pos = window.mouse_position();
-        // The menu opens once, with the shell's items in it, when they come within `SHELL_WAIT` (issues 4146, 4058: it opened at
-        // once without them, "Show more options" showed for a moment and then went, or was replaced by the extensions' rows, and
-        // the window changed its size right after it opened). A slow extension does not hold it longer: past the limit it opens
-        // as before and the items join it when they come.
-        let MenuJob { mut first, later, open_with } = job;
-        match first.try_recv() {
-            Ok(None) => {
-                cx.spawn_in(window, async move |this, cx| {
-                    for _ in 0..SHELL_WAIT_STEPS {
-                        cx.background_executor().timer(SHELL_WAIT_STEP).await;
-                        match first.try_recv() {
-                            Ok(None) => continue,
-                            Ok(Some(v)) => first = ready_first(v),
-                            Err(_) => {}
-                        }
-                        break;
-                    }
-                    let job = MenuJob { first, later, open_with };
-                    let _ = this.update_in(cx, |v, window, cx| v.open_context_menu(menu, pos, background, dir, items, job, window, cx));
-                })
-                .detach();
-                return;
-            }
-            Ok(Some(v)) => first = ready_first(v),
-            Err(_) => {}
-        }
-        self.open_context_menu(menu, pos, background, dir, items, MenuJob { first, later, open_with }, window, cx);
-    }
-
-    /// The second half of [`Self::show_context_menu`]: opens `menu` at `pos` and fills it from `job` as the shell's parts come.
-    #[allow(clippy::too_many_arguments)]
-    fn open_context_menu(&mut self, menu: Menu, pos: Point<Pixels>, background: bool, dir: PathBuf, items: Vec<PathBuf>, job: MenuJob, window: &mut Window, cx: &mut Context<Self>) {
-        let me = cx.entity().downgrade();
         // "Show more options" is held back until the shell's items have come, so that it does not show for a moment and go where
         // there are none (issue 368), and is added (or, with the shell's items in the menu itself, replaced by them) when something
         // comes after all. It is taken out before the menu's window is made: taken out after, the window opened with its height and
@@ -3835,26 +3789,7 @@ mod move_to_tests {
 }
 
 #[cfg(test)]
-mod first_wait_tests {
-    use super::{ready_first, MenuFirst, SHELL_WAIT_STEP, SHELL_WAIT_STEPS};
-    use futures::channel::oneshot;
-
-    /// Issues 4146, 4058: the menu waits for the shell's answer at most `SHELL_WAIT`, and what it took out to look at is still there for
-    /// the code that fills the menu.
-    #[test]
-    fn the_shell_answer_taken_out_is_handed_on() {
-        let mut rx = ready_first((Err("none".into()), Vec::new()));
-        let got = rx.try_recv().expect("open").expect("sent");
-        assert!(got.0.is_err());
-        let mut again = ready_first(got);
-        assert!(matches!(again.try_recv(), Ok(Some(_))));
-        let (tx, mut waiting) = oneshot::channel::<MenuFirst>();
-        assert!(matches!(waiting.try_recv(), Ok(None)));
-        drop(tx);
-        assert!(waiting.try_recv().is_err());
-    }
-
-    /// Issue 5948: the row is held back only until a kind of item is known to have something for it.
+mod more_history_tests {
     #[test]
     fn the_row_shows_at_once_where_its_kind_had_items() {
         use super::{hold_more, more_kind, remember_more};
@@ -3868,11 +3803,6 @@ mod first_wait_tests {
         assert!(hold_more(false, &kind), "nothing the last time");
     }
 
-    #[test]
-    fn the_wait_is_bounded() {
-        assert!(SHELL_WAIT_STEPS >= 10);
-        assert!(SHELL_WAIT_STEP * SHELL_WAIT_STEPS <= std::time::Duration::from_millis(150));
-    }
 }
 
 #[cfg(test)]
