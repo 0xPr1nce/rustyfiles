@@ -1412,6 +1412,21 @@ pub fn on_active_look(tell: fn(bool)) {
     let _ = ACTIVE_LOOK.set(tell);
 }
 
+/// Takes the mouse buttons for up on this thread. The right click that asked for the menu belongs to the app's window: this thread took
+/// over the state with the button down and never hears of its release, and a menu that takes a button for down passes over every
+/// key, Escape too.
+fn forget_buttons() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState, VK_LBUTTON, VK_RBUTTON};
+    let mut keys = [0u8; 256];
+    unsafe {
+        if GetKeyboardState(&mut keys).is_ok() {
+            keys[VK_LBUTTON.0 as usize] &= 0x7f;
+            keys[VK_RBUTTON.0 as usize] &= 0x7f;
+            let _ = SetKeyboardState(&keys);
+        }
+    }
+}
+
 /// Shows `hmenu` and waits for the choice. `owner`, the thread's hidden window, has to be in front for that. The app's window that was
 /// in front looks active under the menu and is in front again after it (issue 3609: its Mica or Acrylic went flat under the menu and
 /// stayed flat after it, and the keyboard stayed with the hidden window until the next click).
@@ -1427,6 +1442,7 @@ unsafe fn track(owner: HWND, hmenu: HMENU, (x, y): (i32, i32)) -> BOOL {
         }
         let _ = SetForegroundWindow(owner);
         crate::menu_theme::apply();
+        forget_buttons();
         let cmd = TrackPopupMenuEx(hmenu, (TPM_RETURNCMD | TPM_RIGHTBUTTON).0, x, y, owner, None);
         let _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
         if let Some(tell) = tell {
