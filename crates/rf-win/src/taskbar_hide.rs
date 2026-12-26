@@ -20,7 +20,7 @@
 //! never start the thread.
 
 use std::ffi::c_void;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
@@ -51,6 +51,15 @@ const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
 /// having one, and the next start of the host undoes a record the guard could not).
 fn guard_creation_flag_sets() -> [u32; 2] {
     [CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW]
+}
+
+/// The guard with this process's own rights, whatever is ticked for its file: "Run this program as an administrator" (Properties >
+/// Compatibility) on the guard's exe made every start fail with error 740 from a rustyfiles that runs without those rights, and
+/// Windows' taskbar stayed under the Dock (reported on Discord, 2026-12-26). The guard needs no more rights than the host.
+fn guard_command(exe: &Path) -> Command {
+    let mut cmd = Command::new(exe);
+    cmd.env("__COMPAT_LAYER", "RunAsInvoker");
+    cmd
 }
 
 /// Counts the guards of THIS PROCESS (not of one `RealWorld`: the world is made again every time the feature is switched on, and
@@ -305,7 +314,7 @@ impl HideWorld for RealWorld {
         }
         self.ready = Some(made[0]);
         self.done = Some(made[1]);
-        let mut cmd = Command::new(&self.cfg.guard_exe);
+        let mut cmd = guard_command(&self.cfg.guard_exe);
         cmd.arg("--beside-guard")
             .arg(self.host_pid.to_string())
             .arg("--ready-event")
@@ -976,6 +985,13 @@ mod tests {
         unsafe {
             let _ = CloseHandle(HANDLE(third as *mut c_void));
         }
+    }
+
+    #[test]
+    fn a_guard_marked_as_administrator_is_asked_for_with_our_own_rights() {
+        let cmd = guard_command(Path::new("guard.exe"));
+        let layer = cmd.get_envs().find(|(k, _)| *k == "__COMPAT_LAYER").and_then(|(_, v)| v);
+        assert_eq!(layer, Some(std::ffi::OsStr::new("RunAsInvoker")));
     }
 
     #[test]
