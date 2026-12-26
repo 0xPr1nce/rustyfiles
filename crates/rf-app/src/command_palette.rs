@@ -367,6 +367,11 @@ impl CommandPalette {
         this
     }
 
+    /// Whether the keyboard is in the palette's box.
+    pub fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        self.input.read(cx).focus_handle(cx).is_focused(window)
+    }
+
     fn refilter(&mut self, cx: &mut Context<Self>) {
         let raw = self.input.read(cx).value().to_string();
         // (the tab search takes no typed path)
