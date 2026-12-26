@@ -1870,15 +1870,15 @@ pub mod fileops {
             Err(std::io::Error::last_os_error())
         }
     }
+    /// The first free name in `dir`: `stem` and `ext`, then "stem (2)", … `ext` comes with its dot (".png"), as the app gives it to
+    /// rf-win's: a dot put here as well named a pasted picture "x..png".
     pub fn unique_name(dir: &Path, stem: &str, ext: &str) -> PathBuf {
-        let base = if ext.is_empty() { stem.to_string() } else { format!("{stem}.{ext}") };
-        let first = dir.join(&base);
+        let first = dir.join(format!("{stem}{ext}"));
         // (a link that leads nowhere has its name all the same: `exists` asks where it leads)
         let free = |p: &Path| std::fs::symlink_metadata(p).is_err();
         if free(&first) { return first; }
         for n in 2..=9999 {
-            let name = if ext.is_empty() { format!("{stem} ({n})") } else { format!("{stem} ({n}).{ext}") };
-            let p = dir.join(name);
+            let p = dir.join(format!("{stem} ({n}){ext}"));
             if free(&p) { return p; }
         }
         first
@@ -1892,7 +1892,8 @@ pub mod fileops {
         anyhow::bail!("shell folders are not implemented on Linux yet")
     }
     pub fn new_text_file(dir: &Path, name: &str) -> anyhow::Result<PathBuf> {
-        let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
+        // (the dot stays with the extension)
+        let (stem, ext) = name.split_at(name.rfind('.').unwrap_or(name.len()));
         let p = unique_name(dir, stem, ext);
         // (never an existing file, whatever took the name meanwhile)
         std::fs::File::create_new(&p)?;
@@ -1908,6 +1909,21 @@ pub mod fileops {
             let _ = std::fs::remove_dir_all(&d);
             std::fs::create_dir_all(&d).unwrap();
             d
+        }
+
+        /// The extension comes with its dot, as the app passes it: a pasted picture was named "x..png".
+        #[test]
+        fn a_free_name_has_one_dot_before_its_extension() {
+            let d = folder("unique");
+            assert_eq!(super::unique_name(&d, "pasted", ".png"), d.join("pasted.png"));
+            std::fs::write(d.join("pasted.png"), b"").unwrap();
+            assert_eq!(super::unique_name(&d, "pasted", ".png"), d.join("pasted (2).png"));
+            // no extension: a folder
+            assert_eq!(super::new_folder(&d, "New folder").unwrap(), d.join("New folder"));
+            assert_eq!(super::new_folder(&d, "New folder").unwrap(), d.join("New folder (2)"));
+            assert_eq!(super::new_text_file(&d, "a.b.txt").unwrap(), d.join("a.b.txt"));
+            assert_eq!(super::new_text_file(&d, "a.b.txt").unwrap(), d.join("a.b (2).txt"));
+            let _ = std::fs::remove_dir_all(&d);
         }
 
         #[test]
