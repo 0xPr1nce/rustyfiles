@@ -46,8 +46,9 @@ pub fn pin_labels(pins: &[(String, &std::path::Path)]) -> Vec<String> {
     pins.iter()
         .map(|(title, path)| {
             let shared = pins.iter().filter(|(t, _)| t == title).count() > 1;
-            match path.parent().and_then(|p| p.file_name()).filter(|_| shared) {
-                Some(parent) => format!("{title} ({})", parent.to_string_lossy()),
+            let parent = path.parent().and_then(|p| rf_core::history::address_name(p).or_else(|| Some(p.file_name()?.to_string_lossy().into_owned())));
+            match parent.filter(|_| shared) {
+                Some(parent) => format!("{title} ({parent})"),
                 None => title.clone(),
             }
         })
@@ -71,6 +72,13 @@ pub fn pin_title(pin: &Pinned, names: &[(PathBuf, String)]) -> String {
 #[cfg(test)]
 mod pin_label_tests {
     use std::path::Path;
+
+    /// Network folders' addresses read as names, and the server's without the user or a password (issue 6358).
+    #[test]
+    fn two_network_pins_of_one_name_get_their_parent() {
+        let shares = [("2026".to_string(), Path::new("smb://nas/docs/Relat%C3%B3rios/2026")), ("2026".to_string(), Path::new("smb://ana:secret@nas/2026"))];
+        assert_eq!(super::pin_labels(&shares), ["2026 (Relatórios)", "2026 (nas)"]);
+    }
 
     #[test]
     fn only_names_shared_by_two_pins_get_their_parent() {
