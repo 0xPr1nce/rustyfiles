@@ -1,6 +1,7 @@
 //! Clipboard operations for the shared input panel. Each listener gets a fresh store
 //! so a delayed read from an old window cannot repopulate a cleared history.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use gpui::{App, Global};
@@ -8,6 +9,7 @@ use parking_lot::Mutex;
 use rf_core::cliphist::{Kept, Limits, Store};
 use rf_win::cliphist::listener::{self, Listener};
 use rf_win::cliphist::paste::{self, PasteResult};
+use rf_win::thumbs::Kind;
 use rf_win::winkey::ClipKey;
 use crate::settings::Settings;
 
@@ -40,12 +42,13 @@ pub fn visible_rows(selected: usize, len: usize, page: usize, top: usize) -> std
 pub enum Preview {
     Text(String),
     File(String),
-    Files(usize),
+    /// How many files, and the first one's name.
+    Files(usize, String),
     Image(Option<(u32, u32)>),
 }
 
 /// The row's content for an entry: the first non-empty line of a text with its blanks folded (at most 120 characters), a file's name
-/// or how many files, a picture's size.
+/// or how many files and the first one's name, a picture's size.
 pub fn preview(kept: &Kept) -> Preview {
     match kept {
         Kept::Text(s) => {
@@ -54,10 +57,10 @@ pub fn preview(kept: &Kept) -> Preview {
             let folded = line.split_whitespace().flat_map(|word| std::iter::once(' ').chain(word.chars()));
             Preview::Text(folded.skip(1).take(120).collect())
         }
-        Kept::Files { paths, .. } if paths.len() == 1 => {
-            Preview::File(paths[0].file_name().map_or_else(|| paths[0].display().to_string(), |n| n.to_string_lossy().into_owned()))
+        Kept::Files { paths, .. } => {
+            let first = paths.first().map_or_else(String::new, |p| p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned()));
+            if paths.len() == 1 { Preview::File(first) } else { Preview::Files(paths.len(), first) }
         }
-        Kept::Files { paths, .. } => Preview::Files(paths.len()),
         Kept::Image { png_or_dib, is_png } => Preview::Image(image_size(png_or_dib, *is_png)),
     }
 }
@@ -106,11 +109,12 @@ pub struct Row {
     pub id: u64,
     pub pinned: bool,
     pub shown: Preview,
-    /// A picture's small copy for its row (the user, 2026-12-23: the list said only "Image 1920 x 1080").
+    /// A picture's small copy for its row (the user, 2026-12-23: the list said only "Image 1920 x 1080"), or the picture of the
+    /// first copied file, which comes after the rows (see [`file_pictures`]).
     pub thumb: Option<Arc<gpui::RenderImage>>,
 }
 
-/// The picture rows' small copies, by entry id: made once, off the interface thread, and dropped with their entry.
+/// The rows' small pictures, by entry id: made once, off the interface thread, and dropped with their entry.
 static THUMBS: std::sync::LazyLock<Mutex<std::collections::HashMap<u64, Arc<gpui::RenderImage>>>> =
     std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
 
@@ -126,6 +130,66 @@ pub fn thumbnail(bytes: &[u8], is_png: bool) -> Option<Arc<gpui::RenderImage>> {
     let mut buf = img.thumbnail(THUMB_SIDE, THUMB_SIDE).to_rgba8();
     crate::icon_theme::to_bgra(buf.as_mut());
     Some(Arc::new(gpui::RenderImage::new(vec![image::Frame::new(buf)])))
+}
+
+/// Where the picture of a copied file comes from. A file on the network gets its type's icon from a local stand-in: a server that does
+/// not answer would hold up the pictures of all rows after it.
+fn picture_source(path: &Path, network: bool, is_dir: bool) -> (PathBuf, Kind) {
+    if network {
+        (type_stand_in(path), Kind::Icon)
+    } else if is_dir {
+        (path.to_path_buf(), Kind::Icon)
+    } else {
+        // (its type's icon when it has no thumbnail; an online-only file is not downloaded for it: see `get_image`)
+        (path.to_path_buf(), Kind::Thumbnail)
+    }
+}
+
+fn type_stand_in(path: &Path) -> PathBuf {
+    rf_win::thumbs::stand_in(false, &path.extension().map_or_else(String::new, |e| e.to_string_lossy().to_lowercase()))
+}
+
+/// A copied file's picture for its row: blocking, so never on the interface thread.
+fn file_picture(path: &Path) -> Option<Arc<gpui::RenderImage>> {
+    let network = rf_win::drives::is_network_path(path);
+    let (source, kind) = picture_source(path, network, !network && path.is_dir());
+    let b = rf_win::thumbs::get_image(&source, THUMB_SIDE, kind)
+        // (deleted or moved since it was copied: its type's icon)
+        .or_else(|_| rf_win::thumbs::get_image(&type_stand_in(path), THUMB_SIDE, Kind::Icon))
+        .ok()?;
+    let mut buf = image::RgbaImage::from_raw(b.width, b.height, b.data)?;
+    // (Windows may hand over more pixels than asked)
+    if buf.width().max(buf.height()) > THUMB_SIDE {
+        buf = image::DynamicImage::ImageRgba8(buf).thumbnail(THUMB_SIDE, THUMB_SIDE).to_rgba8();
+    }
+    Some(Arc::new(gpui::RenderImage::new(vec![image::Frame::new(buf)])))
+}
+
+/// The pictures of the copied files that have none yet, by entry id, the newest entry first (issue 6367: a photo copied as a file showed
+/// only its name). WHY apart from [`snapshot`]: a video's picture can take seconds, and the list must not wait for it. Dropping the
+/// receiver stops the work after the picture being made.
+pub fn file_pictures(cx: &App) -> Option<futures::channel::mpsc::UnboundedReceiver<(u64, Arc<gpui::RenderImage>)>> {
+    let store = cx.try_global::<Recording>()?.store.clone();
+    let (tx, rx) = futures::channel::mpsc::unbounded();
+    cx.background_executor().spawn(async move {
+        let missing: Vec<(u64, PathBuf)> = {
+            let store = store.lock();
+            let known = THUMBS.lock();
+            store.entries().filter(|e| !known.contains_key(&e.id)).filter_map(|e| match &e.kept {
+                Kept::Files { paths, .. } => paths.first().map(|p| (e.id, p.clone())),
+                _ => None,
+            }).collect()
+        };
+        for (id, path) in missing {
+            if tx.is_closed() {
+                return;
+            }
+            let Some(picture) = file_picture(&path) else { continue };
+            THUMBS.lock().insert(id, picture.clone());
+            let _ = tx.unbounded_send((id, picture));
+        }
+    }).detach();
+    Some(rx)
 }
 
 /// A clipboard bitmap (BITMAPINFOHEADER or a later one, then its masks and colours, then the pixels) as a BMP file.
@@ -193,7 +257,11 @@ pub fn sync(cx: &mut App) {
             let recording = cx.remove_global::<Recording>();
             recording.active.store(false, Ordering::Release);
             recording.listener.stop();
-            cx.background_executor().spawn(async move { recording.store.lock().clear(false); }).detach();
+            // (the pictures too: the next store counts its entries from 1 again, and they would stand beside its first ones)
+            cx.background_executor().spawn(async move {
+                recording.store.lock().clear(false);
+                THUMBS.lock().clear();
+            }).detach();
         }
         return;
     }
@@ -289,7 +357,7 @@ pub fn paste_entry(id: u64, target: isize, cx: &App) -> Option<gpui::Task<PasteR
 #[cfg(test)]
 mod tests {
     // (explicit names: `super::*` would bring the toolkit's own `test` attribute along and shadow the standard one)
-    use super::{ClipKey, Kept, Preview, page_size, image_size, dib_as_bmp, thumbnail, move_selection, note_for, preview, selected_index, visible_rows};
+    use super::{ClipKey, Kept, Preview, page_size, image_size, dib_as_bmp, thumbnail, move_selection, note_for, picture_source, preview, selected_index, visible_rows};
 
     #[test]
     fn a_copied_picture_gets_a_small_copy_for_its_row() {
@@ -374,7 +442,18 @@ mod tests {
         let one = Kept::Files { paths: vec![PathBuf::from(r"C:\a\report.pdf")], move_: false };
         assert_eq!(preview(&one), Preview::File("report.pdf".into()));
         let many = Kept::Files { paths: vec![PathBuf::from("a"), PathBuf::from("b"), PathBuf::from("c")], move_: true };
-        assert_eq!(preview(&many), Preview::Files(3));
+        assert_eq!(preview(&many), Preview::Files(3, "a".into()));
+    }
+
+    #[test]
+    fn a_file_on_the_network_is_not_asked_for_its_picture() {
+        use rf_win::thumbs::Kind;
+        let photo = std::path::Path::new(r"C:\a\photo.JPG");
+        assert_eq!(picture_source(photo, false, false), (photo.to_path_buf(), Kind::Thumbnail));
+        assert_eq!(picture_source(photo, false, true), (photo.to_path_buf(), Kind::Icon), "a folder shows its icon");
+        let (stand_in, kind) = picture_source(std::path::Path::new(r"\\server\share\photo.JPG"), true, false);
+        assert_eq!((stand_in.extension().and_then(|e| e.to_str()), kind), (Some("jpg"), Kind::Icon));
+        assert!(!stand_in.starts_with(r"\\server"));
     }
 
     #[test]
