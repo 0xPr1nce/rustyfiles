@@ -2865,6 +2865,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Ses, parlaklık, kulaklık, şarj aleti, klavye dili ya da bir USB sürücü değişince orta adanın üstünde bir kapsül belirip bunu gösterir.", "When the volume, brightness, a headset, the charger, the keyboard language or a USB drive changes, a capsule above the middle island shows it."),
     ("Simge üzerinde pencere önizlemesi", "Window previews on icons"),
     ("Dock'taki çalışan bir uygulamanın simgesinde fareyi bir an bekletince, o uygulamanın pencereleri canlı küçük resimlerle üstte görünür: pencereye tıklayınca öne gelir, x pencereyi kapatmasını ister.", "Rest the pointer on a running app's icon in the dock and its windows appear above it as live thumbnails: clicking a window brings it to the front, the x asks it to close."),
+    ("Önizlemede uygulama düğmeleri", "App controls in window previews"),
+    ("Uygulamanın araç çubuğunu veya Windows medya denetimlerini gösterir. Araç çubuğu için sistem tepsisi açık olmalıdır. Uygulamayı yeniden başlatmanız gerekebilir.", "Show the app’s toolbar or Windows media controls. App toolbars require the tray host. You may need to restart the app."),
     ("Önizlemede orta tıkla pencereyi kapat", "Middle click closes a window in the preview"),
     ("Pencere önizlemesinde bir pencerenin üzerine farenin orta tuşuyla (tekerlek) tıklamak, Windows görev çubuğundaki gibi o pencereyi kapatmasını ister.", "A middle click (the wheel) on a window in the preview asks that window to close, as on the Windows taskbar."),
     ("Simgeye orta tıkla görevi sonlandır", "Middle click an icon to end its task"),

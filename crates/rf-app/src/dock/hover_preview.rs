@@ -33,7 +33,8 @@ use std::time::{Duration, Instant};
 use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui::*;
 use rf_ui::FluentBuilder as _;
-use rf_win::dock::island;
+use rf_win::dock::{island, toolbar};
+use rf_win::sysstatus::media::{self, PreviewMedia, Transport};
 use rf_win::dock::layout::Rect;
 use rf_win::dock::panel as geo;
 use rf_win::dock::preview::{self, Input, Layout, Machine, Output};
@@ -383,6 +384,7 @@ fn show_now(key: String, started: Instant, cx: &mut App) {
         dismiss(cx);
         return;
     }
+    let controls = cx.try_global::<Settings>().is_some_and(|s| s.dock_preview_controls);
     let grid = preview::grid(alive.len(), work.width() as f32 / scale);
     let cards: Vec<Card> = alive.iter().take(grid.shown).map(|&w| Card { win: w, title: winops::window_title(w.hwnd), minimized: winops::is_minimized(w.hwnd) }).collect();
     // The card's height follows the window's shape, so the shapes are asked BEFORE the window is sized: each source is registered to the
@@ -431,6 +433,10 @@ fn show_now(key: String, started: Instant, cx: &mut App) {
         host.rect = rect;
         host.generation
     };
+    if controls {
+        let windows: Vec<_> = alive.iter().take(count).copied().collect();
+        watch_controls(handle, generation, windows, key, alive.len() == 1, cx);
+    }
     // show without activating (never brought to the front: the program in front keeps the keyboard), then glass and pictures
     cx.spawn(async move |cx| {
         rf_win::window::set_dark_mode(hwnd, dark);
@@ -598,7 +604,64 @@ struct Card {
     minimized: bool,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+enum Action {
+    Native(toolbar::Button),
+    Media(String, PreviewMedia, Transport),
+}
+
+impl Action {
+    fn invoke(&self, win: WinRef, cx: &mut App) {
+        if !cx.try_global::<Settings>().is_some_and(|s| s.dock_preview_controls) { return; }
+        match self {
+            Self::Native(b) => {
+                if toolbar::click(win, b) && b.dismiss() { dismiss(cx); }
+            }
+            Self::Media(key, state, command) => {
+                let (key, state, command) = (key.clone(), state.clone(), *command);
+                cx.background_executor().spawn(async move {
+                    media::preview_media(win, &key, Some((&state, command)));
+                }).detach();
+            }
+        }
+    }
+}
+
+fn actions(windows: &[WinRef], key: &str, single: bool) -> Vec<Vec<Action>> {
+    windows.iter().map(|&win| {
+        let native = toolbar::buttons(win);
+        if native.is_empty() && single && let Some(s) = media::preview_media(win, key, None) {
+            return s.actions.iter().map(|&t| Action::Media(key.to_owned(), s.clone(), t)).collect();
+        }
+        native.into_iter().map(Action::Native).collect()
+    }).collect()
+}
+
+// Only poll while this preview is visible. A late reply cannot move a toolbar to the next app.
+fn watch_controls(handle: WindowHandle<PreviewView>, generation: u64, windows: Vec<WinRef>, key: String, single: bool, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        loop {
+            let (wins, id) = (windows.clone(), key.clone());
+            let next = cx.background_executor().spawn(async move { actions(&wins, &id, single) }).await;
+            if !cx.update(|cx| {
+                if !cx.try_global::<PreviewHost>().is_some_and(|h| h.shown && h.generation == generation) { return false; }
+                let on = cx.try_global::<Settings>().is_some_and(|s| s.dock_preview_controls);
+                let changed = handle.update(cx, |v, _, cx| v.set_actions(if on { next } else { Vec::new() }, cx));
+                on && changed.is_ok()
+            }) { break; }
+            cx.background_executor().timer(Duration::from_millis(450)).await;
+            if !cx.update(|cx| cx.try_global::<PreviewHost>().is_some_and(|h| h.shown && h.generation == generation)) { break; }
+        }
+    }).detach();
+}
+
+fn bar_height(picture: f32, populated: bool) -> f32 {
+    if populated { (picture - 12.).clamp(0., 32.) } else { 0. }
+}
+
 pub struct PreviewView {
+    actions: Vec<Vec<Action>>,
+    images: Vec<Vec<Option<Arc<RenderImage>>>>,
     island: Rc<RefCell<IslandGlass>>,
     hwnd: isize,
     popup: Option<PopupGlass>,
@@ -618,6 +681,8 @@ pub struct PreviewView {
 impl PreviewView {
     fn new(island: Rc<RefCell<IslandGlass>>) -> Self {
         PreviewView {
+            actions: Vec::new(),
+            images: Vec::new(),
             island,
             hwnd: 0,
             popup: None,
@@ -639,6 +704,8 @@ impl PreviewView {
     fn set_cards(&mut self, cards: Vec<Card>, layout: Layout, icon: Option<Arc<RenderImage>>, icon_small: Option<Arc<RenderImage>>, scale: f32, cx: &mut Context<Self>) {
         self.thumbs = None;
         self.pictures.clear();
+        self.actions.clear();
+        self.images.clear();
         self.cards = cards;
         self.layout = layout;
         self.icon = icon;
@@ -662,6 +729,24 @@ impl PreviewView {
             self.popup = Some(PopupGlass::start_dock_panel_thin_rim(self.hwnd, dark, rim_cap()));
             self._watch = Some(glass_watch::watch(cx, |this: &mut Self| this.popup.as_mut()));
         }
+        self.refresh_pictures(cx)
+    }
+
+    fn set_actions(&mut self, next: Vec<Vec<Action>>, cx: &mut Context<Self>) {
+        if !self.shown || next == self.actions { return; }
+        let resize = (0..self.cards.len()).any(|i| self.actions.get(i).is_none_or(Vec::is_empty) != next.get(i).is_none_or(Vec::is_empty));
+        self.images = next.iter().map(|row| row.iter().map(|a| {
+            let Action::Native(b) = a else { return None };
+            let icon = b.icon.as_ref()?;
+            let buf = image::RgbaImage::from_raw(icon.width, icon.height, icon.bgra.clone())?;
+            Some(Arc::new(RenderImage::new(vec![image::Frame::new(buf)])))
+        }).collect()).collect();
+        self.actions = next;
+        if resize { self.refresh_pictures(cx); } else { cx.notify(); }
+    }
+
+    fn refresh_pictures(&mut self, cx: &mut Context<Self>) -> usize {
+        self.thumbs = None;
         // THE SAME BOX the card is painted with (`Layout::card(i).picture`), in device px. DWM measures its destination from the window's
         // own top left corner. This window has no frame (`island::make_popup`), so that is the client area's corner and the origin
         // reads (0, 0); while it still had the system's invisible frame (8 px at 100 % on the left) the pictures were drawn that far
@@ -669,7 +754,11 @@ impl PreviewView {
         // its edges, not in its pictures too.
         let origin = thumb_origin(self.hwnd);
         let boxes: Vec<(isize, bool, Rect)> =
-            self.cards.iter().enumerate().map(|(i, c)| (c.win.hwnd, c.minimized, preview::to_device(self.layout.card(i).picture, self.scale))).collect();
+            self.cards.iter().enumerate().map(|(i, c)| {
+                let mut rect = self.layout.card(i).picture;
+                rect[3] -= bar_height(rect[3], self.actions.get(i).is_some_and(|r| !r.is_empty()));
+                (c.win.hwnd, c.minimized, preview::to_device(rect, self.scale))
+            }).collect();
         if let Some(first) = boxes.first() {
             log::info!(
                 "dock: hover preview pictures: {} boxes, the first {}x{} at ({}, {}) in client px, client area starts at {:?} in the window",
@@ -692,6 +781,8 @@ impl PreviewView {
     fn on_hidden(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.thumbs = None;
         self.pictures.clear();
+        self.actions.clear();
+        self.images.clear();
         self.popup = None;
         self._watch = None;
         self.cards.clear();
@@ -773,12 +864,14 @@ impl Render for PreviewView {
             let win = card.win;
             // the picture box: DWM draws the live window in it, on the glass; a window with no live picture shows the app's large icon
             // on a tile of its own
+            let actions = self.actions.get(i).map(Vec::as_slice).unwrap_or_default();
+            let bar_h = bar_height(b.picture_in_card[3], !actions.is_empty());
             let picture_box = div()
                 .absolute()
                 .left(px(b.picture_in_card[0]))
                 .top(px(b.picture_in_card[1]))
                 .w(px(b.picture_in_card[2]))
-                .h(px(b.picture_in_card[3]))
+                .h(px(b.picture_in_card[3] - bar_h))
                 .rounded(px(4.))
                 .flex()
                 .items_center()
@@ -817,6 +910,41 @@ impl Render for PreviewView {
                             close_window(win, cx);
                         })),
                 );
+            let mut bar = div().absolute().left(px(b.picture_in_card[0])).bottom(px(preview::CARD_PAD))
+                .w(px(b.picture_in_card[2])).h(px(bar_h)).flex().items_center().justify_center()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+            for (j, action) in actions.iter().cloned().enumerate() {
+                let (tip, enabled, content) = match &action {
+                    Action::Native(btn) => {
+                        let content = match self.images[i][j].clone() {
+                            Some(img) => gpui::img(img).size(px(16.)).into_any_element(),
+                            None => div().truncate().text_size(px(11.)).child(btn.tip.clone()).into_any_element(),
+                        };
+                        (btn.tip.clone(), btn.enabled(), content)
+                    }
+                    Action::Media(_, state, command) => {
+                        let (icon_name, tip) = match command {
+                            Transport::Previous => (L::SkipBack, crate::t!("Önceki")),
+                            Transport::PlayPause if state.playing => (L::Pause, crate::t!("Duraklat")),
+                            Transport::PlayPause => (L::Play, crate::t!("Oynat")),
+                            Transport::Next => (L::SkipForward, crate::t!("Sonraki")),
+                        };
+                        (tip.to_owned(), true, Icon::new(icon_name).size(icon::SM).text_color(text).into_any_element())
+                    }
+                };
+                let width = (b.picture_in_card[2] / actions.len() as f32).min(if self.images[i][j].is_none() { 56. } else { 36. });
+                bar = bar.child(div().id(("preview-action", i * 8 + j)).w(px(width)).h(px((bar_h - 2.).max(0.)))
+                    .flex().items_center().justify_center().rounded(px(6.)).overflow_hidden()
+                    .when(!tip.is_empty(), |d| d.tooltip(move |_, cx| rf_ui::tooltip::text(tip.clone(), cx)))
+                    .when(!enabled, |d| d.opacity(0.42))
+                    .when(enabled, |d| d.cursor_pointer().hover(move |s| s.bg(card_hot))
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            cx.stop_propagation();
+                            action.invoke(win, cx);
+                        })).child(content));
+            }
             root = root.child(
                 div()
                     .id(("pv-card", i))
@@ -837,7 +965,8 @@ impl Render for PreviewView {
                         }
                     }))
                     .child(picture_box)
-                    .child(row),
+                    .child(row)
+                    .when(bar_h > 0., |d| d.child(bar)),
             );
         }
         root.into_any_element()
@@ -867,6 +996,18 @@ mod tests {
         let back = crate::settings::Settings::parse_lenient_pub(&toml::to_string_pretty(&off).unwrap()).unwrap();
         assert!(!back.dock_hover_previews, "off survives a save and a load");
         assert!(crate::settings::Settings::parse_lenient_pub("dock_hover_previews = \"nein\"\n").unwrap().dock_hover_previews, "a wrong value falls back to the default");
+    }
+
+    #[test]
+    fn preview_actions_are_opt_in_and_share_the_picture_box() {
+        use crate::settings::Settings;
+        assert!(!Settings::parse_lenient_pub("").unwrap().dock_preview_controls);
+        let on = Settings { dock_preview_controls: true, ..Default::default() };
+        assert!(Settings::parse_lenient_pub(&toml::to_string_pretty(&on).unwrap()).unwrap().dock_preview_controls);
+        assert_eq!(super::bar_height(96., false), 0.);
+        assert_eq!(super::bar_height(96., true), 32.);
+        assert_eq!(super::bar_height(26., true), 14.);
+        assert_eq!(super::bar_height(10., true), 0.);
     }
 
     #[test]

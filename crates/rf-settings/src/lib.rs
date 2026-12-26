@@ -2609,6 +2609,9 @@ pub struct Settings {
     pub dock_hyperisland_lock_keys: bool,
     /// Do not pop up HyperIsland for song changes while a full-screen program is on that monitor, borderless included (off; issue 4747).
     pub dock_hyperisland_hide_music_fullscreen: bool,
+    /// Native thumbnail actions and Windows media controls in dock previews.
+    #[serde(default)]
+    pub dock_preview_controls: bool,
     /// A middle click on a window's card in the hover preview asks that window to close, as on Windows' taskbar (off).
     pub dock_preview_middle_close: bool,
     /// A middle click on a running app's icon in the middle island ends the app's task, as the app menu's "End task" row does,
@@ -3436,6 +3439,7 @@ impl Default for Settings {
             dock_hyperisland: false,
             dock_hyperisland_lock_keys: false,
             dock_hyperisland_hide_music_fullscreen: false,
+            dock_preview_controls: false,
             dock_preview_middle_close: false,
             dock_middle_click_end_task: false,
             dock_middle_click_close: false,
