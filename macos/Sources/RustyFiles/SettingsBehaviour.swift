@@ -124,6 +124,13 @@ extension AppSettings {
         set { store(newValue, "externalInNewWindow") }
     }
 
+    /// Files and folders opened from other apps go to a tab that already shows the folder
+    /// (Windows' reuse_existing_tab, issue 5602).
+    static var reuseExistingTab: Bool {
+        get { flag("reuseExistingTab", false) }
+        set { store(newValue, "reuseExistingTab") }
+    }
+
     // MARK: General › Right-click menu
 
     /// The item menu's optional commands (settings.rs `ctx_*`), each on unless turned off.

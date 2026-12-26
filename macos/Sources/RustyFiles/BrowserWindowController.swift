@@ -791,6 +791,20 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         refreshTabs()
     }
 
+    /// Goes to the tab that already shows `url` (the active one first, either pane of a split one)
+    /// and selects `names` in it; false when no tab here shows it.
+    func showOpenTab(_ url: URL, selecting names: [String]) -> Bool {
+        let path = url.standardizedFileURL.path
+        guard let i = ([active] + tabs.indices).first(where: { tabs[$0].url.path == path || tabs[$0].right?.url.path == path }) else { return false }
+        activate(i)
+        // (a filter being typed could hide what is to be selected)
+        navBar.omnibar.end()
+        if tab.url.path != path { focusPane(right: !rightActive) }
+        if !names.isEmpty { reload(selecting: names) }
+        window?.makeKeyAndOrderFront(nil)
+        return true
+    }
+
     /// A tab for `url`, split at once with Settings › General › Open new tabs in dual pane (issue
     /// 5621). As on Windows only a folder's tab and Home's are: Settings, a search or a tag stay
     /// in one pane. The second pane starts where View › Dual Pane starts it.

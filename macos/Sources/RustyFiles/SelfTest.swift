@@ -595,7 +595,7 @@ enum SelfTest {
                             ArchiveDrag.current = nil
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                                 check(fm.fileExists(atPath: d.appendingPathComponent("inner/note.txt").path), "a folder dragged out of an archive arrives whole")
-                                unreadable(root) { links(root) { inside(root) { symlinkBadge(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { columnsRows(root) { scrollBars(root) { dropOnPicture(root) { dropInGap(root) { finish(root) } } } } } } } } } } } } } } } }
+                                unreadable(root) { links(root) { inside(root) { symlinkBadge(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { columnsRows(root) { scrollBars(root) { dropOnPicture(root) { dropInGap(root) { showInOpenTab(root) { finish(root) } } } } } } } } } } } } } } } } }
                             }
                         }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
@@ -1624,6 +1624,59 @@ enum SelfTest {
         }
         grouped()
         done()
+    }
+
+    /// 25. files shown from another app ("Show in Finder") go to the tab that already shows their
+    /// folder when the switch is on; only a folder no tab shows opens a window.
+    /// (Names are compared sorted: they come in list order, which the sort and group settings decide.)
+    private static func showInOpenTab(_ root: URL, then done: @escaping () -> Void) {
+        let dirs = ["one", "two", "three"].map { root.appendingPathComponent("show/\($0)") }, fm = FileManager.default
+        for d in dirs {
+            try? fm.createDirectory(at: d, withIntermediateDirectories: true)
+            for n in ["a", "b", "c"] { fm.createFile(atPath: d.appendingPathComponent("\(n).txt").path, contents: Data("1".utf8)) }
+        }
+        let d = UserDefaults.standard, keys = ["externalInNewWindow", "reuseExistingTab"], was = keys.map { d.object(forKey: $0) }
+        AppSettings.externalInNewWindow = true
+        d.removeObject(forKey: "reuseExistingTab")
+        let app = AppDelegate.shared, before = app.controllers.count
+        func show(_ dir: Int, _ names: String...) { app.application(NSApp, open: names.map { dirs[dir].appendingPathComponent($0) }) }
+        let wc = app.openWindow(at: dirs[0])
+        wc.openTab(dirs[1], activate: true)
+        func later(_ then: @escaping @MainActor () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated(then) } }
+        later {
+            show(1, "a.txt")
+            check(app.controllers.count == before + 2, "a file shown from another app opens a window until the switch is turned on")
+            app.controllers.last!.close()
+            AppSettings.reuseExistingTab = true
+            wc.list.onTypeToFilter?("b")
+            show(1, "c.txt")
+            later {
+                check(wc.activeTab == 1 && wc.list.selectedNames == ["c.txt"], "a file shown from another app is selected in the open tab, past a filter (\(wc.list.selectedNames))")
+                wc.window!.miniaturize(nil)
+                show(0, "a.txt", "c.txt")
+                later {
+                    check(!wc.window!.isMiniaturized, "a minimized window comes back to show the file")
+                    check(wc.activeTab == 0 && wc.list.selectedNames.sorted() == ["a.txt", "c.txt"], "files shown from another app go to the tab that has their folder (\(wc.activeTab), \(wc.list.selectedNames))")
+                    wc.toggleDualPane(nil)
+                    wc.navigate(to: dirs[2])
+                    show(0, "b.txt")
+                    later {
+                        check(wc.list === wc.leftList && wc.list.selectedNames == ["b.txt"], "in a split tab the pane that has the folder is used (\(wc.list.selectedNames))")
+                        check(wc.tabURLs.count == 2 && app.controllers.count == before + 1, "no tab or window is added for a folder that is open")
+                        wc.toggleDualPane(nil)
+                        show(2, "a.txt", "b.txt")
+                        later {
+                            let new = app.controllers.last!
+                            check(app.controllers.count == before + 2 && new.tabURLs.count == 1 && new.list.selectedNames.sorted() == ["a.txt", "b.txt"], "a folder no tab shows opens one window (\(new.list.selectedNames))")
+                            new.close()
+                            wc.close()
+                            for (k, v) in zip(keys, was) { d.set(v, forKey: k) }
+                            done()
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// A list of its own in a window kept off the screen, so no drag test takes the focus.

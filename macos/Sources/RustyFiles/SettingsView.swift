@@ -279,6 +279,7 @@ enum SettingsContent {
                 "A new tab opens", "Closing the last tab", "Always switch to a newly opened tab", "Open saved sessions in this window",
                 "Type in the address bar of a new tab", "The folder's path on tabs", "Close buttons on tabs", "Terminal button on tabs",
                 "Tabs as wide as their names", "Folders opened from other apps open in a new window",
+                "Switch to the tab that already shows a folder instead of opening another",
             ])
         case .twinPane:
             return pick(generalPool(), ["Dual pane orientation", "Open new tabs in dual pane", "Dual pane: each pane shows its path", "Dual pane: both panes' folders on the tab"])
@@ -594,6 +595,10 @@ extension SettingsContent {
                 title: String(localized: "Folders opened from other apps open in a new window"),
                 detail: String(localized: "Off: they open as a tab in the front window."), icon: "app-window",
                 control: .toggle(get: { AppSettings.externalInNewWindow }, set: { AppSettings.externalInNewWindow = $0 })),
+            .card(
+                title: String(localized: "Switch to the tab that already shows a folder instead of opening another"),
+                detail: String(localized: "For files and folders from other apps, such as Show in Finder. The file is selected there."), icon: "panel-top",
+                control: .toggle(get: { AppSettings.reuseExistingTab }, set: { AppSettings.reuseExistingTab = $0 })),
         ]
     }
 
