@@ -31,10 +31,69 @@ pub struct Burst {
     pub rescan: bool,
 }
 
+/// Why a folder could not be watched, for the window to say (issue 6346).
+#[derive(Debug)]
+struct Failed {
+    call: String,
+    error: std::io::Error,
+    /// The system setting whose limit is reached. It counts every program of the user together, so rustyfiles need not be at fault.
+    limit: Option<&'static str>,
+}
+
+impl std::fmt::Display for Failed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.call, self.error)
+    }
+}
+
+impl std::error::Error for Failed {}
+
+/// Why [`watch`] failed.
+pub struct Why {
+    /// The system setting whose limit is reached, if that is it.
+    pub limit: Option<&'static str>,
+    /// The system's own words, without the call.
+    pub error: String,
+    /// The system or the file system has no such thing as watching: trying again cannot help.
+    pub never: bool,
+}
+
+pub fn why(e: &anyhow::Error) -> Why {
+    match e.downcast_ref::<Failed>() {
+        Some(f) => {
+            let never = matches!(f.error.raw_os_error(), Some(libc::ENOSYS | libc::EOPNOTSUPP));
+            Why { limit: f.limit, error: f.error.to_string(), never }
+        }
+        None => Why { limit: None, error: e.to_string(), never: false },
+    }
+}
+
+/// The setting behind an errno of inotify. EMFILE is also what a program gets that has too many files open itself, which that
+/// setting has nothing to do with: `files_left` tells the two apart. Pure.
+fn limit_setting(errno: Option<i32>, files_left: bool) -> Option<&'static str> {
+    match errno {
+        Some(libc::EMFILE) if files_left => Some("fs.inotify.max_user_instances"),
+        Some(libc::ENOSPC) => Some("fs.inotify.max_user_watches"),
+        _ => None,
+    }
+}
+
+/// The error of an inotify call that just failed.
+fn failed(call: String, error: std::io::Error) -> anyhow::Error {
+    let spare = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC) };
+    if spare >= 0 {
+        unsafe { libc::close(spare) };
+    }
+    let limit = limit_setting(error.raw_os_error(), spare >= 0);
+    anyhow::Error::new(Failed { call, error, limit })
+}
+
 pub fn watch(dir: &Path, debounce: Duration, on_change: impl Fn(Burst) + Send + 'static) -> anyhow::Result<Watch> {
     use std::os::unix::ffi::OsStrExt;
     let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
-    anyhow::ensure!(fd >= 0, "inotify_init1: {}", std::io::Error::last_os_error());
+    if fd < 0 {
+        return Err(failed("inotify_init1".into(), std::io::Error::last_os_error()));
+    }
     let ino = unsafe { OwnedFd::from_raw_fd(fd) };
     let c = std::ffi::CString::new(dir.as_os_str().as_bytes())?;
     let mask = libc::IN_CREATE
@@ -48,7 +107,10 @@ pub fn watch(dir: &Path, debounce: Duration, on_change: impl Fn(Burst) + Send + 
         | libc::IN_MOVE_SELF
         | libc::IN_ONLYDIR;
     let wd = unsafe { libc::inotify_add_watch(fd, c.as_ptr(), mask) };
-    anyhow::ensure!(wd >= 0, "inotify_add_watch {}: {}", dir.display(), std::io::Error::last_os_error());
+    if wd < 0 {
+        let error = std::io::Error::last_os_error();
+        return Err(failed(format!("inotify_add_watch {}", dir.display()), error));
+    }
     let ev = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
     anyhow::ensure!(ev >= 0, "eventfd: {}", std::io::Error::last_os_error());
     let stop = Arc::new(unsafe { OwnedFd::from_raw_fd(ev) });
@@ -152,6 +214,25 @@ mod tests {
         names.sort();
         names.dedup();
         (names, rescan)
+    }
+
+    /// Issue 6346: the window names the setting, and only when it is that setting.
+    #[test]
+    fn the_limit_behind_a_failed_watch_is_named() {
+        assert_eq!(limit_setting(Some(libc::EMFILE), true), Some("fs.inotify.max_user_instances"));
+        assert_eq!(limit_setting(Some(libc::EMFILE), false), None, "the program's own open files ran out");
+        assert_eq!(limit_setting(Some(libc::ENOSPC), true), Some("fs.inotify.max_user_watches"));
+        assert_eq!(limit_setting(Some(libc::EACCES), true), None);
+        let e = failed("inotify_init1".into(), std::io::Error::from_raw_os_error(libc::ENOSPC));
+        assert_eq!(why(&e).limit, Some("fs.inotify.max_user_watches"));
+        assert!(!why(&e).never);
+        assert!(why(&failed("inotify_init1".into(), std::io::Error::from_raw_os_error(libc::ENOSYS))).never);
+        assert!(e.to_string().starts_with("inotify_init1: "), "the log says which call: {e}");
+        assert!(!why(&e).error.contains("inotify"), "the window does not");
+        let gone = scratch("no-limit");
+        std::fs::remove_dir(&gone).unwrap();
+        let e = watch(&gone, Duration::from_millis(50), |_| {}).err().unwrap();
+        assert_eq!(why(&e).limit, None);
     }
 
     #[test]

@@ -4469,6 +4469,10 @@ pub const EN: &[(&str, &str)] = &[
     // Custom left-island width (Settings > Dock > Start and search)
     ("Sol ada genişliği", "Left island width"),
     ("Sol adanın sağ kenarını sürükleyerek ayarlanan genişlik; kenara çift tıklamak ya da buradan sıfırlamak otomatik genişliğe döndürür.", "Width set by dragging the left island's edge; double-clicking the edge or resetting here returns to automatic width."),
+    // a folder that could not be watched (notices.rs, issue 6346)
+    ("“{name}” kendiliğinden yenilenmiyor: sistemin klasör izleme sınırına ({setting}) ulaşıldı.", "“{name}” does not refresh by itself: the system's limit for watching folders ({setting}) is reached."),
+    ("“{name}” kendiliğinden yenilenmiyor: sistem bu klasörü izleyemedi ({error}).", "“{name}” does not refresh by itself: the system could not watch it ({error})."),
+    ("Artık kendiliğinden yeniden denenmiyor: yalnızca Yenile yeniden dener.", "It is no longer tried again by itself: only Refresh tries again."),
 ];
 
 
