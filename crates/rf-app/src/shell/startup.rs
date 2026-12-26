@@ -14,7 +14,7 @@
 
 use std::io::Write as _;
 
-use rf_win::startup::{self, FileSessionMarker, RegistryRunOnce, ShellLauncher, ShellModeToken, ThreadPacer};
+use rf_win::startup::{self, FileSessionMarker, RegistryRunOnce, SessionMarker as _, ShellLauncher, ShellModeToken, ThreadPacer};
 
 /// The log of the last run, in the app's data folder.
 pub const LOG_FILE: &str = "shell-startup.log";
@@ -66,6 +66,10 @@ pub fn run_once_per_sign_in(ready: Option<std::sync::mpsc::Receiver<()>>) {
         let mut store = RegistryRunOnce::new(&token);
         // (the host sends on `ready` once its windows exist; until then, and for the limit, the shell counts as not ready)
         let mut pacer = ThreadPacer::new(ready, None);
+        // (written before the first program too: should one of them hold the list up, the log says that it had begun)
+        if !marker.already_ran() {
+            write_log(&dir, &format!("begun: {} listed. The result of each replaces this line at the end.", entries.len()));
+        }
         match startup::run_session(&entries, &plan, &mut launcher, &mut store, &mut pacer, &mut marker) {
             None => log::info!("shell: the start-up programs ran already in this sign-in"),
             Some(report) => {
