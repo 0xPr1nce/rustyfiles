@@ -8436,7 +8436,7 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 "look-imgtheme",
                 p,
                 l.look_image_theme,
-                vec![(LookImageTheme::Dark, t!("Koyu").into()), (LookImageTheme::Light, t!("Açık").into())],
+                vec![(LookImageTheme::Dark, t!("Koyu").into()), (LookImageTheme::Light, t!("Aydınlık").into())],
                 |s, v| s.look_image_theme = v,
             ),
         )),
