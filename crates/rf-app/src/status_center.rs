@@ -1961,13 +1961,16 @@ pub(crate) fn ask_password_in_front(cx: &mut App, archive: std::path::PathBuf, w
     })
 }
 
+/// The main window a question goes to. The window in front can be the right-click menu's own, which is closing: the prompt was
+/// drawn there and went with it, so no password was asked and nothing was extracted.
+pub(crate) fn main_window_in_front(cx: &mut App) -> Option<AnyWindowHandle> {
+    let main = crate::workspace::main_windows(cx);
+    cx.active_window().filter(|a| main.iter().any(|m| m.window_id() == a.window_id())).or_else(|| main.first().copied())
+}
+
 /// [`ask_password_in_front`] that hands the password to `got` and keeps nothing.
 pub(crate) fn ask_secret_in_front(cx: &mut App, archive: std::path::PathBuf, wrong: bool, got: impl Fn(zeroize::Zeroizing<String>, &mut App) + 'static) -> bool {
-    // The question goes to a main window. The window in front can be the right-click menu's own, which is closing: the prompt was
-    // drawn there and went with it, so no password was asked and nothing was extracted.
-    let main = crate::workspace::main_windows(cx);
-    let front = cx.active_window().filter(|a| main.iter().any(|m| m.window_id() == a.window_id())).or_else(|| main.first().copied());
-    let Some(w) = front else { return false };
+    let Some(w) = main_window_in_front(cx) else { return false };
     w.update(cx, |_, window, cx| crate::archive_view::ask_secret(archive, wrong, window, cx, got)).is_ok()
 }
 

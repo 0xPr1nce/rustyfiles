@@ -1854,6 +1854,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Bu arşiv parola ile korunuyor.", "This archive is password protected."),
     ("tar.zst parola desteklemez; ZIP ya da 7z seçin", "tar.zst can't have a password; choose ZIP or 7z"),
     ("Arşive ekleniyor:", "Adding to archive:"),
+    ("Arşivde güncelleniyor:", "Updating in archive:"),
+    ("“{name}” değiştirildi. Değişiklik “{archive}” arşivine de kaydedilsin mi? Bu dosyanın sonraki kayıtları da arşive yazılır.", "“{name}” was changed. Save the change in the archive “{archive}” too? Later saves of this file then go into the archive as well."),
     ("Arşivden siliniyor:", "Deleting from archive:"),
     ("Arşivden silinsin mi?", "Delete from the archive?"),
     ("arşivden kalıcı olarak silinecek.", "will be permanently deleted from the archive."),

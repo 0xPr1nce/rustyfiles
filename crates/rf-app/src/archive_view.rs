@@ -322,10 +322,24 @@ fn nested_refusal(cx: &mut gpui::App, archive: &Path, place: &Path) -> bool {
 
 /// Paste / drop into an archive's folder view: adds `sources` under `inner`.
 pub fn add_into(cx: &mut gpui::App, archive: PathBuf, inner: PathBuf, sources: Vec<PathBuf>) {
+    add_into_with(cx, archive, inner, sources, false);
+}
+
+/// The saved copy of a file that was opened from `archive` takes its place there (`archive_edits`, issue 6454).
+pub(crate) fn put_back(cx: &mut gpui::App, archive: PathBuf, inner: PathBuf, copy: PathBuf) {
+    add_into_with(cx, archive, inner, vec![copy], true);
+}
+
+/// [`add_into`]; `replace`: names already in the folder are replaced and nothing is asked about them.
+fn add_into_with(cx: &mut gpui::App, archive: PathBuf, inner: PathBuf, sources: Vec<PathBuf>, replace: bool) {
     if nested_refusal(cx, &archive, &inner) {
         return;
     }
-    let title = format!("{} {} → {}", t!("Arşive ekleniyor:"), crate::i18n::items(sources.len()), rf_core::history::display_name(&archive));
+    let title = if replace {
+        format!("{} {} → {}", t!("Arşivde güncelleniyor:"), names(&sources), rf_core::history::display_name(&archive))
+    } else {
+        format!("{} {} → {}", t!("Arşive ekleniyor:"), crate::i18n::items(sources.len()), rf_core::history::display_name(&archive))
+    };
     let inner_dir = inner.to_string_lossy().replace('\\', "/").trim_matches('/').to_string();
     let (started, done) = (archive.clone(), archive);
     // a protected archive takes new files with its password only: it is asked for when it is not known (or was wrong), and the files
@@ -342,8 +356,12 @@ pub fn add_into(cx: &mut gpui::App, archive: PathBuf, inner: PathBuf, sources: V
             // names already inside: asked as a copy into a folder asks (Discord thread 1584951157380485440: a file pasted over one of
             // the same name always came in as "name (2)"); no answer is a cancel
             let added = (|| {
-                let Some(answers) = ask_clashes(&t, &started, &sources, &inner_dir, &opts)? else { return Ok(false) };
-                let taken_as = |top: &str| answers.get(top).cloned().unwrap_or(rf_archive::Taken::KeepBoth);
+                let answers = if replace { Default::default() } else {
+                    let Some(answers) = ask_clashes(&t, &started, &sources, &inner_dir, &opts)? else { return Ok(false) };
+                    answers
+                };
+                let otherwise = if replace { rf_archive::Taken::Replace } else { rf_archive::Taken::KeepBoth };
+                let taken_as = |top: &str| answers.get(top).cloned().unwrap_or(otherwise.clone());
                 let mut prog = crate::status_center::archive_progress_pub(&t);
                 rf_archive::add_with(&started, &sources, &inner_dir, &opts, &taken_as, &mut prog, &|| cancel.load(std::sync::atomic::Ordering::Relaxed)).map(|_| true)
             })();
@@ -361,7 +379,7 @@ pub fn add_into(cx: &mut gpui::App, archive: PathBuf, inner: PathBuf, sources: V
             finish_write(&done, cx);
             let Some(wrong) = asks_done.lock().unwrap().take() else { return };
             let (archive, inner, sources) = (done.clone(), inner.clone(), again.clone());
-            crate::status_center::ask_password_in_front(cx, done, wrong, move |cx| add_into(cx, archive.clone(), inner.clone(), sources.clone()));
+            crate::status_center::ask_password_in_front(cx, done, wrong, move |cx| add_into_with(cx, archive.clone(), inner.clone(), sources.clone(), replace));
         })),
     );
 }
@@ -658,7 +676,7 @@ fn nested_at(archive: &Path, inner: &Path) -> Option<(PathBuf, PathBuf)> {
 }
 
 /// Whether `place` inside `archive` lies inside an archive that is a member of `archive`.
-fn nested_place(archive: &Path, place: &Path) -> bool {
+pub(crate) fn nested_place(archive: &Path, place: &Path) -> bool {
     nested_at(archive, place).is_some()
 }
 
@@ -1116,13 +1134,15 @@ fn clean_temp_in(root: &Path, max_bytes: u64) {
 }
 
 /// Opens items inside archives: extracts just them (Status Center shows progress and errors),
-/// then opens each with its default app.
+/// then opens each with its default app. A file saved there is asked about (`archive_edits`).
 pub fn open_items(cx: &mut gpui::App, paths: Vec<PathBuf>) {
     if paths.is_empty() {
         return;
     }
     let title = format!("{} {}", t!("Arşivden açılıyor:"), names(&paths));
     let ask = password_asker(cx);
+    let (taken_out, copies) = futures::channel::oneshot::channel();
+    crate::archive_edits::follow(cx, copies);
     crate::status_center::start(cx, title, move |t| {
         let cancel = t.cancel.clone();
         let mut prog = crate::status_center::archive_progress_pub(&t);
@@ -1131,6 +1151,7 @@ pub fn open_items(cx: &mut gpui::App, paths: Vec<PathBuf>) {
             Err(e) if e.downcast_ref::<rf_archive::Cancelled>().is_some() => return Ok(false),
             Err(e) => return Err(e),
         };
+        let _ = taken_out.send(crate::archive_edits::opened(&paths, &real));
         for p in real {
             rf_win::openrules::open(&p)?;
         }
@@ -1147,8 +1168,13 @@ pub(crate) fn needs_extract(paths: &[PathBuf]) -> bool {
 /// progress in the Status Center and the copy is handed over. A double click already did this
 /// through [`open_items`]. Open with gave the chosen program the path inside the archive and no
 /// such file exists on disk (issue 2995). Paths already on disk go to `action` at once on this
-/// thread so `action` must not block there.
+/// thread so `action` must not block there. `action` opens the files: one that is saved then is asked about (`archive_edits`).
 pub fn with_real_items(cx: &mut gpui::App, paths: Vec<PathBuf>, action: impl FnOnce(Vec<PathBuf>) -> anyhow::Result<()> + Send + 'static) {
+    with_copies(cx, paths, true, action);
+}
+
+/// [`with_real_items`]; `opens`: the copies are opened, not copied on.
+fn with_copies(cx: &mut gpui::App, paths: Vec<PathBuf>, opens: bool, action: impl FnOnce(Vec<PathBuf>) -> anyhow::Result<()> + Send + 'static) {
     if paths.is_empty() {
         return;
     }
@@ -1160,6 +1186,11 @@ pub fn with_real_items(cx: &mut gpui::App, paths: Vec<PathBuf>, action: impl FnO
     }
     let title = format!("{} {}", t!("Arşivden açılıyor:"), names(&paths));
     let ask = password_asker(cx);
+    let taken_out = opens.then(|| {
+        let (taken_out, copies) = futures::channel::oneshot::channel();
+        crate::archive_edits::follow(cx, copies);
+        taken_out
+    });
     crate::status_center::start(cx, title, move |t| {
         let cancel = t.cancel.clone();
         let mut prog = crate::status_center::archive_progress_pub(&t);
@@ -1168,6 +1199,9 @@ pub fn with_real_items(cx: &mut gpui::App, paths: Vec<PathBuf>, action: impl FnO
             Err(e) if e.downcast_ref::<rf_archive::Cancelled>().is_some() => return Ok(false),
             Err(e) => return Err(e),
         };
+        if let Some(taken_out) = taken_out {
+            let _ = taken_out.send(crate::archive_edits::opened(&paths, &real));
+        }
         action(real)?;
         Ok(true)
     });
@@ -1183,7 +1217,7 @@ pub(crate) fn dropped_from_inside(sources: &[PathBuf]) -> bool {
 /// Nothing is done when the extraction fails or is cancelled.
 pub(crate) fn extract_dropped(cx: &mut gpui::App, sources: Vec<PathBuf>, then: impl FnOnce(Vec<PathBuf>, &mut gpui::App) + 'static) {
     let (tx, rx) = futures::channel::oneshot::channel();
-    with_real_items(cx, sources, move |real| {
+    with_copies(cx, sources, false, move |real| {
         // (copied to where they go, like the copies of a drag: a move would be asked for on the same drive)
         rf_win::dnd::mark_copy_only(&real, std::time::Duration::from_secs(60));
         let _ = tx.send(real);
