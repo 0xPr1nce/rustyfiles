@@ -2282,6 +2282,15 @@ pub struct FolderView {
     cloud_recovery: Option<crate::hyperdrive::Recovery>,
     /// Bumped on every navigation; a late watcher for an old folder is discarded.
     watch_gen: u64,
+    /// The folder shown could not be watched, so it does not refresh by itself (see [`Self::not_watched`]).
+    watch_trouble: Option<NotWatched>,
+    /// When it is tried again by itself.
+    watch_schedule: crate::retry::Schedule,
+    /// When the last try to watch began, and whether it is still under way (a share that does not answer can take long).
+    watch_tried_at: Option<Instant>,
+    watch_trying: bool,
+    /// The folder could not be read again: it is gone, most likely, and what watched it went with it (see [`watch_anew`]).
+    reread_failed: bool,
     load_started: Instant,
     _load_task: Option<Task<()>>,
     scroll: UniformListScrollHandle,
@@ -2905,6 +2914,11 @@ impl FolderView {
             #[cfg(windows)]
             cloud_recovery: None,
             watch_gen: 0,
+            watch_trouble: None,
+            watch_schedule: Default::default(),
+            watch_tried_at: None,
+            watch_trying: false,
+            reread_failed: false,
             load_started: Instant::now(),
             _load_task: None,
             scroll: UniformListScrollHandle::new(),
@@ -4064,6 +4078,10 @@ impl FolderView {
             self.refresh_overlays(cx);
             self.sync_refresh(cx);
             self.load_inner(true, cx);
+            // the folder could not be watched: whatever kept it from being watched may be over by now (issue 6346)
+            if self.watch_trouble.is_some() {
+                self.start_watch(cx);
+            }
         } else {
             self.load(cx);
         }
@@ -4528,9 +4546,35 @@ impl FolderView {
         .detach();
     }
 
+    /// Why the folder shown does not refresh by itself, for the notice at the window's foot (`notices::folder_strip`, issue 6346). None
+    /// for a place that is never watched, and for a folder that shows an error of its own instead of its items.
+    pub(crate) fn not_watched(&self) -> Option<&NotWatched> {
+        self.watch_trouble.as_ref().filter(|n| self.error.is_none() && !self.is_search() && self.location().path() == Some(n.folder.as_path()))
+    }
+
     fn start_watch(&mut self, cx: &mut Context<Self>) {
+        self.watch_schedule = Default::default();
+        self.try_watch(false, cx);
+    }
+
+    /// The window or the tab came to the front: whatever kept its folder from being watched may be over, and the next scheduled try can
+    /// be hours away (issue 6346). Not once the tries have ended: the notice says that only Refresh tries then.
+    pub(crate) fn shown_again(&mut self, cx: &mut Context<Self>) {
+        let lately = self.watch_tried_at.is_some_and(|t| t.elapsed() < Duration::from_secs(1));
+        if self.watch_trouble.as_ref().is_some_and(|n| !n.gave_up) && !self.watch_trying && !lately {
+            self.try_watch(false, cx);
+        }
+    }
+
+    /// `listed`: the folder was read before this, so what changed since then is still to be read.
+    fn try_watch(&mut self, listed: bool, cx: &mut Context<Self>) {
         self._watch = None;
         self._watch_task = None;
+        self.watch_trying = false;
+        // (kept while the same folder is tried again, so that the notice does not flicker on a refresh)
+        if self.watch_trouble.as_ref().is_some_and(|n| self.location().path() != Some(n.folder.as_path())) {
+            self.watch_trouble = None;
+        }
         if self.is_search() {
             return;
         }
@@ -4538,6 +4582,11 @@ impl FolderView {
         if rf_win::ftp::is_remote(&path) {
             return; // no change notifications over FTP; F5 refreshes
         }
+        let folder = path.clone();
+        self.watch_trying = true;
+        self.watch_tried_at = Some(Instant::now());
+        // (the log has it from the first time)
+        let again = self.watch_trouble.is_some();
         let (tx, mut rx) = mpsc::unbounded::<Option<Vec<(String, Option<Entry>)>>>();
         // a plain folder is patched with what changed; inside an archive it is listed again
         // (read from the names alone: asking the disk here, on the UI thread, held the window for the seconds a WSL distribution
@@ -4557,7 +4606,7 @@ impl FolderView {
                         let _ = tx.unbounded_send(None);
                     }
                 });
-                return watched.map_err(|e| watch_failed(&dir, &e)).ok();
+                return watched.map_err(|e| watch_failed(&dir, path, again, &e));
             }
             let dir = path.clone();
             rf_win::watch::watch_dir_changes(&path, std::time::Duration::from_millis(150), move |ch| {
@@ -4568,25 +4617,55 @@ impl FolderView {
                     .flatten();
                 let _ = tx.unbounded_send(patch);
             })
-            .map_err(|e| watch_failed(&path, &e))
-            .ok()
+            .map_err(|e| watch_failed(&path, path.clone(), again, &e))
         });
         self.watch_gen += 1;
         let generation = self.watch_gen;
         self._watch_task = Some(cx.spawn(async move |this, cx| {
-            let Some(w) = setup.await else { return };
-            let keep = this
-                .update(cx, |v, _| {
-                    if v.watch_gen == generation {
-                        v._watch = Some(w);
-                        true
-                    } else {
-                        false
+            let (w, mut outcome) = match setup.await {
+                Ok(w) => (Some(w), Ok(())),
+                Err(trouble) => (None, Err(trouble)),
+            };
+            let tried = this.update(cx, |v, cx| {
+                if v.watch_gen != generation {
+                    return None;
+                }
+                let missed = listed && w.is_some();
+                v._watch = w;
+                v.watch_trying = false;
+                let mut wait = None;
+                if let Err(Some(n)) = &mut outcome
+                    && !n.gave_up
+                {
+                    wait = v.watch_schedule.failed(Instant::now());
+                    n.gave_up = wait.is_none();
+                }
+                let mut tried = watch_tried(&mut v.watch_trouble, &folder, outcome);
+                tried.reread |= missed;
+                if tried.redraw {
+                    cx.notify();
+                }
+                if let Some(wait) = wait {
+                    v.watch_again_in(wait, cx);
+                }
+                Some(tried)
+            });
+            let Ok(Some(tried)) = tried else { return };
+            // What changed while nothing watched is read now that the watch is in place, so that nothing falls between the two. (A
+            // listing under way may have read the folder before that: once more after it. Changes meanwhile wait in `rx`.)
+            while tried.reread {
+                let done = this.update(cx, |v, cx| {
+                    if v.loading {
+                        return false;
                     }
-                })
-                .unwrap_or(false);
-            if !keep {
-                return;
+                    v.overlay_again.files_changed_unnamed(Instant::now());
+                    v.soft_reload(cx);
+                    true
+                });
+                if done.unwrap_or(true) {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_millis(200)).await;
             }
             while let Some(patch) = rx.next().await {
                 let r = this.update(cx, |v, cx| match patch {
@@ -4601,6 +4680,21 @@ impl FolderView {
                 }
             }
         }));
+    }
+
+    /// Tries once more to watch a folder that could not be watched: the limit in the way may be free again, and the folder then
+    /// refreshes by itself without anybody asking (issue 6346). Ends with the view, and with any newer try.
+    fn watch_again_in(&self, wait: Duration, cx: &mut Context<Self>) {
+        let generation = self.watch_gen;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |v, cx| {
+                if v.watch_gen == generation && v.watch_trouble.is_some() {
+                    v.try_watch(false, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn selected_is_single_dir(&self) -> bool {
@@ -4655,6 +4749,7 @@ impl FolderView {
             self.soft_pending = Some(Vec::new());
             self.soft_started = Instant::now();
         } else {
+            self.reread_failed = false;
             self.nav_anim = None;
             self.soft_pending = None;
             Arc::make_mut(&mut self.entries).clear();
@@ -5664,12 +5759,21 @@ impl FolderView {
                         && rf_win::gvfs::wants_share_login(&e) =>
                 {
                     self.loading = false;
+                    self.reread_failed = true;
                     if let Some(root) = self.location().path().and_then(rf_win::network::server_root) {
                         cx.emit(FolderEvent::NetworkSharePassword(root, rf_win::gvfs::share_login_refused(&e)));
                     }
                     return;
                 }
-                Msg::Done(_) => done = true,
+                Msg::Done(r) => {
+                    done = true;
+                    let failed_before = std::mem::replace(&mut self.reread_failed, r.is_err());
+                    // (Windows is left as it was: there a folder that is gone is left for its parent, above)
+                    if cfg!(target_os = "linux") && r.is_ok() && watch_anew(self._watch.is_some(), self.watch_trying, self.watch_trouble.is_some(), failed_before) {
+                        self.watch_schedule = Default::default();
+                        self.try_watch(true, cx);
+                    }
+                }
             }
         }
         if !done {
@@ -15162,12 +15266,66 @@ fn shown_name(e: &Entry, ext: ExtDisplay) -> String {
 /// A place that is no folder has nothing to watch and nothing to warn about, it is shown with its error. One way to get there is
 /// an argument another program started us with that is no path at all (in a user's log: "Exportación rápida: C:\Users\User\"),
 /// which is shown here once Explorer has handed it back (see `run`).
-fn watch_failed(path: &std::path::Path, e: &impl std::fmt::Display) {
-    if path.is_dir() {
-        log::warn!("watch {path:?}: {e}");
-    } else {
+///
+/// On Linux the window says it as well, about `shown`, the folder listed there (issue 6346): the system's limits for watching are
+/// shared by all programs and are reached in an ordinary session, and the folder then looked up to date when it was not.
+/// `again`: it failed before and was said in the log then.
+fn watch_failed(path: &std::path::Path, shown: PathBuf, again: bool, e: &anyhow::Error) -> Option<NotWatched> {
+    if !path.is_dir() {
         log::debug!("watch {path:?}: not a folder ({e})");
+        return None;
     }
+    if !again {
+        log::warn!("watch {path:?}: {e}");
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let why = rf_win::watch::why(e);
+        Some(NotWatched { folder: shown, limit: why.limit, error: why.error, gave_up: why.never })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = shown;
+        None
+    }
+}
+
+/// Whether a folder that was just read again has to be watched again. A folder that was gone and was made again looks the same, but
+/// nothing watches the new one: the try to watch it found no folder, or what watched it ended with the old one, and it stayed as it
+/// was at the last Refresh (issue 6346). Not while a try is under way, nor when one failed: that one is tried again by itself.
+fn watch_anew(watched: bool, trying: bool, trouble: bool, failed_before: bool) -> bool {
+    !trying && !trouble && (!watched || failed_before)
+}
+
+/// What follows a try to watch a folder.
+#[derive(Debug, PartialEq, Eq)]
+struct WatchTried {
+    /// The notice appears, changes or goes.
+    redraw: bool,
+    /// The list may be old: read the folder again.
+    reread: bool,
+}
+
+/// Enters the outcome of a try to watch `folder` in the view's `trouble`. (A failure without a reason: there is no folder there.)
+fn watch_tried(trouble: &mut Option<NotWatched>, folder: &Path, outcome: Result<(), Option<NotWatched>>) -> WatchTried {
+    if outcome.is_ok() {
+        crate::notices::folder_watched(folder);
+    }
+    let now = outcome.err().flatten();
+    let tried = WatchTried { redraw: *trouble != now, reread: trouble.is_some() && now.is_none() };
+    *trouble = now;
+    tried
+}
+
+/// A folder that could not be watched.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NotWatched {
+    pub folder: PathBuf,
+    /// The system setting whose limit is reached, when that is the reason.
+    pub limit: Option<&'static str>,
+    pub error: String,
+    /// It is not tried again by itself any more, or trying cannot help.
+    pub gave_up: bool,
 }
 
 /// A name as a row shows it, for a name that is not an entry's yet (the new name of a rename under way): the whole name, or
@@ -19129,6 +19287,62 @@ mod rtl_lines_tests {
         let width = |s: &str| px(10. * s.chars().count() as f32);
         let name = "اب جد هوز حطي كلمن سعفص قرشت";
         assert_eq!(rtl_lines(name, px(100.), 3, &width), ["اب جد هوز", "حطي كلمن", "سعفص قرشت"]);
+    }
+}
+
+#[cfg(test)]
+mod not_watched_tests {
+    // (no `use super::*`: see `refresh_keeps_place_tests`)
+    use super::{NotWatched, WatchTried, watch_anew, watch_tried};
+    use std::path::Path;
+
+    /// Issue 6346: a folder deleted while its notice was up and then made again was listed by Refresh but never watched.
+    #[test]
+    fn a_folder_made_again_is_watched_again_once_it_is_read() {
+        let folder = Path::new("/not-watched-test/made-again");
+        let mut trouble = Some(NotWatched { folder: folder.into(), limit: None, error: "E".into(), gave_up: false });
+        assert!(!watch_anew(false, false, trouble.is_some(), false), "it is tried again by itself");
+        watch_tried(&mut trouble, folder, Err(None));
+        assert!(watch_anew(false, false, trouble.is_some(), true), "nothing watches it");
+        assert!(watch_anew(true, false, false, true), "what watched it ended with the old folder");
+        assert!(!watch_anew(true, false, false, false), "a watched folder keeps its watch");
+        assert!(!watch_anew(false, true, false, true), "one try at a time");
+    }
+
+    /// Issue 6346: the notice comes with the failure and stays while it lasts; once the folder is watched it goes, and the folder is
+    /// read again.
+    #[test]
+    fn the_notice_lasts_until_the_folder_is_watched_which_is_then_read_again() {
+        let folder = Path::new("/not-watched-test");
+        let failed = NotWatched { folder: folder.into(), limit: Some("fs.inotify.max_user_instances"), error: "E".into(), gave_up: false };
+        let quiet = WatchTried { redraw: false, reread: false };
+        let mut trouble = None;
+        assert_eq!(watch_tried(&mut trouble, folder, Ok(())), quiet, "the ordinary case reads nothing twice");
+        assert_eq!(watch_tried(&mut trouble, folder, Err(None)), quiet, "a place that is no folder");
+        assert_eq!(watch_tried(&mut trouble, folder, Err(Some(failed.clone()))), WatchTried { redraw: true, reread: false });
+        assert_eq!(trouble, Some(failed.clone()));
+        assert_eq!(watch_tried(&mut trouble, folder, Err(Some(failed.clone()))), WatchTried { redraw: false, reread: false });
+        let ended = NotWatched { gave_up: true, ..failed.clone() };
+        assert_eq!(watch_tried(&mut trouble, folder, Err(Some(ended))), WatchTried { redraw: true, reread: false }, "it says that it ended");
+        assert_eq!(watch_tried(&mut trouble, folder, Ok(())), WatchTried { redraw: true, reread: true });
+        assert_eq!(trouble, None);
+        // the folder went away meanwhile: the list says so
+        trouble = Some(failed);
+        assert_eq!(watch_tried(&mut trouble, folder, Err(None)), WatchTried { redraw: true, reread: true });
+        assert_eq!(trouble, None);
+    }
+
+    /// OK hides the notice, not the trying: a folder that is watched again has news when that ends.
+    #[test]
+    fn an_answer_is_forgotten_when_the_folder_is_watched() {
+        let folder = Path::new("/not-watched-test/answered");
+        let failed = NotWatched { folder: folder.into(), limit: None, error: "E".into(), gave_up: false };
+        crate::notices::answer(&failed);
+        let mut trouble = None;
+        watch_tried(&mut trouble, folder, Err(Some(failed.clone())));
+        assert!(!crate::notices::has_news(&failed));
+        watch_tried(&mut trouble, folder, Ok(()));
+        assert!(crate::notices::has_news(&failed));
     }
 }
 

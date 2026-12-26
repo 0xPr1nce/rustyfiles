@@ -3480,6 +3480,7 @@ impl Workspace {
             }
             // (a drag picture left on the screen after a drag goes when rustyfiles comes to the front: issue 80)
             if window.is_window_active() {
+                this.panes_shown_again(cx);
                 rf_win::dnd::sweep_drag_images();
                 if this.picker.is_none() {
                     cx.default_global::<LastActiveWorkspace>().0 = Some((window.window_handle(), cx.entity().downgrade()));
@@ -4944,6 +4945,14 @@ impl Workspace {
         self.tabs.iter_mut().map(|t| &mut t.used).collect()
     }
 
+    /// The panes of the active tab came to the front, with the tab or with the window (see `FolderView::shown_again`).
+    fn panes_shown_again(&self, cx: &mut Context<Self>) {
+        let Some(t) = self.tabs.get(self.active) else { return };
+        for pane in std::iter::once(&t.left).chain(t.right.as_ref()) {
+            pane.update(cx, |v, cx| v.shown_again(cx));
+        }
+    }
+
     /// Puts tab `ix` in front without a word about when it was used: see `activate` and `recent_keys_let_go`.
     fn show_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         if ix >= self.tabs.len() {
@@ -4957,6 +4966,7 @@ impl Workspace {
         if other {
             // a bin shown in the tab that comes to the front is read again (issue 609)
             self.active_tab().update(cx, |v, cx| v.reload_bin(cx));
+            self.panes_shown_again(cx);
             if let Some(t) = self.tabs.get(ix) {
                 t.left.update(cx, |v, cx| v.play_tab_entrance(cx));
                 if let Some(r) = &t.right {
@@ -14468,7 +14478,12 @@ impl Render for Workspace {
         // one suggestion at a time, when something on screen showed it would help (suggest.rs); never while a copy runs
         // (something rustyfiles turned on by itself is said first, once, in place of a tip: notices.rs)
         let tip_strip = if self.picker.is_none() {
-            crate::notices::strip(&p, cx).or_else(|| {
+            // (a folder that does not refresh by itself comes first: what the list shows may be old, issue 6346)
+            let tab = &self.tabs[self.active];
+            let active = tab.view();
+            let panes = std::iter::once(active).chain(std::iter::once(&tab.left).chain(tab.right.as_ref()).filter(|v| *v != active));
+            let not_watched = crate::notices::folder_strip(&p, panes, cx);
+            not_watched.or_else(|| crate::notices::strip(&p, cx)).or_else(|| {
                 let busy = self.ops.read(cx).running() > 0;
                 crate::suggest::strip(&p, busy, cx)
             })

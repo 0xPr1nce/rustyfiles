@@ -6090,6 +6090,8 @@ pub mod watch {
     use std::path::Path;
     use std::time::Duration;
 
+    pub use crate::inotify::why;
+
     /// Keeps the watch alive (crate::inotify); drop to stop.
     pub struct DirWatch(#[allow(dead_code)] crate::inotify::Watch);
     #[derive(Debug, Clone, Default)]
