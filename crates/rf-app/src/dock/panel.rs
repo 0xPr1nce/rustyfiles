@@ -574,8 +574,10 @@ fn open_waiting(cx: &mut App) {
 /// With "Start and search in the middle" the Start panel opens in the middle of the screen, as Windows 11's does, not lined up with
 /// its island's left edge (that put it off-centre once there were many apps; Discord, 2026-12-15). It then no longer shares its
 /// island's corner, so it opens as an ordinary pop-up (`grow_host::fits`) rather than growing out of the island.
+/// Start's island is the left one, or the middle one where the two are shared (one island): asked only about the left one, the panel
+/// lined up with the shared island's edge. No other panel opens from the middle island.
 fn centred_for_start(kind: Kind, rect: Rect, work: Rect, cx: &App) -> Rect {
-    if kind == Kind::Left && host::start_in_middle(cx) { geo::centred_in(rect, work) } else { rect }
+    if kind == host::leading_kind(cx) && host::start_in_middle(cx) { geo::centred_in(rect, work) } else { rect }
 }
 
 /// Where a panel of `size` stands above the island `kind`. A panel that grows keeps the place its grown glass is counted from. An
