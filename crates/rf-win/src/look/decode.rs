@@ -622,6 +622,17 @@ pub fn dimensions(path: &Path) -> Option<(u32, u32)> {
     }
 }
 
+/// The size of a WebP or JPEG XL picture from its header alone, without Windows' codecs; `None` for every other file.
+pub(crate) fn web_picture_size(path: &Path) -> Option<(u32, u32)> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    let file = || std::fs::File::open(path).ok().map(std::io::BufReader::new);
+    match ext.as_str() {
+        "webp" => image::ImageReader::new(file()?).with_guessed_format().ok()?.into_dimensions().ok(),
+        "jxl" => jxl_size(&mut file()?),
+        _ => None,
+    }
+}
+
 /// A JPEG XL picture's size as shown (width, height): from the codestream's SizeHeader and the orientation in its ImageMetadata
 /// (ISO/IEC 18181-1), in a bare codestream or inside the box container (`jxlc`, or the first `jxlp`). None for anything else.
 fn jxl_size<R: Read + Seek>(r: &mut R) -> Option<(u32, u32)> {
