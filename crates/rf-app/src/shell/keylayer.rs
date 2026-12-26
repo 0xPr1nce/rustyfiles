@@ -80,6 +80,49 @@ pub fn combos_wanted(win_key: bool, mode: Option<ShellMode>) -> bool {
     win_key && mode == Some(ShellMode::Shell)
 }
 
+/// The chords of the Windows key that are also held as registered hotkeys while no Explorer is the shell, with the key of each. WHY: the
+/// keyboard hook sees no key pressed over a program running as administrator, and with no Explorer nothing answers most of them there.
+/// When the hook does see the chord it swallows the key, and Windows never matches the hotkey, so the two never both answer. Windows
+/// 11 gave E, D, R, S and N on 2026-12-27; A, I, X and Tab were held already with no Explorer running (error 1409). Those stay as
+/// they are, and are asked for all the same: another Windows may have them free.
+fn backup_chords(shell: bool, search: bool, control_centre: bool, notifications: bool) -> Vec<(u32, Combo)> {
+    use rf_win::winkey::machine as m;
+    if !shell {
+        return Vec::new();
+    }
+    let mut v = vec![(m::VK_E, Combo::Explorer), (m::VK_D, Combo::Desktop), (m::VK_R, Combo::Run), (m::VK_I, Combo::Settings), (m::VK_X, Combo::SystemMenu), (m::VK_TAB, Combo::TaskView)];
+    v.extend(search.then_some((m::VK_S, Combo::Search)));
+    v.extend(control_centre.then_some((m::VK_A, Combo::ControlCentre)));
+    v.extend(notifications.then_some((m::VK_N, Combo::Notifications)));
+    v
+}
+
+/// Holds exactly these chords. A press goes the same way as one from the hook.
+fn hold_backup_chords(chords: &[(u32, Combo)], cx: &mut App) {
+    static ROUTED: std::sync::Once = std::sync::Once::new();
+    static HELD: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+    let vks: Vec<u32> = chords.iter().map(|c| c.0).collect();
+    if std::mem::replace(&mut *HELD.lock().unwrap_or_else(|e| e.into_inner()), vks.clone()) == vks {
+        return;
+    }
+    ROUTED.call_once(|| {
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<u32>();
+        rf_win::hotkey::set_chord_handler(move |vk| {
+            let _ = tx.unbounded_send(vk);
+        });
+        cx.spawn(async move |cx| {
+            while let Some(vk) = rx.next().await {
+                let Some((_, combo)) = backup_chords(true, true, true, true).into_iter().find(|c| c.0 == vk) else { continue };
+                log::info!("keys: a registered hotkey answered (the keyboard hook did not see the chord)");
+                cx.update(|cx| on_posted(Posted::WinCombo(combo), cx));
+            }
+        })
+        .detach();
+    });
+    // (starting the hotkey thread waits for its window, so not on the interface thread)
+    cx.background_executor().spawn(async move { rf_win::hotkey::set_chords(&vks) }).detach();
+}
+
 /// Whether the registered `Win+Shift+S` backup hotkey should be held: always in Shell mode (unless left to other programs), and also
 /// beside Explorer when both our desktop cover and hidden taskbar are running, since Explorer stops answering `Win+Shift+S` there
 /// (issue 6350). If Explorer still owns the chord in Beside mode, Windows refuses the duplicate registration without conflict.
@@ -855,6 +898,9 @@ fn apply(cx: &mut App, role: Role) {
     let (own_cc, own_notes) = cx.try_global::<Settings>().map_or((false, false), |s| (s.dock_own_control_centre, s.dock_own_notifications));
     // (a window manager's workspaces on Win+1 .. Win+0: discussion 1622)
     let leave_digits = cx.try_global::<Settings>().is_some_and(|s| s.dock_leave_digits);
+    let answers = cx.global::<KeysHost>().shared.is_some() && !cx.global::<KeysHost>().log_only;
+    let dock_shell = combos && dock_enabled && answers;
+    hold_backup_chords(&backup_chords(dock_shell, win_search, own_cc, own_notes), cx);
     let host = cx.global_mut::<KeysHost>();
     let Some(shared) = &host.shared else { return };
     shared.set_combos(combos);
@@ -963,6 +1009,7 @@ fn stop_because(cx: &mut App, why: &str) {
     drop(host);
     log::info!("keys: stopping the layer ({why})");
     crate::snip::set_backup_hotkey(false, cx);
+    hold_backup_chords(&[], cx);
     // (the panel's keys went with the layer: the panel goes too, and the history stops listening, since nothing can open it now)
     crate::clip_panel::sync(cx);
 }
@@ -1513,6 +1560,22 @@ mod tests {
         for banned in ["SetWindowsHookEx", "SendInput", "RegisterHotKey", "SetWindowPos", "ShowWindow", "PostMessage", "SendMessage"] {
             assert!(!code.contains(banned), "{banned}");
         }
+    }
+
+    #[test]
+    fn the_registered_chords_are_held_only_as_the_shell_and_only_for_what_we_answer() {
+        use super::backup_chords;
+        use rf_win::winkey::Combo;
+        assert!(backup_chords(false, true, true, true).is_empty(), "beside Explorer they are Explorer's");
+        let has = |v: &[(u32, Combo)], c| v.iter().any(|x| x.1 == c);
+        let some = backup_chords(true, false, true, false);
+        assert!(has(&some, Combo::ControlCentre) && has(&some, Combo::Explorer));
+        assert!(!has(&some, Combo::Notifications) && !has(&some, Combo::Search));
+        let all = backup_chords(true, true, true, true);
+        let mut keys: Vec<u32> = all.iter().map(|c| c.0).collect();
+        keys.sort();
+        keys.dedup();
+        assert_eq!(keys.len(), all.len(), "one chord for a key");
     }
 
     #[test]
