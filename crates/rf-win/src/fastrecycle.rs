@@ -494,7 +494,7 @@ mod tests {
     /// itself); only a folder's record is read.
     #[test]
     fn the_bin_and_the_items_are_measured_from_the_disk() {
-        let dir = std::env::temp_dir().join(format!("rf-held-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rf-bin-held-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("$IABC123.txt"), super::info_bytes(1000, 0, r"C:\a.txt")).unwrap();
