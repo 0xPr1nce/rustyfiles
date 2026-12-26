@@ -19,6 +19,12 @@ use rf_win::startup::{self, FileSessionMarker, RegistryRunOnce, ShellLauncher, S
 /// The log of the last run, in the app's data folder.
 pub const LOG_FILE: &str = "shell-startup.log";
 
+fn write_log(dir: &std::path::Path, text: &str) {
+    if let Err(e) = std::fs::File::create(dir.join(LOG_FILE)).and_then(|mut f| f.write_all(text.as_bytes())) {
+        log::warn!("shell: {LOG_FILE} could not be written: {e}");
+    }
+}
+
 /// Starts the run on a thread of its own. Call only in a host the guard started as the Windows shell (`shellhost::ready::VAR` is set).
 /// `ready` is sent on when the host's windows exist: ordinary programs wait for that and for the settle time, so that a program
 /// that starts in the tray finds the shell there (the plan's `WaitShellReady`, issue 2952).
@@ -27,7 +33,12 @@ pub fn run_once_per_sign_in(ready: Option<std::sync::mpsc::Receiver<()>>) {
         let token = match ShellModeToken::detect() {
             Ok(t) => t,
             Err(why) => {
-                log::info!("shell: the start-up programs are not started by rustyfiles: {why:?}");
+                // (a warning, and in the list's own log: a tester whose Startup folder was not run found no log at all, and the
+                // reason was in a line that the log file leaves out. Discord, 1.3.5-beta.2)
+                log::warn!("shell: the start-up programs are not started by rustyfiles: {why:?}");
+                if let Some(dir) = crate::settings::local_data_dir() {
+                    write_log(&dir, &format!("not started by rustyfiles: {why:?}"));
+                }
                 return;
             }
         };
@@ -66,10 +77,7 @@ pub fn run_once_per_sign_in(ready: Option<std::sync::mpsc::Receiver<()>>) {
                     if report.stopped_early { ", stopped early" } else { "" }
                 );
                 let text = report.log_lines(&entries).join("\r\n");
-                let written = std::fs::File::create(dir.join(LOG_FILE)).and_then(|mut f| f.write_all(text.as_bytes()));
-                if let Err(e) = written {
-                    log::warn!("shell: {LOG_FILE} could not be written: {e}");
-                }
+                write_log(&dir, &text);
             }
         }
     });
