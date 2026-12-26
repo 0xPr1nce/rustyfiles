@@ -5028,6 +5028,14 @@ impl Workspace {
         self.quick_jump_return_to_name = false;
     }
 
+    /// Whether the command palette or Quick jump is open with the keyboard somewhere else. Not so while another program is in front or
+    /// the box's own right-click menu is open: the keyboard comes back to the box.
+    fn palette_lost_keyboard(&self, window: &Window, cx: &App) -> bool {
+        let lost = self.palette.as_ref().is_some_and(|p| !p.read(cx).has_keyboard(window, cx))
+            || self.quick_jump.as_ref().is_some_and(|q| !q.read(cx).has_keyboard(window, cx));
+        lost && window.is_window_active() && !crate::fluent_menu::is_open(cx)
+    }
+
     fn select_tab_number(&mut self, num: usize, window: &mut Window, cx: &mut Context<Self>) {
         let s = cx.global::<crate::settings::Settings>();
         if !s.ctrl_number_tabs {
@@ -14160,6 +14168,11 @@ impl Render for Workspace {
             window.set_rem_size(px(rem));
         }
         self.end_tab_drag_hints(cx);
+        // Ctrl+F, F6, Alt+Home and more take the keyboard from the palette and Quick jump and left them open, so the typing went to what
+        // lies behind them (issue 6437). WHY here: whatever moves the keyboard draws the window, so no command needs a case of its own.
+        if self.palette_lost_keyboard(window, cx) {
+            self.close_palettes();
+        }
         let prefs = cx.global::<crate::settings::Settings>();
         if self.sidebar_width_explorer_mode != prefs.windows_file_explorer_theme {
             self.sidebar_width_explorer_mode = prefs.windows_file_explorer_theme;
