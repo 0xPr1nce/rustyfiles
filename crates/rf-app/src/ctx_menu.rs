@@ -2679,7 +2679,7 @@ fn is_hidden_command(it: &Item, prefs: &crate::settings::MenuPrefs, names: &[Str
 
 /// The shell's rows of a sidebar entry's menu without the commands hidden one by one. WHY (Discord thread 1581357513176125450): a
 /// folder pinned in the sidebar listed the commands hidden in Settings › Menu, which its menu in the file list leaves out.
-fn without_hidden_commands(items: Vec<Item>, prefs: &crate::settings::MenuPrefs, names: &[String]) -> Vec<Item> {
+pub(crate) fn without_hidden_commands(items: Vec<Item>, prefs: &crate::settings::MenuPrefs, names: &[String]) -> Vec<Item> {
     if prefs.hidden_commands.is_empty() {
         return items;
     }
@@ -3327,14 +3327,18 @@ fn tidy(items: Vec<ShellItem>) -> Vec<ShellItem> {
     out
 }
 
+/// The item's own names, which programs write into their commands, as the file list's menu takes them out (`variable_names`).
+pub(crate) fn names_of_target(target: &ShellTarget) -> Vec<String> {
+    match target {
+        ShellTarget::One(p) | ShellTarget::Background(p) => variable_names(std::slice::from_ref(p), p.parent().unwrap_or(p)),
+        ShellTarget::Items(list) => variable_names(list, list.first().and_then(|p| p.parent()).unwrap_or(std::path::Path::new(""))),
+    }
+}
+
 /// Fills the "more" submenu of an open menu with the shell's items for `target` (sidebar,
 /// drives…); `me` receives "Rename" if the shell asks for it.
 pub fn load_shell_more(menu: WeakEntity<fluent_menu::MenuView>, target: ShellTarget, me: Me, cx: &mut App) {
-    // the item's own names, which programs write into their commands, as the file list's menu takes them out (`variable_names`)
-    let names = match &target {
-        ShellTarget::One(p) | ShellTarget::Background(p) => variable_names(std::slice::from_ref(p), p.parent().unwrap_or(p)),
-        ShellTarget::Items(list) => variable_names(list, list.first().and_then(|p| p.parent()).unwrap_or(std::path::Path::new(""))),
-    };
+    let names = names_of_target(&target);
     let (tx, rx) = oneshot::channel();
     rf_win::sta::run_menu(move |owner| {
         let _ = tx.send(rf_win::ctxmenu::build(owner, &target, false).map_err(|e| format!("{e:#}")));

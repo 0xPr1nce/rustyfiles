@@ -454,6 +454,7 @@ impl DesktopView {
 
     /// Fills "Show more options" (and, for the background, the shell's templates under "New") when the shell has answered.
     fn load_shell(&mut self, menu: WeakEntity<MenuView>, target: ShellTarget, background: bool, own: Vec<BgCmd>, cx: &mut Context<Self>) {
+        let names = crate::ctx_menu::names_of_target(&target);
         let (tx, rx) = oneshot::channel();
         rf_win::sta::run_menu(move |owner| {
             let _ = tx.send(rf_win::ctxmenu::build(owner, &target, false).map_err(|e| format!("{e:#}")));
@@ -463,7 +464,7 @@ impl DesktopView {
             let result = rx.await.unwrap_or_else(|_| Err("cancelled".into()));
             cx.update(|cx| {
                 let (more, new) = match result {
-                    Ok((session, shell)) => split_shell_items(&me, session, shell, background, cx),
+                    Ok((session, shell)) => split_shell_items(&me, session, shell, background, &names, cx),
                     Err(e) => {
                         log::warn!("desktop shell menu: {e}");
                         (Pending::Failed, Pending::Failed)
@@ -557,7 +558,7 @@ fn own_new_items(me: &Me) -> Vec<Item> {
 }
 
 /// The shell's menu as our two lazy lists: what is left after hiding our own commands, and the "New" templates.
-fn split_shell_items(me: &Me, session: u64, shell: Vec<ShellItem>, background: bool, cx: &mut App) -> (Pending, Pending) {
+fn split_shell_items(me: &Me, session: u64, shell: Vec<ShellItem>, background: bool, names: &[String], cx: &mut App) -> (Pending, Pending) {
     let hidden = |it: &ShellItem| !it.verb.is_empty() && HIDDEN_VERBS.contains(&it.verb.to_ascii_lowercase().as_str());
     let has_child_verb = |it: &ShellItem, verb: &str| it.children.iter().any(|c| c.verb.eq_ignore_ascii_case(verb));
     let mut more = Vec::new();
@@ -573,7 +574,9 @@ fn split_shell_items(me: &Me, session: u64, shell: Vec<ShellItem>, background: b
         }
         more.push(it);
     }
-    let more = Pending::Ready(Rc::new(to_items(me, session, &tidy(more), cx)));
+    // (without the commands hidden one by one in Settings › Menu, as in the folder windows: issue 6396)
+    let more = to_items(me, session, &tidy(more), cx);
+    let more = Pending::Ready(Rc::new(crate::ctx_menu::without_hidden_commands(more, &cx.global::<crate::settings::Settings>().menu, names)));
     let new = match new.filter(|_| background) {
         Some(v) => {
             // ours for Folder and Text (their rename box opens), the shell for every other template
