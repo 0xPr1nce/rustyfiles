@@ -2637,7 +2637,8 @@ mod tests {
     fn the_pane_asks_for_a_programs_and_shortcuts_own_icon_at_256_px() {
         use super::{has_picture_to_ask, pane_ask_px};
         let file = |name: &str| Entry::new(name, EntryKind::File, 0, 0, 0, 0);
-        for name in ["setup.exe", "tool.scr", "Game.lnk", "docs.url"] {
+        // Installers also have a per-file icon in the list and the preview pane (issue 6436).
+        for name in ["setup.exe", "tool.scr", "Game.lnk", "docs.url", "data.msi", "setup.appinstaller"] {
             let e = file(name);
             assert!(has_picture_to_ask(&e), "{name}: its icon is its own picture");
             assert_eq!(pane_ask_px(&e, 1280), 256, "{name}: asked at Windows' largest icon, not at the box");
@@ -2647,7 +2648,7 @@ mod tests {
         assert!(has_picture_to_ask(&photo));
         assert_eq!(pane_ask_px(&photo, 384), 384);
         // a type icon is no picture to ask for, and neither is a folder named like a program
-        for e in [file("lib.dll"), file("data.msi"), file("notes.txt"), Entry::new("setup.exe", EntryKind::Dir, 0, 0, 0, 0x10)] {
+        for e in [file("lib.dll"), file("notes.txt"), Entry::new("setup.exe", EntryKind::Dir, 0, 0, 0, 0x10)] {
             assert!(!has_picture_to_ask(&e), "{}", e.name);
             assert_eq!(pane_ask_px(&e, 384), 384, "{}", e.name);
         }
