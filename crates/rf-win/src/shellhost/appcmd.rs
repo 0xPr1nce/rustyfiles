@@ -299,6 +299,11 @@ pub fn act(code: u16, shell: Shell, ex: &mut Executor, now: Instant, out: &mut d
     d
 }
 
+/// Which of the listed media sessions a key goes to when Windows names none as the current one: the first that plays, else the first.
+fn stand_in(playing: &[bool]) -> Option<usize> {
+    playing.iter().position(|p| *p).or((!playing.is_empty()).then_some(0))
+}
+
 /// The real outputs. Blocks (WinRT, Core Audio): call from a worker thread, never from a window procedure.
 pub struct SystemOutputs;
 
@@ -306,7 +311,21 @@ impl Outputs for SystemOutputs {
     fn media(&mut self, action: MediaAction) {
         use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
         crate::sysstatus::init_mta();
-        let session = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().ok().and_then(|op| op.join().ok()).and_then(|m| m.GetCurrentSession().ok());
+        use windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status;
+        let manager = match GlobalSystemMediaTransportControlsSessionManager::RequestAsync().and_then(|op| op.join()) {
+            Ok(m) => m,
+            Err(e) => {
+                log::warn!("media key: Windows' media sessions cannot be asked: {e}");
+                return;
+            }
+        };
+        // (Windows may name no current session while a program plays: then the one that plays, or the only ones there are)
+        let session = manager.GetCurrentSession().ok().or_else(|| {
+            let all: Vec<_> = manager.GetSessions().map(|v| v.into_iter().collect()).unwrap_or_default();
+            let playing: Vec<bool> = all.iter().map(|s| s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).is_ok_and(|p| p == Status::Playing)).collect();
+            log::debug!("media key: no current session, {} listed, playing: {playing:?}", all.len());
+            all.into_iter().nth(stand_in(&playing)?)
+        });
         let Some(s) = session else {
             log::debug!("media key: there is no media session to send {action:?} to");
             return;
@@ -398,6 +417,13 @@ mod tests {
     }
 
     const ALL: [u16; 7] = [8, 9, 10, 11, 12, 13, 14];
+
+    #[test]
+    fn with_no_current_session_the_playing_one_gets_the_key() {
+        assert_eq!(stand_in(&[false, true, true]), Some(1));
+        assert_eq!(stand_in(&[false, false]), Some(0));
+        assert_eq!(stand_in(&[]), None);
+    }
 
     #[test]
     fn the_codes_are_the_documented_values() {

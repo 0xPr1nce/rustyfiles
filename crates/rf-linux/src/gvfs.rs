@@ -42,14 +42,120 @@ pub fn share_uri(root: &str, name: &str) -> Option<String> {
     {
         return None;
     }
-    let encoded: String = name
-        .bytes()
+    Some(format!("{}/{}", root.trim_end_matches('/'), escape(name)))
+}
+
+/// `name` as one segment of an address.
+fn escape(name: &str) -> String {
+    name.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
             _ => format!("%{b:02X}"),
         })
-        .collect();
-    Some(format!("{}/{encoded}", root.trim_end_matches('/')))
+        .collect()
+}
+
+/// The address of a share or of a folder below one (`smb://me@nas/docs/2026`), the way it is kept in the settings (issue 6358):
+/// a password written in it is dropped, and every name is encoded anew. `None` for anything else: a server alone, another
+/// scheme, a name that is no single folder. The settings are a file anyone can write to, so what they hold comes through here too.
+pub fn folder_address(text: &str) -> Option<String> {
+    let text = text.trim();
+    if !text.get(..6)?.eq_ignore_ascii_case("smb://") {
+        return None;
+    }
+    let (authority, folders) = text[6..].split_once('/')?;
+    let (user, server) = authority.rsplit_once('@').map_or((None, authority), |(u, s)| (Some(u), s));
+    let (host, port) = match server.strip_prefix('[') {
+        Some(v6) => {
+            let (host, port) = v6.split_once(']')?;
+            (host, if port.is_empty() { None } else { Some(port.strip_prefix(':')?) })
+        }
+        None => server.split_once(':').map_or((server, None), |(h, p)| (h, Some(p))),
+    };
+    let v6 = server.starts_with('[');
+    let host_ok = !host.is_empty() && host.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '.' | '_') || (v6 && matches!(c, ':' | '%')));
+    if !host_ok || port.is_some_and(|p| p.parse::<u16>().is_err()) {
+        return None;
+    }
+    let mut out = "smb://".to_string();
+    if let Some(user) = user {
+        // (what follows the first colon is the password; a colon can also be written %3A)
+        let user = decoded(user)?;
+        let user = user.split(':').next().unwrap_or("");
+        if !user.is_empty() {
+            out.push_str(&user.split(';').map(escape).collect::<Vec<_>>().join(";"));
+            out.push('@');
+        }
+    }
+    out.push_str(server);
+    let mut any = false;
+    for folder in folders.split('/').filter(|f| !f.is_empty()) {
+        let name = decoded(folder)?;
+        if name == "." || name == ".." || name.contains(['/', '\\']) {
+            return None;
+        }
+        out.push('/');
+        out.push_str(&escape(&name));
+        any = true;
+    }
+    any.then_some(out)
+}
+
+/// A part of an address with its `%xx` read; `None` when it holds a control character or is no text.
+fn decoded(part: &str) -> Option<String> {
+    Some(unescape(part)).filter(|s| !s.chars().any(|c| c.is_control() || c == '\u{FFFD}'))
+}
+
+/// The names in a [`folder_address`], the share first.
+pub fn address_folders(address: &str) -> Vec<String> {
+    let folders = address.get(6..).and_then(|r| r.split_once('/')).map_or("", |(_, f)| f);
+    folders.split('/').filter(|f| !f.is_empty()).map(unescape).collect()
+}
+
+/// The share a [`folder_address`] is in, as an address of its own.
+pub fn share_address(address: &str) -> String {
+    address.splitn(5, '/').take(4).collect::<Vec<_>>().join("/")
+}
+
+/// Whether two [`folder_address`]es name the same folder: SMB takes no notice of capitals, and GVfs writes a share's name small.
+pub fn same_address(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b) || address_folders(a).join("/").to_lowercase() == address_folders(b).join("/").to_lowercase() && authority(a).eq_ignore_ascii_case(authority(b))
+}
+
+fn authority(address: &str) -> &str {
+    address.get(6..).unwrap_or("").split('/').next().unwrap_or("")
+}
+
+/// The [`folder_address`] of a folder in a connected share. From the path alone, so it is cheap enough for drawing.
+pub fn address_of(p: &Path) -> Option<String> {
+    match root().and_then(|r| address_under(&r, p)) {
+        Some(address) => Some(address),
+        None => folder_address(&crate::kio::address(p)?),
+    }
+}
+
+/// [`address_of`] below the folder GVfs shows its mounts in. Pure.
+fn address_under(root: &Path, p: &Path) -> Option<String> {
+    let mut parts = p.strip_prefix(root).ok()?.iter();
+    let fields = parts.next()?.to_str()?.strip_prefix("smb-share:")?;
+    let field = |k: &str| fields.split(',').find_map(|kv| kv.split_once('=').filter(|(key, _)| *key == k).map(|(_, v)| unescape(v)));
+    let mut address = "smb://".to_string();
+    if let Some(user) = field("user") {
+        if let Some(domain) = field("domain") {
+            address.push_str(&format!("{};", escape(&domain)));
+        }
+        address.push_str(&format!("{}@", escape(&user)));
+    }
+    let server = field("server")?;
+    address.push_str(&if server.contains(':') && !server.starts_with('[') { format!("[{server}]") } else { server });
+    if let Some(port) = field("port") {
+        address.push_str(&format!(":{port}"));
+    }
+    address.push_str(&format!("/{}", escape(&field("share")?)));
+    for folder in parts {
+        address.push_str(&format!("/{}", escape(folder.to_str()?)));
+    }
+    folder_address(&address)
 }
 
 /// Server share names returned by GIO; sorting and filtering match the Windows server-root view.
@@ -199,6 +305,23 @@ pub fn mount(uri: &str, limit: Duration) -> anyhow::Result<PathBuf> {
     anyhow::bail!("{uri}: {}", why_not(&guest, host_resolves(uri)))
 }
 
+/// Connects the share of a [`folder_address`] and returns the folder itself. The share is mounted and the folder looked for in it,
+/// not mounted by its own address: GVfs answers a missing folder there as it does a missing share, and with "already mounted" once
+/// the share is connected (issue 6358). Run it off the UI thread.
+pub fn open_folder(address: &str, password: Option<&str>, limit: Duration) -> anyhow::Result<PathBuf> {
+    let share = share_address(address);
+    let mut dir = match password {
+        Some(password) => mount_with_password(&share, password, limit)?,
+        None => mount(&share, limit)?,
+    };
+    dir.extend(address_folders(address).into_iter().skip(1));
+    match crate::kio::first_read(dir.clone()) {
+        Ok(()) => Ok(dir),
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => anyhow::bail!("{address}: {NO_FOLDER}"),
+        Err(e) => anyhow::bail!("{address}: {e}"),
+    }
+}
+
 /// Why a mount failed, from the guest try's error. Only that try says why: without `-a`, GVfs's SMB asks for a login
 /// before it even looks for the server, so its question came for a server that does not exist too. `resolves`: whether
 /// the address's server name is known (`None`: not checked).
@@ -242,6 +365,9 @@ const ASKS_LOGIN: &str = "the server asks for a user name and password";
 /// What [`mount_with_password`] says when the server refused the login.
 const WRONG_LOGIN: &str = "the user name or password was not accepted";
 
+/// What [`open_folder`] says when the share is there and the folder is not.
+const NO_FOLDER: &str = "the folder is not in the share";
+
 /// What kept a network place from opening, as far as the person can do something about it.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Trouble {
@@ -251,6 +377,8 @@ pub enum Trouble {
     NoAnswer,
     /// The server has no such share.
     NoShare,
+    /// The share is connected, the folder in it is gone.
+    NoFolder,
     /// GVfs is not installed.
     NoGvfs,
     /// Another reason, told by the error alone.
@@ -266,6 +394,8 @@ pub fn trouble(error: &str) -> Trouble {
         Trouble::Name
     } else if error.ends_with(NO_GIO) {
         Trouble::NoGvfs
+    } else if error.ends_with(NO_FOLDER) {
+        Trouble::NoFolder
     } else if NO_ANSWER.iter().any(|s| error.ends_with(s)) {
         Trouble::NoAnswer
     } else if error.ends_with("No such file or directory") {
@@ -565,6 +695,54 @@ mod tests {
         assert!(wants_share_login(WRONG_LOGIN));
         assert!(share_login_refused(WRONG_LOGIN));
         assert!(!share_login_refused("could not connect"));
+    }
+
+    #[test]
+    fn a_kept_address_is_whole_and_has_no_password() {
+        let kept = |t: &str| folder_address(t);
+        assert_eq!(kept(" SMB://nas/Team files/2026/ção#1/ "), Some("smb://nas/Team%20files/2026/%C3%A7%C3%A3o%231".into()));
+        assert_eq!(kept("smb://nas/a%20b/100%25/x%3Fy"), Some("smb://nas/a%20b/100%25/x%3Fy".into()), "encoded once, not twice");
+        assert_eq!(kept("smb://nas/docs/100%"), Some("smb://nas/docs/100%25".into()));
+        assert_eq!(kept("smb://ana:secret@nas:1445/docs"), Some("smb://ana@nas:1445/docs".into()));
+        assert_eq!(kept("smb://DOM;ana:s@cret@nas/docs"), Some("smb://DOM;ana@nas/docs".into()));
+        assert_eq!(kept("smb://ana%3Asecret@nas/docs"), Some("smb://ana@nas/docs".into()));
+        assert_eq!(kept("smb://:secret@nas/docs"), Some("smb://nas/docs".into()));
+        assert_eq!(kept("smb://ana@[::1]:445/docs"), Some("smb://ana@[::1]:445/docs".into()));
+        for bad in ["", "smb://", "smb://nas", "smb://nas/", "smb:///docs", "dav://nas/docs", "file:///etc", "/home/ção", "ção://x/y", "smb://nas:x/docs", "smb://ana:a/b@nas/docs"] {
+            assert_eq!(kept(bad), None, "{bad}");
+        }
+        for bad in ["smb://nas/docs/../x", "smb://nas/docs/%2E%2E/x", "smb://nas/docs/a%2Fb", "smb://nas/docs/a\\b", "smb://nas/docs/a%0Ab", "smb://nas/docs/%FF", "smb://n as/docs", "smb://nas?x/docs"] {
+            assert_eq!(kept(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_folder_in_a_connected_share_has_an_address() {
+        let root = Path::new("/run/user/1/gvfs");
+        let of = |p: &str| address_under(root, &root.join(p));
+        // (the folder names as gvfsd-fuse wrote them)
+        assert_eq!(
+            of("smb-share:port=1445,server=127.0.0.1,share=team%20files,user=ana/Projetos 2026/Relatórios ção"),
+            Some("smb://ana@127.0.0.1:1445/team%20files/Projetos%202026/Relat%C3%B3rios%20%C3%A7%C3%A3o".into())
+        );
+        assert_eq!(of("smb-share:server=nas,share=docs/100% #1"), Some("smb://nas/docs/100%25%20%231".into()));
+        assert_eq!(of("smb-share:domain=DOM,server=nas,share=docs,user=ana"), Some("smb://DOM;ana@nas/docs".into()));
+        assert_eq!(of("smb-share:server=::1,share=docs"), Some("smb://[::1]/docs".into()));
+        assert_eq!(of("dav:host=nas,ssl=true/x"), None);
+        assert_eq!(of(""), None);
+        assert_eq!(address_under(root, Path::new("/home/ção")), None);
+    }
+
+    #[test]
+    fn a_kept_address_is_taken_apart() {
+        let a = "smb://ana@nas:1445/Team%20files/100%25/%C3%81";
+        assert_eq!(share_address(a), "smb://ana@nas:1445/Team%20files");
+        assert_eq!(share_address("smb://nas/docs"), "smb://nas/docs");
+        assert_eq!(address_folders(a), ["Team files", "100%", "Á"]);
+        assert!(same_address(a, "smb://ana@NAS:1445/team%20files/100%25/%C3%A1"));
+        assert!(!same_address(a, "smb://nas:1445/Team%20files/100%25/%C3%81"), "another login is another mount");
+        assert!(!same_address(a, &share_address(a)));
+        assert_eq!(trouble(&format!("{a}: {NO_FOLDER}")), Trouble::NoFolder);
     }
 
     #[test]

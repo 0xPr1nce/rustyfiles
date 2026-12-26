@@ -185,6 +185,7 @@ mod quick_jump;
 mod quick_search;
 mod quicklook;
 mod recent_tab_list;
+mod retry;
 mod glass_preset;
 mod run_mode;
 #[cfg(windows)]
@@ -2179,6 +2180,8 @@ pub fn main() {
         actions::altgr_enter(cx);
         keymap_editor::init(cx);
         theme::follow_system_accent(cx);
+        #[cfg(windows)]
+        image_cache::follow_default_apps(cx);
         if let Some(page) = &settings_arg {
             settings_view::open_link(page, cx);
         }

@@ -314,6 +314,8 @@ pub struct DesktopView {
     /// The released rubber band, fading out (`None` at rest: no timer, no frames asked for).
     pub(super) band_fade: Option<BandFade>,
     pub(super) drag: Option<Drag>,
+    /// The dragged icons as last drawn: the picture, its left upper corner on the canvas and its side (see `drag_picture`).
+    pub(super) drag_icons: Vec<(Arc<RenderImage>, (i32, i32), u32)>,
     /// Where the dragged icon would land, as the one box that glides there (`None`: no such box now).
     pub(super) landing: Option<Landing>,
     pub(super) ext_hover: Option<(i32, i32)>,
@@ -497,6 +499,7 @@ impl DesktopView {
             band: None,
             band_fade: None,
             drag: None,
+            drag_icons: Vec::new(),
             landing: None,
             ext_hover: None,
             renaming: None,
@@ -1205,6 +1208,9 @@ impl DesktopView {
         let icon_l = frame.icon_px as f32 / self.map.window_scale;
 
         let image = self.icon_for(it, frame, cx);
+        if let (true, Some(im)) = (ghost, &image) {
+            self.drag_icons.push((im.clone(), (bounds.rect.left + icon_x as i32, bounds.rect.top + icon_y as i32), frame.icon_px));
+        }
         let visual: AnyElement = match image {
             Some(im) => img(im).size(px(icon_l)).object_fit(ObjectFit::Contain).into_any_element(),
             None => {
@@ -1524,6 +1530,7 @@ impl Render for DesktopView {
             let hot: Option<ItemId> = self.drag.as_ref().and_then(|d| d.over.as_ref().filter(|o| drop::lights_up(&d.ids, o, d.files, ro)).map(|o| o.id.clone()));
             let order: Vec<(usize, DesktopItem)> = self.placed.iter().filter_map(|pl| self.by_id.get(&pl.id).map(|i| (*i, self.items[*i].clone()))).collect();
             crate::shell::timing::frame_begin();
+            self.drag_icons.clear();
             for (ix, it) in &order {
                 let Some(cell) = self.cell_rect_of(&it.id) else { continue };
                 let at_rest = !dragging.contains(&it.id);

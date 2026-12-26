@@ -46,8 +46,9 @@ pub fn pin_labels(pins: &[(String, &std::path::Path)]) -> Vec<String> {
     pins.iter()
         .map(|(title, path)| {
             let shared = pins.iter().filter(|(t, _)| t == title).count() > 1;
-            match path.parent().and_then(|p| p.file_name()).filter(|_| shared) {
-                Some(parent) => format!("{title} ({})", parent.to_string_lossy()),
+            let parent = path.parent().and_then(|p| rf_core::history::address_name(p).or_else(|| Some(p.file_name()?.to_string_lossy().into_owned())));
+            match parent.filter(|_| shared) {
+                Some(parent) => format!("{title} ({parent})"),
                 None => title.clone(),
             }
         })
@@ -71,6 +72,13 @@ pub fn pin_title(pin: &Pinned, names: &[(PathBuf, String)]) -> String {
 #[cfg(test)]
 mod pin_label_tests {
     use std::path::Path;
+
+    /// Network folders' addresses read as names, and the server's without the user or a password (issue 6358).
+    #[test]
+    fn two_network_pins_of_one_name_get_their_parent() {
+        let shares = [("2026".to_string(), Path::new("smb://nas/docs/Relat%C3%B3rios/2026")), ("2026".to_string(), Path::new("smb://ana:secret@nas/2026"))];
+        assert_eq!(super::pin_labels(&shares), ["2026 (Relatórios)", "2026 (nas)"]);
+    }
 
     #[test]
     fn only_names_shared_by_two_pins_get_their_parent() {
@@ -1430,6 +1438,20 @@ fn moved_known<K: PartialEq>(
 /// Applies [`pins_after`] to the user's own pin list (the default pins, when the user never changed them, are the known folders and
 /// stay as they are).
 pub fn pins_follow(cx: &mut App, from: &std::path::Path, to: Option<&std::path::Path>) {
+    addresses_follow(cx, from, to);
+    follow_path(cx, from, to);
+}
+
+/// What is pinned by an address follows a folder of a connected share, which is renamed or deleted by its path (issue 6358).
+pub fn addresses_follow(cx: &mut App, from: &std::path::Path, to: Option<&std::path::Path>) {
+    use crate::workspace::network_pin;
+    let to = to.map(|to| network_pin::address(to).map_or_else(|| to.to_path_buf(), PathBuf::from));
+    for at in network_pin::spellings(cx.global::<crate::settings::Settings>(), from) {
+        follow_path(cx, &at, to.as_deref());
+    }
+}
+
+fn follow_path(cx: &mut App, from: &std::path::Path, to: Option<&std::path::Path>) {
     // (the sidebar's folder groups follow it too)
     crate::sidebar_groups::follow(cx, from, to);
     pin_names_follow(cx, from, to);

@@ -275,7 +275,11 @@ impl FolderView {
             let mut menu = Menu::default();
             menu.items.push(Item::action(t!("Aç"), icon(L::FolderOpen), act(&me, |v, _, cx| v.open_from_menu(cx))).hint(crate::keymap_editor::menu_keys("Enter", cx)));
             if !self.is_picking() && let Some(uri) = self.selected_network_place() {
+                let pin = rf_win::gvfs::folder_address(&uri).filter(|_| cx.global::<crate::settings::Settings>().menu.pin);
                 menu.items.extend(self.network_place_rows(uri, &me, cx));
+                if let Some(address) = pin {
+                    menu.items.push(Item::action(t!("Kenar çubuğuna sabitle"), icon(L::Pin), act(&me, move |v, _, cx| v.pin(PathBuf::from(&address), cx))));
+                }
             }
             fluent_menu::show_context(menu, window.mouse_position(), window, cx);
             return;

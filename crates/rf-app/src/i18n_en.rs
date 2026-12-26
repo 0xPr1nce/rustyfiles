@@ -497,6 +497,7 @@ pub const EN: &[(&str, &str)] = &[
     ("The network place could not be opened. Check the address and try again.", "The network place could not be opened. Check the address and try again."),
     ("Could not disconnect the network place", "Could not disconnect the network place"),
     ("Disconnect", "Disconnect"),
+    ("The share is connected, but this folder is not in it any more. It may have been moved, renamed or deleted.", "The share is connected, but this folder is not in it any more. It may have been moved, renamed or deleted."),
     ("This place asks for a password. It is used for this connection only and is not saved. To sign in as another user, put the name in the address: smb://name@server/share", "This place asks for a password. It is used for this connection only and is not saved. To sign in as another user, put the name in the address: smb://name@server/share"),
     ("This server asks for a password. Refresh to sign in.", "This server asks for a password. Refresh to sign in."),
     ("This place asks for a password. It is used for this connection only and is not saved.", "This place asks for a password. It is used for this connection only and is not saved."),
@@ -4469,6 +4470,12 @@ pub const EN: &[(&str, &str)] = &[
     // Custom left-island width (Settings > Dock > Start and search)
     ("Sol ada genişliği", "Left island width"),
     ("Sol adanın sağ kenarını sürükleyerek ayarlanan genişlik; kenara çift tıklamak ya da buradan sıfırlamak otomatik genişliğe döndürür.", "Width set by dragging the left island's edge; double-clicking the edge or resetting here returns to automatic width."),
+    // a folder that could not be watched (notices.rs, issue 6346)
+    ("“{name}” kendiliğinden yenilenmiyor: sistemin klasör izleme sınırına ({setting}) ulaşıldı.", "“{name}” does not refresh by itself: the system's limit for watching folders ({setting}) is reached."),
+    ("“{name}” kendiliğinden yenilenmiyor: sistem bu klasörü izleyemedi ({error}).", "“{name}” does not refresh by itself: the system could not watch it ({error})."),
+    ("Artık kendiliğinden yeniden denenmiyor: yalnızca Yenile yeniden dener.", "It is no longer tried again by itself: only Refresh tries again."),
+    // A portable copy is not made the default file manager (issue 6401)
+    ("Bu taşınabilir bir kopya: klasörü taşınır ya da silinirse Windows klasörleri açamaz.", "This is a portable copy: if its folder is moved or deleted, Windows can no longer open folders."),
 ];
 
 

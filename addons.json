@@ -284,7 +284,7 @@
     {
       "id": "rustywallpaper",
       "name": "RustyWallpaper",
-      "version": "0.5.3",
+      "version": "0.6.0",
       "license": "MIT",
       "by": "community",
       "author": "pham-noah",
@@ -292,20 +292,20 @@
       "source": "https://github.com/pham-noah/rustywallpaper",
       "files": {
         "x64": {
-          "url": "https://github.com/pham-noah/rustywallpaper/releases/download/v0.5.3/rustywallpaper-0.5.3-x64.zip",
-          "sha256": "018e4db654ee1e78ad84ea55bd93b8f1dd9204f6c75c88fafe4a43167a13c6d0",
-          "size": 18941317
+          "url": "https://github.com/pham-noah/rustywallpaper/releases/download/v0.6.0/rustywallpaper-0.6.0-x64.zip",
+          "sha256": "6d35557d9d7a6db46a5809d92766d8a9048738022460a30dac055f0813fe3ea6",
+          "size": 18900645
         }
       },
-      "icon": "https://raw.githubusercontent.com/pham-noah/rustywallpaper/v0.5.3/assets-logo/png/mark-256.png",
+      "icon": "https://raw.githubusercontent.com/pham-noah/rustywallpaper/v0.6.0/assets-logo/png/mark-256.png",
       "summary": "Live wallpapers behind the desktop icons: video, pictures, GIFs, web pages and Wallpaper Engine scenes, with a studio to pick and tune them",
-      "description": "RustyWallpaper draws live wallpapers behind the desktop icons: videos, still images, GIFs and slideshows, web pages, and Wallpaper Engine scenes (a .pkg package or a scene.json project folder). One decoder per file feeds every display, with a fade or a circle-reveal between wallpapers, and each monitor can have its own wallpaper or playlist. The studio holds the library with search, filters, favourites and playlists, a full-screen selector on a global hotkey, 31 desktop widgets, day/night switching, visual adjustments, audio-reactive scenes and a performance page with quality presets and live counters. It works under Explorer and in rustyfiles' shell mode. Version 0.5.3 is the current release.",
+      "description": "RustyWallpaper draws live wallpapers behind the desktop icons: videos, still images, GIFs and slideshows, web pages, and Wallpaper Engine scenes (a .pkg package or a scene.json project folder). One decoder per file feeds every display, with a fade or a circle-reveal between wallpapers, and each monitor can have its own wallpaper or playlist. The studio holds the library with search, filters, favourites and playlists, a full-screen selector on a global hotkey, 31 desktop widgets, day/night switching, visual adjustments, audio-reactive scenes and a performance page with quality presets and live counters. It works under Explorer and in rustyfiles' shell mode. Version 0.6.0 is the current release.",
       "usage": "Install it, then press Open to start the studio: the engine starts with it and picks up the wallpapers in your library. Press \"+ Add\" or drop files or folders on the window, then Apply to put the selected wallpaper on screen. The update check in Preferences only reports a newer release; nothing downloads by itself.",
       "screenshots": [
-        "https://raw.githubusercontent.com/pham-noah/rustywallpaper/v0.5.3/docs/screenshots/studio-installed.png",
-        "https://raw.githubusercontent.com/pham-noah/rustywallpaper/v0.5.3/docs/screenshots/studio-widgets.png",
-        "https://raw.githubusercontent.com/pham-noah/rustywallpaper/v0.5.3/docs/screenshots/studio-displays.png",
-        "https://raw.githubusercontent.com/pham-noah/rustywallpaper/v0.5.3/docs/screenshots/studio-performance.png"
+        "https://raw.githubusercontent.com/pham-noah/rustywallpaper/v0.6.0/docs/screenshots/studio-installed.png",
+        "https://raw.githubusercontent.com/pham-noah/rustywallpaper/v0.6.0/docs/screenshots/studio-widgets.png",
+        "https://raw.githubusercontent.com/pham-noah/rustywallpaper/v0.6.0/docs/screenshots/studio-displays.png",
+        "https://raw.githubusercontent.com/pham-noah/rustywallpaper/v0.6.0/docs/screenshots/studio-performance.png"
       ],
       "uninstall": "--uninstall"
     },
@@ -380,6 +380,32 @@
       "summary": "Write plain text and Markdown notes in a floating editor with instant search.",
       "description": "Search local notes by title or content, edit Markdown tables and links, or use the simple editor. Auto-save applies only to the notes folder. RustyNotes follows the RustyFiles appearance, including HyperGlass. Windows startup is optional. The app is unsigned and sends no telemetry or notes over the network.",
       "usage": "Select Open, then press Win+Shift+N to hide or show RustyNotes. Use Ctrl+O to open a file, Ctrl+S to save, Ctrl+K for commands and Ctrl+, for Preferences. To exit, choose Quit from the tray menu."
+    },
+    {
+      "id": "atonacht",
+      "name": "Atonacht",
+      "version": "0.1.6",
+      "license": "MIT",
+      "by": "community",
+      "author": "pham-noah",
+      "experimental": true,
+      "source": "https://github.com/pham-noah/atonacht-revival",
+      "files": {
+        "x64": {
+          "url": "https://github.com/pham-noah/atonacht-revival/releases/download/v0.1.6/atonacht-0.1.6-x64.zip",
+          "sha256": "48bfb7df2d670de185baa90d6ffb981a6e407dde9a1cb75d45db68ffeceea357",
+          "size": 29012322
+        }
+      },
+      "icon": "https://raw.githubusercontent.com/pham-noah/atonacht-revival/v0.1.6/assets/branding/app-icon-352.png",
+      "summary": "Notes in plain Markdown folders, with to-dos, whiteboards and version history, on a native Rust window",
+      "description": "Atonacht keeps every note as an ordinary .md file in folders on your disk, and adds to-dos, databases, a whiteboard inside a note (.excalidraw files too) and version history. Any folder on the computer can be added where it sits, and a Markdown file opened on its own is edited in place. The interface is English. What it sends over the network: web images shown in notes (Settings > Network & Privacy turns them off), GitHub sync to a repository you set up, and the update check (off while RustyFiles runs it, since RustyFiles updates it).",
+      "usage": "Install it and press Open: Atonacht opens on a notes folder in Documents with a Getting started guide, or on your library if you used it before. Add folders from the File menu. Settings live in Settings and in the library's .atonacht folder; notes stay as plain files where you keep them.",
+      "screenshots": [
+        "https://raw.githubusercontent.com/pham-noah/atonacht-revival/v0.1.6/docs/screenshots/addon-home-dark.png",
+        "https://raw.githubusercontent.com/pham-noah/atonacht-revival/v0.1.6/docs/screenshots/addon-home-light.png"
+      ],
+      "uninstall": "--uninstall"
     },
     {
       "id": "wyspa",

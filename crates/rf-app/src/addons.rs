@@ -239,10 +239,11 @@ fn steady_program(id: &str) -> Option<PathBuf> {
 /// The add-ons that are programs of their own, with a window, and the name of their Start menu entry. Without one they were not
 /// found by a search in Start (Windows' or the Dock's), which reads the Start menu's shortcuts (2026-12-16). HyperDownload is not
 /// here: started on its own it has no window, its downloads show in rustyfiles.
-const IN_START: [(&str, &str); 3] = [
+const IN_START: [(&str, &str); 4] = [
     ("inalterm", "inalterm"),
     ("hypertask", "HyperTask"),
     ("rustywallpaper", "RustyWallpaper"),
+    ("atonacht", "Atonacht"),
 ];
 
 /// The user's Start menu programs folder.
@@ -1161,6 +1162,10 @@ mod tests {
         assert!(
             super::IN_START.contains(&("rustywallpaper", "RustyWallpaper")),
             "installing RustyWallpaper from the add-ons page leaves a Start menu shortcut"
+        );
+        assert!(
+            super::IN_START.contains(&("atonacht", "Atonacht")),
+            "installing Atonacht from the add-ons page leaves a Start menu shortcut"
         );
         for (i, (id, name)) in super::IN_START.iter().enumerate() {
             assert!(!super::IN_START[i + 1..].iter().any(|(o, _)| o == id), "duplicate id {id}");

@@ -4672,6 +4672,7 @@ pub mod portable {
 
     pub fn data_dir_for(_exe: &Path, _is_file: &dyn Fn(&Path) -> bool) -> Option<PathBuf> { None }
     pub fn data_dir() -> Option<PathBuf> { None }
+    pub fn can_go_away() -> bool { false }
     pub fn launcher() -> Option<PathBuf> { None }
     pub fn mark_window(_hwnd: isize, _app_id: &str) {}
 }
@@ -6089,6 +6090,8 @@ pub mod volume {
 pub mod watch {
     use std::path::Path;
     use std::time::Duration;
+
+    pub use crate::inotify::why;
 
     /// Keeps the watch alive (crate::inotify); drop to stop.
     pub struct DirWatch(#[allow(dead_code)] crate::inotify::Watch);

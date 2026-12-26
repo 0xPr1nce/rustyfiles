@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use gpui::*;
 use rf_core::desktop::items::{ItemId, Origin};
 
+use super::drag_picture;
 use super::drop::{self, Accepts, DropAction, Effect, Over, Where, Why};
 use super::menupoint::Via;
 use super::policy::Refusal;
@@ -432,6 +433,7 @@ impl DesktopView {
         let files = ids.iter().all(|i| self.item(i).is_some_and(|it| !it.is_virtual()));
         let start = self.map.to_canvas(f32::from(press.at.x), f32::from(press.at.y));
         self.sel.drag_began();
+        self.drag_icons.clear();
         self.drag = Some(Drag { ids, grabbed: press.id, start, cur: start, over: None, files });
         cx.notify();
     }
@@ -454,12 +456,22 @@ impl DesktopView {
             return;
         }
         let _ = window;
+        let icons = std::mem::take(&mut self.drag_icons);
+        let start = d.start;
         let ui_thread = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
         unsafe {
             let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
         }
         rf_win::sta::run_drag(move |owner| {
-            if let Err(e) = rf_win::dnd::drag_out(owner, ui_thread, &paths) {
+            let pieces: Vec<drag_picture::Piece> = icons
+                .iter()
+                .filter_map(|(im, at, side)| {
+                    let size = im.size(0);
+                    Some(drag_picture::Piece { data: im.as_bytes(0)?, size: (size.width.0 as u32, size.height.0 as u32), at: *at, side: *side })
+                })
+                .collect();
+            let picture = drag_picture::compose(&pieces, start);
+            if let Err(e) = rf_win::dnd::drag_out_with_picture(owner, ui_thread, &paths, picture) {
                 log::warn!("desktop drag out: {e:#}");
             }
         });
