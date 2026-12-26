@@ -841,7 +841,9 @@ impl MiddleIsland {
         }
         // (a press the icon itself has taken, just before this, is not the room's as well)
         self.gap_click = None;
-        self.gap_pressed = self.press_at.is_none() && super::empty::in_gap(self.last_glass, &self.last_icons, point);
+        // (with the switch on, the gap is the nearer icon's like the rest of its room: no wait, and no double click of its own)
+        let at_once = cx.try_global::<Settings>().is_some_and(|s| s.dock_gap_click_at_once);
+        self.gap_pressed = !at_once && self.press_at.is_none() && super::empty::in_gap(self.last_glass, &self.last_icons, point);
         let rooms = self.press_at.is_none() && !(self.gap_pressed && clicks > 1);
         let edge_ix = if rooms { super::empty::cell_owner(&self.last_icons, point, self.last_glass[1], self.last_edge) } else { None };
         self.edge_pressed_ix = edge_ix;

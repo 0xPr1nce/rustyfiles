@@ -2634,6 +2634,9 @@ pub struct Settings {
     /// menu, the one of the empty glass (off). Off: the click goes to what is behind the dock, the desktop's menu on the bare desktop.
     /// On, that room takes every other click too.
     pub dock_gap_menu: bool,
+    /// A click in the gap between two of the dock's icons goes to the nearer icon at once (off). Off: it waits a moment for the second
+    /// click of a double click, which shows the desktop there. On, that double click is only on the glass round the icons.
+    pub dock_gap_click_at_once: bool,
     /// While a window is maximised on the dock's monitor the middle island drops to the side islands' height, the band it reserves
     /// shrinks with it, and it grows back when the pointer comes near (on; the dock itself is opt-in). Off: the dock of before.
     pub dock_thin_when_maximized: bool,
@@ -3453,6 +3456,7 @@ impl Default for Settings {
             dock_app_menu: true,
             dock_app_menu_hidden: Vec::new(),
             dock_gap_menu: false,
+            dock_gap_click_at_once: false,
             dock_thin_when_maximized: true,
             dock_keep_thin_on_hover: false,
             dock_thin_when_idle: false,

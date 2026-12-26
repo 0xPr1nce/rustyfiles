@@ -404,6 +404,7 @@ pub(crate) const PLACEMENT: &[Place] = {
     p("shell_taskbar_fully_hidden", Some(Dock), Child),
     p("dock_minimize_flight", Some(Dock), Child),
     p("dock_gap_menu", Some(Dock), Top),
+    p("dock_gap_click_at_once", Some(Dock), Top),
     // 1.3 dock/look
     p("dock_backdrop_always", Some(DockLook), Top),
     p("dock_unified", Some(DockLook), Top),

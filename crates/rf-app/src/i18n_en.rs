@@ -719,6 +719,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Hazırda beklet", "Hibernate"),
     ("Masaüstünü göster şeridi", "Show desktop strip"),
     ("Sağ adanın en sağında, zilden sonra ince bir şerit: tıklayınca bütün pencereler küçülür ve masaüstü görünür, bir daha tıklayınca geri gelir.", "A thin strip at the right end of the right island, after the bell: a click minimizes every window and shows the desktop, the next click brings them back."),
+    ("İki simge arasına tıklayınca beklemeden aç", "Open at once when clicking between two icons"),
+    ("İki simge arasındaki boşluğa tıklamak yakındaki uygulamayı hemen açar. Kapalıyken Dock kısa bir an ikinci tıklamayı bekler, çünkü boşluğa çift tıklamak masaüstünü gösterir.", "A click in the gap between two icons opens the nearer app at once. Off: the Dock waits a moment for a second click, because a double click in the gap shows the desktop."),
     ("Adalar arasındaki boşlukta Dock menüsü", "Dock menu in the gap between islands"),
     ("Dock'un adaları arasındaki boşluğa ya da Dock ile ekranın kenarı arasındaki ince şeride sağ tıklayınca masaüstünün menüsü yerine Dock'un kendi menüsü açılır. Açıkken buralardaki sol tık ve tekerlek arkadaki pencereye ya da masaüstüne ulaşmaz; sürüklenen dosyalar yine arkadakine bırakılır.", "A right click in the gap between the dock's islands, or in the thin strip between the dock and the screen's edge, opens the dock's own menu instead of the desktop's. While on, a left click and the wheel there do not reach the window or the desktop behind it; a dragged file is still dropped on what is behind."),
     ("Windows Görev Yöneticisi yerine HyperTask'ı aç", "Open HyperTask instead of Windows' Task Manager"),
