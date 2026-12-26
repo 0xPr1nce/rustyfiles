@@ -109,6 +109,8 @@ struct TabDrag {
     icon: L,
     windows_home: bool,
     pinned: bool,
+    /// It has two panes, so it cannot become a pane itself.
+    split: bool,
     pill: Size<Pixels>,
 }
 
@@ -314,6 +316,10 @@ struct TabDragPopupHost {
     snapped: Option<SnappedTab>,
     /// Another RustyFiles window currently hovered by the floating pill (below its tab bar), highlighted as a drop target.
     hovered_target: Option<WeakEntity<Workspace>>,
+    /// The dragged tab's name, for the half it would take in another window.
+    title: SharedString,
+    /// Whether the dragged tab can become a pane of another window's tab (discussion 3230).
+    can_split: bool,
     _tracker: Option<Task<()>>,
 }
 
@@ -330,6 +336,7 @@ fn set_tab_drag_hover(target: Option<WeakEntity<Workspace>>, cx: &mut App) {
     if let Some(ws) = old.and_then(|w| w.upgrade()) {
         ws.update(cx, |ws, cx| {
             ws.ext_tab_drag_over = false;
+            ws.tab_split = None;
             cx.notify();
         });
     }
@@ -389,7 +396,7 @@ fn show_tab_drag_popup(
     dark: bool,
     cx: &mut App,
 ) {
-    let TabDrag { title, location: loc, icon, windows_home, pinned, pill, .. } = drag;
+    let TabDrag { title, location: loc, icon, windows_home, pinned, split, pill, .. } = drag;
     let perf_mode = cx.global::<crate::settings::Settings>().dock_performance;
     if cx.try_global::<TabDragPopupHost>().is_none() {
         cx.set_global(TabDragPopupHost::default());
@@ -404,6 +411,8 @@ fn show_tab_drag_popup(
         h.shown = false;
         h.cursor_offset = cursor_offset;
         h.pill = pill;
+        h.title = title.clone();
+        h.can_split = !split && !matches!(loc, Location::Settings);
         h.perf_mode = perf_mode;
         h.last_cursor = None;
         h.last_move = None;
@@ -551,6 +560,8 @@ fn show_tab_drag_popup(
                 }
                 // 2. Floating pill over another RustyFiles window: snap into its tab bar, or highlight its body as a drop target.
                 let mut hovered_ws: Option<WeakEntity<Workspace>> = None;
+                // the pointer's place in that window, for the split its edges make (discussion 3230)
+                let mut hovered_at: Option<Point<Pixels>> = None;
                 if under != 0
                     && under != owner_hwnd
                     && let Some(r) = under_rect
@@ -618,10 +629,21 @@ fn show_tab_drag_popup(
                             }
                         } else {
                             hovered_ws = Some(t_ws_weak);
+                            // (from the client area's corner: the window's own rectangle also holds its invisible border)
+                            hovered_at = t_handle
+                                .update(cx, |_, w, _| {
+                                    let o = w.bounds().origin;
+                                    point(px(c.0 as f32 / t_scale) - o.x, px(c.1 as f32 / t_scale) - o.y)
+                                })
+                                .ok();
                         }
                     }
                 }
+                let over = hovered_ws.as_ref().and_then(|w| w.upgrade()).zip(hovered_at);
                 set_tab_drag_hover(hovered_ws, cx);
+                if let Some((ws, at)) = over {
+                    ws.update(cx, |ws, cx| ws.tab_split_over_from_outside(at, cx));
+                }
                 // 3. Normal floating pill tracking (per-monitor DPI at cursor so mixed-DPI monitors stay crisp and correctly sized).
                 let h = cx.global_mut::<TabDragPopupHost>();
                 if !h.shown || (h.last_cursor != Some(c) && tab_drag_move_allowed(h.perf_mode, h.last_move, now)) {
@@ -1054,6 +1076,8 @@ pub struct Workspace {
     ext_tab_drag_over: bool,
     /// The split a tab dragged over the folder's edge would make (discussion 3230).
     tab_split: Option<tab_split::TabSplit>,
+    /// Where the folder was last drawn in the window, for a tab dragged from another window: its moves do not reach this one.
+    list_area: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     tab_strip_w: f32,
     /// Tab being opened with an animation: (its view, a serial so each opening animates anew).
     tab_anim: Option<(Entity<FolderView>, u64)>,
@@ -3582,6 +3606,7 @@ impl Workspace {
             tab_widths: Vec::new(),
             ext_tab_drag_over: false,
             tab_split: None,
+            list_area: Default::default(),
             tab_strip_w: 0.,
             tab_anim: None,
             tab_anim_serial: 0,
@@ -7042,6 +7067,7 @@ impl Workspace {
                 icon,
                 windows_home: windows_home_tab,
                 pinned,
+                split: self.tabs[i].right.is_some(),
                 pill: size(px(tab_w), px(tab_h)),
             };
             let accent = p.accent;
@@ -7746,6 +7772,7 @@ impl Workspace {
             // The drag pill draws a "pinned" tab as its icon alone, centred. In the column that is what a collapsed row shows, while a
             // pinned row of the open column shows its name too, so the pill follows the row's look rather than the pin.
             pinned: collapsed,
+            split: self.tabs[i].right.is_some(),
             pill: size(px(width), px(VTAB_ROW_H)),
         };
         let accent = p.accent;
@@ -8755,10 +8782,13 @@ impl Workspace {
     }
 
     /// The button came up while a tab was dragged. Inside the window the drop targets take it as before; outside, the tab moves into the
-    /// rustyfiles window under the pointer (it becomes that window's last tab, and a window left with no tab closes), or, over anything
+    /// rustyfiles window under the pointer (it becomes that window's last tab, or on an edge of its folder a pane beside its tab in
+    /// front, discussion 3230; a window left with no tab closes), or, over anything
     /// else, into a new window where it was let go of (issue 305: "dragging a tab into another existing window does not snap"). Over the
     /// window, a release where another rustyfiles window lies on top of it, or while the tab shows snapped into one, counts as outside.
     fn tab_released_outside(&mut self, ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // (before the state is taken, which lets go of the window the tab is over)
+        let split = tab_split::split_in_other_window(cx);
         let (popup_hwnd, snapped) = take_tab_drag_state(cx);
         let ix = TAB_DRAGGED.swap(-1, std::sync::atomic::Ordering::Relaxed);
         if ix < 0 || ev.button != MouseButton::Left || !cx.has_active_drag() {
@@ -8864,7 +8894,10 @@ impl Workspace {
                             this.release_tab(ix, window, cx);
                         }
                         let _ = handle.update(cx, |_, w, cx| {
-                            ws.update(cx, |t, cx| t.open_tab(loc, w, cx));
+                            ws.update(cx, |t, cx| match split.filter(|(over, _)| *over == cx.weak_entity()) {
+                                Some((_, to)) => t.split_with_place(loc, to, w, cx),
+                                None => t.open_tab(loc, w, cx),
+                            });
                             w.activate_window();
                         });
                     }
@@ -14809,6 +14842,10 @@ impl Render for Workspace {
                     None => this.detach_tab(d.ix, window, cx),
                 }
             }))
+            .child({
+                let area = self.list_area.clone();
+                canvas(move |b, _, _| area.set(b), |_, _, _, _| ()).absolute().inset_0()
+            })
             .child(content)
             .children(self.render_tab_split(&p, cx));
         let main_row: AnyElement = if preview_bottom {
