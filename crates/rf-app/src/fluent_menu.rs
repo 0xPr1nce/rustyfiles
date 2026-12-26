@@ -925,7 +925,7 @@ fn sync_popups(view: &Entity<MenuView>, cx: &mut App) -> bool {
         let wanted: Vec<LevelKey> = rects
             .iter()
             .enumerate()
-            // LevelView observes the rows. Reuse the root window if the late rows fit its existing bounds.
+            // LevelView observes the rows: the root window is kept for late rows, and made taller for them where there is room.
             .map(|(lv, r)| LevelKey {
                 root_gen: if lv == 0 && pp.late_shell { 0 } else { m.root_gen },
                 path: m.open[..lv].to_vec(),
@@ -935,9 +935,19 @@ fn sync_popups(view: &Entity<MenuView>, cx: &mut App) -> bool {
         let have: Vec<(AnyWindowHandle, LevelKey)> = pp.wins.borrow().clone();
         (wanted, have, m.dark, display, m.surface)
     };
+    let passive = host(cx).map(|h| h.passive).unwrap_or(false);
+    let mut have = have;
+    // (only with no submenu beside it and not for a passive menu: the resize brings the window to the front. App-drawn glass is made
+    // for the size its window has.)
+    if have.len() == 1 && wanted.len() == 1 && !passive && !surface.glass() && grows_in_place(&have[0].1, &wanted[0]) {
+        // (`set_bounds` takes the whole window as it was made; `resize` would add the frame's pixels to it)
+        let bounds = wanted[0].bounds;
+        if have[0].0.update(cx, |_, window, _| window.set_bounds(bounds, None)).is_ok() {
+            have[0].1 = wanted[0].clone();
+        }
+    }
     let keep = have.iter().zip(&wanted).take_while(|(h, w)| h.1 == **w).count();
     let mut wins: Vec<(AnyWindowHandle, LevelKey)> = have[..keep].to_vec();
-    let passive = host(cx).map(|h| h.passive).unwrap_or(false);
     // open the new ones first (so focus moves to a menu window, never to nothing — a passive
     // menu never takes it, so its first level opens unfocused like a submenu), then drop
     // the stale ones
@@ -1254,12 +1264,22 @@ fn menu_y(ay: f32, bottom: f32, py: f32, h: f32) -> f32 {
     py.clamp(ay + EDGE, (bottom - EDGE - h).max(ay + EDGE))
 }
 
-/// A late extension must not move the commands already under the pointer (issue 1998). Keep the window and scroll
-/// its rows. Very short menus (e.g. Copy and one row on a phone) can grow down to give the list room to scroll.
-fn root_placement(ay: f32, bottom: f32, py: f32, h: f32, shown: Option<(f32, f32)>, min_list: f32) -> (f32, f32) {
+/// A late extension must not move the commands already under the pointer (issue 1998): the top edge stays. The menu grows down as far
+/// as the screen has room, and only what does not fit there scrolls. (With the height kept too, a menu with half a screen free under
+/// it hid its last row under a scroll bar.)
+fn root_placement(ay: f32, bottom: f32, py: f32, h: f32, shown: Option<(f32, f32)>) -> (f32, f32) {
     let Some((y, height)) = shown else { return (menu_y(ay, bottom, py, h), h) };
-    let cap = if height < min_list { (bottom - EDGE - y).max(height) } else { height };
-    (y, h.min(cap))
+    (y, h.min((bottom - EDGE - y).max(height)))
+}
+
+/// Whether the first level's window can be made taller where it stands, in place of a new window over it: the same menu with rows that
+/// came late, the same corner and width. (A new window shows its material a frame or more before its rows.)
+fn grows_in_place(have: &LevelKey, wanted: &LevelKey) -> bool {
+    have.root_gen == wanted.root_gen
+        && have.path == wanted.path
+        && have.bounds.origin == wanted.bounds.origin
+        && have.bounds.size.width == wanted.bounds.size.width
+        && have.bounds.size.height < wanted.bounds.size.height
 }
 
 /// How much taller than its area a level may be before it scrolls: one pixel.
@@ -2091,8 +2111,7 @@ impl MenuView {
                     let shown = self.popup.as_ref().filter(|pp| pp.late_shell).and_then(|pp| {
                         pp.wins.borrow().first().map(|(_, key)| (f32::from(key.bounds.origin.y), f32::from(key.bounds.size.height)))
                     });
-                    let min_list = m.row_h * 4. + if quick { quick_h(&m) } else { 0. };
-                    let (y, height) = root_placement(ay, bottom, py_, h, shown, min_list);
+                    let (y, height) = root_placement(ay, bottom, py_, h, shown);
                     h = height;
                     (x, y)
                 }
@@ -2329,11 +2348,25 @@ mod tests {
     fn late_shell_rows_do_not_move_the_menu_up_under_the_pointer() {
         use super::root_placement;
         // A 1600 pixel display at 175%, with the pointer just below its middle (issue 1998).
-        assert_eq!(root_placement(0., 914., 501., 490., None, 177.), (416., 490.));
-        assert_eq!(root_placement(0., 914., 501., 490., Some((501., 354.)), 177.), (501., 354.));
-        assert!(level_scrolls(490., Some(354.), Some(false)));
-        assert_eq!(root_placement(-914., 0., -100., 260., Some((-268., 260.)), 177.), (-268., 260.));
-        assert_eq!(root_placement(0., 914., 501., 300., Some((501., 90.)), 177.), (501., 300.));
+        assert_eq!(root_placement(0., 914., 501., 490., None), (416., 490.));
+        assert_eq!(root_placement(0., 914., 501., 490., Some((501., 354.))), (501., 405.), "down to the edge of the screen, then it scrolls");
+        assert!(level_scrolls(490., Some(405.), Some(false)));
+        assert_eq!(root_placement(-914., 0., -100., 260., Some((-268., 260.))), (-268., 260.));
+        assert_eq!(root_placement(0., 914., 501., 300., Some((501., 90.))), (501., 300.));
+        assert_eq!(root_placement(0., 1400., 501., 411., Some((501., 370.))), (501., 411.), "room below: no scroll bar");
+    }
+
+    #[test]
+    fn only_a_taller_menu_at_the_same_corner_grows_in_place() {
+        use super::{LevelKey, grows_in_place};
+        use gpui::{Bounds, point, px, size};
+        let key = |y: f32, w: f32, h: f32, path: Vec<usize>| LevelKey { root_gen: 0, path, bounds: Bounds::new(point(px(10.), px(y)), size(px(w), px(h))) };
+        let have = key(50., 300., 370., vec![]);
+        assert!(grows_in_place(&have, &key(50., 300., 411., vec![])));
+        assert!(!grows_in_place(&have, &key(50., 300., 370., vec![])), "nothing changed");
+        assert!(!grows_in_place(&have, &key(20., 300., 411., vec![])), "moved");
+        assert!(!grows_in_place(&have, &key(50., 320., 411., vec![])), "wider");
+        assert!(!grows_in_place(&have, &key(50., 300., 411., vec![2])), "another level");
     }
 
     /// Issue 1400: with the side buttons shown as rows, "Copy in quotation marks (Ctrl+Alt+C)" was the row's name; the shortcut
