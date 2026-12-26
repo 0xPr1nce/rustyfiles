@@ -47,11 +47,16 @@ pub enum Part {
 }
 
 /// The pieces of the window that take the pointer: the glass (`glass` = x, y, w, h in the window's device px, `radius` its corner
-/// radius) and the boxes `icons` (x, y, w, h each) that stand out of it, all grown by `EDGE_SLACK` and cut to the window
+/// radius) and the boxes `icons` (x, y, w, h each) that stand out of it, all grown by `EDGE_SLACK`; the boxes are cut to the window
 /// (`window_w` x `window_h`). A glass or an icon that has no area contributes nothing. Pure: nothing here touches a window.
+///
+/// WHY THE GLASS IS NOT CUT: a grown panel's glass fills its window. Cut there, its outline lost the slack and kept the bigger radius,
+/// so the region went through the smoothed pixels of the corners and left steps (seen with a solid Dock over a white page). The
+/// system cuts a region to its window by itself.
 pub fn parts(glass: [f32; 4], radius: f32, icons: &[[f32; 4]], window_w: i32, window_h: i32) -> Vec<Part> {
     let window = Rect::new(0, 0, window_w.max(0), window_h.max(0));
-    // outward to whole pixels, then the slack, then the window
+    let cut = |g: Rect| Rect::new(g.left.max(window.left), g.top.max(window.top), g.right.min(window.right), g.bottom.min(window.bottom));
+    // outward to whole pixels, then the slack; `None` for what lies outside the window
     let grown = |r: [f32; 4]| -> Option<Rect> {
         if !r.iter().all(|v| v.is_finite()) || r[2] <= 0.0 || r[3] <= 0.0 {
             return None;
@@ -62,8 +67,7 @@ pub fn parts(glass: [f32; 4], radius: f32, icons: &[[f32; 4]], window_w: i32, wi
             (r[0] + r[2]).ceil() as i32 + EDGE_SLACK,
             (r[1] + r[3]).ceil() as i32 + EDGE_SLACK,
         );
-        let c = Rect::new(g.left.max(window.left), g.top.max(window.top), g.right.min(window.right), g.bottom.min(window.bottom));
-        (c.width() > 0 && c.height() > 0).then_some(c)
+        (cut(g).width() > 0 && cut(g).height() > 0).then_some(g)
     };
     let mut out = Vec::with_capacity(1 + icons.len());
     if let Some(r) = grown(glass) {
@@ -72,7 +76,7 @@ pub fn parts(glass: [f32; 4], radius: f32, icons: &[[f32; 4]], window_w: i32, wi
         let radius = if radius.is_finite() { (radius.max(0.0).round() as i32 + EDGE_SLACK).min(max) } else { 0 };
         out.push(Part::Round(RoundRect { rect: r, radius }));
     }
-    out.extend(icons.iter().filter_map(|&i| grown(i)).map(Part::Rect));
+    out.extend(icons.iter().filter_map(|&i| grown(i)).map(|r| Part::Rect(cut(r))));
     out
 }
 
@@ -242,12 +246,9 @@ mod tests {
 
     #[test]
     fn pieces_are_cut_to_the_window_and_bad_ones_dropped() {
-        // a glass sticking out of the window is cut to it
-        let p = parts([-10.0, -10.0, 50.0, 50.0], 8.0, &[], 100, 100);
-        match p[0] {
-            Part::Round(r) => assert_eq!((r.rect.left, r.rect.top, r.rect.right, r.rect.bottom), (0, 0, 41, 41)),
-            _ => panic!("a rounded piece"),
-        }
+        // a box sticking out of the window is cut to it
+        let p = parts([0.0; 4], 8.0, &[[-10.0, -10.0, 50.0, 50.0]], 100, 100);
+        assert_eq!(p, [Part::Rect(Rect::new(0, 0, 41, 41))]);
         // empty, negative, not a number, outside: nothing
         assert!(parts([0.0, 0.0, 0.0, 10.0], 8.0, &[], 100, 100).is_empty());
         assert!(parts([f32::NAN, 0.0, 10.0, 10.0], 8.0, &[[0.0, 0.0, f32::INFINITY, 4.0], [5.0, 5.0, -3.0, 3.0], [500.0, 500.0, 10.0, 10.0]], 100, 100).is_empty());
@@ -256,10 +257,28 @@ mod tests {
         assert!(!takes_pointer(&[], 5, 5));
         // a radius larger than the piece is a capsule, a radius that is not a number is square
         let capsule = parts([0.0, 0.0, 100.0, 40.0], 90.0, &[], 200, 200);
-        assert!(matches!(capsule[0], Part::Round(RoundRect { radius: 20, .. })), "{capsule:?}");
+        assert!(matches!(capsule[0], Part::Round(RoundRect { radius: 21, .. })), "{capsule:?}");
         let square = parts([10.0, 10.0, 100.0, 40.0], f32::NAN, &[], 200, 200);
         assert!(matches!(square[0], Part::Round(RoundRect { radius: 0, .. })));
         assert!(takes_pointer(&square, 9, 9), "no rounding: the corner is taken");
+    }
+
+    /// A panel that has grown fills its window: the region must leave every pixel that the rounded outline touches, however little.
+    #[test]
+    fn a_glass_as_big_as_its_window_keeps_its_smooth_corners() {
+        for radius in [8.0_f32, 10.0, 12.0, 24.0] {
+            let p = parts([0.0, 0.0, 200.0, 120.0], radius, &[], 200, 120);
+            for y in 0..radius as i32 {
+                for x in 0..radius as i32 {
+                    // (the pixel's corner nearest the circle's centre: inside the circle, so the pixel is drawn, at least in part)
+                    let near = ((radius - (x + 1) as f32).powi(2) + (radius - (y + 1) as f32).powi(2)).sqrt();
+                    if near < radius - 0.3 {
+                        assert!(takes_pointer(&p, x, y), "radius {radius}: ({x}, {y}) is part of the edge");
+                    }
+                }
+            }
+            assert!(!takes_pointer(&p, 0, 0), "radius {radius}: the corner itself is let through");
+        }
     }
 
     #[test]
