@@ -13886,6 +13886,8 @@ impl FolderView {
                                             s.recent_removed.push((remove_path.clone(), at));
                                         }
                                     }));
+                                } else if matches!(outcome, rf_win::ctxmenu::MenuOutcome::Invoked(_)) {
+                                    cx.update(|cx| crate::workspace::forget_deleted_recent(cx, vec![remove_path.clone()]));
                                 }
                             })
                             .detach();

@@ -1488,6 +1488,31 @@ pub(crate) fn reload_bins(cx: &mut App) {
     }
 }
 
+/// Drops deleted files (verified off the UI thread) from every open window's Home recent-items list so a deleted file disappears
+/// immediately without needing a manual refresh.
+pub(crate) fn forget_deleted_recent(cx: &mut App, paths: Vec<PathBuf>) {
+    if paths.is_empty() {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        let gone: Vec<PathBuf> = cx
+            .background_spawn(async move { paths.into_iter().filter(|p| std::fs::symlink_metadata(p).is_err()).collect() })
+            .await;
+        if gone.is_empty() {
+            return;
+        }
+        let _ = cx.update(|cx| {
+            let list = cx.try_global::<OpenWorkspaces>().map(|g| g.0.clone()).unwrap_or_default();
+            for (_, ws) in list {
+                let Some(ws) = ws.upgrade() else { continue };
+                let places = ws.read(cx).places.clone();
+                places.update(cx, |places, cx| places.forget_recent(&gone, cx));
+            }
+        });
+    })
+    .detach();
+}
+
 /// The disk analyses that are open (any tab, any window).
 pub(crate) fn open_analyses(cx: &App) -> Vec<Entity<crate::disk_usage::DiskUsageView>> {
     let list = cx.try_global::<OpenWorkspaces>().map(|g| g.0.clone()).unwrap_or_default();
