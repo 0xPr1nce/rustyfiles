@@ -135,11 +135,16 @@ pub fn wait_vsync() {
     }
 }
 
+/// A strip of the monitor's edge narrower than this is no room for a dock. As the Windows shell the work area of a dock that keeps no
+/// room (auto-hide) is the monitor less one pixel (`shellhost::workarea`): the bar was then one pixel high, and the islands that leave
+/// their glass to it stood over a maximised window with no background.
+const LEAST_BAND: i32 = 8;
+
 /// Pure geometry: screen rectangle (device px) of the reserved band on `monitor`.
 pub fn band_rect(monitor: Rect, work: Rect, edge: DockEdge, fallback_thickness: i32) -> Rect {
     match edge {
         DockEdge::Bottom => {
-            if work.bottom < monitor.bottom && work.bottom > monitor.top {
+            if work.bottom <= monitor.bottom - LEAST_BAND && work.bottom > monitor.top {
                 Rect::new(monitor.left, work.bottom, monitor.right, monitor.bottom)
             } else {
                 let t = fallback_thickness.clamp(1, monitor.height().max(1));
@@ -147,7 +152,7 @@ pub fn band_rect(monitor: Rect, work: Rect, edge: DockEdge, fallback_thickness: 
             }
         }
         DockEdge::Top => {
-            if work.top > monitor.top && work.top < monitor.bottom {
+            if work.top >= monitor.top + LEAST_BAND && work.top < monitor.bottom {
                 Rect::new(monitor.left, monitor.top, monitor.right, work.top)
             } else {
                 let t = fallback_thickness.clamp(1, monitor.height().max(1));
@@ -155,7 +160,7 @@ pub fn band_rect(monitor: Rect, work: Rect, edge: DockEdge, fallback_thickness: 
             }
         }
         DockEdge::Right => {
-            if work.right < monitor.right && work.right > monitor.left {
+            if work.right <= monitor.right - LEAST_BAND && work.right > monitor.left {
                 Rect::new(work.right, monitor.top, monitor.right, monitor.bottom)
             } else {
                 let t = fallback_thickness.clamp(1, monitor.width().max(1));
@@ -163,7 +168,7 @@ pub fn band_rect(monitor: Rect, work: Rect, edge: DockEdge, fallback_thickness: 
             }
         }
         DockEdge::Left => {
-            if work.left > monitor.left && work.left < monitor.right {
+            if work.left >= monitor.left + LEAST_BAND && work.left < monitor.right {
                 Rect::new(monitor.left, monitor.top, work.left, monitor.bottom)
             } else {
                 let t = fallback_thickness.clamp(1, monitor.width().max(1));
@@ -1305,6 +1310,17 @@ mod tests {
         // a taller side island is followed too
         let tall = Rect::new(2250, 1368, 2550, 1440);
         assert_eq!(union_rects(&[l, m, tall]), Some(Rect::new(10, 1368, 2550, 1440)));
+    }
+
+    #[test]
+    fn a_work_area_less_one_pixel_keeps_no_room_and_the_bar_has_its_own_height() {
+        let one = |l, t, r, b| Rect::new(MON.left + l, MON.top + t, MON.right - r, MON.bottom - b);
+        assert_eq!(band_rect(MON, one(0, 0, 0, 1), DockEdge::Bottom, 48), Rect::new(0, 1392, 2560, 1440));
+        assert_eq!(band_rect(MON, one(0, 1, 0, 0), DockEdge::Top, 48), Rect::new(0, 0, 2560, 48));
+        assert_eq!(band_rect(MON, one(0, 0, 1, 0), DockEdge::Right, 48), Rect::new(2512, 0, 2560, 1440));
+        assert_eq!(band_rect(MON, one(1, 0, 0, 0), DockEdge::Left, 48), Rect::new(0, 0, 48, 1440));
+        // room that is kept is taken as it is
+        assert_eq!(band_rect(MON, one(0, 0, 0, 40), DockEdge::Bottom, 48), Rect::new(0, 1400, 2560, 1440));
     }
 
     #[test]
