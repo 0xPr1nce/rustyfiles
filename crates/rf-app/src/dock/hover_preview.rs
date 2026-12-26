@@ -520,6 +520,19 @@ fn look_once(generation: u64, cx: &mut App) -> bool {
             return false;
         }
     }
+    // The other way round: the toolkit reports the pointer coming onto the preview only when it knows that it had left. A leave it
+    // missed (see above) made the next visit silent, and the preview closed under a pointer resting on it.
+    if let Some((x, y)) = geo::cursor()
+        && (rect.left..rect.right).contains(&x)
+        && (rect.top..rect.bottom).contains(&y)
+    {
+        feed(Input::Preview(true), cx);
+        let scale = then.map_or(1.0, |b| b.0);
+        let point = ((x - rect.left) as f32 / scale, (y - rect.top) as f32 / scale);
+        if let Some(handle) = cx.try_global::<PreviewHost>().and_then(|h| h.made.as_ref()).map(|m| m.handle) {
+            let _ = handle.update(cx, |v, _, cx| v.mark_card_at(point, cx));
+        }
+    }
     // the windows that are gone: the list shrinks and the preview is made again from it
     let host = host_g(cx);
     let before = host.refs.len();
@@ -700,6 +713,15 @@ impl PreviewView {
         self.icon = None;
         self.icon_small = None;
         cx.notify();
+    }
+
+    /// Marks the card at this point (its own hover event can be missing, as the preview's can).
+    fn mark_card_at(&mut self, point: (f32, f32), cx: &mut Context<Self>) {
+        let at = self.layout.card_at(point).filter(|i| *i < self.cards.len());
+        if self.hover != at {
+            self.hover = at;
+            cx.notify();
+        }
     }
 
     fn hover_card(&mut self, i: usize, on: bool, cx: &mut Context<Self>) {
