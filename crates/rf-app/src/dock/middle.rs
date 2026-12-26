@@ -88,6 +88,8 @@ const PINS_EVERY: Duration = Duration::from_secs(20);
 /// How much of an icon's width is taken off each side while a button is down on it, and how opaque it is then.
 const PRESS_DIP: f32 = 0.07;
 const PRESS_DIM: f32 = 0.78;
+/// The longest a click beside an icon waits for a second one, in ms (`click_after_double`).
+const GAP_WAIT_MS: u32 = 250;
 /// How long an app's sound level stays on its icon after the wheel was turned over it.
 const VOL_HUD_FOR: Duration = Duration::from_millis(1300);
 /// A wheel event that comes in pixels (a touchpad): this many are a line.
@@ -885,12 +887,16 @@ impl MiddleIsland {
         }
     }
 
-    /// A click in the gap beside the icon `ix`: the icon's once no second click can follow. The items can change in the meantime, so
-    /// it is found again by what it is.
+    /// A click in the gap beside the icon `ix`: the icon's once no second click is likely to follow. The items can change in the
+    /// meantime, so it is found again by what it is.
+    ///
+    /// WHY NOT the whole double-click time: it is half a second by default, and a program beside whose icon one clicked seemed to open
+    /// late (Discord, 1.3.5-beta.2). The second click of a double click comes sooner than this; a slower one still shows the desktop,
+    /// after the icon's click.
     fn click_after_double(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(item) = self.items.get(ix).cloned() else { return };
         // SAFETY: it reads a system setting and takes nothing.
-        let wait = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() };
+        let wait = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() }.min(GAP_WAIT_MS);
         self.gap_click = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(u64::from(wait))).await;
             let _ = this.update(cx, |me, cx| {
