@@ -4473,6 +4473,8 @@ pub const EN: &[(&str, &str)] = &[
     ("“{name}” kendiliğinden yenilenmiyor: sistemin klasör izleme sınırına ({setting}) ulaşıldı.", "“{name}” does not refresh by itself: the system's limit for watching folders ({setting}) is reached."),
     ("“{name}” kendiliğinden yenilenmiyor: sistem bu klasörü izleyemedi ({error}).", "“{name}” does not refresh by itself: the system could not watch it ({error})."),
     ("Artık kendiliğinden yeniden denenmiyor: yalnızca Yenile yeniden dener.", "It is no longer tried again by itself: only Refresh tries again."),
+    // A portable copy is not made the default file manager (issue 6401)
+    ("Bu taşınabilir bir kopya: klasörü taşınır ya da silinirse Windows klasörleri açamaz.", "This is a portable copy: if its folder is moved or deleted, Windows can no longer open folders."),
 ];
 
 

@@ -2836,6 +2836,11 @@ fn run_mode_card(p: &Palette, s: &Settings) -> AnyElement {
         };
         let selected = now == Some(m);
         let guard = guard.clone();
+        // (greyed: the row below, "Folders, Win+E and File Explorer open in rustyfiles", says why)
+        if !selected && !crate::run_mode::can_choose(m, &facts, rf_win::portable::can_go_away()) {
+            tiles.push(inert_row(tile(id, icon, run_mode_name(m), line, false).into_any_element()));
+            continue;
+        }
         tiles.push(
             tile(id, icon, run_mode_name(m), line, selected)
                 .when(!selected, |d| d.cursor_pointer().hover(move |st| st.bg(pp.accent.opacity(0.06))))
@@ -8892,27 +8897,36 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             .child(turn_on_line(p, "catch-explorer-background", 50., line, t!("Şimdi aç"), |_, cx| settings::update(cx, |s| s.run_in_background = true)))
             .into_any_element()
     };
-    out.extend(vec![
-        run_mode_card(p, s),
-        card(
-            p,
-            L::AppWindow,
-            t!("Klasörler, Win+E ve Dosya Gezgini rustyfiles'ta açılsın"),
-            Some(t!("Klasörler, Win+E ve Dosya Gezgini'nin kendisi rustyfiles'ta açılır, yalnızca bu Windows kullanıcısı için. Dosya Gezgini'ni geri almak için kapatın.")),
-            switch("dfm", p, dfm_on, move |window, cx| {
-                // (on the one worker of these writes, so an Undo runs after the turning on it undoes)
-                let done = crate::settings_risky::default_fm(if dfm_on { crate::settings_risky::Fm::Off } else { crate::settings_risky::Fm::On });
-                crate::settings_risky::refresh_after(done, cx);
-                // (turned on, folders and Win+E open here only: if rustyfiles then fails, nothing opens them, so the change is
-                // undone by itself unless kept, design 4.9, M30. Turning it off gives Explorer back and asks nothing)
-                if !dfm_on {
-                    crate::settings_risky::ask_default_fm(false, window, cx);
-                }
-                window.refresh();
-            }),
-        ),
-        catch_explorer,
-    ]);
+    let can_go_away = rf_win::portable::can_go_away();
+    let open_folders = card(
+        p,
+        L::AppWindow,
+        t!("Klasörler, Win+E ve Dosya Gezgini rustyfiles'ta açılsın"),
+        Some(t!("Klasörler, Win+E ve Dosya Gezgini'nin kendisi rustyfiles'ta açılır, yalnızca bu Windows kullanıcısı için. Dosya Gezgini'ni geri almak için kapatın.")),
+        switch("dfm", p, dfm_on, move |window, cx| {
+            // (on the one worker of these writes, so an Undo runs after the turning on it undoes)
+            let done = crate::settings_risky::default_fm(if dfm_on { crate::settings_risky::Fm::Off } else { crate::settings_risky::Fm::On });
+            crate::settings_risky::refresh_after(done, cx);
+            // (turned on, folders and Win+E open here only: if rustyfiles then fails, nothing opens them, so the change is
+            // undone by itself unless kept, design 4.9, M30. Turning it off gives Explorer back and asks nothing)
+            if !dfm_on {
+                crate::settings_risky::ask_default_fm(false, window, cx);
+            }
+            window.refresh();
+        }),
+    );
+    // A portable copy that can go away does not become the program Windows opens folders with (issue 6401). On already, from before
+    // that, the switch still turns it off.
+    let open_folders = if can_go_away {
+        let why = t!("Bu taşınabilir bir kopya: klasörü taşınır ya da silinirse Windows klasörleri açamaz.");
+        v_flex()
+            .child(if dfm_on { open_folders } else { inert_row(open_folders) })
+            .child(div().pl(px(56.)).pr_4().pb_3().text_xs().text_color(p.text_tertiary).child(why))
+            .into_any_element()
+    } else {
+        open_folders
+    };
+    out.extend(vec![run_mode_card(p, s), open_folders, catch_explorer]);
     // (Explorer's own icon on the taskbar starts Explorer itself, which the switches above may not catch: issue 4618)
     #[cfg(windows)]
     out.push(crate::taskbar_pin::row(p, cx));
@@ -8977,7 +8991,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             text.push(' ');
             text.push_str(t!("Bu program artık bulunamıyor, bu yüzden klasörler açılmıyor olabilir (\"Uygulama bulunamadı\")."));
         }
-        let take = button("dfm-take-over", p, t!("Yine de rustyfiles kullansın"), |window, cx| {
+        let mut take = button("dfm-take-over", p, t!("Yine de rustyfiles kullansın"), |window, cx| {
             // (folders open here only then, as with the switch: asked to keep, design 4.9; the undo gives the other program back)
             let was_on = crate::DEFAULT_FM.load(std::sync::atomic::Ordering::Relaxed);
             let done = crate::settings_risky::default_fm(crate::settings_risky::Fm::TakeOver);
@@ -8985,6 +8999,9 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             crate::settings_risky::ask_default_fm(was_on, window, cx);
             window.refresh();
         });
+        if can_go_away {
+            take = inert_row(take);
+        }
         out.push(card(p, L::TriangleAlert, t!("Klasörleri başka bir program açıyor"), Some(&text), take));
     }
     part_at(out.len(), Sub::FilesArchives);
