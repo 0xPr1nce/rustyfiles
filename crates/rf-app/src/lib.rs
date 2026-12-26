@@ -2180,6 +2180,8 @@ pub fn main() {
         actions::altgr_enter(cx);
         keymap_editor::init(cx);
         theme::follow_system_accent(cx);
+        #[cfg(windows)]
+        image_cache::follow_default_apps(cx);
         if let Some(page) = &settings_arg {
             settings_view::open_link(page, cx);
         }

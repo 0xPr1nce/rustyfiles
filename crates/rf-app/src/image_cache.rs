@@ -80,6 +80,9 @@ pub struct ImageCache {
     /// The pictures on their way that are to keep their pixels when they are smaller than their box, and that box's pixels on the
     /// screen (Settings › Sharp pixels in very small pictures). Taken out by the worker that made the picture.
     sharp: Arc<Mutex<HashMap<u64, u32>>>,
+    /// The file types' icons drawn last: the key a type's icon has in the first generation → the key of the one drawn (see
+    /// [`Self::type_icon`]).
+    type_icons: HashMap<u64, u64>,
     /// Off-UI-thread emptiness probe cache for `theme_empty_folder_icon` (issue 3583): `None` while in-flight, `Some(empty)` once read.
     folder_empty: HashMap<u64, Option<bool>>,
     _task: Task<()>,
@@ -164,6 +167,33 @@ fn shell_state_key(parsing: &str, px: u32, state: u8, fit: Option<u32>) -> u64 {
 /// Changes when the icons of customised folders are to be asked for again (`refresh_folder_icons`).
 static FOLDER_ICON_GEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// Changes when the icons kept per file type are to be asked for again ([`follow_default_apps`]).
+static TYPE_ICON_GEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The key of the icon all files of a type share. `slot`: which of the places that ask for one.
+fn type_icon_key(slot: &str, ext: &str, size: impl Hash, generation: u32) -> u64 {
+    key_of(&[&slot, &ext, &size, &generation])
+}
+
+/// Follows the default apps while the program runs: a type given another app shows that app's icon at once, not after a restart
+/// (issue 1715). Only the icons kept per file type are asked for again, not the thumbnails or the icons of single files.
+#[cfg(windows)]
+pub fn follow_default_apps(cx: &mut App) {
+    let (tx, mut rx) = mpsc::unbounded::<()>();
+    rf_win::assoc_watch::start(move || {
+        let _ = tx.unbounded_send(());
+    });
+    cx.spawn(async move |cx| {
+        while rx.next().await.is_some() {
+            log::info!("icons: a default app changed, the file types' icons are asked for again");
+            rf_win::thumbs::forget_icon_registrations();
+            TYPE_ICON_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let _ = cx.update(|cx| cx.refresh_windows());
+        }
+    })
+    .detach();
+}
+
 /// The generic pictures (a file type's icon, a folder's, a shell item's: every key outside the thumbnails' LRU) made in any window,
 /// for the first frame of the next one. Each window keeps a cache of its own, so a new window drew its rows with our placeholder
 /// icons and swapped in Windows' a moment later: the window kept changing for ~30 ms after the list was there (a start handed to the
@@ -173,6 +203,14 @@ const SHARED_ICONS_LIMIT: usize = 4096;
 
 fn shared_icon(key: u64) -> Option<Arc<RenderImage>> {
     SHARED_ICONS.lock().ok()?.as_ref()?.get(&key).cloned()
+}
+
+fn forget_shared_icon(key: u64) {
+    if let Ok(mut g) = SHARED_ICONS.lock()
+        && let Some(map) = g.as_mut()
+    {
+        map.remove(&key);
+    }
 }
 
 fn share_icon(key: u64, img: &Arc<RenderImage>) {
@@ -457,6 +495,7 @@ impl ImageCache {
             stats,
             device_keys: std::collections::HashSet::new(),
             sharp,
+            type_icons: HashMap::new(),
             folder_empty: HashMap::new(),
             _task: task,
             _settings_sub: sub,
@@ -548,6 +587,31 @@ impl ImageCache {
                 None
             }
         }
+    }
+
+    /// The icon all files of a type share. After a default app changed, the icon of before stays until the new one is made, so the
+    /// rows do not blink; then it is dropped (the caller releases it: `release_evicted`).
+    fn type_icon(&mut self, slot: &str, ext: &str, size: impl Hash, make: impl FnOnce(u64) -> Request) -> Option<Arc<RenderImage>> {
+        let first = type_icon_key(slot, ext, &size, 0);
+        let key = type_icon_key(slot, ext, &size, TYPE_ICON_GEN.load(std::sync::atomic::Ordering::Relaxed));
+        let made = self.lookup(key, || make(key), false);
+        let drawn = self.type_icons.get(&first).copied();
+        if made.is_none() {
+            return match self.map.get(&drawn?) {
+                Some(Slot::Ready(before)) => Some(before.clone()),
+                _ => None,
+            };
+        }
+        if drawn != Some(key) {
+            self.type_icons.insert(first, key);
+            if let Some(before) = drawn {
+                forget_shared_icon(before);
+                if let Some(Slot::Ready(img)) = self.map.remove(&before) {
+                    self.evicted.push(img);
+                }
+            }
+        }
+        made
     }
 
     /// Drops least recently used thumbnails until under budget (cheap check; the sort only
@@ -660,21 +724,24 @@ impl ImageCache {
         // extensionless file's icon, and theirs its (issue 1884). It gets a picture of its own.
         let printer = !e.is_dir() && rf_win::network::server_root(dir).is_some();
         let unique = (shell_own_picture(e) || printer) && !remote;
+        let path = picture_path(dir, e, remote, unique);
+        if !unique && !e.is_dir() {
+            let r = self.type_icon("ext", ext, size, |key| Request::new(key, path, size, Kind::Icon));
+            self.release_evicted(cx);
+            return r;
+        }
         let key = if unique && e.is_dir() {
             // (with the folder's time and attributes: an icon chosen later changes one of them, and the old picture is not kept)
             let generation = FOLDER_ICON_GEN.load(std::sync::atomic::Ordering::Relaxed);
             key_of(&[&"dirpath", &dir, &&*e.name, &e.modified_ms, &e.attrs, &size, &generation])
         } else if e.is_dir() {
             key_of(&[&"dir", &size])
-        } else if unique {
+        } else {
             // (with the file's time and F5's count: a shortcut given another icon kept the old picture through a refresh, issue 564;
             // changing the icon rewrites the .lnk, and F5 asks every such picture again)
             let generation = FOLDER_ICON_GEN.load(std::sync::atomic::Ordering::Relaxed);
             key_of(&[&"path", &dir, &&*e.name, &e.modified_ms, &size, &generation])
-        } else {
-            key_of(&[&"ext", &ext, &size])
         };
-        let path = picture_path(dir, e, remote, unique);
         // Per-file icons (exe/lnk/…) are unbounded in number: keep them in the LRU too.
         let r = self.lookup(key, || Request::new(key, path, size, Kind::Icon), unique);
         self.evict_over_budget();
@@ -1259,6 +1326,16 @@ impl ImageCache {
             && !crate::nav_touch::may_hold_archive(dir);
         let wants_thumb = (sure_thumb && !sftp) || folder_preview;
         let per_file = wants_thumb || own;
+        let path = picture_path(dir, e, sftp, per_file);
+        if !per_file && !e.is_dir() {
+            let r = self.type_icon("extL", ext, key_size, |key| {
+                let mut req = Request::new(key, path, size, Kind::Icon);
+                req.fit = fit;
+                req
+            });
+            self.release_evicted(cx);
+            return r;
+        }
         let key = if per_file && e.is_dir() && !wants_thumb {
             let generation = FOLDER_ICON_GEN.load(std::sync::atomic::Ordering::Relaxed);
             key_of(&[&"dirpathL", &dir, &&*e.name, &e.modified_ms, &e.attrs, &key_size, &generation])
@@ -1266,12 +1343,9 @@ impl ImageCache {
             // (whether the file is online-only too: once it is downloaded, its size and time are the same, and the type's icon a
             // placeholder fell back to was kept in its place, issue 1745)
             file_picture_key(urgent && wants_thumb, dir, &e.name, &(e.modified_ms, e.created_ms, cloud), e.size, key_size)
-        } else if e.is_dir() {
-            key_of(&[&"dirL", &key_size])
         } else {
-            key_of(&[&"extL", &ext, &key_size])
+            key_of(&[&"dirL", &key_size])
         };
-        let path = picture_path(dir, e, sftp, per_file);
         let kind = match (wants_thumb, cloud) {
             (true, true) => Kind::Cloud,
             (true, false) => Kind::Thumbnail,
@@ -1310,14 +1384,17 @@ impl ImageCache {
         // (an SFTP item: its type's, from a local stand-in, as in `native_icon`)
         let sftp = rf_win::sftp::is_sftp(dir);
         let own = shell_own_picture(e) && !sftp;
+        let path = picture_path(dir, e, sftp, own);
+        if !own && !e.is_dir() {
+            let r = self.type_icon("winIconExt", crate::icons::icon_ext(e), key_size, |key| Request::new(key, path, size, Kind::Icon));
+            self.release_evicted(cx);
+            return r;
+        }
         let key = if own {
             key_of(&[&"winIconOwn", &dir, &&*e.name, &e.modified_ms, &e.attrs, &key_size])
-        } else if e.is_dir() {
-            key_of(&[&"winIconDir", &key_size])
         } else {
-            key_of(&[&"winIconExt", &crate::icons::icon_ext(e), &key_size])
+            key_of(&[&"winIconDir", &key_size])
         };
-        let path = picture_path(dir, e, sftp, own);
         let r = self.lookup(key, || Request::new(key, path, size, Kind::Icon), own);
         if own {
             self.evict_over_budget();
@@ -1542,6 +1619,22 @@ mod tests {
         assert_ne!(device_thumb_key(photo, 2_048_000, 1_700_000_000_000, 256), k, "another size of picture");
         let other = photo.replace("88C035FA", "88C035FB");
         assert_ne!(device_thumb_key(&other, 2_048_000, 1_700_000_000_000, 160), k, "another object");
+    }
+
+    /// A changed default app gives the types' icons new keys and leaves the pictures of single files alone (issue 1715).
+    #[test]
+    fn a_changed_default_app_asks_only_the_type_icons_again() {
+        use super::{TYPE_ICON_GEN, type_icon_key};
+        use std::sync::atomic::Ordering;
+        let thumb = || file_picture_key(false, Path::new(r"C:\a"), "a.pdf", &1i64, 10, 96u32);
+        let (before, picture) = (TYPE_ICON_GEN.load(Ordering::Relaxed), thumb());
+        let icon = type_icon_key("ext", "pdf", 16u32, before);
+        assert_eq!(type_icon_key("ext", "pdf", 16u32, before), icon, "kept while nothing changes");
+        let now = TYPE_ICON_GEN.fetch_add(1, Ordering::Relaxed) + 1;
+        assert_ne!(type_icon_key("ext", "pdf", 16u32, now), icon);
+        assert_ne!(type_icon_key("ext", "txt", 16u32, before), icon, "another type");
+        assert_ne!(type_icon_key("extL", "pdf", 16u32, before), icon, "another place");
+        assert_eq!(thumb(), picture, "a thumbnail stays");
     }
 
     /// The plain folders' shared picture is never read from a real folder, which may have an icon of its own (issue 5893).
