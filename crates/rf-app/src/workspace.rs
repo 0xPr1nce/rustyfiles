@@ -11760,10 +11760,12 @@ impl Workspace {
                     // the folder tree's sideways bar, while a deep row has the tree moved or able to move (issue 359)
                     .children((!rail).then(|| self.tree_sideways_bar(bar_room, colors.thumb, colors.active, cx)).flatten())
                     // the thin scrollbar, in every look, only while there is something to scroll (issue 229: it stood there with nothing
-                    // to scroll, a thumb drawn on an empty track; issue 419: outside the Windows look the sidebar had none at all)
+                    // to scroll, a thumb drawn on an empty track; issue 419: outside the Windows look the sidebar had none at all). Its track
+                    // is the scrolling list's own height, not this column's: with the folder tree on, the pins stand still above the list and
+                    // the thumb was drawn beside them
                     .when(sidebar_scrollable && !classic_bar, |d| {
                         d.child(
-                            Scrollbar::vertical(bar_id, &sidebar_scroll, crate::folder_view::scrollbar_mode()).in_layout(),
+                            Scrollbar::vertical(bar_id, &sidebar_scroll, crate::folder_view::scrollbar_mode()),
                         )
                     })
                     .when(classic_bar, |d| d.child(
