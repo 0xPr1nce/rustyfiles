@@ -82,10 +82,14 @@ pub fn upload_tree_as(local: &Path, dir_url: &str, name: &str) -> std::io::Resul
     if is_sftp(dir_url) { sftp::upload_tree_as(local, dir_url, name) } else { ftp::upload_tree_as(local, dir_url, name) }
 }
 
-/// Whether two names of one folder of the server are one item: on SFTP as they are written (a Unix server tells `a.txt` from
+/// How an upload reserves a name in a server folder: on SFTP as written (a Unix server tells `a.txt` from
 /// `A.txt`), on FTP whatever their case (Windows' and phones' FTP servers do not).
+pub fn name_key(dir_url: &str, name: &str) -> String {
+    if is_sftp(dir_url) { name.to_owned() } else { name.to_lowercase() }
+}
+
 pub fn same_name(dir_url: &str, a: &str, b: &str) -> bool {
-    if is_sftp(dir_url) { a == b } else { a.to_lowercase() == b.to_lowercase() }
+    name_key(dir_url, a) == name_key(dir_url, b)
 }
 
 /// The name a copy kept beside `name` gets in a folder where `taken` says which names are used: "name (2).ext", "name (3).ext"…,

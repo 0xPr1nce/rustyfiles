@@ -1354,7 +1354,7 @@ fn transfer_now(
                 noted.note(kind, &sources, &dest);
                 // (names already on the server are asked about first, as a copy on this PC asks: an upload wrote over them, #1716)
                 let there = rf_win::remote::list(&url)?;
-                let same = |a: &str, b: &str| rf_win::remote::same_name(&url, a, b);
+                let same = |name: &str| rf_win::remote::name_key(&url, name);
                 let no_ask = |list: &[rf_win::fastcopy::Conflict]| Some(vec![rf_win::fastcopy::Resolve::KeepBoth; list.len()]);
                 let ask: &dyn Fn(&[rf_win::fastcopy::Conflict]) -> Option<Vec<rf_win::fastcopy::Resolve>> = match &t.ask {
                     Some(ask) => ask,
@@ -2167,22 +2167,36 @@ fn extract_now(cx: &mut App, archive: std::path::PathBuf, to: ExtractTo) {
 }
 
 /// What an upload of `sources` into the server folder `dest` sends, and under which name: a name the folder already has (`there`,
-/// compared by `same`) is asked about (`ask`) as a copy on this PC asks. Replace sends it as it is (a folder is written into),
+/// compared by `key`) is asked about (`ask`) as a copy on this PC asks. Replace sends it as it is (a folder is written into),
 /// Skip leaves it out, Keep both and "another name" send it under a free name. A file against a folder cannot replace: it is
 /// kept beside. `None`: the question was cancelled, nothing is sent.
 fn plan_upload(
     sources: &[std::path::PathBuf],
     dest: &std::path::Path,
     there: &[rf_core::Entry],
-    same: &dyn Fn(&str, &str) -> bool,
+    key: &dyn Fn(&str) -> String,
     ask: &dyn Fn(&[rf_win::fastcopy::Conflict]) -> Option<Vec<rf_win::fastcopy::Resolve>>,
 ) -> Option<Vec<(std::path::PathBuf, String)>> {
     use rf_win::fastcopy::{Conflict, Resolve};
     let mut plan: Vec<(std::path::PathBuf, String)> = Vec::new();
     let mut clashes: Vec<(Conflict, String)> = Vec::new();
+    let mut existing = std::collections::HashMap::new();
+    for e in there {
+        existing.entry(key(&e.name)).or_insert(e);
+    }
+    let occupied = |name: &str, used: &HashSet<String>| {
+        let k = key(name);
+        existing.contains_key(&k) || used.contains(&k)
+    };
+    let mut used = HashSet::new();
+    let mut duplicates = Vec::new();
     for s in sources {
         let name = s.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let Some(e) = there.iter().find(|e| same(&e.name, &name)) else {
+        let k = key(&name);
+        let Some(e) = existing.get(&k) else {
+            if !used.insert(k) {
+                duplicates.push(plan.len());
+            }
             plan.push((s.clone(), name));
             continue;
         };
@@ -2202,6 +2216,13 @@ fn plan_upload(
             name,
         ));
     }
+    // Two folders can supply the same name. A move would delete both originals after the second upload
+    // overwrote the first (#2190). Reserve the original names before picking numbers for the others.
+    for i in duplicates {
+        let (s, name) = &mut plan[i];
+        *name = rf_win::remote::kept_name(name, s.is_dir(), &|n| occupied(n, &used));
+        used.insert(key(name));
+    }
     if clashes.is_empty() {
         return Some(plan);
     }
@@ -2210,7 +2231,7 @@ fn plan_upload(
         let r = if r == Resolve::Replace && c.mismatched() { Resolve::KeepBoth } else { r };
         let wanted = match &r {
             Resolve::Skip => continue,
-            Resolve::Replace => {
+            Resolve::Replace if used.insert(key(&name)) => {
                 plan.push((c.src, name));
                 continue;
             }
@@ -2218,8 +2239,9 @@ fn plan_upload(
             _ => name,
         };
         // (a name neither on the server nor given to another item of this upload)
-        let taken = |n: &str| there.iter().any(|e| same(&e.name, n)) || plan.iter().any(|(_, p)| same(p, n));
+        let taken = |n: &str| occupied(n, &used);
         let name = if taken(&wanted) { rf_win::remote::kept_name(&wanted, c.src_dir, &taken) } else { wanted };
+        used.insert(key(&name));
         plan.push((c.src, name));
     }
     Some(plan)
@@ -3573,6 +3595,23 @@ mod tests {
         assert_eq!(upload_planned(plan(), &AtomicBool::new(false), |_, _| Ok(())).unwrap().unwrap().len(), 2);
     }
 
+    #[test]
+    fn an_upload_keeps_same_named_files_from_different_folders() {
+        use rf_core::{Entry, EntryKind};
+        let sources = ["one/report.txt", "two/report.txt", "three/report (2).txt", "four/REPORT.TXT"].map(std::path::PathBuf::from);
+        let names = |url: &str, there: &[Entry]| {
+            let key = |n: &str| rf_win::remote::name_key(url, n);
+            let plan = plan_upload(&sources, std::path::Path::new(url), there, &key, &|list| {
+                Some(vec![Resolve::Replace; list.len()])
+            }).unwrap();
+            sources.each_ref().map(|s| plan.iter().find(|(p, _)| p == s).unwrap().1.clone())
+        };
+        assert_eq!(names("sftp://h/", &[]), ["report.txt", "report (3).txt", "report (2).txt", "REPORT.TXT"]);
+        assert_eq!(names("ftp://h/", &[]), ["report.txt", "report (3).txt", "report (2).txt", "REPORT (4).TXT"]);
+        let there = ["report.txt", "report (3).txt"].map(|n| Entry::new(n, EntryKind::File, 1, 0, 0, 0));
+        assert_eq!(names("ftp://h/", &there), ["report.txt", "report (4).txt", "report (2).txt", "REPORT (5).TXT"]);
+    }
+
     /// An upload onto a server asks about the names already there, as a copy on this PC does (#1716: it wrote over them).
     #[test]
     fn an_upload_asks_about_names_already_on_the_server() {
@@ -3594,7 +3633,7 @@ mod tests {
             Entry::new("docs", EntryKind::Dir, 0, 0, 0, 0),
             Entry::new("NEW.TXT", EntryKind::File, 9, 0, 0, 0),
         ];
-        let exact = |a: &str, b: &str| a == b;
+        let exact = |n: &str| n.to_string();
         let sources: Vec<_> = ["a.txt", "new.txt", "b.txt", "c.txt", "d.txt", "docs"].iter().map(|n| src(n)).collect();
         let asked = std::cell::RefCell::new(Vec::new());
         let ask = |list: &[rf_win::fastcopy::Conflict]| {
@@ -3622,7 +3661,7 @@ mod tests {
         // a cancelled question sends nothing
         assert!(plan_upload(&sources, dest, &there, &exact, &|_| None).is_none());
         // on FTP the case does not tell names apart: new.txt is asked about too
-        let any_case = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
+        let any_case = |n: &str| n.to_lowercase();
         let n = std::cell::Cell::new(0);
         let count = |list: &[rf_win::fastcopy::Conflict]| {
             n.set(list.len());
