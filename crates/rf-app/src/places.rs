@@ -1602,7 +1602,8 @@ fn follow_path(cx: &mut App, from: &std::path::Path, to: Option<&std::path::Path
 }
 
 /// Everything in the settings that follows a folder: the pins, their names, the sidebar's folder groups and the folders of the
-/// projects that are not open. Whether any did.
+/// projects that are not open; and when it was renamed or moved, the folders listed with the drives, their pictures and the folder
+/// aliases. Whether any did.
 fn follow_in(s: &mut crate::settings::Settings, from: &std::path::Path, to: Option<&std::path::Path>) -> bool {
     let mut changed = crate::projects::follow(s, from, to);
     if let Some(next) = crate::sidebar_groups::after_move(&s.sidebar_groups, from, to) {
@@ -1616,6 +1617,23 @@ fn follow_in(s: &mut crate::settings::Settings, from: &std::path::Path, to: Opti
     if let Some(next) = s.pinned.as_ref().and_then(|list| pins_after(list, from, to)) {
         s.pinned = Some(next);
         changed = true;
+    }
+    // (a deleted folder keeps these: they were set by hand, and the folder may come back)
+    if let Some(to) = to {
+        if let Some(next) = pins_after(&s.drive_places, from, Some(to)) {
+            s.drive_places = next;
+            changed = true;
+        }
+        if let Some(next) = pin_names_after(&s.drive_place_icons, from, Some(to)) {
+            s.drive_place_icons = next;
+            changed = true;
+        }
+        for folder in s.folder_aliases.values_mut() {
+            if let Some(next) = pins_after(std::slice::from_ref(folder), from, Some(to)).and_then(|moved| moved.into_iter().next()) {
+                *folder = next;
+                changed = true;
+            }
+        }
     }
     changed
 }
@@ -1855,6 +1873,22 @@ mod pins_follow_tests {
         );
         assert_eq!(pins_after(&pins, Path::new(r"C:\a\Wor"), None), None, "a name that only starts the same is another folder");
         assert_eq!(pins_after(&pins, Path::new(r"E:\x"), None), None);
+    }
+
+    #[test]
+    fn places_among_the_drives_and_aliases_follow_a_rename_and_stay_after_a_delete() {
+        let p = |name: &str| Path::new("top").join(name);
+        let mut s = crate::settings::Settings {
+            drive_places: vec![p("a"), p("b")],
+            drive_place_icons: vec![(p("a"), "phone".into())],
+            folder_aliases: [("in".to_string(), p("a").join("inner")), ("b".to_string(), p("b"))].into(),
+            ..Default::default()
+        };
+        assert!(!super::follow_in(&mut s, &p("a"), None), "deleted: kept");
+        assert!(super::follow_together(&mut s, &[(p("a"), p("b")), (p("b"), p("a"))]));
+        assert_eq!(s.drive_places, [p("b"), p("a")]);
+        assert_eq!(s.drive_place_icons, [(p("b"), "phone".to_string())]);
+        assert_eq!(s.folder_aliases, [("in".to_string(), p("b").join("inner")), ("b".to_string(), p("a"))].into());
     }
 
     #[test]
