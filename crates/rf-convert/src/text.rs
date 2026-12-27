@@ -420,6 +420,12 @@ fn html_to_plain(html: &str) -> String {
         rest = &rest[gt + 1..];
         let closing = tag.starts_with('/');
         let name: String = tag.trim_start_matches('/').chars().take_while(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
+        // (what a script or a style holds is no HTML: the "<" of "i<n" is no tag, and only its own end tag ends it)
+        if !closing && !tag.ends_with('/') && matches!(name.as_str(), "script" | "style") {
+            let end = format!("</{name}");
+            rest = rest.as_bytes().windows(end.len()).position(|w| w.eq_ignore_ascii_case(end.as_bytes())).map_or("", |at| &rest[at..]);
+            continue;
+        }
         if let Some(s) = &skip {
             if closing && name == *s {
                 skip = None;
@@ -603,6 +609,14 @@ mod tests {
             // (a non-breaking space is a space in plain text)
             "Heading\n\nOne two three & four five € A\n\n- a\n- b bold\n\n1\t2\n\n  keep\n    this\n\nafter\nline\n"
         );
+    }
+
+    #[test]
+    fn a_less_than_sign_in_a_script_does_not_swallow_the_page() {
+        assert_eq!(html_to_plain("<p>a</p><script>for (i=0;i<n;i++) {}</script><p>b</p>"), "a\n\nb\n");
+        assert_eq!(html_to_plain("<p>a</p><SCRIPT>if (x<y) { s = '<!--' }</Script >b"), "a\n\nb\n");
+        assert_eq!(html_to_plain("<head><style>p::before{content:'<'}</style></head><body>b</body>"), "b\n");
+        assert_eq!(html_to_plain("a<script>never closed <b>"), "a\n");
     }
 
     #[test]
