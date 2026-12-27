@@ -21,14 +21,20 @@ fn noun(n: usize) -> String {
 /// The text of spans: a link's address after its words when they differ, hard breaks as line ends.
 fn plain_spans(spans: &[Span]) -> String {
     let mut out = String::new();
-    for s in spans {
+    // (a link with a bold word in it is several spans: its address stands once, after the last of them)
+    let mut words = String::new();
+    for (i, s) in spans.iter().enumerate() {
         out.push_str(&s.text);
-        if let Some(url) = &s.link {
-            let bare = url.trim_start_matches("mailto:");
-            if s.text.trim() != bare && !url.starts_with('#') {
-                let _ = write!(out, " ({url})");
-            }
+        let Some(url) = &s.link else { continue };
+        words.push_str(&s.text);
+        if spans.get(i + 1).is_some_and(|next| next.link == s.link) {
+            continue;
         }
+        let bare = url.trim_start_matches("mailto:");
+        if words.trim() != bare && !url.starts_with('#') {
+            let _ = write!(out, " ({url})");
+        }
+        words.clear();
     }
     out
 }
@@ -878,6 +884,12 @@ mod tests {
         let t = txt(&d, &mut Vec::new());
         assert!(t.starts_with("Başlık İğş\n\nBir kalın, eğik ve kod ile bağlantı (https://example.com/a). İkinci satır.\n"), "{t}");
         assert!(t.contains("- iki\n  1. alt bir\n  2. alt iki\n"), "{t}");
+    }
+
+    #[test]
+    fn a_link_with_a_bold_word_gives_its_address_once_in_text() {
+        let doc = doc_read::markdown("See [the **new** docs](https://a.com), [**https**://b.com](https://b.com) and [x](https://c.com)[y](https://d.com).", None);
+        assert_eq!(txt(&doc, &mut Vec::new()), "See the new docs (https://a.com), https://b.com and x (https://c.com)y (https://d.com).\n");
     }
 
     #[test]
