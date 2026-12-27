@@ -300,7 +300,7 @@ fn tar_walk(kind: Kind, archive: &Path, each: &mut dyn FnMut(Member, &mut dyn Re
         let mut e = e.context(crate::tr::tr("Tar girdisi okunamadı"))?;
         let name = String::from_utf8_lossy(&e.path_bytes()).into_owned();
         let t = e.header().entry_type();
-        if t.is_dir() || t.is_file() || t.is_contiguous() {
+        if t.is_dir() || t.is_file() || t.is_contiguous() || t.is_gnu_sparse() {
             let Some(rel) = sanitize(&name)? else { continue };
             let mtime = e.header().mtime().ok().and_then(tar_mtime);
             let m = Member { name: path_name(&rel), is_dir: t.is_dir(), size: if t.is_dir() { 0 } else { e.size() }, mtime };

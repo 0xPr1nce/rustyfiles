@@ -922,7 +922,7 @@ fn list_stored(path: &Path, opts: &Options) -> Result<Vec<(usize, ArchiveEntry)>
                 anyhow::ensure!(out.len() < LIST_TAR_MAX, crate::tr::tr("Tar arşivinde çok fazla girdi var"));
                 let h = e.header();
                 let t = h.entry_type();
-                if !(t.is_file() || t.is_dir() || t.is_contiguous()) {
+                if !(t.is_file() || t.is_dir() || t.is_contiguous() || t.is_gnu_sparse()) {
                     continue;
                 }
                 // `tar -cf a.tar ./a.log` stores "./a.log" (and a bare "./" root entry): without the "./" the view
@@ -937,7 +937,7 @@ fn list_stored(path: &Path, opts: &Options) -> Result<Vec<(usize, ArchiveEntry)>
                     i,
                     ArchiveEntry {
                         path: name.to_string(),
-                        size: if t.is_dir() { 0 } else { h.size().unwrap_or(0) },
+                        size: if t.is_dir() { 0 } else { e.size() },
                         packed: 0,
                         is_dir: t.is_dir(),
                         modified_ms: h.mtime().ok().and_then(tar_mtime).map_or(0, mtime_ms),
@@ -1978,9 +1978,10 @@ fn extract_tar(
                 if let Some(rel) = sanitize(&name)? {
                     ex.dir(&rel, &name, None, mode)?;
                 }
-            } else if t.is_file() || t.is_contiguous() {
+            } else if t.is_file() || t.is_contiguous() || t.is_gnu_sparse() {
                 let Some(rel) = sanitize(&name)? else { continue };
-                let size = e.header().size().unwrap_or(u64::MAX);
+                // (the entry's own size: the header has none for a file over 8 GB in some tars, and only the packed one for a file with holes)
+                let size = e.size();
                 if !ex.only.wants(&rel) {
                     // not selected: the tar reader skips its data
                     continue;
@@ -4006,6 +4007,62 @@ mod tests {
         e.has_last_modified_date = true;
         e.last_modified_date = u64::MAX.into();
         assert_eq!(nt_mtime(&e), None);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// A file with holes (`tar -S`), whose header tells where its pieces belong, and one whose size is in a record beside the header,
+    /// as bsdtar and Python write files over 8 GB: both were left out or came out wrong without a word.
+    #[test]
+    fn a_tar_keeps_its_sparse_files_and_the_sizes_beside_a_header() {
+        let d = tmp("tarsizes");
+        let arch = d.join("a.tar");
+        let mut tb = tar::Builder::new(File::create(&arch).unwrap());
+        // 512 bytes at 0, a hole, 5 bytes at 4096
+        let mut h = tar::Header::new_gnu();
+        h.set_path("disk.img").unwrap();
+        h.set_entry_type(tar::EntryType::GNUSparse);
+        h.set_mode(0o644);
+        h.set_size(517);
+        let g = h.as_gnu_mut().unwrap();
+        for (s, (at, len)) in g.sparse.iter_mut().zip([(0u64, 512u64), (4096, 5)]) {
+            s.offset.copy_from_slice(format!("{at:011o}\0").as_bytes());
+            s.numbytes.copy_from_slice(format!("{len:011o}\0").as_bytes());
+        }
+        g.realsize.copy_from_slice(format!("{:011o}\0", 4101).as_bytes());
+        h.set_cksum();
+        let mut packed = vec![b'a'; 512];
+        packed.extend_from_slice(b"tail!");
+        tb.append(&h, &packed[..]).unwrap();
+        // the header says 0 bytes, the record before it 11
+        tb.append_pax_extensions([("size", &b"11"[..])]).unwrap();
+        let mut h = tar::Header::new_ustar();
+        h.set_path("big.bin").unwrap();
+        h.set_mode(0o644);
+        h.set_size(0);
+        h.set_cksum();
+        tb.append(&h, &b"hello there"[..]).unwrap();
+        let mut h = tar::Header::new_gnu();
+        h.set_mode(0o644);
+        h.set_size(4);
+        tb.append_data(&mut h, "last.txt", &b"last"[..]).unwrap();
+        tb.into_inner().unwrap();
+
+        let mut disk = vec![b'a'; 512];
+        disk.resize(4096, 0);
+        disk.extend_from_slice(b"tail!");
+        let check = |arch: &Path, out: &str| {
+            let sizes: Vec<(String, u64)> = list(arch).unwrap().into_iter().map(|e| (e.path, e.size)).collect();
+            assert_eq!(sizes, [("disk.img".to_string(), 4101), ("big.bin".to_string(), 11), ("last.txt".to_string(), 4)]);
+            let out = d.join(out);
+            extract(arch, &out, &mut |_| {}, &|| false).unwrap();
+            assert!(fs::read(out.join("disk.img")).unwrap() == disk);
+            assert_eq!(fs::read(out.join("big.bin")).unwrap(), b"hello there");
+            assert_eq!(fs::read(out.join("last.txt")).unwrap(), b"last");
+        };
+        check(&arch, "as made");
+        create_dir(&arch, "", "new", &Options::default(), &mut |_| {}, &|| false).unwrap();
+        delete(&arch, &["new".into()], &Options::default(), &mut |_| {}, &|| false).unwrap();
+        check(&arch, "changed");
         let _ = fs::remove_dir_all(&d);
     }
 
