@@ -92,7 +92,7 @@ fn txt_lines(blocks: &[Block], pictures: &mut usize, tight: bool) -> Vec<String>
 fn md_escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 8);
     for c in text.chars() {
-        if matches!(c, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '|' | '~') {
+        if matches!(c, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '|' | '~' | '&') {
             out.push('\\');
         }
         out.push(c);
@@ -866,6 +866,14 @@ mod tests {
         assert_eq!(texts(&d), texts(&back), "{md}");
         assert_eq!(back.blocks.len(), 2);
         assert!(back.blocks.iter().all(|b| matches!(b, Block::Para(_))));
+    }
+
+    #[test]
+    fn a_character_reference_in_a_document_stays_as_written_in_markdown() {
+        let doc = Document { blocks: vec![Block::Para(vec![Span::plain("write &copy; for a & b")])], ..Document::default() };
+        let md = markdown(&doc, &mut Vec::new());
+        let Block::Para(p) = &doc_read::markdown(&md, None).blocks[0] else { panic!("{md}") };
+        assert_eq!(spans_text(p), "write &copy; for a & b", "{md}");
     }
 
     #[test]
