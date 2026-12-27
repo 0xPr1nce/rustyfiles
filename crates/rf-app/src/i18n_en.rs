@@ -1740,7 +1740,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Yeni temalar", "New themes"),
     ("Bu dosyada temalar da var. Yalnızca dosyaya güveniyorsan al:", "This file also brings themes. Take them only if you trust the file:"),
     ("Ayarlar dışa aktarılamadı", "The settings could not be exported"),
-    ("Ayarlar dışa aktarıldı. Bir temanın kullanamadığı şu dosyalar dışarıda kaldı:", "The settings were exported. These files, which no theme can use, were left out:"),
+    ("Ayarlar dışa aktarıldı. Bir temanın kullanamadığı şu dosyalar dışarıda kaldı:", "The settings were exported. These files of your themes were left out:"),
     ("Ayarlar alındı. Şu temalar alınamadı, ayrıntı günlükte:", "The settings were imported. These themes could not be; the log has the details:"),
     ("Genel", "General"),
     ("Eylemler", "Actions"),

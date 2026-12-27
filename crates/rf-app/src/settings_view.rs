@@ -10024,7 +10024,7 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
                     let table = toml::Table::try_from(&s).unwrap_or_default();
                     let text = crate::settings_transfer::export_text(&table, dialogs, &crate::settings_transfer::profile())?;
                     match crate::themes::dir().filter(|_| crate::settings_bundle::is_bundle(&path)) {
-                        Some(root) => crate::settings_bundle::write(&path, &text, &root, &crate::themes::list()),
+                        Some(root) => crate::settings_bundle::write(&path, &text, &root, &crate::themes::read_list(&root)?),
                         None => Ok(std::fs::write(&path, text).map(|_| Vec::new())?),
                     }
                 });
@@ -10189,7 +10189,8 @@ fn program_key_name(key: &str) -> &'static str {
         "ferry_enabled" | "ferry_visibility" | "ferry_auto_accept_trusted" => t!("Ferry"),
         "dock_task_manager_program" => t!("Dock'ta Görev Yöneticisi"),
         "state_api" => t!("Betikler açık klasörleri okuyabilsin"),
-        "pinned" | "startup_pages" | "new_tab_folder" | "folder_aliases" => t!("Başka bir bilgisayardaki klasörler"),
+        k if crate::settings_transfer::FOLDER_KEYS.contains(&k) => t!("Başka bir bilgisayardaki klasörler"),
+        "beta_updates" => t!("Güncelleme kanalı"),
         _ => t!("Kurulu tema"),
     }
 }
