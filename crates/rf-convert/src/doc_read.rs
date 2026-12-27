@@ -1517,15 +1517,30 @@ fn docx_picture(drawing: roxmltree::Node<'_, '_>, images: &mut Vec<Image>, cx: &
     }
 }
 
+/// The rows of a table or the cells of a row, those inside a content control (a form's field: `sdt`) too, in their order.
+fn docx_parts<'a, 'i>(parent: roxmltree::Node<'a, 'i>, name: &str, out: &mut Vec<roxmltree::Node<'a, 'i>>) {
+    for c in parent.children().filter(|c| c.is_element()) {
+        match c.tag_name().name() {
+            n if n == name => out.push(c),
+            "sdt" | "sdtContent" | "customXml" => docx_parts(c, name, out),
+            _ => {}
+        }
+    }
+}
+
 fn docx_table(tbl: roxmltree::Node<'_, '_>, cx: &mut DocxCx) -> Option<Block> {
     let mut rows = Vec::new();
     let mut header = false;
-    for (i, tr) in tbl.children().filter(|c| is_el(*c, "tr")).enumerate() {
+    let mut trs = Vec::new();
+    docx_parts(tbl, "tr", &mut trs);
+    for (i, tr) in trs.into_iter().enumerate() {
         if i == 0 {
             header = tr.children().find(|c| is_el(*c, "trPr")).is_some_and(|p| p.children().any(|c| is_el(c, "tblHeader")));
         }
         let mut cells = Vec::new();
-        for tc in tr.children().filter(|c| is_el(*c, "tc")) {
+        let mut tcs = Vec::new();
+        docx_parts(tr, "tc", &mut tcs);
+        for tc in tcs {
             if tc.children().find(|c| is_el(*c, "tcPr")).is_some_and(|p| p.children().any(|c| is_el(c, "vMerge") || (is_el(c, "gridSpan") && attr(c, "val") != Some("1")))) {
                 cx.lost.other("merged table cells are shown as single cells");
             }
@@ -1806,6 +1821,21 @@ fn odt_inline(parent: roxmltree::Node<'_, '_>, style: &Style, spans: &mut Vec<Sp
 mod tests {
     use super::*;
     use crate::doc::spans_text;
+
+    #[test]
+    fn a_word_table_keeps_the_cells_and_rows_of_a_form() {
+        use std::io::Write as _;
+        let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        z.start_file("word/document.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        let cell = |t: &str| format!("<w:tc><w:p><w:r><w:t>{t}</w:t></w:r></w:p></w:tc>");
+        let field = |x: String| format!("<w:sdt><w:sdtPr/><w:sdtContent>{x}</w:sdtContent></w:sdt>");
+        let rows = format!("<w:tr>{}{}</w:tr>{}", cell("Name"), field(cell("Ada")), field(format!("<w:tr>{}{}</w:tr>", cell("City"), cell("Rome"))));
+        write!(z, "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:tbl>{rows}</w:tbl></w:body></w:document>").unwrap();
+        let d = docx(&z.finish().unwrap().into_inner()).unwrap();
+        let Block::Table { rows, .. } = &d.blocks[0] else { panic!("{:?}", d.blocks) };
+        let text: Vec<Vec<String>> = rows.iter().map(|r| r.iter().map(|c| spans_text(c)).collect()).collect();
+        assert_eq!(text, [["Name", "Ada"], ["City", "Rome"]]);
+    }
 
     #[test]
     fn a_picture_on_a_server_is_not_fetched() {
