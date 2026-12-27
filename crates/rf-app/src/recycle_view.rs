@@ -863,7 +863,7 @@ impl RecycleView {
                 if v.activity.blocked() {
                     return;
                 }
-                // (a full bin takes many seconds, and with only its buttons grey the page looked as if nothing had begun, issue 6976)
+                // (issue 6976: busy only greys the buttons, so say what is happening until the report replaces it)
                 v.status = Some((t!("Geri Dönüşüm Kutusu boşaltılıyor…").to_string(), false));
                 v.activity.busy = true;
                 // (asked already: no Windows dialog, no progress window; verify counts before/after off the UI thread, issue 5160)
