@@ -198,6 +198,33 @@ fn numbered_name(name: &std::ffi::OsStr, n: u32) -> std::ffi::OsString {
     out
 }
 
+/// [`numbered_name`] with room left for the `.trashinfo` its record is called by: a name takes 255 bytes at most, and one near that is
+/// made shorter in the trash (the record holds the whole path, so it comes back under its own name).
+#[cfg(target_os = "linux")]
+fn trash_name(name: &std::ffi::OsStr, n: u32) -> std::ffi::OsString {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    const ROOM: usize = 255 - ".trashinfo".len();
+    let full = numbered_name(name, n);
+    if full.len() <= ROOM {
+        return full;
+    }
+    let path = Path::new(name);
+    let mut end = if n == 0 { Vec::new() } else { format!(" {n}").into_bytes() };
+    // (an "extension" that is most of the name is none)
+    let ext = path.extension().filter(|e| e.len() < 32);
+    if let Some(ext) = ext {
+        end.push(b'.');
+        end.extend_from_slice(ext.as_bytes());
+    }
+    let stem = if ext.is_some() { path.file_stem().unwrap_or(name) } else { name }.as_bytes();
+    let mut cut = stem.len().min(ROOM - end.len());
+    // (never inside a letter of more than one byte)
+    while cut > 0 && cut < stem.len() && stem[cut] & 0xC0 == 0x80 {
+        cut -= 1;
+    }
+    std::ffi::OsString::from_vec([&stem[..cut], &end[..]].concat())
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The trash directory itself (Linux only: this moves files around)
 // ---------------------------------------------------------------------------------------------------------------------
@@ -293,7 +320,7 @@ impl Trash {
         let text = format_trashinfo(&original, &deletion_date_now());
         let mut n = 0u32;
         let (unique, info_path) = loop {
-            let candidate = numbered_name(&name, n);
+            let candidate = trash_name(&name, n);
             n += 1;
             if std::fs::symlink_metadata(files.join(&candidate)).is_ok() {
                 continue;
@@ -797,6 +824,25 @@ mod linux_tests {
         assert_eq!(items.len(), 2);
         let second = items.iter().find(|i| i.name == "report 1.txt").unwrap();
         assert_eq!(second.original_path, absolute(&b.join("report.txt")));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_file_with_a_very_long_name_goes_to_the_trash_and_back() {
+        let (trash, root) = test_trash("long");
+        for (dir, name) in [("a", "n".repeat(255)), ("b", "n".repeat(255)), ("a", "ğ".repeat(125) + ".txt")] {
+            let file = root.join(dir).join(&name);
+            write_file(&file, dir);
+            trash.trash(&[file]).pop().unwrap().1.unwrap();
+        }
+        let items = trash.list().unwrap();
+        assert_eq!(items.len(), 3);
+        assert!(items.iter().any(|i| i.name.starts_with("ğğ") && i.name.ends_with("ğ.txt")), "the kind of file still shows");
+        assert!(trash.restore(&items).iter().all(|(_, r)| r.is_ok()));
+        for dir in ["a", "b"] {
+            assert_eq!(fs::read_to_string(root.join(dir).join("n".repeat(255))).unwrap(), dir);
+        }
+        assert!(root.join("a").join("ğ".repeat(125) + ".txt").is_file());
         let _ = fs::remove_dir_all(&root);
     }
 
