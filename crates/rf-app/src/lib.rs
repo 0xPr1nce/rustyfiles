@@ -403,8 +403,11 @@ pub(crate) fn file_dialogs_turned_off_by_hand() -> bool {
 }
 
 /// Brings the Open/Save dialog registration in line with this build. The registered DLL is a copy of the one next to this exe,
-/// kept at a stable path outside the install folder (`%LocalAppData%\rustyfiles\dialog\rustyfiles_dialog.dll`) so MSIX apps that
+/// kept at a stable path outside the install folder (`%LocalAppData%\rustyfiles-dialog\rustyfiles_dialog.dll`) so MSIX apps that
 /// cache COM registrations in private registry hives don't break when an update deletes the previous version's folder (issue 5600).
+/// The folder is not under `%LocalAppData%\rustyfiles`: that is the installed program's own, and an uninstall, or a user who deletes
+/// it, took the DLL away while a registration still named it. No app could open a file any more (Ctrl+O in Notepad did nothing). A
+/// DLL that finds no rustyfiles shows Windows' own dialog, so it stays when rustyfiles goes.
 /// On update, a previous DLL is renamed aside into a retired subfolder before the new one takes its place, so apps that still have
 /// it loaded don't block the update and still find `rustyfiles-exe.txt` beside it. Next to the copy, `rustyfiles-exe.txt` tells
 /// the DLL which rustyfiles to start.
@@ -415,13 +418,18 @@ pub(crate) fn file_dialogs_turned_off_by_hand() -> bool {
 /// instead, is removed. Returns whether the registration changed.
 pub(crate) fn dialog_registration(mode: DialogReg) -> anyhow::Result<bool> {
     use rf_win::dialog_reg as reg;
-    let root = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or_else(|| anyhow::anyhow!("no LOCALAPPDATA"))?).join("rustyfiles").join("dialog");
+    let local = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or_else(|| anyhow::anyhow!("no LOCALAPPDATA"))?);
+    let root = local.join("rustyfiles-dialog");
+    // (where it was until 1.3.5-beta.2)
+    let former = local.join("rustyfiles").join("dialog");
     // nothing of ours registered and no copies kept: nothing to follow, and no folder is made (issue 657: the portable copy made
     // %LocalAppData%\rustyfiles at every start)
-    if mode == DialogReg::Follow && !root.exists() && !reg::any_ours(reg::CLASSES) {
+    if mode == DialogReg::Follow && !root.exists() && !former.exists() && !reg::any_ours(reg::CLASSES) {
         return Ok(false);
     }
     let _ = std::fs::create_dir_all(&root);
+    // (the DLL writes its log here, and makes no folder of its own in the user's profile)
+    let _ = std::fs::create_dir_all(local.join("rustyfiles"));
     let _lock = FileLock::take(&root.join(".lock"));
     let dll = if mode == DialogReg::Enable || reg::any_ours(reg::CLASSES) { dialog_copy(&root) } else { None };
     let mut changed = match (mode, &dll) {
@@ -440,6 +448,13 @@ pub(crate) fn dialog_registration(mode: DialogReg) -> anyhow::Result<bool> {
     let mut keep: Vec<PathBuf> = reg::registered_paths(reg::CLASSES).iter().filter_map(|p| std::path::Path::new(p).parent().map(PathBuf::from)).collect();
     keep.extend(dll.as_deref().and_then(|d| std::path::Path::new(d).parent().map(PathBuf::from)));
     delete_old_copies(&root, &keep);
+    if former.exists() {
+        // (a packaged app may still name the DLL at the former stable path from its own hive: that one is kept, as new as ours)
+        if former.join(reg::DLL_NAME).exists() {
+            let _ = dialog_copy(&former);
+        }
+        delete_old_copies(&former, &keep);
+    }
     Ok(changed)
 }
 

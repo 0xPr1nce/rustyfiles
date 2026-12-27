@@ -26,7 +26,7 @@ pub(crate) fn log(line: &str) {
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > 256 << 10) {
         let _ = std::fs::remove_file(&path);
     }
-    let _ = std::fs::create_dir_all(&dir);
+    // (no folder is made: after an uninstall this DLL may still be asked, and must not bring rustyfiles' folder back)
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let app = std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();

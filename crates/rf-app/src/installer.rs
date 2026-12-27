@@ -129,6 +129,8 @@ fn before_uninstall() {
     if rf_win::default_fm::is_enabled(classes) {
         let _ = rf_win::default_fm::disable(classes);
     }
+    // (its DLL stays, outside the install folder: a packaged app can keep the registration in a hive of its own, and without the DLL
+    // that app opens no file dialog any more; see `dialog_registration`)
     let _ = rf_win::dialog_reg::disable(rf_win::dialog_reg::CLASSES);
     // "rustyfiles as the Windows shell": the next sign-in starts Explorer again, and so does this session when we were its shell
     // (issue 1086: the value stayed and named a file the uninstall had deleted)
@@ -1325,7 +1327,7 @@ mod important_tests {
 
 #[cfg(test)]
 mod waiting_tests {
-    use super::newer_than_waiting;
+    use super::{channel_takes, newer_than_waiting};
 
     /// A release that came out after an update was downloaded replaces it; the same or an older one does not (the user, 2026-12-08).
     #[test]
