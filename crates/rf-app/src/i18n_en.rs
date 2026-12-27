@@ -2422,6 +2422,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Kullanılamıyor", "Unavailable"),
     ("Pil tasarrufu", "Battery saver"),
     ("Şarj oluyor", "Charging"),
+    ("Pil azaldı", "Low battery"),
+    ("Pilde", "On battery"),
     ("Daha yuvarlak Başlat logosu", "Rounder Start logo"),
     ("Başlat düğmesindeki logonun dış köşeleri belirgin biçimde yuvarlatılır.", "The outer corners of the Start button's logo are clearly rounded."),
     ("Prize takılı", "Plugged in"),
