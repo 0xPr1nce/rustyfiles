@@ -4,7 +4,7 @@
 //!
 //! What is read: VEVENTs with SUMMARY, LOCATION, DTSTART / DTEND (or DURATION in whole days), all-day or timed; RRULE with FREQ
 //! DAILY / WEEKLY / MONTHLY / YEARLY, INTERVAL, COUNT, UNTIL, WKST, BYDAY ("the second Monday" and "the last Friday" too), BYMONTHDAY,
-//! BYMONTH and BYSETPOS; EXDATE; a RECURRENCE-ID that moves or changes one occurrence; STATUS:CANCELLED. Not read (yet): time zones by
+//! BYMONTH and BYSETPOS; RDATE and EXDATE; a RECURRENCE-ID that moves or changes one occurrence; STATUS:CANCELLED. Not read (yet): time zones by
 //! name (a TZID time is taken as the PC's own local time, which is right for most people's own calendars), BYYEARDAY, BYWEEKNO.
 
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Weekday};
@@ -89,6 +89,8 @@ pub struct Occurrence {
 
 /// The longest stretch a whole-day event is shown over (a broken DTEND must not fill years).
 const MAX_SPAN_DAYS: i64 = 366;
+/// The most dates read from one RDATE line.
+const MAX_ADDED: usize = 1_000;
 /// The most steps a rule is followed for (a daily rule from 1990 still reaches today; a broken rule cannot run for ever).
 const MAX_STEPS: u32 = 50_000;
 
@@ -96,6 +98,7 @@ const MAX_STEPS: u32 = 50_000;
 pub fn parse(text: &str) -> Vec<Event> {
     let mut events = Vec::new();
     let mut moved: Vec<(String, When)> = Vec::new();
+    let mut extra: Vec<(Event, When)> = Vec::new();
     let mut cur: Option<Draft> = None;
     // the part of an event being passed over, by name: a reminder (VALARM) has a SUMMARY, a UID and a DURATION of its own, which
     // took the event's place (a reminder by mail named its event "Alarm notification")
@@ -129,6 +132,9 @@ pub fn parse(text: &str) -> Vec<Event> {
                         rule: if d.recurrence_id.is_some() { None } else { d.rule },
                         except: d.except,
                     });
+                    if let Some(e) = events.last().filter(|_| d.recurrence_id.is_none()) {
+                        extra.extend(d.added.iter().map(|day| (e.clone(), *day)));
+                    }
                 }
             }
             ("END", Some(_)) if inner.as_ref().is_some_and(|part| value.eq_ignore_ascii_case(part)) => inner = None,
@@ -138,6 +144,16 @@ pub fn parse(text: &str) -> Vec<Event> {
             _ => {}
         }
     }
+    // the dates added to a series one by one (RDATE): each an event of its own, unless it was left out or moved, or the series has it
+    let alone: Vec<Event> = extra
+        .into_iter()
+        .filter(|(e, day)| *day != e.start && !e.except.contains(day) && !moved.iter().any(|(uid, m)| *uid == e.uid && m == day))
+        .filter(|(e, day)| {
+            let (first, day) = (e.start.local(0).0, day.local(0).0);
+            !e.rule.as_ref().is_some_and(|r| starts(first, r, r.until.map(|u| u.local(0).0), day).contains(&day))
+        })
+        .map(|(e, day)| e.moved_to(day))
+        .collect();
     // the occurrences a RECURRENCE-ID replaced (or cancelled) leave their series
     for e in events.iter_mut().filter(|e| e.rule.is_some()) {
         for (uid, day) in &moved {
@@ -146,7 +162,25 @@ pub fn parse(text: &str) -> Vec<Event> {
             }
         }
     }
+    events.extend(alone);
     events
+}
+
+impl Event {
+    /// The same event, once, beginning at `start`.
+    fn moved_to(&self, start: When) -> Event {
+        let naive = |w: When| match w {
+            When::Day(d) => d.and_time(NaiveTime::MIN),
+            When::Local(t) | When::Utc(t) => t,
+        };
+        let by = naive(start) - naive(self.start);
+        let end = self.end.and_then(|end| match end {
+            When::Day(d) => d.checked_add_signed(by).map(When::Day),
+            When::Local(t) => t.checked_add_signed(by).map(When::Local),
+            When::Utc(t) => t.checked_add_signed(by).map(When::Utc),
+        });
+        Event { start, end, end_day: self.end_day.and_then(|d| d.checked_add_signed(by)), rule: None, except: Vec::new(), ..self.clone() }
+    }
 }
 
 #[derive(Default)]
@@ -160,6 +194,7 @@ struct Draft {
     duration_days: Option<i64>,
     rule: Option<Rule>,
     except: Vec<When>,
+    added: Vec<When>,
     recurrence_id: Option<When>,
     cancelled: bool,
 }
@@ -191,6 +226,8 @@ impl Draft {
                     }
                 }
             }
+            // (a period, "start/end", begins at its start)
+            "RDATE" => self.added.extend(value.split(',').take(MAX_ADDED).filter_map(|part| when(params, part.split('/').next()?))),
             "RECURRENCE-ID" => self.recurrence_id = when(params, value),
             _ => {}
         }
@@ -606,6 +643,24 @@ BEGIN:VEVENT\nUID:g\nSUMMARY:Dentist (moved)\nRECURRENCE-ID;VALUE=DATE:20261208\
         // a reminder that is never closed ends with its event
         let two = parse("BEGIN:VEVENT\nSUMMARY:a\nDTSTART:20261201T090000\nBEGIN:VALARM\nSUMMARY:x\nEND:VEVENT\nBEGIN:VEVENT\nSUMMARY:b\nDTSTART:20261202T090000\nEND:VEVENT\n");
         assert_eq!(two.iter().map(|e| e.summary.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+    }
+
+    #[test]
+    fn dates_added_to_a_series_are_shown() {
+        let ics = "BEGIN:VEVENT\nUID:r\nSUMMARY:Match\nDTSTART:20261205T180000\nDTEND:20261205T200000\nRRULE:FREQ=WEEKLY;COUNT=2\n\
+RDATE:20261205T180000,20261209T200000,20261212T180000\nRDATE:20261216T180000,20261217T180000\nEXDATE:20261217T180000\nEND:VEVENT\n\
+BEGIN:VEVENT\nUID:r\nSUMMARY:Match (moved)\nRECURRENCE-ID:20261216T180000\nDTSTART:20261218T180000\nEND:VEVENT\n\
+BEGIN:VEVENT\nUID:t\nSUMMARY:Trip\nDTSTART;VALUE=DATE:20261201\nDTEND;VALUE=DATE:20261203\nRDATE;VALUE=DATE:20261220\nEND:VEVENT\n";
+        let events = parse(ics);
+        let on = |name: &str| {
+            let of: Vec<_> = events.iter().filter(|e| e.summary == name).cloned().collect();
+            occurrences(&of, d(2026, 12, 1), d(2026, 12, 31), 0)
+        };
+        let matches = on("Match");
+        assert_eq!(days(&matches), [d(2026, 12, 5), d(2026, 12, 9), d(2026, 12, 12)], "each once; not the one left out or moved");
+        assert_eq!(matches[1].time, NaiveTime::from_hms_opt(20, 0, 0), "at its own time");
+        assert_eq!(days(&on("Match (moved)")), [d(2026, 12, 18)]);
+        assert_eq!(days(&on("Trip")), [d(2026, 12, 1), d(2026, 12, 2), d(2026, 12, 20), d(2026, 12, 21)], "as long as the first");
     }
 
     /// A real calendar file named by RF_ICS_FILE (a published calendar saved to disk): every event read, the days of its first year
