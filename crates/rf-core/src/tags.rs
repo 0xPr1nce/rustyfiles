@@ -241,7 +241,7 @@ impl TagStore {
             v.path = if inside.is_empty() {
                 to.to_path_buf()
             } else {
-                PathBuf::from(format!("{}\\{}", to.to_string_lossy().trim_end_matches(['\\', '/']), inside.join("\\")))
+                to.join(inside.iter().collect::<PathBuf>())
             };
             // a stale item already at the new place keeps its tags too, as in `rekey`
             let e = self.items.entry(key(&v.path)).or_insert_with(|| Tagged { path: v.path.clone(), tags: Vec::new() });
@@ -436,7 +436,19 @@ mod tests {
         assert!(names(r"C:\Nothing").is_empty() && names(r"E:\").is_empty());
     }
 
+    /// On Linux the item's new path was written with backslashes, so its tag's list opened nothing.
     #[test]
+    fn an_item_in_a_renamed_folder_keeps_a_path_that_opens() {
+        let top = std::env::temp_dir();
+        let inside = |folder: &str| top.join(folder).join("Sub").join("deep.txt");
+        let mut s = TagStore::default();
+        s.toggle(&[inside("Work")], 5);
+        s.moved(&top.join("Work"), &top.join("Jobs"));
+        assert_eq!(s.paths_with(5)[0].as_os_str(), inside("Jobs").as_os_str());
+    }
+
+    #[test]
+    #[cfg_attr(not(windows), ignore = "Windows paths")]
     fn renaming_a_folder_keeps_the_tags_of_what_is_inside_it() {
         let p = |x: &str| PathBuf::from(x);
         let mut s = TagStore::default();
