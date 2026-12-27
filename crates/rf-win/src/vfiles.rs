@@ -285,14 +285,30 @@ pub struct Pasted {
     pub cancelled: bool,
 }
 
+/// Lazily registers a clipboard format once (only caching nonzero format IDs).
+fn cached_format(slot: &std::sync::atomic::AtomicU32, name: windows::core::PCWSTR) -> u16 {
+    let cached = slot.load(std::sync::atomic::Ordering::Relaxed);
+    if cached != 0 {
+        return cached as u16;
+    }
+    let fmt = unsafe { RegisterClipboardFormatW(name) };
+    if fmt != 0 {
+        slot.store(fmt, std::sync::atomic::Ordering::Relaxed);
+    }
+    fmt as u16
+}
+
 /// The two clipboard formats: the list and the contents.
 fn formats() -> (u16, u16) {
-    unsafe { (RegisterClipboardFormatW(w!("FileGroupDescriptorW")) as u16, RegisterClipboardFormatW(w!("FileContents")) as u16) }
+    static GROUP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    static CONTENTS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    (cached_format(&GROUP, w!("FileGroupDescriptorW")), cached_format(&CONTENTS, w!("FileContents")))
 }
 
 /// The ANSI form of the list (issue 5524).
 fn ansi_format() -> u16 {
-    unsafe { RegisterClipboardFormatW(w!("FileGroupDescriptor")) as u16 }
+    static ANSI: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    cached_format(&ANSI, w!("FileGroupDescriptor"))
 }
 
 /// Does the clipboard hold virtual files and no ordinary ones? (Files with paths are pasted as files: `clipboard::get_files`.)
