@@ -1114,6 +1114,14 @@ fn html_run(nodes: &[Node], out: &mut Vec<Block>, cur: &mut Vec<Span>, style: &S
     }
 }
 
+/// Puts an empty cell in each column from the end of `cells` on that a cell of a row above covers.
+fn skip_covered(covered: &mut [usize], cells: &mut Vec<Vec<Span>>) {
+    while let Some(rows) = covered.get_mut(cells.len()).filter(|rows| **rows > 0) {
+        *rows -= 1;
+        cells.push(Vec::new());
+    }
+}
+
 fn html_table(table: &El, style: &Style, cx: &mut HtmlCx) -> Option<Block> {
     fn rows_of<'a>(el: &'a El, out: &mut Vec<&'a El>, in_head: &mut bool, head_rows: &mut usize) {
         for k in &el.kids {
@@ -1134,6 +1142,8 @@ fn html_table(table: &El, style: &Style, cx: &mut HtmlCx) -> Option<Block> {
     let (mut rows_el, mut in_head, mut head_rows) = (Vec::new(), false, 0usize);
     rows_of(table, &mut rows_el, &mut in_head, &mut head_rows);
     let mut rows = Vec::new();
+    // column → the rows below that a cell above still covers
+    let mut covered: Vec<usize> = Vec::new();
     let mut first_all_th = false;
     for (i, tr) in rows_el.iter().enumerate() {
         let mut cells = Vec::new();
@@ -1147,7 +1157,15 @@ fn html_table(table: &El, style: &Style, cx: &mut HtmlCx) -> Option<Block> {
                     }
                     let mut inner = Vec::new();
                     html_blocks(&c.kids, &mut inner, style, false, cx);
+                    // (the cells after a merged one stay in their column, in its row and in those it reaches down into)
+                    skip_covered(&mut covered, &mut cells);
+                    let span = |name: &str| c.attr(name).and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(1).clamp(1, 1000);
+                    let (wide, down) = (span("colspan"), span("rowspan"));
+                    let col = cells.len();
                     cells.push(tidy_spans(flatten(inner)));
+                    cells.resize(col + wide, Vec::new());
+                    covered.resize(covered.len().max(col + wide), 0);
+                    covered[col..col + wide].fill(down - 1);
                 }
             }
         }
@@ -1155,6 +1173,7 @@ fn html_table(table: &El, style: &Style, cx: &mut HtmlCx) -> Option<Block> {
             first_all_th = all_th && !cells.is_empty();
         }
         if !cells.is_empty() {
+            skip_covered(&mut covered, &mut cells);
             rows.push(cells);
         }
     }
@@ -2007,6 +2026,14 @@ mod tests {
         let links: Vec<_> = p.iter().filter_map(|s| s.link.as_deref().map(|l| (s.text.as_str(), l))).collect();
         assert_eq!(links, [("the docs", "https://a.com"), ("Home", "https://b.com")]);
         assert!(matches!(&d.blocks[1], Block::Image(i) if i.width == 3 && i.alt == "a dot"), "{:?}", d.blocks);
+    }
+
+    #[test]
+    fn the_cells_after_a_merged_one_stay_in_their_column_in_a_web_page() {
+        let d = html("<table><tr><td colspan=2>wide<td rowspan=3>tall<tr><td rowspan=2>a<td>b<tr><td>c</table>", None);
+        let Block::Table { rows, .. } = &d.blocks[0] else { panic!("{:?}", d.blocks) };
+        let text: Vec<Vec<String>> = rows.iter().map(|r| r.iter().map(|c| spans_text(c)).collect()).collect();
+        assert_eq!(text, [["wide", "", "tall"], ["a", "b", ""], ["", "c", ""]]);
     }
 
     #[test]
