@@ -6823,7 +6823,7 @@ impl Workspace {
         }
         let pick = self.addr_sel.unwrap_or(0);
         if let Some(p) = self.addr_suggest.get(pick).cloned() {
-            let text = format!("{}\\", p.to_string_lossy().trim_end_matches('\\'));
+            let text = completed_text(&p);
             self.address.update(cx, |s, cx| s.set_value(text.clone(), window, cx));
             self.update_suggestions(text, cx);
         }
@@ -14129,6 +14129,24 @@ fn parse_location(text: &str) -> Option<Location> {
         return Some(place);
     }
     Some(Location::Path(p))
+}
+
+/// The address text once Tab took the folder `p`: its path with a separator at the end, so that its own folders are listed next.
+fn completed_text(p: &Path) -> String {
+    let text = p.to_string_lossy();
+    // (a backslash can be part of a name where paths start with a slash)
+    let sep = if text.starts_with('/') { '/' } else { '\\' };
+    format!("{}{sep}", text.trim_end_matches(sep))
+}
+
+#[cfg(test)]
+mod completed_text_tests {
+    #[test]
+    fn tab_ends_the_folder_with_the_separator_of_its_path() {
+        for (folder, text) in [("/home/me", "/home/me/"), ("/", "/"), ("/tmp/a\\", "/tmp/a\\/"), (r"C:\Users", "C:\\Users\\"), (r"C:\", "C:\\"), (r"\\nas\share", "\\\\nas\\share\\")] {
+            assert_eq!(super::completed_text(std::path::Path::new(folder)), text);
+        }
+    }
 }
 
 fn expand_env(s: &str) -> String {
