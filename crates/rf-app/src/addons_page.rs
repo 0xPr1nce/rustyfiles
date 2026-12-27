@@ -1300,7 +1300,8 @@ fn has_settings(id: &str) -> bool {
 /// hypersnip's drawing tools as its card shows them: read from its file the first time (true, its default, until then).
 fn hypersnip_tools(cx: &mut App) -> bool {
     let st = state(cx);
-    if st.hypersnip_tools.is_none() && !st.hypersnip_tools_reading {
+    // (not for Settings' search, which only wants the card's name: it left hypersnip out for this, and found nothing of it, issue 7007)
+    if st.hypersnip_tools.is_none() && !st.hypersnip_tools_reading && !crate::settings_view::collecting() {
         st.hypersnip_tools_reading = true;
         cx.spawn(async move |cx| {
             let on = cx.background_spawn(async { addons::hypersnip_tools() }).await;
@@ -2321,8 +2322,7 @@ pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
     let mut out = if collecting { vec![auto_update_card(p, cx), start_menu_card(p, cx)] } else { store(p, cx) };
     let manifest = state(cx).manifest.clone().and_then(Result::ok);
     for (id, sub) in PAGES {
-        // (hypersnip's drawing tools are read from its own file: not for every search)
-        if !has_page(sub) || (collecting && id == "hypersnip") {
+        if !has_page(sub) {
             continue;
         }
         crate::settings_view::part_at(out.len(), sub);
