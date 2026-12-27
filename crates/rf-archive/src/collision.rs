@@ -331,10 +331,14 @@ mod tests {
         ];
         let plan = plan(&entries, true);
         let names: Vec<Vec<&str>> = plan.iter().map(paths).collect();
-        assert!(names.contains(&vec![r"icons\appimage.ico", "icons/Appimage.ico"]), "{names:?}");
-        assert!(names.contains(&vec!["rapor.", "RAPOR_"]), "{names:?}");
         assert!(names.contains(&vec!["Café/CAFÉ.TXT", "café/café.txt"]), "{names:?}");
-        assert_eq!(plan.len(), 3);
+        // (elsewhere a backslash and a dot at the end are letters of a name like any other)
+        #[cfg(windows)]
+        {
+            assert!(names.contains(&vec![r"icons\appimage.ico", "icons/Appimage.ico"]), "{names:?}");
+            assert!(names.contains(&vec!["rapor.", "RAPOR_"]), "{names:?}");
+        }
+        assert_eq!(plan.len(), if cfg!(windows) { 3 } else { 1 });
     }
 
     #[test]
