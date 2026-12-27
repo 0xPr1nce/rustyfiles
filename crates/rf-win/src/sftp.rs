@@ -781,7 +781,11 @@ async fn put_tree(sftp: &SftpSession, local: &Path, remote: String, depth: u32) 
         return Err(sftp_error("SFTP upload", &remote, "folders too deep"));
     }
     if let Err(e) = sftp.create_dir(remote.as_str()).await {
-        // (already there: written into; anything else shows when its files fail)
+        // (already there: written into. Anything else is a failure at once: an empty folder has no file whose upload would fail, and a
+        // move then deleted the folder here)
+        if !sftp.metadata(remote.as_str()).await.is_ok_and(|m| m.is_dir()) {
+            return Err(sftp_error("SFTP upload", &remote, e));
+        }
         log::debug!("sftp mkdir {remote}: {e}");
     }
     for e in std::fs::read_dir(local)? {

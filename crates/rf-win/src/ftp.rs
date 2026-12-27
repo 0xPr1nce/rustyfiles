@@ -434,6 +434,21 @@ pub fn make_dir(dir_url: &str, name: &str) -> std::io::Result<()> {
     .map_err(|e| failed(crate::tr::tr("FTP klasör oluşturma"), e))
 }
 
+/// Whether the remote directory `dir_url` holds a directory `name` that can be entered.
+fn is_dir(dir_url: &str, name: &str) -> bool {
+    let Ok(u) = parsed(dir_url) else { return false };
+    let Ok((_s, conn)) = connect(&u) else { return false };
+    let path = join(&u.path, name);
+    match conn.utf8_name(&path) {
+        Ok(Some(n)) => unsafe { FtpSetCurrentDirectoryA(conn.h.0, PCSTR(n.as_ptr())) }.is_ok(),
+        Ok(None) => {
+            let w = wide(&path);
+            unsafe { FtpSetCurrentDirectoryW(conn.h.0, PCWSTR(w.as_ptr())) }.is_ok()
+        }
+        Err(_) => false,
+    }
+}
+
 fn safe_leaf_name(name: &str) -> std::io::Result<&str> {
     if name.is_empty()
         || name == "."
@@ -497,7 +512,11 @@ pub fn upload_tree_as(local: &Path, dir_url: &str, name: &str) -> std::io::Resul
     }
     let name = name.to_string();
     if let Err(e) = make_dir(dir_url, &name) {
-        // (already there: written into; anything else shows when its files fail)
+        // (already there: written into. Anything else is a failure at once: an empty folder has no file whose upload would fail, and a
+        // move then deleted the folder here)
+        if !is_dir(dir_url, &name) {
+            return Err(e);
+        }
         log::debug!("ftp mkdir {name}: {e}");
     }
     let inner = child_url(dir_url, &name);
