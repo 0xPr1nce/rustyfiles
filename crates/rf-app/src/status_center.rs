@@ -1361,12 +1361,8 @@ fn transfer_now(
                     None => &no_ask,
                 };
                 let Some(plan) = plan_upload(&sources, &dest, &there, &same, ask) else { return Ok(false) };
-                let Some(sent) = upload_planned(plan, &t, |s, name| rf_win::remote::upload_tree_as(s, &url, name))? else { return Ok(false) };
-                // (a move takes away here only what went up: what was skipped stays)
-                if kind == Transfer::Move && !sent.is_empty() {
-                    fileops::delete(&sent, false)?;
-                }
-                Ok(true)
+                let sent = upload_planned(plan, &t, |s, name| rf_win::remote::upload_tree_as(s, &url, name))?;
+                finish_upload(kind, sent, |paths| fileops::delete_tracked(paths, false, t))
             },
             Some(on_done),
             paste_window,
@@ -1830,7 +1826,7 @@ pub fn archive_progress_pub(t: &Tracker) -> impl FnMut(rf_archive::Progress) + '
     archive_progress(t)
 }
 
-/// Holds archive work while the card is paused. Cancel ends the hold at once so the
+/// Holds archive work and uploads while the card is paused. Cancel ends the hold at once so the
 /// archive engine sees it on its next check. WHY (issue 1951): archive work never read
 /// the paused flag. The card said paused while extraction ran on. Cancel pressed in
 /// that state had no visible effect until the work chose to stop by itself.
@@ -2258,6 +2254,7 @@ fn upload_planned(
     let total = plan.len() as u32;
     let mut sent = Vec::new();
     for (s, name) in plan {
+        wait_while_paused(&t.paused, &t.cancel);
         if t.cancel.load(Ordering::Relaxed) {
             return Ok(None);
         }
@@ -2265,7 +2262,23 @@ fn upload_planned(
         upload(&s, &name)?;
         sent.push(s);
     }
+    // An upload already under way runs to its end. A pause during the last one must still hold the local delete.
+    wait_while_paused(&t.paused, &t.cancel);
     Ok((!t.cancel.load(Ordering::Relaxed)).then_some(sent))
+}
+
+/// Only a move removes originals, and only those sent. Declining the delete (e.g. a file too big for the bin, #3806)
+/// cancels the move even though the server has its copy.
+fn finish_upload(
+    kind: Transfer,
+    sent: Option<Vec<std::path::PathBuf>>,
+    recycle: impl FnOnce(&[std::path::PathBuf]) -> anyhow::Result<bool>,
+) -> anyhow::Result<bool> {
+    match sent {
+        None => Ok(false),
+        Some(paths) if kind == Transfer::Move && !paths.is_empty() => recycle(&paths),
+        Some(_) => Ok(true),
+    }
 }
 
 /// What happens to the files whose names are taken where an archive is extracted: the question a copy asks, or what Settings says
@@ -3618,6 +3631,53 @@ mod tests {
             assert_eq!(up.last().map(String::as_str), Some(cancel_at), "nothing after it is sent");
         }
         assert_eq!(upload_planned(plan(), &tracker(), |_, _| Ok(())).unwrap().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn pausing_an_upload_holds_the_next_item_and_the_move_after_the_last() {
+        use super::{AtomicBool, Tracker, upload_planned};
+        use std::sync::{Arc, mpsc};
+        let t = Arc::new(Tracker::new(Box::new(|_, _, _| {}), AtomicBool::new(false).into()));
+        let worker = t.clone();
+        let (tx, rx) = mpsc::channel();
+        let work = std::thread::spawn(move || {
+            let plan = vec![("a".into(), "a".into()), ("b".into(), "b".into())];
+            let sent = upload_planned(plan, &worker, |_, name| {
+                worker.paused.store(true, Ordering::Relaxed);
+                tx.send(name.to_owned()).unwrap();
+                Ok(())
+            }).unwrap();
+            tx.send("finished".to_owned()).unwrap();
+            sent
+        });
+        let wait = Duration::from_secs(5);
+        for name in ["a", "b"] {
+            assert_eq!(rx.recv_timeout(wait).unwrap(), name);
+            assert_eq!(rx.recv_timeout(Duration::from_millis(120)), Err(mpsc::RecvTimeoutError::Timeout));
+            if name == "a" {
+                t.paused.store(false, Ordering::Relaxed);
+            } else {
+                t.cancel.store(true, Ordering::Relaxed);
+            }
+        }
+        assert_eq!(rx.recv_timeout(wait).unwrap(), "finished");
+        assert_eq!(work.join().unwrap(), None, "cancel while paused leaves both originals here");
+    }
+
+    #[test]
+    fn a_move_to_a_server_is_not_done_if_removing_the_originals_was_declined() {
+        use super::{Transfer, finish_upload};
+        let sent = vec![std::path::PathBuf::from("a")];
+        for recycled in [false, true] {
+            let done = finish_upload(Transfer::Move, Some(sent.clone()), |paths| {
+                assert_eq!(paths, sent);
+                Ok(recycled)
+            }).unwrap();
+            assert_eq!(done, recycled);
+        }
+        assert!(finish_upload(Transfer::Move, Some(Vec::new()), |_| panic!("everything was skipped")).unwrap());
+        assert!(finish_upload(Transfer::Copy, Some(sent), |_| panic!("a copy keeps the originals")).unwrap());
+        assert!(!finish_upload(Transfer::Move, None, |_| panic!("the upload was cancelled")).unwrap());
     }
 
     #[test]
