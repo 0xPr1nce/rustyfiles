@@ -184,8 +184,15 @@ fn plain_to_markdown(text: &str) -> String {
         } else {
             rest.to_string()
         };
-        // (four spaces of indent would make a code block: Markdown's non-breaking spaces keep the indent as it was)
-        let pad = if lead >= 4 { pad.replace(' ', "&#32;") } else { pad.to_string() };
+        // (four columns of indent, or a tab, would make a code block: written as references they keep the indent as it was; a line of
+        // spaces alone stays an empty line, which is what parts two paragraphs)
+        let pad = if rest.is_empty() {
+            String::new()
+        } else if lead >= 4 || pad.contains('\t') {
+            pad.replace(' ', "&#32;").replace('\t', "&#9;")
+        } else {
+            pad.to_string()
+        };
         out.push_str(&pad);
         out.push_str(&rest);
         let next_blank = lines.get(i + 1).is_none_or(|l| l.trim().is_empty());
@@ -550,6 +557,15 @@ mod tests {
         // "Şirket ığüşöç €5" as Notepad saved it before UTF-8 became its default
         let ansi = [0xDE, b'i', b'r', b'k', b'e', b't', b' ', 0xFD, 0xF0, 0xFC, 0xFE, 0xF6, 0xE7, b' ', 0x80, b'5'];
         assert_eq!(decode_text(&ansi), "Şirket ığüşöç €5");
+    }
+
+    #[test]
+    fn tabs_and_lines_of_spaces_keep_their_meaning_in_markdown() {
+        let text = "a\n\tb\n\n\tnot code\n  \tnor this\n      \nlast\n";
+        let md = convert_text(text, TextFormat::Txt, TextFormat::Md, "t").unwrap();
+        assert_eq!(convert_text(&md, TextFormat::Md, TextFormat::Txt, "t").unwrap(), "a\n\tb\n\n\tnot code\n  \tnor this\n\nlast\n", "{md}");
+        let html = convert_text(&md, TextFormat::Md, TextFormat::Html, "t").unwrap();
+        assert!(!html.contains("<pre>") && html.matches("<p>").count() == 3, "{html}");
     }
 
     #[test]
