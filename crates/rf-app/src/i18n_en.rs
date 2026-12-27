@@ -4094,6 +4094,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Açılma", "Opened"),
     ("Videolar kendiliğinden oynasın", "Play videos by themselves"),
     ("Önizleme panelinde seçilen video dosyaları kendiliğinden oynamaya başlar", "Video files selected in the preview pane start playing by themselves"),
+    ("Ses dosyaları kendiliğinden oynasın", "Play audio by themselves"),
+    ("Önizleme panelinde seçilen ses dosyaları kendiliğinden oynamaya başlar", "Audio files selected in the preview pane start playing by themselves"),
     ("Klavye dili değişince göster", "Show the keyboard language when it changes"),
     ("Videoları sessiz başlat", "Start videos muted"),
     ("Önizlemede video seçildiğinde ses kapalı başlar; oynatma denetiminden açabilirsiniz", "Videos start without sound when selected in preview; you can turn sound on in the playback controls"),

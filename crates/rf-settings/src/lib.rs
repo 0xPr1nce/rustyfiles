@@ -1413,6 +1413,8 @@ pub struct Settings {
     /// The preview pane lists what is in the selected folder (issue 4163). Off.
     pub preview_folder_contents: bool,
     pub preview_autoplay_video: bool,
+    /// Audio files selected in the preview pane start playing automatically (issue 6383). Off.
+    pub preview_autoplay_audio: bool,
     pub preview_narrow_mode: NarrowPreviewMode,
     pub renderer: RendererPref,
     pub restore_session: bool,
@@ -3221,6 +3223,7 @@ impl Default for Settings {
             preview_details: true,
             preview_folder_contents: false,
             preview_autoplay_video: false,
+            preview_autoplay_audio: false,
             preview_narrow_mode: NarrowPreviewMode::Hide,
             renderer: RendererPref::Auto,
             type_to_filter: false,
