@@ -188,8 +188,13 @@ pub fn read(dir: &Path, names: Vec<String>, cancel: Arc<AtomicBool>) -> Vec<(Str
     let dir = dir.to_path_buf();
     let stop = cancel.clone();
     let (tx, rx) = mpsc::sync_channel(1);
+    let asked = Instant::now();
     let job = move || {
         let mut out = Vec::new();
+        // (it waited behind a program that did not answer: nobody waits for this one any more, and it would ask that program again)
+        if cancel.load(Ordering::Relaxed) || asked.elapsed() >= LONGEST {
+            return;
+        }
         if let (Some(k), Some(folder)) = (keys(), folder_of(&dir)) {
             for name in names {
                 if cancel.load(Ordering::Relaxed) {
@@ -215,7 +220,6 @@ pub fn read(dir: &Path, names: Vec<String>, cancel: Arc<AtomicBool>) -> Vec<(Str
         return Vec::new();
     }
     // (a sync program that never answers holds only the thread above: the caller's is given back when the folder is left, or after a while)
-    let asked = Instant::now();
     loop {
         match rx.recv_timeout(Duration::from_millis(200)) {
             Ok(out) => return out,
