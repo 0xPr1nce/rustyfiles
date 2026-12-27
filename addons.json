@@ -789,6 +789,58 @@
         "https://raw.githubusercontent.com/SimplementJohn/RUSTY-RDC/v0.19.0/docs/images/rusty-files.png",
         "https://raw.githubusercontent.com/SimplementJohn/RUSTY-RDC/v0.19.0/docs/images/dock.png"
       ]
+    },
+    {
+      "id": "rustypad",
+      "name": "rustypad",
+      "version": "0.1.0",
+      "license": "MIT",
+      "by": "community",
+      "author": "thebefast6239",
+      "experimental": true,
+      "source": "https://github.com/thebefast6239/rustypad",
+      "files": {
+        "x64": {
+          "url": "https://github.com/thebefast6239/rustypad/releases/download/v0.1.0/rustypad-0.1.0-x64.zip",
+          "sha256": "d1d6b8dc28574082d88cecdad8d28852695efd3dbfabc86da5bcf45d143880bd",
+          "size": 6528740
+        }
+      },
+      "icon": "https://github.com/thebefast6239/rustypad/releases/download/v0.1.0/rustypad-256.png",
+      "summary": "A lightweight, native plain-text editor for Windows that follows RustyFiles' look.",
+      "description": "rustypad opens, edits and saves UTF-8 plain text with safe atomic saves, external-change detection, undo and redo, and unsaved-change prompts. It is an independent community add-on for RustyFiles: by default it follows look.json live (light, dark and Black themes, colours, accent, interface font and text size, language, and Solid, Mica, Mica Alt, Acrylic or HyperGlass window materials) and falls back to Windows' system look when started on its own. HyperGlass uses RustyFiles' rf-glass engine; when a material is unavailable it falls back to Acrylic or Solid. rustypad sends nothing over the network, has no telemetry, ads, accounts or self-updater, and makes no registry or system changes; settings and local recovery snapshots stay in %APPDATA%\\rustypad and %LOCALAPPDATA%\\rustypad. Local recovery protects unsaved text if the process is ended during an update or removal. The program is unsigned.",
+      "usage": "Install it, then press Open to start an empty document. rustypad also opens a file path passed on the command line. Settings are in %APPDATA%\\rustypad\\settings.json: Follow RustyFiles (default) or a local light/dark/Black theme; Word Wrap is in the View menu. Unsaved text is kept for local recovery if the process is ended before saving.",
+      "screenshots": [
+        "https://raw.githubusercontent.com/thebefast6239/rustypad/v0.1.0/docs/screenshots/rustypad-light.png",
+        "https://raw.githubusercontent.com/thebefast6239/rustypad/v0.1.0/docs/screenshots/rustypad-dark.png",
+        "https://raw.githubusercontent.com/thebefast6239/rustypad/v0.1.0/docs/screenshots/rustypad-black.png",
+        "https://raw.githubusercontent.com/thebefast6239/rustypad/v0.1.0/docs/screenshots/rustypad-glass.png"
+      ]
+    },
+    {
+      "id": "dockplay",
+      "name": "DockPlay",
+      "version": "0.1.1",
+      "license": "MIT",
+      "by": "community",
+      "author": "maximemchlt",
+      "experimental": true,
+      "source": "https://github.com/maximemchlt/dockplay",
+      "files": {
+        "x64": {
+          "url": "https://github.com/maximemchlt/dockplay/releases/download/v0.1.1/dockplay-0.1.1-x64.zip",
+          "sha256": "d13dda7972fe93d116226e52b4cabf9eaf274964cafc7f37589b68a5d3e0f4df",
+          "size": 429868
+        }
+      },
+      "uninstall": "--uninstall",
+      "icon": "https://github.com/maximemchlt/dockplay/releases/download/v0.1.1/dockplay-256.png",
+      "summary": "What is playing, in a small capsule beside the Dock's clock",
+      "description": "A capsule between the Dock's icons and its clock with the cover, the title and the artist of what is playing, and previous, play / pause and next. It shows and hides with the Dock, and is there only while a program has a Windows media session (Spotify, a browser, the Media Player). It is drawn with HyperGlass, like the Dock, and follows rustyfiles' theme, accent, font, text size and language (English and French). The main monitor only, with the Dock at the bottom or the top. It sends nothing over the network.",
+      "usage": "Install it, then Open it and play something: the capsule stands beside the Dock's clock. Right click it for Start with Windows (off until you turn it on) and Quit.",
+      "screenshots": [
+        "https://raw.githubusercontent.com/maximemchlt/dockplay/v0.1.1/assets/screenshot.png"
+      ]
     }
   ]
 }
