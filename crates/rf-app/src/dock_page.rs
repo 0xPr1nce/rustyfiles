@@ -1173,6 +1173,16 @@ fn tray_rows() -> Vec<Entry> {
             Control::Switch(|s| s.dock_tray_two_rows, |s, v| s.dock_tray_two_rows = v),
         ),
         e(
+            "dock-tray-chevron-left",
+            "dock_tray_chevron_left",
+            Tray,
+            Needs::TrayHost,
+            L::ChevronUp,
+            t!("Gizli simge okunu sola al"),
+            Some(t!("Taşma okunu (^) sabitlenmiş tepsi simgelerinin sağından soluna taşır.")),
+            Control::Switch(|s| s.dock_tray_chevron_left, |s, v| s.dock_tray_chevron_left = v),
+        ),
+        e(
             "dock-own-cc",
             "dock_own_control_centre",
             Tray,
@@ -2756,7 +2766,7 @@ mod tests {
         assert_eq!(ids(Section::AltTab), ["shell_own_switcher", "dock_switcher_hover_selects", "dock_switcher_glass", "dock_switcher_leave_grave"]);
         assert_eq!(ids(Section::Keys), ["dock_leave_win_shift_s", "dock_leave_win_v"]);
         assert_eq!(ids(Section::HyperTask), ["dock_hypertask"]);
-        assert_eq!(ids(Section::Tray), ["shell_tray_host", "dock_tray_all_icons", "dock_tray_compact", "dock_tray_two_rows", "dock_own_control_centre", "dock_monitor_brightness", "dock_volume_preview_sound", "dock_volume_mixer", "dock_volume_right_click_menu", "dock_cc_windows_button", "shell_volume_keys", "dock_own_calendar", "dock_calendar_weeks", "dock_calendar_url", "dock_own_notifications", "dock_clock_seconds", "dock_clock_hide_date", "dock_battery_level", "dock_battery_block", "dock_network_speed", "dock_show_desktop", "dock_language_hint"]);
+        assert_eq!(ids(Section::Tray), ["shell_tray_host", "dock_tray_all_icons", "dock_tray_compact", "dock_tray_two_rows", "dock_tray_chevron_left", "dock_own_control_centre", "dock_monitor_brightness", "dock_volume_preview_sound", "dock_volume_mixer", "dock_volume_right_click_menu", "dock_cc_windows_button", "shell_volume_keys", "dock_own_calendar", "dock_calendar_weeks", "dock_calendar_url", "dock_own_notifications", "dock_clock_seconds", "dock_clock_hide_date", "dock_battery_level", "dock_battery_block", "dock_network_speed", "dock_show_desktop", "dock_language_hint"]);
     }
 
     /// "Reset to defaults" on a page puts back the settings one sees there: a row that moves to another page takes its reset along.

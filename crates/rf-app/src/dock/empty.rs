@@ -64,11 +64,11 @@ pub fn right_controls_with(clock_width: f32, tray: Option<TrayShape>, tray_extra
     if let Some(t) = tray {
         for j in 0..t.visible {
             // The hit cells include the padding around the visible icons.
-            let [bx, by, bw, bh] = ts::hit_cell_box(j);
+            let [bx, by, bw, bh] = ts::hit_cell_box_with_chevron(j, t.chevron);
             out.push([x + bx, by, bw, bh]);
         }
         if t.chevron {
-            out.push([x + ts::chevron_x(t.visible), y(ts::CELL), ts::CHEVRON_W, ts::CELL]);
+            out.push([x + ts::chevron_x_for(t.visible, ts::chevron_left()), y(ts::CELL), ts::CHEVRON_W, ts::CELL]);
         }
         x += tray_extra;
     }
