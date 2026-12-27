@@ -27,8 +27,8 @@
 //! also how GPUI's own `Window::resize` does it).
 
 use crate::settings::SettingsExt as _;
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
 use futures::StreamExt;
@@ -471,8 +471,8 @@ struct Dock {
     /// The dock was brought up over a full-screen program for the Start panel ([`peek_over_fullscreen`]): until then it stays up
     /// whatever is said about the program in front.
     peek_until: Option<Instant>,
-    /// The region the middle window has been given last (`None`: none yet, or it must be given again).
-    region: Option<Vec<hit::Part>>,
+    /// The latest region requested for the middle window. Placing the window again cancels any pending retry.
+    region: Option<Rc<MiddleRegion>>,
     /// How far (device px) the side islands' glass is lowered inside their windows now ([`side_drop`]): nothing for the usual side
     /// islands and for a dock at its full height.
     side_drop: i32,
@@ -1436,7 +1436,7 @@ pub fn set_middle_frame(mon: MonId, glass: &Rc<RefCell<IslandGlass>>, shape: [f3
     if hwnd == 0 {
         return;
     }
-    let (region_moved, pill_moved, move_right, lead_moved) = {
+    let (region, pill_moved, move_right, lead_moved) = {
         let Some(host) = host_mut(cx) else { return };
         let unified = host.prefs.unified;
         let use_glass_pill = unified && !host.prefs.effective_plain() && crate::settings::glass_available();
@@ -1481,37 +1481,63 @@ pub fn set_middle_frame(mon: MonId, glass: &Rc<RefCell<IslandGlass>>, shape: [f3
         if live.is_some() {
             dock.live_middle_glass = live;
         }
-        let region_moved = region_differs(dock.region.as_deref(), &parts);
-        if region_moved {
-            dock.region = Some(parts.clone());
-        }
-        (region_moved, pill_moved, move_right, lead_moved)
+        (MiddleRegion::queue(&mut dock.region, parts), pill_moved, move_right, lead_moved)
     };
     if lead_moved {
         super::panel::lead_moved(mon, cx);
     }
-    if !region_moved && !shape_moved && !pill_moved && move_right.is_none() {
+    if region.is_none() && !shape_moved && !pill_moved && move_right.is_none() {
         return;
     }
     let glass = glass.clone();
-    on_message_loop(cx, move || {
+    cx.spawn(async move |cx| {
         if let Some((rhwnd, rwin)) = move_right {
             island::place(rhwnd, rwin);
         }
-        if region_moved {
-            hit::set_region(hwnd, &parts);
-        }
+        let apply = || region.as_ref().and_then(|r| MiddleRegion::apply(r, |parts| hit::set_region(hwnd, parts)));
+        let taken = apply();
         glass.borrow_mut().set_shape(shape);
-    });
+        // The pointer may have stopped on this frame. Give Windows one more chance even if no further frame comes (issue 6720).
+        if taken == Some(false) {
+            cx.background_executor().timer(Duration::from_millis(16)).await;
+            // SetWindowRgn leaves repainting to the app. Redraw only if the retry actually replaced the region.
+            if apply() == Some(true) {
+                cx.update(|cx| {
+                    if let Some(middle) = middle_island_on(mon, cx) {
+                        middle.update(cx, |_, cx| cx.notify());
+                    }
+                });
+            }
+        }
+    })
+    .detach();
     if pill_moved {
         cx.defer(super::band_backdrop::refresh);
     }
 }
 
-/// Whether the region the window was last given (`None`: none, or forgotten because the window was placed again) is not the one these
-/// `parts` make. A forgotten region always differs, even from the same pieces: it is the new window that has none.
-fn region_differs(last: Option<&[hit::Part]>, parts: &[hit::Part]) -> bool {
-    last != Some(parts)
+struct MiddleRegion {
+    parts: Vec<hit::Part>,
+    refused: Cell<bool>,
+}
+
+impl MiddleRegion {
+    /// Skip identical frames while the request is pending or accepted. A refusal leaves the same pieces eligible again.
+    fn queue(last: &mut Option<Rc<Self>>, parts: Vec<hit::Part>) -> Option<Weak<Self>> {
+        if last.as_ref().is_some_and(|r| !r.refused.get() && r.parts == parts) {
+            return None;
+        }
+        let region = last.insert(Rc::new(Self { parts, refused: Cell::new(false) }));
+        Some(Rc::downgrade(region))
+    }
+
+    /// A newer frame, a layout or closing the Dock drops the old request. It must never overwrite the new window region.
+    fn apply(request: &Weak<Self>, set: impl FnOnce(&[hit::Part]) -> bool) -> Option<bool> {
+        let region = request.upgrade()?;
+        let taken = set(&region.parts);
+        region.refused.set(!taken);
+        Some(taken)
+    }
 }
 
 /// The rectangle of the whole virtual screen: the union of every monitor's rectangle (device px), the room a full-screen program's
@@ -4202,7 +4228,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Changes, Geo, Kind, MonId, Prefs, Settings, changes, file_changed, lowered, lowered_rect, panel_is_hit, region_differs, side_drop, slide_at, slide_delay, slide_enters_other, slide_offset, spring, stands_on_screen, switch_stops, HIDE_FOR, SHOW_FOR, STAGGER};
+    use super::{Changes, Geo, Kind, MiddleRegion, MonId, Prefs, Settings, changes, file_changed, lowered, lowered_rect, panel_is_hit, side_drop, slide_at, slide_delay, slide_enters_other, slide_offset, spring, stands_on_screen, switch_stops, HIDE_FOR, SHOW_FOR, STAGGER};
     use super::DockEdge;
 
     /// A dock hides for a full-screen program, except in the moment after it was brought up over one for the Start panel.
@@ -4465,15 +4491,40 @@ mod tests {
         let rest = hit::parts([44.0, 12.0, 600.0, 72.0], 24.0, &[], 700, 100);
         assert!(matches!(grown.last(), Some(Part::Rect(r)) if *r == Rect::new(199, 3, 269, 73)));
         // nothing sent yet, or forgotten by a layout (the window was placed again): always send
-        assert!(region_differs(None, &grown));
+        let mut last = None;
+        let first = MiddleRegion::queue(&mut last, grown.clone()).unwrap();
+        last = None;
+        let next = MiddleRegion::queue(&mut last, grown.clone()).unwrap();
+        assert_eq!(MiddleRegion::apply(&first, |_| panic!("the window was placed again")), None);
         // the same pieces as last time: nothing to send
-        assert!(!region_differs(Some(&grown), &grown));
+        assert!(MiddleRegion::queue(&mut last, grown.clone()).is_none());
+        assert_eq!(MiddleRegion::apply(&next, |p| p == grown), Some(true));
+        assert!(MiddleRegion::queue(&mut last, grown.clone()).is_none());
         // other pieces: send
-        assert!(region_differs(Some(&grown), &rest));
-        assert!(region_differs(Some(&rest), &grown));
+        assert!(MiddleRegion::queue(&mut last, rest).is_some());
+        assert!(MiddleRegion::queue(&mut last, grown).is_some());
         // an empty region is a region too: it is sent the first time
-        assert!(region_differs(None, &[]));
-        assert!(!region_differs(Some(&[]), &[]));
+        last = None;
+        assert!(MiddleRegion::queue(&mut last, vec![]).is_some());
+        assert!(MiddleRegion::queue(&mut last, vec![]).is_none());
+    }
+
+    #[test]
+    fn a_refused_region_can_be_retried_until_the_frame_changes() {
+        let mut last = None;
+        let icon = vec![Part::Rect(Rect::new(213, 9, 351, 147))];
+        let request = MiddleRegion::queue(&mut last, icon.clone()).unwrap();
+        assert_eq!(MiddleRegion::apply(&request, |_| false), Some(false));
+        assert_eq!(MiddleRegion::apply(&request, |p| p == icon), Some(true));
+        assert!(MiddleRegion::queue(&mut last, icon.clone()).is_none());
+
+        let rest = MiddleRegion::queue(&mut last, vec![]).unwrap();
+        assert_eq!(MiddleRegion::apply(&rest, |_| false), Some(false));
+        assert_eq!(MiddleRegion::apply(&rest, |_| false), Some(false));
+        let again = MiddleRegion::queue(&mut last, vec![]).unwrap();
+        assert_eq!(MiddleRegion::apply(&again, |_| false), Some(false));
+        assert!(MiddleRegion::queue(&mut last, icon).is_some());
+        assert_eq!(MiddleRegion::apply(&again, |_| panic!("a late retry would clip the icon")), None);
     }
 
     fn prefs(reserve: bool, city: &str) -> Prefs {
