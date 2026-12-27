@@ -10659,6 +10659,26 @@ impl FolderView {
         true
     }
 
+    /// Where files let go on this folder go. `None` where there is no folder to take them (Home, a tag).
+    pub(crate) fn drop_dest(&self) -> Option<PathBuf> {
+        self.current_dir().or_else(|| self.shell_dest())
+    }
+
+    /// Files let go on the folder itself: its list, or the status bar under it.
+    pub(crate) fn drop_here(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
+        self.drag_edge = None;
+        self.ring.end();
+        if let Some(dir) = self.current_dir() {
+            drop_and_select(cx.entity().downgrade(), paths, dir, cx);
+        } else if let Some(dest) = self.shell_dest() {
+            // a phone's folder: Windows' engine copies onto the device, then the folder is read again (issue 221)
+            let view = cx.entity().downgrade();
+            crate::workspace::drop_files_then(paths, dest, cx, move |_, cx| {
+                let _ = view.update(cx, |v, cx| v.refresh(cx));
+            });
+        }
+    }
+
     fn drag_near_edge(&mut self, speed: f32, window: &mut Window, cx: &mut Context<Self>) {
         if speed == 0. {
             self.drag_edge = None;
@@ -13066,17 +13086,7 @@ impl FolderView {
                         this.drag_near_edge(speed, window, cx);
                     }))
                     .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-                        this.drag_edge = None;
-                        this.ring.end();
-                        if let Some(dir) = this.current_dir() {
-                            drop_and_select(cx.entity().downgrade(), paths, dir, cx);
-                        } else if let Some(dest) = this.shell_dest() {
-                            // a phone's folder: Windows' engine copies onto the device, then the folder is read again (issue 221)
-                            let view = cx.entity().downgrade();
-                            crate::workspace::drop_files_then(paths, dest, cx, move |_, cx| {
-                                let _ = view.update(cx, |v, cx| v.refresh(cx));
-                            });
-                        }
+                        this.drop_here(paths, cx);
                     }))
                     .children(parent_row)
                     .child(body)
