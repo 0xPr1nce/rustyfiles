@@ -300,6 +300,17 @@ mod tests {
     }
 
     #[test]
+    fn a_numbered_odt_list_goes_on_after_a_paragraph() {
+        use std::io::Write as _;
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        z.start_file("content.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(b"<o:c xmlns:o=\"o\" xmlns:t=\"t\" xmlns:s=\"s\"><t:list-style s:name=\"L\"><t:list-level-style-number t:level=\"1\"/></t:list-style><t:list-style s:name=\"M\"><t:list-level-style-number t:level=\"1\" t:start-value=\"5\"/></t:list-style><o:text><t:list t:style-name=\"L\"><t:list-item><t:p>a</t:p></t:list-item><t:list-item><t:p>b</t:p></t:list-item></t:list><t:p>note</t:p><t:list t:style-name=\"L\" t:continue-numbering=\"true\"><t:list-item><t:p>c</t:p></t:list-item></t:list><t:p>new</t:p><t:list t:style-name=\"L\"><t:list-item><t:p>d</t:p></t:list-item></t:list><t:list t:style-name=\"M\"><t:list-item><t:p>e</t:p></t:list-item></t:list><t:list t:style-name=\"L\"><t:list-item t:start-value=\"9\"><t:p>f</t:p></t:list-item></t:list></o:text></o:c>").unwrap();
+        let d = crate::doc_read::odt(&z.finish().unwrap().into_inner()).unwrap();
+        let starts: Vec<u32> = d.blocks.iter().filter_map(|b| if let Block::List { start, .. } = b { Some(*start) } else { None }).collect();
+        assert_eq!(starts, [1, 3, 1, 5, 9]);
+    }
+
+    #[test]
     fn targets_follow_the_source_and_a_mixed_selection_gets_what_all_share() {
         assert_eq!(document_targets(["md"]), [DocFormat::Pdf, DocFormat::Docx]);
         assert_eq!(document_targets(["docx"]), [DocFormat::Pdf, DocFormat::Txt, DocFormat::Md, DocFormat::Html]);

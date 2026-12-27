@@ -1724,12 +1724,15 @@ struct OdtCx {
     code_styles: Vec<String>,
     /// (list style name, level from 1) → ordered
     list_styles: HashMap<(String, usize), bool>,
+    /// (list style name, level from 1) → the number its lists begin at, and the one a list that goes on begins at
+    list_starts: HashMap<(String, usize), u32>,
+    list_next: HashMap<(String, usize), u32>,
     lost: Lost,
 }
 
 pub fn odt(bytes: &[u8]) -> anyhow::Result<Document> {
     let zip = open_zip(bytes)?;
-    let mut cx = OdtCx { zip, text_styles: HashMap::new(), code_styles: Vec::new(), list_styles: HashMap::new(), lost: Lost::default() };
+    let mut cx = OdtCx { zip, text_styles: HashMap::new(), code_styles: Vec::new(), list_styles: HashMap::new(), list_starts: HashMap::new(), list_next: HashMap::new(), lost: Lost::default() };
     let content = zip_text(&mut cx.zip, "content.xml").context("this is not an OpenDocument text (content.xml is missing)")?;
     if zip_text(&mut cx.zip, "META-INF/manifest.xml").is_some_and(|m| m.contains("manifest:encryption-data")) {
         bail!("the document is protected with a password");
@@ -1760,6 +1763,9 @@ pub fn odt(bytes: &[u8]) -> anyhow::Result<Document> {
             for (i, l) in ls.children().filter(|c| c.is_element()).enumerate() {
                 let level = attr(l, "level").and_then(|v| v.parse().ok()).unwrap_or(i + 1);
                 cx.list_styles.insert((name.clone(), level), is_el(l, "list-level-style-number"));
+                if let Some(start) = attr(l, "start-value").and_then(|v| v.parse().ok()) {
+                    cx.list_starts.insert((name.clone(), level), start);
+                }
             }
         }
     }
@@ -1822,6 +1828,12 @@ fn odt_blocks(parent: roxmltree::Node<'_, '_>, out: &mut Vec<Block>, list_style:
                 // (each level of a list style says on its own whether it counts: dots under numbers are common)
                 let level = n.ancestors().filter(|a| is_el(*a, "list")).count();
                 let ordered = style.and_then(|s| cx.list_styles.get(&(s.to_string(), level))).copied().unwrap_or(false);
+                // its first number: the item's own, the one after the list it goes on from, or the style's
+                let key = (style.unwrap_or("").to_string(), level);
+                let own = n.children().find(|c| is_el(*c, "list-item")).and_then(|li| attr(li, "start-value")).and_then(|v| v.parse::<u32>().ok());
+                let goes_on = attr(n, "continue-numbering") == Some("true") || attr(n, "continue-list").is_some();
+                let next = cx.list_next.get(&key).copied().filter(|_| goes_on);
+                let start = own.or(next).or(cx.list_starts.get(&key).copied()).unwrap_or(1);
                 let mut items = Vec::new();
                 for li in n.children().filter(|c| is_el(*c, "list-item") || is_el(*c, "list-header")) {
                     let mut inner = Vec::new();
@@ -1829,7 +1841,8 @@ fn odt_blocks(parent: roxmltree::Node<'_, '_>, out: &mut Vec<Block>, list_style:
                     items.push(inner);
                 }
                 if !items.is_empty() {
-                    out.push(Block::List { ordered, start: 1, items });
+                    cx.list_next.insert(key, start.saturating_add(items.len() as u32));
+                    out.push(Block::List { ordered, start, items });
                 }
             }
             "table" => {
