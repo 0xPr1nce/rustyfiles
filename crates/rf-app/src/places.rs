@@ -1561,7 +1561,18 @@ pub fn pins_drop(cx: &mut App, folders: &[PathBuf]) {
     }
 }
 
-/// The pins of `folders`, whose delete was undone, come back to where they were.
+/// The folders among `items` that the shell did put back from the Recycle Bin, for [`pins_return`]. Asks the disk.
+pub fn back_from_bin(items: &[rf_win::recycle::RecycleItem]) -> Vec<PathBuf> {
+    let there = |p: &std::path::Path| std::fs::symlink_metadata(p).is_ok();
+    items
+        .iter()
+        .filter(|it| it.is_dir && !there(std::path::Path::new(&it.parsing_path)))
+        .map(|it| PathBuf::from(&it.original_location).join(&it.name))
+        .filter(|folder| there(folder))
+        .collect()
+}
+
+/// The pins of `folders`, whose delete was undone or which were restored from the Recycle Bin, come back to where they were.
 pub fn pins_return(cx: &mut App, folders: &[PathBuf]) {
     let back: Vec<DroppedPins> = DROPPED.lock().extract_if(.., |d| folders.contains(&d.folder)).collect();
     if !back.is_empty() {
@@ -1874,6 +1885,27 @@ mod pins_follow_tests {
         assert_eq!(s.pinned_names, [(p("b"), "First".to_string())]);
         assert_eq!(s.sidebar_groups[0].folders, [p("a"), p("2")]);
         assert!(!super::follow_together(&mut s, &[(p("x"), p("y"))]), "nothing of it is pinned");
+    }
+
+    #[test]
+    fn only_folders_that_left_the_bin_count_as_restored() {
+        let top = std::env::temp_dir().join(format!("rf-back-from-bin-{}", std::process::id()));
+        let bin = top.join("bin");
+        for made in [top.join("back"), top.join("kept"), bin.join("kept")] {
+            std::fs::create_dir_all(made).unwrap();
+        }
+        let item = |name: &str, is_dir| rf_win::recycle::RecycleItem {
+            name: name.into(),
+            original_location: top.to_string_lossy().into_owned(),
+            deleted_ms: 0,
+            size: 0,
+            parsing_path: bin.join(name).to_string_lossy().into_owned(),
+            is_dir,
+        };
+        // "kept": still in the bin, and another folder has its old place; "gone": in neither place
+        let back = super::back_from_bin(&[item("back", true), item("kept", true), item("gone", true), item("back", false)]);
+        let _ = std::fs::remove_dir_all(&top);
+        assert_eq!(back, [top.join("back")]);
     }
 
     #[test]

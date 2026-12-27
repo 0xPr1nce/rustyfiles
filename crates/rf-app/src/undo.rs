@@ -446,6 +446,7 @@ fn undo_op(op: UndoOp, cx: &mut App) {
                     let items = rf_win::recycle::items_by_keys(&wanted)?;
                     anyhow::ensure!(items.len() == wanted.len(), t!("öğeler geri dönüşüm kutusunda bulunamadı"));
                     rf_win::recycle::restore(&items)?;
+                    came.lock().extend(crate::places::back_from_bin(&items));
                 }
                 anyhow::ensure!(restored || !r.taken.is_empty() || r.gone == 0, t!("öğeler geri dönüşüm kutusunda bulunamadı"));
                 Ok(true)
