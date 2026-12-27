@@ -12163,7 +12163,20 @@ impl Workspace {
             crate::transfer_view::strip(&self.ops, p, rf_core::transfer::strip_room(bar_w, held), window, cx)
         });
         let perf = cx.global::<crate::settings::Settings>().show_perf_info;
+        let drop_dest = self.active_tab().read(cx).drop_dest();
+        let drop_bg = p.selection;
         h_flex()
+            // Files let go here go into the folder shown: in a list full of folders every row takes the drop for itself, and the free
+            // place under them was a long scroll away.
+            .when_some(drop_dest, |d, dir| {
+                let view = self.active_tab().downgrade();
+                let over = dir.clone();
+                d.drag_over::<ExternalPaths>(move |s, paths, _, _| if rf_win::dnd::is_invalid_drop(paths.paths(), &over) { s } else { s.bg(drop_bg) })
+                    .on_drag_move::<ExternalPaths>(crate::folder_view::drop_effect_over(dir))
+                    .on_drop(move |paths: &ExternalPaths, _, cx| {
+                        let _ = view.update(cx, |v, cx| v.drop_here(paths, cx));
+                    })
+            })
             .h(px(32.))
             .flex_shrink_0()
             .px_3()
