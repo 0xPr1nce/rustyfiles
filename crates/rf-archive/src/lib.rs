@@ -1444,7 +1444,7 @@ fn extract_asking_inner(
             })
             .collect();
         // The filter needs the same destination case rule `plan_ordered` used for its keys.
-        let case_insensitive = cfg!(windows);
+        let case_insensitive = folds_case(into);
         let conflicts = collision::plan_ordered(&related, case_insensitive);
         if !conflicts.is_empty() {
             let choice = resolve(&conflicts).ok_or(Cancelled)?;
@@ -1486,6 +1486,29 @@ fn extract_asking_inner(
         return Ok((extract_with_plan(archive, &dest, opts, &filter, progress, cancelled)?, dest));
     }
     Ok((extract_with_plan(archive, &dest, &Options { taken, ..opts.clone() }, &filter, progress, cancelled)?, result))
+}
+
+/// Whether the disk `dest` is on takes names that differ only in case for one. Windows does. A Mac's disk does too unless it
+/// was formatted case-sensitive, so it is asked: taken for case-sensitive, a file met the folder of that name and the
+/// extraction ended with "File exists". `dest` may not be there yet: its nearest folder that is answers.
+fn folds_case(dest: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        unsafe extern "C" {
+            fn pathconf(path: *const std::ffi::c_char, name: std::ffi::c_int) -> std::ffi::c_long;
+        }
+        /// `_PC_CASE_SENSITIVE` of macOS' unistd.h: 1 case-sensitive, 0 not, -1 no answer.
+        const CASE_SENSITIVE: std::ffi::c_int = 11;
+        let here = dest.ancestors().find(|p| p.exists()).unwrap_or(Path::new("."));
+        // SAFETY: a NUL-terminated path that lives through the call; pathconf only reads it.
+        std::ffi::CString::new(here.as_os_str().as_bytes()).map_or(true, |p| unsafe { pathconf(p.as_ptr(), CASE_SENSITIVE) } != 1)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = dest;
+        cfg!(windows)
+    }
 }
 
 /// A real folder, not a link to one.

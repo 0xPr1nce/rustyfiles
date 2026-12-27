@@ -93,9 +93,18 @@ fn planned(
     (res, seen, asked)
 }
 
-/// Whether `rf-archive`'s preflight treats this host's destination as folding case (issue 5103
-/// currently opts in on Windows only; other hosts keep their previous case-sensitive behavior).
-const FOLDS_CASE: bool = cfg!(windows);
+/// Whether the disk of the tests takes names that differ only in case for one, as `rf-archive`'s preflight sees it
+/// (issue 5103). It is tried and not told from the system: a Mac's disk does unless it was formatted case-sensitive.
+fn folds_case() -> bool {
+    static FOLDS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FOLDS.get_or_init(|| {
+        let d = tmp("probe");
+        fs::write(d.join("name"), b"").unwrap();
+        let folds = d.join("NAME").exists();
+        let _ = fs::remove_dir_all(&d);
+        folds
+    })
+}
 
 /// Both names came out: on a case-folding destination one spelling is kept as the archive wrote
 /// it and the other gets a number (the parallel decoder decides which one first); on a
@@ -110,7 +119,7 @@ fn assert_kept_both(got: &[(String, Vec<u8>)], renamed: u64) {
         "no entry is lost: {got:?}"
     );
     let names: Vec<&str> = got.iter().map(|(p, _)| p.as_str()).collect();
-    if FOLDS_CASE {
+    if folds_case() {
         assert_eq!(renamed, 1, "one of the two keeps the bare name: {names:?}");
         let bare: Vec<&str> = names
             .iter()
@@ -164,7 +173,7 @@ fn plain_extraction_still_keeps_both_entries_the_old_way() {
     let out = base.join("out");
     let st = extract(&zip, &out, &mut |_| {}, &|| false).unwrap();
     assert_eq!((st.files, st.skipped), (2, 0));
-    assert_eq!(st.renamed, u64::from(FOLDS_CASE));
+    assert_eq!(st.renamed, u64::from(folds_case()));
     let got = files(&out);
     assert_eq!(got.len(), 2, "{got:?}");
     let mut contents: Vec<Vec<u8>> = got.into_iter().map(|(_, b)| b).collect();
@@ -204,7 +213,7 @@ fn case_only_zip_entries_are_asked_about_before_anything_is_written() {
         let (res, seen, asked) = planned(&zip, &out, Some(choice));
         let (st, result) = res.unwrap();
         assert_eq!(result, out);
-        if FOLDS_CASE {
+        if folds_case() {
             assert_eq!(asked, 1, "asked once for the whole archive");
             assert_eq!(seen.len(), 1);
             assert_eq!(seen[0].entries.len(), 2);
@@ -273,15 +282,15 @@ fn keep_both_asks_and_keeps_both_entries() {
         let (st, _) = res.unwrap();
         assert_eq!(
             (st.files, st.renamed),
-            if FOLDS_CASE { (2, 1) } else { (2, 0) },
+            if folds_case() { (2, 1) } else { (2, 0) },
             "round {round}"
         );
         assert_eq!(
             (asked, seen.len()),
-            if FOLDS_CASE { (1, 1) } else { (0, 0) },
+            if folds_case() { (1, 1) } else { (0, 0) },
             "round {round}"
         );
-        if FOLDS_CASE {
+        if folds_case() {
             assert_eq!(seen[0].entries.len(), 2, "round {round}");
         }
         assert_kept_both(&files(&out), st.renamed);
@@ -302,7 +311,7 @@ fn cancelling_the_name_question_writes_nothing() {
     );
     let out = base.join("out");
     let (res, seen, asked) = planned(&zip, &out, None);
-    if FOLDS_CASE {
+    if folds_case() {
         let err = res.unwrap_err();
         assert!(
             err.downcast_ref::<rf_archive::Cancelled>().is_some(),
@@ -325,7 +334,7 @@ fn file_against_folder_in_an_archive_keeps_both_or_the_chosen_side() {
     for (choice, want) in [
         (
             CollisionChoice::KeepBoth,
-            if FOLDS_CASE {
+            if folds_case() {
                 vec![
                     ("icons/Appimage (2).ico".to_string(), b"FILE".to_vec()),
                     ("icons/appimage.ico/x.txt".to_string(), b"CHILD".to_vec()),
@@ -356,7 +365,7 @@ fn file_against_folder_in_an_archive_keeps_both_or_the_chosen_side() {
         let out = base.join("out");
         let (res, seen, asked) = planned(&zip, &out, Some(choice));
         let (st, _) = res.unwrap();
-        if FOLDS_CASE {
+        if folds_case() {
             assert_eq!(asked, 1);
             assert_eq!(seen.len(), 1, "{seen:?}");
             assert_eq!(files(&out), want, "{choice:?}");
