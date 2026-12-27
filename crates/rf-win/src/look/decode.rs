@@ -105,6 +105,51 @@ fn exif_fields(raw: &[u8], default_orientation: u8) -> (u8, Vec<(String, String)
     (orientation, fields)
 }
 
+/// The sRGB byte of a linear light value. Below 0 and "not a number" are black, 1 and above (a lamp, the sky) are white.
+///
+/// WHY a table: a 4K frame has 25 million samples and `powf` takes several times as long as reading the file. The table is indexed by
+/// the number's own bits (exponent and 11 bits of the fraction) from 2^-13 up, where the curve's result is still under half a step.
+fn srgb_byte(v: f32) -> u8 {
+    const FIRST: u32 = 0x3900_0000; // 2^-13
+    const ONE: u32 = 0x3f80_0000;
+    const SHIFT: u32 = 12;
+    static TABLE: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new(|| {
+        (FIRST >> SHIFT..ONE >> SHIFT)
+            .map(|i| {
+                let v = f32::from_bits((i << SHIFT) | 1 << (SHIFT - 1));
+                let s = if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1. / 2.4) - 0.055 };
+                (s * 255.).round() as u8
+            })
+            .collect()
+    });
+    if !(v >= f32::from_bits(FIRST)) {
+        0
+    } else if v >= 1. {
+        255
+    } else {
+        TABLE[((v.to_bits() - FIRST) >> SHIFT) as usize]
+    }
+}
+
+/// OpenEXR and Radiance pictures keep light as it is (linear), the screen wants sRGB: put on it unchanged, a render looks far too
+/// dark. An EXR's colours are also already multiplied by its alpha, which our pictures are not.
+fn linear_to_srgb(img: DynamicImage) -> RgbaImage {
+    let (w, h) = (img.width(), img.height());
+    let mut out = Vec::with_capacity(w as usize * h as usize * 4);
+    let mut put = |r: f32, g: f32, b: f32, a: f32| {
+        out.extend_from_slice(&[srgb_byte(r), srgb_byte(g), srgb_byte(b), (a.clamp(0., 1.) * 255.).round() as u8]);
+    };
+    match &img {
+        DynamicImage::ImageRgb32F(img) => img.pixels().for_each(|p| put(p[0], p[1], p[2], 1.)),
+        DynamicImage::ImageRgba32F(img) => img.pixels().for_each(|p| {
+            let k = if p[3] > 0. && p[3] < 1. { 1. / p[3] } else { 1. };
+            put(p[0] * k, p[1] * k, p[2] * k, p[3]);
+        }),
+        _ => return img.into_rgba8(),
+    }
+    RgbaImage::from_raw(w, h, out).expect("four bytes were written for every pixel")
+}
+
 fn orient(img: DynamicImage, o: u8) -> DynamicImage {
     match o {
         2 => img.fliph(),
@@ -222,7 +267,8 @@ fn with_image_crate_frames(
     decode_limits().reserve(dec.total_bytes())?;
     let img = orient(DynamicImage::from_decoder(dec)?, orientation);
     let (width, height) = (img.width(), img.height());
-    let mut fitted = resize(img.into_rgba8(), max_side);
+    let linear = matches!(format, image::ImageFormat::OpenExr | image::ImageFormat::Hdr);
+    let mut fitted = resize(if linear { linear_to_srgb(img) } else { img.into_rgba8() }, max_side);
     if let Some(profile) = profile {
         // Only transform the fitted pixels. A broken profile still leaves a usable picture.
         let (w, h) = fitted.dimensions();
@@ -1184,6 +1230,34 @@ mod tests {
         assert!(embedded.frames[0].0.data[2].abs_diff(188) <= 2);
         let unconverted = raw_embedded_jpeg(&bytes, 8, 6, false).unwrap();
         assert!(unconverted.frames[0].0.data[2].abs_diff(128) <= 1);
+    }
+
+    #[test]
+    fn the_linear_table_matches_the_srgb_curve() {
+        for i in 0..=100_000u32 {
+            let v = i as f32 / 100_000.;
+            let s = if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1. / 2.4) - 0.055 };
+            assert!((s * 255. - f32::from(srgb_byte(v))).abs() < 0.6, "{v}");
+        }
+        assert_eq!([-1., f32::NAN, 0., 1., 40., f32::INFINITY, f32::NEG_INFINITY].map(srgb_byte), [0, 0, 0, 255, 255, 255, 0]);
+    }
+
+    #[test]
+    fn an_exr_and_an_hdr_are_shown_in_the_screens_colours() {
+        let mut exr = Cursor::new(Vec::new());
+        // half grey; the same grey half covered (an EXR's colours are multiplied by its alpha); a lamp; nothing at all
+        let pixels = vec![0.5, 0.5, 0.5, 1., 0.25, 0.25, 0.25, 0.5, 9., 1., 0., 1., 0., 0., 0., 0.];
+        image::Rgba32FImage::from_raw(4, 1, pixels).unwrap().write_to(&mut exr, image::ImageFormat::OpenExr).unwrap();
+        let all = with_image_crate(exr.get_ref(), 64).unwrap();
+        assert_eq!(all.frames[0].0.data, [188, 188, 188, 255, 188, 188, 188, 128, 0, 255, 255, 255, 0, 0, 0, 0]);
+        // the converter writes 8 bits a colour too, so it gets the same picture
+        let whole = with_image_crate_oriented(exr.get_ref(), u32::MAX, 1, shrink).unwrap();
+        assert_eq!(whole.frames[0].0.data, all.frames[0].0.data);
+
+        let mut hdr = Vec::new();
+        image::codecs::hdr::HdrEncoder::new(&mut hdr).encode(&[image::Rgb([0.5f32, 0.5, 0.5]); 4], 2, 2).unwrap();
+        let hdr = with_image_crate(&hdr, 64).unwrap();
+        assert!(hdr.frames[0].0.data.chunks_exact(4).all(|p| p == [188, 188, 188, 255]));
     }
 
     #[test]
