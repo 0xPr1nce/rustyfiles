@@ -3919,6 +3919,13 @@ impl FolderView {
         rv
     }
 
+    pub(crate) fn bin_settings_dialog(&self, cx: &App) -> Option<Entity<crate::recycle_settings_view::BinSettingsDialog>> {
+        match (self.location(), &self.recycle) {
+            (Location::RecycleBin, Some(bin)) => bin.read(cx).settings_dialog(),
+            _ => None,
+        }
+    }
+
     /// An arrow key while the Recycle Bin page is shown (issue 4440): the bin page moves its own selection. The page
     /// has handlers of its own for when it has the keyboard; this is for when this list has it (after Tab or the
     /// address bar). `false` anywhere else.

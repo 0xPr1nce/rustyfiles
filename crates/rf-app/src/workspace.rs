@@ -4226,7 +4226,8 @@ impl Workspace {
     }
 
     pub(crate) fn focus_active(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let fh = self.active_tab().read(cx).focus.clone();
+        let tab = self.active_tab().read(cx);
+        let fh = tab.bin_settings_dialog(cx).map(|d| d.focus_handle(cx)).unwrap_or_else(|| tab.focus.clone());
         window.focus(&fh, cx);
     }
 
@@ -15070,9 +15071,11 @@ impl Render for Workspace {
             self.preview_no_room = !has_room;
             cx.notify();
         }
+        // The bin owns its settings, but its list and the workspace must stay out of the dialog's key path (issue 6650).
+        let dialog = self.dialog.clone().or_else(|| self.active_tab().read(cx).bin_settings_dialog(cx).map(Into::into));
         // the hosted preview handler is a separate window: hide it whenever something of ours
         // could be under it (pane closed, a dialog or the Status Center open, palette, bulk rename)
-        let overlay_open = self.dialog.is_some() || crate::prompt::current(window, cx).is_some() || crate::conflict_dialog::current(window, cx).is_some() || self.ops.read(cx).open || self.palette.is_some() || self.quick_jump.is_some() || self.bulk.is_some() || crate::organizer::is_open(window, cx) || crate::prop_chooser::is_open(window, cx) || crate::torrent_choice::is_open(window, cx);
+        let overlay_open = dialog.is_some() || crate::prompt::current(window, cx).is_some() || crate::conflict_dialog::current(window, cx).is_some() || self.ops.read(cx).open || self.palette.is_some() || self.quick_jump.is_some() || self.bulk.is_some() || crate::organizer::is_open(window, cx) || crate::prop_chooser::is_open(window, cx) || crate::torrent_choice::is_open(window, cx);
         // The keys were let go where this window did not hear it, and the mouse has told it since: without this, the release of some later
         // key would switch the tab (issue 6412). WHY not at once: a release that it does hear draws the window first, with the keys
         // already up.
@@ -15738,7 +15741,7 @@ impl Render for Workspace {
             .children(self.render_tab_dropdown(&p, cx))
             .children(self.palette.clone())
             .children(self.quick_jump.clone())
-            .children(if self.dialog.is_none() { menu.take() } else { None })
+            .children(if dialog.is_none() { menu.take() } else { None })
             .children(crate::select_box::overlay(window, cx))
             .children(crate::prompt::current(window, cx))
             .children(crate::prop_chooser::overlay(window, cx))
@@ -15762,10 +15765,9 @@ impl Render for Workspace {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(br)
             }));
-        // Keep workspace shortcuts out of the form's dispatch path. Paint
-        // it and its text menus above the sidebar peek and suggestions.
-        if let Some(dialog) = &self.dialog {
-            let layer = div().absolute().inset_0().child(dialog.clone()).children(menu);
+        // Paint the dialog and its text menus above the sidebar peek and suggestions.
+        if let Some(dialog) = dialog {
+            let layer = div().absolute().inset_0().child(dialog).children(menu);
             div().relative().size_full().child(workspace).child(deferred(layer).with_priority(3)).into_any_element()
         } else {
             workspace.into_any_element()
