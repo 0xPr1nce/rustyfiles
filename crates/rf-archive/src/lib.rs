@@ -1164,8 +1164,8 @@ impl<'a> Extractor<'a> {
             return Ok(());
         }
         let target = self.dest.join(self.unlinked(rel, true)?);
-        // (a folder that is there already keeps its permissions and its date)
-        let new = (mode.is_some() || mtime.is_some()) && fs::symlink_metadata(&target).is_err();
+        // (a folder that is there already keeps its permissions and its date; Windows sets neither, so it does not look at every folder)
+        let new = cfg!(not(windows)) && (mode.is_some() || mtime.is_some()) && fs::symlink_metadata(&target).is_err();
         quarantine::create_dir_all(&self.mark, &target).with_context(|| crate::tr::tr("Klasör oluşturulamadı: {path}").replace("{path}", &target.display().to_string()))?;
         if new && let Ok(made) = File::open(&target) {
             links::set_mode(&made, mode);
@@ -4321,7 +4321,8 @@ mod tests {
             zw.write_all(b"icerik").unwrap();
             zw.finish().unwrap();
             check_password(&arch, &pw_opts(pw)).unwrap();
-            assert!(check_password(&arch, &pw_opts("yanlış")).is_err());
+            // (the old encryption checks one byte: about one wrong password in 256 gets past it, four of them do not)
+            assert!(["yanlış", "başka", "hiçbiri", "öteki"].iter().any(|w| check_password(&arch, &pw_opts(w)).is_err()));
             let new = out.join("yeni.txt");
             fs::write(&new, b"yeni").unwrap();
             edit::add(&arch, &[new], "", &pw_opts(pw), &mut |_| {}, &|| false).unwrap();

@@ -511,7 +511,8 @@ pub(crate) fn extract(
     for e in a.entries() {
         let rel = sanitize(&names.of_entry(e))?;
         // looked at before the first write: the writers make the folders of their files too, in any order
-        if e.is_dir && let Some(r) = rel.as_deref() && std::fs::symlink_metadata(dest.join(r)).is_err() {
+        // (Windows sets neither permissions nor dates on them)
+        if cfg!(not(windows)) && e.is_dir && let Some(r) = rel.as_deref() && std::fs::symlink_metadata(dest.join(r)).is_err() {
             new_dirs.insert(r.to_path_buf());
         }
         if !e.is_dir && rel.as_deref().is_some_and(|r| only.wants(r)) {
