@@ -165,9 +165,10 @@ pub fn parse(text: &str) -> Vec<Event> {
         .into_iter()
         .filter(|(e, day)| *day != e.start && !e.except.contains(day) && !moved.iter().any(|(uid, m)| *uid == e.uid && m == day))
         .filter(|(e, day)| {
-            // (the days as the calendar wrote them: the start and the added date are in the same time)
-            let (first, day) = (e.start.local(|_| 0).0, day.local(|_| 0).0);
-            !e.rule.as_ref().is_some_and(|r| starts(first, r, r.until.map_or(day, |u| u.local(|_| 0).0.min(day))).contains(&day))
+            // A second meeting on a rule day is a duplicate only at the same time. Compare both as the calendar wrote them.
+            let (first, time) = e.start.local(|_| 0);
+            let (day, added_time) = day.local(|_| 0);
+            time != added_time || !e.rule.as_ref().is_some_and(|r| starts(first, r, r.until.map_or(day, |u| u.date().min(day))).contains(&day))
         })
         .map(|(e, day)| e.moved_to(day))
         .collect();
@@ -308,7 +309,7 @@ pub fn occurrences(events: &[Event], from: NaiveDate, to: NaiveDate, offset_minu
             None => push(Duration::zero()),
             Some(r) => {
                 // (a limit written in UTC is on the PC's own day, as the occurrences are: its UTC date can be the next one)
-                let except: Vec<NaiveDate> = e.except.iter().map(|w| w.local(&offset_minutes).0).collect();
+                let except: Vec<_> = e.except.iter().map(|w| w.local(&offset_minutes)).collect();
                 let until = r.until.map(|u| u.local(&offset_minutes).0);
                 let begins = e.start.local(&offset_minutes);
                 // The rule of a series in UTC is about UTC's days (RFC 5545), but some calendars write the PC's own there. The start tells
@@ -324,8 +325,10 @@ pub fn occurrences(events: &[Event], from: NaiveDate, to: NaiveDate, offset_minu
                 let longest = Duration::days(span(begins, Duration::zero()) + 1);
                 for day in starts(first, r, last).into_iter().filter(|&day| day + longest >= from) {
                     let since = day - first;
-                    let (on, _) = e.start.later(since).local(&offset_minutes);
-                    if !except.contains(&on) && until.is_none_or(|u| on <= u) {
+                    let (on, time) = e.start.later(since).local(&offset_minutes);
+                    // Moving or cancelling an added time must leave the regular one on that day. A date alone covers the whole day.
+                    let skipped = except.iter().any(|&(date, at)| date == on && (at.is_none() || at == time));
+                    if !skipped && until.is_none_or(|u| on <= u) {
                         push(since);
                     }
                 }
@@ -800,6 +803,26 @@ BEGIN:VEVENT\nUID:g\nSUMMARY:Dentist (moved)\nRECURRENCE-ID;VALUE=DATE:20261208\
         // a reminder that is never closed ends with its event
         let two = parse("BEGIN:VEVENT\nSUMMARY:a\nDTSTART:20261201T090000\nBEGIN:VALARM\nSUMMARY:x\nEND:VEVENT\nBEGIN:VEVENT\nSUMMARY:b\nDTSTART:20261202T090000\nEND:VEVENT\n");
         assert_eq!(two.iter().map(|e| e.summary.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+    }
+
+    #[test]
+    fn a_second_start_on_a_rule_day_is_a_separate_occurrence() {
+        let ics = "BEGIN:VEVENT\nUID:a\nSUMMARY:Class\nDTSTART:20261201T090000\nRRULE:FREQ=DAILY;COUNT=3\n\
+RDATE:20261202T090000,20261202T150000,20261203T150000\nEXDATE:20261203T150000\nEND:VEVENT\n";
+        let got = occurrences(&parse(ics), d(2026, 12, 2), d(2026, 12, 3), |_| 0);
+        let at = |day, hour| (d(2026, 12, day), NaiveTime::from_hms_opt(hour, 0, 0));
+        assert_eq!(got.iter().map(|o| (o.day, o.time)).collect::<Vec<_>>(), [at(2, 9), at(2, 15), at(3, 9)]);
+    }
+
+    #[test]
+    fn moving_an_added_time_leaves_the_regular_start_in_place() {
+        let ics = "BEGIN:VEVENT\nUID:a\nSUMMARY:Class\nDTSTART:20261201T160000Z\nRRULE:FREQ=DAILY;COUNT=2\n\
+RDATE:20261202T200000Z\nEND:VEVENT\n\
+BEGIN:VEVENT\nUID:a\nSUMMARY:Later\nRECURRENCE-ID:20261202T200000Z\nDTSTART:20261202T210000Z\nEND:VEVENT\n";
+        let day = d(2026, 12, 2);
+        let got = occurrences(&parse(ics), day, day, |_| -300);
+        let times = got.iter().map(|o| (o.summary.as_str(), o.time)).collect::<Vec<_>>();
+        assert_eq!(times, [("Class", NaiveTime::from_hms_opt(11, 0, 0)), ("Later", NaiveTime::from_hms_opt(16, 0, 0))]);
     }
 
     #[test]
