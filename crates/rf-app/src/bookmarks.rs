@@ -91,14 +91,15 @@ fn ensure_loaded(cx: &mut App) {
 
 /// Applies edits queued before the initial disk read finished and reports whether the result needs saving.
 fn apply_loaded(mut loaded: Bookmarks, pending: Vec<PendingEdit>) -> (Bookmarks, bool) {
-    let had_pending = !pending.is_empty();
-    if had_pending {
+    let before = Arc::clone(&loaded.items);
+    if !pending.is_empty() {
         let items = Arc::make_mut(&mut loaded.items);
         for edit in pending {
             edit(items);
         }
     }
-    (loaded, had_pending)
+    let changed = loaded.items != before;
+    (loaded, changed)
 }
 
 /// Installs the bookmarks read off the UI thread, replays any queued edits, and redraws open windows.
@@ -215,6 +216,42 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut Vec<Bookmark>) + 'static) {
     cx.set_global(store.clone());
     spawn_save(store);
     cx.refresh_windows();
+}
+
+/// The bookmarks of folders and files follow a rename or a move made in rustyfiles, as the pins do (`places::pins_follow`): the
+/// (old, new) paths of one batch.
+pub fn follow(cx: &mut App, pairs: &[(PathBuf, PathBuf)]) {
+    ensure_loaded(cx);
+    if is_loading(cx) || followed(&mut cx.global::<Bookmarks>().items.to_vec(), pairs) {
+        let pairs = pairs.to_vec();
+        update(cx, move |items| {
+            followed(items, &pairs);
+        });
+    }
+}
+
+/// [`follow`] on the list itself. Whether any did. Every target is looked up once, so two folders may take each other's names. A
+/// bookmark that has the name of its folder or file gets the new one; a name of the user's own stays.
+fn followed(items: &mut [Bookmark], pairs: &[(PathBuf, PathBuf)]) -> bool {
+    let mut changed = false;
+    for item in items {
+        match item {
+            Bookmark::Folder { children, .. } => changed |= followed(children, pairs),
+            Bookmark::Link { name, target } => {
+                let Some(old) = local_path(target) else { continue };
+                let goes = |(from, to): &(PathBuf, PathBuf)| crate::places::pins_after(std::slice::from_ref(&old), from, Some(to))?.pop();
+                // (the nearest one, when a folder and something in it were both renamed)
+                let nearest = pairs.iter().filter_map(|p| Some((p.0.as_os_str().len(), goes(p)?))).max_by_key(|(len, _)| *len);
+                let Some((_, new)) = nearest else { continue };
+                if *name == Bookmark::for_path(&old).name() {
+                    *name = Bookmark::for_path(&new).name().to_string();
+                }
+                *target = new.to_string_lossy().into_owned();
+                changed = true;
+            }
+        }
+    }
+    changed
 }
 
 // ---- The Netscape bookmark file ("bookmarks.html")
@@ -549,6 +586,25 @@ mod tests {
         save(&path, &recovered).unwrap();
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bookmarks_follow_a_rename_and_keep_a_name_of_the_users_own() {
+        let top = if cfg!(windows) { r"C:\top" } else { "/top" };
+        let at = |path: &str| path.split('/').fold(std::path::PathBuf::from(top), |dir, part| dir.join(part));
+        let link = |name: &str, target: std::path::PathBuf| Bookmark::Link { name: name.into(), target: target.to_string_lossy().into_owned() };
+        let web = Bookmark::Link { name: "a".into(), target: "https://example.com/a".into() };
+        let group = |children| Bookmark::Folder { name: "a".into(), children };
+        let mut items = vec![link("a", at("a")), link("Mine", at("b")), web.clone(), group(vec![link("in", at("a/in"))]), link("ab", at("ab"))];
+        assert!(!super::followed(&mut items, &[(at("x"), at("y"))]), "nothing of it is a bookmark");
+        assert!(super::followed(&mut items, &[(at("a"), at("b")), (at("b"), at("a"))]));
+        assert_eq!(items, [link("b", at("b")), link("Mine", at("a")), web, group(vec![link("in", at("b/in"))]), link("ab", at("ab"))]);
+    }
+
+    #[test]
+    fn queued_edits_that_change_nothing_do_not_write_the_file() {
+        let (_, should_save) = apply_loaded(Bookmarks::default(), vec![Box::new(|_| {})]);
+        assert!(!should_save);
     }
 
     #[test]
