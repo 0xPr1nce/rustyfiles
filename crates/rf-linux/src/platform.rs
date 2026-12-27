@@ -982,18 +982,9 @@ pub mod datefmt {
     }
 }
 
-pub mod design {
-    use std::path::Path;
-
-    pub const EXTENSIONS: &[&str] = &[
-        "cdr", "cdrt", "ai", "eps", "epsf", "fig", "kra", "ora", "sketch", "xd", "xmind", "pdn", "pip", "pix", "procreate",
-    ];
-    pub fn is_design_ext(ext: &str) -> bool {
-        EXTENSIONS.iter().any(|e| e.eq_ignore_ascii_case(ext))
-    }
-    pub fn sniff(_ext: &str, _head: &[u8]) -> bool { false }
-    pub fn preview(_path: &Path) -> Option<image::RgbaImage> { None }
-}
+// The picture a design program saves inside its file (CorelDRAW, Krita, Sketch...): the Windows build's own, pure Rust.
+#[path = "../../rf-win/src/design.rs"]
+pub mod design;
 
 pub mod dialogs {
     use std::path::{Path, PathBuf};
@@ -4485,6 +4476,11 @@ pub mod look {
         /// the full picture. This was a stub that always failed, so the thumbnail stayed on screen stretched over
         /// the window. The decoders are the ones Linux thumbnails already use, with the EXIF turn applied.
         fn decode(path: &Path, max_side: u32) -> anyhow::Result<Decoded> {
+            if let Some(img) = crate::design::preview(path) {
+                let (width, height) = img.dimensions();
+                let frame = crate::thumbnails::to_bgra(&crate::thumbnails::fit(img, max_side.max(16)));
+                return Ok(Decoded { source: DecodedSource::Image, frames: vec![(frame, 0)], orientation: 1, exif: Vec::new(), width, height });
+            }
             if crate::thumbnails::decodable(path) {
                 let img = crate::thumbnails::open_oriented(path)?;
                 let (width, height) = img.dimensions();
