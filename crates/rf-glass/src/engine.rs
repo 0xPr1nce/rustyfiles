@@ -448,12 +448,20 @@ unsafe fn measure(hwnd: isize, dwm: &mut BTreeMap<isize, DwmFacts>, now: Instant
     };
     let hmon = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
     let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-    let covers = GetMonitorInfoW(hmon, &mut mi).as_bool()
+    let known = GetMonitorInfoW(hmon, &mut mi).as_bool();
+    let covers = known
         && origin.x <= mi.rcMonitor.left
         && origin.y <= mi.rcMonitor.top
         && origin.x + w as i32 >= mi.rcMonitor.right
         && origin.y + ht as i32 >= mi.rcMonitor.bottom;
-    let also = monitors_also(RECT { left: origin.x, top: origin.y, right: origin.x + w as i32, bottom: origin.y + ht as i32 }, hmon.0 as isize);
+    let rc = RECT { left: origin.x, top: origin.y, right: origin.x + w as i32, bottom: origin.y + ht as i32 };
+    let also = monitors_also(rc, hmon.0 as isize);
+    // Off every monitor (an island parked past the virtual screen's edge for a full-screen program, issue 3200): nobody sees this
+    // glass, so it is not drawn and does not keep a capture session open. MonitorFromWindow's nearest monitor must not count it.
+    let on_main = known && origin.x < mi.rcMonitor.right && rc.right > mi.rcMonitor.left && origin.y < mi.rcMonitor.bottom && rc.bottom > mi.rcMonitor.top;
+    if !on_main && also == [0, 0] {
+        return Seen::Hidden;
+    }
     let maximized = IsZoomed(h).as_bool();
     Seen::Shown(WinGeo { x: origin.x, y: origin.y, w, h: ht, dpi, square: covers || maximized, maximized, round: facts.round, hmon: hmon.0 as isize, also })
 }
