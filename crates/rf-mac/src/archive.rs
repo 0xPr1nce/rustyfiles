@@ -13,9 +13,10 @@ use rf_core::entry::{Entry, EntryKind, attrs};
 use crate::{Folder, SortColumn};
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
+#[uniffi::export(Display)]
 pub enum ArchiveError {
     /// The archive is encrypted and no password (or a wrong one) was given.
-    #[error("password needed")]
+    #[error("{}", rf_archive::PasswordError::Required)]
     PasswordNeeded,
     #[error("{message}")]
     Failed { message: String },

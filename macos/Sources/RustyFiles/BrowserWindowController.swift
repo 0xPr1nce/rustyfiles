@@ -1549,12 +1549,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         }
     }
 
-    private static func describe(_ error: Error, at url: URL) -> (text: String, needsAccess: Bool) {
+    nonisolated static func describe(_ error: Error, at url: URL) -> (text: String, needsAccess: Bool) {
         let name = FileManager.default.displayName(atPath: url.path)
         switch error as? FsError {
         case .NotFound:
             return (String(localized: "“\(name)” can’t be found."), false)
         case .PermissionDenied:
+            return (String(localized: "Your account doesn’t have permission to open “\(name)”."), false)
+        case .PrivacyDenied:
             return (String(localized: "rustyfiles can’t open “\(name)” because it doesn’t have permission. You can give it access in System Settings › Privacy & Security › Full Disk Access."), true)
         default:
             return (String(localized: "“\(name)” can’t be opened: \(error.localizedDescription)"), false)
@@ -1590,6 +1592,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         sidebar.selectedURL = tab.url
     }
 
+    /// Whether a folder on the way to `url` can't be searched: `url` may exist, and going there says what is wrong.
+    static func isOutOfReach(_ url: URL) -> Bool {
+        access(url.path, F_OK) != 0 && (errno == EACCES || errno == EPERM)
+    }
+
     private func submitPath(_ text: String) {
         // "home" is the Home page, as on Windows
         if text.trimmingCharacters(in: .whitespaces).lowercased() == "home" { return goHome(nil) }
@@ -1607,6 +1614,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else {
             // Files › Run programs from the address bar
             if AppSettings.addressCommands, !tab.isPage, AddressCommand.run(text, in: tab.url) { return }
+            if Self.isOutOfReach(url) { return navigate(to: url) }
             showError(String(localized: "“\(text)” can’t be found."))
             return
         }
