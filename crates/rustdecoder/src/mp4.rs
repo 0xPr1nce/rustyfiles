@@ -875,6 +875,12 @@ fn parse_stsd(b: &[u8], t: &mut Track) -> Result<()> {
                     t.par = Some((h, v));
                 }
             }
+            // (QuickTime's names for MPEG video: the decoder knows it by these)
+            match &fourcc {
+                b"m2v1" => t.fourcc = *b"mpg2",
+                b"m1v " => t.fourcc = *b"mpg1",
+                _ => {}
+            }
             t.codec = match &fourcc {
                 // (dva1, dvav, dvh1, dvhe: the same with Dolby Vision's extra data, which a decoder that does not know it leaves out)
                 b"avc1" | b"avc3" | b"dva1" | b"dvav" => child(&kids, b"avcC").map_or(Codec::Other, |x| Codec::H264 { config: x.to_vec() }),

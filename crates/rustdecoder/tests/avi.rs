@@ -141,6 +141,15 @@ fn h264_aac() {
 }
 
 #[test]
+fn h264_mp2() {
+    check_clip("a_h264_mp2.avi", H264, &["-c:a", "mp2", "-b:a", "128k"], |c| matches!(c, Codec::Other), (48000, 1), false);
+    if have_ffmpeg() {
+        let movie = open(&temp_dir().join("a_h264_mp2.avi"));
+        assert_eq!(&movie.audio().expect("sound with samples").fourcc, b"mp2 ");
+    }
+}
+
+#[test]
 fn h264_ac3() {
     check_clip("a_h264_ac3.avi", H264, &["-c:a", "ac3", "-b:a", "192k"], |c| matches!(c, Codec::Ac3 { .. }), (48000, 1), false);
 }

@@ -982,18 +982,9 @@ pub mod datefmt {
     }
 }
 
-pub mod design {
-    use std::path::Path;
-
-    pub const EXTENSIONS: &[&str] = &[
-        "cdr", "cdrt", "ai", "eps", "epsf", "fig", "kra", "ora", "sketch", "xd", "xmind", "pdn", "pip", "pix", "procreate",
-    ];
-    pub fn is_design_ext(ext: &str) -> bool {
-        EXTENSIONS.iter().any(|e| e.eq_ignore_ascii_case(ext))
-    }
-    pub fn sniff(_ext: &str, _head: &[u8]) -> bool { false }
-    pub fn preview(_path: &Path) -> Option<image::RgbaImage> { None }
-}
+// The picture a design program saves inside its file (CorelDRAW, Krita, Sketch...): the Windows build's own, pure Rust.
+#[path = "../../rf-win/src/design.rs"]
+pub mod design;
 
 pub mod dialogs {
     use std::path::{Path, PathBuf};
@@ -1291,26 +1282,114 @@ pub mod drives {
 }
 
 pub mod editors {
+    //! The code editors installed on this machine, by their command on the PATH, for "Open in editor" (Settings > Developer tools).
     use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
 
-    #[derive(Debug, Clone)]
+    #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct Editor {
         pub name: &'static str,
         pub exe: PathBuf,
     }
 
-    pub fn peek() -> (Vec<Editor>, bool) { (Vec::new(), true) }
-    pub fn refresh() -> bool { false }
-    pub fn installed() -> Vec<Editor> { Vec::new() }
+    /// In the order "automatic" takes them, as on Windows. Zed is `zeditor` where another program had the name first.
+    const KNOWN: &[(&str, &[&str])] = &[
+        ("VS Code", &["code"]),
+        ("VS Code Insiders", &["code-insiders"]),
+        ("Cursor", &["cursor"]),
+        ("Windsurf", &["windsurf"]),
+        ("VSCodium", &["codium"]),
+        ("Zed", &["zeditor", "zed"]),
+    ];
+
+    /// A list is taken as it is for this long before it is looked for again.
+    const FRESH: Duration = Duration::from_secs(15);
+    static FOUND: Mutex<(Vec<Editor>, Option<Instant>)> = Mutex::new((Vec::new(), None));
+
+    fn on_path(path: &std::ffi::OsStr) -> Vec<Editor> {
+        use std::os::unix::fs::PermissionsExt;
+        // (never a relative folder; and `zed` in an sbin folder is the event daemon of ZFS)
+        let dirs: Vec<PathBuf> = std::env::split_paths(path).filter(|d| d.is_absolute() && !d.ends_with("sbin")).collect();
+        let runs = |p: &PathBuf| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+        KNOWN
+            .iter()
+            .filter_map(|(name, commands)| {
+                let exe = commands.iter().flat_map(|c| dirs.iter().map(move |d| d.join(c))).find(runs)?;
+                Some(Editor { name, exe })
+            })
+            .collect()
+    }
+
+    /// The editors as last found, and whether that was just now. Never waits.
+    pub fn peek() -> (Vec<Editor>, bool) {
+        let found = FOUND.lock().unwrap_or_else(|e| e.into_inner());
+        (found.0.clone(), found.1.is_some_and(|at| at.elapsed() < FRESH))
+    }
+
+    /// Looks for them again (blocking): whether the list is another one now.
+    pub fn refresh() -> bool {
+        let now = std::env::var_os("PATH").map(|p| on_path(&p)).unwrap_or_default();
+        let mut found = FOUND.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = found.0 != now;
+        *found = (now, Some(Instant::now()));
+        changed
+    }
+
+    /// The editors that are installed (blocking).
+    pub fn installed() -> Vec<Editor> {
+        if !peek().1 {
+            refresh();
+        }
+        peek().0
+    }
+
     pub fn name_of(list: &[Editor], exe: &Path) -> Option<&'static str> {
         list.iter().find(|e| e.exe == exe).map(|e| e.name)
     }
     pub fn registered_program(_name: &str, _exe: &str) -> Option<PathBuf> { None }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_editors_on_the_path_are_found_in_their_order() {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = std::env::temp_dir().join(format!("rf-editors-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            for (file, mode) in [("sbin/zed", 0o755), ("a/codium", 0o755), ("a/cursor", 0o644), ("b/code", 0o755), ("b/codium", 0o755)] {
+                let p = dir.join(file);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(&p, "").unwrap();
+                std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).unwrap();
+            }
+            let path = std::env::join_paths(["sbin", "a", "b"].map(|d| dir.join(d))).unwrap();
+            let found: Vec<_> = on_path(&path).into_iter().map(|e| (e.name, e.exe)).collect();
+            assert_eq!(found, [("VS Code", dir.join("b/code")), ("VSCodium", dir.join("a/codium"))], "a file that can't run and the ZFS daemon are none");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
 }
 
 pub mod encoding {
     pub fn legacy_ansi_codepage() -> u32 { 65001 }
-    pub fn decode_text(raw: &[u8]) -> String { String::from_utf8_lossy(raw).into_owned() }
+    /// UTF-8, else the old code page the letters look like (a text from an old Windows program).
+    pub fn decode_text(raw: &[u8]) -> String {
+        match std::str::from_utf8(raw) {
+            Ok(text) => text.to_owned(),
+            Err(_) => rf_core::textload::detect_and_decode(raw).0,
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn a_text_in_an_old_code_page_keeps_its_letters() {
+            assert_eq!(super::decode_text("çay ve şeker".as_bytes()), "çay ve şeker");
+            assert_eq!(super::decode_text(b"ya\xf0mur ya\xf0\xfdyor, \xe7ocuklar \xfeark\xfd s\xf6yl\xfcyor"), "yağmur yağıyor, çocuklar şarkı söylüyor");
+        }
+    }
     pub fn user_locale_is_turkish() -> bool {
         ["LC_ALL", "LC_COLLATE", "LANG"]
             .iter()
@@ -4470,6 +4549,11 @@ pub mod look {
         /// the full picture. This was a stub that always failed, so the thumbnail stayed on screen stretched over
         /// the window. The decoders are the ones Linux thumbnails already use, with the EXIF turn applied.
         fn decode(path: &Path, max_side: u32) -> anyhow::Result<Decoded> {
+            if let Some(img) = crate::design::preview(path) {
+                let (width, height) = img.dimensions();
+                let frame = crate::thumbnails::to_bgra(&crate::thumbnails::fit(img, max_side.max(16)));
+                return Ok(Decoded { source: DecodedSource::Image, frames: vec![(frame, 0)], orientation: 1, exif: Vec::new(), width, height });
+            }
             if crate::thumbnails::decodable(path) {
                 let img = crate::thumbnails::open_oriented(path)?;
                 let (width, height) = img.dimensions();
@@ -4598,6 +4682,38 @@ pub mod look {
 pub mod memory {
     pub fn trim_working_set() {}
 
+    /// Keep glibc from raising its allocation thresholds after a large folder closes,
+    /// and limit per-thread malloc arenas so worker threads do not hold fragmented pages (#3133).
+    #[cfg(target_env = "gnu")]
+    pub fn configure_heap() {
+        let tunables = std::env::var("GLIBC_TUNABLES").unwrap_or_default();
+        if should_configure_heap_param(
+            std::env::var_os("MALLOC_TRIM_THRESHOLD_").is_some(),
+            &tunables,
+            "glibc.malloc.trim_threshold=",
+        ) {
+            // SAFETY: called at startup before spawning workers, with a valid glibc threshold.
+            unsafe {
+                libc::mallopt(libc::M_TRIM_THRESHOLD, 128 * 1024);
+            }
+        }
+        if should_configure_heap_param(
+            std::env::var_os("MALLOC_ARENA_MAX").is_some(),
+            &tunables,
+            "glibc.malloc.arena_max=",
+        ) {
+            // SAFETY: called at startup before spawning workers, with a valid glibc arena limit.
+            unsafe {
+                libc::mallopt(libc::M_ARENA_MAX, 2);
+            }
+        }
+    }
+
+    #[cfg(target_env = "gnu")]
+    fn should_configure_heap_param(has_env_override: bool, glibc_tunables: &str, tunable_prefix: &str) -> bool {
+        !has_env_override && !glibc_tunables.split(':').any(|entry| entry.starts_with(tunable_prefix))
+    }
+
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
     pub struct GpuMemory {
         pub dedicated: u64,
@@ -4605,6 +4721,27 @@ pub mod memory {
     }
 
     pub fn gpu_memory() -> Option<GpuMemory> { None }
+
+    #[cfg(all(test, target_env = "gnu"))]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn heap_param_respects_env_and_glibc_tunables() {
+            assert!(should_configure_heap_param(false, "", "glibc.malloc.arena_max="));
+            assert!(!should_configure_heap_param(true, "", "glibc.malloc.arena_max="));
+            assert!(!should_configure_heap_param(
+                false,
+                "glibc.malloc.trim_threshold=65536:glibc.malloc.arena_max=4",
+                "glibc.malloc.arena_max=",
+            ));
+            assert!(should_configure_heap_param(
+                false,
+                "glibc.malloc.trim_threshold=65536",
+                "glibc.malloc.arena_max=",
+            ));
+        }
+    }
 }
 
 pub mod openrules {
@@ -4833,26 +4970,7 @@ pub mod pane_picture {
     }
 }
 
-pub mod pe {
-    use std::path::Path;
-
-    #[derive(Debug, Clone, Default)]
-    pub struct PeInfo {
-        pub arch: &'static str,
-        pub version: Option<String>,
-        pub product: Option<String>,
-        pub company: Option<String>,
-        pub description: Option<String>,
-        pub product_version: Option<String>,
-        pub copyright: Option<String>,
-        pub original_filename: Option<String>,
-        pub language: Option<String>,
-        pub trademarks: Option<String>,
-        pub internal_name: Option<String>,
-    }
-
-    pub fn info(_path: &Path) -> Option<PeInfo> { None }
-}
+pub use crate::pe;
 
 pub mod portable {
     use std::path::{Path, PathBuf};
@@ -6303,7 +6421,17 @@ pub mod volume {
         let drive_type = match &v { Some(v) if v.network => "Network", Some(v) if v.removable => "Removable", _ => "Fixed" };
         Ok(VolumeInfo { root: root.to_path_buf(), label: v.as_ref().map(|v| v.label.clone()).unwrap_or_default(), filesystem: v.map(|v| v.fs).unwrap_or_default(), serial, total, free, drive_type: drive_type.into() })
     }
-    pub fn set_label(_root: &Path, _label: &str) -> std::io::Result<()> { Ok(()) }
+    /// Not made yet: saying so is better than an answer as if the label was written.
+    pub fn set_label(_root: &Path, _label: &str) -> std::io::Result<()> { Err(std::io::ErrorKind::Unsupported.into()) }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn a_label_that_is_not_written_is_not_called_written() {
+            assert_eq!(super::set_label(std::path::Path::new("/"), "x").unwrap_err().kind(), std::io::ErrorKind::Unsupported);
+        }
+    }
+
     pub fn bitlocker_state(_letter: char) -> Option<u32> { None }
     pub fn bitlocker_locked(_letter: char) -> bool { false }
     pub fn bitlocker_unlock_prompt(_letter: char) -> std::io::Result<()> { Ok(()) }

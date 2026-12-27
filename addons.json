@@ -3,20 +3,20 @@
     {
       "id": "hyperdownload",
       "name": "hyperdownload",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "license": "MIT",
       "by": "rustyfiles",
       "source": "https://github.com/gelenmedya/hyperdownload",
       "files": {
         "x64": {
-          "url": "https://github.com/gelenmedya/hyperdownload/releases/download/v0.3.0/hyperdownload-0.3.0-x64.zip",
-          "sha256": "297ae05b5f23676cc6ed89afd4c2e6d47047e0cef585ec1221e627556828f4d7",
-          "size": 16071728
+          "url": "https://github.com/gelenmedya/hyperdownload/releases/download/v0.3.1/hyperdownload-0.3.1-x64.zip",
+          "sha256": "c2b3a4db0b80420eb6eb7cc9fe139fd8b9dc6eb472857c00b04a767c1d070e67",
+          "size": 16126907
         },
         "arm64": {
-          "url": "https://github.com/gelenmedya/hyperdownload/releases/download/v0.3.0/hyperdownload-0.3.0-arm64.zip",
-          "sha256": "7047c8eb9855d5ae64501d152a55df74beb2ca86a0aaa18ab7461e0eb298ded6",
-          "size": 15607724
+          "url": "https://github.com/gelenmedya/hyperdownload/releases/download/v0.3.1/hyperdownload-0.3.1-arm64.zip",
+          "sha256": "683c1296abfbc3c3c6eabebac5cd1a0304fff9a371d8d7505867ab467720a2c1",
+          "size": 15660418
         },
         "macos-arm64": {
           "url": "https://github.com/gelenmedya/hyperdownload/releases/download/v0.2.0/hyperdownload-0.2.0-macos-arm64.zip",
@@ -30,9 +30,9 @@
         }
       },
       "extension": {
-        "url": "https://github.com/gelenmedya/hyperdownload/releases/download/v0.3.0/hyperdownload-0.3.0-extension.zip",
-        "sha256": "576809c05cc3acaea3ac33f259576a9e30e406bb98b6f179f6fb13cc9410aaef",
-        "size": 24728
+        "url": "https://github.com/gelenmedya/hyperdownload/releases/download/v0.3.1/hyperdownload-0.3.1-extension.zip",
+        "sha256": "b97d5aca7b6b2fe9557685735dcba08c2c3aef72139f1097e39922c5ea4fbe5a",
+        "size": 27587
       },
       "icon": "https://raw.githubusercontent.com/gelenmedya/hyperdownload/main/assets/hyperdownload-256.png"
     },
@@ -75,21 +75,21 @@
     {
       "id": "hypertask",
       "name": "HyperTask",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "license": "MIT",
       "by": "rustyfiles",
       "uninstall": "--uninstall",
       "source": "https://github.com/gelenmedya/hypertask",
       "files": {
         "x64": {
-          "url": "https://github.com/gelenmedya/hypertask/releases/download/v0.3.1/hypertask-0.3.1-x64.zip",
-          "sha256": "2142bf9b6c1c6e4132f14cdd695248a179b3ea2cff2774b63d69c8c2f6ff8915",
-          "size": 14449053
+          "url": "https://github.com/gelenmedya/hypertask/releases/download/v0.3.2/hypertask-0.3.2-x64.zip",
+          "sha256": "dd0a5aa8319726f20029db9b216ef495dcba8e00c8647d1d68cfe4b88eca014f",
+          "size": 14630531
         },
         "arm64": {
-          "url": "https://github.com/gelenmedya/hypertask/releases/download/v0.3.1/hypertask-0.3.1-arm64.zip",
-          "sha256": "3cc04b05ffe01e7f372df113a04672341058c52cbd7e1808f35a24b1cf02779f",
-          "size": 13671770
+          "url": "https://github.com/gelenmedya/hypertask/releases/download/v0.3.2/hypertask-0.3.2-arm64.zip",
+          "sha256": "8b709d0bf1c1c7ae0bdf0a915235794fa5e27b3a8afeec5902eb523327d1c9a7",
+          "size": 14102970
         }
       },
       "icon": "https://raw.githubusercontent.com/gelenmedya/hypertask/main/assets/hypertask-256.png"
@@ -97,21 +97,21 @@
     {
       "id": "hypersnip",
       "name": "hypersnip",
-      "version": "0.2.3",
+      "version": "0.2.4",
       "license": "MIT",
       "by": "rustyfiles",
       "experimental": true,
       "source": "https://github.com/gelenmedya/hypersnip",
       "files": {
         "x64": {
-          "url": "https://github.com/gelenmedya/hypersnip/releases/download/v0.2.3/hypersnip-0.2.3-x64.zip",
-          "sha256": "d8485c2e514aab87ae13655519f1b8e7dfefb47eadf6b6b1ad75aaebda71fe34",
-          "size": 13756355
+          "url": "https://github.com/gelenmedya/hypersnip/releases/download/v0.2.4/hypersnip-0.2.4-x64.zip",
+          "sha256": "1e5e5e34cc08fcf9569b30af26eea1657cd989678c9ef2b99f047e983ec8b986",
+          "size": 13881769
         },
         "arm64": {
-          "url": "https://github.com/gelenmedya/hypersnip/releases/download/v0.2.3/hypersnip-0.2.3-arm64.zip",
-          "sha256": "2066953f11a96a05ed732401810acf5a592600419a8cd49053a356f85bf73320",
-          "size": 13187206
+          "url": "https://github.com/gelenmedya/hypersnip/releases/download/v0.2.4/hypersnip-0.2.4-arm64.zip",
+          "sha256": "59e23d718043ca4717b3b67d79dd37b50ab33f619b0385c8fffe8f4c0f9074e9",
+          "size": 13360143
         }
       },
       "icon": "https://raw.githubusercontent.com/gelenmedya/hypersnip/main/assets/hypersnip-256.png",
@@ -559,28 +559,31 @@
     },
     {
       "id": "wyspa",
-      "name": "Wyspa",
-      "version": "0.1.0",
+      "name": "Ripple Island",
+      "version": "0.2.0",
       "license": "MIT",
       "by": "community",
       "author": "DrQwerciaks",
       "experimental": true,
       "source": "https://github.com/DrQwerciaks/wyspa",
-      "icon": "https://raw.githubusercontent.com/DrQwerciaks/wyspa/v0.1.0/assets/wyspa-256.png",
+      "icon": "https://raw.githubusercontent.com/DrQwerciaks/wyspa/v0.2.0/assets/ripple-256.png",
       "files": {
         "x64": {
-          "url": "https://github.com/DrQwerciaks/wyspa/releases/download/v0.1.0/wyspa-0.1.0-x64.zip",
-          "sha256": "47d1d169d2c03bf78b32250306fdf5d668f0616154532a69c5e350b374268a5b",
-          "size": 2644016
+          "url": "https://github.com/DrQwerciaks/wyspa/releases/download/v0.2.0/wyspa-0.2.0-x64.zip",
+          "sha256": "428e9c99b5d27daf60de2dd55b943cb60ef45202db671094c5b2ff7e746f409d",
+          "size": 2812327
         }
       },
       "uninstall": "--uninstall",
-      "summary": "An island at the top of the screen in rustyfiles' own look: music with lyrics, your drives and folders, running copies, shelf, clipboard and more",
-      "description": "A small pill at the top edge of the screen that opens when you hover it. It takes rustyfiles' colours, accent, font, text size, language and HyperGlass, and follows them while it runs. Music has a large cover, volume and synced lyrics; Files shows the drives, your pinned folders (they open in rustyfiles) and how far a running copy is; then a shelf for files, clipboard history, calendar, notes, weather and timer, screenshots and conversions, notifications and quick controls. More tabs can be turned on in its Settings. It hides while a program is full screen. It goes online only for lyrics (title and artist, to LRCLIB), the weather in the Widgets tab (the place you type, to Open-Meteo), calendars you add by link and, if you turn that tab on, wallpapers (Bing, Wallhaven, Lorem Picsum). Built on PixelPerch by Rover1218 (MIT).",
+      "summary": "An island at the top of the screen in rustyfiles' own look: music with lyrics, your drives and folders, running copies and downloads, shelf, clipboard and more",
+      "description": "A small pill at the top edge of the screen that opens when you hover it. It takes rustyfiles' colours, accent, font, text size, language and HyperGlass, and follows them while it runs. Music has a large cover, volume and synced lyrics; while a music player plays, the closed island comes out a little with how far the song is, the cover and title, the lyrics flowing along as they are sung, and bars that move to that player's sound (nothing of it is kept), and it can take the cover's colour, which flows into the next song's; it can show on every screen; pushed up, the island stays away as a thin line until you pull it back; Files shows the drives, your pinned folders (they open in rustyfiles), the files opened last and how far a running copy or a HyperDownload download is; files dragged onto the island go to a folder or a drive, or stay on the shelf; then a shelf for files, clipboard history, calendar, notes, weather and timer, screenshots and conversions, notifications and quick controls. More tabs can be turned on in its Settings. It hides while a program is full screen. It goes online only for lyrics (title and artist, to LRCLIB), the weather in the Widgets tab (the place you type, to Open-Meteo), calendars you add by link and, if you turn that tab on, wallpapers (Bing, Wallhaven, Lorem Picsum). Called Wyspa up to 0.1.0. Built on PixelPerch by Rover1218 (MIT).",
       "usage": "Install it, then Open it. Hover the top edge of the screen. Right-click the island, or Open it again, for its Settings; starting with Windows is there too and off at first. Settings and data are in %APPDATA%\\Wyspa.",
       "screenshots": [
-        "https://raw.githubusercontent.com/DrQwerciaks/wyspa/v0.1.0/assets/music.png",
-        "https://raw.githubusercontent.com/DrQwerciaks/wyspa/v0.1.0/assets/files.png"
+        "https://raw.githubusercontent.com/DrQwerciaks/wyspa/v0.2.0/assets/music.png",
+        "https://raw.githubusercontent.com/DrQwerciaks/wyspa/v0.2.0/assets/files.png",
+        "https://raw.githubusercontent.com/DrQwerciaks/wyspa/v0.2.0/assets/popup.png",
+        "https://raw.githubusercontent.com/DrQwerciaks/wyspa/v0.2.0/assets/clipboard.png",
+        "https://raw.githubusercontent.com/DrQwerciaks/wyspa/v0.2.0/assets/shelf.png"
       ],
       "locales": {
         "zh-Hans": {
@@ -666,6 +669,28 @@
           "usage": "설치 후 열기를 누르면 바로 검사합니다. Free up space(공간 확보)는 삭제할 용량을 확인한 다음 공간을 확보합니다. Scan again(다시 검사)으로 다시 검사할 수 있고 All items(모든 항목)에는 패키지 캐시와 휴지통(기본적으로 꺼짐)을 포함해 발견된 모든 캐시를 표시합니다. 설정은 %APPDATA%\\rustysweep, 정리 로그와 ui.log는 %LOCALAPPDATA%\\rustysweep에 저장되며 제거 시 두 위치 모두 정리됩니다."
         }
       }
+    },
+    {
+      "id": "obriva",
+      "name": "Obriva",
+      "version": "0.1.2",
+      "license": "MIT",
+      "by": "community",
+      "author": "ItsJhonAlex",
+      "experimental": true,
+      "source": "https://github.com/ItsJhonAlex/Obriva",
+      "files": {
+        "x64": {
+          "url": "https://github.com/ItsJhonAlex/Obriva/releases/download/v0.1.2/obriva-windows-x64.zip",
+          "sha256": "88f83f4e76bbd1c579141c08f61fbc79dcacb5202448c78d2667bee4711d7358",
+          "size": 4833607
+        }
+      },
+      "uninstall": "--uninstall",
+      "icon": "https://github.com/ItsJhonAlex/Obriva/releases/download/v0.1.2/obriva.png",
+      "summary": "A local task workspace with spaces, projects, checklists, and Kanban boards.",
+      "description": "Obriva keeps spaces, projects, checklists, and Kanban boards in a local SQLite database. It follows the rustyfiles look while it runs: theme, colours, accent, font, text size, language, and window material. Existing TaskFlow data under %APPDATA%\\TaskFlow is copied into %APPDATA%\\Obriva on first launch. It sends nothing over the network.",
+      "usage": "Install it, then Open it. Create a space, add a project, and switch between Checklist and Kanban. Right-click the sidebar to collapse it or move it to another side. Data stays in %APPDATA%\\Obriva."
     }
   ]
 }

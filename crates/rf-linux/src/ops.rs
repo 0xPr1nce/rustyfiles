@@ -166,6 +166,15 @@ fn part_path(dst: &Path) -> PathBuf {
     dst.with_file_name(format!(".{}.rf-part", &name[..end]))
 }
 
+/// What asking for a file's bytes to be on the disk came to. A file system that has no such call (some network and FUSE ones) says so;
+/// every other error is a copy that did not arrive.
+fn reached_the_disk(synced: std::io::Result<()>) -> std::io::Result<()> {
+    match synced {
+        Err(e) if matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)) => Ok(()),
+        other => other,
+    }
+}
+
 /// Copies one file's bytes, permissions and times; a link as a link.
 fn copy_file(src: &Path, dst: &Path, run: &mut Run) -> std::io::Result<bool> {
     let md = std::fs::symlink_metadata(src)?;
@@ -216,7 +225,8 @@ fn copy_file(src: &Path, dst: &Path, run: &mut Run) -> std::io::Result<bool> {
     if let (Ok(a), Ok(m)) = (md.accessed(), md.modified()) {
         let _ = to.set_times(std::fs::FileTimes::new().set_accessed(a).set_modified(m));
     }
-    to.sync_all().ok();
+    // (a full or failing disk can tell of it only here, and a move removes the original once this has succeeded)
+    reached_the_disk(to.sync_all())?;
     drop(to);
     std::fs::rename(&tmp, dst)?;
     Ok(true)
@@ -252,19 +262,28 @@ fn copy_tree(src: &Path, dst: &Path, run: &mut Run) -> bool {
         run.step(src);
         // In a merge only children that were already here may be replaced. Take
         // their identities before the first sibling arrives (issue 5633).
-        let entries: Vec<_> = match std::fs::read_dir(src) {
-            Ok(rd) => rd.flatten().map(|e| {
+        let mut entries = Vec::new();
+        match std::fs::read_dir(src) {
+            Ok(rd) => for e in rd {
+                // (an item that could not be read is one that did not arrive: a move must not remove the folder then)
+                let e = match e {
+                    Ok(e) => e,
+                    Err(e) => {
+                        run.fail(src, &e);
+                        continue;
+                    }
+                };
                 let target = dst.join(e.file_name());
                 let old = if merging {
                     std::fs::symlink_metadata(&target).ok().map(|md| (md.dev(), md.ino()))
                 } else { None };
-                (e.path(), target, old)
-            }).collect(),
+                entries.push((e.path(), target, old));
+            },
             Err(e) => {
                 run.fail(src, &e);
                 return true;
             }
-        };
+        }
         for (child, mut target, old) in entries {
             if let Err(e) = check_arrival(&child, &mut target, old) {
                 run.fail(&target, &e);
@@ -772,6 +791,19 @@ mod tests {
         assert!(transfer(Transfer::Copy, &[PathBuf::from("/proc/self/mem")], &d.join("out"), &tracker()).is_err());
         assert_eq!(std::fs::read_dir(d.join("out")).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A move to another disk removes the original after the copy, so a write that failed at the end must not pass for one that worked.
+    #[test]
+    fn only_a_missing_sync_call_is_let_pass() {
+        let says = |code| reached_the_disk(Err(std::io::Error::from_raw_os_error(code)));
+        for full_or_broken in [libc::EIO, libc::ENOSPC, libc::EDQUOT] {
+            assert_eq!(says(full_or_broken).unwrap_err().raw_os_error(), Some(full_or_broken));
+        }
+        for no_such_call in [libc::EINVAL, libc::ENOSYS, libc::EOPNOTSUPP] {
+            assert!(says(no_such_call).is_ok());
+        }
+        assert!(reached_the_disk(Ok(())).is_ok());
     }
 
     #[test]

@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use rf_ui::IconName as L;
 use gpui::*;
+use rf_core::Location;
 use rf_win::{Drive, DriveKind, KnownFolder};
 
 /// The pictures a folder of the Drives section can have instead of the folder's (issue 408): key, picture, name.
@@ -742,6 +743,23 @@ mod google_drive_tests {
     }
 }
 
+/// The folders of Dropbox's `info.json`, the private account's first: `{"personal": {"path": "C:\\Users\\me\\Dropbox", ...}, ...}`.
+fn dropbox_folders(info: &str) -> Vec<PathBuf> {
+    let Ok(info) = serde_json::from_str::<serde_json::Value>(info) else { return Vec::new() };
+    ["personal", "business"].iter().filter_map(|account| info[account]["path"].as_str()).map(PathBuf::from).collect()
+}
+
+#[cfg(test)]
+mod dropbox_tests {
+    #[test]
+    fn the_folders_of_both_accounts_are_read_with_any_letters() {
+        let info = r#"{"business": {"path": "D:\\Dropbox (Acme)", "host": 2}, "personal":{"path":"C:\\Users\\Ka\u011fan\\Dropbox","host":1}}"#;
+        assert_eq!(super::dropbox_folders(info), [std::path::PathBuf::from("C:\\Users\\Kağan\\Dropbox"), "D:\\Dropbox (Acme)".into()]);
+        assert_eq!(super::dropbox_folders(r#"{"personal": {"path": "/home/me/Dropbox"}}"#), [std::path::PathBuf::from("/home/me/Dropbox")]);
+        assert!(super::dropbox_folders("{").is_empty() && super::dropbox_folders("{}").is_empty());
+    }
+}
+
 /// Cloud folders (OneDrive, Dropbox, iCloud, Google Drive) and WSL distributions.
 fn load_cloud_and_wsl() -> Vec<Pinned> {
     let mut out = Vec::new();
@@ -773,15 +791,13 @@ fn load_cloud_and_wsl() -> Vec<Pinned> {
         add("iCloud Drive".into(), home.join("iCloudDrive"), L::Cloud, None);
         add("Dropbox".into(), home.join("Dropbox"), L::Cloud, None);
     }
-    if let Some(local) = dirs::data_local_dir() {
-        // Dropbox records its real location in info.json
-        if let Ok(t) = std::fs::read_to_string(local.join("Dropbox").join("info.json")) {
-            if let Some(i) = t.find("\"path\": \"") {
-                let rest = &t[i + 9..];
-                if let Some(j) = rest.find('"') {
-                    add("Dropbox".into(), PathBuf::from(rest[..j].replace("\\\\", "\\")), L::Cloud, None);
-                }
-            }
+    // Dropbox records its real location in info.json (in `~/.dropbox` on Linux and macOS)
+    let info = if cfg!(windows) { dirs::data_local_dir().map(|d| d.join("Dropbox")) } else { dirs::home_dir().map(|d| d.join(".dropbox")) };
+    if let Some(t) = info.and_then(|d| std::fs::read_to_string(d.join("info.json")).ok()) {
+        for path in dropbox_folders(&t) {
+            // (with a private and a work account the folders are "Dropbox (Personal)" and "Dropbox (Company)")
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| n.starts_with("Dropbox"));
+            add(name.unwrap_or_else(|| "Dropbox".into()), path, L::Cloud, None);
         }
     }
     // (issue 3259: only G: and H: were looked at, so a folder on D:, or a virtual drive with another letter, was never listed)
@@ -862,6 +878,17 @@ pub struct Places {
 }
 
 impl Places {
+    /// The place a search with this `root` was started from ([`Location::searched`]), a library under the name the shell has for it.
+    pub fn searched(&self, root: PathBuf) -> Location {
+        match Location::searched(root) {
+            Location::Library { file, name } => {
+                let name = self.libraries.iter().find(|l| l.file == file).map_or(name, |l| l.name.clone());
+                Location::Library { file, name }
+            }
+            other => other,
+        }
+    }
+
     pub fn new(cx: &mut Context<Self>) -> Self {
         // A window of an app already running starts with the lists its last reading found, and reads them again behind: the sidebar
         // of a new window filled in a frame after the list, and that window was still changing ~25 ms after its rows were there
@@ -1480,18 +1507,58 @@ pub fn addresses_follow(cx: &mut App, from: &std::path::Path, to: Option<&std::p
 }
 
 fn follow_path(cx: &mut App, from: &std::path::Path, to: Option<&std::path::Path>) {
-    // (the sidebar's folder groups follow it too)
-    crate::sidebar_groups::follow(cx, from, to);
-    pin_names_follow(cx, from, to);
-    // (and the folders of the projects that are not open)
     let mut after = cx.global::<crate::settings::Settings>().clone();
-    if crate::projects::follow(&mut after, from, to) {
+    if follow_in(&mut after, from, to) {
         crate::settings::update(cx, move |s| *s = after);
     }
-    let Some(list) = cx.global::<crate::settings::Settings>().pinned.clone() else { return };
-    if let Some(next) = pins_after(&list, from, to) {
-        crate::settings::update(cx, move |s| s.pinned = Some(next));
+}
+
+/// Everything in the settings that follows a folder: the pins, their names, the sidebar's folder groups and the folders of the
+/// projects that are not open. Whether any did.
+fn follow_in(s: &mut crate::settings::Settings, from: &std::path::Path, to: Option<&std::path::Path>) -> bool {
+    let mut changed = crate::projects::follow(s, from, to);
+    if let Some(next) = crate::sidebar_groups::after_move(&s.sidebar_groups, from, to) {
+        s.sidebar_groups = next;
+        changed = true;
     }
+    if let Some(next) = pin_names_after(&s.pinned_names, from, to) {
+        s.pinned_names = next;
+        changed = true;
+    }
+    if let Some(next) = s.pinned.as_ref().and_then(|list| pins_after(list, from, to)) {
+        s.pinned = Some(next);
+        changed = true;
+    }
+    changed
+}
+
+/// [`pins_follow`] for the (old, new) paths of one batch of renames.
+pub fn pins_follow_batch(cx: &mut App, pairs: &[(PathBuf, PathBuf)]) {
+    let mut after = cx.global::<crate::settings::Settings>().clone();
+    if follow_together(&mut after, pairs) {
+        crate::settings::update(cx, move |s| *s = after);
+    }
+}
+
+/// [`follow_in`] for the items of one batch, which may take each other's names (two that swap, numbers that shift by one): each goes
+/// to a name no item can have first, as the tags do (`TagStore::moved_together`).
+fn follow_together(s: &mut crate::settings::Settings, pairs: &[(PathBuf, PathBuf)]) -> bool {
+    use crate::workspace::network_pin;
+    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for (from, to) in pairs {
+        // (and what is pinned by an address, as in `addresses_follow`)
+        let addresses = network_pin::spellings(s, from).into_iter().map(|at| (at, network_pin::address(to).map_or_else(|| to.clone(), PathBuf::from)));
+        for (at, goal) in addresses.chain([(from.clone(), to.clone())]) {
+            let aside = at.with_file_name(format!("\0{}", moved.len()));
+            if follow_in(s, &at, Some(&aside)) {
+                moved.push((aside, goal));
+            }
+        }
+    }
+    for (aside, goal) in &moved {
+        follow_in(s, aside, Some(goal));
+    }
+    !moved.is_empty()
 }
 
 /// Whether the drives' space is read now: when a rustyfiles window has just come in front, or 10 s after the last reading while
@@ -1687,6 +1754,25 @@ mod pins_follow_tests {
         );
         assert_eq!(pins_after(&pins, Path::new(r"C:\a\Wor"), None), None, "a name that only starts the same is another folder");
         assert_eq!(pins_after(&pins, Path::new(r"E:\x"), None), None);
+    }
+
+    #[test]
+    fn pins_follow_a_batch_whose_folders_take_each_others_names() {
+        let p = |name: &str| Path::new("top").join(name);
+        let group = |folders| rf_settings::SidebarGroup { name: "g".into(), folders, folded: false };
+        let mut s = crate::settings::Settings {
+            pinned: Some(vec![p("a"), p("b").join("inner"), p("other")]),
+            pinned_names: vec![(p("a"), "First".into())],
+            sidebar_groups: vec![group(vec![p("b"), p("1")])],
+            ..Default::default()
+        };
+        // two that swap, and numbers that shift by one
+        let pairs = [("a", "b"), ("b", "a"), ("1", "2"), ("2", "3")].map(|(from, to)| (p(from), p(to)));
+        assert!(super::follow_together(&mut s, &pairs));
+        assert_eq!(s.pinned, Some(vec![p("b"), p("a").join("inner"), p("other")]));
+        assert_eq!(s.pinned_names, [(p("b"), "First".to_string())]);
+        assert_eq!(s.sidebar_groups[0].folders, [p("a"), p("2")]);
+        assert!(!super::follow_together(&mut s, &[(p("x"), p("y"))]), "nothing of it is pinned");
     }
 }
 

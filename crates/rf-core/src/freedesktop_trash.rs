@@ -471,7 +471,7 @@ impl Trash {
             // `symlink_metadata`, not `is_dir`: a link to a folder is removed
             // as a link, never as the folder it points at.
             let is_dir = std::fs::symlink_metadata(&path).map(|m| m.is_dir()).unwrap_or(false);
-            let gone = if is_dir { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+            let gone = if is_dir { remove_folder(&path) } else { std::fs::remove_file(&path) };
             match gone {
                 Ok(()) => {
                     let mut record = name.clone();
@@ -510,7 +510,7 @@ impl Trash {
         let mut first_err: Option<std::io::Error> = None;
         for item in items {
             let gone = if item.trashed_path.is_dir() {
-                std::fs::remove_dir_all(&item.trashed_path)
+                remove_folder(&item.trashed_path)
             } else {
                 std::fs::remove_file(&item.trashed_path)
             };
@@ -535,6 +535,36 @@ impl Trash {
             Some(e) => Err(e),
             None => Ok(()),
         }
+    }
+}
+
+/// Deletes a folder of the trash for good. Nothing can be taken out of a read-only folder (Go keeps its downloads in such ones), so
+/// where that stops it, the folders in it are made writable and it is tried once more.
+#[cfg(target_os = "linux")]
+fn remove_folder(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            make_writable(path);
+            std::fs::remove_dir_all(path)
+        }
+        done => done,
+    }
+}
+
+/// Lets the owner write to `dir` and the folders in it, never through a link. What cannot be changed is left; the delete says so.
+#[cfg(target_os = "linux")]
+fn make_writable(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(meta) = std::fs::symlink_metadata(dir) else { return };
+    if !meta.is_dir() {
+        return;
+    }
+    let mode = meta.permissions().mode();
+    if mode & 0o700 != 0o700 {
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode | 0o700));
+    }
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        make_writable(&entry.path());
     }
 }
 
@@ -952,6 +982,35 @@ mod linux_tests {
         assert!(trash.files_dir().read_dir().unwrap().next().is_none());
         assert!(trash.info_dir().read_dir().unwrap().next().is_none());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn read_only_folders_are_deleted_for_good_and_a_link_out_of_them_is_not_followed() {
+        use std::os::unix::fs::PermissionsExt;
+        if running_as_root() {
+            return;
+        }
+        let mode = |p: &Path, m: u32| fs::set_permissions(p, fs::Permissions::from_mode(m)).unwrap();
+        for all in [true, false] {
+            let (trash, root) = test_trash(if all { "read-only-empty" } else { "read-only-delete" });
+            let outside = root.join("outside");
+            write_file(&outside.join("keep.txt"), "keep");
+            mode(&outside, 0o555);
+            let module = root.join("pkg/mod/lib@v1");
+            write_file(&module.join("sub/a.go"), "package a");
+            std::os::unix::fs::symlink(&outside, module.join("link")).unwrap();
+            mode(&module.join("sub"), 0o555);
+            mode(&module, 0o555);
+            assert!(trash.trash(&[root.join("pkg")])[0].1.is_ok());
+            let done = if all { trash.empty() } else { trash.delete(&trash.list().unwrap()) };
+            done.unwrap();
+            assert!(trash.list().unwrap().is_empty());
+            assert!(trash.files_dir().read_dir().unwrap().next().is_none());
+            assert_eq!(fs::metadata(&outside).unwrap().permissions().mode() & 0o777, 0o555);
+            assert!(outside.join("keep.txt").exists());
+            mode(&outside, 0o755);
+            let _ = fs::remove_dir_all(&root);
+        }
     }
 
     #[test]

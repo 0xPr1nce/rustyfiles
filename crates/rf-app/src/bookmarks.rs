@@ -35,7 +35,9 @@ impl Bookmark {
 pub fn local_path(target: &str) -> Option<PathBuf> {
     let t = target.trim();
     let b = t.as_bytes();
-    let is_path = (b.len() >= 2 && b[1] == b':' && b[0].is_ascii_alphabetic()) || t.starts_with("\\\\");
+    let is_path = (b.len() >= 2 && b[1] == b':' && b[0].is_ascii_alphabetic()) || t.starts_with("\\\\")
+        // (Linux and macOS: every path from the root)
+        || (cfg!(not(windows)) && t.starts_with('/'));
     is_path.then(|| PathBuf::from(t))
 }
 
@@ -271,7 +273,11 @@ fn percent_encode_path(s: &str) -> String {
 fn target_of(href: &str) -> String {
     let h = href.trim();
     match h.strip_prefix("file:///").or_else(|| h.strip_prefix("FILE:///")) {
-        Some(rest) => percent_decode(rest).replace('/', "\\"),
+        Some(rest) => {
+            let path = percent_decode(rest);
+            // ("file:///home/me" on Linux has no drive after the third slash)
+            if cfg!(not(windows)) && path.as_bytes().get(1) != Some(&b':') { format!("/{path}") } else { path.replace('/', "\\") }
+        }
         None => match h.strip_prefix("file://") {
             // a share: file://server/share
             Some(rest) => format!("\\\\{}", percent_decode(rest).replace('/', "\\")),
@@ -283,7 +289,11 @@ fn target_of(href: &str) -> String {
 fn href_of(target: &str) -> String {
     match local_path(target) {
         Some(p) => {
-            let s = p.to_string_lossy().replace('\\', "/");
+            let s = p.to_string_lossy();
+            if s.starts_with('/') {
+                return format!("file://{}", percent_encode_path(&s));
+            }
+            let s = s.replace('\\', "/");
             match s.strip_prefix("//") {
                 Some(share) => format!("file://{}", percent_encode_path(share)),
                 None => format!("file:///{}", percent_encode_path(&s)),
@@ -479,6 +489,20 @@ mod tests {
         let items = parse_html(SAMPLE);
         assert_eq!(parse_html(&to_html(&items)), items);
         assert!(to_html(&items).contains("file:///D:/Projects/My%20Folder"));
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn a_folder_of_linux_is_a_place_and_not_a_web_address() {
+        use super::{href_of, local_path, target_of};
+        let folder = Bookmark::for_path(std::path::Path::new("/home/me/My Work"));
+        let Bookmark::Link { target, .. } = &folder else { panic!() };
+        assert_eq!(local_path(target).as_deref(), Some(std::path::Path::new("/home/me/My Work")));
+        assert_eq!(local_path("https://example.com/a"), None);
+        // and it comes back from an exported file as it was
+        assert_eq!(href_of("/home/me/My Work"), "file:///home/me/My%20Work");
+        assert_eq!(target_of("file:///home/me/My%20Work"), "/home/me/My Work");
+        assert_eq!(parse_html(&to_html(std::slice::from_ref(&folder))), [folder]);
     }
 
     #[test]

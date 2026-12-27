@@ -1802,6 +1802,10 @@ fn read_text_head(path: &Path) -> Option<String> {
     let s = if buf.starts_with(&[0xFF, 0xFE]) {
         let u: Vec<u16> = buf[2..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
         String::from_utf16_lossy(&u)
+    } else if buf.starts_with(&[0xFE, 0xFF]) {
+        // (the same with the bytes of each letter the other way round)
+        let u: Vec<u16> = buf[2..].chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+        String::from_utf16_lossy(&u)
     } else if buf.iter().take(4096).filter(|&&b| b == 0).count() > 2 {
         return None; // binary
     } else {
@@ -2812,6 +2816,9 @@ mod tests {
 
         let bin = dir.join("sample.bin");
         std::fs::write(&bin, [0u8, 1, 0, 2, 0, 3, 4]).unwrap();
+        let be = dir.join("be.txt");
+        std::fs::write(&be, "\u{feff}Merhaba dünya\nikinci".encode_utf16().flat_map(u16::to_be_bytes).collect::<Vec<u8>>()).unwrap();
+        assert_eq!(super::read_text_head(&be).as_deref(), Some("Merhaba dünya\nikinci"));
         assert_eq!(super::read_text_head(&bin), None);
         let _ = std::fs::remove_dir_all(&dir);
     }

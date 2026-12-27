@@ -703,7 +703,8 @@ impl PropsView {
                         v.label_loaded = d.label.clone();
                         // A placeholder, as an empty box is all but invisible on the card.
                         let label = d.label.clone();
-                        v.label_input = Some(cx.new(|cx| {
+                        // (on Linux the label is only shown: nothing writes it there yet)
+                        v.label_input = (!cfg!(target_os = "linux")).then(|| cx.new(|cx| {
                             let mut i = InputState::new(window, cx).placeholder(t!("Etiket yok"));
                             i.set_value(label, window, cx);
                             i
@@ -1147,6 +1148,7 @@ impl PropsView {
                         }
                         if let Some((from, to)) = renamed {
                             crate::tags::renamed(cx, &[(from.clone(), to.clone())]);
+                            crate::places::pins_follow(cx, &from, Some(&to));
                             crate::undo::push(crate::undo::UndoOp::Renamed { from, to });
                         }
                         items_changed(window.window_handle(), &paths);

@@ -1806,7 +1806,7 @@ fn session_text(loc: &Location) -> String {
     }
     match loc {
         Location::Path(p) => rf_core::history::redact_credentials(&p.to_string_lossy()),
-        Location::Search { root, .. } => root.to_string_lossy().into_owned(),
+        Location::Search { root, .. } if !rf_core::history::is_library_file(root) => root.to_string_lossy().into_owned(),
         Location::RecycleBin => "shell:RecycleBinFolder".into(),
         Location::Downloads => "rustyfiles:downloads".into(),
         // (a Settings tab came back as Home after a restart, Discord 2026-12-20)
@@ -3103,7 +3103,7 @@ fn is_drive_root(path: &Path, drives: &[rf_win::Drive]) -> bool {
 /// run the same search a second time beside the first (issue 2942), so the new tab opens the folder the search started from.
 fn new_tab_start(current_folder: bool, front: Option<Location>) -> Location {
     match front.filter(|loc| current_folder && !one_tab_per_window(loc)) {
-        Some(Location::Search { root, .. }) => Location::Path(root),
+        Some(Location::Search { root, .. }) => Location::searched(root),
         Some(loc) => loc,
         None => Location::Home,
     }
@@ -5899,15 +5899,11 @@ impl Workspace {
 
     fn release_paths(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
         // a pane inside a folder that goes holds its watcher there: it goes to the folder above the one that goes
-        let key = |p: &Path| p.to_string_lossy().trim_start_matches(r"\\?\").trim_end_matches('\\').to_lowercase();
         let views: Vec<Entity<FolderView>> =
             self.tabs.iter().flat_map(|t| std::iter::once(t.left.clone()).chain(t.right.clone())).collect();
         for v in views {
-            let Some(here) = v.read(cx).location().path().map(key) else { continue };
-            let gone = paths.iter().find(|p| {
-                let r = key(p);
-                !r.is_empty() && (here == r || (here.starts_with(&r) && here.as_bytes().get(r.len()) == Some(&b'\\')))
-            });
+            let Some(here) = v.read(cx).location().path().map(Path::to_path_buf) else { continue };
+            let gone = paths.iter().find(|p| goes_with(&here, p));
             if let Some(parent) = gone.and_then(|p| p.parent()).map(Path::to_path_buf) {
                 v.update(cx, |v, cx| v.navigate(Location::Path(parent), cx));
             }
@@ -6939,7 +6935,7 @@ impl Workspace {
         }
         let pick = self.addr_sel.unwrap_or(0);
         if let Some(p) = self.addr_suggest.get(pick).cloned() {
-            let text = format!("{}\\", p.to_string_lossy().trim_end_matches('\\'));
+            let text = completed_text(&p);
             self.address.update(cx, |s, cx| s.set_value(text.clone(), window, cx));
             self.update_suggestions(text, cx);
         }
@@ -7030,7 +7026,7 @@ impl Workspace {
                     return;
                 }
                 let folder = match tab.read(cx).location() {
-                    Location::Path(path) | Location::Search { root: path, .. } => path.clone(),
+                    Location::Path(path) | Location::Search { root: path, .. } | Location::Library { file: path, .. } => path.clone(),
                     _ => return,
                 };
                 let root = if this.search_everywhere { PathBuf::new() } else { folder };
@@ -7047,7 +7043,8 @@ impl Workspace {
             PathBuf::new()
         } else {
             match self.active_tab().read(cx).location() {
-                Location::Search { root, .. } => root.clone(),
+                // (a library: its folders are searched. It searched every indexed drive, Discord 2026-12-27)
+                Location::Search { root, .. } | Location::Library { file: root, .. } => root.clone(),
                 l => l.path().map(Path::to_path_buf).unwrap_or_default(),
             }
         };
@@ -7168,7 +7165,7 @@ impl Workspace {
             #[cfg(target_os = "linux")]
             Location::Path(p) if rf_win::kio::address(p).is_some() => rf_win::kio::address(p).unwrap_or_default(),
             Location::Path(p) => p.to_string_lossy().into_owned(),
-            Location::Search { root, .. } => root.to_string_lossy().into_owned(),
+            Location::Search { root, .. } if !rf_core::history::is_library_file(root) => root.to_string_lossy().into_owned(),
             // a phone, a router's storage: its names, as Explorer has them (issue 5694: the box was empty)
             Location::Shell { parsing, .. } => self.active_tab().read(cx).shell_address.clone().unwrap_or_else(|| parsing.clone()),
             _ => String::new(),
@@ -9635,7 +9632,8 @@ impl Workspace {
                 // leave a recursive search result back to its folder
                 // (a search started on Home has no folder: back to Home)
                 if let Location::Search { root, .. } = v.location().clone() {
-                    v.navigate(if root.as_os_str().is_empty() { Location::Home } else { Location::Path(root) }, cx);
+                    let from = v.places_searched(root, cx);
+                    v.navigate(from, cx);
                 }
             });
         }
@@ -9694,7 +9692,7 @@ impl Workspace {
         let filter_on = self.filter_bar;
         let can_filter = filter_button_enabled(filter_on, tab.location());
         let cloud = tab.location().cloud_address().is_some() && !tab.loading && tab.error.is_none();
-        // the shares of a server are not renamed, cut or deleted (`status_center::has_root`)
+        // the shares of a server are not renamed, cut or deleted (`status_center::has_root`), and nothing is made or pasted beside them
         let shares = tab.location().path().is_some_and(|p| rf_win::network::server_root(p).is_some());
         let renamable_sel = has_sel && !in_shell && !shares || cloud && sel == 1;
         let transfer_sel = has_sel || cloud && sel > 0;
@@ -9702,7 +9700,7 @@ impl Workspace {
         let paste_ok = if cloud {
             crate::ops::cloud_clipboard() || rf_win::clipboard::has_files()
         } else {
-            in_folder && crate::ops::cloud_clipboard() || (in_folder || in_shell) && rf_win::clipboard::can_paste()
+            !shares && (in_folder && crate::ops::cloud_clipboard() || (in_folder || in_shell) && rf_win::clipboard::can_paste())
         };
         // (Settings > Appearance > Toolbar buttons: the pictures' size, issue 248)
         let icon_px = px(crate::toolbar_layout::icon_px(cx.global::<crate::settings::Settings>().toolbar_icon_size));
@@ -9864,10 +9862,10 @@ impl Workspace {
                 }
                 "new" => on("new").then(|| {
                     let label = if windows_theme { crate::i18n::tx("Yeni", "New") } else { crate::i18n::t("Yeni") };
-                    drop("cb-new", L::CirclePlus, Some(label), "Yeni öğe", in_folder || cloud, look("new"), cx, |_, _| crate::ctx_menu::BarMenu::New).into_any_element()
+                    drop("cb-new", L::CirclePlus, Some(label), "Yeni öğe", in_folder && !shares || cloud, look("new"), cx, |_, _| crate::ctx_menu::BarMenu::New).into_any_element()
                 }),
                 "newfolder" => extra("newfolder").then(|| {
-                    cmd("cb-newfolder", L::FolderPlus, "Yeni klasör  (Ctrl+Shift+N)", in_folder || cloud, look("newfolder"), cx, |_, w, cx| w.dispatch_action(Box::new(NewFolder), cx)).into_any_element()
+                    cmd("cb-newfolder", L::FolderPlus, "Yeni klasör  (Ctrl+Shift+N)", in_folder && !shares || cloud, look("newfolder"), cx, |_, w, cx| w.dispatch_action(Box::new(NewFolder), cx)).into_any_element()
                 }),
                 "cut" => on("cut").then(|| {
                     cmd("cb-cut", L::Scissors, "Kes  (Ctrl+X)", movable_sel, look("cut"), cx, |this, w, cx| {
@@ -10326,6 +10324,10 @@ impl Workspace {
             .size_full(),
         );
         let crumbs: Vec<(String, Location)> = match loc {
+            Location::Search { root, .. } if rf_core::history::is_library_file(root) => {
+                let from = self.active_tab().read(cx).places_searched(root.clone(), cx);
+                vec![(from.title(), from)]
+            }
             Location::Path(path) | Location::Search { root: path, .. } => breadcrumbs(path, cx.global::<crate::settings::Settings>().address_real_names),
             // the shell's own name for the folder (the location may carry none)
             Location::Shell { .. } => {
@@ -13324,6 +13326,32 @@ fn resize_handle<T: Clone + 'static>(id: &'static str, payload: T, left: bool, m
         .on_drag(payload, |_, _, _, cx| cx.new(|_| ResizeGhost))
 }
 
+/// Whether the folder `here` is `gone` or inside it.
+fn goes_with(here: &Path, gone: &Path) -> bool {
+    if cfg!(not(windows)) && gone.is_absolute() {
+        // ("docs" and "Docs" are two folders on Linux)
+        return here.starts_with(gone);
+    }
+    let key = |p: &Path| p.to_string_lossy().trim_start_matches(r"\\?\").trim_end_matches('\\').to_lowercase();
+    let (here, gone) = (key(here), key(gone));
+    !gone.is_empty() && (here == gone || (here.starts_with(&gone) && here.as_bytes().get(gone.len()) == Some(&b'\\')))
+}
+
+#[cfg(test)]
+mod goes_with_tests {
+    #[test]
+    fn a_pane_goes_with_the_folder_it_is_in() {
+        let goes = |here: &str, gone: &str| super::goes_with(std::path::Path::new(here), std::path::Path::new(gone));
+        assert!(goes(r"C:\Work\App", r"c:\work") && goes(r"C:\Work", r"\\?\C:\Work\"));
+        assert!(!goes(r"C:\Work 2", r"C:\Work") && !goes(r"C:\", r"C:\Work") && !goes(r"C:\Work", ""));
+        #[cfg(unix)]
+        {
+            assert!(goes("/home/me/Work/App", "/home/me/Work") && goes("/home/me/Work", "/home/me/Work/"));
+            assert!(!goes("/home/me/Work 2", "/home/me/Work") && !goes("/home/me/work", "/home/me/Work") && !goes("/home/me", "/home/me/Work"));
+        }
+    }
+}
+
 /// Format the full path only when the pointer rests on a tab (issue 162).
 fn tab_tip(path: Option<&Path>, pinned: bool, custom: Option<&str>, shown: &SharedString) -> SharedString {
     match (path, pinned, custom) {
@@ -13488,11 +13516,32 @@ pub fn edit_in_text_editor(paths: Vec<PathBuf>, editor: String) {
     });
 }
 
-/// VS Code's `code` launcher as the PATH has it (`code.cmd`, `code.exe`, `code.bat`, in that order within each folder): only the PATH's
-/// absolute folders, never the current folder.
+/// VS Code's `code` launcher as the PATH has it (`code.cmd`, `code.exe`, `code.bat`, in that order within each folder; just `code` on
+/// Linux and macOS): only the PATH's absolute folders, never the current folder.
 fn code_on_path() -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).filter(|d| d.is_absolute()).find_map(|d| ["code.cmd", "code.exe", "code.bat"].iter().map(|n| d.join(n)).find(|p| p.is_file()))
+    code_in(&std::env::var_os("PATH")?)
+}
+
+fn code_in(path: &std::ffi::OsStr) -> Option<PathBuf> {
+    let names: &[&str] = if cfg!(windows) { &["code.cmd", "code.exe", "code.bat"] } else { &["code"] };
+    std::env::split_paths(path).filter(|d| d.is_absolute()).find_map(|d| names.iter().map(|n| d.join(n)).find(|p| p.is_file()))
+}
+
+#[cfg(test)]
+mod code_on_path_tests {
+    #[test]
+    fn the_launcher_of_this_system_is_found_on_the_path() {
+        let dir = std::env::temp_dir().join(format!("rf-code-{}", std::process::id()));
+        // (a folder called `code` is not the program)
+        std::fs::create_dir_all(dir.join("a").join("code")).unwrap();
+        std::fs::create_dir_all(dir.join("b")).unwrap();
+        let program = dir.join("b").join(if cfg!(windows) { "code.cmd" } else { "code" });
+        std::fs::write(&program, "").unwrap();
+        let path = std::env::join_paths([std::path::PathBuf::from("b"), dir.join("a"), dir.join("b")]).unwrap();
+        let found = super::code_in(&path);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(found, Some(program));
+    }
 }
 
 /// Drop onto a sidebar entry / breadcrumb segment: Explorer rules (same volume = move).
@@ -14247,12 +14296,31 @@ fn parse_location(text: &str) -> Option<Location> {
     Some(Location::Path(p))
 }
 
+/// The address text once Tab took the folder `p`: its path with a separator at the end, so that its own folders are listed next.
+fn completed_text(p: &Path) -> String {
+    let text = p.to_string_lossy();
+    // (a backslash can be part of a name where paths start with a slash)
+    let sep = if text.starts_with('/') { '/' } else { '\\' };
+    format!("{}{sep}", text.trim_end_matches(sep))
+}
+
+#[cfg(test)]
+mod completed_text_tests {
+    #[test]
+    fn tab_ends_the_folder_with_the_separator_of_its_path() {
+        for (folder, text) in [("/home/me", "/home/me/"), ("/", "/"), ("/tmp/a\\", "/tmp/a\\/"), (r"C:\Users", "C:\\Users\\"), (r"C:\", "C:\\"), (r"\\nas\share", "\\\\nas\\share\\")] {
+            assert_eq!(super::completed_text(std::path::Path::new(folder)), text);
+        }
+    }
+}
+
 fn expand_env(s: &str) -> String {
     if let Some(r) = crate::aliases::resolve(s) {
         return r;
     }
     // "~\Downloads": the user's folder, as in a shell (issue 212)
-    if let Some(r) = std::env::var("USERPROFILE").ok().and_then(|home| rf_core::addrcmd::expand_home(s, &home)) {
+    let home = std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+    if let Some(r) = home.ok().and_then(|home| rf_core::addrcmd::expand_home(s, &home)) {
         return r;
     }
     let mut out = String::new();
@@ -14280,6 +14348,18 @@ fn expand_env(s: &str) -> String {
     // HOMEPATH expands with no drive letter (issue 2446)
     let home_drive = std::env::var("HOMEDRIVE").unwrap_or_default();
     rf_core::addrcmd::root_on_home_drive(&out, &home_drive)
+}
+
+#[cfg(all(test, not(windows)))]
+mod home_folder_tests {
+    #[test]
+    fn the_users_folder_can_be_typed_with_a_tilde() {
+        let home = std::env::var("HOME").unwrap();
+        let home = home.trim_end_matches('/');
+        for (typed, path) in [("~", home.to_string()), ("~/Downloads", format!("{home}/Downloads")), ("/etc", "/etc".to_string()), ("~me", "~me".to_string())] {
+            assert_eq!(super::parse_location(typed), Some(rf_core::Location::Path(path.into())), "{typed}");
+        }
+    }
 }
 
 /// The longest a window that opens with the glass waits cloaked for its first glass frame before it comes up with Mica.

@@ -60,40 +60,28 @@ fn remove_link_or_dir(p: &Path) -> std::io::Result<()> {
     })
 }
 
-// On a busy drive listing can take minutes before the first file goes (#6814). Give the card a count
-// while the total is unknown. Named reports always reach the window, so limit them here.
-struct Listing<'a> {
-    tracker: &'a Tracker,
-    found: usize,
-    last: Option<Instant>,
-}
-
-impl Listing<'_> {
-    fn found_one(&mut self) {
-        self.found += 1;
-        if self.last.is_none_or(|t| t.elapsed() >= Duration::from_millis(100)) {
-            self.last = Some(Instant::now());
-            (self.tracker.on_progress)(0, 0, Some(format!("{} {}", crate::tr::tr("Listeleniyor…"), self.found)));
-        }
-    }
-}
-
 /// Walks `root` without following links: files (including links to files), folder links,
-/// and real folders in walk order (parents before children). `Ok(false)` means cancelled.
-fn walk(root: &Path, files: &mut Vec<PathBuf>, links: &mut Vec<PathBuf>, dirs: &mut Vec<PathBuf>, listing: &mut Listing<'_>) -> std::io::Result<bool> {
+/// and real folders in walk order (parents before children).
+/// Lists all under `root`. Pause and Cancel count here too, and the card names the folder being read (issue 6814: on a busy hard disk
+/// the list took minutes, with neither); after a cancel the list is not whole.
+fn walk(
+    root: &Path, files: &mut Vec<PathBuf>, links: &mut Vec<PathBuf>, dirs: &mut Vec<PathBuf>,
+    tracker: &Tracker, found: &mut impl FnMut(&Path),
+) -> std::io::Result<()> {
     let mut stack = vec![root.to_path_buf()];
     while let Some(d) = stack.pop() {
-        if listing.tracker.stopped() {
-            return Ok(false);
+        if tracker.stopped() {
+            return Ok(());
         }
         for e in std::fs::read_dir(&d)? {
-            if listing.tracker.stopped() {
-                return Ok(false);
+            // A single folder may have thousands of files and no subfolders to check (#6814).
+            if tracker.stopped() {
+                return Ok(());
             }
             let e = e?;
             let m = e.metadata()?;
             let p = e.path();
-            listing.found_one();
+            found(&d);
             if is_reparse(&m) {
                 if dir_attr(&m) { links.push(p) } else { files.push(p) }
             } else if m.is_dir() {
@@ -104,7 +92,7 @@ fn walk(root: &Path, files: &mut Vec<PathBuf>, links: &mut Vec<PathBuf>, dirs: &
         }
         dirs.push(d);
     }
-    Ok(true)
+    Ok(())
 }
 
 /// Permanently deletes `paths`. Returns like `fileops::delete_tracked`.
@@ -153,7 +141,17 @@ fn delete_inner(paths: &[PathBuf], tracker: Arc<Tracker>, threads: usize, shell_
     let mut links = Vec::new();
     let mut dirs: Vec<PathBuf> = Vec::new();
     let mut to_shell = Vec::new();
-    let mut listing = Listing { tracker: &tracker, found: 0, last: None };
+    // One count across the selection. Show the first item right away, then at most twice a second.
+    let mut count = 0usize;
+    let mut told: Option<Instant> = None;
+    let mut found = |p: &Path| {
+        count += 1;
+        if told.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
+            told = Some(Instant::now());
+            let name = p.file_name().unwrap_or_default().to_string_lossy();
+            (tracker.on_progress)(0, 0, Some(format!("{} {count}  {name}", crate::tr::tr("Listeleniyor…"))));
+        }
+    };
     for p in paths {
         if tracker.stopped() {
             return Ok(false);
@@ -167,19 +165,19 @@ fn delete_inner(paths: &[PathBuf], tracker: Arc<Tracker>, threads: usize, shell_
                 continue;
             }
         };
-        listing.found_one();
+        found(p);
         if is_reparse(&m) {
             if dir_attr(&m) { links.push(p.clone()) } else { files.push(p.clone()) }
         } else if m.is_dir() {
             let (mut f, mut l, mut d) = (Vec::new(), Vec::new(), Vec::new());
-            match walk(p, &mut f, &mut l, &mut d, &mut listing) {
-                Ok(true) => {}
-                Ok(false) => return Ok(false),
-                Err(_) => {
-                    // can't list it all (access denied somewhere): the shell handles the whole item
-                    to_shell.push(p.clone());
-                    continue;
-                }
+            let listed = walk(p, &mut f, &mut l, &mut d, &tracker, &mut found);
+            if tracker.cancel.load(Ordering::Relaxed) {
+                return Ok(false);
+            }
+            if listed.is_err() {
+                // can't list it all (access denied somewhere): the shell handles the whole item
+                to_shell.push(p.clone());
+                continue;
             }
             files.extend(f);
             links.extend(l);
@@ -187,9 +185,6 @@ fn delete_inner(paths: &[PathBuf], tracker: Arc<Tracker>, threads: usize, shell_
         } else {
             files.push(p.clone());
         }
-    }
-    if tracker.stopped() {
-        return Ok(false);
     }
     let total = (files.len() + links.len() + dirs.len()).max(1);
     let done = AtomicUsize::new(0);
@@ -219,7 +214,7 @@ fn delete_inner(paths: &[PathBuf], tracker: Arc<Tracker>, threads: usize, shell_
     if tracker.cancel.load(Ordering::Relaxed) {
         return Ok(false);
     }
-    // Empty folders have no file report to replace the listing count.
+    // Empty folders have no file progress to replace the listing count.
     if files.is_empty() {
         report(links.first().or_else(|| dirs.last()).and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()));
     }
@@ -319,22 +314,45 @@ mod tests {
     }
 
     #[test]
-    fn cancelling_the_scan_leaves_the_whole_tree_in_place() {
-        let root = std::env::temp_dir().join(format!("rf-fastdel-scan-{}", std::process::id()));
+    fn a_cancel_ends_the_listing_and_nothing_is_deleted() {
+        let base = std::env::temp_dir().join(format!("rf-fastdel-list-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("a/b")).unwrap();
+        std::fs::write(base.join("a/b/f.txt"), b"x").unwrap();
+        let t = tracker();
+        t.cancel.store(true, Ordering::Relaxed);
+        let (mut files, mut links, mut dirs) = (Vec::new(), Vec::new(), Vec::new());
+        walk(&base, &mut files, &mut links, &mut dirs, &t, &mut |_| panic!("already cancelled")).unwrap();
+        assert!(files.is_empty() && dirs.is_empty(), "no folder is read after the cancel");
+        assert!(!delete_permanent(&[base.clone()], t, 2).unwrap());
+        assert!(base.join("a/b/f.txt").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn cancelling_inside_a_flat_folder_stops_listing_before_the_second_file() {
+        let root = std::env::temp_dir().join(format!("rf-fastdel-flat-{}", std::process::id()));
         std::fs::create_dir(&root).unwrap();
-        std::fs::create_dir(root.join("sub")).unwrap();
-        let file = root.join("sub/file.txt");
-        std::fs::write(&file, b"keep").unwrap();
+        for name in ["a", "b", "c"] {
+            std::fs::write(root.join(name), b"keep").unwrap();
+        }
+        let t = tracker();
+        let mut files = Vec::new();
+        walk(&root, &mut files, &mut Vec::new(), &mut Vec::new(), &t, &mut |_| {
+            t.cancel.store(true, Ordering::Relaxed);
+        }).unwrap();
+        assert_eq!(files.len(), 1);
+
         let cancel = Arc::new(AtomicBool::new(false));
         let stop = cancel.clone();
-        let t = Tracker::new(Box::new(move |total, _, current| {
-            if total == 0 && current.is_some() {
+        let folder = root.file_name().unwrap().to_string_lossy().into_owned();
+        let t = Tracker::new(Box::new(move |total, _, name| {
+            if total == 0 && name.is_some_and(|n| n.ends_with(&folder) && n.split_whitespace().any(|s| s == "1")) {
                 stop.store(true, Ordering::Relaxed);
             }
         }), cancel);
-        let done = delete_without_shell(std::slice::from_ref(&root), Arc::new(t), 1).unwrap();
-        assert!(!done, "the scan must report progress before deleting anything");
-        assert_eq!(std::fs::read(&file).unwrap(), b"keep");
+        assert!(!delete_without_shell(std::slice::from_ref(&root), Arc::new(t), 1).unwrap());
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 3);
         std::fs::remove_dir_all(root).unwrap();
     }
 

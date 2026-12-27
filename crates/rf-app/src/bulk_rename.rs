@@ -280,7 +280,10 @@ impl BulkRename {
         let work = cx.background_spawn(async move { run_plan(&dir, &pairs) });
         self._task = Some(cx.spawn(async move |this, cx| {
             let (done, errors) = work.await;
-            let _ = cx.update(|cx| crate::tags::renamed(cx, &done));
+            let _ = cx.update(|cx| {
+                crate::tags::renamed(cx, &done);
+                crate::places::pins_follow_batch(cx, &done);
+            });
             let _ = this.update(cx, |v, cx| {
                 v.applying = false;
                 if errors.is_empty() {
@@ -295,7 +298,7 @@ impl BulkRename {
     }
 }
 
-/// Renames the batch and records it for Ctrl+Z; returns the (old, new) paths of what was renamed, for the tags to follow, and one
+/// Renames the batch and records it for Ctrl+Z; returns the (old, new) paths of what was renamed, for the tags and pins to follow, and one
 /// message per failure.
 pub(crate) fn run_plan(dir: &std::path::Path, pairs: &[(String, String)]) -> (Vec<(PathBuf, PathBuf)>, Vec<String>) {
     let (done, errors) = rename_all(dir, pairs);

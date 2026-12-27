@@ -123,22 +123,22 @@ fn network_addresses(v: &toml::Value) -> Vec<String> {
 }
 const PROFILE_VAR: &str = "%USERPROFILE%";
 
-/// `value` with a leading `profile` (any letter case, followed by the end or a `\`) written as `%USERPROFILE%`.
+/// `value` with a leading `profile` (any letter case, followed by the end or a separator) written as `%USERPROFILE%`.
 fn to_portable(value: &str, profile: &str) -> String {
-    let p = profile.trim_end_matches('\\');
+    let p = profile.trim_end_matches(['\\', '/']);
     if p.is_empty() || value.len() < p.len() || !value.is_char_boundary(p.len()) {
         return value.to_string();
     }
     let (head, rest) = value.split_at(p.len());
-    if head.eq_ignore_ascii_case(p) && (rest.is_empty() || rest.starts_with('\\')) { format!("{PROFILE_VAR}{rest}") } else { value.to_string() }
+    if head.eq_ignore_ascii_case(p) && (rest.is_empty() || rest.starts_with(['\\', '/'])) { format!("{PROFILE_VAR}{rest}") } else { value.to_string() }
 }
 
 /// `value` with a leading `%USERPROFILE%` (any letter case) replaced by `profile`.
 fn from_portable(value: &str, profile: &str) -> String {
     let n = PROFILE_VAR.len();
     // (the variable as a whole path part: "%USERPROFILE%x" is no profile path)
-    if value.len() >= n && value.is_char_boundary(n) && value[..n].eq_ignore_ascii_case(PROFILE_VAR) && (value.len() == n || value[n..].starts_with('\\')) {
-        format!("{}{}", profile.trim_end_matches('\\'), &value[n..])
+    if value.len() >= n && value.is_char_boundary(n) && value[..n].eq_ignore_ascii_case(PROFILE_VAR) && (value.len() == n || value[n..].starts_with(['\\', '/'])) {
+        format!("{}{}", profile.trim_end_matches(['\\', '/']), &value[n..])
     } else {
         value.to_string()
     }
@@ -181,9 +181,9 @@ pub fn import_text(text: &str, profile: &str) -> Result<(String, Option<bool>), 
     Ok((toml::to_string(&v).map_err(|e| e.to_string())?, dialogs))
 }
 
-/// This PC's profile folder (`%USERPROFILE%`), or nothing to replace when it is not set.
+/// This PC's profile folder (`%USERPROFILE%`, `$HOME` on Linux and macOS), or nothing to replace when it is not set.
 pub fn profile() -> String {
-    std::env::var("USERPROFILE").unwrap_or_default()
+    std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default()
 }
 
 /// Puts an imported settings text in place. `take_programs` false keeps this PC's programs ([`PROGRAM_KEYS`]) and leaves the Open /
@@ -399,6 +399,15 @@ show_hidden = true",
         let current = toml::Table::new();
         let imported: toml::Table = toml::from_str(r"quicklook_path = 'C:\Portable\QuickLook\QuickLook.exe'").unwrap();
         assert_eq!(changed_programs(&imported, &current), ["quicklook_path"]);
+    }
+
+    #[test]
+    fn a_home_folder_of_linux_travels_too() {
+        for (here, there) in [("/home/me/Downloads", "/home/you/Downloads"), ("/home/me", "/home/you"), ("/home/me2/x", "/home/me2/x"), ("/srv", "/srv")] {
+            assert_eq!(from_portable(&to_portable(here, "/home/me"), "/home/you/"), there);
+        }
+        #[cfg(unix)]
+        assert_eq!(profile(), std::env::var("HOME").unwrap());
     }
 
     #[test]
