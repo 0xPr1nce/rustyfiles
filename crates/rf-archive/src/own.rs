@@ -92,7 +92,7 @@ struct Shared<'a> {
     reporting: AtomicU64,
     born: std::time::Instant,
     links: Mutex<links::Links>,
-    /// The folders of the archive that were not in `dest` before: only these get their permissions.
+    /// The folders of the archive that were not in `dest` before: only these get their permissions and their dates.
     new_dirs: std::collections::HashSet<PathBuf>,
     /// Members left out by the collision choice made before extraction (issue 5103).
     collision: crate::collision::CollisionFilter,
@@ -280,6 +280,7 @@ impl rarchive::Sink for DiskSink<'_> {
                 .map_err(|x| self.fail(anyhow::Error::new(x).context(crate::tr::tr("Klasör oluşturulamadı: {path}").replace("{path}", &wanted.display().to_string()))))?;
             if self.sh.new_dirs.contains(&rel) && let Ok(made) = File::open(&wanted) {
                 links::set_mode(&made, mode);
+                self.sh.links.lock().unwrap_or_else(|p| p.into_inner()).folder(wanted, mtime(e));
             }
             self.sh.stats.lock().unwrap().dirs += 1;
             return Ok(false);
@@ -510,7 +511,7 @@ pub(crate) fn extract(
     for e in a.entries() {
         let rel = sanitize(&names.of_entry(e))?;
         // looked at before the first write: the writers make the folders of their files too, in any order
-        if e.is_dir && links::mode_of(if rar { links::attributes_of_rar(e) } else { e.attributes }).is_some() && let Some(r) = rel.as_deref() && std::fs::symlink_metadata(dest.join(r)).is_err() {
+        if e.is_dir && let Some(r) = rel.as_deref() && std::fs::symlink_metadata(dest.join(r)).is_err() {
             new_dirs.insert(r.to_path_buf());
         }
         if !e.is_dir && rel.as_deref().is_some_and(|r| only.wants(r)) {

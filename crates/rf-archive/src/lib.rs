@@ -1158,17 +1158,18 @@ impl<'a> Extractor<'a> {
         if (self.cancelled)() { Err(Cancelled.into()) } else { Ok(()) }
     }
 
-    fn dir(&mut self, rel: &Path, display: &str, order: Option<usize>, mode: Option<u32>) -> Result<()> {
+    fn dir(&mut self, rel: &Path, display: &str, order: Option<usize>, mode: Option<u32>, mtime: Option<SystemTime>) -> Result<()> {
         self.check_cancel()?;
         if !self.only.wants(rel) || !self.collision.admits(rel, true, order) {
             return Ok(());
         }
         let target = self.dest.join(self.unlinked(rel, true)?);
-        // (a folder that is there already keeps its permissions)
-        let new = mode.is_some() && fs::symlink_metadata(&target).is_err();
+        // (a folder that is there already keeps its permissions and its date)
+        let new = (mode.is_some() || mtime.is_some()) && fs::symlink_metadata(&target).is_err();
         quarantine::create_dir_all(&self.mark, &target).with_context(|| crate::tr::tr("Klasör oluşturulamadı: {path}").replace("{path}", &target.display().to_string()))?;
         if new && let Ok(made) = File::open(&target) {
             links::set_mode(&made, mode);
+            self.links.folder(target, mtime);
         }
         self.stats.dirs += 1;
         self.emit(display, false);
@@ -1825,7 +1826,7 @@ fn extract_zip(
             let size = f.size();
             ex.link(&rel, &name, size, &mut f)
         } else if f.is_dir() {
-            ex.dir(&rel, &name, Some(i), mode)
+            ex.dir(&rel, &name, Some(i), mode, zip_mtime(f.last_modified()))
         } else {
             let mt = zip_mtime(f.last_modified());
             let size = f.size();
@@ -1967,7 +1968,7 @@ fn extract_7z(
             } else if cfg!(not(windows)) && links::is_link(attributes.into()) {
                 ex.link(&rel, &e.name, e.size, r)?;
             } else if e.is_directory {
-                ex.dir(&rel, &e.name, order, mode)?;
+                ex.dir(&rel, &e.name, order, mode, nt_mtime(e))?;
             } else {
                 ex.file(&rel, &e.name, r, e.size, nt_mtime(e), order, mode)?;
             }
@@ -2015,7 +2016,7 @@ fn extract_tar(
             let mode = e.header().mode().ok().filter(|_| cfg!(not(windows)));
             if t.is_dir() {
                 if let Some(rel) = sanitize(&name)? {
-                    ex.dir(&rel, &name, None, mode)?;
+                    ex.dir(&rel, &name, None, mode, mt)?;
                 }
             } else if t.is_file() || t.is_contiguous() || t.is_gnu_sparse() {
                 let Some(rel) = sanitize(&name)? else { continue };
@@ -3994,6 +3995,37 @@ mod tests {
         }
         out.sort();
         out
+    }
+
+    /// Every file written into a folder changes its date: they are set at the end. A folder that was there keeps its own.
+    #[cfg(not(windows))]
+    #[test]
+    fn extracted_folders_have_the_dates_of_the_archive() {
+        let out = tmp("folder-dates");
+        let day = |n: u64| std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000 + n * 86_400);
+        let folders = ["p", "p/a", "p/a/b", "p/empty"];
+        fs::create_dir_all(out.join("p/a/b")).unwrap();
+        fs::create_dir_all(out.join("p/empty")).unwrap();
+        for f in ["p/x.txt", "p/a/y.txt", "p/a/b/z.txt"] {
+            fs::write(out.join(f), f).unwrap();
+        }
+        let date = |p: &Path| fs::metadata(p).unwrap().modified().unwrap();
+        for (n, f) in folders.iter().enumerate() {
+            File::open(out.join(f)).unwrap().set_modified(day(n as u64)).unwrap();
+        }
+        for (format, pw) in [(Format::Tar, None), (Format::Zip, None), (Format::Zip, Some("pw")), (Format::SevenZ, None), (Format::SevenZ, Some("pw"))] {
+            let password = pw.map(String::from);
+            let arch = out.join(format!("{}.{}", pw.unwrap_or("open"), format.extension()));
+            compress_with(&[out.join("p")], &arch, format, 5, &CompressOptions { password: password.clone(), ..Default::default() }, &mut |_| {}, &|| false).unwrap();
+            let opts = Options { password: password.map(Into::into), ..Default::default() };
+            let to = out.join(format!("to-{}-{}", format.extension(), pw.unwrap_or("open")));
+            fs::create_dir_all(to.join("p/empty")).unwrap();
+            let before = date(&to.join("p/empty"));
+            extract_with(&arch, &to, &opts, &mut |_| {}, &|| false).unwrap();
+            assert_eq!([date(&to.join("p/a")), date(&to.join("p/a/b"))], [day(1), day(2)], "{format:?} {pw:?}");
+            assert_eq!(date(&to.join("p/empty")), before, "{format:?} {pw:?}");
+        }
+        let _ = fs::remove_dir_all(&out);
     }
 
     /// Off Windows a link is packed as a link, never as what it leads to, and a script can still be run.
