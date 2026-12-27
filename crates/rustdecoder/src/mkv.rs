@@ -334,6 +334,7 @@ fn fourcc_of(c: &str) -> [u8; 4] {
         "A_VORBIS" => *b"vorb",
         "A_FLAC" => *b"fLaC",
         "A_MPEG/L3" => *b".mp3",
+        "A_MPEG/L2" => *b"mp2 ",
         "A_AC3" => *b"ac-3",
         "A_EAC3" => *b"ec-3",
         _ if c.starts_with("A_AAC") => *b"mp4a",
