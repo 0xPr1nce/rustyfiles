@@ -370,6 +370,26 @@ fn tidy_lines(s: &str) -> String {
     out
 }
 
+/// Where the tag `s` begins with ends: its first `>` that is not inside a quoted value (`<a title="a > b">`). A quote opens a value
+/// only after a `=`; one that is never closed is not looked at.
+fn tag_end(s: &str) -> Option<usize> {
+    let mut quote = None;
+    let mut before = ' ';
+    for (i, c) in s.char_indices() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => continue,
+            None if c == '>' => return Some(i),
+            None if matches!(c, '"' | '\'') && before == '=' => quote = Some(c),
+            None => {}
+        }
+        if !c.is_whitespace() {
+            before = c;
+        }
+    }
+    s.find('>')
+}
+
 /// The words of an HTML page as plain text: what is in `<script>`, `<style>`, `<head>` and comments is left out, block elements
 /// (paragraphs, headings, list items, table rows, `<br>`) end their line, table cells are apart by a tab, the usual character
 /// references are read. Spaces and line ends inside the text count as one space, except inside `<pre>`.
@@ -416,7 +436,15 @@ fn html_to_plain(html: &str) -> String {
             rest = after.find("-->").map_or("", |e| &after[e + 3..]);
             continue;
         }
-        let Some(gt) = rest.find('>') else { break };
+        // (a "<" that no name follows is a sign of the text: "1 < 2")
+        if !rest[1..].starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?')) {
+            if skip.is_none() {
+                push_text(&mut out, "<", pre > 0);
+            }
+            rest = &rest[1..];
+            continue;
+        }
+        let Some(gt) = tag_end(rest) else { break };
         let tag = &rest[1..gt];
         rest = &rest[gt + 1..];
         let closing = tag.starts_with('/');
@@ -602,6 +630,14 @@ mod tests {
     fn plain_text_as_a_page_keeps_its_paragraphs_and_lines() {
         let html = convert_text("a < b\nnext\r\n\r\nsecond", TextFormat::Txt, TextFormat::Html, "x").unwrap();
         assert!(html.contains("<p>a &lt; b<br>\nnext</p>\n<p>second</p>"), "{html}");
+    }
+
+    #[test]
+    fn angle_brackets_that_are_no_tag_stay_in_the_text() {
+        assert_eq!(html_to_plain("<p>if a < b then c > d</p>"), "if a < b then c > d\n");
+        assert_eq!(html_to_plain("<p>I <3 it, 1<2</p>end"), "I <3 it, 1<2\n\nend\n");
+        assert_eq!(html_to_plain("<a title=\"a > b\" href = 'x>y'>link</a>"), "link\n");
+        assert_eq!(html_to_plain("<a href=it's>link</a>, <b title=\"open>bold</b>"), "link, bold\n");
     }
 
     #[test]
