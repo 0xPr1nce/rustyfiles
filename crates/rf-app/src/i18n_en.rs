@@ -4100,6 +4100,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Yol", "Path"),
     ("Açılma", "Opened"),
     ("Videolar kendiliğinden oynasın", "Play videos by themselves"),
+    ("Gizli simge okunu sola al", "Move overflow arrow to the left"),
+    ("Taşma okunu (^) sabitlenmiş tepsi simgelerinin sağından soluna taşır.", "Moves the overflow arrow (^) from the right side to the left side of pinned tray icons."),
     ("Önizleme panelinde seçilen video dosyaları kendiliğinden oynamaya başlar", "Video files selected in the preview pane start playing by themselves"),
     ("Ses dosyaları kendiliğinden oynasın", "Play audio files by themselves"),
     ("Önizleme panelinde seçilen ses dosyaları kendiliğinden oynamaya başlar", "Audio files selected in the preview pane start playing by themselves"),
