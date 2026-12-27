@@ -20,6 +20,12 @@ pub(super) fn content(surface: Bounds<Pixels>, tiled: Tiling) -> Bounds<Pixels> 
     )
 }
 
+// What takes the pointer: the visible window and the outer half of the bands
+// of `handles`. The rest of the shadow belongs to what is behind it.
+pub(super) fn input(surface: Bounds<Pixels>, tiled: Tiling) -> Bounds<Pixels> {
+    surface.extend(margins(tiled, RESIZE - INSET))
+}
+
 // A line for each free side and a point for each free corner. Expand them
 // equally in both directions so the cursor and the click use the same band.
 fn handles(bounds: Bounds<Pixels>, tiled: Tiling) -> [Option<(ResizeEdge, Bounds<Pixels>)>; 8] {
@@ -138,6 +144,19 @@ mod tests {
         assert_eq!(content(surface, Tiling::tiled()), surface);
         let left = content(surface, Tiling { left: true, ..Default::default() });
         assert_eq!((left.left(), left.right()), (px(0.), px(300.) - INSET - BORDER));
+    }
+
+    #[test]
+    fn the_shadow_beyond_the_resize_bands_takes_no_input() {
+        let surface = Bounds::new(point(px(0.), px(0.)), size(px(300.), px(200.)));
+        for tiled in [Tiling::default(), Tiling::tiled(), Tiling { left: true, ..Default::default() }] {
+            let input = input(surface, tiled);
+            let visible = surface.extend(margins(tiled, -INSET));
+            let bands = handles(visible, tiled).into_iter().flatten().map(|(_, rect)| rect.intersect(&surface));
+            assert_eq!(bands.fold(visible, |all, band| all.union(&band)), input);
+        }
+        assert_eq!(input(surface, Tiling::default()), surface.inset(px(16.)));
+        assert_eq!(input(surface, Tiling::tiled()), surface);
     }
 
     #[test]
