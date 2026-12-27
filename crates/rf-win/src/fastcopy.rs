@@ -1608,8 +1608,16 @@ fn check(pairs: &[(PathBuf, PathBuf)], mode: Verify, tracker: &Tracker) -> Vec<P
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some((a, b)) = pairs.get(i) else { return };
                     let same = match mode {
-                        Verify::Quick => same_meta(a, b),
-                        _ => same_meta(a, b) && same_bytes(a, b, tracker).unwrap_or(false),
+                        Verify::Quick if same_meta(a, b) => true,
+                        // (a drive that gives the copy a date of its own, such as a cloud drive: then the bytes decide, or a move
+                        // there would keep every source)
+                        Verify::Quick => {
+                            if same_len(a, b) {
+                                (tracker.on_progress)(1000, (i * 1000 / pairs.len()) as u32, Some(VERIFYING.to_string()));
+                            }
+                            same_len(a, b) && same_bytes(a, b, tracker).unwrap_or(false)
+                        }
+                        _ => same_len(a, b) && same_bytes(a, b, tracker).unwrap_or(false),
                     };
                     if tracker.cancel.load(Ordering::Relaxed) {
                         return;
@@ -1638,6 +1646,10 @@ fn same_meta(a: &Path, b: &Path) -> bool {
         (Ok(x), Ok(y)) => x.duration_since(y).or_else(|_| y.duration_since(x)).is_ok_and(|d| d <= Duration::from_secs(2)),
         _ => false,
     }
+}
+
+fn same_len(a: &Path, b: &Path) -> bool {
+    matches!((std::fs::metadata(a), std::fs::metadata(b)), (Ok(x), Ok(y)) if x.len() == y.len())
 }
 
 fn same_readers(fa: &mut impl std::io::Read, fb: &mut impl std::io::Read, ba: &mut [u8], bb: &mut [u8], tracker: &Tracker) -> std::io::Result<bool> {
@@ -1677,7 +1689,11 @@ fn same_bytes(a: &Path, b: &Path, tracker: &Tracker) -> std::io::Result<bool> {
         }
     }
     let mut fa = std::fs::OpenOptions::new().read(true).custom_flags(FILE_FLAG_SEQUENTIAL_SCAN).open(a)?;
-    let mut fb = std::fs::OpenOptions::new().read(true).custom_flags(FILE_FLAG_NO_BUFFERING).open(b)?;
+    // (a cloud's own file system may not take the unbuffered open; read through the cache then)
+    let mut fb = match std::fs::OpenOptions::new().read(true).custom_flags(FILE_FLAG_NO_BUFFERING).open(b) {
+        Ok(f) => f,
+        Err(_) => std::fs::OpenOptions::new().read(true).custom_flags(FILE_FLAG_SEQUENTIAL_SCAN).open(b)?,
+    };
     // unbuffered reads need a sector-aligned buffer
     let layout = std::alloc::Layout::from_size_align(CHUNK, 4096).expect("layout");
     let buf = Aligned(unsafe { std::alloc::alloc(layout) }, layout);
@@ -2527,6 +2543,32 @@ mod tests {
         std::fs::File::options().write(true).open(&f).unwrap().set_modified(time).unwrap();
         assert!(check(&pairs, Verify::Quick, &tracker()).is_empty(), "size and time still match");
         assert_eq!(check(&pairs, Verify::Full, &tracker()), vec![src.join("a/b/büyük.bin")]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A cloud drive can give the copy a date of its own (Discord: a file cut to a pCloud drive stayed where it was). Then the bytes
+    /// decide: an equal copy lets a move delete the source, a changed one does not.
+    #[test]
+    fn a_copy_with_another_date_is_compared_byte_by_byte() {
+        let base = base("otherdate");
+        let (src, dst) = (base.join("a.bin"), base.join("b.bin"));
+        let bytes: Vec<u8> = (0..1_500_001u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&src, &bytes).unwrap();
+        std::fs::write(&dst, &bytes).unwrap();
+        let old = std::time::SystemTime::now() - Duration::from_secs(86_400);
+        std::fs::File::options().write(true).open(&src).unwrap().set_modified(old).unwrap();
+        let pairs = vec![(src.clone(), dst.clone())];
+        for mode in [Verify::Quick, Verify::Full] {
+            assert!(check(&pairs, mode, &tracker()).is_empty(), "the same bytes, only the date differs");
+        }
+        let mut other = bytes.clone();
+        other[700_000] ^= 1;
+        std::fs::write(&dst, &other).unwrap();
+        for mode in [Verify::Quick, Verify::Full] {
+            assert_eq!(check(&pairs, mode, &tracker()), vec![src.clone()], "one byte differs");
+        }
+        std::fs::write(&dst, &bytes[..1_000_000]).unwrap();
+        assert_eq!(check(&pairs, Verify::Quick, &tracker()), vec![src.clone()], "cut short");
         let _ = std::fs::remove_dir_all(&base);
     }
 
