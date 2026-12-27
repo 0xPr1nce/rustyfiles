@@ -46,12 +46,12 @@ pub type Tr<'a> = &'a dyn Fn(&'static str) -> String;
 pub fn kind_of(ext: &str, head: &[u8]) -> Option<Kind> {
     let zip = head.starts_with(b"PK\x03\x04");
     match ext {
-        "docx" | "docm" | "dotx" if zip => Some(Kind::Docx),
-        "xlsx" | "xlsm" | "xltx" if zip => Some(Kind::Xlsx),
-        "pptx" | "pptm" | "ppsx" | "potx" if zip => Some(Kind::Pptx),
+        "docx" | "docm" | "dotx" | "dotm" if zip => Some(Kind::Docx),
+        "xlsx" | "xlsm" | "xltx" | "xltm" if zip => Some(Kind::Xlsx),
+        "pptx" | "pptm" | "ppsx" | "ppsm" | "potx" | "potm" if zip => Some(Kind::Pptx),
         "epub" if zip => Some(Kind::Epub),
         "mobi" | "azw" | "azw3" | "prc" if kindle::has_signature(head) => Some(Kind::Kindle),
-        "odt" | "ods" | "odp" | "ott" if zip => Some(Kind::Odf),
+        "odt" | "ods" | "odp" | "ott" | "ots" | "otp" if zip => Some(Kind::Odf),
         "udf" if zip => Some(Kind::Udf),
         "rtf" if head.starts_with(b"{\\rtf") => Some(Kind::Rtf),
         "html" | "htm" | "xhtml" | "mht" | "mhtml" => Some(Kind::Html),
@@ -900,6 +900,14 @@ mod tests {
         let d = std::env::temp_dir().join(format!("rf-docs-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         d.join(name)
+    }
+
+    #[test]
+    fn templates_and_shows_with_macros_are_documents_too() {
+        for (ext, kind) in [("dotm", Kind::Docx), ("xltm", Kind::Xlsx), ("ppsm", Kind::Pptx), ("potm", Kind::Pptx), ("ots", Kind::Odf), ("otp", Kind::Odf)] {
+            assert_eq!(kind_of(ext, b"PK\x03\x04"), Some(kind), "{ext}");
+            assert_eq!(kind_of(ext, b"not a zip"), None, "{ext}");
+        }
     }
 
     #[test]
