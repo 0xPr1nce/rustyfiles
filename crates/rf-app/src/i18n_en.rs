@@ -215,6 +215,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Sürücüler", "Drives"),
     ("Cihazlar", "Devices"),
     ("Bu klasör salt okunur", "This folder is read-only"),
+    ("Sürücü veya paylaşım silinemez ya da taşınamaz", "A drive or share can't be deleted or moved"),
+    ("Yalnızca içindekiler silinirdi. Açıp içinden seçin.", "Only what is in it would go. Open it and choose there."),
     ("İç içe arşiv salt okunur", "An archive inside an archive cannot be changed here"),
     ("Telefon gibi cihazlardaki öğeler burada değiştirilemez; kopyalayıp başka bir klasöre yapıştırabilirsiniz.", "Items on devices such as phones cannot be changed here; copy them and paste into another folder."),
     ("Cihazdan kopyalanıyor:", "Copying from device:"),
