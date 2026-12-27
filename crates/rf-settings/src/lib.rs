@@ -2725,6 +2725,9 @@ pub struct Settings {
     /// Explorer would have answered (issue 2761). Like the five parts above it is on by default and follows the one dock switch:
     /// with Explorer away these keys are dead without it, and beside Explorer it does nothing either way.
     pub shell_volume_keys: bool,
+    /// Beside Explorer: Windows' own volume pop-up does not come up for the volume keys, because the keyboard layer takes them and
+    /// rustyfiles changes the volume (off; issues 3424, 3785; Discord, 2026-12-26). HyperIsland, when it is on, shows the level.
+    pub dock_hide_volume_popup: bool,
     /// With `shell_hide_taskbar`: Windows keeps its minimize and restore flight, to where the window's button is on the hidden taskbar
     /// (off: the dock's shell hook drops that flight, as since 1.1.6; Discord, 2026-12-10: "app windows lose their transitions").
     /// See `shell/taskbar_hide.rs`.
@@ -3495,6 +3498,7 @@ impl Default for Settings {
             shell_hide_taskbar: true,
             shell_taskbar_fully_hidden: false,
             shell_volume_keys: true,
+            dock_hide_volume_popup: false,
             // on by default since 1.3.2 (the user, 2026-12-19: windows should keep their minimize motion; a genie into the Dock comes as a choice)
             dock_minimize_flight: true,
             snip_autosave: false,

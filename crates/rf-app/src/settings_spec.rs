@@ -493,6 +493,7 @@ pub(crate) const PLACEMENT: &[Place] = {
     p("dock_volume_mixer", Some(DockTray), Child),
     p("dock_volume_right_click_menu", Some(DockTray), Top),
     p("shell_volume_keys", Some(DockTray), Top),
+    p("dock_hide_volume_popup", Some(DockTray), Top),
     p("dock_own_calendar", Some(DockTray), Top),
     p("dock_calendar_url", Some(DockTray), Child),
     p("dock_clock_seconds", Some(DockTray), Top),

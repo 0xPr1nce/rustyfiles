@@ -85,11 +85,12 @@ fn last_change(now_ms: u64) -> Option<UserChange> {
     }
 }
 
-/// Whether HyperIsland should show this volume change. Pure.
-pub fn volume_alert(change: Option<UserChange>, shell: Shell) -> bool {
+/// Whether HyperIsland should show this volume change; `keys_ours`: rustyfiles takes the volume keys, so the shell shows nothing for
+/// them (`dock_hide_volume_popup`). Pure.
+pub fn volume_alert(change: Option<UserChange>, shell: Shell, keys_ours: bool) -> bool {
     match change {
         Some(UserChange::Dock) => true,
-        Some(UserChange::Key) => shell == Shell::Nobody,
+        Some(UserChange::Key) => keys_ours || shell == Shell::Nobody,
         None => false,
     }
 }
@@ -416,7 +417,7 @@ pub fn start(cx: &mut App) -> Sources {
         let changed = prev.is_some_and(|p| p != now);
         *prev = Some(now);
         let change = last_change(clock_ms());
-        if changed && change.is_some_and(|c| volume_alert(Some(c), shell_now())) {
+        if changed && change.is_some_and(|c| volume_alert(Some(c), shell_now(), crate::shell::keylayer::volume_keys_ours())) {
             let _ = audio_tx.unbounded_send(Event::Push(Activity::Volume { level: snap.volume, muted: snap.muted }));
         }
     });
@@ -625,11 +626,12 @@ mod tests {
 
     #[test]
     fn a_volume_key_beside_another_shell_shows_only_that_shell_bar() {
-        assert!(!volume_alert(Some(UserChange::Key), Shell::Explorer));
-        assert!(!volume_alert(Some(UserChange::Key), Shell::Foreign));
-        assert!(volume_alert(Some(UserChange::Key), Shell::Nobody));
-        assert!(volume_alert(Some(UserChange::Dock), Shell::Explorer));
-        assert!(!volume_alert(None, Shell::Nobody));
+        assert!(!volume_alert(Some(UserChange::Key), Shell::Explorer, false));
+        assert!(volume_alert(Some(UserChange::Key), Shell::Explorer, true), "Windows' pop-up is put away: ours shows it");
+        assert!(!volume_alert(Some(UserChange::Key), Shell::Foreign, false));
+        assert!(volume_alert(Some(UserChange::Key), Shell::Nobody, false));
+        assert!(volume_alert(Some(UserChange::Dock), Shell::Explorer, false));
+        assert!(!volume_alert(None, Shell::Nobody, false));
     }
 
     #[test]

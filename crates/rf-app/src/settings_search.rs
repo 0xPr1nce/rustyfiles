@@ -443,6 +443,7 @@ pub(crate) const WORDS: &[(&str, &str)] = &[
     ("Programların tepsi simgeleri Dock'ta", "tray system tray notification area hidden icons tray icons tepsi bildirim alanı gizli simgeler"),
     ("Dock çalışırken Windows görev çubuğunu gizle", "taskbar windows taskbar shows two bars hide taskbar görev çubuğu görev çubuğunu gizle"),
     ("Ses ve medya tuşları rustyfiles'ın açılır penceresini göstersin", "volume keys media keys volume pop up osd ses tuşları medya tuşları"),
+    ("Windows'un ses penceresi açılmasın", "volume pop up volume popup osd hide windows volume volume flyout volume bar hidevolumeosd ses penceresi ses göstergesi gizle"),
     ("Hareketli duvar kâğıtlarıyla çalış (Wallpaper Engine, Lively)", "wallpaper engine lively live wallpaper animated wallpaper interactive wallpaper gif wallpaper rainmeter duplicate icons double icons black desktop fences stardock hareketli duvar kâğıdı çift simge siyah masaüstü"),
     ("rustyfiles masaüstü (duvar kâğıdı ve simgeler)", "duplicate icons double icons black desktop fences çift simge siyah masaüstü"),
     ("Her zaman klasik Windows menüsü", "old context menu classic menu win11 menu windows 10 menu show more options nanazip eski sağ tık klasik menü"),
