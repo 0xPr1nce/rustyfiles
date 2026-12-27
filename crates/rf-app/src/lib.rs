@@ -118,6 +118,8 @@ mod sound_helper;
 mod sound_tiles;
 mod sound_waves;
 #[cfg(windows)]
+mod f3d;
+#[cfg(windows)]
 pub mod video_thumb;
 #[cfg(windows)]
 mod video_thumb_helper;

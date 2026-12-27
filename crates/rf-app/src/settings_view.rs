@@ -8539,6 +8539,14 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         dl(card(p, L::List, t!("Metinde satır numaraları"), Some(t!("Önizlemede Alt+L")), lsw("look-lines", p, l.look_text_line_numbers, |s, v| s.look_text_line_numbers = v))),
         dl(card(p, L::TextAlignJustify, t!("Metinde sözcük kaydırma"), Some(t!("Önizlemede Alt+Z")), lsw("look-wrap", p, l.look_text_wrap, |s, v| s.look_text_wrap = v))),
     ]);
+    #[cfg(windows)]
+    v.push(dl(card(
+        p,
+        L::Package,
+        t!("3B modelleri F3D ile göster"),
+        Some(t!("rustyfiles'ın kendisinin çizmediği türler için (STEP, USD gibi). Ücretsiz F3D programı (f3d.app) kurulu olmalıdır; açık olduğu sürece bir işlemci çekirdeğini meşgul eder.")),
+        lsw("look-f3d", p, l.look_f3d, |s, v| s.look_f3d = v),
+    )));
     // text font and size
     let font_label = if l.look_text_font.is_empty() { t!("Varsayılan").to_string() } else { l.look_text_font.clone() };
     let cur_font = l.look_text_font.clone();
