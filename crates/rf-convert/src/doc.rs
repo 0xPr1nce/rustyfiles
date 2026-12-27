@@ -333,6 +333,18 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_in_a_heading_of_an_odt_file_is_kept() {
+        use std::io::Write as _;
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        z.start_file("p.png", zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(&png(9, 5)).unwrap();
+        z.start_file("content.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(b"<o:c xmlns:o=\"o\" xmlns:t=\"t\" xmlns:d=\"d\" xmlns:x=\"x\"><o:text><t:h t:outline-level=\"1\"><d:frame><d:image x:href=\"p.png\"/></d:frame>Name</t:h></o:text></o:c>").unwrap();
+        let d = crate::doc_read::odt(&z.finish().unwrap().into_inner()).unwrap();
+        assert!(matches!(&d.blocks[..], [Block::Image(i), Block::Heading(1, s)] if i.width == 9 && spans_text(s) == "Name"), "{:?}", d.blocks);
+    }
+
+    #[test]
     fn a_word_style_based_on_a_heading_is_a_heading() {
         use std::io::Write as _;
         let w = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"";
