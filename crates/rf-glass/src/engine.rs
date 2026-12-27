@@ -1232,6 +1232,7 @@ impl Engine {
                     w.restale();
                     w.presented = None;
                     self.cover_due = true;
+                    self.exclude_again(hwnd);
                 }
             }
             Cmd::LookChanged => {
@@ -1562,6 +1563,7 @@ impl Engine {
     /// Looks at every window: gone ones are dropped, the others get their geometry and are marked dirty when it changed.
     fn measure_all(&mut self) {
         let mut moved = false;
+        let mut back: Vec<isize> = Vec::new();
         let keys: Vec<isize> = self.wins.keys().copied().collect();
         for k in keys {
             match unsafe { measure(k, &mut self.dwm, Instant::now()) } {
@@ -1588,6 +1590,7 @@ impl Engine {
                             w.restale();
                             w.presented = None; // it may have been off screen a long while
                             self.cover_due = true;
+                            back.push(k);
                             moved = true;
                         }
                         if w.geo != Some(g) {
@@ -1600,6 +1603,9 @@ impl Engine {
         }
         if moved {
             self.last_activity = Instant::now();
+        }
+        for hwnd in back {
+            self.exclude_again(hwnd);
         }
     }
 
@@ -1834,6 +1840,25 @@ impl Engine {
         }
         if self.reveal.is_none() {
             self.reveal = AffinityReveal::start();
+        }
+    }
+
+    /// A window that was hidden shows again while Desktop Duplication captures: its `WDA_EXCLUDEFROMCAPTURE` is set anew and the
+    /// duplications it stands on are made anew. The capture session gets its list again at the same moment (`measure_all`); without the
+    /// same here, a Dock that had hidden itself could come back on Windows 10 with its own black shape as its backdrop (#6002).
+    fn exclude_again(&mut self, hwnd: isize) {
+        if self.mode != CaptureMode::Affinity || self.reveal_until.is_some() {
+            return;
+        }
+        let _ = super::reapply_affinity(hwnd);
+        unsafe {
+            let _ = DwmFlush();
+        }
+        let on: Vec<isize> = self.wins.get(&hwnd).and_then(|w| w.geo).map(|g| g.monitors().collect()).unwrap_or_default();
+        for hmon in on {
+            if let Some(m) = self.mons.get_mut(&hmon) {
+                m.resume();
+            }
         }
     }
 
@@ -2575,6 +2600,19 @@ mod tests {
         e.excl.set_visible(1, true);
         e.excl.set_visible(2, true);
         assert_eq!(e.excl.version(), version + 1);
+    }
+
+    /// The same with Desktop Duplication: showing asks for a new picture there too, and never while a snip has the windows revealed.
+    #[test]
+    fn showing_an_island_with_desktop_duplication_draws_it_anew() {
+        for revealed in [false, true] {
+            let mut e = idle_engine(CaptureMode::Affinity);
+            e.reveal_until = revealed.then(|| Instant::now() + Duration::from_secs(1));
+            e.wins.insert(1, settled_window(1, geo_at(0, 0, 400, 80, 1)));
+            e.command(Cmd::Shown { hwnd: 1 });
+            let w = &e.wins[&1];
+            assert!(w.dirty && w.stale && w.presented.is_none());
+        }
     }
 
     /// A window that comes into view again is drawn at once from a fresh backdrop and presented whatever the loop guard remembers: the
