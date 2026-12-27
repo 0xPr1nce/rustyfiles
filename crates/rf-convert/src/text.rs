@@ -168,7 +168,7 @@ fn plain_to_markdown(text: &str) -> String {
     for (i, line) in lines.iter().enumerate() {
         let mut esc = String::with_capacity(line.len());
         for c in line.chars() {
-            if matches!(c, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '|' | '~') {
+            if matches!(c, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '|' | '~' | '&') {
                 esc.push('\\');
             }
             esc.push(c);
@@ -629,6 +629,13 @@ mod tests {
         assert_eq!(decode_text(&cut), "kardeş ve \u{FFFD}");
         // one stray byte after UTF-8 letters
         assert_eq!(decode_text(b"\xC5\x9Fey \xFE"), "şey \u{FFFD}");
+    }
+
+    #[test]
+    fn a_character_reference_in_plain_text_stays_as_written() {
+        let text = "AT&amp;T, &copy; and a & b\n";
+        let md = convert_text(text, TextFormat::Txt, TextFormat::Md, "t").unwrap();
+        assert_eq!(convert_text(&md, TextFormat::Md, TextFormat::Txt, "t").unwrap(), text, "{md}");
     }
 
     #[test]
