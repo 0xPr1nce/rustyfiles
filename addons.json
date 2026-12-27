@@ -669,6 +669,28 @@
           "usage": "설치 후 열기를 누르면 바로 검사합니다. Free up space(공간 확보)는 삭제할 용량을 확인한 다음 공간을 확보합니다. Scan again(다시 검사)으로 다시 검사할 수 있고 All items(모든 항목)에는 패키지 캐시와 휴지통(기본적으로 꺼짐)을 포함해 발견된 모든 캐시를 표시합니다. 설정은 %APPDATA%\\rustysweep, 정리 로그와 ui.log는 %LOCALAPPDATA%\\rustysweep에 저장되며 제거 시 두 위치 모두 정리됩니다."
         }
       }
+    },
+    {
+      "id": "obriva",
+      "name": "Obriva",
+      "version": "0.1.2",
+      "license": "MIT",
+      "by": "community",
+      "author": "ItsJhonAlex",
+      "experimental": true,
+      "source": "https://github.com/ItsJhonAlex/Obriva",
+      "files": {
+        "x64": {
+          "url": "https://github.com/ItsJhonAlex/Obriva/releases/download/v0.1.2/obriva-windows-x64.zip",
+          "sha256": "88f83f4e76bbd1c579141c08f61fbc79dcacb5202448c78d2667bee4711d7358",
+          "size": 4833607
+        }
+      },
+      "uninstall": "--uninstall",
+      "icon": "https://github.com/ItsJhonAlex/Obriva/releases/download/v0.1.2/obriva.png",
+      "summary": "A local task workspace with spaces, projects, checklists, and Kanban boards.",
+      "description": "Obriva keeps spaces, projects, checklists, and Kanban boards in a local SQLite database. It follows the rustyfiles look while it runs: theme, colours, accent, font, text size, language, and window material. Existing TaskFlow data under %APPDATA%\\TaskFlow is copied into %APPDATA%\\Obriva on first launch. It sends nothing over the network.",
+      "usage": "Install it, then Open it. Create a space, add a project, and switch between Checklist and Kanban. Right-click the sidebar to collapse it or move it to another side. Data stays in %APPDATA%\\Obriva."
     }
   ]
 }
