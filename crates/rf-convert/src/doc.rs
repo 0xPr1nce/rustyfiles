@@ -326,6 +326,18 @@ mod tests {
     }
 
     #[test]
+    fn the_cells_after_a_merged_one_stay_in_their_column_in_an_odt_file() {
+        use std::io::Write as _;
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        z.start_file("content.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(b"<o:c xmlns:o=\"o\" xmlns:t=\"t\" xmlns:b=\"b\"><o:text><b:table><b:table-column/><b:table-row><b:table-cell b:number-columns-spanned=\"2\"><t:p>wide</t:p></b:table-cell><b:covered-table-cell/><b:table-cell><t:p>c</t:p></b:table-cell></b:table-row></b:table></o:text></o:c>").unwrap();
+        let d = crate::doc_read::odt(&z.finish().unwrap().into_inner()).unwrap();
+        let Block::Table { rows, .. } = &d.blocks[0] else { panic!("{:?}", d.blocks) };
+        let text: Vec<String> = rows[0].iter().map(|c| spans_text(c)).collect();
+        assert_eq!(text, ["wide", "", "c"]);
+    }
+
+    #[test]
     fn natural_order_puts_2_before_10() {
         let mut v = vec!["img10.png", "Img2.png", "img1.png", "img02b.png"];
         v.sort_by(|a, b| natural_cmp(a, b));
