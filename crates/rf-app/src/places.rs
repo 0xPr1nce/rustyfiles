@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use rf_ui::IconName as L;
 use gpui::*;
+use rf_core::Location;
 use rf_win::{Drive, DriveKind, KnownFolder};
 
 /// The pictures a folder of the Drives section can have instead of the folder's (issue 408): key, picture, name.
@@ -862,6 +863,17 @@ pub struct Places {
 }
 
 impl Places {
+    /// The place a search with this `root` was started from ([`Location::searched`]), a library under the name the shell has for it.
+    pub fn searched(&self, root: PathBuf) -> Location {
+        match Location::searched(root) {
+            Location::Library { file, name } => {
+                let name = self.libraries.iter().find(|l| l.file == file).map_or(name, |l| l.name.clone());
+                Location::Library { file, name }
+            }
+            other => other,
+        }
+    }
+
     pub fn new(cx: &mut Context<Self>) -> Self {
         // A window of an app already running starts with the lists its last reading found, and reads them again behind: the sidebar
         // of a new window filled in a frame after the list, and that window was still changing ~25 ms after its rows were there

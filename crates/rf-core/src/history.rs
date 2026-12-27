@@ -123,10 +123,24 @@ impl Location {
         match self {
             Location::Path(p) | Location::Search { root: p, .. } if cfg!(windows) && is_cloud(p) => None,
             Location::Path(p) => Some(p),
-            // (a search with no folder, started on Home, has no folder for commands: issue 377)
-            Location::Search { root, .. } if !root.as_os_str().is_empty() => Some(root),
+            // (a search with no folder, started on Home, has no folder for commands: issue 377; one in a library neither, as the
+            // library itself)
+            Location::Search { root, .. } if !root.as_os_str().is_empty() && !is_library_file(root) => Some(root),
             _ => None,
         }
+    }
+
+    /// The place a search with this `root` was started from: Home for a search with no folder (issue 377), the library for one in a
+    /// library (its root is the `.library-ms` file), else the folder.
+    pub fn searched(root: PathBuf) -> Location {
+        if root.as_os_str().is_empty() {
+            return Location::Home;
+        }
+        if is_library_file(&root) {
+            let name = root.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            return Location::Library { file: root, name };
+        }
+        Location::Path(root)
     }
 
     /// Parent for the "Up" button.
@@ -144,9 +158,7 @@ impl Location {
                 _ if p.has_root() && matches!(p.components().next(), Some(std::path::Component::Prefix(prefix)) if matches!(prefix.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_))) => Some(Self::this_pc()),
                 _ => Some(Location::Home),
             },
-            // (a search with no folder was started on Home: issue 377)
-            Location::Search { root, .. } if root.as_os_str().is_empty() => Some(Location::Home),
-            Location::Search { root, .. } => Some(Location::Path(root.clone())),
+            Location::Search { root, .. } => Some(Self::searched(root.clone())),
             Location::DiskUsage(p) => Some(Location::Path(p.clone())),
             Location::RecycleBin | Location::Settings | Location::Tag(_) | Location::Library { .. } | Location::Downloads | Location::WhatsNew => {
                 Some(Location::Home)
@@ -178,6 +190,11 @@ impl Location {
             Location::Path(p) => display_name(p),
         }
     }
+}
+
+/// Whether `path` names a Windows library (`.library-ms`), by its name only.
+pub fn is_library_file(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("library-ms"))
 }
 
 /// Last part of a shell parsing name (`::{GUID}\Foo` → `Foo`).
@@ -494,6 +511,12 @@ mod tests {
         assert_eq!(Location::from_shell_name(r"C:\Users\x\Pictures.search-ms\"), None);
         assert_eq!(Location::from_shell_name(r#""C:\Users\x\Saved Searches\Pictures.SEARCH-MS""#), Some(loc.clone()));
         assert_eq!(Location::from_shell_name(r"C:\Users\x\Pictures.library-ms"), None);
+        // a search in a library has no folder of its own, and Up goes back to the library
+        let file = Path::new("libs").join("Pictures.library-ms");
+        let search = Location::Search { root: file.clone(), query: "cat".into() };
+        assert_eq!(search.path(), None);
+        assert_eq!(search.parent(), Some(Location::Library { file, name: "Pictures".into() }));
+        assert_eq!(Location::searched(PathBuf::new()), Location::Home);
     }
 
     #[test]

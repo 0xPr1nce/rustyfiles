@@ -1806,7 +1806,7 @@ fn session_text(loc: &Location) -> String {
     }
     match loc {
         Location::Path(p) => rf_core::history::redact_credentials(&p.to_string_lossy()),
-        Location::Search { root, .. } => root.to_string_lossy().into_owned(),
+        Location::Search { root, .. } if !rf_core::history::is_library_file(root) => root.to_string_lossy().into_owned(),
         Location::RecycleBin => "shell:RecycleBinFolder".into(),
         Location::Downloads => "rustyfiles:downloads".into(),
         // (a Settings tab came back as Home after a restart, Discord 2026-12-20)
@@ -3103,7 +3103,7 @@ fn is_drive_root(path: &Path, drives: &[rf_win::Drive]) -> bool {
 /// run the same search a second time beside the first (issue 2942), so the new tab opens the folder the search started from.
 fn new_tab_start(current_folder: bool, front: Option<Location>) -> Location {
     match front.filter(|loc| current_folder && !one_tab_per_window(loc)) {
-        Some(Location::Search { root, .. }) => Location::Path(root),
+        Some(Location::Search { root, .. }) => Location::searched(root),
         Some(loc) => loc,
         None => Location::Home,
     }
@@ -7030,7 +7030,7 @@ impl Workspace {
                     return;
                 }
                 let folder = match tab.read(cx).location() {
-                    Location::Path(path) | Location::Search { root: path, .. } => path.clone(),
+                    Location::Path(path) | Location::Search { root: path, .. } | Location::Library { file: path, .. } => path.clone(),
                     _ => return,
                 };
                 let root = if this.search_everywhere { PathBuf::new() } else { folder };
@@ -7047,7 +7047,8 @@ impl Workspace {
             PathBuf::new()
         } else {
             match self.active_tab().read(cx).location() {
-                Location::Search { root, .. } => root.clone(),
+                // (a library: its folders are searched. It searched every indexed drive, Discord 2026-12-27)
+                Location::Search { root, .. } | Location::Library { file: root, .. } => root.clone(),
                 l => l.path().map(Path::to_path_buf).unwrap_or_default(),
             }
         };
@@ -7168,7 +7169,7 @@ impl Workspace {
             #[cfg(target_os = "linux")]
             Location::Path(p) if rf_win::kio::address(p).is_some() => rf_win::kio::address(p).unwrap_or_default(),
             Location::Path(p) => p.to_string_lossy().into_owned(),
-            Location::Search { root, .. } => root.to_string_lossy().into_owned(),
+            Location::Search { root, .. } if !rf_core::history::is_library_file(root) => root.to_string_lossy().into_owned(),
             // a phone, a router's storage: its names, as Explorer has them (issue 5694: the box was empty)
             Location::Shell { parsing, .. } => self.active_tab().read(cx).shell_address.clone().unwrap_or_else(|| parsing.clone()),
             _ => String::new(),
@@ -9635,7 +9636,8 @@ impl Workspace {
                 // leave a recursive search result back to its folder
                 // (a search started on Home has no folder: back to Home)
                 if let Location::Search { root, .. } = v.location().clone() {
-                    v.navigate(if root.as_os_str().is_empty() { Location::Home } else { Location::Path(root) }, cx);
+                    let from = v.places_searched(root, cx);
+                    v.navigate(from, cx);
                 }
             });
         }
@@ -10326,6 +10328,10 @@ impl Workspace {
             .size_full(),
         );
         let crumbs: Vec<(String, Location)> = match loc {
+            Location::Search { root, .. } if rf_core::history::is_library_file(root) => {
+                let from = self.active_tab().read(cx).places_searched(root.clone(), cx);
+                vec![(from.title(), from)]
+            }
             Location::Path(path) | Location::Search { root: path, .. } => breadcrumbs(path, cx.global::<crate::settings::Settings>().address_real_names),
             // the shell's own name for the folder (the location may carry none)
             Location::Shell { .. } => {
