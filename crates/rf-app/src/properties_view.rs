@@ -516,6 +516,23 @@ fn file_name(p: &Path) -> String {
     p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.to_string_lossy().into_owned())
 }
 
+/// Whether another item has the name `to` that `from` is to get. `from` itself, where only the case of letters changes, is not one:
+/// the disk says so, as `Ö` and `ö` are one name to Windows, while `A` and `a` are two on most Linux disks.
+fn name_taken(from: &Path, to: &Path) -> bool {
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    std::fs::symlink_metadata(to).is_ok() && real(to) != real(from)
+}
+
+/// Gives `from` the name `to` in the same folder; an item that has the name is never replaced.
+fn rename_item(from: &Path, to: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    let done = rf_win::fileops::rename_no_replace(from, to);
+    // (its rename also changes only the case on a FAT disk, where the plain call finds the item itself in the way)
+    #[cfg(not(windows))]
+    let done = rf_win::fileops::rename(from, &file_name(to)).map(drop);
+    done.map_err(|e| if name_taken(from, to) { t!("Bu adla bir öğe zaten var").to_string() } else { e.to_string() })
+}
+
 fn ext_of(p: &Path) -> String {
     p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
 }
@@ -1027,8 +1044,7 @@ impl PropsView {
             // Avoid saving the URL when the requested rename already conflicts.
             if web_shortcut.is_some() {
                 if let Some(n) = &new_name {
-                    let to = paths[0].with_file_name(n);
-                    if to.exists() && !n.eq_ignore_ascii_case(&file_name(&paths[0])) {
+                    if name_taken(&paths[0], &paths[0].with_file_name(n)) {
                         return Err(t!("Bu adla bir öğe zaten var").to_string());
                     }
                 }
@@ -1112,10 +1128,7 @@ impl PropsView {
             if let Some(n) = new_name {
                 let from = paths[0].clone();
                 let to = from.with_file_name(&n);
-                if to.exists() && !n.eq_ignore_ascii_case(&file_name(&from)) {
-                    return Err(t!("Bu adla bir öğe zaten var").to_string());
-                }
-                std::fs::rename(&from, &to).map_err(|e| e.to_string())?;
+                rename_item(&from, &to)?;
                 renamed = Some((from, to.clone()));
                 paths[0] = to;
             }
@@ -2773,6 +2786,32 @@ mod tests {
         assert_eq!(unbreakable("3,53 MB (3.699.550 bayt)"), "3,53 MB (3.699.550 bayt)");
         assert_eq!(unbreakable(&breakable("a\u{200B}b.txt")), "a\u{200B}b.txt");
         assert_eq!(unbreakable(r"C:\a\ b"), r"C:\a\ b");
+    }
+
+    #[test]
+    fn a_rename_may_change_only_the_case_and_never_replaces_another_item() {
+        let dir = std::env::temp_dir().join(format!("rf-props-rename-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let names = || std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect::<Vec<_>>();
+        std::fs::write(dir.join("ÖZET.txt"), "one").unwrap();
+        // "ÖZET" to "özet" was refused as a name another item has: only the case of A to Z was looked at
+        for (from, to) in [("ÖZET.txt", "özet.txt"), ("özet.txt", "Özet.TXT")] {
+            assert!(!super::name_taken(&dir.join(from), &dir.join(to)), "{from} to {to}");
+            super::rename_item(&dir.join(from), &dir.join(to)).unwrap();
+            assert_eq!(names(), [to]);
+        }
+        std::fs::write(dir.join("b.txt"), "two").unwrap();
+        assert!(super::name_taken(&dir.join("b.txt"), &dir.join("Özet.TXT")));
+        assert_eq!(super::rename_item(&dir.join("b.txt"), &dir.join("Özet.TXT")).unwrap_err(), crate::t!("Bu adla bir öğe zaten var"));
+        // where the case makes two names (most Linux disks), "B.txt" is another file and was replaced without a word
+        std::fs::write(dir.join("B.txt"), "three").unwrap();
+        if names().len() == 3 {
+            assert!(super::rename_item(&dir.join("b.txt"), &dir.join("B.txt")).is_err());
+            assert_eq!(std::fs::read_to_string(dir.join("B.txt")).unwrap(), "three");
+        }
+        assert_eq!(std::fs::read_to_string(dir.join("Özet.TXT")).unwrap(), "one");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
