@@ -362,7 +362,8 @@ pub mod apps {
     /// The applications of these data folders, each `.desktop` id once (the first folder keeps one it shares with a later
     /// folder, as the XDG spec says), sorted by name.
     fn entries_in(dirs: &[PathBuf]) -> Vec<Entry> {
-        let mut by_id: std::collections::BTreeMap<String, Entry> = std::collections::BTreeMap::new();
+        // (one that is not to be shown keeps its id too: that is how a user hides an application of the system)
+        let mut by_id: std::collections::BTreeMap<String, Option<Entry>> = std::collections::BTreeMap::new();
         for d in dirs {
             let Ok(rd) = std::fs::read_dir(d.join("applications")) else { continue };
             for e in rd.flatten() {
@@ -375,12 +376,11 @@ pub mod apps {
                     continue;
                 }
                 let Ok(text) = std::fs::read_to_string(&path) else { continue };
-                if let Some(entry) = entry_of(&id, &text) {
-                    by_id.insert(id, entry);
-                }
+                let entry = entry_of(&id, &text);
+                by_id.insert(id, entry);
             }
         }
-        let mut v: Vec<Entry> = by_id.into_values().collect();
+        let mut v: Vec<Entry> = by_id.into_values().flatten().collect();
         v.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.id.cmp(&b.id)));
         v
     }
@@ -516,6 +516,20 @@ pub mod apps {
             std::fs::write(system.join("notes.txt"), "not a desktop entry").unwrap();
             let got: Vec<String> = entries_in(&[d.join("user"), d.join("system")]).into_iter().map(|e| e.name).collect();
             assert_eq!(got, ["Firefox", "GIMP"]);
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn an_application_the_user_hides_is_not_listed_from_the_system() {
+            let d = scratch("hides");
+            let (user, system) = (d.join("user/applications"), d.join("system/applications"));
+            std::fs::create_dir_all(&user).unwrap();
+            std::fs::create_dir_all(&system).unwrap();
+            for (id, line) in [("a.desktop", "NoDisplay=true"), ("b.desktop", "Hidden=true")] {
+                std::fs::write(user.join(id), desktop("Mine", "x") + line + "\n").unwrap();
+                std::fs::write(system.join(id), desktop("The system's", "x")).unwrap();
+            }
+            assert_eq!(entries_in(&[d.join("user"), d.join("system")]), []);
             let _ = std::fs::remove_dir_all(&d);
         }
 
