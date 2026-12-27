@@ -160,6 +160,12 @@ pub fn parse(text: &str) -> Vec<Event> {
             _ => {}
         }
     }
+    // the ones at another time than the series (a second meeting that day)
+    let own_time: Vec<(String, When)> = extra
+        .iter()
+        .filter(|(e, day)| e.start.local(|_| 0).1 != day.local(|_| 0).1)
+        .map(|(e, day)| (e.uid.clone(), *day))
+        .collect();
     // the dates added to a series one by one (RDATE): each an event of its own, unless it was left out or moved, or the series has it
     let alone: Vec<Event> = extra
         .into_iter()
@@ -179,6 +185,12 @@ pub fn parse(text: &str) -> Vec<Event> {
                 e.except.push(*day);
             }
         }
+    }
+    // an exception for a time that was added by itself is about that one: the regular start of the same day stays. Any other exception
+    // is about its day, whatever its time says: it can be written in UTC or as midnight while the series is not.
+    for e in events.iter_mut().filter(|e| e.rule.is_some()) {
+        let Event { uid, except, .. } = e;
+        except.retain(|day| !own_time.iter().any(|(u, d)| u == uid && d == day));
     }
     events.extend(alone);
     events
@@ -309,7 +321,7 @@ pub fn occurrences(events: &[Event], from: NaiveDate, to: NaiveDate, offset_minu
             None => push(Duration::zero()),
             Some(r) => {
                 // (a limit written in UTC is on the PC's own day, as the occurrences are: its UTC date can be the next one)
-                let except: Vec<_> = e.except.iter().map(|w| w.local(&offset_minutes)).collect();
+                let except: Vec<NaiveDate> = e.except.iter().map(|w| w.local(&offset_minutes).0).collect();
                 let until = r.until.map(|u| u.local(&offset_minutes).0);
                 let begins = e.start.local(&offset_minutes);
                 // The rule of a series in UTC is about UTC's days (RFC 5545), but some calendars write the PC's own there. The start tells
@@ -325,10 +337,8 @@ pub fn occurrences(events: &[Event], from: NaiveDate, to: NaiveDate, offset_minu
                 let longest = Duration::days(span(begins, Duration::zero()) + 1);
                 for day in starts(first, r, last).into_iter().filter(|&day| day + longest >= from) {
                     let since = day - first;
-                    let (on, time) = e.start.later(since).local(&offset_minutes);
-                    // Moving or cancelling an added time must leave the regular one on that day. A date alone covers the whole day.
-                    let skipped = except.iter().any(|&(date, at)| date == on && (at.is_none() || at == time));
-                    if !skipped && until.is_none_or(|u| on <= u) {
+                    let (on, _) = e.start.later(since).local(&offset_minutes);
+                    if !except.contains(&on) && until.is_none_or(|u| on <= u) {
                         push(since);
                     }
                 }
@@ -812,6 +822,19 @@ RDATE:20261202T090000,20261202T150000,20261203T150000\nEXDATE:20261203T150000\nE
         let got = occurrences(&parse(ics), d(2026, 12, 2), d(2026, 12, 3), |_| 0);
         let at = |day, hour| (d(2026, 12, day), NaiveTime::from_hms_opt(hour, 0, 0));
         assert_eq!(got.iter().map(|o| (o.day, o.time)).collect::<Vec<_>>(), [at(2, 9), at(2, 15), at(3, 9)]);
+    }
+
+    #[test]
+    fn a_left_out_day_counts_however_its_time_is_written() {
+        // a whole-day series whose exception carries midnight, as some calendars write it
+        let days = "BEGIN:VEVENT\nUID:d\nSUMMARY:Shift\nDTSTART;VALUE=DATE:20261201\nRRULE:FREQ=DAILY;COUNT=3\nEXDATE:20261202T000000\nEND:VEVENT\n";
+        let got = occurrences(&parse(days), d(2026, 12, 1), d(2026, 12, 3), |_| 0);
+        assert_eq!(got.iter().map(|o| o.day.day()).collect::<Vec<_>>(), [1, 3]);
+        // a start in a named zone and its moved occurrence in UTC: their clocks differ on a PC in another zone, the day is the same
+        let zone = "BEGIN:VEVENT\nUID:z\nSUMMARY:Call\nDTSTART;TZID=Europe/Istanbul:20261201T150000\nRRULE:FREQ=DAILY;COUNT=3\nEND:VEVENT\n\
+BEGIN:VEVENT\nUID:z\nSUMMARY:Call (moved)\nRECURRENCE-ID:20261202T120000Z\nDTSTART;TZID=Europe/Istanbul:20261202T170000\nEND:VEVENT\n";
+        let got = occurrences(&parse(zone), d(2026, 12, 2), d(2026, 12, 2), |_| 60);
+        assert_eq!(got.iter().map(|o| o.summary.as_str()).collect::<Vec<_>>(), ["Call (moved)"]);
     }
 
     #[test]
