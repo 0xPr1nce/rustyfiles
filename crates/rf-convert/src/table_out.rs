@@ -63,8 +63,8 @@ pub fn json(sheet: &Sheet, compact: bool) -> Vec<u8> {
             Cell::Text(s) => serde_json::to_string(s).unwrap_or_default(),
             Cell::Int(i) => i.to_string(),
             Cell::Number(n) | Cell::Decimal(n, _) => serde_json::Number::from_f64(*n).map(|n| n.to_string()).unwrap_or_else(|| "null".into()),
-            Cell::Bool(b) => b.to_string(),
-            Cell::Date(d) => format!("\"{}\"", d.iso('T')),
+            Cell::Bool(b) | Cell::BoolAs(b, _) => b.to_string(),
+            Cell::Date(d) | Cell::DateAs(d, _) => format!("\"{}\"", d.iso('T')),
         }
     };
     let quoted_keys: Vec<String> = keys.iter().map(|k| serde_json::to_string(k).unwrap_or_default()).collect();
@@ -248,10 +248,10 @@ pub fn xlsx(workbook: &Workbook) -> Result<Vec<u8>> {
                     Cell::Number(n) | Cell::Decimal(n, _) => {
                         ws.write_number(r, c, *n)?;
                     }
-                    Cell::Bool(b) => {
+                    Cell::Bool(b) | Cell::BoolAs(b, _) => {
                         ws.write_boolean(r, c, *b)?;
                     }
-                    Cell::Date(d) => {
+                    Cell::Date(d) | Cell::DateAs(d, _) => {
                         let made = ExcelDateTime::from_ymd(d.year, d.month, d.day).and_then(|x| if d.time { x.and_hms(d.hour as u16, d.minute, d.second) } else { Ok(x) });
                         match made {
                             Ok(x) => {
@@ -331,10 +331,10 @@ fn ods_cell(cell: &Cell, out: &mut String) {
             let v = cell.text();
             out.push_str(&format!("<table:table-cell office:value-type=\"float\" office:value=\"{v}\" calcext:value-type=\"float\"><text:p>{v}</text:p></table:table-cell>"));
         }
-        Cell::Bool(b) => {
+        Cell::Bool(b) | Cell::BoolAs(b, _) => {
             out.push_str(&format!("<table:table-cell office:value-type=\"boolean\" office:boolean-value=\"{b}\" calcext:value-type=\"boolean\"><text:p>{}</text:p></table:table-cell>", if *b { "TRUE" } else { "FALSE" }));
         }
-        Cell::Date(d) => {
+        Cell::Date(d) | Cell::DateAs(d, _) => {
             let style = if d.time { "ce-datetime" } else { "ce-date" };
             out.push_str(&format!(
                 "<table:table-cell table:style-name=\"{style}\" office:value-type=\"date\" office:date-value=\"{}\" calcext:value-type=\"date\"><text:p>{}</text:p></table:table-cell>",
@@ -438,6 +438,21 @@ mod tests {
         assert!(text(json(&s, true)).contains("\"Price\":19.9}"), "still a number");
         assert_eq!(read("Item;Price\nTea;19,90\n").rows[1][1].text(), "19.90");
         assert_eq!(text(csv(&s, ';')), "\u{feff}Item;Price\r\nTea;19,90\r\nBun;5,00\r\n");
+    }
+
+    #[test]
+    fn a_truth_value_and_a_time_stay_as_the_file_writes_them() {
+        let read = |csv: &str| sheet(crate::table::parse_csv(csv.as_bytes(), None).unwrap());
+        let text = |b: Vec<u8>| String::from_utf8(b).unwrap();
+        let s = read("on,at\ntrue,2024-05-01T13:30\nFalse,2024-05-01 13:30:05\nTRUE,2024-05-01\n");
+        assert_eq!(text(csv(&s, '\t')), "\u{feff}on\tat\r\ntrue\t2024-05-01T13:30\r\nFalse\t2024-05-01 13:30:05\r\nTRUE\t2024-05-01\r\n");
+        assert!(text(markdown(&s)).contains("| true | 2024-05-01T13:30 |\n| False | 2024-05-01 13:30:05 |\n"));
+        assert!(text(html(&s, "")).contains("<td>true</td><td>2024-05-01T13:30</td>"));
+        // (where a cell has a type, they still have theirs)
+        assert!(text(json(&s, true)).starts_with("[{\"on\":true,\"at\":\"2024-05-01T13:30:00\"},{\"on\":false,"));
+        let mut cells = String::new();
+        s.rows[1].iter().for_each(|c| ods_cell(c, &mut cells));
+        assert!(cells.contains("office:boolean-value=\"true\"") && cells.contains("office:date-value=\"2024-05-01T13:30:00\""), "{cells}");
     }
 
     #[test]
