@@ -553,8 +553,9 @@ fn build_audio(s: &Stream, t: &mut Track) {
     let block = u16le(f, 12).max(1) as u32;
     let bits = u16le(f, 14);
     let extra = f.get(18..).map(|e| &e[..(u16le(f, 16) as usize).min(e.len())]).unwrap_or(&[]);
+    // (WAVEFORMATEXTENSIBLE: valid bits (2), speakers (4), then the real format, whose first two bytes are the tag)
     if tag == 0xFFFE && extra.len() >= 22 {
-        tag = u16le(extra, 8);
+        tag = u16le(extra, 6);
     }
     t.fourcc = [b'[', (tag & 0xff) as u8, (tag >> 8) as u8, b']'];
     t.codec = match tag {
