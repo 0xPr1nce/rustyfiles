@@ -311,9 +311,11 @@ impl AudioReader {
                             self.sample_rate = decoder.sample_rate();
                         }
                         ensure!(planar.len() == self.channels as usize && planar.iter().all(|ch| ch.len() >= frames), "the sound changes its channels in the middle");
+                        let order = opus_order(decoder.head().mapping_family, planar.len());
+                        let planes: Vec<&Vec<f32>> = order.map_or_else(|| planar.iter().collect(), |o| o.iter().map(|&c| &planar[c]).collect());
                         let mut out = Vec::with_capacity(frames * planar.len());
                         for i in 0..frames {
-                            for ch in &planar {
+                            for ch in &planes {
                                 out.push(ch[i]);
                             }
                         }
@@ -327,6 +329,19 @@ impl AudioReader {
             }
         }
     }
+}
+
+/// Which channel of an Opus file stands at each place in the order the rest here has (WAV's: L R C LFE and the back ones): surround
+/// Opus is in Vorbis' order, the centre second and the bass last. `None`: they are in place already.
+fn opus_order(family: u8, channels: usize) -> Option<&'static [usize]> {
+    Some(match (family, channels) {
+        (1, 3) => &[0, 2, 1],
+        (1, 5) => &[0, 2, 1, 3, 4],
+        (1, 6) => &[0, 2, 1, 5, 3, 4],
+        (1, 7) => &[0, 2, 1, 6, 5, 3, 4],
+        (1, 8) => &[0, 2, 1, 7, 5, 6, 3, 4],
+        _ => return None,
+    })
 }
 
 /// Takes interleaved samples to `dst` channels: two from more by a downmix (centre and surrounds into the front pair, the bass
@@ -775,6 +790,15 @@ mod tests {
 
     /// Reported privately, 2026-12-26: AAC data that starts about halfway into a tiny file made the decoder step through it by 0
     /// (`vendor/symphonia-codec-aac`), a panic, and a panic ends the program. It is a file that cannot be read, no more.
+    #[test]
+    fn surround_opus_comes_in_the_order_of_a_wav() {
+        let named = |names: &[&'static str]| opus_order(1, names.len()).map(|o| o.iter().map(|&c| names[c]).collect::<Vec<_>>().join(" "));
+        assert_eq!(named(&["L", "C", "R", "Ls", "Rs", "LFE"]).unwrap(), "L R C LFE Ls Rs");
+        assert_eq!(named(&["L", "C", "R", "Ls", "Rs", "Lb", "Rb", "LFE"]).unwrap(), "L R C LFE Lb Rb Ls Rs");
+        assert_eq!(named(&["L", "R"]), None);
+        assert_eq!(opus_order(255, 6), None, "a file that says no order keeps its own");
+    }
+
     #[test]
     fn aac_data_halfway_into_a_tiny_file_is_an_error_not_a_panic() {
         let bytes = [
