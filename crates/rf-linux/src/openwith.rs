@@ -598,26 +598,29 @@ pub(crate) fn command_lines(entry: &Entry, items: &[PathBuf]) -> Vec<Vec<String>
     }
 }
 
-/// An `Exec` value split into words: double quotes hold a word together, and inside them `\"`, `` \` ``, `\$`
-/// and `\\` stand for the character.
+/// An `Exec` value split into words, read as GLib does: first the escapes every value of a desktop file can have (`\\` is a
+/// backslash), then those of the command. Quotes hold a word together, and a backslash makes the character after it part of the word,
+/// in double quotes only `"`, `` ` ``, `$` and a backslash. Wine writes the space of a Windows path so: `Start\\ Menu`.
 pub(crate) fn split_exec(exec: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
-    let mut quoted = false;
+    let mut quote: Option<char> = None;
     let mut any = false;
-    let mut chars = exec.chars();
+    let exec = unescaped(exec);
+    let mut chars = exec.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
-            '"' => {
-                quoted = !quoted;
+            c if quote == Some(c) => quote = None,
+            '"' | '\'' if quote.is_none() => {
+                quote = Some(c);
                 any = true;
             }
-            '\\' if quoted => {
+            '\\' if quote.is_none() || (quote == Some('"') && chars.peek().is_some_and(|n| matches!(n, '"' | '`' | '$' | '\\'))) => {
                 if let Some(n) = chars.next() {
                     cur.push(n);
                 }
             }
-            c if c.is_whitespace() && !quoted => {
+            c if c.is_whitespace() && quote.is_none() => {
                 if any || !cur.is_empty() {
                     out.push(std::mem::take(&mut cur));
                     any = false;
@@ -628,6 +631,31 @@ pub(crate) fn split_exec(exec: &str) -> Vec<String> {
     }
     if any || !cur.is_empty() {
         out.push(cur);
+    }
+    out
+}
+
+/// A string value of a desktop file with its escapes resolved: `\s`, `\n`, `\t`, `\r` and `\\`. Another one stays as it is written.
+fn unescaped(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars().peekable();
+    while let Some(c) = chars.next() {
+        let real = if c != '\\' {
+            None
+        } else {
+            match chars.peek() {
+                Some('\\') => Some('\\'),
+                Some('s') => Some(' '),
+                Some('n') => Some('\n'),
+                Some('t') => Some('\t'),
+                Some('r') => Some('\r'),
+                _ => None,
+            }
+        };
+        out.push(real.unwrap_or(c));
+        if real.is_some() {
+            chars.next();
+        }
     }
     out
 }
@@ -782,6 +810,15 @@ mod tests {
         let new = with_default("[Default Applications]\nvideo/mp4=mpv.desktop\n\n[Added Associations]\n", "image/png", "viewer.desktop");
         assert_eq!(new, "[Default Applications]\nvideo/mp4=mpv.desktop\nimage/png=viewer.desktop;\n\n[Added Associations]\nimage/png=viewer.desktop;\n");
         assert_eq!(with_default("", "image/png", "v.desktop"), "[Default Applications]\nimage/png=v.desktop;\n\n[Added Associations]\nimage/png=v.desktop;\n");
+    }
+
+    /// Wine's entries: the backslashes of the path twice over, and one before each space of it.
+    #[test]
+    fn the_path_of_a_wine_program_is_one_word() {
+        let exec = r#"env WINEPREFIX="/home/u/.wine" wine C:\\\\ProgramData\\\\Start\\ Menu\\\\Notepad++.lnk"#;
+        assert_eq!(split_exec(exec), ["env", "WINEPREFIX=/home/u/.wine", "wine", r"C:\ProgramData\Start Menu\Notepad++.lnk"]);
+        assert_eq!(split_exec(r#"sh -c "echo \\$HOME \\"a\\" 'b'" 'x "y" z'"#), ["sh", "-c", r#"echo $HOME "a" 'b'"#, r#"x "y" z"#]);
+        assert_eq!(split_exec(r#"a "" b"#), ["a", "", "b"]);
     }
 
     #[test]
