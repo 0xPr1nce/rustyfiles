@@ -840,6 +840,8 @@ fn rtf(bytes: &[u8]) -> String {
                                 push_block(&mut out, &done);
                             }
                         }
+                        // so many bytes of a picture follow as they are: a brace among them is not the end of a group
+                        "bin" => i = i.saturating_add(num.unwrap_or(0).max(0) as usize).min(n),
                         "line" => put!("\n"),
                         "tab" | "cell" => put!("\t"),
                         "b" => st.bold = num != Some(0),
@@ -1320,6 +1322,13 @@ mod tests {
         zip_of(&p, &[("content.xml", r#"<template><content><![CDATA[kısa]]></content><elements><paragraph><content startOffset="2" length="900"/></paragraph><paragraph><content startOffset="900" length="5"/></paragraph></elements></template>"#)]);
         let Doc::Markdown(md) = read(&p, Kind::Udf, &|s| s.to_string()).unwrap() else { panic!() };
         assert_eq!(md, "sa\n\n");
+    }
+
+    #[test]
+    fn rtf_steps_over_the_bytes_of_a_picture() {
+        assert_eq!(rtf(b"{\\rtf1\\ansi before {\\pict\\wmetafile8\\bin12 }}\\b x}\x00{\xff\\y}after}"), "before after\n\n");
+        // a picture that says it is longer than the file
+        assert_eq!(rtf(br"{\rtf1\ansi text{\pict\bin2000000000 abc}}"), "text\n\n");
     }
 
     #[test]
