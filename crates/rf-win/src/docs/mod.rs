@@ -640,7 +640,8 @@ fn pptx(path: &Path) -> Result<String> {
     let slides = office_parts(&mut zip, "ppt", "presentation.xml", "sldId").unwrap_or_else(|| {
         (1..=2000usize).map(|i| (None, format!("ppt/slides/slide{i}.xml"))).take_while(|(_, p)| zip.index_for_name(p).is_some()).collect()
     });
-    for (i, (_, part)) in (1usize..).zip(slides) {
+    // (the list is the file's own: one that names a slide a million times is read no longer than one without a list)
+    for (i, (_, part)) in (1usize..).zip(slides.into_iter().take(2000)) {
         let Some(xml) = zip_text(&mut zip, &part) else { continue };
         let doc = roxmltree::Document::parse(&xml).context(crate::tr::tr("Slayt okunamadı"))?;
         let mut lines: Vec<String> = Vec::new();
@@ -667,8 +668,12 @@ fn pptx(path: &Path) -> Result<String> {
 // ---------------------------------------------------------------- OpenDocument
 
 /// The text of a paragraph. Tabs, line breaks and spaces after one another are elements of their own; a footnote, a comment or a text
-/// box inside it has paragraphs of its own, which come after this one.
-fn odf_text(n: roxmltree::Node, out: &mut String) {
+/// box inside it has paragraphs of its own, which come after this one. `depth`: how many elements further down are read (no document has
+/// that many inside one another; a file made to have them would run out of the thread's stack here).
+fn odf_text(n: roxmltree::Node, depth: usize, out: &mut String) {
+    if depth == 0 {
+        return;
+    }
     for c in n.children() {
         match c.tag_name().name() {
             _ if c.is_text() => out.push_str(c.text().unwrap_or("")),
@@ -680,10 +685,10 @@ fn odf_text(n: roxmltree::Node, out: &mut String) {
             "annotation" => {}
             "note-citation" => {
                 out.push('[');
-                odf_text(c, out);
+                odf_text(c, depth - 1, out);
                 out.push(']');
             }
-            _ => odf_text(c, out),
+            _ => odf_text(c, depth - 1, out),
         }
     }
 }
@@ -704,7 +709,7 @@ fn odf(path: &Path) -> Result<String> {
             continue;
         }
         let mut text = String::new();
-        odf_text(n, &mut text);
+        odf_text(n, 64, &mut text);
         let block = if name == "h" {
             let level = attr(n, "outline-level").and_then(|l| l.parse::<usize>().ok()).unwrap_or(1).clamp(1, 6);
             format!("{} {}", "#".repeat(level), esc(text.trim()))
@@ -1222,6 +1227,20 @@ mod tests {
         zip_of(&p, &[("content.xml", xml)]);
         let Doc::Markdown(md) = read(&p, Kind::Odf, &|s| s.to_string()).unwrap() else { panic!() };
         assert_eq!(md, "## Bir başlık\n\nAd\tSoyad  \nikinci   satır\\[1\\].\n\ndipnot\n\nyorum\n\n");
+    }
+
+    /// A file can be made to put any number of elements inside one another; reading it must not run out of stack.
+    #[test]
+    fn an_opendocument_text_nested_without_end_is_read_only_so_deep() {
+        let deep = |n: usize| format!(r#"<t:p xmlns:t="t">önce{}sonra{}</t:p>"#, "<t:span>".repeat(n), "</t:span>".repeat(n));
+        let text = |n: usize| {
+            let xml = deep(n);
+            let mut out = String::new();
+            odf_text(roxmltree::Document::parse(&xml).unwrap().root_element(), 64, &mut out);
+            out
+        };
+        assert_eq!(text(40), "öncesonra");
+        assert_eq!(text(500), "önce");
     }
 
     /// A UYAP document in the shape of the samples a law office sent: one text, and elements that point into it.
