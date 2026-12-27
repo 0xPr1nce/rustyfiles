@@ -157,6 +157,28 @@ pub fn drive_name(d: &Drive) -> String {
     }
 }
 
+/// Whether a drive's row gets the sidebar's eject/unmount button. Windows shows it on removable, optical and USB drives.
+/// Linux also shows it on mounted internal partitions, since udisks2 mounts those when they are opened; never on the root
+/// file system or on network mounts.
+fn can_eject(d: &Drive, mounted: bool) -> bool {
+    ejectable(d, mounted, cfg!(target_os = "linux"))
+}
+
+fn ejectable(d: &Drive, mounted: bool, linux: bool) -> bool {
+    if linux {
+        d.kind != DriveKind::Network && d.root != std::path::Path::new("/") && (mounted || matches!(d.kind, DriveKind::Removable | DriveKind::Optical) || d.external)
+    } else {
+        matches!(d.kind, DriveKind::Removable | DriveKind::Optical) || d.external
+    }
+}
+
+/// The letter of the drive whose root is `path`, when its row has an eject/unmount button, and for its menu.
+pub fn eject_letter(drives: &[Drive], path: &std::path::Path) -> Option<char> {
+    let d = drives.iter().find(|d| d.root == path)?;
+    let mounted = cfg!(target_os = "linux") && d.root.exists();
+    can_eject(d, mounted).then_some(d.letter)
+}
+
 /// A drive as one line with its letter first, "C:  System" (or by its kind when it has no label: "E:  USB Sürücü"): the drive list of
 /// Alt+F1 and the single column of drives on Home.
 pub fn drive_name_letter_first(d: &Drive) -> String {
@@ -1803,6 +1825,34 @@ mod drive_name_tests {
 
     fn drive(letter: char, label: &str, kind: DriveKind) -> Drive {
         Drive { root: format!("{letter}:\\").into(), letter, label: label.into(), kind, total: 1, free: 1, fs: "NTFS".into(), external: false, no_media: false }
+    }
+
+    #[test]
+    fn linux_unmounts_mounted_internal_drives_but_not_root_or_unmounted_ones() {
+        let drive = |root: &str, kind: DriveKind, external: bool| Drive {
+            root: root.into(),
+            letter: 'D',
+            label: String::new(),
+            kind,
+            total: 1,
+            free: 1,
+            fs: "ext4".into(),
+            external,
+            no_media: false,
+        };
+        let root = drive("/", DriveKind::Fixed, false);
+        assert!(!super::ejectable(&root, true, true), "the system drive cannot be ejected");
+        let mounted = drive("/run/media/user/DATA", DriveKind::Fixed, false);
+        assert!(super::ejectable(&mounted, true, true));
+        assert!(!super::ejectable(&mounted, false, true), "an unmounted internal partition has nothing to unmount");
+        let usb = drive("/run/media/user/STICK", DriveKind::Removable, false);
+        assert!(super::ejectable(&usb, false, true), "an unmounted USB stick can still be powered off");
+        let net = drive("/mnt/share", DriveKind::Network, false);
+        assert!(!super::ejectable(&net, true, true));
+        let fixed = drive(r"D:\", DriveKind::Fixed, false);
+        assert!(!super::ejectable(&fixed, true, false));
+        let external = drive(r"F:\", DriveKind::Fixed, true);
+        assert!(super::ejectable(&external, true, false));
     }
 
     #[test]

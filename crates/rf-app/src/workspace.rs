@@ -10385,10 +10385,9 @@ impl Workspace {
         row
     }
 
-    /// The letter of the drive `path` is the root of, if it can be ejected: a USB drive, a disc.
+    /// The letter of the drive `path` is the root of, if it can be ejected: a USB drive, a disc, on Linux any mounted one.
     fn ejectable_drive(&self, path: &Path, cx: &App) -> Option<char> {
-        let drives = &self.places.read(cx).drives;
-        drives.iter().find(|d| d.root == path && (matches!(d.kind, rf_win::DriveKind::Removable | rf_win::DriveKind::Optical) || d.external)).map(|d| d.letter)
+        crate::places::eject_letter(&self.places.read(cx).drives, path)
     }
 
     /// The eject button of a drive's row, and Eject in its menu: removed the way Explorer removes it (the shell's verb, on the shell
