@@ -713,6 +713,7 @@ fn nested_copy(archive: &Path, inner: &Path, cancelled: &dyn Fn() -> bool) -> Op
     let dir = temp_root().join(format!("{stem}-nested-{stamp:x}{n}"));
     let mut opts = options(archive);
     opts.only = vec![inner.to_string_lossy().replace('\\', "/")];
+    opts.only_case_sensitive = true;
     // WHY (issue 3173): this copy was made with no way to stop it, so a Cancel pressed while a big archive inside an archive was
     // being taken out did nothing until the whole copy was done. A stopped copy is removed, never kept for the next time.
     if rf_archive::extract_with(archive, &dir, &opts, &mut |_| {}, cancelled).is_err() {
@@ -834,20 +835,21 @@ fn folder_size_from_members(
 pub fn list_inside(archive: &Path, inner: &Path) -> anyhow::Result<Vec<Entry>> {
     let l = listing(archive)?;
     let prefix = member_prefix(inner);
-    let mut out: BTreeMap<String, Entry> = BTreeMap::new();
+    // Sort without regard to case, but keep both spellings when the archive has both (#5103).
+    let mut out: BTreeMap<(String, String), Entry> = BTreeMap::new();
     for e in l.iter() {
         let p = e.path.replace('\\', "/");
         let Some(rest) = p.trim_matches('/').strip_prefix(&prefix).filter(|rest| !rest.is_empty()) else { continue };
         match rest.split_once('/') {
             // a deeper entry: its first component is a folder here
             Some((dir, _)) => {
-                out.entry(dir.to_lowercase()).or_insert_with(|| Entry::new(dir, EntryKind::Dir, 0, e.modified_ms, 0, 0x10));
+                out.entry((dir.to_lowercase(), dir.to_string())).or_insert_with(|| Entry::new(dir, EntryKind::Dir, 0, e.modified_ms, 0, 0x10));
             }
             None => {
                 let kind = if e.is_dir { EntryKind::Dir } else { EntryKind::File };
                 // read-only; encrypted members carry the Windows "encrypted" bit (a lock in the list)
                 let attrs = if e.is_dir { 0x10 } else { 0x01 | if e.encrypted { rf_core::attrs::ENCRYPTED } else { 0 } };
-                out.insert(rest.to_lowercase(), Entry::new(rest, kind, e.size, e.modified_ms, 0, attrs));
+                out.insert((rest.to_lowercase(), rest.to_string()), Entry::new(rest, kind, e.size, e.modified_ms, 0, attrs));
             }
         }
     }
@@ -876,7 +878,7 @@ fn matching(list: &[rf_archive::ArchiveEntry], prefix: &str, root: &Path, is_mat
             }
             let is_dir = i + 1 < parts.len() || e.is_dir;
             let here = at.join(name);
-            if (!is_dir || folders.insert(here.to_string_lossy().to_lowercase())) && is_match(name) {
+            if (!is_dir || folders.insert(here.clone())) && is_match(name) {
                 // as `list_inside` shows them: read-only, encrypted members with the lock
                 let attrs = if is_dir { 0x10 } else { 0x01 | if e.encrypted { rf_core::attrs::ENCRYPTED } else { 0 } };
                 let (kind, size) = if is_dir { (EntryKind::Dir, 0) } else { (EntryKind::File, e.size) };
@@ -991,8 +993,10 @@ fn extract_items_with(
 ) -> anyhow::Result<Vec<PathBuf>> {
     clean_temp();
     let mut out: Vec<PathBuf> = paths.to_vec();
-    // archive → (indexes into `paths`, inner paths)
-    let mut groups: Vec<(PathBuf, Vec<usize>, Vec<PathBuf>)> = Vec::new();
+    // A.zip can hold both a.txt and A.txt (#5103). Give each spelling a separate temp folder
+    // on Windows, otherwise the two returned paths can both read the first file's contents.
+    let mut counts = HashMap::new();
+    let mut groups: BTreeMap<(PathBuf, usize), (Vec<usize>, Vec<PathBuf>)> = BTreeMap::new();
     for (i, p) in paths.iter().enumerate() {
         if p.exists() {
             continue;
@@ -1010,22 +1014,25 @@ fn extract_items_with(
         if cancelled() {
             return Err(rf_archive::Cancelled.into());
         }
-        match groups.iter_mut().find(|g| g.0 == a) {
-            Some(g) => {
-                g.1.push(i);
-                g.2.push(inner);
-            }
-            None => groups.push((a, vec![i], vec![inner])),
-        }
+        let batch = if cfg!(windows) {
+            let key = (a.clone(), inner.to_string_lossy().replace('\\', "/").to_lowercase());
+            let count = counts.entry(key).or_insert(0);
+            *count += 1;
+            *count
+        } else { 0 };
+        let (idx, inners) = groups.entry((a, batch)).or_default();
+        idx.push(i);
+        inners.push(inner);
     }
     static SERIAL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    for (archive, idx, inners) in groups {
+    for ((archive, _), (idx, inners)) in groups {
         let stem = archive.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
         let n = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let dir = temp_root().join(format!("{stem}-{stamp:x}{n}"));
         let mut opts = options(&archive);
         opts.only = inners.iter().map(|p| p.to_string_lossy().replace('\\', "/")).collect();
+        opts.only_case_sensitive = true;
         opts.max_bytes = max_bytes;
         while let Err(e) = rf_archive::extract_with(&archive, &dir, &opts, progress, cancelled) {
             let _ = std::fs::remove_dir_all(&dir);
@@ -1861,6 +1868,37 @@ mod tests {
         let (real, rest) = resolved(arc, inner);
         assert_eq!(names(list_inside(&real, &rest).unwrap()), ["src"]);
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn copying_case_only_archive_names_gets_the_selected_bytes() {
+        use std::io::Write as _;
+        let base = std::env::temp_dir().join(format!("rf-av-case-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let archive = base.join("case.zip");
+        let mut w = rf_archive::ZipWriter::new(std::fs::File::create(&archive).unwrap());
+        let members = ["readme.txt", "README.txt", "Docs/note", "docs/note"];
+        for name in members {
+            w.start_file(name, rf_archive::SimpleFileOptions::default()).unwrap();
+            w.write_all(name.as_bytes()).unwrap();
+        }
+        w.finish().unwrap();
+        let rows = list_inside(&archive, Path::new("")).unwrap();
+        assert_eq!(rows.iter().map(|e| e.name.to_string()).collect::<Vec<_>>(), ["Docs", "docs", "README.txt", "readme.txt"]);
+        let copy = |names: &[&str]| {
+            let paths: Vec<_> = names.iter().map(|n| archive.join(n)).collect();
+            extract_items(&paths, &|| false, &mut |_| {}).unwrap()
+        };
+        for name in members {
+            assert_eq!(std::fs::read_to_string(&copy(&[name])[0]).unwrap(), name);
+        }
+        for (file, name) in copy(&members).iter().zip(members) {
+            assert_eq!(std::fs::read_to_string(file).unwrap(), name);
+        }
+        let folders = copy(&["Docs", "docs"]);
+        assert_eq!(std::fs::read_to_string(folders[0].join("note")).unwrap(), "Docs/note");
+        assert_eq!(std::fs::read_to_string(folders[1].join("note")).unwrap(), "docs/note");
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]

@@ -147,6 +147,8 @@ pub struct Options {
     /// it); empty = everything. Zip, 7z and RAR skip the other members without decoding them
     /// where the format allows; other formats read past them.
     pub only: Vec<String>,
+    /// Match the spelling from the archive's own listing. Typed paths stay case-insensitive by default.
+    pub only_case_sensitive: bool,
     /// Extraction only: the most bytes written in all. A member whose stream turns out bigger than its header said stops the
     /// extraction with an error, whatever the header claimed (a private security report: a small crafted archive selected for the
     /// preview could fill the temp folder). `None`: no limit (an extraction the user asked for, with its progress and its Cancel).
@@ -211,11 +213,12 @@ const LIST_TAR_MAX: usize = 2_000_000;
 
 /// The `Options::only` matcher, with the answers of `Options::taken`.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Only(Vec<String>, HashMap<PathBuf, Taken>);
+pub(crate) struct Only(Vec<String>, HashMap<PathBuf, Taken>, bool);
 
 impl Only {
     pub(crate) fn new(opts: &Options) -> Only {
-        Only(opts.only.iter().map(|s| only_norm(s)).filter(|s| !s.is_empty()).collect(), opts.taken.clone())
+        let selected = opts.only.iter().map(|s| only_norm(s, opts.only_case_sensitive)).filter(|s| !s.is_empty()).collect();
+        Only(selected, opts.taken.clone(), opts.only_case_sensitive)
     }
 
     /// Where the file `rel` is written when `at` is its place, and whether it replaces the one there.
@@ -226,12 +229,12 @@ impl Only {
 
     /// Whether `rel` itself is a selected item, not something in a selected folder.
     pub(crate) fn picked(&self, rel: &Path) -> bool {
-        self.0.contains(&only_norm(&rel.to_string_lossy()))
+        self.0.contains(&only_norm(&rel.to_string_lossy(), self.2))
     }
 
     /// How many folders of `rel` are above the selected item that brings it (0 when everything is extracted).
     pub(crate) fn above(&self, rel: &Path) -> usize {
-        let p = only_norm(&rel.to_string_lossy());
+        let p = only_norm(&rel.to_string_lossy(), self.2);
         self.0.iter().filter(|s| brings(s, &p)).map(|s| s.matches('/').count()).max().unwrap_or(0)
     }
 
@@ -242,7 +245,7 @@ impl Only {
         if self.0.is_empty() {
             return true;
         }
-        let p = only_norm(&rel.to_string_lossy());
+        let p = only_norm(&rel.to_string_lossy(), self.2);
         self.0.iter().any(|s| brings(s, &p))
     }
 }
@@ -252,8 +255,10 @@ fn brings(s: &str, p: &str) -> bool {
     p == s || (p.len() > s.len() && p.starts_with(s) && p.as_bytes()[s.len()] == b'/')
 }
 
-fn only_norm(s: &str) -> String {
-    s.replace('\\', "/").trim_matches('/').to_lowercase()
+fn only_norm(s: &str, case_sensitive: bool) -> String {
+    let path = s.replace('\\', "/");
+    let path = path.trim_matches('/');
+    if case_sensitive { path.to_owned() } else { path.to_lowercase() }
 }
 
 impl Options {
@@ -1524,7 +1529,7 @@ fn clashes(dest: &Path, entries: &[ArchiveEntry], only: &Only) -> Vec<(PathBuf, 
         .iter()
         .filter_map(|e| {
             let rel = sanitize(&e.path).ok().flatten()?;
-            let key = only_norm(&rel.to_string_lossy());
+            let key = only_norm(&rel.to_string_lossy(), false);
             Some((e, rel, key))
         })
         .collect();
