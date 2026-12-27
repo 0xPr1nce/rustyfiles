@@ -505,8 +505,20 @@ fn html_to_plain(html: &str) -> String {
     tidy_lines(&out)
 }
 
-/// The character references of HTML that pages use: the five of XML, `&nbsp;` and a few typographic ones by name, and every one by
-/// number. An unknown one stays as written.
+/// The names HTML gives the characters U+00A0 to U+00FF, in their order (`&uuml;`, `&ccedil;`, `&eacute;`, `&deg;`).
+const LATIN1_NAMES: [&str; 96] = [
+    "nbsp", "iexcl", "cent", "pound", "curren", "yen", "brvbar", "sect", "uml", "copy", "ordf", "laquo", "not", "shy", "reg",
+    "macr", "deg", "plusmn", "sup2", "sup3", "acute", "micro", "para", "middot", "cedil", "sup1", "ordm", "raquo", "frac14",
+    "frac12", "frac34", "iquest", "Agrave", "Aacute", "Acirc", "Atilde", "Auml", "Aring", "AElig", "Ccedil", "Egrave", "Eacute",
+    "Ecirc", "Euml", "Igrave", "Iacute", "Icirc", "Iuml", "ETH", "Ntilde", "Ograve", "Oacute", "Ocirc", "Otilde", "Ouml", "times",
+    "Oslash", "Ugrave", "Uacute", "Ucirc", "Uuml", "Yacute", "THORN", "szlig", "agrave", "aacute", "acirc", "atilde", "auml",
+    "aring", "aelig", "ccedil", "egrave", "eacute", "ecirc", "euml", "igrave", "iacute", "icirc", "iuml", "eth", "ntilde",
+    "ograve", "oacute", "ocirc", "otilde", "ouml", "divide", "oslash", "ugrave", "uacute", "ucirc", "uuml", "yacute", "thorn",
+    "yuml",
+];
+
+/// The character references of HTML that pages use: the five of XML, the letters and signs of Latin-1, the other Turkish letters and a
+/// few typographic ones by name, and every one by number. An unknown one stays as written.
 pub(crate) fn decode_entities(s: &str) -> String {
     if !s.contains('&') {
         return s.to_string();
@@ -529,22 +541,29 @@ pub(crate) fn decode_entities(s: &str) -> String {
             "gt" => Some('>'),
             "quot" => Some('"'),
             "apos" => Some('\''),
-            "nbsp" => Some('\u{a0}'),
             "mdash" => Some('—'),
             "ndash" => Some('–'),
             "hellip" => Some('…'),
-            "laquo" => Some('«'),
-            "raquo" => Some('»'),
             "ldquo" => Some('“'),
             "rdquo" => Some('”'),
             "lsquo" => Some('‘'),
             "rsquo" => Some('’'),
-            "copy" => Some('©'),
-            "reg" => Some('®'),
+            "sbquo" => Some('‚'),
+            "bdquo" => Some('„'),
+            "lsaquo" => Some('‹'),
+            "rsaquo" => Some('›'),
+            "bull" => Some('•'),
+            "trade" => Some('™'),
             "euro" => Some('€'),
+            "Gbreve" => Some('Ğ'),
+            "gbreve" => Some('ğ'),
+            "Idot" => Some('İ'),
+            "imath" | "inodot" => Some('ı'),
+            "Scedil" => Some('Ş'),
+            "scedil" => Some('ş'),
             n if n.starts_with("#x") || n.starts_with("#X") => u32::from_str_radix(&n[2..], 16).ok().and_then(char::from_u32),
             n if n.starts_with('#') => n[1..].parse::<u32>().ok().and_then(char::from_u32),
-            _ => None,
+            n => LATIN1_NAMES.iter().zip('\u{a0}'..).find(|(known, _)| **known == n).map(|(_, c)| c),
         };
         if name == "shy" {
             // (a soft hyphen: only a place where a word may break)
@@ -569,6 +588,13 @@ pub(crate) fn decode_entities(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn letters_written_by_name_are_read() {
+        assert_eq!(decode_entities("f&uuml;r &Ccedil;ay &eacute;t&eacute; stra&szlig;e &yuml;"), "für Çay été straße ÿ");
+        assert_eq!(decode_entities("&Idot;&scedil;&inodot;&gbreve; 5&deg; 2&times;3 &frac12; &sect;"), "İşığ 5° 2×3 ½ §");
+        assert_eq!(decode_entities("&copy;&nbsp;&laquo;a&raquo; &uuml &nothing; &Uuml;"), "©\u{a0}«a» &uuml &nothing; Ü");
+    }
 
     #[test]
     fn a_selection_gets_the_targets_every_file_has() {
