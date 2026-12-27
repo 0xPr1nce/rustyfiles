@@ -56,9 +56,12 @@ fn read(path: &std::path::Path) -> std::io::Result<String> {
     use std::io::Read;
     let mut buf = Vec::new();
     std::fs::File::open(path)?.take(READ_MAX as u64).read_to_end(&mut buf)?;
-    // UTF-8 (with or without BOM); anything else shows as best it can
-    let s = String::from_utf8_lossy(&buf).into_owned();
-    Ok(s.trim_start_matches('\u{feff}').to_string())
+    // UTF-8, UTF-16 or an old code page, as in the text viewer. The end of a long file can cut a letter in two, and that is no sign
+    // of an old code page.
+    if buf.len() == READ_MAX && let Err(e) = std::str::from_utf8(&buf) && e.error_len().is_none() {
+        buf.truncate(e.valid_up_to());
+    }
+    Ok(rf_core::textload::detect_and_decode(&buf).0)
 }
 
 /// GitHub's alerts (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]` on a quote's first line) as a quote under its
@@ -491,6 +494,15 @@ mod tests {
         let f = dir.join("a.md");
         std::fs::write(&f, "\u{feff}# Başlık\n\n- bir").unwrap();
         assert_eq!(super::read(&f).unwrap(), "# Başlık\n\n- bir");
+        // `echo "# Başlık" > README.md` in Windows PowerShell writes UTF-16, and an old editor its own code page
+        let wide: Vec<u8> = "\u{feff}# Başlık".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        std::fs::write(&f, wide).unwrap();
+        assert_eq!(super::read(&f).unwrap(), "# Başlık");
+        std::fs::write(&f, b"# Ba\xfel\xfdk\n\nya\xf0mur ya\xf0\xfdyor").unwrap();
+        assert_eq!(super::read(&f).unwrap(), "# Başlık\n\nyağmur yağıyor");
+        // a long file that is cut inside a letter stays UTF-8
+        std::fs::write(&f, "a".repeat(super::READ_MAX - 1) + "ş").unwrap();
+        assert_eq!(super::read(&f).unwrap().len(), super::READ_MAX - 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
