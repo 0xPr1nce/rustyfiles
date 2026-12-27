@@ -98,6 +98,10 @@ fn walk<R: Read + Seek>(r: &mut R, mut pos: u64, end: u64, f: &mut dyn FnMut(&mu
         } else {
             f(r, id, pos, size)?;
         }
+        // (a list of size 0 is one still being written: what follows is in it)
+        if &id == b"LIST" && size == 0 {
+            break;
+        }
         if body_end & 1 == 1 {
             body_end += 1;
         }
@@ -164,7 +168,8 @@ pub fn read<R: Read + Seek>(r: &mut R) -> Result<Movie> {
     if &ty != b"AVI " {
         return Err(Error::Invalid("not an AVI file"));
     }
-    let first_end = (8 + riff_size as u64).min(len);
+    // (a recording that was never finished, the power cut or the program ended: its sizes are still 0, and it runs to the end)
+    let first_end = if riff_size == 0 { len } else { (8 + riff_size as u64).min(len) };
 
     let mut streams: Vec<Stream> = Vec::new();
     let mut movis: Vec<Movi> = Vec::new();
@@ -184,8 +189,9 @@ pub fn read<R: Read + Seek>(r: &mut R) -> Result<Movie> {
                     Ok(())
                 })?;
             }
-            b"movi" => movis.push(Movi { fourcc_pos: pos + 8, end: (pos + 8 + size as u64).min(len) }),
-            b"idx1" => idx1 = Some((pos + 8, size)),
+            b"movi" => movis.push(Movi { fourcc_pos: pos + 8, end: if size == 0 { first_end } else { (pos + 8 + size as u64).min(len) } }),
+            // (an index that is cut names the first frames only: the walk finds them all)
+            b"idx1" if pos + 8 + size as u64 <= len => idx1 = Some((pos + 8, size)),
             _ => {}
         }
         Ok(())

@@ -292,6 +292,25 @@ fn a_cut_file_keeps_its_whole_chunks() {
     }
 }
 
+/// A recording that was never finished (the power went, the program ended): the sizes of the file and of its pictures are still 0.
+#[test]
+fn an_unfinished_recording_is_read_to_its_end() {
+    let mut movi = list(b"movi", &movi_with(0..8, false));
+    movi[4..8].fill(0);
+    let mut file = riff(b"AVI ", &[hdrl([None, None]), chunk(b"JUNK", &[0; 14]), movi]);
+    file[4..8].fill(0);
+    check_synthetic("unfinished", &file, 8, &(0..8).collect::<Vec<_>>());
+}
+
+/// Cut inside the index at its end: every frame is there all the same.
+#[test]
+fn a_cut_index_does_not_take_the_film_with_it() {
+    let movi = list(b"movi", &movi_with(0..8, false));
+    let mut file = riff(b"AVI ", &[hdrl([None, None]), movi, chunk(b"idx1", &[0; 16 * 16])]);
+    file.truncate(file.len() - 100);
+    check_synthetic("cut_index", &file, 8, &(0..8).collect::<Vec<_>>());
+}
+
 #[test]
 fn opendml_super_index_over_two_riff_parts() {
     // part 1: frames 0..5, part 2 (AVIX): frames 5..10; each part ends with ix00 / ix01 chunks
