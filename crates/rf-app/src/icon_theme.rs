@@ -399,23 +399,24 @@ fn read_asset(path: &Path) -> Option<Vec<u8>> {
     std::fs::read(path).ok()
 }
 
+/// How a drawing that comes from anywhere is read (`rf_win::look::decode::svg_resolvers`: no local files, one list of fonts).
+#[cfg(windows)]
+pub(crate) use rf_win::look::decode::svg_resolvers;
+
+#[cfg(not(windows))]
+pub(crate) fn svg_resolvers() -> resvg::usvg::Resolvers<'static> {
+    use resvg::usvg;
+    static FONTS: std::sync::LazyLock<usvg::FontdbResolver> = std::sync::LazyLock::new(usvg::FontdbResolver::system);
+    usvg::Resolvers {
+        image_href: usvg::ImageHrefResolver { resolve_data: usvg::ImageHrefResolver::default_data_resolver(), resolve_string: Box::new(|_, _, _| None) },
+        font: &*FONTS,
+    }
+}
+
 pub(crate) fn raster_svg_bytes(svg: &[u8], px: u32) -> Option<Arc<RenderImage>> {
     use resvg::{tiny_skia, usvg};
-    static FONTS: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
-    let mut opt = usvg::Options::default();
     // A pack is user-installed third-party content: `<image href>` must not open local files.
-    opt.image_href_resolver = usvg::ImageHrefResolver {
-        resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
-        resolve_string: Box::new(|_, _| None),
-    };
-    opt.fontdb = FONTS
-        .get_or_init(|| {
-            let mut db = usvg::fontdb::Database::new();
-            db.load_system_fonts();
-            Arc::new(db)
-        })
-        .clone();
-    let tree = usvg::Tree::from_data(&svg, &opt).ok()?;
+    let tree = usvg::Tree::from_data(svg, &usvg::Options::default(), &svg_resolvers()).ok()?;
     let px = raster_px(px);
     let scale = px as f32 / tree.size().width().max(tree.size().height()).max(1.);
     let mut pix = tiny_skia::Pixmap::new(px, px)?;
