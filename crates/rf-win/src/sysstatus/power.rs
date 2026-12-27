@@ -6,12 +6,13 @@
 //! of Windows notifications runs while at least one caller is listening, and ends when the last one leaves (issue 1698).
 
 use std::ffi::c_void;
-use std::sync::OnceLock;
+use std::sync::{Once, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use parking_lot::Mutex;
 use windows::Win32::Foundation::{ERROR_SUCCESS, HANDLE};
+use windows::Win32::System::Com::CoIncrementMTAUsage;
 use windows::Win32::System::Power::{
     CallNtPowerInformation, DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS, GetSystemPowerStatus, HPOWERNOTIFY, POWERBROADCAST_SETTING, PowerSettingRegisterNotification, PowerSettingUnregisterNotification,
     SYSTEM_BATTERY_STATE, SYSTEM_POWER_STATUS, SystemBatteryState,
@@ -79,6 +80,16 @@ fn charging_by_the_battery() -> bool {
 
 fn charging_by_winrt() -> bool {
     use windows::System::Power::{BatteryStatus, PowerManager};
+    // `windows` keeps the pointer to PowerManager's factory for good, but when the last thread leaves COM, Windows unloads the library
+    // it points into, and the next reading ended the program (0xC0000005). A program with a window is safe, GPUI keeps COM open there;
+    // the tests have none. So it is kept open here too, before the pointer is made. Never let go again, as the pointer.
+    static COM_STAYS: Once = Once::new();
+    COM_STAYS.call_once(|| {
+        // SAFETY: only counts one more user of the process' multithreaded apartment.
+        if let Err(e) = unsafe { CoIncrementMTAUsage() } {
+            log::debug!("power: COM could not be kept open: {e}");
+        }
+    });
     PowerManager::BatteryStatus().is_ok_and(|s| s == BatteryStatus::Charging)
 }
 
@@ -222,6 +233,32 @@ mod tests {
         let b = read();
         let (driver, winrt) = (charging_by_the_battery(), charging_by_winrt());
         assert!(b.present || !(driver || winrt), "no battery, yet one is charging: {driver} {winrt}");
+    }
+
+    /// In a process of its own: another test may keep COM open, and without the fix the second reading ends the whole process.
+    #[test]
+    fn the_battery_can_be_asked_after_the_last_thread_left_com() {
+        use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
+        const CHILD: &str = "RF_TEST_BATTERY_AFTER_COM";
+        if std::env::var_os(CHILD).is_some() {
+            for _ in 0..2 {
+                std::thread::spawn(|| {
+                    // SAFETY: a fresh thread enters COM and leaves it again.
+                    unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.unwrap();
+                    charging_by_winrt();
+                    unsafe { CoUninitialize() };
+                })
+                .join()
+                .unwrap();
+            }
+            println!("asked twice");
+            return;
+        }
+        let name = std::thread::current().name().unwrap().to_owned();
+        let out = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", &name, "--nocapture"]).env(CHILD, "1").output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        // (a filter that finds no test ends well too, so what it says counts)
+        assert!(out.status.success() && said.contains("asked twice"), "{}: {said}", out.status);
     }
 
     #[test]

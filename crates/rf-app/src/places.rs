@@ -1538,11 +1538,13 @@ fn pin_lists(s: &mut crate::settings::Settings) -> Vec<(PinList, &mut Vec<PathBu
     lists
 }
 
-/// The pins on a deleted folder and inside it, with their places in their lists and the names given to them.
+/// The pins on a deleted folder and inside it, with their places in their lists and the names given to them, and the Recycle Bin's
+/// place among the pins before they went (`Settings::recycle_pin_position`).
 struct DroppedPins {
     folder: PathBuf,
     pins: Vec<(PinList, usize, PathBuf)>,
     names: Vec<(PathBuf, String)>,
+    bin_place: Option<usize>,
 }
 
 /// The pins that went with the folders deleted since the start, for an Undo of the delete (which is not kept longer either).
@@ -1561,7 +1563,18 @@ pub fn pins_drop(cx: &mut App, folders: &[PathBuf]) {
     }
 }
 
-/// The pins of `folders`, whose delete was undone, come back to where they were.
+/// The folders among `items` that the shell did put back from the Recycle Bin, for [`pins_return`]. Asks the disk.
+pub fn back_from_bin(items: &[rf_win::recycle::RecycleItem]) -> Vec<PathBuf> {
+    let there = |p: &std::path::Path| std::fs::symlink_metadata(p).is_ok();
+    items
+        .iter()
+        .filter(|it| it.is_dir && !there(std::path::Path::new(&it.parsing_path)))
+        .map(|it| PathBuf::from(&it.original_location).join(&it.name))
+        .filter(|folder| there(folder))
+        .collect()
+}
+
+/// The pins of `folders`, whose delete was undone or which were restored from the Recycle Bin, come back to where they were.
 pub fn pins_return(cx: &mut App, folders: &[PathBuf]) {
     let back: Vec<DroppedPins> = DROPPED.lock().extract_if(.., |d| folders.contains(&d.folder)).collect();
     if !back.is_empty() {
@@ -1571,22 +1584,32 @@ pub fn pins_return(cx: &mut App, folders: &[PathBuf]) {
 
 fn dropped_pins(s: &mut crate::settings::Settings, folder: &std::path::Path) -> Option<DroppedPins> {
     let names = s.pinned_names.iter().filter(|(p, _)| p.starts_with(folder)).cloned().collect();
+    let bin_place = s.recycle_pin_position;
     let mut pins = Vec::new();
     for (list, folders) in pin_lists(s) {
         pins.extend(folders.iter().enumerate().filter(|(_, p)| p.starts_with(folder)).map(|(i, p)| (list.clone(), i, p.clone())));
     }
-    (!pins.is_empty()).then(|| DroppedPins { folder: folder.to_path_buf(), pins, names })
+    (!pins.is_empty()).then(|| DroppedPins { folder: folder.to_path_buf(), pins, names, bin_place })
 }
 
 /// A list or a group that is gone meanwhile stays gone, and a folder pinned again meanwhile stays where it is.
 fn put_back(s: &mut crate::settings::Settings, dropped: &DroppedPins) {
+    let shown: PinList = (s.project_open.clone(), None);
+    let mut bin_place = s.recycle_pin_position;
     for (list, folders) in pin_lists(s) {
         for (_, i, p) in dropped.pins.iter().filter(|(l, ..)| *l == list) {
             if !folders.contains(p) {
-                folders.insert((*i).min(folders.len()), p.clone());
+                let at = (*i).min(folders.len());
+                folders.insert(at, p.clone());
+                // (the bin's place counts the pins above it; one that comes back right where the bin stands goes to the side it was on)
+                let was_above = dropped.bin_place.is_some_and(|bin| *i < bin);
+                if list == shown && bin_place.is_some_and(|bin| at < bin || (at == bin && was_above)) {
+                    bin_place = bin_place.map(|bin| bin + 1);
+                }
             }
         }
     }
+    s.recycle_pin_position = bin_place;
     for (p, name) in &dropped.names {
         if !s.pinned_names.iter().any(|(q, _)| q == p) {
             s.pinned_names.push((p.clone(), name.clone()));
@@ -1614,6 +1637,24 @@ fn dialog_folders_follow(s: &mut crate::settings::Settings, from: &std::path::Pa
     changed
 }
 
+/// `change` made to the pinned folders with the Recycle Bin standing among them as one more row, and the bin's place afterwards.
+/// The place (`Settings::recycle_pin_position`) is a number, how many of `pins` stand above the bin: without this the bin slid down
+/// past a neighbour for each pin that left the list above it, whatever the reason it left for. `None` when `change` gives none.
+pub fn pins_around_bin(
+    pins: &[PathBuf], position: Option<usize>, change: impl FnOnce(&[PathBuf]) -> Option<Vec<PathBuf>>,
+) -> Option<(Vec<PathBuf>, Option<usize>)> {
+    // (a path no folder can have; without a place the bin is the last row and stays that)
+    let bin = PathBuf::from("\0bin");
+    let mut rows = pins.to_vec();
+    if let Some(at) = position {
+        rows.insert(at.min(pins.len()), bin.clone());
+    }
+    let mut after = change(&rows)?;
+    let position = after.iter().position(|p| *p == bin);
+    after.retain(|p| *p != bin);
+    Some((after, position))
+}
+
 /// Everything in the settings that follows a folder: the pins, their names, the sidebar's folder groups and the folders of the
 /// projects that are not open. Whether any did.
 fn follow_in(s: &mut crate::settings::Settings, from: &std::path::Path, to: Option<&std::path::Path>) -> bool {
@@ -1629,8 +1670,10 @@ fn follow_in(s: &mut crate::settings::Settings, from: &std::path::Path, to: Opti
         s.pinned_names = next;
         changed = true;
     }
-    if let Some(next) = s.pinned.as_ref().and_then(|list| pins_after(list, from, to)) {
+    let pins = s.pinned.as_ref().and_then(|list| pins_around_bin(list, s.recycle_pin_position, |rows| pins_after(rows, from, to)));
+    if let Some((next, bin_place)) = pins {
         s.pinned = Some(next);
+        s.recycle_pin_position = bin_place;
         changed = true;
     }
     changed
@@ -1889,6 +1932,75 @@ mod pins_follow_tests {
     }
 
     #[test]
+    fn the_recycle_bin_stays_between_the_same_folders() {
+        let p = |name: &str| Path::new("top").join(name);
+        let settings = |place| crate::settings::Settings {
+            pinned: Some(vec![p("a"), p("a").join("inner"), p("b"), p("c")]),
+            recycle_pin_position: place,
+            ..Default::default()
+        };
+        let deleted = |place, name: &str| {
+            let mut s = settings(place);
+            assert!(super::follow_in(&mut s, &p(name), None));
+            s.recycle_pin_position
+        };
+        // a, a\inner, b, bin, c
+        assert_eq!(deleted(Some(3), "b"), Some(2), "right above it");
+        assert_eq!(deleted(Some(3), "a"), Some(1), "further up, with the pin inside it");
+        assert_eq!(deleted(Some(3), "c"), Some(3), "below it");
+        assert_eq!(deleted(Some(0), "a"), Some(0), "the bin is the first row");
+        assert_eq!(deleted(None, "a"), None, "the bin is the last row");
+        // names given in one batch, two of them swapped across the bin, move no row
+        let mut s = settings(Some(3));
+        let pairs = [("a", "c"), ("c", "a"), ("b", "d")].map(|(from, to)| (p(from), p(to)));
+        assert!(super::follow_together(&mut s, &pairs));
+        assert_eq!(s.pinned, Some(vec![p("c"), p("c").join("inner"), p("d"), p("a")]));
+        assert_eq!(s.recycle_pin_position, Some(3));
+        // a pinned folder merged into another pinned one, across the bin: one pin is left, on its own side
+        let mut s = settings(Some(3));
+        assert!(super::follow_together(&mut s, &[(p("b"), p("c"))]));
+        assert_eq!((s.pinned, s.recycle_pin_position), (Some(vec![p("a"), p("a").join("inner"), p("c")]), Some(2)));
+        let mut s = settings(Some(3));
+        assert!(super::follow_together(&mut s, &[(p("c"), p("b"))]));
+        assert_eq!((s.pinned, s.recycle_pin_position), (Some(vec![p("a"), p("a").join("inner"), p("b")]), Some(3)));
+        // moved into a folder that is not pinned, and back
+        let mut s = settings(Some(3));
+        assert!(super::follow_together(&mut s, &[(p("b"), p("x").join("b"))]));
+        assert_eq!(s.recycle_pin_position, Some(3));
+        assert!(super::follow_together(&mut s, &[(p("x").join("b"), p("b"))]));
+        assert_eq!((s.pinned, s.recycle_pin_position), (settings(None).pinned, Some(3)));
+    }
+
+    #[test]
+    fn the_recycle_bin_is_between_the_same_folders_again_when_a_delete_is_undone() {
+        let p = |name: &str| Path::new("top").join(name);
+        let all = vec![p("a"), p("b"), p("a").join("inner"), p("c")];
+        // (the bin in every place, the last row included; one folder deleted, or two, one after the other)
+        for place in [Some(0), Some(1), Some(2), Some(3), Some(4), None] {
+            for names in [&["a"][..], &["b"], &["c"], &["a", "b"], &["b", "a"], &["c", "a"], &["b", "c"]] {
+                let mut s = crate::settings::Settings { pinned: Some(all.clone()), recycle_pin_position: place, ..Default::default() };
+                let dropped: Vec<_> = names
+                    .iter()
+                    .map(|name| {
+                        let dropped = super::dropped_pins(&mut s, &p(name)).expect("it is pinned");
+                        assert!(super::follow_in(&mut s, &p(name), None));
+                        dropped
+                    })
+                    .collect();
+                dropped.iter().rev().for_each(|d| super::put_back(&mut s, d));
+                assert_eq!((s.pinned.as_ref(), s.recycle_pin_position), (Some(&all), place), "{names:?} deleted");
+            }
+        }
+        // the bin was moved between the delete and the Undo: it stays where it was put
+        let mut s = crate::settings::Settings { pinned: Some(vec![p("a"), p("b"), p("c")]), recycle_pin_position: Some(1), ..Default::default() };
+        let dropped = super::dropped_pins(&mut s, &p("a")).unwrap();
+        assert!(super::follow_in(&mut s, &p("a"), None));
+        s.recycle_pin_position = Some(1); // b, bin, c
+        super::put_back(&mut s, &dropped);
+        assert_eq!((s.pinned, s.recycle_pin_position), (Some(vec![p("a"), p("b"), p("c")]), Some(2)));
+    }
+
+    #[test]
     fn pins_follow_a_batch_whose_folders_take_each_others_names() {
         let p = |name: &str| Path::new("top").join(name);
         let group = |folders| rf_settings::SidebarGroup { name: "g".into(), folders, folded: false };
@@ -1905,6 +2017,27 @@ mod pins_follow_tests {
         assert_eq!(s.pinned_names, [(p("b"), "First".to_string())]);
         assert_eq!(s.sidebar_groups[0].folders, [p("a"), p("2")]);
         assert!(!super::follow_together(&mut s, &[(p("x"), p("y"))]), "nothing of it is pinned");
+    }
+
+    #[test]
+    fn only_folders_that_left_the_bin_count_as_restored() {
+        let top = std::env::temp_dir().join(format!("rf-back-from-bin-{}", std::process::id()));
+        let bin = top.join("bin");
+        for made in [top.join("back"), top.join("kept"), bin.join("kept")] {
+            std::fs::create_dir_all(made).unwrap();
+        }
+        let item = |name: &str, is_dir| rf_win::recycle::RecycleItem {
+            name: name.into(),
+            original_location: top.to_string_lossy().into_owned(),
+            deleted_ms: 0,
+            size: 0,
+            parsing_path: bin.join(name).to_string_lossy().into_owned(),
+            is_dir,
+        };
+        // "kept": still in the bin, and another folder has its old place; "gone": in neither place
+        let back = super::back_from_bin(&[item("back", true), item("kept", true), item("gone", true), item("back", false)]);
+        let _ = std::fs::remove_dir_all(&top);
+        assert_eq!(back, [top.join("back")]);
     }
 
     #[test]

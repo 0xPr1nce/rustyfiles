@@ -4324,11 +4324,26 @@ impl Settings {
 
     /// Writes the settings file: only what THIS process changed since it read the file, on top of what the file holds now (a change
     /// another writer made meanwhile survives, a key this build does not know survives, a process that changed nothing writes nothing).
-    /// The rule and its tests are in `merge.rs`.
+    /// The rule and its tests are in `merge.rs`. To save from a thread of its own use [`Settings::save_in_background`].
     pub fn save(&self) {
-        // One writer at a time inside this process (saves come from several threads); other processes are kept apart by the file lock.
-        static LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
-        let _one = LOCK.lock();
+        self.save_as(next_save());
+    }
+
+    /// [`Settings::save`] on a thread of its own, then `then` on that thread, once the file holds these settings or newer ones.
+    /// The place of this save is taken here, by the caller. Two threads started one after the other may come to the file the other way
+    /// round, and the older settings then undid the newer change in the file.
+    pub fn save_in_background(self, then: impl FnOnce(&Settings) + Send + 'static) {
+        let order = next_save();
+        std::thread::spawn(move || {
+            self.save_as(order);
+            then(&self);
+        });
+    }
+
+    fn save_as(&self, order: u64) {
+        // One writer at a time inside this process (saves come from several threads), and never an older one after a newer; other
+        // processes are kept apart by the file lock.
+        static NEWEST: parking_lot::Mutex<u64> = parking_lot::Mutex::new(0);
         let Some(p) = path() else { return };
         let mine = match toml::Table::try_from(self) {
             Ok(t) => t,
@@ -4339,8 +4354,14 @@ impl Settings {
         };
         // (the baseline moves to what we hold once the save went through or needed no write; a save that did not happen keeps it, so the
         // next one carries the same changes again)
-        crate::merge::save_tracked(&BASELINE, &p, mine, || toml::Table::try_from(Settings::default()).unwrap_or_default());
+        crate::merge::save_in_order(&NEWEST, order, &BASELINE, &p, mine, || toml::Table::try_from(Settings::default()).unwrap_or_default());
     }
+}
+
+/// The next place in the order of this process's saves (see [`Settings::save_in_background`]).
+fn next_save() -> u64 {
+    static ORDER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    ORDER.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
 }
 
 /// When 1.2.0, the first release that runs in the background by default, came out (Unix ms).

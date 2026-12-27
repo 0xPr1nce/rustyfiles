@@ -632,10 +632,10 @@ fn no_results(p: &Palette, s: &Settings, all: &[Found], query: &str) -> Vec<AnyE
                         h_flex()
                             .min_h(px(44.))
                             .px_4()
+                            .py_2()
                             .gap_4()
                             .items_center()
-                            .child(div().flex_1().min_w_0().whitespace_normal().text_sm().child(crate::settings_keys::title_now(&all[i].title, s)))
-                            .child(div().flex_shrink_0().text_xs().text_color(p.text_secondary).child(path_text(all[i].sub))),
+                            .child(words_and_place(p, div().whitespace_normal().text_sm().child(crate::settings_keys::title_now(&all[i].title, s)), all[i].sub)),
                     )
                     .into_any_element(),
             );
@@ -1397,6 +1397,23 @@ pub(crate) const WORDS_MIN: f32 = 120.0;
 /// the row is too narrow for both (the row is a wrapping one). It is never wider than the row.
 pub(crate) fn beside(control: AnyElement) -> Div {
     h_flex().flex_shrink_0().max_w_full().ml_auto().child(control)
+}
+
+/// The words of a row that leads to another page, and where that page is: the place stands at the right end, and goes under the words
+/// when the row is too narrow for both.
+///
+/// WHY: the place kept its width and the words were what gave way, so in a narrow window a title stood letter under letter, as the
+/// cards' titles did ([`WORDS_MIN`]). The place is never wider than the row: in some languages it alone is longer than that.
+fn words_and_place(p: &Palette, words: Div, to: Sub) -> Div {
+    h_flex()
+        .flex_1()
+        .min_w_0()
+        .flex_wrap()
+        .gap_x_4()
+        .gap_y(space::XXS)
+        .items_center()
+        .child(words.flex_1().min_w(px(WORDS_MIN)))
+        .child(div().flex_shrink_0().max_w_full().text_xs().text_color(p.text_secondary).child(path_text(to)))
 }
 
 pub(crate) fn card_body(p: &Palette, icon: L, title: SharedString, desc: Option<SharedString>, control: Option<AnyElement>) -> Div {
@@ -2446,8 +2463,7 @@ fn related_rows(p: &Palette, sub: Sub) -> Vec<AnyElement> {
                         .gap_4()
                         .items_center()
                         .child(Icon::new(nav::info(to).icon).size(icon::MD).text_color(p.text_secondary))
-                        .child(div().flex_1().min_w_0().text_sm().child(shown))
-                        .child(div().flex_shrink_0().text_xs().text_color(p.text_secondary).child(path_text(to)))
+                        .child(words_and_place(p, div().text_sm().child(shown), to))
                         .child(Icon::new(L::ChevronRight).size(icon::SM).text_color(p.text_secondary)),
                 )
                 .into_any_element(),
@@ -9529,14 +9545,13 @@ fn privacy(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                         .gap_4()
                         .items_center()
                         .child(Icon::new(nav::info(to).icon).size(icon::MD).text_color(p.text_secondary))
-                        .child(
+                        .child(words_and_place(
+                            p,
                             v_flex()
-                                .flex_1()
-                                .min_w_0()
                                 .child(div().text_sm().whitespace_normal().child(title))
                                 .child(typography::CAPTION.apply(div()).whitespace_normal().text_color(p.text_secondary).child(state)),
-                        )
-                        .child(div().flex_shrink_0().text_xs().text_color(p.text_secondary).child(path_text(to)))
+                            to,
+                        ))
                         .child(Icon::new(L::ChevronRight).size(icon::SM).text_color(p.text_secondary)),
                 )
                 .into_any_element(),
