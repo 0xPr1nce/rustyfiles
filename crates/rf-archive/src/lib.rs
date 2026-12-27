@@ -1964,6 +1964,9 @@ fn extract_tar(
     let counter = Rc::new(Cell::new(0u64));
     let mut ex = Extractor::new(dest, total, Some(counter.clone()), progress, cancelled).only(Only::new(opts));
     let mut ar = tar::Archive::new(open_stream(kind, archive, counter)?);
+    // Files that are only another name for one written before (hard links: tar packs a file with two names once), and the files written.
+    let mut same: Vec<(PathBuf, String, PathBuf, Option<SystemTime>, Option<u32>)> = Vec::new();
+    let mut there: HashSet<PathBuf> = HashSet::new();
     // small files are written by a pool while the stream keeps decoding (see parwrite)
     let pw = parwrite::ParWriter::new(parwrite::threads(), direct::wanted(dest));
     let res = (|| -> Result<()> {
@@ -1985,6 +1988,7 @@ fn extract_tar(
                     // not selected: the tar reader skips its data
                     continue;
                 }
+                there.insert(rel.clone());
                 // (one that replaces a file is written below: the pool only writes new ones)
                 if size <= parwrite::SMALL && !ex.only.settle(&rel, PathBuf::new()).1 {
                     ex.check_cancel()?;
@@ -2005,10 +2009,16 @@ fn extract_tar(
                 } else {
                     ex.file(&rel, &name, &mut e, size, mt, None, mode)?;
                 }
-            } else if t.is_symlink() || t.is_hard_link() {
+            } else if t.is_hard_link() {
                 let Some(rel) = sanitize(&name)? else { continue };
-                // (a hard link is another name for a file of the archive, not a path from where it is)
-                let to = e.link_name_bytes().filter(|_| t.is_symlink()).unwrap_or_default();
+                // (its target is the name of a file of the archive, not a path from where it is)
+                let of = e.link_name_bytes().and_then(|to| sanitize(&String::from_utf8_lossy(&to)).ok().flatten());
+                if ex.only.wants(&rel) {
+                    same.push((rel, name, of.unwrap_or_default(), mt, mode));
+                }
+            } else if t.is_symlink() {
+                let Some(rel) = sanitize(&name)? else { continue };
+                let to = e.link_name_bytes().unwrap_or_default();
                 ex.link(&rel, &name, to.len() as u64, &mut &to[..])?;
             }
             // pax / GNU metadata entries are consumed by the tar crate itself.
@@ -2024,6 +2034,19 @@ fn extract_tar(
     ex.stats.files += files;
     ex.stats.bytes += bytes;
     ex.stats.renamed += renamed;
+    // Copied, so that it works on every drive, and before any symbolic link is made. When a name was taken, the file at the target's
+    // name may be somebody else's: then these are left out and counted, as they all were before.
+    let own = ex.stats.renamed == 0;
+    for (rel, name, of, mt, mode) in same {
+        if !own || !there.contains(&of) {
+            ex.stats.skipped += 1;
+            continue;
+        }
+        let from = dest.join(ex.unlinked(&of, false)?);
+        let mut f = File::open(&from).with_context(|| crate::tr::tr("Dosya açılamadı: {path}").replace("{path}", &from.display().to_string()))?;
+        let size = f.metadata()?.len();
+        ex.file(&rel, &name, &mut f, size, mt, None, mode)?;
+    }
     ex.finish()
 }
 
@@ -4742,6 +4765,45 @@ mod tests {
     #[test]
     fn edit_tar_zst() {
         edit_roundtrip("e.tar.zst", &make_with(Format::TarZst), &Options::default());
+    }
+
+    /// tar packs a file with two names (hard links) once, the second name only says so: that file was missing after the extraction.
+    #[test]
+    fn a_second_name_of_a_file_in_a_tar_comes_out_too() {
+        let d = tmp("tarhard");
+        let arch = d.join("a.tar");
+        let mut tb = tar::Builder::new(File::create(&arch).unwrap());
+        let mut put = |name: &str, link: Option<&str>, data: &[u8]| {
+            let mut h = tar::Header::new_gnu();
+            h.set_mode(0o644);
+            h.set_mtime(1_600_000_000);
+            h.set_size(data.len() as u64);
+            match link {
+                Some(to) => {
+                    h.set_entry_type(tar::EntryType::Link);
+                    tb.append_link(&mut h, name, to).unwrap();
+                }
+                None => tb.append_data(&mut h, name, data).unwrap(),
+            }
+        };
+        put("p/one.txt", None, b"content");
+        put("p/sub/two.txt", Some("p/one.txt"), b"");
+        put("p/lost.txt", Some("p/not here.txt"), b"");
+        drop(put);
+        tb.into_inner().unwrap();
+        let out = d.join("out");
+        let st = extract(&arch, &out, &mut |_| {}, &|| false).unwrap();
+        assert_eq!(fs::read(out.join("p/one.txt")).unwrap(), b"content");
+        assert_eq!(fs::read(out.join("p/sub/two.txt")).unwrap(), b"content");
+        assert_eq!((st.files, st.skipped), (2, 1), "the one that leads nowhere is counted");
+        // the name is somebody else's: their words are not taken for the archive's
+        let taken = d.join("taken");
+        fs::create_dir_all(taken.join("p")).unwrap();
+        fs::write(taken.join("p/one.txt"), b"theirs").unwrap();
+        let st = extract(&arch, &taken, &mut |_| {}, &|| false).unwrap();
+        assert!(!taken.join("p/sub/two.txt").exists());
+        assert_eq!((st.files, st.skipped), (1, 2));
+        let _ = fs::remove_dir_all(&d);
     }
 
     /// tar.bz2 (we don't create it): made here with the tar + bzip2 crates, then the same
