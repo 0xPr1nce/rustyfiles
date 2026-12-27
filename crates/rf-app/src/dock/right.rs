@@ -1664,7 +1664,7 @@ impl Render for RightIsland {
                         .when(vertical, |d| d.rounded_b(r))
                 })
         } else {
-            super::host::island_box(pal, fallback, k)
+            super::host::island_box(pal, fallback, k, super::host::bar_line_side(cx))
         };
         box_el
             .children(snow)

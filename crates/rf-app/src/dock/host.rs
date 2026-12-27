@@ -247,6 +247,15 @@ impl Prefs {
         self.reserve && !self.autohide && !self.desktop_only
     }
 
+    /// The side of an island (as `DockEdge::inward_margin` counts them) on which its own fill starts one pixel further in. A solid
+    /// bar in the app's theme has a line along its inner edge (pull request 2608). Flush with the screen edge (issue 4359), an
+    /// island as high as the bar covered that line with its fill, so it showed only beside the islands. What the pixel frees beyond
+    /// the line is the bar's fill, the same colour, while the bar stands: not for a bar that is there only while a window is
+    /// maximised. A Dock grown under the pointer is one pixel lower at its top with it.
+    fn bar_line_side(&self) -> Option<usize> {
+        (self.reserve && self.theme_solid && !self.hide_maximized && self.edge_gap == 0).then(|| self.position.inward_margin())
+    }
+
     /// The size setting that counts on the main monitor (`home`) or on another one.
     fn size_for(&self, home: bool) -> super::size_pref::DockSizePref {
         super::size_pref::monitor_size(self.size, self.other_same, self.other_size, home)
@@ -1113,13 +1122,25 @@ pub(super) fn force_active(mon: MonId, cx: &mut App) {
 
 /// The base of every island view: the window-sized box, text colour, and - only while the glass is not running - the island's own
 /// rounded translucent fill, so the dock is never invisible. The colours are the island's palette at this moment (see `tone.rs`);
-/// `size` is the dock's size factor (the lengths here are dock units).
-pub fn island_box(pal: Palette, fallback: bool, size: f32) -> Div {
+/// `size` is the dock's size factor (the lengths here are dock units). `line`: [`bar_line_side`].
+pub fn island_box(pal: Palette, fallback: bool, size: f32, line: Option<usize>) -> Div {
     div()
         .size_full()
         .text_size(px(13. * size))
         .text_color(pal.text().hsla())
-        .when(fallback, |d| d.bg(pal.fallback_fill().hsla()).rounded(px(radius() * size)))
+        .when(fallback, |d| match line {
+            None => d.bg(pal.fallback_fill().hsla()).rounded(px(radius() * size)),
+            // (a fill of its own, one pixel short on that side: the box and what stands in it stay where they are)
+            Some(side) => {
+                let fill = div().absolute().inset_0().bg(pal.fallback_fill().hsla()).rounded(px(radius() * size));
+                d.child(match side { 0 => fill.left(px(1.)), 1 => fill.top(px(1.)), 2 => fill.right(px(1.)), _ => fill.bottom(px(1.)) })
+            }
+        })
+}
+
+/// The side on which the islands' fill leaves the bar's line free, if any ([`Prefs::bar_line_side`]).
+pub fn bar_line_side(cx: &App) -> Option<usize> {
+    cx.try_global::<Host>()?.prefs.bar_line_side()
 }
 
 /// What a view needs of its island's glass for one frame: the palette now, and a request for another frame while the foreground is
@@ -4297,6 +4318,24 @@ mod tests {
         assert!(settled_fullscreen(true, true, &mut since, t + ms(600)));
         assert!(!settled_fullscreen(false, true, &mut since, t + ms(610)), "the dock comes back at once");
         assert!(settled_fullscreen(true, true, &mut None, t), "a dock that is hidden already stays so");
+    }
+
+    /// The islands' fill leaves the bar's line free only flush on a solid One bar in the app's theme that has its room kept.
+    #[test]
+    fn the_islands_fill_leaves_the_bars_line_free_only_flush_on_a_solid_themed_bar() {
+        use crate::settings::DockMaximizedBackdrop as Bar;
+        let bar = Settings { dock_reserve: true, dock_backdrop_always: true, dock_maximized_backdrop: Bar::Solid, dock_bar_app_theme: true, dock_edge_gap: 0, ..Default::default() };
+        assert_eq!(Prefs::of(&bar).bar_line_side(), Some(1), "a Dock at the bottom: the fill's top");
+        for other in [
+            Settings { dock_edge_gap: 2, ..bar.clone() },
+            Settings { dock_bar_app_theme: false, ..bar.clone() },
+            Settings { dock_maximized_backdrop: Bar::MergeBar, ..bar.clone() },
+            Settings { dock_backdrop_always: false, ..bar.clone() },
+            Settings { dock_reserve: false, ..bar.clone() },
+            Settings { dock_backdrop_hide_maximized: true, ..bar.clone() },
+        ] {
+            assert_eq!(Prefs::of(&other).bar_line_side(), None);
+        }
     }
 
     /// The space the layout is given between the left island and the apps (issue 3158): the chosen one with the apps on the left as

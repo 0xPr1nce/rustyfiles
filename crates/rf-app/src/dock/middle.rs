@@ -2717,7 +2717,15 @@ impl Render for MiddleIsland {
                 let y1 = (physical_glass[1] + physical_glass[3]).round();
                 (px(x0 / env.scale), px(y0 / env.scale), px((x1 - x0) / env.scale), px((y1 - y0) / env.scale))
             } else {
-                (glass_x, glass_y, glass_w, glass_down)
+                // (flush on a solid bar in the app's theme the fill starts one pixel further in: `host::bar_line_side`)
+                let mut at = [glass_x, glass_y, glass_w, glass_down];
+                if let Some(side) = host::bar_line_side(cx) {
+                    if side < 2 {
+                        at[side] = at[side] + px(1.);
+                    }
+                    at[2 + side % 2] = at[2 + side % 2] - px(1.);
+                }
+                (at[0], at[1], at[2], at[3])
             };
             div()
                 .absolute()
