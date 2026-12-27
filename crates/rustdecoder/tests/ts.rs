@@ -153,6 +153,35 @@ fn is_codec(want: &'static str) -> fn(&Codec) -> bool {
 
 const V: Option<(&str, (u32, u32))> = Some(("avc1", (640, 360)));
 
+/// Bad reception: a broken packet, and later a piece with bytes of its own in between. The film goes on after both.
+#[test]
+fn a_damaged_recording_is_read_to_its_end() {
+    if !have_ffmpeg() {
+        eprintln!("skipped: ffmpeg not found");
+        return;
+    }
+    for (name, packet, mux, audio) in [("t_h264_aac.ts", 188, TS, AAC), ("t_h264_ac3.m2ts", 192, M2TS, &["-c:a", "ac3", "-b:a", "192k"][..])] {
+        let clip = make_av(name, H264, audio, mux);
+        let whole = rustdecoder::container::read(&mut File::open(&clip).unwrap()).unwrap();
+        let mut bytes = std::fs::read(&clip).unwrap();
+        let packets = bytes.len() / packet;
+        bytes[packets / 3 * packet + packet - 188] = 0;
+        let at = packets * 2 / 3 * packet;
+        bytes.splice(at..at, [0x5A; 77]);
+        let mut c = std::io::Cursor::new(bytes);
+        let movie = rustdecoder::container::read(&mut c).unwrap();
+        assert_eq!(movie.tracks.len(), whole.tracks.len());
+        for (t, w) in movie.tracks.iter().zip(&whole.tracks) {
+            assert_eq!(t.samples.last().map(|s| s.pts), w.samples.last().map(|s| s.pts), "{name}: {:?} goes to the end", t.kind);
+            assert!(t.samples.len() <= w.samples.len() && t.samples.len() + 24 > w.samples.len(), "{name}: {} of {}", t.samples.len(), w.samples.len());
+            let mut buf = Vec::new();
+            for i in 0..t.samples.len() {
+                t.read_sample(&mut c, i, &mut buf).unwrap_or_else(|e| panic!("{name}: {:?} {i}: {e}", t.kind));
+            }
+        }
+    }
+}
+
 #[test]
 fn hevc_aac_ts() {
     check_clip("t_hevc_aac.ts", HEVC, AAC, TS, Expect { video: Some(("hvc1", (640, 360))), audio: Some((is_aac, 48000, 1, Bytes::Header(7), 1)) });
