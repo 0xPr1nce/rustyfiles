@@ -730,6 +730,15 @@ fn parse_html(html: &str) -> Vec<Node> {
                     }
                 }
             }
+            "dt" | "dd" => {
+                if let Some(pos) = stack.iter().rposition(|e| matches!(e.name.as_str(), "dt" | "dd" | "dl")) {
+                    if stack[pos].name != "dl" {
+                        while stack.len() > pos {
+                            close_top(&mut stack, &mut root);
+                        }
+                    }
+                }
+            }
             "td" | "th" => {
                 if let Some(pos) = stack.iter().rposition(|e| matches!(e.name.as_str(), "td" | "th" | "tr" | "table")) {
                     if matches!(stack[pos].name.as_str(), "td" | "th") {
@@ -2150,6 +2159,14 @@ mod tests {
         assert!(matches!(&d.blocks[4], Block::Code(c) if c == "x  y\n z"));
         assert!(matches!(&d.blocks[5], Block::Table { rows, header: true } if rows.len() == 2));
         assert_eq!(d.blocks.len(), 6, "no script text");
+    }
+
+    #[test]
+    fn a_term_without_an_end_tag_ends_at_its_meaning() {
+        let d = html("<dl><dt>CPU<dd>a chip<dt>RAM<dd>memory<dl><dt>DDR<dd>a kind</dl></dl>", None);
+        let text: Vec<(String, bool)> = d.blocks.iter().map(|b| if let Block::Para(s) = b { (spans_text(s), s[0].bold) } else { panic!("{b:?}") }).collect();
+        let text: Vec<(&str, bool)> = text.iter().map(|(t, b)| (t.as_str(), *b)).collect();
+        assert_eq!(text, [("CPU", true), ("a chip", false), ("RAM", true), ("memory", false), ("DDR", true), ("a kind", false)]);
     }
 
     #[test]
