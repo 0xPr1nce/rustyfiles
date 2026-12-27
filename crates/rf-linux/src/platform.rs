@@ -960,12 +960,20 @@ pub mod dialogs {
     }
     /// Windows' filters ("Pictures", "*.png;*.jpg") as zenity's ("--file-filter=Pictures | *.png *.jpg").
     fn zenity_filters(filters: &[(&str, &str)]) -> Vec<String> {
-        filters.iter().map(|(name, pattern)| format!("--file-filter={name} | {}", pattern.replace(';', " "))).collect()
+        // GTK tells letter case apart: without the capitals a camera's "IMG_1.JPG" was missing from the window. And "*.*", all files on
+        // Windows, asks for a dot here, which most programs and scripts do not have.
+        let both = |p: &str| match p {
+            "*.*" => "*".to_string(),
+            _ if p.to_uppercase() == p => p.to_string(),
+            _ => format!("{p} {}", p.to_uppercase()),
+        };
+        filters.iter().map(|(name, pattern)| format!("--file-filter={name} | {}", pattern.split(';').map(both).collect::<Vec<_>>().join(" "))).collect()
     }
     #[cfg(test)]
     #[test]
     fn filters_are_written_the_zenity_way() {
-        assert_eq!(zenity_filters(&[("Pictures", "*.png;*.jpg")]), vec!["--file-filter=Pictures | *.png *.jpg".to_string()]);
+        assert_eq!(zenity_filters(&[("Pictures", "*.png;*.jpg")]), vec!["--file-filter=Pictures | *.png *.PNG *.jpg *.JPG".to_string()]);
+        assert_eq!(zenity_filters(&[("All", "*.*")]), vec!["--file-filter=All | *".to_string()]);
     }
     // Starting at sign-in: an XDG autostart entry in ~/.config/autostart ("Desktop Application Autostart Specification"), which
     // GNOME, KDE Plasma, Xfce, Cinnamon, MATE and LXQt read at sign-in. It opens a window: with no tray icon on Linux yet, a start
