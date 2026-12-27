@@ -1186,6 +1186,8 @@ pub mod drives {
 
     /// The mounted and mountable volumes (crate::devices: sysfs, udev and mountinfo).
     pub fn list_drives() -> Vec<Drive> { crate::devices::drives().into_iter().map(|(d, _)| d).collect() }
+    /// Mounts an unmounted block device volume (`/dev/<dev>`) through udisks2 and returns its real mount point.
+    pub fn mount(path: &Path) -> anyhow::Result<Option<PathBuf>> { crate::devices::mount_for(path) }
 
     pub fn share_label(_share: &str) -> Option<String> { None }
     pub fn mapped_label(_share: &str) -> Option<String> { None }
@@ -4342,7 +4344,7 @@ pub mod listing {
         on_batch: &mut dyn FnMut(Vec<Entry>),
     ) -> Result<usize, ListError> {
         // a drive in the list that is not mounted yet: opening it mounts it (udisks2)
-        if !dir.exists() {
+        if !dir.is_dir() {
             match crate::devices::mount_for(dir) {
                 Ok(Some(at)) if at != dir => return list_dir(&at, batch_size, cancel, on_batch),
                 Ok(Some(_)) => {}
