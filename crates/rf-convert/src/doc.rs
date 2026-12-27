@@ -291,6 +291,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_picture_in_a_heading_is_kept() {
+        let dir = tmp("logo");
+        std::fs::write(dir.join("logo.png"), png(9, 5)).unwrap();
+        let d = crate::doc_read::html("<h1><img src=\"logo.png\" alt=\"\"> Name</h1><p>text", Some(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(matches!(&d.blocks[..], [Block::Image(i), Block::Heading(1, s), Block::Para(_)] if i.width == 9 && spans_text(s) == "Name"), "{:?}", d.blocks);
+    }
+
+    #[test]
     fn targets_follow_the_source_and_a_mixed_selection_gets_what_all_share() {
         assert_eq!(document_targets(["md"]), [DocFormat::Pdf, DocFormat::Docx]);
         assert_eq!(document_targets(["docx"]), [DocFormat::Pdf, DocFormat::Txt, DocFormat::Md, DocFormat::Html]);

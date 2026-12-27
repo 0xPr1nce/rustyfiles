@@ -1003,7 +1003,10 @@ fn html_run(nodes: &[Node], out: &mut Vec<Block>, cur: &mut Vec<Span>, style: &S
                 let level = name[1..].parse::<u8>().unwrap_or(1);
                 let mut inner = Vec::new();
                 html_blocks(&e.kids, &mut inner, style, false, cx);
-                let spans = tidy_spans(flatten(inner));
+                // (a heading holds words only: its picture, a page's logo, stands above them)
+                let (pictures, words): (Vec<Block>, Vec<Block>) = inner.into_iter().partition(|b| matches!(b, Block::Image(_)));
+                out.extend(pictures);
+                let spans = tidy_spans(flatten(words));
                 if !spans_blank(&spans) {
                     out.push(Block::Heading(level, spans));
                 }
