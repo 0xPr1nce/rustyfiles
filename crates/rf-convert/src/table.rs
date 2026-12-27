@@ -422,8 +422,16 @@ fn quoted_cell(f: &str) -> Cell {
 
 /// The separator the first lines use most, evenly: the one with the highest count that is the same in the first lines.
 fn guess_separator(text: &str) -> char {
+    // (`1,5;2,5`: the commas are decimal ones when each stands between two digits and there are semicolons too)
+    let head: String = text.chars().take(64 * 1024).collect();
+    let b = head.as_bytes();
+    let digit = |i: usize| b.get(i).is_some_and(u8::is_ascii_digit);
+    let decimals = head.contains(';') && head.match_indices(',').all(|(i, _)| i > 0 && digit(i - 1) && digit(i + 1));
     let mut best = (',', 0usize);
     for sep in [',', ';', '\t', '|'] {
+        if sep == ',' && decimals {
+            continue;
+        }
         let counts: Vec<usize> = split_csv(text.get(..text.len().min(64 * 1024)).unwrap_or(text), sep).into_iter().take(20).map(|r| r.len()).collect();
         let first = counts.first().copied().unwrap_or(1);
         // (a separator splits every line into the same number of fields)
@@ -744,6 +752,13 @@ mod tests {
         }
         assert_eq!(Cell::infer("2023-02-29", false), Cell::Text("2023-02-29".into()), "a day that does not exist");
         assert_eq!(Cell::infer("2024-05-01", false).text(), "2024-05-01");
+    }
+
+    #[test]
+    fn decimal_commas_do_not_make_a_semicolon_file_a_comma_file() {
+        assert_eq!(parse_csv(b"1,5;2,5\n3,5;-4,25\n", None).unwrap(), [[Cell::Number(1.5), Cell::Number(2.5)], [Cell::Number(3.5), Cell::Number(-4.25)]]);
+        assert_eq!(guess_separator("a,b\n1,x;y\n"), ',');
+        assert_eq!(guess_separator("1,2\n3,4\n"), ',');
     }
 
     #[test]
