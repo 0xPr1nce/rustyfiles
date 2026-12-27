@@ -156,9 +156,15 @@ pub fn parse_deletion_date(text: &str) -> Option<chrono::NaiveDateTime> {
 pub fn deletion_date_to_unix_ms(text: &str) -> i64 {
     use chrono::TimeZone;
     parse_deletion_date(text)
-        .and_then(|d| chrono::Local.from_local_datetime(&d).single())
+        .and_then(|d| on_the_clock(chrono::Local.from_local_datetime(&d)))
         .map(|d| d.timestamp_millis())
         .unwrap_or(0)
+}
+
+/// The moment a local time stands for. WHY not only the clear ones: in autumn the clock shows one hour twice, and a file deleted then
+/// had no date at all. The first of the two is at most an hour off.
+fn on_the_clock<T>(found: chrono::LocalResult<T>) -> Option<T> {
+    found.earliest()
 }
 
 /// The name an item gets in the trash's `files/` directory when its own name
@@ -690,6 +696,15 @@ fn dir_size(path: &Path, meta: &std::fs::Metadata) -> u64 {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn a_time_the_clock_shows_twice_is_still_a_date() {
+        use chrono::LocalResult::{Ambiguous, None as Never, Single};
+        assert_eq!(on_the_clock(Single(5)), Some(5));
+        assert_eq!(on_the_clock(Ambiguous(5, 8)), Some(5));
+        // an hour that was left out in spring is no time at all
+        assert_eq!(on_the_clock(Never::<i32>), None);
+    }
 
     #[test]
     fn a_path_with_spaces_and_non_ascii_round_trips_through_the_trashinfo() {
