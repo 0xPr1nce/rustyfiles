@@ -290,6 +290,12 @@ fn sort_big(idx: &mut [u32], cmp: impl Fn(&u32, &u32) -> Ordering + Sync) {
 /// character's weight lies among the ten digits').
 const DIGIT_RUN: u32 = 0x100 + b'0' as u32;
 
+/// Weight between the stem of a name and its extension in a [`NameKeys`] key. It stands below
+/// every character weight so a name whose stem has ended stands before a longer stem that
+/// carries on from the same letters. That is the order Explorer gives a parent document and
+/// the documents named after it (issue 5526).
+const STEM_END: u32 = 0;
+
 /// Each name of a sort turned once into the weights [`natural_cmp`] would work out on every
 /// comparison. WHY: a sort compares ~n·log₂ n pairs, and `natural_cmp` reads both names again
 /// for each, folding case and parsing digit runs every time; 100,000 names took about 130 ms of a
@@ -364,6 +370,13 @@ impl NameKeys {
     }
 
     fn push_key(&mut self, name: &str) {
+        let (stem, extension) = split_name(name);
+        self.push_part(stem);
+        self.weights.push(STEM_END);
+        self.push_part(extension);
+    }
+
+    fn push_part(&mut self, name: &str) {
         let bytes = name.as_bytes();
         let mut chars = name.char_indices().peekable();
         while let Some((i, c)) = chars.next() {
@@ -576,14 +589,44 @@ pub fn natural_cmp_with(collate: fn(char, char) -> Ordering, a: &str, b: &str) -
 }
 
 fn natural_cmp_inner(collate: Option<fn(char, char) -> Ordering>, a: &str, b: &str) -> Ordering {
+    // The stem decides before the extension. Explorer puts a parent document before
+    // the documents named after it because the shorter stem has ended where the longer
+    // stem carries on. Reading the whole name at once compared the next letter of the
+    // longer stem with the dot of the shorter name and sent the parent document last
+    // (issue 5526).
+    let (a_stem, a_extension) = split_name(a);
+    let (b_stem, b_extension) = split_name(b);
+    natural_cmp_part(collate, a_stem, b_stem)
+        .then_with(|| natural_cmp_part(collate, a_extension, b_extension))
+        .then_with(|| a.cmp(b))
+}
+
+/// The stem and the extension of a name. The extension starts at the last dot of the last
+/// path part. A dot at the start of that part belongs to the stem so a name such as
+/// .gitignore keeps its whole stem. A name with no such dot has an empty extension.
+fn split_name(name: &str) -> (&str, &str) {
+    let Some(dot) = name.rfind('.') else { return (name, "") };
+    if name[dot + 1..].contains(['/', '\\']) {
+        return (name, "");
+    }
+    let part_start = name[..dot].rfind(['/', '\\']).map_or(0, |slash| slash + 1);
+    if part_start == dot {
+        return (name, "");
+    }
+    (&name[..dot], &name[dot + 1..])
+}
+
+/// One part of a name in [`natural_cmp`] order. Parts that weigh the same compare equal
+/// here. The whole name breaks that tie once both parts have had their say.
+fn natural_cmp_part(collate: Option<fn(char, char) -> Ordering>, a: &str, b: &str) -> Ordering {
     if a.is_ascii() && b.is_ascii() {
-        return natural_ascii(a.as_bytes(), b.as_bytes()).then_with(|| a.cmp(b));
+        return natural_ascii(a.as_bytes(), b.as_bytes());
     }
     let mut ai = a.char_indices().peekable();
     let mut bi = b.char_indices().peekable();
     loop {
         match (ai.peek().copied(), bi.peek().copied()) {
-            (None, None) => return a.cmp(b), // stable tiebreak on exact bytes
+            (None, None) => return Ordering::Equal,
             (None, Some(_)) => return Ordering::Less,
             (Some(_), None) => return Ordering::Greater,
             (Some((ia, ca)), Some((ib, cb))) => {
@@ -1211,6 +1254,21 @@ mod tests {
             assert!(indices.windows(2).all(|w| spec.compare(&entries[w[0] as usize], &entries[w[1] as usize]) != Ordering::Greater));
             assert_eq!(indices, sorted);
         }
+    }
+
+    #[test]
+    fn a_parent_document_stands_before_the_documents_named_after_it() {
+        // issue 5526: the stem decides before the extension so the parent document
+        // stands first as it does in Explorer
+        let mut v = vec!["CO-001-P-01.docx", "CO-001-D-02.docx", "CO-001.docx", "CO-001-D-01.docx"];
+        v.sort_by(|a, b| natural_cmp(a, b));
+        assert_eq!(v, vec!["CO-001.docx", "CO-001-D-01.docx", "CO-001-D-02.docx", "CO-001-P-01.docx"]);
+        assert_eq!(natural_cmp("a", "a.txt"), Ordering::Less);
+        assert_eq!(natural_cmp("a.txt", "a-1.txt"), Ordering::Less);
+        assert_eq!(natural_cmp("archive.txt", "archive.tar.gz"), Ordering::Less);
+        assert_eq!(natural_cmp("a.z", "a.a"), Ordering::Greater);
+        // a leading dot belongs to the stem
+        assert_eq!(natural_cmp(".gitignore", ".gitattributes"), Ordering::Greater);
     }
 
     #[test]
