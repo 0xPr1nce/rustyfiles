@@ -40,6 +40,12 @@ fn measure(p: &Path, t: &mut Totals) {
     }
 }
 
+/// Whether `dir` is `folder` or somewhere in it, also when a link on the way hides that. (A link is no folder: it can go anywhere.)
+fn is_inside(dir: &Path, folder: &Path) -> bool {
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    dir.starts_with(folder) || (!folder.is_symlink() && real(dir).zip(real(folder)).is_some_and(|(d, f)| d.starts_with(f)))
+}
+
 struct Run<'a> {
     tracker: &'a Tracker,
     done_items: u32,
@@ -306,7 +312,7 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &
             plan.push((src.clone(), keep_both_name(dest_dir, &name.to_string_lossy(), is_dir)));
             continue;
         }
-        if dest_dir.starts_with(src) {
+        if is_inside(dest_dir, src) {
             anyhow::bail!("cannot put a folder inside itself: {}", src.display());
         }
         if exists(&dst) {
@@ -641,6 +647,19 @@ mod tests {
         }));
         assert!(transfer(Transfer::Copy, &[d.join("a")], &d.join("out"), &t).unwrap());
         assert_eq!(std::fs::read(d.join("out/a")).unwrap(), b"old");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_folder_is_not_copied_into_itself_through_a_link() {
+        let d = scratch("into-itself");
+        std::fs::create_dir_all(d.join("docs/sub")).unwrap();
+        std::os::unix::fs::symlink(d.join("docs/sub"), d.join("link")).unwrap();
+        assert!(transfer(Transfer::Copy, &[d.join("docs")], &d.join("link"), &tracker()).is_err());
+        assert_eq!(std::fs::read_dir(d.join("docs/sub")).unwrap().count(), 0, "nothing was copied");
+        // the link itself is a small file: it may go into the folder it leads to
+        assert!(transfer(Transfer::Copy, &[d.join("link")], &d.join("docs/sub"), &tracker()).unwrap());
+        assert!(d.join("docs/sub/link").is_symlink());
         let _ = std::fs::remove_dir_all(&d);
     }
 
