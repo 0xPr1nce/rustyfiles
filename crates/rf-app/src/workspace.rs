@@ -8647,7 +8647,9 @@ impl Workspace {
         // a USB drive or a disc, as in File Explorer's menu: with the row's eject button switched off, this is the way (issue 3700)
         if let Some(letter) = self.ejectable_drive(&path, cx) {
             let me = me.clone();
-            items.push(Item::action(t!("Güvenle çıkar"), MenuIcon::Lucide(L::Eject), move |w, cx| {
+            // (Linux: an internal partition stays in the computer, it is only unmounted)
+            let label = if cfg!(target_os = "linux") { t!("Sürücüyü ayır") } else { t!("Güvenle çıkar") };
+            items.push(Item::action(label, MenuIcon::Lucide(L::Eject), move |w, cx| {
                 let _ = me.update(cx, |ws, cx| ws.eject_drive(letter, w, cx));
             }));
         }

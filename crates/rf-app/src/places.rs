@@ -175,8 +175,8 @@ fn ejectable(d: &Drive, mounted: bool, linux: bool) -> bool {
 /// The letter of the drive whose root is `path`, when its row has an eject/unmount button, and for its menu.
 pub fn eject_letter(drives: &[Drive], path: &std::path::Path) -> Option<char> {
     let d = drives.iter().find(|d| d.root == path)?;
-    let mounted = cfg!(target_os = "linux") && d.root.exists();
-    can_eject(d, mounted).then_some(d.letter)
+    // (from the list itself, not from the disk: the sidebar asks this on every frame)
+    can_eject(d, !d.no_media).then_some(d.letter)
 }
 
 /// A drive as one line with its letter first, "C:  System" (or by its kind when it has no label: "E:  USB Sürücü"): the drive list of
