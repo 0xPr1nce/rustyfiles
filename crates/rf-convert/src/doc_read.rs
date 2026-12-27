@@ -400,6 +400,15 @@ fn md_blocks_in(nodes: &[markdown::mdast::Node], out: &mut Vec<Block>, cx: &mut 
                 let mut style = Style::default();
                 let mut spans: Vec<Span> = Vec::new();
                 for c in &p.children {
+                    // (a picture that is a link, `[![logo](logo.png)](https://…)`, is a picture first)
+                    let c = match c {
+                        Node::Link(markdown::mdast::Link { children, .. }) | Node::LinkReference(markdown::mdast::LinkReference { children, .. })
+                            if matches!(children[..], [Node::Image(_) | Node::ImageReference(_)]) && picture_is_here(&children[0], cx) =>
+                        {
+                            &children[0]
+                        }
+                        c => c,
+                    };
                     let picture = match c {
                         Node::Image(i) => Some((i.url.clone(), &i.alt)),
                         Node::ImageReference(i) => cx.addresses.get(&i.identifier).map(|url| (url.clone(), &i.alt)),
@@ -483,6 +492,17 @@ fn md_blocks_in(nodes: &[markdown::mdast::Node], out: &mut Vec<Block>, cx: &mut 
             }
         }
     }
+}
+
+/// Whether a picture's address names a file or holds the picture itself: one on the web is not carried, and its link says more.
+fn picture_is_here(node: &markdown::mdast::Node, cx: &MdCx) -> bool {
+    use markdown::mdast::Node;
+    let url = match node {
+        Node::Image(i) => Some(&i.url),
+        Node::ImageReference(i) => cx.addresses.get(&i.identifier),
+        _ => None,
+    };
+    url.is_some_and(|u| u.starts_with("data:") || !(u.contains("://") || u.starts_with("//")))
 }
 
 #[derive(Clone, Default)]
@@ -1995,6 +2015,15 @@ mod tests {
         assert!(matches!(&d.blocks[4], Block::Quote(_)));
         assert!(matches!(&d.blocks[5], Block::Table { rows, header: true } if rows.len() == 2 && rows[1].len() == 2));
         assert!(matches!(&d.blocks[6], Block::Rule));
+    }
+
+    #[test]
+    fn a_markdown_picture_that_is_a_link_is_kept() {
+        let mut png = Cursor::new(Vec::new());
+        image::RgbaImage::new(3, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let d = markdown(&format!("[![dot](data:image/png;base64,{})](https://a.com) [![badge](https://b.com/x.svg)](https://b.com)", base64_encode(png.get_ref())), None);
+        let [Block::Image(i), Block::Para(p)] = &d.blocks[..] else { panic!("{:?}", d.blocks) };
+        assert_eq!((i.width, i.alt.as_str(), spans_text(p).as_str(), p[0].link.as_deref()), (3, "dot", "[badge]", Some("https://b.com")));
     }
 
     #[test]
