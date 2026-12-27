@@ -863,7 +863,8 @@ impl RecycleView {
                 if v.activity.blocked() {
                     return;
                 }
-                v.status = None;
+                // (a full bin takes many seconds, and with only its buttons grey the page looked as if nothing had begun, issue 6976)
+                v.status = Some((t!("Geri Dönüşüm Kutusu boşaltılıyor…").to_string(), false));
                 v.activity.busy = true;
                 // (asked already: no Windows dialog, no progress window; verify counts before/after off the UI thread, issue 5160)
                 let work = cx.background_spawn(async move {
