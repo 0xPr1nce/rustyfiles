@@ -1029,6 +1029,13 @@ fn html_run(nodes: &[Node], out: &mut Vec<Block>, cur: &mut Vec<Span>, style: &S
             }
             "table" => {
                 flush(cur, out);
+                for k in &e.kids {
+                    if let Node::El(c) = k {
+                        if c.name == "caption" {
+                            html_blocks(&c.kids, out, style, pre, cx);
+                        }
+                    }
+                }
                 if let Some(t) = html_table(e, style, cx) {
                     out.push(t);
                 }
