@@ -360,9 +360,14 @@ pub fn compute(items: &[RenameItem], spec: &RenameSpec) -> Vec<Result<String, Re
         *count.entry(n.to_lowercase()).or_default() += 1;
     }
     let existing: HashSet<String> = spec.existing.iter().map(|s| s.to_lowercase()).collect();
+    // (names that only stay are side by side already: "Makefile" and "makefile" on Linux, where they stopped the whole rename)
+    let moving: HashSet<String> = items.iter().zip(&out).filter_map(|(it, r)| r.as_ref().ok().filter(|n| **n != it.name)).map(|n| n.to_lowercase()).collect();
     for r in out.iter_mut() {
         if let Ok(n) = r {
             let k = n.to_lowercase();
+            if !moving.contains(&k) {
+                continue;
+            }
             if count.get(&k).copied().unwrap_or(0) > 1 {
                 *r = Err(RenameError::Duplicate);
             } else if existing.contains(&k) {
@@ -591,6 +596,21 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn names_that_differ_only_in_case_and_stay_do_not_stop_the_rest() {
+        let items: Vec<RenameItem> = ["Makefile", "makefile", "readme", "IMG_1.png"].iter().map(|s| RenameItem::new(*s, false, 0)).collect();
+        let find = |find: &str, replace: &str| {
+            let mode = Mode::FindReplace { find: find.into(), replace: replace.into(), case_insensitive: false, regex: false };
+            compute(&items, &RenameSpec { existing: vec!["README".into()], ..RenameSpec::new(mode) })
+        };
+        assert_eq!(find("IMG_", "Photo "), [Ok("Makefile".into()), Ok("makefile".into()), Ok("readme".into()), Ok("Photo 1.png".into())]);
+        // a name that changes into one of them is still refused, and so is the one it would meet
+        assert_eq!(find("IMG_1.png", "x")[3], Ok("IMG_1.png".into()));
+        let r = find("Make", "make");
+        assert_eq!(r[..3], [Err(RenameError::Duplicate), Err(RenameError::Duplicate), Ok("readme".into())]);
+        assert_eq!(find("readme", "Readme")[2], Err(RenameError::Exists));
+    }
 
     #[test]
     fn a_name_that_stays_is_no_mistake_of_the_rename() {
