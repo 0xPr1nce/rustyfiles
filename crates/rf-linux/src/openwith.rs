@@ -496,17 +496,24 @@ fn cached_ids(mime: &str, data: &[PathBuf]) -> Vec<String> {
 fn find_entry(id: &str, data: &[PathBuf], lang: &str) -> Option<Entry> {
     for d in data {
         let apps = d.join("applications");
-        let mut candidates = vec![apps.join(id)];
-        if id.contains('-') {
-            candidates.push(apps.join(id.replacen('-', "/", 1)));
-        }
-        for p in candidates {
-            if let Ok(text) = std::fs::read_to_string(&p) {
-                return parse_entry(id, &p, &text, lang);
-            }
+        if let Some(p) = entry_file(&apps, id)
+            && let Ok(text) = std::fs::read_to_string(&p)
+        {
+            return parse_entry(id, &p, &text, lang);
         }
     }
     None
+}
+
+/// The file of the id `id` below `apps`: a "-" in it may stand for a folder, at any depth (`wine-Programs-My-App.desktop` is
+/// `wine/Programs/My-App.desktop`).
+fn entry_file(apps: &Path, id: &str) -> Option<PathBuf> {
+    Some(apps.join(id)).filter(|p| p.is_file()).or_else(|| {
+        id.match_indices('-').find_map(|(i, _)| {
+            let folder = apps.join(id.get(..i).filter(|f| !f.is_empty())?);
+            if folder.is_dir() { entry_file(&folder, &id[i + 1..]) } else { None }
+        })
+    })
 }
 
 /// The `[Desktop Entry]` group of a `.desktop` file; `None` for one that is hidden, not an application, has no
@@ -714,6 +721,23 @@ mod tests {
 
     fn files(names: &[&str]) -> Vec<PathBuf> {
         names.iter().map(PathBuf::from).collect()
+    }
+
+    #[test]
+    fn a_program_in_a_folder_inside_a_folder_is_found_by_its_id() {
+        let root = scratch("nested");
+        let apps = root.join("applications");
+        for (file, name) in [("wine/Programs/My-App.desktop", "Deep"), ("my-kit/tool.desktop", "Dashed"), ("a-b.desktop", "Plain")] {
+            std::fs::create_dir_all(apps.join(file).parent().unwrap()).unwrap();
+            std::fs::write(apps.join(file), format!("[Desktop Entry]\nType=Application\nName={name}\nExec=x %f\n")).unwrap();
+        }
+        let data = [root.clone()];
+        let name = |id: &str| find_entry(id, &data, "").map(|e| e.name);
+        assert_eq!(name("wine-Programs-My-App.desktop").as_deref(), Some("Deep"));
+        assert_eq!(name("my-kit-tool.desktop").as_deref(), Some("Dashed"));
+        assert_eq!(name("a-b.desktop").as_deref(), Some("Plain"));
+        assert_eq!(name("wine-Programs-Other.desktop"), None);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
