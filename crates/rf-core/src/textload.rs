@@ -4,6 +4,7 @@
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use encoding_rs::{Encoding, UTF_8, UTF_16BE, UTF_16LE};
@@ -87,6 +88,10 @@ pub struct TextFile {
     /// Lines read lately (a list asks for the same rows every frame while it scrolls).
     cache: Mutex<std::collections::HashMap<usize, String>>,
     enc: &'static Encoding,
+    /// The old code page, where the letters that tell it came only after the beginning [`detect`] looks at.
+    late: OnceLock<&'static Encoding>,
+    /// Everything indexed so far is plain English letters, which are the same in every code page.
+    plain: AtomicBool,
     start: u64,
     len: u64,
     /// Satır başlarının bayt konumları (ilk öğe veri başlangıcı).
@@ -110,6 +115,8 @@ impl TextFile {
             file,
             cache: Mutex::new(std::collections::HashMap::new()),
             enc,
+            late: OnceLock::new(),
+            plain: AtomicBool::new(enc == UTF_8 && bom == 0 && head.is_ascii()),
             start: bom as u64,
             len,
             starts: RwLock::new(vec![bom as u64]),
@@ -123,7 +130,25 @@ impl TextFile {
     }
 
     pub fn encoding_name(&self) -> &'static str {
-        self.enc.name()
+        self.encoding().name()
+    }
+
+    fn encoding(&self) -> &'static Encoding {
+        self.late.get().copied().unwrap_or(self.enc)
+    }
+
+    /// Looks at the first letters that are not plain English ones, wherever in the file they come: when they are no UTF-8 the file
+    /// is in an old code page (a log in Turkish whose first "ş" stood after many pages showed a � for each of them). The lines
+    /// before them read the same in both, so none that was given out already changes.
+    fn look_for_old_letters(&self, chunk: &[u8]) {
+        if !self.plain.load(Ordering::Acquire) || chunk.is_ascii() {
+            return;
+        }
+        self.plain.store(false, Ordering::Release);
+        // (a letter cut by the end of the chunk says nothing: UTF-8 then, as at the beginning of a file)
+        if std::str::from_utf8(chunk).is_err_and(|e| e.error_len().is_some() && chunk[..e.valid_up_to()].is_ascii()) {
+            let _ = self.late.set(guess(chunk));
+        }
     }
 
     pub fn len(&self) -> u64 {
@@ -159,6 +184,7 @@ impl TextFile {
             self.done.store(true, Ordering::Release);
             return false;
         }
+        self.look_for_old_letters(&buf);
         let mut found = Vec::new();
         match self.wide() {
             None => found.extend(memchr::memchr_iter(b'\n', &buf).map(|i| from + i as u64 + 1)),
@@ -210,7 +236,7 @@ impl TextFile {
     pub fn line_for_copy(&self, i: usize, limit: usize) -> std::io::Result<Option<String>> {
         let Some((mut from, to)) = self.line_bounds(i) else { return Ok(None) };
         let mut buf = vec![0u8; (to - from).min(64 << 10) as usize];
-        let mut decoder = self.enc.new_decoder_without_bom_handling();
+        let mut decoder = self.encoding().new_decoder_without_bom_handling();
         let mut line = String::new();
         while from < to {
             let n = (to - from).min(buf.len() as u64) as usize;
@@ -239,7 +265,7 @@ impl TextFile {
         let (a, b) = self.line_bounds(i)?;
         let mut buf = vec![0u8; (b - a).min(1 << 20) as usize];
         read_at(&self.file, &mut buf, a).ok()?;
-        let (s, _) = self.enc.decode_without_bom_handling(&buf);
+        let (s, _) = self.encoding().decode_without_bom_handling(&buf);
         let line = s.trim_end_matches(['\n', '\r']).to_string();
         let mut c = self.cache.lock();
         if c.len() >= 1024 {
@@ -325,6 +351,31 @@ mod tests {
         let mut utf8 = "plain\n".repeat(20_000) + "çay ve şeker";
         utf8.push('ş');
         assert_eq!(detect_and_decode(utf8.as_bytes()), (utf8.clone(), "UTF-8"));
+    }
+
+    #[test]
+    fn a_file_read_line_by_line_shows_old_letters_that_come_late() {
+        let path = std::env::temp_dir().join(format!("rf-textload-late-{}.txt", std::process::id()));
+        let read = |bytes: &[u8]| {
+            std::fs::write(&path, bytes).unwrap();
+            let f = TextFile::open(&path).unwrap();
+            f.index_all();
+            let last = f.line_count() - 1;
+            let copied = f.line_for_copy(last, 1000).unwrap().unwrap();
+            let line = f.line(last).unwrap();
+            assert_eq!(line, copied);
+            (f.line(0).unwrap(), line, f.encoding_name())
+        };
+        let mut log = "2026-12-27 12:00 started\r\n".repeat(4000).into_bytes();
+        let mut utf8 = log.clone();
+        log.extend_from_slice(b"\xfe\xfd\xf0 a\r\n");
+        assert_eq!(read(&log), ("2026-12-27 12:00 started".into(), "şığ a".into(), "windows-1254"));
+        utf8.extend_from_slice("şığ a\r\n".as_bytes());
+        assert_eq!(read(&utf8), ("2026-12-27 12:00 started".into(), "şığ a".into(), "UTF-8"));
+        // one broken byte after good UTF-8 letters is damage, not a code page
+        utf8.extend_from_slice(b"\xfe b\r\n");
+        assert_eq!(read(&utf8).2, "UTF-8");
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
