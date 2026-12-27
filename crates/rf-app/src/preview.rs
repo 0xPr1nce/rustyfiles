@@ -767,14 +767,9 @@ impl Preview {
     }
 
     fn maybe_autoplay(&mut self, path: &Path, cat: Category, playable: bool, real: Option<&PathBuf>, window: &Window, cx: &mut Context<Self>) {
-        if !playable
-            || !matches!(cat, Category::Video)
-            || self.is_hidden()
-            || self.player.is_some()
-            || self._autoplay_task.is_some()
-            || real.is_none()
-            || !cx.global::<crate::settings::Settings>().preview_autoplay_video
-        {
+        let s = cx.global::<crate::settings::Settings>();
+        let Some(video) = should_autoplay(cat, s.preview_autoplay_video, s.preview_autoplay_audio) else { return };
+        if !playable || self.is_hidden() || self.player.is_some() || self._autoplay_task.is_some() || real.is_none() {
             return;
         }
         let Some(owner) = Self::owner(window) else { return };
@@ -787,7 +782,7 @@ impl Preview {
                     return;
                 }
                 if pv.target.as_ref().is_some_and(|(p, _)| *p == target_path) && pv.real_of(&target_path).is_some() {
-                    pv.player_start(true, owner, cx);
+                    pv.player_start(video, owner, cx);
                 }
             });
         }));
@@ -2784,6 +2779,26 @@ mod tests {
         std::fs::write(&bin, [0u8, 1, 0, 2, 0, 3, 4]).unwrap();
         assert_eq!(super::read_text_head(&bin), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn autoplay_follows_video_and_audio_switches() {
+        use super::Category;
+        assert_eq!(super::should_autoplay(Category::Video, false, false), None);
+        assert_eq!(super::should_autoplay(Category::Video, true, false), Some(true));
+        assert_eq!(super::should_autoplay(Category::Audio, false, false), None);
+        assert_eq!(super::should_autoplay(Category::Audio, true, false), None);
+        assert_eq!(super::should_autoplay(Category::Audio, false, true), Some(false));
+        assert_eq!(super::should_autoplay(Category::Image, true, true), None);
+    }
+}
+
+/// Whether `cat` should autoplay in the preview pane: `Some(true)` for video, `Some(false)` for audio, or `None` (issue 6383).
+fn should_autoplay(cat: Category, video: bool, audio: bool) -> Option<bool> {
+    match cat {
+        Category::Video if video => Some(true),
+        Category::Audio if audio => Some(false),
+        _ => None,
     }
 }
 

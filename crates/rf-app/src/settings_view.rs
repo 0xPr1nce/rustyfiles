@@ -5429,6 +5429,13 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     )));
     v.push((ag(AppearanceGroup::Preview), card(
         p,
+        L::Volume2,
+        t!("Ses dosyaları kendiliğinden oynasın"),
+        Some(t!("Önizleme panelinde seçilen ses dosyaları kendiliğinden oynamaya başlar")),
+        sw("preview-autoplay-audio", p, s.preview_autoplay_audio, |s, v| s.preview_autoplay_audio = v),
+    )));
+    v.push((ag(AppearanceGroup::Preview), card(
+        p,
         L::PanelRight,
         t!("Pencere darken önizleme paneli"),
         Some(t!("Dar ya da dikey ekranlarda önizleme panelinin ne yapacağı")),
