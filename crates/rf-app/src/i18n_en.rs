@@ -15,6 +15,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Simgeler", "Symbols"),
     ("Bayraklar", "Flags"),
     ("Win+V ile rustyfiles pano geçmişini aç", "Open rustyfiles clipboard history with Win+V"),
+    ("Sabitlenenler yeniden başlatınca da kalsın", "Keep pinned items after a restart"),
+    ("Yalnızca sabitledikleriniz, Windows hesabınız için şifrelenerek diske kaydedilir; diğer kopyalar bellekte kalır. Bu ayarı ya da pano geçmişini kapatınca dosya silinir.", "Only the items you pin are saved to disk, encrypted for your Windows account; other copies stay in memory. Turning this or the clipboard history off deletes the file."),
     ("Dosya Gezgini'nin yanında Win+V'yi yalnızca bu anahtar alır; Windows kabuğuyken “Windows tuşu rustyfiles Başlat'ını açsın” da gerekir. rustyfiles çalışırken işe yarar.", "Beside File Explorer this switch alone takes Win+V; as the Windows shell it also needs “Windows key opens rustyfiles' Start”. Works while rustyfiles runs."),
     ("Kaomoji", "Kaomoji"),
     ("Semboller", "Symbols"),

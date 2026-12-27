@@ -622,6 +622,14 @@ mod tests {
     }
 
     #[test]
+    fn clip_keep_pins_is_off_by_default_also_with_the_history_on() {
+        assert!(!Settings::default().clip_keep_pins);
+        assert!(!Settings::parse_lenient("shell_clip_panel = true\n").unwrap().clip_keep_pins);
+        let custom = Settings { clip_keep_pins: true, ..Default::default() };
+        assert!(Settings::parse_lenient(&toml::to_string_pretty(&custom).unwrap()).unwrap().clip_keep_pins);
+    }
+
+    #[test]
     fn shell_clip_panel_is_off_by_default() {
         assert!(!Settings::default().shell_clip_panel);
         assert!(!Settings::parse_lenient("").unwrap().shell_clip_panel, "a file from before the switch reads it as off");
