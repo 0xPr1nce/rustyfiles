@@ -1305,29 +1305,6 @@ pub mod editors {
     pub fn registered_program(_name: &str, _exe: &str) -> Option<PathBuf> { None }
 }
 
-pub mod elf {
-    use std::path::Path;
-
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub enum Kind { Unknown, Relocatable, Executable, Shared, Core }
-
-    #[derive(Debug, Clone)]
-    pub struct ElfInfo {
-        pub bits: u8,
-        pub little_endian: bool,
-        pub machine: String,
-        pub kind: Kind,
-        pub os: Option<&'static str>,
-        pub interpreter: Option<String>,
-        pub soname: Option<String>,
-        pub needed: Vec<String>,
-    }
-
-    pub fn is_elf(_path: &Path) -> bool { false }
-    pub fn info(_path: &Path) -> Option<ElfInfo> { None }
-    pub fn parse(_b: &[u8]) -> Option<ElfInfo> { None }
-}
-
 pub mod encoding {
     pub fn legacy_ansi_codepage() -> u32 { 65001 }
     pub fn decode_text(raw: &[u8]) -> String { String::from_utf8_lossy(raw).into_owned() }
