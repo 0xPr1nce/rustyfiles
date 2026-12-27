@@ -380,7 +380,7 @@ fn file_holders_text(lockers: &[rf_win::lockers::Locker]) -> String {
     out.join(", ")
 }
 
-/// A held file's path as the dialog shows it: relative to the folder being acted on, with backslashes (`logs\latest.log`). With
+/// A held file's path as the dialog shows it: relative to the folder being acted on (`logs\latest.log`). With
 /// several targets at once the target's own name comes first (`Project\logs\latest.log`); a file outside them is shown by name.
 fn blocking_display_path(targets: &[PathBuf], file: &std::path::Path) -> String {
     let file_name = || file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| file.display().to_string());
@@ -388,11 +388,11 @@ fn blocking_display_path(targets: &[PathBuf], file: &std::path::Path) -> String 
         return file_name();
     };
     let rel = file.strip_prefix(root).unwrap_or(file);
-    let rel = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("\\");
+    let rel = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join(std::path::MAIN_SEPARATOR_STR);
     if rel.is_empty() {
         file_name()
     } else if targets.len() > 1 && root.file_name().is_some() {
-        format!("{}\\{rel}", root.file_name().map(|n| n.to_string_lossy()).unwrap_or_default())
+        format!("{}{}{rel}", root.file_name().map(|n| n.to_string_lossy()).unwrap_or_default(), std::path::MAIN_SEPARATOR)
     } else {
         rel
     }
@@ -2581,6 +2581,15 @@ mod tests {
         assert_eq!(rows[2], ("PID 5".to_string(), "PID 5".to_string()));
     }
 
+    #[test]
+    #[cfg(unix)]
+    fn a_held_file_is_shown_with_the_slashes_of_linux() {
+        let root = PathBuf::from("/home/me/Project");
+        let file = root.join("logs/latest.log");
+        assert_eq!(super::blocking_display_path(std::slice::from_ref(&root), &file), "logs/latest.log");
+        assert_eq!(super::blocking_display_path(&[root, "/home/me/Other".into()], &file), "Project/logs/latest.log");
+    }
+
     /// Discussion 3029: a held file is shown relative to the folder being deleted, with its own name when several items are acted
     /// on at once, and a file outside them is shown by its name.
     #[test]
@@ -2617,9 +2626,9 @@ mod tests {
         let (heading, rows) = rich.list.expect("a list");
         assert_eq!(heading.as_ref(), crate::t!("Kullanımdaki dosyalar ve programlar"));
         assert_eq!(rows.len(), 3);
-        assert_eq!(rows[0].1.as_ref(), r"logs\latest.log");
+        assert_eq!(rows[0].1.as_ref(), r"logs\latest.log".replace('\\', std::path::MAIN_SEPARATOR_STR));
         assert_eq!(rows[0].2.as_ref(), "java.exe (PID 14280), java.exe (PID 14281)");
-        assert_eq!(rows[1].1.as_ref(), r"docs\notes.docx");
+        assert_eq!(rows[1].1.as_ref(), r"docs\notes.docx".replace('\\', std::path::MAIN_SEPARATOR_STR));
         assert_eq!(rows[1].2.as_ref(), "Microsoft Word (PID 8932)");
         assert_eq!(rows[2].1.as_ref(), "explorer.exe");
         assert_eq!(rows[2].2.as_ref(), "PID 77");
