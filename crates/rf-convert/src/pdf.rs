@@ -1361,7 +1361,6 @@ mod tests {
         fn close(&mut self) {}
     }
 
-    /// Issue 5739: Chinese text takes its glyphs from the system's Chinese font, a collection, and is cut down from it.
     #[test]
     fn a_text_file_keeps_its_indent_and_columns() {
         let Some(f) = fonts() else { return };
@@ -1378,6 +1377,7 @@ mod tests {
         assert!(xs.iter().zip(want).all(|(x, w)| (x - ML - w).abs() < 0.05), "{xs:?} {want:?}");
     }
 
+    /// Issue 5739: Chinese text takes its glyphs from the system's Chinese font, a collection, and is cut down from it.
     #[test]
     fn chinese_text_has_its_glyphs() {
         let Some(f) = fonts() else { return };

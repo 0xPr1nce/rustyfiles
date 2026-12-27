@@ -445,7 +445,6 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// An archive that fills one part exactly is that part, under the archive's own name.
     #[test]
     fn the_set_is_whole_from_a_part_with_more_digits() {
         let d = std::env::temp_dir().join(format!("rf-volume-digits-{}", std::process::id()));
@@ -460,6 +459,7 @@ mod tests {
         assert_eq!(found, [rar.clone(), rar, padded, split]);
     }
 
+    /// An archive that fills one part exactly is that part, under the archive's own name.
     #[test]
     fn one_part_is_the_archive() {
         let dir = tmp("one");
