@@ -56,7 +56,15 @@ pub fn detect(head: &[u8]) -> (&'static Encoding, usize) {
 
 /// Baytları tanınan kodlamayla çözer.
 pub fn detect_and_decode(bytes: &[u8]) -> (String, &'static str) {
-    let (enc, bom) = detect(&bytes[..bytes.len().min(SNIFF)]);
+    let head = &bytes[..bytes.len().min(SNIFF)];
+    let (mut enc, bom) = detect(head);
+    // A beginning in plain English letters is right in every code page, so it says nothing about the letters further on: an old log
+    // or subtitle whose first "ş" came late showed a � for each of them.
+    if head.len() < bytes.len() && head.is_ascii() && enc == UTF_8 && std::str::from_utf8(bytes).is_err() {
+        let mut d = chardetng::EncodingDetector::new();
+        d.feed(bytes, true);
+        enc = d.guess(*LOCALE_TLD.read(), true);
+    }
     let (s, _) = enc.decode_without_bom_handling(&bytes[bom..]);
     (s.into_owned(), enc.name())
 }
@@ -264,6 +272,19 @@ mod tests {
         let (s, enc) = detect_and_decode(&[0xFE, 0xFD, 0xF0, 0x20, 0x61]);
         assert_eq!(s, "şığ a");
         assert_eq!(enc, "windows-1254");
+    }
+
+    #[test]
+    fn old_letters_far_into_a_text_are_read_too() {
+        let mut bytes = "2026-12-27 12:00 started\r\n".repeat(4000).into_bytes();
+        bytes.extend_from_slice(b"\xfe\xfd\xf0 a\r\n");
+        let (s, enc) = detect_and_decode(&bytes);
+        assert!(s.ends_with("şığ a\r\n"), "{:?}", &s[s.len() - 12..]);
+        assert_eq!(enc, "windows-1254");
+        // UTF-8 that begins the same way stays UTF-8, also with one letter cut in half at the end
+        let mut utf8 = "plain\n".repeat(20_000) + "çay ve şeker";
+        utf8.push('ş');
+        assert_eq!(detect_and_decode(utf8.as_bytes()), (utf8.clone(), "UTF-8"));
     }
 
     #[test]
