@@ -760,7 +760,7 @@ pub(crate) fn invitation(p: &Palette, now_ms: i64, cx: &mut App) -> Option<AnyEl
         // Remember the day before another pane draws it, without reapplying settings on a render.
         cx.update_global::<Settings, _>(|s, _| card.shown(s, now_ms));
         let snapshot = cx.global::<Settings>().clone();
-        std::thread::spawn(move || snapshot.save());
+        snapshot.save_in_background(|_| {});
     }
     let answer = move |choice: InvitationAnswer, cx: &mut App| {
         let now = chrono::Utc::now().timestamp_millis();

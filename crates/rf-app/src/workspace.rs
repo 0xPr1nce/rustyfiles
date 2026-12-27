@@ -8324,7 +8324,7 @@ impl Workspace {
             cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
             let _ = cx.update(|cx| {
                 let snapshot = cx.global::<crate::settings::Settings>().clone();
-                std::thread::spawn(move || snapshot.save());
+                snapshot.save_in_background(|_| {});
             });
         }));
         cx.notify();
@@ -8387,7 +8387,7 @@ impl Workspace {
             cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
             let _ = cx.update(|cx| {
                 let snapshot = cx.global::<crate::settings::Settings>().clone();
-                std::thread::spawn(move || snapshot.save());
+                snapshot.save_in_background(|_| {});
             });
         }));
         cx.notify();
@@ -15076,7 +15076,7 @@ impl Render for Workspace {
                     s.session_active = active;
                 });
                 let snapshot = cx.global::<crate::settings::Settings>().clone();
-                std::thread::spawn(move || snapshot.save());
+                snapshot.save_in_background(|_| {});
             });
         }
         let tab_state = self.tabs[self.active].clone();
