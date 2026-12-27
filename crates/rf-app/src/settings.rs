@@ -368,14 +368,13 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
     }
     let icon_pack_changed = s.icon_theme != old.icon_theme || s.icon_theme_pack != old.icon_theme_pack || s.theme_folder != old.theme_folder;
     let theme_changed = s.theme != old.theme;
-    std::thread::spawn(move || {
-        s.save();
+    s.save_in_background(move |s| {
         // after the save, or DirectLook reads the old value (two tray icons once background mode was turned on)
         if directlook_reload {
             crate::look::ipc::send(crate::look::ipc::Msg::Reload, false);
         }
         // after the save: the dock process reads the file when it is told to reload
-        crate::dock::control::sync_process(&s);
+        crate::dock::control::sync_process(s);
     });
     // (Ferry follows its settings: started, stopped, started anew, or shown to others differently)
     crate::ferry::apply(cx);
@@ -417,10 +416,9 @@ pub fn update_live(cx: &mut App, f: impl FnOnce(&mut Settings)) {
         if SERIAL.load(Ordering::Relaxed) == mine {
             cx.update(|cx| {
                 let snapshot = cx.global::<Settings>().clone();
-                std::thread::spawn(move || {
-                    snapshot.save();
+                snapshot.save_in_background(|snapshot| {
                     // the running dock takes the look from the file: tell it, or it hears of a slider only at its next look at the file
-                    crate::dock::control::sync_process(&snapshot);
+                    crate::dock::control::sync_process(snapshot);
                 });
             });
         }

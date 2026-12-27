@@ -264,18 +264,36 @@ pub fn exe_of(pid: u32) -> Option<PathBuf> {
     crate::tasklist::exe_of(pid)
 }
 
-/// Whether `h` is on the current Windows virtual desktop (`false` if unknown, so launches do not jump to another desktop).
+/// Whether `h` is on the current Windows virtual desktop (`false` if unknown).
 pub fn is_on_current_virtual_desktop(h: isize) -> bool {
+    ask_desktop(h) == Ok(true)
+}
+
+/// Whether a folder opened from outside may go into the window `h`: it is on the desktop in front, so the launch does not jump to
+/// another one (issue 2033). On Windows 10 with no Explorer running (rustyfiles as the shell) nobody answers that: the class is not
+/// registered. The window is taken then. Counted as "unknown", every folder got a new window (issue 6943). Windows 11 (build 26300)
+/// answers without Explorer too.
+pub fn launch_may_use(h: isize) -> bool {
+    may_use(ask_desktop(h))
+}
+
+/// Any other error is a window whose desktop is unknown, and that one is left alone. Pure.
+fn may_use(answer: Result<bool, windows::core::HRESULT>) -> bool {
+    answer.unwrap_or_else(|code| code == windows::Win32::Foundation::REGDB_E_CLASSNOTREG)
+}
+
+fn ask_desktop(h: isize) -> Result<bool, windows::core::HRESULT> {
     use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
     use windows::Win32::UI::Shell::{IVirtualDesktopManager, VirtualDesktopManager};
     if h == 0 {
-        return false;
+        return Ok(false);
     }
     crate::shell::ensure_com();
-    let Ok(mgr) = (unsafe { CoCreateInstance::<_, IVirtualDesktopManager>(&VirtualDesktopManager, None, CLSCTX_ALL) }) else {
-        return false;
+    let ask = || unsafe {
+        let mgr: IVirtualDesktopManager = CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_ALL)?;
+        mgr.IsWindowOnCurrentVirtualDesktop(hwnd(h))
     };
-    matches!(unsafe { mgr.IsWindowOnCurrentVirtualDesktop(hwnd(h)) }, Ok(b) if b.as_bool())
+    ask().map(|b| b.as_bool()).map_err(|e| e.code())
 }
 
 #[cfg(test)]
@@ -322,5 +340,14 @@ mod tests {
     #[test]
     fn zero_handle_is_not_on_current_virtual_desktop() {
         assert!(!is_on_current_virtual_desktop(0));
+        assert!(!launch_may_use(0));
+    }
+
+    #[test]
+    fn a_launch_uses_an_open_window_when_there_is_no_explorer_to_ask() {
+        use windows::Win32::Foundation::{E_FAIL, REGDB_E_CLASSNOTREG};
+        assert!(may_use(Err(REGDB_E_CLASSNOTREG)));
+        assert!(!may_use(Err(E_FAIL)), "unknown stays unknown");
+        assert!(may_use(Ok(true)) && !may_use(Ok(false)));
     }
 }
