@@ -245,7 +245,26 @@ fn immersive_store_app(h: HWND, ex: u32) -> bool {
 fn task_candidate(h: HWND, elsewhere: &[isize]) -> bool {
     let ex = unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) } as u32;
     let has_owner = unsafe { GetWindow(h, GW_OWNER) }.is_ok_and(|o| !o.is_invalid());
-    task_surface(has_owner, ex, || crate::dock::toastpos::is_shell_overlay(h, ex)) && (!cloaked(h) || elsewhere.contains(&(h.0 as isize)) || immersive_store_app(h, ex)) && !fully_see_through(h, ex)
+    task_surface(has_owner, ex, || crate::dock::toastpos::is_shell_overlay(h, ex)) && (!cloaked(h) || elsewhere.contains(&(h.0 as isize)) || immersive_store_app(h, ex)) && !fully_see_through(h, ex) && !windows_start_or_search(h)
+}
+
+/// Whether a window of this class and program is Windows' own Start menu or its search. On Windows 10 the search window carries none of
+/// the styles `style_is_task` leaves out, so opening Windows' Start put a "Search" button in the Dock (a report from Windows 10).
+/// Only the bare window counts: the class is every Store app's, but an app's own stands inside its `ApplicationFrameWindow`.
+fn is_start_or_search(class: &str, exe: &str) -> bool {
+    class.eq_ignore_ascii_case("Windows.UI.Core.CoreWindow")
+        && ["SearchApp.exe", "SearchHost.exe", "SearchUI.exe", "StartMenuExperienceHost.exe"].iter().any(|e| exe.eq_ignore_ascii_case(e))
+}
+
+fn windows_start_or_search(h: HWND) -> bool {
+    let class = class_of(h);
+    // (the program is asked for only when the class fits: it opens the process)
+    if !class.eq_ignore_ascii_case("Windows.UI.Core.CoreWindow") {
+        return false;
+    }
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    exe_of(pid).and_then(|p| p.file_name().map(|n| is_start_or_search(&class, &n.to_string_lossy()))).unwrap_or(false)
 }
 
 /// The windows of the other virtual desktops among the top-level ones (issue 5261). The shell cloaks them, as it cloaks a suspended
@@ -823,6 +842,11 @@ mod tests {
         let ex = 0x0020_0008;
         assert!(style_is_task(false, ex), "styles alone admit this banner");
         assert!(!task_surface(false, ex, || true), "the shell overlay gets no button");
+        let core = "Windows.UI.Core.CoreWindow";
+        assert!(is_start_or_search(core, "SearchApp.exe"), "Windows 10's search");
+        assert!(is_start_or_search(core, "startmenuexperiencehost.exe"));
+        assert!(!is_start_or_search(core, "Calculator.exe"), "a Store app keeps its button");
+        assert!(!is_start_or_search("Chrome_WidgetWin_1", "SearchApp.exe"));
         assert!(task_surface(false, ex, || false), "another app can have the same styles");
         assert!(task_surface(false, 0x0020_0000, || panic!("ordinary windows need no shell lookup")));
     }
