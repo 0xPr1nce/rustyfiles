@@ -147,6 +147,7 @@ pub fn unregister_host() {
 }
 
 /// A browser the extension can be loaded into by hand: its name and its program.
+#[derive(Clone)]
 pub struct Browser {
     pub name: &'static str,
     pub exe: PathBuf,
