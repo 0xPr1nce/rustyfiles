@@ -11,30 +11,83 @@ enum FileOp: Sendable {
     case trash([URL])
     indirect case group([FileOp])
 
-    /// Does it, and returns what undoes it.
-    func perform() throws -> FileOp {
+    /// An item left as it was, where it was to go (nil: the Trash, or a place that another item could go back to), and why.
+    typealias Missed = (url: URL, to: URL?, why: String)
+
+    /// Does what it can (nothing is overwritten), and returns what undoes that and the items it had to leave.
+    func perform() -> (inverse: FileOp, missed: [Missed]) {
+        var missed: [Missed] = []
+        let inverse = perform(&missed)
+        return (inverse, missed)
+    }
+
+    private func perform(_ missed: inout [Missed]) -> FileOp {
         let fm = FileManager.default
+        // (not fileExists, which looks where a link points: a link to nothing is moved back too)
+        func number(_ url: URL) -> String? {
+            var st = stat()
+            return lstat(url.path, &st) == 0 ? "\(st.st_dev)/\(st.st_ino)" : nil
+        }
+        func isThere(_ url: URL) -> Bool { number(url) != nil }
+        // An earlier step could not put its item there: what is there is another one (by its number too: "a.txt" can be "A.txt").
+        let unfilled = missed.compactMap(\.to)
+        func isOther(_ u: URL) -> Bool { unfilled.contains { $0.path == u.path || isThere(u) && number($0) == number(u) } }
+        // A folder that still holds an item that could not go back stays with it ("New Folder with Selection").
+        let left = missed.map(\.url).filter(isThere)
+        func holdsLeft(_ url: URL) -> Bool { left.contains { $0.path.hasPrefix(url.path + "/") } }
+        @discardableResult func attempt(_ url: URL, to: URL?, _ work: () throws -> Void) -> Bool {
+            let name = url.lastPathComponent
+            do {
+                guard isThere(url) else { throw FileOps.Failure(message: String(localized: "“\(name)” can’t be found.")) }
+                try work()
+                return true
+            } catch {
+                let why = error.localizedDescription
+                missed.append((url, to, why.contains(name) ? why : name + ": " + why))
+                return false
+            }
+        }
         switch self {
         case .moves(let pairs):
-            var done: [(from: URL, to: URL)] = []
-            for p in pairs where fm.fileExists(atPath: p.from.path) {
-                try fm.createDirectory(at: p.to.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try fm.moveItem(at: p.from, to: p.to)
-                done.append((from: p.to, to: p.from))
+            var done: [(from: URL, to: URL)] = [], stuck = false
+            let taken = unfilled.filter(isThere)
+            for p in pairs where !isOther(p.from) && !holdsLeft(p.from) {
+                // its folder could not come back because another one has the name: it does not go into that one
+                if taken.contains(where: { p.to.path.hasPrefix($0.path + "/") }) { continue }
+                // (the step that was to bring it here failed, and has been told)
+                if missed.contains(where: { $0.to?.path == p.from.path }) && !isThere(p.from) { continue }
+                if attempt(p.from, to: p.to, {
+                    try fm.createDirectory(at: p.to.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try fm.moveItem(at: p.from, to: p.to)
+                }) {
+                    done.append((from: p.to, to: p.from))
+                    // (a later step may start there again)
+                    for i in missed.indices { if let to = missed[i].to, number(to) == number(p.to) { missed[i].to = nil } }
+                } else if let old = done.last(where: { $0.from.path == p.from.path })?.to {
+                    // Stuck under a temporary name of a bulk rename: it is told by the name the user knows, and all of them
+                    // get their old names back.
+                    stuck = true
+                    let why = missed.removeLast().why
+                    let known = why.replacingOccurrences(of: p.from.lastPathComponent, with: old.lastPathComponent)
+                    missed.append((old, p.to, known))
+                }
             }
-            return .moves(done.reversed())
+            guard stuck else { return .moves(done.reversed()) }
+            return .moves(done.reversed().filter { p in !attempt(p.from, to: p.to) { try fm.moveItem(at: p.from, to: p.to) } })
         case .trash(let urls):
             var back: [(from: URL, to: URL)] = []
-            for u in urls where fm.fileExists(atPath: u.path) {
-                var out: NSURL?
-                try fm.trashItem(at: u, resultingItemURL: &out)
-                if let t = out as URL? { back.append((from: t, to: u)) }
+            for u in urls where !isOther(u) && !holdsLeft(u) {
+                attempt(u, to: nil) {
+                    var out: NSURL?
+                    try fm.trashItem(at: u, resultingItemURL: &out)
+                    if let t = out as URL? { back.append((from: t, to: u)) }
+                }
             }
             TrashBin.remember(back)
             return .moves(back)
         case .group(let ops):
             var inverses: [FileOp] = []
-            for op in ops { inverses.append(try op.perform()) }
+            for op in ops { inverses.append(op.perform(&missed)) }
             return .group(inverses.reversed())
         }
     }
@@ -76,15 +129,32 @@ final class FileUndo: NSObject {
     }
 
     private func run(_ op: FileOp, title: String) {
-        do {
-            let inverse = try op.perform()
+        let (inverse, missed) = op.perform()
+        if !inverse.affectedFolders.isEmpty {
             // registered while undoing, this becomes the redo (and the other way round)
             manager.registerUndo(withTarget: self) { me in me.run(inverse, title: title) }
             manager.setActionName(title)
-            FileOps.notifyChanged(op.affectedFolders + inverse.affectedFolders)
-        } catch {
-            NSAlert(error: error).runModal()
         }
+        FileOps.notifyChanged(op.affectedFolders + inverse.affectedFolders)
+        let what = manager.isUndoing
+            ? String(localized: "Not everything could be undone.") : String(localized: "Not everything could be redone.")
+        // (after the undo manager is done with this one; a block of the main queue would keep the
+        // lists from refreshing while the message is open)
+        RunLoop.main.perform { MainActor.assumeIsolated { Self.tell(missed, title: what) } }
+    }
+
+    /// Says which items an operation left as they were, and why.
+    static func tell(_ missed: [FileOp.Missed], title: String) {
+        guard !missed.isEmpty else { return }
+        missed.forEach { Log.write(title + " " + $0.why) }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        var lines = missed.prefix(10).map(\.why)
+        let n = missed.count - lines.count
+        if n > 0 { lines.append(String(localized: "…and \(n) more")) }
+        alert.informativeText = lines.joined(separator: "\n")
+        alert.runModal()
     }
 }
 
