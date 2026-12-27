@@ -667,6 +667,8 @@ mod tests {
         assert_eq!(pct(53.), "%53");
         set(Lang::En);
         assert_eq!(t("Yeni klasör"), "New folder");
+        assert_eq!(t("Pil azaldı"), "Low battery");
+        assert_eq!(t("Pilde"), "On battery");
         assert_eq!(items(1), "1 item");
         assert_eq!(items(3), "3 items");
         assert_eq!(items_selected(2), "2 items selected");
