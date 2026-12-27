@@ -1991,14 +1991,25 @@ fn ask_then_extract(cx: &mut App, mut rest: Vec<std::path::PathBuf>, to: Extract
     ask_then_extract(cx, rest, to);
 }
 
-/// The files to send to the Recycle Bin once `archive` was extracted (issues 3055, 3496): every part of a split set, or nothing when
-/// the archive still holds something the disk does not (`left_out`: a file skipped because its name was taken, a link), or when a
-/// drive's bin would not take them (`no_bin`): the setting never deletes an archive for good.
-fn extracted_to_recycle(archive: &std::path::Path, left_out: bool, no_bin: &dyn Fn(&[std::path::PathBuf]) -> bool) -> Vec<std::path::PathBuf> {
-    if left_out {
+/// The files of `archive` (every part of a split set) with their size and time, as they are before it is extracted. What comes out can
+/// have the name of a part (`report.rar` holding a `report.r00`), so the set is never looked for afterwards.
+fn archive_files(archive: &std::path::Path) -> Vec<(std::path::PathBuf, Option<(u64, std::time::SystemTime)>)> {
+    rf_archive::volume_set(archive).into_iter().map(|p| (p.clone(), stamp_of(&p))).collect()
+}
+
+fn stamp_of(p: &std::path::Path) -> Option<(u64, std::time::SystemTime)> {
+    std::fs::symlink_metadata(p).ok().and_then(|m| Some((m.len(), m.modified().ok()?)))
+}
+
+/// The files to send to the Recycle Bin once an archive was extracted (issues 3055, 3496): `set` as [`archive_files`] found it before,
+/// or nothing when the archive still holds something the disk does not (`left_out`: a file skipped because its name was taken, a
+/// link), when one of them is another file by now, or when a drive's bin would not take them (`no_bin`): the setting never deletes an
+/// archive for good.
+fn extracted_to_recycle(set: Vec<(std::path::PathBuf, Option<(u64, std::time::SystemTime)>)>, left_out: bool, no_bin: &dyn Fn(&[std::path::PathBuf]) -> bool) -> Vec<std::path::PathBuf> {
+    if left_out || set.iter().any(|(p, was)| was.is_none() || *was != stamp_of(p)) {
         return Vec::new();
     }
-    let set = rf_archive::volume_set(archive);
+    let set: Vec<_> = set.into_iter().map(|(p, _)| p).collect();
     if no_bin(&set) { Vec::new() } else { set }
 }
 
@@ -2099,12 +2110,13 @@ fn extract_now(cx: &mut App, archive: std::path::PathBuf, to: ExtractTo) {
                 }
             }
         };
+        let set = if recycle && own_file { archive_files(&archive) } else { Vec::new() };
         match rf_archive::extract_asking_planned(&archive, &into, place, &opts, &mut ask, &mut resolve, &mut prog, &stop) {
             Ok((stats, result)) => {
                 links_work.store(stats.skipped, Ordering::Relaxed);
                 *made2.lock() = (result != parent).then_some(result);
                 if recycle && own_file {
-                    *spent2.lock() = extracted_to_recycle(&archive, skipped.load(Ordering::Relaxed) || stats.skipped > 0, &rf_win::fastrecycle::bin_refuses_any);
+                    *spent2.lock() = extracted_to_recycle(set, skipped.load(Ordering::Relaxed) || stats.skipped > 0, &rf_win::fastrecycle::bin_refuses_any);
                 }
                 Ok(true)
             }
@@ -4197,7 +4209,7 @@ mod one_per_set_tests {
 
 #[cfg(test)]
 mod extracted_to_recycle_tests {
-    use super::extracted_to_recycle;
+    use super::{archive_files, extracted_to_recycle};
     use std::path::PathBuf;
 
     /// Issues 3055 and 3496: the whole set goes, and nothing goes that was not fully extracted or would be deleted for good.
@@ -4214,11 +4226,18 @@ mod extracted_to_recycle_tests {
         let parts = vec![file("film.part1.rar"), file("film.part2.rar"), file("film.part3.rar")];
         file("film.nfo");
         let bin = |_: &[PathBuf]| false;
-        assert_eq!(extracted_to_recycle(&zip, false, &bin), vec![zip.clone()]);
-        assert_eq!(extracted_to_recycle(&parts[0], false, &bin), parts);
-        assert!(extracted_to_recycle(&zip, true, &bin).is_empty(), "something in it was left out");
+        assert_eq!(extracted_to_recycle(archive_files(&zip), false, &bin), vec![zip.clone()]);
+        assert_eq!(extracted_to_recycle(archive_files(&parts[0]), false, &bin), parts);
+        assert!(extracted_to_recycle(archive_files(&zip), true, &bin).is_empty(), "something in it was left out");
+        // what came out of the archive under the name of a part stays, and so does an archive that is another file now
+        let rar = file("report.rar");
+        let before = archive_files(&rar);
+        file("report.r00");
+        assert_eq!(extracted_to_recycle(before.clone(), false, &bin), vec![rar.clone()]);
+        std::fs::write(&rar, b"what came out").unwrap();
+        assert!(extracted_to_recycle(before, false, &bin).is_empty());
         // (one part the bin does not take keeps the others too)
-        assert!(extracted_to_recycle(&parts[0], false, &|p: &[PathBuf]| p.contains(&parts[2])).is_empty());
+        assert!(extracted_to_recycle(archive_files(&parts[0]), false, &|p: &[PathBuf]| p.contains(&parts[2])).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

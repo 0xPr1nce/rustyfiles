@@ -2,9 +2,11 @@
 //! brought the change back, so it was lost without a word. While the copies are there their folders are watched; a copy that was
 //! saved is asked about once ("Save the change in the archive too?"), and after a yes its later saves go into the archive as well.
 //!
-//! Not followed: a member of an archive inside an archive and a format that cannot be written (both are read only here).
+//! Not followed: a member of an archive inside an archive, a format that cannot be written (both are read only here), and a name
+//! more than one member has (writing the one back would take the others out).
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, SystemTime};
 
 use futures::StreamExt as _;
@@ -19,12 +21,14 @@ const SAVED_AFTER: Duration = Duration::from_millis(800);
 type Stamp = (Option<SystemTime>, u64);
 
 /// A file taken out of an archive to be opened.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub(crate) struct Opened {
     copy: PathBuf,
     archive: PathBuf,
     /// The folder in the archive it came from.
     inner_dir: PathBuf,
+    /// The member as it was taken out, or as it was last written back: a save goes to that one only, whatever is at its place by then.
+    was: Arc<Mutex<rf_archive::Member>>,
     /// The copy as it was taken out, or as it last went into the archive.
     stamp: Stamp,
     /// Its changes go into the archive (asked once).
@@ -49,7 +53,15 @@ pub(crate) fn opened(paths: &[PathBuf], copies: &[PathBuf]) -> Vec<Opened> {
                 return None;
             }
             let inner_dir = inner.parent().map(Path::to_path_buf).unwrap_or_default();
-            Some(Opened { copy: copy.clone(), archive, inner_dir, stamp: stamp(copy)?, agreed: false })
+            let stamp = stamp(copy)?;
+            let was = rf_archive::member(&archive, &inner.to_string_lossy(), &crate::archive_view::options(&archive))
+                .map_err(|e| log::warn!("archive: the opened copy is not followed: {e:#}"))
+                .ok()??;
+            // (the archive was replaced between the two looks at it)
+            if was.size() != stamp.1 {
+                return None;
+            }
+            Some(Opened { copy: copy.clone(), archive, inner_dir, was: Arc::new(Mutex::new(was)), stamp, agreed: false })
         })
         .collect()
 }
@@ -58,6 +70,35 @@ pub(crate) fn opened(paths: &[PathBuf], copies: &[PathBuf]) -> Vec<Opened> {
 /// version beside it and renames) is no change.
 fn changed(files: &[Opened], now: impl Fn(&Path) -> Option<Stamp>) -> Vec<usize> {
     files.iter().enumerate().filter(|(_, f)| now(&f.copy).is_some_and(|s| s != f.stamp)).map(|(i, _)| i).collect()
+}
+
+/// The one watch over the folder every copy is taken out into, and who is told of a change in it.
+///
+/// WHY one: each opened file had a watch of its own on its own folder, which is a thread each, and it lived until the folder was
+/// cleaned away two days later: a day of opening files from archives left a hundred threads behind.
+static WATCH: Mutex<Weak<rf_win::watch::DirWatch>> = Mutex::new(Weak::new());
+static TOLD: Mutex<Vec<futures::channel::mpsc::UnboundedSender<()>>> = Mutex::new(Vec::new());
+
+/// The shared watch (kept as long as somebody holds it) and what it tells. `None`: Windows refused it, look from time to time.
+fn listen() -> (Option<Arc<rf_win::watch::DirWatch>>, futures::channel::mpsc::UnboundedReceiver<()>) {
+    let (tx, rx) = futures::channel::mpsc::unbounded::<()>();
+    TOLD.lock().unwrap_or_else(PoisonError::into_inner).push(tx);
+    let mut kept = WATCH.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(watch) = kept.upgrade() {
+        return (Some(watch), rx);
+    }
+    let tell = || TOLD.lock().unwrap_or_else(PoisonError::into_inner).retain(|tx| tx.unbounded_send(()).is_ok());
+    match rf_win::watch::watch_dir_tree(&crate::archive_view::temp_root(), SAVED_AFTER, tell) {
+        Ok(watch) => {
+            let watch = Arc::new(watch);
+            *kept = Arc::downgrade(&watch);
+            (Some(watch), rx)
+        }
+        Err(e) => {
+            log::warn!("archive: the opened copies are not watched, they are looked at every few seconds: {e:#}");
+            (None, rx)
+        }
+    }
 }
 
 /// Watches the copies `files` gives (sent once they are taken out) until their folders are cleaned away or nothing is left to ask.
@@ -70,21 +111,17 @@ pub(crate) fn follow(cx: &mut App, files: futures::channel::oneshot::Receiver<Ve
         let mut dirs: Vec<PathBuf> = files.iter().filter_map(|f| f.copy.parent().map(Path::to_path_buf)).collect();
         dirs.sort();
         dirs.dedup();
-        let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
-        let watched = dirs.clone();
-        let _watches = cx
-            .background_executor()
-            .spawn(async move {
-                let watch = |d: &PathBuf| {
-                    let tx = tx.clone();
-                    rf_win::watch::watch_dir(d, SAVED_AFTER, move || {
-                        let _ = tx.unbounded_send(());
-                    })
-                };
-                watched.iter().filter_map(|d| watch(d).map_err(|e| log::warn!("archive: the opened copy is not watched: {e:#}")).ok()).collect::<Vec<_>>()
-            })
-            .await;
-        while rx.next().await.is_some() {
+        let (watch, mut rx) = cx.background_executor().spawn(async { listen() }).await;
+        // (a program that saved before the watch stood told nobody: one look without being told)
+        let mut first = true;
+        loop {
+            if std::mem::take(&mut first) {
+                cx.background_executor().timer(SAVED_AFTER).await;
+            } else if watch.is_none() {
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+            } else if rx.next().await.is_none() {
+                return;
+            }
             let look = files.clone();
             let places = dirs.clone();
             let (changes, gone) = cx.background_executor().spawn(async move { (changed(&look, stamp), places.iter().all(|d| !d.exists())) }).await;
@@ -109,7 +146,7 @@ pub(crate) fn follow(cx: &mut App, files: futures::channel::oneshot::Receiver<Ve
                 let Some(now) = cx.background_executor().spawn(async move { stamp(&copy) }).await else { continue };
                 files[i].stamp = now;
                 let f = files[i].clone();
-                cx.update(|cx| crate::archive_view::put_back(cx, f.archive, f.inner_dir, f.copy));
+                cx.update(|cx| crate::archive_view::put_back(cx, f.archive, f.inner_dir, f.copy, f.was));
             }
             for i in refused.into_iter().rev() {
                 files.remove(i);
@@ -152,9 +189,29 @@ mod tests {
         d
     }
 
+    /// `a.zip` in `d` with `notes.txt` ("one") in it.
+    fn zip_of_notes(d: &Path) -> (PathBuf, PathBuf) {
+        let file = d.join("notes.txt");
+        std::fs::write(&file, "one").unwrap();
+        let archive = d.join("a.zip");
+        rf_archive::compress(&[file.clone()], &archive, rf_archive::Format::Zip, 5, &mut |_| {}, &|| false).unwrap();
+        (file, archive)
+    }
+
     #[test]
     fn a_saved_copy_is_a_change_and_one_that_is_away_is_not() {
-        let f = |copy: &str, len| Opened { copy: copy.into(), archive: "a.zip".into(), inner_dir: "".into(), stamp: (None, len), agreed: false };
+        let d = dir("change");
+        let (_, archive) = zip_of_notes(&d);
+        let was = rf_archive::member(&archive, "notes.txt", &Default::default()).unwrap().unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+        let f = |copy: &str, len| Opened {
+            copy: copy.into(),
+            archive: "a.zip".into(),
+            inner_dir: "".into(),
+            was: std::sync::Arc::new(std::sync::Mutex::new(was.clone())),
+            stamp: (None, len),
+            agreed: false,
+        };
         let files = [f("one", 1), f("two", 2), f("three", 3)];
         let now = |p: &Path| match p.to_str().unwrap() {
             "one" => Some((None, 1)),
@@ -167,10 +224,7 @@ mod tests {
     #[test]
     fn only_a_member_that_can_be_written_back_is_followed() {
         let d = dir("followed");
-        let file = d.join("notes.txt");
-        std::fs::write(&file, "one").unwrap();
-        let archive = d.join("a.zip");
-        rf_archive::compress(&[file.clone()], &archive, rf_archive::Format::Zip, 5, &mut |_| {}, &|| false).unwrap();
+        let (file, archive) = zip_of_notes(&d);
         let copy = d.join("out").join("notes.txt");
         std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
         std::fs::write(&copy, "one").unwrap();

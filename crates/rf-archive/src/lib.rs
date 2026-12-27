@@ -82,7 +82,7 @@ mod volume;
 mod winrar;
 mod zipwrite;
 
-pub use edit::{EditStats, add, add_clashes, add_with, create_dir, delete, is_editable, rename};
+pub use edit::{EditStats, Member, MemberChanged, add, add_clashes, add_with, create_dir, delete, is_editable, member, put_back, rename};
 pub use names::set_name_guess;
 pub use volume::volume_set;
 pub use winrar::{compress_rar, rar_exe};
@@ -651,9 +651,20 @@ pub fn named_dir(archive: &Path, into: &Path) -> PathBuf {
 /// [`named_dir`] without the number, whether it is there or not.
 fn own_dir(archive: &Path, into: &Path) -> PathBuf {
     let name = archive.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let (stem, _) = split_name(&name);
-    let stem = if stem.is_empty() { "Arşiv" } else { stem };
-    into.join(stem)
+    into.join(own_name(split_name(&name).0).unwrap_or_else(|| "Arşiv".into()))
+}
+
+/// An archive's name without its ending as the name of what comes out of it; none when nothing but dots and spaces is left. Such a
+/// name is no name to Windows, which strips them: the result would land in the folder itself or the one above it.
+fn own_name(stem: &str) -> Option<String> {
+    if stem == "." || stem == ".." {
+        return None;
+    }
+    if !cfg!(windows) {
+        return (!stem.is_empty()).then(|| stem.to_string());
+    }
+    let kept = stem.trim_end_matches(['.', ' ']);
+    (!kept.is_empty()).then(|| windows_safe(kept))
 }
 
 // ---------------------------------------------------------------- name sanitizing
@@ -1041,8 +1052,7 @@ fn gzip_isize(path: &Path) -> Option<u64> {
 
 fn single_name(path: &Path) -> String {
     let n = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let (stem, _) = split_name(&n);
-    if stem.is_empty() { "çıktı".to_string() } else { stem.to_string() }
+    own_name(split_name(&n).0).unwrap_or_else(|| "çıktı".to_string())
 }
 
 fn map_7z(e: sevenz_rust2::Error) -> anyhow::Error {
@@ -1481,7 +1491,8 @@ fn answers(found: Vec<(PathBuf, Clash)>, ask: Ask) -> Result<HashMap<PathBuf, Ta
 }
 
 /// The files of a listing whose names `dest` has already, with their paths in it. What lies behind a link there is never written to
-/// (see [`unlinked`]), and a name the archive holds twice would replace its own file: neither is asked about.
+/// (see [`unlinked`]), and a name the archive holds twice would replace its own file: neither is asked about. (Twice as they are
+/// written: `x?.txt` and `x*.txt` are both `x_.txt` here.)
 fn clashes(dest: &Path, entries: &[ArchiveEntry], only: &Only) -> Vec<(PathBuf, Clash)> {
     fn real(dest: &Path, dir: &Path, seen: &mut HashMap<PathBuf, bool>) -> bool {
         if dir.as_os_str().is_empty() {
@@ -1496,13 +1507,20 @@ fn clashes(dest: &Path, entries: &[ArchiveEntry], only: &Only) -> Vec<(PathBuf, 
     }
     let mut seen = HashMap::new();
     let mut names: HashMap<String, usize> = HashMap::new();
-    for e in entries {
-        *names.entry(only_norm(&e.path)).or_default() += 1;
+    let entries: Vec<(&ArchiveEntry, PathBuf, String)> = entries
+        .iter()
+        .filter_map(|e| {
+            let rel = sanitize(&e.path).ok().flatten()?;
+            let key = only_norm(&rel.to_string_lossy());
+            Some((e, rel, key))
+        })
+        .collect();
+    for (_, _, key) in &entries {
+        *names.entry(key.clone()).or_default() += 1;
     }
     let mut found = Vec::new();
-    for e in entries.iter().filter(|e| !e.is_dir && names[&only_norm(&e.path)] == 1) {
-        let Ok(Some(rel)) = sanitize(&e.path) else { continue };
-        if !only.wants(&rel) || !real(dest, rel.parent().unwrap_or(Path::new("")), &mut seen) {
+    for (e, rel, key) in entries {
+        if e.is_dir || names[&key] != 1 || !only.wants(&rel) || !real(dest, rel.parent().unwrap_or(Path::new("")), &mut seen) {
             continue;
         }
         let there = dest.join(&rel);
@@ -2201,7 +2219,7 @@ fn zstd_encoder<W: Write>(out: W, level: u32) -> io::Result<zstd::Encoder<'stati
 /// Creates `dest_archive` from files / folders. `level` is 0 (store / fastest) to 9 (smallest);
 /// 5 is a good default. Folders are added recursively under their own name; symlinks are added as
 /// links (on Windows, symlinks and junctions are skipped). If `dest_archive` already exists a free name (`x (2).zip`) is used —
-/// see [`CompressStats::path`]. The archive is written to `<name>.part` and renamed on success,
+/// see [`CompressStats::path`]. The archive is written to `<name>.rustyfiles.part` and renamed on success,
 /// so cancellation or failure never leaves a truncated archive behind.
 pub fn compress(
     sources: &[PathBuf],
@@ -2215,7 +2233,7 @@ pub fn compress(
 }
 
 /// Turns `archive` into a new archive of `format` beside it (the converter's step 1e: zip, 7z, tar.zst into one another), named after
-/// it (`photos.zip` -> `photos.7z`, `photos (2).7z` when that is taken: no file is ever replaced). Written to `<name>.part`, renamed
+/// it (`photos.zip` -> `photos.7z`, `photos (2).7z` when that is taken: no file is ever replaced). Written to `<name>.rustyfiles.part`, renamed
 /// at the end. An archive with a password fails as its extraction does ([`PasswordError`]): it is not converted.
 pub fn convert(
     archive: &Path,
@@ -2252,11 +2270,7 @@ pub fn compress_with(
         Some(_) => unique_split_path(dest_archive),
         None => unique_path(dest_archive, true),
     };
-    let part_path = {
-        let mut s = final_path.clone().into_os_string();
-        s.push(".part");
-        PathBuf::from(s)
-    };
+    let part_path = part_path(&final_path);
     if let Some(parent) = final_path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)?;
     }
@@ -2523,7 +2537,16 @@ pub const DICT_MAX: u64 = 1 << 30;
 /// means decoding everything.
 const SOLID_BLOCK: u64 = 1 << 30;
 
-/// Opens the file an archive is written into before it is renamed into place (`<archive>.part`). Its name can be known in advance, so
+/// The file an archive is written into before it is renamed into place: `<archive>.rustyfiles.part`. The name says whose it is,
+/// because [`create_part`] removes what it finds there: with a plain `<archive>.part`, a browser's unfinished download of that name
+/// (or any file someone called so) was removed.
+pub(crate) fn part_path(archive: &Path) -> PathBuf {
+    let mut s = archive.as_os_str().to_os_string();
+    s.push(".rustyfiles.part");
+    PathBuf::from(s)
+}
+
+/// Opens the file an archive is written into before it is renamed into place ([`part_path`]). Its name can be known in advance, so
 /// whoever can write to the folder could put a link there between our removal of a leftover and the open, and a plain create would
 /// follow it and write over the file it points to (a private security report: a folder shared with others). A leftover (a crashed run's, or
 /// such a link: removing a link removes the link, not what it points to) is removed, then the file is made new: an open that finds
@@ -3197,7 +3220,7 @@ mod tests {
         assert_eq!(st.path, arch);
         assert_eq!(st.files, 4);
         assert!(st.dirs >= 4); // proje, sub, deep, empty
-        assert!(arch.exists() && !out.join(format!("{name}.part")).exists());
+        assert!(arch.exists() && !out.join(format!("{name}.rustyfiles.part")).exists());
         assert_eq!(last.done_bytes, last.total_bytes);
 
         let listed = list(&arch).unwrap();
@@ -3347,7 +3370,7 @@ mod tests {
     #[test]
     fn a_leftover_part_is_not_packed() {
         let root = make_tree();
-        fs::write(root.join("proje.zip.001.part"), b"left behind").unwrap();
+        fs::write(root.join("proje.zip.001.rustyfiles.part"), b"left behind").unwrap();
         let opts = CompressOptions { volume_size: Some(10_000), ..Default::default() };
         let st = compress_with(&[root.clone()], &root.join("proje.zip"), Format::Zip, 0, &opts, &mut |_| {}, &|| false).unwrap();
         let entries = list(&st.path).unwrap();
@@ -3732,6 +3755,54 @@ mod tests {
         // (still refused: leaving the target)
         assert!(sanitize("a/../b").is_err());
         assert!(sanitize("a\0b").is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_archive_named_with_dots_stays_in_its_folder() {
+        let root = tmp("dots");
+        let into = root.join("in");
+        fs::create_dir_all(&into).unwrap();
+        for (name, folder) in [("...zip", "Arşiv"), (".. .zip", "Arşiv"), ("a. .zip", "a"), ("photos.tar.gz", "photos")] {
+            assert_eq!(own_dir(&into.join(name), &into), into.join(folder), "{name}");
+        }
+        assert_eq!(single_name(Path::new("...gz")), "çıktı");
+        // (a file of the same name above it: "skip what is there" used to send the rest up there)
+        let arch = into.join("...zip");
+        let mut z = ZipWriter::new(File::create(&arch).unwrap());
+        for name in ["existing.txt", "fresh.txt"] {
+            z.start_file(name, SimpleFileOptions::default()).unwrap();
+            z.write_all(b"new").unwrap();
+        }
+        z.finish().unwrap();
+        fs::write(root.join("existing.txt"), "old").unwrap();
+        let mut skip = |found: &[Clash]| Some(vec![Taken::Skip; found.len()]);
+        extract_asking(&arch, &into, Place::Named, &Options::default(), &mut skip, &mut |_| {}, &|| false).unwrap();
+        assert!(!root.join("fresh.txt").exists(), "nothing goes above the folder");
+        assert!(into.join("Arşiv").join("fresh.txt").is_file());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn two_names_that_become_one_never_replace_each_other() {
+        let out = tmp("samename");
+        let arch = out.join("x.zip");
+        let mut z = ZipWriter::new(File::create(&arch).unwrap());
+        for (name, body) in [("x?.txt", "one"), ("x*.txt", "two")] {
+            z.start_file(name, SimpleFileOptions::default()).unwrap();
+            z.write_all(body.as_bytes()).unwrap();
+        }
+        z.finish().unwrap();
+        let into = out.join("to");
+        fs::create_dir_all(&into).unwrap();
+        fs::write(into.join("x_.txt"), "there").unwrap();
+        let mut replace = |found: &[Clash]| Some(vec![Taken::Replace; found.len()]);
+        extract_asking(&arch, &into, Place::Folder, &Options::default(), &mut replace, &mut |_| {}, &|| false).unwrap();
+        let mut texts: Vec<String> = fs::read_dir(&into).unwrap().map(|e| fs::read_to_string(e.unwrap().path()).unwrap()).collect();
+        texts.sort();
+        assert_eq!(texts, ["one", "there", "two"]);
+        let _ = fs::remove_dir_all(&out);
     }
 
     #[test]
@@ -4578,7 +4649,7 @@ mod tests {
             assert!(after.iter().any(|p| p == want), "{name}: {want} yok: {after:?}");
         }
         assert_eq!(after.len(), before.len() + 4, "{name}");
-        assert!(!out.join(format!("{name}.part")).exists());
+        assert!(!out.join(format!("{name}.rustyfiles.part")).exists());
 
         // 2. adding the same folder again renames the folder, not the files
         let st = add(&arch, &[src.join("ek")], "proje/sub", opts, &mut |_| {}, &|| false).unwrap();
@@ -4644,7 +4715,7 @@ mod tests {
         let e = delete(&arch, &["proje".into()], opts, &mut |_| {}, &|| true).unwrap_err();
         assert!(e.downcast_ref::<Cancelled>().is_some(), "{name}: {e:?}");
         assert_eq!(fs::read(&arch).unwrap(), same);
-        assert!(!out.join(format!("{name}.part")).exists());
+        assert!(!out.join(format!("{name}.rustyfiles.part")).exists());
         assert_eq!(fs::read_dir(&out).unwrap().filter(|e| e.as_ref().unwrap().path().is_file()).count(), 1);
 
         let _ = fs::remove_dir_all(root.parent().unwrap());

@@ -1867,6 +1867,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Arşive ekleniyor:", "Adding to archive:"),
     ("Arşivde güncelleniyor:", "Updating in archive:"),
     ("“{name}” değiştirildi. Değişiklik “{archive}” arşivine de kaydedilsin mi? Bu dosyanın sonraki kayıtları da arşive yazılır.", "“{name}” was changed. Save the change in the archive “{archive}” too? Later saves of this file then go into the archive as well."),
+    ("“{name}” arşivde artık açtığınız dosya değil (değişmiş, silinmiş ya da aynı adda birden fazla var), bu yüzden arşive yazılmadı. Kaydettiğiniz dosya burada: {path}", "“{name}” in the archive is no longer the file you opened (it was changed or deleted, or there is more than one of that name), so nothing was written to the archive. The file you saved is here: {path}"),
     ("Arşivden siliniyor:", "Deleting from archive:"),
     ("Arşivden silinsin mi?", "Delete from the archive?"),
     ("arşivden kalıcı olarak silinecek.", "will be permanently deleted from the archive."),

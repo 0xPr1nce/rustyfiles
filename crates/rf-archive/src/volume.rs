@@ -178,7 +178,7 @@ pub fn source_len(path: &Path) -> io::Result<u64> {
     Ok(std::fs::metadata(path)?.len())
 }
 
-/// Writes an archive straight into its parts (`x.zip.001.part`, ..., named `x.zip.001`, ... by [`VolumeWriter::finish`]), as one
+/// Writes an archive straight into its parts (`x.zip.001.rustyfiles.part`, ..., named `x.zip.001`, ... by [`VolumeWriter::finish`]), as one
 /// `Write + Seek` file: zip goes back to fill in each entry's header, 7z its first 32 bytes.
 pub(crate) struct VolumeWriter {
     /// The archive's name (`x.zip`), which the parts are named after.
@@ -355,14 +355,12 @@ impl Seek for VolumeWriter {
     }
 }
 
-/// Part `i` (from 0) of the archive `path`: `x.zip.001`, or `x.zip.001.part` while it is written.
+/// Part `i` (from 0) of the archive `path`: `x.zip.001`, or `x.zip.001.rustyfiles.part` while it is written.
 fn part_name(path: &Path, i: usize, writing: bool) -> PathBuf {
     let mut s = path.as_os_str().to_os_string();
     s.push(format!(".{:03}", i + 1));
-    if writing {
-        s.push(".part");
-    }
-    PathBuf::from(s)
+    let named = PathBuf::from(s);
+    if writing { crate::part_path(&named) } else { named }
 }
 
 /// Removes the parts a stopped run left at the archive's names, which would otherwise be packed into the new archive.
@@ -443,7 +441,7 @@ mod tests {
         w.write_all(b"!").unwrap();
         want.push(b'!');
         assert_eq!(w.len(), 38);
-        assert_eq!(names_in(&dir), ["a.zip.001.part", "a.zip.002.part", "a.zip.003.part", "a.zip.004.part"]);
+        assert_eq!(names_in(&dir), ["a.zip.001.rustyfiles.part", "a.zip.002.rustyfiles.part", "a.zip.003.rustyfiles.part", "a.zip.004.rustyfiles.part"]);
         let first = w.finish().unwrap();
         assert_eq!(first, dir.join("a.zip.001"));
         assert_eq!(names_in(&dir), ["a.zip.001", "a.zip.002", "a.zip.003", "a.zip.004"]);
@@ -474,12 +472,12 @@ mod tests {
         let path = dir.join("a.zip");
         let mut w = VolumeWriter::with_open_max(&path, 10, 1).unwrap();
         w.write_all(&[1; 25]).unwrap();
-        let first = dir.join("a.zip.001.part");
+        let first = dir.join("a.zip.001.rustyfiles.part");
         fs::write(dir.join("other"), b"not the archive's").unwrap();
         fs::rename(dir.join("other"), &first).unwrap();
         w.seek(SeekFrom::Start(0)).unwrap();
         let e = w.write_all(b"PK").unwrap_err();
-        assert!(e.to_string().contains("a.zip.001.part"), "{e}");
+        assert!(e.to_string().contains("a.zip.001.rustyfiles.part"), "{e}");
         assert_eq!(fs::read(&first).unwrap(), b"not the archive's");
         w.discard();
         assert!(names_in(&dir).is_empty());
@@ -510,11 +508,11 @@ mod tests {
         assert_eq!(names_in(&dir).len(), 3);
         w.discard();
         assert!(names_in(&dir).is_empty());
-        for n in ["a.tar.001.part", "a.tar.002.part", "a.tar.001", "a.tar.004.part", "b.tar.001.part"] {
+        for n in ["a.tar.001.rustyfiles.part", "a.tar.002.rustyfiles.part", "a.tar.001", "a.tar.004.rustyfiles.part", "b.tar.001.rustyfiles.part"] {
             fs::write(dir.join(n), b"x").unwrap();
         }
         remove_leftover_parts(&path);
-        assert_eq!(names_in(&dir), ["a.tar.001", "a.tar.004.part", "b.tar.001.part"]);
+        assert_eq!(names_in(&dir), ["a.tar.001", "a.tar.004.rustyfiles.part", "b.tar.001.rustyfiles.part"]);
         let _ = fs::remove_dir_all(&dir);
     }
 }

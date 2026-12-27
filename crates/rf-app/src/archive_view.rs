@@ -322,20 +322,21 @@ fn nested_refusal(cx: &mut gpui::App, archive: &Path, place: &Path) -> bool {
 
 /// Paste / drop into an archive's folder view: adds `sources` under `inner`.
 pub fn add_into(cx: &mut gpui::App, archive: PathBuf, inner: PathBuf, sources: Vec<PathBuf>) {
-    add_into_with(cx, archive, inner, sources, false);
+    add_into_with(cx, archive, inner, sources, None);
 }
 
-/// The saved copy of a file that was opened from `archive` takes its place there (`archive_edits`, issue 6454).
-pub(crate) fn put_back(cx: &mut gpui::App, archive: PathBuf, inner: PathBuf, copy: PathBuf) {
-    add_into_with(cx, archive, inner, vec![copy], true);
+/// The saved copy of a file that was opened from `archive` takes its place there (`archive_edits`, issue 6454), as long as `was` is
+/// still what the archive holds.
+pub(crate) fn put_back(cx: &mut gpui::App, archive: PathBuf, inner: PathBuf, copy: PathBuf, was: Arc<Mutex<rf_archive::Member>>) {
+    add_into_with(cx, archive, inner, vec![copy], Some(was));
 }
 
-/// [`add_into`]; `replace`: names already in the folder are replaced and nothing is asked about them.
-fn add_into_with(cx: &mut gpui::App, archive: PathBuf, inner: PathBuf, sources: Vec<PathBuf>, replace: bool) {
+/// [`add_into`]; `back`: the one source goes back to the member it was taken from, and nothing is asked.
+fn add_into_with(cx: &mut gpui::App, archive: PathBuf, inner: PathBuf, sources: Vec<PathBuf>, back: Option<Arc<Mutex<rf_archive::Member>>>) {
     if nested_refusal(cx, &archive, &inner) {
         return;
     }
-    let title = if replace {
+    let title = if back.is_some() {
         format!("{} {} → {}", t!("Arşivde güncelleniyor:"), names(&sources), rf_core::history::display_name(&archive))
     } else {
         format!("{} {} → {}", t!("Arşive ekleniyor:"), crate::i18n::items(sources.len()), rf_core::history::display_name(&archive))
@@ -345,7 +346,7 @@ fn add_into_with(cx: &mut gpui::App, archive: PathBuf, inner: PathBuf, sources: 
     // a protected archive takes new files with its password only: it is asked for when it is not known (or was wrong), and the files
     // are added then
     let asks: Arc<Mutex<Option<bool>>> = Arc::default();
-    let (asks_done, again) = (asks.clone(), sources.clone());
+    let (asks_done, again, back_again) = (asks.clone(), sources.clone(), back.clone());
     crate::status_center::start_with(
         cx,
         title,
@@ -356,16 +357,25 @@ fn add_into_with(cx: &mut gpui::App, archive: PathBuf, inner: PathBuf, sources: 
             // names already inside: asked as a copy into a folder asks (Discord thread 1584951157380485440: a file pasted over one of
             // the same name always came in as "name (2)"); no answer is a cancel
             let added = (|| {
-                let answers = if replace { Default::default() } else {
-                    let Some(answers) = ask_clashes(&t, &started, &sources, &inner_dir, &opts)? else { return Ok(false) };
-                    answers
-                };
-                let otherwise = if replace { rf_archive::Taken::Replace } else { rf_archive::Taken::KeepBoth };
-                let taken_as = |top: &str| answers.get(top).cloned().unwrap_or(otherwise.clone());
+                let cancelled = || cancel.load(std::sync::atomic::Ordering::Relaxed);
+                if let (Some(was), [copy]) = (&back, sources.as_slice()) {
+                    let mut prog = crate::status_center::archive_progress_pub(&t);
+                    return rf_archive::put_back(&started, copy, was, &opts, &mut prog, &cancelled).map(|_| true);
+                }
+                let Some(answers) = ask_clashes(&t, &started, &sources, &inner_dir, &opts)? else { return Ok(false) };
+                let taken_as = |top: &str| answers.get(top).cloned().unwrap_or(rf_archive::Taken::KeepBoth);
                 let mut prog = crate::status_center::archive_progress_pub(&t);
-                rf_archive::add_with(&started, &sources, &inner_dir, &opts, &taken_as, &mut prog, &|| cancel.load(std::sync::atomic::Ordering::Relaxed)).map(|_| true)
+                rf_archive::add_with(&started, &sources, &inner_dir, &opts, &taken_as, &mut prog, &cancelled).map(|_| true)
             })();
             match added {
+                Err(e) if e.downcast_ref::<rf_archive::MemberChanged>().is_some() => {
+                    let copy = sources.first().cloned().unwrap_or_default();
+                    Err(anyhow::anyhow!(
+                        t!("“{name}” arşivde artık açtığınız dosya değil (değişmiş, silinmiş ya da aynı adda birden fazla var), bu yüzden arşive yazılmadı. Kaydettiğiniz dosya burada: {path}")
+                            .replace("{name}", &names(&sources))
+                            .replace("{path}", &copy.display().to_string())
+                    ))
+                }
                 Err(e) if e.downcast_ref::<rf_archive::Cancelled>().is_some() => Ok(false),
                 Err(e) if password_problem(&e).is_some() => {
                     set_password(&started, None);
@@ -379,7 +389,7 @@ fn add_into_with(cx: &mut gpui::App, archive: PathBuf, inner: PathBuf, sources: 
             finish_write(&done, cx);
             let Some(wrong) = asks_done.lock().unwrap().take() else { return };
             let (archive, inner, sources) = (done.clone(), inner.clone(), again.clone());
-            crate::status_center::ask_password_in_front(cx, done, wrong, move |cx| add_into_with(cx, archive.clone(), inner.clone(), sources.clone(), replace));
+            crate::status_center::ask_password_in_front(cx, done, wrong, move |cx| add_into_with(cx, archive.clone(), inner.clone(), sources.clone(), back_again.clone()));
         })),
     );
 }
