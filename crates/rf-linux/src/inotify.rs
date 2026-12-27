@@ -99,32 +99,111 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 pub fn watch(dir: &Path, debounce: Duration, on_change: impl Fn(Burst) + Send + 'static) -> anyhow::Result<Watch> {
-    use std::os::unix::ffi::OsStrExt;
-    let c = std::ffi::CString::new(dir.as_os_str().as_bytes())?;
     let hub = hub()?;
-    let mask = libc::IN_CREATE
-        | libc::IN_DELETE
-        | libc::IN_MOVED_FROM
-        | libc::IN_MOVED_TO
-        | libc::IN_CLOSE_WRITE
-        | libc::IN_MODIFY
-        | libc::IN_ATTRIB
-        | libc::IN_DELETE_SELF
-        | libc::IN_MOVE_SELF
-        | libc::IN_ONLYDIR;
     let inbox = Arc::new(Inbox::default());
-    let wd = hub.add(&inbox, || {
-        let wd = unsafe { libc::inotify_add_watch(hub.ino.as_raw_fd(), c.as_ptr(), mask) };
-        if wd < 0 {
-            let error = std::io::Error::last_os_error();
-            return Err(failed(format!("inotify_add_watch {}", dir.display()), error));
-        }
-        Ok(wd)
-    })?;
+    let wd = hub.add(&inbox, || add_watch(&hub, dir))?;
     // (made before the thread: were there no thread, dropping it takes the folder off again)
     let watch = Watch { hub, wd, inbox: inbox.clone() };
     std::thread::Builder::new().name("rf-inotify".into()).spawn(move || deliver(&inbox, debounce, on_change))?;
     Ok(watch)
+}
+
+/// What a watch hears of: anything that appears, goes, is written or changes its attributes in the folder.
+const MASK: u32 = libc::IN_CREATE
+    | libc::IN_DELETE
+    | libc::IN_MOVED_FROM
+    | libc::IN_MOVED_TO
+    | libc::IN_CLOSE_WRITE
+    | libc::IN_MODIFY
+    | libc::IN_ATTRIB
+    | libc::IN_DELETE_SELF
+    | libc::IN_MOVE_SELF
+    | libc::IN_ONLYDIR;
+
+/// Asks for a watch on `dir`. One on a folder that has one already gives the same number again.
+fn add_watch(hub: &Hub, dir: &Path) -> anyhow::Result<i32> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(dir.as_os_str().as_bytes())?;
+    // SAFETY: the hub's own descriptor and a NUL-terminated path, read during the call
+    let wd = unsafe { libc::inotify_add_watch(hub.ino.as_raw_fd(), c.as_ptr(), MASK) };
+    if wd < 0 {
+        // (read before anything else can overwrite it)
+        let error = std::io::Error::last_os_error();
+        return Err(failed(format!("inotify_add_watch {}", dir.display()), error));
+    }
+    Ok(wd)
+}
+
+/// The most folders one [`watch_tree`] listens to: the system counts them for all programs of the user together.
+const MAX_FOLDERS: usize = 4096;
+
+/// A folder and everything below it, watched until this is dropped. One thread for all of its folders.
+pub struct TreeWatch {
+    hub: Arc<Hub>,
+    inbox: Arc<Inbox>,
+    /// The folders listened to; `None` once the watch has ended.
+    folders: Arc<Mutex<Option<HashSet<i32>>>>,
+}
+
+impl Drop for TreeWatch {
+    fn drop(&mut self) {
+        lock(&self.inbox.gathered).stop = true;
+        self.inbox.wake.notify_one();
+        for wd in lock(&self.folders).take().into_iter().flatten() {
+            self.hub.remove(wd, &self.inbox);
+        }
+    }
+}
+
+/// Like [`watch`], for `dir` and all folders below it, also the ones made later (inotify itself knows single folders only). Links to
+/// folders are not followed. It does not say what changed or where: `on_change` looks for itself.
+pub fn watch_tree(dir: &Path, debounce: Duration, on_change: impl Fn() + Send + 'static) -> anyhow::Result<TreeWatch> {
+    let hub = hub()?;
+    let inbox = Arc::new(Inbox::default());
+    let root = hub.add(&inbox, || add_watch(&hub, dir))?;
+    // (from here on dropping it undoes the watch)
+    let watch = TreeWatch { hub: hub.clone(), inbox: inbox.clone(), folders: Arc::new(Mutex::new(Some(HashSet::from([root])))) };
+    listen_below(&hub, &inbox, &watch.folders, dir);
+    let (folders, dir) = (watch.folders.clone(), dir.to_path_buf());
+    std::thread::Builder::new().name("rf-inotify-tree".into()).spawn(move || {
+        deliver(&inbox, debounce, |_| {
+            // (new folders first: what is written into them after this look is heard, what was before is seen by `on_change`)
+            listen_below(&hub, &inbox, &folders, &dir);
+            on_change();
+        })
+    })?;
+    Ok(watch)
+}
+
+/// Listens to the folders `dir` has below it now, and no longer to the ones that are gone from there.
+fn listen_below(hub: &Arc<Hub>, inbox: &Arc<Inbox>, folders: &Mutex<Option<HashSet<i32>>>, dir: &Path) {
+    let mut kept = lock(folders);
+    let Some(before) = kept.as_mut() else { return };
+    let mut now = HashSet::new();
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(folder) = todo.pop() {
+        if now.len() >= MAX_FOLDERS {
+            log::warn!("watch {}: more than {MAX_FOLDERS} folders, the rest is not watched", dir.display());
+            break;
+        }
+        match hub.add(inbox, || add_watch(hub, &folder)) {
+            Ok(wd) => now.insert(wd),
+            Err(e) => {
+                // (a folder that went meanwhile is no matter, the limit of the system is)
+                if why(&e).limit.is_some() {
+                    log::warn!("watch {}: {e:#}", dir.display());
+                    break;
+                }
+                continue;
+            }
+        };
+        let entries = std::fs::read_dir(&folder).into_iter().flatten().flatten();
+        todo.extend(entries.filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()));
+    }
+    for gone in before.difference(&now) {
+        hub.remove(*gone, inbox);
+    }
+    *before = now;
 }
 
 /// The program's inotify instance, made with the first watch and kept. One that could not be made is tried again by the next watch.
@@ -171,7 +250,11 @@ impl Hub {
         let mut f = lock(&self.folders);
         f.adding -= 1;
         if let Ok(wd) = wd {
-            f.users.entry(wd).or_default().push(inbox.clone());
+            let users = f.users.entry(wd).or_default();
+            // (a tree asks again for the folders it has)
+            if !users.iter().any(|u| Arc::ptr_eq(u, inbox)) {
+                users.push(inbox.clone());
+            }
             if f.early.contains(&wd) {
                 inbox.put(None, true);
             }
@@ -380,6 +463,37 @@ mod tests {
         let (names, _) = gather(&rx, |n, _| n.len() >= 2);
         assert_eq!(names, vec!["new".to_string(), "old".to_string()]);
         drop(w);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_tree_is_heard_all_the_way_down_and_in_folders_made_later() {
+        let d = std::env::temp_dir().join(format!("rf-inotify-tree-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("a/b")).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let w = watch_tree(&d, Duration::from_millis(50), move || { let _ = tx.send(()); }).unwrap();
+        let heard = || {
+            let got = rx.recv_timeout(Duration::from_secs(5)).is_ok();
+            // (until it is quiet again)
+            while rx.recv_timeout(Duration::from_millis(300)).is_ok() {}
+            got
+        };
+        std::fs::write(d.join("a/b/saved.txt"), "1").unwrap();
+        assert!(heard(), "a file two folders down");
+        std::fs::create_dir_all(d.join("new/deep")).unwrap();
+        assert!(heard(), "a new folder");
+        std::fs::write(d.join("new/deep/saved.txt"), "1").unwrap();
+        assert!(heard(), "a file in a folder made later");
+        std::fs::remove_dir_all(d.join("a")).unwrap();
+        assert!(heard());
+        std::fs::create_dir_all(d.join("a/b")).unwrap();
+        assert!(heard());
+        std::fs::write(d.join("a/b/saved.txt"), "2").unwrap();
+        assert!(heard(), "a folder that was deleted and made again");
+        drop(w);
+        std::fs::write(d.join("new/deep/saved.txt"), "2").unwrap();
+        assert!(rx.recv_timeout(Duration::from_millis(400)).is_err(), "nothing after the watch is dropped");
         let _ = std::fs::remove_dir_all(&d);
     }
 

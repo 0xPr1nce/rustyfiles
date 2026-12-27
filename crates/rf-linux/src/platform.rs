@@ -6515,7 +6515,13 @@ pub mod watch {
     pub use crate::inotify::why;
 
     /// Keeps the watch alive (crate::inotify); drop to stop.
-    pub struct DirWatch(#[allow(dead_code)] crate::inotify::Watch);
+    pub struct DirWatch(#[allow(dead_code)] Kept);
+
+    enum Kept {
+        Folder(#[allow(dead_code)] crate::inotify::Watch),
+        Tree(#[allow(dead_code)] crate::inotify::TreeWatch),
+    }
+
     #[derive(Debug, Clone, Default)]
     pub struct Changes {
         pub names: Vec<String>,
@@ -6523,13 +6529,13 @@ pub mod watch {
     }
 
     pub fn watch_dir(dir: &Path, debounce: Duration, on_change: impl Fn() + Send + Sync + 'static) -> anyhow::Result<DirWatch> {
-        Ok(DirWatch(crate::inotify::watch(dir, debounce, move |_| on_change())?))
+        Ok(DirWatch(Kept::Folder(crate::inotify::watch(dir, debounce, move |_| on_change())?)))
     }
     pub fn watch_dir_tree(dir: &Path, debounce: Duration, on_change: impl Fn() + Send + Sync + 'static) -> anyhow::Result<DirWatch> {
-        watch_dir(dir, debounce, on_change)
+        Ok(DirWatch(Kept::Tree(crate::inotify::watch_tree(dir, debounce, on_change)?)))
     }
     pub fn watch_dir_changes(dir: &Path, debounce: Duration, on_change: impl Fn(Changes) + Send + Sync + 'static) -> anyhow::Result<DirWatch> {
-        Ok(DirWatch(crate::inotify::watch(dir, debounce, move |b| on_change(Changes { names: b.names, rescan: b.rescan }))?))
+        Ok(DirWatch(Kept::Folder(crate::inotify::watch(dir, debounce, move |b| on_change(Changes { names: b.names, rescan: b.rescan }))?)))
     }
 }
 
