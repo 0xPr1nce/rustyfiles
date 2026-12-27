@@ -20,6 +20,8 @@ pub(crate) struct Doc {
     pub title: String,
     pub desc: String,
     pub page: String,
+    /// The keys its row shows now, where its texts name another (`settings_keys`, issue 6326).
+    pub keys: String,
 }
 
 /// How a setting was found (design 3.2), the best last so that a greater one sorts first.
@@ -734,7 +736,7 @@ fn index(d: &Doc, known: &Known) -> Indexed {
         syn: words_of(&syn_text),
         old,
         fields,
-        desc: words_of(&[&d.desc, desc_en]),
+        desc: words_of(&[&d.desc, desc_en, &d.keys]),
         page: words_of(&[&d.page]),
         phrases,
         switch: known.switches.contains(&d.title),
@@ -1038,7 +1040,7 @@ mod tests {
         let mut seen = HashSet::new();
         let mut add = |title: &str, desc: &str, sub: Sub| {
             if seen.insert(title.to_string()) {
-                out.push(Doc { title: title.into(), desc: desc.into(), page: crate::settings_view::page_words(sub) });
+                out.push(Doc { title: title.into(), desc: desc.into(), page: crate::settings_view::page_words(sub), ..Default::default() });
             }
         };
         for e in crate::dock_page::entries() {

@@ -485,6 +485,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Değiştirmek için bir komuta tıklayıp yeni tuşlara basın (Esc: vazgeç). Özel kısayolun yanındaki ↺ varsayılana döndürür.", "To change one, click a command and press the new keys (Esc: cancel). ↺ next to a custom shortcut restores the default."),
     ("Tuşlara basın…", "Press keys…"),
     ("Kısayolu kaldır", "Remove the shortcut"),
+    ("Kısayol yok", "No shortcut"),
     ("FTP bağlantısı", "FTP connection"),
     ("FTP listeleme", "FTP listing"),
     ("sunucuya bağlanılamadı", "couldn't connect to the server"),

@@ -1596,7 +1596,7 @@ pub(crate) fn reset_lines(s: &Settings, changed: &[&'static str], page: &str) ->
             Shown::Flipped => switch(f).map(|(now, default)| (words(!now), words(!default))),
         };
         // (a label is a Turkish source; the Dock's titles above are shown texts already)
-        lines.push((change_line(crate::i18n::t(title), values), 1));
+        lines.push((change_line(&crate::settings_keys::title_now(crate::i18n::t(title), s), values), 1));
     }
     let kept = lines.len().min(RESET_LINES);
     let more = lines[kept..].iter().map(|(_, n)| n).sum::<usize>() + unnamed;
@@ -1883,6 +1883,10 @@ impl Knob {
             let s = Settings { tips_off: !d.tips_off, ..Default::default() };
             let lines = reset_lines(&s, &changed_on(&s, Sub::GeneralStartup), "Yardım ve ipuçları");
             assert_eq!(lines, [format!("Öneriler: {} → {}", word(!s.tips_off), word(!d.tips_off))]);
+            // a label that names a key names the one its command has now (issue 6326)
+            let mut s = Settings { show_toolbar: !d.show_toolbar, ..Default::default() };
+            s.keybindings.record("ctrl-f8", "ToggleToolbar");
+            assert_eq!(reset_lines(&s, &["show_toolbar"], "Araç çubuğu"), [format!("Araç çubuğunu göster (Ctrl+F8): {} → {}", word(s.show_toolbar), word(d.show_toolbar))]);
             // two fields of one row: one line, by the label alone
             let s = Settings { decimal_sizes: !d.decimal_sizes, binary_prefixes: !d.binary_prefixes, ..Default::default() };
             assert_eq!(reset_lines(&s, &changed_on(&s, Sub::GeneralLanguage), "Dil"), ["Boyut biçimi"]);
