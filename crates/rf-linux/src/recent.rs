@@ -174,6 +174,9 @@ fn note_in(dir: &Path, path: &Path, mime: &str, now: chrono::DateTime<chrono::Ut
     if let Ok(real) = std::fs::canonicalize(&file) {
         file = real;
     }
+    // (one at a time: several files opened at once would each write the list they read, and all but the last be lost)
+    static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let old = match std::fs::read_to_string(&file) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -184,8 +187,14 @@ fn note_in(dir: &Path, path: &Path, mime: &str, now: chrono::DateTime<chrono::Ut
     let Some(text) = with_recorded(&old, path, mime, &stamp) else { return Ok(()) };
     std::fs::create_dir_all(dir)?;
     let scratch = file.with_file_name(format!("recently-used.xbel.rf-{}", std::process::id()));
-    std::fs::write(&scratch, text)?;
-    if let Err(e) = std::fs::rename(&scratch, &file) {
+    // (readable by its owner only, as GTK writes it: the list says what was opened)
+    let written = {
+        use std::io::Write as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let _ = std::fs::remove_file(&scratch);
+        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&scratch).and_then(|mut f| f.write_all(text.as_bytes()))
+    };
+    if let Err(e) = written.and_then(|()| std::fs::rename(&scratch, &file)) {
         let _ = std::fs::remove_file(&scratch);
         return Err(e);
     }
@@ -326,6 +335,8 @@ mod tests {
         note_in(&data, &file, "text/plain", now + chrono::Duration::hours(1)).unwrap();
         let text = std::fs::read_to_string(data.join("recently-used.xbel")).unwrap();
         assert_eq!(parse(&text), [(file.clone(), 1_798_336_800_000)]);
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(std::fs::metadata(data.join("recently-used.xbel")).unwrap().permissions().mode() & 0o777, 0o600, "its owner's only");
         assert!(std::fs::read_dir(&data).unwrap().all(|e| e.unwrap().file_name() == "recently-used.xbel"), "no scratch file is left");
         let _ = std::fs::remove_dir_all(&dir);
     }
