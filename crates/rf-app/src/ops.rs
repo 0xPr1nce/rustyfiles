@@ -1076,6 +1076,17 @@ impl FolderView {
                         crate::status_center::transfer_paste(cx, origin, kind, paths, dir, select);
                     }
                     // items cut in the Recycle Bin: the shell restores them here under their own names (`rf_win::recycle::cut`)
+                    #[cfg(target_os = "linux")]
+                    Some((paths, _)) if paths.iter().any(|p| rf_win::recycle::in_bin(p)) => {
+                        rf_win::sta::run(move |owner| {
+                            if let Err(e) = rf_win::recycle::drop_into(owner, &dir, &paths) {
+                                log::warn!("paste from the trash: {e:#}");
+                            }
+                            // (they are no longer where the clipboard says)
+                            let _ = rf_win::clipboard::clear(owner);
+                        });
+                    }
+                    #[cfg(not(target_os = "linux"))]
                     Some((paths, _)) if paths.iter().any(|p| rf_win::recycle::in_bin(p)) => {
                         let target = rf_win::ctxmenu::ShellTarget::Background(dir.clone());
                         rf_win::sta::run(move |owner| {

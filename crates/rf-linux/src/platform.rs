@@ -5230,11 +5230,50 @@ pub mod recycle {
         out
     }
 
-    pub fn cut(_items: &[RecycleItem]) -> anyhow::Result<()> { Ok(()) }
+    /// Puts the items on the clipboard; a paste restores them into its folder ([`drop_into`]).
+    pub fn cut(items: &[RecycleItem]) -> anyhow::Result<()> {
+        crate::clipboard::set_files(0, &cut_paths(trash().as_ref(), items)?, crate::fileops::Transfer::Move)
+    }
+
+    /// Where the trash keeps `items`.
+    fn cut_paths(trash: Option<&Trash>, items: &[RecycleItem]) -> anyhow::Result<Vec<PathBuf>> {
+        let Some(t) = trash else { return Ok(Vec::new()) };
+        let wanted: std::collections::HashSet<&str> = items.iter().map(|i| i.parsing_path.as_str()).collect();
+        Ok(t.list()?.into_iter().map(|i| i.trashed_path).filter(|p| wanted.contains(parsing_key(p).as_str())).collect())
+    }
+
     pub fn drag_out(_owner: isize, _ui_thread: u32, _keys: &[String]) -> anyhow::Result<crate::dnd::DropEffect> {
         Ok(crate::dnd::DropEffect(0))
     }
-    pub fn drop_into(_owner: isize, _dir: &Path, _bin_paths: &[PathBuf]) -> anyhow::Result<()> { Ok(()) }
+    /// Restores items of the trash, given by where it keeps them, into `dir` under the names they had. A name that is taken there
+    /// gets a number; nothing is written over.
+    pub fn drop_into(_owner: isize, dir: &Path, bin_paths: &[PathBuf]) -> anyhow::Result<()> {
+        drop_in(trash().as_ref(), dir, bin_paths)
+    }
+
+    fn drop_in(trash: Option<&Trash>, dir: &Path, bin_paths: &[PathBuf]) -> anyhow::Result<()> {
+        let Some(t) = trash else { anyhow::bail!("there is no trash") };
+        let listed = t.list()?;
+        let mut failed = None;
+        for bin in bin_paths {
+            // (asked for each item: the last one restored can have taken the name)
+            let r = listed.iter().find(|i| i.trashed_path == *bin).map(|i| {
+                let name = i.original_path.file_name().unwrap_or(i.trashed_path.file_name().unwrap_or_default());
+                let free = |p: &PathBuf| std::fs::symlink_metadata(p).is_err();
+                let to = Some(dir.join(name)).filter(free).unwrap_or_else(|| {
+                    let name = name.to_string_lossy();
+                    (2..).map(|n| dir.join(rf_core::organize::plan::numbered_name(&name, n))).find(free).expect("a free name")
+                });
+                t.restore(&[TrashItem { original_path: to, ..i.clone() }]).pop().map_or(Ok(()), |(_, r)| r.map(|_| ()))
+            });
+            match r {
+                Some(Ok(())) => {}
+                Some(Err(e)) => failed = Some(anyhow::anyhow!("{}: {e}", bin.display())),
+                None => failed = Some(anyhow::anyhow!("{}: no longer in the trash", bin.display())),
+            }
+        }
+        failed.map_or(Ok(()), Err)
+    }
 
     #[cfg(test)]
     mod tests {
@@ -5278,6 +5317,32 @@ pub mod recycle {
             empty_in(Some(&trash)).unwrap();
             assert!(list_in(Some(&trash)).unwrap().is_empty());
             assert!(!bd.exists());
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        /// Cut in the bin and pasted into a folder: the item arrives there under the name it had.
+        #[test]
+        fn an_item_cut_in_the_bin_is_restored_where_it_is_pasted() {
+            let d = scratch("bin-cut");
+            let trash = Trash::new(d.join("Trash"));
+            let to = d.join("to");
+            std::fs::create_dir_all(&to).unwrap();
+            std::fs::write(to.join("notes.txt"), b"mine").unwrap();
+            for (folder, text) in [("one", "1"), ("two", "2")] {
+                let f = d.join(folder).join("notes.txt");
+                std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+                std::fs::write(&f, text).unwrap();
+                trash.trash(std::slice::from_ref(&f)).pop().unwrap().1.unwrap();
+            }
+            let mut items = list_in(Some(&trash)).unwrap();
+            items.sort_by(|a, b| a.original_location.cmp(&b.original_location));
+            let second = cut_paths(Some(&trash), &items[1..]).unwrap();
+            assert_eq!(second.len(), 1);
+            drop_in(Some(&trash), &to, &second).unwrap();
+            assert_eq!(std::fs::read(to.join("notes.txt")).unwrap(), b"mine", "nothing is written over");
+            assert_eq!(std::fs::read(to.join("notes (2).txt")).unwrap(), b"2");
+            assert_eq!(trash.list().unwrap().len(), 1, "its record is gone, the other item stays");
+            assert!(drop_in(Some(&trash), &to, &second).is_err(), "it is not there a second time");
             let _ = std::fs::remove_dir_all(&d);
         }
 
