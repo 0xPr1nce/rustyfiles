@@ -172,7 +172,7 @@ fn extract_fs<F: FileSystem>(
     for (order, n) in nodes.iter().enumerate() {
         let Some(rel) = sanitize(&n.path)? else { continue };
         if n.is_dir {
-            ex.dir(&rel, &n.path, Some(order), None)?;
+            ex.dir(&rel, &n.path, Some(order), None, None)?;
             continue;
         }
         if !only.wants(&rel) {
