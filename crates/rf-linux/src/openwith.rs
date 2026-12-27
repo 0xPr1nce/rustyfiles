@@ -1,7 +1,8 @@
 //! "Open with" on Linux: the programs the desktop offers for a file type, read the freedesktop way.
 //!
 //! - A file's type is its MIME type, found from its extension in shared-mime-info's `globs2` (the heaviest
-//!   glob wins); its parents (`subclasses`: `text/x-rust` is a `text/plain`) are offered for too.
+//!   glob wins); its aliases (`aliases`: `video/x-matroska` is `video/matroska`) are the same type, and its
+//!   parents (`subclasses`: `text/x-rust` is a `text/plain`) are offered for too.
 //! - The programs are `.desktop` files: the user's and the system's `mimeapps.list` name the default ones and
 //!   the added and removed ones, and each `applications` folder's `mimeinfo.cache` lists the rest.
 //! - A program starts with its `Exec=` line, the files put in for its field codes (`%f %F %u %U`).
@@ -63,6 +64,10 @@ pub fn set_default(ext: &str, id: &str) -> anyhow::Result<()> {
 fn set_default_in(ext: &str, id: &str, dirs: &Dirs) -> anyhow::Result<()> {
     let ext = ext.trim_start_matches('.');
     let mime = mime_of(ext, &dirs.data).ok_or_else(|| anyhow::anyhow!("no file type is known for .{ext}"))?;
+    let aliases = Aliases::read(&dirs.data);
+    // (xdg-open / xdg-mime on non-GNOME/KDE desktops still query legacy aliases such as video/x-matroska
+    // without consulting mime/aliases, so every alias of the type gets the new default too)
+    let mimes = aliases.names(&mime);
     let dir = dirs.config.first().filter(|d| d.is_absolute()).ok_or_else(|| anyhow::anyhow!("no config folder"))?;
     let mut path = dir.join("mimeapps.list");
     // (a list kept in a dotfiles repository is a link: the file it points to is written, the link stays)
@@ -75,7 +80,7 @@ fn set_default_in(ext: &str, id: &str, dirs: &Dirs) -> anyhow::Result<()> {
         // (a list that cannot be read is not replaced by one with a single line)
         Err(e) => return Err(e.into()),
     };
-    let text = with_default(&old, &mime, id);
+    let text = mimes.iter().fold(old, |acc, m| with_default(&acc, m, id));
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -335,8 +340,9 @@ pub(crate) fn open_as(mime: &str, path: &Path) -> bool {
 }
 
 fn apps_for_mime(mime: &str, dirs: &Dirs) -> Vec<Entry> {
-    let types = with_parents(mime, &dirs.data);
-    let lists = MimeApps::read(dirs);
+    let aliases = Aliases::read(&dirs.data);
+    let types = with_parents(mime, &dirs.data, &aliases);
+    let lists = MimeApps::read(dirs, &aliases);
     let lang = language(|k| std::env::var(k).ok());
 
     let mut ids: Vec<String> = Vec::new();
@@ -356,7 +362,7 @@ fn apps_for_mime(mime: &str, dirs: &Dirs) -> Vec<Entry> {
         }
     }
     for t in &types {
-        for id in cached_ids(t, &dirs.data) {
+        for id in cached_ids(t, &dirs.data, &aliases) {
             push(&id, &mut ids);
         }
     }
@@ -396,17 +402,94 @@ fn mime_of(ext: &str, data: &[PathBuf]) -> Option<String> {
     best.map(|(_, m)| m)
 }
 
+/// The MIME type aliases of shared-mime-info (`mime/aliases`: `alias canonical`, e.g. `video/x-matroska video/matroska`).
+/// Desktop files, `mimeinfo.cache`, `mimeapps.list` and `xdg-mime` often still use an alias where `globs2` names the
+/// canonical type, so both resolve to the same key when reading and are updated together when writing a default.
+#[derive(Debug, Default)]
+struct Aliases {
+    to_canonical: HashMap<String, String>,
+    by_canonical: HashMap<String, Vec<String>>,
+}
+
+impl Aliases {
+    fn read(data: &[PathBuf]) -> Aliases {
+        let mut raw: HashMap<String, String> = HashMap::new();
+        for d in data {
+            let Ok(text) = std::fs::read_to_string(d.join("mime/aliases")) else { continue };
+            for line in text.lines() {
+                let line = line.trim();
+                if line.is_empty() || line.starts_with('#') {
+                    continue;
+                }
+                let mut parts = line.split_whitespace();
+                let (Some(alias), Some(canon)) = (parts.next(), parts.next()) else { continue };
+                if alias != canon {
+                    raw.entry(alias.to_string()).or_insert_with(|| canon.to_string());
+                }
+            }
+        }
+        // Resolve chains and break cycles deterministically (shared-mime-info ships e.g. application/pkcs12 <-> application/x-pkcs12).
+        let resolve = |start: &str| -> String {
+            let mut cur = start;
+            let mut seen: Vec<&str> = Vec::new();
+            while let Some(next) = raw.get(cur) {
+                if let Some(pos) = seen.iter().position(|&s| s == cur) {
+                    return seen[pos..].iter().copied().min().unwrap_or(cur).to_string();
+                }
+                seen.push(cur);
+                cur = next.as_str();
+            }
+            cur.to_string()
+        };
+        let mut keys: Vec<&str> = raw.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        let mut to_canonical: HashMap<String, String> = HashMap::new();
+        let mut by_canonical: HashMap<String, Vec<String>> = HashMap::new();
+        for alias in keys {
+            let canon = resolve(alias);
+            if alias != canon {
+                to_canonical.insert(alias.to_string(), canon.clone());
+                let list = by_canonical.entry(canon).or_default();
+                if !list.iter().any(|a| a == alias) {
+                    list.push(alias.to_string());
+                }
+            }
+        }
+        Aliases { to_canonical, by_canonical }
+    }
+
+    fn canonical<'a>(&'a self, mime: &'a str) -> &'a str {
+        self.to_canonical.get(mime).map(String::as_str).unwrap_or(mime)
+    }
+
+    /// `mime`'s canonical name followed by every alias that maps to it.
+    fn names(&self, mime: &str) -> Vec<String> {
+        let canon = self.canonical(mime);
+        let mut out = vec![canon.to_string()];
+        if let Some(aliases) = self.by_canonical.get(canon) {
+            out.extend(aliases.iter().cloned());
+        }
+        out
+    }
+}
+
 /// `mime` and the types it is a kind of (`subclasses`), nearest first; every text type is also `text/plain`.
-fn with_parents(mime: &str, data: &[PathBuf]) -> Vec<String> {
+fn with_parents(mime: &str, data: &[PathBuf], aliases: &Aliases) -> Vec<String> {
     let mut parents: HashMap<String, Vec<String>> = HashMap::new();
     for d in data {
         let Ok(text) = std::fs::read_to_string(d.join("mime/subclasses")) else { continue };
         for line in text.lines() {
             if let Some((child, parent)) = line.split_once(' ') {
-                parents.entry(child.to_string()).or_default().push(parent.to_string());
+                let child = aliases.canonical(child.trim()).to_string();
+                let parent = aliases.canonical(parent.trim()).to_string();
+                let list = parents.entry(child).or_default();
+                if !list.contains(&parent) {
+                    list.push(parent);
+                }
             }
         }
     }
+    let mime = aliases.canonical(mime);
     let mut out = vec![mime.to_string()];
     let mut i = 0;
     while i < out.len() && out.len() < 16 {
@@ -432,7 +515,7 @@ pub(crate) struct MimeApps {
 }
 
 impl MimeApps {
-    fn read(dirs: &Dirs) -> MimeApps {
+    fn read(dirs: &Dirs, aliases: &Aliases) -> MimeApps {
         let desktops: Vec<String> = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().split(':').filter(|d| !d.is_empty()).map(str::to_lowercase).collect();
         let mut files: Vec<PathBuf> = Vec::new();
         for d in &dirs.config {
@@ -449,14 +532,14 @@ impl MimeApps {
         let mut out = MimeApps::default();
         for f in files {
             if let Ok(text) = std::fs::read_to_string(&f) {
-                out.merge(&text);
+                out.merge_with(&text, aliases);
             }
         }
         out
     }
 
-    /// Adds one file's lists after the ones read already (which win for a default).
-    pub(crate) fn merge(&mut self, text: &str) {
+    /// Adds one file's lists after the ones read already (which win for a default), folding aliases onto their canonical type.
+    fn merge_with(&mut self, text: &str, aliases: &Aliases) {
         let mut section = "";
         for line in text.lines().map(str::trim) {
             if line.starts_with('[') {
@@ -471,7 +554,8 @@ impl MimeApps {
                 "[Removed Associations]" => &mut self.removed,
                 _ => continue,
             };
-            let have = list.entry(mime.trim().to_string()).or_default();
+            let key = aliases.canonical(mime.trim()).to_string();
+            let have = list.entry(key).or_default();
             for id in ids {
                 if !have.contains(&id) {
                     have.push(id);
@@ -481,16 +565,16 @@ impl MimeApps {
     }
 }
 
-/// The desktop ids `mimeinfo.cache` lists for `mime`, folder by folder.
-fn cached_ids(mime: &str, data: &[PathBuf]) -> Vec<String> {
+/// The desktop ids `mimeinfo.cache` lists for `mime` (or any of its aliases), folder by folder.
+fn cached_ids(mime: &str, data: &[PathBuf], aliases: &Aliases) -> Vec<String> {
     let mut out = Vec::new();
     for d in data {
         let Ok(text) = std::fs::read_to_string(d.join("applications/mimeinfo.cache")) else { continue };
         for line in text.lines() {
             if let Some((m, ids)) = line.split_once('=')
-                && m == mime
+                && aliases.canonical(m.trim()) == mime
             {
-                out.extend(ids.split(';').filter(|i| !i.is_empty()).map(String::from));
+                out.extend(ids.split(';').map(str::trim).filter(|i| !i.is_empty()).map(String::from));
             }
         }
     }
@@ -991,6 +1075,68 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert_eq!(std::fs::read_to_string(&out).unwrap(), format!("--x\n{}\n", file.display()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mime_aliases_share_handlers_respect_priority_and_update_together() {
+        let root = scratch("aliases");
+        let (cfg_user, cfg_sys) = (root.join("cfg-user"), root.join("cfg-sys"));
+        let (data_hi, data_lo) = (root.join("data-hi"), root.join("data-lo"));
+        for d in [&cfg_user, &cfg_sys, &data_hi.join("applications"), &data_lo.join("applications"), &data_lo.join("mime")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(data_lo.join("mime/globs2"), "50:video/matroska:*.mkv\n").unwrap();
+        std::fs::write(data_lo.join("mime/aliases"), "video/x-matroska video/matroska\n").unwrap();
+        std::fs::write(data_lo.join("mime/subclasses"), "video/matroska application/x-matroska\n").unwrap();
+        for (id, name) in [("kdenlive.desktop", "Kdenlive"), ("mpv.desktop", "mpv"), ("vlc.desktop", "VLC")] {
+            std::fs::write(data_lo.join("applications").join(id), format!("[Desktop Entry]\nType=Application\nName={name}\nExec={id} %f\n")).unwrap();
+        }
+        std::fs::write(data_hi.join("applications/mimeinfo.cache"), "[MIME Cache]\nvideo/x-matroska=kdenlive.desktop;\n").unwrap();
+        std::fs::write(
+            data_lo.join("applications/mimeinfo.cache"),
+            "[MIME Cache]\nvideo/x-matroska=mpv.desktop;vlc.desktop;\napplication/x-matroska=mpv.desktop;\n",
+        )
+        .unwrap();
+        // Without a user default, the higher-priority cache's alias handler comes first (not the subclass's).
+        let dirs = Dirs { config: vec![cfg_user.clone(), cfg_sys.clone()], data: vec![data_hi, data_lo] };
+        let names = |d: &Dirs| apps_for(".mkv", d).into_iter().map(|e| e.name).collect::<Vec<_>>();
+        assert_eq!(names(&dirs), ["Kdenlive", "mpv", "VLC"]);
+        // A higher-priority user entry under the alias beats a lower-priority system entry under the canonical name,
+        // and a removal under the alias hides that program too.
+        std::fs::write(cfg_sys.join("mimeapps.list"), "[Default Applications]\nvideo/matroska=vlc.desktop;\n").unwrap();
+        std::fs::write(
+            cfg_user.join("mimeapps.list"),
+            "[Default Applications]\nvideo/x-matroska=kdenlive.desktop;\n[Removed Associations]\nvideo/x-matroska=mpv.desktop;\n",
+        )
+        .unwrap();
+        assert_eq!(names(&dirs), ["Kdenlive", "VLC"]);
+        // Choosing mpv updates both the canonical type and its alias so xdg-mime / xdg-open querying video/x-matroska see it too.
+        set_default_in("mkv", "mpv.desktop", &dirs).unwrap();
+        let written = std::fs::read_to_string(cfg_user.join("mimeapps.list")).unwrap();
+        assert!(written.contains("video/matroska=mpv.desktop;"), "{written}");
+        assert!(written.contains("video/x-matroska=mpv.desktop;"), "{written}");
+        assert_eq!(default_app_in(Path::new("/x/clip.mkv"), &dirs).as_deref(), Some("mpv"));
+        assert_eq!(names(&dirs), ["mpv", "VLC", "Kdenlive"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cyclic_and_chained_mime_aliases_resolve_deterministically() {
+        let root = scratch("alias-cycles");
+        std::fs::create_dir_all(root.join("mime")).unwrap();
+        std::fs::write(
+            root.join("mime/aliases"),
+            "# real shared-mime-info cycle + chain\napplication/pkcs12 application/x-pkcs12\napplication/x-pkcs12 application/pkcs12\na/one a/two\na/two a/three\n",
+        )
+        .unwrap();
+        let aliases = Aliases::read(std::slice::from_ref(&root));
+        assert_eq!(aliases.canonical("application/pkcs12"), "application/pkcs12");
+        assert_eq!(aliases.canonical("application/x-pkcs12"), "application/pkcs12");
+        assert_eq!(aliases.names("application/pkcs12"), ["application/pkcs12", "application/x-pkcs12"]);
+        assert_eq!(aliases.names("application/x-pkcs12"), ["application/pkcs12", "application/x-pkcs12"]);
+        assert_eq!(aliases.canonical("a/one"), "a/three");
+        assert_eq!(aliases.names("a/one"), ["a/three", "a/one", "a/two"]);
         let _ = std::fs::remove_dir_all(&root);
     }
 }
