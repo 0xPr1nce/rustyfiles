@@ -1404,15 +1404,21 @@ pub fn pins_after(pins: &[std::path::PathBuf], from: &std::path::Path, to: Optio
     if !pins.iter().any(touched) {
         return None;
     }
-    Some(
-        pins.iter()
-            .filter_map(|p| match (p.strip_prefix(from), to) {
-                (Ok(_), None) => None,
-                (Ok(rest), Some(to)) => Some(if rest.as_os_str().is_empty() { to.to_path_buf() } else { to.join(rest) }),
-                (Err(_), _) => Some(p.clone()),
-            })
-            .collect(),
-    )
+    let mut after = Vec::with_capacity(pins.len());
+    for p in pins {
+        match (p.strip_prefix(from), to) {
+            (Ok(_), None) => {}
+            (Ok(rest), Some(to)) => {
+                let new = if rest.as_os_str().is_empty() { to.to_path_buf() } else { to.join(rest) };
+                // (a folder merged into one that is pinned too: one pin is enough)
+                if !pins.iter().any(|q| *q == new && !touched(q)) {
+                    after.push(new);
+                }
+            }
+            (Err(_), _) => after.push(p.clone()),
+        }
+    }
+    Some(after)
 }
 
 /// The custom name to save for a pin: typing its shown default name again (or blank) clears it so it goes on following the folder.
@@ -1532,7 +1538,14 @@ fn follow_in(s: &mut crate::settings::Settings, from: &std::path::Path, to: Opti
     changed
 }
 
-/// [`pins_follow`] for the (old, new) paths of one batch of renames.
+/// The folders whose pins a move of `sources` may take along: the sources, and what is pinned inside them (it may go when the folder
+/// around it stays, because something in there was skipped).
+pub fn pins_to_move(cx: &App, sources: &[PathBuf]) -> Vec<PathBuf> {
+    let pinned = cx.global::<crate::settings::Settings>().pinned.iter().flatten();
+    sources.iter().chain(pinned.filter(|p| sources.iter().any(|s| *p != s && p.starts_with(s)))).cloned().collect()
+}
+
+/// [`pins_follow`] for the (old, new) paths of one batch of renames or moves.
 pub fn pins_follow_batch(cx: &mut App, pairs: &[(PathBuf, PathBuf)]) {
     let mut after = cx.global::<crate::settings::Settings>().clone();
     if follow_together(&mut after, pairs) {
@@ -1751,6 +1764,11 @@ mod pins_follow_tests {
         assert_eq!(
             pins_after(&pins, Path::new(r"C:\a\Work"), Some(Path::new(r"C:\a\Job"))),
             Some(vec![PathBuf::from(r"C:\a\Job"), PathBuf::from(r"C:\a\Job\inner"), PathBuf::from(r"D:\Photos")])
+        );
+        assert_eq!(
+            pins_after(&pins, Path::new(r"C:\a\Work"), Some(Path::new(r"D:\Photos"))),
+            Some(vec![PathBuf::from(r"D:\Photos\inner"), PathBuf::from(r"D:\Photos")]),
+            "merged into a pinned folder: no second pin on it"
         );
         assert_eq!(pins_after(&pins, Path::new(r"C:\a\Wor"), None), None, "a name that only starts the same is another folder");
         assert_eq!(pins_after(&pins, Path::new(r"E:\x"), None), None);
