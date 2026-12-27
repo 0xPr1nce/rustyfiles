@@ -1008,6 +1008,8 @@ fn delayed_paths(data: &IDataObject, later: &IDataObjectAsyncCapability, fetch: 
                 })
                 .collect::<Vec<_>>()
         });
+        // (kept before the source hears that all is well: it may take its files away at that word, issue 590)
+        let got = got.map(|paths| keep_under(paths, &std::env::temp_dir(), root));
         let result = got.as_ref().map_or_else(|e| e.code(), |_| windows::core::HRESULT(0));
         let _ = later.EndOperation(result, None, DROPEFFECT_COPY.0);
         got.inspect_err(|e| log::warn!("a drop of files made at the drop: {e}")).ok().filter(|paths| !paths.is_empty())
@@ -1093,9 +1095,18 @@ fn keep_under(paths: Vec<PathBuf>, temp: &Path, root: &Path) -> Vec<PathBuf> {
     sweep_old_drops(root, DROP_KEEP);
     let kept: Vec<PathBuf> = paths
         .into_iter()
-        .map(|p| {
+        .enumerate()
+        .map(|(n, p)| {
             let Some(name) = p.file_name().filter(|_| inside(&p)) else { return p };
-            let to = dir.join(name);
+            let mut to = dir.join(name);
+            // (two of one name out of two folders: the second has a folder of its own, or its failure took the first away)
+            if std::fs::symlink_metadata(&to).is_ok() {
+                let own = dir.join(format!("{n}~"));
+                if std::fs::create_dir(&own).is_err() {
+                    return p;
+                }
+                to = own.join(name);
+            }
             let mut budget = KEEP_MAX_ENTRIES;
             match link_tree(&p, &to, &mut budget) {
                 Ok(()) => to,
