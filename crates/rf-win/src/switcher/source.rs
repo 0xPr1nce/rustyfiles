@@ -270,8 +270,9 @@ pub fn is_on_current_virtual_desktop(h: isize) -> bool {
 }
 
 /// Whether a folder opened from outside may go into the window `h`: it is on the desktop in front, so the launch does not jump to
-/// another one (issue 2033). Explorer is what answers that. With no Explorer (rustyfiles as the shell) there is nobody to ask and no
-/// other desktop to jump to, so the window is taken. Counted as "unknown", every folder got a new window (issue 6943).
+/// another one (issue 2033). On Windows 10 with no Explorer running (rustyfiles as the shell) nobody answers that: the class is not
+/// registered. The window is taken then. Counted as "unknown", every folder got a new window (issue 6943). Windows 11 (build 26300)
+/// answers without Explorer too.
 pub fn launch_may_use(h: isize) -> bool {
     may_use(ask_desktop(h))
 }
