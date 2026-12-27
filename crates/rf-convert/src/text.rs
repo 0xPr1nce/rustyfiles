@@ -327,7 +327,6 @@ fn md_plain(node: &markdown::mdast::Node, out: &mut String, depth: usize) {
         Node::List(list) => {
             let mut n = list.start.unwrap_or(1);
             for item in &list.children {
-                out.push_str(&"  ".repeat(depth));
                 if list.ordered {
                     let _ = write!(out, "{n}. ");
                     n += 1;
@@ -342,9 +341,9 @@ fn md_plain(node: &markdown::mdast::Node, out: &mut String, depth: usize) {
                     for c in &li.children {
                         md_plain(c, &mut inner, depth + 1);
                     }
-                    // (a list item's paragraphs are not apart: the item is one line, its own list under it)
+                    // (a list item's paragraphs are not apart; its other lines and its own list are indented under the first line)
                     let inner = inner.replace("\n\n", "\n");
-                    out.push_str(inner.trim_end_matches('\n'));
+                    out.push_str(&inner.trim_end_matches('\n').replace('\n', "\n  "));
                     out.push('\n');
                 } else {
                     md_plain(item, out, depth + 1);
@@ -524,6 +523,8 @@ fn html_to_plain(html: &str) -> String {
             if !out.ends_with('\n') && !out.is_empty() {
                 out.push('\n');
             }
+            // (a list inside an item is indented, as in the text of a Markdown file)
+            out.push_str(&"  ".repeat(lists.len().saturating_sub(1)));
             match lists.last_mut() {
                 Some(Some(n)) => {
                     out.push_str(&format!("{n}. "));
@@ -680,7 +681,7 @@ mod tests {
     #[test]
     fn a_numbered_list_of_a_page_has_its_numbers_in_text() {
         assert_eq!(html_to_plain("<ol><li>a</li><li><p>b</p></li></ol>"), "1. a\n2. b\n");
-        assert_eq!(html_to_plain("<ol class=x start=\"4\"><li>a<ul><li>dot</ul><li>b</ol><ul><li>c</ul>"), "4. a\n- dot\n\n5. b\n\n- c\n");
+        assert_eq!(html_to_plain("<ol class=x start=\"4\"><li>a<ul><li>dot</ul><li>b</ol><ul><li>c</ul>"), "4. a\n  - dot\n\n5. b\n\n- c\n");
     }
 
     #[test]
@@ -759,6 +760,14 @@ mod tests {
         // a README's HTML heading gives its words
         let readme = "<p align=\"center\">\n  <b>A file manager.</b><br>\n  Written in Rust.\n</p>\n\nText.\n";
         assert_eq!(convert_text(readme, TextFormat::Md, TextFormat::Txt, "").unwrap(), "A file manager.\nWritten in Rust.\n\nText.\n");
+    }
+
+    #[test]
+    fn what_belongs_to_a_list_item_is_indented_under_it() {
+        assert_eq!(html_to_plain("<ul><li>a<ul><li>b<ol><li>c</ol></ul></ul><p>d</p>"), "- a\n  - b\n    1. c\n\nd\n");
+        let text = |md: &str| convert_text(md, TextFormat::Md, TextFormat::Txt, "").unwrap();
+        assert_eq!(text("1. a\n   - b\n     more\n2. c\n\n   para\n\nend\n"), "1. a\n  - b\n    more\n2. c\n  para\n\nend\n");
+        assert_eq!(text("- x\n\n  ```\n  if y:\n      z\n  ```\n- w\n"), "- x\n  if y:\n      z\n- w\n");
     }
 
     #[test]
