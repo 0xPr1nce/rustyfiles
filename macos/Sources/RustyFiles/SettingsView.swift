@@ -276,7 +276,7 @@ enum SettingsContent {
             return pick(after(appearancePool(), String(localized: "Home sections")), titles: AppSettings.HomeSection.allCases.map(\.title))
         case .tabs:
             return pick(generalPool(), [
-                "A new tab opens", "Closing the last tab", "Always switch to a newly opened tab", "Open saved sessions in this window",
+                "A new tab opens", "Closing the last tab", "New tabs open beside the current one", "Always switch to a newly opened tab", "Open saved sessions in this window",
                 "Type in the address bar of a new tab", "The folder's path on tabs", "Close buttons on tabs", "Terminal button on tabs",
                 "Tabs as wide as their names", "Folders opened from other apps open in a new window",
             ])
@@ -567,6 +567,9 @@ extension SettingsContent {
                 control: .choice(
                     options: [("window", String(localized: "Closes the window")), ("home", String(localized: "Keeps the window and shows Home"))],
                     get: { AppSettings.lastTabClose }, set: { AppSettings.lastTabClose = $0 })),
+            .card(
+                title: String(localized: "New tabs open beside the current one"), detail: String(localized: "Off: at the end of the tab bar"), icon: "square-plus",
+                control: .toggle(get: { AppSettings.newTabsBeside }, set: { AppSettings.newTabsBeside = $0 })),
             .card(
                 title: String(localized: "Always switch to a newly opened tab"), detail: nil, icon: "arrow-right-left",
                 control: .toggle(get: { AppSettings.switchToNewTab }, set: { AppSettings.switchToNewTab = $0 })),

@@ -950,6 +950,20 @@ enum SelfTest {
         fm.createFile(atPath: first.path, contents: Data("1".utf8))
         fm.createFile(atPath: second.path, contents: Data("2".utf8))
 
+        // a new tab stands beside the current one, or last (issue 6078)
+        let besideWas = UserDefaults.standard.object(forKey: "newTabsBeside")
+        for beside in [true, false] {
+            AppSettings.newTabsBeside = beside
+            let w = BrowserWindowController(url: root)
+            w.restore([root.path, leftDir.path], active: 0)
+            w.openTab(rightDir)
+            let names = w.tabAddresses.map { ($0 as NSString).lastPathComponent }
+            check(names.firstIndex(of: "pane-right") == (beside ? 1 : 2) && w.activeTab == (beside ? 1 : 2),
+                  beside ? "a new tab opens beside the current one" : "a new tab opens at the end of the tabs")
+            w.close()
+        }
+        if let besideWas { UserDefaults.standard.set(besideWas, forKey: "newTabsBeside") } else { UserDefaults.standard.removeObject(forKey: "newTabsBeside") }
+
         // with "Open new tabs in dual pane" the first tab, a later one and restored ones are split
         // (issue 5621); Settings is not
         let newTabsWere = AppSettings.dualPaneNewTabs

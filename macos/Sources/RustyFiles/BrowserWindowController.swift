@@ -757,8 +757,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         // General › A new tab opens: Home, or the folder of the tab it opens from
         let here = tab.isPage ? BrowserTab.homeURL : tab.url
         let t = Self.freshTab(AppSettings.newTabOpens == "current" ? here : BrowserTab.homeURL)
-        tabs.insert(t, at: active + 1)
-        active += 1
+        let place = newTabPlace
+        tabs.insert(t, at: place)
+        active = place
         navBar.omnibar.end()
         leaveDualLayout()
         loadPanes(of: t)
@@ -773,18 +774,23 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     /// Tabs closed in this window, newest last ("Reopen closed tab", ⇧⌘T).
     private var closedTabs: [URL] = []
 
-    /// A new tab right after the active one, showing `url`.
+    /// Where a new tab goes: right after the active one, or last (Settings › Tabs › New tabs open beside
+    /// the current one, issue 6078).
+    private var newTabPlace: Int { AppSettings.newTabsBeside ? active + 1 : tabs.count }
+
+    /// A new tab showing `url`, beside the active one or last.
     func openTab(_ url: URL, activate: Bool? = nil, selecting name: String? = nil) {
         saveTabState()
         let t = Self.freshTab(url)
         if let name { t.selection = [name] }
-        tabs.insert(t, at: active + 1)
+        let place = newTabPlace
+        tabs.insert(t, at: place)
         // General › Always switch to a newly opened tab; off: it waits behind the current one
         guard activate ?? AppSettings.switchToNewTab else {
             refreshTabs()
             return
         }
-        active += 1
+        active = place
         navBar.omnibar.end()
         leaveDualLayout()
         loadPanes(of: t)

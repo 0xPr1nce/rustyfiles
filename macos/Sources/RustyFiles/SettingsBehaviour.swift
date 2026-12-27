@@ -111,6 +111,13 @@ extension AppSettings {
         set { store(newValue, "lastTabClose") }
     }
 
+    /// New tabs stand right after the current one; off: at the end of the strip (Windows'
+    /// new_tabs_beside, which is off there: issue 6078).
+    static var newTabsBeside: Bool {
+        get { flag("newTabsBeside", true) }
+        set { store(newValue, "newTabsBeside") }
+    }
+
     /// A tab opened from a menu ("Open in new tab") becomes the active one.
     static var switchToNewTab: Bool {
         get { flag("switchToNewTab", true) }
