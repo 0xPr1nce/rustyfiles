@@ -23376,7 +23376,7 @@
   "key": "Çubuk görünümü",
   "tr": "Çubuk görünümü",
   "en": "Bar look",
-  "note": "look of the Dock drawn as one bar"
+  "note": "HyperSearch drawn as one narrow search bar instead of a window"
  },
  {
   "id": "de5697ac",
@@ -23395,7 +23395,7 @@
   "key": "Çubuğun yeri",
   "tr": "Çubuğun yeri",
   "en": "Bar position",
-  "note": "position of the Dock drawn as one bar"
+  "note": "where HyperSearch's bar opens on the screen"
  },
  {
   "id": "186c1fd3",
