@@ -5675,7 +5675,13 @@ pub mod shell {
     /// A file opened from here goes to the desktop's recent items (Home's Recent reads them).
     pub fn note_recent(path: &Path) { crate::recent::note(path) }
     pub fn records_recent(_path: &Path) -> bool { false }
-    pub fn set_terminal(_program: &str, _profile: &str, _args: Vec<String>) {}
+    /// The terminal chosen in Settings: a program's path or name, empty for the automatic one.
+    static TERMINAL: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+    /// Sets it. (The profile and the arguments are Windows Terminal's.)
+    pub fn set_terminal(program: &str, _profile: &str, _args: Vec<String>) {
+        *TERMINAL.lock().unwrap_or_else(|e| e.into_inner()) = program.trim().trim_matches('"').to_string();
+    }
     pub fn wt_arguments_for(_profile: &str) -> String { String::new() }
     pub fn wt_folder_misplaced(_args: &[String]) -> bool { false }
     pub fn is_windows_terminal(_program: &str) -> bool { false }
@@ -5795,10 +5801,15 @@ pub mod shell {
         Ok(terminal_command(&this_terminal()?, argv))
     }
 
+    /// The terminal `chosen` in Settings when it is here (settings brought from Windows can name `cmd.exe`), else [`terminal_program`].
+    fn wanted_terminal(chosen: &str, variable: Option<&str>, installed: &dyn Fn(&str) -> bool) -> Option<String> {
+        if !chosen.is_empty() && installed(chosen) { Some(chosen.to_string()) } else { terminal_program(variable, installed) }
+    }
+
     fn this_terminal() -> anyhow::Result<String> {
-        let wanted = std::env::var("TERMINAL").ok();
+        let chosen = TERMINAL.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let installed = |p: &str| if p.contains('/') { Path::new(p).is_file() } else { crate::on_path(p) };
-        terminal_program(wanted.as_deref(), &installed).ok_or_else(|| anyhow::anyhow!("no terminal found (set $TERMINAL)"))
+        wanted_terminal(&chosen, std::env::var("TERMINAL").ok().as_deref(), &installed).ok_or_else(|| anyhow::anyhow!("no terminal found (set $TERMINAL)"))
     }
 
     pub fn open_terminal(dir: &Path) -> anyhow::Result<()> {
@@ -5899,6 +5910,17 @@ pub mod shell {
             assert_eq!(of("wezterm"), "wezterm|start|--|vim|/a b.txt");
             assert_eq!(of("kitty"), "kitty|vim|/a b.txt");
             assert_eq!(of("x-terminal-emulator"), "x-terminal-emulator|-e|vim|/a b.txt");
+        }
+
+        #[test]
+        fn the_terminal_chosen_in_settings_comes_first() {
+            let there = |p: &str| matches!(p, "/opt/my term" | "kitty" | "konsole");
+            super::set_terminal(" \"/opt/my term\" ", "", Vec::new());
+            assert_eq!(*super::TERMINAL.lock().unwrap(), "/opt/my term");
+            super::set_terminal("", "", Vec::new());
+            assert_eq!(super::wanted_terminal("/opt/my term", Some("kitty"), &there).as_deref(), Some("/opt/my term"));
+            assert_eq!(super::wanted_terminal("cmd.exe", Some("kitty"), &there).as_deref(), Some("kitty"), "a choice made on Windows");
+            assert_eq!(super::wanted_terminal("", None, &there).as_deref(), Some("konsole"));
         }
 
         #[test]
