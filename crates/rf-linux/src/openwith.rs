@@ -172,7 +172,7 @@ fn takes_files(exec: &str) -> bool {
 }
 
 /// The language names are shown in: the first of the variables that says one (an empty one is as good as not set).
-fn language(var: impl Fn(&str) -> Option<String>) -> String {
+pub(crate) fn language(var: impl Fn(&str) -> Option<String>) -> String {
     ["LC_ALL", "LC_MESSAGES", "LANG"].iter().filter_map(|k| var(k)).find(|v| !v.is_empty()).unwrap_or_default()
 }
 
@@ -527,14 +527,17 @@ pub(crate) fn parse_entry(id: &str, path: &Path, text: &str, lang: &str) -> Opti
     {
         return None;
     }
-    // "ru_RU.UTF-8" → Name[ru_RU], then Name[ru], then Name
+    let name = name_keys(lang).iter().find_map(|k| keys.get(k).filter(|v| !v.is_empty()).cloned())?;
+    Some(Entry { id: id.to_string(), path: path.to_path_buf(), name, exec, icon: keys.get("Icon").cloned().unwrap_or_default(), no_display: yes("NoDisplay"), terminal: yes("Terminal") })
+}
+
+/// The keys a program's name is looked for in, best first: "ru_RU.UTF-8" → Name[ru_RU], then Name[ru], then Name.
+pub(crate) fn name_keys(lang: &str) -> Vec<String> {
     let code = lang.split(['.', '@']).next().unwrap_or("");
     let short = code.split('_').next().unwrap_or("");
-    let name = [format!("Name[{code}]"), format!("Name[{short}]"), "Name".to_string()]
-        .iter()
-        .filter(|k| k.as_str() != "Name[]")
-        .find_map(|k| keys.get(k).filter(|v| !v.is_empty()).cloned())?;
-    Some(Entry { id: id.to_string(), path: path.to_path_buf(), name, exec, icon: keys.get("Icon").cloned().unwrap_or_default(), no_display: yes("NoDisplay"), terminal: yes("Terminal") })
+    let mut keys: Vec<String> = [code, short].iter().filter(|c| !c.is_empty()).map(|c| format!("Name[{c}]")).collect();
+    keys.push("Name".to_string());
+    keys
 }
 
 /// The command lines that open `items` with `entry`: one when its `Exec` takes a list (`%F`, `%U`), else one per item.

@@ -324,8 +324,15 @@ pub mod apps {
     /// The entry a `.desktop` file's text holds, when it is one to show: a program with a name and a command, neither hidden
     /// nor `NoDisplay`, and its `TryExec=` (when it has one) really installed.
     fn entry_of(id: &str, text: &str) -> Option<Entry> {
+        entry_named(id, text, &crate::openwith::language(|k| std::env::var(k).ok()))
+    }
+
+    /// [`entry_of`] with its name in the language `lang` ("tr_TR.UTF-8") when the entry has one, as "Open with" shows it.
+    fn entry_named(id: &str, text: &str, lang: &str) -> Option<Entry> {
+        let name_keys = crate::openwith::name_keys(lang);
+        let mut names = vec![String::new(); name_keys.len()];
         let mut section = false;
-        let (mut name, mut exec, mut icon, mut kind) = (String::new(), String::new(), String::new(), String::new());
+        let (mut exec, mut icon, mut kind) = (String::new(), String::new(), String::new());
         let (mut try_exec, mut hidden, mut no_display, mut terminal) = (None, false, false, false);
         for line in text.lines() {
             let line = line.trim();
@@ -339,7 +346,11 @@ pub mod apps {
             let Some((k, v)) = line.split_once('=') else { continue };
             let v = v.trim();
             match k.trim() {
-                "Name" => name = v.to_string(),
+                k if k.starts_with("Name") => {
+                    if let Some(i) = name_keys.iter().position(|n| n == k) {
+                        names[i] = v.to_string();
+                    }
+                }
                 "Exec" => exec = v.to_string(),
                 "Icon" => icon = v.to_string(),
                 "TryExec" => try_exec = Some(v.to_string()),
@@ -350,6 +361,7 @@ pub mod apps {
                 _ => {}
             }
         }
+        let name = names.into_iter().find(|n| !n.is_empty()).unwrap_or_default();
         if kind != "Application" || hidden || no_display || name.is_empty() || exec.is_empty() {
             return None;
         }
@@ -546,6 +558,15 @@ pub mod apps {
             // an empty icon gets no --icon with an empty argument
             assert_eq!(argv("app %i", "", "App", ""), ["app"]);
             assert_eq!(exec_argv("%f", "", "", ""), None, "nothing to start");
+        }
+
+        #[test]
+        fn an_application_is_listed_by_its_name_in_the_users_language() {
+            let text = desktop("Files", "files") + "Name[pt]=Ficheiros\nName[pt_BR]=Arquivos\nName[tr]=Dosyalar\n[Desktop Action new]\nName[tr]=Yeni\n";
+            let name = |lang: &str| entry_named("files.desktop", &text, lang).unwrap().name;
+            assert_eq!(name("tr_TR.UTF-8"), "Dosyalar");
+            assert_eq!((name("pt_BR.UTF-8"), name("pt_PT.UTF-8")), ("Arquivos".into(), "Ficheiros".into()));
+            assert_eq!([name("de_DE.UTF-8"), name("C"), name("")], ["Files", "Files", "Files"]);
         }
 
         #[test]
