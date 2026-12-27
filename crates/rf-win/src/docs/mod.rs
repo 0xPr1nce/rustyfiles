@@ -872,6 +872,9 @@ fn rtf(bytes: &[u8]) -> String {
                         "emdash" => put!("—"),
                         "endash" => put!("–"),
                         "bullet" => put!("•"),
+                        "emspace" => put!("\u{2003}"),
+                        "enspace" => put!("\u{2002}"),
+                        "qmspace" => put!("\u{2005}"),
                         "lquote" => put!("‘"),
                         "rquote" => put!("’"),
                         "ldblquote" => put!("“"),
@@ -892,6 +895,8 @@ fn rtf(bytes: &[u8]) -> String {
                         // "\*": a group newer readers know and older ones are told to ignore
                         b'*' => st.skip = true,
                         b'~' => put!("\u{a0}"),
+                        // a hyphen at which the line must not break ("\-" is one that only shows at the end of a line)
+                        b'_' => put!("-"),
                         b'\\' | b'{' | b'}' => {
                             let s = [c];
                             put!(std::str::from_utf8(&s).unwrap_or(""));
@@ -1328,6 +1333,12 @@ mod tests {
         let md = rtf(src);
         assert_eq!(md, "Merhaba **kalın** ve *eğik*\n\nİş €5 {tamam}  \nikinci satır\n\n");
         assert_eq!(kind_of("rtf", br"{\rtf1\ansi"), Some(Kind::Rtf));
+    }
+
+    #[test]
+    fn rtf_keeps_the_hyphens_and_spaces_that_do_not_break() {
+        assert_eq!(rtf(br"{\rtf1\ansi e\_mail, 0532\_123, co\-operate}"), "e-mail, 0532-123, cooperate\n\n");
+        assert_eq!(rtf(br"{\rtf1\ansi a\emspace b\enspace c\qmspace d}"), "a\u{2003}b\u{2002}c\u{2005}d\n\n");
     }
 
     #[test]
