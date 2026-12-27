@@ -1511,13 +1511,14 @@ impl FolderView {
             vec![
                 crate::prompt::Button::new(t!("Düzleştir"), crate::prompt::Kind::Primary, move |_, _, cx| {
                     let dir = dir.clone();
-                    crate::status_center::start(cx, format!("{} {name}", t!("Düzleştiriliyor:")), move |t| {
+                    crate::undo::start_rename(cx, format!("{} {name}", t!("Düzleştiriliyor:")), move |t| {
                         let mut rec = Flattened::default();
-                        let r = flatten(&dir, &t, &mut rec);
+                        let r = flatten(&dir, t, &mut rec);
+                        let moves = rec.moves.clone();
                         if !rec.moves.is_empty() || !rec.removed.is_empty() {
                             crate::undo::push(crate::undo::UndoOp::Flattened { dir: dir.clone(), rec });
                         }
-                        r
+                        (moves, r)
                     });
                     Ok(())
                 }),
