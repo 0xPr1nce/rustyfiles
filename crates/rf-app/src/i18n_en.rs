@@ -1148,6 +1148,7 @@ pub const EN: &[(&str, &str)] = &[
     ("(konu yok)", "(no subject)"),
     ("Kimden", "From"),
     ("Kime", "To"),
+    ("Bilgi (Cc)", "Cc"),
     ("Tarih", "Date"),
     ("İlk 256 KB gösteriliyor", "Showing the first 256 KB"),
     ("Ofset", "Offset"),
