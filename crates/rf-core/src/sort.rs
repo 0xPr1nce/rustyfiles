@@ -604,16 +604,25 @@ fn natural_cmp_inner(collate: Option<fn(char, char) -> Ordering>, a: &str, b: &s
 /// The stem and the extension of a name. The extension starts at the last dot of the last
 /// path part. A dot at the start of that part belongs to the stem so a name such as
 /// .gitignore keeps its whole stem. A name with no such dot has an empty extension.
+/// What stands after the dot of a version number is no extension: "1.10" and "1.9.1" are compared
+/// whole, or the stems "1" and "1.9" would put 1.10 before 1.9.1.
 fn split_name(name: &str) -> (&str, &str) {
     let Some(dot) = name.rfind('.') else { return (name, "") };
     if name[dot + 1..].contains(['/', '\\']) {
         return (name, "");
     }
     let part_start = name[..dot].rfind(['/', '\\']).map_or(0, |slash| slash + 1);
-    if part_start == dot {
+    if part_start == dot || !is_extension(&name[dot + 1..]) {
         return (name, "");
     }
     (&name[..dot], &name[dot + 1..])
+}
+
+/// Letters and digits that begin with a letter ("docx", "mp4"), and the few known extensions that begin with a digit. Not "10",
+/// "3-beta" or "1b" (the end of a version number), nor " Smith".
+fn is_extension(ext: &str) -> bool {
+    const FROM_A_DIGIT: [&str; 6] = ["7z", "3gp", "3g2", "3ds", "3mf", "3dm"];
+    (ext.starts_with(char::is_alphabetic) && ext.chars().all(char::is_alphanumeric)) || FROM_A_DIGIT.iter().any(|e| ext.eq_ignore_ascii_case(e))
 }
 
 /// One part of a name in [`natural_cmp`] order. Parts that weigh the same compare equal
@@ -1269,6 +1278,27 @@ mod tests {
         assert_eq!(natural_cmp("a.z", "a.a"), Ordering::Greater);
         // a leading dot belongs to the stem
         assert_eq!(natural_cmp(".gitignore", ".gitattributes"), Ordering::Greater);
+    }
+
+    #[test]
+    fn version_numbers_keep_their_order_beside_extensions() {
+        let sorted = |names: &[&'static str]| {
+            let mut v = names.to_vec();
+            v.sort_by(|a, b| natural_cmp(a, b));
+            // the prepared keys of a whole listing say the same as the comparison of two names
+            for w in v.windows(2) {
+                let k = NameKeys::new(w.iter().copied());
+                assert_eq!(k.cmp(0, 1), Ordering::Less, "{w:?}");
+            }
+            v
+        };
+        assert_eq!(sorted(&["1.10", "1.9.1", "1.9", "1.2"]), ["1.2", "1.9", "1.9.1", "1.10"]);
+        assert_eq!(sorted(&["1.10-beta", "1.9.1-beta"]), ["1.9.1-beta", "1.10-beta"]);
+        assert_eq!(sorted(&["1.10b", "1.9.1b"]), ["1.9.1b", "1.10b"]);
+        assert_eq!(sorted(&["app-1.10.exe", "app-1.9.1.exe", "app-1.9.exe"]), ["app-1.9.exe", "app-1.9.1.exe", "app-1.10.exe"]);
+        assert_eq!(sorted(&["disk.010", "disk.002", "disk.001"]), ["disk.001", "disk.002", "disk.010"]);
+        // the known extensions that begin with a digit are extensions
+        assert_eq!(sorted(&["CO-001-old.7z", "CO-001.7z"]), ["CO-001.7z", "CO-001-old.7z"]);
     }
 
     #[test]
