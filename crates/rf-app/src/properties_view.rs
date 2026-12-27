@@ -1576,7 +1576,15 @@ impl PropsView {
                 },
             ],
         )];
-        out.push(if cloud_mount {
+        out.push(if d.no_media {
+            card(
+                p,
+                vec![
+                    row(p, t!("Durum"), if cfg!(target_os = "linux") { t!("Not mounted") } else { t!("Sürücüde medya yok") }.to_string()),
+                    row(p, t!("Kapasite"), if d.total > 0 { bytes(d.total) } else { "—".into() }),
+                ],
+            )
+        } else if cloud_mount {
             card(p, vec![div().py(px(7.)).text_sm().text_color(p.text_secondary).child(t!("Bulut kotası için Google One’a bakın")).into_any_element()])
         } else { card(
             p,
@@ -1603,7 +1611,7 @@ impl PropsView {
                     .into_any_element(),
             ],
         ) });
-        if !cloud_mount && d.kind != DriveKind::Network && d.kind != DriveKind::Optical {
+        if !d.no_media && !cloud_mount && d.kind != DriveKind::Network && d.kind != DriveKind::Optical {
             let letter = d.letter;
             out.push(
                 link_button(p, "cleanup", L::Eraser, t!("Disk Temizleme…"))

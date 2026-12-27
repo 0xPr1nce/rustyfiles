@@ -13541,14 +13541,16 @@ impl FolderView {
                                 .w(px(DL_BAR))
                                 .flex_shrink_0()
                                 .h(px(if cloud_mount { 24. } else { 14. }))
-                                .when(!cloud_mount, |bar| bar.bg(p.pressed).child(div().h_full().bg(bar_color).w(relative(frac))))
+                                .when(!cloud_mount && !d.no_media, |bar| bar.bg(p.pressed).child(div().h_full().bg(bar_color).w(relative(frac))))
                                 .when(cloud_mount, |bar| bar.text_color(p.text_secondary).child(t!("Bulut kotası için Google One’a bakın"))),
                         )
                         .child(sized(if !cloud_mount && d.total > 0 { format::size(d.total) } else { String::new() }))
-                        .child(sized(if !cloud_mount && d.total > 0 { format::size(d.free) } else { String::new() }).text_color(p.text_secondary))
+                        .child(sized(if d.no_media { if cfg!(target_os = "linux") { t!("Not mounted") } else { t!("Sürücüde medya yok") }.to_string() } else if !cloud_mount && d.total > 0 { format::size(d.free) } else { String::new() }).text_color(p.text_secondary))
                         .child(div().w(px(DL_FS)).flex_shrink_0().pl_2().whitespace_nowrap().text_color(p.text_secondary).child(d.fs.clone()))
                         // where the space goes, as its own tab, as on the card
-                        .child(
+                        .child(if d.no_media {
+                            div().size(px(24.)).flex_shrink_0().into_any_element()
+                        } else {
                             div()
                                 .id(("drive-usage", i))
                                 .size(px(24.))
@@ -13563,8 +13565,9 @@ impl FolderView {
                                     cx.stop_propagation();
                                     cx.emit(FolderEvent::OpenInNewTab(Location::DiskUsage(usage_root.clone())))
                                 }))
-                                .child(Icon::new(L::ChartPie).size(icon::SM).text_color(p.text_secondary)),
-                        )
+                                .child(Icon::new(L::ChartPie).size(icon::SM).text_color(p.text_secondary))
+                                .into_any_element()
+                        })
                         .when(picked(drive_tile.0, drive_tile.1, &root), |d| d.bg(p.selection).border_color(p.accent).child(home_reveal_probe(home_probe_view.clone())))
                         .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.home_tile_click(root.clone(), ev, cx)))
                         .on_mouse_down(
@@ -13607,7 +13610,7 @@ impl FolderView {
                                             .tooltip(move |_, cx| rf_ui::tooltip::text(&tip, cx))
                                             .when(crate::i18n::active().is_rtl(), |d| d.flex()).child(full)
                                     })
-                                    .when(!cloud_mount, |tile| tile.child(
+                                    .when(!cloud_mount && !d.no_media, |tile| tile.child(
                                         div()
                                             .h(px(6.))
                                             .w_full()
@@ -13625,28 +13628,39 @@ impl FolderView {
                                             .whitespace_nowrap()
                                             .text_xs()
                                             .text_color(p.text_secondary)
-                                            .child(div().min_w_0().overflow_hidden().text_ellipsis().child(if cloud_mount { t!("Bulut kotası için Google One’a bakın").to_string() } else if d.total > 0 { crate::rtl::capacity_line(&format::size(d.free), t!("boş"), &format::size(d.total)) } else { String::new() }))
-                                            .when(!cloud_mount && d.total > 0, |r| r.child(div().flex_shrink_0().child(format!("{}%", (frac * 100.).round() as u32)))),
+                                            .child(div().min_w_0().overflow_hidden().text_ellipsis().child(if d.no_media {
+                                                let status = if cfg!(target_os = "linux") { t!("Not mounted") } else { t!("Sürücüde medya yok") };
+                                                if d.total > 0 { format!("{} · {}", format::size(d.total), status) } else { status.to_string() }
+                                            } else if cloud_mount {
+                                                t!("Bulut kotası için Google One’a bakın").to_string()
+                                            } else if d.total > 0 {
+                                                crate::rtl::capacity_line(&format::size(d.free), t!("boş"), &format::size(d.total))
+                                            } else {
+                                                String::new()
+                                            }))
+                                            .when(!cloud_mount && !d.no_media && d.total > 0, |r| r.child(div().flex_shrink_0().child(format!("{}%", (frac * 100.).round() as u32)))),
                                     ),
                             )
                             // where the space goes, as its own tab (the card itself opens the drive)
-                            .child(
-                                div()
-                                    .id(("drive-usage", i))
-                                    .size(px(28.))
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(theme::RADIUS_SM)
-                                    .hover(|s| s.bg(p.hover))
-                                    .tooltip(|_, cx| rf_ui::tooltip::label(t!("Disk kullanımını göster"), cx))
-                                    .on_click(cx.listener(move |_, _, _, cx| {
-                                        cx.stop_propagation();
-                                        cx.emit(FolderEvent::OpenInNewTab(Location::DiskUsage(usage_root.clone())))
-                                    }))
-                                    .child(Icon::new(L::ChartPie).size(icon::MD).text_color(p.text_secondary)),
-                            ),
+                            .when(!d.no_media, |c| {
+                                c.child(
+                                    div()
+                                        .id(("drive-usage", i))
+                                        .size(px(28.))
+                                        .flex_shrink_0()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(theme::RADIUS_SM)
+                                        .hover(|s| s.bg(p.hover))
+                                        .tooltip(|_, cx| rf_ui::tooltip::label(t!("Disk kullanımını göster"), cx))
+                                        .on_click(cx.listener(move |_, _, _, cx| {
+                                            cx.stop_propagation();
+                                            cx.emit(FolderEvent::OpenInNewTab(Location::DiskUsage(usage_root.clone())))
+                                        }))
+                                        .child(Icon::new(L::ChartPie).size(icon::MD).text_color(p.text_secondary)),
+                                )
+                            }),
                     )
                     .when(picked(drive_tile.0, drive_tile.1, &root), |d| d.bg(p.selection).border_color(p.accent).child(home_reveal_probe(home_probe_view.clone())))
                     .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.home_tile_click(root.clone(), ev, cx)))
