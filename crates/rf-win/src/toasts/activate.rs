@@ -138,7 +138,8 @@ pub fn parse_guid(text: &str) -> Option<GUID> {
         s
     };
     let b = s.as_bytes();
-    if b.len() != 36 || b[8] != b'-' || b[13] != b'-' || b[18] != b'-' || b[23] != b'-' {
+    // (cut by bytes below: a letter of more than one, in a broken registration, would end the program)
+    if !s.is_ascii() || b.len() != 36 || b[8] != b'-' || b[13] != b'-' || b[18] != b'-' || b[23] != b'-' {
         return None;
     }
     let data1 = u32::from_str_radix(&s[0..8], 16).ok()?;
