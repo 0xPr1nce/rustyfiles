@@ -2063,7 +2063,7 @@ pub fn main() {
     if let Some(gid) = &hd_follow {
         let _ = ipc_tx.unbounded_send(format!("{}{gid}", hyperdownload::FOLLOW_PREFIX));
     }
-    {
+    if !more_folders.checks.is_empty() {
         let tx = ipc_tx.clone();
         let _ = std::thread::Builder::new().name("rf-more-folders".into()).spawn(move || {
             more_folders.each_folder(|folder| {

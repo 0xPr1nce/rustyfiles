@@ -242,6 +242,13 @@ struct SharedThumbs {
     bytes: usize,
 }
 static SHARED_THUMBS: Mutex<Option<SharedThumbs>> = Mutex::new(None);
+
+/// Lets the kept thumbnails go: rustyfiles has stood in the tray without a window for a while. The next window reads them from the disk.
+pub(crate) fn drop_shared_thumbs() {
+    let old = SHARED_THUMBS.lock().ok().and_then(|mut t| t.take());
+    drop(old);
+}
+
 const SHARED_THUMBS_BYTES: usize = 48 << 20;
 
 fn shared_thumb(key: u64) -> Option<(Arc<RenderImage>, usize)> {
