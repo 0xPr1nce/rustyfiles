@@ -2115,7 +2115,7 @@ impl StartView {
                         div()
                             .id("start-results")
                             .h_full()
-                            .when(has_pane, |d| d.w(px(rf_win::dock::startpane::LIST_W)).flex_shrink_0())
+                            .when(has_pane, |d| d.w(px(rf_win::dock::startpane::list_w(self.dims.w))).flex_shrink_0())
                             .when(!has_pane, |d| d.flex_1())
                             .min_h_0()
                             .overflow_y_scroll()
