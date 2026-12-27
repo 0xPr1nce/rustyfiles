@@ -178,6 +178,32 @@ fn h264_pcm_bluray_m2ts() {
     check_clip("t_h264_lpcm24.m2ts", H264, a, M2TS, Expect { video: V, audio: Some((is_codec("pcm24"), 48000, 2, Bytes::Header(4), 1)) });
 }
 
+/// A Blu-ray has its channels in an order of its own, and one channel more where their number is odd: every sample is where ffmpeg has it.
+#[test]
+fn bluray_channels_are_in_the_usual_order() {
+    if !have_ffmpeg() {
+        eprintln!("skipped: ffmpeg not found");
+        return;
+    }
+    for layout in ["mono", "stereo", "3.0", "5.0(side)", "5.1(side)", "7.0", "7.1"] {
+        // (each channel another tone)
+        let n = match layout { "mono" => 1, "stereo" => 2, "3.0" => 3, "5.0(side)" => 5, "5.1(side)" => 6, "7.0" => 7, _ => 8 };
+        let tones: Vec<String> = (0..n).map(|c| format!("0.4*sin({}*t)", 1000 + 700 * c)).collect();
+        let source = format!("aevalsrc={}:c={layout}:s=48000:d=1", tones.join("|"));
+        let clip = temp_dir().join(format!("t_bluray_{layout}.m2ts"));
+        let made = std::process::Command::new("ffmpeg").args(["-y", "-v", "error", "-f", "lavfi", "-i", &source, "-c:a", "pcm_bluray"]).args(M2TS).arg(&clip).status().unwrap();
+        assert!(made.success(), "{layout}");
+        let mut dec = rustdecoder::audio::AudioDecoder::open(&clip).unwrap().expect("a sound track");
+        assert_eq!(dec.info().channels, n, "{layout}");
+        assert!((dec.info().duration - dec.first_pts() - 1.0).abs() < 0.02, "{layout}: {} s", dec.info().duration);
+        let ours = dec.decode_all().unwrap().1;
+        let raw = std::process::Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(&clip).args(["-f", "f32le", "-"]).output().unwrap().stdout;
+        let theirs: Vec<f32> = raw.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+        assert_eq!(ours.len(), theirs.len(), "{layout}: length");
+        assert!(ours == theirs, "{layout}: samples");
+    }
+}
+
 #[test]
 fn h264_mp3_ts() {
     let a = &["-c:a", "libmp3lame", "-b:a", "128k"];
