@@ -7069,7 +7069,9 @@ impl Workspace {
             return None;
         }
         let clear_sel = self.search_hist_sel == Some(history.len());
-        let mut list = rf_ui::tokens::raised(v_flex()).absolute().top(px(38.)).left_0().right_0().py_1().bg(p.card_bg).border_color(p.border);
+        let mut list = rf_ui::tokens::raised(v_flex()).absolute().top(px(38.)).left_0().right_0().py_1().bg(p.card_bg).border_color(p.border)
+            // (a press on a row is not one on the pane under the list, which would come to the front and be searched instead)
+            .occlude();
         let row = |id: ElementId| h_flex().id(id).mx_1().px_2().h(px(28.)).gap_2().items_center().rounded(theme::RADIUS_SM).text_sm().hover(|s| s.bg(p.hover)).cursor_pointer();
         for (i, q) in history.into_iter().enumerate() {
             let query = q.clone();
@@ -7118,6 +7120,8 @@ impl Workspace {
             .top(px(38.))
             .left_0()
             .right_0()
+            // (a press on a row is not one on the pane under the list, which would come to the front and open the folder there)
+            .occlude()
             .py_1()
             .rounded(theme::RADIUS)
             .bg(p.card_bg)
