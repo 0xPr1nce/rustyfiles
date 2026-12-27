@@ -171,9 +171,14 @@ fn takes_files(exec: &str) -> bool {
     split_exec(exec).iter().any(|w| ["%f", "%F", "%u", "%U"].iter().any(|c| w.contains(c)))
 }
 
+/// The language names are shown in: the first of the variables that says one (an empty one is as good as not set).
+fn language(var: impl Fn(&str) -> Option<String>) -> String {
+    ["LC_ALL", "LC_MESSAGES", "LANG"].iter().filter_map(|k| var(k)).find(|v| !v.is_empty()).unwrap_or_default()
+}
+
 /// Every application of the data folders, each desktop id once (the first folder's wins; `a/b.desktop` is `a-b.desktop`).
 fn all_apps(dirs: &Dirs) -> Vec<Entry> {
-    let lang = std::env::var("LC_ALL").or_else(|_| std::env::var("LC_MESSAGES")).or_else(|_| std::env::var("LANG")).unwrap_or_default();
+    let lang = language(|k| std::env::var(k).ok());
     let mut seen: Vec<String> = Vec::new();
     let mut out = Vec::new();
     for d in &dirs.data {
@@ -314,7 +319,7 @@ pub(crate) fn open_as(mime: &str, path: &Path) -> bool {
 fn apps_for_mime(mime: &str, dirs: &Dirs) -> Vec<Entry> {
     let types = with_parents(mime, &dirs.data);
     let lists = MimeApps::read(dirs);
-    let lang = std::env::var("LC_ALL").or_else(|_| std::env::var("LC_MESSAGES")).or_else(|_| std::env::var("LANG")).unwrap_or_default();
+    let lang = language(|k| std::env::var(k).ok());
 
     let mut ids: Vec<String> = Vec::new();
     let push = |id: &str, ids: &mut Vec<String>| {
@@ -773,6 +778,14 @@ mod tests {
         let new = with_default("[Default Applications]\nvideo/mp4=mpv.desktop\n\n[Added Associations]\n", "image/png", "viewer.desktop");
         assert_eq!(new, "[Default Applications]\nvideo/mp4=mpv.desktop\nimage/png=viewer.desktop;\n\n[Added Associations]\nimage/png=viewer.desktop;\n");
         assert_eq!(with_default("", "image/png", "v.desktop"), "[Default Applications]\nimage/png=v.desktop;\n\n[Added Associations]\nimage/png=v.desktop;\n");
+    }
+
+    #[test]
+    fn an_empty_language_variable_is_passed_over() {
+        let of = |vars: &[(&str, &str)]| language(|k| vars.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string()));
+        assert_eq!(of(&[("LC_ALL", ""), ("LANG", "tr_TR.UTF-8")]), "tr_TR.UTF-8");
+        assert_eq!(of(&[("LC_MESSAGES", "de_DE.UTF-8"), ("LANG", "tr_TR.UTF-8")]), "de_DE.UTF-8");
+        assert_eq!(of(&[]), "");
     }
 
     #[test]
