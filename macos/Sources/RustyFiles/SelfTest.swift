@@ -277,6 +277,48 @@ enum SelfTest {
             .link(name: "Apps", target: "/Applications"),
         ], "a browser's bookmark file is read, its toolbar folder first")
         check(Bookmarks.parse(Bookmarks.toHTML(marks)) == marks, "the bookmarks bar is written as a bookmark file that reads back the same")
+        do {
+            let linkWithIcon = Bookmark.link(name: "Docs", target: "/tmp/docs", icon: "star")
+            let folderWithIcon = Bookmark.folder(name: "Work", children: [linkWithIcon], icon: "code")
+            let encoder = JSONEncoder(), decoder = JSONDecoder()
+            let encoded = try? encoder.encode([linkWithIcon, folderWithIcon])
+            let decoded = encoded.flatMap { try? decoder.decode([Bookmark].self, from: $0) }
+            check(decoded == [linkWithIcon, folderWithIcon] && decoded?[0].customIcon == "star" && decoded?[1].customIcon == "code",
+                  "bookmarks with custom icons round-trip through JSON (issue 4065)")
+
+            let legacyJSON = Data(#"[{"kind":"link","name":"Old","target":"/tmp/old"},{"kind":"folder","name":"Group","children":[]}]"#.utf8)
+            let legacy = try? decoder.decode([Bookmark].self, from: legacyJSON)
+            check(legacy?.count == 2 && legacy?[0].customIcon == nil && legacy?[1].customIcon == nil,
+                  "legacy bookmarks JSON without icon decodes with nil customIcon (issue 4065)")
+
+            let defaultJSON = (try? encoder.encode(Bookmark.link(name: "Plain", target: "/tmp/plain"))).flatMap { String(data: $0, encoding: .utf8) }
+            check(defaultJSON != nil && defaultJSON?.contains("\"icon\"") == false,
+                  "encoding a default bookmark omits the icon key (issue 4065)")
+
+            check(linkWithIcon.renamed("Notes").customIcon == "star" && folderWithIcon.renamed("Projects").customIcon == "code",
+                  "renaming a bookmark preserves its custom icon (issue 4065)")
+            check(linkWithIcon.withIcon(nil).customIcon == nil && linkWithIcon.withIcon("").customIcon == nil,
+                  "withIcon(nil) and withIcon(\"\") reset custom icon to default (issue 4065)")
+
+            let bmDir = root.appendingPathComponent("bm-dir")
+            let bmFile = root.appendingPathComponent("bm-file.txt")
+            try? fm.createDirectory(at: bmDir, withIntermediateDirectories: true)
+            try? "x".write(to: bmFile, atomically: true, encoding: .utf8)
+            check(BookmarksBar.resolvedIcon(for: linkWithIcon) == "star"
+                  && BookmarksBar.resolvedIcon(for: folderWithIcon) == "code"
+                  && BookmarksBar.resolvedIcon(for: .link(name: "Dir", target: bmDir.path)) == "folder"
+                  && BookmarksBar.resolvedIcon(for: .link(name: "File", target: bmFile.path)) == "file"
+                  && BookmarksBar.resolvedIcon(for: .link(name: "Web", target: "https://example.com")) == "globe"
+                  && BookmarksBar.resolvedIcon(for: .folder(name: "Grp", children: [])) == "folder-open",
+                  "BookmarksBar.resolvedIcon uses custom icon or falls back to default (issue 4065)")
+
+            let missingIcons = Bookmark.iconChoices.map(\.name).filter { name in
+                let img = Icons.named(name)
+                return img.size.width <= 0 || img.size.height <= 0 || img.representations.isEmpty
+            }
+            check(Bookmark.iconChoices.count == 20 && missingIcons.isEmpty,
+                  "every Bookmark.iconChoices entry resolves to a non-empty icon (issue 4065)")
+        }
         check(GitRepo.isValidBranchName("feature/new-look") && !GitRepo.isValidBranchName("bad name")
               && !GitRepo.isValidBranchName("a..b") && !GitRepo.isValidBranchName("-x") && !GitRepo.isValidBranchName("x.lock"),
               "a branch name is checked as git does")
