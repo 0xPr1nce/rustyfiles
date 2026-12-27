@@ -1108,12 +1108,17 @@ struct DocxCx {
     /// numId → abstractNumId, and (abstractNumId, level) → (numFmt, start)
     nums: HashMap<String, String>,
     levels: HashMap<(String, u32), (String, u32)>,
+    /// (numId, level) → the number that numbering begins with again, whatever the lists before it counted (`startOverride`)
+    restarts: HashMap<(String, u32), u32>,
+    /// The numberings met so far, and (abstractNumId, level) → the number the next item has
+    begun: std::collections::HashSet<String>,
+    next: HashMap<(String, u32), u32>,
     lost: Lost,
 }
 
 pub fn docx(bytes: &[u8]) -> anyhow::Result<Document> {
     let zip = open_zip(bytes)?;
-    let mut cx = DocxCx { zip, rels: HashMap::new(), styles: HashMap::new(), style_nums: HashMap::new(), nums: HashMap::new(), levels: HashMap::new(), lost: Lost::default() };
+    let mut cx = DocxCx { zip, rels: HashMap::new(), styles: HashMap::new(), style_nums: HashMap::new(), nums: HashMap::new(), levels: HashMap::new(), restarts: HashMap::new(), begun: Default::default(), next: HashMap::new(), lost: Lost::default() };
     if zip_read(&mut cx.zip, "EncryptedPackage").is_some() || zip_read(&mut cx.zip, "\u{6}DataSpaces/DataSpaceMap").is_some() {
         bail!("the document is protected with a password");
     }
@@ -1155,6 +1160,12 @@ pub fn docx(bytes: &[u8]) -> anyhow::Result<Document> {
             }
             for n in d.descendants().filter(|n| is_el(*n, "num")) {
                 let id = attr(n, "numId").unwrap_or("").to_string();
+                for o in n.children().filter(|c| is_el(*c, "lvlOverride")) {
+                    let level = attr(o, "ilvl").and_then(|v| v.parse().ok()).unwrap_or(0);
+                    if let Some(first) = o.children().find(|c| is_el(*c, "startOverride")).and_then(|c| attr(c, "val")).and_then(|v| v.parse().ok()) {
+                        cx.restarts.insert((id.clone(), level), first);
+                    }
+                }
                 if let Some(a) = n.children().find(|c| is_el(*c, "abstractNumId")).and_then(|c| attr(c, "val")) {
                     cx.nums.insert(id, a.to_string());
                 }
@@ -1283,24 +1294,34 @@ fn docx_paragraph(p: roxmltree::Node<'_, '_>, out: &mut Vec<Block>, lists: &mut 
     // the paragraph's text, then its pictures
     let list_info = num_id.filter(|id| id != "0").map(|id| {
         let aid = cx.nums.get(&id).cloned().unwrap_or_default();
-        let (fmt, start) = cx.levels.get(&(aid, ilvl)).cloned().unwrap_or(("bullet".to_string(), 1));
-        (!matches!(fmt.as_str(), "bullet" | "none"), start)
+        let (fmt, start) = cx.levels.get(&(aid.clone(), ilvl)).cloned().unwrap_or(("bullet".to_string(), 1));
+        (!matches!(fmt.as_str(), "bullet" | "none"), start, id, aid)
     });
-    if let (Some((ordered, start)), None) = (list_info, heading) {
+    if let (Some((ordered, start, id, aid)), None) = (list_info, heading) {
         if spans_blank(&spans) && images.is_empty() {
             return;
         }
+        // the number Word shows: a list goes on counting after the paragraphs between its items, and a deeper level begins anew
+        if cx.begun.insert(id.clone()) {
+            for ((_, level), first) in cx.restarts.iter().filter(|((of, _), _)| *of == id) {
+                cx.next.insert((aid.clone(), *level), *first);
+            }
+        }
+        cx.next.retain(|(of, level), _| *of != aid || *level <= ilvl);
+        let next = cx.next.entry((aid, ilvl)).or_insert(start);
+        let number = *next;
+        *next = next.saturating_add(1);
         // adjust the stack to this level
         while lists.last().is_some_and(|l| l.level > ilvl) {
             let n = lists.len() - 1;
             close_lists(lists, n, out);
         }
-        if lists.last().is_some_and(|l| l.level == ilvl && l.ordered != ordered) {
+        if lists.last().is_some_and(|l| l.level == ilvl && (l.ordered != ordered || ordered && l.start.saturating_add(l.items.len() as u32) != number)) {
             let n = lists.len() - 1;
             close_lists(lists, n, out);
         }
         if lists.last().is_none_or(|l| l.level < ilvl) {
-            lists.push(ListBuild { level: ilvl, ordered, start, items: Vec::new() });
+            lists.push(ListBuild { level: ilvl, ordered, start: number, items: Vec::new() });
         }
         let mut item = Vec::new();
         if !spans_blank(&spans) {
