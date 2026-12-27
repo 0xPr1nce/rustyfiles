@@ -278,14 +278,14 @@ impl VolumeWriter {
         };
         let mut renamed = 0;
         let mut rename_all = || -> io::Result<()> {
-            // a single part takes the archive's own name, found free at the start
+            // Check the whole set before moving any part. Even a single part can find its name taken since the start (#2241).
             if names.len() > 1 {
                 if let Some((_, taken)) = names.iter().find(|(_, to)| fs::symlink_metadata(to).is_ok()) {
                     return Err(io::Error::new(io::ErrorKind::AlreadyExists, cannot_save(taken)));
                 }
             }
             for (from, to) in &names {
-                fs::rename(from, to).map_err(|e| at_path(e, to))?;
+                crate::rename_new(from, to).map_err(|e| at_path(e, to))?;
                 renamed += 1;
             }
             Ok(())
@@ -516,6 +516,12 @@ mod tests {
         assert!(w.finish().is_err());
         assert_eq!(names_in(&dir), ["a.zip.002"]);
         assert_eq!(fs::read(dir.join("a.zip.002")).unwrap(), b"older set");
+        let mut single = VolumeWriter::new(&path, 100).unwrap();
+        single.write_all(b"fits").unwrap();
+        fs::write(&path, b"taken").unwrap();
+        assert!(single.finish().is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"taken");
+        assert_eq!(names_in(&dir), ["a.zip", "a.zip.002"]);
         let _ = fs::remove_dir_all(&dir);
     }
 

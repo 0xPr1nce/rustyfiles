@@ -58,7 +58,8 @@ pub(crate) fn convert(
     let name = archive.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let (stem, _) = split_name(&name);
     let stem = if stem.is_empty() { "Arşiv" } else { stem };
-    let dest = unique_path(&dir.join(format!("{stem}.{}", format.extension())), true);
+    let requested = dir.join(format!("{stem}.{}", format.extension()));
+    let dest = unique_path(&requested, true);
     let part_path = crate::part_path(&dest);
     // listed first, so names are checked before anything is written; a 7z needs the list too (a tar is read twice for it)
     let (list, total, base) = match &src {
@@ -117,10 +118,10 @@ pub(crate) fn convert(
     });
     drop(part);
     let res = res.and_then(|()| {
-        fs::rename(&part_path, &dest).with_context(|| crate::tr::tr("Arşiv kaydedilemedi: {path}").replace("{path}", &dest.display().to_string()))
+        crate::rename_free(&part_path, &requested, true).with_context(|| crate::tr::tr("Arşiv kaydedilemedi: {path}").replace("{path}", &dest.display().to_string()))
     });
     match res {
-        Ok(()) => {
+        Ok(dest) => {
             s.done = s.total.saturating_sub(s.base);
             s.packed = None;
             s.emit(true);
@@ -159,9 +160,9 @@ fn through_folder(
     let name = archive.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let (stem, _) = split_name(&name);
     let stem = if stem.is_empty() { "Arşiv" } else { stem };
-    let dest = unique_path(&dir.join(format!("{stem}.{}", format.extension())), true);
-    compress_with(&sources, &dest, format, level, &CompressOptions::default(), &mut |p| half(p, true), cancelled)?;
-    Ok(dest)
+    let dest = dir.join(format!("{stem}.{}", format.extension()));
+    let made = compress_with(&sources, &dest, format, level, &CompressOptions::default(), &mut |p| half(p, true), cancelled)?;
+    Ok(made.path)
 }
 
 /// What the members are read from.
