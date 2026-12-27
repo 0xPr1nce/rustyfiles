@@ -61,9 +61,19 @@ fn remove_link_or_dir(p: &Path) -> std::io::Result<()> {
 
 /// Walks `root` without following links: files (including links to files), folder links,
 /// and real folders in walk order (parents before children).
-fn walk(root: &Path, files: &mut Vec<PathBuf>, links: &mut Vec<PathBuf>, dirs: &mut Vec<PathBuf>) -> std::io::Result<()> {
+/// Lists all under `root`. Pause and Cancel count here too, and the card names the folder being read (issue 6814: on a busy hard disk
+/// the list took minutes, with neither); after a cancel the list is not whole.
+fn walk(root: &Path, files: &mut Vec<PathBuf>, links: &mut Vec<PathBuf>, dirs: &mut Vec<PathBuf>, tracker: &Tracker) -> std::io::Result<()> {
     let mut stack = vec![root.to_path_buf()];
+    let mut told = std::time::Instant::now();
     while let Some(d) = stack.pop() {
+        if tracker.stopped() {
+            return Ok(());
+        }
+        if told.elapsed() >= std::time::Duration::from_millis(500) {
+            told = std::time::Instant::now();
+            (tracker.on_progress)(1000, 0, d.file_name().map(|n| n.to_string_lossy().into_owned()));
+        }
         for e in std::fs::read_dir(&d)? {
             let e = e?;
             let m = e.metadata()?;
@@ -141,7 +151,11 @@ fn delete_inner(paths: &[PathBuf], tracker: Arc<Tracker>, threads: usize, shell_
             if dir_attr(&m) { links.push(p.clone()) } else { files.push(p.clone()) }
         } else if m.is_dir() {
             let (mut f, mut l, mut d) = (Vec::new(), Vec::new(), Vec::new());
-            if walk(p, &mut f, &mut l, &mut d).is_err() {
+            let listed = walk(p, &mut f, &mut l, &mut d, &tracker);
+            if tracker.cancel.load(Ordering::Relaxed) {
+                return Ok(false);
+            }
+            if listed.is_err() {
                 // can't list it all (access denied somewhere): the shell handles the whole item
                 to_shell.push(p.clone());
                 continue;
@@ -273,6 +287,22 @@ mod tests {
         assert!(delete_permanent(&[victim.clone(), lone.clone()], tracker(), 8).unwrap());
         assert!(!victim.exists() && !lone.exists());
         assert_eq!(std::fs::read(keep.join("önemli.txt")).unwrap(), b"dokunma");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_cancel_ends_the_listing_and_nothing_is_deleted() {
+        let base = std::env::temp_dir().join(format!("rf-fastdel-list-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("a/b")).unwrap();
+        std::fs::write(base.join("a/b/f.txt"), b"x").unwrap();
+        let t = tracker();
+        t.cancel.store(true, Ordering::Relaxed);
+        let (mut files, mut links, mut dirs) = (Vec::new(), Vec::new(), Vec::new());
+        walk(&base, &mut files, &mut links, &mut dirs, &t).unwrap();
+        assert!(files.is_empty() && dirs.is_empty(), "no folder is read after the cancel");
+        assert!(!delete_permanent(&[base.clone()], t, 2).unwrap());
+        assert!(base.join("a/b/f.txt").exists());
         let _ = std::fs::remove_dir_all(&base);
     }
 
