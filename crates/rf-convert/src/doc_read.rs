@@ -1413,6 +1413,13 @@ fn docx_runs(parent: roxmltree::Node<'_, '_>, style: &Style, spans: &mut Vec<Spa
                             _ => {}
                         },
                         "drawing" | "pict" | "object" => docx_picture(c, images, cx),
+                        // (Word writes a group of pictures or a text box twice, for itself and for older programs: one is read)
+                        "AlternateContent" => {
+                            let one = c.children().find(|x| is_el(*x, "Choice")).or_else(|| c.children().find(|x| is_el(*x, "Fallback")));
+                            for d in one.into_iter().flat_map(|x| x.children()).filter(|d| matches!(d.tag_name().name(), "drawing" | "pict" | "object")) {
+                                docx_picture(d, images, cx);
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -1780,6 +1787,23 @@ mod tests {
         assert_eq!(spans_text(p), "one\n\ntwo".replace("\n\n", "\n"));
         let Block::Para(p) = &d.blocks[1] else { panic!() };
         assert_eq!(spans_text(p), "three    4");
+    }
+
+    #[test]
+    fn the_pictures_of_a_group_in_a_word_file_are_read_once() {
+        use std::io::Write as _;
+        let mut png = Cursor::new(Vec::new());
+        image::RgbaImage::new(3, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let o = zip::write::SimpleFileOptions::default();
+        z.start_file("word/media/a.png", o).unwrap();
+        z.write_all(png.get_ref()).unwrap();
+        z.start_file("word/_rels/document.xml.rels", o).unwrap();
+        z.write_all(b"<Relationships><Relationship Id=\"r1\" Target=\"media/a.png\"/></Relationships>").unwrap();
+        z.start_file("word/document.xml", o).unwrap();
+        z.write_all(b"<w:document xmlns:w=\"w\" xmlns:mc=\"mc\" xmlns:a=\"a\" xmlns:r=\"r\" xmlns:v=\"v\"><w:body><w:p><w:r><mc:AlternateContent><mc:Choice><w:drawing><a:blip r:embed=\"r1\"/></w:drawing></mc:Choice><mc:Fallback><w:pict><v:imagedata r:id=\"r1\"/></w:pict></mc:Fallback></mc:AlternateContent></w:r></w:p></w:body></w:document>").unwrap();
+        let d = docx(&z.finish().unwrap().into_inner()).unwrap();
+        assert!(matches!(&d.blocks[..], [Block::Image(i)] if i.width == 3), "{:?}", d.blocks);
     }
 
     #[test]
