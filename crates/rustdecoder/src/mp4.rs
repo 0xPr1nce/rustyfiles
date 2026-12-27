@@ -174,7 +174,7 @@ pub enum Codec {
     Hevc { config: Vec<u8> },
     /// AAC; the AudioSpecificConfig from `esds`.
     Aac { config: Vec<u8> },
-    /// VP9 (Matroska / WebM); the optional `CodecPrivate` (usually empty).
+    /// VP9; the optional `CodecPrivate` of Matroska / WebM (usually empty), nothing in MP4.
     Vp9 { config: Vec<u8> },
     /// AV1 (Matroska / WebM); the `av1C` payload.
     Av1 { config: Vec<u8> },
@@ -877,6 +877,8 @@ fn parse_stsd(b: &[u8], t: &mut Track) -> Result<()> {
                 b"avc1" | b"avc3" => child(&kids, b"avcC").map_or(Codec::Other, |x| Codec::H264 { config: x.to_vec() }),
                 b"hvc1" | b"hev1" => child(&kids, b"hvcC").map_or(Codec::Other, |x| Codec::Hevc { config: x.to_vec() }),
                 b"av01" => child(&kids, b"av1C").map_or(Codec::Other, |x| Codec::Av1 { config: x.to_vec() }),
+                // (the stream says all its decoder needs; what `vpcC` repeats is not what WebM keeps here)
+                b"vp09" => Codec::Vp9 { config: Vec::new() },
                 _ => Codec::Other,
             };
         }

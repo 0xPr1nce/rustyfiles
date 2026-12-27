@@ -101,6 +101,25 @@ fn vp9_opus_in_webm() {
 }
 
 #[test]
+fn vp9_aac_in_mp4() {
+    if !have_ffmpeg() {
+        eprintln!("skipped: ffmpeg not found");
+        return;
+    }
+    let clip = make_av("mp4_vp9_aac.mp4", VP9, &["-c:a", "aac", "-b:a", "96k"], &["-f", "mp4"]);
+    let mut f = File::open(&clip).unwrap();
+    let movie = rustdecoder::container::read(&mut f).unwrap();
+    let v = movie.video().expect("video track");
+    assert!(matches!(v.codec, Codec::Vp9 { .. }), "{:?}", v.codec);
+    compare_track(&clip, v, "v:0");
+    let mut buf = Vec::new();
+    for i in 0..v.samples.len() {
+        v.read_sample(&mut f, i, &mut buf).unwrap();
+        assert_eq!(buf[0] >> 6, 2, "VP9 frame marker, sample {i}");
+    }
+}
+
+#[test]
 fn vp9_vorbis_in_webm() {
     check_clip("webm_vp9_vorbis.webm", VP9, &["-c:a", "libvorbis", "-b:a", "64k"], &[], is_vorbis);
 }
