@@ -463,7 +463,7 @@
     {
       "id": "obriva",
       "name": "Obriva",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "license": "MIT",
       "by": "community",
       "author": "ItsJhonAlex",
@@ -471,13 +471,13 @@
       "source": "https://github.com/ItsJhonAlex/Obriva",
       "files": {
         "x64": {
-          "url": "https://github.com/ItsJhonAlex/Obriva/releases/download/v0.1.1/obriva-windows-x64.zip",
-          "sha256": "203e65a0d0bb4bccf5ef068d0de37bd7a2285c24d53aae88d0dd6ddf57e0c2b7",
-          "size": 4834771
+          "url": "https://github.com/ItsJhonAlex/Obriva/releases/download/v0.1.2/obriva-windows-x64.zip",
+          "sha256": "88f83f4e76bbd1c579141c08f61fbc79dcacb5202448c78d2667bee4711d7358",
+          "size": 4833607
         }
       },
       "uninstall": "--uninstall",
-      "icon": "https://github.com/ItsJhonAlex/Obriva/releases/download/v0.1.1/obriva.png",
+      "icon": "https://github.com/ItsJhonAlex/Obriva/releases/download/v0.1.2/obriva.png",
       "summary": "A local task workspace with spaces, projects, checklists, and Kanban boards.",
       "description": "Obriva keeps spaces, projects, checklists, and Kanban boards in a local SQLite database. It follows the rustyfiles look while it runs: theme, colours, accent, font, text size, language, and window material. Existing TaskFlow data under %APPDATA%\\TaskFlow is copied into %APPDATA%\\Obriva on first launch. It sends nothing over the network.",
       "usage": "Install it, then Open it. Create a space, add a project, and switch between Checklist and Kanban. Right-click the sidebar to collapse it or move it to another side. Data stays in %APPDATA%\\Obriva."
