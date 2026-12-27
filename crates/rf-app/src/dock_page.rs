@@ -430,7 +430,7 @@ fn dock_rows() -> Vec<Entry> {
             Needs::Taskbar,
             L::Minimize2,
             t!("Küçültülen pencereler Dock'a doğru uçsun"),
-            Some(t!("Açıkken Windows küçültme ve geri getirme hareketini yine yapar: pencere, gizli görev çubuğundaki düğmesinin yerine doğru uçar. Kapalıyken bu hareket yapılmaz, çünkü varacağı yer ekranda görünmez.")),
+            Some(t!("Açıkken pencere küçülürken Dock'taki simgesine doğru uçar, geri gelirken oradan çıkar. Kapalıyken yalnızca solar.")),
             Control::Switch(|s| s.dock_minimize_flight, |s, v| s.dock_minimize_flight = v),
         ),
         e(

@@ -2990,7 +2990,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Windows görev çubuğu hiç kayarak çıkmasın", "Never let Windows' taskbar slide up"),
     ("Windows'un otomatik gizlenen görev çubuğu yolda durmaz, ekranın alt kenarında Dock'un üstüne kayarak çıkmaz.", "Windows' auto-hidden taskbar stays out of the way and does not slide up over the Dock at the screen's bottom edge."),
     ("Küçültülen pencereler Dock'a doğru uçsun", "Minimised windows fly toward the Dock"),
-    ("Açıkken Windows küçültme ve geri getirme hareketini yine yapar: pencere, gizli görev çubuğundaki düğmesinin yerine doğru uçar. Kapalıyken bu hareket yapılmaz, çünkü varacağı yer ekranda görünmez.", "When on, Windows keeps its minimize and restore motion: a window flies toward where its button is on the hidden taskbar. When off, the motion is left out, because the place it goes to is not on screen."),
+    ("Açıkken pencere küçülürken Dock'taki simgesine doğru uçar, geri gelirken oradan çıkar. Kapalıyken yalnızca solar.", "When on, a window flies to its icon on the Dock as it is minimized, and comes back from there. When off, it only fades."),
     ("Dock'un yeri", "Dock position"),
     ("Dock'un hangi ekran kenarında duracağı. Yan kenarda adalar üstte, ortada ve altta durur.", "Which edge of the screen the Dock is on. On a side edge, the islands are at the top, in the middle and at the bottom."),
     ("Alt kenar", "Bottom edge"),
