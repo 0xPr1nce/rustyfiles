@@ -130,6 +130,8 @@ pub fn parse(b: &[u8]) -> Option<ElfInfo> {
         _ => Kind::Unknown,
     };
     if let Some((off, size)) = dynamic {
+        const FLAGS_1: u64 = 0x6fff_fffb;
+        const PIE: u64 = 0x0800_0000;
         let ent = if bits == 64 { 16 } else { 8 };
         let (mut strtab, mut needed, mut soname) = (None, Vec::new(), None);
         for k in 0..(size / ent).min(4096) {
@@ -140,6 +142,8 @@ pub fn parse(b: &[u8]) -> Option<ElfInfo> {
                 1 => needed.push(val),
                 5 => strtab = Some(val),
                 14 => soname = Some(val),
+                // a program with all its libraries inside has no loader, only this mark tells it from a library
+                FLAGS_1 if val & PIE != 0 && out.kind == Kind::Shared => out.kind = Kind::Executable,
                 _ => {}
             }
         }
@@ -226,6 +230,12 @@ mod tests {
         assert_eq!(i.interpreter.as_deref(), Some("/lib64/ld-linux-x86-64.so.2"));
         assert_eq!(i.needed, ["libc.so.6", "libm.so.6"]);
         assert_eq!(i.soname.as_deref(), Some("libornek.so.1"));
+        // without a loader it is a library, unless it is marked as a program (a static one, as Rust makes for musl)
+        b[64..68].fill(0);
+        assert_eq!(parse(&b).map(|i| i.kind), Some(Kind::Shared));
+        b[0x2C0..0x2C8].copy_from_slice(&0x6fff_fffbu64.to_le_bytes());
+        b[0x2C8..0x2D0].copy_from_slice(&0x0800_0001u64.to_le_bytes());
+        assert_eq!(parse(&b).map(|i| (i.kind, i.interpreter)), Some((Kind::Executable, None)));
         // cut short: no panic, still the header
         assert_eq!(parse(&b[..80]).map(|i| i.machine), Some("x86-64".into()));
         assert!(parse(b"MZ\x90\0").is_none());
