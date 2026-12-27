@@ -20,6 +20,7 @@
 //! the window that was in front before its place back.
 
 pub mod keys;
+mod plate;
 mod view;
 
 use std::rc::Rc;
@@ -133,6 +134,8 @@ pub fn open(req: OpenRequest, cx: &mut App) -> bool {
         is_resizable: false,
         is_minimizable: false,
         window_background: WindowBackgroundAppearance::Transparent,
+        // (opened by the hook it is never the active window, and GPUI would draw it at 30 frames a second: the selection slides)
+        inactive_frame_interval: None,
         ..Default::default()
     };
     let hooked = req.hooked;
