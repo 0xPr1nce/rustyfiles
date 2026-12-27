@@ -181,7 +181,7 @@ pub struct BgCtx {
     pub redo: Option<String>,
     /// The desktop can open a terminal in its folder (it has one).
     pub has_folder: bool,
-    /// The settings hide every icon: the menu's own switch cannot bring them back.
+    /// The settings, Windows or a policy hide every icon: the menu's own switch cannot bring them back.
     pub icons_forced_hidden: bool,
     /// A wallpaper slideshow is running: "Next desktop background" is offered, as in Windows' own menu (issue 206).
     pub slideshow: bool,

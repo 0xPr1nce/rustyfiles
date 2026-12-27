@@ -337,7 +337,9 @@ impl DesktopView {
             undo: undo.map(str::to_string),
             redo: redo.map(str::to_string),
             has_folder: self.backend.as_ref().and_then(|b| b.target_dir()).is_some(),
-            icons_forced_hidden: super::choices::hidden_by_settings(),
+            icons_forced_hidden: super::choices::hidden_without_the_menu(
+                self.backend.as_ref().filter(|b| !b.is_scratch()).map(|_| rf_core::desktop::virtuals::read(&rf_win::desktop::registry::SystemRegistry)),
+            ),
             slideshow: self.slideshow_running(),
             hide_refresh: !cx.global::<crate::settings::Settings>().menu.refresh,
             hide_sort: !cx.global::<crate::settings::Settings>().menu.sort,
