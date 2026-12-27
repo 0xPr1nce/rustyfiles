@@ -3305,6 +3305,7 @@ impl FolderView {
     /// Keeps where the list stands in the folder it shows now, for a Back or an Up that returns to it (`scroll_memory`).
     fn remember_scroll(&mut self) {
         const KEPT: usize = 64;
+        self.keep_list_as_column();
         let Some(path) = self.location().path().map(Path::to_path_buf) else { return };
         self.fold_memory.keep(&path, self.group, &self.collapsed);
         let y = self.scroll.0.borrow().base_handle.offset().y;
@@ -3499,6 +3500,42 @@ impl FolderView {
         self.column_reads.forget(dir);
     }
 
+    /// What a side column leaves out of its folder: what the list leaves out, but for the words and the picks of its filter.
+    fn column_filter(&self) -> Filter {
+        Filter {
+            show_hidden: self.filter.show_hidden,
+            show_system: self.filter.show_system,
+            dot_hidden: self.filter.dot_hidden,
+            hide_names: self.filter.hide_names.clone(),
+            patterns: self.filter.patterns.clone(),
+            folders_only: self.filter.folders_only,
+            ..Default::default()
+        }
+    }
+
+    /// The list's folder is about to be left: its rows are kept for the side column it becomes. WHY (issue 6507, a video: "the columns
+    /// briefly flicker or blink"): that column was read from the disk again and stood empty until the answer came.
+    fn keep_list_as_column(&mut self) {
+        if self.view_mode != ViewMode::Columns || self.loading || self.error.is_some() || self.entries.len() > KEPT_COLUMN_MOST {
+            return;
+        }
+        let Location::Path(dir) = self.location() else { return };
+        let (dir, filter, sort) = (dir.clone(), self.column_filter(), self.sort);
+        let shown = filter.prepare();
+        let mut rows: Vec<Entry> = self.entries.iter().filter(|e| shown.accepts(e)).cloned().collect();
+        rows.sort_by(|a, b| sort.compare(a, b));
+        self.column_reads.forget(&dir);
+        self.column_cache.insert(dir, Arc::new(rows));
+    }
+
+    /// The rows a side column showed of the list's folder, while the list itself is still being read and has none.
+    fn rows_until_read(&self) -> Option<Arc<Vec<Entry>>> {
+        if self.view_mode != ViewMode::Columns || !self.loading || !self.visible.is_empty() {
+            return None;
+        }
+        self.column_cache.get(self.current_dir()?.as_path()).filter(|rows| !rows.is_empty()).cloned()
+    }
+
     fn ensure_column(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
         // (listed with other types or another order: everything is listed again)
         let now = (self.filter.patterns.clone(), self.filter.folders_only, self.sort);
@@ -3519,15 +3556,7 @@ impl FolderView {
         // app's Open window in Columns, "Programs" chosen as the type): a side column listed every file in the default order, and
         // the moment one of its files was clicked it became the current column, lost every file of another type and took the list's
         // order, so its content jumped under the pointer.
-        let shown = Filter {
-            show_hidden: self.filter.show_hidden,
-            show_system: self.filter.show_system,
-            dot_hidden: self.filter.dot_hidden,
-            hide_names: self.filter.hide_names.clone(),
-            patterns: self.filter.patterns.clone(),
-            folders_only: self.filter.folders_only,
-            ..Default::default()
-        };
+        let shown = self.column_filter();
         let spec = self.column_sort(&dir, cx);
         let d2 = dir.clone();
         let work = cx.background_spawn(async move {
@@ -3541,7 +3570,7 @@ impl FolderView {
                     }
                 }
                 None => {
-                    let _ = rf_win::list_dir(&d2, 4096, &|| false, &mut |b| v.extend(b));
+                    let _ = rf_win::list_dir(&d2, SIDE_COLUMN_BATCH, &|| false, &mut |b| v.extend(b));
                 }
             }
             let shown = shown.prepare();
@@ -3549,6 +3578,16 @@ impl FolderView {
             v.sort_by(|a, b| spec.compare(a, b));
             v
         });
+        let slow = dir.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SLOW_LOAD).await;
+            let _ = this.update(cx, |t, cx| {
+                if t.column_reads.is_slow(&slow) {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             let v = work.await;
             let _ = this.update(cx, |t, cx| {
@@ -3803,11 +3842,17 @@ impl FolderView {
                     }
                 }
             }
-            strip = strip.child(static_column(("col-anc", k).into(), dir.clone(), list, width, Some(on_path), Some(handle), p, entity.clone()))
+            strip = strip.child(static_column(("col-anc", k).into(), dir.clone(), list, self.column_reads.is_slow(&dir), width, Some(on_path), Some(handle), p, entity.clone()))
                 .child(self.folder_divider(dir, width, k, p, cx));
         }
         let count = self.visible.len();
-        strip = strip.child(
+        // (the folder just opened was a side column: its rows stay until the list has its own, issue 6507)
+        let until_read = self.rows_until_read().zip(cur.clone()).map(|(rows, dir)| {
+            let width = self.active_column_width();
+            let handle = self.col_scrolls.entry(dir.clone()).or_insert_with(UniformListScrollHandle::new).clone();
+            static_column("col-next".into(), dir, Some(rows), false, width, None, Some(handle), p, entity.clone()).into_any_element()
+        });
+        strip = strip.child(if let Some(column) = until_read { column } else {
             div()
                 .w(self.active_column_width() - if cur.is_some() { DIVIDER_W } else { px(0.) })
                 .flex_shrink_0()
@@ -3822,8 +3867,9 @@ impl FolderView {
                         .p_1(),
                 )
                 // the thin scrollbar of the other layouts (issue 560)
-                .when(count > 0, |d| d.child(Scrollbar::list("col-cur-scrollbar", &self.scroll, scrollbar_mode()))),
-        );
+                .when(count > 0, |d| d.child(Scrollbar::list("col-cur-scrollbar", &self.scroll, scrollbar_mode())))
+                .into_any_element()
+        });
         if let Some(dir) = cur {
             strip = strip.child(self.folder_divider(dir, self.active_column_width(), current_index, p, cx));
         }
@@ -3832,7 +3878,7 @@ impl FolderView {
             let list = self.column_cache.get(&nd).cloned();
             // (its scroll position is kept too: a click in it makes it the list's column, which starts where it stood)
             let handle = self.col_scrolls.entry(nd.clone()).or_insert_with(UniformListScrollHandle::new).clone();
-            strip = strip.child(static_column("col-next".into(), nd.clone(), list, width, None, Some(handle), p, entity))
+            strip = strip.child(static_column("col-next".into(), nd.clone(), list, self.column_reads.is_slow(&nd), width, None, Some(handle), p, entity))
                 .child(self.folder_divider(nd, width, current_index + 1, p, cx));
         }
         // the columns pass the window's width with no bar to scroll through them (issue 3572). Hover reveals it as well as scrolling:
@@ -12653,7 +12699,7 @@ impl FolderView {
             } else {
                 empty_state(p, L::TriangleAlert, crate::i18n::td(err), t!("Klasör açılamadı")).into_any_element()
             }
-        } else if shown == 0 && self.loading && self.load_started.elapsed() >= SLOW_LOAD {
+        } else if shown == 0 && self.loading && self.load_started.elapsed() >= SLOW_LOAD && self.rows_until_read().is_none() {
             let text = self.search_stage.map_or_else(|| t!("Yükleniyor…").to_string(), |s| s.text().to_string());
             empty_state(p, L::LoaderCircle, text, "").into_any_element()
         } else if shown == 0 && !self.loading {
@@ -15438,7 +15484,7 @@ fn marquee_scroll_speed(over: f32) -> f32 {
 
 #[derive(Default)]
 struct ColumnReads {
-    pending: std::collections::HashMap<PathBuf, u64>,
+    pending: std::collections::HashMap<PathBuf, (u64, Instant)>,
     generation: u64,
 }
 
@@ -15448,8 +15494,13 @@ impl ColumnReads {
             return None;
         }
         self.generation = self.generation.wrapping_add(1);
-        self.pending.insert(dir.to_path_buf(), self.generation);
+        self.pending.insert(dir.to_path_buf(), (self.generation, Instant::now()));
         Some(self.generation)
+    }
+
+    /// Whether this folder's read has lasted long enough to say so. Said at once, the word flashed at each click (issue 6507).
+    fn is_slow(&self, dir: &Path) -> bool {
+        self.pending.get(dir).is_some_and(|(_, since)| since.elapsed() >= SLOW_LOAD)
     }
 
     fn invalidate(&mut self) {
@@ -15462,7 +15513,7 @@ impl ColumnReads {
 
     fn finish(&mut self, dir: &Path, generation: u64) -> bool {
         // A read started before F5 or a folder update must neither fill the cache nor remove a newer read of the same folder.
-        if self.pending.get(dir) == Some(&generation) {
+        if self.pending.get(dir).is_some_and(|(g, _)| *g == generation) {
             self.pending.remove(dir);
             true
         } else {
@@ -15470,6 +15521,12 @@ impl ColumnReads {
         }
     }
 }
+
+/// How many items one read of a side column's folder hands over at a time.
+const SIDE_COLUMN_BATCH: usize = 4096;
+
+/// The largest folder whose rows are kept for a side column as it is left: they are copied and sorted on the interface thread.
+const KEPT_COLUMN_MOST: usize = 2000;
 
 const COL_W: Pixels = px(250.);
 
@@ -15606,6 +15663,7 @@ fn static_column(
     id: ElementId,
     dir: PathBuf,
     list: Option<Arc<Vec<Entry>>>,
+    slow: bool,
     width: Pixels,
     highlight: Option<String>,
     scroll: Option<UniformListScrollHandle>,
@@ -15629,7 +15687,7 @@ fn static_column(
         h.finish() as usize
     };
     let body: AnyElement = match list {
-        None => div().p_3().text_xs().text_color(p.text_tertiary).child(t!("Yükleniyor…")).into_any_element(),
+        None => div().p_3().text_xs().text_color(p.text_tertiary).when(slow, |d| d.child(t!("Yükleniyor…"))).into_any_element(),
         Some(list) if list.is_empty() => div().p_3().text_xs().text_color(p.text_tertiary).child(t!("Boş")).into_any_element(),
         Some(list) => {
             let n = list.len();
