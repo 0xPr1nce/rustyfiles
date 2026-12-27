@@ -1825,6 +1825,8 @@ fn odt_blocks(parent: roxmltree::Node<'_, '_>, out: &mut Vec<Block>, list_style:
                 let mut images = Vec::new();
                 odt_inline(n, &Style::default(), &mut spans, &mut images, cx);
                 let spans = tidy_spans(spans);
+                // (a heading holds words only: its picture stands above them)
+                out.extend(images.into_iter().map(Block::Image));
                 if !spans_blank(&spans) {
                     out.push(Block::Heading(level, spans));
                 }
