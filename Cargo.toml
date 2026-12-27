@@ -92,6 +92,7 @@ windows = { version = "0.62", features = [
     "Storage",
     "Storage_Streams",
     "Foundation",
+    "System_Power",
     "Win32_Foundation",
     "Win32_Security_Cryptography",
     "Win32_Storage_FileSystem",
