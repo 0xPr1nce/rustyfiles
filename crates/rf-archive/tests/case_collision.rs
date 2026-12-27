@@ -514,3 +514,31 @@ fn link_entries_are_extracted_when_supported_and_counted_when_skipped() {
     }
     let _ = fs::remove_dir_all(&base);
 }
+
+/// Dragging out of an archive, the Mac app and the add-ons unpack without a question: the file took the folder's name first,
+/// and the extraction ended with "File exists" at the folder.
+///
+/// A small file is written by a pool, often after the folder is there; a big one is always written first.
+#[test]
+fn plain_extraction_gives_a_file_that_meets_a_folder_a_number() {
+    let big = vec![7u8; 9 << 20];
+    for (tag, data) in [("small", &b"FILE"[..]), ("big", &big[..])] {
+        let base = tmp(&format!("plain-file-dir-{tag}"));
+        let zip = base.join("a.zip");
+        write_zip(
+            &zip,
+            &[
+                ("icons/Appimage.ico", data),
+                ("icons/appimage.ico/", b""),
+                ("icons/appimage.ico/x.txt", b"CHILD"),
+            ],
+        );
+        let out = base.join("out");
+        let st = extract(&zip, &out, &mut |_| {}, &|| false).unwrap_or_else(|e| panic!("{tag}: {e:#}"));
+        let file = if folds_case() { "icons/Appimage (2).ico" } else { "icons/Appimage.ico" };
+        let sizes: Vec<(String, usize)> = files(&out).into_iter().map(|(n, b)| (n, b.len())).collect();
+        assert_eq!(sizes, [(file.to_string(), data.len()), ("icons/appimage.ico/x.txt".to_string(), 5)], "{tag}");
+        assert_eq!((st.files, st.renamed), (2, u64::from(folds_case())), "{tag}");
+        let _ = fs::remove_dir_all(&base);
+    }
+}

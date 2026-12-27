@@ -1330,7 +1330,40 @@ pub fn extract_with(
     progress: &mut dyn FnMut(Progress),
     cancelled: &dyn Fn() -> bool,
 ) -> Result<ExtractStats> {
-    extract_with_plan(archive, dest_dir, opts, &collision::CollisionFilter::default(), progress, cancelled)
+    // Nobody is asked here: both sides stay, and a file that meets a folder of its name takes a number. Without the plan it was up
+    // to the order (and to which thread was first): the file took the name, and the folder ended it all with "File exists".
+    let filter = members_that_meet(archive, dest_dir, opts)
+        .filter(|m| !m.conflicts.is_empty())
+        .map(|m| collision::CollisionFilter::for_choice(&m.conflicts, CollisionChoice::KeepBoth, m.case_insensitive))
+        .unwrap_or_default();
+    extract_with_plan(archive, dest_dir, opts, &filter, progress, cancelled)
+}
+
+/// The members of an archive whose names are one and the same on the destination (issue 5103).
+struct Meeting {
+    /// The listing they were found in, with each member's place in the archive.
+    stored: Vec<(usize, ArchiveEntry)>,
+    conflicts: Vec<CaseConflict>,
+    /// The destination's rule the conflicts were found with; the filter needs the same.
+    case_insensitive: bool,
+}
+
+/// `None` where the archive cannot be listed without decoding it (tar and single-file streams stay single-pass), or not at all:
+/// the extraction then says why.
+fn members_that_meet(archive: &Path, into: &Path, opts: &Options) -> Option<Meeting> {
+    let kind = kind_of(archive)?;
+    if is_tar(kind) || matches!(kind, Kind::Gz | Kind::Xz | Kind::Zst | Kind::Bz2) {
+        return None;
+    }
+    let stored = list_stored(archive, opts).ok()?;
+    let only = Only::new(opts);
+    let related: Vec<(usize, &ArchiveEntry)> = stored
+        .iter()
+        .filter_map(|(order, e)| (!e.is_link && sanitize(&e.path).ok().flatten().is_some_and(|rel| only.wants(&rel))).then_some((*order, e)))
+        .collect();
+    let case_insensitive = folds_case(into);
+    let conflicts = collision::plan_ordered(&related, case_insensitive);
+    Some(Meeting { stored, conflicts, case_insensitive })
 }
 
 /// [`extract_with`] leaving out the members the caller's collision choice dropped (issue 5103).
@@ -1422,7 +1455,7 @@ fn extract_asking_inner(
     place: Place,
     opts: &Options,
     ask: Ask,
-    mut resolve: Option<&mut dyn FnMut(&[CaseConflict]) -> Option<CollisionChoice>>,
+    resolve: Option<&mut dyn FnMut(&[CaseConflict]) -> Option<CollisionChoice>>,
     progress: &mut dyn FnMut(Progress),
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(ExtractStats, PathBuf)> {
@@ -1431,26 +1464,13 @@ fn extract_asking_inner(
     // reused for the existing-file question below; tar and single-file streams stay single-pass.
     let mut listed: Option<Vec<ArchiveEntry>> = None;
     let mut filter = collision::CollisionFilter::default();
-    if let Some(resolve) = resolve.as_deref_mut()
-        && !is_tar(kind)
-        && !matches!(kind, Kind::Gz | Kind::Xz | Kind::Zst | Kind::Bz2)
-        && let Ok(stored) = list_stored(archive, opts)
-    {
-        let only = Only::new(opts);
-        let related: Vec<(usize, &ArchiveEntry)> = stored
-            .iter()
-            .filter_map(|(order, e)| {
-                (!e.is_link && sanitize(&e.path).ok().flatten().is_some_and(|rel| only.wants(&rel))).then_some((*order, e))
-            })
-            .collect();
-        // The filter needs the same destination case rule `plan_ordered` used for its keys.
-        let case_insensitive = folds_case(into);
-        let conflicts = collision::plan_ordered(&related, case_insensitive);
-        if !conflicts.is_empty() {
-            let choice = resolve(&conflicts).ok_or(Cancelled)?;
-            filter = collision::CollisionFilter::for_choice(&conflicts, choice, case_insensitive);
+    if let Some(m) = members_that_meet(archive, into, opts) {
+        if !m.conflicts.is_empty() {
+            // (without anyone to ask, both stay, as in `extract_with`)
+            let choice = resolve.map_or(Some(CollisionChoice::KeepBoth), |ask| ask(&m.conflicts)).ok_or(Cancelled)?;
+            filter = collision::CollisionFilter::for_choice(&m.conflicts, choice, m.case_insensitive);
         }
-        listed = Some(without_dot_root(stored.into_iter().map(|(_, e)| e).collect()));
+        listed = Some(without_dot_root(m.stored.into_iter().map(|(_, e)| e).collect()));
     }
     let own = own_dir(archive, into);
     let one_file = matches!(kind, Kind::Gz | Kind::Xz | Kind::Zst | Kind::Bz2);
