@@ -22,7 +22,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use windows::Win32::Foundation::FreeLibrary;
-use windows::Win32::System::Com::{CLSCTX_LOCAL_SERVER, CoCreateInstance};
+use windows::Win32::System::Com::{CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::LibraryLoader::GetProcAddress;
 use windows::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -317,25 +317,33 @@ unsafe trait INotificationActivationCallback: IUnknown {
 }
 
 /// Invokes a notification sender's out-of-process COM `CustomActivator` (`INotificationActivationCallback::Activate`)
-/// on the STA shell thread with a 15-second limit so an unresponsive sender cannot hang the worker or block removal.
+/// on a thread of its own, with a 15-second limit so an unresponsive sender cannot hang the worker or block removal. Not on the shell
+/// thread: a sender that never answers would keep it, and every program the Dock opens is started there.
 fn invoke_custom_activator(clsid: &GUID, app_id: &str, launch: &str) -> bool {
     crate::look::win::allow_any_foreground();
     let clsid = *clsid;
     let app_id = app_id.to_string();
     let launch = launch.to_string();
-    let result = crate::sta::call_first(Duration::from_secs(15), move || {
-        crate::shell::ensure_com();
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let started = std::thread::Builder::new().name("rf-toast-activate".into()).spawn(move || {
         let aumid = wide(&app_id);
         let args = wide(&launch);
-        // SAFETY: `rf-shell-sta` is an initialized STA thread; `aumid` and `args` are NUL-terminated and outlive `activate`.
-        // Use `CLSCTX_LOCAL_SERVER` only so third-party DLLs are never loaded into the Dock's own process.
-        // Convert `windows::core::Error` to a plain `i32` HRESULT on the STA thread so no COM pointer crosses threads.
-        unsafe {
-            CoCreateInstance::<_, INotificationActivationCallback>(&clsid, None, CLSCTX_LOCAL_SERVER)
+        // SAFETY: COM is initialised on this thread for the call and released after it; `aumid` and `args` are NUL-terminated and
+        // outlive `activate`. `CLSCTX_LOCAL_SERVER` only, so third-party DLLs are never loaded into the Dock's own process. The error
+        // becomes a plain `i32` before COM goes, so that no COM pointer outlives it.
+        let result = unsafe {
+            let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let result = CoCreateInstance::<_, INotificationActivationCallback>(&clsid, None, CLSCTX_LOCAL_SERVER)
                 .and_then(|cb| cb.activate(PCWSTR(aumid.as_ptr()), PCWSTR(args.as_ptr()), std::ptr::null(), 0).ok())
-                .map_err(|e| e.code().0)
-        }
+                .map_err(|e| e.code().0);
+            if init.is_ok() {
+                CoUninitialize();
+            }
+            result
+        };
+        let _ = tx.send(result);
     });
+    let result: Option<Result<(), i32>> = started.ok().and_then(|_| rx.recv_timeout(Duration::from_secs(15)).ok());
     match result {
         Some(Ok(())) => true,
         Some(Err(code)) => {
@@ -343,7 +351,7 @@ fn invoke_custom_activator(clsid: &GUID, app_id: &str, launch: &str) -> bool {
             false
         }
         None => {
-            log::debug!("notifications: CustomActivator timed out on shell thread");
+            log::debug!("notifications: CustomActivator did not answer in time");
             false
         }
     }
