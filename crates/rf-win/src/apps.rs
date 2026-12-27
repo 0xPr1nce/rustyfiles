@@ -528,7 +528,7 @@ pub fn direct_way_of(app: &App) -> Direct {
     let parsing = app.parsing();
     let target = crate::dock::startapps::target_of(&parsing);
     let args = crate::apps_direct::arguments_of(&parsing);
-    let shortcut = target.as_deref().and_then(|t| crate::apps_direct::find_shortcut(&app.name, t));
+    let shortcut = target.as_deref().and_then(|t| crate::apps_direct::find_shortcut(&app.name, t, args.as_deref().unwrap_or_default()));
     direct_way(&app.id, target, args, shortcut)
 }
 
