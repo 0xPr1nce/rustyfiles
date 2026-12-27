@@ -662,7 +662,14 @@ fn safe_part(name: &str) -> String {
 /// `source` converted to `to`, next to it, never over a file. A workbook of several sheets becomes one workbook for XLSX and ODS and a
 /// file a sheet (`name - Sheet.csv`) for the other formats; the sheets with nothing in them are left out of those. Gives the new files.
 pub fn convert_table_file(source: &Path, to: TableFormat, options: &TableOptions) -> Result<Vec<PathBuf>> {
-    let workbook = read_table(source)?;
+    let mut workbook = read_table(source)?;
+    // (the first row is the headings of these: the blank lines above a table are not)
+    if matches!(to, TableFormat::Json | TableFormat::Html | TableFormat::Markdown) {
+        for sheet in &mut workbook {
+            let blank = sheet.rows.iter().take_while(|r| r.iter().all(Cell::is_empty)).count();
+            sheet.rows.drain(..blank);
+        }
+    }
     let dir = source.parent().ok_or_else(|| anyhow::anyhow!("{} has no folder", source.display()))?;
     let stem = source.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     if to.holds_sheets() {
@@ -698,6 +705,19 @@ pub fn convert_table_file(source: &Path, to: TableFormat, options: &TableOptions
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blank_lines_above_a_table_do_not_hide_its_headings() {
+        let dir = tmp("topblank");
+        let src = dir.join("data.csv");
+        std::fs::write(&src, "\n,\nname,qty\ntea,3\n\nbun,4\n").unwrap();
+        let made = |to| std::fs::read_to_string(&convert_table_file(&src, to, &TableOptions { compact_json: true, ..Default::default() }).unwrap()[0]).unwrap();
+        assert_eq!(made(TableFormat::Json), r#"[{"name":"tea","qty":3},{"name":null,"qty":null},{"name":"bun","qty":4}]"#);
+        assert_eq!(made(TableFormat::Markdown), "| name | qty |\n| --- | ---: |\n| tea | 3 |\n|  |  |\n| bun | 4 |\n");
+        assert!(made(TableFormat::Html).contains("<th>name</th><th>qty</th>"));
+        assert_eq!(made(TableFormat::Tsv), "\u{feff}\t\r\n\t\r\nname\tqty\r\ntea\t3\r\n\t\r\nbun\t4\r\n", "a file of lines keeps them");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_time_in_an_ods_file_reads_as_a_time() {
