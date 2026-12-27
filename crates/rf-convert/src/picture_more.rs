@@ -124,9 +124,15 @@ pub fn encode_animation(frames: &[Frame], format: PictureFormat, options: &Pictu
             {
                 let mut enc = image::codecs::gif::GifEncoder::new_with_speed(&mut out, 10);
                 enc.set_repeat(image::codecs::gif::Repeat::Infinite)?;
+                // (a GIF counts hundredths of a second: each frame ends at the one nearest to its time, so that the rests do not add
+                // up and 25 ms a frame does not play as 20)
+                let (mut time, mut shown) = (0u64, 0u64);
                 for f in frames {
                     let img = image::RgbaImage::from_raw(w, h, f.rgba).context("a frame's data does not fit its size")?;
-                    let delay = image::Delay::from_numer_denom_ms(f.delay_ms.max(20), 1);
+                    time += u64::from(f.delay_ms.max(20));
+                    let hundredths = ((time + 5) / 10 - shown).max(2);
+                    shown += hundredths;
+                    let delay = image::Delay::from_numer_denom_ms((hundredths * 10) as u32, 1);
                     enc.encode_frame(image::Frame::from_parts(img, 0, 0, delay))?;
                 }
             }
@@ -387,6 +393,18 @@ mod tests {
         assert_eq!(image::load_from_memory(&small).unwrap().width(), 12);
         assert!(encode_animation(&src, PictureFormat::Jpeg, &PictureOptions::default()).is_err());
         assert!(encode_animation(&[], PictureFormat::Gif, &PictureOptions::default()).is_err());
+    }
+
+    #[test]
+    fn a_gif_plays_as_long_as_the_animation_it_came_from() {
+        use image::AnimationDecoder;
+        for (delay_ms, whole) in [(25, 1000), (33, 1320), (42, 1680), (100, 4000)] {
+            let frames: Vec<Frame> = frames(40, 8, 8).into_iter().map(|f| Frame { delay_ms, ..f }).collect();
+            let gif = encode_animation(&frames, PictureFormat::Gif, &PictureOptions::default()).unwrap();
+            let back = image::codecs::gif::GifDecoder::new(Cursor::new(gif)).unwrap().into_frames().collect_frames().unwrap();
+            let took: u32 = back.iter().map(|f| f.delay().numer_denom_ms().0).sum();
+            assert_eq!(took, whole, "{delay_ms} ms a frame");
+        }
     }
 
     #[test]
