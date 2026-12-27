@@ -706,6 +706,34 @@ pub(crate) fn observe_lost<T: 'static>(window: &mut Window, cx: &mut Context<T>,
     })
 }
 
+/// Ends the active look `owner` kept while a pop-up of ours had the keyboard. Windows told the window that it is not the active one
+/// when the pop-up opened, and that was passed over; it does not say so again when the pop-up goes because another program came to
+/// the front, and the window kept its active title bar and material behind that program.
+pub(crate) fn end_active_look(owner: AnyWindowHandle, cx: &mut App) {
+    use std::sync::atomic::Ordering::Relaxed;
+    gpui_platform_windows::KEEP_ACTIVE_LOOK.store(false, Relaxed);
+    cx.spawn(async move |cx| {
+        // (not at once: a pop-up that was closed by a key or a command gives the front back to its window just after this, and none is
+        // in front for a moment while a click elsewhere brings its window there)
+        for _ in 0..5 {
+            cx.background_executor().timer(Duration::from_millis(50)).await;
+            // another pop-up is open: its own end decides
+            if gpui_platform_windows::KEEP_ACTIVE_LOOK.load(Relaxed) {
+                return;
+            }
+            let front = rf_win::window::foreground();
+            if front != 0 {
+                let hwnd = cx.update(|cx| owner.update(cx, |_, window, _| crate::look::window::hwnd_of(window)).unwrap_or(0));
+                if hwnd != 0 && hwnd != front {
+                    rf_win::window::look_inactive(hwnd);
+                }
+                return;
+            }
+        }
+    })
+    .detach();
+}
+
 #[cfg(not(windows))]
 fn front_is_ours() -> bool {
     true
@@ -816,7 +844,7 @@ fn close_inner(restore_window: bool, window: &mut Window, cx: &mut App) {
         window.refresh();
         return;
     }
-    gpui_platform_windows::KEEP_ACTIVE_LOOK.store(false, std::sync::atomic::Ordering::Relaxed);
+    end_active_look(h.main, cx);
     let wins: Vec<AnyWindowHandle> = h.wins.borrow().iter().map(|w| w.0).collect();
     // after the current update: a window can't be removed while it is the one being updated
     cx.defer(move |cx| {
@@ -881,7 +909,7 @@ fn run_in_main(run: Run, window: &mut Window, cx: &mut App) {
     let before: Vec<WindowId> = cx.windows().into_iter().map(|w| w.window_id()).collect();
     let passive = h.passive;
     cx.set_global(Host(None));
-    gpui_platform_windows::KEEP_ACTIVE_LOOK.store(false, std::sync::atomic::Ordering::Relaxed);
+    end_active_look(h.main, cx);
     let wins: Vec<AnyWindowHandle> = h.wins.borrow().iter().map(|w| w.0).collect();
     let main = h.main;
     let restore = h.restore;
