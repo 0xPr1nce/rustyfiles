@@ -773,6 +773,21 @@ mod tests {
         audio_targets(v.iter().copied())
     }
 
+    /// Reported privately, 2026-12-26: AAC data that starts about halfway into a tiny file made the decoder step through it by 0
+    /// (`vendor/symphonia-codec-aac`), a panic, and a panic ends the program. It is a file that cannot be read, no more.
+    #[test]
+    fn aac_data_halfway_into_a_tiny_file_is_an_error_not_a_panic() {
+        let bytes = [
+            0xff, 0xd8, 0x53, 0x53, 0x53, 0x53, 0x53, 0x53, 0x53, 0x53, 0x53, 0x53, 0x53, 0x53, 0x53, 0x53, 0xff, 0xf1, 0xf1, 0xf1, 0xf1, 0xf1, 0x00,
+            0x33, 0x33, 0x33, 0x25, 0xff, 0xd8, 0x00, 0x00, 0x00, 0x5b,
+        ];
+        let path = std::env::temp_dir().join(format!("rf-convert-aac-halfway-{}.mp3", std::process::id()));
+        std::fs::write(&path, bytes).unwrap();
+        let opened = AudioReader::open(&path);
+        let _ = std::fs::remove_file(&path);
+        assert!(opened.is_err());
+    }
+
     #[test]
     fn targets_leave_out_what_every_file_already_is() {
         assert_eq!(ext_list(&["wav"]), [AudioFormat::Mp3, AudioFormat::Flac, AudioFormat::M4a]);
