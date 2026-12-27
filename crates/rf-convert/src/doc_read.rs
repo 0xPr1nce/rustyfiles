@@ -1468,7 +1468,8 @@ fn docx_runs(parent: roxmltree::Node<'_, '_>, style: &Style, spans: &mut Vec<Spa
                 }
                 docx_runs(n, &s, spans, images, cx);
             }
-            "ins" | "smartTag" | "sdt" | "fldSimple" | "customXml" => {
+            // (text moved while changes were tracked stands where it is now, `moveTo`; `moveFrom` is where it was)
+            "ins" | "moveTo" | "smartTag" | "sdt" | "fldSimple" | "customXml" => {
                 let mut target = n;
                 if n.tag_name().name() == "sdt" {
                     if let Some(c) = n.children().find(|c| is_el(*c, "sdtContent")) {
@@ -1844,6 +1845,17 @@ mod tests {
             assert!(load_picture(src, "", Some(Path::new("C:/none")), &mut lost).is_none());
             assert_eq!((lost.remote_pictures, lost.pictures), (1, 0), "{src}");
         }
+    }
+
+    #[test]
+    fn text_moved_with_tracked_changes_is_read_where_it_is_now() {
+        use std::io::Write as _;
+        let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        z.start_file("word/document.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        write!(z, "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:moveFrom><w:r><w:t>moved</w:t></w:r></w:moveFrom><w:r><w:t>first</w:t></w:r></w:p><w:p><w:moveTo><w:r><w:t>moved</w:t></w:r></w:moveTo></w:p></w:body></w:document>").unwrap();
+        let d = docx(&z.finish().unwrap().into_inner()).unwrap();
+        let text: Vec<String> = d.blocks.iter().map(|b| if let Block::Para(s) = b { spans_text(s) } else { panic!("{b:?}") }).collect();
+        assert_eq!(text, ["first", "moved"]);
     }
 
     #[test]
