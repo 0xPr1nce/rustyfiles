@@ -78,6 +78,13 @@ pub fn text_targets<'a>(exts: impl IntoIterator<Item = &'a str>) -> Vec<TextForm
     common.unwrap_or_default()
 }
 
+/// The characters of the codes 0x80-0x9F in Windows-1254.
+const HIGH: [char; 32] = [
+    '\u{20AC}', '\u{81}', '\u{201A}', '\u{0192}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}', '\u{02C6}', '\u{2030}', '\u{0160}',
+    '\u{2039}', '\u{0152}', '\u{8D}', '\u{8E}', '\u{8F}', '\u{90}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}', '\u{2022}',
+    '\u{2013}', '\u{2014}', '\u{02DC}', '\u{2122}', '\u{0161}', '\u{203A}', '\u{0153}', '\u{9D}', '\u{9E}', '\u{0178}',
+];
+
 /// A text file's bytes as text: UTF-8 (with or without its mark), or UTF-16 with its mark. A file whose first byte that is no UTF-8
 /// comes before any UTF-8 letter is read as Windows-1254, the Turkish ANSI page Notepad and Excel used to write.
 pub fn decode_text(bytes: &[u8]) -> String {
@@ -104,11 +111,6 @@ pub fn decode_text(bytes: &[u8]) -> String {
     }
     // not UTF-8: the Turkish ANSI page (Windows-1254). Besides the Turkish letters it differs from Latin-1 in 0x80-0x9F: the euro
     // sign, curly quotes and dashes there, not control characters; the seven codes it leaves free stay as they are
-    const HIGH: [char; 32] = [
-        '\u{20AC}', '\u{81}', '\u{201A}', '\u{0192}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}', '\u{02C6}', '\u{2030}', '\u{0160}',
-        '\u{2039}', '\u{0152}', '\u{8D}', '\u{8E}', '\u{8F}', '\u{90}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}', '\u{2022}',
-        '\u{2013}', '\u{2014}', '\u{02DC}', '\u{2122}', '\u{0161}', '\u{203A}', '\u{0153}', '\u{9D}', '\u{9E}', '\u{0178}',
-    ];
     bytes
         .iter()
         .map(|&b| match b {
@@ -576,6 +578,17 @@ const LATIN1_NAMES: [&str; 96] = [
     "yuml",
 ];
 
+/// The character of a reference by number. 128 to 159 are the signs of Windows-1252, as HTML says and browsers show them: old pages
+/// write `&#146;` for an apostrophe and `&#150;` for a dash.
+fn numbered(code: u32) -> Option<char> {
+    match code {
+        0x8E => Some('Ž'),
+        0x9E => Some('ž'),
+        0x80..=0x9F => Some(HIGH[code as usize - 0x80]),
+        _ => char::from_u32(code),
+    }
+}
+
 /// The character references of HTML that pages use: the five of XML, the letters and signs of Latin-1, the other Turkish letters and a
 /// few typographic ones by name, and every one by number. An unknown one stays as written.
 pub(crate) fn decode_entities(s: &str) -> String {
@@ -620,8 +633,8 @@ pub(crate) fn decode_entities(s: &str) -> String {
             "imath" | "inodot" => Some('ı'),
             "Scedil" => Some('Ş'),
             "scedil" => Some('ş'),
-            n if n.starts_with("#x") || n.starts_with("#X") => u32::from_str_radix(&n[2..], 16).ok().and_then(char::from_u32),
-            n if n.starts_with('#') => n[1..].parse::<u32>().ok().and_then(char::from_u32),
+            n if n.starts_with("#x") || n.starts_with("#X") => u32::from_str_radix(&n[2..], 16).ok().and_then(numbered),
+            n if n.starts_with('#') => n[1..].parse::<u32>().ok().and_then(numbered),
             n => LATIN1_NAMES.iter().zip('\u{a0}'..).find(|(known, _)| **known == n).map(|(_, c)| c),
         };
         if name == "shy" {
@@ -647,6 +660,13 @@ pub(crate) fn decode_entities(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_old_windows_numbers_of_a_page_are_its_quotes_and_dashes() {
+        assert_eq!(decode_entities("it&#146;s &#147;so&#148; &#150; 5 &#128; &#x99; &#142;&#158;"), "it’s “so” – 5 € ™ Žž");
+        assert_eq!(decode_entities("&#127;&#129;&#160;&#8217;"), "\u{7f}\u{81}\u{a0}’", "the others stay what they are");
+        assert_eq!(convert_text("<p>1999&#150;2004, it&#146;s old</p>", TextFormat::Html, TextFormat::Txt, "").unwrap(), "1999–2004, it’s old\n");
+    }
 
     #[test]
     fn letters_written_by_name_are_read() {
