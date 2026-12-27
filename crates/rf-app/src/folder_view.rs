@@ -94,12 +94,18 @@ impl RenameInput {
         self.state().update(cx, |s, _| s.set_context_menu_enabled(enabled));
     }
 
-    fn render_single(&self, size: RenameSize, lift: Pixels) -> AnyElement {
+    fn render_single(&self, size: RenameSize) -> AnyElement {
         match self {
-            Self::Single(inp) => {
-                let field = size.single(crate::text_menu::input(inp).appearance(false)).mt(-lift);
-                field.into_any_element()
-            }
+            Self::Single(inp) => size.single(crate::text_menu::input(inp).appearance(false)).into_any_element(),
+            Self::Multi(inp) => rf_ui::input::Textarea::rename(inp, crate::text_menu::show_at, size, None, px(0.)).into_any_element(),
+        }
+    }
+
+    /// The field over a name that is centred in its row, `line` being the line height the row draws the name with. `lift` is only for
+    /// a tile's box, which stands here when the layout was changed while it was open.
+    fn render_in_row(&self, size: RenameSize, line: DefiniteLength, lift: Pixels) -> AnyElement {
+        match self {
+            Self::Single(inp) => size.in_row(crate::text_menu::input(inp).appearance(false), line).into_any_element(),
             Self::Multi(inp) => rf_ui::input::Textarea::rename(inp, crate::text_menu::show_at, size, None, lift).into_any_element(),
         }
     }
@@ -3651,7 +3657,7 @@ impl FolderView {
                     }))
                     // a press anywhere else applies the new name, as in Explorer (issue 180)
                     .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| this.commit_rename_if_open(window, cx)))
-                    .child(inp.render_single(RenameSize::label(list_text), px(RENAME_TEXT_LIFT)))
+                    .child(inp.render_in_row(RenameSize::label(list_text), phi(), px(TILE_RENAME_LIFT)))
                     .into_any_element(),
                 None => div()
                     .flex_1()
@@ -8346,8 +8352,11 @@ impl FolderView {
                     }))
                     // a press anywhere else applies the new name, as in Explorer (issue 180)
                     .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| this.commit_rename_if_open(window, cx)))
-                    // (that line is centered in the box, a row's name sits 1 px higher)
-                    .child(inp.render_single(RenameSize::label(list_text), px(if cards { RENAME_TEXT_LIFT - 1. } else { RENAME_TEXT_LIFT })));
+                    .child(if cards {
+                        inp.render_in_row(RenameSize::label(list_text), px(CARD_NAME_LINE).into(), px(TILE_RENAME_LIFT - 1.))
+                    } else {
+                        inp.render_in_row(RenameSize::label(list_text), phi(), px(TILE_RENAME_LIFT))
+                    });
                 if cards {
                     // the card's other lines stay: without them the name jumped to the middle of the card (issue 4760)
                     v_flex().flex_1().min_w_0().gap(px(CARD_LINE_GAP)).child(name_box).children(facts.unwrap_or_default().into_iter().map(fact_line))
@@ -8489,7 +8498,7 @@ impl FolderView {
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         // a press anywhere else applies the new name, as in Explorer (issue 180)
                         .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| this.commit_rename_if_open(window, cx)))
-                        .child(inp.render_single(RenameSize::caption(), px(0.))),
+                        .child(inp.render_single(RenameSize::caption())),
                 )
             });
         // (a picture reads as any other item: its name, then what it is, its size and date)
@@ -12239,7 +12248,7 @@ impl FolderView {
                     }))
                     // a press anywhere else applies the new name, as in Explorer (issue 180)
                     .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| this.commit_rename_if_open(window, cx)))
-                    .child(inp.render_single(RenameSize::label(list_text), px(RENAME_TEXT_LIFT)))
+                    .child(inp.render_in_row(RenameSize::label(list_text), phi(), px(TILE_RENAME_LIFT)))
                     .into_any_element(),
                 None => {
                     let plain = div()
@@ -15983,10 +15992,9 @@ fn focus_walk_fill(p: &Palette) -> Hsla {
     theme::wash(p.selection, p.accent, if p.dark { 0.16 } else { 0.12 })
 }
 
-/// How far the rename field is lifted: the field's line sat 2 px lower than the row drew the same name, so the
-/// name jumped down when F2 opened the box (issue 1146). Measured in Details (rows of 22 to 52 px), List and Columns.
-const RENAME_TEXT_LIFT: f32 = 2.;
-/// The same for the Grid's name box (smaller text, centred): measured 1 px (issue 1146, 1.1.4 still moved it down there).
+/// How far a tile's rename field is lifted when it stands in a row: its first line sat 2 px lower than the name (issue 1146).
+const TILE_RENAME_LIFT: f32 = 2.;
+/// How far the Grid's one-line name box is lifted (smaller text, centred): measured 1 px (issue 1146, 1.1.4 still moved it down there).
 const GRID_RENAME_LIFT: f32 = 1.;
 
 /// The empty strip between the rows of the details list and the list's right edge (the preview pane, the other pane, the window).
