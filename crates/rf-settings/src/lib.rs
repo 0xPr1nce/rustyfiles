@@ -2777,6 +2777,10 @@ pub struct Settings {
     /// A request, taken once: the next time rustyfiles' own desktop starts, it takes the icon positions of Windows' desktop again (as the
     /// first start does) and clears this. Off by itself afterwards; a copy that fails leaves it on for the start after.
     pub desktop_copy_windows: bool,
+    /// Only rustyfiles' desktop, without the Dock (Settings -> Desktop): the desktop cover runs on its own and the Dock's islands
+    /// and other parts do not, whatever `dock_enabled` says. Off by default: the desktop comes with the Dock, as before
+    /// (`dock/parts.rs` is the rule). As the Windows shell it is ignored: there is no Explorer taskbar to fall back on.
+    pub desktop_only: bool,
 
     // ---- Ferry (sending files to rustyfiles on the network's other devices; Settings -> "Ferry"; crates/rf-nearby and ferry.rs)
     /// Ferry runs in the main process (off by default: it listens on a network port, and Windows' firewall may ask about that).
@@ -3521,6 +3525,7 @@ impl Default for Settings {
             live_wallpaper_offered: false,
             live_wallpaper_notice_due: false,
             desktop_copy_windows: false,
+            desktop_only: false,
             ferry_enabled: false,
             ferry_visibility: FerryVisibility::Trusted,
             ferry_name: String::new(),

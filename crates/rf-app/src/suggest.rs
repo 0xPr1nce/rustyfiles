@@ -593,7 +593,7 @@ impl Item {
         match self {
             Item::FileManager => n.file_manager,
             Item::CatchExplorer => s.catch_explorer_windows,
-            Item::Dock => s.dock_enabled,
+            Item::Dock => s.dock_enabled && !s.desktop_only,
             Item::Glass => s.backdrop == BackdropPref::Glass,
             Item::Archives => s.quick_setup_clicked.iter().any(|k| k == "archives"),
             Item::Dialogs => n.dialogs,
@@ -637,7 +637,12 @@ fn turn(item: Item, on: bool, cx: &mut App) {
             });
         }
         Item::CatchExplorer => settings::update(cx, |s| s.catch_explorer_windows = on),
-        Item::Dock => settings::update(cx, |s| s.dock_enabled = on),
+        Item::Dock => settings::update(cx, |s| {
+            s.dock_enabled = on;
+            if on {
+                s.desktop_only = false;
+            }
+        }),
         Item::Glass => settings::update(cx, |s| {
             s.backdrop = if on {
                 BackdropPref::Glass

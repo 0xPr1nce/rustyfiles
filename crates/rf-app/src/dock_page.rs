@@ -1816,6 +1816,9 @@ fn row(p: &Palette, s: &Settings, e: &Entry, slider: Option<AnyElement>, shell_h
                 d.child(reason_line(p, why))
             }
         })
+        .when(e.field == "dock_enabled" && parts::desktop_only_note(s).is_some(), |d| {
+            d.child(note_line(p, parts::desktop_only_note(s).unwrap(), false))
+        })
         .when(shell_holds_dock && e.field == "dock_enabled", |d| {
             d.child(note_line(p, t!("rustyfiles bu oturumda Windows kabuğu. Dock açık kalır, çünkü kapatılırsa görev çubuğu kalmaz. Explorer'a dönmek için kabuk modunu kapatıp yeniden oturum açın."), false))
         })
