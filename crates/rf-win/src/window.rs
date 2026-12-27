@@ -265,6 +265,15 @@ pub fn look_active(hwnd: isize) {
     }
 }
 
+/// Draws a window as the inactive one it is, after [`look_active`] or a pop-up of the app kept its active look.
+pub fn look_inactive(hwnd: isize) {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_NCACTIVATE};
+    unsafe {
+        SendMessageW(HWND(hwnd as *mut _), WM_NCACTIVATE, Some(WPARAM(0)), Some(LPARAM(0)));
+    }
+}
+
 /// A cloaked window counts as visible to its app (it is drawn and laid out) but DWM does not put it on screen.
 pub fn set_cloaked(hwnd: isize, cloaked: bool) {
     use windows::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};

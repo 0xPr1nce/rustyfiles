@@ -304,10 +304,24 @@ fn matching_addons(list: &[AddonInfo], query: &str, words_of: impl Fn(&AddonInfo
         .collect()
 }
 
-/// Everything the page says about an add-on, as one text for the search.
+/// Everything the page says about an add-on, as one text for the search (both the active language and English, issue 6538).
 fn addon_words(info: &AddonInfo) -> String {
+    addon_words_for(info, crate::i18n::active().code())
+}
+
+fn addon_words_for(info: &AddonInfo, lang: &str) -> String {
     let mut text = format!("{} {} {}", info.name, info.id, info.author.as_deref().unwrap_or(""));
-    for part in [Some(summary(info)), details(info), info.summary.clone(), info.description.clone()].into_iter().flatten() {
+    for part in [
+        Some(summary_for(info, lang)),
+        details_for(info, lang),
+        usage_for(info, lang),
+        info.summary.clone(),
+        info.description.clone(),
+        info.usage.clone(),
+    ]
+    .into_iter()
+    .flatten()
+    {
         text.push(' ');
         text.push_str(&part);
     }
@@ -531,6 +545,10 @@ fn description(id: &str) -> Option<&'static str> {
 
 /// What the add-on does, at length: our own words for our own add-ons (in the user's language), else the list's.
 fn details(info: &AddonInfo) -> Option<String> {
+    details_for(info, crate::i18n::active().code())
+}
+
+fn details_for(info: &AddonInfo, lang: &str) -> Option<String> {
     let own = match info.id.as_str() {
         "hyperdrive" => Some(t!("hyperdrive, rclone kullanır. Bulut klasörlerini sekmelerde açabilir, aktarımları Durum Merkezi'nde izleyebilirsiniz. hyperdrive'ı kaldırsanız da hesaplarınız rclone yapılandırmasında kalır.")),
         "hyperdownload" => Some(t!("Tarayıcının indirmelerini devralan indirme yöneticisi. Bir dosyayı birçok bağlantıya bölerek indirir; duraklatılan ya da kesilen indirme kaldığı yerden sürer. Torrent dosyalarını ve magnet bağlantılarını da indirir. İndirilenler rustyfiles'ın içinde, kendi sayfasında listelenir.")),
@@ -538,11 +556,18 @@ fn details(info: &AddonInfo) -> Option<String> {
         "inalterm" => Some(t!("Bir terminal: panelleri bölünebilir, yanında bir dosya ağacı vardır; HyperGlass zeminini ve Zed temalarını kullanır.")),
         _ => None,
     };
-    own.map(str::to_string).or_else(|| info.description.clone()).or_else(|| info.summary.clone()).filter(|t| !t.trim().is_empty())
+    own.map(str::to_string)
+        .or_else(|| info.description_for(lang).map(str::to_string))
+        .or_else(|| info.summary_for(lang).map(str::to_string))
+        .filter(|t| !t.trim().is_empty())
 }
 
 /// How the add-on is used once it is installed: our own words for our own add-ons, else the list's.
 fn usage(info: &AddonInfo) -> Option<String> {
+    usage_for(info, crate::i18n::active().code())
+}
+
+fn usage_for(info: &AddonInfo, lang: &str) -> Option<String> {
     let own = match info.id.as_str() {
         "hyperdrive" => Some(t!("Kurulumdan sonra aşağıdaki “hyperdrive hesaplarını göster” seçeneğini açın. Bir hesap ekleyip kenar çubuğundan seçin.")),
         "hyperdownload" => Some(t!("Kurulunca kenar çubuğuna hyperdownload satırı gelir; indirmeler orada görünür. Tarayıcıdan indirme alması için aşağıdaki tarayıcı uzantısını tarayıcınıza yükleyin. İndirme klasörünü ve sayfanın sekmede mi ayrı pencerede mi açılacağını aşağıdaki ayarlardan seçersiniz.")),
@@ -550,12 +575,16 @@ fn usage(info: &AddonInfo) -> Option<String> {
         "inalterm" => Some(t!("Aç düğmesiyle ya da Başlat menüsünden başlatılır. Kuruluyken rustyfiles'ın terminal seçiminde de yer alır: \"Terminalde aç\" komutu klasörü inalterm'de açabilir.")),
         _ => None,
     };
-    own.map(str::to_string).or_else(|| info.usage.clone()).filter(|t| !t.trim().is_empty())
+    own.map(str::to_string).or_else(|| info.usage_for(lang).map(str::to_string)).filter(|t| !t.trim().is_empty())
 }
 
 /// The row's one line: our own words for our own add-ons, else the list's.
 fn summary(info: &AddonInfo) -> String {
-    description(&info.id).map(str::to_string).or_else(|| info.summary.clone()).unwrap_or_default()
+    summary_for(info, crate::i18n::active().code())
+}
+
+fn summary_for(info: &AddonInfo, lang: &str) -> String {
+    description(&info.id).map(str::to_string).or_else(|| info.summary_for(lang).map(str::to_string)).unwrap_or_default()
 }
 
 /// A screenshot of an add-on, read in the background the first time its row is opened: the web first, then the copy kept on disk.
@@ -2506,6 +2535,40 @@ mod tests {
         assert_eq!(super::terminal_after_install("inalterm", "  "), Some("inalterm".to_string()));
         assert_eq!(super::terminal_after_install("inalterm", r"C:\tools\wezterm.exe"), None);
         assert_eq!(super::terminal_after_install("hypertask", ""), None);
+    }
+
+    #[test]
+    fn every_listed_add_on_locale_has_a_known_code_and_non_empty_texts() {
+        let list: crate::addons::Manifest = serde_json::from_slice(&std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../addons.json")).unwrap()).unwrap();
+        let known: std::collections::HashSet<&'static str> = crate::i18n::Lang::all().into_iter().map(|l| l.code()).collect();
+        for a in &list.addons {
+            for (code, loc) in &a.locales {
+                assert!(known.contains(code.as_str()), "{} has unknown locale code {:?}", a.id, code);
+                let fields = [("summary", &loc.summary), ("description", &loc.description), ("usage", &loc.usage)];
+                assert!(fields.iter().any(|(_, v)| v.is_some()), "{} locale {:?} has no fields", a.id, code);
+                for (field, val) in fields {
+                    if let Some(text) = val {
+                        assert!(!text.trim().is_empty(), "{} locale {:?} has empty {}", a.id, code, field);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_add_on_search_finds_translated_and_english_texts() {
+        let list: crate::addons::Manifest = serde_json::from_str(
+            r#"{"addons":[{"id":"demo","name":"Demo","version":"1.0.0","license":"MIT","source":"",
+            "summary":"Screen snips with arrows","description":"Records short GIF clips","usage":"Press Copy",
+            "locales":{"zh-Hans":{"summary":"带箭头的屏幕截图","description":"录制简短 GIF 动图","usage":"点击复制"}}}]}"#,
+        )
+        .unwrap();
+        let words = |a: &crate::addons::AddonInfo| super::addon_words_for(a, "zh-Hans");
+        assert_eq!(matching_addons(&list.addons, "屏幕截图", words), vec![0]);
+        assert_eq!(matching_addons(&list.addons, "动图", words), vec![0]);
+        assert_eq!(matching_addons(&list.addons, "点击复制", words), vec![0]);
+        assert_eq!(matching_addons(&list.addons, "arrows GIF", words), vec![0]);
+        assert!(matching_addons(&list.addons, "不存在的词", words).is_empty());
     }
 
     fn theme(name: &str, author: &str, appearance: Option<&str>) -> ThemeInfo {

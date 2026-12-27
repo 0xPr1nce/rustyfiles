@@ -3623,7 +3623,10 @@ pub fn sync_popup(ops: &Entity<Ops>, cx: &mut App) {
             }
         }
         (false, Some(h)) => {
-            gpui_platform_windows::KEEP_ACTIVE_LOOK.store(false, std::sync::atomic::Ordering::Relaxed);
+            match owner {
+                Some(owner) => crate::fluent_menu::end_active_look(owner, cx),
+                None => gpui_platform_windows::KEEP_ACTIVE_LOOK.store(false, std::sync::atomic::Ordering::Relaxed),
+            }
             cx.set_global(ScPopup(None));
             let _ = h.update(cx, |_, w, _| w.remove_window());
         }

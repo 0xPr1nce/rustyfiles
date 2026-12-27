@@ -62,6 +62,10 @@ pub struct AddonInfo {
     /// How it is used once installed (English): shown under the description.
     #[serde(default)]
     pub usage: Option<String>,
+    /// Optional per-locale card texts keyed by language code (e.g. `"zh-Hans"`, `"de-DE"`, `"tr"`), falling back to the
+    /// top-level English fields (issue 6538).
+    #[serde(default)]
+    pub locales: std::collections::HashMap<String, AddonLocaleText>,
     /// Pictures of it (PNG, JPEG or WebP on the web, `https` only): shown in the opened row, read when it is first opened and kept
     /// on disk for when there is no connection.
     #[serde(default)]
@@ -71,6 +75,17 @@ pub struct AddonInfo {
     /// Without it nothing is started: an add-on that does not know the argument would only open.
     #[serde(default)]
     pub uninstall: Option<String>,
+}
+
+/// Translated card texts for one locale in `addons.json` (issue 6538).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+pub struct AddonLocaleText {
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub usage: Option<String>,
 }
 
 /// Who made an add-on or a theme, for the badge on its card.
@@ -122,6 +137,56 @@ impl AddonInfo {
         self.files.get(arch())
     }
 
+    /// One-line summary for `lang`, falling back to the top-level English summary (issue 6538).
+    pub fn summary_for(&self, lang: &str) -> Option<&str> {
+        self.locale_entry(lang)
+            .and_then(|l| non_empty(l.summary.as_deref()))
+            .or_else(|| non_empty(self.summary.as_deref()))
+    }
+
+    /// Long description for `lang`, falling back to the top-level English description (issue 6538).
+    pub fn description_for(&self, lang: &str) -> Option<&str> {
+        self.locale_entry(lang)
+            .and_then(|l| non_empty(l.description.as_deref()))
+            .or_else(|| non_empty(self.description.as_deref()))
+    }
+
+    /// Usage note for `lang`, falling back to the top-level English usage note (issue 6538).
+    pub fn usage_for(&self, lang: &str) -> Option<&str> {
+        self.locale_entry(lang)
+            .and_then(|l| non_empty(l.usage.as_deref()))
+            .or_else(|| non_empty(self.usage.as_deref()))
+    }
+
+    /// Best matching entry in `locales` for `lang`: exact tag (case-insensitive), then Chinese script (`zh-Hans`/`zh-Hant`),
+    /// then primary language subtag (e.g. `fr-FR` -> `fr`, `tr` -> `tr-TR`).
+    fn locale_entry(&self, lang: &str) -> Option<&AddonLocaleText> {
+        let tag = lang.trim();
+        if tag.is_empty() || self.locales.is_empty() {
+            return None;
+        }
+        let pick = |code: &str| self.locales.iter().find(|(k, _)| k.eq_ignore_ascii_case(code)).map(|(_, v)| v);
+        if let Some(found) = pick(tag) {
+            return Some(found);
+        }
+        let lower = tag.to_ascii_lowercase();
+        let primary = lower.split(['-', '_']).next().unwrap_or("");
+        if primary == "zh" {
+            let hant = ["-tw", "-hk", "-mo", "-hant", "_tw", "_hk", "_mo", "_hant"].iter().any(|s| lower.contains(s));
+            return pick(if hant { "zh-Hant" } else { "zh-Hans" });
+        }
+        if primary.is_empty() {
+            return None;
+        }
+        if let Some(found) = pick(primary) {
+            return Some(found);
+        }
+        self.locales
+            .iter()
+            .find(|(k, _)| k.split(['-', '_']).next().is_some_and(|p| p.eq_ignore_ascii_case(primary)))
+            .map(|(_, v)| v)
+    }
+
     /// The systems the add-on has a build for, read from the names of its files (`x64` and `arm64` are Windows', the list's first
     /// names; `macos-...` and `linux-...` the others'), in that order, each once. The store shows them on the add-on's row.
     pub fn systems(&self) -> Vec<System> {
@@ -141,6 +206,11 @@ impl AddonInfo {
         out.sort();
         out
     }
+}
+
+/// Non-empty text after trimming whitespace.
+fn non_empty(s: Option<&str>) -> Option<&str> {
+    s.filter(|t| !t.trim().is_empty())
 }
 
 /// A system an add-on runs on (`AddonInfo::systems`).
@@ -1600,7 +1670,7 @@ mod tests {
         let zip = tmp.join("demo.zip");
         rf_archive::compress(&[src.join("demo.exe")], &zip, rf_archive::Format::Zip, 5, &mut |_| {}, &|| false).unwrap();
         let sha: String = Sha256::digest(std::fs::read(&zip).unwrap()).iter().map(|b| format!("{b:02x}")).collect();
-        let mut info = AddonInfo { id: "demo".into(), name: "Demo".into(), version: "0.1.0".into(), license: "MIT".into(), source: String::new(), extension: None, files: Default::default(), experimental: false, by: None, author: None, icon: None, summary: None, description: None, usage: None, screenshots: Vec::new(), uninstall: None };
+        let mut info = AddonInfo { id: "demo".into(), name: "Demo".into(), version: "0.1.0".into(), license: "MIT".into(), source: String::new(), extension: None, files: Default::default(), experimental: false, by: None, author: None, icon: None, summary: None, description: None, usage: None, locales: Default::default(), screenshots: Vec::new(), uninstall: None };
         info.files.insert(arch().into(), FileRef { url: zip.display().to_string(), sha256: "00".into(), size: 0 });
         let err = install(&info, &|_, _| {}, &|| false).unwrap_err();
         assert!(err.contains("SHA-256"), "{err}");
@@ -1672,5 +1742,33 @@ mod tests {
         assert_eq!(a.screenshots.len(), 2);
         let old: Manifest = serde_json::from_str(r#"{"addons":[{"id":"x","name":"X","version":"1.0.0","license":"MIT","source":""}]}"#).unwrap();
         assert!(old.addons[0].summary.is_none() && old.addons[0].screenshots.is_empty());
+    }
+
+    #[test]
+    fn localized_addon_texts_match_language_and_fall_back_to_english() {
+        let list: Manifest = serde_json::from_str(
+            r#"{"addons":[{"id":"x","name":"X","version":"1.0.0","license":"MIT","source":"",
+            "summary":"EN summary","description":"EN desc","usage":"EN usage",
+            "locales":{
+                "zh-Hans":{"summary":"简体简介","description":"简体说明","usage":"  "},
+                "fr":{"summary":"Résumé FR"},
+                "tr-TR":{"description":"TR açıklama"}
+            }}]}"#,
+        )
+        .unwrap();
+        let a = &list.addons[0];
+        // exact and script-matched Chinese; blank localized field falls back to English
+        assert_eq!(a.summary_for("zh-Hans"), Some("简体简介"));
+        assert_eq!(a.description_for("zh-CN"), Some("简体说明"));
+        assert_eq!(a.usage_for("zh-Hans"), Some("EN usage"));
+        // Traditional Chinese does not accidentally pick Simplified Chinese
+        assert_eq!(a.summary_for("zh-Hant"), Some("EN summary"));
+        assert_eq!(a.summary_for("zh-TW"), Some("EN summary"));
+        // primary language fallback both ways (`fr-FR` -> `fr`, `tr` -> `tr-TR`)
+        assert_eq!(a.summary_for("fr-FR"), Some("Résumé FR"));
+        assert_eq!(a.description_for("fr-FR"), Some("EN desc"));
+        assert_eq!(a.description_for("tr"), Some("TR açıklama"));
+        // missing locale falls back to English
+        assert_eq!(a.summary_for("de-DE"), Some("EN summary"));
     }
 }
