@@ -551,7 +551,7 @@ Remove-Item -Recurse "HKCU:\Software\Classes\Folder\shell\open", "HKCU:\Software
 <details>
 <summary><b>소스에서 빌드하기</b></summary>
 
-[Rust](https://rustup.rs) 1.95 이상과 "C++를 사용한 데스크톱 개발" 워크로드를 포함한
+[Rust](https://rustup.rs) 1.100 이상과 "C++를 사용한 데스크톱 개발" 워크로드를 포함한
 Visual Studio Build Tools가 필요합니다(의존성 중 하나인 zstd가 C 코드를 컴파일합니다).
 
 ```powershell

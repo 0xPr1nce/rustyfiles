@@ -462,7 +462,7 @@ Remove-Item -Recurse "HKCU:\Software\Classes\CLSID\{DC1C5A9C-E88A-4dde-A5A1-60F8
 <details>
 <summary><b>Сборка из исходников</b></summary>
 
-Нужны [Rust](https://rustup.rs) версии 1.95 или новее и Visual Studio Build Tools с нагрузкой
+Нужны [Rust](https://rustup.rs) версии 1.100 или новее и Visual Studio Build Tools с нагрузкой
 «Desktop development with C++» (одна зависимость, zstd, компилирует код на C).
 
 ```powershell

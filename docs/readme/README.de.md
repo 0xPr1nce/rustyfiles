@@ -394,7 +394,7 @@ Remove-Item -Recurse "HKCU:\Software\Classes\CLSID\{DC1C5A9C-E88A-4dde-A5A1-60F8
 <details>
 <summary><b>Aus dem Quellcode bauen</b></summary>
 
-Sie brauchen [Rust](https://rustup.rs) 1.95 oder neuer und die Visual Studio Build Tools mit der Arbeitslast „Desktopentwicklung mit C++“ (eine Abhängigkeit, zstd, kompiliert C-Code).
+Sie brauchen [Rust](https://rustup.rs) 1.100 oder neuer und die Visual Studio Build Tools mit der Arbeitslast „Desktopentwicklung mit C++“ (eine Abhängigkeit, zstd, kompiliert C-Code).
 
 ```powershell
 git clone https://github.com/gelenmedya/rustyfiles

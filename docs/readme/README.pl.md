@@ -549,7 +549,7 @@ Remove-Item -Recurse "HKCU:\Software\Classes\Folder\shell\open", "HKCU:\Software
 <details>
 <summary><b>Budowanie ze źródeł</b></summary>
 
-Potrzebujesz [Rust](https://rustup.rs) 1.95 lub nowszego oraz Visual Studio Build Tools z
+Potrzebujesz [Rust](https://rustup.rs) 1.100 lub nowszego oraz Visual Studio Build Tools z
 obciążeniem „Programowanie aplikacji klasycznych w języku C++” (jedna z zależności, zstd, kompiluje kod w C).
 
 ```powershell

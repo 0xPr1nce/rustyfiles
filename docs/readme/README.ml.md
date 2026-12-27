@@ -448,7 +448,7 @@ Remove-Item -Recurse "HKCU:\Software\Classes\Folder\shell\open", "HKCU:\Software
 <details>
 <summary><b>സോഴ്സ് കോഡിൽ നിന്ന് കംപൈൽ ചെയ്യുക</b></summary>
 
-നിങ്ങൾക്ക് [Rust](https://rustup.rs) 1.95 അല്ലെങ്കിൽ അതിന് ശേഷമുള്ള പതിപ്പും «Desktop development with C++» വർക്ക്‌ലോഡോടുകൂടിയ Visual Studio Build Tools-ഉം ആവശ്യമാണ് (ഒരു ഡിപൻഡൻസിയായ zstd, C കോഡ് കംപൈൽ ചെയ്യുന്നു).
+നിങ്ങൾക്ക് [Rust](https://rustup.rs) 1.100 അല്ലെങ്കിൽ അതിന് ശേഷമുള്ള പതിപ്പും «Desktop development with C++» വർക്ക്‌ലോഡോടുകൂടിയ Visual Studio Build Tools-ഉം ആവശ്യമാണ് (ഒരു ഡിപൻഡൻസിയായ zstd, C കോഡ് കംപൈൽ ചെയ്യുന്നു).
 
 ```powershell
 git clone https://github.com/gelenmedya/rustyfiles

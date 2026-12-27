@@ -551,7 +551,7 @@ Remove-Item -Recurse "HKCU:\Software\Classes\Folder\shell\open", "HKCU:\Software
 <details>
 <summary><b>Membangun dari sumber</b></summary>
 
-Anda memerlukan [Rust](https://rustup.rs) 1.95 atau lebih baru dan Visual Studio Build Tools dengan
+Anda memerlukan [Rust](https://rustup.rs) 1.100 atau lebih baru dan Visual Studio Build Tools dengan
 workload "Desktop development with C++" (salah satu dependensi, zstd, mengompilasi kode C).
 
 ```powershell

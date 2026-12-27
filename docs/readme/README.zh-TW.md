@@ -392,7 +392,7 @@ Remove-Item -Recurse "HKCU:\Software\Classes\CLSID\{DC1C5A9C-E88A-4dde-A5A1-60F8
 <details>
 <summary><b>從原始碼建置</b></summary>
 
-你需要 1.95 或更新版本的 [Rust](https://rustup.rs)，以及安裝了「使用 C++ 的桌面開發」工作負載的 Visual Studio Build Tools
+你需要 1.100 或更新版本的 [Rust](https://rustup.rs)，以及安裝了「使用 C++ 的桌面開發」工作負載的 Visual Studio Build Tools
 （一個相依套件 zstd 會編譯 C 程式碼）。
 
 ```powershell

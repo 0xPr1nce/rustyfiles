@@ -472,7 +472,7 @@ Remove-Item -Recurse "HKCU:\Software\Classes\CLSID\{DC1C5A9C-E88A-4dde-A5A1-60F8
 <details>
 <summary><b>Compilar desde el código fuente</b></summary>
 
-Necesitas [Rust](https://rustup.rs) 1.95 o posterior y las Build Tools de Visual Studio con la
+Necesitas [Rust](https://rustup.rs) 1.100 o posterior y las Build Tools de Visual Studio con la
 carga de trabajo «Desarrollo para el escritorio con C++» (una dependencia, zstd, compila código C).
 
 ```powershell
