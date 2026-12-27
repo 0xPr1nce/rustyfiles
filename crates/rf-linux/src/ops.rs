@@ -145,6 +145,16 @@ fn check_arrival(src: &Path, dst: &mut PathBuf, replace: Option<(u64, u64)>) -> 
     Ok(())
 }
 
+/// The name `dst` has while it is being written. A name takes 255 bytes at most, and one near that has no room for more.
+fn part_path(dst: &Path) -> PathBuf {
+    let name = dst.file_name().unwrap_or_default().to_string_lossy();
+    let mut end = name.len().min(240);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    dst.with_file_name(format!(".{}.rf-part", &name[..end]))
+}
+
 /// Copies one file's bytes, permissions and times; a link as a link.
 fn copy_file(src: &Path, dst: &Path, run: &mut Run) -> std::io::Result<bool> {
     let md = std::fs::symlink_metadata(src)?;
@@ -157,7 +167,7 @@ fn copy_file(src: &Path, dst: &Path, run: &mut Run) -> std::io::Result<bool> {
         return Ok(true);
     }
     let mut from = std::fs::File::open(src)?;
-    let tmp = dst.with_file_name(format!(".{}.rf-part", dst.file_name().unwrap_or_default().to_string_lossy()));
+    let tmp = part_path(dst);
     let mut to = std::fs::OpenOptions::new().write(true).create(true).truncate(true).open(&tmp)?;
     let mut buf = vec![0u8; 1 << 20];
     let limit = run.tracker.limit.load(Ordering::Relaxed);
@@ -677,6 +687,18 @@ mod tests {
         }
         assert_eq!(t.results.lock().unwrap().len(), files.len());
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_file_with_a_very_long_name_is_copied() {
+        let d = scratch("long");
+        std::fs::create_dir(d.join("out")).unwrap();
+        for name in ["a".repeat(255), format!("{}.txt", "文".repeat(83))] {
+            std::fs::write(d.join(&name), b"x").unwrap();
+            transfer(Transfer::Copy, &[d.join(&name)], &d.join("out"), &tracker()).unwrap();
+            assert_eq!(std::fs::read(d.join("out").join(&name)).unwrap(), b"x");
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
