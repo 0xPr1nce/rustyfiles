@@ -967,8 +967,11 @@ fn apps_rows() -> Vec<Entry> {
             dock,
             L::CircleSlash,
             t!("Simgeye orta tıkla görevi sonlandır"),
-            Some(t!("Açıkken orta adada çalışan bir uygulamanın simgesine farenin orta tuşuyla (tekerlek) tıklamak, uygulama menüsündeki \"Görevi sonlandır\" gibi o uygulamanın görevini sormadan sonlandırır; kaydedilmemiş çalışma kaybolur. Kapalıyken ya da uygulama çalışmıyorken orta tıklama yeni bir örnek açar.")),
-            Control::Switch(|s| s.dock_middle_click_end_task, |s, v| s.dock_middle_click_end_task = v),
+            Some(t!("Açıkken orta adada çalışan bir uygulamanın simgesine farenin orta tuşuyla (tekerlek) tıklamak, uygulama menüsündeki \"Görevi sonlandır\" gibi o uygulamanın görevini sormadan sonlandırır; kaydedilmemiş çalışma kaybolur. Uygulama çalışmıyorsa yeni bir örnek açılır. Bunu açmak \"Dock simgesine orta tıklayınca uygulama kapansın\" anahtarını kapatır.")),
+            Control::Switch(|s| s.dock_middle_click_end_task, |s, v| {
+                s.dock_middle_click_end_task = v;
+                s.dock_middle_click_close &= !v;
+            }),
         ),
         e(
             "dock-app-menu",
@@ -987,8 +990,11 @@ fn apps_rows() -> Vec<Entry> {
             dock,
             L::X,
             t!("Dock simgesine orta tıklayınca uygulama kapansın"),
-            Some(t!("Dock'taki çalışan bir uygulamanın simgesine orta tıklamak (tekerlek), uygulama menüsündeki \"Pencereyi kapat\" gibi en son kullanılan penceresinin kapanmasını ister. Kapalıyken orta tıklama eskisi gibi yeni bir kopya başlatır.")),
-            Control::Switch(|s| s.dock_middle_click_close, |s, v| s.dock_middle_click_close = v),
+            Some(t!("Dock'taki çalışan bir uygulamanın simgesine orta tıklamak (tekerlek), uygulama menüsündeki \"Pencereyi kapat\" gibi en son kullanılan penceresinin kapanmasını ister. Bunu açmak \"Simgeye orta tıkla görevi sonlandır\" anahtarını kapatır; ikisi de kapalıyken orta tıklama yeni bir kopya başlatır.")),
+            Control::Switch(|s| s.dock_middle_click_close, |s, v| {
+                s.dock_middle_click_close = v;
+                s.dock_middle_click_end_task &= !v;
+            }),
         ),
         e(
             "dock-attention-bounce",
@@ -1634,18 +1640,21 @@ pub(crate) fn opacity_slider(p: &Palette, s: &Settings, cx: &mut App) -> AnyElem
         .into_any_element()
 }
 
+/// The settings as the Dock's page shows them: while rustyfiles is the Windows shell the Dock is on whatever its switch says.
+pub(crate) fn as_the_dock_is(s: &Settings) -> std::borrow::Cow<'_, Settings> {
+    if shell_holds_dock_on() && !s.dock_enabled {
+        std::borrow::Cow::Owned(Settings { dock_enabled: true, ..s.clone() })
+    } else {
+        std::borrow::Cow::Borrowed(s)
+    }
+}
+
 /// The page: the intro, then the sections. A control that needs the dock is drawn dimmed and inert, with a line that says why;
 /// it is never left out, so it is found by the search and the user sees where it is. `size_slider` is the size row's slider, built by
 /// the caller (it needs the app's focus handles); without one the row shows the value.
 pub(crate) fn page(p: &Palette, s: &Settings, size_slider: Option<AnyElement>, side_card: Option<AnyElement>, opacity_slider: Option<AnyElement>) -> Vec<AnyElement> {
     let shell_holds_dock = shell_holds_dock_on();
-    let effective;
-    let s = if shell_holds_dock && !s.dock_enabled {
-        effective = Settings { dock_enabled: true, ..s.clone() };
-        &effective
-    } else {
-        s
-    };
+    let s = &*as_the_dock_is(s);
     let mut out: Vec<AnyElement> = vec![div().pb_1().text_sm().text_color(p.text_secondary).child(intro()).into_any_element()];
     let mut size_slider = size_slider;
     let mut side_card = side_card;
@@ -2824,19 +2833,27 @@ mod tests {
         for (i, e) in switches.iter().enumerate() {
             let Control::Switch(get, set) = e.control else { unreachable!() };
             for start in [false, true] {
-                // begin from a state where every switch has the same value, flip one, and only that one may differ
+                // begin from a state where every switch has the same value, flip one, and only that one may differ (of the two for a
+                // middle click only one can be on: turning one on turns the other off)
+                const ONE_OF: [&str; 2] = ["dock_middle_click_end_task", "dock_middle_click_close"];
                 let mut s = Settings::default();
                 for o in &switches {
                     if let Control::Switch(_, set_o) = o.control {
                         set_o(&mut s, start);
                     }
                 }
-                set(&mut s, !start);
-                for (j, o) in switches.iter().enumerate() {
-                    let Control::Switch(get_o, _) = o.control else { unreachable!() };
-                    assert_eq!(get_o(&s), if i == j { !start } else { start }, "{} was changed through {}", o.field, e.field);
+                let value = |o: &Entry, s: &Settings| match o.control {
+                    Control::Switch(get_o, _) => get_o(s),
+                    _ => unreachable!(),
+                };
+                let before: Vec<bool> = switches.iter().map(|o| value(o, &s)).collect();
+                assert!(switches.iter().zip(&before).all(|(o, b)| *b == start || ONE_OF.contains(&o.field)));
+                set(&mut s, !before[i]);
+                assert_eq!(get(&s), !before[i], "{}", e.field);
+                for (j, o) in switches.iter().enumerate().filter(|(j, _)| *j != i) {
+                    let pair = get(&s) && ONE_OF.contains(&e.field) && ONE_OF.contains(&o.field);
+                    assert_eq!(value(o, &s), before[j] && !pair, "{} was changed through {}", o.field, e.field);
                 }
-                assert_eq!(get(&s), !start);
             }
         }
     }

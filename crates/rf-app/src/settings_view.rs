@@ -793,6 +793,7 @@ fn build_page(page: Page, p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyEle
         Page::General => general(p, s, cx),
         Page::Appearance => appearance(p, s, cx),
         Page::Dock => {
+            let s = &*crate::dock_page::as_the_dock_is(s);
             let size = crate::dock::size_slider::control(p, s, cx);
             let side = crate::dock::side_card::card(p, s, cx);
             let opacity = crate::dock_page::opacity_slider(p, s, cx);

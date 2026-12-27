@@ -164,8 +164,9 @@ enum MiddleClick {
 /// What a middle click on an app's icon does with these settings: with `dock_middle_click_end_task` off another instance, as it
 /// always was, and with it on the task of a running app ends — the same processes the app menu's "End task" row ends. A pinned app
 /// with no window yet has nothing to end and still opens another instance. Without a Settings global another instance, as before.
+/// A file with "close its window" on as well (each switch turns the other off) means the one that loses no work.
 fn middle_click_job(s: Option<&Settings>, running: bool) -> MiddleClick {
-    let end_task = s.is_some_and(|s| s.dock_middle_click_end_task);
+    let end_task = s.is_some_and(|s| s.dock_middle_click_end_task && !s.dock_middle_click_close);
     if end_task && running {
         MiddleClick::EndTask
     } else {
@@ -3396,6 +3397,8 @@ mod tests {
         assert_eq!(middle_click_job(Some(&s(false)), false), MiddleClick::AnotherInstance);
         assert_eq!(middle_click_job(Some(&s(true)), true), MiddleClick::EndTask, "on, a running app's task ends");
         assert_eq!(middle_click_job(Some(&s(true)), false), MiddleClick::AnotherInstance, "a pinned app that is not running has no task to end: another instance");
+        let both = Settings { dock_middle_click_close: true, ..s(true) };
+        assert_eq!(middle_click_job(Some(&both), true), MiddleClick::AnotherInstance, "both on: its window is asked to close, no task ends");
         assert_eq!(Settings::default().dock_middle_click_end_task, false, "the new switch is off until asked for");
     }
 
