@@ -188,6 +188,11 @@ pub(crate) fn html_page_as_text(html: &str) -> String {
         }
         spaced.push('<');
         rest = &rest[i + 1..];
+        // (a tag can go over several lines, one for each attribute; the lines are read one by one below)
+        if !name.is_empty() && let Some(end) = rest.find('>') {
+            spaced.extend(rest[..end].chars().map(|c| if matches!(c, '\r' | '\n') { ' ' } else { c }));
+            rest = &rest[end..];
+        }
     }
     spaced.push_str(rest);
     let mut out = String::with_capacity(spaced.len());
@@ -467,6 +472,9 @@ mod tests {
         assert!(got.contains("Second") && got.contains("one") && got.contains("two") && got.contains("Chart"), "{got}");
         assert!(!got.contains('<') && !got.contains("SingleFile"), "no tag and no comment is left: {got}");
         assert!(!got.lines().any(|l| l.starts_with("    ")), "no line reads as a code block: {got}");
+        // tags over several lines
+        let long = "<div\n  class=\"a\"\r\n  id=\"b\"\n>One <a\n   class=\"c\"\n   href=\"https://e.com/b\">link</a> and 1 < 2</div>\n<img\n  src=\"x.png\"\n  alt=\"Cat\">";
+        assert_eq!(super::html_page_as_text(long), "One [link](https://e.com/b) and 1 < 2\n\nCat\n");
     }
 
     /// Issue 955: a README's centred header (several HTML blocks) closed the app; it reaches the view as Markdown.
