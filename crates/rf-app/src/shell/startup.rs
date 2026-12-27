@@ -86,6 +86,13 @@ pub fn run_once_per_sign_in(ready: Option<std::sync::mpsc::Receiver<()>>) {
             log::warn!("shell: the start-up programs were not started: this sign-in could not be told apart from the next one");
             return;
         };
+        // (the old memory counts itself as long as the new place cannot be written: a copy that failed started everything again)
+        let mut older = (keep != dir).then(|| FileSessionMarker::for_this_sign_in(&dir)).flatten();
+        if !marker.already_ran() && older.as_ref().is_some_and(|o| o.already_ran()) {
+            log::warn!("shell: the start-up programs ran already in this sign-in, by the memory in {}", dir.display());
+            marker.mark_ran();
+            return;
+        }
         let ran = marker.already_ran();
         if !ran {
             write_log(&dir, "begun: reading the list");
@@ -112,6 +119,12 @@ pub fn run_once_per_sign_in(ready: Option<std::sync::mpsc::Receiver<()>>) {
                 );
                 let text = report.log_lines(&entries).join("\r\n");
                 write_log(&dir, &text);
+                if !marker.already_ran() {
+                    log::warn!("shell: {} could not be written in {}", FileSessionMarker::FILE_NAME, keep.display());
+                    if let Some(older) = &mut older {
+                        older.mark_ran();
+                    }
+                }
             }
         }
     });
