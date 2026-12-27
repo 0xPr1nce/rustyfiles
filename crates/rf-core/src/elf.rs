@@ -1,6 +1,6 @@
 //! What a Linux / Android / embedded program says about itself (ELF header, program headers and
 //! the dynamic section), for DirectLook's info card. Reads the first part of the file only.
-//! (The same reader as `rf-win`'s: that crate is not built on Linux, and a program is a Linux file first.)
+//! Shared by the Windows and the Linux app.
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -37,6 +37,10 @@ pub enum Kind {
 }
 
 pub fn is_elf(path: &Path) -> bool {
+    // (opening a named pipe waits for somebody to write to it)
+    if !std::fs::metadata(path).is_ok_and(|m| m.is_file()) {
+        return false;
+    }
     let mut m = [0u8; 4];
     std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut m)).is_ok() && m == *b"\x7fELF"
 }
@@ -227,6 +231,7 @@ mod tests {
         assert!(parse(b"MZ\x90\0").is_none());
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn reads_a_real_program_and_leaves_other_files_alone() {
         let exe = std::env::current_exe().unwrap();

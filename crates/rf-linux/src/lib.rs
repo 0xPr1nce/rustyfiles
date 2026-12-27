@@ -11,7 +11,7 @@ pub mod collate;
 pub mod convert_documents;
 pub mod dbus;
 pub mod discovery;
-pub mod elf;
+pub use rf_core::elf;
 pub mod desktop_icon;
 mod devices;
 pub mod rotate_image;

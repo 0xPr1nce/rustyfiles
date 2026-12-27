@@ -42,7 +42,7 @@ pub mod dialogs;
 pub mod smart_app_control;
 pub mod diskusage;
 pub mod duplicates;
-pub mod elf;
+pub use rf_core::elf;
 pub mod dnd;
 pub mod lockers;
 pub mod dock;
