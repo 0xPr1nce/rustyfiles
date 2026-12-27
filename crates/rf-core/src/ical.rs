@@ -70,6 +70,8 @@ pub struct Event {
     pub start: When,
     /// For a whole-day event: the day after its last (as DTEND says it); `None`: one day, or a timed event's own day.
     pub end_day: Option<NaiveDate>,
+    /// When an event with a time ends, where the calendar says so: one over several days is on each of them.
+    pub end: Option<When>,
     pub rule: Option<Rule>,
     /// Occurrences left out (EXDATE, and the ones a RECURRENCE-ID moved away).
     pub except: Vec<When>,
@@ -122,6 +124,7 @@ pub fn parse(text: &str) -> Vec<Event> {
                         location: d.location,
                         start,
                         end_day: d.end_day,
+                        end: d.end,
                         // (an override is one occurrence, never a series of its own)
                         rule: if d.recurrence_id.is_some() { None } else { d.rule },
                         except: d.except,
@@ -153,6 +156,7 @@ struct Draft {
     location: String,
     start: Option<When>,
     end_day: Option<NaiveDate>,
+    end: Option<When>,
     duration_days: Option<i64>,
     rule: Option<Rule>,
     except: Vec<When>,
@@ -171,11 +175,10 @@ impl Draft {
                 self.start = when(params, value);
                 self.apply_duration();
             }
-            "DTEND" => {
-                if let Some(When::Day(d)) = when(params, value) {
-                    self.end_day = Some(d);
-                }
-            }
+            "DTEND" => match when(params, value) {
+                Some(When::Day(d)) => self.end_day = Some(d),
+                end => self.end = end,
+            },
             "DURATION" => {
                 self.duration_days = whole_days(value);
                 self.apply_duration();
@@ -210,13 +213,18 @@ pub fn occurrences(events: &[Event], from: NaiveDate, to: NaiveDate, offset_minu
         // how many days one occurrence covers (a whole-day event over several days)
         let span = match (e.start, e.end_day) {
             (When::Day(s), Some(end)) => (end - s).num_days().clamp(1, MAX_SPAN_DAYS),
-            _ => 1,
+            _ => match e.end.map(|end| end.local(offset_minutes)) {
+                // (one that ends at midnight is not on the day that begins then)
+                Some((end, at)) => ((end - first_day).num_days() + i64::from(at != Some(NaiveTime::MIN))).clamp(1, MAX_SPAN_DAYS),
+                None => 1,
+            },
         };
         let mut push = |start: NaiveDate| {
             for k in 0..span {
                 let day = start + Duration::days(k);
                 if day >= from && day <= to {
-                    out.push(Occurrence { day, time, summary: e.summary.clone(), location: e.location.clone() });
+                    // (the time it starts belongs to its first day)
+                    out.push(Occurrence { day, time: time.filter(|_| k == 0), summary: e.summary.clone(), location: e.location.clone() });
                 }
             }
         };
@@ -544,6 +552,27 @@ BEGIN:VEVENT\nSUMMARY:monthly on the 31st\nDTSTART;VALUE=DATE:20260131\nRRULE:FR
         assert_eq!(dec.iter().filter(|o| o.summary.starts_with("every")).map(|o| o.day).collect::<Vec<_>>(), [d(2026, 12, 1), d(2026, 12, 3), d(2026, 12, 5)]);
         let year = occurrences(&events, d(2026, 1, 1), d(2026, 12, 31), 0);
         assert_eq!(year.iter().filter(|o| o.summary.starts_with("monthly")).count(), 7, "only the months with a 31st");
+    }
+
+    #[test]
+    fn an_event_with_a_time_is_on_every_day_it_lasts() {
+        let text = "BEGIN:VEVENT\nSUMMARY:fair\nDTSTART:20261204T090000\nDTEND:20261206T170000\nEND:VEVENT\n\
+BEGIN:VEVENT\nSUMMARY:party\nDTSTART:20261210T200000\nDTEND:20261211T000000\nEND:VEVENT\n\
+BEGIN:VEVENT\nSUMMARY:flight\nDTSTART:20261220T200000Z\nDTEND:20261220T223000Z\nEND:VEVENT\n\
+BEGIN:VEVENT\nSUMMARY:camp\nDTSTART:20261201T180000\nDTEND:20261202T100000\nRRULE:FREQ=WEEKLY;COUNT=2\nEND:VEVENT\n\
+BEGIN:VEVENT\nSUMMARY:broken\nDTSTART:20261225T180000\nDTEND:20261224T100000\nEND:VEVENT\n";
+        let events = parse(text);
+        let of = |name: &str, offset: i32| {
+            let all = occurrences(&events, d(2026, 12, 1), d(2026, 12, 31), offset);
+            all.into_iter().filter(|o| o.summary == name).map(|o| (o.day.day(), o.time.map(|t| t.format("%H:%M").to_string()))).collect::<Vec<_>>()
+        };
+        let at = |t: &str| Some(t.to_string());
+        assert_eq!(of("fair", 0), [(4, at("09:00")), (5, None), (6, None)]);
+        assert_eq!(of("party", 0), [(10, at("20:00"))], "it ends as the next day begins");
+        assert_eq!(of("flight", 0), [(20, at("20:00"))]);
+        assert_eq!(of("flight", 180), [(20, at("23:00")), (21, None)], "past midnight on this PC");
+        assert_eq!(of("camp", 0), [(1, at("18:00")), (2, None), (8, at("18:00")), (9, None)]);
+        assert_eq!(of("broken", 0), [(25, at("18:00"))]);
     }
 
     #[test]
