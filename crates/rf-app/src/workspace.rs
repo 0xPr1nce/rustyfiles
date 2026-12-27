@@ -5899,15 +5899,11 @@ impl Workspace {
 
     fn release_paths(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
         // a pane inside a folder that goes holds its watcher there: it goes to the folder above the one that goes
-        let key = |p: &Path| p.to_string_lossy().trim_start_matches(r"\\?\").trim_end_matches('\\').to_lowercase();
         let views: Vec<Entity<FolderView>> =
             self.tabs.iter().flat_map(|t| std::iter::once(t.left.clone()).chain(t.right.clone())).collect();
         for v in views {
-            let Some(here) = v.read(cx).location().path().map(key) else { continue };
-            let gone = paths.iter().find(|p| {
-                let r = key(p);
-                !r.is_empty() && (here == r || (here.starts_with(&r) && here.as_bytes().get(r.len()) == Some(&b'\\')))
-            });
+            let Some(here) = v.read(cx).location().path().map(Path::to_path_buf) else { continue };
+            let gone = paths.iter().find(|p| goes_with(&here, p));
             if let Some(parent) = gone.and_then(|p| p.parent()).map(Path::to_path_buf) {
                 v.update(cx, |v, cx| v.navigate(Location::Path(parent), cx));
             }
@@ -13328,6 +13324,32 @@ fn resize_handle<T: Clone + 'static>(id: &'static str, payload: T, left: bool, m
         // and dropped the previewed file (issue 202: "Resizing the preview pane ... starts selecting things and cancels the preview")
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_drag(payload, |_, _, _, cx| cx.new(|_| ResizeGhost))
+}
+
+/// Whether the folder `here` is `gone` or inside it.
+fn goes_with(here: &Path, gone: &Path) -> bool {
+    if cfg!(not(windows)) && gone.is_absolute() {
+        // ("docs" and "Docs" are two folders on Linux)
+        return here.starts_with(gone);
+    }
+    let key = |p: &Path| p.to_string_lossy().trim_start_matches(r"\\?\").trim_end_matches('\\').to_lowercase();
+    let (here, gone) = (key(here), key(gone));
+    !gone.is_empty() && (here == gone || (here.starts_with(&gone) && here.as_bytes().get(gone.len()) == Some(&b'\\')))
+}
+
+#[cfg(test)]
+mod goes_with_tests {
+    #[test]
+    fn a_pane_goes_with_the_folder_it_is_in() {
+        let goes = |here: &str, gone: &str| super::goes_with(std::path::Path::new(here), std::path::Path::new(gone));
+        assert!(goes(r"C:\Work\App", r"c:\work") && goes(r"C:\Work", r"\\?\C:\Work\"));
+        assert!(!goes(r"C:\Work 2", r"C:\Work") && !goes(r"C:\", r"C:\Work") && !goes(r"C:\Work", ""));
+        #[cfg(unix)]
+        {
+            assert!(goes("/home/me/Work/App", "/home/me/Work") && goes("/home/me/Work", "/home/me/Work/"));
+            assert!(!goes("/home/me/Work 2", "/home/me/Work") && !goes("/home/me/work", "/home/me/Work") && !goes("/home/me", "/home/me/Work"));
+        }
+    }
 }
 
 /// Format the full path only when the pointer rests on a tab (issue 162).
