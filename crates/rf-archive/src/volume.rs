@@ -65,8 +65,10 @@ pub fn volume_set(first: &Path) -> Vec<PathBuf> {
     }
     let old_base = rar_old_base(name).or_else(|| name.to_ascii_lowercase().ends_with(".rar").then(|| &name[..name.len() - 4]));
     if let Some(base) = old_base {
-        let mut out = vec![dir.join(format!("{base}.rar"))];
-        'outer: for letter in ['r', 's'] {
+        // (in capitals as the file asked for has them: where letter case counts, there is no "A.rar" beside an "A.RAR")
+        let capital = name[base.len()..].starts_with(".R");
+        let mut out = vec![dir.join(format!("{base}{}", if capital { ".RAR" } else { ".rar" }))];
+        'outer: for letter in if capital { ['R', 'S'] } else { ['r', 's'] } {
             for i in 0..100u32 {
                 let p = dir.join(format!("{base}.{letter}{i:02}"));
                 if !p.is_file() {
@@ -408,6 +410,18 @@ mod tests {
         let mut v: Vec<String> = fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         v.sort();
         v
+    }
+
+    #[test]
+    fn a_rar_named_in_capitals_is_found_as_it_is_written() {
+        let d = tmp("capitals");
+        let files = ["OLD.RAR", "OLD.R00", "OLD.R01", "ONE.RAR", "low.rar", "low.r00"].map(|n| d.join(n));
+        files.iter().for_each(|p| fs::write(p, b"x").unwrap());
+        assert_eq!(volume_set(&files[0]), files[..3]);
+        assert_eq!(volume_set(&files[2]), files[..3]);
+        assert_eq!(volume_set(&files[3]), files[3..4]);
+        assert_eq!(volume_set(&files[5]), files[4..]);
+        let _ = fs::remove_dir_all(&d);
     }
 
     /// Written in order, back into closed parts (two open at most), begun past the start as 7z begins: the parts hold one file.
