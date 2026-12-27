@@ -1608,6 +1608,9 @@ fn docx_picture(drawing: roxmltree::Node<'_, '_>, images: &mut Vec<Image>, cx: &
     }
 }
 
+/// The most columns one cell is taken to cover (Word's own limit; the number comes from the file).
+const MAX_SPAN: usize = 63;
+
 /// The rows of a table or the cells of a row, those inside a content control (a form's field: `sdt`) too, in their order.
 fn docx_parts<'a, 'i>(parent: roxmltree::Node<'a, 'i>, name: &str, out: &mut Vec<roxmltree::Node<'a, 'i>>) {
     for c in parent.children().filter(|c| c.is_element()) {
@@ -1640,6 +1643,10 @@ fn docx_table(tbl: roxmltree::Node<'_, '_>, cx: &mut DocxCx) -> Option<Block> {
             docx_children(tc, &mut blocks, &mut lists, cx);
             close_lists(&mut lists, 0, &mut blocks);
             cells.push(tidy_spans(flatten(blocks)));
+            // (a cell over several columns: the ones after it stay in theirs)
+            let span = tc.children().find(|c| is_el(*c, "tcPr")).and_then(|p| p.children().find(|c| is_el(*c, "gridSpan"))).and_then(|c| attr(c, "val"));
+            let more = span.and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).clamp(1, MAX_SPAN) - 1;
+            cells.resize(cells.len() + more, Vec::new());
         }
         if !cells.is_empty() {
             rows.push(cells);
@@ -1939,6 +1946,20 @@ mod tests {
             assert!(load_picture(src, "", Some(Path::new("C:/none")), &mut lost).is_none());
             assert_eq!((lost.remote_pictures, lost.pictures), (1, 0), "{src}");
         }
+    }
+
+    #[test]
+    fn the_cells_after_a_merged_one_stay_in_their_column_in_word() {
+        let cell = |t: &str, pr: &str| format!("<w:tc><w:tcPr>{pr}</w:tcPr><w:p><w:r><w:t>{t}</w:t></w:r></w:p></w:tc>");
+        let body = format!("<w:tbl><w:tr>{}{}</w:tr><w:tr>{}{}{}</w:tr></w:tbl>", cell("wide", "<w:gridSpan w:val=\"2\"/>"), cell("c", ""), cell("1", ""), cell("2", ""), cell("3", ""));
+        use std::io::Write as _;
+        let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        z.start_file("word/document.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        write!(z, "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>{}</w:body></w:document>", body).unwrap();
+        let d = docx(&z.finish().unwrap().into_inner()).unwrap();
+        let Block::Table { rows, .. } = &d.blocks[0] else { panic!("{:?}", d.blocks) };
+        let text: Vec<Vec<String>> = rows.iter().map(|r| r.iter().map(|c| spans_text(c)).collect()).collect();
+        assert_eq!(text, [["wide", "", "c"], ["1", "2", "3"]]);
     }
 
     #[test]
