@@ -33,8 +33,11 @@ const SPEED_FROM_TRANSFER_MIN: u64 = 4 << 20;
 pub fn collect(paths: &[PathBuf]) -> anyhow::Result<(Vec<Item>, Vec<Option<PathBuf>>)> {
     let mut items = Vec::new();
     let mut sources = Vec::new();
+    // (two folders of one name from different places would become one on the other side)
+    let mut used = std::collections::HashSet::new();
     for p in paths {
-        let name = p.file_name().ok_or_else(|| anyhow!("{} has no name", p.display()))?.to_string_lossy().to_string();
+        let own = p.file_name().ok_or_else(|| anyhow!("{} has no name", p.display()))?.to_string_lossy().to_string();
+        let name = std::iter::once(own.clone()).chain((2..).map(|n| numbered(&own, n))).find(|n| used.insert(folded(n))).unwrap_or(own);
         walk(p, &name, &mut items, &mut sources)?;
     }
     Ok((items, sources))
@@ -985,6 +988,18 @@ async fn pair(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_folders_of_one_name_stay_two() {
+        let dir = tempfile::tempdir().unwrap();
+        for (folder, file) in [("a/docs", "1.txt"), ("b/docs", "2.txt"), ("c/Docs", "3.txt")] {
+            std::fs::create_dir_all(dir.path().join(folder)).unwrap();
+            std::fs::write(dir.path().join(folder).join(file), b"x").unwrap();
+        }
+        let (items, sources) = collect(&["a/docs", "b/docs", "c/Docs"].map(|p| dir.path().join(p))).unwrap();
+        assert_eq!(items.iter().map(|i| i.path.as_str()).collect::<Vec<_>>(), ["docs/1.txt", "docs (2)/2.txt", "Docs (3)/3.txt"]);
+        assert_eq!(sources[1], Some(dir.path().join("b/docs/2.txt")));
+    }
 
     #[test]
     fn taken_names_get_a_number_and_folders_keep_their_inside() {
