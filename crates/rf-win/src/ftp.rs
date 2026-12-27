@@ -327,6 +327,10 @@ pub fn list_or_ask(url: &str) -> std::io::Result<Vec<Entry>> {
     match sign_in(&u, typed.clone()) {
         Ok((_s, conn)) => list_on(&conn, &u.path),
         Err(Refused::Server { answer, login, error }) => {
+            // A busy server refused the connection, not the login the next download needs (issue 6438).
+            if answer.starts_with("421") {
+                return Err(error);
+            }
             // a refused login is not tried again (unless another folder's question was answered meanwhile): a server may turn a name
             // away without asking for its password, and the next refresh has to ask for another
             let mut kept = logins().lock().unwrap();
@@ -439,13 +443,7 @@ fn safe_leaf_name(name: &str) -> std::io::Result<&str> {
     {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("unsafe FTP entry name: {name:?}")));
     }
-    let stem = name.split('.').next().unwrap_or(name);
-    if matches!(
-        stem.to_ascii_uppercase().as_str(),
-        "CON" | "PRN" | "AUX" | "NUL"
-            | "COM1" | "COM2" | "COM3" | "COM4" | "COM5" | "COM6" | "COM7" | "COM8" | "COM9"
-            | "LPT1" | "LPT2" | "LPT3" | "LPT4" | "LPT5" | "LPT6" | "LPT7" | "LPT8" | "LPT9"
-    ) {
+    if rf_core::rename::is_device_name(name) {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("reserved FTP entry name: {name:?}")));
     }
     Ok(name)
@@ -766,7 +764,7 @@ mod tests {
     fn safe_leaf_name_rejects_traversal_and_reserved_names() {
         assert_eq!(safe_leaf_name("report.pdf").unwrap(), "report.pdf");
         assert_eq!(safe_leaf_name("my folder").unwrap(), "my folder");
-        for bad in ["", ".", "..", "a/b", r"a\b", r"..\..\evil", "C:evil", "CON", "nul.txt", "foo.", "foo ", "a\0b"] {
+        for bad in ["", ".", "..", "a/b", r"a\b", r"..\..\evil", "C:evil", "CON", "COM²", "conin$.txt", "nul.txt", "foo.", "foo ", "a\0b"] {
             assert!(safe_leaf_name(bad).is_err(), "expected {bad:?} to be rejected");
         }
     }
@@ -806,6 +804,7 @@ mod tests {
                     let mut user = String::new();
                     for line in BufReader::new(s).lines().map_while(Result::ok) {
                         let answer = match line.split_once(' ').unwrap_or((&line, "")) {
+                            ("USER", "busy") => "421 Too many connections.",
                             ("USER", "stranger") => "530 No such user.",
                             ("USER", u) => {
                                 user = u.to_string();
@@ -823,6 +822,17 @@ mod tests {
             }
         });
         port
+    }
+
+    #[test]
+    fn a_busy_server_does_not_cost_the_next_download_its_login() {
+        let url = format!("ftp://127.0.0.1:{}/d", login_server());
+        set_login(&url, "busy".into(), "right".into());
+        let error = list_or_ask(&url).unwrap_err().to_string();
+        assert!(error.contains("421 Too many connections"), "{error}");
+        let child = parsed(&child_url(&url, "a.txt")).unwrap();
+        let login = logins().lock().unwrap().remove(&child.key());
+        assert_eq!(login, Some(("busy".into(), "right".into())));
     }
 
     /// Issues 2149 and 4785: a server that wants a login said "wrong password" and nothing asked for one.

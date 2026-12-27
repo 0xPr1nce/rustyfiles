@@ -910,12 +910,13 @@ struct DownloadsWindow {
 
 impl Render for DownloadsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = Palette::for_window(window);
+        let material = crate::theme::cleartype_material(WindowBackgroundAppearance::MicaBackdrop);
+        let p = Palette::for_window(window).on_material(material, window);
         // (follows the setting both ways: glass when it is Glass, its Mica back when it is not or the engine gives up)
         self.glass.sync(
             crate::theme::window_glass(),
             p.dark,
-            crate::theme::cleartype_material(WindowBackgroundAppearance::MicaBackdrop),
+            material,
             window,
             cx,
             |w: &mut DownloadsWindow| &mut w.glass,
@@ -923,7 +924,8 @@ impl Render for DownloadsWindow {
         v_flex()
             .relative()
             .size_full()
-            .bg(p.content_bg)
+            // (without a material behind it the content's thin wash lies on the window's own ground, issue 6397)
+            .bg(if p.window_bg.a >= 1.0 { p.window_bg.blend(p.content_bg) } else { p.content_bg })
             .child(
                 p.title_bar(theme::TITLEBAR_H, rf_ui::tokens::typography::CAPTION.apply(
                     div().text_color(p.text_secondary).child("hyperdownload"),

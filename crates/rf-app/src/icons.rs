@@ -61,6 +61,12 @@ impl RowIcons {
         (!self.windows.applies(is_dir)).then(classify)
     }
 
+    /// Windows' own icon of a drive, once it has come (see `FolderView::drive_root`).
+    pub fn drive(&self, images: &Entity<ImageCache>, root: &Path, cx: &mut App) -> Option<AnyElement> {
+        let im = images.update(cx, |c, cx| c.shell_icon_ui(&root.to_string_lossy(), f32::from(self.side) as u32, cx))?;
+        Some(img(im).size(self.side).flex_shrink_0().into_any_element())
+    }
+
     pub fn render(&self, images: &Entity<ImageCache>, dir: Option<&Path>, e: &Entry, animated_row: Option<usize>, cx: &mut App) -> AnyElement {
         let Some(dir) = dir else {
             // (no folder to ask Windows about, a phone's items: nothing is on its way, so ours is drawn whatever "Windows' icons
@@ -333,6 +339,13 @@ pub fn has_own_icon(e: &Entry) -> bool {
 /// The types that are pictured as a matter of course: pictures, videos, PDFs and a few more.
 pub fn has_sure_thumbnail(e: &Entry) -> bool {
     !e.is_dir() && !e.is_cloud_placeholder() && sure_thumbnail_type(e)
+}
+
+/// The picture files whose thumbnail is smaller than the size asked for only when the picture itself is (issue 2542). Not the types
+/// that can answer with a small preview kept inside a big file (a Photoshop file, a camera's RAW), and not a file kept in the cloud,
+/// whose picture is the provider's.
+pub fn thumbnail_tells_real_size(e: &Entry) -> bool {
+    !e.is_dir() && !e.is_cloud_placeholder() && matches!(&*e.ext, "jpg" | "jpeg" | "jfif" | "png" | "bmp" | "gif" | "webp" | "tif" | "tiff")
 }
 
 fn sure_thumbnail_type(e: &Entry) -> bool {

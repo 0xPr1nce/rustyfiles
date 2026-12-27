@@ -10,7 +10,7 @@ use gpui::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 
 use super::geometry::{self, Rect};
-use super::viewer::{Prepared, Probe, Viewer, pick};
+use super::viewer::{Prepared, Probe, Viewer, pick_for};
 use crate::look::config::LookSettings;
 use crate::t;
 use crate::theme::{self, Palette};
@@ -161,7 +161,7 @@ impl Drop for LoadAbort {
 /// PDF), the viewer picked here and prepared by the caller.
 pub(crate) async fn load_viewer(path: PathBuf, cx: &mut AsyncApp) -> (Box<dyn Viewer>, Probe) {
     let probe = cx.background_executor().spawn(async move { Probe::read(&path) }).await;
-    let mut viewer = pick(&probe);
+    let mut viewer = cx.update(|cx| pick_for(&probe, cx));
     log::debug!("look: {} → {} (opened off the UI thread)", probe.path.display(), viewer.name());
     if let Some(load) = viewer.loader() {
         let p = probe.clone();
@@ -211,7 +211,7 @@ impl Viewer for Opening {
 /// Dosyaya bakar, görüntüleyiciyi seçer ve hazırlar.
 pub(crate) fn prepare_viewer(path: &std::path::Path, cx: &mut App) -> (Box<dyn Viewer>, Prepared) {
     let probe = Probe::read(path);
-    let mut viewer = pick(&probe);
+    let mut viewer = pick_for(&probe, cx);
     log::debug!("look: {} → {}", path.display(), viewer.name());
     let prepared = viewer.prepare(&probe, cx);
     (viewer, prepared)
@@ -804,7 +804,7 @@ fn file_title(p: &std::path::Path) -> SharedString {
 impl Render for LookWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         super::trace::mark("pencere çizildi");
-        let p = Palette::for_window(window);
+        let p = Palette::for_window(window).on_material(super::backdrop(cx.global::<LookSettings>()), window);
         let overlay = self.overlay_titlebar;
         let show_bar = !overlay || self.chrome_shown || self.more_open;
         let selection = rf_ui::selection::Selection::for_window(window, cx).viewer();

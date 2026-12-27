@@ -429,6 +429,11 @@ impl QuickJump {
         this
     }
 
+    /// Whether the keyboard is in Quick jump's box.
+    pub fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        self.input.read(cx).focus_handle(cx).is_focused(window)
+    }
+
     fn on_query_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search_gen = self.search_gen.wrapping_add(1);
         let generation = self.search_gen;

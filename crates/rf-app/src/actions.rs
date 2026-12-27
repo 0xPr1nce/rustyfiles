@@ -33,6 +33,9 @@ gpui::actions!(
         CloseTab,
         NextTab,
         PrevTab,
+        /// The tabs in the order they were last used (issue 5967). No keys of their own: Ctrl+Tab keeps the order of the strip.
+        NextRecentTab,
+        PrevRecentTab,
         ReopenClosedTab,
         SelectTab1,
         SelectTab2,
@@ -115,6 +118,7 @@ gpui::actions!(
         InvertSelection,
         ToggleSelection,
         ToggleShelf,
+        ToggleBookmarksBar,
         ToggleFullscreen,
         ToggleAlwaysOnTop,
         ToggleCompactOverlay,
@@ -136,6 +140,8 @@ gpui::actions!(
         SplitPaneSideBySide,
         SplitPaneStacked,
         CloseActivePane,
+        /// The folder of the pane in use in the other pane too (issue 2881).
+        ShowInOtherPane,
         OpenInNewWindow,
         /// The selected folder (or browsable archive) in a new tab, as the context menu's row does (issue 5113).
         OpenSelectedInNewTab,
@@ -234,15 +240,15 @@ fn bind_user(cx: &mut App) {
 /// matched before the text box is asked, and the box has no binding of its own for a letter, so the shortcut took every F typed.
 pub(crate) fn user_binding(keys: &str, action: Box<dyn Action>, cx: &App) -> Result<KeyBinding, InvalidKeystrokeError> {
     // ("Input" is the context for every text box; a rule with `!` is false when it is anywhere on the focus path)
-    let outside_text = if types_text(keys) { KeyBindingContextPredicate::parse("!Input").ok().map(std::rc::Rc::new) } else { None };
+    // (Backspace and Delete alone belong to the text box as well: it passes them on when there is nothing to delete)
+    let outside_text = if types_text(keys) || deletes(keys) { KeyBindingContextPredicate::parse("!Input").ok().map(std::rc::Rc::new) } else { None };
     KeyBinding::load(keys, action, outside_text, false, None, cx)
 }
 
-/// Whether pressing these keys types a character into a text box: a single key that is a letter, a digit, a sign or the space bar,
-/// with no Ctrl, Alt or Windows key held (Shift only makes another character). Pure.
+/// Whether the first key types a character: a letter, digit, sign or space, with at most Shift held.
+/// Even the first key of a sequence like "g g" would make the text box wait for the next one (issue 6325).
 pub(crate) fn types_text(keys: &str) -> bool {
-    let mut strokes = keys.split_whitespace();
-    let (Some(stroke), None) = (strokes.next(), strokes.next()) else { return false };
+    let Some(stroke) = keys.split_whitespace().next() else { return false };
     // ("ctrl--" and "-" end with the minus key itself)
     let (mods, key) = if stroke == "-" {
         ("", "-")
@@ -262,7 +268,26 @@ pub(crate) fn types_text(keys: &str) -> bool {
 fn bind_defaults(cx: &mut App, bindings: impl IntoIterator<Item = KeyBinding>) {
     let custom: std::collections::HashSet<String> =
         cx.global::<crate::settings::Settings>().keybindings.pairs().map(|(_, a)| short_name(a).to_string()).collect();
-    cx.bind_keys(without_customized(bindings, &custom));
+    let own = own_deleting_keys(cx);
+    let bindings = without_customized(bindings, &custom);
+    cx.bind_keys(bindings.into_iter().filter(|b| !matches!(b.keystrokes(), [k] if !k.modifiers().modified() && own.iter().any(|o| o == k.key()))));
+}
+
+/// Whether the keys are Backspace or Delete alone.
+fn deletes(keys: &str) -> bool {
+    matches!(keys, "backspace" | "delete")
+}
+
+/// Of the user's own shortcuts, those that are Backspace or Delete alone. The built-in commands on them (back, Move to Recycle Bin)
+/// are bound in the file list's own context, which is nearer than the user's everywhere, so there they would run instead
+/// (issue 6080): they are left out.
+fn own_deleting_keys(cx: &App) -> Vec<String> {
+    cx.global::<crate::settings::Settings>().keybindings.pairs().map(|(keys, _)| keys).filter(|k| deletes(k)).map(str::to_string).collect()
+}
+
+/// Whether the user gave Backspace alone to a command: it then goes neither back nor to the folder above.
+pub(crate) fn backspace_is_taken(cx: &App) -> bool {
+    own_deleting_keys(cx).iter().any(|k| k == "backspace")
 }
 
 /// "rustyfiles::DuplicateItems" → "DuplicateItems" (settings.toml may hold either).
@@ -328,6 +353,37 @@ impl ParentBackspace {
     pub(crate) fn reset(&mut self) {
         self.down = false;
     }
+}
+
+/// Whether the key is Enter with AltGr, as Windows sends it: Ctrl+Alt+Enter with the right Alt.
+#[cfg(any(windows, test))]
+fn is_altgr_enter(key: &Keystroke, altgr: impl FnOnce() -> bool) -> bool {
+    let m = &key.modifiers;
+    key.key == "enter" && m.control && m.alt && !m.shift && !m.platform && altgr()
+}
+
+/// AltGr+Enter in the file list is Alt+Enter, not Ctrl+Alt+Enter (issue 4572): on a layout with an AltGr key, the right Alt opened
+/// the folder in a new window where Alt+Enter shows Properties. Keys the user gave a command themselves stay that command's.
+/// Installed before the shortcut recorder, so that keys being recorded are still seen as recorded.
+#[cfg(windows)]
+pub fn altgr_enter(cx: &mut App) {
+    cx.intercept_keystrokes(|ev, window, cx| {
+        let in_list = ev.context_stack.last().is_some_and(|c| c.contains(FOLDER_CTX));
+        if !in_list || !is_altgr_enter(&ev.keystroke, rf_win::inputlang::altgr_held) || crate::keymap_editor::capturing(cx).is_some() {
+            return;
+        }
+        if cx.global::<crate::settings::Settings>().keybindings.pairs().any(|(keys, _)| keys == "ctrl-alt-enter") {
+            return;
+        }
+        cx.stop_propagation();
+        let mut key = ev.keystroke.clone();
+        key.modifiers.control = false;
+        // (once this key is done with)
+        window.defer(cx, move |window, cx| {
+            window.dispatch_keystroke(key, cx);
+        });
+    })
+    .detach();
 }
 
 /// History navigation shortcuts: Alt+Left/Right plus hardware browser Back/Forward keys
@@ -614,6 +670,15 @@ mod tests {
     }
 
     #[test]
+    fn only_enter_with_altgr_is_taken_for_alt_enter() {
+        assert!(super::is_altgr_enter(&key("ctrl-alt-enter"), || true));
+        assert!(!super::is_altgr_enter(&key("ctrl-alt-enter"), || false), "left Ctrl + left Alt opens a new window");
+        for other in ["enter", "alt-enter", "ctrl-enter", "ctrl-alt-shift-enter", "ctrl-alt-win-enter", "ctrl-alt-d"] {
+            assert!(!super::is_altgr_enter(&key(other), || true), "{other}");
+        }
+    }
+
+    #[test]
     fn parent_backspace_navigates_once_until_release() {
         let mut state = ParentBackspace::default();
         let backspace = key("backspace");
@@ -718,11 +783,19 @@ mod tests {
     #[test]
     fn a_shortcut_that_types_a_character_is_known_from_one_that_does_not() {
         // (issue 1031: F as the shortcut for a new folder)
-        for keys in ["f", "F", "shift-f", "1", "-", "shift--", "/", "space", "shift-space", "ğ"] {
+        for keys in ["f", "F", "shift-f", "1", "-", "shift--", "/", "space", "shift-space", "ğ", "g g", "shift-f ctrl-n", "space g"] {
             assert!(types_text(keys), "{keys}");
         }
-        for keys in ["ctrl-f", "alt-f", "ctrl-shift-n", "win-e", "ctrl--", "f2", "f12", "delete", "enter", "shift-f10", "ctrl-k ctrl-f", "g g", "back", "forward", ""] {
+        for keys in ["ctrl-f", "alt-f", "ctrl-shift-n", "win-e", "ctrl--", "f2", "f12", "delete", "enter", "shift-f10", "ctrl-k ctrl-f", "ctrl-k g", "f2 g", "back", "forward", ""] {
             assert!(!types_text(keys), "{keys}");
+        }
+    }
+
+    #[test]
+    fn only_backspace_and_delete_alone_are_kept_for_text_boxes() {
+        assert!(super::deletes("backspace") && super::deletes("delete"));
+        for keys in ["ctrl-backspace", "shift-delete", "f2", ""] {
+            assert!(!super::deletes(keys), "{keys}");
         }
     }
 

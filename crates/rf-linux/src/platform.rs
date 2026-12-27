@@ -171,10 +171,18 @@ pub mod accent {
         AccentPalette { shades: [mix(base, w, 0.60), mix(base, w, 0.40), mix(base, w, 0.20), base, mix(base, 0, 0.20), mix(base, 0, 0.40), mix(base, 0, 0.60)] }
     }
 
+    /// A colour as the user writes it: "#1A2B3C", "1a2b3c", or the short "#abc", as rf-win reads it. `None` for anything else.
     pub fn parse_hex(text: &str) -> Option<u32> {
         let s = text.trim().trim_start_matches('#');
-        if s.len() != 6 { return None; }
-        u32::from_str_radix(s, 16).ok()
+        // (`from_str_radix` alone takes a sign: "+12345" was a colour)
+        if !s.bytes().all(|b| b.is_ascii_hexdigit()) { return None; }
+        let n = u32::from_str_radix(s, 16).ok()?;
+        match s.len() {
+            6 => Some(n),
+            // each digit twice: "abc" is "aabbcc"
+            3 => Some((n >> 8) * 0x11_0000 | (n >> 4 & 0xF) * 0x1100 | (n & 0xF) * 0x11),
+            _ => None,
+        }
     }
 
     pub fn to_hex(color: u32) -> String { format!("#{:06X}", color & 0x00FF_FFFF) }
@@ -199,6 +207,18 @@ pub mod accent {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        /// The same colours as rf-win's `parse_hex` takes and refuses.
+        #[test]
+        fn a_colour_is_read_as_the_user_writes_it() {
+            assert_eq!(parse_hex("#1A2B3C"), Some(0x1A2B3C));
+            assert_eq!(parse_hex("  1a2b3c "), Some(0x1A2B3C));
+            assert_eq!(parse_hex("#abc"), Some(0xAABBCC));
+            assert_eq!(parse_hex("#000000"), Some(0));
+            for bad in ["", "#", "#12345", "#1234567", "turuncu", "#GGGGGG", "12 34 56", "+12345", "#+ab"] {
+                assert_eq!(parse_hex(bad), None, "{bad:?}");
+            }
+        }
 
         #[test]
         fn kde_accent_and_window_colour_are_read() {
@@ -587,6 +607,8 @@ pub mod clipboard {
         SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     }
+    /// Nothing to hand to the desktop's clipboard on exit: the copied files stay in this process.
+    pub fn flush_on_exit() {}
     pub fn has_files() -> bool { files().is_some() }
     pub fn can_paste() -> bool { has_files() }
     pub fn get_files(_owner: isize) -> anyhow::Result<Option<(Vec<PathBuf>, Transfer)>> { Ok(files().clone()) }
@@ -1092,10 +1114,10 @@ pub mod drives {
         crate::devices::scan().into_iter().filter(|v| v.mount.as_ref().is_some_and(|m| p.starts_with(m))).max_by_key(|v| v.mount.as_ref().map_or(0, |m| m.as_os_str().len()))
     }
     // (GVfs's folders too: one FUSE mount holds every place it connected, so its file system type says nothing)
-    pub fn is_network_path(p: &Path) -> bool { crate::gvfs::is_mounted_path(p) || volume_of(p).is_some_and(|v| v.network) }
+    pub fn is_network_path(p: &Path) -> bool { crate::gvfs::is_mounted_path(p) || crate::kio::is_mounted_path(p) || volume_of(p).is_some_and(|v| v.network) }
     pub fn external_bus(letter: char) -> bool { list_drives().iter().any(|d| d.letter.eq_ignore_ascii_case(&letter) && d.external) }
     pub fn is_removable(path: &Path) -> bool { volume_of(path).is_some_and(|v| v.removable) }
-    pub fn slow_to_read(path: &Path) -> bool { crate::gvfs::is_mounted_path(path) || volume_of(path).is_some_and(|v| v.network || v.rotational) }
+    pub fn slow_to_read(path: &Path) -> bool { crate::gvfs::is_mounted_path(path) || crate::kio::is_mounted_path(path) || volume_of(path).is_some_and(|v| v.network || v.rotational) }
     pub fn drive_mask() -> u32 { crate::devices::mask() }
     pub fn seek_penalty(path: &Path) -> Option<bool> { volume_of(path).filter(|v| !v.network).map(|v| v.rotational) }
 
@@ -1306,6 +1328,8 @@ pub mod fastrecycle {
     pub fn bin_names(_item: &Path, _six: &str) -> (String, String) { (String::new(), String::new()) }
     pub fn recycle(paths: &[PathBuf], _tracker: &Arc<Tracker>) -> Vec<PathBuf> { paths.to_vec() }
     pub fn bin_refuses_any(_paths: &[PathBuf]) -> bool { false }
+    /// The trash here has no size to remember between runs.
+    pub fn set_cache_file(_path: PathBuf) {}
 }
 
 pub mod fileactions {
@@ -1633,6 +1657,8 @@ pub mod fileinfo {
             created_ms: ms(meta.created()),
             modified_ms: ms(meta.modified()),
             accessed_ms: ms(meta.accessed()),
+            // (Properties reads the program from here, as on Windows; a folder has none)
+            opens_with: if is_dir { None } else { opens_with(path) },
             ..Default::default()
         })
     }
@@ -1649,7 +1675,8 @@ pub mod fileinfo {
         }
     }
     pub fn size_on_disk(_path: &Path) -> Option<u64> { None }
-    pub fn opens_with(_path: &Path) -> Option<String> { None }
+    /// The program a double-click opens `path` with, by name (the desktop's default for its type).
+    pub fn opens_with(path: &Path) -> Option<String> { crate::openwith::default_app_name(path) }
     pub fn type_name(_path: &Path) -> Option<String> { None }
     pub fn zone_blocked(_path: &Path) -> bool { false }
     pub fn streams(_path: &Path) -> Vec<(String, u64)> { Vec::new() }
@@ -1792,6 +1819,9 @@ pub mod fileops {
     pub fn delete(paths: &[PathBuf], permanent: bool) -> anyhow::Result<bool> {
         crate::ops::delete_tracked(paths, permanent, &quiet())
     }
+    pub fn delete_on_device(paths: &[PathBuf], tracker: Arc<Tracker>) -> anyhow::Result<bool> {
+        delete_tracked(paths, true, tracker)
+    }
     pub fn delete_tracked(paths: &[PathBuf], permanent: bool, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
         crate::ops::delete_tracked(paths, permanent, &tracker)
     }
@@ -1860,14 +1890,16 @@ pub mod fileops {
             Err(std::io::Error::last_os_error())
         }
     }
+    /// The first free name in `dir`: `stem` and `ext`, then "stem (2)", … `ext` comes with its dot (".png"), as the app gives it to
+    /// rf-win's: a dot put here as well named a pasted picture "x..png".
     pub fn unique_name(dir: &Path, stem: &str, ext: &str) -> PathBuf {
-        let base = if ext.is_empty() { stem.to_string() } else { format!("{stem}.{ext}") };
-        let first = dir.join(&base);
-        if !first.exists() { return first; }
+        let first = dir.join(format!("{stem}{ext}"));
+        // (a link that leads nowhere has its name all the same: `exists` asks where it leads)
+        let free = |p: &Path| std::fs::symlink_metadata(p).is_err();
+        if free(&first) { return first; }
         for n in 2..=9999 {
-            let name = if ext.is_empty() { format!("{stem} ({n})") } else { format!("{stem} ({n}).{ext}") };
-            let p = dir.join(name);
-            if !p.exists() { return p; }
+            let p = dir.join(format!("{stem} ({n}){ext}"));
+            if free(&p) { return p; }
         }
         first
     }
@@ -1880,9 +1912,11 @@ pub mod fileops {
         anyhow::bail!("shell folders are not implemented on Linux yet")
     }
     pub fn new_text_file(dir: &Path, name: &str) -> anyhow::Result<PathBuf> {
-        let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
+        // (the dot stays with the extension)
+        let (stem, ext) = name.split_at(name.rfind('.').unwrap_or(name.len()));
         let p = unique_name(dir, stem, ext);
-        std::fs::write(&p, b"")?;
+        // (never an existing file, whatever took the name meanwhile)
+        std::fs::File::create_new(&p)?;
         Ok(p)
     }
 
@@ -1895,6 +1929,31 @@ pub mod fileops {
             let _ = std::fs::remove_dir_all(&d);
             std::fs::create_dir_all(&d).unwrap();
             d
+        }
+
+        /// The extension comes with its dot, as the app passes it: a pasted picture was named "x..png".
+        #[test]
+        fn a_free_name_has_one_dot_before_its_extension() {
+            let d = folder("unique");
+            assert_eq!(super::unique_name(&d, "pasted", ".png"), d.join("pasted.png"));
+            std::fs::write(d.join("pasted.png"), b"").unwrap();
+            assert_eq!(super::unique_name(&d, "pasted", ".png"), d.join("pasted (2).png"));
+            // no extension: a folder
+            assert_eq!(super::new_folder(&d, "New folder").unwrap(), d.join("New folder"));
+            assert_eq!(super::new_folder(&d, "New folder").unwrap(), d.join("New folder (2)"));
+            assert_eq!(super::new_text_file(&d, "a.b.txt").unwrap(), d.join("a.b.txt"));
+            assert_eq!(super::new_text_file(&d, "a.b.txt").unwrap(), d.join("a.b (2).txt"));
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn a_new_file_never_goes_through_a_link_that_leads_nowhere() {
+            let d = folder("dangling");
+            let elsewhere = d.join("elsewhere");
+            std::os::unix::fs::symlink(&elsewhere, d.join("new.txt")).unwrap();
+            assert_eq!(super::new_text_file(&d, "new.txt").unwrap(), d.join("new (2).txt"));
+            assert!(!elsewhere.exists());
+            let _ = std::fs::remove_dir_all(&d);
         }
 
         #[test]
@@ -2654,7 +2713,8 @@ pub mod git {
     }
 
     fn run_git(root: &Path, args: &[&str]) -> Result<Output> {
-        let mut c = git_base(root).map_err(spawn_err)?;
+        // (`git_cmd`: a switch or a stash runs the programs a repository names as its filters, and those are switched off)
+        let mut c = git_cmd(root)?;
         c.args(args);
         output(&mut c).map_err(spawn_err)
     }
@@ -3142,7 +3202,8 @@ pub mod git {
         c.args(["push", "--progress"]);
         if upstream_of(root, &branch).is_none() {
             let remote = remotes.iter().find(|r| *r == "origin").unwrap_or(&remotes[0]);
-            c.args(["-u", remote, &branch]);
+            // (after `--`: both names are the repository's, and one that starts with a dash was read as an option that names a program)
+            c.args(["-u", "--", remote, &branch]);
         }
         run_streaming(c, "git push", on_progress)
     }
@@ -3162,7 +3223,7 @@ pub mod git {
     pub fn remote_url(root: &Path) -> Option<String> {
         let r = remotes(root).ok()?;
         let name = r.iter().find(|n| *n == "origin").or_else(|| r.first())?;
-        let out = run_git(root, &["remote", "get-url", name]).ok()?;
+        let out = run_git(root, &["remote", "get-url", "--", name]).ok()?;
         let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
         (out.status.success() && !s.is_empty()).then_some(s)
     }
@@ -3218,7 +3279,7 @@ pub mod git {
         }
         let last = url.trim_end_matches(['/', '\\']).rsplit(['/', '\\', ':']).next().unwrap_or("");
         let name = last.strip_suffix(".git").unwrap_or(last);
-        let name = if name.is_empty() { "repo" } else { name };
+        let name = if matches!(name, "" | "." | "..") { "repo" } else { name };
         std::fs::create_dir_all(dest_parent).map_err(|e| anyhow::Error::new(e).context("the destination folder could not be created"))?;
         let mut c = git_base(dest_parent).map_err(spawn_err)?;
         c.args(["clone", "--progress", "--", url, name]);
@@ -4016,6 +4077,9 @@ pub mod known {
         }
     }
 
+    /// (Windows moves a user folder and leaves its first place known; here a pin stays where it is)
+    pub fn default_places() -> Vec<(KnownFolder, PathBuf)> { Vec::new() }
+
     pub fn known_folders() -> Vec<(KnownFolder, PathBuf)> {
         [
             KnownFolder::Profile,
@@ -4281,11 +4345,48 @@ pub mod look {
         pub fn is_raw(_ext: &str) -> bool { false }
         pub fn decode_raw_preview(_path: &Path, _max_side: u32) -> Option<Decoded> { None }
         pub fn dimensions(_path: &Path) -> Option<(u32, u32)> { None }
-        pub fn decode_full(_path: &Path, _max_side: u32) -> anyhow::Result<Decoded> {
-            anyhow::bail!("image decode not implemented on Linux yet")
+        pub fn decode_full(path: &Path, max_side: u32) -> anyhow::Result<Decoded> {
+            decode(path, max_side)
         }
-        pub fn decode_picture(_path: &Path, _max_side: u32) -> anyhow::Result<Decoded> {
-            anyhow::bail!("image decode not implemented on Linux yet")
+        pub fn decode_picture(path: &Path, max_side: u32) -> anyhow::Result<Decoded> {
+            decode(path, max_side)
+        }
+        /// The picture itself on Linux (issue 5784). DirectLook shows a small thumbnail first and then asks here for
+        /// the full picture. This was a stub that always failed, so the thumbnail stayed on screen stretched over
+        /// the window. The decoders are the ones Linux thumbnails already use, with the EXIF turn applied.
+        fn decode(path: &Path, max_side: u32) -> anyhow::Result<Decoded> {
+            if crate::thumbnails::decodable(path) {
+                let img = crate::thumbnails::open_oriented(path)?;
+                let (width, height) = img.dimensions();
+                let frame = crate::thumbnails::to_bgra(&crate::thumbnails::fit(img, max_side.max(16)));
+                return Ok(Decoded { source: DecodedSource::Image, frames: vec![(frame, 0)], orientation: 1, exif: Vec::new(), width, height });
+            }
+            // A type our decoders do not read still gets its largest thumbnail here rather than the small one
+            // DirectLook shows first: a camera RAW preview or a system thumbnailer picture at up to 1024 px.
+            let t = crate::thumbnails::thumbnail(path, max_side.min(1024))
+                .ok_or_else(|| anyhow::anyhow!("no picture could be made for {}", path.display()))?;
+            let (width, height) = (t.width, t.height);
+            Ok(Decoded { source: DecodedSource::ShellThumbnail, frames: vec![(t, 0)], orientation: 1, exif: Vec::new(), width, height })
+        }
+
+        #[cfg(test)]
+        mod tests {
+            use super::*;
+
+            #[test]
+            fn a_linux_picture_decodes_at_its_own_size_not_the_thumbnail_size() {
+                let dir = std::env::temp_dir().join(format!("rf-look-decode-{}", std::process::id()));
+                let _ = std::fs::remove_dir_all(&dir);
+                std::fs::create_dir_all(&dir).unwrap();
+                let p = dir.join("pic.png");
+                image::RgbaImage::from_pixel(800, 400, image::Rgba([10, 20, 30, 255])).save(&p).unwrap();
+                let d = decode_full(&p, 8192).unwrap();
+                assert_eq!((d.width, d.height), (800, 400));
+                assert_eq!((d.frames[0].0.width, d.frames[0].0.height), (800, 400), "the picture itself, not a 256 px thumbnail");
+                let small = decode_full(&p, 256).unwrap();
+                assert_eq!((small.frames[0].0.width, small.frames[0].0.height), (256, 128), "still fitted to the size asked for");
+                let _ = std::fs::remove_dir_all(&dir);
+            }
         }
         pub fn decode_raw_detail(
             _path: &Path,
@@ -4298,32 +4399,82 @@ pub mod look {
         pub fn same_raw_aspect(_a: (u32, u32), _b: (u32, u32)) -> bool { true }
     }
 
+    /// The pages of a PDF for DirectLook and the preview pane, as `rf_win::look::pdf` gives them from Windows' own engine: here
+    /// poppler draws them (`pdfinfo` for the pages and their sizes, `pdftoppm` for a page), the way the pictures made from a PDF's
+    /// pages are drawn (convert_documents.rs). Without poppler's programs a PDF does not open and the log says which package is missing.
     pub mod pdf {
-        use std::path::Path;
+        use std::path::{Path, PathBuf};
         use crate::thumbs::Bgra;
 
         pub const MAX_WIDTH: u32 = 4096;
+
+        /// The tallest page picture drawn: a page far narrower than it is tall would be 4096 px wide and enormous.
+        const MAX_HEIGHT: u32 = 16_384;
 
         #[derive(Debug, PartialEq, Eq)]
         pub enum PdfError { Password, Unreadable }
         impl std::fmt::Display for PdfError {
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str("PDF password error")
+                f.write_str(match self {
+                    PdfError::Password => "PDF password error",
+                    PdfError::Unreadable => "PDF cannot be read",
+                })
             }
         }
         impl std::error::Error for PdfError {}
 
         pub fn end_process_after_use(_code: i32) {}
 
-        pub struct Pdf;
+        pub struct Pdf {
+            path: PathBuf,
+            info: crate::convert_documents::PdfInfo,
+        }
+
         impl Pdf {
-            pub fn open(_path: &Path, _password: Option<&str>) -> anyhow::Result<Pdf> {
-                anyhow::bail!("PDF preview not implemented on Linux yet")
+            pub fn open(path: &Path, password: Option<&str>) -> anyhow::Result<Pdf> {
+                // poppler takes a password only on its command line, where every user of the computer can read it (`ps`): it is
+                // never sent. Nothing asks for one yet (DirectLook says the PDF has a password and stops).
+                if password.is_some() {
+                    return Err(PdfError::Password.into());
+                }
+                if let Err(e) = crate::convert_documents::need_poppler() {
+                    log::warn!("pdf: {e}");
+                    return Err(PdfError::Unreadable.into());
+                }
+                match crate::convert_documents::pdf_info(path) {
+                    Ok(info) => Ok(Pdf { path: path.to_path_buf(), info }),
+                    Err(e) => {
+                        let said = format!("{e:#}");
+                        log::warn!("pdf: {}: {said}", path.display());
+                        Err(if said.to_lowercase().contains("password") { PdfError::Password } else { PdfError::Unreadable }.into())
+                    }
+                }
             }
-            pub fn page_count(&self) -> u32 { 0 }
-            pub fn page_size(&self, _index: u32) -> anyhow::Result<(f32, f32)> { Ok((0.0, 0.0)) }
-            pub fn render(&self, _index: u32, _width: u32) -> anyhow::Result<Bgra> {
-                anyhow::bail!("PDF preview not implemented on Linux yet")
+
+            pub fn page_count(&self) -> u32 {
+                self.info.pages
+            }
+
+            /// The page's size in DIPs (96 to the inch), as Windows' engine says it: poppler says it in points (72 to the inch).
+            pub fn page_size(&self, index: u32) -> anyhow::Result<(f32, f32)> {
+                let (w, h) = *self.info.sizes.get(index as usize).ok_or_else(|| anyhow::anyhow!("page {index} is not in the PDF"))?;
+                Ok(((w * 96.0 / 72.0) as f32, (h * 96.0 / 72.0) as f32))
+            }
+
+            /// Page `index` (0-based) exactly `width` pixels wide (16 to [`MAX_WIDTH`]), on white.
+            pub fn render(&self, index: u32, width: u32) -> anyhow::Result<Bgra> {
+                anyhow::ensure!(index < self.info.pages, "page {index} is not in the PDF");
+                let want = width.clamp(16, MAX_WIDTH);
+                if let Some(&(w, h)) = self.info.sizes.get(index as usize) {
+                    let want_h = (f64::from(want) * h / w.max(1.0)).round();
+                    anyhow::ensure!(want_h <= f64::from(MAX_HEIGHT), "page {index} is too tall to draw {want} px wide");
+                }
+                let mut img = crate::convert_documents::render_page(&self.path, index + 1, want)?;
+                if img.width() != want {
+                    let h = (f64::from(want) * f64::from(img.height()) / f64::from(img.width().max(1))).round().max(1.0) as u32;
+                    img = image::imageops::resize(&img, want, h, image::imageops::FilterType::Triangle);
+                }
+                Ok(crate::thumbnails::to_bgra(&img))
             }
         }
     }
@@ -4521,6 +4672,7 @@ pub mod portable {
 
     pub fn data_dir_for(_exe: &Path, _is_file: &dyn Fn(&Path) -> bool) -> Option<PathBuf> { None }
     pub fn data_dir() -> Option<PathBuf> { None }
+    pub fn can_go_away() -> bool { false }
     pub fn launcher() -> Option<PathBuf> { None }
     pub fn mark_window(_hwnd: isize, _app_id: &str) {}
 }
@@ -4972,6 +5124,9 @@ pub mod recycle {
         list().ok().map(|v| !v.is_empty())
     }
 
+    /// Where the last read of the bin stands: only Windows' reader says.
+    pub fn reading_now() -> String { String::new() }
+
     pub fn load_records(
         batch: usize,
         cancel: &dyn Fn() -> bool,
@@ -4990,13 +5145,8 @@ pub mod recycle {
 }
 
 pub mod rotate {
-    use std::path::Path;
-
-    pub fn can_rotate(_p: &Path) -> bool { false }
-    pub fn next_orientation(cur: u16, _clockwise: bool) -> u16 { cur }
-    pub fn rotate(_path: &Path, _clockwise: bool) -> anyhow::Result<()> {
-        anyhow::bail!("rotate not implemented on Linux yet")
-    }
+    // Turning pictures 90 degrees is rotate_image.rs's.
+    pub use crate::rotate_image::{can_rotate, next_orientation, rotate};
 }
 
 pub mod runcmd {
@@ -5249,6 +5399,22 @@ pub mod shell {
             .iter()
             .find(|o| crate::on_path(o[0]))
             .ok_or_else(|| anyhow::anyhow!("nothing opens files here: neither xdg-open nor gio is installed (install xdg-utils)"))?;
+        // a video's `.ts` is told by its content, on a thread of its own: the read can wait on a slow mount (#5961)
+        if crate::mpegts::has_shared_extension(path) {
+            let (opener, path) = (*opener, path.to_path_buf());
+            std::thread::spawn(move || {
+                if crate::mpegts::is_transport_stream_file(&path) && crate::openwith::open_as("video/mp2t", &path) {
+                    return;
+                }
+                if let Err(e) = open_by(opener, &path) {
+                    log::warn!("open {}: {e}", path.display());
+                }
+            });
+            return Ok(());
+        }
+        open_by(opener, path)
+    }
+    fn open_by(opener: &[&str], path: &Path) -> anyhow::Result<()> {
         let args = opener[1..].iter().map(std::ffi::OsStr::new).chain(std::iter::once(path.as_os_str()));
         spawn_detached(Path::new(opener[0]), args, None)
     }
@@ -5355,10 +5521,11 @@ pub mod shell {
             d
         }
 
-        /// A script that writes its arguments, one per line, and the folder it runs in to `out`.
+        /// A script that writes its arguments, one per line, and the folder it runs in to `out` (moved there once it is whole: a test
+        /// that read it between two lines failed on a busy machine).
         fn recorder(dir: &Path, out: &Path) -> PathBuf {
             let p = dir.join("recorder");
-            std::fs::write(&p, format!("#!/bin/sh\npwd > '{}'\nfor a in \"$@\"; do printf '%s\\n' \"$a\" >> '{}'; done\n", out.display(), out.display())).unwrap();
+            std::fs::write(&p, format!("#!/bin/sh\n{{ pwd; for a in \"$@\"; do printf '%s\\n' \"$a\"; done; }} > '{0}.part'\nmv '{0}.part' '{0}'\n", out.display())).unwrap();
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
             p
         }
@@ -5608,6 +5775,7 @@ pub mod thumbs {
     pub enum Kind { Icon, Thumbnail, ThumbnailOnly, Cloud }
 
     pub fn has_provider(ext: &str) -> bool { crate::thumbnails::has_provider(ext) }
+    pub fn is_transport_stream_file(path: &Path) -> bool { crate::mpegts::is_transport_stream_file(path) }
     pub fn stand_in(_is_dir: bool, _ext: &str) -> PathBuf { PathBuf::new() }
     pub fn keep_gdiplus_alive() {}
     static REFRESHED: std::sync::Mutex<Option<std::collections::HashMap<PathBuf, u32>>> = std::sync::Mutex::new(None);
@@ -5653,11 +5821,15 @@ pub mod thumbs {
     }
     pub fn has_own_picture(_name: &str) -> bool { false }
     pub fn folder_has_own_icon(_attrs: u32) -> bool { false }
-    pub fn has_unique_icon(_ext: &str) -> bool { false }
+    /// A `.desktop` file names its own icon (issue 6335); every other type has one icon for all its files, the app's own.
+    pub fn has_unique_icon(ext: &str) -> bool { crate::desktop_icon::is_desktop_file(ext) }
     pub fn picture_only(path: &Path, size: u32) -> Option<Bgra> { crate::thumbnails::thumbnail(path, size) }
     pub fn get_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
         // (a file type's icon is the app's own on Linux, from its icon set: only a file's own picture is made here)
         if kind == Kind::Icon {
+            if path.extension().and_then(|e| e.to_str()).is_some_and(crate::desktop_icon::is_desktop_file) {
+                return crate::desktop_icon::icon(path, size).ok_or_else(|| anyhow::anyhow!("no icon named, or none found"));
+            }
             anyhow::bail!("no file icons from the system on Linux");
         }
         crate::thumbnails::thumbnail(path, size).ok_or_else(|| anyhow::anyhow!("no thumbnail"))
@@ -5918,6 +6090,8 @@ pub mod volume {
 pub mod watch {
     use std::path::Path;
     use std::time::Duration;
+
+    pub use crate::inotify::why;
 
     /// Keeps the watch alive (crate::inotify); drop to stop.
     pub struct DirWatch(#[allow(dead_code)] crate::inotify::Watch);
