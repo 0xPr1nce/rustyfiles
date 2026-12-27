@@ -1310,7 +1310,22 @@ pub mod editors {
 
 pub mod encoding {
     pub fn legacy_ansi_codepage() -> u32 { 65001 }
-    pub fn decode_text(raw: &[u8]) -> String { String::from_utf8_lossy(raw).into_owned() }
+    /// UTF-8, else the old code page the letters look like (a text from an old Windows program).
+    pub fn decode_text(raw: &[u8]) -> String {
+        match std::str::from_utf8(raw) {
+            Ok(text) => text.to_owned(),
+            Err(_) => rf_core::textload::detect_and_decode(raw).0,
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn a_text_in_an_old_code_page_keeps_its_letters() {
+            assert_eq!(super::decode_text("çay ve şeker".as_bytes()), "çay ve şeker");
+            assert_eq!(super::decode_text(b"ya\xf0mur ya\xf0\xfdyor, \xe7ocuklar \xfeark\xfd s\xf6yl\xfcyor"), "yağmur yağıyor, çocuklar şarkı söylüyor");
+        }
+    }
     pub fn user_locale_is_turkish() -> bool {
         ["LC_ALL", "LC_COLLATE", "LANG"]
             .iter()
