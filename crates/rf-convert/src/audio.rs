@@ -1047,6 +1047,32 @@ mod tests {
     }
 
     #[test]
+    fn a_joined_vorbis_is_read_to_its_end_or_says_why_not() {
+        // (a tenth of a second of a tone each, made with ffmpeg: 24000 Hz in mono and 16000 Hz in stereo)
+        let one = include_bytes!("../tests/data/tone-24k.ogg").as_slice();
+        let other = include_bytes!("../tests/data/tone-16k-stereo.ogg").as_slice();
+        let dir = tmp("joined-vorbis");
+        let read = |parts: &[&[u8]]| -> anyhow::Result<usize> {
+            let p = dir.join("joined.ogg");
+            std::fs::write(&p, parts.concat()).unwrap();
+            let mut r = AudioReader::open(&p)?;
+            let mut samples = 0;
+            while let Some(b) = r.next_block()? {
+                samples += b.len();
+            }
+            Ok(samples)
+        };
+        let single = read(&[one]).unwrap();
+        assert!(single >= 2000, "{single}");
+        assert_eq!(read(&[one, one, one]).unwrap(), 3 * single);
+        // a part with other channels and another rate is an error: a file that ends before it would look finished
+        assert!(read(&[other]).is_ok(), "it is a good file by itself");
+        let e = read(&[one, other]).unwrap_err().to_string();
+        assert!(e.contains("changes its channels or sample rate"), "{e}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn a_cancel_stops_the_work() {
         let dir = tmp("cancel");
         let wav = dir.join("a.wav");
