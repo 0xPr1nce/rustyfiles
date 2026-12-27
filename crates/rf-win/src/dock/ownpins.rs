@@ -1100,7 +1100,7 @@ mod tests {
         let mut f = PinFile { seeded: true, pins: ["One", "Two", "Three"].iter().map(|n| OwnPin::from_pinned(&pinned(n, None, Some(exe)))).collect(), ..PinFile::default() };
         // the island's app for the second pin: the pin's name and what it starts, the program as its key
         let two = dock_app("Two", exe, Some(pinned("Two", None, Some(exe)).launch), true);
-        assert_eq!(f.find(&two), Some(0), "by the program it is the first");
+        assert_eq!(f.find(&two), Some(1), "what it starts tells it from the two beside it");
         assert!(f.pin_on(&two, Some(left.clone()), |_| true));
         assert_eq!(screens(&f), [None, Some(left.clone()), None]);
         assert!(f.pin_on(&two, None, |_| true));
