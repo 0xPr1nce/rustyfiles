@@ -1232,7 +1232,9 @@ impl Render for LeftIsland {
                                 d.child(
                                     div()
                                         .absolute()
-                                        .map(|d| super::middle::stand(d, edge, px((PIN * pin_mag - dw) / 2. * k), px(1. * k)))
+                                        // (as far under the 24 px icon as the middle island's marks are under theirs; it touched the
+                                        // icon before)
+                                        .map(|d| super::middle::stand(d, edge, px((PIN * pin_mag - dw) / 2. * k), px(((PIN - 24.) / 2. * pin_mag - super::middle::DOT_DROP) * k)))
                                         .when(!vertical, |d| d.w(px(dw * k)).h(px(dh * k)))
                                         .when(vertical, |d| d.w(px(dh * k)).h(px(dw * k)))
                                         .rounded_full()
