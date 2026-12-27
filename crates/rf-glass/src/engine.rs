@@ -778,6 +778,16 @@ impl Win {
         self.shape_moving(now) || rest::draw_due(self.care, self.stale, self.last_draw.map(|t| now.saturating_duration_since(t)), gap)
     }
 
+    /// Whether a lens is on its way while the window has to wait for its new backdrop (`held`: by its own rate, or because the capture
+    /// has no picture at the moment). Then the lens is drawn on the backdrop of the last draw, and the new one stays owed.
+    ///
+    /// WHY: the Alt+Tab panel is opened by the keyboard hook and is never in front, so with anything changing behind it its draws were
+    /// held to `BEHIND_FPS`, the lens with them: it slid at the display's rate and stood still for up to 50 ms several times a slide
+    /// (the owner, 2026-12-27; `examples/lens_pace.rs` in rf-win measures it).
+    fn lens_on_old_backdrop(&self, held: bool) -> bool {
+        held && self.lenses.animating() && self.presented.is_some()
+    }
+
     /// Something behind the glass or about the glass itself changed: draw again, from a new backdrop.
     fn restale(&mut self) {
         self.dirty = true;
@@ -2066,7 +2076,7 @@ impl Engine {
         let now = Instant::now();
         let gap = rest::gap_for(rest::behind_fps());
         let todo: Vec<isize> =
-            self.wins.values().filter(|w| w.active() && w.dirty && w.draw_due(now, gap)).map(|w| w.hwnd).collect();
+            self.wins.values().filter(|w| w.active() && w.dirty && (w.draw_due(now, gap) || w.lens_on_old_backdrop(true))).map(|w| w.hwnd).collect();
         for k in todo {
             // A short-lived popup or backdrop can be destroyed on the UI thread between `measure_all` and `draw_dirty`
             // (e.g. while `sync_monitors` runs): drop it before allocating a swap chain and composition target for a dead handle.
@@ -2085,7 +2095,13 @@ impl Engine {
             let Some(mon) = self.mons.get(&hmon) else { continue };
             // Pure reuse draws (shape/effects/lens changes on an already-prepared backdrop) do not read a fresh screen capture,
             // so allow them while a WGC exclusion-list update briefly clears `has_image` (e.g. detaching a backdrop while unclipping an island).
-            let reuse_ok = !w.stale && w.presented.is_some() && mon.mirror().is_some();
+            // (the last backdrop has to be there and of this size, or the draw would make a new one from a picture that is missing)
+            let kept = w.region.is_some() && w.geo.zip(w.presented).is_some_and(|(g, p)| (g.w, g.h) == (p.geo.w, p.geo.h));
+            let owed = w.stale && kept && w.lens_on_old_backdrop(!w.draw_due(now, gap) || !mon.has_image());
+            if !owed && !w.draw_due(now, gap) {
+                continue; // it waits for its turn after all
+            }
+            let reuse_ok = (!w.stale || owed) && w.presented.is_some() && mon.mirror().is_some();
             if !mon.has_image() && !reuse_ok {
                 continue; // dirty stays; drawn as soon as the first picture of the screen is in
             }
@@ -2099,10 +2115,17 @@ impl Engine {
                 .filter_map(|m| self.mons.get(m))
                 .filter(|m| m.has_image())
                 .collect();
-            match unsafe { draw(gfx, mon, &others, w) } {
+            if owed {
+                w.stale = false;
+            }
+            let drawn = unsafe { draw(gfx, mon, &others, w) };
+            if owed {
+                w.stale = true;
+            }
+            match drawn {
                 Ok(_) => {
-                    w.dirty = false;
-                    if looked {
+                    w.dirty = owed;
+                    if looked && !owed {
                         w.last_draw = Some(Instant::now());
                     }
                 }
@@ -3049,6 +3072,24 @@ mod tests {
         w.last_draw = Some(Instant::now());
         assert!(!e.wins[&1].draw_due(Instant::now(), gap));
         assert!(e.draw_wait().is_some());
+    }
+
+    /// The Alt+Tab panel is never in front: its new backdrop waits its turn, the lens that slides on it does not.
+    #[test]
+    fn a_sliding_lens_does_not_wait_for_the_backdrop_of_a_window_that_is_held_back() {
+        let lens = |key, x| Some(super::super::LensSpec { key, rect: [x, 10.0, 80.0, 30.0], clip: [0.0, 0.0, 400.0, 300.0], radius: 15.0 });
+        let mut w = settled_window(1, geo_at(0, 0, 400, 300, 1));
+        w.lenses.set(0, lens(1, 10.0), false);
+        (w.care, w.dirty, w.stale, w.last_draw) = (Care::Behind, true, true, Some(Instant::now()));
+        let gap = rest::gap_for(rest::BEHIND_FPS);
+        assert!(!w.draw_due(Instant::now(), gap) && !w.lens_on_old_backdrop(true), "a lens at rest waits with the window");
+        w.lenses.set(0, lens(2, 100.0), true);
+        let before = w.presented.take();
+        assert!(!w.lens_on_old_backdrop(true), "nothing was drawn yet: there is no backdrop to slide on");
+        w.presented = before;
+        assert!(w.lens_on_old_backdrop(true));
+        assert!(!w.lens_on_old_backdrop(false), "with its turn there it draws from the new backdrop");
+        assert!(!w.draw_due(Instant::now(), gap), "and the window itself is still held to its rate");
     }
 
     /// A window that moves or is resized is followed at the full rate whoever has the focus, and a frozen one thaws. This is what keeps
