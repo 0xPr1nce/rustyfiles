@@ -330,6 +330,8 @@ fn fourcc_of(c: &str) -> [u8; 4] {
         "V_MPEGH/ISO/HEVC" => *b"hvc1",
         "V_VP9" => *b"vp09",
         "V_AV1" => *b"av01",
+        "V_MPEG2" => *b"mpg2",
+        "V_MPEG1" => *b"mpg1",
         "A_OPUS" => *b"Opus",
         "A_VORBIS" => *b"vorb",
         "A_FLAC" => *b"fLaC",

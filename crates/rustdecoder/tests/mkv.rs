@@ -124,6 +124,27 @@ fn vp9_vorbis_in_webm() {
     check_clip("webm_vp9_vorbis.webm", VP9, &["-c:a", "libvorbis", "-b:a", "64k"], &[], is_vorbis);
 }
 
+/// A DVD saved as MKV (and QuickTime's MPEG video): the track has the name its decoder goes by, and every picture.
+#[test]
+fn mpeg_video_in_mkv_and_mov() {
+    if !have_ffmpeg() {
+        eprintln!("skipped: ffmpeg not found");
+        return;
+    }
+    for (name, codec, fourcc) in [("mkv_mpeg2.mkv", "mpeg2video", b"mpg2"), ("mkv_mpeg1.mkv", "mpeg1video", b"mpg1"), ("mov_mpeg2.mov", "mpeg2video", b"mpg2")] {
+        let clip = make_mkv(name, &["-c:v", codec, "-pix_fmt", "yuv420p", "-g", "12", "-bf", "2"], &["-c:a", "aac"], &[]);
+        let mut f = File::open(&clip).unwrap();
+        let movie = rustdecoder::container::read(&mut f).unwrap();
+        let v = movie.video().expect("video track");
+        assert_eq!(&v.fourcc, fourcc, "{name}");
+        assert_eq!(v.samples.len(), ffprobe_packets(&clip, "v:0").len(), "{name}");
+        let mut buf = Vec::new();
+        v.read_sample(&mut f, 0, &mut buf).unwrap();
+        // (the first one has the sequence header the decoder starts from)
+        assert_eq!(buf[..4], [0, 0, 1, 0xB3], "{name}");
+    }
+}
+
 #[test]
 fn small_clusters_and_reserved_index() {
     check_clip("mkv_h264_clusters.mkv", H264, &["-c:a", "aac"], &["-cluster_size_limit", "30000", "-cluster_time_limit", "300", "-reserve_index_space", "4000"], is_aac);
