@@ -1498,7 +1498,12 @@ fn moved_known<K: PartialEq>(
 
 /// Applies [`pins_after`] to the user's own pin list (the default pins, when the user never changed them, are the known folders and
 /// stay as they are).
+///
+/// What is remembered of the folder's look goes along too.
 pub fn pins_follow(cx: &mut App, from: &std::path::Path, to: Option<&std::path::Path>) {
+    if let Some(to) = to {
+        crate::layouts::follow(cx, &[(from.to_path_buf(), to.to_path_buf())]);
+    }
     addresses_follow(cx, from, to);
     follow_path(cx, from, to);
 }
@@ -1624,6 +1629,7 @@ pub fn pins_to_move(cx: &App, sources: &[PathBuf]) -> Vec<PathBuf> {
 
 /// [`pins_follow`] for the (old, new) paths of one batch of renames or moves.
 pub fn pins_follow_batch(cx: &mut App, pairs: &[(PathBuf, PathBuf)]) {
+    crate::layouts::follow(cx, pairs);
     let mut after = cx.global::<crate::settings::Settings>().clone();
     if follow_together(&mut after, pairs) {
         crate::settings::update(cx, move |s| *s = after);
