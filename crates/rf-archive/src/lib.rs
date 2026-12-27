@@ -416,6 +416,15 @@ pub fn is_supported(path: &Path) -> bool {
     kind_of(path).is_some()
 }
 
+/// Whether `name` looks like a supported archive by filename alone, without opening the file.
+pub fn is_supported_name(name: &str) -> bool {
+    let n = name.to_lowercase();
+    if let Some((base, num)) = volume::split_number(&n) {
+        return num == 1 && (kind_of_name(base).is_some() || !base.is_empty());
+    }
+    kind_of_name(&n).is_some()
+}
+
 fn file_name_lower(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default()
 }
@@ -4798,6 +4807,33 @@ mod tests {
         assert!(is_supported(Path::new("a.TAR.GZ")) && !is_supported(Path::new("a.docx")));
         for zip in ["burp.jar", "app.APK", "pkg.1.0.nupkg", "ext.vsix"] {
             assert_eq!(kind_of(Path::new(zip)), Some(Kind::Zip), "{zip}");
+        }
+    }
+
+    #[test]
+    fn is_supported_name_matches_extensions_without_disk_io() {
+        for ok in [
+            "archive.zip",
+            "a.TAR.GZ",
+            "book.cbz",
+            "comic.CBR",
+            "issue.cb7",
+            "pack.7z.001",
+            "split.001",
+            "old.r00",
+            "backup.tar (2).gz",
+        ] {
+            assert!(is_supported_name(ok), "expected supported: {ok}");
+        }
+        for no in [
+            "report.docx",
+            "pack.7z.002",
+            "split.002",
+            ".001",
+            ".zip",
+            "README",
+        ] {
+            assert!(!is_supported_name(no), "expected unsupported: {no}");
         }
     }
 }
