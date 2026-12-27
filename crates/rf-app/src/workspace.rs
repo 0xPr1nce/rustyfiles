@@ -1065,6 +1065,8 @@ pub struct Workspace {
     quick_jump: Option<Entity<crate::quick_jump::QuickJump>>,
     quick_jump_return_to_name: bool,
     bulk: Option<Entity<crate::bulk_rename::BulkRename>>,
+    /// The bulk rename page's own window, when this window shows glass (`bulk_rename::open`).
+    bulk_window: Option<AnyWindowHandle>,
     /// Last window title / session snapshot we pushed (avoid redundant work every frame).
     last_title: String,
     /// Tab strip scrolling (many tabs): keeps the active tab in view.
@@ -3651,6 +3653,7 @@ impl Workspace {
             quick_jump: None,
             quick_jump_return_to_name: false,
             bulk: None,
+            bulk_window: None,
             last_title: String::new(),
             tab_scroll: ScrollHandle::new(),
             sidebar_scroll_hovered: false,
@@ -5852,21 +5855,25 @@ impl Workspace {
     }
 
     fn open_bulk_rename(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::bulk_rename::{BulkRename, BulkRenameEvent, can_bulk_rename};
+        use crate::bulk_rename::{BulkRenameEvent, can_bulk_rename};
         if !can_bulk_rename(&paths) {
             return;
         }
-        let br = cx.new(|cx| BulkRename::new(paths, window, cx));
+        let (br, own_window) = crate::bulk_rename::open(paths, window, cx);
         self._bulk_sub = Some(cx.subscribe_in(&br, window, |this, _, ev: &BulkRenameEvent, window, cx| match ev {
             BulkRenameEvent::Close => {
                 this.bulk = None;
                 this._bulk_sub = None;
+                if let Some(own) = this.bulk_window.take() {
+                    let _ = own.update(cx, |_, w, _| w.remove_window());
+                }
                 this.with_tab(cx, |v, cx| v.soft_reload(cx));
                 this.focus_active(window, cx);
                 cx.notify();
             }
         }));
         self.bulk = Some(br);
+        self.bulk_window = own_window;
         cx.notify();
     }
 
@@ -15640,7 +15647,8 @@ impl Render for Workspace {
             .children(crate::torrent_choice::overlay(window, cx))
             .children(crate::conflict_dialog::current(window, cx))
             .children(crate::organizer::overlay(window, cx))
-            .children(self.bulk.clone().map(|br| {
+            .children(self.bulk_window.map(crate::prompt::veil))
+            .children(self.bulk.clone().filter(|_| self.bulk_window.is_none()).map(|br| {
                 div()
                     .absolute()
                     .top_0()
