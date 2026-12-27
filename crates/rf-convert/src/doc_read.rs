@@ -661,7 +661,10 @@ fn parse_html(html: &str) -> Vec<Node> {
         let tag = &rest[1..i.min(rest.len())];
         rest = rest.get(i + 1..).unwrap_or("");
         let closing = tag.starts_with('/');
-        let body = tag.trim_start_matches('/').trim_end_matches('/');
+        // (`<a href=http://a.com/>`: the slash is the end of a value without quotes, not of the element)
+        let bare_value = tag.rsplit(|c: char| c.is_whitespace() || matches!(c, '"' | '\'')).next().is_some_and(|last| last.contains('='));
+        let body = tag.trim_start_matches('/');
+        let body = if bare_value { body } else { body.trim_end_matches('/') };
         let name_end = body.find(|c: char| c.is_whitespace()).unwrap_or(body.len());
         let name = body[..name_end].to_ascii_lowercase();
         let name = name.rsplit(':').next().unwrap_or("").to_string();
@@ -673,7 +676,7 @@ fn parse_html(html: &str) -> Vec<Node> {
             }
             continue;
         }
-        let self_closing = tag.ends_with('/');
+        let self_closing = tag.ends_with('/') && !bare_value;
         let attrs = parse_attrs(&body[name_end..]);
         // implied ends
         match name.as_str() {
@@ -1986,6 +1989,14 @@ mod tests {
         assert!(matches!(&d.blocks[4], Block::Code(c) if c == "x  y\n z"));
         assert!(matches!(&d.blocks[5], Block::Table { rows, header: true } if rows.len() == 2));
         assert_eq!(d.blocks.len(), 6, "no script text");
+    }
+
+    #[test]
+    fn a_link_without_quotes_may_end_in_a_slash() {
+        let d = html("<p>go <a href=http://a.com/>home</a> now <a id=\"x\"/>end <img src=no/>", None);
+        let Block::Para(p) = &d.blocks[0] else { panic!("{:?}", d.blocks) };
+        assert!(p.iter().any(|s| s.text == "home" && s.link.as_deref() == Some("http://a.com/")), "{p:?}");
+        assert_eq!(spans_text(p), "go home now end");
     }
 
     #[test]
