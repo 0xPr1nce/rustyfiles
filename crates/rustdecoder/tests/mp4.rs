@@ -1,5 +1,7 @@
 //! The MP4 reader against ffprobe's view of the same files (tests/data, made with ffmpeg).
 
+mod common;
+
 use std::fs::File;
 use std::path::Path;
 
@@ -112,6 +114,24 @@ fn samples_read_back() {
     // length-prefixed NAL units: the first length fits in the sample
     let n = u32::from_be_bytes(buf[..4].try_into().unwrap()) as usize;
     assert!(n + 4 <= buf.len());
+}
+
+/// MP4 calls MP2 and MP3 sound the same: the frames tell them apart.
+#[test]
+fn mp2_and_mp3_sound_are_told_apart() {
+    if !common::have_ffmpeg() {
+        eprintln!("skipped: ffmpeg not found");
+        return;
+    }
+    for (name, codec, fourcc) in [("s_mp2.mp4", "mp2", b"mp2 "), ("s_mp3.mp4", "libmp3lame", b"mp4a")] {
+        let clip = common::temp_dir().join(name);
+        let made = std::process::Command::new("ffmpeg").args(["-y", "-v", "error", "-f", "lavfi", "-i", "sine=f=440:r=48000:d=1", "-c:a", codec, "-b:a", "128k"]).arg(&clip).status().unwrap();
+        assert!(made.success(), "{name}");
+        let m = mp4::read(&mut File::open(&clip).unwrap()).unwrap();
+        let a = m.tracks.iter().find(|t| t.kind == Kind::Audio).unwrap();
+        assert_eq!((&a.fourcc, a.codec == Codec::Mp3), (fourcc, codec != "mp2"), "{name}");
+        assert!(!a.samples.is_empty(), "{name}");
+    }
 }
 
 #[test]

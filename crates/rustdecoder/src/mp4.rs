@@ -449,7 +449,21 @@ pub fn read<R: Read + Seek>(r: &mut R) -> Result<Movie> {
                 .unwrap_or(0);
         }
     }
+    // MP4 has one name for all MPEG audio: only the first frame tells an MP3 from the MP2 of a TV recording, which has a decoder of its own
+    for t in movie.tracks.iter_mut().filter(|t| t.codec == Codec::Mp3) {
+        let mut head = [0u8; 2];
+        let Some(s) = t.samples.first() else { continue };
+        if r.seek(SeekFrom::Start(s.offset)).and_then(|_| r.read_exact(&mut head)).is_ok() && is_layer_2(head) {
+            t.fourcc = *b"mp2 ";
+            t.codec = Codec::Other;
+        }
+    }
     Ok(movie)
+}
+
+/// An MPEG audio frame of layer II, by the first two bytes: 11 set bits, the version, then the layer (`10` is II, `01` is III).
+fn is_layer_2(head: [u8; 2]) -> bool {
+    head[0] == 0xFF && head[1] & 0xE0 == 0xE0 && (head[1] >> 1) & 3 == 2
 }
 
 /// What fragments need from `moov` per track, kept beside [`Track`].
