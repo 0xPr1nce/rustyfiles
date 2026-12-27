@@ -2689,7 +2689,10 @@ fn tar_put<W: Write>(tb: &mut tar::Builder<W>, item: &Item, ctx: &mut CompressCt
         h.set_entry_type(tar::EntryType::Regular);
         h.set_size(item.size);
         let src = feed(item, ctx)?;
-        tb.append_data(&mut h, &item.name, BufReader::with_capacity(CHUNK, src))
+        // Exactly the bytes the header says: a file that grew since the folder was read (a log being written) put its new end where
+        // the next header belongs, and everything after it was lost. One that got shorter is filled up with zeros, as tar does.
+        let src = BufReader::with_capacity(CHUNK, src).chain(io::repeat(0)).take(item.size);
+        tb.append_data(&mut h, &item.name, src)
             .with_context(|| format!("Eklenemedi: {}", item.path.display()))?;
     }
     Ok(())
@@ -3268,6 +3271,37 @@ mod tests {
     #[test]
     fn tar_zst_roundtrip() {
         roundtrip(Format::TarZst, "proje.tar.zst");
+    }
+
+    /// A log that is written to while its folder is packed: the files after it are still there.
+    #[test]
+    fn a_file_that_changes_while_a_tar_is_made_does_not_break_it() {
+        let d = tmp("targrow");
+        let root = d.join("logs");
+        // (over a block of 512 bytes more and less: within one the padding hid it)
+        let was = [b'x'; 1500];
+        let shorter = [&b"xxx"[..], &[0; 1497]].concat();
+        for (now, want) in [(&[b'x'; 4000][..], &was[..]), (b"xxx", &shorter)] {
+            fs::create_dir_all(&root).unwrap();
+            fs::write(root.join("a.txt"), b"first").unwrap();
+            fs::write(root.join("b.log"), was).unwrap();
+            fs::write(root.join("c.txt"), b"last").unwrap();
+            // (the first report comes after the folder was read)
+            let mut changed = false;
+            let mut progress = |_: Progress| {
+                if !std::mem::replace(&mut changed, true) {
+                    fs::write(root.join("b.log"), now).unwrap();
+                }
+            };
+            let arch = compress(&[root.clone()], &d.join("logs.tar"), Format::Tar, 5, &mut progress, &|| false).unwrap().path;
+            let out = d.join("out");
+            extract(&arch, &out, &mut |_| {}, &|| false).unwrap();
+            assert_eq!(fs::read(out.join("logs/a.txt")).unwrap(), b"first");
+            assert!(fs::read(out.join("logs/b.log")).unwrap() == want);
+            assert_eq!(fs::read(out.join("logs/c.txt")).unwrap(), b"last");
+            fs::remove_dir_all(&out).unwrap();
+        }
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
