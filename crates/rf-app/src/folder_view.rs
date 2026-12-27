@@ -7013,7 +7013,7 @@ impl FolderView {
     }
 
     /// The keyboard came to the list with Tab (issue 38): the item it is on (else the first selected) is brought into view; with
-    /// nothing selected the first item is selected, so the move of the keyboard can be seen.
+    /// nothing selected the first item is selected, so the move of the keyboard can be seen ([`entered_at`]).
     pub(crate) fn keyboard_entered(&mut self, cx: &mut Context<Self>) {
         // the bin page keeps its own rows and selection (issue 4440): Tab lands there and not on this list
         if matches!(self.location(), Location::RecycleBin) {
@@ -7025,15 +7025,13 @@ impl FolderView {
             return;
         }
         let vi = self.cursor.filter(|&c| c < self.visible.len()).or_else(|| self.visible.iter().position(|ei| self.selected.contains(ei)));
-        let vi = match vi {
-            Some(vi) => vi,
-            None => {
-                self.select_only(0);
-                0
-            }
-        };
+        let (vi, select) = entered_at(vi, self.tc_on);
+        if select {
+            self.select_only(vi);
+        }
         self.cursor = Some(vi);
-        self.focus_walk = false;
+        // (with Total Commander's keys the cursor is on an item that need not be marked: its outline shows where it is)
+        self.focus_walk = self.tc_on;
         self.reveal_item(vi);
         cx.notify();
     }
@@ -17409,6 +17407,13 @@ fn space_target(cursor: Option<usize>, len: usize) -> Option<usize> {
     Some(cursor.map_or(0, |c| c.min(last)))
 }
 
+/// The item the keyboard is on when Tab brings it to the list, and whether that item is selected: the one it was on (`at`) as it is,
+/// else the first one, selected. With Total Commander's keys (`tc_keys`) the selection is the marks, which F5, F6 and F8 act on, and
+/// only Insert, Space and the like set them: the cursor comes to the first item and marks nothing. Pure.
+fn entered_at(at: Option<usize>, tc_keys: bool) -> (usize, bool) {
+    at.map_or((0, !tc_keys), |vi| (vi, false))
+}
+
 /// Marks `ei`, or takes its mark off; the other marks stay. Pure.
 fn toggle_mark(selected: &mut HashSet<u32>, ei: u32) {
     if !selected.remove(&ei) {
@@ -17434,8 +17439,16 @@ fn cursor_outline(is_cursor: bool, marked: bool, marks: usize, walking: bool, tc
 
 #[cfg(test)]
 mod tc_marks_tests {
-    use super::{cursor_outline, space_target, toggle_all, toggle_mark};
+    use super::{cursor_outline, entered_at, space_target, toggle_all, toggle_mark};
     use std::collections::HashSet;
+
+    #[test]
+    fn tab_into_the_list_marks_nothing() {
+        assert_eq!(entered_at(None, true), (0, false), "the cursor alone comes to the first item");
+        assert_eq!(entered_at(Some(4), true), (4, false));
+        assert_eq!(entered_at(None, false), (0, true), "without these keys the first item is selected, as before");
+        assert_eq!(entered_at(Some(4), false), (4, false));
+    }
 
     #[test]
     fn star_marks_all_then_all_off() {
