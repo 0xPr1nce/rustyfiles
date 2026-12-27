@@ -3322,7 +3322,8 @@ pub mod git {
     /// `git log -1` for `path` (or HEAD when `None`). `None` when there is no such commit.
     pub fn last_commit(root: &Path, path: Option<&Path>) -> Option<Commit> {
         let mut c = git_read(root).ok()?;
-        c.args(["log", "-1", "--format=%h%x00%s%x00%an%x00%ct"]);
+        // (a name is no pattern: git took "a[1].txt" for "a1.txt" too, and gave whichever was changed last)
+        c.args(["--literal-pathspecs", "log", "-1", "--format=%h%x00%s%x00%an%x00%ct"]);
         if let Some(p) = path {
             c.arg("--").arg(p);
         }
@@ -3488,6 +3489,18 @@ u UU N... 100644 100644 100644 100644 a b c conflict.txt\0";
             let st = status(&d).unwrap();
             assert!(st.is_clean(), "{st:?}");
             assert_eq!(last_commit(&d, None).map(|c| c.message), Some("first commit".into()));
+            std::fs::remove_dir_all(&d).unwrap();
+        }
+
+        #[test]
+        fn the_last_commit_of_a_name_with_brackets_is_its_own() {
+            let d = repo("brackets");
+            std::fs::write(d.join("a[1].txt"), b"1").unwrap();
+            commit_all(&d, "the one with brackets").unwrap();
+            std::fs::write(d.join("a1.txt"), b"2").unwrap();
+            commit_all(&d, "the other").unwrap();
+            let of = |name: &str| last_commit(&d, Some(&d.join(name))).unwrap().message;
+            assert_eq!((of("a[1].txt").as_str(), of("a1.txt").as_str()), ("the one with brackets", "the other"));
             std::fs::remove_dir_all(&d).unwrap();
         }
 
