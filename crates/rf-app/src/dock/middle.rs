@@ -634,8 +634,7 @@ impl MiddleIsland {
         let shapes: std::collections::HashMap<&str, (Option<&IconSource>, usize, isize)> =
             self.icon_srcs.iter().flatten().map(|(k, s)| (k.as_str(), icon_shape(s))).collect();
         for (key, srcs) in icon_srcs.iter().flatten() {
-            if shapes.get(key.as_str()).is_some_and(|shape| *shape != icon_shape(srcs)) {
-                super::icons::forget_shared(key);
+            if asks_again(shapes.get(key.as_str()), srcs) {
                 self.icons.mark_stale_key(key);
             }
         }
@@ -725,6 +724,16 @@ impl MiddleIsland {
                     // a load asked for at a unit or a peak that is not the current one (the size changed meanwhile) is dropped: the ask
                     // at the new one is on its way
                     if me.icon_gen != gen_now {
+                        return false;
+                    }
+                    // A load made from what the icon no longer shows is not its picture: a window that stood under the app while the
+                    // load ran has left it, and this load may end after the one asked for since. It is dropped and the icon asked
+                    // for again (a first load is forgotten: `mark_stale_key` leaves a load on its way alone).
+                    if !load_stands(&me.icon_srcs, &key, &src) {
+                        if !me.icons.mark_stale_key(&key) {
+                            me.icons.retain(|k| k != key);
+                        }
+                        me.load_icons(cx);
                         return false;
                     }
                     let set = made.and_then(icons::to_levels);
@@ -1810,9 +1819,23 @@ fn icon_sources(items: &[DockItem]) -> Vec<Option<(String, Vec<IconSource>)>> {
         .collect()
 }
 
+/// Whether a load of the icon `key`, `asked` with these sources, still is that icon's picture: the item that has the key `now`
+/// (of two that share it the first, the one `load_icons` asks for) has the same [`icon_shape`], not counting a source the load was
+/// given in front (the Recycle Bin's state). An icon no item has is left to [`asks_again`] for when one comes. Pure.
+fn load_stands(now: &[Option<(String, Vec<IconSource>)>], key: &str, asked: &[IconSource]) -> bool {
+    now.iter().flatten().find(|(k, _)| k == key).is_none_or(|(_, srcs)| icon_shape(&asked[asked.len().saturating_sub(srcs.len())..]) == icon_shape(srcs))
+}
+
+/// Whether an item's icon is asked for again when the island's items change: `before` is the shape it had a moment ago, `None` when
+/// the item was not there. An item that comes back is asked for too: its picture may have been made while another app's window stood
+/// under it (a browser's site, born under the browser's id), and nothing else would ever replace it. Pure.
+fn asks_again(before: Option<&(Option<&IconSource>, usize, isize)>, now: &[IconSource]) -> bool {
+    before.is_none_or(|shape| *shape != icon_shape(now))
+}
+
 /// What a chain's icon can depend on, apart from the cache key: the source it starts with and the windows that can supply one. A group
 /// of several windows is pictured after the app whatever its order; a lone window may bring its own. Pure.
-fn icon_shape(srcs: &[IconSource]) -> (Option<&IconSource>, usize, isize) {
+pub(super) fn icon_shape(srcs: &[IconSource]) -> (Option<&IconSource>, usize, isize) {
     let windows: Vec<isize> = srcs.iter().filter_map(|s| match s {
         IconSource::Window(h) => Some(*h),
         _ => None,
@@ -2352,7 +2375,9 @@ impl Render for MiddleIsland {
                                 (6.0, 3.0)
                             };
                             let (color, size) = if running {
-                                (pal.running_dot(wide).hsla(), 1.0)
+                                let accent = cx.try_global::<look::Env>().map_or(0x0078D4, |e| e.accent);
+                                let use_accent = cx.try_global::<Settings>().is_some_and(|s| s.dock_active_accent);
+                                (look::running_mark_color(pal, wide, accent, use_accent).hsla(), 1.0)
                             } else if let Some(phase) = mark {
                                 let (fade, size) = feedback::mark_look(phase);
                                 let mut c = pal.running_dot(false).hsla();
@@ -2541,7 +2566,9 @@ impl Render for MiddleIsland {
                             let (dw, dh) = look::running_dot_size(wide);
                             // a start that is on its way pulses; one that failed leaves a red mark that stays a moment
                             let (color, size) = if running {
-                                (pal.running_dot(wide).hsla(), 1.0)
+                                let accent = cx.try_global::<look::Env>().map_or(0x0078D4, |e| e.accent);
+                                let use_accent = cx.try_global::<Settings>().is_some_and(|s| s.dock_active_accent);
+                                (look::running_mark_color(pal, wide, accent, use_accent).hsla(), 1.0)
                             } else if let Some(phase) = mark {
                                 let (fade, size) = feedback::mark_look(phase);
                                 let mut c = pal.running_dot(false).hsla();
@@ -3153,6 +3180,41 @@ mod tests {
         );
         assert_ne!(icon_shape(&lone(1)), icon_shape(&[f("a.exe"), IconSource::Window(1), IconSource::Window(2)]), "a group is not a lone window");
         assert_ne!(icon_shape(&lone(1)), icon_shape(&[f("b.exe"), IconSource::Window(1)]), "another first source is another picture");
+    }
+
+    #[test]
+    fn a_load_asked_with_other_sources_than_the_icon_has_now_is_not_its_picture() {
+        use rf_win::dock::IconSource;
+        let f = |p: &str| IconSource::File(p.into());
+        let w = IconSource::Window;
+        // two pins of one program share a key while idle, and the first is the one that is loaded
+        let item = |key: &str, srcs: Vec<IconSource>| Some((key.to_string(), srcs));
+        let now = [item("app:b", vec![f("b.exe")]), None, item("app:b", vec![f("other.ico")]), item("app:g", vec![f("g.exe"), w(1), w(2)])];
+        let stands = |key: &str, asked: &[IconSource]| super::load_stands(&now, key, asked);
+        // a window stood under the app while the load ran and has left it: this load may end after the one asked for since
+        assert!(!stands("app:b", &[f("b.exe"), w(7)]));
+        assert!(stands("app:b", &[f("b.exe")]), "the second item with the key does not make the first one's load another icon");
+        assert!(stands("app:b", &[f("full.ico"), f("b.exe")]), "a source put in front (the bin's state) is the same icon");
+        assert!(stands("app:g", &[f("g.exe"), w(2), w(1)]), "a group's windows in another order");
+        assert!(!stands("app:g", &[f("g.exe"), w(1)]), "a lone window became a group");
+        assert!(stands("app:gone", &[f("b.exe"), w(7)]), "no item has the icon now: it is asked for again when one comes");
+    }
+
+    #[test]
+    fn a_button_that_comes_back_is_asked_for_its_icon_again() {
+        use rf_win::dock::IconSource;
+        let f = |p: &str| IconSource::File(p.into());
+        let w = IconSource::Window;
+        // A browser's site is born under the browser's id. The browser's button was not in the island (its pin stands idle on the
+        // left island, or it is not pinned): it comes with the site's window and its picture is made from that window's icon. The
+        // window gets its own id and the button goes. Then the browser's own window comes, under the same key.
+        let own = [f("b.exe"), w(8)];
+        assert!(super::asks_again(None, &own), "it was not there a moment ago: what is kept for it was made from other windows");
+        // a button that stays: only what its icon can come from counts, not its place or the order of a group's windows
+        let two = [f("b.exe"), w(8), w(9)];
+        assert!(!super::asks_again(Some(&icon_shape(&own)), &own));
+        assert!(!super::asks_again(Some(&icon_shape(&two)), &[f("b.exe"), w(9), w(8)]));
+        assert!(super::asks_again(Some(&icon_shape(&own)), &two), "a lone window became a group");
     }
 
     #[test]
