@@ -59,11 +59,20 @@
   <br>
   <a href="https://rustyfiles.com"><img alt="웹사이트" src="https://img.shields.io/badge/rustyfiles.com-232326?style=flat-square&logo=googlechrome&logoColor=white"></a>
   <a href="https://discord.gg/rustyfiles"><img alt="Discord 참여하기" src="https://img.shields.io/badge/Discord-5865F2?style=flat-square&logo=discord&logoColor=white"></a>
+  <a href="https://www.youtube.com/@rustyfilesapp"><img alt="Videos on YouTube" src="https://img.shields.io/badge/YouTube-FF0000?style=flat-square&logo=youtube&logoColor=white"></a>
   <a href="https://github.com/sponsors/gelenmedya"><img alt="GitHub에서 후원하기" src="https://img.shields.io/badge/Sponsor-EA4AAA?style=flat-square&logo=githubsponsors&logoColor=white"></a>
   <a href="https://www.buymeacoffee.com/ozerguzel"><img alt="커피 한 잔 사 주기" src="https://img.shields.io/badge/Buy_me_a_coffee-FFDD00?style=flat-square&logo=buymeacoffee&logoColor=black"></a>
   <br>
   <sub>한 사람이 만들고 있습니다. rustyfiles를 매일 쓰는 파일 관리자로 삼게 되셨다면 후원을 고려해 주세요.</sub>
 </p>
+
+<table align="center">
+  <tr>
+    <td align="center" width="33%"><a href="https://youtu.be/u8-pM4Z0uuM"><img alt="Watch on YouTube: rustyfiles: a file manager that never freezes" src="https://i.ytimg.com/vi/u8-pM4Z0uuM/hq720.jpg" width="100%"></a><br><sub>▶ rustyfiles: a file manager that never freezes</sub></td>
+    <td align="center" width="33%"><a href="https://youtu.be/s_hrGTgY_U8"><img alt="Watch on YouTube: hyperglass: real glass refraction on Windows 11" src="https://i.ytimg.com/vi/s_hrGTgY_U8/hq720.jpg" width="100%"></a><br><sub>▶ hyperglass: real glass refraction on Windows 11</sub></td>
+    <td align="center" width="33%"><a href="https://youtu.be/p0FouRZhftk"><img alt="Watch on YouTube: the dock, ferry, hypertask and more: the rustyfiles tools" src="https://i.ytimg.com/vi/p0FouRZhftk/hq720.jpg" width="100%"></a><br><sub>▶ the dock, ferry, hypertask and more: the rustyfiles tools</sub></td>
+  </tr>
+</table>
 
 > [!WARNING]
 > **Microsoft Defender와 일부 백신 프로그램이 다운로드 파일을 트로이 목마로 표시할 수 있습니다(예: "Trojan:Win32/Wacatac.B!ml").
@@ -551,7 +560,7 @@ Remove-Item -Recurse "HKCU:\Software\Classes\Folder\shell\open", "HKCU:\Software
 <details>
 <summary><b>소스에서 빌드하기</b></summary>
 
-[Rust](https://rustup.rs) 1.95 이상과 "C++를 사용한 데스크톱 개발" 워크로드를 포함한
+[Rust](https://rustup.rs) 1.100 이상과 "C++를 사용한 데스크톱 개발" 워크로드를 포함한
 Visual Studio Build Tools가 필요합니다(의존성 중 하나인 zstd가 C 코드를 컴파일합니다).
 
 ```powershell

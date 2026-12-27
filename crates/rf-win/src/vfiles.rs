@@ -1065,6 +1065,11 @@ fn keep_under(paths: Vec<PathBuf>, temp: &Path, root: &Path) -> Vec<PathBuf> {
     if !paths.iter().any(|p| inside(p)) {
         return paths;
     }
+    // Only empty folders: there is no data to keep, and FileZilla and WinSCP drag exactly such a folder. FileZilla's copy hook compares
+    // the full path of what is copied with the folder it made, so one of ours was not its own and nothing was downloaded (issue 5064).
+    if paths.iter().all(|p| std::fs::read_dir(p).is_ok_and(|mut entries| entries.next().is_none())) {
+        return paths;
+    }
     let dir = new_drop_dir(root);
     if std::fs::create_dir_all(&dir).is_err() {
         return paths;
@@ -1151,6 +1156,21 @@ mod tests {
         // nothing in the temporary folder: the very same list back, no folder made
         let same = vec![elsewhere.join("mine.txt")];
         assert_eq!(keep_under(same.clone(), &temp, &root), same);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Issue 5064: FileZilla's empty stand-in folder keeps its own path, which its copy hook looks for; beside a file it is kept as before.
+    #[test]
+    fn an_empty_stand_in_folder_keeps_its_own_path() {
+        let base = std::env::temp_dir().join(format!("rf-keep-empty-{}", std::process::id()));
+        let (temp, root) = (base.join("temp"), base.join("temp").join("rustyfiles-drop"));
+        let _ = std::fs::remove_dir_all(&base);
+        let (stand_in, page) = (temp.join("fz3-17"), temp.join("page.pdf"));
+        std::fs::create_dir_all(&stand_in).unwrap();
+        std::fs::write(&page, b"x").unwrap();
+        assert_eq!(keep_under(vec![stand_in.clone()], &temp, &root), [stand_in.clone()]);
+        assert!(!root.exists(), "no folder made for it");
+        assert!(keep_under(vec![stand_in, page], &temp, &root).iter().all(|p| p.starts_with(&root)));
         let _ = std::fs::remove_dir_all(&base);
     }
     use std::mem::ManuallyDrop;

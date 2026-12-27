@@ -59,11 +59,20 @@
   <br>
   <a href="https://rustyfiles.com"><img alt="Situs web" src="https://img.shields.io/badge/rustyfiles.com-232326?style=flat-square&logo=googlechrome&logoColor=white"></a>
   <a href="https://discord.gg/rustyfiles"><img alt="Gabung ke Discord" src="https://img.shields.io/badge/Discord-5865F2?style=flat-square&logo=discord&logoColor=white"></a>
+  <a href="https://www.youtube.com/@rustyfilesapp"><img alt="Videos on YouTube" src="https://img.shields.io/badge/YouTube-FF0000?style=flat-square&logo=youtube&logoColor=white"></a>
   <a href="https://github.com/sponsors/gelenmedya"><img alt="Jadi sponsor di GitHub" src="https://img.shields.io/badge/Sponsor-EA4AAA?style=flat-square&logo=githubsponsors&logoColor=white"></a>
   <a href="https://www.buymeacoffee.com/ozerguzel"><img alt="Traktir saya kopi" src="https://img.shields.io/badge/Buy_me_a_coffee-FFDD00?style=flat-square&logo=buymeacoffee&logoColor=black"></a>
   <br>
   <sub>Dibuat oleh satu orang. Kalau rustyfiles menjadi manajer file andalan Anda sehari-hari, mohon pertimbangkan untuk mendukungnya.</sub>
 </p>
+
+<table align="center">
+  <tr>
+    <td align="center" width="33%"><a href="https://youtu.be/u8-pM4Z0uuM"><img alt="Watch on YouTube: rustyfiles: a file manager that never freezes" src="https://i.ytimg.com/vi/u8-pM4Z0uuM/hq720.jpg" width="100%"></a><br><sub>▶ rustyfiles: a file manager that never freezes</sub></td>
+    <td align="center" width="33%"><a href="https://youtu.be/s_hrGTgY_U8"><img alt="Watch on YouTube: hyperglass: real glass refraction on Windows 11" src="https://i.ytimg.com/vi/s_hrGTgY_U8/hq720.jpg" width="100%"></a><br><sub>▶ hyperglass: real glass refraction on Windows 11</sub></td>
+    <td align="center" width="33%"><a href="https://youtu.be/p0FouRZhftk"><img alt="Watch on YouTube: the dock, ferry, hypertask and more: the rustyfiles tools" src="https://i.ytimg.com/vi/p0FouRZhftk/hq720.jpg" width="100%"></a><br><sub>▶ the dock, ferry, hypertask and more: the rustyfiles tools</sub></td>
+  </tr>
+</table>
 
 > [!WARNING]
 > **Microsoft Defender dan beberapa program antivirus lain mungkin menandai unduhan ini sebagai trojan (misalnya "Trojan:Win32/Wacatac.B!ml").
@@ -551,7 +560,7 @@ Remove-Item -Recurse "HKCU:\Software\Classes\Folder\shell\open", "HKCU:\Software
 <details>
 <summary><b>Membangun dari sumber</b></summary>
 
-Anda memerlukan [Rust](https://rustup.rs) 1.95 atau lebih baru dan Visual Studio Build Tools dengan
+Anda memerlukan [Rust](https://rustup.rs) 1.100 atau lebih baru dan Visual Studio Build Tools dengan
 workload "Desktop development with C++" (salah satu dependensi, zstd, mengompilasi kode C).
 
 ```powershell

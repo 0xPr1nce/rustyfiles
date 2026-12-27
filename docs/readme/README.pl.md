@@ -59,11 +59,20 @@
   <br>
   <a href="https://rustyfiles.com"><img alt="Strona internetowa" src="https://img.shields.io/badge/rustyfiles.com-232326?style=flat-square&logo=googlechrome&logoColor=white"></a>
   <a href="https://discord.gg/rustyfiles"><img alt="Dołącz do Discorda" src="https://img.shields.io/badge/Discord-5865F2?style=flat-square&logo=discord&logoColor=white"></a>
+  <a href="https://www.youtube.com/@rustyfilesapp"><img alt="Videos on YouTube" src="https://img.shields.io/badge/YouTube-FF0000?style=flat-square&logo=youtube&logoColor=white"></a>
   <a href="https://github.com/sponsors/gelenmedya"><img alt="Sponsoruj na GitHubie" src="https://img.shields.io/badge/Sponsor-EA4AAA?style=flat-square&logo=githubsponsors&logoColor=white"></a>
   <a href="https://www.buymeacoffee.com/ozerguzel"><img alt="Postaw mi kawę" src="https://img.shields.io/badge/Buy_me_a_coffee-FFDD00?style=flat-square&logo=buymeacoffee&logoColor=black"></a>
   <br>
   <sub>Tworzony przez jedną osobę. Jeśli rustyfiles stanie się Twoim codziennym menedżerem plików, rozważ wsparcie projektu.</sub>
 </p>
+
+<table align="center">
+  <tr>
+    <td align="center" width="33%"><a href="https://youtu.be/u8-pM4Z0uuM"><img alt="Watch on YouTube: rustyfiles: a file manager that never freezes" src="https://i.ytimg.com/vi/u8-pM4Z0uuM/hq720.jpg" width="100%"></a><br><sub>▶ rustyfiles: a file manager that never freezes</sub></td>
+    <td align="center" width="33%"><a href="https://youtu.be/s_hrGTgY_U8"><img alt="Watch on YouTube: hyperglass: real glass refraction on Windows 11" src="https://i.ytimg.com/vi/s_hrGTgY_U8/hq720.jpg" width="100%"></a><br><sub>▶ hyperglass: real glass refraction on Windows 11</sub></td>
+    <td align="center" width="33%"><a href="https://youtu.be/p0FouRZhftk"><img alt="Watch on YouTube: the dock, ferry, hypertask and more: the rustyfiles tools" src="https://i.ytimg.com/vi/p0FouRZhftk/hq720.jpg" width="100%"></a><br><sub>▶ the dock, ferry, hypertask and more: the rustyfiles tools</sub></td>
+  </tr>
+</table>
 
 > [!WARNING]
 > **Microsoft Defender i niektóre inne programy antywirusowe mogą oznaczyć pobrany plik jako trojana (na przykład „Trojan:Win32/Wacatac.B!ml”).
@@ -549,7 +558,7 @@ Remove-Item -Recurse "HKCU:\Software\Classes\Folder\shell\open", "HKCU:\Software
 <details>
 <summary><b>Budowanie ze źródeł</b></summary>
 
-Potrzebujesz [Rust](https://rustup.rs) 1.95 lub nowszego oraz Visual Studio Build Tools z
+Potrzebujesz [Rust](https://rustup.rs) 1.100 lub nowszego oraz Visual Studio Build Tools z
 obciążeniem „Programowanie aplikacji klasycznych w języku C++” (jedna z zależności, zstd, kompiluje kod w C).
 
 ```powershell

@@ -3032,6 +3032,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Kapalıyken çift tık sekmeyi yalnızca öne getirir. Sabitlenmiş sekmeler kapanmaz.", "Off: a double click only brings the tab forward. A pinned tab never closes this way."),
     ("Pencere büyükken sekmeler ekranın üst kenarına kadar", "Tabs reach the top of the screen when the window is maximized"),
     ("İmleci ekranın en üstüne atıp sekmeye tıklayabilirsiniz. Kapalıyken sekmelerin üstündeki şerit pencereyi tutup çekmek için kalır.", "Throw the pointer to the very top of the screen and click a tab. Off, the strip above the tabs stays for grabbing the window."),
+    ("Geniş pencerelerde fare tekerleğiyle sekme değiştir", "Switch tabs with the mouse wheel in wide windows"),
+    ("Geniş ve ekranı kaplayan pencerelerde sekme çubuğu üzerinde tekerleği çevirmek çubuğu kaydırmak yerine sekmeler arasında geçer. Dar pencerelerde tekerlek her zaman sekmeler arasında geçer.", "In wide and maximized windows, turning the mouse wheel over the tab strip switches tabs instead of scrolling the strip. In narrow dropdown mode, the wheel always switches tabs."),
     ("Benzer komutlar satırın yanında düğme olarak", "Variants as buttons beside their command"),
     ("Tüm komutları göster", "Show every command"),
     ("Kapalıyken seyrek kullanılan komutlar (Kısayol oluştur, Yolu kopyala, Disk kullanımı…) Shift+sağ tıkla ya da Shift+F10 ile gelir.", "Off: rarely used commands (Create shortcut, Copy as path, Disk usage…) come with Shift+right-click or Shift+F10."),
@@ -3898,6 +3900,9 @@ pub const EN: &[(&str, &str)] = &[
     ("Seslerin dalga biçimi", "Sound waveforms"),
     ("Izgarada, ses dosyalarının kutucuğunda. Çalma açıkken dalga biçimi boyunca ilerleyerek seste ileri geri gidebilirsiniz.", "In the grid, on a sound file's tile. With playing on, move along the waveform to skip through the sound."),
     ("Göster ve işaretçi üzerindeyken çal", "Show, and play under the pointer"),
+    ("F3D bu modeli açamadı", "F3D could not open this model"),
+    ("3B modelleri F3D ile göster", "Show 3D models with F3D"),
+    ("rustyfiles'ın kendisinin çizmediği türler için (STEP, USD gibi). Ücretsiz F3D programı (f3d.app) kurulu olmalıdır; açık olduğu sürece bir işlemci çekirdeğini meşgul eder.", "For the types rustyfiles does not draw itself (such as STEP and USD). Needs the free program F3D (f3d.app), which keeps one processor core busy while it is open."),
     ("Yeni sekme  (Ctrl+T) · sağ tık: tüm sekmeler", "New tab  (Ctrl+T) · right-click: all tabs"),
     // Disk usage's Duplicates tab (issue 1378)
     ("Kullanım", "Usage"),

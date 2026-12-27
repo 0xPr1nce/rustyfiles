@@ -1076,6 +1076,8 @@ pub struct Workspace {
     sidebar_edge: i8,
     _sidebar_edge_task: Option<Task<()>>,
     tab_scrolled_to: Option<usize>,
+    /// Accumulated mouse-wheel travel for stepping between tabs (one step per notch).
+    tab_wheel_acc: f32,
     /// Whether the last frame drew the tabs in the column at the left (issue 1790): a change of it starts the other strip at
     /// the top of its own list.
     tabs_vertical: bool,
@@ -3660,6 +3662,7 @@ impl Workspace {
             sidebar_edge: 0,
             _sidebar_edge_task: None,
             tab_scrolled_to: None,
+            tab_wheel_acc: 0.,
             tabs_vertical: false,
             tab_widths: Vec::new(),
             ext_tab_drag_over: false,
@@ -7066,6 +7069,8 @@ impl Workspace {
         // Maximized: the strip above the tabs is theirs (Settings > "Tabs reach the top of the screen"), so the pointer thrown to the top
         // edge lands on a tab, as in browsers.
         let reach_top = window.is_maximized() && cx.global::<crate::settings::Settings>().tabs_reach_top;
+        let compact_dropdown = narrow_tab_dropdown(tab_strip_w, self.tabs.len());
+        let wheel_switches_tabs = compact_dropdown || cx.global::<crate::settings::Settings>().tab_wheel_switch;
         let mut tabs = h_flex()
             .id("tabs")
             // (a screen reader reads the strip as a tab list, its tabs as tabs, the active one selected)
@@ -7082,6 +7087,21 @@ impl Workspace {
             .pl(px(control_margin))
             .overflow_x_scroll()
             .track_scroll(&self.tab_scroll)
+            .when(wheel_switches_tabs, |d| {
+                d.on_scroll(cx.listener(|this, ev: &ScrollEvent, window, cx| {
+                    let dy = match ev.delta {
+                        ScrollDelta::Lines(p) => rf_win::appvolume::notches_of_lines(p.y, rf_win::appvolume::wheel_lines()) * TAB_WHEEL_STEP,
+                        ScrollDelta::Pixels(p) => f32::from(p.y),
+                    };
+                    if dy == 0. {
+                        return;
+                    }
+                    if let Some(next) = wheel_tab_step(&mut this.tab_wheel_acc, this.active, this.tabs.len(), dy) {
+                        this.activate(next, window, cx);
+                    }
+                    cx.stop_propagation();
+                }))
+            })
             // Keep TitleBar's WindowControlArea::Drag from making tabs HTCAPTION on Windows (which skips SetCapture and breaks tab drag-out).
             .occlude();
         let landing = self.landing_tab(window, cx);
@@ -7146,7 +7166,6 @@ impl Workspace {
         let mut rendered_tab_widths = Vec::with_capacity(self.tabs.len());
         let inactive_tab_style = cx.global::<crate::settings::Settings>().inactive_tab_style;
         let tab_count = self.tabs.len();
-        let compact_dropdown = narrow_tab_dropdown(tab_strip_w, tab_count);
         if !compact_dropdown {
             self.tab_dropdown_open = false;
         }
@@ -7500,7 +7519,6 @@ impl Workspace {
                         .flex_shrink_0()
                         .h_full()
                         .justify_end()
-                        .occlude()
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
@@ -12154,7 +12172,20 @@ impl Workspace {
             crate::transfer_view::strip(&self.ops, p, rf_core::transfer::strip_room(bar_w, held), window, cx)
         });
         let perf = cx.global::<crate::settings::Settings>().show_perf_info;
+        let drop_dest = self.active_tab().read(cx).drop_dest();
+        let drop_bg = p.selection;
         h_flex()
+            // Files let go here go into the folder shown: in a list full of folders every row takes the drop for itself, and the free
+            // place under them was a long scroll away.
+            .when_some(drop_dest, |d, dir| {
+                let view = self.active_tab().downgrade();
+                let over = dir.clone();
+                d.drag_over::<ExternalPaths>(move |s, paths, _, _| if rf_win::dnd::is_invalid_drop(paths.paths(), &over) { s } else { s.bg(drop_bg) })
+                    .on_drag_move::<ExternalPaths>(crate::folder_view::drop_effect_over(dir))
+                    .on_drop(move |paths: &ExternalPaths, _, cx| {
+                        let _ = view.update(cx, |v, cx| v.drop_here(paths, cx));
+                    })
+            })
             .h(px(32.))
             .flex_shrink_0()
             .px_3()
@@ -12882,6 +12913,41 @@ fn narrow_tab_dropdown(strip_width: f32, tab_count: usize) -> bool {
     tab_count > 1 && strip_width < TAB_DROPDOWN_MAX_W
 }
 
+/// Wheel travel (in pixels; one standard mouse notch counts as this much) that steps by one tab.
+const TAB_WHEEL_STEP: f32 = 120.0;
+
+/// Accumulates wheel travel (`dy > 0` is wheel up / previous, `< 0` is wheel down / next) and returns the next tab index
+/// once a full step is reached, stopping at the ends.
+fn wheel_tab_step(acc: &mut f32, active: usize, count: usize, dy: f32) -> Option<usize> {
+    if count <= 1 || dy == 0. {
+        return None;
+    }
+    if (*acc > 0. && dy < 0.) || (*acc < 0. && dy > 0.) {
+        *acc = 0.;
+    }
+    *acc += dy;
+    let mut next = active;
+    while *acc >= TAB_WHEEL_STEP {
+        *acc -= TAB_WHEEL_STEP;
+        if next > 0 {
+            next -= 1;
+        } else {
+            *acc = 0.;
+            break;
+        }
+    }
+    while *acc <= -TAB_WHEEL_STEP {
+        *acc += TAB_WHEEL_STEP;
+        if next + 1 < count {
+            next += 1;
+        } else {
+            *acc = 0.;
+            break;
+        }
+    }
+    (next != active).then_some(next)
+}
+
 fn equal_tab_width(strip_width: f32, tabs: usize, gap: f32) -> f32 {
     (strip_width / tabs.max(1) as f32 - gap).clamp(TAB_MIN_W, TAB_MAX_W)
 }
@@ -13365,6 +13431,10 @@ pub(crate) fn drop_files_then(paths: &ExternalPaths, dest: PathBuf, cx: &mut App
     if sources.is_empty() {
         return;
     }
+    // Always after the drop's own handler: a folder view lets go of the files inside its own update, and `after` updates that view.
+    // The ways that are over at once (FileZilla's stand-in folder, the Recycle Bin) ran it right there, and GPUI closed the program:
+    // "cannot update FolderView while it is already being updated" (issue 5064).
+    let after = move |arrived: Vec<PathBuf>, cx: &mut App| cx.defer(move |cx| after(arrived, cx));
     // Members dragged out of an archive arrive as the copies they were extracted to in TEMP, so the check for a drop into the items'
     // own folder (`drop_with_keys`) did not know them: let go in the archive folder they came from, they were added to it a second
     // time as "x (2)". Told by the members themselves, such a drop does nothing, as it does for files in a plain folder.
@@ -16635,6 +16705,24 @@ mod responsive_chrome_tests {
             assert_eq!(width, expected as f32);
         }
         assert_eq!(measurements, 4);
+    }
+
+    #[test]
+    fn wheel_turns_step_between_tabs_and_stop_at_the_ends() {
+        let mut acc = 0.;
+        assert_eq!(super::wheel_tab_step(&mut acc, 0, 1, -super::TAB_WHEEL_STEP), None);
+        // 20 fine pixel ticks totaling one notch advance by exactly one tab, not 20
+        let mut active = 0;
+        for _ in 0..20 {
+            if let Some(next) = super::wheel_tab_step(&mut acc, active, 10, -6.) {
+                active = next;
+            }
+        }
+        assert_eq!(active, 1);
+        assert_eq!(super::wheel_tab_step(&mut acc, 1, 3, super::TAB_WHEEL_STEP), Some(0));
+        assert_eq!(super::wheel_tab_step(&mut acc, 0, 3, super::TAB_WHEEL_STEP), None);
+        assert_eq!(super::wheel_tab_step(&mut acc, 1, 3, -super::TAB_WHEEL_STEP), Some(2));
+        assert_eq!(super::wheel_tab_step(&mut acc, 2, 3, -super::TAB_WHEEL_STEP), None);
     }
 }
 

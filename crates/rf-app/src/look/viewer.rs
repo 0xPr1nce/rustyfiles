@@ -137,7 +137,25 @@ pub trait Viewer: 'static {
 
 /// Öncelik sırasıyla ilk işleyebilen görüntüleyici (eşit öncelikte kayıt sırası); hiçbiri yoksa Bilgi kartı.
 pub fn pick(probe: &Probe) -> Box<dyn Viewer> {
+    pick_from(super::viewers::all(), probe)
+}
+
+/// [`pick`] with the viewers that the user turned on in Settings.
+pub fn pick_for(probe: &Probe, cx: &mut App) -> Box<dyn Viewer> {
+    pick_from(viewers_for(super::config::get(cx)), probe)
+}
+
+#[cfg_attr(not(windows), allow(unused_variables, unused_mut))]
+fn viewers_for(settings: &super::config::LookSettings) -> Vec<Box<dyn Viewer>> {
     let mut all = super::viewers::all();
+    #[cfg(windows)]
+    if settings.look_f3d {
+        all.push(Box::new(super::viewers::f3d::F3dViewer::default()));
+    }
+    all
+}
+
+fn pick_from(mut all: Vec<Box<dyn Viewer>>, probe: &Probe) -> Box<dyn Viewer> {
     all.sort_by_key(|v| std::cmp::Reverse(v.priority()));
     all.into_iter().find(|v| v.can_handle(probe)).unwrap_or_else(|| Box::new(super::viewers::info::InfoCard::default()))
 }
@@ -162,6 +180,15 @@ mod tests {
         assert!(looks_like_text(&[0xFF, 0xFE, b'a', 0, b'b', 0]));
         assert!(looks_like_text(&[b'm', 0, b'e', 0, b'r', 0, b'h', 0, b'a', 0, b'b', 0]));
         assert!(looks_like_text(b"col1\tcol2\r\nx\ty\r\n\x1b[31mred\x1b[0m"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn f3d_is_asked_only_when_it_is_turned_on() {
+        use crate::look::config::LookSettings;
+        let has_f3d = |s: &LookSettings| viewers_for(s).iter().any(|v| v.name() == "f3d");
+        assert!(!has_f3d(&LookSettings::default()), "off by default");
+        assert!(has_f3d(&LookSettings { look_f3d: true, ..Default::default() }));
     }
 
     #[test]

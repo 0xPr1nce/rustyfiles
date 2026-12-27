@@ -1598,6 +1598,9 @@ pub struct Settings {
     /// (Discord, 2026-12-01: "toss the mouse up ... and hover over tabs", as browsers do). Off: that strip stays the title bar, to grab
     /// the window by.
     pub tabs_reach_top: bool,
+    /// In wide/maximized windows, turning the mouse wheel over the top tab strip switches the active tab instead of scrolling
+    /// the strip (off; in narrow dropdown mode the wheel always switches tabs).
+    pub tab_wheel_switch: bool,
     /// A variant of a menu command (as administrator, in a new tab, to the left, move instead of copy) is a small button at the side
     /// of its row (on, the user's choice of 2026-11-30); off, it is a row of its own as before.
     pub menu_side_buttons: bool,
@@ -3067,6 +3070,7 @@ impl Default for Settings {
             double_click_closes_tab: false,
             close_unused_tabs_hours: 0,
             tabs_reach_top: true,
+            tab_wheel_switch: false,
             menu_side_buttons: true,
             menu_show_all: false,
             new_tab_address: false,
