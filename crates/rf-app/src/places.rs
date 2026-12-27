@@ -1506,6 +1506,9 @@ pub fn pins_follow(cx: &mut App, from: &std::path::Path, to: Option<&std::path::
     }
     addresses_follow(cx, from, to);
     follow_path(cx, from, to);
+    if let Some(to) = to {
+        crate::organizer::follow(cx, &[(from.to_path_buf(), to.to_path_buf())]);
+    }
 }
 
 /// What is pinned by an address follows a folder of a connected share, which is renamed or deleted by its path (issue 6358).
@@ -1634,6 +1637,7 @@ pub fn pins_follow_batch(cx: &mut App, pairs: &[(PathBuf, PathBuf)]) {
     if follow_together(&mut after, pairs) {
         crate::settings::update(cx, move |s| *s = after);
     }
+    crate::organizer::follow(cx, pairs);
 }
 
 /// [`follow_in`] for the items of one batch, which may take each other's names (two that swap, numbers that shift by one): each goes
