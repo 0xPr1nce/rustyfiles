@@ -1866,7 +1866,14 @@ fn odt_blocks(parent: roxmltree::Node<'_, '_>, out: &mut Vec<Block>, list_style:
                         continue;
                     }
                     let mut cells = Vec::new();
-                    for tc in tr.children().filter(|c| is_el(*c, "table-cell")) {
+                    for tc in tr.children().filter(|c| c.is_element()) {
+                        // (the cells a merged one covers are in the file as covered ones: they keep the next cell in its column)
+                        if is_el(tc, "covered-table-cell") {
+                            cells.push(Vec::new());
+                        }
+                        if !is_el(tc, "table-cell") {
+                            continue;
+                        }
                         let mut inner = Vec::new();
                         odt_blocks(tc, &mut inner, None, cx);
                         cells.push(tidy_spans(flatten(inner)));
