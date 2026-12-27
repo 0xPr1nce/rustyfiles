@@ -554,7 +554,7 @@ pub fn fill_tokens(text: &str, n: i64, modified_ms: i64, created_ms: i64) -> Str
 
 #[cfg(test)]
 mod tests {
-    /// Discussion 1214: several items renamed to one name are numbered as File Explorer numbers them.
+    /// A folder's name has no extension: its number goes after the whole name (#6858).
     #[test]
     fn f2_numbers_the_whole_folder_name_even_when_it_contains_a_dot() {
         let explorer = |n: u32| format!(" ({n})");
@@ -568,6 +568,7 @@ mod tests {
         assert_eq!(names, ["report.txt_02", "report_03.txt"]);
     }
 
+    /// Discussion 1214: several items renamed to one name are numbered as File Explorer numbers them.
     #[test]
     fn several_items_renamed_to_one_name_are_numbered() {
         let explorer = |n: u32| format!(" ({n})");
