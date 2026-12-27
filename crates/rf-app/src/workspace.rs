@@ -9430,7 +9430,8 @@ impl Workspace {
                 }))
             })
             .when(!chrome.compact || !searching, |d| {
-                d.child(mode_btn("omni-search", L::Search, searching, t!("Ara  (Ctrl+F)"), "Ctrl+F", cx, |this, window, cx| this.enter_search(window, cx)))
+                let (tip, keys) = search_button_tip(&loc);
+                d.child(mode_btn("omni-search", L::Search, searching, tip, keys, cx, |this, window, cx| this.enter_search(window, cx)))
             })
             .on_click(cx.listener(|this, _, window, cx| {
                 if !this.editing_address && !this.search_mode {
@@ -14339,11 +14340,14 @@ impl Render for Workspace {
         }
         // Shortcuts (Ctrl+T, Ctrl+W, …) only reach elements on the focus path: with nothing
         // focused (a window opened from a desktop icon, a closed popup took focus with it) they
-        // would do nothing. The current folder takes focus back.
+        // would do nothing. The current folder takes focus back. (The same when the search box of Settings has it and is not drawn any
+        // more, issue 6634.)
         if !self.tabs.is_empty() && address_edit_stale(self.editing_address, self.address_edit_loc.as_ref(), self.active_tab().read(cx).location()) {
             self.finish_address_edit();
             self.focus_active(window, cx);
-        } else if window.focused(cx).is_none() && !self.tabs.is_empty() {
+        } else if !self.tabs.is_empty()
+            && (window.focused(cx).is_none() || crate::settings_view::search_box_gone(self.active_tab().read(cx).location(), window, cx))
+        {
             self.focus_active(window, cx);
         }
         let p = Palette::for_window(window);
@@ -15486,7 +15490,11 @@ impl Render for Workspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
-                this.enter_search(window, cx);
+                if search_key_is_for_settings(this.active_tab().read(cx).location()) {
+                    crate::settings_view::focus_search(window, cx);
+                } else {
+                    this.enter_search(window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &OpenTerminal, _, cx| {
                 if let Some(dir) = this.active_tab().read(cx).location().path().map(Path::to_path_buf) {
@@ -17404,6 +17412,18 @@ fn filter_button_enabled(filter_open: bool, loc: &Location) -> bool {
     filter_open || can_sort_or_filter(loc)
 }
 
+/// Whether the search key (Ctrl+F) goes to the search box of the page rather than to the toolbar's, which looks for files: Settings
+/// has a box of its own (issue 6634).
+fn search_key_is_for_settings(loc: &Location) -> bool {
+    matches!(loc, Location::Settings)
+}
+
+/// The tip of the toolbar's search button and the built-in key it names. The button looks for files on every page, so it names no key
+/// in Settings, where the key goes to the other box.
+fn search_button_tip(loc: &Location) -> (&'static str, &'static str) {
+    if search_key_is_for_settings(loc) { (t!("Ara"), "") } else { (t!("Ara  (Ctrl+F)"), "Ctrl+F") }
+}
+
 /// Whether `sidebar_item` may ask Windows or the filesystem for an icon at `path`.
 ///
 /// WHY (issue 2059): asking the shell or filesystem for `\\wsl.localhost\<distro>` wakes a stopped WSL2 VM on startup even when
@@ -17414,7 +17434,7 @@ fn should_probe_sidebar_path(path: &Path) -> bool {
 
 #[cfg(test)]
 mod picker_single_pane_tests {
-    use super::{Location, can_sort_or_filter, dual_pane_allowed, filter_button_enabled, should_probe_sidebar_path};
+    use super::{Location, can_sort_or_filter, dual_pane_allowed, filter_button_enabled, search_button_tip, search_key_is_for_settings, should_probe_sidebar_path};
     use std::path::{Path, PathBuf};
 
     #[test]
@@ -17440,6 +17460,19 @@ mod picker_single_pane_tests {
         assert!(!filter_button_enabled(false, &Location::Home));
         assert!(filter_button_enabled(true, &Location::Home));
         assert!(filter_button_enabled(false, &phone));
+    }
+
+    /// Issue 6634: Ctrl+F in Settings went to the toolbar's search, which looks for files.
+    #[test]
+    fn the_search_key_looks_through_settings_only_in_settings() {
+        assert!(search_key_is_for_settings(&Location::Settings));
+        assert_eq!(search_button_tip(&Location::Settings).1, "", "the button still looks for files there: it names no key");
+        let folder = Location::Path(PathBuf::from(r"C:\Photos"));
+        let results = Location::Search { root: PathBuf::from(r"C:\Photos"), query: "jpg".into() };
+        for loc in [folder, results, Location::Home, Location::RecycleBin, Location::Downloads, Location::WhatsNew] {
+            assert!(!search_key_is_for_settings(&loc), "{loc:?}");
+            assert_eq!(search_button_tip(&loc).1, "Ctrl+F", "{loc:?}");
+        }
     }
 
     #[test]
