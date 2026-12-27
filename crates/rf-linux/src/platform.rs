@@ -397,7 +397,7 @@ pub mod apps {
     /// here: the app list starts a program, not a file), `%i` the icon, `%c` the name, `%k` the desktop file, `%%` a percent.
     fn exec_argv(exec: &str, icon: &str, name: &str, desktop_file: &str) -> Option<Vec<String>> {
         let mut out = Vec::new();
-        for w in crate::thumbnails::split_args(exec) {
+        for w in crate::openwith::split_exec(exec) {
             // A field code may stand inside an argument ("--title=%c"), so each argument is rebuilt with its
             // codes expanded, and one left empty is dropped (issue 1362, the Desktop Entry spec).
             let mut word = String::new();
