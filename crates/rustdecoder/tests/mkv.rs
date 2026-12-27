@@ -96,6 +96,16 @@ fn hevc_pcm_in_mkv() {
 }
 
 #[test]
+fn h264_mp2_in_mkv() {
+    check_clip("mkv_h264_mp2.mkv", H264, &["-c:a", "mp2", "-b:a", "128k"], &[], |c| matches!(c, Codec::Other));
+    if have_ffmpeg() {
+        // (the name the sound decoder knows it by, as in a TV recording)
+        let movie = rustdecoder::container::read(&mut File::open(temp_dir().join("mkv_h264_mp2.mkv")).unwrap()).unwrap();
+        assert_eq!(&movie.audio().unwrap().fourcc, b"mp2 ");
+    }
+}
+
+#[test]
 fn vp9_opus_in_webm() {
     check_clip("webm_vp9_opus.webm", VP9, &["-c:a", "libopus", "-b:a", "64k"], &[], is_opus);
 }

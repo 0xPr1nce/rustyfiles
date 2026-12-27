@@ -566,7 +566,10 @@ fn build_audio(s: &Stream, t: &mut Track) {
         0x2000 => Codec::Ac3 { config: Vec::new() },
         _ => Codec::Other,
     };
-    if matches!(t.codec, Codec::Other) {
+    if tag == 0x50 {
+        // MPEG layer II: no codec of its own, the sound decoder knows it by this name
+        t.fourcc = *b"mp2 ";
+    } else if matches!(t.codec, Codec::Other) {
         // listed, not read
         return;
     }
