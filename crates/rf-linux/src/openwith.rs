@@ -37,6 +37,11 @@ pub fn handlers(ext: &str) -> Vec<App> {
         .collect()
 }
 
+/// The MIME type of an extension ("txt"), from the desktop's type database.
+pub(crate) fn mime_for_ext(ext: &str) -> Option<String> {
+    mime_of(ext.trim_start_matches('.'), &Dirs::from_env().data)
+}
+
 /// The name of the program that opens `path` when it is double-clicked: the first of the programs offered for its
 /// extension (the desktop's default). `None` for a file with no extension or no program (Properties shows "Not selected").
 pub fn default_app_name(path: &Path) -> Option<String> {
@@ -224,6 +229,9 @@ pub fn invoke(ext: &str, id: &str, items: &[PathBuf]) -> anyhow::Result<()> {
         let (program, args) = argv.split_first().ok_or_else(|| anyhow::anyhow!("{}: empty Exec line", entry.id))?;
         crate::shell::spawn_detached(Path::new(program), args, dir.as_deref())?;
     }
+    // (a file opened with a program of the user's choice is one of the recent files too, as with a double-click)
+    let files = items.to_vec();
+    std::thread::spawn(move || files.iter().for_each(|p| crate::recent::note(p)));
     Ok(())
 }
 
