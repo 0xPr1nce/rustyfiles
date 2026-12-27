@@ -4539,7 +4539,7 @@ pub(crate) fn slider_for(spec: SliderSpec, p: &Palette, value: u8, focus: FocusH
                 .h(px(4.))
                 .rounded_full()
                 .bg(p.pressed)
-                .child(div().h_full().rounded_full().bg(p.accent).w(relative(frac))),
+                .child(crate::rtl::from_the_left(div()).h_full().rounded_full().bg(p.accent).w(relative(frac))),
         )
         .child(
             // The thumb's lane is the slider's inner width less one thumb, and the thumb sits at a share of it. Measured from the
@@ -4640,7 +4640,7 @@ pub(crate) fn slider_frozen(p: &Palette, value: u8, max: u8) -> AnyElement {
                 .h(px(4.))
                 .rounded_full()
                 .bg(p.pressed)
-                .child(div().h_full().rounded_full().bg(p.text_secondary).w(relative(frac))),
+                .child(crate::rtl::from_the_left(div()).h_full().rounded_full().bg(p.text_secondary).w(relative(frac))),
         )
         .child(
             div().absolute().top(px(3.)).left_0().right(px(THUMB)).h(px(THUMB)).child(

@@ -2,6 +2,17 @@ use gpui::{App, Entity, Styled, Window};
 use rf_ui::input::InputState;
 pub use rf_ui::input::{first_strong_is_rtl, has_rtl};
 
+/// The filled part of a slider's track, held at the track's left whichever way the window reads. A slider's thumb and the pointer on
+/// it are measured from the left; an ordinary child of the track went to its right in Arabic, away from the thumb (issue 6929).
+pub fn from_the_left<E: Styled>(part: E) -> E {
+    part.absolute().top_0().left_0()
+}
+
+/// Which of `n` places, counted from the left, the `i`th child of a row stands at (a row runs from the right in a right-to-left window).
+pub fn place_from_the_left(i: usize, n: usize, rtl: bool) -> usize {
+    if rtl { n.saturating_sub(i + 1) } else { i }
+}
+
 /// Isolate each component only in the displayed copy. Adjacent Arabic folder names
 /// otherwise swap places around neutral separators in a single text run.
 pub fn display_path(path: &str) -> String {
@@ -266,6 +277,12 @@ mod tests {
         assert_eq!(size_after_name("3.70 غيغابايت"), "\u{202B}3.70 غيغابايت\u{202C}");
         assert_eq!(size_after_name("3.70 GB"), "3.70 GB");
         assert_eq!(size_after_name("3,70 ГБ"), "3,70 ГБ");
+    }
+
+    #[test]
+    fn a_rows_children_are_counted_from_the_left() {
+        assert_eq!((0..4).map(|i| place_from_the_left(i, 4, false)).collect::<Vec<_>>(), [0, 1, 2, 3]);
+        assert_eq!((0..4).map(|i| place_from_the_left(i, 4, true)).collect::<Vec<_>>(), [3, 2, 1, 0]);
     }
 
     #[test]

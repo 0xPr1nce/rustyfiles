@@ -925,7 +925,7 @@ impl MediaView {
                             .h(px(4.))
                             .rounded(px(2.))
                             .bg(track)
-                            .child(div().h_full().w(relative(frac)).rounded(px(2.)).bg(accent))
+                            .child(crate::rtl::from_the_left(div()).h_full().w(relative(frac)).rounded(px(2.)).bg(accent))
                             // the handle: there while the pointer is on the timeline or drags it
                             .child(
                                 div()
@@ -1229,11 +1229,12 @@ impl MediaView {
         let rest = p.text.opacity(0.22);
         // the waveform (or, until it is read, a thin line) with the played part in the accent
         let line: AnyElement = if self.wave.is_empty() {
-            div().w_full().h(px(4.)).rounded_full().bg(rest).child(div().h_full().w(relative(shown as f32)).rounded_full().bg(accent)).into_any_element()
+            div().w_full().h(px(4.)).rounded_full().bg(rest).child(crate::rtl::from_the_left(div()).h_full().w(relative(shown as f32)).rounded_full().bg(accent)).into_any_element()
         } else {
             let n = self.wave.len();
             let mut row = h_flex().size_full().items_center().gap(px(2.));
-            for (i, &a) in self.wave.iter().enumerate() {
+            for i in (0..n).map(|i| crate::rtl::place_from_the_left(i, n, gpui::layout_rtl())) {
+                let a = self.wave[i];
                 let played = (i as f64 + 0.5) / n as f64 <= shown;
                 row = row.child(div().flex_1().h(relative(0.12 + 0.88 * a)).rounded_full().bg(if played { accent } else { rest }));
             }
@@ -1325,7 +1326,7 @@ impl MediaView {
                     .items_center()
                     .cursor_pointer()
                     .child(canvas(move |b, _, _| vb.set(Some(b)), |_, _, _, _| {}).absolute().size_full())
-                    .child(div().w_full().h(px(4.)).rounded_full().bg(rest).child(div().h_full().w(relative(volume)).rounded_full().bg(if self.muted { p.text_tertiary } else { quiet })))
+                    .child(div().w_full().h(px(4.)).rounded_full().bg(rest).child(crate::rtl::from_the_left(div()).h_full().w(relative(volume)).rounded_full().bg(if self.muted { p.text_tertiary } else { quiet })))
                     .on_mouse_down(MouseButton::Left, cx.listener(move |v, ev: &MouseDownEvent, _, cx| {
                         if let Some(b) = vol_bar.get() {
                             v.set_volume(f32::from(ev.position.x - b.origin.x) / f32::from(b.size.width).max(1.0), cx);
