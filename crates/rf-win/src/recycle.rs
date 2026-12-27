@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 
 use windows::Win32::Foundation::{HWND, PROPERTYKEY, S_OK};
 use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
@@ -480,9 +481,37 @@ impl rf_core::recycle_bin::BinBackend for ShellBin {
     }
 }
 
+/// One piece of work on the whole bin at a time, across every page and menu that asks for it.
+///
+/// WHY (issue 5976): the busy flag lived on one Recycle Bin page, so Empty Recycle Bin from another place ran while a
+/// delete of the picked items was still going. Both worked on the same tens of thousands of items and the delete then
+/// ran on paths the emptying had already removed. Emptying and deleting picked items now wait for each other here,
+/// where every caller passes, instead of trusting each page to know about the others. Callers already keep this work
+/// off the interface thread (see the module note), so waiting here never freezes a window.
+static BIN_WORK: Mutex<()> = Mutex::new(());
+
+fn bin_work() -> MutexGuard<'static, ()> {
+    // A holder that panicked must not lock the bin for the rest of the run: the work it guarded is over either way.
+    BIN_WORK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Deletes the picked items for good and checks the result against the bin listing before and after, holding the
+/// bin work lock for the whole of it so an emptying cannot slip in between the listing and the delete (issue 5976).
+pub fn delete_verified(keys: &[String]) -> rf_core::recycle_bin::DeleteReport {
+    let _work = bin_work();
+    rf_core::recycle_bin::delete_through(&ShellBin::new(keys), keys)
+}
+
 /// Empties the bin on all drives. With `confirm == false` no confirmation dialog, progress UI or
-/// sound is shown (the caller is expected to have asked already).
+/// sound is shown (the caller is expected to have asked already). Waits while picked items are being
+/// deleted, and a delete waits while this runs (issue 5976).
 pub fn empty(confirm: bool) -> anyhow::Result<()> {
+    let _work = bin_work();
+    empty_locked(confirm)
+}
+
+/// [`empty`] with the bin work lock already held.
+fn empty_locked(confirm: bool) -> anyhow::Result<()> {
     ensure_com();
     let flags = if confirm { 0 } else { SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND };
     unsafe { SHEmptyRecycleBinW(crate::fileops::dialog_owner(), PCWSTR::null(), flags)? };
@@ -491,6 +520,7 @@ pub fn empty(confirm: bool) -> anyhow::Result<()> {
 
 /// Empties the bin on all drives and verifies the remaining item count before and after (issue 5160).
 pub fn empty_verified(confirm: bool) -> rf_core::recycle_bin::EmptyReport {
+    let _work = bin_work();
     struct SystemEmpty {
         confirm: bool,
     }
@@ -499,7 +529,7 @@ pub fn empty_verified(confirm: bool) -> rf_core::recycle_bin::EmptyReport {
             info().map(|(n, _)| n)
         }
         fn empty(&self) -> anyhow::Result<()> {
-            empty(self.confirm)
+            empty_locked(self.confirm)
         }
     }
     rf_core::recycle_bin::empty_through(&SystemEmpty { confirm })
@@ -1119,6 +1149,16 @@ mod tests {
         assert_eq!(seen, vec![BIN_DELETE_QUIET_FLAGS]);
         assert!(notified);
         let _ = err;
+    }
+
+    #[test]
+    fn bin_work_is_one_at_a_time() {
+        // Issue 5976: while one piece of bin work holds the lock, the next one cannot start. It can once the
+        // first is done, so emptying and deleting picked items wait for each other instead of overlapping.
+        let first = super::bin_work();
+        assert!(super::BIN_WORK.try_lock().is_err());
+        drop(first);
+        assert!(super::BIN_WORK.try_lock().is_ok());
     }
 
     #[test]
