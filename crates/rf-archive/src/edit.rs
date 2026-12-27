@@ -16,7 +16,7 @@
 //! protected archive protected; an unprotected archive is never encrypted by an edit.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -82,30 +82,50 @@ pub fn add(
     add_with(archive, sources, inner_dir, opts, &|_| crate::Taken::KeepBoth, progress, cancelled)
 }
 
+// The question and the rewrite must pick the same member. An archive can hold Readme.txt and README.txt
+// (#5103): prefer the exact name, and never remove both for one Replace. The parent is the folder being browsed.
+#[derive(Default)]
+struct AddTargets {
+    exact: HashMap<String, crate::ArchiveEntry>,
+    folded: HashMap<String, String>,
+}
+
+impl AddTargets {
+    fn get(&self, top: &str) -> Option<&crate::ArchiveEntry> {
+        self.exact.get(top).or_else(|| self.exact.get(self.folded.get(&top.to_lowercase())?))
+    }
+}
+
+fn add_targets(archive: &Path, inner: &str, opts: &Options) -> Result<AddTargets> {
+    let prefix = join(inner, "");
+    let mut targets = AddTargets::default();
+    for mut e in super::list_with(archive, opts)? {
+        let n = norm(&e.path);
+        let Some(rel) = n.strip_prefix(&prefix).filter(|r| !r.is_empty()) else { continue };
+        let top = rel.split('/').next().unwrap();
+        targets.folded.entry(top.to_lowercase()).or_insert_with(|| top.to_string());
+        if rel == top {
+            e.path = join(inner, top);
+            targets.exact.insert(top.to_string(), e);
+        } else {
+            targets.exact.entry(top.to_string()).or_insert_with(|| crate::ArchiveEntry {
+                path: join(inner, top), size: 0, packed: 0, is_dir: true, modified_ms: 0, encrypted: false, is_link: false,
+            });
+        }
+    }
+    Ok(targets)
+}
+
 /// What is already in `inner_dir` of the archive under the top-level names that adding `sources` there would use: per source whose
 /// name is taken (case ignored), its name as added, and the entry that is there (an implied folder, with no entry of its own, is a
 /// folder of size 0 and no date). For asking the user before [`add_with`].
 pub fn add_clashes(archive: &Path, sources: &[PathBuf], inner_dir: &str, opts: &Options) -> Result<Vec<(String, crate::ArchiveEntry)>> {
-    let inner = norm(inner_dir);
-    let entries = super::list_with(archive, opts)?;
+    let targets = add_targets(archive, &norm(inner_dir), opts)?;
     let mut out = Vec::new();
     for src in sources {
         let Some(top) = src.file_name().map(|n| n.to_string_lossy().into_owned()) else { continue };
-        let at = join(&inner, &top).to_lowercase();
-        let below = format!("{at}/");
-        let mut found: Option<crate::ArchiveEntry> = None;
-        for e in &entries {
-            let n = norm(&e.path).to_lowercase();
-            if n == at {
-                found = Some(crate::ArchiveEntry { path: join(&inner, &top), ..e.clone() });
-                break;
-            }
-            if found.is_none() && n.starts_with(&below) {
-                found = Some(crate::ArchiveEntry { path: join(&inner, &top), size: 0, packed: 0, is_dir: true, modified_ms: 0, encrypted: false, is_link: false });
-            }
-        }
-        if let Some(e) = found {
-            out.push((top, e));
+        if let Some(e) = targets.get(&top) {
+            out.push((top, e.clone()));
         }
     }
     Ok(out)
@@ -147,8 +167,8 @@ impl Member {
 }
 
 /// The one file at `inner` (letter case ignored, as everywhere here). `None` when nothing is there, when it is no plain file, and
-/// when the name is not its alone (two members of one name, "a.txt" beside "A.TXT", a file and a folder): a replace takes out every
-/// member of the name, so with more than one of them it would take the others along.
+/// when the name is not its alone (two members of one name, "a.txt" beside "A.TXT", a file and a folder): a save back must be
+/// unambiguous.
 fn member_among(entries: &[crate::ArchiveEntry], inner: &str) -> Option<Member> {
     let at = norm(inner).to_lowercase();
     let below = format!("{at}/");
@@ -230,21 +250,13 @@ fn add_waited(
     let part = crate::part_path(archive);
     let mut items = collect(sources, &[archive.to_path_buf(), part])?;
 
-    // Names that already exist in the archive (files, folders and the folders they imply).
-    let mut taken: HashSet<String> = HashSet::new();
-    for e in super::list_with(archive, opts)? {
-        let n = norm(&e.path);
-        let mut acc = String::new();
-        for comp in n.split('/') {
-            acc = join(&acc, comp);
-            taken.insert(acc.to_lowercase());
-        }
-    }
+    let targets = add_targets(archive, &inner, opts)?;
+    let mut taken: HashSet<String> = targets.folded.keys().cloned().collect();
 
     // Resolve top-level collisions, then move everything under `inner`.
     let mut tops: Vec<(String, String)> = Vec::new(); // (old top, new top)
     let mut renamed = 0u64;
-    // the entries a replaced item takes the place of (lower case, under `inner`), and the items left out
+    // the entries a replaced item takes the place of (as stored, under `inner`), and the items left out
     let mut replaced: Vec<String> = Vec::new();
     let mut skipped: HashSet<String> = HashSet::new();
     for it in &items {
@@ -254,14 +266,14 @@ fn add_waited(
         }
         let is_dir = it.is_dir && !it.name.contains('/');
         let mut new = top.clone();
-        if taken.contains(&join(&inner, &top).to_lowercase()) {
+        if let Some(target) = targets.get(&top) {
             match taken_as(&top) {
                 crate::Taken::Skip => {
                     skipped.insert(top);
                     continue;
                 }
                 crate::Taken::Replace => {
-                    replaced.push(join(&inner, &top).to_lowercase());
+                    replaced.push(target.path.clone());
                     tops.push((top, new));
                     continue;
                 }
@@ -271,7 +283,7 @@ fn add_waited(
         }
         let base = new.clone();
         let mut n = 2;
-        while taken.contains(&join(&inner, &new).to_lowercase()) {
+        while taken.contains(&new.to_lowercase()) {
             let (stem, ext) = if is_dir { (base.as_str(), "") } else { split_name(&base) };
             new = format!("{stem} ({n}){ext}");
             n += 1;
@@ -279,7 +291,7 @@ fn add_waited(
         if new != top {
             renamed += 1;
         }
-        taken.insert(join(&inner, &new).to_lowercase());
+        taken.insert(new.to_lowercase());
         tops.push((top, new));
     }
     items.retain(|it| !skipped.contains(it.name.split('/').next().unwrap_or("")));
@@ -303,7 +315,7 @@ fn add_waited(
     let added_dirs = items.iter().filter(|i| i.is_dir).count() as u64;
     let below: Vec<String> = replaced.iter().map(|r| format!("{r}/")).collect();
     let removed = |name: &str| {
-        let n = norm(name).to_lowercase();
+        let n = norm(name);
         replaced.iter().zip(&below).any(|(r, b)| n == *r || n.starts_with(b.as_str()))
     };
     let info = rewrite(archive, opts, &removed, &|_| None, items, progress, cancelled)?;
@@ -1119,7 +1131,7 @@ mod tests {
     }
 
     /// A saved copy takes the place of the member it was taken from, again and again, and of nothing else: not of a member of
-    /// another archive at the same path, and not where two members share the name (both would be taken out for the one).
+    /// another archive at the same path, and not where two members share the name.
     #[test]
     fn a_copy_goes_back_only_to_its_own_member() {
         let (out, arch) = build(Some(Format::Zip), "a.zip", None);
@@ -1353,6 +1365,37 @@ mod tests {
         delete(&arch, &["b.txt".to_string()], &opts(None), &mut |_| {}, &|| false).unwrap();
         assert_eq!(comment(), b"Licence: see a.txt");
         assert_eq!(names(&arch, &opts(None)), ["c.txt"]);
+        let _ = fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn replace_keeps_archive_members_that_differ_only_in_case() {
+        let out = tmp("replace-case");
+        let arch = out.join("both.zip");
+        let mut zw = zip::ZipWriter::new(File::create(&arch).unwrap());
+        for (name, data) in [("README.txt", "first"), ("Readme.txt", "replace"), ("docs/old", "keep"), ("Docs/old", "remove")] {
+            zw.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zw.write_all(data.as_bytes()).unwrap();
+        }
+        zw.finish().unwrap();
+        let sources = [out.join("Readme.txt"), out.join("Docs")];
+        fs::write(&sources[0], b"new").unwrap();
+        fs::create_dir(&sources[1]).unwrap();
+        fs::write(sources[1].join("fresh"), b"added").unwrap();
+        let o = opts(None);
+        let clashes = add_clashes(&arch, &sources, "", &o).unwrap();
+        assert_eq!(clashes[0].1.size, 7, "the exact file is shown in the question");
+        assert_eq!(clashes[1].1.path, "Docs");
+        let st = add_with(&arch, &sources, "", &o, &|_| crate::Taken::Replace, &mut |_| {}, &|| false).unwrap();
+        assert_eq!(st.removed, 2);
+        let mut za = zip::ZipArchive::new(File::open(&arch).unwrap()).unwrap();
+        assert!(za.by_name("Docs/old").is_err());
+        for (name, data) in [("README.txt", "first"), ("Readme.txt", "new"), ("docs/old", "keep"), ("Docs/fresh", "added")] {
+            let mut text = String::new();
+            za.by_name(name).unwrap().read_to_string(&mut text).unwrap();
+            assert_eq!(text, data, "{name}");
+        }
+        drop(za);
         let _ = fs::remove_dir_all(&out);
     }
 
