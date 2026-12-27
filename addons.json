@@ -758,6 +758,37 @@
           "size": 433998
         }
       }
+    },
+    {
+      "id": "rusty-rdc",
+      "name": "RUSTY-RDC",
+      "version": "0.19.0",
+      "license": "MIT",
+      "by": "community",
+      "author": "SimplementJohn",
+      "experimental": true,
+      "source": "https://github.com/SimplementJohn/RUSTY-RDC",
+      "files": {
+        "x64": {
+          "url": "https://github.com/SimplementJohn/RUSTY-RDC/releases/download/v0.19.0/rusty-rdc-0.19.0-addon-x64.zip",
+          "sha256": "f4f3ad321b85a0e078757063643956f1f0ed81ea3db3a4c05e7b33e5118dbe27",
+          "size": 22015005
+        },
+        "arm64": {
+          "url": "https://github.com/SimplementJohn/RUSTY-RDC/releases/download/v0.19.0/rusty-rdc-0.19.0-addon-arm64.zip",
+          "sha256": "dd1d2a59a772fb57365456cc127e5c32a584fa0af7590f6a7ba00a61be171e43",
+          "size": 20828326
+        }
+      },
+      "uninstall": "--uninstall",
+      "icon": "https://raw.githubusercontent.com/SimplementJohn/RUSTY-RDC/v0.19.0/crates/app/assets/icon/rusty-rdc-256.png",
+      "summary": "Remote Desktop Connection in Rust: your Windows computers and SSH servers, in one place",
+      "description": "RUSTY-RDC opens Windows computers with Remote Desktop, laid out like Windows' own Remote Desktop Connection, and SSH servers in a terminal with their files beside it. Saved servers have a name, a colour, a logo and tags. The open sessions are in a dock at the edge of the screen, and up to four of them can be side by side in one window. It opens .rdp files. It takes rustyfiles' theme, colours, accent, font, text size, language and window material, HyperGlass included, and follows them while it runs. It goes online only to the computers and gateways you connect to, and pings a remote desktop while its connection statistics are shown. No telemetry. rustyfiles updates it, so it looks for no update itself. It is an independent project, not affiliated with Microsoft, and still young: tell us about the servers that do not answer.",
+      "usage": "Install it and press Open, then type the name of a computer or save a server in the Servers tab. The GitHub tab has the style, if you want another one than rustyfiles' look, and the language. Settings and saved servers are in %APPDATA%\\RustyRDC, saved passwords in the Windows Credential Manager. Both stay when you remove it. A RUSTY-RDC installed on its own shares them.",
+      "screenshots": [
+        "https://raw.githubusercontent.com/SimplementJohn/RUSTY-RDC/v0.19.0/docs/images/rusty-files.png",
+        "https://raw.githubusercontent.com/SimplementJohn/RUSTY-RDC/v0.19.0/docs/images/dock.png"
+      ]
     }
   ]
 }
