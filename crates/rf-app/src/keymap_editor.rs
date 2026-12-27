@@ -322,6 +322,33 @@ pub fn menu_keys(built_in: &'static str, cx: &App) -> SharedString {
         .unwrap_or_else(|| built_in.into())
 }
 
+/// A button's tooltip with the keys its command has now (issue 6326: a changed shortcut went on showing the built-in one): "Yenile  (F5)"
+/// says the user's own keys, and only "Yenile" once the shortcut was taken away. `built_in` are the built-in keys as the command's
+/// row in Settings has them; they are not read from `tip`, because some languages translate them ("Strg+T").
+pub fn current_tip(tip: &str, built_in: &str, cx: &App) -> String {
+    tip_with_keys(tip, built_in, &|action| custom_keys(action, cx))
+}
+
+fn tip_with_keys(tip: &str, built_in: &str, custom: &dyn Fn(&str) -> Option<String>) -> String {
+    let keys = command_of(built_in).and_then(|action| custom(&action));
+    let (Some(keys), Some((words, rest))) = (keys, tip.split_once("  (")) else { return tip.to_string() };
+    // (what follows the keys stays: "Yeni sekme  (Ctrl+T) · sağ tık: tüm sekmeler")
+    let after = rest.split_once(')').map_or("", |(_, after)| after);
+    if is_cleared(&keys) { format!("{words}{after}") } else { format!("{words}  ({}){after}", pretty(&keys)) }
+}
+
+/// The action name of the command with these built-in keys: its keys in Settings, or its second ones (the palette's Ctrl+Shift+P).
+fn command_of(built_in: &str) -> Option<String> {
+    if built_in.is_empty() {
+        return None;
+    }
+    crate::command_palette::shortcut_entries()
+        .into_iter()
+        .find(|(_, keys, _)| *keys == built_in)
+        .map(|(_, _, action)| action)
+        .or_else(|| SECOND_KEYS.iter().find(|(keys, _)| *keys == built_in).map(|(_, action)| action.to_string()))
+}
+
 /// A shortcut as compared between commands: "Ctrl+Shift+K" and "ctrl-shift-k" are the same,
 /// as are the arrows and Del of the built-in list and the names GPUI gives those keys.
 pub fn canon(shown: &str) -> String {
@@ -440,6 +467,33 @@ mod tests {
         let entries = crate::command_palette::shortcut_entries();
         for (_, action) in super::MENU_KEYS {
             assert!(entries.iter().any(|(_, _, a)| a == action) || *action == "OpenSelected", "{action}");
+        }
+    }
+
+    /// Issue 6326: the toolbar's tooltips went on naming F5 after Refresh was given another key.
+    #[test]
+    fn a_tooltip_names_the_keys_the_command_has_now() {
+        let tip = |tip: &str, built_in: &str, keys: Option<&str>| super::tip_with_keys(tip, built_in, &|_| keys.map(str::to_string));
+        assert_eq!(tip("Refresh  (F5)", "F5", None), "Refresh  (F5)");
+        assert_eq!(tip("Refresh  (F5)", "F5", Some("ctrl-f8")), "Refresh  (Ctrl+F8)");
+        assert_eq!(tip("Refresh  (F5)", "F5", Some(&super::cleared_key("Refresh"))), "Refresh");
+        // the words after the keys stay, and keys a language translates are replaced too
+        assert_eq!(tip("Neuer Tab  (Strg+T) · Rechtsklick: alle Tabs", "Ctrl+T", Some("f8")), "Neuer Tab  (F8) · Rechtsklick: alle Tabs");
+        assert_eq!(tip("New tab  (Ctrl+T) · right-click: all tabs", "Ctrl+T", Some(&super::cleared_key("NewTab"))), "New tab · right-click: all tabs");
+        // a button without keys
+        assert_eq!(tip("Shelf", "", Some("f8")), "Shelf");
+    }
+
+    #[test]
+    fn the_keys_in_the_toolbars_tooltips_belong_to_their_commands() {
+        for (keys, action) in [
+            ("Alt+←", "GoBack"), ("Alt+→", "GoForward"), ("Alt+↑", "GoUp"), ("F5", "Refresh"), ("Ctrl+F", "FocusSearch"),
+            ("Ctrl+Shift+P", "ToggleCommandPalette"), ("Ctrl+T", "NewTab"), ("Ctrl+Shift+N", "NewFolder"), ("Ctrl+X", "CutItems"),
+            ("Ctrl+C", "CopyItems"), ("Ctrl+V", "PasteItems"), ("F2", "RenameItem"), ("Del", "DeleteItems"), ("Alt+Enter", "Properties"),
+            ("F4", "EditFiles"), ("Ctrl+Shift+`", "OpenTerminal"), ("Ctrl+H", "ToggleHidden"), ("Ctrl+Shift+D", "ToggleDualPane"),
+            ("Ctrl+Z", "Undo"), ("Ctrl+Y", "Redo"), ("Ctrl+Shift+G", "ToggleAllGroups"), ("Alt+P", "TogglePreview"),
+        ] {
+            assert_eq!(super::command_of(keys).as_deref(), Some(action), "{keys}");
         }
     }
 

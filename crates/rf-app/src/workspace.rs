@@ -7586,7 +7586,7 @@ impl Workspace {
                 .aria_label(t!("Yeni sekme"))
                 .flex_shrink_0()
                 .ml(px(control_margin))
-                .tooltip(|_, cx| rf_ui::tooltip::label(t!("Yeni sekme  (Ctrl+T) · sağ tık: tüm sekmeler"), cx))
+                .tooltip(|_, cx| rf_ui::tooltip::text(crate::keymap_editor::current_tip(t!("Yeni sekme  (Ctrl+T) · sağ tık: tüm sekmeler"), "Ctrl+T", cx), cx))
                 .size(px(TITLEBAR_NEW_TAB_SIZE))
                 // (level with the tabs and the tab actions button in both looks: issue 168)
                 .mb(px(2.))
@@ -7871,7 +7871,7 @@ impl Workspace {
             .text_color(p.text_secondary)
             .hover(|s| s.bg(p.hover))
             .when(!popups_open, |d| {
-                d.tooltip(|_, cx| rf_ui::tooltip::label(t!("Yeni sekme  (Ctrl+T) · sağ tık: tüm sekmeler"), cx))
+                d.tooltip(|_, cx| rf_ui::tooltip::text(crate::keymap_editor::current_tip(t!("Yeni sekme  (Ctrl+T) · sağ tık: tüm sekmeler"), "Ctrl+T", cx), cx))
             })
             .when(collapsed, |d| d.justify_center())
             .when(!collapsed, |d| d.px_2().gap_2())
@@ -9212,7 +9212,7 @@ impl Workspace {
             .id(id)
             .role(Role::Button)
             .aria_label(accessible_name(tooltip_text(id)))
-            .tooltip(move |_, cx| rf_ui::tooltip::label(tooltip_text(id), cx))
+            .tooltip(move |_, cx| rf_ui::tooltip::text(crate::keymap_editor::current_tip(tooltip_text(id), tooltip_keys(id), cx), cx))
             .size(px(button_px))
             .flex_shrink_0()
             .flex()
@@ -9297,12 +9297,12 @@ impl Workspace {
                 .on_click(cx.listener(|this, _, window, cx| this.enter_search(window, cx)))
         });
         let modes = p.toggle_colors(p.text_secondary);
-        let mode_btn = |id: &'static str, icon: L, on: bool, tip: &'static str, cx: &mut Context<Self>, f: fn(&mut Self, &mut Window, &mut Context<Self>)| {
+        let mode_btn = |id: &'static str, icon: L, on: bool, tip: &'static str, keys: &'static str, cx: &mut Context<Self>, f: fn(&mut Self, &mut Window, &mut Context<Self>)| {
             let icon = Icon::new(icon).size(toolbar::MODE_ICON).into_any_element();
             modes.button(id, button_name(tip), on, true, Some(icon), cx.listener(move |this, _, window, cx| f(this, window, cx)))
                 .size(chrome.mode_button_px)
                 .flex_shrink_0()
-                .when(!popups_open, |d| d.tooltip(move |_, cx| rf_ui::tooltip::label(tip, cx)))
+                .when(!popups_open, |d| d.tooltip(move |_, cx| rf_ui::tooltip::text(crate::keymap_editor::current_tip(tip, keys, cx), cx)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         };
         let omnibar = h_flex()
@@ -9367,7 +9367,7 @@ impl Workspace {
             // (issue 736: while searching, the globe widens the scope to every indexed drive —
             // the scope a search on Home already has; the chip of a live everywhere-search is the same thing)
             .when(searching, |d| {
-                d.child(mode_btn("omni-scope", L::Network, self.search_everywhere, t!("Her yerde ara"), cx, |this, _, cx| {
+                d.child(mode_btn("omni-scope", L::Network, self.search_everywhere, t!("Her yerde ara"), "", cx, |this, _, cx| {
                     this.search_everywhere = !this.search_everywhere;
                     if this.picker().is_some() {
                         let on = this.search_everywhere;
@@ -9377,12 +9377,12 @@ impl Workspace {
                 }))
             })
             .when(!chrome.compact, |d| {
-                d.child(mode_btn("omni-cmd", L::SquareChevronRight, self.palette.is_some(), t!("Komut paleti  (Ctrl+Shift+P)"), cx, |this, window, cx| {
+                d.child(mode_btn("omni-cmd", L::SquareChevronRight, self.palette.is_some(), t!("Komut paleti  (Ctrl+Shift+P)"), "Ctrl+Shift+P", cx, |this, window, cx| {
                     this.toggle_command_palette(window, cx)
                 }))
             })
             .when(!chrome.compact || !searching, |d| {
-                d.child(mode_btn("omni-search", L::Search, searching, t!("Ara  (Ctrl+F)"), cx, |this, window, cx| this.enter_search(window, cx)))
+                d.child(mode_btn("omni-search", L::Search, searching, t!("Ara  (Ctrl+F)"), "Ctrl+F", cx, |this, window, cx| this.enter_search(window, cx)))
             })
             .on_click(cx.listener(|this, _, window, cx| {
                 if !this.editing_address && !this.search_mode {
@@ -9559,6 +9559,8 @@ impl Workspace {
         let (has_groups, all_folded) = (tab.has_groups(), tab.all_groups_folded());
 
         let cmd = |id: &'static str, icon: L, tip: &'static str, enabled: bool, look: crate::toolbar_layout::Look, cx: &mut Context<Self>, run: fn(&mut Self, &mut Window, &mut Context<Self>)| {
+            // (the built-in keys, from the Turkish text: a translation can name them its own way)
+            let keys = tip.split_once("  (").and_then(|(_, rest)| rest.split_once(')')).map_or("", |(keys, _)| keys);
             // (the word is the tooltip's, without its key: "Kes  (Ctrl+X)" is "Kes")
             let word = look.word_shown(false).then(|| crate::i18n::t_tip(tip).split("  ").next().unwrap_or_default().to_string());
             div()
@@ -9573,7 +9575,7 @@ impl Workspace {
                 .items_center()
                 .rounded(theme::RADIUS_SM)
                 .text_color(if enabled { p.text } else { p.text_tertiary })
-                .tooltip(move |_, cx| crate::preview::clear_of_preview(rf_ui::tooltip::text(crate::i18n::t_tip(tip), cx), cx))
+                .tooltip(move |_, cx| crate::preview::clear_of_preview(rf_ui::tooltip::text(crate::keymap_editor::current_tip(&crate::i18n::t_tip(tip), keys, cx), cx), cx))
                 .when(enabled, |d| {
                     d.hover(|s| s.bg(p.hover))
                         .active(|s| s.bg(p.pressed))
@@ -9591,13 +9593,13 @@ impl Workspace {
         let popups_open = self.popups_open(cx);
         let toggles = p.toggle_colors(if accent_icons { p.accent } else { p.text });
         let rem = window.rem_size();
-        let toggle = |id: &'static str, icon: L, tip: &'static str, selected: bool, enabled: bool, look: crate::toolbar_layout::Look,
+        let toggle = |id: &'static str, icon: L, tip: &'static str, keys: &'static str, selected: bool, enabled: bool, look: crate::toolbar_layout::Look,
                       cx: &mut Context<Self>, run: fn(&mut Self, &mut Window, &mut Context<Self>)| {
             let name = button_name(tip);
             let icon = look.icon().then(|| toolbar_icon(icon));
             let button = toggles.button(id, name, selected, enabled, icon, cx.listener(move |this, _, window, cx| run(this, window, cx)))
                 .h(px(theme::command_button_px()))
-                .when(!popups_open, |d| d.tooltip(move |_, cx| crate::preview::clear_of_preview(rf_ui::tooltip::label(tip, cx), cx)));
+                .when(!popups_open, |d| d.tooltip(move |_, cx| crate::preview::clear_of_preview(rf_ui::tooltip::text(crate::keymap_editor::current_tip(tip, keys, cx), cx), cx)));
             if look.word_shown(false) {
                 rf_ui::toggle::labelled(button, name, if enabled { p.text } else { p.text_tertiary }, rem)
             } else {
@@ -9672,7 +9674,7 @@ impl Workspace {
         };
         let layout_button = |key: &str, id: &'static str, icon: L, name: &'static str, mode: ViewMode, style: GridStyle, cx: &mut Context<Self>, run: fn(&mut Self, &mut Window, &mut Context<Self>)| {
             let open = in_folder && layout_now.0 == mode && (mode != ViewMode::Grid || layout_now.1 == style);
-            extra(key).then(|| toggle(id, icon, name, open, in_folder, look(key), cx, run).flex_shrink_0().into_any_element())
+            extra(key).then(|| toggle(id, icon, name, "", open, in_folder, look(key), cx, run).flex_shrink_0().into_any_element())
         };
         // The left group, in the saved order ("sep" a line; `toolbar_layout`). Each button as it always was, with the look the user
         // chose for it; a button that is off gives nothing, and the lines next to it are tidied away.
@@ -9759,14 +9761,14 @@ impl Workspace {
                 // the button shows whether hidden items are shown: an open eye on the selected fill while they are, a struck-out one
                 // while they are not (issue 277: it looked switched on either way)
                 "hidden" => extra("hidden").then(|| {
-                    toggle("cb-hidden", if hidden_shown { L::Eye } else { L::EyeOff }, t!("Gizli öğeleri göster/gizle  (Ctrl+H)"),
+                    toggle("cb-hidden", if hidden_shown { L::Eye } else { L::EyeOff }, t!("Gizli öğeleri göster/gizle  (Ctrl+H)"), "Ctrl+H",
                         hidden_shown && in_folder, in_folder, look("hidden"), cx, |_, w, cx| w.dispatch_action(Box::new(ToggleHidden), cx))
                         .flex_shrink_0().into_any_element()
                 }),
                 // the View menu's switches as buttons of their own, on the selected fill while on (off unless asked for: issue 405)
                 "extensions" => extra("extensions").then(|| {
                     // (the picture says which: a file with its type while extensions show, a plain one while they do not, issue 443)
-                    toggle("cb-extensions", if ext_shown { L::FileType } else { L::File }, t!("Dosya uzantıları"), ext_shown, true, look("extensions"), cx, |_, w, cx| {
+                    toggle("cb-extensions", if ext_shown { L::FileType } else { L::File }, t!("Dosya uzantıları"), "", ext_shown, true, look("extensions"), cx, |_, w, cx| {
                         let v = !cx.global::<crate::settings::Settings>().show_extensions;
                         crate::settings::update(cx, |s| s.show_extensions = v);
                         w.refresh();
@@ -9775,12 +9777,12 @@ impl Workspace {
                     .into_any_element()
                 }),
                 "dual" => (self.picker.is_none() && extra("dual")).then(|| {
-                    toggle("cb-dual", L::Columns2, t!("Çift panel  (Ctrl+Shift+D)"), dual_on, true, look("dual"), cx, |_, w, cx| {
+                    toggle("cb-dual", L::Columns2, t!("Çift panel  (Ctrl+Shift+D)"), "Ctrl+Shift+D", dual_on, true, look("dual"), cx, |_, w, cx| {
                         w.dispatch_action(Box::new(ToggleDualPane), cx)
                     }).flex_shrink_0().into_any_element()
                 }),
                 "shelf" => extra("shelf").then(|| {
-                    toggle("cb-shelf", L::Inbox, t!("Raf"), shelf_on, true, look("shelf"), cx, |_, w, cx| w.dispatch_action(Box::new(ToggleShelf), cx))
+                    toggle("cb-shelf", L::Inbox, t!("Raf"), "", shelf_on, true, look("shelf"), cx, |_, w, cx| w.dispatch_action(Box::new(ToggleShelf), cx))
                         .flex_shrink_0().into_any_element()
                 }),
                 "refresh" => extra("refresh").then(|| cmd("cb-refresh", L::RotateCw, "Yenile  (F5)", true, look("refresh"), cx, |_, w, cx| w.dispatch_action(Box::new(Refresh), cx)).into_any_element()),
@@ -9980,7 +9982,7 @@ impl Workspace {
                         .justify_center()
                         .rounded(theme::RADIUS_SM)
                         .hover(|s| s.bg(p.hover))
-                        .tooltip(move |_, cx| crate::preview::clear_of_preview(rf_ui::tooltip::text(format!("{tip}  (Ctrl+Shift+G)"), cx), cx))
+                        .tooltip(move |_, cx| crate::preview::clear_of_preview(rf_ui::tooltip::text(crate::keymap_editor::current_tip(&format!("{tip}  (Ctrl+Shift+G)"), "Ctrl+Shift+G", cx), cx), cx))
                         .on_click(cx.listener(|this, _, _, cx| {
                             let tab = this.active_tab().clone();
                             tab.update(cx, |v, cx| v.toggle_all_groups(cx));
@@ -9995,7 +9997,7 @@ impl Workspace {
                 for key in order {
                     let el: Option<AnyElement> = match key.as_str() {
                         "filter" => on("filter").then(|| {
-                            toggle("cb-filter", L::ListFilter, t!("Filtrele"), filter_on, can_filter, crate::toolbar_layout::Look::Icon, cx, Self::toggle_filter_bar)
+                            toggle("cb-filter", L::ListFilter, t!("Filtrele"), "", filter_on, can_filter, crate::toolbar_layout::Look::Icon, cx, Self::toggle_filter_bar)
                                 .into_any_element()
                         }),
                         "sort" => (!windows_theme && on("sort")).then(|| drop("cb-sort", L::ArrowUpDown, None, "Sırala ve gruplandır", can_organize, look("sort"), cx, |_, _| crate::ctx_menu::BarMenu::Sort).into_any_element()),
@@ -10004,7 +10006,7 @@ impl Workspace {
                         }),
                         // (the line before it stays with it, wherever it stands)
                         "preview" => on("preview").then(|| {
-                            let button = toggle("cb-preview", L::PanelRight, t!("Önizleme bölmesi  (Alt+P)"), preview_open, true,
+                            let button = toggle("cb-preview", L::PanelRight, t!("Önizleme bölmesi  (Alt+P)"), "Alt+P", preview_open, true,
                                 crate::toolbar_layout::Look::Icon, cx, |this, _, cx| this.toggle_preview(cx));
                             h_flex().child(sep()).child(button).into_any_element()
                         }),
@@ -13220,6 +13222,17 @@ fn tooltip_text(id: &str) -> &'static str {
         "v-dual" => t!("Çift panel  (Ctrl+Shift+D)"),
         "v-preview" => t!("Önizleme paneli  (Alt+P)"),
         "v-shelf" => t!("Raf"),
+        _ => "",
+    }
+}
+
+/// The built-in keys in [`tooltip_text`] of the buttons that show them, as Settings has them.
+fn tooltip_keys(id: &str) -> &'static str {
+    match id {
+        "back" => "Alt+←",
+        "fwd" => "Alt+→",
+        "up" => "Alt+↑",
+        "refresh" => "F5",
         _ => "",
     }
 }
