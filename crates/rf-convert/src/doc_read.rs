@@ -911,6 +911,18 @@ fn flatten(blocks: Vec<Block>) -> Vec<Span> {
     out
 }
 
+/// The addresses of the pictures inside a drawing (`<svg><image xlink:href="cover.jpg"/></svg>`).
+fn svg_pictures<'a>(nodes: &'a [Node], out: &mut Vec<&'a str>) {
+    for n in nodes {
+        if let Node::El(e) = n {
+            if e.name == "image" {
+                out.extend(e.attr("href").filter(|h| !h.is_empty()));
+            }
+            svg_pictures(&e.kids, out);
+        }
+    }
+}
+
 fn html_blocks(nodes: &[Node], out: &mut Vec<Block>, style: &Style, pre: bool, cx: &mut HtmlCx) {
     let mut cur: Vec<Span> = Vec::new();
     html_run(nodes, out, &mut cur, style, pre, cx);
@@ -931,6 +943,16 @@ fn html_run(nodes: &[Node], out: &mut Vec<Block>, cur: &mut Vec<Span>, style: &S
             Node::El(e) => e,
         };
         let name = e.name.as_str();
+        // (the cover of many books is a picture set inside a drawing)
+        if name == "svg" {
+            let mut found = Vec::new();
+            svg_pictures(&e.kids, &mut found);
+            for img in found.into_iter().filter_map(|src| cx.picture(src, "")).collect::<Vec<_>>() {
+                flush(cur, out);
+                out.push(Block::Image(img));
+            }
+            continue;
+        }
         if SKIP.contains(&name) {
             continue;
         }
@@ -1844,5 +1866,14 @@ mod tests {
         assert!(matches!(&d.blocks[0], Block::List { ordered: false, items, .. } if items.len() == 2));
         assert!(matches!(&d.blocks[1], Block::Para(_)));
         assert_eq!(d.notes, ["footnotes and endnotes are not carried", "headers and footers are not carried"]);
+    }
+
+    #[test]
+    fn a_picture_inside_a_drawing_is_kept() {
+        let mut png = Cursor::new(Vec::new());
+        image::RgbaImage::new(3, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let src = base64_encode(png.get_ref());
+        let d = html(&format!("<body><svg viewBox=\"0 0 3 2\"><title>c</title><g><image xlink:href=\"data:image/png;base64,{src}\"/></g><text>no</text></svg><p>one</p>"), None);
+        assert!(matches!(&d.blocks[..], [Block::Image(i), Block::Para(_)] if i.width == 3), "{:?}", d.blocks);
     }
 }
