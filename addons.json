@@ -559,28 +559,31 @@
     },
     {
       "id": "wyspa",
-      "name": "Wyspa",
-      "version": "0.1.0",
+      "name": "Ripple Island",
+      "version": "0.2.0",
       "license": "MIT",
       "by": "community",
       "author": "DrQwerciaks",
       "experimental": true,
       "source": "https://github.com/DrQwerciaks/wyspa",
-      "icon": "https://raw.githubusercontent.com/DrQwerciaks/wyspa/v0.1.0/assets/wyspa-256.png",
+      "icon": "https://raw.githubusercontent.com/DrQwerciaks/wyspa/v0.2.0/assets/ripple-256.png",
       "files": {
         "x64": {
-          "url": "https://github.com/DrQwerciaks/wyspa/releases/download/v0.1.0/wyspa-0.1.0-x64.zip",
-          "sha256": "47d1d169d2c03bf78b32250306fdf5d668f0616154532a69c5e350b374268a5b",
-          "size": 2644016
+          "url": "https://github.com/DrQwerciaks/wyspa/releases/download/v0.2.0/wyspa-0.2.0-x64.zip",
+          "sha256": "428e9c99b5d27daf60de2dd55b943cb60ef45202db671094c5b2ff7e746f409d",
+          "size": 2812327
         }
       },
       "uninstall": "--uninstall",
-      "summary": "An island at the top of the screen in rustyfiles' own look: music with lyrics, your drives and folders, running copies, shelf, clipboard and more",
-      "description": "A small pill at the top edge of the screen that opens when you hover it. It takes rustyfiles' colours, accent, font, text size, language and HyperGlass, and follows them while it runs. Music has a large cover, volume and synced lyrics; Files shows the drives, your pinned folders (they open in rustyfiles) and how far a running copy is; then a shelf for files, clipboard history, calendar, notes, weather and timer, screenshots and conversions, notifications and quick controls. More tabs can be turned on in its Settings. It hides while a program is full screen. It goes online only for lyrics (title and artist, to LRCLIB), the weather in the Widgets tab (the place you type, to Open-Meteo), calendars you add by link and, if you turn that tab on, wallpapers (Bing, Wallhaven, Lorem Picsum). Built on PixelPerch by Rover1218 (MIT).",
+      "summary": "An island at the top of the screen in rustyfiles' own look: music with lyrics, your drives and folders, running copies and downloads, shelf, clipboard and more",
+      "description": "A small pill at the top edge of the screen that opens when you hover it. It takes rustyfiles' colours, accent, font, text size, language and HyperGlass, and follows them while it runs. Music has a large cover, volume and synced lyrics; while a music player plays, the closed island comes out a little with how far the song is, the cover and title, the lyrics flowing along as they are sung, and bars that move to that player's sound (nothing of it is kept), and it can take the cover's colour, which flows into the next song's; it can show on every screen; pushed up, the island stays away as a thin line until you pull it back; Files shows the drives, your pinned folders (they open in rustyfiles), the files opened last and how far a running copy or a HyperDownload download is; files dragged onto the island go to a folder or a drive, or stay on the shelf; then a shelf for files, clipboard history, calendar, notes, weather and timer, screenshots and conversions, notifications and quick controls. More tabs can be turned on in its Settings. It hides while a program is full screen. It goes online only for lyrics (title and artist, to LRCLIB), the weather in the Widgets tab (the place you type, to Open-Meteo), calendars you add by link and, if you turn that tab on, wallpapers (Bing, Wallhaven, Lorem Picsum). Called Wyspa up to 0.1.0. Built on PixelPerch by Rover1218 (MIT).",
       "usage": "Install it, then Open it. Hover the top edge of the screen. Right-click the island, or Open it again, for its Settings; starting with Windows is there too and off at first. Settings and data are in %APPDATA%\\Wyspa.",
       "screenshots": [
-        "https://raw.githubusercontent.com/DrQwerciaks/wyspa/v0.1.0/assets/music.png",
-        "https://raw.githubusercontent.com/DrQwerciaks/wyspa/v0.1.0/assets/files.png"
+        "https://raw.githubusercontent.com/DrQwerciaks/wyspa/v0.2.0/assets/music.png",
+        "https://raw.githubusercontent.com/DrQwerciaks/wyspa/v0.2.0/assets/files.png",
+        "https://raw.githubusercontent.com/DrQwerciaks/wyspa/v0.2.0/assets/popup.png",
+        "https://raw.githubusercontent.com/DrQwerciaks/wyspa/v0.2.0/assets/clipboard.png",
+        "https://raw.githubusercontent.com/DrQwerciaks/wyspa/v0.2.0/assets/shelf.png"
       ],
       "locales": {
         "zh-Hans": {
