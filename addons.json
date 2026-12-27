@@ -459,6 +459,28 @@
       "summary": "A living notch with mascots: music and lyrics, clipboard, timers, to-dos, a file shelf, system HUDs and what your AI helpers are doing",
       "description": "A notch at the top edge of the screen that opens when you hover it. Music shows the cover, controls, volume and synced lyrics, looked up on LRCLIB only when you open them. A video, also one in the browser, shows its thumbnail, 10 seconds back and forward and a button that brings its window to the front. The clipboard history keeps the text and the images you copy, with pins; copies that password managers mark as private are never recorded, and it is gone when Brimsy closes unless you choose to keep it. There is a Pomodoro timer, a water reminder, to-dos with a month planner, a shelf where you drop files to carry them, the battery of your wireless devices, and HUDs for volume, brightness, Caps Lock and keyboard language. Four mascots can live on the closed notch, in the colors and with the names you give them. Connect Claude Code, Codex, Cursor, GitHub Copilot or another AI helper in its Settings, and a mascot shows what each one is doing and tells you when it is done or needs you. An Agents page, off until you turn it on, shows how full their conversations are, the limits of your plan and the tokens used. If you switch it on, the top row of the open notch is a taskbar with Start, a search field, the system icons, a clock and the notifications, and the network, sound, battery and calendar open right in the notch. App notifications can appear there too: that keeps the Do not disturb of Windows on until you switch it off, close Brimsy or remove it. It hides while a program is full screen. It follows the theme, colors, font, text size, backdrop and language of rustyfiles at once; with HyperGlass, its Settings window is drawn with it. Nothing leaves the PC but the lyrics lookups and, if you switch them on, a check for new versions and Claude Code asking for its own limits. In English, Spanish, Dutch, German and French.",
       "usage": "Install it, then Open it. The first time it asks, on the notch, whether to start with Windows; nothing is set until you answer. Hover the top edge of the screen; the wheel, a two-finger swipe or the dots change pages. Open again (or run brimsy.exe --settings) for Settings; brimsy.exe --quit closes it. Pressing Open after an update replaces the running version. It never updates itself: rustyfiles does. Remove also takes away its start with Windows and its links to AI helpers. Settings and data stay in %APPDATA%\\Brimsy."
+    },
+    {
+      "id": "obriva",
+      "name": "Obriva",
+      "version": "0.1.1",
+      "license": "MIT",
+      "by": "community",
+      "author": "ItsJhonAlex",
+      "experimental": true,
+      "source": "https://github.com/ItsJhonAlex/Obriva",
+      "files": {
+        "x64": {
+          "url": "https://github.com/ItsJhonAlex/Obriva/releases/download/v0.1.1/obriva-windows-x64.zip",
+          "sha256": "203e65a0d0bb4bccf5ef068d0de37bd7a2285c24d53aae88d0dd6ddf57e0c2b7",
+          "size": 4834771
+        }
+      },
+      "uninstall": "--uninstall",
+      "icon": "https://github.com/ItsJhonAlex/Obriva/releases/download/v0.1.1/obriva.png",
+      "summary": "A local task workspace with spaces, projects, checklists, and Kanban boards.",
+      "description": "Obriva keeps spaces, projects, checklists, and Kanban boards in a local SQLite database. It follows the rustyfiles look while it runs: theme, colours, accent, font, text size, language, and window material. Existing TaskFlow data under %APPDATA%\\TaskFlow is copied into %APPDATA%\\Obriva on first launch. It sends nothing over the network.",
+      "usage": "Install it, then Open it. Create a space, add a project, and switch between Checklist and Kanban. Right-click the sidebar to collapse it or move it to another side. Data stays in %APPDATA%\\Obriva."
     }
   ]
 }
