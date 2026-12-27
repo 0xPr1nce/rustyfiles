@@ -533,6 +533,7 @@ impl RightIsland {
         }
         let ts = window.text_system();
         let mut style_font = window.text_style().font();
+        style_font.features = clock_features();
         if let Some(ref fam) = font {
             style_font.family = fam.clone().into();
         }
@@ -1187,6 +1188,12 @@ pub fn clock_seconds_on(cx: &App) -> bool {
     cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_clock_seconds)
 }
 
+/// The clock's and the date's text is drawn without kerning. Inal Sans pulls a full stop under the 7 before it by the full stop's
+/// whole width, so "27.12" read as "2712" at the date's size.
+fn clock_features() -> FontFeatures {
+    FontFeatures::new([(FontFeatureTag::expect_valid(*b"kern"), 0)])
+}
+
 /// The clock's lines as the island shows them: the time, and the date unless the setting leaves it out (`dock_clock_hide_date`;
 /// an empty date is a clock of one line).
 pub fn clock_lines(seconds: bool, cx: &App) -> ClockLines {
@@ -1515,6 +1522,7 @@ impl Render for RightIsland {
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
             .active(move |s| s.bg(pressed))
+            .font_features(clock_features())
             .children(clock_lines)
             .when(!vertical, |d| {
                 d.child(div().whitespace_nowrap().text_size(px(plan::CLOCK_TIME_SIZE * k)).line_height(px(plan::CLOCK_TIME_LINE * k)).child(self.lines.time.clone()))
