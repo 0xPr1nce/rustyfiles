@@ -3028,6 +3028,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Kapalıyken çift tık sekmeyi yalnızca öne getirir. Sabitlenmiş sekmeler kapanmaz.", "Off: a double click only brings the tab forward. A pinned tab never closes this way."),
     ("Pencere büyükken sekmeler ekranın üst kenarına kadar", "Tabs reach the top of the screen when the window is maximized"),
     ("İmleci ekranın en üstüne atıp sekmeye tıklayabilirsiniz. Kapalıyken sekmelerin üstündeki şerit pencereyi tutup çekmek için kalır.", "Throw the pointer to the very top of the screen and click a tab. Off, the strip above the tabs stays for grabbing the window."),
+    ("Geniş pencerelerde fare tekerleğiyle sekme değiştir", "Switch tabs with the mouse wheel in wide windows"),
+    ("Geniş ve ekranı kaplayan pencerelerde sekme çubuğu üzerinde tekerleği çevirmek çubuğu kaydırmak yerine sekmeler arasında geçer. Dar pencerelerde tekerlek her zaman sekmeler arasında geçer.", "In wide and maximized windows, turning the mouse wheel over the tab strip switches tabs instead of scrolling the strip. In narrow dropdown mode, the wheel always switches tabs."),
     ("Benzer komutlar satırın yanında düğme olarak", "Variants as buttons beside their command"),
     ("Tüm komutları göster", "Show every command"),
     ("Kapalıyken seyrek kullanılan komutlar (Kısayol oluştur, Yolu kopyala, Disk kullanımı…) Shift+sağ tıkla ya da Shift+F10 ile gelir.", "Off: rarely used commands (Create shortcut, Copy as path, Disk usage…) come with Shift+right-click or Shift+F10."),
