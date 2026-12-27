@@ -14,7 +14,8 @@ const SCHEMES: [&str; 5] = ["smb://", "dav://", "davs://", "nfs://", "afp://"];
 /// Whether `text` is a network address to connect with GVfs (`smb://server/share`).
 pub fn is_uri(text: &str) -> bool {
     let t = text.trim();
-    SCHEMES.iter().any(|s| t.len() > s.len() && t[..s.len()].eq_ignore_ascii_case(s))
+    // (asked of any text typed as an address: the cut may fall inside a letter such as "ğ")
+    SCHEMES.iter().any(|s| t.len() > s.len() && t.get(..s.len()).is_some_and(|start| start.eq_ignore_ascii_case(s)))
 }
 
 /// The virtual SMB server root GIO lists without mounting (`smb://user@server/`).
@@ -670,6 +671,13 @@ mod tests {
         assert!(!is_uri("/home/me"));
         assert!(!is_uri("https://example.com"));
         assert!(!is_uri("ftp://host/"), "FTP is rustyfiles' own");
+    }
+
+    #[test]
+    fn any_text_can_be_asked_about() {
+        for text in ["dosyağım", "belgeğler", "文档文档", "ağ", "s😀😀"] {
+            assert!(!is_uri(text), "{text}");
+        }
     }
 
     #[test]
