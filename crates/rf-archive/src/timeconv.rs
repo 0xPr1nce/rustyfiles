@@ -113,14 +113,36 @@ pub fn systemtime_to_local_fields(t: SystemTime) -> Option<(u16, u8, u8, u8, u8,
 mod portable {
     use std::time::SystemTime;
 
-    use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone, Timelike};
+    use chrono::{DateTime, Datelike, Local, LocalResult, NaiveDate, NaiveDateTime, TimeDelta, TimeZone, Timelike};
 
     /// DOS local time fields -> `SystemTime` (UTC based). In the hour a DST change repeats,
     /// the earlier instant wins, like Windows.
     pub fn dos_local_to_systemtime(y: u16, mo: u8, d: u8, h: u8, mi: u8, s: u8) -> Option<SystemTime> {
         let naive = NaiveDate::from_ymd_opt(y as i32, mo as u32, d as u32)?.and_hms_opt(h as u32, mi as u32, s as u32)?;
-        let local = Local.from_local_datetime(&naive).earliest()?;
-        Some(local.into())
+        settle(naive, |t| Local.from_local_datetime(&t)).map(Into::into)
+    }
+
+    /// The moment `find` gives for a local time. The hour the clocks skip in spring is no time here, but it is one where the archive was
+    /// made (a ZIP has no time zone), and its files had no date at all: such a time is an hour later.
+    fn settle<T>(naive: NaiveDateTime, find: impl Fn(NaiveDateTime) -> LocalResult<T>) -> Option<T> {
+        find(naive).earliest().or_else(|| find(naive.checked_add_signed(TimeDelta::hours(1))?).earliest())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_time_in_the_skipped_hour_is_an_hour_later() {
+            let at = |h, m| NaiveDate::from_ymd_opt(2026, 3, 29).unwrap().and_hms_opt(h, m, 0).unwrap();
+            // Central Europe on that day: there is no 02:00 to 02:59
+            let find = |t: NaiveDateTime| if t.hour() == 2 { LocalResult::None } else { LocalResult::Single(t) };
+            assert_eq!(settle(at(2, 30), find), Some(at(3, 30)));
+            assert_eq!(settle(at(1, 59), find), Some(at(1, 59)));
+            assert_eq!(settle(at(3, 0), find), Some(at(3, 0)));
+            // the hour that comes twice in autumn is still the first of the two
+            assert_eq!(settle(at(2, 30), |t| LocalResult::Ambiguous(t, t + TimeDelta::hours(1))), Some(at(2, 30)));
+        }
     }
 
     /// Off Windows there is no portable way to stamp a birth time so extraction there
