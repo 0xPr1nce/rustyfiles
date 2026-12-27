@@ -1286,9 +1286,11 @@ mod tests {
             let mut v = names.to_vec();
             v.sort_by(|a, b| natural_cmp(a, b));
             // the prepared keys of a whole listing say the same as the comparison of two names
-            for w in v.windows(2) {
-                let k = NameKeys::new(w.iter().copied());
-                assert_eq!(k.cmp(0, 1), Ordering::Less, "{w:?}");
+            let entries: Vec<Entry> = v.iter().map(|n| Entry::new(n, EntryKind::File, 0, 0, 0, 0)).collect();
+            let all: Vec<u32> = (0..v.len() as u32).collect();
+            let keys = NameKeys::new(&entries, &all, None);
+            for i in 1..v.len() {
+                assert_eq!(keys.compare(i as u32 - 1, i as u32, &entries[i - 1], &entries[i]), Ordering::Less, "{} {}", v[i - 1], v[i]);
             }
             v
         };
