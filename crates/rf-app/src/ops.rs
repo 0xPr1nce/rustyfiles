@@ -442,11 +442,23 @@ pub struct Flattened {
 /// cancelled half way, so even that can be undone.
 fn flatten(dir: &std::path::Path, t: &fileops::Tracker, rec: &mut Flattened) -> anyhow::Result<bool> {
     use std::sync::atomic::Ordering;
+    // Flatten used to check Cancel only in the file loop. A tree of empty folders could
+    // disappear after Cancel, and a paused operation kept moving files.
+    let stopped = || {
+        crate::status_center::wait_while_paused(&t.paused, &t.cancel);
+        t.cancel.load(Ordering::Relaxed)
+    };
     let mut files = Vec::new();
     let mut dirs = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
+        if stopped() {
+            return Ok(false);
+        }
         for e in std::fs::read_dir(&d)?.flatten() {
+            if stopped() {
+                return Ok(false);
+            }
             let p = e.path();
             let ft = e.file_type()?;
             if ft.is_dir() && !ft.is_symlink() {
@@ -459,7 +471,7 @@ fn flatten(dir: &std::path::Path, t: &fileops::Tracker, rec: &mut Flattened) -> 
     }
     let total = files.len() as u32;
     for (i, f) in files.iter().enumerate() {
-        if t.cancel.load(Ordering::Relaxed) {
+        if stopped() {
             return Ok(false);
         }
         let name = f.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -475,12 +487,18 @@ fn flatten(dir: &std::path::Path, t: &fileops::Tracker, rec: &mut Flattened) -> 
             dest = dir.join(format!("{stem} ({n}){ext}"));
             n += 1;
         }
+        if stopped() {
+            return Ok(false);
+        }
         std::fs::rename(f, &dest)?;
         rec.moves.push((f.clone(), dest));
     }
     // deepest first: a folder is empty once its children are gone
     dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
     for d in dirs {
+        if stopped() {
+            return Ok(false);
+        }
         if std::fs::remove_dir(&d).is_ok() {
             rec.removed.push(d);
         }
@@ -2889,6 +2907,55 @@ mod tests {
         }
         out.sort();
         out
+    }
+
+    #[test]
+    fn a_cancelled_flatten_keeps_empty_folders() {
+        let root = std::env::temp_dir().join(format!("rf-flatten-empty-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("a/b")).unwrap();
+        let t = fileops::Tracker::new(Box::new(|_, _, _| {}), Arc::new(AtomicBool::new(true)));
+        let mut rec = Flattened::default();
+        assert!(!flatten(&root, &t, &mut rec).unwrap());
+        assert!(root.join("a/b").is_dir() && rec.removed.is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_paused_flatten_waits_and_only_the_files_moved_before_cancel_need_undo() {
+        use std::sync::{atomic::Ordering, mpsc};
+        use std::time::Duration;
+        let root = std::env::temp_dir().join(format!("rf-flatten-pause-{}", std::process::id()));
+        tree(&root);
+        let before = listing(&root);
+        let (tx, rx) = mpsc::channel();
+        let pause = Arc::new(AtomicBool::new(false));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let p = pause.clone();
+        let mut t = fileops::Tracker::new(Box::new(move |_, done, name| {
+            if name.is_some() {
+                p.store(true, Ordering::Relaxed);
+                tx.send(done).unwrap();
+            }
+        }), cancel.clone());
+        t.paused = pause.clone();
+        let dir = root.clone();
+        let work = std::thread::spawn(move || {
+            let mut rec = Flattened::default();
+            assert!(!flatten(&dir, &t, &mut rec).unwrap());
+            rec
+        });
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), 0);
+        assert_eq!(rx.recv_timeout(Duration::from_millis(150)), Err(mpsc::RecvTimeoutError::Timeout));
+        assert_eq!(listing(&root), before);
+        pause.store(false, Ordering::Relaxed);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), 1);
+        cancel.store(true, Ordering::Relaxed);
+        let rec = work.join().unwrap();
+        assert_eq!(rec.moves.len(), 1);
+        assert!(rec.removed.is_empty());
+        assert!(unflatten(&rec).unwrap());
+        assert_eq!(listing(&root), before);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
