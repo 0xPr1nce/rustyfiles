@@ -2359,21 +2359,35 @@ struct Setup {
     job: Job,
     glass: Rc<RefCell<IslandGlass>>,
     unit: f32,
+    /// Whether the window is shown once it stands in its place ([`stands_on_screen`]).
+    show: bool,
+}
+
+/// Whether the windows of a dock that is just made are shown.
+///
+/// The islands are MADE hidden and shown by [`start_windows`]. They were made shown, which had two faults on a second monitor
+/// (SentaiBrad, on #6478): GPUI, told the main monitor, put a window whose place is on another one in the middle of the main monitor
+/// first, where the three islands flashed one after the other; and a dock opened beside a full-screen video is marked as hidden from
+/// its start, so nothing hid the windows that were on the video all the same.
+fn stands_on_screen(fullscreen: bool, tucked: bool) -> bool {
+    !fullscreen && !tucked
 }
 
 fn setup_jobs(dock: &Dock, geo: &Geo) -> Vec<Setup> {
+    let show = stands_on_screen(dock.fullscreen, dock.tucked);
     dock.placed
         .iter()
         .map(|p| {
             let pl = geo.placement(p.kind);
             let unit = if p.kind == Kind::Middle { geo.unit } else { geo.side_unit };
             p.glass.borrow_mut().set_shape(pl.glass_in_window());
-            Setup { job: Job { hwnd: p.hwnd, window: pl.window, parts: Some(rest_parts(&pl, unit)) }, glass: p.glass.clone(), unit }
+            Setup { job: Job { hwnd: p.hwnd, window: pl.window, parts: Some(rest_parts(&pl, unit)) }, glass: p.glass.clone(), unit, show }
         })
         .collect()
 }
 
-/// Styles, places and gives a region to the windows, then starts their glass. Called from the message loop.
+/// Styles, places and gives a region to the windows, shows them, then starts their glass (which needs a visible window). Called from
+/// the message loop.
 fn start_windows(setup: Vec<Setup>, dark: bool) {
     for s in &setup {
         if let Err(e) = island::make_island(s.job.hwnd) {
@@ -2382,6 +2396,9 @@ fn start_windows(setup: Vec<Setup>, dark: bool) {
         island::place(s.job.hwnd, s.job.window);
         if let Some(parts) = &s.job.parts {
             hit::set_region(s.job.hwnd, parts);
+        }
+        if s.show {
+            island::set_visible(s.job.hwnd, true);
         }
     }
     for s in &setup {
@@ -2454,10 +2471,11 @@ fn rehost_left(cx: &mut App) {
             }
         } else {
             let glass = Rc::new(RefCell::new(IslandGlass::new()));
+            let show = cx.try_global::<Host>().and_then(|h| h.dock(mon)).is_some_and(|d| stands_on_screen(d.fullscreen, d.tucked));
             let Some(placed) = open_left_window(mon, &geo, glass.clone(), view.clone(), cx) else { continue };
             let pl = geo.placements.left;
             glass.borrow_mut().set_shape(pl.glass_in_window());
-            setup.push(Setup { job: Job { hwnd: placed.hwnd, window: pl.window, parts: Some(rest_parts(&pl, geo.side_unit)) }, glass: glass.clone(), unit: geo.side_unit });
+            setup.push(Setup { job: Job { hwnd: placed.hwnd, window: pl.window, parts: Some(rest_parts(&pl, geo.side_unit)) }, glass: glass.clone(), unit: geo.side_unit, show });
             if let Some(dock) = host_mut(cx).and_then(|h| h.dock_mut(mon)) {
                 dock.geo = Some(geo);
                 dock.placed.push(placed);
@@ -3626,7 +3644,8 @@ fn open_island<V: Render + 'static>(
         display_id: display,
         titlebar: None,
         focus: false,
-        show: true,
+        // (shown by `start_windows`, in its place: see `stands_on_screen`)
+        show: false,
         kind: WindowKind::PopUp,
         is_movable: false,
         is_resizable: false,
@@ -3998,7 +4017,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Changes, Geo, Kind, MonId, Prefs, Settings, changes, file_changed, lowered, lowered_rect, panel_is_hit, region_differs, side_drop, slide_at, slide_delay, slide_enters_other, slide_offset, spring, switch_stops, HIDE_FOR, SHOW_FOR, STAGGER};
+    use super::{Changes, Geo, Kind, MonId, Prefs, Settings, changes, file_changed, lowered, lowered_rect, panel_is_hit, region_differs, side_drop, slide_at, slide_delay, slide_enters_other, slide_offset, spring, stands_on_screen, switch_stops, HIDE_FOR, SHOW_FOR, STAGGER};
     use super::DockEdge;
 
     /// A dock hides for a full-screen program, except in the moment after it was brought up over one for the Start panel.
@@ -4016,6 +4035,17 @@ mod tests {
     }
 
     /// A window that covers a secondary monitor for a moment does not take its dock away; one that stays does (issue 6110).
+    #[test]
+    fn a_dock_opened_beside_a_full_screen_video_is_not_shown_on_it() {
+        assert!(stands_on_screen(false, false));
+        assert!(!stands_on_screen(true, false), "a full-screen program is on the monitor already");
+        assert!(!stands_on_screen(false, true), "auto-hidden: its slide shows it");
+        // the islands are never made shown: a second monitor's flashed in the middle of the main one
+        let src = include_str!("host.rs").replace("\r\n", "\n");
+        let made = src.split("fn open_island<").nth(1).unwrap().split("\n}\n").next().unwrap();
+        assert!(made.contains("show: false,") && !made.contains(&["show: ", "true"].concat()));
+    }
+
     #[test]
     fn a_moment_of_full_screen_does_not_hide_a_secondary_dock() {
         use super::{FULLSCREEN_SETTLES, settled_fullscreen};
