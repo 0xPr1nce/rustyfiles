@@ -1999,7 +1999,8 @@ pub mod fileops {
     }
     pub fn new_text_file(dir: &Path, name: &str) -> anyhow::Result<PathBuf> {
         // (the dot stays with the extension)
-        let (stem, ext) = name.split_at(name.rfind('.').unwrap_or(name.len()));
+        // (a name that only begins with one, ".gitignore", has none: the second is ".gitignore (2)", as copying names it)
+        let (stem, ext) = name.split_at(name.rfind('.').filter(|&i| i > 0).unwrap_or(name.len()));
         let p = unique_name(dir, stem, ext);
         // (never an existing file, whatever took the name meanwhile)
         std::fs::File::create_new(&p)?;
@@ -2029,6 +2030,8 @@ pub mod fileops {
             assert_eq!(super::new_folder(&d, "New folder").unwrap(), d.join("New folder (2)"));
             assert_eq!(super::new_text_file(&d, "a.b.txt").unwrap(), d.join("a.b.txt"));
             assert_eq!(super::new_text_file(&d, "a.b.txt").unwrap(), d.join("a.b (2).txt"));
+            assert_eq!(super::new_text_file(&d, ".gitignore").unwrap(), d.join(".gitignore"));
+            assert_eq!(super::new_text_file(&d, ".gitignore").unwrap(), d.join(".gitignore (2)"));
             let _ = std::fs::remove_dir_all(&d);
         }
 
