@@ -1601,10 +1601,26 @@ fn follow_path(cx: &mut App, from: &std::path::Path, to: Option<&std::path::Path
     }
 }
 
+/// The folders the apps' Open / Save windows start in follow a renamed or moved one. Whether any did. After a delete they stay: the
+/// window then takes the next folder it knows (`picker::start_folders`).
+fn dialog_folders_follow(s: &mut crate::settings::Settings, from: &std::path::Path, to: &std::path::Path) -> bool {
+    let mut changed = false;
+    for folder in s.dialog_folders.values_mut().chain(s.dialog_last_folders.values_mut()) {
+        if let Some([next]) = pins_after(&[PathBuf::from(&*folder)], from, Some(to)).as_deref() {
+            *folder = next.display().to_string();
+            changed = true;
+        }
+    }
+    changed
+}
+
 /// Everything in the settings that follows a folder: the pins, their names, the sidebar's folder groups and the folders of the
 /// projects that are not open. Whether any did.
 fn follow_in(s: &mut crate::settings::Settings, from: &std::path::Path, to: Option<&std::path::Path>) -> bool {
     let mut changed = crate::projects::follow(s, from, to);
+    if let Some(to) = to {
+        changed |= dialog_folders_follow(s, from, to);
+    }
     if let Some(next) = crate::sidebar_groups::after_move(&s.sidebar_groups, from, to) {
         s.sidebar_groups = next;
         changed = true;
@@ -1839,6 +1855,21 @@ mod pins_follow_tests {
 
     use super::pins_after;
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn the_folders_of_the_open_and_save_windows_follow_a_rename() {
+        let p = |name: &str| Path::new("top").join(name);
+        let folders = |list: [(&str, PathBuf); 2]| list.map(|(app, dir)| (app.to_string(), dir.display().to_string())).into();
+        let mut s = crate::settings::Settings {
+            dialog_folders: folders([("a.exe", p("a")), ("b.exe", p("ab"))]),
+            dialog_last_folders: folders([("a.exe", p("a").join("inner")), ("b.exe", p("b"))]),
+            ..Default::default()
+        };
+        assert!(!super::follow_in(&mut s, &p("a"), None), "deleted: kept");
+        assert!(super::follow_together(&mut s, &[(p("a"), p("b")), (p("b"), p("a"))]));
+        assert_eq!(s.dialog_folders, folders([("a.exe", p("b")), ("b.exe", p("ab"))]));
+        assert_eq!(s.dialog_last_folders, folders([("a.exe", p("b").join("inner")), ("b.exe", p("a"))]));
+    }
 
     #[test]
     fn a_pin_goes_with_its_folder_or_follows_it() {
