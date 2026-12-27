@@ -4833,26 +4833,7 @@ pub mod pane_picture {
     }
 }
 
-pub mod pe {
-    use std::path::Path;
-
-    #[derive(Debug, Clone, Default)]
-    pub struct PeInfo {
-        pub arch: &'static str,
-        pub version: Option<String>,
-        pub product: Option<String>,
-        pub company: Option<String>,
-        pub description: Option<String>,
-        pub product_version: Option<String>,
-        pub copyright: Option<String>,
-        pub original_filename: Option<String>,
-        pub language: Option<String>,
-        pub trademarks: Option<String>,
-        pub internal_name: Option<String>,
-    }
-
-    pub fn info(_path: &Path) -> Option<PeInfo> { None }
-}
+pub use crate::pe;
 
 pub mod portable {
     use std::path::{Path, PathBuf};

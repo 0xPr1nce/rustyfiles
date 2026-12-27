@@ -32,6 +32,7 @@ pub mod sftp;
 pub mod tr;
 pub mod mpegts;
 pub mod openwith;
+pub mod pe;
 pub mod platform;
 pub mod propcols;
 pub mod recent;
