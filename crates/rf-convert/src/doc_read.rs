@@ -327,6 +327,8 @@ pub fn plain(text: &str) -> Document {
 // ---------------------------------------------------------------------------------------------------------------------------
 
 struct MdCx<'a> {
+    /// The addresses given apart from their links and pictures (`[1]: https://…`), by label.
+    addresses: HashMap<String, String>,
     base: Option<&'a Path>,
     lost: Lost,
     /// How deep `md_blocks` is inside quotes and lists (a file of thousands of nested `>` must not overflow the stack).
@@ -343,10 +345,21 @@ pub fn markdown(text: &str, base: Option<&Path>) -> Document {
     let mut options = markdown::ParseOptions::gfm();
     options.constructs.frontmatter = true;
     let tree = markdown::to_mdast(&text, &options).unwrap_or_else(|_| Node::Root(markdown::mdast::Root { children: Vec::new(), position: None }));
-    let mut cx = MdCx { base, lost: Lost::default(), depth: 0 };
+    let mut cx = MdCx { addresses: HashMap::new(), base, lost: Lost::default(), depth: 0 };
+    md_addresses(&tree, &mut cx.addresses);
     let mut blocks = Vec::new();
     md_blocks(tree.children().map(|c| c.as_slice()).unwrap_or(&[]), &mut blocks, &mut cx);
     Document { blocks, notes: cx.lost.into_notes(), ..Document::default() }
+}
+
+fn md_addresses(node: &markdown::mdast::Node, out: &mut HashMap<String, String>) {
+    if let markdown::mdast::Node::Definition(d) = node {
+        // (the first of a label counts)
+        out.entry(d.identifier.clone()).or_insert_with(|| d.url.clone());
+    }
+    for c in node.children().into_iter().flatten() {
+        md_addresses(c, out);
+    }
 }
 
 fn md_blocks(nodes: &[markdown::mdast::Node], out: &mut Vec<Block>, cx: &mut MdCx) {
@@ -372,14 +385,19 @@ fn md_blocks_in(nodes: &[markdown::mdast::Node], out: &mut Vec<Block>, cx: &mut 
                 let mut style = Style::default();
                 let mut spans: Vec<Span> = Vec::new();
                 for c in &p.children {
-                    if let Node::Image(i) = c {
+                    let picture = match c {
+                        Node::Image(i) => Some((i.url.clone(), &i.alt)),
+                        Node::ImageReference(i) => cx.addresses.get(&i.identifier).map(|url| (url.clone(), &i.alt)),
+                        _ => None,
+                    };
+                    if let Some((url, alt)) = picture {
                         let before = tidy_spans(std::mem::take(&mut spans));
                         if !spans_blank(&before) {
                             out.push(Block::Para(before));
                         }
-                        match load_picture(&i.url, &i.alt, cx.base, &mut cx.lost) {
+                        match load_picture(&url, alt, cx.base, &mut cx.lost) {
                             Some(img) => out.push(Block::Image(img)),
-                            None if !i.alt.is_empty() => spans.push(Span::plain(format!("[{}]", i.alt))),
+                            None if !alt.is_empty() => spans.push(Span::plain(format!("[{alt}]"))),
                             None => {}
                         }
                     } else {
@@ -482,7 +500,10 @@ fn md_inline(nodes: &[markdown::mdast::Node], style: &mut Style, cx: &mut MdCx) 
                 let link = (!l.url.is_empty()).then(|| l.url.clone());
                 out.extend(md_inline(&l.children, &mut Style { link, ..style.clone() }, cx));
             }
-            Node::LinkReference(l) => out.extend(md_inline(&l.children, &mut style.clone(), cx)),
+            Node::LinkReference(l) => {
+                let link = cx.addresses.get(&l.identifier).filter(|url| !url.is_empty()).cloned();
+                out.extend(md_inline(&l.children, &mut Style { link, ..style.clone() }, cx));
+            }
             Node::Image(i) => {
                 if !i.alt.is_empty() {
                     out.push(style.span(&format!("[{}]", i.alt)));
@@ -1798,6 +1819,18 @@ mod tests {
         assert!(matches!(&d.blocks[4], Block::Quote(_)));
         assert!(matches!(&d.blocks[5], Block::Table { rows, header: true } if rows.len() == 2 && rows[1].len() == 2));
         assert!(matches!(&d.blocks[6], Block::Rule));
+    }
+
+    #[test]
+    fn markdown_links_and_pictures_by_label_find_their_address() {
+        let mut png = Cursor::new(Vec::new());
+        image::RgbaImage::new(3, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let text = format!("See [the docs][1] and [Home].\n\n![a dot][dot]\n\n[1]: https://a.com\n[home]: https://b.com\n[dot]: data:image/png;base64,{}\n", base64_encode(png.get_ref()));
+        let d = markdown(&text, None);
+        let Block::Para(p) = &d.blocks[0] else { panic!("{:?}", d.blocks) };
+        let links: Vec<_> = p.iter().filter_map(|s| s.link.as_deref().map(|l| (s.text.as_str(), l))).collect();
+        assert_eq!(links, [("the docs", "https://a.com"), ("Home", "https://b.com")]);
+        assert!(matches!(&d.blocks[1], Block::Image(i) if i.width == 3 && i.alt == "a dot"), "{:?}", d.blocks);
     }
 
     #[test]
