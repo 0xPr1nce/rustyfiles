@@ -1182,6 +1182,7 @@ impl Render for LeftIsland {
         let dragged = self.carry.as_ref().filter(|c| c.moving).map(|c| (c.index, c.target));
         let accent_rgb = cx.try_global::<super::look::Env>().map_or(0x0078D4, |e| e.accent);
         let accent: Hsla = rgb(accent_rgb).into();
+        let active_accent = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_active_accent);
         let launchers = (self.pins_n > 0)
             .then(|| super::host::middle_island_on(self.mon, cx).map(|m| m.read(cx).left_pins(24.0 * k * scale_factor)))
             .flatten()
@@ -1200,7 +1201,7 @@ impl Render for LeftIsland {
                     let mon = self.mon;
                     let (running, in_front) = (app.running(), app.active);
                     let (dw, dh) = super::look::running_dot_size(in_front);
-                    let dot = super::look::running_mark_color(pal, in_front, accent_rgb).hsla();
+                    let dot = super::look::running_mark_color(pal, in_front, accent_rgb, active_accent).hsla();
                     let pin_mag = mag_at(pins_base + i as f32 * (PIN + PIN_GAP) + PIN / 2.0);
                     let pk = k * pin_mag;
                     let face: AnyElement = match picture {

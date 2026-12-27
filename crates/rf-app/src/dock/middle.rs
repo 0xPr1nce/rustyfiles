@@ -2352,7 +2352,8 @@ impl Render for MiddleIsland {
                             };
                             let (color, size) = if running {
                                 let accent = cx.try_global::<look::Env>().map_or(0x0078D4, |e| e.accent);
-                                (look::running_mark_color(pal, wide, accent).hsla(), 1.0)
+                                let use_accent = cx.try_global::<Settings>().is_some_and(|s| s.dock_active_accent);
+                                (look::running_mark_color(pal, wide, accent, use_accent).hsla(), 1.0)
                             } else if let Some(phase) = mark {
                                 let (fade, size) = feedback::mark_look(phase);
                                 let mut c = pal.running_dot(false).hsla();
@@ -2542,7 +2543,8 @@ impl Render for MiddleIsland {
                             // a start that is on its way pulses; one that failed leaves a red mark that stays a moment
                             let (color, size) = if running {
                                 let accent = cx.try_global::<look::Env>().map_or(0x0078D4, |e| e.accent);
-                                (look::running_mark_color(pal, wide, accent).hsla(), 1.0)
+                                let use_accent = cx.try_global::<Settings>().is_some_and(|s| s.dock_active_accent);
+                                (look::running_mark_color(pal, wide, accent, use_accent).hsla(), 1.0)
                             } else if let Some(phase) = mark {
                                 let (fade, size) = feedback::mark_look(phase);
                                 let mut c = pal.running_dot(false).hsla();

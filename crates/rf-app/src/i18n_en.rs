@@ -757,6 +757,8 @@ pub const EN: &[(&str, &str)] = &[
     ("İkonların altında adlar", "Names under the icons"),
     ("Yazı rengi", "Text colour"),
     ("Pencere başlıkları, saat ve adlar bu renkte, tam opak yazılır. Varsayılan: Dock'un kendi rengi.", "Window titles, the clock and names are written in this color, fully opaque. Default: the Dock's own color."),
+    ("Etkin uygulamanın çizgisinde vurgu rengi", "Accent colour on the active app's mark"),
+    ("Öndeki pencerenin simgesinin altındaki çizgi Windows'un vurgu rengiyle çizilir.", "Draws the mark under the frontmost app's icon in Windows' accent colour."),
     ("Yazı boyutu", "Text size"),
     ("Klasörden çıkar", "Take out of the folder"),
     ("Yalnızca menüyü aç", "Only open the menu"),
