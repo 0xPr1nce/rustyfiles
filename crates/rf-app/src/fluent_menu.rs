@@ -1634,11 +1634,19 @@ impl MenuView {
                         return;
                     }
                 }
+                // nor has a button: the first letter of a name marks its row, and Enter runs it (issue 6470)
+                let hit = match hit {
+                    MnemonicMatch::None => {
+                        candidates.into_iter().flatten().find_map(|ch| first_letter_match(items, cur, ch)).map_or(MnemonicMatch::None, MnemonicMatch::Highlight)
+                    }
+                    hit => hit,
+                };
                 match hit {
                     MnemonicMatch::None => return,
                     MnemonicMatch::Activate(ix) => self.activate_as(lv, ix, true, window, cx),
                     MnemonicMatch::Highlight(ix) => {
                         self.hl = Some((lv, ix));
+                        self.scroll_of(lv).scroll_to_item(ix + usize::from(self.surface.glass()));
                         cx.notify();
                     }
                 }
@@ -2293,6 +2301,17 @@ fn mnemonic_candidates(key: &str, key_char: Option<&str>, ctrl: bool, platform: 
     }
 }
 
+/// The next selectable row whose name begins with `ch`, for a letter that is no row's own ("Python script(&1)" with P, issue 6470).
+/// The caller only marks it: a letter that did nothing before must not run "Delete" by surprise.
+fn first_letter_match(items: &[Item], current_hl: Option<usize>, ch: char) -> Option<usize> {
+    let begins = |item: &Item| match item {
+        Item::Action { enabled: true, label, .. } | Item::Sub { label, .. } => label.chars().find(|c| c.is_alphanumeric()).and_then(|c| c.to_lowercase().next()) == Some(ch),
+        _ => false,
+    };
+    let rows = || items.iter().enumerate().filter(|(_, item)| begins(item)).map(|(ix, _)| ix);
+    rows().find(|&ix| current_hl.is_some_and(|cur| ix > cur)).or_else(|| rows().next())
+}
+
 /// Matches `ch` against selectable items in one menu level, starting after `current_hl` when cycling duplicates.
 fn mnemonic_match(items: &[Item], current_hl: Option<usize>, ch: char) -> MnemonicMatch {
     let mut matches = Vec::new();
@@ -2315,7 +2334,7 @@ fn mnemonic_match(items: &[Item], current_hl: Option<usize>, ch: char) -> Mnemon
 
 #[cfg(test)]
 mod tests {
-    use super::{AfterClose, Capsule, Item, Menu, MenuIcon, Quick, quick_into_rows, split_tip, MnemonicMatch, after_close, capsule_target, expand_sides, level_height, level_scrolls, menu_put_away, mnemonic_candidates, mnemonic_match, popup_height, should_reactivate_menu_owner, without_stray_separators};
+    use super::{AfterClose, Capsule, Item, Menu, MenuIcon, Quick, quick_into_rows, split_tip, MnemonicMatch, after_close, capsule_target, expand_sides, first_letter_match, level_height, level_scrolls, menu_put_away, mnemonic_candidates, mnemonic_match, popup_height, should_reactivate_menu_owner, without_stray_separators};
 
     #[cfg(windows)]
     #[test]
@@ -2507,6 +2526,23 @@ mod tests {
         assert_eq!(mnemonic_match(&items, None, 'z'), MnemonicMatch::Highlight(4));
         assert_eq!(mnemonic_match(&items, Some(4), 'z'), MnemonicMatch::Highlight(5));
         assert_eq!(mnemonic_match(&items, Some(5), 'z'), MnemonicMatch::Highlight(4));
+    }
+
+    /// Issue 6470: "Python 脚本(&1)" is found by P too. The rows are walked in turn, a greyed one and a separator are passed over.
+    #[test]
+    fn a_letter_no_row_has_as_its_own_finds_the_names_that_begin_with_it() {
+        let items = vec![
+            Item::action("Python 脚本(1)", MenuIcon::None, |_, _| {}).mnemonic(Some('1')),
+            Item::Separator,
+            Item::action("Paste", MenuIcon::None, |_, _| {}).enabled(false),
+            Item::sub("PowerShell", MenuIcon::None, vec![]),
+            Item::action("脚本", MenuIcon::None, |_, _| {}),
+        ];
+        assert_eq!(first_letter_match(&items, None, 'p'), Some(0));
+        assert_eq!(first_letter_match(&items, Some(0), 'p'), Some(3));
+        assert_eq!(first_letter_match(&items, Some(3), 'p'), Some(0));
+        assert_eq!(first_letter_match(&items, None, '脚'), Some(4));
+        assert_eq!(first_letter_match(&items, None, 's'), None);
     }
 
     #[test]
