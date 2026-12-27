@@ -266,6 +266,26 @@ pub fn has_system_thumbnailer(path: &Path) -> bool {
     thumbnail_mime(path).is_some_and(|m| thumbnailer_for(m).is_some())
 }
 
+/// One word of an `Exec=` line with its codes filled in, each in its place: a file called "50%off.mp4" holds a "%o" of its own.
+fn fill_codes(word: &str, path: &str, uri: &str, out: &str, px: &str) -> String {
+    let mut filled = String::new();
+    let mut rest = word;
+    while let Some(at) = rest.find('%') {
+        filled.push_str(&rest[..at]);
+        let (value, len) = match rest[at + 1..].chars().next() {
+            Some('i') => (path, 2),
+            Some('u') => (uri, 2),
+            Some('o') => (out, 2),
+            Some('s') => (px, 2),
+            Some('%') => ("%", 2),
+            _ => ("%", 1),
+        };
+        filled.push_str(value);
+        rest = &rest[at + len..];
+    }
+    filled + rest
+}
+
 fn run_thumbnailer(path: &Path, px: u32) -> Option<image::RgbaImage> {
     let t = thumbnailer_for(thumbnail_mime(path)?)?;
     let out = private_dir()?.join(format!("{}-{:x}.png", std::process::id(), {
@@ -277,9 +297,7 @@ fn run_thumbnailer(path: &Path, px: u32) -> Option<image::RgbaImage> {
     let uri = uri_of(path);
     let args: Vec<String> = split_args(&t.exec)
         .into_iter()
-        .map(|a| {
-            a.replace("%i", &path.to_string_lossy()).replace("%u", &uri).replace("%o", &out.to_string_lossy()).replace("%s", &px.to_string()).replace("%%", "%")
-        })
+        .map(|a| fill_codes(&a, &path.to_string_lossy(), &uri, &out.to_string_lossy(), &px.to_string()))
         .collect();
     let (prog, rest) = args.split_first()?;
     let mut child = Command::new(prog).args(rest).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok()?;
@@ -431,6 +449,14 @@ mod tests {
         // the example of the thumbnail managing standard
         assert_eq!(md5_hex("file:///home/jens/photos/me.png"), "c6ee772d9e49320e97ec29a7eb5b1697");
         assert_eq!(uri_of(Path::new("/tmp/a b/ç (1).txt")), "file:///tmp/a%20b/%C3%A7%20(1).txt");
+    }
+
+    #[test]
+    fn a_percent_in_a_file_name_is_no_code() {
+        let fill = |word| fill_codes(word, "/v/50%off 100%.mp4", "file:///v/50%25off", "/t/1.png", "256");
+        assert_eq!(fill("%i"), "/v/50%off 100%.mp4");
+        assert_eq!(fill("--in=%u"), "--in=file:///v/50%25off");
+        assert_eq!((fill("%o").as_str(), fill("%sx%s").as_str(), fill("a%%b %q%").as_str()), ("/t/1.png", "256x256", "a%b %q%"));
     }
 
     #[test]
