@@ -84,6 +84,8 @@ mod zipwrite;
 
 pub use edit::{EditStats, Member, MemberChanged, add, add_clashes, add_with, create_dir, delete, is_editable, member, put_back, rename};
 pub use names::set_name_guess;
+#[cfg(not(windows))]
+pub use names::set_east_asian_names;
 pub use volume::volume_set;
 pub use winrar::{compress_rar, rar_exe};
 pub use collision::{CaseConflict, CollisionChoice, ConflictEntry, plan as plan_case_conflicts};
