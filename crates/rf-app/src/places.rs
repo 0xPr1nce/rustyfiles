@@ -1507,18 +1507,58 @@ pub fn addresses_follow(cx: &mut App, from: &std::path::Path, to: Option<&std::p
 }
 
 fn follow_path(cx: &mut App, from: &std::path::Path, to: Option<&std::path::Path>) {
-    // (the sidebar's folder groups follow it too)
-    crate::sidebar_groups::follow(cx, from, to);
-    pin_names_follow(cx, from, to);
-    // (and the folders of the projects that are not open)
     let mut after = cx.global::<crate::settings::Settings>().clone();
-    if crate::projects::follow(&mut after, from, to) {
+    if follow_in(&mut after, from, to) {
         crate::settings::update(cx, move |s| *s = after);
     }
-    let Some(list) = cx.global::<crate::settings::Settings>().pinned.clone() else { return };
-    if let Some(next) = pins_after(&list, from, to) {
-        crate::settings::update(cx, move |s| s.pinned = Some(next));
+}
+
+/// Everything in the settings that follows a folder: the pins, their names, the sidebar's folder groups and the folders of the
+/// projects that are not open. Whether any did.
+fn follow_in(s: &mut crate::settings::Settings, from: &std::path::Path, to: Option<&std::path::Path>) -> bool {
+    let mut changed = crate::projects::follow(s, from, to);
+    if let Some(next) = crate::sidebar_groups::after_move(&s.sidebar_groups, from, to) {
+        s.sidebar_groups = next;
+        changed = true;
     }
+    if let Some(next) = pin_names_after(&s.pinned_names, from, to) {
+        s.pinned_names = next;
+        changed = true;
+    }
+    if let Some(next) = s.pinned.as_ref().and_then(|list| pins_after(list, from, to)) {
+        s.pinned = Some(next);
+        changed = true;
+    }
+    changed
+}
+
+/// [`pins_follow`] for the (old, new) paths of one batch of renames.
+pub fn pins_follow_batch(cx: &mut App, pairs: &[(PathBuf, PathBuf)]) {
+    let mut after = cx.global::<crate::settings::Settings>().clone();
+    if follow_together(&mut after, pairs) {
+        crate::settings::update(cx, move |s| *s = after);
+    }
+}
+
+/// [`follow_in`] for the items of one batch, which may take each other's names (two that swap, numbers that shift by one): each goes
+/// to a name no item can have first, as the tags do (`TagStore::moved_together`).
+fn follow_together(s: &mut crate::settings::Settings, pairs: &[(PathBuf, PathBuf)]) -> bool {
+    use crate::workspace::network_pin;
+    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for (from, to) in pairs {
+        // (and what is pinned by an address, as in `addresses_follow`)
+        let addresses = network_pin::spellings(s, from).into_iter().map(|at| (at, network_pin::address(to).map_or_else(|| to.clone(), PathBuf::from)));
+        for (at, goal) in addresses.chain([(from.clone(), to.clone())]) {
+            let aside = at.with_file_name(format!("\0{}", moved.len()));
+            if follow_in(s, &at, Some(&aside)) {
+                moved.push((aside, goal));
+            }
+        }
+    }
+    for (aside, goal) in &moved {
+        follow_in(s, aside, Some(goal));
+    }
+    !moved.is_empty()
 }
 
 /// Whether the drives' space is read now: when a rustyfiles window has just come in front, or 10 s after the last reading while
@@ -1714,6 +1754,25 @@ mod pins_follow_tests {
         );
         assert_eq!(pins_after(&pins, Path::new(r"C:\a\Wor"), None), None, "a name that only starts the same is another folder");
         assert_eq!(pins_after(&pins, Path::new(r"E:\x"), None), None);
+    }
+
+    #[test]
+    fn pins_follow_a_batch_whose_folders_take_each_others_names() {
+        let p = |name: &str| Path::new("top").join(name);
+        let group = |folders| rf_settings::SidebarGroup { name: "g".into(), folders, folded: false };
+        let mut s = crate::settings::Settings {
+            pinned: Some(vec![p("a"), p("b").join("inner"), p("other")]),
+            pinned_names: vec![(p("a"), "First".into())],
+            sidebar_groups: vec![group(vec![p("b"), p("1")])],
+            ..Default::default()
+        };
+        // two that swap, and numbers that shift by one
+        let pairs = [("a", "b"), ("b", "a"), ("1", "2"), ("2", "3")].map(|(from, to)| (p(from), p(to)));
+        assert!(super::follow_together(&mut s, &pairs));
+        assert_eq!(s.pinned, Some(vec![p("b"), p("a").join("inner"), p("other")]));
+        assert_eq!(s.pinned_names, [(p("b"), "First".to_string())]);
+        assert_eq!(s.sidebar_groups[0].folders, [p("a"), p("2")]);
+        assert!(!super::follow_together(&mut s, &[(p("x"), p("y"))]), "nothing of it is pinned");
     }
 }
 

@@ -325,10 +325,7 @@ pub(crate) fn start_rename(cx: &mut App, title: String, work: impl FnOnce(&rf_wi
         Some(Box::new(move |_, cx| {
             let pairs = renamed.lock().unwrap();
             crate::tags::renamed(cx, &pairs);
-            // (one item: a batch does not take the pins along either)
-            if let [(from, to)] = pairs.as_slice() {
-                crate::places::pins_follow(cx, from, Some(to));
-            }
+            crate::places::pins_follow_batch(cx, &pairs);
         })),
     );
 }
