@@ -450,7 +450,8 @@ fn html_to_plain(html: &str) -> String {
             while out.ends_with([' ', '\t']) {
                 out.pop();
             }
-            if !out.is_empty() && !out.ends_with('\n') {
+            // (a second <br> in a row is the empty line it shows)
+            if !out.is_empty() && (name == "br" || !out.ends_with('\n')) {
                 out.push('\n');
             }
             // (a paragraph, heading or table ends with an empty line after it)
@@ -543,6 +544,12 @@ mod tests {
         assert_eq!(decode_text("çay".as_bytes()), "çay");
         assert_eq!(decode_text(&[0xFF, 0xFE, b'a', 0, 0xE7, 0]), "aç");
         assert_eq!(decode_text(&[0xFE, 0xFF, 0, b'a']), "a");
+    }
+
+    #[test]
+    fn two_line_breaks_in_a_page_leave_an_empty_line() {
+        assert_eq!(html_to_plain("a<br>b<br><br>c<br>\n<br/>d<br></p>e"), "a\nb\n\nc\n\nd\n\ne\n");
+        assert_eq!(html_to_plain("<br><br>a<br><br><br>b"), "a\n\nb\n");
     }
 
     #[test]
