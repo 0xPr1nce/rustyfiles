@@ -424,7 +424,8 @@ fn html_to_plain(html: &str) -> String {
             }
             out.push_str(word);
         }
-        if text.ends_with(char::is_whitespace) && !text.trim().is_empty() {
+        // (a space alone between two tags parts their words as well: `<b>one</b> <i>two</i>`)
+        if text.ends_with(char::is_whitespace) && !out.is_empty() && !out.ends_with([' ', '\n', '\t']) {
             out.push(' ');
         }
     };
@@ -669,6 +670,12 @@ mod tests {
         let back = convert_text(&md, TextFormat::Md, TextFormat::Txt, "t").unwrap();
         let want = "# not a heading\n- not a list\n1. not numbered\nsome *stars* and _under_ [box] <tag>\nnext line\n\nnew paragraph\n    indented\n";
         assert_eq!(back, want, "{md}");
+    }
+
+    #[test]
+    fn a_space_between_two_tags_keeps_their_words_apart() {
+        assert_eq!(html_to_plain("<p><b>one</b> <i>two</i>\n<a>three</a><b>four</b></p>\n<p> five</p>"), "one two threefour\n\nfive\n");
+        assert_eq!(html_to_plain("<tr> <td><b>1</b> </td> <td>2</td> </tr>\n<tr><td>3</td></tr>"), "1 \t2\n3\n");
     }
 
     #[test]
