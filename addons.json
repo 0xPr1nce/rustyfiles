@@ -58,6 +58,13 @@
           "sha256": "66b5f01604aa913284689a6b0c1111523c4d8317d47650232cf995a9fe50f805",
           "size": 28584004
         }
+      },
+      "locales": {
+        "zh-Hans": {
+          "summary": "云盘文件浏览与传输工具：基于 rclone，支持 Google Drive、OneDrive、Dropbox 等服务",
+          "description": "hyperdrive 是 rustyfiles 的云盘加载项，基于从 rclone.org 下载的 rclone（MIT 协议，由 Nick Craig-Wood 及 rclone 贡献者开发）。可在标签页中直接打开云盘文件夹，并在状态中心查看传输进度。移除 hyperdrive 时，你的账号仍会保留在独立的 rclone 配置中。",
+          "usage": "安装后在此处开启“显示 hyperdrive 账号”，添加账号即可在侧边栏中选择使用。"
+        }
       }
     },
     {
@@ -105,7 +112,14 @@
       "icon": "https://raw.githubusercontent.com/gelenmedya/hypersnip/main/assets/hypersnip-256.png",
       "summary": "Screen snips you can mark up before you copy them: arrows, shapes, text, numbers, blur and pixelate, spotlight, crop; short GIFs",
       "description": "A region, the window under the pointer or the whole screen, over every monitor. Before it is copied or saved, the snip stays editable: arrows, lines, rectangles, ellipses, text, pencil, marker, numbered markers, censoring (pixelate, blur or solid), spotlight, crop and a colour picker, with undo. The picture is drawn at the screen's real pixels and saved as PNG, JPEG or WebP. The toolbar's GIF button records the chosen region as a short GIF (3 to 30 seconds), saved and copied as a file. It grows from rustyfiles' built-in snip; pinning, history and text recognition come next.",
-      "usage": "Its settings (the Settings button, or Open in older rustyfiles versions) hold: where snips are saved, the format, a snip after a few seconds, a hotkey of its own, a switch that copies an area as soon as it is drawn, and what follows a snip: its notice, a Windows notification (a click on it opens the snip again) or nothing. After choosing an area, pick a tool on the bar beside it, then Copy or Save."
+      "usage": "Its settings (the Settings button, or Open in older rustyfiles versions) hold: where snips are saved, the format, a snip after a few seconds, a hotkey of its own, a switch that copies an area as soon as it is drawn, and what follows a snip: its notice, a Windows notification (a click on it opens the snip again) or nothing. After choosing an area, pick a tool on the bar beside it, then Copy or Save.",
+      "locales": {
+        "zh-Hans": {
+          "summary": "屏幕截图与标注工具：支持箭头、图形、文本、序号、模糊、马赛克、聚光灯、裁剪与短 GIF 录屏",
+          "description": "支持跨所有显示器截取任意区域、光标所在窗口或全屏。复制或保存前可直接编辑，支持箭头、直线、矩形、椭圆、文本、画笔、荧光笔、序号标注、遮挡（马赛克、模糊或纯色遮挡）、聚光灯、裁剪、取色器及撤销。画面按屏幕真实像素绘制，支持保存为 PNG、JPEG 或 WebP。\n\n工具栏的 GIF 按钮可将所选区域录制成 3 至 30 秒的短 GIF，保存并作为文件复制到剪贴板。基于 rustyfiles 内置截图演化而来，后续将加入固定到屏幕、历史记录与文本识别。",
+          "usage": "点击“设置”按钮（旧版 rustyfiles 中为“打开”）可配置保存文件夹、图片格式、延时截图、独立快捷键、框选后立即复制开关，以及截图后的行为（显示提示、Windows 通知或不提示，点击 Windows 通知可重新打开该截图）。框选区域后，在旁边的工具栏中选择工具，再点击复制或保存即可。"
+        }
+      }
     },
     {
       "id": "inalterm",
@@ -179,7 +193,14 @@
       "icon": "https://raw.githubusercontent.com/gelenmedya/rustyeq/v0.4.2/crates/eq-app/assets/rustyeq.ico",
       "summary": "A tone control for all of Windows: bass, treble, width and a parametric curve, with its own audio engine",
       "description": "Bass, treble, stereo width and as many bands on a fully parametric curve as you like, for everything Windows plays. Its own audio engine, written from scratch in Rust, runs inside Windows' audio path, so it adds no latency, and a change of tone crossfades without a click. Corrections for about 6,000 headphones (AutoEq) and 1,100 loudspeakers (spinorama.org) by name, by-ear tests for speakers and rooms, undo, and an MCP server for AI assistants. Works with Equalizer APO too, if you use it.",
-      "usage": "Open it with the Open button, then press \"Install rustyeq's engine\": Windows asks for administrator rights, and its sound stops for a moment while the audio service restarts. The engine menu (the dot in rustyeq's header) installs it on other outputs or removes it. The store updates this copy."
+      "usage": "Open it with the Open button, then press \"Install rustyeq's engine\": Windows asks for administrator rights, and its sound stops for a moment while the audio service restarts. The engine menu (the dot in rustyeq's header) installs it on other outputs or removes it. The store updates this copy.",
+      "locales": {
+        "zh-Hans": {
+          "summary": "Windows 全局音效调节工具：支持低音、高音、声场宽度与参数均衡曲线，自带音频引擎",
+          "description": "对 Windows 播放的全部音频生效，提供低音、高音、立体声宽度以及不限频段的全参数均衡曲线。内置用 Rust 从零编写的音频引擎，直接运行在 Windows 音频链路中，零额外延迟，切换音色平滑过渡无爆音。收录约 6,000 款耳机（AutoEq）与 1,100 款音箱（spinorama.org）的预设校准（支持按型号查找），提供音箱与房间听感校准测试、撤销功能及面向 AI 助手的 MCP 服务器，也兼容 Equalizer APO。",
+          "usage": "点击“打开”启动程序，再点击“Install rustyeq's engine”。Windows 会请求管理员权限，重启音频服务期间声音会短暂中断。点击 rustyeq 标题栏的圆点打开引擎菜单，可安装到其他输出设备或移除引擎。由加载项商店统一更新。"
+        }
+      }
     },
     {
       "id": "rustyisland",
@@ -200,7 +221,14 @@
       },
       "summary": "A notch at the top of the screen: Windows notifications, music controls and a clipboard history",
       "description": "A notch or pill at the top edge of the screen that opens when you hover it. Windows toasts appear in it, what is playing shows with play/pause, previous, next and a progress bar, and the clipboard history lives there with pins (click an entry to copy it again). It hides while a program is full screen, and optionally while a window is maximized. The clipboard history stays in memory unless you turn on keeping it, and copies that password managers mark as sensitive are never recorded. For a website's notification it looks up the site and the browser's saved icon in Windows' notification database, and only fetches the icon from the site if none was saved. Nothing you copy, play or receive is sent anywhere.",
-      "usage": "Install it, then Open it. Hover the top edge of the screen. To avoid seeing each notification twice, turn off Windows' own banners: Settings > System > Notifications; the island's own settings have a Sound switch if you still want to hear them. Windows asks once to let it read notifications. Settings are in %APPDATA%\\rustyisland\\settings.toml."
+      "usage": "Install it, then Open it. Hover the top edge of the screen. To avoid seeing each notification twice, turn off Windows' own banners: Settings > System > Notifications; the island's own settings have a Sound switch if you still want to hear them. Windows asks once to let it read notifications. Settings are in %APPDATA%\\rustyisland\\settings.toml.",
+      "locales": {
+        "zh-Hans": {
+          "summary": "屏幕顶部灵动岛：聚合 Windows 通知、音乐控制与剪贴板历史",
+          "description": "位于屏幕顶部的刘海或胶囊浮窗，鼠标悬停即可展开。支持显示 Windows 通知、当前播放的媒体（含播放/暂停、切歌与进度条），以及带置顶功能的剪贴板历史（点击条目即可再次复制）。\n\n全屏应用运行时自动隐藏，也可设置为窗口最大化时隐藏。除非手动开启保存，剪贴板历史仅暂存于内存，且密码管理器标记为敏感的内容绝不会被记录。对于网站通知，会优先从 Windows 通知数据库查找已保存的站点与浏览器图标，仅在缺失时才向网站拉取图标。你复制、播放或接收的任何内容都不会上传到任何地方。",
+          "usage": "安装后点击“打开”，将鼠标悬停在屏幕顶部边缘即可展开。为避免重复看到通知，请在“设置 > 系统 > 通知”中关闭 Windows 自带横幅；如需保留提示音，可在浮岛设置中开启声音开关。首次运行时，Windows 会请求一次读取通知权限。配置文件位于 %APPDATA%\\rustyisland\\settings.toml。"
+        }
+      }
     },
     {
       "id": "rfquickshare",
@@ -227,7 +255,14 @@
         "https://raw.githubusercontent.com/ilryz/rfquickshare/v0.5.0/docs/light.png",
         "https://raw.githubusercontent.com/ilryz/rfquickshare/v0.5.0/docs/options.png",
         "https://raw.githubusercontent.com/ilryz/rfquickshare/v0.5.0/docs/send.png"
-      ]
+      ],
+      "locales": {
+        "zh-Hans": {
+          "summary": "与附近 Android 设备互传文件、文件夹与剪贴板文本（适用于 Windows 11 x64）",
+          "description": "Quick Share 通过蓝牙和 mDNS 发现附近设备。搜索或接收时会开启 TCP 监听端口，Windows 防火墙可能会提示允许访问。为加快传输速度，Quick Share 可能会开启 Windows 移动热点或加入手机的 Wi-Fi 网络。文件夹会打包为 ZIP 文件传输。接收模式开启后默认持续 10 分钟（也可随时手动关闭），每次接收均需手动确认。该实验性客户端基于 rquickshare，已在 Windows 11 x64 本地测试，尚未在实体 Android 设备上完成验证。两个程序均未经过数字签名。",
+          "usage": "打开面板，将文件或文件夹拖入并选择附近设备。如需接收，先在设置中确认保存位置与持续时间，开启接收并核对验证码。关闭面板后仍可在后台继续接收。更新前请先停止接收并完成当前传输。"
+        }
+      }
     },
     {
       "id": "notchi",
@@ -253,7 +288,14 @@
       "icon": "https://github.com/NiAlCa/notchi/releases/download/v0.2.0/notchi-256.png",
       "summary": "A living notch at the top of the screen: music and video with lyrics, clipboard history, Pomodoro, to-dos, a shelf for files and system HUDs",
       "description": "A notch at the top edge of the screen that opens when you hover it. Music shows the cover, controls, volume and synced lyrics, looked up on LRCLIB only when you open them. A video, also one in the browser, shows its thumbnail, 10 seconds back and forward and a button that brings its window to the front. The clipboard history keeps the text you copy, with pins; copies that password managers mark as private are never recorded, and it stays in memory unless you choose to keep it. There is a Pomodoro timer, a water reminder, to-dos with a month planner, a shelf where you drop files to carry them, the battery of your wireless devices, and HUDs for volume, brightness, Caps Lock and keyboard language. It hides while a program is full screen. Frost and Liquid glass styles, or one that follows rustyfiles' own backdrop and accent. It draws nothing while nothing moves: 0 % CPU at rest. Nothing else leaves the PC. In English and Spanish, with the language and light or dark look of rustyfiles (or of Windows); both can be changed in its Settings.",
-      "usage": "Install it, then Open it. The first time it asks, on the notch, whether to start with Windows; nothing is set until you answer. Hover the top edge of the screen; the wheel or the dots change pages. Open again (or run notchi.exe --settings) for Settings; notchi.exe --quit closes it. Pressing Open after an update replaces the running version. It never updates itself: rustyfiles does. Settings and data are in %APPDATA%\\Notchi."
+      "usage": "Install it, then Open it. The first time it asks, on the notch, whether to start with Windows; nothing is set until you answer. Hover the top edge of the screen; the wheel or the dots change pages. Open again (or run notchi.exe --settings) for Settings; notchi.exe --quit closes it. Pressing Open after an update replaces the running version. It never updates itself: rustyfiles does. Settings and data are in %APPDATA%\\Notchi.",
+      "locales": {
+        "zh-Hans": {
+          "summary": "屏幕顶部灵动岛：音乐歌词、视频控制、剪贴板历史、番茄钟、待办、文件中转架与系统 HUD",
+          "description": "位于屏幕顶部的刘海浮窗，鼠标悬停即可展开。音乐卡片显示封面、控制按钮、音量与同步歌词（仅在打开歌词时从 LRCLIB 查询）。视频（含浏览器内视频）显示缩略图、快退/快进 10 秒及一键置顶对应窗口的按钮。剪贴板历史保存复制的文本并支持置顶，密码管理器标记为私密的内容绝不记录，除非手动开启保存，否则仅暂存于内存。\n\n内置番茄钟、喝水提醒、带月视图规划的待办事项、可拖放暂存文件的中转架、无线设备电量显示，以及音量、亮度、Caps Lock 与键盘语言 HUD。\n\n全屏程序运行时自动隐藏。提供磨砂玻璃、液态玻璃或跟随 rustyfiles 背景与主题色的样式。静止时不进行重绘，闲置时 CPU 占用为 0%。除歌词查询外，无任何数据离开本机。界面支持英语和西班牙语，默认跟随 rustyfiles（或 Windows）的语言与深浅色外观，也可在设置中单独修改。",
+          "usage": "安装后点击“打开”。首次启动会在刘海上询问是否随 Windows 启动，在你选择前不会修改任何启动项。鼠标悬停屏幕顶部即可展开，使用鼠标滚轮或点击底部圆点可切换页面。再次点击“打开”（或运行 notchi.exe --settings）可进入设置；运行 notchi.exe --quit 可退出。更新后点击“打开”会替换正在运行的旧版本。本加载项不会自行更新，由 rustyfiles 统一管理更新。设置与数据保存在 %APPDATA%\\Notchi。"
+        }
+      }
     },
     {
       "id": "rustygroups",
@@ -279,7 +321,14 @@
       "screenshots": [
         "https://raw.githubusercontent.com/k1rkman/rustygroups/v0.10.0/assets/zones.png",
         "https://raw.githubusercontent.com/k1rkman/rustygroups/v0.10.0/assets/look.png"
-      ]
+      ],
+      "locales": {
+        "zh-Hans": {
+          "summary": "桌面图标分区整理工具：支持自定义命名分组，或直接在桌面展示指定文件夹",
+          "description": "在桌面上创建自定义分区，用于分组收纳快捷方式、文件与系统图标，或直接展示某个文件夹的内容。分组后的文件仍留在“桌面”文件夹中：分区只是在显示时将它们在原桌面隐藏，关闭分区后即恢复原位。每个分区可独立设置名称、透明度与位置，支持吸附屏幕边缘及其他分区、双击标题栏卷起，以及鼠标移入前自动隐藏。图标大小与桌面一致，并按你的拖放顺序排列。\n\n分区始终位于 rustyfiles（或文件资源管理器）桌面之上、其他所有窗口之下，按下 Win+D 显示桌面后依然保持可见。运行时会实时同步 rustyfiles 的外观：主题、配色、主题色、字体、字号、语言（英语或罗马尼亚语）及窗口材质（含 HyperGlass；毛玻璃效果仅实时读取当前屏幕画面用于绘制，绝不保存或上传）。完全不联网。",
+          "usage": "安装后点击“打开”即可看到第一个空分区。将桌面图标拖入即可收纳；“此电脑”“回收站”及所有用户共享的快捷方式可通过右键“从桌面添加”加入。拖动标题栏可移动分区，拖动边缘可调整大小，双击标题栏可卷起。右键菜单包含其余全部操作：新建分区、重命名、透明度、显示文件夹、随 Windows 启动（默认关闭）与关闭。再次点击“打开”可显示已隐藏的分区。添加所有用户共享的快捷方式时，需授予一次管理员权限。配置文件位于 %APPDATA%\\rustygroups。"
+        }
+      }
     },
     {
       "id": "rustywallpaper",
@@ -307,7 +356,14 @@
         "https://raw.githubusercontent.com/pham-noah/rustywallpaper/v0.6.0/docs/screenshots/studio-displays.png",
         "https://raw.githubusercontent.com/pham-noah/rustywallpaper/v0.6.0/docs/screenshots/studio-performance.png"
       ],
-      "uninstall": "--uninstall"
+      "uninstall": "--uninstall",
+      "locales": {
+        "zh-Hans": {
+          "summary": "动态桌面壁纸：支持视频、图片、GIF、网页与 Wallpaper Engine 场景，内置壁纸库与控制面板",
+          "description": "RustyWallpaper 可在桌面渲染动态壁纸：支持视频、静态图片、GIF 与幻灯片、网页，以及 Wallpaper Engine 场景（.pkg 包或 scene.json 项目文件夹）。单个文件只需一个解码器即可同步输出到所有显示器，支持淡入淡出或圆形展开切换效果，每台显示器均可独立指定壁纸或播放列表。\n\n内置控制面板提供壁纸库（含搜索、筛选、收藏与播放列表）、全局快捷键全屏选择器、31 款桌面小组件、昼夜切换、画面调节、音频响应场景，以及带画质预设和实时性能监控的性能页。同时兼容 Windows 文件资源管理器与 rustyfiles Shell 模式。当前版本为 0.6.0。",
+          "usage": "安装后点击“打开”启动控制面板，引擎会随之启动并加载壁纸库中的壁纸。点击“+ Add”或将文件/文件夹拖入窗口，再点击“Apply”即可应用所选壁纸。偏好设置中的检查更新仅提示新版本，不会自动下载。"
+        }
+      }
     },
     {
       "id": "rustycursor",
@@ -329,7 +385,14 @@
       "icon": "https://github.com/LQuatre/rustycursor/releases/download/v0.1.2/rustycursor-256.png",
       "summary": "Cursor packs for Windows in one click, with their authors and sources",
       "description": "A gallery of cursor packs, each with its author, licence and source. Hover a pack to try its arrow before you install it. Applies a pack without administrator rights, imports your own from a zip or a folder, puts your earlier cursors back, and can follow Windows' light and dark theme. Packs are downloaded from their authors' GitHub releases and checked by SHA-256. The program is unsigned.",
-      "usage": "Install it, then Open it. Removing it restores your earlier cursors automatically (or use Restore at any time)."
+      "usage": "Install it, then Open it. Removing it restores your earlier cursors automatically (or use Restore at any time).",
+      "locales": {
+        "zh-Hans": {
+          "summary": "Windows 鼠标指针主题库：一键切换，清晰标明作者与来源",
+          "description": "汇集多款鼠标指针主题并标明作者、许可证与来源。安装前将鼠标悬停在主题上即可实时预览指针效果。无需管理员权限即可应用主题，支持从 zip 或文件夹导入自定义指针、一键还原原有指针，并可随 Windows 深浅色主题自动切换。主题包从作者的 GitHub Releases 下载并通过 SHA-256 校验。程序未经过数字签名。",
+          "usage": "安装后点击“打开”即可使用。移除加载项时会自动还原你原有的指针（也可随时点击“Restore”还原）。"
+        }
+      }
     },
     {
       "id": "wave",
@@ -352,7 +415,16 @@
       "summary": "RGB lighting for Windows",
       "description": "RGB lighting for Windows with built-in effects. It writes to the hardware of motherboards, memory and graphics cards you switch on; memory lighting needs PawnIO (a kernel driver you install) and administrator rights. It uses the network only when you ask Studio to make an effect: the text you type goes to Gemini, or to Claude Code if you choose that.",
       "usage": "Open it, then switch devices on in Devices. Settings are in %LOCALAPPDATA%\\WaveOpen.",
-      "screenshots": ["https://raw.githubusercontent.com/itszspikey-dotcom/wave/main/assets/screenshot.jpg"]
+      "screenshots": [
+        "https://raw.githubusercontent.com/itszspikey-dotcom/wave/main/assets/screenshot.jpg"
+      ],
+      "locales": {
+        "zh-Hans": {
+          "summary": "Windows RGB 灯光控制工具",
+          "description": "自带多种灯效的 Windows RGB 灯光控制工具，可直接向已启用的主板、内存和显卡硬件写入灯效；内存灯效需要安装内核驱动 PawnIO 及管理员权限。仅在你使用“Studio”生成灯效时联网：输入的文本会发送至 Gemini，或发送至你选择的 Claude Code。",
+          "usage": "打开程序后在“Devices”中启用对应设备。配置文件位于 %LOCALAPPDATA%\\WaveOpen。"
+        }
+      }
     },
     {
       "id": "rustynotes",
@@ -379,7 +451,14 @@
       "uninstall": "--uninstall",
       "summary": "Write plain text and Markdown notes in a floating editor with instant search.",
       "description": "Search local notes by title or content, edit Markdown tables and links, or use the simple editor. Auto-save applies only to the notes folder. RustyNotes follows the RustyFiles appearance, including HyperGlass. Windows startup is optional. The app is unsigned and sends no telemetry or notes over the network.",
-      "usage": "Select Open, then press Win+Shift+N to hide or show RustyNotes. Use Ctrl+O to open a file, Ctrl+S to save, Ctrl+K for commands and Ctrl+, for Preferences. To exit, choose Quit from the tray menu."
+      "usage": "Select Open, then press Win+Shift+N to hide or show RustyNotes. Use Ctrl+O to open a file, Ctrl+S to save, Ctrl+K for commands and Ctrl+, for Preferences. To exit, choose Quit from the tray menu.",
+      "locales": {
+        "zh-Hans": {
+          "summary": "悬浮式纯文本与 Markdown 笔记编辑器，支持即时搜索",
+          "description": "可按标题或正文搜索本地笔记，支持编辑 Markdown 表格与链接，也可切换为简洁编辑模式。自动保存仅对笔记文件夹生效。RustyNotes 会跟随 RustyFiles 的外观（含 HyperGlass），并可选随 Windows 启动。程序未经过数字签名，不发送任何遥测数据，也不会将笔记上传到网络。",
+          "usage": "点击“打开”启动后，按 Win+Shift+N 可隐藏或显示 RustyNotes。使用 Ctrl+O 打开文件，Ctrl+S 保存，Ctrl+K 打开命令面板，Ctrl+, 打开偏好设置。如需退出，请在托盘菜单中选择“Quit”。"
+        }
+      }
     },
     {
       "id": "atonacht",
@@ -405,7 +484,14 @@
         "https://raw.githubusercontent.com/pham-noah/atonacht-revival/v0.1.7/docs/screenshots/addon-home-dark.png",
         "https://raw.githubusercontent.com/pham-noah/atonacht-revival/v0.1.7/docs/screenshots/addon-home-light.png"
       ],
-      "uninstall": "--uninstall"
+      "uninstall": "--uninstall",
+      "locales": {
+        "zh-Hans": {
+          "summary": "原生 Rust Markdown 笔记工具：直接管理本地文件夹，支持待办、白板与版本历史",
+          "description": "Atonacht 将每篇笔记以普通 .md 文件保存在磁盘文件夹中，并提供待办事项、数据库、笔记内嵌白板（兼容 .excalidraw 文件）与版本历史。电脑上的任意文件夹都可原地添加，单独打开的 Markdown 文件也会直接原地编辑。界面语言为英语。联网行为仅包括：加载笔记中的网络图片（可在“Settings > Network & Privacy”中关闭）、向你配置的仓库进行 GitHub 同步，以及更新检查（通过 RustyFiles 启动时会自动关闭，改由 RustyFiles 统一更新）。",
+          "usage": "安装后点击“打开”，首次启动会打开“文档”中的笔记文件夹并附带入门指南；若此前使用过，则会直接打开原有笔记库。可通过“File”菜单添加文件夹。设置保存在“设置”与笔记库的 .atonacht 文件夹中，笔记始终以普通文件留在原位置。"
+        }
+      }
     },
     {
       "id": "wyspa",
@@ -431,7 +517,14 @@
       "screenshots": [
         "https://raw.githubusercontent.com/DrQwerciaks/wyspa/v0.1.0/assets/music.png",
         "https://raw.githubusercontent.com/DrQwerciaks/wyspa/v0.1.0/assets/files.png"
-      ]
+      ],
+      "locales": {
+        "zh-Hans": {
+          "summary": "贴合 rustyfiles 风格的顶部灵动岛：音乐歌词、磁盘与文件夹、传输进度、文件中转架、剪贴板等",
+          "description": "位于屏幕顶部的胶囊浮窗，鼠标悬停即可展开。会实时同步 rustyfiles 的配色、主题色、字体、字号、语言与 HyperGlass 效果。音乐页带大尺寸封面、音量与同步歌词；文件页展示磁盘驱动器、置顶文件夹（点击在 rustyfiles 中打开）及进行中的复制进度；此外还提供文件中转架、剪贴板历史、日历、笔记、天气与计时器、截图与格式转换、通知以及快捷控制，更多标签页可在设置中开启。\n\n全屏程序运行时自动隐藏。联网仅用于：向 LRCLIB 查询歌词（标题与艺人）、在“Widgets”标签页向 Open-Meteo 查询你输入的地点天气、通过链接订阅的日历，以及手动开启壁纸标签页时的壁纸拉取（Bing、Wallhaven、Lorem Picsum）。基于 Rover1218 的 PixelPerch（MIT）构建。",
+          "usage": "安装后点击“打开”，将鼠标悬停在屏幕顶部边缘即可展开。右键点击浮岛或再次点击“打开”可进入设置，其中也包含随 Windows 启动选项（默认关闭）。设置与数据保存在 %APPDATA%\\Wyspa。"
+        }
+      }
     },
     {
       "id": "brimsy",
@@ -458,7 +551,14 @@
       "icon": "https://github.com/LucasDelcloo/brimsy/releases/download/v0.8.0/brimsy-256.png",
       "summary": "A living notch with mascots: music and lyrics, clipboard, timers, to-dos, a file shelf, system HUDs and what your AI helpers are doing",
       "description": "A notch at the top edge of the screen that opens when you hover it. Music shows the cover, controls, volume and synced lyrics, looked up on LRCLIB only when you open them. A video, also one in the browser, shows its thumbnail, 10 seconds back and forward and a button that brings its window to the front. The clipboard history keeps the text and the images you copy, with pins; copies that password managers mark as private are never recorded, and it is gone when Brimsy closes unless you choose to keep it. There is a Pomodoro timer, a water reminder, to-dos with a month planner, a shelf where you drop files to carry them, the battery of your wireless devices, and HUDs for volume, brightness, Caps Lock and keyboard language. Four mascots can live on the closed notch, in the colors and with the names you give them. Connect Claude Code, Codex, Cursor, GitHub Copilot or another AI helper in its Settings, and a mascot shows what each one is doing and tells you when it is done or needs you. An Agents page, off until you turn it on, shows how full their conversations are, the limits of your plan and the tokens used. If you switch it on, the top row of the open notch is a taskbar with Start, a search field, the system icons, a clock and the notifications, and the network, sound, battery and calendar open right in the notch. App notifications can appear there too: that keeps the Do not disturb of Windows on until you switch it off, close Brimsy or remove it. It hides while a program is full screen. It follows the theme, colors, font, text size, backdrop and language of rustyfiles at once; with HyperGlass, its Settings window is drawn with it. Nothing leaves the PC but the lyrics lookups and, if you switch them on, a check for new versions and Claude Code asking for its own limits. In English, Spanish, Dutch, German and French.",
-      "usage": "Install it, then Open it. The first time it asks, on the notch, whether to start with Windows; nothing is set until you answer. Hover the top edge of the screen; the wheel, a two-finger swipe or the dots change pages. Open again (or run brimsy.exe --settings) for Settings; brimsy.exe --quit closes it. Pressing Open after an update replaces the running version. It never updates itself: rustyfiles does. Remove also takes away its start with Windows and its links to AI helpers. Settings and data stay in %APPDATA%\\Brimsy."
+      "usage": "Install it, then Open it. The first time it asks, on the notch, whether to start with Windows; nothing is set until you answer. Hover the top edge of the screen; the wheel, a two-finger swipe or the dots change pages. Open again (or run brimsy.exe --settings) for Settings; brimsy.exe --quit closes it. Pressing Open after an update replaces the running version. It never updates itself: rustyfiles does. Remove also takes away its start with Windows and its links to AI helpers. Settings and data stay in %APPDATA%\\Brimsy.",
+      "locales": {
+        "zh-Hans": {
+          "summary": "带桌面萌宠的灵动岛：音乐歌词、剪贴板、计时器、待办、文件中转架、系统 HUD 与 AI 助手状态",
+          "description": "位于屏幕顶部的刘海浮窗，鼠标悬停即可展开。音乐页显示封面、播放控制、音量与同步歌词（仅打开歌词时向 LRCLIB 查询）。视频（含浏览器视频）显示缩略图、快退/快进 10 秒及一键置顶原窗口的按钮。剪贴板历史保存复制的文本与图片并支持置顶，密码管理器标记为私密的内容绝不记录，除非手动开启保留，否则关闭 Brimsy 后即清空。内置番茄钟、喝水提醒、带月视图规划的待办事项、可拖放暂存文件的中转架、无线设备电量，以及音量、亮度、Caps Lock 与键盘语言 HUD。\n\n收起状态的刘海上可养四只自定义颜色与名字的萌宠；在设置中连接 Claude Code、Codex、Cursor、GitHub Copilot 等 AI 助手后，萌宠会实时展示各自的工作状态，并在完成或需要你介入时提醒。手动开启“Agents”页面后，还可查看各对话占用进度、套餐额度与 Token 用量。\n\n开启任务栏模式后，展开的刘海顶栏会变成任务栏，包含开始菜单、搜索框、系统图标、时钟与通知，网络、声音、电池与日历可直接在刘海内展开。应用通知也可在此显示（开启期间会保持 Windows 勿扰模式，直至关闭该选项、退出或移除 Brimsy）。\n\n全屏程序运行时自动隐藏，并即时跟随 rustyfiles 的主题、配色、字体、字号、背景与语言（在 HyperGlass 模式下设置窗口也会使用该效果）。除歌词查询外，仅在手动开启时进行新版本检查或查询 Claude Code 额度。界面支持英语、西班牙语、荷兰语、德语和法语。",
+          "usage": "安装后点击“打开”。首次启动会在刘海上询问是否随 Windows 启动，在你选择前不会修改任何启动项。鼠标悬停屏幕顶部即可展开，使用鼠标滚轮、双指滑动或点击底部圆点可切换页面。再次点击“打开”（或运行 brimsy.exe --settings）可进入设置；运行 brimsy.exe --quit 可退出。更新后点击“打开”会替换正在运行的旧版本。本加载项不会自行更新，由 rustyfiles 统一管理更新。移除时会一并清理开机自启及 AI 助手关联。设置与数据保存在 %APPDATA%\\Brimsy。"
+        }
+      }
     },
     {
       "id": "rustysweep",
