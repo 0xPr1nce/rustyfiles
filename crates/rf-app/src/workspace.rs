@@ -6091,7 +6091,7 @@ impl Workspace {
                 }
             }
         }
-        let bookmarks = crate::bookmarks::items(cx);
+        let bookmarks = (*crate::bookmarks::items(cx)).clone();
         let recent = crate::folder_history::snapshot();
         let (index_on, include_hidden) = {
             let st = cx.global::<crate::settings::Settings>();
