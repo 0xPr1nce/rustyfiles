@@ -1361,7 +1361,7 @@ fn transfer_now(
                     None => &no_ask,
                 };
                 let Some(plan) = plan_upload(&sources, &dest, &there, &same, ask) else { return Ok(false) };
-                let Some(sent) = upload_planned(plan, &t.cancel, |s, name| rf_win::remote::upload_tree_as(s, &url, name))? else { return Ok(false) };
+                let Some(sent) = upload_planned(plan, &t, |s, name| rf_win::remote::upload_tree_as(s, &url, name))? else { return Ok(false) };
                 // (a move takes away here only what went up: what was skipped stays)
                 if kind == Transfer::Move && !sent.is_empty() {
                     fileops::delete(&sent, false)?;
@@ -2251,18 +2251,21 @@ fn plan_upload(
 /// went up; a move then takes nothing away here.
 fn upload_planned(
     plan: Vec<(std::path::PathBuf, String)>,
-    cancel: &AtomicBool,
+    t: &Tracker,
     mut upload: impl FnMut(&std::path::Path, &str) -> std::io::Result<()>,
 ) -> std::io::Result<Option<Vec<std::path::PathBuf>>> {
+    // We upload one file or folder at a time. Count only what is left after Skip (#3412).
+    let total = plan.len() as u32;
     let mut sent = Vec::new();
     for (s, name) in plan {
-        if cancel.load(Ordering::Relaxed) {
+        if t.cancel.load(Ordering::Relaxed) {
             return Ok(None);
         }
+        (t.on_progress)(total, sent.len() as u32, Some(name.clone()));
         upload(&s, &name)?;
         sent.push(s);
     }
-    Ok((!cancel.load(Ordering::Relaxed)).then_some(sent))
+    Ok((!t.cancel.load(Ordering::Relaxed)).then_some(sent))
 }
 
 /// What happens to the files whose names are taken where an archive is extracted: the question a copy asks, or what Settings says
@@ -3579,20 +3582,42 @@ mod tests {
     }
 
     #[test]
+    fn an_upload_reports_the_current_name_and_only_finished_items() {
+        use super::{AtomicBool, Tracker, upload_planned};
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tracker = Tracker::new(Box::new(move |total, done, name| {
+            tx.send((total, done, name.unwrap())).unwrap();
+        }), AtomicBool::new(false).into());
+        let plan = vec![("a".into(), "a (2)".into()), ("b".into(), "b".into()), ("c".into(), "c".into())];
+        let result = upload_planned(plan, &tracker, |_, name| {
+            let (total, done, current) = rx.try_recv().unwrap();
+            assert_eq!(current, name);
+            assert_eq!((total, done), (3, if name == "a (2)" { 0 } else { 1 }));
+            if name == "b" {
+                return Err(std::io::ErrorKind::PermissionDenied.into());
+            }
+            Ok(())
+        });
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+        assert!(rx.try_recv().is_err(), "no progress past the failed file");
+    }
+
+    #[test]
     fn a_cancelled_upload_stops_and_leaves_a_move_nothing_to_delete() {
-        use super::{AtomicBool, upload_planned};
+        use super::{AtomicBool, Tracker, upload_planned};
+        let tracker = || Tracker::new(Box::new(|_, _, _| {}), AtomicBool::new(false).into());
         let plan = || vec![("a".into(), "a".into()), ("b".into(), "b".into())];
         for cancel_at in ["a", "b"] {
-            let (cancel, mut up) = (AtomicBool::new(false), Vec::new());
-            let sent = upload_planned(plan(), &cancel, |_, name| {
+            let (t, mut up) = (tracker(), Vec::new());
+            let sent = upload_planned(plan(), &t, |_, name| {
                 up.push(name.to_string());
-                cancel.store(name == cancel_at, Ordering::Relaxed);
+                t.cancel.store(name == cancel_at, Ordering::Relaxed);
                 Ok(())
             });
             assert_eq!(sent.unwrap(), None);
             assert_eq!(up.last().map(String::as_str), Some(cancel_at), "nothing after it is sent");
         }
-        assert_eq!(upload_planned(plan(), &AtomicBool::new(false), |_, _| Ok(())).unwrap().unwrap().len(), 2);
+        assert_eq!(upload_planned(plan(), &tracker(), |_, _| Ok(())).unwrap().unwrap().len(), 2);
     }
 
     #[test]
