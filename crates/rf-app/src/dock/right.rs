@@ -1135,14 +1135,12 @@ fn filled_bolt(color: Hsla, size: f32) -> gpui::AnyElement {
     .into_any_element()
 }
 
-/// Whether the right island needs continuous input-language polling (its button is visible or HyperIsland announces switches, and not hidden by fullscreen).
+/// Whether the right island needs continuous input-language polling: HyperIsland announces a switch, over a full-screen window
+/// too, or the button is there and no full-screen window hides it.
 fn language_poll_needed(mon: MonId, cx: &App) -> bool {
-    if super::host::is_fullscreen_on(mon, cx) {
-        return false;
-    }
-    cx.try_global::<crate::settings::Settings>().is_none_or(|s| {
-        !status_order::is_hidden(&s.dock_status_hidden, Status::Language) || s.dock_hyperisland
-    })
+    let hidden = super::host::is_fullscreen_on(mon, cx);
+    cx.try_global::<crate::settings::Settings>()
+        .is_none_or(|s| s.dock_hyperisland || (!hidden && !status_order::is_hidden(&s.dock_status_hidden, Status::Language)))
 }
 
 /// The input language as the island reads it. `RUSTYFILES_DOCK_LANG=ENG` stands in for a second keyboard layout on a PC that has one,

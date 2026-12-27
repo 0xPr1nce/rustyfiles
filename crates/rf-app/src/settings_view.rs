@@ -120,7 +120,8 @@ struct Ui {
     searched: Option<Searched>,
     /// Cached result of [`collect`] keyed by `(lang, settings::changes(), addons::CHANGES)` so search/filter renders avoid
     /// rebuilding all settings pages on every hover, scroll, or keystroke.
-    collected_cache: Option<((Lang, u64, u64), Vec<Found>)>,
+    /// Kept for [`COLLECTED_FOR`] at most: a few rows come from elsewhere (the terminal's profiles, the key bindings).
+    collected_cache: Option<((Lang, u64, u64), std::time::Instant, Vec<Found>)>,
     /// The title of the row a `--settings=…#id` link named ([`open_link`]), marked at the next draw: the mark needs the window, which
     /// the link, coming from another process or the command line, does not have.
     link: Option<String>,
@@ -659,14 +660,22 @@ fn no_results(p: &Palette, s: &Settings, all: &[Found], query: &str) -> Vec<AnyE
 /// Cached [`collect`]: rebuilds all settings pages only when the language, settings, or installed add-ons changed.
 fn collect_cached(p: &Palette, s: &Settings, cx: &mut App) -> Vec<Found> {
     let key = (crate::i18n::active(), crate::settings::changes(), crate::addons::CHANGES.load(std::sync::atomic::Ordering::Relaxed));
-    if let Some((cached_key, cached)) = &ui(cx).collected_cache
+    if let Some((cached_key, at, cached)) = &ui(cx).collected_cache
         && *cached_key == key
+        && at.elapsed() < COLLECTED_FOR
     {
         return cached.clone();
     }
     let all = collect(p, s, cx);
-    ui(cx).collected_cache = Some((key, all.clone()));
+    ui(cx).collected_cache = Some((key, std::time::Instant::now(), all.clone()));
     all
+}
+
+const COLLECTED_FOR: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Something a page looked up in the background arrived (which add-ons are installed): the search lists the rows again.
+pub(crate) fn pages_changed(cx: &mut App) {
+    ui(cx).collected_cache = None;
 }
 
 /// Every setting of every page: the pages are built once with the builders noting their texts.

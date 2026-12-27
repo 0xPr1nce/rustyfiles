@@ -364,6 +364,8 @@ pub(crate) fn installed_on_page(id: &str, cx: &mut App) -> Option<addons::Instal
     {
         return installed.clone();
     }
+    // (the last answer stands until the new one is here: without it every card showed "Install" for a moment at each change)
+    let last = st.installed_cache.get(id).and_then(|(_, installed)| installed.clone());
     if st.installed_checking.insert(id.to_string()) {
         let id_owned = id.to_string();
         cx.spawn(async move |cx| {
@@ -373,12 +375,13 @@ pub(crate) fn installed_on_page(id: &str, cx: &mut App) -> Option<addons::Instal
                 let st = state(cx);
                 st.installed_cache.insert(id_owned.clone(), (seen, installed));
                 st.installed_checking.remove(&id_owned);
+                crate::settings_view::pages_changed(cx);
                 cx.refresh_windows();
             });
         })
         .detach();
     }
-    None
+    last
 }
 
 fn extension_info_on_page(id: &str, cx: &mut App) -> Option<(String, std::path::PathBuf)> {
@@ -445,6 +448,7 @@ fn hd_window_exe_on_page(cx: &mut App) -> bool {
                 let st = state(cx);
                 st.hd_window_exe = Some((seen, has));
                 st.hd_window_exe_checking = false;
+                crate::settings_view::pages_changed(cx);
                 cx.refresh_windows();
             });
         })
