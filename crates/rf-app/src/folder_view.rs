@@ -5998,7 +5998,7 @@ impl FolderView {
             };
             match self.filter.picks.tagged_paths() {
                 Some(paths) => {
-                    let tagged = |i: u32| self.entries[i as usize].is_dir() || self.path_of(i).is_some_and(|p| paths.contains(&rf_core::navtree::norm(&p)));
+                    let tagged = |i: u32| self.entries[i as usize].is_dir() || self.path_of(i).is_some_and(|p| paths.contains(&rf_core::navtree::norm(&p)) != self.filter.picks.without_tagged);
                     view_of_kept(&self.entries, view.sorted, Some(&tagged), &self.filter, self.sort, self.sort_then, self.group, extra)
                 }
                 None => view,
