@@ -565,6 +565,28 @@ fn xlsx_sheet(xml: &str, shared: &[String]) -> Result<(Vec<Vec<String>>, bool)> 
     Ok((rows, cut))
 }
 
+/// The parts of a workbook or a presentation in the order it shows them, each with its name: `list` has one `item` for each, whose `r:id`
+/// the relations beside it turn into a file. The files' own numbers are the order they were made in, with gaps where one was deleted.
+fn office_parts(zip: &mut zip::ZipArchive<std::fs::File>, dir: &str, list: &str, item: &str) -> Option<Vec<(Option<String>, String)>> {
+    let rels = zip_text(zip, &format!("{dir}/_rels/{list}.rels"))?;
+    let rels = roxmltree::Document::parse(&rels).ok()?;
+    let files: std::collections::HashMap<&str, &str> =
+        rels.descendants().filter(|n| n.tag_name().name() == "Relationship").filter_map(|n| Some((attr(n, "Id")?, attr(n, "Target")?))).collect();
+    let list = zip_text(zip, &format!("{dir}/{list}"))?;
+    let list = roxmltree::Document::parse(&list).ok()?;
+    let parts: Vec<_> = list
+        .descendants()
+        .filter(|n| n.tag_name().name() == item)
+        .filter_map(|n| {
+            // (the id of the relation has a namespace; a slide has a plain `id` too)
+            let id = n.attributes().find(|a| a.name() == "id" && a.namespace().is_some())?.value();
+            let target = *files.get(id)?;
+            Some((attr(n, "name").map(str::to_string), target.strip_prefix('/').map_or_else(|| format!("{dir}/{target}"), str::to_string)))
+        })
+        .collect();
+    (!parts.is_empty()).then_some(parts)
+}
+
 fn xlsx(path: &Path) -> Result<String> {
     let mut zip = open_zip(path)?;
     // the texts of the cells are kept once, apart from the sheets
@@ -581,17 +603,21 @@ fn xlsx(path: &Path) -> Result<String> {
         }
         None => Vec::new(),
     };
-    let names: Vec<String> = zip_text(&mut zip, "xl/workbook.xml")
-        .and_then(|xml| {
-            let doc = roxmltree::Document::parse(&xml).ok()?;
-            Some(doc.descendants().filter(|n| n.tag_name().name() == "sheet").filter_map(|s| attr(s, "name").map(str::to_string)).collect())
-        })
-        .unwrap_or_default();
+    let sheets = office_parts(&mut zip, "xl", "workbook.xml", "sheet").unwrap_or_else(|| {
+        let names: Vec<String> = zip_text(&mut zip, "xl/workbook.xml")
+            .and_then(|xml| {
+                let doc = roxmltree::Document::parse(&xml).ok()?;
+                Some(doc.descendants().filter(|n| n.tag_name().name() == "sheet").filter_map(|s| attr(s, "name").map(str::to_string)).collect())
+            })
+            .unwrap_or_default();
+        (1..=16usize).map(|i| (names.get(i - 1).cloned(), format!("xl/worksheets/sheet{i}.xml"))).collect()
+    });
     let mut out = String::new();
-    for i in 1..=16usize {
-        let Some(xml) = zip_text(&mut zip, &format!("xl/worksheets/sheet{i}.xml")) else { break };
+    for (i, (name, part)) in sheets.into_iter().take(16).enumerate() {
+        // (a chart on a sheet of its own has no cells)
+        let Some(xml) = zip_text(&mut zip, &part).filter(|_| !part.contains("chartsheets/")) else { continue };
         let (rows, cut) = xlsx_sheet(&xml, &shared)?;
-        let name = names.get(i - 1).cloned().unwrap_or_else(|| format!("{i}"));
+        let name = name.unwrap_or_else(|| format!("{}", i + 1));
         if !push_block(&mut out, &format!("## {}", esc(&name))) {
             break;
         }
@@ -611,8 +637,11 @@ fn xlsx(path: &Path) -> Result<String> {
 fn pptx(path: &Path) -> Result<String> {
     let mut zip = open_zip(path)?;
     let mut out = String::new();
-    for i in 1..=2000usize {
-        let Some(xml) = zip_text(&mut zip, &format!("ppt/slides/slide{i}.xml")) else { break };
+    let slides = office_parts(&mut zip, "ppt", "presentation.xml", "sldId").unwrap_or_else(|| {
+        (1..=2000usize).map(|i| (None, format!("ppt/slides/slide{i}.xml"))).take_while(|(_, p)| zip.index_for_name(p).is_some()).collect()
+    });
+    for (i, (_, part)) in (1usize..).zip(slides) {
+        let Some(xml) = zip_text(&mut zip, &part) else { continue };
         let doc = roxmltree::Document::parse(&xml).context(crate::tr::tr("Slayt okunamadı"))?;
         let mut lines: Vec<String> = Vec::new();
         for p in doc.descendants().filter(|n| n.tag_name().name() == "p") {
@@ -926,6 +955,43 @@ mod tests {
     fn epub_is_a_document() {
         assert_eq!(kind_of("epub", b"PK\x03\x04"), Some(Kind::Epub));
         assert_eq!(kind_of("epub", b"not a zip"), None);
+    }
+
+    #[test]
+    fn sheets_and_slides_are_in_the_order_they_are_shown() {
+        let rels = |list: &[(&str, &str)]| {
+            let all: String = list.iter().map(|(id, to)| format!(r#"<Relationship Id="{id}" Type="t" Target="{to}"/>"#)).collect();
+            format!(r#"<Relationships xmlns="rel">{all}</Relationships>"#)
+        };
+        // the first sheet was deleted, the last one was moved to the front, and one is only a chart
+        let p = tmp("order.xlsx");
+        let sheet = |v: &str| format!(r#"<worksheet xmlns="x"><sheetData><row r="1"><c r="A1"><v>{v}</v></c></row></sheetData></worksheet>"#);
+        zip_of(
+            &p,
+            &[
+                ("xl/workbook.xml", r#"<workbook xmlns="x" xmlns:r="r"><sheets><sheet name="Mart" sheetId="3" r:id="rId3"/><sheet name="Grafik" sheetId="4" r:id="rId4"/><sheet name="Subat" sheetId="2" r:id="rId2"/></sheets></workbook>"#),
+                ("xl/_rels/workbook.xml.rels", &rels(&[("rId2", "worksheets/sheet2.xml"), ("rId3", "/xl/worksheets/sheet3.xml"), ("rId4", "chartsheets/sheet1.xml")])),
+                ("xl/worksheets/sheet2.xml", &sheet("22")),
+                ("xl/worksheets/sheet3.xml", &sheet("33")),
+                ("xl/chartsheets/sheet1.xml", "<chartsheet/>"),
+            ],
+        );
+        let Doc::Markdown(md) = read(&p, Kind::Xlsx, &|s| s.to_string()).unwrap() else { panic!() };
+        assert_eq!(md, "## Mart\n\n| 33 |\n| --- |\n\n## Subat\n\n| 22 |\n| --- |\n\n");
+
+        let p = tmp("order.pptx");
+        let slide = |t: &str| format!(r#"<p:sld xmlns:p="p" xmlns:a="a"><a:p><a:r><a:t>{t}</a:t></a:r></a:p></p:sld>"#);
+        zip_of(
+            &p,
+            &[
+                ("ppt/presentation.xml", r#"<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst><p:sldId id="258" r:id="rId9"/><p:sldId id="256" r:id="rId7"/></p:sldIdLst></p:presentation>"#),
+                ("ppt/_rels/presentation.xml.rels", &rels(&[("rId7", "slides/slide2.xml"), ("rId9", "slides/slide4.xml")])),
+                ("ppt/slides/slide2.xml", &slide("iki")),
+                ("ppt/slides/slide4.xml", &slide("dort")),
+            ],
+        );
+        let Doc::Markdown(md) = read(&p, Kind::Pptx, &|s| s.to_string()).unwrap() else { panic!() };
+        assert_eq!(md, "## 1. dort\n\n## 2. iki\n\n");
     }
 
     #[test]
