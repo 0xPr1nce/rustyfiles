@@ -406,7 +406,7 @@ pub(crate) fn write_stream(s: &mut crate::convert::Stream, part: &mut crate::Par
                 let Some(m) = s.next_member()? else { break };
                 let t = Some(m.mtime.unwrap_or_else(SystemTime::now));
                 let name = if m.is_dir { format!("{}/", m.name) } else { m.name.clone() };
-                let mut w = Written { name: name.into_bytes(), method: STORED, crc: 0, size: 0, packed: 0, offset: 0, dos: dos_time(t), unix: unix_secs(t), is_dir: m.is_dir, mode: 0 };
+                let mut w = Written { name: name.into_bytes(), method: STORED, crc: 0, size: 0, packed: 0, offset: 0, dos: dos_time(t), unix: unix_secs(t), is_dir: m.is_dir, mode: m.unix_mode() };
                 if m.is_dir {
                     q.waiting.push_back((w, None));
                 } else if m.size <= IN_MEMORY {
