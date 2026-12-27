@@ -5504,7 +5504,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     v.push((ag(AppearanceGroup::Preview), card(p, L::PanelRight, t!("Önizleme paneli"), Some("Alt+P"), sw("preview", p, s.preview_open, |s, v| s.preview_open = v))));
     v.push((ag(AppearanceGroup::Preview), card(
         p,
-        L::PanelBottom,
+        if s.preview_position == rf_core::previewpane::PreviewPos::Right { L::PanelRight } else { L::PanelBottom },
         t!("Önizleme paneli yeri"),
         Some(t!("Sağda: dosya listesinin yanında. Altta: listenin altında, tüm genişlikte; yüksekliği üst kenarından sürükleyerek ayarlanır")),
         dropdown(
@@ -6895,7 +6895,7 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     v.push(key_card(
         p,
         s,
-        L::TrashOff,
+        L::Trash,
         t!("Silinenleri Geri Dönüşüm Kutusu'na taşı"),
         Some(t!("Kapalıyken Delete de kalıcı olarak siler, Shift+Delete gibi")),
         sw("delete-to-bin", p, s.delete_to_bin, |s, v| s.delete_to_bin = v),

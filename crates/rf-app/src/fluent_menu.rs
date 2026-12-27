@@ -2221,9 +2221,10 @@ impl MenuView {
         }
         // a level taller than the screen scrolls, and shows that it does (issue 175: "the context menu often gets cut off")
         let body: AnyElement = if scroll {
+            // (the rows end before the scrollbar, which lies over the list's edge: it touched the shortcuts)
             div()
                 .relative()
-                .child(list)
+                .child(list.pr(px(8.)))
                 .child(Scrollbar::vertical(("menu-scrollbar", lv), &handle, ScrollbarMode::Always))
                 .into_any_element()
         } else {
