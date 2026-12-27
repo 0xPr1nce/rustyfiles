@@ -308,6 +308,32 @@ mod tests {
         assert_eq!(v, ["img1.png", "Img2.png", "img02b.png", "img10.png"]);
     }
 
+    #[test]
+    fn a_word_style_based_on_a_heading_is_a_heading() {
+        use std::io::Write as _;
+        let w = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"";
+        let style = |id: &str, name: &str, more: &str| format!("<w:style w:styleId=\"{id}\"><w:name w:val=\"{name}\"/>{more}</w:style>");
+        let based = |on: &str| format!("<w:basedOn w:val=\"{on}\"/>");
+        let outline = |n: u8| format!("<w:pPr><w:outlineLvl w:val=\"{n}\"/></w:pPr>");
+        let styles = [
+            style("Heading2", "heading 2", &based("Normal")),
+            style("Chapter", "Chapter", &based("Heading2")),
+            style("Part", "Part", &(based("Normal") + &outline(0))),
+            style("TOCHeading", "TOC Heading", &(based("Heading2") + &outline(9))),
+            style("A", "A", &based("B")),
+            style("B", "B", &based("A")),
+        ];
+        let p = |s: &str| format!("<w:p><w:pPr><w:pStyle w:val=\"{s}\"/></w:pPr><w:r><w:t>x</w:t></w:r></w:p>");
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let o = zip::write::SimpleFileOptions::default();
+        z.start_file("word/styles.xml", o).unwrap();
+        write!(z, "<w:styles {w}>{}</w:styles>", styles.concat()).unwrap();
+        z.start_file("word/document.xml", o).unwrap();
+        write!(z, "<w:document {w}><w:body>{}</w:body></w:document>", ["Chapter", "Part", "TOCHeading", "A"].map(p).concat()).unwrap();
+        let d = crate::doc_read::docx(&z.finish().unwrap().into_inner()).unwrap();
+        assert!(matches!(&d.blocks[..], [Block::Heading(2, _), Block::Heading(1, _), Block::Para(_), Block::Para(_)]), "{:?}", d.blocks);
+    }
+
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("rf-convert-doc-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);

@@ -1129,16 +1129,26 @@ pub fn docx(bytes: &[u8]) -> anyhow::Result<Document> {
     }
     if let Some(s) = zip_text(&mut cx.zip, "word/styles.xml") {
         if let Ok(d) = xml(&s) {
+            // style id → (the style it is based on, its own outline level: 9 is body text)
+            let mut bases: HashMap<String, (String, Option<u8>)> = HashMap::new();
             for st in d.descendants().filter(|n| is_el(*n, "style")) {
                 let id = attr(st, "styleId").unwrap_or("");
                 let name = st.children().find(|c| is_el(*c, "name")).and_then(|c| attr(c, "val")).unwrap_or("");
                 cx.styles.insert(id.to_string(), name.to_ascii_lowercase());
+                let base = st.children().find(|c| is_el(*c, "basedOn")).and_then(|c| attr(c, "val")).unwrap_or("");
+                let level = st.children().find(|c| is_el(*c, "pPr")).and_then(|p| p.children().find(|c| is_el(*c, "outlineLvl"))).and_then(|c| attr(c, "val")).and_then(|v| v.parse().ok());
+                bases.insert(id.to_string(), (base.to_string(), level));
                 if let Some(np) = st.children().find(|c| is_el(*c, "pPr")).and_then(|p| p.children().find(|c| is_el(*c, "numPr"))) {
                     if let Some(num) = np.children().find(|c| is_el(*c, "numId")).and_then(|c| attr(c, "val")) {
                         let lvl = np.children().find(|c| is_el(*c, "ilvl")).and_then(|c| attr(c, "val")).and_then(|v| v.parse().ok()).unwrap_or(0);
                         cx.style_nums.insert(id.to_string(), (num.to_string(), lvl));
                     }
                 }
+            }
+            // (a style of the user's own that is a heading through its base or its outline level is read under a heading's name)
+            let own: Vec<(String, u8)> = bases.keys().filter_map(|id| Some((id.clone(), inherited_heading(id, &bases, &cx.styles)?))).collect();
+            for (id, level) in own {
+                cx.styles.insert(id, format!("heading {level}"));
             }
         }
     }
@@ -1333,6 +1343,23 @@ fn docx_paragraph(p: roxmltree::Node<'_, '_>, out: &mut Vec<Block>, lists: &mut 
         out.push(Block::Para(spans));
     }
     out.extend(images.into_iter().map(Block::Image));
+}
+
+/// The heading level of a style: its name's, its outline level, or that of the style it is based on ("Chapter", based on "Heading 1").
+fn inherited_heading(style_id: &str, bases: &HashMap<String, (String, Option<u8>)>, names: &HashMap<String, String>) -> Option<u8> {
+    let mut id = style_id;
+    // (a file may base two styles on each other)
+    for _ in 0..16 {
+        if let Some(level) = heading_level(&id.to_ascii_lowercase(), names.get(id).map_or("", String::as_str)) {
+            return Some(level);
+        }
+        let (base, level) = bases.get(id)?;
+        if let Some(l) = level {
+            return (*l < 9).then(|| (*l + 1).min(6));
+        }
+        id = base;
+    }
+    None
 }
 
 fn heading_level(style_id_lower: &str, name_lower: &str) -> Option<u8> {
