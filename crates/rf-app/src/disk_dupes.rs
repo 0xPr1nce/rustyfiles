@@ -317,11 +317,14 @@ impl DupesView {
     }
 }
 
-/// The copies one of which is kept: those with other names (hard links) when there are any, as putting one of them away would
-/// free nothing (its other names keep the content); all of them otherwise.
+/// The copies one of which is kept: the person's own before the protected ones ([`Dup::protected`] ones stay anyway, and a program may
+/// clear its copy: the person's last one must not go because of it); among those the ones with other names (hard links) when there
+/// are any, as putting one of them away would free nothing (its other names keep the content); all of them otherwise.
 fn keepable(files: &[Dup]) -> impl Iterator<Item = (usize, &Dup)> {
-    let linked = files.iter().any(|d| !d.links.is_empty());
-    files.iter().enumerate().filter(move |(_, d)| !linked || !d.links.is_empty())
+    let own = files.iter().any(|d| !d.protected);
+    let counts = move |d: &Dup| !own || !d.protected;
+    let linked = files.iter().any(|d| counts(d) && !d.links.is_empty());
+    files.iter().enumerate().filter(move |(_, d)| counts(d) && (!linked || !d.links.is_empty()))
 }
 
 /// Ticks for a group that keep its newest copy (the first of them on a tie) and tick the others.
@@ -608,14 +611,20 @@ mod tests {
     #[test]
     fn protected_copies_are_never_ticked_by_themselves() {
         let g = vec![guarded(r"C:\Windows\System32\a.dll", 1), guarded(r"C:\Windows\WinSxS\x\a.dll", 3), dup(r"C:\Users\me\a.dll", 2)];
-        assert_eq!(spare_system(&g, keep_newest(&g)), vec![false, false, true]);
+        assert_eq!(spare_system(&g, keep_newest(&g)), vec![false, false, false]);
         // every copy protected: nothing ticked, the group is only listed (#3251)
         let all = vec![guarded(r"C:\Windows\a", 1), guarded(r"C:\ProgramData\a", 2)];
         assert_eq!(spare_system(&all, keep_newest(&all)), vec![false, false]);
         assert_eq!(spare_system(&all, keep_oldest(&all)), vec![false, false]);
-        // a protected copy kept as the newest one leaves the plain copy ticked
+        // a program's copy is no stand-in for the person's own: the program can clear it (a picture kept only in a chat program's cache)
         let mixed = vec![dup(r"C:\Users\me\a", 1), guarded(r"C:\Program Files\App\a", 2)];
-        assert_eq!(spare_system(&mixed, keep_newest(&mixed)), vec![true, false]);
+        assert_eq!(spare_system(&mixed, keep_newest(&mixed)), vec![false, false]);
+        let mut three = vec![dup(r"C:\Users\me\a", 2), guarded(r"C:\Users\me\AppData\a", 1), dup(r"D:\a", 3)];
+        assert_eq!(spare_system(&three, keep_newest(&three)), vec![true, false, false]);
+        assert_eq!(spare_system(&three, keep_oldest(&three)), vec![false, false, true]);
+        // other names of the program's copy change nothing about that
+        three[1].links.push(r"C:\Users\me\AppData\b".into());
+        assert_eq!(spare_system(&three, keep_newest(&three)), vec![true, false, false]);
     }
 
     #[test]
