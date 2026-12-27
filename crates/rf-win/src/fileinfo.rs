@@ -37,15 +37,26 @@ fn ms(t: std::io::Result<std::time::SystemTime>) -> i64 {
         .unwrap_or(0)
 }
 
+/// Whether a name in `path` ends in a space or a dot, as in `C:\Windows \System32`. Explorer can't make such a folder. They are
+/// used to pass for Windows' own, so an antivirus may keep one as a trap and stop the program that asks for write access in it:
+/// holding the Last Access time asks for that, and measuring `C:\` got rustyfiles frozen (issue 6692). What is in such a folder is
+/// opened for reading only, and its Last Access time is not kept.
+pub(crate) fn has_look_alike_name(path: &Path) -> bool {
+    path.to_string_lossy().split(['\\', '/']).any(|name| name != "." && name != ".." && name.ends_with([' ', '.']))
+}
+
 /// Runs `read` (code that opens `path` to look inside it) and puts the file's Last Access time back if it changed meanwhile.
 ///
 /// WHY (issue 3297): the Properties window reads the file's property store, version info and signature, and NTFS stamps the file
 /// with the time of those reads; Explorer's Properties leaves the time alone. A read cannot be told to skip the stamp from outside
 /// (only a handle of our own can ask for that, and the shell's and the signature check's handles are not ours), so the time is
 /// read first and written back after, through a handle opened for attributes only. A file that cannot be opened that way (a
-/// read-only share, no right to write attributes) is left as `read` made it.
+/// read-only share, no right to write attributes) is left as `read` made it, and so is one under a look-alike name.
 pub fn keeping_access_time<T>(path: &Path, read: impl FnOnce() -> T) -> T {
     use std::os::windows::fs::OpenOptionsExt;
+    if has_look_alike_name(path) {
+        return read();
+    }
     // FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES, and backup semantics so that a folder opens too
     let keeper = std::fs::OpenOptions::new().access_mode(0x80 | 0x100).share_mode(7).custom_flags(0x0200_0000).open(path).ok();
     let before = keeper.as_ref().and_then(|f| f.metadata().ok()).and_then(|m| m.accessed().ok());
@@ -386,6 +397,17 @@ mod tests {
         // a path that does not exist just runs the read
         assert_eq!(keeping_access_time(&dir.join("none"), || 1), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Issue 6692: the names an antivirus may watch, on their own and above other folders.
+    #[test]
+    fn names_ending_in_a_space_or_a_dot_are_look_alikes() {
+        for p in [r"C:\Windows ", r"C:\Windows \System32", r"\\?\C:\Windows.\System32\x.dll", r"C:\a\b...", "C:/Windows /System32"] {
+            assert!(super::has_look_alike_name(std::path::Path::new(p)), "{p}");
+        }
+        for p in [r"C:\", r"C:\Windows\System32", r"\\?\C:\Program Files\a.b", r"\\.\C:\x", r"C:\a\..\b\.\c", r"C:\.git\ x", r"\\nas\media\"] {
+            assert!(!super::has_look_alike_name(std::path::Path::new(p)), "{p}");
+        }
     }
 
     /// A stream written to a file is listed with its size; the file's own content is not.
