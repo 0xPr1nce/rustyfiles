@@ -273,6 +273,13 @@ fn remove_any(p: &Path) -> std::io::Result<()> {
     if md.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) }
 }
 
+/// Whether `a` and `b` are one item: the same name in the same folder, which a link to that folder (or a second mount of it) gives
+/// another path.
+fn same_place(a: &Path, b: &Path) -> bool {
+    let folder = |p: &Path| p.parent().and_then(|d| std::fs::metadata(d).ok()).map(|m| (m.dev(), m.ino()));
+    a == b || (a.file_name() == b.file_name() && folder(a).is_some_and(|f| folder(b) == Some(f)))
+}
+
 /// Copy or move `sources` into `dest_dir`. Returns like `fileops::transfer_tracked`.
 pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &Tracker) -> anyhow::Result<bool> {
     std::fs::create_dir_all(dest_dir)?;
@@ -298,7 +305,8 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &
     for src in sources {
         let Some(name) = tracker.arriving_name(src) else { continue };
         let dst = dest_dir.join(&name);
-        if dst == *src {
+        // (a folder merged into itself, then removed as moved, would be gone)
+        if same_place(src, &dst) {
             if kind == Transfer::Move {
                 continue;
             }
@@ -625,6 +633,21 @@ mod tests {
         assert!(d.join("out/big.bin").exists());
         let (done, total) = t.bytes.get();
         assert_eq!((done, total), (0, 0), "a rename writes nothing: neither the speed nor the bytes left may count it");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The destination is a link to the folder the items are in already.
+    #[test]
+    fn a_folder_moved_to_where_it_is_through_a_link_stays() {
+        let d = scratch("through-link");
+        std::fs::create_dir_all(d.join("docs/work")).unwrap();
+        std::fs::write(d.join("docs/work/a.txt"), b"mine").unwrap();
+        std::os::unix::fs::symlink(d.join("docs"), d.join("link")).unwrap();
+        assert!(transfer(Transfer::Move, &[d.join("docs/work")], &d.join("link"), &tracker()).unwrap());
+        assert_eq!(std::fs::read(d.join("docs/work/a.txt")).unwrap(), b"mine");
+        // a copy keeps both, as it does in the folder itself
+        assert!(transfer(Transfer::Copy, &[d.join("docs/work")], &d.join("link"), &tracker()).unwrap());
+        assert_eq!(std::fs::read(d.join("docs/work (2)/a.txt")).unwrap(), b"mine");
         let _ = std::fs::remove_dir_all(&d);
     }
 
