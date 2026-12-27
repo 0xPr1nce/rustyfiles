@@ -55,7 +55,7 @@ impl History {
 
     fn push(&mut self, op: UndoOp) {
         self.redo.clear();
-        // A restore finishing later must not bring back redo after a new edit.
+        // An undo finishing later must not bring back redo after a new edit.
         if matches!(self.pending, Some(Replay::Undo)) {
             self.pending = Some(Replay::Superseded);
         }
@@ -71,7 +71,7 @@ impl History {
             Replay::Redo => self.redo.pop()?,
             Replay::Superseded => return None,
         };
-        if matches!(op, UndoOp::Recycled { .. }) {
+        if matches!(op, UndoOp::Recycled { .. } | UndoOp::Renamed { .. } | UndoOp::RenamedAll { .. }) {
             self.pending = Some(action);
         } else if matches!(action, Replay::Redo) {
             self.push_undo(op.clone());
@@ -82,13 +82,27 @@ impl History {
     }
 
     fn finish(&mut self, pairs: Vec<(PathBuf, PathBuf)>) {
+        self.publish((!pairs.is_empty()).then_some(UndoOp::Recycled { pairs }));
+    }
+
+    fn publish(&mut self, op: Option<UndoOp>) {
         let action = self.pending.take();
-        if pairs.is_empty() {
-            return;
-        }
-        let op = UndoOp::Recycled { pairs };
+        let Some(mut op) = op else { return };
         match action {
-            Some(Replay::Undo) => self.redo.push(op),
+            Some(Replay::Undo) => {
+                // Renames report the direction they ran. Redo needs the opposite direction,
+                // and only for the names Undo really restored (issue 5265).
+                match &mut op {
+                    UndoOp::Renamed { from, to } => std::mem::swap(from, to),
+                    UndoOp::RenamedAll { pairs, .. } => {
+                        for (from, to) in pairs {
+                            std::mem::swap(from, to);
+                        }
+                    }
+                    _ => {}
+                }
+                self.redo.push(op);
+            }
             Some(Replay::Redo) => self.push_undo(op),
             _ => {}
         }
@@ -111,6 +125,21 @@ impl RecycleReplay {
 impl Drop for RecycleReplay {
     fn drop(&mut self) {
         HISTORY.lock().finish(std::mem::take(&mut self.pairs));
+    }
+}
+
+#[derive(Default)]
+struct RenameReplay(Option<UndoOp>);
+
+impl RenameReplay {
+    fn renamed(&mut self, op: UndoOp) {
+        self.0 = Some(op);
+    }
+}
+
+impl Drop for RenameReplay {
+    fn drop(&mut self) {
+        HISTORY.lock().publish(self.0.take());
     }
 }
 
@@ -214,6 +243,38 @@ mod tests {
     }
 
     #[test]
+    fn redo_leaves_a_replacement_alone_after_a_partial_rename_undo() {
+        let mut h = History::default();
+        let batch = |pairs| UndoOp::RenamedAll { dir: "folder".into(), pairs };
+        let a = ("a.txt".to_string(), "1.txt".to_string());
+        let b = ("b.txt".to_string(), "2.txt".to_string());
+        h.push(batch(vec![a.clone(), b]));
+        h.begin(Replay::Undo).unwrap();
+        assert!(h.begin(Replay::Redo).is_none());
+        // 2.txt was moved elsewhere and a different file now has the name b.txt.
+        h.publish(Some(batch(vec![("1.txt".into(), "a.txt".into())])));
+        let Some(UndoOp::RenamedAll { pairs, .. }) = h.begin(Replay::Redo) else { panic!() };
+        assert_eq!(pairs, vec![a.clone()]);
+        h.publish(Some(batch(pairs)));
+        let Some(UndoOp::RenamedAll { pairs, .. }) = h.begin(Replay::Undo) else { panic!() };
+        assert_eq!(pairs, vec![a]);
+        h.publish(None);
+        assert!(h.begin(Replay::Redo).is_none());
+    }
+
+    #[test]
+    fn a_failed_single_rename_does_not_offer_the_inverse() {
+        let mut h = History::default();
+        h.push(UndoOp::Renamed { from: "a".into(), to: "b".into() });
+        h.begin(Replay::Undo).unwrap();
+        h.publish(Some(UndoOp::Renamed { from: "b".into(), to: "a".into() }));
+        let Some(UndoOp::Renamed { from, to }) = h.begin(Replay::Redo) else { panic!() };
+        assert_eq!((from, to), ("a".into(), "b".into()));
+        h.publish(None);
+        assert!(h.begin(Replay::Undo).is_none());
+    }
+
+    #[test]
     fn a_moved_item_goes_back_under_its_own_name() {
         let p = |s: &str| PathBuf::from(s);
         let pairs = [("a/photo.jpg", "b/photo (2).jpg"), ("a/kept.jpg", "b/kept.jpg"), ("c/note.txt", "b/note as asked.txt"), ("::{phone}/id1", "b/IMG.jpg")];
@@ -295,10 +356,15 @@ pub(crate) fn reversed(pairs: &[(String, String)]) -> Vec<(String, String)> {
 }
 
 fn rename_batch(title: &str, dir: PathBuf, pairs: Vec<(String, String)>, cx: &mut App) {
+    let mut replay = RenameReplay::default();
     start_rename(cx, format!("{title} {}", crate::i18n::items(pairs.len())), move |_| {
         let (done, errors) = crate::bulk_rename::rename_all(&dir, &pairs);
         let r = if errors.is_empty() { Ok(true) } else { Err(anyhow::anyhow!(errors.join("\n"))) };
-        (crate::bulk_rename::in_folder(&dir, &done), r)
+        let paths = crate::bulk_rename::in_folder(&dir, &done);
+        if !done.is_empty() {
+            replay.renamed(UndoOp::RenamedAll { dir, pairs: done });
+        }
+        (paths, r)
     });
 }
 
@@ -332,9 +398,15 @@ pub(crate) fn start_rename(cx: &mut App, title: String, work: impl FnOnce(&rf_wi
 
 fn rename_one(title: &str, from: PathBuf, to: PathBuf, cx: &mut App) {
     let name = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut replay = RenameReplay::default();
     start_rename(cx, format!("{title} {name}"), move |_| {
         let r = rf_win::fileops::rename(&from, &name);
-        (if matches!(r, Ok(true)) { vec![(from, to)] } else { Vec::new() }, r)
+        if matches!(r, Ok(true)) {
+            replay.renamed(UndoOp::Renamed { from: from.clone(), to: to.clone() });
+            (vec![(from, to)], r)
+        } else {
+            (Vec::new(), r)
+        }
     });
 }
 
