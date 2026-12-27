@@ -166,25 +166,49 @@ impl Default for PinFile {
     }
 }
 
-/// Whether two pins are the same launcher: the same AppUserModelID, the same program, or the same thing to start.
+/// Whether two pins are the same launcher. Two pins of the same kind are told apart by what they start: the shortcut
+/// itself, or the program with its arguments (issue 4373: three shortcuts that start the same program with different
+/// arguments are three pins, and the program alone must not merge them). Pins of different kinds can still be one app
+/// (a shortcut and the running program it starts), so those meet by AppUserModelID or by program.
 fn same_pin(p: &OwnPin, pin: &OwnPin) -> bool {
-    (pin.aumid.is_some() && p.aumid == pin.aumid)
-        || (pin.exe.is_some() && p.exe == pin.exe)
-        || match (&p.launch, &pin.launch) {
-            (LaunchRec::Link { path: a }, LaunchRec::Link { path: b }) => a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy()),
-            (LaunchRec::Exe { path: pa, args: aa }, LaunchRec::Exe { path: pb, args: ab }) => {
-                pa.to_string_lossy().eq_ignore_ascii_case(&pb.to_string_lossy()) && aa == ab
-            }
-            (LaunchRec::Packaged { id: a }, LaunchRec::Packaged { id: b }) => a.eq_ignore_ascii_case(b),
-            _ => false,
+    match (&p.launch, &pin.launch) {
+        (LaunchRec::Link { path: a }, LaunchRec::Link { path: b }) => a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy()),
+        (LaunchRec::Exe { path: pa, args: aa }, LaunchRec::Exe { path: pb, args: ab }) => {
+            pa.to_string_lossy().eq_ignore_ascii_case(&pb.to_string_lossy()) && aa == ab
         }
+        (LaunchRec::Packaged { id: a }, LaunchRec::Packaged { id: b }) => a.eq_ignore_ascii_case(b),
+        _ => (pin.aumid.is_some() && p.aumid == pin.aumid) || (pin.exe.is_some() && p.exe == pin.exe),
+    }
+}
+
+/// Whether a pin is a different launcher than the one an app starts, although both start the same program: another
+/// shortcut, or the same program with other arguments (issue 4373). Such a pin is not the app's pin, whatever the
+/// weaker evidence (the program, the name) says.
+fn different_launcher(p: &OwnPin, launch: &Option<Launch>) -> bool {
+    match (&p.launch, launch) {
+        (LaunchRec::Link { path: a }, Some(Launch::Link(b))) => !a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy()),
+        (LaunchRec::Exe { path: pa, args: aa }, Some(Launch::Exe { path: pb, args: ab })) => {
+            pa.to_string_lossy().eq_ignore_ascii_case(&pb.to_string_lossy()) && aa != ab
+        }
+        _ => false,
+    }
 }
 
 /// The index in `list` of the pin that stands for this dock app (see [`PinFile::find`] for the order of the evidence).
 fn find_in(list: &[OwnPin], app: &DockApp) -> Option<usize> {
     let key = app.key.to_lowercase();
-    let same = |f: &dyn Fn(&OwnPin) -> bool| list.iter().position(f);
-    same(&|p| p.aumid.as_deref() == Some(key.as_str()))
+    let same = |f: &dyn Fn(&OwnPin) -> bool| list.iter().position(|p| !different_launcher(p, &app.launch) && f(p));
+    // the very launcher the app starts (its shortcut, or its program with its arguments) is the surest evidence of all:
+    // pins that start the same program another way stand beside it (issue 4373)
+    same(&|p| match (&p.launch, &app.launch) {
+        (LaunchRec::Link { path: a }, Some(Launch::Link(b))) => a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy()),
+        (LaunchRec::Exe { path: pa, args: aa }, Some(Launch::Exe { path: pb, args: ab })) => {
+            pa.to_string_lossy().eq_ignore_ascii_case(&pb.to_string_lossy()) && aa == ab
+        }
+        (LaunchRec::Packaged { id: a }, Some(Launch::Packaged(b))) => a.eq_ignore_ascii_case(b),
+        _ => false,
+    })
+        .or_else(|| same(&|p| p.aumid.as_deref() == Some(key.as_str())))
         .or_else(|| same(&|p| p.exe.as_deref() == Some(key.as_str())))
         .or_else(|| {
             let theirs = match &app.launch {
@@ -1123,6 +1147,34 @@ mod tests {
         assert!(f.has_screen(&a) && !f.has_screen(&b));
         assert!(f.pin_middle_app(&a) && f.pin_middle_app(&b));
         assert_eq!(f.pins.iter().map(|p| (p.name.as_str(), p.screen.as_deref())).collect::<Vec<_>>(), [("A", Some("left")), ("B", None)]);
+    }
+
+    #[test]
+    fn pins_that_start_the_same_program_another_way_are_not_one_pin() {
+        // issue 4373: shortcuts that start the same program with different arguments are three pins. The program alone
+        // merged them, so removing one took another off and a removed one could not be pinned again.
+        let exe = r"c:\windows\explorer.exe";
+        let hi = pinned("Pwr Hi Perf", None, Some(exe));
+        let lo = pinned("Pwr Low", None, Some(exe));
+        let mut f = PinFile::default();
+        f.seed(&[hi.clone()]);
+        assert!(f.pin_custom(OwnPin::from_pinned(&lo)), "the second shortcut is a pin of its own");
+        assert!(!f.pin_custom(OwnPin::from_pinned(&lo)), "the same shortcut twice is still one pin");
+        assert_eq!(f.pins.len(), 2);
+        // unpinning the second takes the second off, not the first with the same program
+        let lo_app = dock_app("Pwr Low", exe, Some(lo.launch.clone()), true);
+        assert_eq!(f.find(&lo_app), Some(1));
+        assert!(f.unpin(&lo_app));
+        assert_eq!(f.pins.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Pwr Hi Perf"]);
+        assert!(f.pin_custom(OwnPin::from_pinned(&lo)), "and it can be pinned again");
+        // the same program with other arguments is another launcher too
+        let cmd = PathBuf::from(r"C:\Windows\System32\cmd.exe");
+        let one = OwnPin { name: "One".into(), aumid: None, exe: Some(cmd.to_string_lossy().to_lowercase()),
+            launch: LaunchRec::Exe { path: cmd.clone(), args: "/c one.cmd".into() }, icon: IconRec::File { path: cmd.clone() }, screen: None };
+        let two = OwnPin { name: "Two".into(), launch: LaunchRec::Exe { path: cmd.clone(), args: "/c two.cmd".into() }, ..one.clone() };
+        let mut g = PinFile::default();
+        assert!(g.pin_custom(one) && g.pin_custom(two));
+        assert_eq!(g.pins.len(), 2);
     }
 
     #[test]
