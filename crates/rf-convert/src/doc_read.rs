@@ -1008,7 +1008,14 @@ fn html_run(nodes: &[Node], out: &mut Vec<Block>, cur: &mut Vec<Span>, style: &S
                 }
                 _ => {}
             }
+            // (a browser puts the marks around a short quote: they are not in the page's text)
+            if name == "q" {
+                cur.push(s.span("\u{201c}"));
+            }
             html_run(&e.kids, out, cur, &s, pre, cx);
+            if name == "q" {
+                cur.push(s.span("\u{201d}"));
+            }
             continue;
         }
         match name {
@@ -1930,6 +1937,12 @@ mod tests {
         let Block::Table { rows, .. } = &d.blocks[0] else { panic!("{:?}", d.blocks) };
         let text: Vec<Vec<String>> = rows.iter().map(|r| r.iter().map(|c| spans_text(c)).collect()).collect();
         assert_eq!(text, [["Name", "Ada"], ["City", "Rome"]]);
+    }
+
+    #[test]
+    fn a_short_quote_of_a_web_page_has_its_marks() {
+        let d = html("<p>He said <q>come <b>in</b></q>.", None);
+        assert!(matches!(&d.blocks[..], [Block::Para(s)] if spans_text(s) == "He said \u{201c}come in\u{201d}."), "{:?}", d.blocks);
     }
 
     #[test]

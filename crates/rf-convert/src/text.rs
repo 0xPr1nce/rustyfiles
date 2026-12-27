@@ -503,6 +503,11 @@ fn html_to_plain(html: &str) -> String {
             skip = Some(name);
             continue;
         }
+        // (a browser puts the marks around a short quote: they are not in the page's text)
+        if name == "q" {
+            push_text(&mut out, if closing { "\u{201d}" } else { "\u{201c}" }, pre > 0);
+            continue;
+        }
         if name == "pre" {
             pre = if closing { pre.saturating_sub(1) } else { pre + 1 };
         }
@@ -629,6 +634,11 @@ mod tests {
         assert_eq!(decode_entities("f&uuml;r &Ccedil;ay &eacute;t&eacute; stra&szlig;e &yuml;"), "für Çay été straße ÿ");
         assert_eq!(decode_entities("&Idot;&scedil;&inodot;&gbreve; 5&deg; 2&times;3 &frac12; &sect;"), "İşığ 5° 2×3 ½ §");
         assert_eq!(decode_entities("&copy;&nbsp;&laquo;a&raquo; &uuml &nothing; &Uuml;"), "©\u{a0}«a» &uuml &nothing; Ü");
+    }
+
+    #[test]
+    fn a_short_quote_has_its_marks_in_text() {
+        assert_eq!(html_to_plain("<p>He said <q>come <b>in</b></q>.</p>"), "He said \u{201c}come in\u{201d}.\n");
     }
 
     #[test]
