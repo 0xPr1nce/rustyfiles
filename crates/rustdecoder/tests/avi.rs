@@ -106,6 +106,13 @@ fn h264_pcm() {
     check_clip("a_h264_pcm.avi", H264, &["-c:a", "pcm_s16le"], |c| matches!(c, Codec::Pcm { bits: 16, float: false, big_endian: false }), (48000, 1), false);
 }
 
+/// 24-bit and float sound has its format in the extended header.
+#[test]
+fn h264_pcm_24_bit_and_float() {
+    check_clip("a_h264_pcm24.avi", H264, &["-c:a", "pcm_s24le"], |c| matches!(c, Codec::Pcm { bits: 24, float: false, big_endian: false }), (48000, 1), false);
+    check_clip("a_h264_pcmf32.avi", H264, &["-c:a", "pcm_f32le"], |c| matches!(c, Codec::Pcm { bits: 32, float: true, big_endian: false }), (48000, 1), false);
+}
+
 #[test]
 fn h264_mp3_with_b_frames() {
     check_clip("a_h264_mp3_b.avi", H264_B, &["-c:a", "libmp3lame", "-b:a", "128k"], |c| matches!(c, Codec::Mp3), (48000, 1), true);
