@@ -61,21 +61,35 @@ fn read(path: &std::path::Path) -> std::io::Result<String> {
     Ok(s.trim_start_matches('\u{feff}').to_string())
 }
 
+/// The sign and the length of the code fence `t` opens. A longer one can hold shorter ones, as a page about Markdown does.
+fn starts_fence(t: &str) -> Option<(char, usize)> {
+    let sign = t.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let n = t.chars().take_while(|c| *c == sign).count();
+    // (```code``` in one line is no fence)
+    (n >= 3 && !(sign == '`' && t[n..].contains('`'))).then_some((sign, n))
+}
+
+/// Whether `t` closes the fence: the same sign, at least as many of them, and nothing after.
+fn ends_fence(t: &str, (sign, n): (char, usize)) -> bool {
+    let rest = t.trim_start_matches(sign);
+    t.len() - rest.len() >= n && rest.trim().is_empty()
+}
+
 /// GitHub's alerts (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]` on a quote's first line) as a quote under its
 /// title in bold, the way GitHub shows them; the Markdown parser knows nothing of the marker and showed it as text in a plain quote
 /// (Discord, 2026-12-09). The titles stay in English, as on GitHub. Fenced code blocks are left alone.
 pub(crate) fn github_alerts(md: &str) -> String {
     const KINDS: [(&str, &str); 5] = [("NOTE", "Note"), ("TIP", "Tip"), ("IMPORTANT", "Important"), ("WARNING", "Warning"), ("CAUTION", "Caution")];
     let mut out = String::with_capacity(md.len() + 64);
-    let mut fence: Option<&str> = None;
+    let mut fence: Option<(char, usize)> = None;
     for line in md.lines() {
         let t = line.trim_start();
         if let Some(f) = fence {
-            if t.starts_with(f) {
+            if ends_fence(t, f) {
                 fence = None;
             }
-        } else if t.starts_with("```") || t.starts_with("~~~") {
-            fence = Some(&t[..3]);
+        } else if let Some(f) = starts_fence(t) {
+            fence = Some(f);
         } else if let Some(rest) = t.strip_prefix('>')
             && let Some(inner) = rest.trim_start().strip_prefix("[!")
             && let Some((kind, after)) = inner.split_once(']')
@@ -112,16 +126,16 @@ pub(crate) fn github_alerts(md: &str) -> String {
 /// a picture leaves its alt text, every other tag and every comment goes. Leave inline HTML and fenced code blocks alone.
 pub(crate) fn html_blocks_as_text(md: &str) -> String {
     let mut out = String::with_capacity(md.len());
-    let (mut fence, mut in_block, mut in_comment, mut prev_blank) = (None::<&str>, false, false, true);
+    let (mut fence, mut in_block, mut in_comment, mut prev_blank) = (None::<(char, usize)>, false, false, true);
     for line in md.lines() {
         let t = line.trim_start();
         let lead = line.len() - t.len();
         if let Some(f) = fence {
-            if t.starts_with(f) {
+            if ends_fence(t, f) {
                 fence = None;
             }
-        } else if !in_block && !in_comment && lead < 4 && (t.starts_with("```") || t.starts_with("~~~")) {
-            fence = Some(&t[..3]);
+        } else if !in_block && !in_comment && lead < 4 && let Some(f) = starts_fence(t) {
+            fence = Some(f);
         } else if t.is_empty() && !in_comment {
             in_block = false;
         } else if in_block || in_comment || (lead < 4 && starts_html_block(t, prev_blank)) {
@@ -465,6 +479,16 @@ mod tests {
     fn code_blocks_comments_and_plain_text_are_kept() {
         let md = "```html\n<p>kept</p>\n```\n\n<!-- a\nnote -->\nAfter\n\n    <div>indented: code</div>\n\na < b and c > d";
         assert_eq!(tame(md), "```html\n<p>kept</p>\n```\n\nAfter\n\n    <div>indented: code</div>\n\na < b and c > d");
+    }
+
+    #[test]
+    fn a_long_fence_holds_shorter_ones() {
+        let md = "````md\n```html\n<p>kept</p>\n```\n<p>kept too</p>\n> [!NOTE]\n````\n\n<p>text</p>\n\n~~~\n```\n<p>kept</p>\n~~~~\n";
+        assert_eq!(tame(md), "````md\n```html\n<p>kept</p>\n```\n<p>kept too</p>\n> [!NOTE]\n````\n\ntext\n\n~~~\n```\n<p>kept</p>\n~~~~\n");
+        assert_eq!(super::github_alerts(md), md);
+        // a line that only begins like the end does not end it, and code in one line begins none
+        assert_eq!(tame("```\n```js\n<p>kept</p>\n```\n"), "```\n```js\n<p>kept</p>\n```\n");
+        assert_eq!(tame("```a```\n\n<p>text</p>\n"), "```a```\n\ntext\n");
     }
 
     #[test]
