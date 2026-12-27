@@ -173,6 +173,17 @@ pub enum HeatStyle {
     Column,
 }
 
+/// Which date the "Recent changes heatmap" (and its File age column) colors by (issue 6503).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum HeatDate {
+    /// The later of the modified and created dates (the default: downloads and copies keep their source's modified date).
+    #[default]
+    Latest,
+    /// The modified date only (for backups restored with their original timestamps).
+    Modified,
+}
+
 /// Which side the windows are laid out from (Settings → General, beside the language). Issue 4866: a Persian user wanted the
 /// menus in Persian with the sidebar on the left, as in English; anyone can as well choose right to left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -1755,6 +1766,9 @@ pub struct Settings {
     /// How the heatmap shows the age: the item's whole box (the default) or a column of badges in Details. Only matters with it on.
     #[serde(default)]
     pub heatmap_style: HeatStyle,
+    /// Which date the heatmap colors by: later of modified and created (default) or modified only (issue 6503).
+    #[serde(default)]
+    pub heatmap_date: HeatDate,
     /// Lines of a name under a tile in the grid (2 to 4; issue 452: two cut long names short). The row grows by a line each.
     pub tile_name_lines: u8,
     /// A line with the size under each tile's name in the grid (off; discussion 529: Cards show it, the grid did not). A folder's
@@ -3122,6 +3136,7 @@ impl Default for Settings {
             scroll_past_end: false,
             heatmap: false,
             heatmap_style: HeatStyle::Row,
+            heatmap_date: HeatDate::Latest,
             tile_name_lines: 2,
             tile_size_line: false,
             grid_fill_width: false,
@@ -3579,6 +3594,13 @@ pub static WINDOWS_PLACEHOLDER_ICONS: AtomicU8 = AtomicU8::new(0);
 pub static SOLID_CLEARTYPE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub static EXPLORER_METRICS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub static COMPACT_MENUS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Which date the heatmap uses (0: latest of modified/created, 1: modified only), cheaper than the settings struct (issue 6503).
+pub static HEATMAP_DATE: AtomicU8 = AtomicU8::new(0);
+
+/// Settings › "Heatmap date": read when coloring entries and rendering the File age column.
+pub fn heatmap_date() -> HeatDate {
+    if HEATMAP_DATE.load(Ordering::Relaxed) == 1 { HeatDate::Modified } else { HeatDate::Latest }
+}
 pub static DOCK_ON_SIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The Dock stands on a side edge of the screen: its islands are top, middle and bottom (the texts that name them follow).

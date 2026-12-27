@@ -5132,7 +5132,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         )),
         // (the style row is the heatmap's own, under its switch: it was a card beside it that did nothing with the heatmap off)
         (ag(AppearanceGroup::Files), {
-            let (pp, style) = (*p, s.heatmap_style);
+            let (pp, style, date) = (*p, s.heatmap_style, s.heatmap_date);
             toggle_expander(
                 "heatmap",
                 p,
@@ -5142,18 +5142,32 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 s.heatmap,
                 |s, v| s.heatmap = v,
                 move || {
-                    vec![Kid::of(sub(
-                        &pp,
-                        t!("Isı haritası stili"),
-                        Some(t!("Tüm satır: öğenin kutusu renklenir. Yaş sütunu: Ayrıntılar görünümünde yaş, renkli bir kutuyla ayrı bir sütunda gösterilir ve satırlar sade kalır; diğer görünümlerde satır renklenmeye devam eder.")),
-                        dropdown(
-                            "heatmap-style",
+                    vec![
+                        Kid::of(sub(
                             &pp,
-                            style,
-                            vec![(crate::settings::HeatStyle::Row, t!("Tüm satır").into()), (crate::settings::HeatStyle::Column, t!("Yaş sütunu").into())],
-                            |s, v| s.heatmap_style = v,
-                        ),
-                    ))]
+                            t!("Isı haritası stili"),
+                            Some(t!("Tüm satır: öğenin kutusu renklenir. Yaş sütunu: Ayrıntılar görünümünde yaş, renkli bir kutuyla ayrı bir sütunda gösterilir ve satırlar sade kalır; diğer görünümlerde satır renklenmeye devam eder.")),
+                            dropdown(
+                                "heatmap-style",
+                                &pp,
+                                style,
+                                vec![(crate::settings::HeatStyle::Row, t!("Tüm satır").into()), (crate::settings::HeatStyle::Column, t!("Yaş sütunu").into())],
+                                |s, v| s.heatmap_style = v,
+                            ),
+                        )),
+                        Kid::of(sub(
+                            &pp,
+                            t!("Isı haritası tarihi"),
+                            Some(t!("En yenisi: değiştirme ve oluşturma tarihlerinden daha yeni olan kullanılır (indirilen ve kopyalanan dosyalar için). Yalnızca değiştirme: yedekten geri yüklenen dosyalar için yalnızca değiştirme tarihi kullanılır.")),
+                            dropdown(
+                                "heatmap-date",
+                                &pp,
+                                date,
+                                vec![(crate::settings::HeatDate::Latest, t!("En yenisi (değiştirme veya oluşturma)").into()), (crate::settings::HeatDate::Modified, t!("Yalnızca değiştirme tarihi").into())],
+                                |s, v| s.heatmap_date = v,
+                            ),
+                        )),
+                    ]
                 },
                 cx,
             )
