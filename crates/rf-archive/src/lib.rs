@@ -929,7 +929,9 @@ fn list_stored(path: &Path, opts: &Options) -> Result<Vec<(usize, ArchiveEntry)>
                 anyhow::ensure!(out.len() < LIST_TAR_MAX, crate::tr::tr("Tar arşivinde çok fazla girdi var"));
                 let h = e.header();
                 let t = h.entry_type();
-                if !(t.is_file() || t.is_dir() || t.is_contiguous() || t.is_gnu_sparse()) {
+                // (symbolic links as a ZIP lists them: the extraction makes them, so the list says they are there)
+                let link = if t.is_symlink() { e.link_name_bytes().map(|to| to.len() as u64) } else { None };
+                if !(t.is_file() || t.is_dir() || t.is_contiguous() || t.is_gnu_sparse() || link.is_some()) {
                     continue;
                 }
                 // `tar -cf a.tar ./a.log` stores "./a.log" (and a bare "./" root entry): without the "./" the view
@@ -944,12 +946,12 @@ fn list_stored(path: &Path, opts: &Options) -> Result<Vec<(usize, ArchiveEntry)>
                     i,
                     ArchiveEntry {
                         path: name.to_string(),
-                        size: if t.is_dir() { 0 } else { e.size() },
+                        size: if t.is_dir() { 0 } else { link.unwrap_or_else(|| e.size()) },
                         packed: 0,
                         is_dir: t.is_dir(),
                         modified_ms: h.mtime().ok().and_then(tar_mtime).map_or(0, mtime_ms),
                         encrypted: false,
-                        is_link: false,
+                        is_link: link.is_some(),
                     },
                 ));
             }
@@ -5002,6 +5004,27 @@ mod tests {
         let out = d.join("çıktı");
         extract(&arch, &out, &mut |_| {}, &|| false).unwrap();
         assert_eq!(fs::read(out.join("not defteri.txt")).unwrap(), data);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// A symbolic link in a tar was extracted but missing from the list, so a file added under its name came in as a second one.
+    #[test]
+    fn a_tar_lists_its_links_as_a_zip_does() {
+        let d = tmp("tarlinks");
+        let arch = d.join("a.tar");
+        let mut tb = tar::Builder::new(File::create(&arch).unwrap());
+        let mut h = tar::Header::new_gnu();
+        h.set_entry_type(tar::EntryType::Symlink);
+        h.set_size(0);
+        tb.append_link(&mut h, "latest", "v2/app").unwrap();
+        tb.into_inner().unwrap();
+        let e = list(&arch).unwrap();
+        assert_eq!(e.iter().map(|e| (e.path.as_str(), e.size, e.is_dir, e.is_link)).collect::<Vec<_>>(), [("latest", 6, false, true)]);
+        fs::write(d.join("latest"), b"a file").unwrap();
+        let st = add(&arch, &[d.join("latest")], "", &Options::default(), &mut |_| {}, &|| false).unwrap();
+        assert_eq!(st.renamed, 1);
+        let names: Vec<String> = list(&arch).unwrap().into_iter().map(|e| e.path).collect();
+        assert_eq!(names, ["latest", "latest (2)"]);
         let _ = fs::remove_dir_all(&d);
     }
 
