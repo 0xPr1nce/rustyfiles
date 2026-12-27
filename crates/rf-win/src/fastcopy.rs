@@ -838,6 +838,8 @@ pub struct Outcome {
     /// Top-level sources the shell should transfer whole.
     pub whole: Vec<PathBuf>,
     copied: Vec<(PathBuf, PathBuf)>,
+    /// Number of pairs at the start of `copied` that finished before the interruption.
+    before_resume: usize,
     src_dirs: Vec<PathBuf>,
     cancelled: bool,
     /// Windows' ransomware protection kept a new folder from being made (`protected`).
@@ -1059,9 +1061,10 @@ fn run_jobs_with_mkdir(
             }
         })
         .collect();
+    let before_resume = already.len();
     let mut copied = already;
     copied.extend(done_indices.into_iter().filter(|&i| jobs[i].op == Op::Copy).map(|i| (jobs[i].src.clone(), jobs[i].dst.clone())));
-    Outcome { undo, failed, failed_dirs, whole: p.whole, copied, src_dirs: p.src_dirs, cancelled, blocked }
+    Outcome { undo, failed, failed_dirs, whole: p.whole, copied, before_resume, src_dirs: p.src_dirs, cancelled, blocked }
 }
 
 /// Tells the shell once about each folder a transfer changed: the sources' folders, then the destination. Once per folder, not per
@@ -1237,7 +1240,16 @@ fn finish(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &Arc<Tr
         (Verify::Off, Transfer::Move) => Verify::Quick,
         (m, _) => m,
     };
-    let bad = check(&out.copied, mode, tracker);
+    // The journal says a copy finished (#864), but either file could have changed while
+    // the app was closed. Size and date alone cannot justify removing that original.
+    let bad = if kind == Transfer::Move && mode == Verify::Quick && out.before_resume != 0 {
+        let (earlier, now) = out.copied.split_at(out.before_resume);
+        let mut bad = check(earlier, Verify::Full, tracker);
+        bad.extend(check(now, mode, tracker));
+        bad
+    } else {
+        check(&out.copied, mode, tracker)
+    };
     // Pause on the last verification update must still hold the removal of the originals (#322).
     if tracker.stopped() {
         return Ok(false);
@@ -2749,6 +2761,7 @@ mod tests {
             failed_dirs: Vec::new(),
             whole: vec![src.join("tree")],
             copied: vec![pair],
+            before_resume: 0,
             src_dirs: Vec::new(),
             cancelled: false,
             blocked: false,
@@ -2840,6 +2853,36 @@ mod tests {
         assert_eq!(std::fs::read(&dst_file).unwrap(), b"AAAA", "unrecorded replace with same size+mtime must not be skipped");
         assert!(!src_file.exists(), "move deletes verified source after replacing");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_resumed_move_keeps_an_edited_original_even_if_size_and_date_match() {
+        let base = base("resume-edited");
+        set_journal_dir(std::env::temp_dir().join("rf-journals-test"));
+        for mode in [Verify::Off, Verify::Quick] {
+            let src = base.join("a.txt");
+            let dir = base.join(format!("{mode:?}"));
+            let dst = dir.join("a.txt");
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(&src, b"old!").unwrap();
+            let sources = std::slice::from_ref(&src);
+            let p = plan(sources, &dir, false, &Names::new());
+            let jr = journal_start(Transfer::Move, false, mode, sources, &dir, &p).unwrap();
+            std::fs::copy(&src, &dst).unwrap();
+            jr.done(0);
+            jr.sync();
+            let journal = jr.path.clone();
+            drop(jr);
+
+            let time = std::fs::metadata(&dst).unwrap().modified().unwrap();
+            std::fs::write(&src, b"new!").unwrap();
+            std::fs::File::options().write(true).open(&src).unwrap().set_modified(time).unwrap();
+            assert!(same_meta(&src, &dst));
+            assert!(resume(&journal, Arc::new(tracker())).unwrap_err().to_string().contains("a.txt"));
+            assert_eq!(std::fs::read(&src).unwrap(), b"new!");
+            assert_eq!(std::fs::read(&dst).unwrap(), b"old!");
+        }
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
@@ -3062,6 +3105,7 @@ mod tests {
             failed_dirs: Vec::new(),
             whole: Vec::new(),
             copied: Vec::new(),
+            before_resume: 0,
             src_dirs: Vec::new(),
             cancelled: false,
             blocked: false,
