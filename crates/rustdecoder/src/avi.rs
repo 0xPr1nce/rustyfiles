@@ -550,7 +550,7 @@ fn build_audio(s: &Stream, t: &mut Track) {
     if tag == 0xFFFE && extra.len() >= 22 {
         tag = u16le(extra, 8);
     }
-    t.fourcc = [b'[', (tag & 0xff) as u8, (tag >> 8) as u8, b']'];
+    t.fourcc = if tag == 1 && bits == 8 { crate::mp4::PCM_U8 } else { [b'[', (tag & 0xff) as u8, (tag >> 8) as u8, b']'] };
     t.codec = match tag {
         1 if matches!(bits, 8 | 16 | 24 | 32) => Codec::Pcm { bits, float: false, big_endian: false },
         3 if matches!(bits, 32 | 64) => Codec::Pcm { bits, float: true, big_endian: false },

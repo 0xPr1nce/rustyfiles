@@ -111,6 +111,23 @@ fn h264_mp3_with_b_frames() {
     check_clip("a_h264_mp3_b.avi", H264_B, &["-c:a", "libmp3lame", "-b:a", "128k"], |c| matches!(c, Codec::Mp3), (48000, 1), true);
 }
 
+/// 8-bit sound is unsigned in AVI, Matroska and QuickTime's `raw `, and signed in `sowt` and `twos`: taken for the other, it is noise.
+#[test]
+fn pcm_8_bit_sounds_as_in_ffmpeg() {
+    if !have_ffmpeg() {
+        eprintln!("skipped: ffmpeg not found");
+        return;
+    }
+    for (name, codec) in [("a_u8.avi", "pcm_u8"), ("a_u8.mkv", "pcm_u8"), ("a_u8.mov", "pcm_u8"), ("a_s8.mov", "pcm_s8")] {
+        let clip = make_av(name, H264, &["-c:a", codec], &[]);
+        let mut dec = rustdecoder::audio::AudioDecoder::open(&clip).unwrap_or_else(|e| panic!("{name}: {e}")).expect("a sound track");
+        let ours = dec.decode_all().unwrap().1;
+        let theirs = av::ffmpeg_audio(&clip);
+        assert_eq!(ours.len(), theirs.len(), "{name}: length");
+        assert!(ours == theirs, "{name}: samples");
+    }
+}
+
 #[test]
 fn h264_aac() {
     check_clip("a_h264_aac.avi", H264, &["-c:a", "aac", "-b:a", "96k"], |c| matches!(c, Codec::Aac { .. }), (48000, 1), false);
