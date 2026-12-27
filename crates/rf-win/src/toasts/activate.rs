@@ -22,9 +22,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use windows::Win32::Foundation::FreeLibrary;
-use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
-};
+use windows::Win32::System::Com::{CLSCTX_LOCAL_SERVER, CoCreateInstance};
 use windows::Win32::System::LibraryLoader::GetProcAddress;
 use windows::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -318,27 +316,37 @@ unsafe trait INotificationActivationCallback: IUnknown {
     ) -> HRESULT;
 }
 
-/// Invokes a notification sender's COM `CustomActivator` (`INotificationActivationCallback::Activate`).
+/// Invokes a notification sender's out-of-process COM `CustomActivator` (`INotificationActivationCallback::Activate`)
+/// on the STA shell thread with a 15-second limit so an unresponsive sender cannot hang the worker or block removal.
 fn invoke_custom_activator(clsid: &GUID, app_id: &str, launch: &str) -> bool {
     crate::look::win::allow_any_foreground();
-    let aumid = wide(app_id);
-    let args = wide(launch);
-    // SAFETY: COM is initialised for this call if not already active on the thread; pointers remain valid for the duration of `activate`.
-    // Convert `windows::core::Error` (which may hold an `IRestrictedErrorInfo` COM pointer) to a plain `i32` HRESULT BEFORE `CoUninitialize`.
-    let res: Result<(), i32> = unsafe {
-        let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let r = CoCreateInstance::<_, INotificationActivationCallback>(clsid, None, CLSCTX_LOCAL_SERVER | CLSCTX_INPROC_SERVER)
-            .and_then(|cb| cb.activate(PCWSTR(aumid.as_ptr()), PCWSTR(args.as_ptr()), std::ptr::null(), 0).ok())
-            .map_err(|e| e.code().0);
-        if init.is_ok() {
-            CoUninitialize();
+    let clsid = *clsid;
+    let app_id = app_id.to_string();
+    let launch = launch.to_string();
+    let result = crate::sta::call_first(Duration::from_secs(15), move || {
+        crate::shell::ensure_com();
+        let aumid = wide(&app_id);
+        let args = wide(&launch);
+        // SAFETY: `rf-shell-sta` is an initialized STA thread; `aumid` and `args` are NUL-terminated and outlive `activate`.
+        // Use `CLSCTX_LOCAL_SERVER` only so third-party DLLs are never loaded into the Dock's own process.
+        // Convert `windows::core::Error` to a plain `i32` HRESULT on the STA thread so no COM pointer crosses threads.
+        unsafe {
+            CoCreateInstance::<_, INotificationActivationCallback>(&clsid, None, CLSCTX_LOCAL_SERVER)
+                .and_then(|cb| cb.activate(PCWSTR(aumid.as_ptr()), PCWSTR(args.as_ptr()), std::ptr::null(), 0).ok())
+                .map_err(|e| e.code().0)
         }
-        r
-    };
-    if let Err(code) = res {
-        log::debug!("notifications: CustomActivator failed: {code:#010x}");
+    });
+    match result {
+        Some(Ok(())) => true,
+        Some(Err(code)) => {
+            log::debug!("notifications: CustomActivator failed: {code:#010x}");
+            false
+        }
+        None => {
+            log::debug!("notifications: CustomActivator timed out on shell thread");
+            false
+        }
     }
-    res.is_ok()
 }
 
 /// Opens a validated protocol URI through `ShellExecuteExW` on the STA shell thread without `SEE_MASK_INVOKEIDLIST`.
