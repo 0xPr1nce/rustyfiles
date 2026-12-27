@@ -178,6 +178,43 @@ pub fn client_origin_in_window(hwnd: isize) -> (i32, i32) {
     (pt.x - wr.left, pt.y - wr.top)
 }
 
+/// Whether the OS pointer currently sits over `hwnd` (or a child of it), according to `GetCursorPos` and `WindowFromPoint`.
+///
+/// Returns `None` if `hwnd` is 0 or the cursor position cannot be queried. Used to reconcile dock magnification when Windows
+/// drops `WM_MOUSELEAVE` mid-animation after `SetWindowRgn` updates under a moving pointer (issue 6338).
+pub fn pointer_over_window(hwnd: isize) -> Option<bool> {
+    use windows::Win32::Foundation::{HWND, POINT};
+    use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, GetCursorPos, WindowFromPoint};
+    if hwnd == 0 {
+        return None;
+    }
+    let mut pt = POINT::default();
+    unsafe {
+        if GetCursorPos(&mut pt).is_err() {
+            return None;
+        }
+        let hit = WindowFromPoint(pt);
+        if hit.0.is_null() {
+            return Some(false);
+        }
+        let target = HWND(hwnd as *mut _);
+        Some(hit == target || GetAncestor(hit, GA_ROOT) == target)
+    }
+}
+
+/// Whether the magnification bell should collapse based on the island's state and the OS pointer's window (issue 6338).
+///
+/// Returns `true` only when the bell thinks the pointer is in, neither an icon reorder drag nor an external file drag is
+/// active, and the OS reports the pointer is definitely over another window (`Some(false)`).
+pub fn should_leave_magnify(presence_in: bool, dragging: bool, drag_over: bool, pointer_over: Option<bool>) -> bool {
+    presence_in && !dragging && !drag_over && pointer_over == Some(false)
+}
+
+/// Whether a frozen magnification press state should be released because no mouse button is held anymore (issue 6338).
+pub fn should_unfreeze(frozen: bool, dragging: bool, any_button_down: bool) -> bool {
+    frozen && !dragging && !any_button_down
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,5 +333,46 @@ mod tests {
     fn a_non_window_is_refused_without_a_crash() {
         assert!(!set_region(0, &parts(GLASS, 24.0, &[], 856, 128)));
         assert!(!set_region(0, &[]));
+    }
+
+    #[test]
+    fn pointer_over_window_returns_none_for_null_handle() {
+        assert_eq!(pointer_over_window(0), None);
+    }
+
+    #[test]
+    fn leave_magnify_reconciles_missed_leave_without_breaking_hover_or_drags() {
+        // pointer left mid-animation while bell is up and no drag is active: collapse
+        assert!(should_leave_magnify(true, false, false, Some(false)));
+        // pointer still over the dock window, or unknown handle/cursor: stay up
+        assert!(!should_leave_magnify(true, false, false, Some(true)));
+        assert!(!should_leave_magnify(true, false, false, None));
+        // already away: nothing to do
+        assert!(!should_leave_magnify(false, false, false, Some(false)));
+        // icon reorder drag or external file drag keeps magnification up even outside the island
+        assert!(!should_leave_magnify(true, true, false, Some(false)));
+        assert!(!should_leave_magnify(true, false, true, Some(false)));
+    }
+
+    #[test]
+    fn unfreeze_clears_stale_press_when_no_button_is_held() {
+        assert!(should_unfreeze(true, false, false));
+        assert!(!should_unfreeze(true, false, true));
+        assert!(!should_unfreeze(true, true, false));
+        assert!(!should_unfreeze(false, false, false));
+    }
+
+    #[test]
+    fn mid_animation_leave_collapses_presence_back_to_rest() {
+        let mut p = super::super::magnify::Presence::new(super::super::magnify::FADE_MS);
+        p.enter(0);
+        assert!(p.is_in());
+        let mid = p.value(60);
+        assert!(mid > 0.2 && mid < 0.9, "mid-animation height: {mid}");
+        // pointer leaves mid-animation (e.g. clicking another window)
+        assert!(should_leave_magnify(p.is_in(), false, false, Some(false)));
+        p.leave(60);
+        assert!(!p.is_in());
+        assert!(p.at_rest(1000) && p.value(1000) == 0.0);
     }
 }
