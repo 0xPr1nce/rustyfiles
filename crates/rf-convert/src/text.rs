@@ -449,16 +449,29 @@ fn html_to_plain(html: &str) -> String {
     // the lists the reader is in, a numbered one with its next number, and where the last item's mark ended
     let mut lists: Vec<Option<u32>> = Vec::new();
     let mut mark_end = 0usize;
-    let push_text = |out: &mut String, text: &str, pre: bool| {
+    // (`depth` is the number of lists around the text: a line it begins stands under the words of its item, not under the dash)
+    let push_text = |out: &mut String, text: &str, pre: bool, depth: usize| {
         let text = decode_entities(text);
+        let indent = "  ".repeat(depth.min(MAX_INDENT));
         if pre {
-            out.push_str(&text);
+            for (i, line) in text.split('\n').enumerate() {
+                if i > 0 {
+                    out.push('\n');
+                }
+                if !line.is_empty() && out.ends_with('\n') {
+                    out.push_str(&indent);
+                }
+                out.push_str(line);
+            }
             return;
         }
         for (i, word) in text.split_whitespace().enumerate() {
             let starts_space = i > 0 || text.starts_with(char::is_whitespace);
             if starts_space && !out.is_empty() && !out.ends_with([' ', '\n', '\t']) {
                 out.push(' ');
+            }
+            if out.ends_with('\n') {
+                out.push_str(&indent);
             }
             out.push_str(word);
         }
@@ -470,12 +483,12 @@ fn html_to_plain(html: &str) -> String {
     while !rest.is_empty() {
         let Some(lt) = rest.find('<') else {
             if skip.is_none() {
-                push_text(&mut out, rest, pre > 0);
+                push_text(&mut out, rest, pre > 0, lists.len());
             }
             break;
         };
         if skip.is_none() {
-            push_text(&mut out, &rest[..lt], pre > 0);
+            push_text(&mut out, &rest[..lt], pre > 0, lists.len());
         }
         rest = &rest[lt..];
         if let Some(after) = rest.strip_prefix("<!--") {
@@ -485,7 +498,7 @@ fn html_to_plain(html: &str) -> String {
         // (a "<" that no name follows is a sign of the text: "1 < 2")
         if !rest[1..].starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?')) {
             if skip.is_none() {
-                push_text(&mut out, "<", pre > 0);
+                push_text(&mut out, "<", pre > 0, lists.len());
             }
             rest = &rest[1..];
             continue;
@@ -517,14 +530,14 @@ fn html_to_plain(html: &str) -> String {
         }
         // (a browser puts the marks around a short quote: they are not in the page's text)
         if name == "q" {
-            push_text(&mut out, if closing { "\u{201d}" } else { "\u{201c}" }, pre > 0);
+            push_text(&mut out, if closing { "\u{201d}" } else { "\u{201c}" }, pre > 0, lists.len());
             continue;
         }
         // (a picture is its description, as in the text of a Markdown file)
         if name == "img" {
             if let Some((_, alt)) = crate::doc_read::parse_attrs(&tag[name.len()..]).into_iter().find(|(key, _)| key == "alt") {
                 // (its references are read already: the next reading gives the same text back)
-                push_text(&mut out, &alt.replace('&', "&amp;"), pre > 0);
+                push_text(&mut out, &alt.replace('&', "&amp;"), pre > 0, lists.len());
             }
             continue;
         }
@@ -574,8 +587,9 @@ fn html_to_plain(html: &str) -> String {
             if !out.is_empty() && (name == "br" || !out.ends_with('\n')) {
                 out.push('\n');
             }
-            // (a paragraph, heading or table ends with an empty line after it)
-            if closing && matches!(name.as_str(), "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "table" | "blockquote" | "pre" | "ul" | "ol") {
+            // (a paragraph, heading or table ends with an empty line after it; a list inside another one does not)
+            let inner_list = matches!(name.as_str(), "ul" | "ol") && !lists.is_empty();
+            if closing && !inner_list && matches!(name.as_str(), "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "table" | "blockquote" | "pre" | "ul" | "ol") {
                 out.push('\n');
             }
         }
@@ -717,7 +731,7 @@ mod tests {
     #[test]
     fn a_numbered_list_of_a_page_has_its_numbers_in_text() {
         assert_eq!(html_to_plain("<ol><li>a</li><li><p>b</p></li></ol>"), "1. a\n2. b\n");
-        assert_eq!(html_to_plain("<ol class=x start=\"4\"><li>a<ul><li>dot</ul><li>b</ol><ul><li>c</ul>"), "4. a\n  - dot\n\n5. b\n\n- c\n");
+        assert_eq!(html_to_plain("<ol class=x start=\"4\"><li>a<ul><li>dot</ul><li>b</ol><ul><li>c</ul>"), "4. a\n  - dot\n5. b\n\n- c\n");
     }
 
     #[test]
@@ -726,6 +740,14 @@ mod tests {
         let text = |md: &str| convert_text(md, TextFormat::Md, TextFormat::Txt, "").unwrap();
         assert_eq!(text("1. a\n   - b\n     more\n2. c\n\n   para\n\nend\n"), "1. a\n  - b\n    more\n2. c\n  para\n\nend\n");
         assert_eq!(text("- x\n\n  ```\n  if y:\n      z\n  ```\n- w\n"), "- x\n  if y:\n      z\n- w\n");
+    }
+
+    #[test]
+    fn every_line_of_a_pages_list_item_is_indented_under_it() {
+        assert_eq!(html_to_plain("<ul><li>a<br>b<ul><li>c<p>d</p></li></ul>e</li><li>f</li></ul>g"), "- a\n  b\n  - c\n    d\n\n  e\n- f\n\ng\n");
+        assert_eq!(html_to_plain("<ol><li>run<pre>if x:\n    <b>y</b>\nz</pre></li></ol>"), "1. run\n  if x:\n      y\n  z\n");
+        assert_eq!(html_to_plain("<ul><li>a<ul><li>b</li></ul></li><li>c</li></ul>"), "- a\n  - b\n- c\n");
+        assert_eq!(html_to_plain("<ul>\n <li>a</li>\n <li>b <i>c</i> d</li>\n</ul>\n<p>e</p>"), "- a\n- b c d\n\ne\n");
     }
 
     #[test]
@@ -837,7 +859,7 @@ mod tests {
 
     #[test]
     fn a_list_items_paragraph_stays_beside_its_dash() {
-        assert_eq!(html_to_plain("<ul>\n<li>\n<p>one</p>\n<p>more</p></li><li><div><b>two</b></div></li></ul>"), "- one\n\nmore\n\n- two\n");
+        assert_eq!(html_to_plain("<ul>\n<li>\n<p>one</p>\n<p>more</p></li><li><div><b>two</b></div></li></ul>"), "- one\n\n  more\n\n- two\n");
         assert_eq!(html_to_plain("<p>a - <div>b</div>"), "a -\nb\n");
     }
 
