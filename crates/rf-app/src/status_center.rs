@@ -1031,6 +1031,19 @@ fn short(p: &Path) -> String {
     rf_core::history::display_name(p)
 }
 
+/// Whether one of `paths` is a whole drive or a whole share of a server (`C:\`, `\\nas\photos`), not something in one. Neither can be
+/// deleted or moved: only everything in it would go, and the drive or share itself stays, empty.
+pub(crate) fn has_root(paths: &[std::path::PathBuf]) -> bool {
+    paths.iter().any(|p| p.parent().is_none())
+}
+
+/// Says why nothing was done to a drive or a share ([`has_root`]).
+pub(crate) fn root_notice(cx: &mut App) {
+    start(cx, t!("Sürücü veya paylaşım silinemez ya da taşınamaz").to_string(), |_| {
+        Err(anyhow::anyhow!(t!("Yalnızca içindekiler silinirdi. Açıp içinden seçin.")))
+    });
+}
+
 /// Copy/move with progress in the Status Center.
 pub fn transfer(cx: &mut App, kind: Transfer, sources: Vec<std::path::PathBuf>, dest: std::path::PathBuf) {
     transfer_inner(cx, kind, sources, dest, None, None, None);
@@ -1248,6 +1261,9 @@ fn transfer_inner(
     after: Option<Box<dyn FnOnce(Vec<std::path::PathBuf>, &mut App)>>,
     paste_window: Option<AnyWindowHandle>,
 ) {
+    if kind == Transfer::Move && has_root(&sources) {
+        return root_notice(cx);
+    }
     // a move takes the folders away: nothing of ours may hold one under them first (issue 1236; see `delete_ex`)
     if kind == Transfer::Move && !sources.iter().any(|p| rf_core::hyperdrive::is_cloud(p)) {
         cx.defer(move |cx| {
@@ -2574,6 +2590,9 @@ pub(crate) enum DeleteHistory {
 }
 
 pub(crate) fn delete_ex(cx: &mut App, paths: Vec<std::path::PathBuf>, permanent: bool, history: DeleteHistory) {
+    if has_root(&paths) {
+        return root_notice(cx);
+    }
     // first nothing of ours may hold a folder under these (issue 1236): after the update that asked for the delete, as it updates
     // every window
     cx.defer(move |cx| {
@@ -3096,6 +3115,16 @@ fn fmt_duration_with(secs: f32, (sec, min, hour): (&str, &str, &str)) -> String 
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn a_drive_and_a_share_are_told_from_what_is_in_them() {
+        let root = |p: &str| super::has_root(&[r"C:\a\b.txt".into(), p.into()]);
+        assert!(root(r"\\nas\photos") && root(r"\\nas\photos\") && root(r"\\?\UNC\nas\photos") && root(r"D:\"));
+        // (the way the list of a server's shares names them)
+        assert!(super::has_root(&[std::path::Path::new(r"\\nas").join("photos")]));
+        assert!(!root(r"\\nas\photos\2026") && !root(r"D:\photos") && !root("ftp://nas/photos"));
+    }
+
     /// Issues 5064 and 4376: an empty folder of the temp folder (FileZilla's and WinSCP's drag) goes to Windows' engine; a folder
     /// with something in it, or one outside the temp folder, does not.
     #[test]

@@ -536,8 +536,10 @@ impl FolderView {
                 Quick::new(L::Wrench, t!("Özellikler  (Alt+Enter)"), true, act(me, |v, _, cx| v.folder_properties(cx))).keys("Alt+Enter").key('r'),
             ];
         }
+        // (the shares of a server, as a drive in the sidebar's menu: Windows offers none of these for them either)
+        let root = crate::status_center::has_root(&self.selection_paths());
         let mut quick = vec![
-            Quick::new(L::Scissors, t!("Kes  (Ctrl+X)"), true, act(me, |v, w, cx| v.copy_to_clipboard(Transfer::Move, w, cx))).keys("Ctrl+X").key('t'),
+            Quick::new(L::Scissors, t!("Kes  (Ctrl+X)"), !root, act(me, |v, w, cx| v.copy_to_clipboard(Transfer::Move, w, cx))).keys("Ctrl+X").key('t'),
             Quick::new(L::Copy, t!("Kopyala  (Ctrl+C)"), true, act(me, |v, w, cx| v.copy_to_clipboard(Transfer::Copy, w, cx))).keys("Ctrl+C").key('c'),
             Quick::new(
                 L::ClipboardPaste,
@@ -547,9 +549,9 @@ impl FolderView {
             )
             .keys("Ctrl+V")
             .key('p'),
-            Quick::new(L::TextCursorInput, t!("Yeniden adlandır  (F2)"), true, act(me, |v, w, cx| v.rename_selection(w, cx))).keys("F2").key('m'),
+            Quick::new(L::TextCursorInput, t!("Yeniden adlandır  (F2)"), !root, act(me, |v, w, cx| v.rename_selection(w, cx))).keys("F2").key('m'),
             Quick::new(L::Share2, t!("Paylaş"), true, act(me, |v, w, cx| v.share(w, cx))),
-            Quick::new(L::Trash, t!("Sil  (Del)"), true, act(me, |v, w, cx| v.delete_selected(w.modifiers().shift, w, cx))).keys("Del").key('d'),
+            Quick::new(L::Trash, t!("Sil  (Del)"), !root, act(me, |v, w, cx| v.delete_selected(w.modifiers().shift, w, cx))).keys("Del").key('d'),
             Quick::new(L::Wrench, t!("Özellikler  (Alt+Enter)"), true, act(me, |v, _, cx| v.properties(cx))).keys("Alt+Enter").key('r'),
         ];
         // (Share is Windows' share sheet: Linux has none, and the button did nothing there)
@@ -729,7 +731,7 @@ impl FolderView {
             let held = items.to_vec();
             v.push(Item::action(t!("Kullanan programlar"), icon(L::Lock), act(me, move |v, w, cx| v.show_lockers(held.clone(), w, cx))));
             // past the Recycle Bin, as Shift+Delete (issue 458: it was only the shortcut)
-            v.push(Item::action(t!("Kalıcı olarak sil"), icon(L::TrashOff), act(me, |v, w, cx| v.delete_selected(true, w, cx))).hint(crate::keymap_editor::menu_keys("Shift+Del", cx)));
+            v.push(Item::action(t!("Kalıcı olarak sil"), icon(L::TrashOff), act(me, |v, w, cx| v.delete_selected(true, w, cx))).hint(crate::keymap_editor::menu_keys("Shift+Del", cx)).enabled(!crate::status_center::has_root(items)));
         }
         if full && mp.create_shortcut && !in_archive {
             let link_items = items.to_vec();

@@ -647,6 +647,9 @@ impl FolderView {
             crate::shell_view::copy_ftp(cx, self.ftp_items(&paths), kind == Transfer::Move);
             return;
         }
+        if kind == Transfer::Move && crate::status_center::has_root(&paths) {
+            return crate::status_center::root_notice(cx);
+        }
         let in_archive = self.current_dir().is_some_and(|d| crate::archive_view::is_browsable_path(&d));
         if in_archive {
             // items inside an archive: extract them (Status Center), then the copies go on
@@ -1207,6 +1210,10 @@ impl FolderView {
     pub fn delete_paths(&mut self, paths: Vec<PathBuf>, permanent: bool, window: &mut Window, cx: &mut Context<Self>) {
         if paths.is_empty() {
             return;
+        }
+        // (before the question: a share in the list of `\\server` was emptied for good after a "yes" to deleting it)
+        if crate::status_center::has_root(&paths) {
+            return crate::status_center::root_notice(cx);
         }
         if rf_win::ftp::is_remote(&paths[0]) {
             self.delete_on_ftp(paths, window, cx);
