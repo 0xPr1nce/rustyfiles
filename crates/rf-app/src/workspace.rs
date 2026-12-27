@@ -14258,7 +14258,8 @@ fn expand_env(s: &str) -> String {
         return r;
     }
     // "~\Downloads": the user's folder, as in a shell (issue 212)
-    if let Some(r) = std::env::var("USERPROFILE").ok().and_then(|home| rf_core::addrcmd::expand_home(s, &home)) {
+    let home = std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+    if let Some(r) = home.ok().and_then(|home| rf_core::addrcmd::expand_home(s, &home)) {
         return r;
     }
     let mut out = String::new();
@@ -14286,6 +14287,18 @@ fn expand_env(s: &str) -> String {
     // HOMEPATH expands with no drive letter (issue 2446)
     let home_drive = std::env::var("HOMEDRIVE").unwrap_or_default();
     rf_core::addrcmd::root_on_home_drive(&out, &home_drive)
+}
+
+#[cfg(all(test, not(windows)))]
+mod home_folder_tests {
+    #[test]
+    fn the_users_folder_can_be_typed_with_a_tilde() {
+        let home = std::env::var("HOME").unwrap();
+        let home = home.trim_end_matches('/');
+        for (typed, path) in [("~", home.to_string()), ("~/Downloads", format!("{home}/Downloads")), ("/etc", "/etc".to_string()), ("~me", "~me".to_string())] {
+            assert_eq!(super::parse_location(typed), Some(rf_core::Location::Path(path.into())), "{typed}");
+        }
+    }
 }
 
 /// The longest a window that opens with the glass waits cloaked for its first glass frame before it comes up with Mica.

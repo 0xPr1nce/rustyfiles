@@ -291,7 +291,7 @@ pub(crate) fn score(label: &str, q: &str) -> Option<i32> {
 
 fn as_path(q: &str) -> Option<PathBuf> {
     let t = q.trim().trim_matches('"');
-    let looks = t.len() >= 2 && (t.as_bytes()[1] == b':' || t.starts_with("\\\\") || t.starts_with('%'));
+    let looks = t.len() >= 2 && (t.as_bytes()[1] == b':' || t.starts_with("\\\\") || t.starts_with('%')) || crate::quick_jump::is_unix_path(t);
     looks.then(|| PathBuf::from(t))
 }
 
@@ -658,5 +658,6 @@ mod tests {
         assert!(score("Yeni klasör", "xyz").is_none());
         assert_eq!(as_path(r"C:\Windows"), Some(PathBuf::from(r"C:\Windows")));
         assert!(as_path("yeni").is_none());
+        assert_eq!(as_path("~/Downloads").is_some(), cfg!(not(windows)));
     }
 }

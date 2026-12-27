@@ -124,12 +124,17 @@ pub(crate) fn path_key(p: &Path) -> String {
     }
 }
 
-/// Whether `q` looks like a direct path (`C:\...`, `\\server\share`, `%USERPROFILE%\...`).
+/// Whether `q` looks like a direct path (`C:\...`, `\\server\share`, `%USERPROFILE%\...`; on Linux and macOS `/...` and `~/...`).
 fn as_typed_path(q: &str) -> Option<String> {
     let t = q.trim().trim_matches('"');
     let b = t.as_bytes();
-    let looks = (b.len() >= 2 && b[1] == b':' && b[0].is_ascii_alphabetic()) || t.starts_with("\\\\") || t.starts_with('%');
+    let looks = (b.len() >= 2 && b[1] == b':' && b[0].is_ascii_alphabetic()) || t.starts_with("\\\\") || t.starts_with('%') || is_unix_path(t);
     looks.then(|| t.to_string())
+}
+
+/// A path from the root or from the user's folder, as it is typed where there are no drives.
+pub(crate) fn is_unix_path(t: &str) -> bool {
+    cfg!(not(windows)) && (t.starts_with('/') || t == "~" || t.starts_with("~/"))
 }
 
 /// Flattens local folder/file bookmarks (skipping web URLs) in display order.
@@ -774,6 +779,17 @@ mod tests {
         ];
         let (_, rows) = merge_rows(JumpMode::PickerOpen, None, "rustyfiles", &[], &indexed);
         assert_eq!(rows[0].path, PathBuf::from(r"C:\AI\rustyfiles"));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_path_from_the_root_or_the_users_folder_is_a_typed_path() {
+        for path in ["/etc", "/", "~", "~/Downloads", "\"/home/me/My Work\""] {
+            assert_eq!(super::as_typed_path(path).as_deref(), Some(path.trim_matches('"')), "{path}");
+        }
+        for word in ["etc", "~me", "a/b"] {
+            assert_eq!(super::as_typed_path(word), None, "{word}");
+        }
     }
 
     #[cfg(target_os = "linux")]
