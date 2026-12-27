@@ -75,16 +75,18 @@ impl PinFile {
         }
         let keep = self.wanted.load(Ordering::Acquire);
         if keep != state.on {
-            state.on = keep;
             state.saved = None;
             if keep {
                 // (a file from before is not written over: its entries join the ones pinned now)
                 let (list, unread) = load(&self.path);
                 store.lock().restore_pinned(list);
                 state.unread = unread;
-            } else {
-                forget_file(&self.path);
+            } else if !forget_file(&self.path) {
+                // A locked file still holds the old pins (#6539). Retry on the next save. If the switch
+                // goes back on first, write today's pins instead of restoring ones deleted in the meantime.
+                return;
             }
+            state.on = keep;
         }
         if !state.on {
             return;
@@ -112,10 +114,12 @@ impl PinFile {
 }
 
 /// Removes the file: the user switched it or the whole history off.
-pub fn forget_file(path: &Path) {
+pub fn forget_file(path: &Path) -> bool {
     if let Err(e) = write(path, None) {
         log::warn!("clipboard history: the file of the pinned items could not be removed: {e}");
+        return false;
     }
+    true
 }
 
 /// The saved entries, and whether there is a file that could not be read.
@@ -254,6 +258,35 @@ mod tests {
         file.want(false);
         file.save(&store);
         assert!(!path.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_locked_file_does_not_bring_a_deleted_pin_back_when_saving_is_enabled_again() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = folder("locked");
+        let path = dir.join("clipboard-pins.dat");
+        for retry_while_off in [false, true] {
+            let (file, store) = opened(&path);
+            let id = store.lock().add(text("old pin"), 1).unwrap();
+            store.lock().toggle_pin(id);
+            file.save(&store);
+            let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+            file.want(false);
+            file.save(&store);
+            assert!(store.lock().remove(id));
+            file.save(&store);
+            drop(lock);
+            assert!(path.exists(), "Windows refused the removal");
+            if retry_while_off {
+                file.save(&store);
+                assert!(!path.exists(), "the next save should retry the removal");
+            }
+            file.want(true);
+            file.save(&store);
+            assert!(pinned(&store).is_empty(), "the old pin came back");
+            assert!(!path.exists());
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
