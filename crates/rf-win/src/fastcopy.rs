@@ -894,7 +894,7 @@ fn short_of_room(need: u64, sources: &[PathBuf], dir: &Path) -> Option<u64> {
     }
     let compressed = std::fs::metadata(dir).is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_COMPRESSED.0 != 0);
     let root = format!("{}\\", volume_key(dir));
-    let shared = sources.iter().all(|s| same_volume(s, dir)) && crate::drives::label_and_fs_of(Path::new(&root)).is_some_and(|(_, fs)| fs == "ReFS");
+    let shared = by_volume(sources, dir).1.is_empty() && crate::drives::label_and_fs_of(Path::new(&root)).is_some_and(|(_, fs)| fs == "ReFS");
     (!compressed && !shared).then_some(free)
 }
 
@@ -1130,7 +1130,7 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: A
     if same_dir || !local_fs(dest_dir) || !sources.iter().all(|s| local_fs(s)) {
         return crate::fileops::transfer_tracked(kind, sources, dest_dir, tracker);
     }
-    let (here, there): (Vec<PathBuf>, Vec<PathBuf>) = sources.iter().cloned().partition(|s| kind == Transfer::Move && same_volume(s, dest_dir));
+    let (here, there) = if kind == Transfer::Move { by_volume(sources, dest_dir) } else { (Vec::new(), sources.to_vec()) };
     let mut ok = true;
     if !here.is_empty() {
         // one thread: renames into one folder from several threads at once wait on each other in NTFS (2,000 files from a folder
@@ -1687,8 +1687,43 @@ fn inside(inner: &Path, outer: &Path) -> bool {
     i == o || i.strip_prefix(&o).is_some_and(|rest| rest.starts_with('\\'))
 }
 
-/// Same drive letter or same `\\server\share`: a move there is a rename.
+/// The sources on the volume of `dir` (a move of them is a rename), and the others.
+fn by_volume(sources: &[PathBuf], dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    // asked once per folder: thousands of items usually come from one
+    let mut asked: HashMap<&Path, bool> = HashMap::new();
+    let (mut here, mut there) = (Vec::new(), Vec::new());
+    for s in sources {
+        // the folder, not the item: a link is moved itself, wherever it points
+        let from = s.parent().unwrap_or(s);
+        let same = *asked.entry(from).or_insert_with(|| same_volume(from, dir));
+        if same { &mut here } else { &mut there }.push(s.clone());
+    }
+    (here, there)
+}
+
+/// Whether two folders are on one volume: the same drive letter or `\\server\share`, and no junction or mounted folder on the way
+/// that leads to another disk. By the letter alone, a move from C: into a folder of C: that is a junction to D: was planned as
+/// renames; they all failed, and the shell's engine copied the files with a percentage that stood near 99 from early on.
 fn same_volume(a: &Path, b: &Path) -> bool {
+    // (a folder that cannot be asked counts by its letter)
+    same_root(a, b) && !matches!((volume_serial(a), volume_serial(b)), (Some(x), Some(y)) if x != y)
+}
+
+/// The serial number of the volume a folder is really on, links followed.
+fn volume_serial(dir: &Path) -> Option<u32> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    let f = std::fs::OpenOptions::new().access_mode(0).share_mode(7).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(dir).ok()?;
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    unsafe { GetFileInformationByHandle(HANDLE(f.as_raw_handle()), &mut info) }.ok()?;
+    Some(info.dwVolumeSerialNumber)
+}
+
+/// Same drive letter or same `\\server\share`, by the paths alone.
+fn same_root(a: &Path, b: &Path) -> bool {
     use std::path::Component;
     let root = |p: &Path| match p.components().next() {
         Some(Component::Prefix(x)) => Some(x.as_os_str().to_string_lossy().to_lowercase()),
@@ -2482,6 +2517,37 @@ mod tests {
         assert!(inside(Path::new(r"c:\a\alt"), Path::new(r"C:\A")));
         assert!(inside(Path::new(r"C:\A"), Path::new(r"c:/a/")));
         assert!(!inside(Path::new(r"C:\ab"), Path::new(r"C:\a")));
+    }
+
+    /// A folder of this drive that is a junction to another drive is on that drive: nothing can be renamed into it.
+    #[test]
+    fn a_junction_to_another_drive_is_not_this_volume() {
+        let b = base("fastjunction");
+        let (from, near) = (b.join("from"), b.join("near"));
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&near).unwrap();
+        let link = |name: &str, to: &Path| {
+            let at = b.join(name);
+            std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&at).arg(to).output().is_ok_and(|o| o.status.success()).then_some(at)
+        };
+        let item = from.join("a.txt");
+        if let Some(at) = link("same", &near) {
+            assert!(same_volume(&from, &at), "a junction within the drive");
+            std::fs::remove_dir(&at).unwrap();
+        }
+        // (nothing is written to the other drive; a PC with one drive has only the part above)
+        let own = volume_serial(&b);
+        let far = ('C'..='Z').map(|l| PathBuf::from(format!("{l}:\\"))).find(|d| volume_serial(d).is_some_and(|s| Some(s) != own));
+        if let Some(at) = far.and_then(|far| link("other", &far)) {
+            assert!(!same_volume(&from, &at));
+            assert!(!same_volume(&at, &from), "and back, as Undo does");
+            assert_eq!(by_volume(&[item.clone()], &at), (vec![], vec![item.clone()]));
+            // the junction itself lies in this drive's folder: it is renamed
+            assert_eq!(by_volume(&[at.clone()], &from), (vec![at.clone()], vec![]));
+            std::fs::remove_dir(&at).unwrap();
+        }
+        assert_eq!(by_volume(&[item.clone()], &near), (vec![item], vec![]));
+        let _ = std::fs::remove_dir_all(&b);
     }
 
     #[test]
