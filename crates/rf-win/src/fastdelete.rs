@@ -112,6 +112,11 @@ pub fn delete_without_shell(paths: &[PathBuf], tracker: Arc<Tracker>, threads: u
 /// empty. Something added to the source meanwhile is never touched; its folder then stays.
 /// No shell fallback. `true` when everything listed is gone.
 pub fn remove_verified(files: &[PathBuf], dirs: &[PathBuf]) -> bool {
+    remove_verified_until(files, dirs, || false)
+}
+
+/// The copy card still owns the move while its originals are being removed.
+pub(crate) fn remove_verified_until(files: &[PathBuf], dirs: &[PathBuf], stopped: impl Fn() -> bool + Sync) -> bool {
     let next = AtomicUsize::new(0);
     let failed = AtomicUsize::new(0);
     let threads = threads_for(dirs.first().map(std::slice::from_ref).unwrap_or(files)).min(files.len().max(1));
@@ -119,6 +124,9 @@ pub fn remove_verified(files: &[PathBuf], dirs: &[PathBuf]) -> bool {
         for _ in 0..threads {
             s.spawn(|| {
                 while let Some(f) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    if stopped() {
+                        return;
+                    }
                     if let Err(e) = remove_file(f) {
                         log::info!("move: source {} kept ({e})", f.display());
                         failed.fetch_add(1, Ordering::Relaxed);
@@ -128,12 +136,15 @@ pub fn remove_verified(files: &[PathBuf], dirs: &[PathBuf]) -> bool {
         }
     });
     for d in dirs.iter().rev() {
+        if stopped() {
+            return false;
+        }
         // remove_dir refuses a folder that isn't empty: whatever appeared there stays
         if remove_link_or_dir(d).is_err() {
             failed.fetch_add(1, Ordering::Relaxed);
         }
     }
-    failed.load(Ordering::Relaxed) == 0
+    failed.load(Ordering::Relaxed) == 0 && !stopped()
 }
 
 fn delete_inner(paths: &[PathBuf], tracker: Arc<Tracker>, threads: usize, shell_fallback: bool) -> anyhow::Result<bool> {
