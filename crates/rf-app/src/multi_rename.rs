@@ -243,7 +243,8 @@ impl FolderView {
         // another item of the folder (not one of these) already has is skipped
         let news: Vec<String> = pairs.iter().map(|(_, n)| n.clone()).collect();
         let style = cx.global::<crate::settings::Settings>().same_name_number;
-        if let Some(numbered) = rename::number_same_names(&news, |n| style.text(n), |n| !olds.contains(&lower(n)) && dir.join(n).exists()) {
+        let is_dir = |i: usize| self.entry(m.items[i].ei).is_dir();
+        if let Some(numbered) = rename::number_same_names(&news, is_dir, |n| style.text(n), |n| !olds.contains(&lower(n)) && dir.join(n).exists()) {
             problems.clear();
             for ((old, new), n) in pairs.iter_mut().zip(numbered) {
                 *new = n;
