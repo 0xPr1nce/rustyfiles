@@ -504,13 +504,18 @@ fn covering_in(map: &HashMap<String, FolderDefault>, k: &str) -> Option<(String,
         if let Some(v) = map.get(cur) {
             return Some((cur.to_string(), v.clone()));
         }
-        match cur.rfind('\\') {
-            Some(i) if i > 0 => cur = &cur[..i],
-            _ => return None,
-        }
+        cur = parent_key(cur)?;
     }
 }
 
+/// The key of the folder that holds the one of `k`. A path of Linux or macOS is divided by slashes and ends at the root (`/`).
+fn parent_key(k: &str) -> Option<&str> {
+    if !k.starts_with('/') {
+        return k.rfind('\\').filter(|&i| i > 0).map(|i| &k[..i]);
+    }
+    let i = k.rfind('/').filter(|_| k.len() > 1)?;
+    Some(&k[..i.max(1)])
+}
 
 /// The columns of the nearest folder default above `path` that hands columns down, if any
 /// (issue 3590): a nearer default without columns of its own does not stop the walk, since it
@@ -522,18 +527,11 @@ pub fn covering_default_columns(path: &Path, cx: &mut App) -> Option<crate::sett
 /// The columns of the nearest default in `map` above `k` that hands columns down: a nearer
 /// default without columns of its own does not stop the walk (see `covering_default_columns`).
 fn covering_columns_in(map: &HashMap<String, FolderDefault>, k: &str) -> Option<crate::settings::ColumnPrefs> {
-    let mut cur = k.to_string();
+    let mut cur = k;
     loop {
-        match cur.rfind('\\') {
-            Some(i) if i > 0 => {
-                cur.truncate(i);
-                if let Some(d) = map.get(&cur) {
-                    if let Some(c) = &d.columns {
-                        return Some(c.clone());
-                    }
-                }
-            }
-            _ => return None,
+        cur = parent_key(cur)?;
+        if let Some(c) = map.get(cur).and_then(|d| d.columns.as_ref()) {
+            return Some(c.clone());
         }
     }
 }
@@ -808,6 +806,21 @@ mod tests {
         let text = r#"{"view":0,"sort":"Modified","sort_x":"owner","desc":false,"dirs_first":true,"group":0}"#;
         let l: FolderLayout = serde_json::from_str(text).unwrap();
         assert_eq!(l.sort, SortKey::Modified);
+    }
+
+    #[test]
+    fn a_folder_default_covers_its_subtree_on_linux() {
+        let default = |sort| FolderDefault { layout: layout(sort), columns: Some(crate::settings::ColumnPrefs::default()) };
+        let mut map = HashMap::from([("/home/me/photos".to_string(), default(SortKey::Size))]);
+        let from = |map: &HashMap<String, FolderDefault>, k: &str| covering_in(map, k).map(|(k, _)| k);
+        assert_eq!(from(&map, "/home/me/photos/2026/may").as_deref(), Some("/home/me/photos"));
+        assert_eq!((from(&map, "/home/me/photos 2"), from(&map, "/home/me"), from(&map, "/")), (None, None, None));
+        assert!(covering_columns_in(&map, "/home/me/photos/2026").is_some());
+        assert!(covering_columns_in(&map, "/home/me/photos").is_none());
+        // the root covers everything that has no nearer one
+        map.insert("/".to_string(), default(SortKey::Name));
+        assert_eq!(from(&map, "/etc").as_deref(), Some("/"));
+        assert_eq!(from(&map, "/home/me/photos/2026").as_deref(), Some("/home/me/photos"));
     }
 
     #[test]
