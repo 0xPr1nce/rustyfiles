@@ -203,8 +203,9 @@ fn sheet_names(sheets: &[Sheet]) -> Vec<String> {
         .enumerate()
         .map(|(i, s)| {
             let clean: String = s.name.chars().map(|c| if "[]:*?/\\".contains(c) || c.is_control() { '_' } else { c }).collect();
-            let clean = clean.trim_matches('\'').trim();
-            let base: String = if clean.is_empty() || clean.eq_ignore_ascii_case("history") { format!("Sheet{}", i + 1) } else { clean.chars().take(31).collect() };
+            let no_edge = |c: char| c == '\'' || c.is_whitespace();
+            let clean = clean.trim_matches(no_edge);
+            let base: String = if clean.is_empty() || clean.eq_ignore_ascii_case("history") { format!("Sheet{}", i + 1) } else { clean.chars().take(31).collect::<String>().trim_end_matches(no_edge).into() };
             let mut name = base.clone();
             let mut n = 2;
             while !used.insert(name.to_lowercase()) {
@@ -459,6 +460,18 @@ mod tests {
         assert_eq!(got[3], "Sheet4");
         assert_eq!(got[4].chars().count(), 31);
         assert_eq!(got[5], "q");
+    }
+
+    #[test]
+    fn a_sheet_name_cut_at_an_apostrophe_is_one_excel_takes() {
+        // (the 31st character of the first one is the apostrophe)
+        for name in ["Monthly sales of the customers' orders", "Sales' ", "'Sales'"] {
+            let sheet = Sheet { name: name.into(), ..sheet(vec![vec![t("a")]]) };
+            assert!(!sheet_names(std::slice::from_ref(&sheet))[0].ends_with('\''), "{name}");
+            if let Err(e) = xlsx(&vec![sheet]) {
+                panic!("{name}: {e:#}");
+            }
+        }
     }
 
     #[test]
