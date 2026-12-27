@@ -1,4 +1,5 @@
 import AppKit
+import os
 
 /// Development aid (RF_SELFTEST): the file operation engine and its undo, run for real in a
 /// scratch folder, each step checked; prints PASS or FAIL lines and quits.
@@ -570,6 +571,31 @@ enum SelfTest {
                     check(pb.count == 1 && TrashBin.origin(of: pb[0].from) == b.appendingPathComponent("big.bin"), "Trash remembers the origin")
                     if let t = pb.first { _ = try? TrashBin.putBack([(trashed: t.from, origin: t.to)]) }
                     check(fm.fileExists(atPath: b.appendingPathComponent("big.bin").path), "Put Back returns it")
+                    // 8b. deleting for good: an item that is already gone is passed over, and two runs over the same items get on
+                    let bin = root.appendingPathComponent("bin")
+                    func fillBin() -> [URL] {
+                        (0..<40).map { i in
+                            let u = bin.appendingPathComponent("item\(i)")
+                            try? fm.createDirectory(at: u.appendingPathComponent("inner"), withIntermediateDirectories: true)
+                            for n in 0..<10 { fm.createFile(atPath: u.appendingPathComponent("inner/\(n)").path, contents: Data()) }
+                            return u
+                        }
+                    }
+                    func leftInBin() -> Int { (try? fm.contentsOfDirectory(atPath: bin.path))?.count ?? -1 }
+                    var doomed = fillBin()
+                    try? fm.removeItem(at: doomed[2])
+                    let dangling = bin.appendingPathComponent("link")
+                    try? fm.createSymbolicLink(atPath: dangling.path, withDestinationPath: "/nowhere/at-all")
+                    doomed.append(dangling)
+                    let passedOver = (try? TrashBin.delete(doomed)) != nil
+                    check(passedOver && leftInBin() == 0, "deleting passes over an item that is gone and takes the rest, a link to nothing too (\(leftInBin()) left)")
+                    let both = fillBin()
+                    let failed = OSAllocatedUnfairLock(initialState: 0)
+                    DispatchQueue.concurrentPerform(iterations: 2) { _ in
+                        do { try TrashBin.delete(both) } catch { failed.withLock { $0 += 1 } }
+                    }
+                    let failures = failed.withLock { $0 }
+                    check(failures == 0 && leftInBin() == 0, "two deletes of the same items at once both finish (\(failures) failed, \(leftInBin()) left)")
                     // 9. the organizer: pictures into Pictures/, then ⌘Z brings them back
                     let inbox = root.appendingPathComponent("inbox")
                     try? fm.createDirectory(at: inbox, withIntermediateDirectories: true)
