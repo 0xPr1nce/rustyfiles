@@ -49,7 +49,7 @@ pub fn legacy_oem_codepage() -> u32 {
             .or_else(apple_language)
             .unwrap_or_default()
             .to_ascii_lowercase();
-        oem_codepage_for_language(lang.get(..2).unwrap_or(""))
+        oem_codepage_for_locale(&lang)
     })
 }
 
@@ -59,6 +59,17 @@ fn apple_language() -> Option<String> {
     let out = std::process::Command::new("/usr/bin/defaults").args(["read", "-g", "AppleLanguages"]).output().ok()?;
     let text = String::from_utf8(out.stdout).ok()?;
     text.split('"').nth(1).map(str::to_string)
+}
+
+/// [`oem_codepage_for_language`] of a whole locale, in lower case ("zh_tw.utf-8", "zh-hant-hk"): Chinese has two pages, and the
+/// traditional letters of Taiwan, Hong Kong and Macau are in the other one.
+#[cfg(not(windows))]
+fn oem_codepage_for_locale(locale: &str) -> u32 {
+    let traditional = |part: &str| matches!(part, "tw" | "hk" | "mo" | "hant");
+    if locale.starts_with("zh") && locale.split(['_', '-', '.', '@']).any(traditional) {
+        return 950;
+    }
+    oem_codepage_for_language(locale.get(..2).unwrap_or(""))
 }
 
 /// Windows' default OEM code page per language (LOCALE_IDEFAULTCODEPAGE).
@@ -85,8 +96,21 @@ fn oem_codepage_for_language(lang: &str) -> u32 {
 
 #[cfg(not(windows))]
 fn decode_codepage(raw: &[u8], cp: u32) -> Option<String> {
-    let table = oem_cp::code_table::DECODING_TABLE_CP_MAP.get(&(cp as u16))?;
-    Some(table.decode_string_lossy(raw))
+    match oem_cp::code_table::DECODING_TABLE_CP_MAP.get(&(cp as u16)) {
+        Some(table) => Some(table.decode_string_lossy(raw)),
+        // (the tables hold only the pages with one byte a letter)
+        None => EAST_ASIAN.get().and_then(|read| read(cp, raw)),
+    }
+}
+
+#[cfg(not(windows))]
+static EAST_ASIAN: OnceLock<fn(u32, &[u8]) -> Option<String>> = OnceLock::new();
+
+/// Sets, once, what reads a name in one of the code pages with two bytes a letter: 932, 936, 949 and 950 (rf-core's
+/// `legacynames::east_asian`, which this crate can't reach). Windows reads them itself.
+#[cfg(not(windows))]
+pub fn set_east_asian_names(f: fn(u32, &[u8]) -> Option<String>) {
+    let _ = EAST_ASIAN.set(f);
 }
 
 /// The bytes a ZIP's password may stand for, best first: UTF-8, then the code pages of the user's region. WHY (issue 6662): a ZIP does
@@ -283,6 +307,18 @@ mod tests {
         }
         assert_eq!(entry_name("Şirket".as_bytes(), Cow::Borrowed("?")), "Şirket");
         assert_eq!(entry_name(b"plain.txt", Cow::Borrowed("plain.txt")), "plain.txt");
+    }
+
+    /// The tables of `oem_cp` have none of these pages, so on Linux a Chinese ZIP was shown in code page 437.
+    #[test]
+    #[cfg(not(windows))]
+    fn a_page_with_two_bytes_a_letter_is_read_by_what_was_set() {
+        set_east_asian_names(|cp, raw| (cp == 936 && raw == b"\xD2\xC7").then(|| "仪".to_string()));
+        assert_eq!(decode_codepage(b"\xD2\xC7", 936).as_deref(), Some("仪"));
+        assert_eq!(decode_codepage(b"\xD2\xC7", 949), None);
+        for (locale, page) in [("zh_cn.utf-8", 936), ("zh_tw.utf-8", 950), ("zh-hant-hk", 950), ("zh-hans-cn", 936), ("ja_jp", 932), ("tr_tr.utf-8", 857), ("", 437)] {
+            assert_eq!(oem_codepage_for_locale(locale), page, "{locale}");
+        }
     }
 
     #[test]

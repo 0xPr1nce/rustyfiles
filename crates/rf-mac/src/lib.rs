@@ -359,6 +359,8 @@ pub fn set_core_texts(texts: std::collections::HashMap<String, String>) {
         rf_archive::tr::set_translator(core_text);
     }
     rf_archive::set_name_guess(rf_core::legacynames::guess);
+    #[cfg(not(windows))]
+    rf_archive::set_east_asian_names(rf_core::legacynames::east_asian);
 }
 
 static CORE_TEXTS: std::sync::OnceLock<std::collections::HashMap<&'static str, &'static str>> = std::sync::OnceLock::new();
