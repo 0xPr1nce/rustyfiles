@@ -92,6 +92,8 @@ const PRESS_DIM: f32 = 0.78;
 const GAP_WAIT_MS: u32 = 250;
 /// How long an app's sound level stays on its icon after the wheel was turned over it.
 const VOL_HUD_FOR: Duration = Duration::from_millis(1300);
+/// How often the island checks that the pointer is still over its window while the magnification bell is up (issue 6338).
+const LEAVE_WATCH_EVERY: Duration = Duration::from_millis(80);
 /// A wheel event that comes in pixels (a touchpad): this many are a line.
 const WHEEL_PX_PER_LINE: f32 = 16.0;
 
@@ -293,6 +295,8 @@ pub struct MiddleIsland {
     last_slots: Vec<(f32, f32)>,
     /// The look at Escape and the buttons while an icon is in the hand.
     drag_watch: Option<gpui::Task<()>>,
+    /// Polls the real cursor window while the magnification bell is up so a dropped `WM_MOUSELEAVE` cannot leave it stuck (issue 6338).
+    leave_watch: Option<gpui::Task<()>>,
     /// The icon in the hand as a picture under the pointer, while the pointer is off this island (on its way to the left one): the
     /// island cannot draw outside its own window (`rf_win::dock::ghost`).
     ghost: Option<rf_win::dock::ghost::Ghost>,
@@ -401,6 +405,7 @@ impl MiddleIsland {
             right: reorder::RightGuard::default(),
             last_slots: Vec::new(),
             drag_watch: None,
+            leave_watch: None,
             ghost: None,
             wanting: Vec::new(),
             icon_seen: std::collections::HashMap::new(),
@@ -526,7 +531,13 @@ impl MiddleIsland {
     fn apply(&mut self, groups: Vec<(String, Vec<Task>)>, foreground: isize, cx: &mut Context<Self>) {
         // (kept so that a drop can rebuild the island at once, see `commit_drop`)
         self.last_groups.clone_from(&groups);
+        let prev_foreground = self.last_foreground;
         self.last_foreground = foreground;
+        // Clicking another window mid-animation may drop `WM_MOUSELEAVE` when `SetWindowRgn` grew over the moving pointer;
+        // reconcile immediately on foreground change even if the dock's item list did not change (issue 6338).
+        if foreground != prev_foreground {
+            self.reconcile_pointer(true, cx);
+        }
         // (the task list comes in Z order; the island's order must not follow the clicks)
         let groups = model::keep_order(&mut self.seen_order, groups);
         let (pins_left, pins_main_only) = cx.try_global::<Settings>().map_or((false, false), |s| (s.dock_pins_left, s.dock_pins_main_only));
@@ -784,6 +795,7 @@ impl MiddleIsland {
         // With the magnification off nothing here changes what is drawn: no frame, no animation, no look at the animations setting.
         // A bell left in from before the setting changed still needs one frame at rest (issue 2431).
         if strength == magnify::Strength::Off {
+            self.leave_watch = None;
             if self.presence.is_in() {
                 self.presence.leave(self.now_ms());
                 cx.notify();
@@ -805,24 +817,82 @@ impl MiddleIsland {
             self.presence.set_bounce(plan::lively_bounce(cx.try_global::<crate::settings::Settings>()), now);
             self.presence.enter(now);
         }
+        self.ensure_leave_watch(cx);
         // a hair of movement while the bell is settled is not worth a frame: the sizes would not differ by a pixel
         if move_needs_frame(strength, entering, delta, self.presence.settled(now)) {
             cx.notify();
         }
     }
 
-    fn pointer_left(&mut self, cx: &mut Context<Self>) {
+    /// Starts a lightweight poll while magnification is active so a swallowed `WM_MOUSELEAVE` cannot leave icons stuck zoomed;
+    /// stops and drops itself as soon as the bell leaves, keeping zero timers at rest (issue 6338).
+    fn ensure_leave_watch(&mut self, cx: &mut Context<Self>) {
+        if self.leave_watch.is_some() || !self.presence.is_in() {
+            return;
+        }
+        self.leave_watch = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(LEAVE_WATCH_EVERY).await;
+                let keep = this.update(cx, |me, cx| {
+                    me.reconcile_pointer(true, cx);
+                    if me.presence.is_in() || me.frozen.is_some() {
+                        true
+                    } else {
+                        me.leave_watch = None;
+                        false
+                    }
+                });
+                if !matches!(keep, Ok(true)) {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// Checks the real OS cursor window and button state against the island's magnification and frozen press state (issue 6338).
+    /// Pass `notify = false` when calling from `render`, which is already painting the current frame.
+    fn reconcile_pointer(&mut self, notify: bool, cx: &mut Context<Self>) {
+        if hit::should_unfreeze(self.frozen.is_some(), self.drag.is_some(), rf_win::dock::panel::any_button_down()) {
+            self.frozen = None;
+            if notify {
+                cx.notify();
+            }
+        }
+        if hit::should_leave_magnify(
+            self.presence.is_in(),
+            self.drag.is_some(),
+            self.drag_over,
+            hit::pointer_over_window(self.glass.borrow().hwnd()),
+        ) {
+            self.finish_pointer_left(notify, cx);
+        }
+    }
+
+    /// Collapses magnification and clears hover/freeze state when the pointer leaves the island.
+    fn finish_pointer_left(&mut self, notify: bool, cx: &mut Context<Self>) {
         // (an icon in the hand keeps the bell where it was held: the pointer is captured, and the drag ends with the button)
         if self.drag.is_some() {
             return;
         }
-        self.frozen = None;
+        self.leave_watch = None;
+        let mut changed = self.frozen.take().is_some();
+        if self.hover_ix.take().is_some() {
+            hover_preview::icon_hover(None, cx);
+            changed = true;
+        }
         if self.presence.is_in() {
             let now = self.now_ms();
             self.presence.set_duration(bell_duration(cx));
             self.presence.leave(now);
+            changed = true;
+        }
+        if notify && changed {
             cx.notify();
         }
+    }
+
+    fn pointer_left(&mut self, cx: &mut Context<Self>) {
+        self.finish_pointer_left(true, cx);
     }
 
     /// A button went down on the dock: the icons stand still until it is up.
@@ -1206,6 +1276,11 @@ impl MiddleIsland {
     fn item_hover(&mut self, ix: usize, on: bool, cx: &mut Context<Self>) {
         // (no preview opens over an icon in the hand)
         if self.drag.is_some() {
+            return;
+        }
+        // GPUI keeps its last `mouse_position` on `MouseExited`, so shrink-frame hit tests can spuriously re-fire
+        // `on_hover(true)` after the pointer already moved onto another window (issue 6338).
+        if on && hit::pointer_over_window(self.glass.borrow().hwnd()) == Some(false) {
             return;
         }
         // (with "Highlight" the plate follows the pointer: the island is drawn again)
@@ -1954,6 +2029,10 @@ impl Render for MiddleIsland {
             self.drag_over = false;
             self.drag_raise = None;
             self.pointer_left(cx);
+        }
+        // Reconcile pointer presence on active frames too so a mid-animation exit starts shrinking on the very next vsync (issue 6338).
+        if self.presence.is_in() || self.frozen.is_some() {
+            self.reconcile_pointer(false, cx);
         }
         let now = self.now_ms();
         if !self.presence.settled(now) && self.frozen.is_none() {
