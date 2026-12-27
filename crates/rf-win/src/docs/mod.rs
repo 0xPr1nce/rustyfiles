@@ -637,6 +637,28 @@ fn pptx(path: &Path) -> Result<String> {
 
 // ---------------------------------------------------------------- OpenDocument
 
+/// The text of a paragraph. Tabs, line breaks and spaces after one another are elements of their own; a footnote, a comment or a text
+/// box inside it has paragraphs of its own, which come after this one.
+fn odf_text(n: roxmltree::Node, out: &mut String) {
+    for c in n.children() {
+        match c.tag_name().name() {
+            _ if c.is_text() => out.push_str(c.text().unwrap_or("")),
+            "p" | "h" => {}
+            "tab" => out.push('\t'),
+            "line-break" => out.push('\n'),
+            "s" => out.push_str(&" ".repeat(attr(c, "c").and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).min(200))),
+            // (who wrote a comment and when are not the paragraph's words)
+            "annotation" => {}
+            "note-citation" => {
+                out.push('[');
+                odf_text(c, out);
+                out.push(']');
+            }
+            _ => odf_text(c, out),
+        }
+    }
+}
+
 fn odf(path: &Path) -> Result<String> {
     let mut zip = open_zip(path)?;
     let xml = zip_text(&mut zip, "content.xml").context(crate::tr::tr("Belgede metin bulunamadı"))?;
@@ -648,12 +670,17 @@ fn odf(path: &Path) -> Result<String> {
             continue;
         }
         // (a paragraph inside a paragraph-like parent is that parent's text already)
-        let text: String = n.descendants().filter(|t| t.is_text()).filter_map(|t| t.text()).collect();
+        // (text that was deleted while changes were tracked is kept in the file, before everything else)
+        if n.ancestors().any(|a| a.tag_name().name() == "tracked-changes") {
+            continue;
+        }
+        let mut text = String::new();
+        odf_text(n, &mut text);
         let block = if name == "h" {
             let level = attr(n, "outline-level").and_then(|l| l.parse::<usize>().ok()).unwrap_or(1).clamp(1, 6);
             format!("{} {}", "#".repeat(level), esc(text.trim()))
         } else {
-            esc(text.trim())
+            esc(text.trim()).replace('\n', "  \n")
         };
         if !push_block(&mut out, &block) {
             break;
@@ -953,6 +980,19 @@ mod tests {
         zip_of(&p, &[("ppt/slides/slide1.xml", &slide("Giriş", "ilk madde")), ("ppt/slides/slide2.xml", &slide("Sonuç", "son"))]);
         let Doc::Markdown(md) = read(&p, Kind::Pptx, &|s| s.to_string()).unwrap() else { panic!() };
         assert_eq!(md, "## 1. Giriş\n\n- ilk madde\n\n## 2. Sonuç\n\n- son\n\n");
+    }
+
+    #[test]
+    fn an_opendocument_text_keeps_its_tabs_breaks_and_notes_apart() {
+        let p = tmp("a.odt");
+        let xml = r#"<o:document-content xmlns:o="o" xmlns:t="t" xmlns:d="d" xmlns:dc="dc"><o:body><o:text>
+<t:tracked-changes><t:changed-region><t:deletion><t:p>silinen</t:p></t:deletion></t:changed-region></t:tracked-changes>
+<t:h t:outline-level="2">Bir<t:s/>başlık</t:h>
+<t:p>Ad<t:tab/>Soyad<t:line-break/><t:span>ikinci<t:s t:c="3"/>satır</t:span><t:note><t:note-citation>1</t:note-citation><t:note-body><t:p>dipnot</t:p></t:note-body></t:note><o:annotation><dc:creator>Can</dc:creator><t:p>yorum</t:p></o:annotation>.</t:p>
+</o:text></o:body></o:document-content>"#;
+        zip_of(&p, &[("content.xml", xml)]);
+        let Doc::Markdown(md) = read(&p, Kind::Odf, &|s| s.to_string()).unwrap() else { panic!() };
+        assert_eq!(md, "## Bir başlık\n\nAd\tSoyad  \nikinci   satır\\[1\\].\n\ndipnot\n\nyorum\n\n");
     }
 
     /// A UYAP document in the shape of the samples a law office sent: one text, and elements that point into it.
