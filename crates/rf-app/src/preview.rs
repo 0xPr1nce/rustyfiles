@@ -381,7 +381,8 @@ fn hold_between_same_kind(shown: &Option<(PathBuf, Entry)>, next: &Option<(PathB
     match (shown, next) {
         (Some((old, a)), Some((new, b))) => {
             let kind = icons::category(a);
-            kind == icons::category(b) && (kind != Category::Image || old != new
+            kind == icons::category(b) && (old != new || a.is_cloud_placeholder() == b.is_cloud_placeholder())
+                && (kind != Category::Image || old != new
                 || (a.size == b.size && a.modified_ms == b.modified_ms && a.created_ms == b.created_ms))
         }
         _ => false,
@@ -410,6 +411,8 @@ enum TargetDecision {
 fn target_decision(shown: &Option<(PathBuf, Entry)>, next: &Option<(PathBuf, Entry)>) -> TargetDecision {
     match (shown, next) {
         (Some((a, ea)), Some((b, eb))) if a == b && ea.modified_ms == eb.modified_ms && ea.size == eb.size
+            // Downloading or freeing a cloud file can leave both dates and its size unchanged (#1745).
+            && ea.is_cloud_placeholder() == eb.is_cloud_placeholder()
             && (ea.created_ms == eb.created_ms || icons::category(eb) != Category::Image) => {
             if ea.shown() == eb.shown() { TargetDecision::Same } else { TargetDecision::Renamed }
         }
@@ -2686,6 +2689,19 @@ mod tests {
             assert!(!has_picture_to_ask(&e), "{}", e.name);
             assert_eq!(pane_ask_px(&e, 384), 384, "{}", e.name);
         }
+    }
+
+    #[test]
+    fn online_only_changes_reload_the_selected_photo() {
+        use rf_core::{Entry, EntryKind, attrs};
+        let photo = |flags| Some((std::path::PathBuf::from("a.jpg"), Entry::new("a.jpg", EntryKind::File, 4096, 0, 0, flags)));
+        let local = photo(0);
+        let cloud = photo(attrs::RECALL_ON_DATA_ACCESS);
+        for (old, new) in [(&local, &cloud), (&cloud, &local)] {
+            assert_eq!(super::target_decision(old, new), super::TargetDecision::New);
+            assert!(!super::hold_between_same_kind(old, new));
+        }
+        assert_eq!(super::target_decision(&cloud, &photo(attrs::OFFLINE)), super::TargetDecision::Same);
     }
 
     /// Issue 3526: after a rename the listing arrives under the new name at the same path, size and time.

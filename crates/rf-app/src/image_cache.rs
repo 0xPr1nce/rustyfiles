@@ -160,6 +160,12 @@ fn file_picture_key(pane: bool, dir: &Path, name: &str, timestamps: &impl Hash, 
     key_of(&[&(if pane { "pane" } else { "thumb" }), &dir, &name, timestamps, &file_size, &size, &generation, &dir_gen])
 }
 
+#[cfg(windows)]
+fn cached_thumbnail_key(pane: bool, dir: &Path, e: &Entry, size: (u32, Option<u32>, bool)) -> u64 {
+    // Refresh Windows' cached picture on F5 too (#4192), separately from the cloud fallback.
+    file_picture_key(pane, dir, &e.name, &(e.modified_ms, e.created_ms, "cached-thumb"), e.size, size)
+}
+
 fn shell_state_key(parsing: &str, px: u32, state: u8, fit: Option<u32>) -> u64 {
     key_of(&[&"shell-state", &parsing, &px, &state, &fit])
 }
@@ -1265,7 +1271,7 @@ impl ImageCache {
         #[cfg(windows)]
         if crate::icons::has_cached_thumbnail(e) && !rf_win::ftp::is_remote(dir) {
             let path = dir.join(&*e.name);
-            let key = key_of(&[&"cached-thumb", &path, &e.modified_ms, &key_size]);
+            let key = cached_thumbnail_key(urgent, dir, e, key_size);
             let found = self.lookup(key, || {
                 let mut req = Request::new(key, path, size, Kind::CachedThumbnail);
                 req.fit = fit;
@@ -1713,6 +1719,29 @@ mod tests {
         assert_eq!(thumb_cost, cost(4096));
         forget_pending(&mut thumb_use, &mut thumb_cost, 8);
         assert_eq!((thumb_use.len(), thumb_cost), (0, 0));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn online_only_thumbnails_follow_refreshes() {
+        use rf_core::{Entry, EntryKind, attrs};
+        let dir = Path::new(r"C:\rf-online-only-refresh");
+        let photo = Entry::new("a.jpg", EntryKind::File, 4096, 0, 0, attrs::RECALL_ON_DATA_ACCESS);
+        let size = (256, None, false);
+        let key = |pane, entry: &Entry| super::cached_thumbnail_key(pane, dir, entry, size);
+        let before = key(true, &photo);
+        rf_win::thumbs::refresh_named_pictures(dir, &["b.jpg".into()]);
+        assert_eq!(before, key(true, &photo));
+        rf_win::thumbs::refresh_named_pictures(dir, &["a.jpg".into()]);
+        let after = key(true, &photo);
+        assert_ne!(before, after);
+        rf_win::thumbs::refresh_pictures_of(dir);
+        let now = key(true, &photo);
+        assert_ne!(after, now);
+        assert_ne!(now, key(false, &photo));
+        assert_ne!(now, file_picture_key(true, dir, &photo.name, &(photo.modified_ms, photo.created_ms, true), photo.size, size));
+        assert_ne!(now, key(true, &Entry { size: 8192, ..photo.clone() }));
+        assert_ne!(now, key(true, &Entry { created_ms: 1, ..photo.clone() }));
     }
 
     /// The pane's picture of a file never has the key of the list's picture of it, whatever the size; the same
