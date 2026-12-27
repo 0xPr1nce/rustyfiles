@@ -172,6 +172,10 @@ fn copy_file(src: &Path, dst: &Path, run: &mut Run) -> std::io::Result<bool> {
         std::os::unix::fs::symlink(target, dst)?;
         return Ok(true);
     }
+    // (opening a pipe waits for a program to write to it, and a device may never end)
+    if !md.is_file() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "a pipe, socket or device cannot be copied"));
+    }
     let mut from = std::fs::File::open(src)?;
     let tmp = part_path(dst);
     let mut to = std::fs::OpenOptions::new().write(true).create(true).truncate(true).open(&tmp)?;
@@ -778,6 +782,29 @@ mod tests {
         }
         assert_eq!(t.results.lock().unwrap().len(), 4);
         std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_pipe_in_a_folder_does_not_hold_the_copy_up() {
+        use std::os::unix::ffi::OsStrExt;
+        let d = scratch("pipe");
+        std::fs::create_dir_all(d.join("src")).unwrap();
+        std::fs::create_dir(d.join("out")).unwrap();
+        std::fs::write(d.join("src/a.txt"), b"x").unwrap();
+        let pipe = std::ffi::CString::new(d.join("src/pipe").as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (src, out) = (d.join("src"), d.join("out"));
+        std::thread::spawn(move || tx.send(transfer(Transfer::Move, &[src], &out, &tracker()).map_err(|e| e.to_string())));
+        // (a move inside one file system is a rename, and takes the pipe along)
+        assert_eq!(rx.recv_timeout(Duration::from_secs(20)), Ok(Ok(true)));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (src, out) = (d.join("out/src"), d.join("copy"));
+        std::thread::spawn(move || tx.send(transfer(Transfer::Copy, &[src], &out, &tracker()).map_err(|e| e.to_string())));
+        let said = rx.recv_timeout(Duration::from_secs(20)).expect("the copy waits on the pipe").unwrap_err();
+        assert!(said.contains("pipe"), "{said}");
+        assert_eq!(std::fs::read(d.join("copy/src/a.txt")).unwrap(), b"x", "the rest is copied");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
