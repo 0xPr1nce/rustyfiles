@@ -547,6 +547,9 @@ mod tests {
         assert_eq!(parse_guid("  {a33fb695-b731-4a85-aabe-656397d0e88d}  "), Some(expected));
         assert_eq!(parse_guid("{A33FB695-B731-4A85-AABE-656397D0E88D"), None);
         assert_eq!(parse_guid("not-a-guid"), None);
+        // 36 bytes with a letter of two bytes across a place the text is cut at: refused, not a panic
+        assert_eq!(parse_guid("a33fb69ü-731-4a85-aabe-656397d0e88d"), None);
+        assert_eq!(parse_guid("a33fb695-b731-4a85-aabe-ş56397d0e8d"), None);
         assert_eq!(parse_guid(""), None);
     }
 

@@ -3126,7 +3126,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Sürüklerken üzerinde bekletilen klasör açılsın", "Open a folder when a drag rests on it"),
     ("Dosyaları bir klasörün (listede, kenar çubuğunda, ağaçta ya da adres çubuğunda) üzerinde bir an tutunca o klasör açılır; bırakma daha derine yapılabilir", "Holding files over a folder (in the list, the sidebar, the tree or the address bar) for a moment opens it, so the drop can go deeper"),
     ("Ctrl'siz ve Shift'siz bir sürükleme ne yapsın. Ctrl her zaman kopyalar, Shift her zaman taşır.", "What a drag without Ctrl or Shift does. Ctrl always copies, Shift always moves."),
-    ("Windows gibi: aynı sürücüde taşı, başka sürücüye kopyala", "As Windows does: move on the same drive, copy to another"),
+    ("Windows gibi: aynı sürücüde taşı, başka sürücüye kopyala", "Move on the same drive, copy to another"),
     ("Her zaman taşı", "Always move"),
     ("Her zaman kopyala", "Always copy"),
     ("Klasöre çıkar", "Extract to a folder"),

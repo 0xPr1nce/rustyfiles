@@ -8571,7 +8571,7 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     ]);
     part_at(v.len(), Sub::LookContent);
     v.extend([
-        section(p, t!("İçerik")),
+        section(p, t!("DirectLook'un gösterdikleri")),
         dl(card(
             p,
             L::Image,

@@ -880,6 +880,25 @@ pub async fn list<T: Send + 'static>(
 mod tests {
     use super::*;
 
+    /// The accounts of an older version come along once, and never replace the ones that are there.
+    #[test]
+    fn the_accounts_file_moves_once_and_replaces_nothing() {
+        let base = std::env::temp_dir().join(format!("rf-hd-move-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (old, new) = (base.join("local").join("rclone.conf"), base.join("roaming").join("rclone").join("rclone.conf"));
+        assert_eq!(moved_config(old.clone(), new.clone()), new, "nothing to move");
+        assert!(!new.exists());
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, "[old]").unwrap();
+        assert_eq!(moved_config(old.clone(), new.clone()), new);
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), "[old]");
+        assert!(!old.exists());
+        std::fs::write(&old, "[older]").unwrap();
+        assert_eq!(moved_config(old.clone(), new.clone()), new);
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), "[old]", "the accounts in use stay");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn list_addresses_one_level_of_a_known_account() {
         let work = CloudPath::root("Work").unwrap();

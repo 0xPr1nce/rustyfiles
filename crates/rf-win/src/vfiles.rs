@@ -1180,6 +1180,15 @@ mod tests {
         std::fs::remove_dir_all(&given[1]).unwrap();
         assert_eq!(std::fs::read(&kept[0]).unwrap(), b"two");
         assert_eq!(std::fs::read(kept[1].join("page 4.pdf")).unwrap(), b"four");
+        // two of one name out of two folders: both are kept, each with its own content
+        let twins = [temp.join("a").join("same.txt"), temp.join("b").join("same.txt")];
+        for (i, t) in twins.iter().enumerate() {
+            std::fs::create_dir_all(t.parent().unwrap()).unwrap();
+            std::fs::write(t, i.to_string()).unwrap();
+        }
+        let kept = keep_under(twins.to_vec(), &temp, &root);
+        assert!(kept[0] != kept[1] && kept.iter().all(|k| k.starts_with(&root) && k.file_name() == twins[0].file_name()), "{kept:?}");
+        assert_eq!((std::fs::read(&kept[0]).unwrap(), std::fs::read(&kept[1]).unwrap()), (b"0".to_vec(), b"1".to_vec()));
         // nothing in the temporary folder: the very same list back, no folder made
         let same = vec![elsewhere.join("mine.txt")];
         assert_eq!(keep_under(same.clone(), &temp, &root), same);

@@ -1394,6 +1394,12 @@ mod waiting_tests {
         assert!(older_nightly("1.3.5-nightly.20261226.gabc1234", "1.3.5-beta.2", built), "the same day: the next one is surely newer");
         assert!(!older_nightly("1.3.5-nightly.20261227.gabc1234", "1.3.5-beta.2", built));
         assert!(!older_nightly("1.3.5-nightly.20261225.g71619f2", "1.3.5-nightly.20261224.gabc1234", built), "among nightlies the version's own day counts");
+        // a downloaded build waits for its own channel only
+        use crate::settings::UpdateChannel::{Canary, Nightly, Stable};
+        let later = "1.3.5-nightly.20261227.gabc1234";
+        assert!(channel_takes(Nightly, later, "1.3.4", built) && !channel_takes(Stable, later, "1.3.4", built) && !channel_takes(Canary, later, "1.3.4", built));
+        assert!(channel_takes(Canary, "1.3.5-beta.3", "1.3.4", built) && !channel_takes(Stable, "1.3.5-beta.3", "1.3.4", built));
+        assert!(channel_takes(Stable, "1.3.5", "1.3.4", built));
         assert!(!older_nightly("1.3.5-beta.3", "1.3.5-beta.2", built) && !older_nightly("1.3.5", "1.3.5-beta.2", built));
         assert!(is_nightly("1.3.5-nightly.20261227.gabc1234") && !is_nightly("1.3.5-beta.2") && !is_nightly("1.3.5"));
     }
