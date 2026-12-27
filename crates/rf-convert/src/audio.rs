@@ -361,6 +361,12 @@ pub fn mix_channels(input: &[f32], src: usize, dst: usize, out: &mut Vec<f32>) {
             3 => ((frame[0] + K * frame[2]) / (1.0 + K), (frame[1] + K * frame[2]) / (1.0 + K)),
             4 => ((frame[0] + K * frame[2]) / (1.0 + K), (frame[1] + K * frame[3]) / (1.0 + K)),
             5 => ((frame[0] + K * frame[2] + K * frame[3]) / (1.0 + 2.0 * K), (frame[1] + K * frame[2] + K * frame[4]) / (1.0 + 2.0 * K)),
+            // (6.1 has one channel behind, before the two at the sides: L R C LFE Cb Ls Rs)
+            7 => {
+                let back = K * frame[4];
+                let norm = 1.0 + 2.0 * K + K * K;
+                ((frame[0] + K * (frame[2] + frame[5] + back)) / norm, (frame[1] + K * (frame[2] + frame[6] + back)) / norm)
+            }
             _ => {
                 let (ls, rs) = (frame.get(4).copied().unwrap_or(0.0), frame.get(5).copied().unwrap_or(0.0));
                 let (lb, rb) = (frame.get(6).copied().unwrap_or(0.0), frame.get(7).copied().unwrap_or(0.0));
@@ -884,6 +890,28 @@ mod tests {
         assert!(out[0] > 0.0 && out[0] < 0.1 && (out[0] - out[1]).abs() < 1e-6, "{out:?}");
         mix_channels(&[0.5; 12], 6, 6, &mut out);
         assert_eq!(out.len(), 12);
+    }
+
+    /// 6.1 is L R C LFE Cb Ls Rs: the side channels stay on their side, and the one behind is on both.
+    #[test]
+    fn the_sides_of_a_6_1_mix_stay_where_they_are() {
+        let stereo = |channel: usize| {
+            let mut frame = [0.0f32; 7];
+            frame[channel] = 1.0;
+            let mut out = Vec::new();
+            mix_channels(&frame, 7, 2, &mut out);
+            (out[0], out[1])
+        };
+        let (left, right) = stereo(5);
+        assert!(left > 0.1 && right == 0.0, "left side: {left} {right}");
+        let (left, right) = stereo(6);
+        assert!(left == 0.0 && right > 0.1, "right side: {left} {right}");
+        let (left, right) = stereo(4);
+        assert!(left > 0.1 && left == right, "behind: {left} {right}");
+        // all of them at full scale do not clip
+        let mut out = Vec::new();
+        mix_channels(&[1.0; 7], 7, 2, &mut out);
+        assert!(out.iter().all(|v| *v <= 1.0), "{out:?}");
     }
 
     #[test]
