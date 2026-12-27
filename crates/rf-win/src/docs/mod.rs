@@ -745,6 +745,27 @@ fn double_byte(byte: u8, codepage: u32) -> Option<(&'static encoding_rs::Encodin
     Some((enc, (0x81..=0xFE).contains(&byte) && !(codepage == 932 && (0xA0..=0xDF).contains(&byte))))
 }
 
+/// The code page of an RTF font's `\fcharsetN`. `None` where the document's own one stays: Western (0), the default (1), and the fonts
+/// of symbols (2).
+fn charset_codepage(charset: i32) -> Option<u32> {
+    Some(match charset {
+        128 => 932,
+        129 => 949,
+        134 => 936,
+        136 => 950,
+        161 => 1253,
+        162 => 1254,
+        163 => 1258,
+        177 => 1255,
+        178 => 1256,
+        186 => 1257,
+        204 => 1251,
+        222 => 874,
+        238 => 1250,
+        _ => return None,
+    })
+}
+
 /// Groups whose content is not the document's text.
 const RTF_SKIP: &[&str] = &[
     "fonttbl", "colortbl", "stylesheet", "info", "pict", "object", "header", "footer", "headerl", "headerr", "footerl", "footerr", "footnote", "themedata", "colorschememapping",
@@ -761,10 +782,16 @@ fn rtf(bytes: &[u8]) -> String {
         skip: bool,
         /// How many characters follow a `\uN` for readers that don't know Unicode.
         uc: usize,
+        /// The font in use, by its number in the font table; `None` is the document's own one.
+        font: Option<i32>,
     }
     let mut stack: Vec<State> = Vec::new();
-    let mut st = State { bold: false, italic: false, skip: false, uc: 1 };
+    let mut st = State { bold: false, italic: false, skip: false, uc: 1, font: None };
     let mut codepage = 1252u32;
+    // the code pages of the fonts that name a script: WordPad writes the bytes of a Russian text in the one of its font, whatever the
+    // document says at its start
+    let mut fonts: std::collections::HashMap<i32, u32> = std::collections::HashMap::new();
+    let mut default_font = 0;
     let mut out = String::new();
     let mut para = Para::default();
     let mut pending_skip = 0usize;
@@ -788,6 +815,7 @@ fn rtf(bytes: &[u8]) -> String {
         ($b:expr) => {{
             let b: u8 = $b;
             let mut buf = [0u8; 4];
+            let codepage = fonts.get(&st.font.unwrap_or(default_font)).copied().unwrap_or(codepage);
             match double_byte(b, codepage) {
                 _ if st.skip => {}
                 _ if pending_skip > 0 => pending_skip -= 1,
@@ -844,7 +872,15 @@ fn rtf(bytes: &[u8]) -> String {
                         "tab" | "cell" => put!("\t"),
                         "b" => st.bold = num != Some(0),
                         "i" => st.italic = num != Some(0),
-                        "plain" => (st.bold, st.italic) = (false, false),
+                        "plain" => (st.bold, st.italic, st.font) = (false, false, None),
+                        "deff" => default_font = num.unwrap_or(0),
+                        // (in the font table too, where it says which font the rest is about)
+                        "f" => st.font = num,
+                        "fcharset" => {
+                            if let (Some(font), Some(page)) = (st.font, num.and_then(charset_codepage)) {
+                                fonts.insert(font, page);
+                            }
+                        }
                         "ansicpg" => codepage = num.unwrap_or(1252).max(0) as u32,
                         "uc" => st.uc = num.unwrap_or(1).max(0) as usize,
                         "u" => {
@@ -1341,6 +1377,18 @@ mod tests {
         assert_eq!(rtf(b"{\\rtf1\\ansi\\ansicpg950 \xa4\xa4\xa4\xe5}"), "中文\n\n");
         // with both of them, the stand-in of two bytes is left out whole
         assert_eq!(rtf(br"{\rtf1\ansi\ansicpg932\uc2 \u26085\'93\'fa\u26412\'96\'7b.}"), "日本.\n\n");
+    }
+
+    #[test]
+    fn rtf_letters_are_read_as_their_font_has_them() {
+        // as WordPad writes it: the document is Western, the Russian and Greek words are in fonts of their own
+        let fonts = r"{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0\fnil\fcharset0 Calibri;}{\f1\fnil\fcharset204 Calibri;}{\f2\fnil\fcharset161 Calibri;}{\f3\fnil\fcharset128 MS Gothic;}}";
+        let text = r"\f0 caf\'e9 \f1\'cf\'f0\'e8\'e2\'e5\'f2 {\f2\'e1\'e2} \'e4\'e0 \f3\'93\'fa\plain  \'e9}";
+        assert_eq!(rtf(format!("{fonts}{text}").as_bytes()), "café Привет αβ да 日 é\n\n");
+        // the font the document starts with
+        assert_eq!(rtf(br"{\rtf1\ansi\deff3{\fonttbl{\f3\fcharset238 Arial;}}\'b3\'f3d\'9f}"), "łódź\n\n");
+        // a Western font leaves the document's code page alone
+        assert_eq!(rtf(br"{\rtf1\ansi\ansicpg1254{\fonttbl{\f0\fcharset0 Arial;}}\f0 \'fe}"), "ş\n\n");
     }
 
     #[test]
