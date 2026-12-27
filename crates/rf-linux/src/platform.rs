@@ -248,29 +248,9 @@ pub mod accent {
     }
 }
 
-pub mod apppkg {
-    use std::path::Path;
-
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub enum Kind { Msix, MsixBundle, Apk, Ipa, Nuget }
-
-    #[derive(Debug, Clone, Default)]
-    pub struct AppInfo {
-        pub name: Option<String>,
-        pub id: Option<String>,
-        pub version: Option<String>,
-        pub publisher: Option<String>,
-        pub arch: Vec<String>,
-        pub min_os: Option<String>,
-        pub permissions: usize,
-        pub description: Option<String>,
-        pub icon_png: Option<Vec<u8>>,
-    }
-
-    pub fn icon(_bytes: &[u8], _max: u32) -> Option<crate::thumbs::Bgra> { None }
-    pub fn kind_of(_path: &Path) -> Option<Kind> { None }
-    pub fn info(_path: &Path) -> Option<(Kind, AppInfo)> { None }
-}
+// What an app package (APK, IPA, MSIX, NuGet) says about itself: the Windows build's own reader.
+#[path = "../../rf-win/src/apppkg.rs"]
+pub mod apppkg;
 
 pub mod apps {
     use std::path::{Path, PathBuf};
