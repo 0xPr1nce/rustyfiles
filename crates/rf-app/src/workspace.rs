@@ -799,7 +799,10 @@ fn toolbar_chrome(available_width: f32, explorer_look: bool, has_settings_button
 }
 
 fn main_sidebar_visible(sidebar_open: bool, compact_mode: bool, viewport_width: f32, sidebar_width: f32, vertical_tabs_width: f32) -> bool {
-    sidebar_open && !compact_mode && viewport_width >= sidebar_width + vertical_tabs_width + rf_core::previewpane::LIST_MIN_W
+    // (on a scaled screen the widths are fractions, and their sum can round to a hair over the window it was taken from: the sidebar
+    // dragged as wide as it may go vanished, issue 5874)
+    const ROUNDING: f32 = 0.01;
+    sidebar_open && !compact_mode && viewport_width + ROUNDING >= sidebar_width + vertical_tabs_width + rf_core::previewpane::LIST_MIN_W
 }
 
 /// Whether the window is too narrow to dock the main sidebar beside the file list, so the corner button toggles a floating sidebar
@@ -15844,6 +15847,21 @@ mod tests {
         // a narrow window never pushes the limit under the sidebar's own minimum
         assert_eq!(super::sidebar_drag_max(300.), super::SIDEBAR_MIN);
         assert_eq!(super::sidebar_drag_max(9000.), super::SIDEBAR_MAX);
+    }
+
+    #[test]
+    fn the_sidebar_dragged_as_wide_as_it_may_go_stays_on_a_scaled_screen() {
+        for scale in [1.25_f32, 1.5, 1.75, 2.25] {
+            for window in 1200..2400 {
+                for tabs in [0, 60, 203, 240, 301] {
+                    let (window, tabs) = (window as f32 / scale, tabs as f32 / scale);
+                    if super::wide_sidebar_fits(window, tabs) {
+                        let widest = super::sidebar_drag_max(window - tabs);
+                        assert!(super::main_sidebar_visible(true, false, window, widest, tabs), "{window} px with {tabs} px of tabs at {scale}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
