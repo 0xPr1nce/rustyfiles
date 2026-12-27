@@ -516,6 +516,13 @@ fn split_name(name: &str) -> (&str, &str) {
         }
     }
     let lower = name.to_lowercase();
+    // (a browser's second copy, `x.tar (1).gz`: the folder it is extracted to is "x", not "x.tar (1)")
+    if is_numbered_tar_name(&lower)
+        && let Some(i) = name.rfind(" (")
+        && let (Some(a), Some(b)) = (name.get(..i.saturating_sub(4)), name.get(i.saturating_sub(4)..))
+    {
+        return (a, b);
+    }
     for (s, _) in SUFFIXES {
         if lower.len() > s.len() && lower.ends_with(s) {
             // lowercasing can change byte lengths (İ): only cut on a real char boundary
@@ -2795,6 +2802,17 @@ mod tests {
 
     fn ent(path: &str, is_dir: bool) -> ArchiveEntry {
         ArchiveEntry { path: path.into(), size: 1, packed: 0, is_dir, modified_ms: 0, encrypted: false, is_link: false }
+    }
+
+    #[test]
+    fn a_numbered_tar_download_is_extracted_to_a_folder_with_its_plain_name() {
+        let into = std::env::temp_dir().join(format!("rf-numbered-tar-{}", std::process::id()));
+        assert_eq!(named_dir(Path::new("Photos.TAR (1).gz"), &into), into.join("Photos"));
+        assert_eq!(named_dir(Path::new("İş.tar (12).zst"), &into), into.join("İş"));
+        assert_eq!(smart_extract_dir(&into.join("photos.tar (2).xz")), into.join("photos"));
+        // no tar, so the number is part of the name
+        assert_eq!(named_dir(Path::new("notes (1).gz"), &into), into.join("notes (1)"));
+        assert_eq!(named_dir(Path::new("photos (1).tar.gz"), &into), into.join("photos (1)"));
     }
 
     #[test]
