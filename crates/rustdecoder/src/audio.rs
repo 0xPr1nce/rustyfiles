@@ -388,6 +388,9 @@ impl AudioDecoder {
                 let slack = (rate / ts) as i64 + 1;
                 self.pending_start = if self.cursor_set && (derived - self.cursor).abs() <= slack { self.cursor } else { derived };
                 self.cursor_set = true;
+                if self.track.fourcc == crate::mp4::PCM_U8 {
+                    self.buf.iter_mut().for_each(|b| *b ^= 0x80);
+                }
                 convert_pcm(&self.buf, *bits, *float, *big_endian, &mut self.pending);
                 let ch = self.info.channels as usize;
                 self.pending.truncate(self.pending.len() / ch * ch);

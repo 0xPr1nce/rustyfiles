@@ -145,6 +145,10 @@ pub enum Kind {
 /// The fourcc of an MXF track whose PCM is in AES3 element form (see [`Codec::Pcm`]).
 pub const AES3: [u8; 4] = *b"aes3";
 
+/// The fourcc of a track of 8-bit PCM that counts from 0 to 255 with silence at 128, as WAV, AVI and Matroska have it; any other
+/// 8-bit PCM is signed.
+pub const PCM_U8: [u8; 4] = *b"raw ";
+
 impl Codec {
     /// A short name for audio codecs, `"other"` for the rest.
     pub fn audio_name(&self) -> &'static str {
@@ -901,6 +905,10 @@ fn parse_stsd(b: &[u8], t: &mut Track) -> Result<()> {
             }
             t.channels = channels;
             t.sample_rate = rate;
+            // (QuickTime LPCM: flag 4 = signed)
+            if &fourcc == b"lpcm" && bits == 8 && lpcm_flags & 4 == 0 {
+                t.fourcc = PCM_U8;
+            }
             let kids = children(c.rest()).unwrap_or_default();
             t.codec = match &fourcc {
                 b"mp4a" => match esds(&kids) {
@@ -919,7 +927,8 @@ fn parse_stsd(b: &[u8], t: &mut Track) -> Result<()> {
                 b"ac-3" => Codec::Ac3 { config: child(&kids, b"dac3").unwrap_or_default().to_vec() },
                 b"ec-3" => Codec::Eac3 { config: child(&kids, b"dec3").unwrap_or_default().to_vec() },
                 b"twos" => Codec::Pcm { bits: if bits == 8 { 8 } else { 16 }, float: false, big_endian: true },
-                b"sowt" => Codec::Pcm { bits: 16, float: false, big_endian: false },
+                b"sowt" => Codec::Pcm { bits: if bits == 8 { 8 } else { 16 }, float: false, big_endian: false },
+                &PCM_U8 if bits == 8 => Codec::Pcm { bits: 8, float: false, big_endian: false },
                 b"in24" => Codec::Pcm { bits: 24, float: false, big_endian: !little_endian(&kids) },
                 b"in32" => Codec::Pcm { bits: 32, float: false, big_endian: !little_endian(&kids) },
                 b"fl32" => Codec::Pcm { bits: 32, float: true, big_endian: !little_endian(&kids) },
