@@ -17140,7 +17140,7 @@ impl DriveSpace {
         let cloud = crate::places::is_google_drive_mount(d);
         let words = || {
             if d.no_media {
-                let status = if cfg!(target_os = "linux") { t!("Not mounted") } else { t!("Sürücüde medya yok") };
+                let status = if cfg!(target_os = "linux") { t!("Bağlanmamış") } else { t!("Sürücüde medya yok") };
                 if self.numbers && d.total > 0 {
                     format!("{} · {}", rf_core::format::size(d.total), status)
                 } else {

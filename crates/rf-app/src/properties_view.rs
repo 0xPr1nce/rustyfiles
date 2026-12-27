@@ -1580,7 +1580,7 @@ impl PropsView {
             card(
                 p,
                 vec![
-                    row(p, t!("Durum"), if cfg!(target_os = "linux") { t!("Not mounted") } else { t!("Sürücüde medya yok") }.to_string()),
+                    row(p, t!("Durum"), if cfg!(target_os = "linux") { t!("Bağlanmamış") } else { t!("Sürücüde medya yok") }.to_string()),
                     row(p, t!("Kapasite"), if d.total > 0 { bytes(d.total) } else { "—".into() }),
                 ],
             )

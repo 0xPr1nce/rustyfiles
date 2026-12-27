@@ -13545,7 +13545,7 @@ impl FolderView {
                                 .when(cloud_mount, |bar| bar.text_color(p.text_secondary).child(t!("Bulut kotası için Google One’a bakın"))),
                         )
                         .child(sized(if !cloud_mount && d.total > 0 { format::size(d.total) } else { String::new() }))
-                        .child(sized(if d.no_media { if cfg!(target_os = "linux") { t!("Not mounted") } else { t!("Sürücüde medya yok") }.to_string() } else if !cloud_mount && d.total > 0 { format::size(d.free) } else { String::new() }).text_color(p.text_secondary))
+                        .child(sized(if d.no_media { if cfg!(target_os = "linux") { t!("Bağlanmamış") } else { t!("Sürücüde medya yok") }.to_string() } else if !cloud_mount && d.total > 0 { format::size(d.free) } else { String::new() }).text_color(p.text_secondary))
                         .child(div().w(px(DL_FS)).flex_shrink_0().pl_2().whitespace_nowrap().text_color(p.text_secondary).child(d.fs.clone()))
                         // where the space goes, as its own tab, as on the card
                         .child(if d.no_media {
@@ -13629,7 +13629,7 @@ impl FolderView {
                                             .text_xs()
                                             .text_color(p.text_secondary)
                                             .child(div().min_w_0().overflow_hidden().text_ellipsis().child(if d.no_media {
-                                                let status = if cfg!(target_os = "linux") { t!("Not mounted") } else { t!("Sürücüde medya yok") };
+                                                let status = if cfg!(target_os = "linux") { t!("Bağlanmamış") } else { t!("Sürücüde medya yok") };
                                                 if d.total > 0 { format!("{} · {}", format::size(d.total), status) } else { status.to_string() }
                                             } else if cloud_mount {
                                                 t!("Bulut kotası için Google One’a bakın").to_string()
