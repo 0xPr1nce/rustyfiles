@@ -144,6 +144,8 @@ pub enum Kind {
 
 /// The fourcc of an MXF track whose PCM is in AES3 element form (see [`Codec::Pcm`]).
 pub const AES3: [u8; 4] = *b"aes3";
+/// The fourcc of a Blu-ray's PCM: its channels are in the disc's own order, and an odd number of them is filled up to an even one.
+pub const BLURAY_PCM: [u8; 4] = *b"bdpc";
 
 /// The fourcc of a track of 8-bit PCM that counts from 0 to 255 with silence at 128, as WAV, AVI and Matroska have it; any other
 /// 8-bit PCM is signed.
