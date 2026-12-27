@@ -1238,7 +1238,8 @@ fn finish(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &Arc<Tr
         (m, _) => m,
     };
     let bad = check(&out.copied, mode, tracker);
-    if tracker.cancel.load(Ordering::Relaxed) {
+    // Pause on the last verification update must still hold the removal of the originals (#322).
+    if tracker.stopped() {
         return Ok(false);
     }
     if kind == Transfer::Move {
@@ -1255,7 +1256,10 @@ fn finish(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &Arc<Tr
         dirs.retain(|d| !out.failed_dirs.iter().any(|f| d.starts_with(&f.src)));
         dirs.sort_by_key(|d| d.components().count());
         dirs.dedup();
-        if !crate::fastdelete::remove_verified(&files, &dirs) {
+        if !crate::fastdelete::remove_verified_until(&files, &dirs, || tracker.stopped()) {
+            if tracker.cancel.load(Ordering::Relaxed) {
+                return Ok(false);
+            }
             log::info!("fastcopy: some sources stay (skipped, failed or changed meanwhile)");
         }
     }
@@ -1598,7 +1602,7 @@ fn check(pairs: &[(PathBuf, PathBuf)], mode: Verify, tracker: &Tracker) -> Vec<P
         for _ in 0..threads {
             s.spawn(|| {
                 loop {
-                    if tracker.cancel.load(Ordering::Relaxed) {
+                    if tracker.stopped() {
                         return;
                     }
                     let i = next.fetch_add(1, Ordering::Relaxed);
@@ -1611,10 +1615,13 @@ fn check(pairs: &[(PathBuf, PathBuf)], mode: Verify, tracker: &Tracker) -> Vec<P
                             if same_len(a, b) {
                                 (tracker.on_progress)(1000, (i * 1000 / pairs.len()) as u32, Some(VERIFYING.to_string()));
                             }
-                            same_len(a, b) && same_bytes(a, b).unwrap_or(false)
+                            same_len(a, b) && same_bytes(a, b, tracker).unwrap_or(false)
                         }
-                        _ => same_len(a, b) && same_bytes(a, b).unwrap_or(false),
+                        _ => same_len(a, b) && same_bytes(a, b, tracker).unwrap_or(false),
                     };
+                    if tracker.cancel.load(Ordering::Relaxed) {
+                        return;
+                    }
                     if !same {
                         log::warn!("fastcopy: {} does not match {}", b.display(), a.display());
                         bad.lock().unwrap().push(a.clone());
@@ -1645,8 +1652,11 @@ fn same_len(a: &Path, b: &Path) -> bool {
     matches!((std::fs::metadata(a), std::fs::metadata(b)), (Ok(x), Ok(y)) if x.len() == y.len())
 }
 
-fn same_readers(fa: &mut impl std::io::Read, fb: &mut impl std::io::Read, ba: &mut [u8], bb: &mut [u8]) -> std::io::Result<bool> {
+fn same_readers(fa: &mut impl std::io::Read, fb: &mut impl std::io::Read, ba: &mut [u8], bb: &mut [u8], tracker: &Tracker) -> std::io::Result<bool> {
     loop {
+        if tracker.stopped() {
+            return Ok(false);
+        }
         let n = fb.read(bb)?;
         if n == 0 {
             return Ok(fa.read(&mut ba[..1])? == 0);
@@ -1667,7 +1677,7 @@ fn same_readers(fa: &mut impl std::io::Read, fb: &mut impl std::io::Read, ba: &m
 
 /// Same bytes; the copy is read past the cache (what the disk holds, not what was just
 /// written to memory).
-fn same_bytes(a: &Path, b: &Path) -> std::io::Result<bool> {
+fn same_bytes(a: &Path, b: &Path, tracker: &Tracker) -> std::io::Result<bool> {
     use std::os::windows::fs::OpenOptionsExt;
     const CHUNK: usize = 1 << 20;
     const FILE_FLAG_NO_BUFFERING: u32 = 0x2000_0000;
@@ -1692,7 +1702,7 @@ fn same_bytes(a: &Path, b: &Path) -> std::io::Result<bool> {
     }
     let bb = unsafe { std::slice::from_raw_parts_mut(buf.0, CHUNK) };
     let mut ba = vec![0u8; CHUNK];
-    same_readers(&mut fa, &mut fb, &mut ba, bb)
+    same_readers(&mut fa, &mut fb, &mut ba, bb, tracker)
 }
 
 /// `inner` is `outer` or inside it, comparing like Windows does (case-insensitive, either
@@ -2470,6 +2480,50 @@ mod tests {
     }
 
     #[test]
+    fn pausing_a_move_at_verification_keeps_the_original_until_resume() {
+        use std::sync::mpsc;
+        let base = base("move-pause-check");
+        for cancel in [false, true] {
+            let (src, dst) = (base.join(format!("file-{cancel}")), base.join(format!("to-{cancel}")));
+            std::fs::create_dir(&dst).unwrap();
+            std::fs::write(&src, b"original").unwrap();
+            let (tx, rx) = mpsc::channel();
+            let pause = Arc::new(AtomicBool::new(false));
+            let p = pause.clone();
+            let mut t = Tracker::new(Box::new(move |_, _, name| {
+                if name.as_deref() == Some(VERIFYING) {
+                    p.store(true, Ordering::Relaxed);
+                    tx.send(()).unwrap();
+                }
+            }), Arc::new(AtomicBool::new(false)));
+            t.paused = pause;
+            t.set_verify(Verify::Full);
+            let t = Arc::new(t);
+            let (worker, sources, to) = (t.clone(), [src.clone()], dst.clone());
+            let work = std::thread::spawn(move || {
+                // The cross-volume path on one disk.
+                let (out, jr) = execute(Transfer::Move, &sources, &to, &worker, 1, false);
+                let result = finish(Transfer::Move, &sources, &to, &worker, out);
+                if let Some(j) = jr { j.close(); }
+                result.unwrap()
+            });
+            rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+            assert!(!work.is_finished());
+            assert_eq!(std::fs::read(&src).unwrap(), b"original");
+            if cancel {
+                t.cancel.store(true, Ordering::Relaxed);
+            } else {
+                t.paused.store(false, Ordering::Relaxed);
+            }
+            assert_eq!(work.join().unwrap(), !cancel);
+            assert_eq!(src.exists(), cancel);
+            assert_eq!(std::fs::read(dst.join(src.file_name().unwrap())).unwrap(), b"original");
+        }
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
     fn verify_catches_a_changed_copy() {
         let base = base("verify");
         let (src, dst) = (base.join("kaynak"), base.join("hedef"));
@@ -2828,10 +2882,11 @@ mod tests {
         let mut ba = [0u8; 64];
         let mut bb = [0u8; 64];
 
-        assert!(same_readers(&mut ShortReader { data: &a, step: 7 }, &mut ShortReader { data: &a, step: 13 }, &mut ba, &mut bb).unwrap());
-        assert!(!same_readers(&mut ShortReader { data: &a, step: 7 }, &mut ShortReader { data: &b_diff, step: 13 }, &mut ba, &mut bb).unwrap());
-        assert!(!same_readers(&mut ShortReader { data: &a, step: 7 }, &mut ShortReader { data: &a[..99], step: 13 }, &mut ba, &mut bb).unwrap());
-        assert!(!same_readers(&mut ShortReader { data: &a[..99], step: 7 }, &mut ShortReader { data: &a, step: 13 }, &mut ba, &mut bb).unwrap());
+        let t = tracker();
+        assert!(same_readers(&mut ShortReader { data: &a, step: 7 }, &mut ShortReader { data: &a, step: 13 }, &mut ba, &mut bb, &t).unwrap());
+        assert!(!same_readers(&mut ShortReader { data: &a, step: 7 }, &mut ShortReader { data: &b_diff, step: 13 }, &mut ba, &mut bb, &t).unwrap());
+        assert!(!same_readers(&mut ShortReader { data: &a, step: 7 }, &mut ShortReader { data: &a[..99], step: 13 }, &mut ba, &mut bb, &t).unwrap());
+        assert!(!same_readers(&mut ShortReader { data: &a[..99], step: 7 }, &mut ShortReader { data: &a, step: 13 }, &mut ba, &mut bb, &t).unwrap());
     }
 
     /// Issue 3637: when mkdir fails for a top-level folder (e.g. into Program Files), it is handed
