@@ -286,7 +286,10 @@ impl FolderView {
         let work = cx.background_spawn(async move { crate::bulk_rename::run_plan(&dir, &pairs) });
         cx.spawn_in(window, async move |_, cx| {
             let (done, errors) = work.await;
-            let _ = cx.update(|_, cx| crate::tags::renamed(cx, &done));
+            let _ = cx.update(|_, cx| {
+                crate::tags::renamed(cx, &done);
+                crate::places::pins_follow_batch(cx, &done);
+            });
             if !errors.is_empty() {
                 let _ = cx.update(|window, cx| {
                     crate::prompt::notice(t!("Yeniden adlandır").to_string(), errors.join("\n"), window, cx);
