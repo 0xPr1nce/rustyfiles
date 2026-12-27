@@ -1282,21 +1282,94 @@ pub mod drives {
 }
 
 pub mod editors {
+    //! The code editors installed on this machine, by their command on the PATH, for "Open in editor" (Settings > Developer tools).
     use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
 
-    #[derive(Debug, Clone)]
+    #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct Editor {
         pub name: &'static str,
         pub exe: PathBuf,
     }
 
-    pub fn peek() -> (Vec<Editor>, bool) { (Vec::new(), true) }
-    pub fn refresh() -> bool { false }
-    pub fn installed() -> Vec<Editor> { Vec::new() }
+    /// In the order "automatic" takes them, as on Windows. Zed is `zeditor` where another program had the name first.
+    const KNOWN: &[(&str, &[&str])] = &[
+        ("VS Code", &["code"]),
+        ("VS Code Insiders", &["code-insiders"]),
+        ("Cursor", &["cursor"]),
+        ("Windsurf", &["windsurf"]),
+        ("VSCodium", &["codium"]),
+        ("Zed", &["zeditor", "zed"]),
+    ];
+
+    /// A list is taken as it is for this long before it is looked for again.
+    const FRESH: Duration = Duration::from_secs(15);
+    static FOUND: Mutex<(Vec<Editor>, Option<Instant>)> = Mutex::new((Vec::new(), None));
+
+    fn on_path(path: &std::ffi::OsStr) -> Vec<Editor> {
+        use std::os::unix::fs::PermissionsExt;
+        // (never a relative folder; and `zed` in an sbin folder is the event daemon of ZFS)
+        let dirs: Vec<PathBuf> = std::env::split_paths(path).filter(|d| d.is_absolute() && !d.ends_with("sbin")).collect();
+        let runs = |p: &PathBuf| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+        KNOWN
+            .iter()
+            .filter_map(|(name, commands)| {
+                let exe = commands.iter().flat_map(|c| dirs.iter().map(move |d| d.join(c))).find(runs)?;
+                Some(Editor { name, exe })
+            })
+            .collect()
+    }
+
+    /// The editors as last found, and whether that was just now. Never waits.
+    pub fn peek() -> (Vec<Editor>, bool) {
+        let found = FOUND.lock().unwrap_or_else(|e| e.into_inner());
+        (found.0.clone(), found.1.is_some_and(|at| at.elapsed() < FRESH))
+    }
+
+    /// Looks for them again (blocking): whether the list is another one now.
+    pub fn refresh() -> bool {
+        let now = std::env::var_os("PATH").map(|p| on_path(&p)).unwrap_or_default();
+        let mut found = FOUND.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = found.0 != now;
+        *found = (now, Some(Instant::now()));
+        changed
+    }
+
+    /// The editors that are installed (blocking).
+    pub fn installed() -> Vec<Editor> {
+        if !peek().1 {
+            refresh();
+        }
+        peek().0
+    }
+
     pub fn name_of(list: &[Editor], exe: &Path) -> Option<&'static str> {
         list.iter().find(|e| e.exe == exe).map(|e| e.name)
     }
     pub fn registered_program(_name: &str, _exe: &str) -> Option<PathBuf> { None }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_editors_on_the_path_are_found_in_their_order() {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = std::env::temp_dir().join(format!("rf-editors-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            for (file, mode) in [("sbin/zed", 0o755), ("a/codium", 0o755), ("a/cursor", 0o644), ("b/code", 0o755), ("b/codium", 0o755)] {
+                let p = dir.join(file);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(&p, "").unwrap();
+                std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).unwrap();
+            }
+            let path = std::env::join_paths(["sbin", "a", "b"].map(|d| dir.join(d))).unwrap();
+            let found: Vec<_> = on_path(&path).into_iter().map(|e| (e.name, e.exe)).collect();
+            assert_eq!(found, [("VS Code", dir.join("b/code")), ("VSCodium", dir.join("a/codium"))], "a file that can't run and the ZFS daemon are none");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
 }
 
 pub mod encoding {
