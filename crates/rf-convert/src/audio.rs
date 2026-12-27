@@ -788,8 +788,6 @@ mod tests {
         audio_targets(v.iter().copied())
     }
 
-    /// Reported privately, 2026-12-26: AAC data that starts about halfway into a tiny file made the decoder step through it by 0
-    /// (`vendor/symphonia-codec-aac`), a panic, and a panic ends the program. It is a file that cannot be read, no more.
     #[test]
     fn surround_opus_comes_in_the_order_of_a_wav() {
         let named = |names: &[&'static str]| opus_order(1, names.len()).map(|o| o.iter().map(|&c| names[c]).collect::<Vec<_>>().join(" "));
@@ -799,6 +797,8 @@ mod tests {
         assert_eq!(opus_order(255, 6), None, "a file that says no order keeps its own");
     }
 
+    /// Reported privately, 2026-12-26: AAC data that starts about halfway into a tiny file made the decoder step through it by 0
+    /// (`vendor/symphonia-codec-aac`), a panic, and a panic ends the program. It is a file that cannot be read, no more.
     #[test]
     fn aac_data_halfway_into_a_tiny_file_is_an_error_not_a_panic() {
         let bytes = [
