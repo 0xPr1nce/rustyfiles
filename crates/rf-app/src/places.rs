@@ -1502,7 +1502,9 @@ fn moved_known<K: PartialEq>(
 /// What is remembered of the folder's look goes along too.
 pub fn pins_follow(cx: &mut App, from: &std::path::Path, to: Option<&std::path::Path>) {
     if let Some(to) = to {
-        crate::layouts::follow(cx, &[(from.to_path_buf(), to.to_path_buf())]);
+        let moved = [(from.to_path_buf(), to.to_path_buf())];
+        crate::layouts::follow(cx, &moved);
+        crate::bookmarks::follow(cx, &moved);
     }
     addresses_follow(cx, from, to);
     follow_path(cx, from, to);
@@ -1707,6 +1709,7 @@ pub fn pins_to_move(cx: &App, sources: &[PathBuf]) -> Vec<PathBuf> {
 /// [`pins_follow`] for the (old, new) paths of one batch of renames or moves.
 pub fn pins_follow_batch(cx: &mut App, pairs: &[(PathBuf, PathBuf)]) {
     crate::layouts::follow(cx, pairs);
+    crate::bookmarks::follow(cx, pairs);
     let mut after = cx.global::<crate::settings::Settings>().clone();
     if follow_together(&mut after, pairs) {
         crate::settings::update(cx, move |s| *s = after);
