@@ -299,7 +299,7 @@ pub mod default_fm {
 
     fn installed_entry() -> bool {
         let mut roots = vec![dirs::data_dir().unwrap_or_default()];
-        let sys = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
+        let sys = crate::openwith::xdg_list("XDG_DATA_DIRS", "/usr/local/share:/usr/share");
         roots.extend(sys.split(':').map(PathBuf::from));
         roots.iter().any(|d| d.join("applications").join(DESKTOP_ID).is_file())
     }

@@ -195,7 +195,7 @@ fn data_dirs() -> Vec<PathBuf> {
     if let Some(d) = dirs::data_dir() {
         v.push(d);
     }
-    let sys = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
+    let sys = crate::openwith::xdg_list("XDG_DATA_DIRS", "/usr/local/share:/usr/share");
     v.extend(sys.split(':').filter(|s| !s.is_empty()).map(PathBuf::from));
     v
 }

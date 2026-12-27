@@ -304,7 +304,7 @@ pub mod apps {
         if let Some(d) = dirs::data_dir() {
             v.push(d);
         }
-        let sys = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
+        let sys = crate::openwith::xdg_list("XDG_DATA_DIRS", "/usr/local/share:/usr/share");
         v.extend(sys.split(':').filter(|s| !s.is_empty()).map(PathBuf::from));
         v
     }
@@ -527,6 +527,9 @@ pub mod apps {
                 std::env::set_var("XDG_DATA_DIRS", d.join("system"));
             }
             let got = list();
+            // set but empty is the same as not set: the system's own folders
+            unsafe { std::env::set_var("XDG_DATA_DIRS", "") };
+            assert_eq!(data_dirs(), [d.clone(), "/usr/local/share".into(), "/usr/share".into()]);
             unsafe {
                 std::env::remove_var("XDG_DATA_HOME");
                 std::env::remove_var("XDG_DATA_DIRS");

@@ -260,6 +260,11 @@ fn text_editor_in(dirs: &Dirs) -> Option<Entry> {
     apps_for(".txt", dirs).into_iter().next()
 }
 
+/// A list of folders from the environment, or `default` when it is not set **or empty**: the XDG spec takes both as the same.
+pub(crate) fn xdg_list(name: &str, default: &str) -> String {
+    std::env::var(name).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| default.into())
+}
+
 /// Where the desktop keeps its settings and data (XDG Base Directory), most important first.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Dirs {
