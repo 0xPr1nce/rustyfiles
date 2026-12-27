@@ -138,7 +138,10 @@ pub fn convert_text(text: &str, from: TextFormat, to: TextFormat, title: &str) -
             page(title, &body)
         }
         (TextFormat::Md, TextFormat::Txt) => {
-            let tree = markdown::to_mdast(&text, &markdown::ParseOptions::gfm()).map_err(|m| anyhow::anyhow!("{m}"))?;
+            let mut tree = markdown::to_mdast(&text, &markdown::ParseOptions::gfm()).map_err(|m| anyhow::anyhow!("{m}"))?;
+            let mut addresses = std::collections::HashMap::new();
+            link_addresses(&tree, &mut addresses);
+            resolve_links(&mut tree, &addresses);
             let mut out = String::new();
             md_plain(&tree, &mut out, 0);
             tidy_lines(&out)
@@ -240,6 +243,29 @@ pub(crate) fn page(title: &str, body: &str) -> String {
         escape_html(title),
         body
     )
+}
+
+/// The addresses a Markdown file gives apart from its links (`[1]: https://…`), by their label; the first of a label counts.
+fn link_addresses(node: &markdown::mdast::Node, out: &mut std::collections::HashMap<String, String>) {
+    if let markdown::mdast::Node::Definition(d) = node {
+        out.entry(d.identifier.clone()).or_insert_with(|| d.url.clone());
+    }
+    for c in node.children().into_iter().flatten() {
+        link_addresses(c, out);
+    }
+}
+
+/// Links by label (`[the docs][1]`) made links with their address, so that they are written like the others.
+fn resolve_links(node: &mut markdown::mdast::Node, addresses: &std::collections::HashMap<String, String>) {
+    use markdown::mdast::{Link, Node};
+    if let Node::LinkReference(l) = node {
+        if let Some(url) = addresses.get(&l.identifier) {
+            *node = Node::Link(Link { children: std::mem::take(&mut l.children), position: l.position.take(), url: url.clone(), title: None });
+        }
+    }
+    for c in node.children_mut().into_iter().flatten() {
+        resolve_links(c, addresses);
+    }
 }
 
 /// The words of a Markdown tree as plain text: block things on lines of their own, list items with a dash or their number, a link's
@@ -613,6 +639,13 @@ mod tests {
         assert_eq!(text_targets(["htm"]), [TextFormat::Txt]);
         assert!(text_targets(["txt", "png"]).is_empty());
         assert!(text_targets([]).is_empty());
+    }
+
+    #[test]
+    fn a_link_by_label_keeps_its_address() {
+        let md = "See [the *docs*][1], [Home] and [none].\n\n> [quoted][1]\n\n[1]: https://a.com\n[home]: https://b.com \"title\"\n[1]: https://second.com\n";
+        let txt = convert_text(md, TextFormat::Md, TextFormat::Txt, "").unwrap();
+        assert_eq!(txt, "See the docs (https://a.com), Home (https://b.com) and [none].\n\nquoted (https://a.com)\n");
     }
 
     #[test]
