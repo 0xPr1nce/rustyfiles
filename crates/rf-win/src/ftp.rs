@@ -454,7 +454,7 @@ fn safe_leaf_name(name: &str) -> std::io::Result<&str> {
         || name == "."
         || name == ".."
         || name.ends_with(['.', ' '])
-        || name.chars().any(|c| matches!(c, '/' | '\\' | ':') || c.is_control())
+        || name.chars().any(|c| matches!(c, '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*') || c.is_control())
     {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("unsafe FTP entry name: {name:?}")));
     }
@@ -464,18 +464,36 @@ fn safe_leaf_name(name: &str) -> std::io::Result<&str> {
     Ok(name)
 }
 
-/// Downloads `url` into the local folder `dest_dir` under its own name: a file, or a directory with all it holds. Returns what was made.
-pub fn download_into(url: &str, is_dir: bool, dest_dir: &Path) -> std::io::Result<std::path::PathBuf> {
-    let u = parsed(url)?;
-    let raw_name = u.path.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("ftp");
-    let name = safe_leaf_name(raw_name)?.to_string();
-    let (_s, conn) = connect(&u)?;
-    let local = dest_dir.join(&name);
-    fetch(&conn, &u.path, is_dir, &local, 0)?;
-    Ok(local)
+// A second name on the server can mean the same file here (#1716). Check the actual
+// destination, including files from an earlier item of the same cut.
+fn download_target(dir: &Path, name: &str) -> std::io::Result<std::path::PathBuf> {
+    let local = dir.join(safe_leaf_name(name)?);
+    match local.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(local),
+        Err(e) => Err(e),
+        Ok(_) => {
+            let msg = crate::tr::tr("{name}: an item of this name is already copied (Windows does not tell names apart by case)");
+            Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, msg.replace("{name}", name)))
+        }
+    }
 }
 
-fn fetch(conn: &Conn, path: &str, is_dir: bool, local: &Path, depth: u32) -> std::io::Result<()> {
+/// Downloads `url` into the local folder `dest_dir` under its own name: a file, or a directory with all it holds. Returns what was made.
+pub fn download_into(url: &str, is_dir: bool, dest_dir: &Path) -> std::io::Result<std::path::PathBuf> {
+    download_checked(url, is_dir, dest_dir).map(|f| f.path)
+}
+
+pub(crate) fn download_checked(url: &str, is_dir: bool, dest_dir: &Path) -> std::io::Result<crate::sftp::Fetched> {
+    let u = parsed(url)?;
+    let raw_name = u.path.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("ftp");
+    let local = download_target(dest_dir, raw_name)?;
+    let (_s, conn) = connect(&u)?;
+    let mut left_out = Vec::new();
+    fetch(&conn, &u.path, is_dir, &local, 0, &mut left_out)?;
+    Ok(crate::sftp::Fetched { path: local, left_out })
+}
+
+fn fetch(conn: &Conn, path: &str, is_dir: bool, local: &Path, depth: u32, left_out: &mut Vec<String>) -> std::io::Result<()> {
     if !is_dir {
         return get_file(conn, path, local);
     }
@@ -484,13 +502,16 @@ fn fetch(conn: &Conn, path: &str, is_dir: bool, local: &Path, depth: u32) -> std
     }
     std::fs::create_dir_all(local)?;
     for e in list_on(conn, path)? {
-        // a name that could step out of the folder or that Windows cannot make is left out, the rest is still downloaded
-        // (one odd name on a Linux server, like "notes:1" or "aux.c", used to stop the whole download)
-        let Ok(leaf) = safe_leaf_name(&e.name) else {
-            log::warn!("ftp download: left out {:?} in {path}", e.name);
-            continue;
-        };
-        fetch(conn, &join(path, leaf), e.is_dir(), &local.join(leaf), depth + 1)?;
+        let inner = join(path, &e.name);
+        match download_target(local, &e.name) {
+            Ok(to) => fetch(conn, &inner, e.is_dir(), &to, depth + 1, left_out)?,
+            // Keep copying siblings, but a cut must not delete this folder on the server (#223).
+            Err(err) if matches!(err.kind(), std::io::ErrorKind::InvalidInput | std::io::ErrorKind::AlreadyExists) => {
+                log::warn!("ftp download: left out {:?} in {path}", e.name);
+                left_out.push(inner);
+            }
+            Err(err) => return Err(err),
+        }
     }
     Ok(())
 }
@@ -795,6 +816,24 @@ mod tests {
         for bad in ["", ".", "..", "a/b", r"a\b", r"..\..\evil", "C:evil", "CON", "COM²", "conin$.txt", "nul.txt", "foo.", "foo ", "a\0b"] {
             assert!(safe_leaf_name(bad).is_err(), "expected {bad:?} to be rejected");
         }
+    }
+
+    #[test]
+    fn a_second_ftp_item_cannot_replace_the_first_copy() {
+        let dir = std::env::temp_dir().join(format!("rf-ftp-cut-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = download_target(&dir, "Readme.txt").unwrap();
+        std::fs::write(&first, b"first").unwrap();
+        assert_eq!(download_target(&dir, "Readme.txt").unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        if dir.join("README.txt").exists() {
+            assert_eq!(download_target(&dir, "README.txt").unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        }
+        for name in ["notes:1", "aux.c", "what?.txt"] {
+            assert_eq!(download_target(&dir, name).unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
+        }
+        assert_eq!(download_target(&dir, "other.txt").unwrap(), dir.join("other.txt"));
+        assert_eq!(std::fs::read(first).unwrap(), b"first");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
