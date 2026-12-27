@@ -617,10 +617,12 @@ fn cut_name(name: &str, bytes: usize) -> &str {
 }
 
 fn free_name(dest: &Path, name: &str) -> String {
-    if !dest.join(name).exists() {
+    // (a link that leads nowhere has its name all the same, and the file that arrives would take its place)
+    let free = |name: &str| std::fs::symlink_metadata(dest.join(name)).is_err();
+    if free(name) {
         return name.to_string();
     }
-    (2..).map(|n| numbered(name, n)).find(|n| !dest.join(n).exists()).unwrap_or_else(|| name.to_string())
+    (2..).map(|n| numbered(name, n)).find(|n| free(n)).unwrap_or_else(|| name.to_string())
 }
 
 /// A received file keeps the sender's modification time and, on Unix, its permission bits. Failures are only logged.
@@ -1114,5 +1116,13 @@ mod tests {
         assert!(link_stays_inside_of("Top/x/l1", "..", &chain), "the first link itself stays inside");
         assert!(!link_stays_inside_of("Top/x/l1/l2", "../..", &chain), "made through l1");
         assert!(!link_stays_inside_of("Top/X/L1/l2/l3", "a", &chain), "case-variant, deeper");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_leads_nowhere_keeps_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink("/nowhere/at/all", dir.path().join("a.txt")).unwrap();
+        assert_eq!(free_name(dir.path(), "a.txt"), "a (2).txt");
     }
 }
