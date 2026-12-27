@@ -174,8 +174,7 @@ pub struct Planned {
     pub replace: bool,
 }
 
-fn free_name(name: &str, folder: bool, dest: &Path, taken: &dyn Fn(&Path) -> bool, used: &HashSet<String>) -> String {
-    let free = |n: &str| !used.contains(&n.to_lowercase()) && !taken(&dest.join(n));
+fn free_name(name: &str, folder: bool, free: impl Fn(&str) -> bool) -> String {
     if free(name) {
         return name.to_string();
     }
@@ -202,15 +201,36 @@ pub fn plan_with(items: &[Item], dest: &Path, taken: &dyn Fn(&Path) -> bool, cla
     let (mut out, mut tops) = (Vec::new(), Vec::new());
     // (an item that another one is under can only be a folder, whatever its attributes say: issue 5524's list is "PasteFile\x7f" and
     // a file in it)
+    let mut reserved = HashSet::new();
+    let mut written = HashSet::new();
     let parents: HashSet<String> = items
         .iter()
         .filter_map(|i| safe_rel(&i.name))
+        .inspect(|rel| {
+            if clash == Clash::Replace {
+                reserved.insert(rel.to_string_lossy().to_lowercase());
+            }
+        })
         .flat_map(|rel| rel.ancestors().skip(1).map(|p| p.to_string_lossy().to_lowercase()).collect::<Vec<_>>())
         .collect();
     for (index, item) in items.iter().enumerate() {
         let Some(rel) = safe_rel(&item.name) else { continue };
-        let is_dir = item.is_dir || parents.contains(&rel.to_string_lossy().to_lowercase());
+        let key = rel.to_string_lossy().to_lowercase();
+        let is_dir = item.is_dir || parents.contains(&key);
         let mut parts: Vec<String> = rel.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+        // Replace applies to the file on disk, never to another attachment of this paste (as in issue 2190).
+        // Number just the leaf, leaving the folder together and the source's own numbered names free for their files.
+        let mut replace = clash == Clash::Replace;
+        if replace && !is_dir && !written.insert(key) {
+            let leaf = parts.last_mut().expect("safe_rel returned a name");
+            *leaf = free_name(leaf, false, |name| {
+                let candidate = rel.with_file_name(name);
+                let key = candidate.to_string_lossy().to_lowercase();
+                !reserved.contains(&key) && !parents.contains(&key) && !taken(&dest.join(candidate))
+            });
+            reserved.insert(rel.with_file_name(&*leaf).to_string_lossy().to_lowercase());
+            replace = false;
+        }
         let first = parts[0].clone();
         let folder = is_dir || parts.len() > 1;
         let known = if folder { folders.get(&first.to_lowercase()).cloned() } else { None };
@@ -219,7 +239,7 @@ pub fn plan_with(items: &[Item], dest: &Path, taken: &dyn Fn(&Path) -> bool, cla
             let name = match clash {
                 Clash::Skip if there => None,
                 Clash::Replace => Some(first.clone()),
-                _ => Some(free_name(&first, folder, dest, taken, &used)),
+                _ => Some(free_name(&first, folder, |n| !used.contains(&n.to_lowercase()) && !taken(&dest.join(n)))),
             };
             if folder {
                 folders.insert(first.to_lowercase(), name.clone());
@@ -239,7 +259,7 @@ pub fn plan_with(items: &[Item], dest: &Path, taken: &dyn Fn(&Path) -> bool, cla
             is_dir,
             size: item.size,
             modified: item.modified,
-            replace: clash == Clash::Replace,
+            replace,
         });
     }
     (out, tops)
@@ -1604,6 +1624,37 @@ mod tests {
         assert!(plan_with(&items, dest, &on_disk, Clash::Replace).0.iter().all(|p| p.replace));
         let (_, tops) = plan_with(&items, dest, &on_disk, Clash::Replace);
         assert_eq!(tops.len(), 3, "each top once");
+    }
+
+    #[test]
+    fn replacing_a_file_keeps_both_attachments_of_that_name() {
+        let dir = std::env::temp_dir().join(format!("rf-vfiles-attachments-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("report.txt"), b"old").unwrap();
+        std::fs::write(dir.join("REPORT (2).TXT"), b"other").unwrap();
+        std::fs::create_dir(dir.join("Notes")).unwrap();
+        std::fs::write(dir.join(r"Notes\report.txt"), b"old").unwrap();
+        let told: [Told; 6] = [
+            ("report.txt", Some(3), false, None),
+            ("REPORT.TXT", Some(3), false, None),
+            ("report (3).txt", Some(3), false, None),
+            (r"report (4).txt\child", Some(3), false, None),
+            (r"Notes\report.txt", Some(3), false, None),
+            (r"notes\report.txt", Some(3), false, None),
+        ];
+        let files = [b"one", b"two", b"tri", b"sub", b"abc", b"def"].map(|bytes| Some(bytes.to_vec()));
+        let data = source(&told, files.into(), true);
+        let got = write_all_with(&data, &dir, Clash::Replace, &mut |_| {}, &AtomicBool::new(false)).unwrap();
+        assert_eq!(got.failed, 0, "{:?}", got.first_error);
+        assert_eq!(got.arrived, ["report.txt", "REPORT (5).TXT", "report (3).txt", "report (4).txt", "Notes"].map(|n| dir.join(n)));
+        assert_eq!(std::fs::read(dir.join("report.txt")).unwrap(), b"one");
+        assert_eq!(std::fs::read(dir.join("REPORT (2).TXT")).unwrap(), b"other");
+        assert_eq!(std::fs::read(dir.join("REPORT (5).TXT")).unwrap(), b"two");
+        assert_eq!(std::fs::read(dir.join("report (3).txt")).unwrap(), b"tri");
+        assert_eq!(std::fs::read(dir.join(r"report (4).txt\child")).unwrap(), b"sub");
+        assert_eq!(std::fs::read(dir.join(r"Notes\report.txt")).unwrap(), b"abc");
+        assert_eq!(std::fs::read(dir.join(r"Notes\report (2).txt")).unwrap(), b"def");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
