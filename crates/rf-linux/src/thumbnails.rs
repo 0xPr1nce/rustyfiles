@@ -5,7 +5,8 @@
 //!    every Linux file manager shares: a folder another program has shown already is there at once, and ours are there for them;
 //! 2. our own decoders (`image`: PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, QOI, with the EXIF orientation applied), written back to
 //!    that cache;
-//! 3. the system's thumbnailers (`<data dir>/thumbnailers/*.thumbnailer`: videos, PDF, office files, fonts, HEIF, whatever is
+//! 3. the picture a design program saves inside its file (`design`: CorelDRAW, Krita, Sketch...);
+//! 4. the system's thumbnailers (`<data dir>/thumbnailers/*.thumbnailer`: videos, PDF, office files, fonts, HEIF, whatever is
 //!    installed), also written back.
 
 use std::path::{Path, PathBuf};
@@ -390,6 +391,8 @@ fn thumbnail_in(root: &Path, path: &Path, size: u32) -> Option<Bgra> {
         Some(img)
     } else if decodable(path) {
         open_oriented(path).ok().map(|i| fit(i, px))
+    } else if let Some(img) = crate::design::preview(path) {
+        Some(fit(img, px))
     } else if has_system_thumbnailer(path) {
         run_thumbnailer(path, px).map(|i| fit(i, px)).filter(|i| i.width() > 0)
     } else {
@@ -406,7 +409,7 @@ pub fn has_provider(ext: &str) -> bool {
     if crate::mpegts::has_shared_extension(&p) {
         return thumbnailer_for("video/mp2t").is_some();
     }
-    decodable(&p) || has_system_thumbnailer(&p)
+    decodable(&p) || crate::design::is_design_ext(&ext.to_ascii_lowercase()) || has_system_thumbnailer(&p)
 }
 
 #[cfg(test)]
@@ -438,6 +441,25 @@ mod tests {
         let later = std::time::SystemTime::now() + Duration::from_secs(5);
         std::fs::File::options().write(true).open(&p).unwrap().set_modified(later).unwrap();
         assert!(read_cached(&cache, &p, 96).is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_design_file_shows_the_picture_saved_in_it() {
+        use std::io::Write;
+        let d = scratch("design");
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(300, 150, image::Rgba([200, 30, 30, 255])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let p = d.join("drawing.kra");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&p).unwrap());
+        zip.start_file("mergedimage.png", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(png.get_ref()).unwrap();
+        zip.finish().unwrap();
+        assert!(has_provider("kra") && has_provider("CDR"));
+        let t = thumbnail_in(&d.join("cache"), &p, 96).unwrap();
+        assert_eq!((t.width, t.height), (96, 48));
+        let whole = crate::look::decode::decode_full(&p, 4096).unwrap();
+        assert_eq!((whole.width, whole.height), (300, 150));
         let _ = std::fs::remove_dir_all(&d);
     }
 
