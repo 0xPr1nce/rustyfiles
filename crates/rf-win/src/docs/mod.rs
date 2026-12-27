@@ -671,6 +671,19 @@ fn ansi_char(byte: u8, codepage: u32) -> char {
     enc.decode_without_bom_handling(&[byte]).0.chars().next().unwrap_or('?')
 }
 
+/// The code pages in which a letter can take two bytes, and whether `byte` is the first of two.
+fn double_byte(byte: u8, codepage: u32) -> Option<(&'static encoding_rs::Encoding, bool)> {
+    let enc = match codepage {
+        932 => encoding_rs::SHIFT_JIS,
+        936 => encoding_rs::GBK,
+        949 => encoding_rs::EUC_KR,
+        950 => encoding_rs::BIG5,
+        _ => return None,
+    };
+    // (0xA1 to 0xDF are the narrow kana of Japanese, one byte each)
+    Some((enc, (0x81..=0xFE).contains(&byte) && !(codepage == 932 && (0xA0..=0xDF).contains(&byte))))
+}
+
 /// Groups whose content is not the document's text.
 const RTF_SKIP: &[&str] = &[
     "fonttbl", "colortbl", "stylesheet", "info", "pict", "object", "header", "footer", "headerl", "headerr", "footerl", "footerr", "footnote", "themedata", "colorschememapping",
@@ -694,6 +707,9 @@ fn rtf(bytes: &[u8]) -> String {
     let mut out = String::new();
     let mut para = Para::default();
     let mut pending_skip = 0usize;
+    // the first half of a letter that is not whole yet: a byte of a double-byte code page, or a \u that needs a second one
+    let mut lead: Option<u8> = None;
+    let mut high: Option<u32> = None;
     let mut i = 0;
     let n = bytes.len();
     macro_rules! put {
@@ -706,6 +722,21 @@ fn rtf(bytes: &[u8]) -> String {
                 }
             }
         };
+    }
+    macro_rules! byte {
+        ($b:expr) => {{
+            let b: u8 = $b;
+            let mut buf = [0u8; 4];
+            match double_byte(b, codepage) {
+                _ if st.skip => {}
+                _ if pending_skip > 0 => pending_skip -= 1,
+                Some((enc, _)) if lead.is_some() => put!(&enc.decode_without_bom_handling(&[lead.take().unwrap_or(0), b]).0),
+                Some((_, true)) => lead = Some(b),
+                _ if b < 0x80 => put!((b as char).encode_utf8(&mut buf)),
+                Some((enc, _)) => put!(&enc.decode_without_bom_handling(&[b]).0),
+                None => put!(ansi_char(b, codepage).encode_utf8(&mut buf)),
+            }
+        }};
     }
     while i < n && out.len() <= OUT_MAX {
         match bytes[i] {
@@ -759,6 +790,15 @@ fn rtf(bytes: &[u8]) -> String {
                             if let Some(v) = num {
                                 // (negative: 16-bit values written signed)
                                 let code = if v < 0 { (v + 65536) as u32 } else { v as u32 };
+                                // (an emoji is written as two halves, one \u after the other)
+                                let code = match (high.take(), code) {
+                                    (_, 0xD800..=0xDBFF) => {
+                                        high = Some(code);
+                                        code
+                                    }
+                                    (Some(h), 0xDC00..=0xDFFF) => 0x10000 + ((h - 0xD800) << 10) + (code - 0xDC00),
+                                    _ => code,
+                                };
                                 if let Some(ch) = char::from_u32(code) {
                                     let mut b = [0u8; 4];
                                     put!(ch.encode_utf8(&mut b));
@@ -785,8 +825,7 @@ fn rtf(bytes: &[u8]) -> String {
                             let hex = bytes.get(i..i + 2).and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok());
                             i = (i + 2).min(n);
                             if let Some(b) = hex {
-                                let mut buf = [0u8; 4];
-                                put!(ansi_char(b, codepage).encode_utf8(&mut buf));
+                                byte!(b);
                             }
                         }
                         // "\*": a group newer readers know and older ones are told to ignore
@@ -816,9 +855,7 @@ fn rtf(bytes: &[u8]) -> String {
                 }
                 if !st.skip {
                     for &b in &bytes[start..i] {
-                        let mut buf = [0u8; 4];
-                        let ch = if b < 0x80 { b as char } else { ansi_char(b, codepage) };
-                        put!(ch.encode_utf8(&mut buf));
+                        byte!(b);
                     }
                 }
             }
@@ -1040,6 +1077,19 @@ mod tests {
         let md = rtf(src);
         assert_eq!(md, "Merhaba **kalın** ve *eğik*\n\nİş €5 {tamam}  \nikinci satır\n\n");
         assert_eq!(kind_of("rtf", br"{\rtf1\ansi"), Some(Kind::Rtf));
+    }
+
+    #[test]
+    fn rtf_has_its_emoji_and_the_letters_of_two_bytes() {
+        // an emoji is two \u, each with its own stand-in
+        assert_eq!(rtf(br"{\rtf1\ansi\ansicpg1252 ok \u-10179?\u-8704? \u55357\'3f\u56397\'3f!}"), "ok 😀 👍!\n\n");
+        // Japanese, Simplified Chinese, Korean and Traditional Chinese; the second byte can be a plain letter ("表" is 95 5C)
+        assert_eq!(rtf(br"{\rtf1\ansi\ansicpg932 \'93\'fa\'96\'7b \'83A\'95\'5c\'b1a}"), "日本 ア表ｱa\n\n");
+        assert_eq!(rtf(br"{\rtf1\ansi\ansicpg936 \'d6\'d0\'ce\'c4 abc}"), "中文 abc\n\n");
+        assert_eq!(rtf(br"{\rtf1\ansi\ansicpg949 \'c7\'d1\'b1\'db}"), "한글\n\n");
+        assert_eq!(rtf(b"{\\rtf1\\ansi\\ansicpg950 \xa4\xa4\xa4\xe5}"), "中文\n\n");
+        // with both of them, the stand-in of two bytes is left out whole
+        assert_eq!(rtf(br"{\rtf1\ansi\ansicpg932\uc2 \u26085\'93\'fa\u26412\'96\'7b.}"), "日本.\n\n");
     }
 
     #[test]
