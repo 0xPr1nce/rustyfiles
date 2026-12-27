@@ -559,6 +559,7 @@ pub(crate) const PLACEMENT: &[Place] = {
     p("grid_center", Some(FilesView), Top),
     p("heatmap", Some(FilesView), Top),
     p("heatmap_style", Some(FilesView), Child),
+    p("heatmap_date", Some(FilesView), Child),
     // 1.4 files/layout
     p("sync_layout", Some(FilesLayout), Top),
     p("default_view", Some(FilesLayout), Top),
@@ -1367,6 +1368,7 @@ pub(crate) const LABELS: &[(&str, &str, Shown)] = &[
     ("compact_items", "Sıkışık öğeler", Shown::Switch),
     ("heatmap", "Son değişiklikler ısı haritası", Shown::Switch),
     ("heatmap_style", "Isı haritası stili", Shown::Name),
+    ("heatmap_date", "Isı haritası tarihi", Shown::Name),
     ("hide_shortcut_arrows", "Kısayol oklarını gizle", Shown::Switch),
     ("hide_shortcut_extensions", "Kısayol uzantılarını gizle", Shown::Switch),
     ("list_thumbnails", "Liste düzeninde de", Shown::Switch),
