@@ -628,6 +628,8 @@ fn rewrite_zip(
     for item in items {
         zip_put(&mut zw, item, 5, pw, ctx)?;
     }
+    // (the text a ZIP can carry for the whole archive)
+    zw.set_raw_comment(za.comment().into())?;
     zw.finish()?.flush()?;
     Ok(n_removed)
 }
@@ -1316,6 +1318,28 @@ mod tests {
         let dest = out.join("y");
         extract_with(&arch, &dest, &o, &mut |_| {}, &|| false).unwrap();
         assert!(dest.join("proje/klasor/ic").is_dir());
+        let _ = fs::remove_dir_all(&out);
+    }
+
+    /// The comment of a ZIP is not part of any entry: every edit dropped it.
+    #[test]
+    fn an_edit_keeps_the_comment_of_a_zip() {
+        let (out, arch) = build(None, "c.tar.gz", None);
+        fs::remove_file(&arch).unwrap();
+        let arch = out.join("c.zip");
+        let mut zw = zip::ZipWriter::new(File::create(&arch).unwrap());
+        for name in ["a.txt", "b.txt"] {
+            zw.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zw.write_all(b"x").unwrap();
+        }
+        zw.set_comment("Licence: see a.txt").unwrap();
+        zw.finish().unwrap();
+        let comment = || zip::ZipArchive::new(File::open(&arch).unwrap()).unwrap().comment().to_vec();
+        run_rename(&arch, "a.txt", "c.txt", &opts(None)).unwrap();
+        assert_eq!(comment(), b"Licence: see a.txt");
+        delete(&arch, &["b.txt".to_string()], &opts(None), &mut |_| {}, &|| false).unwrap();
+        assert_eq!(comment(), b"Licence: see a.txt");
+        assert_eq!(names(&arch, &opts(None)), ["c.txt"]);
         let _ = fs::remove_dir_all(&out);
     }
 
