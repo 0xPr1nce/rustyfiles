@@ -295,7 +295,11 @@ fn in_system_folder(dir: &Path) -> bool {
     let roots = ROOTS.get_or_init(|| ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"].iter().filter_map(|v| std::env::var(v).ok()).filter(|r| r.len() > 3).collect());
     let s = dir.to_string_lossy();
     let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
-    roots.iter().any(|r| s.get(..r.len()).is_some_and(|h| h.eq_ignore_ascii_case(r)) && matches!(s.as_bytes().get(r.len()), None | Some(b'\\')))
+    roots.iter().any(|r| {
+        // ("C:\Windows " with a space at the end is another folder that passes for Windows' own, known from tricks for administrator
+        // rights. A security program puts one there as a trap and stopped rustyfiles for asking to write in it: issue 6692)
+        s.get(..r.len()).is_some_and(|h| h.eq_ignore_ascii_case(r)) && matches!(s[r.len()..].trim_start_matches([' ', '.']).as_bytes().first(), None | Some(b'\\'))
+    })
 }
 
 /// `for_each_raw` without setting the folder's Last Access time (issue 3297): a folder that was only selected had its own Last
@@ -915,7 +919,7 @@ mod tests {
     fn system_folders_are_read_the_plain_way() {
         let windows = std::env::var("SystemRoot").unwrap();
         let programs = std::env::var("ProgramFiles").unwrap();
-        for p in [windows.clone(), windows.to_uppercase(), format!(r"{windows}\System32"), format!(r"\\?\{programs}\Common Files")] {
+        for p in [windows.clone(), windows.to_uppercase(), format!(r"{windows}\System32"), format!(r"\\?\{programs}\Common Files"), format!("{windows} "), format!(r"{windows} \System32")] {
             assert!(in_system_folder(Path::new(&p)), "{p}");
         }
         for p in [format!("{windows}.old"), format!("{programs} 2"), windows[..3].to_string(), r"D:\Windows\x".into(), r"\\nas\media".into()] {
