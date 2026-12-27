@@ -2,7 +2,7 @@
 //! published links) for the Dock's calendar: what happens on which day (a Discord request, 2026-12-05: "Rustyfiles calendar sync with
 //! Google calendar", read-only, no sign-in). Pure: the text in, the events and their days out; fetching is the caller's.
 //!
-//! What is read: VEVENTs with SUMMARY, LOCATION, DTSTART / DTEND (or DURATION in whole days), all-day or timed; RRULE with FREQ
+//! What is read: VEVENTs with SUMMARY, LOCATION, DTSTART / DTEND (or DURATION), all-day or timed; RRULE with FREQ
 //! DAILY / WEEKLY / MONTHLY / YEARLY, INTERVAL, COUNT, UNTIL, WKST, BYDAY ("the second Monday" and "the last Friday" too), BYMONTHDAY,
 //! BYMONTH and BYSETPOS; RDATE and EXDATE; a RECURRENCE-ID that moves or changes one occurrence; STATUS:CANCELLED. Not read (yet): time zones by
 //! name (a TZID time is taken as the PC's own local time, which is right for most people's own calendars), BYYEARDAY, BYWEEKNO.
@@ -209,6 +209,8 @@ struct Draft {
     end_day: Option<NaiveDate>,
     end: Option<When>,
     duration_days: Option<i64>,
+    /// The DURATION as a length of time, for an event with a time.
+    duration: Option<Duration>,
     rule: Option<Rule>,
     except: Vec<When>,
     added: Vec<When>,
@@ -233,6 +235,7 @@ impl Draft {
             },
             "DURATION" => {
                 self.duration_days = whole_days(value);
+                self.duration = length(value);
                 self.apply_duration();
             }
             "RRULE" => self.rule = rule(value),
@@ -254,6 +257,14 @@ impl Draft {
         if let (Some(When::Day(d)), Some(n)) = (self.start, self.duration_days) {
             // a duration too big to name a day with is a broken feed's: the event keeps its own day
             self.end_day = Duration::try_days(n).and_then(|n| d.checked_add_signed(n));
+        }
+        // (an event has either an end or a duration)
+        if let (Some(start), Some(n), None) = (self.start, self.duration, self.end) {
+            self.end = match start {
+                When::Day(_) => None,
+                When::Local(t) => t.checked_add_signed(n).map(When::Local),
+                When::Utc(t) => t.checked_add_signed(n).map(When::Utc),
+            };
         }
     }
 }
@@ -499,6 +510,32 @@ fn whole_days(v: &str) -> Option<i64> {
     body.strip_suffix('D')?.parse::<i64>().ok()
 }
 
+/// A DURATION as a length of time (`P1DT12H`, `PT90M`, `P1W`); `None` for one that can't be read or runs backwards.
+fn length(v: &str) -> Option<Duration> {
+    let mut rest = v.trim().trim_start_matches('+').strip_prefix('P')?;
+    let mut sum = Duration::zero();
+    let mut in_time = false;
+    while !rest.is_empty() {
+        if let Some(r) = rest.strip_prefix('T') {
+            (in_time, rest) = (true, r);
+            continue;
+        }
+        let digits = rest.find(|c: char| !c.is_ascii_digit())?;
+        let n: i64 = rest[..digits].parse().ok()?;
+        let unit = match (rest.as_bytes()[digits], in_time) {
+            (b'W', false) => Duration::try_weeks(n),
+            (b'D', false) => Duration::try_days(n),
+            (b'H', true) => Duration::try_hours(n),
+            (b'M', true) => Duration::try_minutes(n),
+            (b'S', true) => Duration::try_seconds(n),
+            _ => None,
+        }?;
+        sum = sum.checked_add(&unit)?;
+        rest = &rest[digits + 1..];
+    }
+    Some(sum)
+}
+
 fn rule(v: &str) -> Option<Rule> {
     let mut freq = None;
     let (mut interval, mut count, mut until, mut week_start) = (1u32, None, None, Weekday::Mon);
@@ -653,6 +690,22 @@ BEGIN:VEVENT\nSUMMARY:broken\nDTSTART:20261225T180000\nDTEND:20261224T100000\nEN
         assert_eq!(of("night", 0), [(12, at("22:00"))]);
         assert_eq!(of("camp", 0), [(1, at("18:00")), (2, None), (8, at("18:00")), (9, None)]);
         assert_eq!(of("broken", 0), [(25, at("18:00"))]);
+    }
+
+    #[test]
+    fn an_event_with_a_duration_is_on_every_day_it_lasts() {
+        let event = |lines: &str| {
+            let e = parse(&format!("BEGIN:VEVENT\nSUMMARY:x\n{lines}\nEND:VEVENT\n"));
+            days(&occurrences(&e, d(2026, 12, 1), d(2026, 12, 31), |_| 0))
+        };
+        let three = [d(2026, 12, 4), d(2026, 12, 5), d(2026, 12, 6)];
+        assert_eq!(event("DTSTART:20261204T180000\nDURATION:P1DT20H"), three);
+        assert_eq!(event("DURATION:PT44H\nDTSTART:20261204T180000Z"), three, "in either order");
+        assert_eq!(event("DTSTART:20261204T180000\nDURATION:P2D"), three);
+        assert_eq!(event("DTSTART;VALUE=DATE:20261204\nDURATION:P3D"), three);
+        for short in ["PT8H", "PT90M", "PT0S", "-P3D", "P", "P3", "PT", "P3H", "P99999999999999999999D", "P9223372036854775807D", "P€"] {
+            assert_eq!(event(&format!("DTSTART:20261204T180000\nDURATION:{short}")), three[..1], "{short}");
+        }
     }
 
     #[test]
