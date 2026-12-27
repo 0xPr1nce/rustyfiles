@@ -378,19 +378,33 @@ pub mod apps {
         Some(Entry { id: id.to_string(), name, exec, icon, terminal, folder })
     }
 
+    /// The `.desktop` files of one data folder with their ids. One in a folder of its own (Wine puts its programs in
+    /// `applications/wine/Programs/`) has that folder in its id: `wine/a.desktop` is `wine-a.desktop`, as the XDG spec says.
+    fn files_in(data: &Path) -> Vec<(String, PathBuf)> {
+        let apps = data.join("applications");
+        let (mut out, mut left) = (Vec::new(), vec![apps.clone()]);
+        while let Some(dir) = left.pop() {
+            for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                let path = e.path();
+                if e.file_type().is_ok_and(|t| t.is_dir()) {
+                    left.push(path);
+                } else if path.extension().is_some_and(|x| x == "desktop")
+                    && let Some(id) = path.strip_prefix(&apps).ok().and_then(Path::to_str)
+                {
+                    out.push((id.replace('/', "-"), path));
+                }
+            }
+        }
+        out
+    }
+
     /// The applications of these data folders, each `.desktop` id once (the first folder keeps one it shares with a later
     /// folder, as the XDG spec says), sorted by name.
     fn entries_in(dirs: &[PathBuf]) -> Vec<Entry> {
         // (one that is not to be shown keeps its id too: that is how a user hides an application of the system)
         let mut by_id: std::collections::BTreeMap<String, Option<Entry>> = std::collections::BTreeMap::new();
         for d in dirs {
-            let Ok(rd) = std::fs::read_dir(d.join("applications")) else { continue };
-            for e in rd.flatten() {
-                let path = e.path();
-                if path.extension().and_then(|x| x.to_str()) != Some("desktop") {
-                    continue;
-                }
-                let Some(id) = path.file_name().and_then(|n| n.to_str()).map(str::to_string) else { continue };
+            for (id, path) in files_in(d) {
                 if by_id.contains_key(&id) {
                     continue;
                 }
@@ -478,7 +492,7 @@ pub mod apps {
     pub fn launch(app: &App) -> anyhow::Result<()> {
         let dirs = data_dirs();
         let entry = entries_in(&dirs).into_iter().find(|e| e.id == app.id).ok_or_else(|| anyhow::anyhow!("{}: no application entry", app.id))?;
-        let file = dirs.iter().map(|d| d.join("applications").join(&entry.id)).find(|p| p.is_file()).unwrap_or_default();
+        let file = dirs.iter().flat_map(|d| files_in(d)).find(|(id, _)| *id == entry.id).map(|(_, p)| p).unwrap_or_default();
         let argv = exec_argv(&entry.exec, &entry.icon, &entry.name, &file.to_string_lossy())
             .ok_or_else(|| anyhow::anyhow!("{}: empty Exec=", entry.id))?;
         spawn(&if entry.terminal { crate::shell::in_terminal(argv)? } else { argv }, &entry.folder)
@@ -540,6 +554,20 @@ pub mod apps {
             std::fs::write(system.join("notes.txt"), "not a desktop entry").unwrap();
             let got: Vec<String> = entries_in(&[d.join("user"), d.join("system")]).into_iter().map(|e| e.name).collect();
             assert_eq!(got, ["Firefox", "GIMP"]);
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        /// Wine's programs are in folders inside `applications`: none of them was in the list.
+        #[test]
+        fn applications_in_folders_are_listed_under_their_whole_id() {
+            let d = scratch("nested");
+            let (user, system) = (d.join("user/applications"), d.join("system/applications"));
+            std::fs::create_dir_all(user.join("wine/Programs")).unwrap();
+            std::fs::create_dir_all(&system).unwrap();
+            std::fs::write(user.join("wine/Programs/Notepad++.desktop"), desktop("Notepad++", "wine x")).unwrap();
+            std::fs::write(system.join("wine-Programs-Notepad++.desktop"), desktop("The same id", "x")).unwrap();
+            let got: Vec<(String, String)> = entries_in(&[d.join("user"), d.join("system")]).into_iter().map(|e| (e.id, e.name)).collect();
+            assert_eq!(got, [("wine-Programs-Notepad++.desktop".to_string(), "Notepad++".to_string())]);
             let _ = std::fs::remove_dir_all(&d);
         }
 
