@@ -437,6 +437,9 @@ fn html_to_plain(html: &str) -> String {
     let mut rest = html;
     let mut pre = 0usize;
     let mut skip: Option<String> = None;
+    // the lists the reader is in, a numbered one with its next number, and where the last item's mark ended
+    let mut lists: Vec<Option<u32>> = Vec::new();
+    let mut mark_end = 0usize;
     let push_text = |out: &mut String, text: &str, pre: bool| {
         let text = decode_entities(text);
         if pre {
@@ -521,11 +524,27 @@ fn html_to_plain(html: &str) -> String {
             if !out.ends_with('\n') && !out.is_empty() {
                 out.push('\n');
             }
-            out.push_str("- ");
+            match lists.last_mut() {
+                Some(Some(n)) => {
+                    out.push_str(&format!("{n}. "));
+                    *n = n.saturating_add(1);
+                }
+                _ => out.push_str("- "),
+            }
+            mark_end = out.len();
             continue;
         }
+        if name == "ul" || name == "ol" {
+            if closing {
+                lists.pop();
+            } else {
+                let start = tag.split_once("start").and_then(|(_, v)| v.trim_start().strip_prefix('=')).map(|v| v.trim_start().trim_start_matches(['"', '\'']));
+                let start = start.and_then(|v| v.split(|c: char| !c.is_ascii_digit()).next()).and_then(|v| v.parse().ok());
+                lists.push((name == "ol").then_some(start.unwrap_or(1)));
+            }
+        }
         // (a list item's first paragraph stands beside its dash, not under it)
-        if !closing && (out == "- " || out.ends_with("\n- ")) {
+        if !closing && mark_end > 0 && out.len() == mark_end {
             continue;
         }
         if BLOCKS.contains(&name.as_str()) {
@@ -656,6 +675,12 @@ mod tests {
         let md = "See [the *docs*][1], [Home] and [none].\n\n> [quoted][1]\n\n[1]: https://a.com\n[home]: https://b.com \"title\"\n[1]: https://second.com\n";
         let txt = convert_text(md, TextFormat::Md, TextFormat::Txt, "").unwrap();
         assert_eq!(txt, "See the docs (https://a.com), Home (https://b.com) and [none].\n\nquoted (https://a.com)\n");
+    }
+
+    #[test]
+    fn a_numbered_list_of_a_page_has_its_numbers_in_text() {
+        assert_eq!(html_to_plain("<ol><li>a</li><li><p>b</p></li></ol>"), "1. a\n2. b\n");
+        assert_eq!(html_to_plain("<ol class=x start=\"4\"><li>a<ul><li>dot</ul><li>b</ol><ul><li>c</ul>"), "4. a\n- dot\n\n5. b\n\n- c\n");
     }
 
     #[test]
