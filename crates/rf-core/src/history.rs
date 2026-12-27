@@ -144,6 +144,8 @@ impl Location {
                 _ if p.has_root() && matches!(p.components().next(), Some(std::path::Component::Prefix(prefix)) if matches!(prefix.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_))) => Some(Self::this_pc()),
                 _ => Some(Location::Home),
             },
+            // (a search with no folder was started on Home: issue 377)
+            Location::Search { root, .. } if root.as_os_str().is_empty() => Some(Location::Home),
             Location::Search { root, .. } => Some(Location::Path(root.clone())),
             Location::DiskUsage(p) => Some(Location::Path(p.clone())),
             Location::RecycleBin | Location::Settings | Location::Tag(_) | Location::Library { .. } | Location::Downloads | Location::WhatsNew => {
@@ -533,6 +535,13 @@ mod tests {
         assert_eq!(history.current(), &Location::Path("rclone:Work:Photos/İzmir".into()));
         assert!(history.current().path().is_none());
         assert!(Location::Path("rclone:C:foo".into()).path().is_none());
+    }
+
+    #[test]
+    fn a_search_goes_up_to_where_it_was_started() {
+        let search = |root: &str| Location::Search { root: root.into(), query: "a".into() };
+        assert_eq!(search("").parent(), Some(Location::Home));
+        assert_eq!(search("/docs").parent(), Some(Location::Path("/docs".into())));
     }
 
     #[test]
