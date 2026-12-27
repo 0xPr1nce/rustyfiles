@@ -498,6 +498,12 @@ text ![a picture](pic.png) and ![web](https://example.com/x.png)
     }
 
     #[test]
+    fn the_caption_of_a_web_page_s_table_stands_above_it() {
+        let d = crate::doc_read::html("<table><caption>Prices in <b>2026</b></caption><tr><td>1</td></tr></table>", None);
+        assert!(matches!(&d.blocks[..], [Block::Para(s), Block::Table { .. }] if spans_text(s) == "Prices in 2026"), "{:?}", d.blocks);
+    }
+
+    #[test]
     fn an_epub_is_read_in_spine_order_with_its_picture_and_a_protected_one_is_refused() {
         use std::io::Write;
         let build = |encryption: Option<&str>| {
