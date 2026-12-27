@@ -566,17 +566,26 @@ async fn receive(
 /// already taken there (by a finished file or folder, not by an unfinished `.ferrying`) gets " (2)", " (3)"... before its extension, and
 /// so does an item whose path differs from an earlier one only in letter case (they would be one file on NTFS and APFS).
 pub fn targets(dest: &Path, items: &[Item]) -> Vec<PathBuf> {
-    let mut renamed: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut renamed = std::collections::HashMap::new();
     let mut taken: std::collections::HashSet<String> = std::collections::HashSet::new();
     items
         .iter()
         .map(|i| {
-            let parts: Vec<String> = proto::safe_parts(&i.path).unwrap_or_default().into_iter().map(proto::local_name).collect();
-            let top = parts.first().cloned().unwrap_or_default();
-            let top_new = renamed.entry(top.to_lowercase()).or_insert_with(|| free_name(dest, &top)).clone();
-            let mut p = dest.join(top_new);
+            let parts = proto::safe_parts(&i.path).unwrap_or_default();
+            let top = parts.first().copied().unwrap_or_default();
+            // With docs already on disk, docs and docs (2) in one offer could both become docs (2) (#6654).
+            // Reserve the folder as soon as its first child arrives, even if the offer lists only the children.
+            let key = (top.to_lowercase(), i.dir || parts.len() > 1);
+            let top_new = renamed.entry(key).or_insert_with(|| {
+                let name = free_name_if(dest, &proto::local_name(top), |p| !taken.contains(&p.to_string_lossy().to_lowercase()));
+                if parts.len() > 1 {
+                    taken.insert(dest.join(&name).to_string_lossy().to_lowercase());
+                }
+                name
+            });
+            let mut p = dest.join(top_new.as_str());
             for rest in parts.iter().skip(1) {
-                p.push(rest);
+                p.push(proto::local_name(rest));
             }
             if !taken.insert(p.to_string_lossy().to_lowercase()) {
                 // (an item whose path only differs in case from an earlier one: number its own name)
@@ -617,8 +626,15 @@ fn cut_name(name: &str, bytes: usize) -> &str {
 }
 
 fn free_name(dest: &Path, name: &str) -> String {
+    free_name_if(dest, name, |_| true)
+}
+
+fn free_name_if(dest: &Path, name: &str, available: impl Fn(&Path) -> bool) -> String {
     // (a link that leads nowhere has its name all the same, and the file that arrives would take its place)
-    let free = |name: &str| std::fs::symlink_metadata(dest.join(name)).is_err();
+    let free = |name: &str| {
+        let path = dest.join(name);
+        available(&path) && std::fs::symlink_metadata(path).is_err()
+    };
     if free(name) {
         return name.to_string();
     }
@@ -1025,6 +1041,24 @@ mod tests {
         let (items, sources) = collect(&["a/docs", "b/docs", "c/Docs"].map(|p| dir.path().join(p))).unwrap();
         assert_eq!(items.iter().map(|i| i.path.as_str()).collect::<Vec<_>>(), ["docs/1.txt", "docs (2)/2.txt", "Docs (3)/3.txt"]);
         assert_eq!(sources[1], Some(dir.path().join("b/docs/2.txt")));
+    }
+
+    #[test]
+    fn two_folders_stay_separate_when_their_first_name_is_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("docs")).unwrap();
+        let mut items = ["docs/a", "docs (2)/b", "docs/sub/c", "docs (2)/sub/d"]
+            .map(|path| Item { path: path.into(), ..Default::default() });
+        for _ in 0..2 {
+            let paths = targets(dir.path(), &items);
+            let tops = paths.iter().map(|p| top_of(dir.path(), p)).collect::<Vec<_>>();
+            assert_ne!(tops[0], dir.path().join("docs"));
+            assert_ne!(tops[1], dir.path().join("docs"));
+            assert_ne!(tops[0], tops[1]);
+            assert_eq!(tops[0], tops[2]);
+            assert_eq!(tops[1], tops[3]);
+            items.reverse();
+        }
     }
 
     #[test]
