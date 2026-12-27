@@ -346,7 +346,11 @@ pub fn compute(items: &[RenameItem], spec: &RenameSpec) -> Vec<Result<String, Re
         .enumerate()
         .map(|(i, it)| {
             let n = transform(it, i, spec, re.as_ref())?;
-            validate(&n)?;
+            // (a name that stays needs no permission: "2026-12-27 12:30.png" is an ordinary one on Linux, and one such file among the
+            // selected ones stopped the whole rename)
+            if n != it.name {
+                validate(&n)?;
+            }
             Ok(n)
         })
         .collect();
@@ -587,6 +591,16 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_name_that_stays_is_no_mistake_of_the_rename() {
+        let items: Vec<RenameItem> = ["shot 12:30.png", "IMG_1.png", "NUL"].iter().map(|s| RenameItem::new(*s, false, 0)).collect();
+        let find = |find: &str| RenameSpec::new(Mode::FindReplace { find: find.into(), replace: "Photo ".into(), case_insensitive: false, regex: false });
+        let names = |spec: &RenameSpec| compute(&items, spec);
+        assert_eq!(names(&find("IMG_")), [Ok("shot 12:30.png".into()), Ok("Photo 1.png".into()), Ok("NUL".into())]);
+        // one that does change has to be right
+        assert_eq!(names(&find("shot "))[0], Err(RenameError::InvalidChars));
+    }
 
     #[test]
     fn an_edit_in_one_name_happens_in_all_of_them() {
