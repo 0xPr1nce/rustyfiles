@@ -863,6 +863,8 @@ mod tests {
         assert_eq!(html_to_plain(page), "Tea\t3\nBun\t\t4\n\nend\n");
         assert_eq!(html_to_plain("<table><tr><td>a<td><tr><td>b</table>d"), "a\nb\n\nd\n", "end tags left out");
         assert_eq!(html_to_plain("<table><tr><td>a</td><td><ul><li>€</li></ul></td><td>b</td></tr></table>"), "a\n- €\tb\n");
+        // (the empty cells' tabs go before the list: where its cell began is inside the sign by then)
+        assert!(html_to_plain("<table><tr><td>a</td><td></td><td></td><td></td><td><ul><li>€</li></ul></td></tr></table>").starts_with("a\n- €\n"));
         // a table that lays out a page: what has lines of its own keeps them
         let page = "<table><tr><td><p>one</p><p>two</p></td><td><p>three</p></td></tr></table>";
         assert_eq!(html_to_plain(page), "one\n\ntwo\n\nthree\n");
