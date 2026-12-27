@@ -718,7 +718,7 @@ impl PreviewView {
         self.thumbs = None;
         self.pictures.clear();
         self.actions.clear();
-        self.images.clear();
+        self.let_go_images(cx);
         self.cards = cards;
         self.layout = layout;
         self.icon = icon;
@@ -745,9 +745,18 @@ impl PreviewView {
         self.refresh_pictures(cx)
     }
 
+    /// The buttons' pictures leave the GPU's atlas too, once the frame that still draws them is over: a preview is shown many times a day.
+    fn let_go_images(&mut self, cx: &mut Context<Self>) {
+        let old: Vec<_> = self.images.drain(..).flatten().flatten().collect();
+        if !old.is_empty() {
+            cx.defer(move |cx| old.into_iter().for_each(|img| cx.drop_image(img, None)));
+        }
+    }
+
     fn set_actions(&mut self, next: Vec<Vec<Action>>, cx: &mut Context<Self>) {
         if !self.shown || next == self.actions { return; }
         let resize = (0..self.cards.len()).any(|i| self.actions.get(i).is_none_or(Vec::is_empty) != next.get(i).is_none_or(Vec::is_empty));
+        self.let_go_images(cx);
         self.images = next.iter().map(|row| row.iter().map(|a| {
             let Action::Native(b) = a else { return None };
             let icon = b.icon.as_ref()?;
@@ -795,7 +804,7 @@ impl PreviewView {
         self.thumbs = None;
         self.pictures.clear();
         self.actions.clear();
-        self.images.clear();
+        self.let_go_images(cx);
         self.popup = None;
         self._watch = None;
         self.cards.clear();

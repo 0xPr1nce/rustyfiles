@@ -405,11 +405,13 @@ pub fn preview_media(win: crate::dock::winops::WinRef, key: &str, action: Option
     let manager = manager()?;
     let exe = crate::tasklist::process_exe_path(win.pid);
     let id = crate::dock::identity::process_aumid(win.pid);
+    // (a browser's installed site runs in the browser's own process, so only its own id tells it: its window never gets the browser's player)
+    let site = key.contains("_crx_");
     let mut matched = Reader::sessions(&manager).into_iter().filter(|s| {
         let src = id_of(s);
         !src.is_empty() && (src.eq_ignore_ascii_case(key)
-            || id.as_ref().is_some_and(|id| src.eq_ignore_ascii_case(id))
-            || exe.as_ref().is_some_and(|p| is_program_of(&src, p)))
+            || !site && (id.as_ref().is_some_and(|id| src.eq_ignore_ascii_case(id))
+                || exe.as_ref().is_some_and(|p| is_program_of(&src, p))))
     });
     let session = matched.next()?;
     if matched.next().is_some() { return None; }
