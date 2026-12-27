@@ -190,15 +190,23 @@ pub struct Quick {
     pub run: Run,
     /// Its access key (lower case): pressed while the menu is open it runs the button, as the letter of Explorer's row does.
     pub key: Option<char>,
+    /// The built-in shortcut in its tip, "" without one: the tip says the keys the command has now (issue 6326).
+    pub keys: &'static str,
 }
 
 impl Quick {
     pub fn new(icon: L, tip: impl Into<SharedString>, enabled: bool, run: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        Self { icon, tip: tip.into(), enabled, run: Rc::new(run), key: None }
+        Self { icon, tip: tip.into(), enabled, run: Rc::new(run), key: None, keys: "" }
     }
 
     pub fn key(mut self, key: char) -> Self {
         self.key = Some(key);
+        self
+    }
+
+    /// The built-in shortcut its tip ends with, as the command's row in Settings has it.
+    pub fn keys(mut self, keys: &'static str) -> Self {
+        self.keys = keys;
         self
     }
 }
@@ -210,6 +218,14 @@ fn split_tip(tip: &str) -> (String, Option<String>) {
         Some((name, key)) if key.ends_with(')') => (name.to_string(), Some(key.trim_end_matches(')').to_string())),
         _ => (tip.to_string(), None),
     }
+}
+
+/// Puts the keys a command has now into the quick buttons' tips. `current` gives the tip for (the tip, its built-in keys).
+fn quick_with_current_keys(mut menu: Menu, current: impl Fn(&str, &'static str) -> String) -> Menu {
+    for q in menu.quick.iter_mut().filter(|q| !q.keys.is_empty()) {
+        q.tip = current(&q.tip, q.keys).into();
+    }
+    menu
 }
 
 /// The quick buttons as ordinary rows at the top of the menu, a separator under them (`MenuPrefs::quick_as_rows`): the row of icons
@@ -466,6 +482,7 @@ fn show_ex(
     let surface = theme::popup(cx, auto_liquid.unwrap_or(palette.liquid), explorer_context);
     let restore = window.focused(cx);
     let main = window.window_handle();
+    let menu = quick_with_current_keys(menu, |tip, keys| crate::keymap_editor::current_tip(tip, keys, cx));
     let menu = if cx.global::<crate::settings::Settings>().menu.quick_as_rows { quick_into_rows(menu) } else { menu };
     let view = cx.new(|cx| MenuView {
         back_on_left: false,
@@ -2363,7 +2380,7 @@ fn mnemonic_match(items: &[Item], current_hl: Option<usize>, ch: char) -> Mnemon
 
 #[cfg(test)]
 mod tests {
-    use super::{AfterClose, Capsule, Item, Menu, MenuIcon, Quick, quick_into_rows, split_tip, MnemonicMatch, after_close, capsule_target, expand_sides, first_letter_match, level_height, level_scrolls, menu_put_away, mnemonic_candidates, mnemonic_match, popup_height, should_reactivate_menu_owner, without_stray_separators};
+    use super::{AfterClose, Capsule, Item, Menu, MenuIcon, Quick, quick_into_rows, quick_with_current_keys, split_tip, MnemonicMatch, after_close, capsule_target, expand_sides, first_letter_match, level_height, level_scrolls, menu_put_away, mnemonic_candidates, mnemonic_match, popup_height, should_reactivate_menu_owner, without_stray_separators};
 
     #[cfg(windows)]
     #[test]
@@ -2477,6 +2494,28 @@ mod tests {
         assert!(out.quick.is_empty());
         assert_eq!(out.items.len(), 2 + 1 + 2);
         assert!(matches!(out.items[2], Item::Separator));
+    }
+
+    /// Issue 6326: Copy's button said Ctrl+C after the command was given another key.
+    #[test]
+    fn the_quick_buttons_name_the_keys_their_commands_have_now() {
+        let menu = Menu {
+            quick: vec![
+                Quick::new(super::L::Copy, "Copy  (Ctrl+C)", true, |_, _| {}).keys("Ctrl+C"),
+                Quick::new(super::L::Scissors, "Cut  (Ctrl+X)", true, |_, _| {}).keys("Ctrl+X"),
+                Quick::new(super::L::Share2, "Share", true, |_, _| {}),
+            ],
+            items: rows(1, 0),
+        };
+        // (Copy moved to F9, Cut's shortcut taken away)
+        let menu = quick_with_current_keys(menu, |_, keys| if keys == "Ctrl+C" { "Copy  (F9)".into() } else { "Cut".into() });
+        assert_eq!(menu.quick.iter().map(|q| q.tip.as_ref()).collect::<Vec<_>>(), ["Copy  (F9)", "Cut", "Share"]);
+        // and so do the rows they become
+        let hints: Vec<Option<String>> = quick_into_rows(menu).items.iter().filter_map(|i| match i {
+            Item::Action { hint, .. } => Some(hint.as_ref().map(|h| h.to_string())),
+            _ => None,
+        }).take(3).collect();
+        assert_eq!(hints, [Some("F9".to_string()), None, None]);
     }
 
     #[test]
