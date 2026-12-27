@@ -13372,11 +13372,32 @@ pub fn edit_in_text_editor(paths: Vec<PathBuf>, editor: String) {
     });
 }
 
-/// VS Code's `code` launcher as the PATH has it (`code.cmd`, `code.exe`, `code.bat`, in that order within each folder): only the PATH's
-/// absolute folders, never the current folder.
+/// VS Code's `code` launcher as the PATH has it (`code.cmd`, `code.exe`, `code.bat`, in that order within each folder; just `code` on
+/// Linux and macOS): only the PATH's absolute folders, never the current folder.
 fn code_on_path() -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).filter(|d| d.is_absolute()).find_map(|d| ["code.cmd", "code.exe", "code.bat"].iter().map(|n| d.join(n)).find(|p| p.is_file()))
+    code_in(&std::env::var_os("PATH")?)
+}
+
+fn code_in(path: &std::ffi::OsStr) -> Option<PathBuf> {
+    let names: &[&str] = if cfg!(windows) { &["code.cmd", "code.exe", "code.bat"] } else { &["code"] };
+    std::env::split_paths(path).filter(|d| d.is_absolute()).find_map(|d| names.iter().map(|n| d.join(n)).find(|p| p.is_file()))
+}
+
+#[cfg(test)]
+mod code_on_path_tests {
+    #[test]
+    fn the_launcher_of_this_system_is_found_on_the_path() {
+        let dir = std::env::temp_dir().join(format!("rf-code-{}", std::process::id()));
+        // (a folder called `code` is not the program)
+        std::fs::create_dir_all(dir.join("a").join("code")).unwrap();
+        std::fs::create_dir_all(dir.join("b")).unwrap();
+        let program = dir.join("b").join(if cfg!(windows) { "code.cmd" } else { "code" });
+        std::fs::write(&program, "").unwrap();
+        let path = std::env::join_paths([std::path::PathBuf::from("b"), dir.join("a"), dir.join("b")]).unwrap();
+        let found = super::code_in(&path);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(found, Some(program));
+    }
 }
 
 /// Drop onto a sidebar entry / breadcrumb segment: Explorer rules (same volume = move).
