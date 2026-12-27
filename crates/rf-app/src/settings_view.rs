@@ -191,6 +191,8 @@ struct Found {
     expander: Option<&'static str>,
     /// The row says it is experimental (its pill): the search's Experimental chip keeps it (M29).
     experimental: bool,
+    /// The keys its links show now (`settings_keys`, issue 6326): "F9" finds "Text editor (F9)", whose own title says F4.
+    keys: String,
 }
 
 thread_local! {
@@ -426,15 +428,15 @@ pub(crate) fn collecting() -> bool {
 
 /// Notes a setting's texts (the card and row builders call it; a no-op outside a search).
 fn note_setting(title: &str, desc: Option<&str>) {
-    note_setting_marked(title, desc, false);
+    note_setting_marked(title, desc, false, String::new());
 }
 
 /// [`note_setting`] for a row that says it is experimental, or not.
-fn note_setting_marked(title: &str, desc: Option<&str>, experimental: bool) {
+fn note_setting_marked(title: &str, desc: Option<&str>, experimental: bool, keys: String) {
     COLLECT.with(|c| {
         if let Some(list) = c.borrow_mut().as_mut() {
             let (sub, expander) = COLLECT_AT.with(|a| a.get());
-            list.push(Found { title: title.to_string(), desc: desc.map(str::to_string), sub, expander, experimental });
+            list.push(Found { title: title.to_string(), desc: desc.map(str::to_string), sub, expander, experimental, keys });
         }
     });
 }
@@ -465,7 +467,7 @@ fn kept(all: &[Found]) -> Vec<Found> {
 fn index_of(kept: &[Found]) -> crate::settings_search::Index {
     let docs: Vec<crate::settings_search::Doc> = kept
         .iter()
-        .map(|f| crate::settings_search::Doc { title: f.title.clone(), desc: f.desc.clone().unwrap_or_default(), page: page_words(f.sub) })
+        .map(|f| crate::settings_search::Doc { title: f.title.clone(), desc: f.desc.clone().unwrap_or_default(), page: page_words(f.sub), keys: f.keys.clone() })
         .collect();
     crate::settings_search::Index::new(&docs)
 }
@@ -529,7 +531,7 @@ fn open_found(f: &Found, query: &str, window: &mut Window, cx: &mut App) {
 /// The search's results (design 3.7): by page, in the order of each page's best result, each page under its path and with at
 /// most five results, the rest a click away; the results that hold all but one word apart at the end. Each result shows the
 /// query's words in semibold and, when its title does not hold them, why it is there.
-fn result_rows(p: &Palette, found: Vec<(Found, crate::settings_search::Hit)>, query: &str) -> Vec<AnyElement> {
+fn result_rows(p: &Palette, s: &Settings, found: Vec<(Found, crate::settings_search::Hit)>, query: &str) -> Vec<AnyElement> {
     use crate::settings_search::{Tier, Why, groups};
     let keys: Vec<(Sub, bool)> = found.iter().map(|(f, h)| (f.sub, h.tier == Tier::Partly)).collect();
     let mut rows: Vec<AnyElement> = Vec::new();
@@ -567,8 +569,8 @@ fn result_rows(p: &Palette, found: Vec<(Found, crate::settings_search::Hit)>, qu
                                     .flex_1()
                                     .min_w_0()
                                     .gap_0p5()
-                                    .child(div().min_w_0().whitespace_normal().text_sm().child(marked_text(&f.title, query)))
-                                    .children(f.desc.as_deref().map(|d| div().min_w_0().whitespace_normal().text_xs().text_color(p.text_secondary).child(marked_text(d, query))))
+                                    .child(div().min_w_0().whitespace_normal().text_sm().child(marked_text(&crate::settings_keys::title_now(&f.title, s), query)))
+                                    .children(f.desc.as_deref().map(|d| div().min_w_0().whitespace_normal().text_xs().text_color(p.text_secondary).child(marked_text(&crate::settings_keys::desc_now(&f.title, d, s), query))))
                                     .children(why.map(|w| div().min_w_0().whitespace_normal().text_xs().italic().text_color(p.text_secondary).child(w))),
                             )
                             .child(Icon::new(L::ChevronRight).size(icon::SM).text_color(p.text_secondary)),
@@ -598,7 +600,7 @@ fn result_rows(p: &Palette, found: Vec<(Found, crate::settings_search::Hit)>, qu
 
 /// What the search shows when nothing matches (design 3.7): says so, offers the three titles nearest the query, a way to ask on
 /// Discord, and Windows' own settings that match it (the catalogue the Dock's search reads, `settings_rows`).
-fn no_results(p: &Palette, all: &[Found], query: &str) -> Vec<AnyElement> {
+fn no_results(p: &Palette, s: &Settings, all: &[Found], query: &str) -> Vec<AnyElement> {
     let mut rows: Vec<AnyElement> = vec![div().pt_4().pb_2().text_sm().text_color(p.text_secondary).child(t!("‘{x}’ ile eşleşen ayar yok.").replace("{x}", query)).into_any_element()];
     let mut seen = HashSet::new();
     let all: Vec<&Found> = all.iter().filter(|f| seen.insert((f.title.clone(), f.sub))).filter(|f| nav::on_this_system(f.sub)).collect();
@@ -620,7 +622,7 @@ fn no_results(p: &Palette, all: &[Found], query: &str) -> Vec<AnyElement> {
                             .px_4()
                             .gap_4()
                             .items_center()
-                            .child(div().flex_1().min_w_0().whitespace_normal().text_sm().child(all[i].title.clone()))
+                            .child(div().flex_1().min_w_0().whitespace_normal().text_sm().child(crate::settings_keys::title_now(&all[i].title, s)))
                             .child(div().flex_shrink_0().text_xs().text_color(p.text_secondary).child(path_text(all[i].sub))),
                     )
                     .into_any_element(),
@@ -1328,7 +1330,14 @@ pub(crate) fn card_body(p: &Palette, icon: L, title: SharedString, desc: Option<
 
 /// [`card_body`], with the "Experimental" pill after the title when `experimental` (an add-on that says so in `addons.json`).
 pub(crate) fn card_body_marked(p: &Palette, icon: L, title: SharedString, experimental: bool, desc: Option<SharedString>, control: Option<AnyElement>) -> Div {
-    note_setting_marked(&title, desc.as_deref(), experimental);
+    note_setting_marked(&title, desc.as_deref(), experimental, String::new());
+    card_body_linked(p, icon, title.clone(), title, Vec::new(), experimental, desc, control)
+}
+
+/// [`card_body_marked`] with the title written as `shown` and `links` after it (`key_card`, which notes the setting for the search
+/// itself). The row is marked by `title`.
+#[allow(clippy::too_many_arguments)]
+fn card_body_linked(p: &Palette, icon: L, title: SharedString, shown: SharedString, links: Vec<AnyElement>, experimental: bool, desc: Option<SharedString>, control: Option<AnyElement>) -> Div {
     let marked = title.clone();
     let row = h_flex()
         .min_h(px(64.))
@@ -1355,9 +1364,13 @@ pub(crate) fn card_body_marked(p: &Palette, icon: L, title: SharedString, experi
                             h_flex()
                                 .gap_2()
                                 .items_center()
+                                // (links that do not fit beside the title go under it, together, rather than press it into a column)
+                                .when(!links.is_empty(), |r| r.flex_wrap())
                                 // (the title wraps inside the words' room: a long one, as the dock's ignored-apps row has, otherwise
                                 // stands on one line under the control and off the card, issue 3554)
-                                .child(typography::BODY.apply(div()).when(!crate::i18n::active().is_rtl(), |d| d.flex_1()).min_w_0().whitespace_normal().child(title.clone()))
+                                // (a link stands right after the words: there the title takes only the room it needs)
+                                .child(typography::BODY.apply(div()).when(!crate::i18n::active().is_rtl() && links.is_empty(), |d| d.flex_1()).when(!links.is_empty(), |d| d.max_w_full()).min_w_0().whitespace_normal().child(shown))
+                                .when(!links.is_empty(), |r| r.child(h_flex().gap_2().flex_wrap().max_w_full().children(links)))
                                 // (a setting the running version added or renamed, design 4.3, M31: the Overview lists them)
                                 .when(crate::settings_overview::is_new_title(&title), |r| r.child(div().flex_shrink_0().size(px(6.)).rounded_full().bg(p.accent)))
                                 .when(experimental, |r| r.child(experimental_pill(p))),
@@ -1377,6 +1390,52 @@ pub(crate) fn shell(p: &Palette) -> Div {
 pub(crate) fn card(p: &Palette, icon: L, title: &str, desc: Option<&str>, control: AnyElement) -> AnyElement {
     shell(p)
         .child(card_body(p, icon, title.to_string().into(), desc.map(|d| d.to_string().into()), Some(control)))
+        .into_any_element()
+}
+
+/// The row of a setting whose text names the key of a command (`settings_keys`, issue 6326): the key the command has now stands
+/// after the title and leads to the command's row on the Shortcuts page.
+fn key_card(p: &Palette, s: &Settings, icon: L, title: &str, desc: Option<&str>, control: AnyElement) -> AnyElement {
+    use crate::settings_keys::{desc_now, links_of, title_now, without_bracket};
+    let links = links_of(title, s);
+    // (the search has the texts as they are written, since their English is looked up by them, and the keys of now beside them)
+    let keys: Vec<&str> = links.iter().filter_map(|l| l.keys.as_deref()).collect();
+    note_setting_marked(title, desc, false, keys.join(" "));
+    // (a title that ends with the key in brackets has the link in their place)
+    let shown = without_bracket(title).map_or_else(|| title_now(title, s), str::to_string);
+    let desc = desc.map(|d| desc_now(title, d, s));
+    let links = links.into_iter().map(|l| key_link(p, title, l)).collect();
+    shell(p)
+        .child(card_body_linked(p, icon, title.to_string().into(), shown.into(), links, false, desc.map(Into::into), Some(control)))
+        .into_any_element()
+}
+
+/// The keys a command has now, as a link: a click opens Shortcuts in rustyfiles with the command's row marked (it does not record).
+fn key_link(p: &Palette, title: &str, link: crate::settings_keys::Link) -> AnyElement {
+    let label = link.label;
+    let shown: SharedString = link.keys.map_or_else(|| t!("Kısayol yok").into(), Into::into);
+    let tip = format!("{}: {label}", path_text(Sub::Shortcuts));
+    div()
+        .id(SharedString::from(format!("set-key-{}-{title}", link.action)))
+        .flex_shrink_0()
+        .whitespace_nowrap()
+        .px_2()
+        .py_0p5()
+        .rounded(px(4.))
+        .border_1()
+        .border_color(p.border)
+        .text_xs()
+        .text_color(if link.own { p.accent } else { p.text_secondary })
+        .cursor_pointer()
+        .tab_index(0)
+        .hover(|d| d.bg(p.pressed))
+        .child(shown)
+        .tooltip(move |_, cx| rf_ui::tooltip::text(&tip, cx))
+        .on_click(move |_, window, cx| {
+            open_place(Place::sub(Sub::Shortcuts), cx);
+            mark_found(label.to_string(), window, cx);
+            window.refresh();
+        })
         .into_any_element()
 }
 
@@ -2147,11 +2206,11 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
         } else if !searchable && filter.is_none() {
             Vec::new()
         } else if found.is_empty() && searchable {
-            no_results(p, &all, &query)
+            no_results(p, &s, &all, &query)
         } else if found.is_empty() {
             vec![div().pt_4().px_1().text_sm().text_color(p.text_secondary).child(t!("Burada gösterilecek ayar yok.")).into_any_element()]
         } else {
-            result_rows(p, found, &query)
+            result_rows(p, &s, found, &query)
         });
         let title = match (page_changed, filter) {
             (Some(sub), _) => shown_title(sub),
@@ -2769,8 +2828,9 @@ pub(crate) fn launch_window_choices() -> Vec<(bool, String)> {
 
 /// Starting rustyfiles again with no folder (`reuse_window_on_launch`): the open window comes to the front instead of getting a Home tab.
 fn reuse_window_card(p: &Palette, s: &Settings) -> AnyElement {
-    card(
+    key_card(
         p,
+        s,
         L::AppWindow,
         t!("rustyfiles'ı yeniden başlatmak açık pencereyi öne getirsin"),
         Some(t!("Başlat menüsünden, bir kısayoldan ya da rustyfiles.exe ile klasör vermeden yeniden açınca, açık pencere (küçültülmüşse geri yüklenerek) öne gelir ve yeni sekme eklenmez. Yeni pencere Ctrl+N ile ya da menüden açılır.")),
@@ -3087,8 +3147,9 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Açık klasör yerinde kalır. Giriş sayfasından ya da bu iki sayfadan birinden açılınca aynı sekmede açılırlar.")),
         sw("pages-new-tab", p, s.pages_in_new_tab, |s, v| s.pages_in_new_tab = v),
     ));
-    v.push(card(
+    v.push(key_card(
         p,
+        s,
         L::Save,
         t!("Kayıtlı oturumlar bu pencerede açılsın"),
         Some(t!("Sekme menüsünden açılan oturum, yeni pencere yerine bu penceredeki sekmelerin yerini alır (kapanan sekmeler Ctrl+Shift+T ile geri gelir).")),
@@ -3262,8 +3323,9 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Kapalıyken çift tık sekmeyi yalnızca öne getirir. Sabitlenmiş sekmeler kapanmaz.")),
         sw("tab-dblclick-close", p, s.double_click_closes_tab, |s, v| s.double_click_closes_tab = v),
     ));
-    v.push(card(
+    v.push(key_card(
         p,
+        s,
         L::Eraser,
         t!("Kullanılmayan sekmeleri kapat"),
         Some(t!("Bu kadar süre öne gelmeyen sekme kendiliğinden kapanır; Ctrl+Shift+T geri açar. Sabitlenmiş sekmeler kapanmaz.")),
@@ -5479,7 +5541,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Araç çubuğunda Windows Dosya Gezgini'nin simgeleri")),
         sw("tb-win-icons", p, s.toolbar_windows_icons, |s, v| s.toolbar_windows_icons = v),
     );
-    let toolbar_icons = needs_on(p, "tb-win-icons-toolbar", s.show_toolbar || explorer_look, t!("Araç çubuğunu göster (Ctrl+Shift+B)"), toolbar_icons, |_, cx| settings::update(cx, |s| s.show_toolbar = true));
+    let toolbar_icons = needs_on(p, "tb-win-icons-toolbar", s.show_toolbar || explorer_look, &crate::settings_keys::title_now(t!("Araç çubuğunu göster (Ctrl+Shift+B)"), s), toolbar_icons, |_, cx| settings::update(cx, |s| s.show_toolbar = true));
     v.push((ag(AppearanceGroup::WinIcons), in_explorer_look(toolbar_icons)));
     // the right-click menus' without the rest of the Explorer look (issue 407)
     v.push((ag(AppearanceGroup::WinIcons), in_explorer_look(card(
@@ -5639,7 +5701,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     let bar_looks = s.toolbar_look.clone();
     let icon_size = s.toolbar_icon_size;
     // the switch and the buttons it shows stand together (issue 111)
-    v.push((ag(AppearanceGroup::Toolbar), card(p, L::PanelTop, t!("Araç çubuğunu göster (Ctrl+Shift+B)"), None, sw("toolbar", p, s.show_toolbar, |s, v| s.show_toolbar = v))));
+    v.push((ag(AppearanceGroup::Toolbar), key_card(p, s, L::PanelTop, t!("Araç çubuğunu göster (Ctrl+Shift+B)"), None, sw("toolbar", p, s.show_toolbar, |s, v| s.show_toolbar = v))));
     v.push((ag(AppearanceGroup::Toolbar), expander(
         "toolbar-buttons",
         p,
@@ -6106,6 +6168,7 @@ fn accent_parts_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
     let accent_parts = [s.accent_active_tab, s.accent_address_bar, s.accent_commandbar];
     let accent_icons = s.toolbar_accent_icons;
     let toolbar_shown = s.show_toolbar;
+    let toolbar_title = crate::settings_keys::title_now(t!("Araç çubuğunu göster (Ctrl+Shift+B)"), s);
     expander(
         "accent-parts",
         p,
@@ -6142,7 +6205,7 @@ fn accent_parts_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
                 Some(t!("Araç çubuğunun simgeleri Windows'un vurgu renginde, Files'taki gibi")),
                 switch("tb-accent-icons", &pp, accent_icons, move |_, cx| settings::update(cx, |s| s.toolbar_accent_icons = !accent_icons)),
             );
-            rows.push(needs_on(&pp, "tb-accent-icons-toolbar", toolbar_shown, t!("Araç çubuğunu göster (Ctrl+Shift+B)"), icons, |_, cx| settings::update(cx, |s| s.show_toolbar = true)));
+            rows.push(needs_on(&pp, "tb-accent-icons-toolbar", toolbar_shown, &toolbar_title, icons, |_, cx| settings::update(cx, |s| s.show_toolbar = true)));
             rows
         },
         cx,
@@ -6775,8 +6838,9 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             |s, v| s.confirm_delete = v,
         ),
     ));
-    v.push(card(
+    v.push(key_card(
         p,
+        s,
         L::TrashOff,
         t!("Silinenleri Geri Dönüşüm Kutusu'na taşı"),
         Some(t!("Kapalıyken Delete de kalıcı olarak siler, Shift+Delete gibi")),
@@ -6790,35 +6854,38 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Windows'un kabul etmediği karakterler Enter'da düzeltilir: iki nokta \" - \" olur; / \\ | tire, \" tek tırnak olur; * ? < > çıkarılır.")),
         sw("fix-names", p, s.fix_name_characters, |s, v| s.fix_name_characters = v),
     ));
-    v.push(card(
+    v.push(key_card(
         p,
+        s,
         L::TextCursorInput,
         t!("F2 birden çok öğeyi yerinde yeniden adlandırır"),
         Some(t!("Seçili öğelerin adları birlikte düzenlenir: kutuda yazılan ya da silinen hepsinde olur, sağ tık sıra numarası ve tarih ekler. Kapalıyken toplu yeniden adlandırma penceresi açılır.")),
         sw("multi-rename", p, s.rename_several_in_place, |s, v| s.rename_several_in_place = v),
     ));
-    let select_all = card(
+    let select_all = key_card(
         p,
+        s,
         L::TextCursorInput,
         t!("F2 ile birkaç öğe yeniden adlandırılırken adın tamamı seçili gelir"),
         Some(t!("Kutu açıldığında adın tamamı seçili olur: yazılan ad eskisinin yerine geçer ve hepsi aynı adı alınca Windows Gezgini gibi numaralanır. Kapalıyken imleç adın sonuna konur ve yazılan sona eklenir.")),
         sw("multi-rename-select-all", p, s.rename_several_select_all, |s, v| s.rename_several_select_all = v),
     );
-    v.push(needs_on(p, "multi-rename-select-all-on", s.rename_several_in_place, t!("F2 birden çok öğeyi yerinde yeniden adlandırır"), select_all, |_, cx| settings::update(cx, |s| s.rename_several_in_place = true)));
+    v.push(needs_on(p, "multi-rename-select-all-on", s.rename_several_in_place, &crate::settings_keys::title_now(t!("F2 birden çok öğeyi yerinde yeniden adlandırır"), s), select_all, |_, cx| settings::update(cx, |s| s.rename_several_in_place = true)));
     // (issue 5754: "Project(1).jpg, Project1.jpg, Project_01.jpg")
     let number = {
         use crate::settings::SameNameNumber as N;
         let name = t!("ad");
         let choices = [N::Spaced, N::Tight, N::Plain, N::Underscore].map(|n| (n, format!("{name}{}", n.text(1)))).to_vec();
-        card(
+        key_card(
             p,
+            s,
             L::TextCursorInput,
             t!("Aynı adı alan öğelerin numarası"),
             Some(t!("F2 ile birden çok öğeye aynı ad verilince her birinin sonuna eklenen numara")),
             dropdown("same-name-number", p, s.same_name_number, choices, |s, v| s.same_name_number = v),
         )
     };
-    v.push(needs_on(p, "same-name-number-on", s.rename_several_in_place, t!("F2 birden çok öğeyi yerinde yeniden adlandırır"), number, |_, cx| settings::update(cx, |s| s.rename_several_in_place = true)));
+    v.push(needs_on(p, "same-name-number-on", s.rename_several_in_place, &crate::settings_keys::title_now(t!("F2 birden çok öğeyi yerinde yeniden adlandırır"), s), number, |_, cx| settings::update(cx, |s| s.rename_several_in_place = true)));
     v.push(card(
         p,
         L::TextCursorInput,
@@ -7919,8 +7986,9 @@ fn text_editor_card(p: &Palette, s: &Settings, code_editors: &[rf_win::editors::
             settings::update(cx, move |s| s.text_editor_path = exe)
         })
     });
-    card(
+    key_card(
         p,
+        s,
         L::FilePen,
         t!("Metin düzenleyici (F4)"),
         Some(&label),
@@ -10364,7 +10432,7 @@ mod search_tests {
 
     #[test]
     fn settings_are_found_by_every_word_of_the_query() {
-        let f = |title: &str, desc: Option<&str>, sub: Sub| Found { title: title.into(), desc: desc.map(str::to_string), sub, expander: None, experimental: false };
+        let f = |title: &str, desc: Option<&str>, sub: Sub| Found { title: title.into(), desc: desc.map(str::to_string), sub, expander: None, experimental: false, keys: String::new() };
         let all = vec![
             f("Arşivleri klasör gibi aç", Some("ZIP, 7z ve tar dosyaları"), Sub::FilesArchives),
             f("Önizleme paneli", None, Sub::FilesPreview),
@@ -10388,7 +10456,7 @@ mod search_tests {
         for (title, _) in crate::settings_search::WORDS {
             assert!(crate::i18n_en::EN.iter().any(|(tr, _)| tr == title), "no setting is called {title:?} any more");
         }
-        let f = |title: &str| Found { title: title.into(), desc: None, sub: Sub::AppearanceTheme, expander: None, experimental: false };
+        let f = |title: &str| Found { title: title.into(), desc: None, sub: Sub::AppearanceTheme, expander: None, experimental: false, keys: String::new() };
         let all = vec![f("Düz Dock (camsız)"), f("Simge büyütme"), f("Klasör boyutlarını hesapla"), f("Önizleme paneli")];
         let titles = |q: &str| matching(all.clone(), q).into_iter().map(|f| f.title).collect::<Vec<_>>();
         assert_eq!(titles("transparent"), vec!["Düz Dock (camsız)"]);
@@ -10401,7 +10469,7 @@ mod search_tests {
     /// setting at the bottom. The settings that name the words themselves come first; the page's others still follow.
     #[test]
     fn a_setting_that_names_the_words_comes_before_those_its_page_names() {
-        let f = |title: &str| Found { title: title.into(), desc: None, sub: Sub::DockLeft, expander: None, experimental: false };
+        let f = |title: &str| Found { title: title.into(), desc: None, sub: Sub::DockLeft, expander: None, experimental: false, keys: String::new() };
         let all = vec![f("Başlat düğmesi"), f("Arama kutusu"), f("Hava durumu şehri")];
         let titles = matching(all, "weather").into_iter().map(|f| f.title).collect::<Vec<_>>();
         assert_eq!(titles.first().map(String::as_str), Some("Hava durumu şehri"), "{titles:?}");
@@ -10412,7 +10480,7 @@ mod search_tests {
     /// spell that name ("HyperMouse" found nothing), and by the page's blurb words too.
     #[test]
     fn settings_are_found_by_the_name_of_their_page() {
-        let f = |title: &str, sub: Sub| Found { title: title.into(), desc: None, sub, expander: None, experimental: false };
+        let f = |title: &str, sub: Sub| Found { title: title.into(), desc: None, sub, expander: None, experimental: false, keys: String::new() };
         let all = vec![f("İmleç hareket bulanıklığı", Sub::HyperMouse), f("Sallayınca imleci büyüt", Sub::HyperMouse), f("Akıcı kaydırma", Sub::Scrolling), f("Klavye kısayolları", Sub::Shortcuts)];
         let titles = |q: &str| matching(all.clone(), q).into_iter().map(|f| f.title).collect::<Vec<_>>();
         assert_eq!(titles("HyperMouse"), vec!["İmleç hareket bulanıklığı", "Sallayınca imleci büyüt"]);
@@ -10434,12 +10502,30 @@ mod search_tests {
         let both: &[&str] = &["klasöre taşı", "move to a folder", "move"];
         for (lang, queries) in [(crate::i18n::Lang::Tr, both), (crate::i18n::Lang::En, &both[1..])] {
             crate::i18n::set(lang);
-            let entry = Found { title: crate::t!("Klasöre taşı").into(), desc: None, sub: Sub::ContextMenu, expander: Some("ctx"), experimental: false };
+            let entry = Found { title: crate::t!("Klasöre taşı").into(), desc: None, sub: Sub::ContextMenu, expander: Some("ctx"), experimental: false, keys: String::new() };
             for &q in queries {
                 assert_eq!(matching(vec![entry.clone()], q).len(), 1, "query {q:?} missed in {lang:?}");
             }
         }
         crate::i18n::set(crate::i18n::Lang::Tr);
+    }
+
+    /// Issue 6326: a setting that names a key is found by the key its command has now. Its description is kept for the search as it is
+    /// written, so its English still finds it in another language after the key was changed.
+    #[test]
+    fn a_setting_that_names_a_key_is_found_by_the_key_of_now() {
+        crate::i18n::set(crate::i18n::Lang::Tr);
+        let mut s = Settings::default();
+        s.keybindings.record("f9", "DeleteItems");
+        let title = "Silinenleri Geri Dönüşüm Kutusu'na taşı";
+        COLLECT.with(|c| *c.borrow_mut() = Some(Vec::new()));
+        let _ = super::key_card(&Palette::light(), &s, super::L::Trash, title, Some("Kapalıyken Delete de kalıcı olarak siler, Shift+Delete gibi"), gpui::IntoElement::into_any_element(gpui::div()));
+        let noted = COLLECT.with(|c| c.borrow_mut().take()).unwrap_or_default();
+        assert_eq!(noted.len(), 1, "the row is noted once");
+        for q in ["F9", "Shift+Del", "permanently"] {
+            assert_eq!(matching(noted.clone(), q).len(), 1, "query {q:?} missed");
+        }
+        assert!(matching(noted, "F8").is_empty());
     }
 
     #[test]
@@ -10452,6 +10538,7 @@ mod search_tests {
                 sub: Sub::AppearanceSidebar,
                 expander: None,
                 experimental: false,
+                keys: String::new(),
             };
             for q in ["rail", "sidebar", "icon rail"] {
                 assert_eq!(matching(vec![entry.clone()], q).len(), 1, "query {q:?} missed in {lang:?}");
