@@ -51,7 +51,7 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut TagStore)) {
             return;
         }
         if let Some(p) = path() {
-            if let Err(e) = snapshot.save(&p) {
+            if let Err(e) = snapshot.save_if(&p, || GEN.load(std::sync::atomic::Ordering::SeqCst) == seq) {
                 log::warn!("tags save: {e}");
             }
         }

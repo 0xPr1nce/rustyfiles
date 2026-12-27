@@ -299,6 +299,12 @@ impl TagStore {
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        self.save_if(path, || true)
+    }
+
+    /// A background writer can get its turn after a newer edit (#1633). Check again with the
+    /// save lock held, just before replacing the file.
+    pub fn save_if(&self, path: &Path, current: impl FnOnce() -> bool) -> std::io::Result<()> {
         if self.unreadable {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
@@ -315,7 +321,11 @@ impl TagStore {
         // never replace the real file with an empty one if serialization fails
         let bytes = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
         std::fs::write(&tmp, bytes)?;
-        std::fs::rename(tmp, path)
+        if current() {
+            std::fs::rename(tmp, path)
+        } else {
+            std::fs::remove_file(tmp)
+        }
     }
 }
 
@@ -576,6 +586,28 @@ mod tests {
         s.forget(&[PathBuf::from(r"C:\A")]);
         assert!(s.items.is_empty(), "a delete takes away what it found");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_late_save_does_not_bring_back_an_older_tag() {
+        let dir = std::env::temp_dir().join(format!("rf-tags-1633-{}", std::process::id()));
+        let file = dir.join("tags.json");
+        let item = dir.join("item.txt");
+        let mut first = TagStore::default();
+        let id = first.add("Draft", 0x123456);
+        first.toggle(std::slice::from_ref(&item), id);
+        let mut last = first.clone();
+        last.rename(id, "Published");
+        last.clear(std::slice::from_ref(&item));
+
+        // Both workers passed their initial check. The newer one reached the save lock first.
+        last.save_if(&file, || true).unwrap();
+        first.save_if(&file, || false).unwrap();
+        let saved = TagStore::load(&file);
+        assert_eq!(saved.def(id).unwrap().name, "Published");
+        assert!(!saved.has(&item, id));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
