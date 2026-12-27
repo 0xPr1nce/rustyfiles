@@ -790,7 +790,7 @@ fn parse_html(html: &str) -> Vec<Node> {
     root
 }
 
-fn parse_attrs(s: &str) -> Vec<(String, String)> {
+pub(crate) fn parse_attrs(s: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let b = s.as_bytes();
     let mut i = 0;

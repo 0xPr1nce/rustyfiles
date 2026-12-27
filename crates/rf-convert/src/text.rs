@@ -424,8 +424,8 @@ fn tag_end(s: &str) -> Option<usize> {
 }
 
 /// The words of an HTML page as plain text: what is in `<script>`, `<style>`, `<head>` and comments is left out, block elements
-/// (paragraphs, headings, list items, table rows, `<br>`) end their line, table cells are apart by a tab, the usual character
-/// references are read. Spaces and line ends inside the text count as one space, except inside `<pre>`.
+/// (paragraphs, headings, list items, table rows, `<br>`) end their line, table cells are apart by a tab, a picture is its
+/// description, the usual character references are read. Spaces and line ends inside the text count as one space, except inside `<pre>`.
 fn html_to_plain(html: &str) -> String {
     const BLOCKS: &[&str] = &[
         "p", "div", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "li", "ul", "ol", "tr", "table", "blockquote", "pre", "section", "article",
@@ -509,6 +509,14 @@ fn html_to_plain(html: &str) -> String {
         // (a browser puts the marks around a short quote: they are not in the page's text)
         if name == "q" {
             push_text(&mut out, if closing { "\u{201d}" } else { "\u{201c}" }, pre > 0);
+            continue;
+        }
+        // (a picture is its description, as in the text of a Markdown file)
+        if name == "img" {
+            if let Some((_, alt)) = crate::doc_read::parse_attrs(&tag[name.len()..]).into_iter().find(|(key, _)| key == "alt") {
+                // (its references are read already: the next reading gives the same text back)
+                push_text(&mut out, &alt.replace('&', "&amp;"), pre > 0);
+            }
             continue;
         }
         if name == "pre" {
@@ -759,6 +767,14 @@ mod tests {
         // a README's HTML heading gives its words
         let readme = "<p align=\"center\">\n  <b>A file manager.</b><br>\n  Written in Rust.\n</p>\n\nText.\n";
         assert_eq!(convert_text(readme, TextFormat::Md, TextFormat::Txt, "").unwrap(), "A file manager.\nWritten in Rust.\n\nText.\n");
+    }
+
+    #[test]
+    fn a_picture_of_a_page_leaves_its_description_in_text() {
+        assert_eq!(html_to_plain("<p>See <img src=a.png alt=\"the red &amp; blue > plan\"/> here</p>"), "See the red & blue > plan here\n");
+        assert_eq!(html_to_plain("<IMG ALT='&amp;lt;'><img src=dot.gif alt=\"\"><img src=b.png>"), "&lt;\n");
+        assert_eq!(html_to_plain("<ul><li><img alt=one><li><p><img alt=two></p></ul>"), "- one\n- two\n");
+        assert_eq!(html_to_plain("<noscript><img alt=hidden></noscript>x"), "x\n");
     }
 
     #[test]
