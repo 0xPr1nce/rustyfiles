@@ -762,7 +762,7 @@ enum SelfTest {
                             ArchiveDrag.current = nil
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                                 check(fm.fileExists(atPath: d.appendingPathComponent("inner/note.txt").path), "a folder dragged out of an archive arrives whole")
-                                unreadable(root) { links(root) { inside(root) { symlinkBadge(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { columnsRows(root) { scrollBars(root) { dropOnPicture(root) { dropInGap(root) { showInOpenTab(root) { searchText(root) { finish(root) } } } } } } } } } } } } } } } } } }
+                                unreadable(root) { links(root) { inside(root) { symlinkBadge(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { columnsRows(root) { scrollBars(root) { dropOnPicture(root) { dropInGap(root) { showInOpenTab(root) { searchText(root) { foreignDropPromises(root) { finish(root) } } } } } } } } } } } } } } } } } } }
                             }
                         }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
@@ -1952,6 +1952,100 @@ enum SelfTest {
             view.concludeDragOperation(drag)
         }
         if view.responds(to: #selector(NSView.draggingEnded(_:))) { view.draggingEnded(drag) }
+    }
+
+    /// ForeignDrop.PromiseCollector handles multi-file single-receiver promises (legacy
+    /// NSFilesPromisePboardType drags such as Cyberduck < 9.8), over-delivery, empty fileNames,
+    /// and mixed error/success callbacks without trapping on an unbalanced DispatchGroup (issue 6979).
+    private static func foreignDropPromises(_ root: URL, then done: @escaping () -> Void) {
+        let queue = OperationQueue()
+        queue.qualityOfService = .userInitiated
+
+        let u1 = root.appendingPathComponent("p1.txt")
+        let u2 = root.appendingPathComponent("p2.txt")
+        let u3 = root.appendingPathComponent("p3.txt")
+        let sampleError = CocoaError(.fileReadUnknown)
+
+        // Case 1: legacy single receiver delivering 3 promised files
+        var multiCalls = 0
+        var multiURLs: [URL] = []
+        var multiError: Error?
+        let multi = ForeignDrop.PromiseCollector { urls, err in
+            multiCalls += 1
+            multiURLs.append(contentsOf: urls)
+            multiError = multiError ?? err
+        }
+        queue.addOperation {
+            multi.record(url: u1, error: nil)
+            multi.record(url: u2, error: nil)
+            multi.record(url: u3, error: nil)
+        }
+        multi.expect(3)
+
+        // Case 2: over-delivery beyond expected count (1 expected, 3 callbacks)
+        var overCalls = 0
+        var overURLs: [URL] = []
+        var overError: Error?
+        let over = ForeignDrop.PromiseCollector { urls, err in
+            overCalls += 1
+            overURLs.append(contentsOf: urls)
+            overError = overError ?? err
+        }
+        queue.addOperation {
+            over.record(url: u1, error: nil)
+            over.record(url: u2, error: nil)
+            over.record(url: u3, error: nil)
+        }
+        over.expect(1)
+
+        // Case 3: empty fileNames (0 expected, 2 late callbacks)
+        var emptyCalls = 0
+        var emptyURLs: [URL] = []
+        var emptyError: Error?
+        let empty = ForeignDrop.PromiseCollector { urls, err in
+            emptyCalls += 1
+            emptyURLs.append(contentsOf: urls)
+            emptyError = emptyError ?? err
+        }
+        queue.addOperation {
+            empty.record(url: u1, error: nil)
+            empty.record(url: u2, error: nil)
+        }
+        empty.expect(0)
+
+        // Case 4: mixed error + success (2 expected, 1 error + 1 URL)
+        var mixedCalls = 0
+        var mixedURLs: [URL] = []
+        var mixedError: Error?
+        let mixed = ForeignDrop.PromiseCollector { urls, err in
+            mixedCalls += 1
+            mixedURLs.append(contentsOf: urls)
+            mixedError = mixedError ?? err
+        }
+        queue.addOperation {
+            mixed.record(url: u1, error: sampleError)
+            mixed.record(url: u2, error: nil)
+        }
+        mixed.expect(2)
+
+        let deadline = Date().addingTimeInterval(3)
+        func poll() {
+            let settled = multiURLs.count == 3 && overURLs.count == 3 && emptyURLs.count == 2 && mixedCalls >= 1
+            if settled || Date() >= deadline {
+                check(multiCalls == 1 && Set(multiURLs) == Set([u1, u2, u3]) && multiError == nil,
+                      "multi-file promise receiver batches all 3 files into one completion (issue 6979)")
+                check(overCalls == 3 && Set(overURLs) == Set([u1, u2, u3]) && overURLs.count == 3 && overError == nil,
+                      "promise receiver over-delivery forwards every extra file without crashing (issue 6979)")
+                check(emptyCalls == 2 && Set(emptyURLs) == Set([u1, u2]) && emptyError == nil,
+                      "promise receiver with empty fileNames still delivers late callbacks (issue 6979)")
+                check(mixedCalls == 1 && mixedURLs == [u2] && mixedError != nil,
+                      "promise receiver preserves both the first error and successful files (issue 6979)")
+                done()
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { MainActor.assumeIsolated { poll() } }
+        }
+        poll()
     }
 
     private static func pump(until ready: () -> Bool, seconds: TimeInterval = 4) {
