@@ -194,21 +194,49 @@ impl TextFile {
         if self.is_indexed() && n > 1 && *s.last().unwrap() >= self.len { n - 1 } else { n }
     }
 
+    fn line_bounds(&self, i: usize) -> Option<(u64, u64)> {
+        let s = self.starts.read();
+        let a = *s.get(i)?;
+        let b = match s.get(i + 1) {
+            Some(b) => *b,
+            None if self.is_indexed() => self.len,
+            None => return None,
+        };
+        Some((a, b))
+    }
+
+    /// A whole line for copying. The display's cached prefix can end in the middle of a character.
+    /// Decode in chunks so a file with no line breaks cannot make a copy allocate the size of the file.
+    pub fn line_for_copy(&self, i: usize, limit: usize) -> std::io::Result<Option<String>> {
+        let Some((mut from, to)) = self.line_bounds(i) else { return Ok(None) };
+        let mut buf = vec![0u8; (to - from).min(64 << 10) as usize];
+        let mut decoder = self.enc.new_decoder_without_bom_handling();
+        let mut line = String::new();
+        while from < to {
+            let n = (to - from).min(buf.len() as u64) as usize;
+            read_at(&self.file, &mut buf[..n], from)?;
+            from += n as u64;
+            line.reserve(decoder.max_utf8_buffer_length(n).unwrap());
+            let (_, read, _) = decoder.decode_to_string(&buf[..n], &mut line, from == to);
+            debug_assert_eq!(read, n);
+            // A final CRLF is removed here and accounted for by the selection when it joins the lines.
+            if line.len() > limit.saturating_add(2) {
+                return Err(std::io::ErrorKind::FileTooLarge.into());
+            }
+        }
+        line.truncate(line.trim_end_matches(['\n', '\r']).len());
+        if line.len() > limit {
+            return Err(std::io::ErrorKind::FileTooLarge.into());
+        }
+        Ok(Some(line))
+    }
+
     /// `i`. satır (satır sonu olmadan); dizinlenmemişse None.
     pub fn line(&self, i: usize) -> Option<String> {
         if let Some(s) = self.cache.lock().get(&i) {
             return Some(s.clone());
         }
-        let (a, b) = {
-            let s = self.starts.read();
-            let a = *s.get(i)?;
-            let b = match s.get(i + 1) {
-                Some(b) => *b,
-                None if self.is_indexed() => self.len,
-                None => return None,
-            };
-            (a, b)
-        };
+        let (a, b) = self.line_bounds(i)?;
         let mut buf = vec![0u8; (b - a).min(1 << 20) as usize];
         read_at(&self.file, &mut buf, a).ok()?;
         let (s, _) = self.enc.decode_without_bom_handling(&buf);

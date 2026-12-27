@@ -295,13 +295,13 @@ impl TextView {
             while sel.ordered().1.line == text_select::END && !file.is_indexed() {
                 ex.timer(Duration::from_millis(20)).await;
             }
-            text_select::copy_text(|i| file.line(i), &sel, COPY_MAX)
+            text_select::copy_file(&file, &sel, COPY_MAX)
         });
         self.copying = Some(cx.spawn(async move |_, cx| match task.await {
             Some(text) => {
                 let _ = cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(text)));
             }
-            None => log::warn!("look: the selection is over {} MB: not copied", COPY_MAX >> 20),
+            None => log::warn!("look: the selection could not be read or exceeded {} MB", COPY_MAX >> 20),
         }));
         true
     }
