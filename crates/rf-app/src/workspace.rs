@@ -2813,7 +2813,7 @@ fn route_ipc_with_startup_folder(msg: String, ours: bool, startup_dir: Option<Pa
         let (target, sel) = (loc.clone(), select.clone());
         let ok = handle
             .update(cx, |_, window, cx| {
-                ws.update(cx, |w, cx| w.open_tab_selecting(target, sel, window, cx));
+                ws.update(cx, |w, cx| w.open_tab_beside(target, sel, true, window, cx));
                 // In front, as Explorer's window comes: the request comes from another program (Win+E caught by the dock, the
                 // desktop, a download manager), so this program is not the one in front and a plain request to come forward was
                 // refused (issue 379). The switcher's way to the front tries harder and flashes the button at worst.
@@ -2881,7 +2881,7 @@ pub fn show_in_folder_from(from: AnyWindowHandle, file: &Path, cx: &mut App) {
         .and_then(|g| g.0.iter().find(|(h, _)| *h == from).and_then(|(_, ws)| ws.upgrade()))
         .filter(|ws| ws.read(cx).picker.is_none());
     if let Some(ws) = here
-        && from.update(cx, |_, window, cx| ws.update(cx, |w, cx| w.open_tab_selecting(loc, select, window, cx))).is_ok()
+        && from.update(cx, |_, window, cx| ws.update(cx, |w, cx| w.open_tab_beside(loc, select, true, window, cx))).is_ok()
     {
         return;
     }
@@ -3229,7 +3229,7 @@ impl Workspace {
                     let ok = this
                         .update_in(cx, |ws, window, cx| {
                             let (loc, select) = forwarded_launch_with(&msg, startup_dir.as_deref());
-                            ws.open_tab_selecting(loc, select, window, cx);
+                            ws.open_tab_beside(loc, select, true, window, cx);
                             window.activate_window();
                         })
                         .is_ok();
@@ -4567,7 +4567,8 @@ impl Workspace {
     }
 
     /// A tab the user opens in this window, shown at once (`front`) or left behind, with `select` selected in it. "New tabs open
-    /// beside the current one" puts it right after the tab in front instead of at the end (#1783).
+    /// beside the current one" puts it right after the tab in front instead of at the end (#1783). Folders from outside the window (Win+E,
+    /// another program) come this way too (issue 6505).
     fn open_tab_beside(&mut self, loc: Location, select: Option<String>, front: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.narrow_sidebar_open = false;
         #[cfg(target_os = "linux")]
