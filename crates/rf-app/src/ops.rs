@@ -1775,14 +1775,15 @@ impl FolderView {
             None
         };
         let item = |id: u32, label: &str| ExtraItem { id, label: label.to_string(), enabled: true };
+        let shares = self.lists_shares();
         let extra: Vec<ExtraItem> = if background {
             vec![
                 // (Explorer's own Refresh row is its view's, not the folder's: the shell's menu for a folder's background comes
                 // without it, so with "Always the classic Windows menu" on there was no Refresh in any folder, issue 3696)
                 item(MENU_REFRESH, t!("Yenile\tCtrl+R")),
-                item(MENU_NEW_FOLDER, t!("Yeni klasör\tCtrl+Shift+N")),
-                item(MENU_NEW_TEXT, t!("Yeni metin belgesi")),
-                ExtraItem { id: MENU_PASTE, label: t!("Yapıştır\tCtrl+V").into(), enabled: cloud_clipboard() || rf_win::clipboard::can_paste() },
+                ExtraItem { enabled: !shares, ..item(MENU_NEW_FOLDER, t!("Yeni klasör\tCtrl+Shift+N")) },
+                ExtraItem { enabled: !shares, ..item(MENU_NEW_TEXT, t!("Yeni metin belgesi")) },
+                ExtraItem { id: MENU_PASTE, label: t!("Yapıştır\tCtrl+V").into(), enabled: !shares && (cloud_clipboard() || rf_win::clipboard::can_paste()) },
                 item(MENU_TERMINAL, crate::ctx_menu::terminal_labels().0),
                 item(MENU_TERMINAL_ADMIN, crate::ctx_menu::terminal_labels().1),
                 item(MENU_COPY_PATH, t!("Yolu kopyala")),
