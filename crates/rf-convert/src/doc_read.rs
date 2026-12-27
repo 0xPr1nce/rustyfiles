@@ -1500,6 +1500,7 @@ fn docx_runs(parent: roxmltree::Node<'_, '_>, style: &Style, spans: &mut Vec<Spa
         match n.tag_name().name() {
             "r" => {
                 let mut s = style.clone();
+                let mut hidden = false;
                 if field_link.is_some() {
                     s.link = field_link.clone();
                 }
@@ -1507,6 +1508,7 @@ fn docx_runs(parent: roxmltree::Node<'_, '_>, style: &Style, spans: &mut Vec<Spa
                     let on = |name: &str| rpr.children().find(|c| is_el(*c, name)).is_some_and(|c| !matches!(attr(c, "val"), Some("0" | "false" | "off")));
                     s.bold |= on("b");
                     s.italic |= on("i");
+                    hidden = on("vanish");
                     if let Some(f) = rpr.children().find(|c| is_el(*c, "rFonts")) {
                         let font = attr(f, "ascii").unwrap_or("").to_ascii_lowercase();
                         if font.contains("consolas") || font.contains("courier") || font.contains("mono") {
@@ -1516,6 +1518,8 @@ fn docx_runs(parent: roxmltree::Node<'_, '_>, style: &Style, spans: &mut Vec<Spa
                 }
                 for c in n.children().filter(|c| c.is_element()) {
                     match c.tag_name().name() {
+                        // (text the writer hid: Word neither shows nor prints it)
+                        "t" | "tab" | "br" | "cr" | "noBreakHyphen" | "drawing" | "pict" | "object" if hidden => {}
                         "t" => {
                             if let Some(t) = c.text() {
                                 spans.push(s.span(t));
@@ -1949,6 +1953,16 @@ fn odt_inline(parent: roxmltree::Node<'_, '_>, style: &Style, spans: &mut Vec<Sp
 mod tests {
     use super::*;
     use crate::doc::spans_text;
+
+    #[test]
+    fn hidden_text_of_a_word_file_stays_hidden() {
+        use std::io::Write as _;
+        let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        z.start_file("word/document.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        write!(z, "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>{}</w:body></w:document>", "<w:p><w:r><w:t>shown</w:t></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:t> secret</w:t><w:tab/></w:r><w:r><w:rPr><w:vanish w:val=\"0\"/></w:rPr><w:t> too</w:t></w:r></w:p>").unwrap();
+        let d = docx(&z.finish().unwrap().into_inner()).unwrap();
+        assert!(matches!(&d.blocks[..], [Block::Para(s)] if spans_text(s) == "shown too"), "{:?}", d.blocks);
+    }
 
     #[test]
     fn a_word_table_keeps_the_cells_and_rows_of_a_form() {
