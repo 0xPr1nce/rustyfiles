@@ -155,6 +155,19 @@ fn md_spans(spans: &[Span]) -> String {
     spans.iter().map(md_span).collect()
 }
 
+/// A table cell's Markdown with each `|` escaped: one inside a code span or an address would end the cell too, and there it has no
+/// backslash yet.
+fn md_cell_bars(cell: &str) -> String {
+    let mut out = String::with_capacity(cell.len());
+    for c in cell.chars() {
+        if c == '|' && !out.ends_with('\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// A document as Markdown (GitHub's: tables, task markers are kept as the text they are).
 pub fn markdown(doc: &Document, notes: &mut Vec<String>) -> String {
     let mut pictures = 0;
@@ -189,7 +202,7 @@ fn md_lines(blocks: &[Block], pictures: &mut usize, tight: bool) -> Vec<String> 
             }
             Block::Table { rows, .. } => {
                 let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
-                let cell = |r: &Vec<Vec<Span>>, i: usize| r.get(i).map(|c| md_spans(c).replace("\\\n", "<br>").replace('\n', "<br>")).unwrap_or_default();
+                let cell = |r: &Vec<Vec<Span>>, i: usize| r.get(i).map(|c| md_cell_bars(&md_spans(c)).replace("\\\n", "<br>").replace('\n', "<br>")).unwrap_or_default();
                 let mut v = Vec::new();
                 for (ri, r) in rows.iter().enumerate() {
                     v.push(format!("| {} |", (0..cols).map(|i| cell(r, i)).collect::<Vec<_>>().join(" | ")));
@@ -856,6 +869,18 @@ mod tests {
         let md = markdown(&d, &mut Vec::new());
         let back = doc_read::markdown(&md, None);
         assert_eq!(texts(&d), texts(&back), "{md}");
+    }
+
+    #[test]
+    fn code_with_a_bar_stays_in_its_table_cell_in_markdown() {
+        let code = Span { text: "a | b".into(), code: true, ..Span::default() };
+        let row = |s: Span| vec![vec![s], vec![Span::plain("x | y")]];
+        let doc = Document { blocks: vec![Block::Table { rows: vec![row(Span::plain("h")), row(code)], header: true }], ..Document::default() };
+        let md = markdown(&doc, &mut Vec::new());
+        let back = doc_read::markdown(&md, None);
+        let Block::Table { rows, .. } = &back.blocks[0] else { panic!("{md}") };
+        let text: Vec<String> = rows[1].iter().map(|c| spans_text(c)).collect();
+        assert_eq!(text, ["a | b", "x | y"], "{md}");
     }
 
     #[test]
