@@ -229,7 +229,7 @@ pub fn invoke(ext: &str, id: &str, items: &[PathBuf]) -> anyhow::Result<()> {
         .find(|e| e.id == id)
         .or_else(|| all_apps(&dirs).into_iter().find(|e| e.id == id))
         .ok_or_else(|| anyhow::anyhow!("no program {id:?} for {ext}"))?;
-    let dir = items.first().and_then(|p| p.parent()).map(Path::to_path_buf);
+    let dir = items.first().and_then(|p| entry.start_in(p));
     for argv in command_lines(&entry, items) {
         let argv = if entry.terminal { crate::shell::in_terminal(argv)? } else { argv };
         let (program, args) = argv.split_first().ok_or_else(|| anyhow::anyhow!("{}: empty Exec line", entry.id))?;
@@ -295,6 +295,15 @@ pub(crate) struct Entry {
     pub no_display: bool,
     /// `Terminal=true`: a program that runs in a terminal (vim)
     pub terminal: bool,
+    /// `Path=`: the folder it is started in, when the entry names one
+    pub folder: String,
+}
+
+impl Entry {
+    /// Where the program is started: its own folder when it names one that is there (Wine's programs do), else the one of its file.
+    fn start_in(&self, file: &Path) -> Option<PathBuf> {
+        Some(PathBuf::from(&self.folder)).filter(|d| d.is_dir()).or_else(|| file.parent().map(Path::to_path_buf))
+    }
 }
 
 /// The programs for `ext`, in the order they are offered.
@@ -313,11 +322,11 @@ pub(crate) fn apps_for(ext: &str, dirs: &Dirs) -> Vec<Entry> {
 pub(crate) fn open_as(mime: &str, path: &Path) -> bool {
     let dirs = Dirs::from_env();
     let Some(entry) = apps_for_mime(mime, &dirs).into_iter().next() else { return false };
-    let dir = path.parent();
+    let dir = entry.start_in(path);
     command_lines(&entry, std::slice::from_ref(&path.to_path_buf()))
         .into_iter()
         .map(|argv| if entry.terminal { crate::shell::in_terminal(argv).unwrap_or_default() } else { argv })
-        .all(|argv| argv.split_first().is_some_and(|(program, args)| crate::shell::spawn_detached(Path::new(program), args, dir).is_ok()))
+        .all(|argv| argv.split_first().is_some_and(|(program, args)| crate::shell::spawn_detached(Path::new(program), args, dir.as_deref()).is_ok()))
 }
 
 fn apps_for_mime(mime: &str, dirs: &Dirs) -> Vec<Entry> {
@@ -528,7 +537,7 @@ pub(crate) fn parse_entry(id: &str, path: &Path, text: &str, lang: &str) -> Opti
         return None;
     }
     let name = name_keys(lang).iter().find_map(|k| keys.get(k).filter(|v| !v.is_empty()).cloned())?;
-    Some(Entry { id: id.to_string(), path: path.to_path_buf(), name, exec, icon: keys.get("Icon").cloned().unwrap_or_default(), no_display: yes("NoDisplay"), terminal: yes("Terminal") })
+    Some(Entry { id: id.to_string(), path: path.to_path_buf(), name, exec, icon: keys.get("Icon").cloned().unwrap_or_default(), no_display: yes("NoDisplay"), terminal: yes("Terminal"), folder: keys.get("Path").cloned().unwrap_or_default() })
 }
 
 /// The keys a program's name is looked for in, best first: "ru_RU.UTF-8" → Name[ru_RU], then Name[ru], then Name.
@@ -700,7 +709,7 @@ mod tests {
     }
 
     fn entry(exec: &str) -> Entry {
-        Entry { id: "t.desktop".into(), path: "/usr/share/applications/t.desktop".into(), name: "Tool".into(), exec: exec.into(), icon: "tool".into(), no_display: false, terminal: false }
+        Entry { id: "t.desktop".into(), path: "/usr/share/applications/t.desktop".into(), name: "Tool".into(), exec: exec.into(), icon: "tool".into(), no_display: false, terminal: false, folder: String::new() }
     }
 
     fn files(names: &[&str]) -> Vec<PathBuf> {
@@ -915,6 +924,20 @@ mod tests {
         assert!(all.iter().any(|e| e.id == "sub-viewer.desktop"), "a program in a subfolder has the folder in its id");
         let names: Vec<String> = others(&["Editor".to_string()], all).into_iter().map(|e| e.name).collect();
         assert_eq!(names, ["paint", "Viewer"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_program_starts_in_the_folder_its_entry_names() {
+        let root = scratch("folder");
+        let (own, file) = (root.join("game"), root.join("files/map.bsp"));
+        std::fs::create_dir_all(&own).unwrap();
+        let text = |folder: &Path| format!("[Desktop Entry]\nType=Application\nName=Game\nExec=game %f\nPath={}\n", folder.display());
+        let start = |text: &str| parse_entry("game.desktop", Path::new("game.desktop"), text, "").unwrap().start_in(&file);
+        assert_eq!(start(&text(&own)), Some(own.clone()));
+        // a folder that is gone, or none: the file's own, as before
+        assert_eq!(start(&text(&root.join("gone"))), Some(root.join("files")));
+        assert_eq!(start("[Desktop Entry]\nType=Application\nName=Game\nExec=game %f\n"), Some(root.join("files")));
         let _ = std::fs::remove_dir_all(&root);
     }
 
