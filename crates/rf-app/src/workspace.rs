@@ -3585,6 +3585,8 @@ impl Workspace {
             }
             // (a drag picture left on the screen after a drag goes when rustyfiles comes to the front: issue 80)
             if window.is_window_active() {
+                // (a Ctrl let go in another program must not go on here: issue 6684)
+                rf_win::keys::let_go_of_stale_modifiers();
                 this.panes_shown_again(cx);
                 rf_win::dnd::sweep_drag_images();
                 if this.picker.is_none() {
