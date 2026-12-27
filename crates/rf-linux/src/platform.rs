@@ -4598,6 +4598,38 @@ pub mod look {
 pub mod memory {
     pub fn trim_working_set() {}
 
+    /// Keep glibc from raising its allocation thresholds after a large folder closes,
+    /// and limit per-thread malloc arenas so worker threads do not hold fragmented pages (#3133).
+    #[cfg(target_env = "gnu")]
+    pub fn configure_heap() {
+        let tunables = std::env::var("GLIBC_TUNABLES").unwrap_or_default();
+        if should_configure_heap_param(
+            std::env::var_os("MALLOC_TRIM_THRESHOLD_").is_some(),
+            &tunables,
+            "glibc.malloc.trim_threshold=",
+        ) {
+            // SAFETY: called at startup before spawning workers, with a valid glibc threshold.
+            unsafe {
+                libc::mallopt(libc::M_TRIM_THRESHOLD, 128 * 1024);
+            }
+        }
+        if should_configure_heap_param(
+            std::env::var_os("MALLOC_ARENA_MAX").is_some(),
+            &tunables,
+            "glibc.malloc.arena_max=",
+        ) {
+            // SAFETY: called at startup before spawning workers, with a valid glibc arena limit.
+            unsafe {
+                libc::mallopt(libc::M_ARENA_MAX, 2);
+            }
+        }
+    }
+
+    #[cfg(target_env = "gnu")]
+    fn should_configure_heap_param(has_env_override: bool, glibc_tunables: &str, tunable_prefix: &str) -> bool {
+        !has_env_override && !glibc_tunables.split(':').any(|entry| entry.starts_with(tunable_prefix))
+    }
+
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
     pub struct GpuMemory {
         pub dedicated: u64,
@@ -4605,6 +4637,27 @@ pub mod memory {
     }
 
     pub fn gpu_memory() -> Option<GpuMemory> { None }
+
+    #[cfg(all(test, target_env = "gnu"))]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn heap_param_respects_env_and_glibc_tunables() {
+            assert!(should_configure_heap_param(false, "", "glibc.malloc.arena_max="));
+            assert!(!should_configure_heap_param(true, "", "glibc.malloc.arena_max="));
+            assert!(!should_configure_heap_param(
+                false,
+                "glibc.malloc.trim_threshold=65536:glibc.malloc.arena_max=4",
+                "glibc.malloc.arena_max=",
+            ));
+            assert!(should_configure_heap_param(
+                false,
+                "glibc.malloc.trim_threshold=65536",
+                "glibc.malloc.arena_max=",
+            ));
+        }
+    }
 }
 
 pub mod openrules {
