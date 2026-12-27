@@ -1705,8 +1705,8 @@ pub struct Settings {
     /// With the Windows File Explorer look, File Explorer's own measures (issue 693): Segoe UI at 12 px (9 pt) in the list and the
     /// sidebar, black in the light theme, Details rows 28 px apart at the default size, the sidebar's rows 32.
     pub explorer_metrics: bool,
-    /// With the Windows File Explorer look, menus at the size of Windows' own: rows 24 px apart (Windows' classic menu: 22), 12 px
-    /// text, narrower (issue 693).
+    /// Menus at the size of Windows' own: rows 24 px apart (Windows' classic menu: 22), 12 px text, narrower (issue 693, 6489).
+    /// Works on its own, including for the desktop context menu.
     pub compact_menus: bool,
     /// With the Windows File Explorer look, the command bar stands over the list only, as without that look, instead of across the
     /// window over the sidebar too (issue 693).
@@ -3674,7 +3674,7 @@ pub fn list_text_px(window: &Window) -> Pixels {
     if explorer_metrics() { px(12.) } else { px(f32::from(window.rem_size()) * 0.875) }
 }
 
-/// Settings › "Compact menus", with the Windows look on: read by the menus' measures, where there is no `App` at hand.
+/// Settings › "Compact menus": read by the menus' measures, where there is no `App` at hand.
 pub fn compact_menus() -> bool {
     COMPACT_MENUS.load(Ordering::Relaxed)
 }
