@@ -956,13 +956,18 @@ impl RecycleView {
         cx.notify();
     }
 
+    pub(crate) fn settings_dialog(&self) -> Option<Entity<BinSettingsDialog>> {
+        self.settings.clone()
+    }
+
     pub(crate) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.settings.is_some() {
             return;
         }
         let store: Store = std::sync::Arc::new(rf_win::recycle_settings::SystemBinSettings);
+        let restore = window.focused(cx);
         let dlg = cx.new(|cx| BinSettingsDialog::new(store, window, cx));
-        self._settings_sub = Some(cx.subscribe_in(&dlg, window, |this, _, ev: &BinDialogEvent, window, cx| {
+        self._settings_sub = Some(cx.subscribe_in(&dlg, window, move |this, _, ev: &BinDialogEvent, window, cx| {
             let BinDialogEvent::Closed(saved) = ev;
             this.settings = None;
             this.status = match saved {
@@ -970,7 +975,10 @@ impl RecycleView {
                 Some(rf_core::recycle_bin::SaveOutcome::Unchanged) => Some((t!("Ayarlarda değişiklik yok").to_string(), false)),
                 None => this.status.take(),
             };
-            window.focus(&this.focus, cx);
+            // A save can finish after another program opened a tab in front of this one.
+            if this.focus.is_rendered(window) {
+                window.focus(restore.as_ref().filter(|h| h.is_rendered(window)).unwrap_or(&this.focus), cx);
+            }
             cx.notify();
         }));
         self.settings = Some(dlg);
@@ -1679,7 +1687,6 @@ impl Render for RecycleView {
                     })
                     .into_any_element()
             })
-            .children(self.settings.clone())
     }
 }
 

@@ -4279,7 +4279,8 @@ impl Workspace {
     }
 
     pub(crate) fn focus_active(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let fh = self.active_tab().read(cx).focus.clone();
+        let tab = self.active_tab().read(cx);
+        let fh = tab.bin_settings_dialog(cx).map(|d| d.focus_handle(cx)).unwrap_or_else(|| tab.focus.clone());
         window.focus(&fh, cx);
     }
 
@@ -5188,6 +5189,8 @@ impl Workspace {
             self.bulk_window.map(crate::prompt::veil),
             bulk,
             self.dialog.clone().map(IntoElement::into_any_element),
+            // (the bin's page owns its settings, so they are open in its tab only)
+            self.tabs.get(self.active).and_then(|t| t.view().read(cx).bin_settings_dialog(cx)).map(IntoElement::into_any_element),
         ]
         .into_iter()
         .flatten()
@@ -17954,7 +17957,7 @@ mod dialog_layer_tests {
         const ELSEWHERE: [&str; 3] = [
             // no dialogs: they close when a shortcut takes the keyboard (issue 6437)
             "command_palette", "quick_jump",
-            // drawn inside the Recycle Bin's own tab, not over the window: a change of its own (issue 6650)
+            // in the list through its tab (`bin_settings_dialog`)
             "recycle_settings_view",
         ];
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
