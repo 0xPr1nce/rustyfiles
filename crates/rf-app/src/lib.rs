@@ -1310,7 +1310,7 @@ mod elevated_handoff_tests {
 
 /// The file a command line asks to be shown selected: Explorer's `/select,<file>` (or `-select,`, and `/select, <file>` with the path as
 /// the next argument), or `--select <file>` / `--select=<file>` (issue 848). Quotes and spaces around the path are dropped.
-/// Decodes a `file://` URI (as passed by desktop `%U` launchers, `xdg-open`, and browsers on Linux)
+/// Decodes a `file://` URI (as passed by desktop launchers and browsers)
 /// into a local filesystem path; non-`file://` arguments are returned unchanged.
 fn decode_file_uri_arg(s: &str) -> String {
     let Some(rest) = s.get(..7).filter(|p| p.eq_ignore_ascii_case("file://")).map(|_| &s[7..]) else {
@@ -1336,6 +1336,11 @@ fn decode_file_uri_arg(s: &str) -> String {
         }
         out.push(bytes[i]);
         i += 1;
+    }
+    // In file:///C:/... the slash before the drive belongs to the URI. Keeping it makes the path relative on Windows.
+    #[cfg(windows)]
+    if matches!(out.as_slice(), [b'/', drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic()) {
+        out.remove(0);
     }
     String::from_utf8_lossy(&out).into_owned()
 }
@@ -1387,6 +1392,20 @@ mod fork_tests {
 mod select_arg_tests {
     fn sel(args: &[&str]) -> Option<String> {
         super::select_arg(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn local_file_uris_name_an_absolute_windows_path() {
+        use std::path::Path;
+        let selected = sel(&["--select", "file:///C:/My%20Files/a.txt"]).unwrap();
+        assert!(Path::new(&selected).is_absolute(), "{selected}");
+        assert_eq!(Path::new(&selected), Path::new(r"C:\My Files\a.txt"));
+        assert_eq!(sel(&["--select=FILE://localhost/C%3A/My%20Files/a.txt"]), Some(selected));
+        assert_eq!(super::decode_file_uri_arg("file:///d:/"), "d:/");
+        assert_eq!(super::decode_file_uri_arg("file:///data/a%20b"), "/data/a b");
+        assert_eq!(super::decode_file_uri_arg("file://server/share"), "file://server/share");
+        assert_eq!(super::decode_file_uri_arg("file:///C:relative"), "/C:relative");
     }
 
     #[test]
