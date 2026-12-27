@@ -5853,8 +5853,19 @@ impl FolderView {
     fn swap_in(&mut self, new_entries: Vec<Entry>, view: Option<View>, sorted: Option<Vec<u32>>, patched: Option<(&[u32], usize)>, cx: &mut Context<Self>) {
         let (was_selected, applying) = (self.selected.len(), Instant::now());
         let old_selected: Vec<u32> = if patched.is_some() { self.selected.iter().copied().collect() } else { Vec::new() };
-        let selected_names: HashSet<Arc<str>> =
-            self.selected.iter().map(|&i| self.entries[i as usize].name.clone()).collect();
+        // For patched updates, `patch_entries` guarantees any name placed into `kept..new_entries.len()` had its previous index
+        // marked `u32::MAX` in `remap`, so only those replaced selected indices need hashing (and pure deletions need none).
+        let selected_names: HashSet<Arc<str>> = match patched {
+            Some((_, kept)) if kept == new_entries.len() => HashSet::new(),
+            Some((remap, _)) => self
+                .selected
+                .iter()
+                .copied()
+                .filter(|&i| remap.get(i as usize).copied() == Some(u32::MAX))
+                .map(|i| self.entries[i as usize].name.clone())
+                .collect(),
+            None => self.selected.iter().map(|&i| self.entries[i as usize].name.clone()).collect(),
+        };
         let old_cursor = self.cursor;
         let old_anchor = self.anchor;
         let cursor_name = self.cursor.and_then(|c| self.visible.get(c)).map(|&i| self.entries[i as usize].name.clone());
