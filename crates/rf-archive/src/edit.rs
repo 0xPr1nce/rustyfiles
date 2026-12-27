@@ -558,6 +558,11 @@ fn rewrite(
             Ok(Info { removed: 0, mapped: 0, archive_bytes: fs::metadata(archive).map(|m| m.len()).unwrap_or(0) })
         }
         Ok(n) => {
+            // the changed archive takes the place of the old one, so who may read it stays as it was: a private one was open to all
+            #[cfg(not(windows))]
+            if let Ok(m) = fs::metadata(archive) {
+                let _ = fs::set_permissions(&part, m.permissions());
+            }
             // (a changed download is still one: what is extracted from it is marked by it)
             super::quarantine::path(&super::quarantine::of(archive), &part);
             if let Err(e) = fs::rename(&part, archive) {
@@ -1347,6 +1352,22 @@ mod tests {
     fn edit_zip() {
         check_format(Some(Format::Zip), "t.zip");
     }
+    /// The archive is written anew by every edit: one only its owner could read was readable by everyone after the first.
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_keeps_who_may_read_the_archive() {
+        use std::os::unix::fs::PermissionsExt;
+        for (format, name) in [(Format::Zip, "p.zip"), (Format::SevenZ, "p.7z"), (Format::TarZst, "p.tar.zst")] {
+            let (out, arch) = build(Some(format), name, None);
+            for mode in [0o600, 0o640] {
+                fs::set_permissions(&arch, fs::Permissions::from_mode(mode)).unwrap();
+                create_dir(&arch, "", &format!("new{mode}"), &opts(None), &mut |_| {}, &|| false).unwrap();
+                assert_eq!(fs::metadata(&arch).unwrap().permissions().mode() & 0o777, mode, "{name}");
+            }
+            let _ = fs::remove_dir_all(&out);
+        }
+    }
+
     #[test]
     fn edit_7z() {
         check_format(Some(Format::SevenZ), "t.7z");
