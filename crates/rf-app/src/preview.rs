@@ -1162,7 +1162,8 @@ impl Preview {
         let bar_cell = self.player.as_ref().map(|pl| pl.bar.clone()).unwrap_or_default();
         let bar_for_click = bar_cell.clone();
         // Reuse the grid's isolated helper and cache for audio waveforms (#6383); falls back to the thin bar while loading.
-        let wave = (!video && !self.in_archive)
+        // (under the same switch as the grid's: reading one starts a helper process, and it is off by default)
+        let wave = (!video && !self.in_archive && cx.global::<crate::settings::Settings>().sound_waves)
             .then(|| self.target.as_ref())
             .flatten()
             .filter(|(_, e)| crate::sound_tiles::is_sound(e))

@@ -3901,7 +3901,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Projeler", "Projects"),
     ("3B modeller", "3D models"),
     ("Seslerin dalga biçimi", "Sound waveforms"),
-    ("Izgarada, ses dosyalarının kutucuğunda. Çalma açıkken dalga biçimi boyunca ilerleyerek seste ileri geri gidebilirsiniz.", "Shows waveforms on sound files in the grid. With playing on, move the mouse along the waveform to skip through the sound."),
+    ("Izgarada ses dosyalarının kutucuğunda, önizleme bölmesinde oynatıcının çubuğunda. Çalma açıkken dalga biçimi boyunca ilerleyerek seste ileri geri gidebilirsiniz.", "Shows waveforms on sound files in the grid and in the preview pane's player. With playing on, move the mouse along the waveform to skip through the sound."),
     ("Göster ve işaretçi üzerindeyken çal", "Show, and play on hover"),
     ("F3D bu modeli açamadı", "F3D could not open this model"),
     ("3B modelleri F3D ile göster", "Show 3D models with F3D"),
