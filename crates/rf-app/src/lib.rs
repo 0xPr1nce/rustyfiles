@@ -817,6 +817,16 @@ fn open_main_window_in_front_with_start(
     cx: &mut App,
 ) -> Option<rf_win::switcher::activate::Outcome> {
     let (handle, ws) = open_main_window_handle(start, None, bounds, cx)?;
+    if cfg!(target_os = "linux") {
+        // Linux has no Win32 HWND (hwnd_of is 0): returning None here made the second launch's hand-over
+        // answer "no" even though this window had just opened. The sender then retried and started its
+        // own instance, opening several windows. Raise this window with GPUI instead and report success.
+        let _ = handle.update(cx, |_, window, _| {
+            window.activate_window();
+            window.on_next_frame(move |window, cx| ws.update(cx, |ws, cx| ws.focus_active(window, cx)));
+        });
+        return Some(rf_win::switcher::activate::Outcome::Gone);
+    }
     let hwnd = handle.update(cx, |_, window, _| look::window::hwnd_of(window)).ok().filter(|h| *h != 0)?;
     let outcome = rf_win::switcher::activate::activate(&mut rf_win::switcher::activate::Win32Ops, hwnd);
     let _ = handle.update(cx, |_, window, _| {
