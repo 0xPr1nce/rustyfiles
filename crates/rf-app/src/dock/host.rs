@@ -462,6 +462,10 @@ struct Dock {
     left_pins: usize,
     /// A full-screen program is in front on this monitor: the islands are hidden.
     fullscreen: bool,
+    /// Full-screen parking (issue 3200): the islands' home client rectangles while they are moved clear of the whole virtual screen
+    /// instead of being hidden with `ShowWindow` (empty when not parked). Windows 10 can bring an island's glass back black after a
+    /// hide and show; a window that was never hidden keeps its glass. Only used while the glass is drawn from the capture.
+    parked: Vec<(isize, Rect)>,
     /// Since when a full-screen program has been seen on this secondary monitor ([`settled_fullscreen`]).
     fullscreen_since: Option<Instant>,
     /// The dock was brought up over a full-screen program for the Start panel ([`peek_over_fullscreen`]): until then it stays up
@@ -1372,6 +1376,10 @@ pub fn request_layout(cx: &mut App) {
             }
             let rshift = dock.right_shift;
             let place = !dock.sliding;
+            // (a parked island stays parked: a new layout moves its home, not the island onto the display while a full-screen program
+            // is in front, and the homes kept while parked follow the new layout so coming back puts each island where the layout says
+            // then — after a resolution, scale or monitor change: issue 3200)
+            let parked = place && !dock.parked.is_empty();
             for p in &dock.placed {
                 let pl = geo.placement(p.kind);
                 let own = p.kind != Kind::Middle;
@@ -1379,7 +1387,13 @@ pub fn request_layout(cx: &mut App) {
                     p.glass.borrow_mut().set_shape(lowered_on_edge(pl.glass_in_window(), drop, edge));
                 }
                 let win = if p.kind == Kind::Right && rshift != (0, 0) { shift_rect(pl.window, rshift) } else { pl.window };
-                jobs.push((Job { hwnd: p.hwnd, window: win, parts: own.then(|| side_parts_for(&pl, geo.side_unit, drop, edge, square_right && p.kind == Kind::Right)) }, place));
+                // (set down again past the whole virtual screen: a resolution or monitor change can move its edge)
+                let at = if parked { parked_rect(win, edge) } else { win };
+                jobs.push((Job { hwnd: p.hwnd, window: at, parts: own.then(|| side_parts_for(&pl, geo.side_unit, drop, edge, square_right && p.kind == Kind::Right)) }, place));
+            }
+            if parked {
+                let homes = island_windows(dock);
+                dock.parked = homes;
             }
             dock.region = None;
             if place {
@@ -1500,6 +1514,42 @@ fn region_differs(last: Option<&[hit::Part]>, parts: &[hit::Part]) -> bool {
     last != Some(parts)
 }
 
+/// The rectangle of the whole virtual screen: the union of every monitor's rectangle (device px), the room a full-screen program's
+/// island is parked outside of. `None` when the system lists no monitor.
+fn virtual_screen() -> Option<Rect> {
+    let mut monitors = monitors::displays().into_iter().map(|d| d.info.rect);
+    let first = monitors.next()?;
+    Some(monitors.fold(first, |a, r| Rect::new(a.left.min(r.left), a.top.min(r.top), a.right.max(r.right), a.bottom.max(r.bottom))))
+}
+
+/// How far past the virtual screen's edge a parked island stands.
+const PARK_GAP: i32 = 64;
+
+/// Where a full-screen program parks an island: its client rectangle moved wholly past the dock edge of the whole virtual screen, so
+/// the window stays shown (and keeps its glass) while no part of it touches any monitor. The union matters: past this monitor's edge
+/// may be a neighbouring monitor's screen when one stands below or to the right.
+fn parked_rect(r: Rect, edge: DockEdge) -> Rect {
+    let Some(screen) = virtual_screen() else { return r };
+    match edge {
+        DockEdge::Bottom => {
+            let dy = screen.bottom + PARK_GAP - r.top;
+            Rect::new(r.left, r.top + dy, r.right, r.bottom + dy)
+        }
+        DockEdge::Top => {
+            let dy = screen.top - PARK_GAP - r.bottom;
+            Rect::new(r.left, r.top + dy, r.right, r.bottom + dy)
+        }
+        DockEdge::Right => {
+            let dx = screen.right + PARK_GAP - r.left;
+            Rect::new(r.left + dx, r.top, r.right + dx, r.bottom)
+        }
+        DockEdge::Left => {
+            let dx = screen.left - PARK_GAP - r.right;
+            Rect::new(r.left + dx, r.top, r.right + dx, r.bottom)
+        }
+    }
+}
+
 /// Shows or hides the islands of one dock (a full-screen application is in front on its monitor, or left it).
 fn apply_visibility(mon: MonId, cx: &mut App) {
     // A slide that takes the dock away is left to run: it hides the islands at its end anyway. Stopped here, the dock vanished in the
@@ -1546,10 +1596,38 @@ fn apply_visibility(mon: MonId, cx: &mut App) {
     let hwnds: Vec<isize> = if leaving { Vec::new() } else { dock.placed.iter().map(|p| p.hwnd).collect() };
     let home: Vec<(isize, Rect)> = if stopped == Some(true) { island_windows(dock) } else { Vec::new() };
     let panel_here = host.active_dock().id == mon;
+    // Full-screen parking (issue 3200, Windows 10): hiding an island with ShowWindow and showing it again after the full-screen
+    // program leaves can leave its glass backdrop black (the reopened Desktop Duplication capture presents a broken picture, and
+    // neither a new duplication nor a whole new device brings it back). Keep the windows shown and only move them past the whole
+    // virtual screen while the program is in front, then put them back at their home rectangles. Only when the glass is drawn from
+    // the capture: with the plain fill or Performance mode hiding works and costs nothing. Off every monitor the glass engine counts
+    // a window as not seen (rf-glass `measure`), so its capture still closes after the grace and a game does not pay for them.
+    let already_parked = !dock.parked.is_empty();
+    let edge = host.prefs.position;
+    let glass_drawn = !host.prefs.effective_plain() && crate::settings::glass_available();
+    let stay_parked = !visible && for_fullscreen && glass_drawn && !dock.tucked;
+    let park = stay_parked && !leaving && !already_parked && dock.geo.is_some();
+    let parked_homes: Vec<(isize, Rect)> = if park || already_parked { island_windows(dock) } else { Vec::new() };
+    let (park_move, coming_back): (Vec<(isize, Rect)>, Vec<(isize, Rect)>) = if park {
+        let moved: Vec<(isize, Rect)> = parked_homes.iter().map(|(h, r)| (*h, parked_rect(*r, edge))).collect();
+        if let Some(d) = host_mut(cx).and_then(|h| h.dock_mut(mon)) {
+            d.parked = parked_homes;
+        }
+        (moved, Vec::new())
+    } else if already_parked && !stay_parked {
+        // (the program left, the dock hides another way now, or the glass is no longer drawn from the capture: the islands come back
+        // to where the layout puts them now, not to rectangles kept from before a resolution, scale or monitor change)
+        let kept = host_mut(cx).and_then(|h| h.dock_mut(mon)).map(|d| std::mem::take(&mut d.parked)).unwrap_or_default();
+        let back = if parked_homes.is_empty() { kept } else { parked_homes };
+        (Vec::new(), back)
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    let restored = !coming_back.is_empty();
     on_message_loop(cx, move || {
         // (hidden before they are put back: a slide away stopped by a full-screen program moved the islands back while they were
         // still shown, and the dock flashed up at its place for a frame before it went (issue 2718))
-        if !visible {
+        if !visible && park_move.is_empty() && !already_parked {
             for h in &hwnds {
                 island::set_visible(*h, false);
             }
@@ -1557,7 +1635,18 @@ fn apply_visibility(mon: MonId, cx: &mut App) {
         for (h, r) in home {
             island::place(h, r);
         }
-        if visible {
+        for (h, r) in park_move {
+            island::place(h, r);
+        }
+        for (h, r) in coming_back {
+            island::place(h, r);
+            if visible {
+                island::raise(h);
+            } else {
+                island::set_visible(h, false);
+            }
+        }
+        if visible && !restored {
             for h in hwnds {
                 island::set_visible(h, true);
             }
@@ -2304,6 +2393,7 @@ fn open_dock(d: &monitors::Display, cx: &mut App) {
         content: Content { primary: false, search: Search::Field, bell: true },
         left_pins: 0,
         fullscreen: rf_win::dock::fullscreen::on_monitor(d.info.rect),
+        parked: Vec::new(),
         fullscreen_since: None,
         peek_until: None,
         tucked: false,
@@ -2492,6 +2582,7 @@ fn rehost_left(cx: &mut App) {
     super::panel::leading_layout_changed(cx);
     let Some(host) = cx.try_global::<Host>() else { return };
     let merged = host.prefs.merge_left;
+    let edge = host.prefs.position;
     let jobs: Vec<_> = host.docks.iter()
         .filter(|d| d.geo.is_some_and(|g| g.merged != merged))
         .filter_map(|d| Some((d.id, host.compute_geo_for(d, merged)?, d.left.clone()?)))
@@ -2520,7 +2611,11 @@ fn rehost_left(cx: &mut App) {
             let Some(placed) = open_left_window(mon, &geo, glass.clone(), view.clone(), cx) else { continue };
             let pl = geo.placements.left;
             glass.borrow_mut().set_shape(pl.glass_in_window());
-            setup.push(Setup { job: Job { hwnd: placed.hwnd, window: pl.window, parts: Some(rest_parts(&pl, geo.side_unit)) }, glass: glass.clone(), unit: geo.side_unit, show });
+            // (a dock parked for a full-screen program keeps its new island parked too, and shown past the screens with the
+            // others: a window shown for the first time off the screens never needs hiding and showing again — issue 3200)
+            let parked = host_mut(cx).and_then(|h| h.dock_mut(mon)).is_some_and(|d| !d.parked.is_empty());
+            let at = if parked { parked_rect(pl.window, edge) } else { pl.window };
+            setup.push(Setup { job: Job { hwnd: placed.hwnd, window: at, parts: Some(rest_parts(&pl, geo.side_unit)) }, glass: glass.clone(), unit: geo.side_unit, show: show || parked });
             if let Some(dock) = host_mut(cx).and_then(|h| h.dock_mut(mon)) {
                 dock.geo = Some(geo);
                 dock.placed.push(placed);
@@ -3822,6 +3917,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         content: Content::HOME,
         left_pins: 0,
         fullscreen: false,
+        parked: Vec::new(),
         fullscreen_since: None,
         peek_until: None,
         tucked: false,
