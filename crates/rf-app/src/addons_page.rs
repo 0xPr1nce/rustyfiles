@@ -1869,7 +1869,7 @@ fn addon_row(info: &AddonInfo, p: &Palette, cx: &mut App) -> AnyElement {
 /// One theme's card: its colours as a strip, its words, and the button for where it stands (Install, Apply, Remove).
 fn theme_card(info: &ThemeInfo, p: &Palette, cx: &mut App) -> AnyElement {
     let key = theme_key(&info.id);
-    let have = themes_market::installed(&info.id);
+    let have = state(cx).theme_installed.contains(&info.id);
     let applied = have && cx.global::<crate::settings::Settings>().theme_folder == info.id;
     let busy = state(cx).busy.contains_key(&key);
     let error = state(cx).errors.get(&key).cloned();
