@@ -8503,24 +8503,27 @@ impl Workspace {
                             let last = rf_win::recycle::latest_item();
                             match last {
                                 Ok(Some(it)) => match rf_win::recycle::restore(std::slice::from_ref(&it)) {
-                                    Ok(_) => true,
+                                    Ok(_) => Some(crate::places::back_from_bin(std::slice::from_ref(&it))),
                                     Err(e) => {
                                         log::warn!("recycle bin: restore the last item: {e:#}");
-                                        false
+                                        None
                                     }
                                 },
-                                Ok(None) => false,
+                                Ok(None) => None,
                                 Err(e) => {
                                     log::warn!("recycle bin: list: {e:#}");
-                                    false
+                                    None
                                 }
                             }
                         })
                         .await;
                     // an open Recycle Bin no longer lists what came back (discussion 1257: the restored item stayed in the view, as
                     // the Status Center's restore already reloads it)
-                    if restored {
-                        let _ = cx.update(|cx| reload_bins(cx));
+                    if let Some(folders) = restored {
+                        let _ = cx.update(|cx| {
+                            crate::places::pins_return(cx, &folders);
+                            reload_bins(cx);
+                        });
                     }
                 })
                 .detach();
