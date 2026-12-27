@@ -1166,7 +1166,29 @@ pub struct Workspace {
     _bulk_sub: Option<Subscription>,
     _palette_sub: Option<Subscription>,
     _quick_jump_sub: Option<Subscription>,
+    /// Status-bar renderer badge poller: active only while `Settings::show_perf_info` is on.
+    _perf_badge_poll: Option<Task<()>>,
     _subs: Vec<Subscription>,
+}
+
+/// Polls the hybrid renderer device state every 800 ms to repaint the status-bar badge while `show_perf_info` is on.
+fn spawn_perf_badge_poll(cx: &mut Context<Workspace>) -> Task<()> {
+    cx.spawn(async move |this, cx| {
+        let mut last = (gpui_platform_windows::hybrid::switch_count(), gpui_platform_windows::hybrid::mode());
+        loop {
+            cx.background_executor().timer(std::time::Duration::from_millis(800)).await;
+            if this.upgrade().is_none() {
+                break;
+            }
+            let now = (gpui_platform_windows::hybrid::switch_count(), gpui_platform_windows::hybrid::mode());
+            if now != last {
+                last = now;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        }
+    })
 }
 
 /// Every open main window's workspace, so app-level events (a second launch) can reach one.
@@ -3442,45 +3464,31 @@ impl Workspace {
         })
         .detach();
 
-        // Repaint the status-bar renderer badge when the hybrid renderer switches devices.
-        cx.spawn(async move |this, cx| {
-            let mut last = (gpui_platform_windows::hybrid::switch_count(), gpui_platform_windows::hybrid::mode());
-            loop {
-                cx.background_executor().timer(std::time::Duration::from_millis(800)).await;
-                // (a closed window's loop ends here: it only ended on a device switch before, so every window ever opened kept
-                // waking the process 1.25 times a second for its whole life)
-                if this.upgrade().is_none() {
-                    break;
-                }
-                let now = (gpui_platform_windows::hybrid::switch_count(), gpui_platform_windows::hybrid::mode());
-                if now != last {
-                    last = now;
-                    if this.update(cx, |_, cx| cx.notify()).is_err() {
-                        break;
-                    }
-                }
-            }
-        })
-        .detach();
+        // Repaint the status-bar renderer badge when the hybrid renderer switches devices (only while `show_perf_info` is on).
+        let perf_badge_poll = cx.global::<crate::settings::Settings>().show_perf_info.then(|| spawn_perf_badge_poll(cx));
 
         cx.observe_global::<crate::settings::Settings>(|this, cx| {
             // the language may have changed: the jump list follows
             update_jump_list(this.places.read(cx), &cx.global::<crate::settings::Settings>().pinned_names);
             // another window may have dragged the preview pane's height
             this.sync_preview_height(cx);
-            let s = cx.global::<crate::settings::Settings>();
-            // a file dialog keeps its own preview state (`picker_preview_open`)
-            if this.picker.is_none() {
-                this.preview_open = s.preview_open;
-                if this.sidebar_rail != s.sidebar_rail {
-                    this.sidebar_rail = s.sidebar_rail;
-                    this.rail_peek = [false; 2];
-                    this.rail_peek_open = false;
-                    this.rail_peek_closing = false;
+            let show_perf_info = {
+                let s = cx.global::<crate::settings::Settings>();
+                // a file dialog keeps its own preview state (`picker_preview_open`)
+                if this.picker.is_none() {
+                    this.preview_open = s.preview_open;
+                    if this.sidebar_rail != s.sidebar_rail {
+                        this.sidebar_rail = s.sidebar_rail;
+                        this.rail_peek = [false; 2];
+                        this.rail_peek_open = false;
+                        this.rail_peek_closing = false;
+                    }
                 }
-            }
-            this.sidebar_open = s.sidebar_open;
-            let candidate = startup_folder_candidate(s);
+                this.sidebar_open = s.sidebar_open;
+                s.show_perf_info
+            };
+            this.sync_perf_badge_poll(show_perf_info, cx);
+            let candidate = startup_folder_candidate(cx.global::<crate::settings::Settings>());
             if claim_startup_folder_settings_probe(candidate.as_deref())
                 && let Some(candidate) = candidate
             {
@@ -3708,6 +3716,7 @@ impl Workspace {
             _bulk_sub: None,
             _palette_sub: None,
             _quick_jump_sub: None,
+            _perf_badge_poll: perf_badge_poll,
             _subs: { let mut s = subs; s.push(shelf_sub); s },
         };
         // (tabs to open as they were: a window from before a restart, or a session asked for by name, see `open_named_session`)
@@ -5210,6 +5219,15 @@ impl Workspace {
         }
         self.tab_scrolled_to = None;
         cx.notify();
+    }
+
+    /// Starts or stops the status-bar renderer badge poller to match `Settings::show_perf_info`.
+    fn sync_perf_badge_poll(&mut self, show: bool, cx: &mut Context<Self>) {
+        if !show {
+            self._perf_badge_poll = None;
+        } else if self._perf_badge_poll.is_none() {
+            self._perf_badge_poll = Some(spawn_perf_badge_poll(cx));
+        }
     }
 
     /// Each tab's pinned flag, in order.
