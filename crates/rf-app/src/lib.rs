@@ -1433,6 +1433,11 @@ pub(crate) fn is_dir_bounded(p: PathBuf, limit: std::time::Duration) -> Option<b
     rx.recv_timeout(limit).ok()
 }
 
+/// A launcher can pass a file URI for every folder (issue 125). Decode the later ones just like the first, before checking the disk.
+fn folder_launch_arg(arg: &str) -> String {
+    full_launch_path(&decode_file_uri_arg(arg.trim().trim_matches('"')))
+}
+
 /// Paths checked for being folders side by side, against one deadline: shares that do not answer cost the limit once, not each.
 struct FolderChecks {
     deadline: std::time::Instant,
@@ -1474,6 +1479,13 @@ impl FolderChecks {
 mod folder_checks_tests {
     use super::FolderChecks;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn extra_folder_arguments_decode_file_uris_once_and_keep_plain_paths() {
+        let paths = [r#""file:///tmp/Second%20folder""#, "/tmp/literal%20name", "file://localhost/tmp/Third%2520folder"];
+        let paths = paths.map(super::folder_launch_arg);
+        assert_eq!(paths, ["/tmp/Second folder", "/tmp/literal%20name", "/tmp/Third%20folder"]);
+    }
 
     /// "slow…" paths answer after 10 s, as a share whose server is gone does; "…dir" ones are folders.
     fn fake_is_dir(p: &std::path::Path) -> bool {
@@ -1778,7 +1790,7 @@ pub fn main() {
             let later = std::env::args()
                 .enumerate()
                 .skip(2)
-                .map(|(i, x)| (i, full_launch_path(&decode_file_uri_arg(x.trim().trim_matches('"')))))
+                .map(|(i, x)| (i, folder_launch_arg(&x)))
                 .find(|(_, x)| !x.is_empty() && !x.starts_with("--") && is_dir_bounded(PathBuf::from(x), std::time::Duration::from_secs(2)) == Some(true));
             match later {
                 Some((i, x)) => {
@@ -1960,7 +1972,7 @@ pub fn main() {
     let more_folders: Vec<String> = if matches!(start, Some(Location::Path(_))) && select.is_none() {
         std::env::args()
             .skip(first_taken + 1)
-            .map(|a| full_launch_path(a.trim().trim_matches('"')))
+            .map(|a| folder_launch_arg(&a))
             .filter(|a| !a.is_empty() && !a.starts_with("--"))
             .collect()
     } else {
