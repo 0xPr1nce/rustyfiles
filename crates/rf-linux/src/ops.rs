@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 use std::io::{Read, Write};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -183,7 +183,10 @@ fn copy_file(src: &Path, dst: &Path, run: &mut Run) -> std::io::Result<bool> {
     }
     let mut from = std::fs::File::open(src)?;
     let tmp = part_path(dst);
-    let mut to = std::fs::OpenOptions::new().write(true).create(true).truncate(true).open(&tmp)?;
+    // New, and for its owner alone until it has the source's permissions: a private file could be read by everyone while it was copied.
+    // (What a crash left at the name goes first, and so does a link somebody put there.)
+    let _ = std::fs::remove_file(&tmp);
+    let mut to = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
     let mut buf = vec![0u8; 1 << 20];
     let limit = run.tracker.limit.load(Ordering::Relaxed);
     let started = std::time::Instant::now();
@@ -240,7 +243,8 @@ fn copy_tree(src: &Path, dst: &Path, run: &mut Run) -> bool {
                     return true;
                 }
             }
-            if let Err(e) = std::fs::create_dir(dst) {
+            // (as closed as the source from the start, open to its owner so that it can be filled)
+            if let Err(e) = std::fs::DirBuilder::new().mode(md.mode() & 0o777 | 0o700).create(dst) {
                 run.fail(dst, &e);
                 return true;
             }
@@ -778,6 +782,35 @@ mod tests {
         assert_eq!(std::fs::read(d.join("out/a/inner/item")).unwrap(), b"inside");
         assert_eq!(t.results.lock().unwrap().len(), 2);
         std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_private_item_is_private_while_it_is_copied() {
+        let d = scratch("private");
+        std::fs::create_dir_all(d.join("secret")).unwrap();
+        std::fs::create_dir(d.join("out")).unwrap();
+        std::fs::write(d.join("secret/key"), vec![1u8; 2 << 20]).unwrap();
+        std::fs::set_permissions(d.join("secret/key"), std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::set_permissions(d.join("secret"), std::fs::Permissions::from_mode(0o700)).unwrap();
+        // the permissions of the folder and of the file being written, as each report finds them
+        let seen = Arc::new(std::sync::Mutex::new(std::collections::BTreeSet::new()));
+        let (modes, out) = (seen.clone(), d.join("out/secret"));
+        let t = Tracker::new(
+            Box::new(move |_, _, _| {
+                for p in [out.clone(), out.join(".key.rf-part")] {
+                    if let Ok(m) = std::fs::metadata(&p) {
+                        modes.lock().unwrap().insert((m.is_dir(), m.mode() & 0o777));
+                    }
+                }
+            }),
+            Arc::new(Default::default()),
+        );
+        // (slow enough that the second piece of the file is reported on its own)
+        t.limit.store(8 << 20, Ordering::Relaxed);
+        assert!(transfer(Transfer::Copy, &[d.join("secret")], &d.join("out"), &t).unwrap());
+        assert_eq!(seen.lock().unwrap().iter().copied().collect::<Vec<_>>(), [(false, 0o600), (true, 0o700)]);
+        assert_eq!(std::fs::metadata(d.join("out/secret/key")).unwrap().mode() & 0o777, 0o600);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
