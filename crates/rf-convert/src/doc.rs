@@ -423,6 +423,17 @@ text ![a picture](pic.png) and ![web](https://example.com/x.png)
     }
 
     #[test]
+    fn dots_under_numbers_in_an_odt_list_stay_dots() {
+        use std::io::Write as _;
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        z.start_file("content.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(b"<o:c xmlns:o=\"o\" xmlns:t=\"t\" xmlns:s=\"s\"><t:list-style s:name=\"L1\"><t:list-level-style-number t:level=\"1\"/><t:list-level-style-bullet t:level=\"2\"/></t:list-style><o:text><t:list t:style-name=\"L1\"><t:list-item><t:p>one</t:p><t:list><t:list-item><t:p>dot</t:p></t:list-item></t:list></t:list-item></t:list></o:text></o:c>").unwrap();
+        let d = crate::doc_read::odt(&z.finish().unwrap().into_inner()).unwrap();
+        let Block::List { ordered: true, items, .. } = &d.blocks[0] else { panic!("{:?}", d.blocks) };
+        assert!(matches!(&items[0][1], Block::List { ordered: false, .. }), "{:?}", d.blocks);
+    }
+
+    #[test]
     fn a_docx_template_carries_its_styles_theme_and_page_setup() {
         use std::io::{Read as _, Write as _};
         let dir = tmp("template");

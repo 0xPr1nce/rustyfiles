@@ -1666,8 +1666,8 @@ struct OdtCx {
     text_styles: HashMap<String, (bool, bool, bool)>,
     /// paragraph style names that are code
     code_styles: Vec<String>,
-    /// list style name → ordered
-    list_styles: HashMap<String, bool>,
+    /// (list style name, level from 1) → ordered
+    list_styles: HashMap<(String, usize), bool>,
     lost: Lost,
 }
 
@@ -1701,8 +1701,10 @@ pub fn odt(bytes: &[u8]) -> anyhow::Result<Document> {
         }
         for ls in d.descendants().filter(|n| is_el(*n, "list-style")) {
             let name = attr(ls, "name").unwrap_or("").to_string();
-            let ordered = ls.children().find(|c| c.is_element()).is_some_and(|c| c.tag_name().name() == "list-level-style-number");
-            cx.list_styles.insert(name, ordered);
+            for (i, l) in ls.children().filter(|c| c.is_element()).enumerate() {
+                let level = attr(l, "level").and_then(|v| v.parse().ok()).unwrap_or(i + 1);
+                cx.list_styles.insert((name.clone(), level), is_el(l, "list-level-style-number"));
+            }
         }
     }
     // the page layout says whether the page is landscape, in words or in its width and height (issue 4060)
@@ -1761,7 +1763,9 @@ fn odt_blocks(parent: roxmltree::Node<'_, '_>, out: &mut Vec<Block>, list_style:
             }
             "list" => {
                 let style = attr(n, "style-name").or(list_style);
-                let ordered = style.and_then(|s| cx.list_styles.get(s)).copied().unwrap_or(false);
+                // (each level of a list style says on its own whether it counts: dots under numbers are common)
+                let level = n.ancestors().filter(|a| is_el(*a, "list")).count();
+                let ordered = style.and_then(|s| cx.list_styles.get(&(s.to_string(), level))).copied().unwrap_or(false);
                 let mut items = Vec::new();
                 for li in n.children().filter(|c| is_el(*c, "list-item") || is_el(*c, "list-header")) {
                     let mut inner = Vec::new();
