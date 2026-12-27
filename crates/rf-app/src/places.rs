@@ -742,6 +742,23 @@ mod google_drive_tests {
     }
 }
 
+/// The folders of Dropbox's `info.json`, the private account's first: `{"personal": {"path": "C:\\Users\\me\\Dropbox", ...}, ...}`.
+fn dropbox_folders(info: &str) -> Vec<PathBuf> {
+    let Ok(info) = serde_json::from_str::<serde_json::Value>(info) else { return Vec::new() };
+    ["personal", "business"].iter().filter_map(|account| info[account]["path"].as_str()).map(PathBuf::from).collect()
+}
+
+#[cfg(test)]
+mod dropbox_tests {
+    #[test]
+    fn the_folders_of_both_accounts_are_read_with_any_letters() {
+        let info = r#"{"business": {"path": "D:\\Dropbox (Acme)", "host": 2}, "personal":{"path":"C:\\Users\\Ka\u011fan\\Dropbox","host":1}}"#;
+        assert_eq!(super::dropbox_folders(info), [std::path::PathBuf::from("C:\\Users\\Kağan\\Dropbox"), "D:\\Dropbox (Acme)".into()]);
+        assert_eq!(super::dropbox_folders(r#"{"personal": {"path": "/home/me/Dropbox"}}"#), [std::path::PathBuf::from("/home/me/Dropbox")]);
+        assert!(super::dropbox_folders("{").is_empty() && super::dropbox_folders("{}").is_empty());
+    }
+}
+
 /// Cloud folders (OneDrive, Dropbox, iCloud, Google Drive) and WSL distributions.
 fn load_cloud_and_wsl() -> Vec<Pinned> {
     let mut out = Vec::new();
@@ -773,15 +790,13 @@ fn load_cloud_and_wsl() -> Vec<Pinned> {
         add("iCloud Drive".into(), home.join("iCloudDrive"), L::Cloud, None);
         add("Dropbox".into(), home.join("Dropbox"), L::Cloud, None);
     }
-    if let Some(local) = dirs::data_local_dir() {
-        // Dropbox records its real location in info.json
-        if let Ok(t) = std::fs::read_to_string(local.join("Dropbox").join("info.json")) {
-            if let Some(i) = t.find("\"path\": \"") {
-                let rest = &t[i + 9..];
-                if let Some(j) = rest.find('"') {
-                    add("Dropbox".into(), PathBuf::from(rest[..j].replace("\\\\", "\\")), L::Cloud, None);
-                }
-            }
+    // Dropbox records its real location in info.json (in `~/.dropbox` on Linux and macOS)
+    let info = if cfg!(windows) { dirs::data_local_dir().map(|d| d.join("Dropbox")) } else { dirs::home_dir().map(|d| d.join(".dropbox")) };
+    if let Some(t) = info.and_then(|d| std::fs::read_to_string(d.join("info.json")).ok()) {
+        for path in dropbox_folders(&t) {
+            // (with a private and a work account the folders are "Dropbox (Personal)" and "Dropbox (Company)")
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| n.starts_with("Dropbox"));
+            add(name.unwrap_or_else(|| "Dropbox".into()), path, L::Cloud, None);
         }
     }
     // (issue 3259: only G: and H: were looked at, so a folder on D:, or a virtual drive with another letter, was never listed)
