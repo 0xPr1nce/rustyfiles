@@ -1160,7 +1160,7 @@ pub mod drives {
             }
         }
         pub fn used_fraction(&self) -> f32 {
-            if self.total == 0 { return 0.0; }
+            if self.total == 0 || self.no_media { return 0.0; }
             (self.total.saturating_sub(self.free) as f64 / self.total as f64) as f32
         }
     }

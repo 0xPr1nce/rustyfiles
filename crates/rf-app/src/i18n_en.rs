@@ -4532,6 +4532,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Artık kendiliğinden yeniden denenmiyor: yalnızca Yenile yeniden dener.", "It is no longer tried again by itself: only Refresh tries again."),
     // A portable copy is not made the default file manager (issue 6401)
     ("Bu taşınabilir bir kopya: klasörü taşınır ya da silinirse Windows klasörleri açamaz.", "This is a portable copy: if its folder is moved or deleted, Windows can no longer open folders."),
+    ("Not mounted", "Not mounted"),
 ];
 
 

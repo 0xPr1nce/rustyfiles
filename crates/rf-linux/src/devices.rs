@@ -438,4 +438,20 @@ mod tests {
         assert_eq!(d[0].0.letter, 'C');
         assert!(d[0].0.total > 0);
     }
+
+    #[test]
+    fn unmounted_drive_reports_zero_used_fraction() {
+        let d = Drive {
+            root: PathBuf::from("/run/media/user/Data"),
+            letter: 'D',
+            label: "Data".into(),
+            kind: DriveKind::Fixed,
+            total: 500_000_000_000,
+            free: 0,
+            fs: "ntfs".into(),
+            external: false,
+            no_media: true,
+        };
+        assert_eq!(d.used_fraction(), 0.0);
+    }
 }

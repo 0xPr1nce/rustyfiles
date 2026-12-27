@@ -11702,7 +11702,7 @@ impl Workspace {
             let row = self.sidebar_item(
                 ("sb-drive", i).into(),
                 places::drive_icon(&d),
-                p.text_secondary,
+                if d.no_media { p.text_tertiary } else { p.text_secondary },
                 crate::places::drive_name(&d),
                 loc,
                 active,
@@ -17122,8 +17122,11 @@ impl DriveSpace {
         Self { bars: s.sidebar_drive_bars, numbers: s.sidebar_drive_space, free: s.sidebar_drive_free }
     }
 
-    /// Whether this drive has the bar and whether it has the line of text (the numbers, or the word on a cloud drive's quota).
+    /// Whether this drive has the bar and whether it has the line of text (the numbers, "Not mounted", or the word on a cloud drive's quota).
     fn shown(self, d: &rf_win::drives::Drive) -> (bool, bool) {
+        if d.no_media {
+            return (false, true);
+        }
         if crate::places::is_google_drive_mount(d) {
             return (false, self.numbers);
         }
@@ -17135,7 +17138,20 @@ impl DriveSpace {
         let (bar, text) = self.shown(d);
         let frac = d.used_fraction();
         let cloud = crate::places::is_google_drive_mount(d);
-        let words = || if cloud { t!("Bulut kotası için Google One’a bakın").to_string() } else { drive_space_text(d.total, d.free, self.free) };
+        let words = || {
+            if d.no_media {
+                let status = if cfg!(target_os = "linux") { t!("Not mounted") } else { t!("Sürücüde medya yok") };
+                if self.numbers && d.total > 0 {
+                    format!("{} · {}", rf_core::format::size(d.total), status)
+                } else {
+                    status.to_string()
+                }
+            } else if cloud {
+                t!("Bulut kotası için Google One’a bakın").to_string()
+            } else {
+                drive_space_text(d.total, d.free, self.free)
+            }
+        };
         (bar || text).then(|| {
             v_flex()
                 .w_full()
@@ -17163,6 +17179,33 @@ fn drive_space_text(total: u64, free: u64, free_of_total: bool) -> String {
         return format!("{} {} / {}", rf_core::format::size(free), t!("boş"), rf_core::format::size(total));
     }
     format!("{} / {}", rf_core::format::size(total.saturating_sub(free)), rf_core::format::size(total))
+}
+
+#[cfg(test)]
+mod drive_space_tests {
+    use super::DriveSpace;
+    use std::path::PathBuf;
+
+    #[test]
+    fn unmounted_drive_hides_usage_bar_and_shows_status_line() {
+        let space = DriveSpace { bars: true, numbers: false, free: false };
+        let unmounted = rf_win::drives::Drive {
+            root: PathBuf::from("/run/media/user/Data"),
+            letter: 'D',
+            label: "Data".into(),
+            kind: rf_win::drives::DriveKind::Fixed,
+            total: 500_000_000_000,
+            free: 0,
+            fs: "ntfs".into(),
+            external: false,
+            no_media: true,
+        };
+        assert_eq!(space.shown(&unmounted), (false, true));
+        let mut mounted = unmounted;
+        mounted.no_media = false;
+        mounted.free = 200_000_000_000;
+        assert_eq!(space.shown(&mounted), (true, false));
+    }
 }
 
 /// The cloud and WSL places that are not hidden one by one (`Settings::hidden_places`, paths compared without regard to case).
