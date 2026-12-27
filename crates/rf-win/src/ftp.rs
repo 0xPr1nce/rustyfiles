@@ -521,7 +521,8 @@ pub fn upload_tree_as(local: &Path, dir_url: &str, name: &str) -> std::io::Resul
     }
     let inner = child_url(dir_url, &name);
     for e in std::fs::read_dir(local)? {
-        upload_tree(&e?.path(), &inner)?;
+        let child = crate::sftp::upload_child(e?)?;
+        upload_tree(&child, &inner)?;
     }
     Ok(())
 }

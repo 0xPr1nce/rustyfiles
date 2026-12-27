@@ -774,6 +774,17 @@ fn local_name(local: &Path) -> std::io::Result<String> {
         .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, crate::tr::tr("dosya adı yok")))
 }
 
+/// Both server uploads (#223, #1716) can follow a link outside the selected folder or back into it.
+/// Stop on a link found inside it. Silently skipping it would let a move remove the originals.
+pub(crate) fn upload_child(entry: std::fs::DirEntry) -> std::io::Result<PathBuf> {
+    let path = entry.path();
+    if entry.file_type()?.is_symlink() {
+        let message = crate::tr::tr("Klasörün içindeki bir bağlantı yüklemeyi durdurdu ({path})");
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, message.replace("{path}", &path.to_string_lossy())));
+    }
+    Ok(path)
+}
+
 async fn put_tree(sftp: &SftpSession, local: &Path, remote: String, depth: u32) -> std::io::Result<()> {
     if !local.is_dir() {
         return put(sftp, local, remote).await;
@@ -790,7 +801,7 @@ async fn put_tree(sftp: &SftpSession, local: &Path, remote: String, depth: u32) 
         log::debug!("sftp mkdir {remote}: {e}");
     }
     for e in std::fs::read_dir(local)? {
-        let p = e?.path();
+        let p = upload_child(e?)?;
         let name = local_name(&p)?;
         Box::pin(put_tree(sftp, &p, join(&remote, &name), depth + 1)).await?;
     }
@@ -841,6 +852,31 @@ mod tests {
         for bad in ["COM¹", "lpt³.txt", "CONIN$", "conout$.log", "CON", "con.txt", "NUL", "aux.tar.gz", "COM1", "lpt9.log", "a.", "a ", "a?b", "a*", "x|y", "..."] {
             assert!(!local_name_ok(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn an_upload_stops_at_a_link_inside_the_selected_folder() {
+        let root = std::env::temp_dir().join(format!("rf-upload-link-{}", std::process::id()));
+        let selected = root.join("selected");
+        let other = root.join("outside");
+        let link = selected.join("link");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&selected).unwrap();
+        std::fs::create_dir(&other).unwrap();
+        let only_entry = || std::fs::read_dir(&selected).unwrap().next().unwrap().unwrap();
+        let plain = selected.join("plain.txt");
+        std::fs::write(&plain, b"inside").unwrap();
+        assert_eq!(upload_child(only_entry()).unwrap(), plain);
+        std::fs::remove_file(plain).unwrap();
+        #[cfg(windows)]
+        assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&other).output().unwrap().status.success());
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&other, &link).unwrap();
+
+        let error = upload_child(only_entry()).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        assert!(error.to_string().contains(&*link.to_string_lossy()));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

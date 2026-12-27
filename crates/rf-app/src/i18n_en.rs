@@ -3750,6 +3750,7 @@ pub const EN: &[(&str, &str)] = &[
     ("dosya adı yok", "no file name"),
     ("FTP listeleme: {error}", "FTP listing: {error}"),
     ("FTP yükleme: {error}", "FTP upload: {error}"),
+    ("Klasörün içindeki bir bağlantı yüklemeyi durdurdu ({path})", "A link inside the folder stopped the upload ({path})"),
     ("git config çıktısı anlaşılamadı", "couldn't understand the output of git config"),
     ("Depo ayarlarındaki bir süzgeç güvenle kapatılamıyor: {name}", "A filter in the repository settings can't be switched off safely: {name}"),
     ("git config başarısız: {error}", "git config failed: {error}"),
