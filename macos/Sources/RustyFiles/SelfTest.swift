@@ -683,7 +683,7 @@ enum SelfTest {
                             ArchiveDrag.current = nil
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                                 check(fm.fileExists(atPath: d.appendingPathComponent("inner/note.txt").path), "a folder dragged out of an archive arrives whole")
-                                unreadable(root) { links(root) { inside(root) { symlinkBadge(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { columnsRows(root) { scrollBars(root) { dropOnPicture(root) { dropInGap(root) { showInOpenTab(root) { finish(root) } } } } } } } } } } } } } } } } }
+                                unreadable(root) { links(root) { inside(root) { symlinkBadge(root) { dualPaneMove(root) { closedWindowFreed(root) { besideName(root) { replacedPicture(root) { folderAlias(root) { ownFolderIcon(root) { listWheel(root) { hyperSearch(root) { columnsRows(root) { scrollBars(root) { dropOnPicture(root) { dropInGap(root) { showInOpenTab(root) { searchText(root) { finish(root) } } } } } } } } } } } } } } } } } }
                             }
                         }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
@@ -1776,6 +1776,47 @@ enum SelfTest {
                             done()
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /// 25. a search's text in the status bar stays with its tab and its pane, and comes back with them.
+    private static func searchText(_ root: URL, then done: @escaping () -> Void) {
+        let dir = root.appendingPathComponent("search-text")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: dir.appendingPathComponent("findme.txt").path, contents: nil)
+        // the user's own settings are used: put this one back as it was
+        let d = UserDefaults.standard, was = d.object(forKey: "performanceInfo")
+        AppSettings.performanceInfo = true
+        let wc = AppDelegate.shared.openWindow(at: dir)
+        let left = wc.leftList.status, right = wc.rightList.status
+        let finished = String(localized: "Search finished · \(1.formatted()) found")
+        func waitUntil(_ ready: @escaping () -> Bool, then next: @escaping (Bool) -> Void) {
+            let deadline = Date().addingTimeInterval(6)
+            func poll() {
+                if ready() { return next(true) }
+                if Date() >= deadline { return next(false) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { MainActor.assumeIsolated { poll() } }
+            }
+            poll()
+        }
+        waitUntil({ wc.list.folder != nil && !left.performance.isEmpty }) { listed in
+            wc.openTab(BrowserTab.searchURL(root: dir, query: "findme"), activate: true)
+            waitUntil({ left.performance == finished }) { searched in
+                // the folder in a second pane beside the search
+                wc.toggleDualPane(nil)
+                wc.navigate(to: dir)
+                waitUntil({ wc.rightList.url == dir.standardizedFileURL && wc.rightList.folder != nil }) { split in
+                    wc.selectPreviousTab(nil)
+                    check(listed && left.performance != finished && !left.performance.isEmpty && !left.searching,
+                          "another tab shows its own text in the status bar, not the search's (\(left.performance))")
+                    wc.selectNextTab(nil)
+                    check(searched && split && left.performance == finished && right.performance != finished,
+                          "a search's text comes back with its tab, in its own pane (\(left.performance), \(right.performance))")
+                    if let was { d.set(was, forKey: "performanceInfo") } else { d.removeObject(forKey: "performanceInfo") }
+                    wc.close()
+                    done()
                 }
             }
         }

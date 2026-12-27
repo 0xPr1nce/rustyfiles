@@ -11,6 +11,7 @@ final class BrowserTab {
             folder = nil
             archive = nil
             error = nil
+            performance = ""
         }
     }
 
@@ -51,6 +52,8 @@ final class BrowserTab {
     /// A list of the hits so far is being made: the next one waits for it (a search with
     /// thousands of hits would otherwise pile them up and show nothing until it ended).
     var searchGathering = false
+    /// What the status bar says at the right: how far this tab's search is, or how long its folder took to list.
+    var performance = ""
 
     init(url: URL) { self.url = url.standardizedFileURL }
 
@@ -713,6 +716,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
 
     /// Shows `t` in its list `l`.
     private func show(_ t: BrowserTab, in l: FileListController) {
+        // the list still has the text and the turning arc of the tab it showed before
+        l.status.performance = t.performance
+        l.status.searching = false
         if t.isSettings {
             l.showSettings()
         } else if t.isHome {
@@ -724,6 +730,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         } else if let folder = t.folder {
             if t.archive == nil, t.searchSpec == nil { l.prepareLayout(for: t.url) }
             l.show(folder, at: t.url, selecting: t.selection, scrollTo: t.scrollY, archive: t.archive)
+            if t.searchSpec != nil { l.showSearching(!t.searchDone) }
         } else if let error = t.error {
             l.show(error: error.text, at: t.url, needsAccess: error.needsAccess)
         } else if t.loadID == 0 {
@@ -1215,8 +1222,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
                 }
                 // Advanced › Performance in the status bar
                 let ms = Date().timeIntervalSince(began) * 1000
-                l.status.performance = AppSettings.performanceInfo
+                t.performance = AppSettings.performanceInfo
                     ? String(localized: "Listed in \(String(format: "%.0f", ms)) ms") : ""
+                l.status.performance = t.performance
                 // (done either way, so a listing that failed leaves no rename waiting to block the watch)
                 if self.pendingRename, t === self.tab {
                     self.pendingRename = false
@@ -1309,11 +1317,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         let done = job.isDone()
         t.searchHits += fresh
         let count = t.searchHits.count
+        t.performance = done
+            ? String(localized: "Search finished · \(count.formatted()) found")
+            : String(localized: "Searching… \(count.formatted()) found in \(Int(job.foldersSeen()).formatted()) folders")
         if let l = listFor(t) {
             l.showSearching(!done)
-            l.status.performance = done
-                ? String(localized: "Search finished · \(count.formatted()) found")
-                : String(localized: "Searching… \(count.formatted()) found in \(Int(job.foldersSeen()).formatted()) folders")
+            l.status.performance = t.performance
         }
         // while the walk goes on the list is the first hits (made at once, however many more come),
         // when it is done it is all of them
