@@ -485,6 +485,10 @@ fn html_to_plain(html: &str) -> String {
             out.push_str("- ");
             continue;
         }
+        // (a list item's first paragraph stands beside its dash, not under it)
+        if !closing && (out == "- " || out.ends_with("\n- ")) {
+            continue;
+        }
         if BLOCKS.contains(&name.as_str()) {
             while out.ends_with([' ', '\t']) {
                 out.pop();
@@ -624,6 +628,12 @@ mod tests {
         // a README's HTML heading gives its words
         let readme = "<p align=\"center\">\n  <b>A file manager.</b><br>\n  Written in Rust.\n</p>\n\nText.\n";
         assert_eq!(convert_text(readme, TextFormat::Md, TextFormat::Txt, "").unwrap(), "A file manager.\nWritten in Rust.\n\nText.\n");
+    }
+
+    #[test]
+    fn a_list_items_paragraph_stays_beside_its_dash() {
+        assert_eq!(html_to_plain("<ul>\n<li>\n<p>one</p>\n<p>more</p></li><li><div><b>two</b></div></li></ul>"), "- one\n\nmore\n\n- two\n");
+        assert_eq!(html_to_plain("<p>a - <div>b</div>"), "a -\nb\n");
     }
 
     #[test]
