@@ -6387,7 +6387,17 @@ pub mod volume {
         let drive_type = match &v { Some(v) if v.network => "Network", Some(v) if v.removable => "Removable", _ => "Fixed" };
         Ok(VolumeInfo { root: root.to_path_buf(), label: v.as_ref().map(|v| v.label.clone()).unwrap_or_default(), filesystem: v.map(|v| v.fs).unwrap_or_default(), serial, total, free, drive_type: drive_type.into() })
     }
-    pub fn set_label(_root: &Path, _label: &str) -> std::io::Result<()> { Ok(()) }
+    /// Not made yet: saying so is better than an answer as if the label was written.
+    pub fn set_label(_root: &Path, _label: &str) -> std::io::Result<()> { Err(std::io::ErrorKind::Unsupported.into()) }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn a_label_that_is_not_written_is_not_called_written() {
+            assert_eq!(super::set_label(std::path::Path::new("/"), "x").unwrap_err().kind(), std::io::ErrorKind::Unsupported);
+        }
+    }
+
     pub fn bitlocker_state(_letter: char) -> Option<u32> { None }
     pub fn bitlocker_locked(_letter: char) -> bool { false }
     pub fn bitlocker_unlock_prompt(_letter: char) -> std::io::Result<()> { Ok(()) }
