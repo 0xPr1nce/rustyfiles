@@ -1319,9 +1319,13 @@ impl Render for LeftIsland {
         // where an icon in the hand can go (`drop_hint.rs`: nothing at rest). The box is exactly the glass; the shared row has no
         // glass of its own (the middle island's does, and its hint is the middle island's).
         let hint = if merged { None } else { super::drop_hint::overlay(super::drop_hint::left(cx), pal, None, px(rf_win::dock::layout::radius() * k), true) };
-        (if merged { div().size_full() } else { super::host::island_box(pal, fallback, k).children(snow) })
+        let line = super::host::bar_line_side(cx);
+        (if merged { div().size_full() } else { super::host::island_box(pal, fallback, k, line).children(snow) })
             .relative()
             .children(hint)
+            // (flush on the bar's line the fill is a child of the box, `host::island_box`, and lies over the box's own highlight for
+            // files held over the island, below: the same highlight over that fill)
+            .when(!merged && line.is_some(), |d| d.child(div().absolute().inset_0().drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(drop_fill).rounded(px(rf_win::dock::layout::radius() * k)))))
             // a right click on the glass between and around the controls (or Shift+Right-click anywhere on the island): dock menu
             // (the controls are told from the glass by their boxes, `empty.rs::left_controls`, which mirror the row below: padding,
             // logo, gap, field; change one, change both)
