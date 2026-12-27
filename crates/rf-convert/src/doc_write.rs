@@ -116,7 +116,8 @@ fn md_escape_start(line: &str) -> String {
     format!("{pad}{rest}")
 }
 
-fn md_span(s: &Span) -> String {
+/// One span as Markdown; `before` and `after` are the characters it stands between.
+fn md_span(s: &Span, before: Option<char>, after: Option<char>) -> String {
     if s.text == "\n" {
         return "\\\n".to_string();
     }
@@ -137,7 +138,20 @@ fn md_span(s: &Span) -> String {
     } else {
         md_escape(&core).replace('\n', "\\\n")
     };
-    if s.bold && s.italic {
+    // Stars mark nothing between a letter and a sign: `**Name:**Ada` shows its stars. HTML's own tags do there, and between two
+    // marked spans, whose stars would run together.
+    let sign = |c: Option<char>| c.is_some_and(|c| !c.is_alphanumeric() && !c.is_whitespace());
+    let letter = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    let (first, last) = if s.code { (Some('`'), Some('`')) } else { (core.chars().next(), core.chars().last()) };
+    let beside = s.link.is_none() && ((lead.is_empty() && (before == Some('*') || sign(first) && letter(before))) || (trail.is_empty() && sign(last) && letter(after)));
+    if beside && (s.bold || s.italic) {
+        if s.italic {
+            body = format!("<em>{body}</em>");
+        }
+        if s.bold {
+            body = format!("<strong>{body}</strong>");
+        }
+    } else if s.bold && s.italic {
         body = format!("***{body}***");
     } else if s.bold {
         body = format!("**{body}**");
@@ -152,7 +166,13 @@ fn md_span(s: &Span) -> String {
 }
 
 fn md_spans(spans: &[Span]) -> String {
-    spans.iter().map(md_span).collect()
+    let mut out = String::new();
+    for (i, s) in spans.iter().enumerate() {
+        let after = spans.get(i + 1).and_then(|next| next.text.chars().next());
+        let piece = md_span(s, out.chars().last(), after);
+        out.push_str(&piece);
+    }
+    out
 }
 
 /// A document as Markdown (GitHub's: tables, task markers are kept as the text they are).
@@ -894,5 +914,22 @@ mod tests {
         let t = txt(&d, &mut notes);
         assert!(t.contains("[red]"));
         assert_eq!(notes, ["1 picture is not carried into plain text"]);
+    }
+
+    #[test]
+    fn bold_words_right_beside_others_stay_bold_in_markdown() {
+        let span = |t: &str, bold: bool, italic: bool| Span { text: t.into(), bold, italic, ..Span::default() };
+        for spans in [
+            vec![span("Name:", true, false), span("Ada", false, false)],
+            vec![span("see", false, false), span("(a)", false, true), span("b", false, false)],
+            vec![span("one", true, false), span("two", false, true), span("three", true, true)],
+            vec![span("un", false, false), span("believ", true, false), span("able", false, false)],
+            vec![span("a ", true, false), span("b", false, true)],
+        ] {
+            let md = markdown(&Document { blocks: vec![Block::Para(spans.clone())], ..Document::default() }, &mut Vec::new());
+            let Block::Para(back) = &doc_read::markdown(&md, None).blocks[0] else { panic!("{md}") };
+            let look = |v: &[Span]| -> Vec<(char, bool, bool)> { v.iter().flat_map(|s| s.text.chars().filter(|c| *c != ' ').map(|c| (c, s.bold, s.italic)).collect::<Vec<_>>()).collect() };
+            assert_eq!(look(back), look(&spans), "{md}");
+        }
     }
 }
