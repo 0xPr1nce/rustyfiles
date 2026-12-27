@@ -2611,6 +2611,9 @@ pub struct Settings {
     pub dock_win_search: bool,
     /// Win+V and in-memory clipboard history, also beside Explorer. Off independently of Win+.
     pub shell_clip_panel: bool,
+    /// The clipboard history's pinned entries are also kept in an encrypted file, so they are there after a restart (discussion 5037).
+    /// Off by default: the history is in memory only.
+    pub clip_keep_pins: bool,
     /// The tray icons of the right island stand closer together (18 px a cell instead of 24; off). Issue 34.
     pub dock_tray_compact: bool,
     /// The tray icons in two rows at their usual size (off). Issue 34: compact was too small on a wide screen.
@@ -3477,6 +3480,7 @@ impl Default for Settings {
             dock_search_hypersearch: false,
             dock_win_search: false,
             shell_clip_panel: false,
+            clip_keep_pins: false,
             dock_tray_compact: false,
             dock_tray_two_rows: false,
             dock_tray_chevron_left: false,

@@ -9,6 +9,7 @@ use parking_lot::Mutex;
 use rf_core::cliphist::{Kept, Limits, Store};
 use rf_win::cliphist::listener::{self, Listener};
 use rf_win::cliphist::paste::{self, PasteResult};
+use rf_win::cliphist::pins::{self, PinFile};
 use rf_win::thumbs::Kind;
 use rf_win::winkey::ClipKey;
 use crate::settings::Settings;
@@ -225,6 +226,8 @@ pub enum Edit { Pin(u64), Delete(u64), Clear }
 struct Recording {
     listener: Arc<Listener>,
     store: Arc<Mutex<Store>>,
+    /// The pinned entries on disk; `None` when there is no folder to keep data in.
+    pins: Option<Arc<PinFile>>,
     changes: Arc<AtomicU64>,
     active: Arc<AtomicBool>,
 }
@@ -250,40 +253,81 @@ pub fn status(cx: &App) -> Status {
     else { Status::Failed }
 }
 
+/// Whether the last [`sync`] saw the pins kept on disk: switching that or the history off removes the file, a start with it off does
+/// not touch it.
+static WAS_KEPT: AtomicBool = AtomicBool::new(false);
+
+/// Whether the user wants the pinned entries on disk (Settings → `clip_keep_pins`, a part of the history).
+fn keeps_pins(cx: &App) -> bool {
+    cx.try_global::<Settings>().is_some_and(|s| s.shell_clip_panel && s.clip_keep_pins)
+}
+
+fn pins_path() -> Option<std::path::PathBuf> {
+    crate::settings::local_data_dir().map(|dir| dir.join("clipboard-pins.dat"))
+}
+
 pub fn sync(cx: &mut App) {
+    let keep = keeps_pins(cx);
+    let forget = WAS_KEPT.swap(keep, Ordering::AcqRel) && !keep;
     if !wanted(cx) {
         if cx.has_global::<Recording>() {
             crate::emoji_panel::cancel(cx);
             let recording = cx.remove_global::<Recording>();
             recording.active.store(false, Ordering::Release);
             recording.listener.stop();
-            // (the pictures too: the next store counts its entries from 1 again, and they would stand beside its first ones)
-            cx.background_executor().spawn(async move {
+            // When the history only cannot run now (another choice for the Windows key), the pins stay for the next time.
+            cx.background_executor().spawn_blocking(move || {
+                if let Some(pins) = &recording.pins {
+                    pins.close(&recording.store, forget);
+                }
                 recording.store.lock().clear(false);
+                // A new store counts its ids from one again: the old pictures must not show on its rows.
                 THUMBS.lock().clear();
+            }).detach();
+        } else if forget && let Some(path) = pins_path() {
+            cx.background_executor().spawn_blocking(move || pins::forget_file(&path)).detach();
+        }
+        return;
+    }
+    if let Some(r) = cx.try_global::<Recording>() {
+        // The switch while the history runs: what is pinned now goes to the disk, or the file goes.
+        if let Some(pins) = r.pins.clone() && pins.want(keep) {
+            let (store, changes) = (r.store.clone(), r.changes.clone());
+            cx.background_executor().spawn_blocking(move || {
+                pins.save(&store);
+                changes.fetch_add(1, Ordering::Release);
             }).detach();
         }
         return;
     }
-    if cx.has_global::<Recording>() || cx.has_global::<Starting>() {
+    if cx.has_global::<Starting>() {
         return;
     }
     cx.set_global(Starting);
     cx.spawn(async move |cx| {
-        let started = cx.background_executor().spawn(async {
-            let store = Arc::new(Mutex::new(Store::new(Limits::default())));
+        let pool = cx.background_executor().clone();
+        let started = cx.background_executor().spawn_blocking(move || {
+            let mut store = Store::new(Limits::default());
+            let pins = pins_path().map(|path| Arc::new(PinFile::open(path, keep, &mut store)));
+            let store = Arc::new(Mutex::new(store));
             let changes = Arc::new(AtomicU64::new(1));
             // Startup can time out and a stopped listener can finish a late read.
             // Only a listener accepted by the host may keep a copy.
             let active = Arc::new(AtomicBool::new(false));
-            let (items, rev, live) = (Arc::downgrade(&store), changes.clone(), active.clone());
+            let (items, rev, live, file) = (Arc::downgrade(&store), changes.clone(), active.clone(), pins.clone());
             listener::start(move |kept| {
                 let Some(items) = items.upgrade() else { return };
                 let mut store = items.lock();
+                let pinned = store.pins_revision();
                 if live.load(Ordering::Acquire) && store.add(kept, now_ms()).is_some() {
                     rev.fetch_add(1, Ordering::Release);
                 }
-            }).map(|listener| Recording { listener: Arc::new(listener), store, changes, active })
+                // (a pinned entry copied again: the listener's thread does not wait for the disk)
+                if store.pins_revision() != pinned && let Some(file) = file.clone() {
+                    let items = items.clone();
+                    pool.spawn_blocking(move || file.save(&items)).detach();
+                }
+            }).map(|listener| Recording { listener: Arc::new(listener), store, pins, changes, active })
         }).await;
         cx.update(|cx| {
             cx.remove_global::<Starting>();
@@ -291,6 +335,8 @@ pub fn sync(cx: &mut App) {
                 Ok(recording) if wanted(cx) => {
                     recording.active.store(true, Ordering::Release);
                     cx.set_global(recording);
+                    // (the pins' switch can have changed while it started)
+                    sync(cx);
                 }
                 Ok(recording) => recording.listener.stop(),
                 Err(e) => log::warn!("clipboard history: the listener could not start: {e:#}"),
@@ -333,15 +379,20 @@ pub fn snapshot(cx: &App) -> Option<gpui::Task<Vec<Row>>> {
 
 pub fn edit(edit: Edit, cx: &App) {
     let Some(r) = cx.try_global::<Recording>() else { return };
-    let (store, changes) = (r.store.clone(), r.changes.clone());
-    cx.background_executor().spawn(async move {
-        let mut store = store.lock();
-        match edit {
-            Edit::Pin(id) => { store.toggle_pin(id); }
-            Edit::Delete(id) => { store.remove(id); }
-            Edit::Clear => store.clear(true),
+    let (store, pins, changes) = (r.store.clone(), r.pins.clone(), r.changes.clone());
+    cx.background_executor().spawn_blocking(move || {
+        {
+            let mut store = store.lock();
+            match edit {
+                Edit::Pin(id) => { store.toggle_pin(id); }
+                Edit::Delete(id) => { store.remove(id); }
+                Edit::Clear => store.clear(true),
+            }
         }
         changes.fetch_add(1, Ordering::Release);
+        if let Some(pins) = pins {
+            pins.save(&store);
+        }
     }).detach();
 }
 

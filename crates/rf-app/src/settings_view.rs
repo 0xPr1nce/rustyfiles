@@ -7754,12 +7754,24 @@ fn actions(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     // Shortcuts everywhere: the keys that work outside rustyfiles' windows (the keys whose home is another page, Alt+Space and the
     // like, are linked at its end: `settings_related`)
     part_at(v.len(), Sub::ShortcutsGlobal);
-    let clip = card(
+    // (the pins' switch does something only with the history on: its child, dimmed while it is off)
+    let clip = toggle_expander(
+        "clipboard-history",
         p,
         L::ClipboardPaste,
         t!("Win+V ile rustyfiles pano geçmişini aç"),
         Some(t!("Dosya Gezgini'nin yanında Win+V'yi yalnızca bu anahtar alır; Windows kabuğuyken “Windows tuşu rustyfiles Başlat'ını açsın” da gerekir. rustyfiles çalışırken işe yarar.")),
-        sw("clipboard-history", p, s.shell_clip_panel, |s, v| s.shell_clip_panel = v),
+        s.shell_clip_panel,
+        |s, v| s.shell_clip_panel = v,
+        || {
+            vec![Kid::of(sub(
+                p,
+                t!("Sabitlenenler yeniden başlatınca da kalsın"),
+                Some(t!("Yalnızca sabitledikleriniz, Windows hesabınız için şifrelenerek diske kaydedilir; diğer kopyalar bellekte kalır. Bu ayarı ya da pano geçmişini kapatınca dosya silinir.")),
+                sw("clipboard-keep-pins", p, s.clip_keep_pins, |s, v| s.clip_keep_pins = v),
+            ))]
+        },
+        cx,
     );
     v.push(while_running(p, "clipboard-history-background", s, clip));
     let emoji = toggle_expander(
