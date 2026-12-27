@@ -405,6 +405,8 @@ struct Gen<'a> {
     y: f32,
     links: Vec<String>,
     images: Vec<Image>,
+    /// How many lists the text being written is in.
+    list_depth: usize,
     missing: usize,
     rtl: bool,
     too_long: bool,
@@ -431,7 +433,7 @@ impl<'a> Gen<'a> {
         slots.extend(fonts.cjk.iter().map(|d| load(d)));
         ensure!(slots[R].is_some(), "the regular font could not be read");
         let (pw, ph) = if landscape { (PH, PW) } else { (PW, PH) };
-        let mut g = Gen { pw, ph, slots, pages: Vec::new(), y: MT, links: Vec::new(), images: Vec::new(), missing: 0, rtl: false, too_long: false };
+        let mut g = Gen { pw, ph, slots, pages: Vec::new(), y: MT, links: Vec::new(), images: Vec::new(), list_depth: 0, missing: 0, rtl: false, too_long: false };
         g.pages.push(PageBuf::default());
         Ok(g)
     }
@@ -786,7 +788,7 @@ impl<'a> Gen<'a> {
             Block::Table { rows, header } => self.table(rows, *header, x, w, bars),
             Block::List { ordered, start, items } => {
                 for (n_item, item) in items.iter().enumerate() {
-                    let depth_marker = if *ordered { format!("{}.", *start as usize + n_item) } else { ["\u{2022}", "\u{25E6}", "\u{25AA}"][bars.len() % 3].to_string() };
+                    let depth_marker = if *ordered { format!("{}.", *start as usize + n_item) } else { ["\u{2022}", "\u{25E6}", "\u{25AA}"][self.list_depth % 3].to_string() };
                     let look = Look { size: 11.0, bold: false, color, mono: false };
                     let mt = self.tokens(&[Span::plain(depth_marker)], look);
                     let mlines = self.wrap(&mt, 200.0, 11.0);
@@ -794,6 +796,7 @@ impl<'a> Gen<'a> {
                     let indent = (mw + 7.0).max(19.0);
                     let tx = x + indent;
                     let last_item = n_item + 1 == items.len();
+                    self.list_depth += 1;
                     match item.first() {
                         Some(Block::Para(spans)) => {
                             let toks = self.tokens(spans, look);
@@ -812,6 +815,7 @@ impl<'a> Gen<'a> {
                             self.blocks(item, tx, w - indent, bars, color, true);
                         }
                     }
+                    self.list_depth -= 1;
                     if last_item {
                         self.gap(gap_after, bars);
                     }
@@ -1382,6 +1386,18 @@ mod tests {
         assert_eq!(text.matches("/Type /Page ").count(), 2);
         assert!(text.contains("/DCTDecode") && text.contains("/SMask"));
         assert!(text.contains("/MediaBox [0 0 30 15]"));
+    }
+
+    #[test]
+    fn a_list_in_a_list_has_bullets_of_its_own() {
+        let Some(f) = fonts() else { return };
+        let doc = crate::doc_read::markdown("- a\n  - b\n    - c\n- d\n", None);
+        let mut g = Gen::new(&f, false).unwrap();
+        g.blocks(&doc.blocks, ML, 400.0, &[], BLACK, false);
+        let used: BTreeSet<char> = g.slots.iter().flatten().flat_map(|s| s.used.values().copied()).collect();
+        for bullet in ['\u{2022}', '\u{25E6}', '\u{25AA}'] {
+            assert!(used.contains(&bullet), "{bullet} in {used:?}");
+        }
     }
 
     #[test]
